@@ -1,6 +1,7 @@
 # Serving contract — design for review
 
-Status: proposed; no HTTP server is implemented by this change.
+Status: contract revision 1, updated 28 November 2026; proposed for review.
+No scheduler, HTTP server or new inference ABI is implemented by this document.
 
 Build a reusable C serving layer that consumes `ifn_infer_api_v1`. Inkleberry Finn
 remains the model provider: weights, tokenization/templates, GPU execution,
@@ -9,6 +10,13 @@ HTTP, authentication, admission, scheduling and network delivery belong to the
 serving layer. No Keel or HTTP types enter the inference ABI. Implementation
 repository/name is a packaging decision, not a reason to couple transport to the
 model library; this document is the contract for that separate layer.
+
+The implementation must consume installed public headers and a negotiated provider
+table. It must not include `src/`, copy a model forward pass or change sampling to
+fit a serving policy. Keep scheduling/transport tests outside inference and keep
+their fixtures separate from model-quality evaluations. The raw-token tool-use
+regression suite demonstrates an external adapter, not production tool support:
+do not link `eval/` into a server or automatically execute client-requested tools.
 
 ## Dependency and capability baseline
 
@@ -37,6 +45,9 @@ model and session capabilities. One provider instance is loaded per process and
 kept loaded until every worker and handle is retired. No duplicate loads to bypass
 resource limits. The current backend supports one prepared session and one active
 run per process; independent request streams are not parallel GPU execution.
+The first server owns one loaded model and one prepared session. Aliases may name
+that same verified instance; hot reload and routing between loaded models are
+separate work, not implicit features of the job queue.
 Keep model artifacts external and require the operator's verified artifact manifest
 for production configuration. Default precision, templates, sampling and drafting
 remain the provider's; transport must not silently substitute another algorithm.
@@ -104,17 +115,30 @@ No stale request pointer or job ID may be redirected to the next generation.
 
 The loop admits raw validated envelopes; the worker creates/tokenizes a native
 request only when its session is idle. This respects the provider's BUSY contract.
-FIFO initially, with a per-principal active-plus-queued cap. Long running jobs are
+FIFO initially, with a per-principal retained-job cap. Long running jobs are
 not preempted for fairness; maximum output and execution deadlines bound their
 impact. Continuous batching, token interleaving and multiple GPU workers are not
 promised by this milestone.
+
+Admission order is a loop-assigned monotonic sequence; cancellation removes a
+queued job without dispatching it. There is no hidden second admission queue in
+the thread pool. Publish at most one worker job, and dispatch its successor only
+after the loop has observed native cleanup and slot release. Unexpected `BUSY`
+from this exclusively owned session is an invariant failure to investigate, not
+a spin/retry loop or permission to load another provider instance.
+
+Charge per-principal capacity until the complete job retires, including a finished
+computation whose response is still draining. This prevents one slow principal
+from occupying all retained slots while appearing to have zero active requests.
+Queue, principal, registry and output-budget reservations succeed atomically on
+the loop before the job becomes visible. Roll back every reservation on failure.
 
 Proposed conservative, configurable server defaults (validate before startup):
 
 | Bound | Initial default |
 | --- | --- |
 | HTTP connections / body bytes | 64 connections; 1 MiB per body; explicit read/header timeouts |
-| Global queued jobs / per-principal active-plus-queued | 8 / 2 |
+| Global queued jobs / per-principal retained jobs | 8 / 2, including queued, active and completed-but-draining jobs |
 | Retained jobs, including completed-but-draining responses | 16; completed slow clients cannot create unbounded retained state |
 | Provider event bytes / encoded SSE frame | 4 KiB / 64 KiB, checked after JSON escaping and framing |
 | Worker-to-loop ring / Keel drain / collected answer | 256 KiB / 256 KiB / 1 MiB per admitted job |
@@ -133,6 +157,15 @@ Use 413 for oversized bodies, 429 for principal limits, 503 plus `Retry-After`
 for global capacity/worker unavailability, and 504 for an expired queued request
 whose response has not started. Reserve resources before accepting a job; failed
 admission leaves no suspended operation or native work behind.
+
+All deadlines use an absolute monotonic time established at arrival. Queueing,
+preparation and generation share the total request deadline; dispatch must not
+refresh it. The output-stall timer measures observable transport drain/write
+progress; producing ring data or successfully enqueueing more bytes alone does
+not reset it. Arm it only while output is pending: a prefill with no output yet
+is governed by the total request deadline, not mistaken for a stalled client.
+A separate finite cleanup grace determines when the supervisor must terminate an unresponsive
+process; a response timeout alone cannot release a still-executing GPU slot.
 
 ## Streaming handoff and backpressure
 
@@ -181,6 +214,25 @@ compute:   queued -> preparing -> running -> draining -> terminal
 transport: attached -> sending -> finishing -> retired
                      \-> cancelled/dead -> retired
 ```
+
+Use separate retirement facts rather than treating either state machine as an
+object destructor:
+
+| Fact | Authoritative owner / publication |
+| --- | --- |
+| Stable job ID and slot generation | Loop assigns once; a recycled slot never reuses the previous generation. |
+| Queue membership, admission charges and transport attachment | Loop only; disconnect clears the attachment before invoking reentrant cleanup. |
+| Stop requested | Atomic flag; set before attempting native cancellation and observed before publication/run/emit. |
+| Published native request pointer | Short lifetime mutex shared by worker and cancellation caller; cleared before request close. |
+| Output chunks | Single worker producer / loop consumer; copied payloads, release/acquire publication, checked capacity. |
+| Copied compute result | Reserved terminal slot, published once independently of ring capacity; all borrowed spans copied before native close. |
+| Native cleanup complete and slot reusable | Worker publishes only after run/result/close; pending cleanup never releases the GPU slot. |
+| Registry entry reclaimable | Loop establishes transport retirement, worker/done-callback retirement and no remaining data/wake-up references. |
+
+Every queued notification carries a live job reference and its generation. A late
+disconnect, timer or done callback must fail an identity check rather than act on
+the new occupant of a slot. Exactly-one completion is a per-job obligation; it
+does not make partially written bytes, tool side effects or retries exactly once.
 
 | Trigger | Required action |
 | --- | --- |
@@ -235,6 +287,15 @@ it as a cancellation mechanism on a busy or hung worker. At the finite grace
 limit the supervisor may terminate the whole process; never forcibly free live
 native handles, cancel a C thread, or unload a provider underneath execution.
 
+| Outcome | Next job / recovery disposition |
+| --- | --- |
+| Normal EOS, stop or output limit, native close succeeds | Reuse the ready session after the slot-release publication. Output limit remains an explicit finish reason, not EOS. |
+| Request validation/admission failure | No generation and no transparent rewriting; return the appropriate error and release reservations. |
+| Cooperative cancellation with successful reset/close | The same worker may run the next job; cancelled output is not resumed or replayed. |
+| Native run error, poisoned session or pending cleanup | Stop admission/readiness; preserve primary and cleanup errors. Never reuse the session or report recovery until teardown/reinitialization succeeds. Restarting a worker never automatically retries its previous job. |
+| Transport write failure or ring overflow | Cancel computation and retire the failed response without replaying bytes; session reuse still waits for native cleanup. |
+| Unresponsive worker at cleanup/shutdown grace | External supervisor terminates the owning process and its complete child group. Do not detach native workers outside that containment or claim cooperative cancellation can stop an arbitrary kernel. |
+
 ## Acceptance and staged implementation
 
 | Stage | Authoritative evidence before advancing |
@@ -248,6 +309,23 @@ and repeat lifecycle tests with allocation faults. Fake GPU tests do not qualify
 native behavior; real GPU benchmarks do not replace adversarial ownership tests.
 Mock slow/unresponsive providers in isolated child processes for shutdown drills,
 not by damaging a real CUDA context or stopping unrelated inference services.
+
+The first stage must produce the following deterministic regression evidence
+before network integration; barriers establish ordering rather than timing sleeps:
+
+| Test boundary | Required assertion |
+| --- | --- |
+| Native pointer publication / cancel / close | Cancellation on either side of publication is safe; close cannot race an unpinned pointer. |
+| Terminal seal / late cancel / recycled slot | One native terminal; late events cannot cancel a successor with a new generation. |
+| Queue full / principal full / completed slow response | Admission fails without allocations or native work escaping; draining jobs continue to consume principal and registry capacity. |
+| Full ring / reserved terminal / wake-up clear-and-recheck | Callback never waits for the client; overflow cancels; terminal publication and cleanup cannot be lost even when notifications coalesce. |
+| Allocation failure at every admission/dispatch boundary | Charges and references return to baseline; no half-admitted job or permanently occupied slot. |
+| Shutdown while queued, preparing, running and draining | No work starts after cancellation; references outlive callbacks; a bounded supervisor drill leaves no live worker or descendant. |
+
+Existing public-ABI lifetime tests, persistent-worker qualification and raw-token
+tool-use regressions support the provider side of this design. They do **not**
+establish that a serving scheduler, Keel streaming integration or third-party
+harness contract has passed these acceptance tests. Those stages remain unbuilt.
 
 Keep protocol tests against the installed public provider ABI, including an
 unsupported-capability provider, so generic serving code cannot accidentally link

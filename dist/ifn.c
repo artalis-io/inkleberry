@@ -4982,38 +4982,22 @@ ifn_status ifn_ar_bind(ifn_gpu_weights *w, ifn_ar_model *m) {
             (void)snprintf(label, sizeof label, "layers.%u.v_in_norm", i);
             IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].v_in_norm, IFN_WEIGHT_RAW);
         }
-        if (true) {
-            (void)snprintf(label, sizeof label, "layers.%u.mlp_norm", i);
-            IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].mlp_norm, IFN_WEIGHT_RAW);
-        }
-        if (true) {
-            (void)snprintf(label, sizeof label, "layers.%u.w_qrgs", i);
-            IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].w_qrgs, IFN_WEIGHT_LINEAR);
-        }
-        if (true) {
-            (void)snprintf(label, sizeof label, "layers.%u.w_kv", i);
-            IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].w_kv, IFN_WEIGHT_LINEAR);
-        }
-        if (true) {
-            (void)snprintf(label, sizeof label, "layers.%u.w_k", i);
-            IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].w_k, IFN_WEIGHT_LINEAR);
-        }
-        if (true) {
-            (void)snprintf(label, sizeof label, "layers.%u.w_v", i);
-            IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].w_v, IFN_WEIGHT_LINEAR);
-        }
-        if (true) {
-            (void)snprintf(label, sizeof label, "layers.%u.w_o", i);
-            IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].w_o, IFN_WEIGHT_LINEAR);
-        }
-        if (true) {
-            (void)snprintf(label, sizeof label, "layers.%u.k_sconv_w", i);
-            IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].k_sconv_w, IFN_WEIGHT_RAW);
-        }
-        if (true) {
-            (void)snprintf(label, sizeof label, "layers.%u.v_sconv_w", i);
-            IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].v_sconv_w, IFN_WEIGHT_RAW);
-        }
+        (void)snprintf(label, sizeof label, "layers.%u.mlp_norm", i);
+        IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].mlp_norm, IFN_WEIGHT_RAW);
+        (void)snprintf(label, sizeof label, "layers.%u.w_qrgs", i);
+        IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].w_qrgs, IFN_WEIGHT_LINEAR);
+        (void)snprintf(label, sizeof label, "layers.%u.w_kv", i);
+        IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].w_kv, IFN_WEIGHT_LINEAR);
+        (void)snprintf(label, sizeof label, "layers.%u.w_k", i);
+        IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].w_k, IFN_WEIGHT_LINEAR);
+        (void)snprintf(label, sizeof label, "layers.%u.w_v", i);
+        IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].w_v, IFN_WEIGHT_LINEAR);
+        (void)snprintf(label, sizeof label, "layers.%u.w_o", i);
+        IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].w_o, IFN_WEIGHT_LINEAR);
+        (void)snprintf(label, sizeof label, "layers.%u.k_sconv_w", i);
+        IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].k_sconv_w, IFN_WEIGHT_RAW);
+        (void)snprintf(label, sizeof label, "layers.%u.v_sconv_w", i);
+        IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].v_sconv_w, IFN_WEIGHT_RAW);
         if ((i + 1) % IFN_INKLING_BLOCK_LAYERS == 0) {
             (void)snprintf(label, sizeof label, "layers.%u.k_sconv_proj", i);
             IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].k_sconv_proj, IFN_WEIGHT_RAW);
@@ -5022,26 +5006,16 @@ ifn_status ifn_ar_bind(ifn_gpu_weights *w, ifn_ar_model *m) {
             (void)snprintf(label, sizeof label, "layers.%u.v_sconv_proj", i);
             IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].v_sconv_proj, IFN_WEIGHT_RAW);
         }
-        if (true) {
-            (void)snprintf(label, sizeof label, "layers.%u.attn_sconv_w", i);
-            IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].attn_sconv_w, IFN_WEIGHT_RAW);
-        }
-        if (true) {
-            (void)snprintf(label, sizeof label, "layers.%u.mlp_sconv_w", i);
-            IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].mlp_sconv_w, IFN_WEIGHT_RAW);
-        }
-        if (true) {
-            (void)snprintf(label, sizeof label, "layers.%u.q_clip_scale", i);
-            IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].q_clip_scale, IFN_WEIGHT_RAW);
-        }
-        if (true) {
-            (void)snprintf(label, sizeof label, "layers.%u.rel_clip_scale", i);
-            IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].rel_clip_scale, IFN_WEIGHT_RAW);
-        }
-        if (true) {
-            (void)snprintf(label, sizeof label, "layers.%u.rel_logits_proj", i);
-            IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].rel_logits_proj, IFN_WEIGHT_RAW);
-        }
+        (void)snprintf(label, sizeof label, "layers.%u.attn_sconv_w", i);
+        IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].attn_sconv_w, IFN_WEIGHT_RAW);
+        (void)snprintf(label, sizeof label, "layers.%u.mlp_sconv_w", i);
+        IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].mlp_sconv_w, IFN_WEIGHT_RAW);
+        (void)snprintf(label, sizeof label, "layers.%u.q_clip_scale", i);
+        IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].q_clip_scale, IFN_WEIGHT_RAW);
+        (void)snprintf(label, sizeof label, "layers.%u.rel_clip_scale", i);
+        IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].rel_clip_scale, IFN_WEIGHT_RAW);
+        (void)snprintf(label, sizeof label, "layers.%u.rel_logits_proj", i);
+        IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].rel_logits_proj, IFN_WEIGHT_RAW);
         if (w->config.mode != 2) {
             (void)snprintf(label, sizeof label, "layers.%u.router_w", i);
             IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].router_w, IFN_WEIGHT_RAW);
@@ -5050,18 +5024,12 @@ ifn_status ifn_ar_bind(ifn_gpu_weights *w, ifn_ar_model *m) {
             (void)snprintf(label, sizeof label, "layers.%u.router_nvfp4", i);
             IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].router_nvfp4, IFN_WEIGHT_LINEAR);
         }
-        if (true) {
-            (void)snprintf(label, sizeof label, "layers.%u.router_bias", i);
-            IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].router_bias, IFN_WEIGHT_RAW);
-        }
-        if (true) {
-            (void)snprintf(label, sizeof label, "layers.%u.w13", i);
-            IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].w13, IFN_WEIGHT_EXPERT);
-        }
-        if (true) {
-            (void)snprintf(label, sizeof label, "layers.%u.w2", i);
-            IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].w2, IFN_WEIGHT_EXPERT);
-        }
+        (void)snprintf(label, sizeof label, "layers.%u.router_bias", i);
+        IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].router_bias, IFN_WEIGHT_RAW);
+        (void)snprintf(label, sizeof label, "layers.%u.w13", i);
+        IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].w13, IFN_WEIGHT_EXPERT);
+        (void)snprintf(label, sizeof label, "layers.%u.w2", i);
+        IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].w2, IFN_WEIGHT_EXPERT);
         if (i >= IFN_INKLING_LOOP_START && i < IFN_INKLING_LOOP_END)
             for (unsigned j = 0; j < 4; j++) {
                 if (w->config.mode == 2) {
@@ -5176,7 +5144,7 @@ static void *ifn_am_engine_layout_ifn_engine_layout_local_take(ifn_session *s, s
 void ifn_ar_layout(ifn_session *s, size_t groups) {
     s->offset = s->allocations = 0;
     ifn_ar_schedule(s->schedule);
-    for (unsigned i = 0; i < 48; i++) {
+    for (unsigned i = 0; i < IFN_INKLING_VISITS; i++) {
         bool global = s->schedule[i].global;
         size_t cap = global ? s->config.context_tokens : 1280;
         unsigned format = global ? s->config.kv_format : 0;
@@ -6290,18 +6258,21 @@ static void ifn_am_engine_runtime_ifn_engine_runtime_local_reset_device(ifn_sess
     if (s->status != IFN_OK)
         return;
     ifn_ar_check(s, ifn_cuda_memset_async(s->d_pos, 0, 4, s->stream), "reset position");
-    for (unsigned i = 0; i < 48 && s->status == IFN_OK; i++) {
-        ifn_ar_check(s, ifn_cuda_memset_async(s->k_ring[i], 0, 16 * 1024 * 4, s->stream),
+    for (unsigned i = 0; i < IFN_INKLING_VISITS && s->status == IFN_OK; i++) {
+        ifn_ar_check(s, ifn_cuda_memset_async(s->k_ring[i], 0, 16 * IFN_INKLING_KV * 4, s->stream),
                      "reset K ring");
-        ifn_ar_check(s, ifn_cuda_memset_async(s->v_ring[i], 0, 16 * 1024 * 4, s->stream),
+        ifn_ar_check(s, ifn_cuda_memset_async(s->v_ring[i], 0, 16 * IFN_INKLING_KV * 4, s->stream),
                      "reset V ring");
-        ifn_ar_check(s, ifn_cuda_memset_async(s->attn_ring[i], 0, 16 * 2304 * 4, s->stream),
-                     "reset attention ring");
-        ifn_ar_check(s, ifn_cuda_memset_async(s->mlp_ring[i], 0, 16 * 2304 * 4, s->stream),
-                     "reset MLP ring");
+        ifn_ar_check(
+            s, ifn_cuda_memset_async(s->attn_ring[i], 0, 16 * IFN_INKLING_HIDDEN * 4, s->stream),
+            "reset attention ring");
+        ifn_ar_check(
+            s, ifn_cuda_memset_async(s->mlp_ring[i], 0, 16 * IFN_INKLING_HIDDEN * 4, s->stream),
+            "reset MLP ring");
     }
     if (s->ds_f_ring) {
-        ifn_ar_check(s, ifn_cuda_memset_async(s->ds_f_ring, 0, 16 * 2304 * 4, s->stream),
+        ifn_ar_check(s,
+                     ifn_cuda_memset_async(s->ds_f_ring, 0, 16 * IFN_INKLING_HIDDEN * 4, s->stream),
                      "reset DSpark ring");
         ifn_ar_check(s, ifn_cuda_memset_async(s->d_draft_is_delta, 0, 4, s->stream),
                      "reset draft mode");

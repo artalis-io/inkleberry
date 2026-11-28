@@ -79,18 +79,21 @@ static void ifn_engine_runtime_local_reset_device(ifn_session *s) {
     if (s->status != IFN_OK)
         return;
     ifn_ar_check(s, ifn_cuda_memset_async(s->d_pos, 0, 4, s->stream), "reset position");
-    for (unsigned i = 0; i < 48 && s->status == IFN_OK; i++) {
-        ifn_ar_check(s, ifn_cuda_memset_async(s->k_ring[i], 0, 16 * 1024 * 4, s->stream),
+    for (unsigned i = 0; i < IFN_INKLING_VISITS && s->status == IFN_OK; i++) {
+        ifn_ar_check(s, ifn_cuda_memset_async(s->k_ring[i], 0, 16 * IFN_INKLING_KV * 4, s->stream),
                      "reset K ring");
-        ifn_ar_check(s, ifn_cuda_memset_async(s->v_ring[i], 0, 16 * 1024 * 4, s->stream),
+        ifn_ar_check(s, ifn_cuda_memset_async(s->v_ring[i], 0, 16 * IFN_INKLING_KV * 4, s->stream),
                      "reset V ring");
-        ifn_ar_check(s, ifn_cuda_memset_async(s->attn_ring[i], 0, 16 * 2304 * 4, s->stream),
-                     "reset attention ring");
-        ifn_ar_check(s, ifn_cuda_memset_async(s->mlp_ring[i], 0, 16 * 2304 * 4, s->stream),
-                     "reset MLP ring");
+        ifn_ar_check(
+            s, ifn_cuda_memset_async(s->attn_ring[i], 0, 16 * IFN_INKLING_HIDDEN * 4, s->stream),
+            "reset attention ring");
+        ifn_ar_check(
+            s, ifn_cuda_memset_async(s->mlp_ring[i], 0, 16 * IFN_INKLING_HIDDEN * 4, s->stream),
+            "reset MLP ring");
     }
     if (s->ds_f_ring) {
-        ifn_ar_check(s, ifn_cuda_memset_async(s->ds_f_ring, 0, 16 * 2304 * 4, s->stream),
+        ifn_ar_check(s,
+                     ifn_cuda_memset_async(s->ds_f_ring, 0, 16 * IFN_INKLING_HIDDEN * 4, s->stream),
                      "reset DSpark ring");
         ifn_ar_check(s, ifn_cuda_memset_async(s->d_draft_is_delta, 0, 4, s->stream),
                      "reset draft mode");

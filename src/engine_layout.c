@@ -22,7 +22,7 @@ static void *ifn_engine_layout_local_take(ifn_session *s, size_t count, size_t w
 void ifn_ar_layout(ifn_session *s, size_t groups) {
     s->offset = s->allocations = 0;
     ifn_ar_schedule(s->schedule);
-    for (unsigned i = 0; i < 48; i++) {
+    for (unsigned i = 0; i < IFN_INKLING_VISITS; i++) {
         bool global = s->schedule[i].global;
         size_t cap = global ? s->config.context_tokens : 1280;
         unsigned format = global ? s->config.kv_format : 0;
