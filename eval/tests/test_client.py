@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from run import jobs
@@ -65,6 +66,25 @@ class Client(unittest.TestCase):
         self.assertNotIn('-Isrc',make);self.assertIn('$(PREFIX)/include',make)
         package=json.loads((ROOT/'config/package.json').read_text())
         self.assertFalse(any(p.startswith('eval/') for p in package['source_files']))
+
+    def test_make_rebuilds_for_sdk_flags_headers_and_provider(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); sdk=root/'sdk'; shutil.copytree(self.prefix,sdk)
+            def build(prefix=sdk, flags='-O2'):
+                p=subprocess.run(['make','-C',str(ROOT/'eval'),'PREFIX='+str(prefix),
+                                  'BUILD='+str(root/'build'),'CFLAGS='+flags],capture_output=True,text=True)
+                self.assertEqual(p.returncode,0,p.stderr)
+                return '-std=c11' in p.stdout
+            self.assertTrue(build()); self.assertTrue(build())
+            self.assertTrue(build(flags='-O0')); self.assertTrue(build(flags='-O0'))
+            for path in (sdk/'include/ifn_infer.h',sdk/'lib/libinkleberry_backend.a'):
+                time.sleep(0.02); path.touch()
+                self.assertTrue(build(flags='-O0'),str(path)); self.assertTrue(build(flags='-O0'))
+            other=root/'other-sdk'; shutil.copytree(sdk,other)
+            self.assertTrue(build(prefix=other,flags='-O0'))
+            p=subprocess.run(['make','-C',str(ROOT/'eval'),'PREFIX='+str(root/'missing'),
+                              'BUILD='+str(root/'build')],capture_output=True)
+            self.assertNotEqual(p.returncode,0)
 
 
 if __name__=='__main__':unittest.main()
