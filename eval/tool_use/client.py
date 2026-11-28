@@ -11,7 +11,11 @@ import time
 class Client:
     def __init__(self, worker, model, stderr):
         self.process = subprocess.Popen([str(worker), str(model)], stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE, stderr=stderr, start_new_session=True, bufsize=0)
+            stdout=subprocess.PIPE, stderr=stderr, bufsize=0)
+        # Keep the worker inside the outer qualification supervisor's group.
+        # This native token worker never spawns subprocesses; local abort owns
+        # its direct PID, while hard runner timeouts kill the complete group.
+        os.set_blocking(self.process.stdin.fileno(), False)
         self.buffer = b''
         self.selector = selectors.DefaultSelector()
         self.selector.register(self.process.stdout, selectors.EVENT_READ)
@@ -39,16 +43,28 @@ class Client:
         line, self.buffer = self.buffer.split(b'\n', 1)
         return json.loads(line)
 
-    def call(self, frame):
+    def call(self, frame, timeout=90):
         if self.closed:
             raise ValueError('Worker closed')
+        deadline = time.monotonic() + timeout
         remaining = memoryview(frame)
-        while remaining:
-            sent = self.process.stdin.write(remaining)
-            if not sent:
-                raise RuntimeError('Tool worker input closed')
-            remaining = remaining[sent:]
-        return self.read()
+        with selectors.DefaultSelector() as writer:
+            writer.register(self.process.stdin, selectors.EVENT_WRITE)
+            while remaining:
+                available = deadline - time.monotonic()
+                if available <= 0 or not writer.select(available):
+                    raise TimeoutError('Tool worker input timed out')
+                try:
+                    sent = os.write(self.process.stdin.fileno(), remaining[:65536])
+                except BlockingIOError:
+                    continue
+                if not sent:
+                    raise RuntimeError('Tool worker input closed')
+                remaining = remaining[sent:]
+        available = deadline - time.monotonic()
+        if available <= 0:
+            raise TimeoutError('Tool worker response timed out')
+        return self.read(available)
 
     def encode(self, text, special=False):
         data = text.encode('utf-8')
@@ -88,13 +104,13 @@ class Client:
     def abort(self):
         if self.process.poll() is None:
             try:
-                os.killpg(self.process.pid, signal.SIGTERM)
+                self.process.terminate()
             except ProcessLookupError:
                 pass
             try:
                 self.process.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                os.killpg(self.process.pid, signal.SIGKILL); self.process.wait(timeout=5)
+                self.process.kill(); self.process.wait(timeout=5)
         self.closed = True
         self.selector.close()
         self.process.stdin.close(); self.process.stdout.close()

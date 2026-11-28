@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "kind": "evaluation-hardening-regression",
+  "date": "2026-11-28",
+  "harness_revision": "121c527bd36f493f9508fa1d560998fe52f10fc4",
+  "fixed": [
+    "Worker remains in supervisor group; bounded pipe writes and reads",
+    "Complete validated case inventory before worker creation",
+    "Frozen case snapshot and post-run source/model/artifact verification",
+    "Range-checked wire numbers before conversion",
+    "Explicit small-consumer rebuild honors SDK and flags"
+  ],
+  "tests": {
+    "macos_tool_use": 23,
+    "macos_assessment": 23,
+    "linux_tool_use": 23,
+    "RTX_cases_passed": 6,
+    "RTX_cases_total": 6,
+    "generation_requests": 24,
+    "safety_checks": [
+      {
+        "check": "pre-run-cancel",
+        "passed": true
+      },
+      {
+        "check": "decode-cancel",
+        "passed": true
+      },
+      {
+        "check": "interleaved-scope-and-probe-isolation",
+        "passed": true
+      }
+    ],
+    "linux_ASan_UBSan_transport_adversaries": 5,
+    "macos_sanitizer": "Not qualified: sanitized worker timed out before output; independent sanitized hello-world probe also timed out. Linux ASan/UBSan adversaries passed."
+  },
+  "manifest": {
+    "kind": "tool-use-regression-not-held-out",
+    "gpu": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+    "engine_revision": "deda2a018caf8a1d4634fb8d2375a4a2a7940c6b",
+    "source_association": "Operator-attested source; actual installed artifacts separately hashed.",
+    "worker_sha256": "0e69e3d6374fcb10fb9719e9768a4687872db87108063bd746984ef2bfc51c43",
+    "provider_sha256": "6d6aa4a332ffae02a8b6090367ae5a9c6275e939bbb4ebdb1d2ec0081af8e17c",
+    "model_sha256": {
+      "tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+      "model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+      "mtp.safetensors": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2"
+    },
+    "suite_sha256": {
+      "DESIGN.md": "7e98e1322ca89f14e13f9ce51228525f90f5b20f23679b6799876bb8d21f3b4a",
+      "worker.c": "34d0c52f975ea9d7d33c5027c565ae01e05997e67b26e56cafa699bce088dc16",
+      ".gitignore": "1f4d83df43c016782281ceeef13cee5ae1232d2735a4ca8a42fe078b089e046c",
+      "Makefile": "513ac8438931595ba9ccbed8a2c7ffae0423f2d0431bdac4e337101f083f9caa",
+      "README.md": "4106a85ddc324a8e0a6cbf4bffcbf1b87331f9b7b00787800e9161d29839cfa7",
+      "client.py": "d65cb45a8127c6c4b6453c096a412f28f3ff245a6c1f827bc9b8cbc3d2c52404",
+      "protocol.py": "ca704301c87ea89c68e0a2ad57ea4ea2404c5845a20728d87f8ecd229470515e",
+      "run.py": "bae49f61cea21109a0410910278e422ffd1dc5e51ce56dd67bdcb3e2226c1692",
+      "AGENTS.md": "c1e2cf243fbe83c95758f4ebe5be5ef736a25d6c2bf0c3405b04cedcfea96b8e",
+      "cases.json": "bec70830ee5edca2fd631f215e249180784dc3e2b801d023ea71493e11b653ad",
+      "records/rtx-2026-11-28.json": "8ef9a2ce8075040675744efb8a3b7fa512ff90c796356e8b0e6cca3da2544e4c",
+      "tests/fixture.c": "bfee5669e2200a007585e76c1b9be78b300645b06f778ab483365c0422f7b7f3",
+      "tests/test_protocol.py": "c6064d3676b12be0021568e897069aed362cf6b233c2058c389218b9592435eb",
+      "tests/test_worker.py": "860d951de84210beb67d9bca5e23a412b522b68476f5f33f378a65e6fcc06287",
+      "tests/test_admission.py": "c885acf2c4d26296aef4cefeea798c9df2b7e5e15e45017bba3561f7415b6f3e"
+    },
+    "profile": {
+      "weight": "nvfp4-mtp",
+      "execution": "fp8-graph",
+      "context": 32768,
+      "output": 2048,
+      "temperature": 0,
+      "top_p": 0.95,
+      "top_k": 0,
+      "seed": 42,
+      "draft_tokens": 7,
+      "adaptive": true,
+      "prompt_lookup": true,
+      "threshold": 0.8,
+      "thinking_effort_requested": 0,
+      "history": "exact raw turns; optional model reasoning retained as non-executable data"
+    }
+  },
+  "source_archive_sha256": "76c90a80c3f93db268fc3b3696ab5f7e741f39716515c609805d01e63f12c281",
+  "artifacts": {
+    "report.json": "5c6ee71f393e744e4b7be7f7e11e6250c86d9d21b97ba7e75cd61ac7ebd6c23f",
+    "turns.jsonl": "961c826a64392da86c91bd77c9778a6d0c2bef1218af9047a0c38a045aaad708",
+    "manifest.json": "908831c55df7fc474bf9f667a481c7a7eb4b51b583fb5ecfabb967e7b5eb2db2",
+    "frozen-cases.json": "bec70830ee5edca2fd631f215e249180784dc3e2b801d023ea71493e11b653ad",
+    "worker.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "engine_changed": false,
+  "kernels_changed": false,
+  "numerical_defaults_changed": false,
+  "GB10_run": false,
+  "external_evidence": "/Users/mark/artalis.io/data/inkleberry-eval-hardening-2026-11-28",
+  "notes": "Model/worker/provider/suite hashes verified by the hardened runner before success. Cases/scorers and earlier recorded results are unchanged. Both RTX GPUs returned to idle baselines; no native test worker remained. CPU-only archive extraction initially lacked public test headers/package metadata; added the same-commit support archive and all Linux tests then passed."
+}

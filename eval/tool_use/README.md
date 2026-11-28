@@ -41,6 +41,8 @@ The SDK contains `include/ifn*.h`, `lib/libinkleberry.a` and
 `lib/libinkleberry_backend.so.1`. Use the engine's existing source build/install
 commands to obtain it. Native runtime requires its usual CUDA libraries; no
 system installation, service stop or driver change is performed by this suite.
+An explicit consumer build always recompiles this small worker, honoring current
+SDK headers/libraries and compiler/linker flags even on coarse-timestamp filesystems.
 Source revision is operator-attested; actual worker/provider/model bytes are
 separately hashed. Evidence directories must be new and outside the repository.
 
@@ -50,6 +52,14 @@ cache reuse violations, failed recovery or incomplete execution exit nonzero and
 cannot qualify. Raw turns, tool decisions, output and hashes remain external.
 The runner owns and reaps its worker on cancellation/error; it does not restart
 the worker to conceal a failing request.
+
+The native worker remains in the outer supervisor's process group, so forced
+runner timeouts also terminate the worker. Both pipe writes and reads are bounded
+by a command deadline. Cases must contain the complete, unique six-case inventory
+with required multi-call and scope coverage; they are validated/frozen before
+model loading and saved as `frozen-cases.json`. Source, case, model and executable
+hashes are verified again before publishing success. Editing inputs during a run
+invalidates it. Numeric wire fields are range-checked before conversion/narrowing.
 
 ## Contract exercised
 

@@ -48,11 +48,57 @@ static void ifn_tool_ids(const int32_t *ids, size_t count) {
     putchar(']');
 }
 
-static int ifn_tool_read_ids(int32_t *ids, unsigned count) {
-    for (unsigned i = 0; i < count; i++)
-        if (scanf("%" SCNd32, ids + i) != 1 || ids[i] < 0 || ids[i] >= 200058)
+/* Check the next decimal digit before multiplication or narrowing. */
+static int ifn_tool_digit(uint32_t *value, unsigned digit, uint32_t limit) {
+    if (*value > limit / 10 || (*value == limit / 10 && digit > limit % 10))
+        return 0;
+    *value = *value * 10 + digit;
+    return 1;
+}
+
+static int ifn_tool_header(const char *line, char command, const int *minimum, const int *maximum,
+                           int *values, unsigned count) {
+    if (line[0] != command || line[1] != ' ')
+        return 0;
+    const char *p = line + 2;
+    for (unsigned i = 0; i < count; i++) {
+        int negative = *p == '-';
+        if (negative) {
+            if (minimum[i] >= 0)
+                return 0;
+            p++;
+        }
+        uint32_t value = 0, limit = negative ? (uint32_t)-minimum[i] : (uint32_t)maximum[i];
+        if (*p < '0' || *p > '9')
             return 0;
-    return getchar() == '\n';
+        do {
+            if (!ifn_tool_digit(&value, (unsigned)(*p - '0'), limit))
+                return 0;
+            p++;
+        } while (*p >= '0' && *p <= '9');
+        values[i] = negative ? -(int)value : (int)value;
+        if (values[i] < minimum[i] || *p++ != (i + 1 == count ? '\n' : ' '))
+            return 0;
+    }
+    return !*p;
+}
+
+static int ifn_tool_read_ids(int32_t *ids, unsigned count) {
+    for (unsigned i = 0; i < count; i++) {
+        uint32_t value = 0;
+        int c = getchar();
+        if (c < '0' || c > '9')
+            return 0;
+        do {
+            if (!ifn_tool_digit(&value, (unsigned)(c - '0'), 200057))
+                return 0;
+            c = getchar();
+        } while (c >= '0' && c <= '9');
+        if (c != (i + 1 == count ? '\n' : ' '))
+            return 0;
+        ids[i] = (int32_t)value;
+    }
+    return 1;
 }
 
 int main(int argc, char **argv) {
@@ -117,8 +163,10 @@ int main(int argc, char **argv) {
             break;
         unsigned count, special, scope_bytes;
         int cancel_after;
-        char extra;
-        if (sscanf(line, "E %u %u %c", &special, &count, &extra) == 2) {
+        int values[3];
+        if (ifn_tool_header(line, 'E', (int[]){0, 0}, (int[]){1, 131072}, values, 2)) {
+            special = (unsigned)values[0];
+            count = (unsigned)values[1];
             if (special > 1 || count > 131072 || fread(payload, 1, count, stdin) != count ||
                 getchar() != '\n') {
                 status = IFN_INVALID_ARGUMENT;
@@ -130,7 +178,8 @@ int main(int argc, char **argv) {
             fputs("{\"ids\":", stdout);
             ifn_tool_ids(ids, needed);
             puts("}");
-        } else if (sscanf(line, "D %u %c", &count, &extra) == 1) {
+        } else if (ifn_tool_header(line, 'D', (int[]){1}, (int[]){IFN_TOOL_CONTEXT}, values, 1)) {
+            count = (unsigned)values[0];
             if (!count || count > IFN_TOOL_CONTEXT || !ifn_tool_read_ids(ids, count)) {
                 status = IFN_INVALID_ARGUMENT;
                 goto done;
@@ -148,8 +197,12 @@ int main(int argc, char **argv) {
                     printf("%02x", ((const unsigned char *)bytes)[j]);
             }
             puts("\"}");
-        } else if (sscanf(line, "G %u %d %u %c", &count, &cancel_after, &scope_bytes, &extra) ==
-                   3) {
+        } else if (ifn_tool_header(line, 'G', (int[]){1, -1, 0},
+                                   (int[]){IFN_TOOL_CONTEXT - IFN_TOOL_OUTPUT, IFN_TOOL_OUTPUT, 64},
+                                   values, 3)) {
+            count = (unsigned)values[0];
+            cancel_after = values[1];
+            scope_bytes = (unsigned)values[2];
             if (!count || count > IFN_TOOL_CONTEXT - IFN_TOOL_OUTPUT || cancel_after < -1 ||
                 cancel_after > (int)IFN_TOOL_OUTPUT || scope_bytes > 64 ||
                 !ifn_tool_read_ids(ids, count) ||
