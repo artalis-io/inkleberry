@@ -86,3 +86,19 @@ OpenAI endpoint or GB10 execution was tested.
 
 The independent workflow `eval-tool-use.yml` runs CPU/mock tests only. Normal
 engine builds and release packages exclude all evaluation code.
+
+[Machine-readable final evidence](records/rtx-2026-11-28.json) records the
+committed suite revision, artifact/model hashes, case outcomes and safety checks.
+The final committed suite repeated the successful 6/6 run: 24 generation requests,
+eight tool executions, nine identical recovery probes, seven same-scope cache
+hits and 17 scope changes with zero reused tokens. All six initial prompts matched
+the official checkpoint template token-for-token in an independent offline CPU
+check. That check is not a dependency of the suite. Fifteen separate CPU/mock
+tests pass; the existing 22 evaluation tests still pass independently.
+
+Full source archives, commands, both successful runs, the original failed probe
+and raw receipts are preserved outside Git at
+`/Users/mark/artalis.io/data/inkleberry-tool-use-2026-11-28/` and
+`/data/scratch/inkleberry-tool-use-2026-11-28/` on core. Model/provider/worker/suite
+hashes were verified after the final run, and both GPUs returned to their idle
+preflight memory usage. Existing services and both Sparks were untouched.
