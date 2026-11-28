@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "date": "2026-11-28",
+  "kind": "post-assessment-diagnostic-not-held-out",
+  "original_score": "81/100 unchanged",
+  "runs": {
+    "original-production": {
+      "total": 20,
+      "passed": 1,
+      "failed_cohort_passed": 0,
+      "receipts_sha256": "eba60832100eb2af116dcdbb1a095ce87f28269be17f19657213aaed43bdede5"
+    },
+    "reference-bf16": {
+      "total": 20,
+      "passed": 1,
+      "failed_cohort_passed": 0,
+      "receipts_sha256": "ede050dd96fb2a3481e3f816d032615306caae2871890dc110620766fc75e203"
+    },
+    "source-bf16-ar": {
+      "total": 20,
+      "passed": 1,
+      "failed_cohort_passed": 0,
+      "receipts_sha256": "2f345a962339278ab7addf1091f054086880b598b08657a2769aaffce6712a7f"
+    },
+    "production-ar": {
+      "total": 20,
+      "passed": 1,
+      "failed_cohort_passed": 0,
+      "receipts_sha256": "c5847bfd41b407c9d5477f173d19f94d4c08fb09992745d206b812940573b9a3"
+    }
+  },
+  "preflight": {
+    "kind": "post-assessment-diagnostic",
+    "reference_revision": "b62646bbda836d467060b7e3d64028202079b77d",
+    "original_report_sha256": "cfbc8e8f4d417175407f79ffa95ff9c4aeb715701e319ea4b1ce03ebad7513ab",
+    "original_manifest_sha256": "5db824d6d3c3415eac308d933ec9b19b91b8cd4100f97b3320198232aa5b7be9",
+    "tasks_sha256": "03836c675df2cd177960e55b3981da8a9ff21da0e0bb9fec7f96175321f88db3",
+    "script_sha256": "927c9a487c34203940be812d3a0e57c6a03069ec30a148e465ec1fd8915054a0",
+    "provider_sha256": "6d6aa4a332ffae02a8b6090367ae5a9c6275e939bbb4ebdb1d2ec0081af8e17c",
+    "model_sha256": {
+      "tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+      "model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+      "mtp.safetensors": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2"
+    },
+    "note": "19 observed failures plus one positive control. No held-out claim, original score unchanged. Native exact retains packed experts; reference officially dequantizes experts to BF16."
+  },
+  "verification": {
+    "original_assessment_unchanged": true,
+    "model_hashes_verified_after": true,
+    "provider_hash_unchanged": true,
+    "reserve_hash_unchanged": true,
+    "reserve_evaluated": false,
+    "native_receipt_contracts_verified": true,
+    "reference_source_clean_after": true,
+    "reference_checkpoint_loading_complete": true,
+    "loading_serialization_note": "Executed collector serialized empty sets as literal set(); in-memory loading check and explicit verification confirm emptiness. Original artifact preserved.",
+    "reference_runtime": {
+      "torch": "2.13.0+cu130",
+      "transformers": "5.25.0.dev0",
+      "max_allocated_bytes": 52933700608,
+      "eos": 200006,
+      "greedy": true,
+      "thinking": false
+    },
+    "artifact_sha256": {
+      "preflight.json": "bedd3c48f90c07ef1f3747cf7d12103dfebd8ac96d73ee724cea6b2a041622a3",
+      "comparison.json": "00424054b401bd13f00d3a1d1d70bc5420fede12e25d8e95e517299388c2e2db",
+      "prompts.jobs": "a97620ae9e824989ca8ba4e5bc59ab7b26a66664ede96a347600ba2e15d1eaa8",
+      "reference-loading.json": "67891c38561969682aed54c0421c38838267d9f2b2b75ff87cabafd1aca72613",
+      "tasks.json": "03836c675df2cd177960e55b3981da8a9ff21da0e0bb9fec7f96175321f88db3",
+      "prompt-tokens": "b2b6d5dcb3ee56f6f1922b186eda9c8d079864f5e5a2ecc97800ff7115528f3d",
+      "reference.jsonl": "ede050dd96fb2a3481e3f816d032615306caae2871890dc110620766fc75e203",
+      "reference-runtime.json": "ad2fafe521eb277a4f0cade7b7dbf8e2e6c005925be2712164df80896dd74d71",
+      "source-bf16-ar/stderr.log": "ba1eabb70fa0ac1be2e47ffd38172bf8821c94cc00728b05f3cc4c46a2a92f5d",
+      "source-bf16-ar/profile.json": "16ff0b047dc058e3f93f01323da0a6270e71bec66cdc6b33cf5e816ccc0d9c11",
+      "source-bf16-ar/receipts.jsonl": "2f345a962339278ab7addf1091f054086880b598b08657a2769aaffce6712a7f",
+      "source-bf16-ar/profile.h": "b11332d8d9c51a2b6d0f1a2a104e2d9792c41ab0330a7a155fe607dce0a4fc06",
+      "source-bf16-ar/client": "e99939f068d2d5d6254383ff1c38a5889273a3aa5f465a44734e5ef327d9ad21",
+      "production-ar/stderr.log": "ba1eabb70fa0ac1be2e47ffd38172bf8821c94cc00728b05f3cc4c46a2a92f5d",
+      "production-ar/profile.json": "643ca75901142f092f7c1f83ecc6e4c2332ff519f4c047c141cd248cd06eec09",
+      "production-ar/receipts.jsonl": "c5847bfd41b407c9d5477f173d19f94d4c08fb09992745d206b812940573b9a3",
+      "production-ar/profile.h": "2f970821138f0bd503a53498f057c95fe27e8a3b0e382e59e28e8e0d0eb4ddc3",
+      "production-ar/client": "21dff67f66e9e893d92972cfd514a710bf0dfe8accdb1db7bea20ff48678e1e4"
+    },
+    "source_sha256": {
+      "eval/diagnostics/arithmetic_reference.py": "927c9a487c34203940be812d3a0e57c6a03069ec30a148e465ec1fd8915054a0",
+      "eval/diagnostics/prompt_tokens.c": "c1107e66e8e4810137418a241bf1f5d1002d290586bac6cf91881f3f3f498acf"
+    },
+    "gpu_after": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05, 2 MiB, 0 %\nGPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a, 26 MiB, 0 %\n"
+  },
+  "commands_sha256": "9fe74914cb8cc9d07fc8a6cf5795f2a0b977db3eb842b15c4de16d14c5bc7d6d",
+  "interpretation": "All four paths pass the same one control and fail the same 19 observed arithmetic cases. Poor task accuracy reproduces in the independent supported Transformers implementation using the original checkpoint. Disabling speculation and using native source-weight linears/BF16 eager does not recover these cases. This does not prove full numerical equivalence or eliminate every engine defect. Native packed experts and officially dequantized reference experts differ. Thinking disabled in all runs.",
+  "external_evidence": "/Users/mark/artalis.io/data/inkleberry-arithmetic-diagnostic-2026-11-28",
+  "tests": "22 CPU/mock tests passed; installed public chat token exporter compiled and matched all 20 reference prompts; all 60 new GPU diagnostic requests completed. clang-format 18 dry run and git diff --check passed. GB10 not run.",
+  "maintained_tooling_note": "After execution, loading-report serialization was hardened to encode empty sets as JSON arrays, and native report parsing reuses existing receipt contract validation. Executed source and original artifacts remain preserved externally with hashes; no numerical code, profile, scorer or original assessment changed."
+}
