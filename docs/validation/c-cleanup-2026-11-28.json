@@ -1,0 +1,173 @@
+{
+  "version": 1,
+  "kind": "C-cleanup-regression-not-new-model-quality",
+  "date": "2026-11-28",
+  "verification": {
+    "baseline_revision": "b298a29cec537abfd610ea07b7a9ae900c9102df",
+    "candidate_revision": "777ab64839a0e57b20b6c8c923e61cfcd93ee8b7",
+    "model_hashes_verified_after": true,
+    "modified_C_objects_identical": true,
+    "device_functions_identical": 423,
+    "summary": {
+      "native": {
+        "groups": 28,
+        "quality_equal": true,
+        "performance_passed": true,
+        "worst_latency_ratio": 1.0432101830696063,
+        "worst_decode_ratio": 0.9838562350078187
+      },
+      "facade": {
+        "groups": 28,
+        "quality_equal": true,
+        "performance_passed": true,
+        "worst_latency_ratio": 1.0187170090108417,
+        "worst_decode_ratio": 0.9861634748262972
+      }
+    },
+    "artifact_sha256": {
+      "baseline-native.jsonl": "e238417962747e733ada87ba5808f23e25bf0ed1c6a1e9e44b8d558f1259e267",
+      "candidate-native.jsonl": "d8350860945448243f98348c4f655c60da0ff39ab3d275a997f7d2cdbe09e5ca",
+      "device-code.json": "e29b3dc2fb1c1f22c4892409e1633a115d9344ac5d6134ebf0e0d29fc05e8121",
+      "facade-comparison.json": "af207fc1d2421eb6d365baf5bc4679cfef0275c44d7db9aebf7f85e6dc4fc3ce",
+      "native-comparison.json": "c851195cc71e32f6843965eb9cd61b7b2cc666c91f19fcb592f21398f0ac1f20",
+      "benchmark-manifest.json": "948b3267fd525f215a032af54d52c2fdaaf252f8761ae237bcd88dab7989cd71",
+      "candidate.tar": "f473adde16675bf62c706d890e29fae5ee5ca6fcd93caaa98874cc9c0b63d80d",
+      "build-commands.json": "242d3b3991fa9b001e66073c194e51ffc1dcb8cf35a5485dd8a07cb28c7b70ea",
+      "baseline.tar": "72f47df73bc17b1e05ba2d3ad785b475811e0b457ec42348119cd46ac6d3d8e2",
+      "candidate-facade.jsonl": "15890aaf661e4b98d054a80edd3702fbf81b84b59af1fa84492fb9e8c53e47df",
+      "baseline-facade.jsonl": "66c0ff61032817dec32863915e0f7c3e0fa4c13da0d35a2d93cef6079a067d21"
+    },
+    "gpu_after": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 2 MiB, 0 %\nGPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 26 MiB, 0 %\n"
+  },
+  "benchmark_manifest": {
+    "model_sha256": {
+      "tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+      "model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+      "mtp.safetensors": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2"
+    },
+    "archives": {
+      "baseline": "72f47df73bc17b1e05ba2d3ad785b475811e0b457ec42348119cd46ac6d3d8e2",
+      "candidate": "f473adde16675bf62c706d890e29fae5ee5ca6fcd93caaa98874cc9c0b63d80d"
+    },
+    "objects": {
+      "engine_bind": {
+        "baseline": "0acdd57976575718e22e10ddef555e878e47e2bbf7531c96bdb527e128ffcc61",
+        "candidate": "0acdd57976575718e22e10ddef555e878e47e2bbf7531c96bdb527e128ffcc61"
+      },
+      "engine_layout": {
+        "baseline": "5a1bf5f89d7c5e346bac55ef28b762e2a5b08c8bdfd76c9d1afba1a053a6d416",
+        "candidate": "5a1bf5f89d7c5e346bac55ef28b762e2a5b08c8bdfd76c9d1afba1a053a6d416"
+      },
+      "engine_runtime": {
+        "baseline": "1b1d2af432394b22b1294119f88539a28505d07129ce83af2111436d0f9d6d80",
+        "candidate": "1b1d2af432394b22b1294119f88539a28505d07129ce83af2111436d0f9d6d80"
+      }
+    },
+    "binaries": {
+      "baseline/native-benchmark": "0d9c1846c99de0850977127b87561d7769b4ce4f8c590a82ee0eee2e4e2ee1f0",
+      "baseline/facade-benchmark": "b4e5554313ecd9e52f0f33a4b7544a94d7dcf574041de9614c100b6cf9792a6c",
+      "candidate/native-benchmark": "cff5a8c37f2e7f4fb4d4435b75fc2aa399b5fb5c24c74a3b6dbe668a12683122",
+      "candidate/facade-benchmark": "65674059c5d732e95396e2e67e7372803adb72d2ae7848efcfe355ad3e5858df"
+    },
+    "commands": [
+      [
+        "python3",
+        "/data/scratch/inkleberry-cleanup-2026-11-28/baseline/tools/run_cuda_smoke.py",
+        "/usr/local/cuda/lib64",
+        "/data/scratch/inkleberry-cleanup-2026-11-28/baseline/.build/native-benchmark",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0"
+      ],
+      [
+        "python3",
+        "/data/scratch/inkleberry-cleanup-2026-11-28/baseline/tools/run_cuda_smoke.py",
+        "/usr/local/cuda/lib64",
+        "/data/scratch/inkleberry-cleanup-2026-11-28/baseline/.build/facade-benchmark",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0"
+      ],
+      [
+        "python3",
+        "/data/scratch/inkleberry-cleanup-2026-11-28/candidate/tools/run_cuda_smoke.py",
+        "/usr/local/cuda/lib64",
+        "/data/scratch/inkleberry-cleanup-2026-11-28/candidate/.build/native-benchmark",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0"
+      ],
+      [
+        "python3",
+        "/data/scratch/inkleberry-cleanup-2026-11-28/candidate/tools/run_cuda_smoke.py",
+        "/usr/local/cuda/lib64",
+        "/data/scratch/inkleberry-cleanup-2026-11-28/candidate/.build/facade-benchmark",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0"
+      ]
+    ]
+  },
+  "device_code": {
+    "kernels_gemv.cuda.o": {
+      "functions": 235,
+      "instruction_words": 227680,
+      "identical": true
+    },
+    "kernels_inkling.cuda.o": {
+      "functions": 123,
+      "instruction_words": 265280,
+      "identical": true
+    },
+    "kernels_dspark.cuda.o": {
+      "functions": 25,
+      "instruction_words": 32624,
+      "identical": true
+    },
+    "checked-prefill.cuda.o": {
+      "functions": 28,
+      "instruction_words": 61840,
+      "identical": true
+    },
+    "checked-weights.cuda.o": {
+      "functions": 12,
+      "instruction_words": 4992,
+      "identical": true
+    }
+  },
+  "toolchain": {
+    "cc": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0\nCopyright (C) 2023 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+    "cxx": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0\nCopyright (C) 2023 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+    "cuda": "nvcc: NVIDIA (R) Cuda compiler driver\nCopyright (c) 2005-2026 NVIDIA Corporation\nBuilt on Mon_Oct_12_19:25:48_PDT_2026\nCuda compilation tools, release 13.5, V13.5.37\nBuild cuda_13.5.r13.5/compiler.39125733_0",
+    "platform": "Linux 7.2.15-76070215-generic x86_64",
+    "build_config": "cc g++ ar -Iinclude -Isrc -D_FILE_OFFSET_BITS=64 -D_FORTIFY_SOURCE=3 -O2 -fstack-protector-strong -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Wformat=2 -Werror -Wl,-z,relro,-z,now,-z,noexecstack\n/usr/local/cuda -O3 --use_fast_math -std=c++20 -gencode arch=compute_120a,code=sm_120a --expt-relaxed-constexpr -Icuda -DIFN_CUDA_TARGET_SM=120 -DIFN_CUDA_ENABLE_EXPERIMENTAL_AMPERE=0 -Xcompiler=-fPIC,-fvisibility=hidden -std=c++11 -Wall -Wextra -Werror -L/usr/local/cuda/lib64 -lcudart -lcublas -L/usr/local/cuda/lib64/stubs -lcuda -lstdc++ -lm -lpthread  -shared -Wl,-soname,libinkleberry_backend.so.1 -Wl,--version-script=src/infer.exports -Wl,-z,defs 0.2.0-dev 1 -fPIE -pie\n"
+  },
+  "generations": {
+    "total": 672,
+    "warmup": 112,
+    "measured": 560,
+    "groups_per_surface": 28,
+    "measured_repetitions": 5
+  },
+  "checks": {
+    "host_and_installed_consumers": "passed",
+    "clang_format_18": "passed",
+    "audit_check": "passed",
+    "reference_free_and_extracted_packages": "passed",
+    "linux_ASan_UBSan": "passed",
+    "modular_and_amalgamated_fuzz": "passed",
+    "fuzz_run_counts": [
+      3000,
+      3000,
+      3000,
+      3000,
+      3000,
+      3000,
+      3000
+    ]
+  },
+  "log_sha256": {
+    "lint.log": "9c8aacfd3308f96daeb686a6001df0ffaa46e2173dacf6bbbfac3bc19700a461",
+    "packages.log": "1447d3073f15d73a5d4c26d174852fc6c751f4ae4178c48d278b915975043b9c",
+    "candidate-build.log": "782b0509738b922f3d8bd6fcc769ad54aad10704a4b00cb537527d31080f481a",
+    "baseline-build.log": "782b0509738b922f3d8bd6fcc769ad54aad10704a4b00cb537527d31080f481a",
+    "audit.log": "54e70f0d247c2d5fefaff010400baeab01549101bab11c6c92d56904b0254f1f",
+    "cpu-sanitize.log": "0d5037af3c74129179b8eee5bf3a27ab2a2bf337e89313ccdd63819c2928ec14",
+    "host-check.log": "8c86f84f54285bdeb3c29ea370138618185b67f5c94e8e8879ce784ac4e489b2",
+    "cpu-fuzz.log": "66ea3724f407561d033897257ecea412b5316e22c99488059d3b49d2fcf5234c"
+  },
+  "scope": "Removed 16 unconditional wrappers; named existing visit/KV/hidden dimensions; optional evaluation C formatting. APIs, kernel source, arithmetic order, goldens and numerical defaults unchanged. GB10 and Windows GPU execution not run. Serving document is proposed design only.",
+  "external_evidence": "/Users/mark/artalis.io/data/inkleberry-cleanup-2026-11-28"
+}
