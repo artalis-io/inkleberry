@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "status": "frozen-before-first-assessment-execution",
+  "utc": "2026-11-28T15:13:21.897765+00:00",
+  "harness_source_revision": "15ea1a96ce4e1e5d2c25dc0b2b3d48550f343b91",
+  "engine_build_source_revision": "deda2a018caf8a1d4634fb8d2375a4a2a7940c6b",
+  "profile_sha256": "cc0c7e3b8c585278f92214187a9f660d26fe76b624afbab90a29deec104d8961",
+  "corpus": {
+    "version": 1,
+    "seed_sha256": "d4043dad40ee856db31d93119f873a9e34917d3bd3c6279cbd8807cb958fc9b9",
+    "generator_sha256": "fbdb81b072c0742595058a37c83622fa626795a1f74d4d88bf1c3b747ef22e63",
+    "python": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+    "splits": {
+      "assessment": {
+        "file": "assessment.jsonl",
+        "count": 100,
+        "sha256": "1bdd1876b5e3e8c06c8e2c6aaf34d6f696821a78337b65cc63c0ded904e04df5"
+      },
+      "reserve": {
+        "file": "reserve.jsonl",
+        "count": 25,
+        "sha256": "be26810939051b6492f244613fb0b9f123335418b4d70797bb327b97dcd3881c"
+      }
+    }
+  },
+  "sandbox_base": "python@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64",
+  "sandbox_image_id": "sha256:179b6f6f2aca9f0dd2709890c4a1de9d7b1ff73d9e0c011ba89be62e9c150161",
+  "preflight": {
+    "source_archive_sha256": "a320068f2e8114546ecf6a7e85ba415a4552a53c599d3f7129d82d680d092ebe",
+    "client_sha256": "d05daffc517ce4eec72978b4be4061d4c5b714884630bdd6e6fa3972a6cb9181",
+    "provider_sha256": "6d6aa4a332ffae02a8b6090367ae5a9c6275e939bbb4ebdb1d2ec0081af8e17c",
+    "model_sha256": {
+      "tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+      "model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+      "mtp.safetensors": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2"
+    },
+    "probe_receipts_sha256": "a610776479ef9725375ed904a8d253270da9823d7918cd1b3ea74b32a01672be",
+    "sdk_build_log_sha256": "a617ff39e8cec2a1fb50259b71c61ec7c67731dded5c677522b45bf13ad8c1dd",
+    "gpu": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 620.70.10, 2, 0\nGPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 620.70.10, 26, 0\n"
+  },
+  "scope": "100 assessment instances on RTX only; 25 reserve instances remain unevaluated. No prompts/answers/seed are published."
+}

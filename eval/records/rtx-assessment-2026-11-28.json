@@ -1,0 +1,730 @@
+{
+  "version": 1,
+  "date": "2026-11-28",
+  "result": {
+    "execution_complete": true,
+    "total": 100,
+    "passed": 81,
+    "all_tasks_passed": false,
+    "by_category": {
+      "arithmetic": {
+        "total": 20,
+        "passed": 1
+      },
+      "code": {
+        "total": 20,
+        "passed": 20
+      },
+      "instructions": {
+        "total": 20,
+        "passed": 20
+      },
+      "json": {
+        "total": 20,
+        "passed": 20
+      },
+      "retrieval": {
+        "total": 20,
+        "passed": 20
+      }
+    },
+    "cases": [
+      {
+        "id": "assessment-arithmetic-000-rDupgp8rr8",
+        "category": "arithmetic",
+        "passed": false,
+        "reason": "Incorrect integer answer or invalid format"
+      },
+      {
+        "id": "assessment-arithmetic-001-LUNZGCGjy4",
+        "category": "arithmetic",
+        "passed": false,
+        "reason": "Incorrect integer answer or invalid format"
+      },
+      {
+        "id": "assessment-arithmetic-002-h5TiUywvEb",
+        "category": "arithmetic",
+        "passed": false,
+        "reason": "Incorrect integer answer or invalid format"
+      },
+      {
+        "id": "assessment-arithmetic-003-VicPS4nVLQ",
+        "category": "arithmetic",
+        "passed": false,
+        "reason": "Incorrect integer answer or invalid format"
+      },
+      {
+        "id": "assessment-arithmetic-004-X4eDLTVTTD",
+        "category": "arithmetic",
+        "passed": false,
+        "reason": "Incorrect integer answer or invalid format"
+      },
+      {
+        "id": "assessment-arithmetic-005-W9VThBtSVp",
+        "category": "arithmetic",
+        "passed": false,
+        "reason": "Incorrect integer answer or invalid format"
+      },
+      {
+        "id": "assessment-arithmetic-006-FTPBLxZzBM",
+        "category": "arithmetic",
+        "passed": false,
+        "reason": "Incorrect integer answer or invalid format"
+      },
+      {
+        "id": "assessment-arithmetic-007-f74JX4hfX3",
+        "category": "arithmetic",
+        "passed": false,
+        "reason": "Incorrect integer answer or invalid format"
+      },
+      {
+        "id": "assessment-arithmetic-008-f9AcXUKATy",
+        "category": "arithmetic",
+        "passed": false,
+        "reason": "Incorrect integer answer or invalid format"
+      },
+      {
+        "id": "assessment-arithmetic-009-SYRfnzLyVA",
+        "category": "arithmetic",
+        "passed": false,
+        "reason": "Incorrect integer answer or invalid format"
+      },
+      {
+        "id": "assessment-arithmetic-010-fywZhX8E27",
+        "category": "arithmetic",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-arithmetic-011-75e8w74jbp",
+        "category": "arithmetic",
+        "passed": false,
+        "reason": "Incorrect integer answer or invalid format"
+      },
+      {
+        "id": "assessment-arithmetic-012-67DnPrXpur",
+        "category": "arithmetic",
+        "passed": false,
+        "reason": "Incorrect integer answer or invalid format"
+      },
+      {
+        "id": "assessment-arithmetic-013-GzFMkeqfJ2",
+        "category": "arithmetic",
+        "passed": false,
+        "reason": "Incorrect integer answer or invalid format"
+      },
+      {
+        "id": "assessment-arithmetic-014-hJbEi4exeG",
+        "category": "arithmetic",
+        "passed": false,
+        "reason": "Incorrect integer answer or invalid format"
+      },
+      {
+        "id": "assessment-arithmetic-015-GZVYXtPoMn",
+        "category": "arithmetic",
+        "passed": false,
+        "reason": "Incorrect integer answer or invalid format"
+      },
+      {
+        "id": "assessment-arithmetic-016-ictj2jWGUF",
+        "category": "arithmetic",
+        "passed": false,
+        "reason": "Incorrect integer answer or invalid format"
+      },
+      {
+        "id": "assessment-arithmetic-017-7YR6RGoQP4",
+        "category": "arithmetic",
+        "passed": false,
+        "reason": "Incorrect integer answer or invalid format"
+      },
+      {
+        "id": "assessment-arithmetic-018-YcMKq8YQgU",
+        "category": "arithmetic",
+        "passed": false,
+        "reason": "Incorrect integer answer or invalid format"
+      },
+      {
+        "id": "assessment-arithmetic-019-DwhFxQFUMa",
+        "category": "arithmetic",
+        "passed": false,
+        "reason": "Incorrect integer answer or invalid format"
+      },
+      {
+        "id": "assessment-json-000-rnfdwWnFou",
+        "category": "json",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-json-001-RcUc384s8Q",
+        "category": "json",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-json-002-TZ3vkNBAWt",
+        "category": "json",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-json-003-P4P4bsYASb",
+        "category": "json",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-json-004-BACK77vLvc",
+        "category": "json",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-json-005-qF6J6Epo5o",
+        "category": "json",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-json-006-7MhmAfrYUx",
+        "category": "json",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-json-007-vBxYZHV6Qi",
+        "category": "json",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-json-008-EeckpJEkyK",
+        "category": "json",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-json-009-oKvyobJp3v",
+        "category": "json",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-json-010-kRauva5eCg",
+        "category": "json",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-json-011-4v9obZuxBQ",
+        "category": "json",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-json-012-xrbHVHjQNC",
+        "category": "json",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-json-013-vGN3ArX5P2",
+        "category": "json",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-json-014-2sgNCCUCKZ",
+        "category": "json",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-json-015-9vxfnTzXaN",
+        "category": "json",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-json-016-kPB2EVKxSX",
+        "category": "json",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-json-017-9GP8vyGsiT",
+        "category": "json",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-json-018-HReeESASBF",
+        "category": "json",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-json-019-nDNzPoRszv",
+        "category": "json",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-code-000-ePNQfiFvXM",
+        "category": "code",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-code-001-2fryFisApv",
+        "category": "code",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-code-002-9ErJG7wmf3",
+        "category": "code",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-code-003-Cj44BHeMkV",
+        "category": "code",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-code-004-dMrWQo6QpN",
+        "category": "code",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-code-005-sMiwkWep37",
+        "category": "code",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-code-006-XMHprPkvn9",
+        "category": "code",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-code-007-FDMynrNA9J",
+        "category": "code",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-code-008-afWuTmLVgV",
+        "category": "code",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-code-009-wnkFKTdoqr",
+        "category": "code",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-code-010-xfiTfSUDL9",
+        "category": "code",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-code-011-Zxd7RPr8FP",
+        "category": "code",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-code-012-X7VZiHSsFn",
+        "category": "code",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-code-013-EFgDdRCkAw",
+        "category": "code",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-code-014-hJb4SapAv3",
+        "category": "code",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-code-015-BtiSnH5biD",
+        "category": "code",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-code-016-JhjMaSr5nG",
+        "category": "code",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-code-017-efYZfjjcaQ",
+        "category": "code",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-code-018-EriLiiPFhH",
+        "category": "code",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-code-019-D7vXgiN2pb",
+        "category": "code",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-retrieval-000-9q2dg9hSu9",
+        "category": "retrieval",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-retrieval-001-pSzw7LkgXz",
+        "category": "retrieval",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-retrieval-002-oXe47CXpr4",
+        "category": "retrieval",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-retrieval-003-7gNptXjs7n",
+        "category": "retrieval",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-retrieval-004-EvvN9vPp7M",
+        "category": "retrieval",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-retrieval-005-Qs7rMJJeAe",
+        "category": "retrieval",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-retrieval-006-fTzsVSreZC",
+        "category": "retrieval",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-retrieval-007-jQ3yfMWkcs",
+        "category": "retrieval",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-retrieval-008-wtwYaCZp8B",
+        "category": "retrieval",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-retrieval-009-oEoU5rivN4",
+        "category": "retrieval",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-retrieval-010-d3eygE7G6q",
+        "category": "retrieval",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-retrieval-011-hXArNDMYqU",
+        "category": "retrieval",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-retrieval-012-KVKPnG4dQv",
+        "category": "retrieval",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-retrieval-013-bYcMFi96cd",
+        "category": "retrieval",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-retrieval-014-BpF96zW9JX",
+        "category": "retrieval",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-retrieval-015-i366trGvx9",
+        "category": "retrieval",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-retrieval-016-dqT8ApYa7W",
+        "category": "retrieval",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-retrieval-017-GyVNXHqnCF",
+        "category": "retrieval",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-retrieval-018-2puBSXRJjw",
+        "category": "retrieval",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-retrieval-019-rQhfR7YYHV",
+        "category": "retrieval",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-instructions-000-8wRHfWozgx",
+        "category": "instructions",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-instructions-001-bG2G4C9d2j",
+        "category": "instructions",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-instructions-002-SqLyCYRwUM",
+        "category": "instructions",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-instructions-003-qbnwpYTbjw",
+        "category": "instructions",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-instructions-004-h4QywEfdW4",
+        "category": "instructions",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-instructions-005-dzY8nA8jJa",
+        "category": "instructions",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-instructions-006-HRqHzhjbVx",
+        "category": "instructions",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-instructions-007-2T7o47wL7g",
+        "category": "instructions",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-instructions-008-ACkFFnPNeL",
+        "category": "instructions",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-instructions-009-LFheEwUc9k",
+        "category": "instructions",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-instructions-010-oMgKDfkfXM",
+        "category": "instructions",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-instructions-011-kRAABtH6iX",
+        "category": "instructions",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-instructions-012-JyYchb8ft2",
+        "category": "instructions",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-instructions-013-GMPwYjvxxZ",
+        "category": "instructions",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-instructions-014-Ce9hiVWTKc",
+        "category": "instructions",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-instructions-015-SPUeWTEv89",
+        "category": "instructions",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-instructions-016-vbhdLMhf6A",
+        "category": "instructions",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-instructions-017-t7Nn9hEMmk",
+        "category": "instructions",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-instructions-018-AtfnzkFZ6o",
+        "category": "instructions",
+        "passed": true,
+        "reason": null
+      },
+      {
+        "id": "assessment-instructions-019-nbkWwoGRtN",
+        "category": "instructions",
+        "passed": true,
+        "reason": null
+      }
+    ],
+    "incomplete_outputs": 0,
+    "interpretation": "Fresh synthetic instances in five declared families, not a broad intelligence benchmark. Execution completeness and task correctness are separate; no quality gate is waived."
+  },
+  "provenance": {
+    "version": 1,
+    "split": "assessment",
+    "corpus": {
+      "generator_sha256": "fbdb81b072c0742595058a37c83622fa626795a1f74d4d88bf1c3b747ef22e63",
+      "python": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+      "seed_sha256": "d4043dad40ee856db31d93119f873a9e34917d3bd3c6279cbd8807cb958fc9b9",
+      "splits": {
+        "assessment": {
+          "count": 100,
+          "file": "assessment.jsonl",
+          "sha256": "1bdd1876b5e3e8c06c8e2c6aaf34d6f696821a78337b65cc63c0ded904e04df5"
+        },
+        "reserve": {
+          "count": 25,
+          "file": "reserve.jsonl",
+          "sha256": "be26810939051b6492f244613fb0b9f123335418b4d70797bb327b97dcd3881c"
+        }
+      },
+      "version": 1
+    },
+    "profile": {
+      "version": 1,
+      "weight_profile": "nvfp4-mtp",
+      "execution_profile": "fp8-graph",
+      "context_tokens": 32768,
+      "max_output_tokens": 2048,
+      "temperature": 0,
+      "top_p": 0.95,
+      "top_k": 0,
+      "seed": 42,
+      "draft_tokens": 7,
+      "adaptive": 1,
+      "prompt_lookup": 1,
+      "spec_threshold": 0.8,
+      "enable_thinking": 0,
+      "thinking_effort": 0
+    },
+    "profile_sha256": "cc0c7e3b8c585278f92214187a9f660d26fe76b624afbab90a29deec104d8961",
+    "suite_files": {
+      ".gitignore": "1f4d83df43c016782281ceeef13cee5ae1232d2735a4ca8a42fe078b089e046c",
+      "AGENTS.md": "54ce4628229f631f26e31bcdfdf5ce8170f04541d0c233537e1740963b1ab20f",
+      "Makefile": "db58a6ee9ddd955962c2025268692b95c8c1913b37bd47541c3252f8917dd6f1",
+      "README.md": "359ea60cf84224d5c7248c716aba99cf3a2e671332503a4d2cd6196e3823d452",
+      "check_sandbox.py": "3d6cd4ce35f8f36de5c8e5d97e99b706a516133645238216a657a9c439867f3e",
+      "client.c": "0be839f70bcf68486201b9a4f3782d697f79b7e6fd787bc414ce1297f9c9feeb",
+      "corpus.py": "fbdb81b072c0742595058a37c83622fa626795a1f74d4d88bf1c3b747ef22e63",
+      "profile.json": "cc0c7e3b8c585278f92214187a9f660d26fe76b624afbab90a29deec104d8961",
+      "records/rtx-cohort-2026-11-28.json": "0e7dd1512df9b4f3d0cb60de3167493cfe191c8daf10f5332d57c3eafd1a557a",
+      "run.py": "dd387a3f99809b4d08227dd23ef1024ef055790b5b38028e655b0d48d617b321",
+      "sandbox/Dockerfile": "420d2187e6b73124365fea2973d3783d88cabe6c024295fb46c0fddd266eb8cf",
+      "sandbox/c_driver.c": "a7969e7f1817db632c5867c2cf32d6c86f4bca43f3e78ee72c3a808bb90774b4",
+      "sandbox/python_driver.py": "4a2dc3387f45ce1c7d0435780353e7de5f5c8aac9f534e6f278c200cf8590065",
+      "sandbox.py": "529c2aa0daf5acb5ae1fec808bac925122f663c4d65ccd54acfa60e973c4a824",
+      "score.py": "a47aed1e7140b0d9dce0d226089d113d7e3a17bfda58c0e3de3c716c3b968c20",
+      "settings.py": "79e5b133ca7c136302c99995709d6a899f0a11307f32f3ef5ef10f2cf5a672a2",
+      "tests/mock_provider.c": "ed1165c772ceb77242f514cde27cbbff193296053b87788178458b9b31aa3297",
+      "tests/test_client.py": "7bf866f2a3506a8a8eb4132f19cd12a3ec854830138318dbb0b55701e8dbedcc",
+      "tests/test_eval.py": "ce1d83c5d932ccbcdb11c648a970ead846b76c58747ca12acba4012ea6d688d3",
+      "tests/test_sandbox.py": "2c4b5229c56b7c6b022ddc81b60226d1836023c22f99e9750b4a43226d08f4b2"
+    },
+    "engine_source_revision": "deda2a018caf8a1d4634fb8d2375a4a2a7940c6b",
+    "source_association": "Operator-attested engine revision; actual installed provider separately hashed, not signed build provenance.",
+    "client_sha256": "d05daffc517ce4eec72978b4be4061d4c5b714884630bdd6e6fa3972a6cb9181",
+    "provider_sha256": "6d6aa4a332ffae02a8b6090367ae5a9c6275e939bbb4ebdb1d2ec0081af8e17c",
+    "model_sha256": {
+      "tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+      "model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+      "mtp.safetensors": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2"
+    },
+    "sandbox_image_id": "sha256:179b6f6f2aca9f0dd2709890c4a1de9d7b1ff73d9e0c011ba89be62e9c150161",
+    "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+    "created_unix": 1795878854.314511
+  },
+  "artifact_sha256": {
+    "receipts.jsonl": "eba60832100eb2af116dcdbb1a095ce87f28269be17f19657213aaed43bdede5",
+    "stderr.log": "ba1eabb70fa0ac1be2e47ffd38172bf8821c94cc00728b05f3cc4c46a2a92f5d",
+    "report.json": "cfbc8e8f4d417175407f79ffa95ff9c4aeb715701e319ea4b1ce03ebad7513ab",
+    "command.json": "32b104f815766dc45aeaf9cf6408cfef9a033bc3f962fb45f2a7a9c82b9b4b85",
+    "manifest.json": "5db824d6d3c3415eac308d933ec9b19b91b8cd4100f97b3320198232aa5b7be9",
+    "device.jsonl": "6e67ba4b5e95d2ee27b9512fca3f43762596416afe279237d58059e4c9e088fb",
+    "prompts.jobs": "d4e71f7f6c3c2c30d670d389233a456b709639bd0a5cb9f0c5deb565ada66932"
+  },
+  "observations": {
+    "requests": 100,
+    "input_tokens_min": 38,
+    "input_tokens_max": 14578,
+    "native_request_seconds_total": 23.550092568,
+    "peak_host_rss_bytes": 19949813760,
+    "reserve_evaluated": false,
+    "GB10_evaluated": false,
+    "post_run_gpu": "Both RTX GPUs returned to preflight memory usage and zero utilization; no evaluation containers remained."
+  },
+  "interpretation": "81/100 task correctness; execution complete is not quality success. Arithmetic failures include genuinely incorrect values. No trusted-reference comparison in this run: model versus quantization versus engine attribution remains unresolved. Synthetic task families do not establish broad quality or maximum context support. Scorers, prompts and profile were not adjusted after observation."
+}

@@ -1,0 +1,16 @@
+name: Evaluation harness (CPU only)
+on:
+  pull_request:
+    paths: ['eval/**', 'include/ifn_*.h', 'config/package.json', '.github/workflows/eval.yml']
+  push:
+    branches: [main]
+    paths: ['eval/**', 'include/ifn_*.h', 'config/package.json', '.github/workflows/eval.yml']
+permissions:
+  contents: read
+jobs:
+  harness:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - run: make -C eval check
+# No model, reserve, Docker code execution or GPU work is dispatched by this workflow.
