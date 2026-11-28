@@ -177,6 +177,7 @@
     "test/decode_recovery.c",
     "test/engine.c",
     "test/filesystem.h",
+    "test/format_scope.py",
     "test/first_divergence.py",
     "test/fixtures/abi-1.0.json",
     "test/fixtures/cuda_abi_v1.json",

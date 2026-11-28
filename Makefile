@@ -149,6 +149,7 @@ format:
 	tools/format.sh
 lint: generated-check
 	tools/format.sh --check
+	$(PYTHON) test/format_scope.py
 	$(PYTHON) tools/lint.py
 	$(PYTHON) test/lint_boundaries.py
 install: all infer
