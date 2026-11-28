@@ -25,7 +25,7 @@ def bounded(command,timeout=20):
                     block=os.read(key.fileobj.fileno(),8192)
                     if not block:selector.unregister(key.fileobj);continue
                     data.extend(block)
-                    if len(data)>LIMIT:raise ValueError('Sandbox output limit exceeded')
+                    if len(data)>LIMIT:raise ValueError('Sandbox output limit exceeded; tail='+repr(bytes(data[-400:])))
         process.wait(timeout=max(0.1,deadline-time.monotonic()))
         return process.returncode,data.decode('utf-8','strict')
     finally:
@@ -62,7 +62,7 @@ def run_code(text,task,image,timeout=20):
             (work/'candidate.c').write_text(code)
             (work/'driver.c').write_bytes((ROOT/'sandbox/c_driver.c').read_bytes())
             (work/'inputs.txt').write_text(str(len(task['inputs']))+'\n'+'\n'.join(str(len(a))+' '+' '.join(map(str,a)) for a in task['inputs'])+'\n')
-            command=['sh','-c','gcc -std=c11 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer /work/candidate.c /work/driver.c -lm -o /tmp/check && /tmp/check < /work/inputs.txt']
+            command=['sh','-c','gcc -std=c11 -O1 -fno-pie -no-pie -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer /work/candidate.c /work/driver.c -lm -o /tmp/check && /tmp/check < /work/inputs.txt']
         for path in work.iterdir():path.chmod(0o444)
         arguments=['docker','create','-e','NVIDIA_VISIBLE_DEVICES=void','--network','none','--read-only','--cap-drop','ALL',
                    '--security-opt','no-new-privileges','--user','65534:65534','--pids-limit','64',

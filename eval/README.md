@@ -104,7 +104,9 @@ termination fails the task rather than being treated as a valid short answer.
 
 C/Python code is compiled/executed only in a disposable container: no network/GPU,
 read-only root and inputs, non-root user, no new privileges, dropped capabilities,
-bounded PID/CPU/memory/tmp/output and a deadline. C uses ASan/UBSan. Only test inputs
+bounded PID/CPU/memory/tmp/output and a deadline. C uses ASan/UBSan in non-PIE sandbox test executables. Repeated known-correct
+PIE fixtures exposed an intermittent sanitizer startup failure on the test host;
+this setting stabilized that preflight and does not affect engine hardening. Only test inputs
 enter the container; expected results remain in the host scorer. Cleanup targets
 only the exact container ID created by the check. There is no host execution fallback.
 
