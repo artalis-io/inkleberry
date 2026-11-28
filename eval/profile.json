@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "weight_profile": "nvfp4-mtp",
+  "execution_profile": "fp8-graph",
+  "context_tokens": 32768,
+  "max_output_tokens": 2048,
+  "temperature": 0,
+  "top_p": 0.95,
+  "top_k": 0,
+  "seed": 42,
+  "draft_tokens": 7,
+  "adaptive": 1,
+  "prompt_lookup": 1,
+  "spec_threshold": 0.8,
+  "enable_thinking": 0,
+  "thinking_effort": 0
+}
