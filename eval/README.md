@@ -128,3 +128,37 @@ there is one measured generation per task and no performance speedup claim.
 Keep full outputs, failed receipts and build/run logs externally. Commit only
 aggregate findings and artifact checksums if sharing an execution report. No
 production behavior, kernels, defaults or goldens are changed by this tooling.
+
+## First frozen RTX assessment — 2026-11-28
+
+The first assessment completed all 100 requests through the installed public ABI,
+with **81/100 correct** and no incomplete outputs:
+
+| Family | Passed |
+| --- | ---: |
+| Arithmetic | 1/20 |
+| Generated C/Python code | 20/20 |
+| Structured JSON | 20/20 |
+| Retrieval/copying | 20/20 |
+| Instructions | 20/20 |
+
+This is a failed all-tasks quality gate, not a blanket model qualification.
+Arithmetic failures include wrong numerical values, not only formatting. This
+run does not attribute the errors to model capability, quantization or engine
+arithmetic; that requires a separate reference comparison. Generated code passed
+isolated compilation/execution tests. Production profile v1 disables thinking.
+No scorer, profile or task was revised after viewing this result.
+
+The [pre-run commitment](records/rtx-cohort-2026-11-28.json) was pushed before
+execution. The [assessment record](records/rtx-assessment-2026-11-28.json) preserves
+aggregate/per-case outcomes, artifact hashes and build/profile provenance.
+Raw prompts, answers, receipts and reserve remain outside the checkout under the
+operator's external `inkleberry-eval-2026-11-28` directory. The 25 reserve tasks
+remain unevaluated. GB10 was explicitly deferred; neither Spark was touched.
+
+Validation: 17 CPU/mock tests passed, installed-SDK native probe passed, and real
+Docker sandbox preflight passed (correct code, bounds failure, timeout, read-only
+filesystem and cleanup). Before corpus freezing, intermittent sanitizer startup
+failures in generated C test executables were resolved by disabling PIE for those
+sandbox test binaries only. Inference kernels and engine build policies were
+unchanged. These small synthetic families are not a broad intelligence benchmark.
