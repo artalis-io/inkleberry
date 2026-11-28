@@ -1,5 +1,9 @@
 # Held-out task assessment
 
+The independent [tool-use regression suite](tool_use/README.md) lives in the same
+evaluation stack, with its own design, worker, cases, tests and optional RTX run.
+Use `make -C eval tool-use-check`; it does not run or modify this assessment.
+
 This optional directory owns the corpus generator, scoring, sandbox and reports.
 Its thin C adapter consumes an **installed public inference ABI**. It does not
 compile/include engine internals, add model logic, import reference backends or

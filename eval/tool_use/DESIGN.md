@@ -44,8 +44,12 @@ The wire grammar follows Thinking Machines' pinned checkpoint template:
 `message_system + tool_declare + content_xml + canonical tool JSON + end_message`;
 calls are `message_model + name + content_invoke_tool_json + {name,args} +
 end_message`, followed by `content_model_end_sampling`. Results use `message_tool
-+ name + content_text + result JSON + end_message`. Reasoning is disabled for
-this initial regression profile. Tool-text/multimodal sections are unsupported.
++ name + content_text + result JSON + end_message`. Effort zero is requested.
+Raw-token input cannot force the typed-chat no-thinking prefix without also
+preventing tool-call selection: the first live probe emitted a reasoning frame.
+The adapter therefore explicitly accepts one leading `content_thinking` frame
+as bounded non-executable data, retained in exact raw history. Reasoning alone
+is not a completed turn. Tool-text/multimodal sections remain unsupported.
 
 ## Cancellation and isolation
 
