@@ -1,0 +1,16 @@
+name: Tool-use evaluation (CPU only)
+on:
+  pull_request:
+    paths: ['eval/tool_use/**', 'include/ifn_*.h', 'config/package.json', '.github/workflows/eval-tool-use.yml']
+  push:
+    branches: [main]
+    paths: ['eval/tool_use/**', 'include/ifn_*.h', 'config/package.json', '.github/workflows/eval-tool-use.yml']
+permissions:
+  contents: read
+jobs:
+  tool-use:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - run: make -C eval/tool_use check
+# Real model/GPU execution remains explicit; no cloud services or other cohorts.

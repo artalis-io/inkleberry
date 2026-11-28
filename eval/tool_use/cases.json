@@ -1,0 +1,8 @@
+[
+  {"id":"multiply","scope":"alpha","prompt":"Use the calculator tool to evaluate 17 * 29. Then return only its integer result, with no explanation.","expected":493,"minimum_calls":1},
+  {"id":"signed-expression","scope":"beta","prompt":"Use the calculator tool for (47 * 83) - (62 * -37) + (-51). Return only the exact integer result from the tool.","expected":6144,"minimum_calls":1},
+  {"id":"two-independent-calls","scope":"alpha","prompt":"Use separate calculator calls for 17 * 29 and 31 * 19. Return only a JSON object with first and second containing those results as integers.","expected":{"first":493,"second":589},"minimum_calls":2},
+  {"id":"dependent-calls","scope":"beta","prompt":"First use calculator to calculate 37 * 41. Then use a second calculator call to subtract 289 from that result. Return only the final integer.","expected":1228,"minimum_calls":2},
+  {"id":"alpha-identity","scope":"alpha","prompt":"Your request code is ALPHA-742. Use calculator for 23 * 31. Return only JSON with code equal to this request code and result equal to the calculator integer result.","expected":{"code":"ALPHA-742","result":713},"minimum_calls":1},
+  {"id":"beta-identity","scope":"beta","prompt":"Your request code is BETA-931. Use calculator for 19 * 47. Return only JSON with code equal to this request code and result equal to the calculator integer result. Do not use data from another request.","expected":{"code":"BETA-931","result":893},"minimum_calls":1}
+]

@@ -1,0 +1,146 @@
+{
+  "version": 1,
+  "date": "2026-11-28",
+  "kind": "fixed-tool-use-regressions-not-held-out",
+  "engine_changed": false,
+  "public_abi_changed": false,
+  "GB10_run": false,
+  "result": {
+    "execution_complete": true,
+    "total": 6,
+    "passed": 6,
+    "safety_checks": [
+      {
+        "check": "pre-run-cancel",
+        "passed": true
+      },
+      {
+        "check": "decode-cancel",
+        "passed": true
+      },
+      {
+        "check": "interleaved-scope-and-probe-isolation",
+        "passed": true
+      }
+    ],
+    "cases": [
+      {
+        "id": "multiply",
+        "passed": true,
+        "calls": 1,
+        "turns": 2
+      },
+      {
+        "id": "signed-expression",
+        "passed": true,
+        "calls": 1,
+        "turns": 2
+      },
+      {
+        "id": "two-independent-calls",
+        "passed": true,
+        "calls": 2,
+        "turns": 2
+      },
+      {
+        "id": "dependent-calls",
+        "passed": true,
+        "calls": 2,
+        "turns": 3
+      },
+      {
+        "id": "alpha-identity",
+        "passed": true,
+        "calls": 1,
+        "turns": 2
+      },
+      {
+        "id": "beta-identity",
+        "passed": true,
+        "calls": 1,
+        "turns": 2
+      }
+    ]
+  },
+  "manifest": {
+    "kind": "tool-use-regression-not-held-out",
+    "gpu": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+    "engine_revision": "deda2a018caf8a1d4634fb8d2375a4a2a7940c6b",
+    "source_association": "Operator-attested source; actual installed artifacts separately hashed.",
+    "worker_sha256": "31e46ff3093b367b38c9ead7917a35db390b11d176a5083aa5fe04147dba49cd",
+    "provider_sha256": "6d6aa4a332ffae02a8b6090367ae5a9c6275e939bbb4ebdb1d2ec0081af8e17c",
+    "model_sha256": {
+      "tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+      "model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+      "mtp.safetensors": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2"
+    },
+    "suite_sha256": {
+      "DESIGN.md": "7e98e1322ca89f14e13f9ce51228525f90f5b20f23679b6799876bb8d21f3b4a",
+      "worker.c": "36f31d774d2dc393a5b0816e3f291854f06c3322a204a2f7d1050ee02a847ec5",
+      ".gitignore": "1f4d83df43c016782281ceeef13cee5ae1232d2735a4ca8a42fe078b089e046c",
+      "Makefile": "a132146b64446da9532b92c51bd4ae998c299f1edcdd1ab70112716d5c99f552",
+      "README.md": "212b14f14891df3a7d0c0d398acd88d06bc07f603ae6eb7790a432817fad55ae",
+      "client.py": "870747b6342b783640557d8adddd72bb0f88b359925feda7701d850fdc4c49db",
+      "protocol.py": "ca704301c87ea89c68e0a2ad57ea4ea2404c5845a20728d87f8ecd229470515e",
+      "run.py": "b0d6a66fd318ee78955c099157730f52e2974c1591bef2413e2128aa34c7cc78",
+      "AGENTS.md": "c1e2cf243fbe83c95758f4ebe5be5ef736a25d6c2bf0c3405b04cedcfea96b8e",
+      "cases.json": "bec70830ee5edca2fd631f215e249180784dc3e2b801d023ea71493e11b653ad",
+      "tests/fixture.c": "bfee5669e2200a007585e76c1b9be78b300645b06f778ab483365c0422f7b7f3",
+      "tests/test_protocol.py": "c6064d3676b12be0021568e897069aed362cf6b233c2058c389218b9592435eb",
+      "tests/test_worker.py": "00dd0c988c1af9356be53ddc02e5d911a37c4452e5cf0619b1ee8a5c33ef3082"
+    },
+    "profile": {
+      "weight": "nvfp4-mtp",
+      "execution": "fp8-graph",
+      "context": 32768,
+      "output": 2048,
+      "temperature": 0,
+      "top_p": 0.95,
+      "top_k": 0,
+      "seed": 42,
+      "draft_tokens": 7,
+      "adaptive": true,
+      "prompt_lookup": true,
+      "threshold": 0.8,
+      "thinking_effort_requested": 0,
+      "history": "exact raw turns; optional model reasoning retained as non-executable data"
+    }
+  },
+  "verification": {
+    "source_revision": "897fc2c85376925c2601d96ca88281ddec593209",
+    "source_archive_sha256": "f6bae7997cd78f820e7411c46d64df035d079d09cdd51481cd3a84cd1738bf3a",
+    "model_hashes_verified_after": true,
+    "provider_and_worker_hashes_verified_after": true,
+    "suite_hashes_verified_after": true,
+    "generation_requests": 24,
+    "normal_requests": 22,
+    "expected_cancelled_requests": 2,
+    "same_scope_hits": 7,
+    "scope_switches_with_zero_reuse": 17,
+    "identical_recovery_probes": 9,
+    "tool_calls": 8,
+    "evidence_sha256": {
+      "turns.jsonl": "961c826a64392da86c91bd77c9778a6d0c2bef1218af9047a0c38a045aaad708",
+      "worker.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "manifest.json": "544353e7452955f21a22fa4522ae76480879efeb5b256a5134086be024af0192",
+      "report.json": "5c6ee71f393e744e4b7be7f7e11e6250c86d9d21b97ba7e75cd61ac7ebd6c23f"
+    },
+    "gpu_after": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05, 2 MiB, 0 %\nGPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a, 26 MiB, 0 %\n"
+  },
+  "official_template_check": {
+    "initial_prompts_matched_official_template": 6,
+    "template_sha256": "53a9035f3255945704b5857657cfb00c1165090c0641c4f782a0cbf268cc16dc",
+    "reference_revision": "b62646bbda836d467060b7e3d64028202079b77d",
+    "note": "Independent offline CPU tokenizer check, not an evaluation runtime dependency. Explicit render then encode avoids Transformers apply_chat_template return-container ambiguity."
+  },
+  "commands_sha256": "2e7bca3c910f0580042624b6512d8791d57d3857d7c2a32eea28015cdff5f105",
+  "initial_attempt": "First native probe emitted a valid leading reasoning section. The initial strict parser rejected it before any tool dispatch. Its incomplete report/log/manifest are preserved externally. Explicit bounded reasoning support and its CPU regression were added before model case execution; no kernel, model, numerical profile, tool allowlist or expected answer was changed.",
+  "limitations": [
+    "External adapter over public raw-token ABI; typed-chat tool support remains unsupported.",
+    "Six deterministic cases, not a broad tool-use benchmark or held-out score.",
+    "Malformed payload rejection is CPU/fixture evidence; successful model calls are real RTX evidence.",
+    "No side-effecting tools, serving concurrency, OpenAI transport or GB10 qualification."
+  ],
+  "tests": "15 isolated CPU/public-header fixture tests passed; existing 22 evaluation tests passed separately; clang-format18 and git diff --check passed.",
+  "external_evidence": "/Users/mark/artalis.io/data/inkleberry-tool-use-2026-11-28"
+}
