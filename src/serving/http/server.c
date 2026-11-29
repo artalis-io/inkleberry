@@ -1,0 +1,888 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#include <serving/ifn_http.h>
+#include <yyjson.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+#include <inttypes.h>
+#include <time.h>
+#define IFN_HTTP_FRAME 65536u
+#define IFN_HTTP_MESSAGES 64u
+#define IFN_HTTP_STOPS 8u
+
+typedef struct {
+    ifn_infer_allocator allocator;
+    ifn_infer_input_v1 input;
+    ifn_infer_request_config_v1 request;
+    ifn_infer_message_v1 messages[IFN_HTTP_MESSAGES];
+    ifn_infer_bytes stops[IFN_HTTP_STOPS];
+    size_t used, capacity;
+    char text[];
+} ifn_http_owner;
+
+typedef struct {
+    bool used, closed, streaming, usage, begun, terminal, finishing, retired, collected, armed,
+        role_sent;
+    ifn_transport_id connection;
+    ifn_serving_id job;
+    char *memory, *frame, *content, *reasoning, *answer;
+    size_t frame_bytes, content_bytes, reasoning_bytes, answer_bytes, offset;
+    uint64_t stamp, progress, created;
+    size_t last_pending;
+} ifn_http_job;
+
+struct ifn_http_server {
+    ifn_http_config config;
+    ifn_serving *core;
+    ifn_transport *transport;
+    ifn_http_job *jobs;
+    char alias[128];
+    atomic_bool stop;
+    bool closing, running, failed, pumping;
+    uint64_t shutdown_at;
+};
+
+static const ifn_transport_route ifn_http_routes[] = {{"GET", "/health/live"},
+                                                      {"GET", "/health/ready"},
+                                                      {"GET", "/v1/models"},
+                                                      {"POST", "/v1/chat/completions"}};
+
+static void *ifn_http_alloc(ifn_http_server *s, size_t bytes) {
+    return s->config.serving.allocator.allocate(s->config.serving.allocator.context, bytes);
+}
+
+static void ifn_http_free(ifn_http_server *s, void *p) {
+    if (p)
+        s->config.serving.allocator.release(s->config.serving.allocator.context, p);
+}
+
+static void ifn_http_owner_free(void *context, void *pointer) {
+    (void)context;
+    ifn_http_owner *o = pointer;
+    o->allocator.release(o->allocator.context, o);
+}
+
+static uint64_t ifn_http_now(ifn_http_server *s) {
+    return s->config.serving.now_ns(s->config.serving.context);
+}
+
+static int ifn_http_notify(void *context) {
+    ifn_http_server *s = context;
+    return s->config.network->wake(s->transport);
+}
+
+static uint64_t ifn_http_core_now(void *context) {
+    return ifn_http_now(context);
+}
+
+static bool ifn_http_equal(ifn_infer_bytes b, const char *text) {
+    return b.bytes == strlen(text) && (!b.bytes || !memcmp(b.data, text, (size_t)b.bytes));
+}
+
+static void ifn_http_reply(ifn_http_server *s, ifn_transport_id id, unsigned status,
+                           const char *body) {
+    const ifn_transport_api_v1 *n = s->config.network;
+    const ifn_transport_header headers[] = {{"Cache-Control", "no-store"}, {"Retry-After", "1"}};
+    if (n->begin(s->transport, id, status, "application/json", headers,
+                 status == 429 || status == 503 ? 2 : 1) != IFN_TRANSPORT_OK ||
+        n->write(s->transport, id, body, strlen(body)) != IFN_TRANSPORT_OK ||
+        n->finish(s->transport, id) != IFN_TRANSPORT_OK)
+        (void)n->abort_response(s->transport, id);
+}
+
+static void ifn_http_error(ifn_http_server *s, ifn_transport_id id, unsigned status,
+                           const char *message) {
+    char body[512];
+    int bytes =
+        snprintf(body, sizeof body, "{\"error\":{\"message\":\"%s\",\"type\":\"%s\"}}", message,
+                 status >= 500   ? "server_error"
+                 : status == 429 ? "rate_limit_error"
+                 : status == 401 ? "authentication_error"
+                                 : "invalid_request_error");
+    if (bytes > 0 && (size_t)bytes < sizeof body)
+        ifn_http_reply(s, id, status, body);
+    else
+        (void)s->config.network->abort_response(s->transport, id);
+}
+
+static bool ifn_http_keys(yyjson_val *object, const char *const *allowed) {
+    if (!yyjson_is_obj(object) || yyjson_obj_size(object) > 32)
+        return false;
+    size_t i, count;
+    yyjson_val *key, *value;
+    yyjson_obj_foreach(object, i, count, key, value) {
+        (void)value;
+        const char *name = yyjson_get_str(key);
+        bool known = false;
+        for (size_t j = 0; allowed[j]; j++)
+            if (yyjson_equals_str(key, allowed[j]))
+                known = true;
+        if (!known)
+            return false;
+        /* yyjson preserves duplicates: do not accept ambiguous first/last-key policy. */
+        size_t j, length;
+        yyjson_val *other, *ignored;
+        yyjson_obj_foreach(object, j, length, other, ignored) {
+            (void)ignored;
+            if (j < i && yyjson_get_len(key) == yyjson_get_len(other) &&
+                !memcmp(name, yyjson_get_str(other), yyjson_get_len(key)))
+                return false;
+        }
+    }
+    return true;
+}
+
+static bool ifn_http_copy_string(ifn_http_owner *o, yyjson_val *value, ifn_infer_bytes *out) {
+    if (!yyjson_is_str(value))
+        return false;
+    size_t bytes = yyjson_get_len(value);
+    if (bytes > o->capacity - o->used)
+        return false;
+    if (memchr(yyjson_get_str(value), 0, bytes))
+        return false;
+    char *text = o->text + o->used;
+    memcpy(text, yyjson_get_str(value), bytes);
+    o->used += bytes;
+    *out = (ifn_infer_bytes){text, bytes};
+    return true;
+}
+
+static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_request *req,
+                                      bool *stream, bool *usage, const char **error,
+                                      unsigned *http) {
+    static const char *const allowed[] = {"model",
+                                          "messages",
+                                          "stream",
+                                          "stream_options",
+                                          "temperature",
+                                          "top_p",
+                                          "seed",
+                                          "stop",
+                                          "max_tokens",
+                                          "max_completion_tokens",
+                                          "n",
+                                          "frequency_penalty",
+                                          "presence_penalty",
+                                          NULL};
+    *error = "Invalid or unsupported chat request";
+    *http = 400;
+    *stream = *usage = false;
+    if (!req->body.bytes || req->body.bytes > s->config.transport.body_bytes)
+        return NULL;
+    size_t pool_bytes = yyjson_read_max_memory_usage((size_t)req->body.bytes, 0);
+    if (!pool_bytes || pool_bytes > 64u * 1024u * 1024u)
+        return NULL;
+    void *pool = ifn_http_alloc(s, pool_bytes);
+    if (!pool) {
+        *http = 503;
+        *error = "JSON budget unavailable";
+        return NULL;
+    }
+    yyjson_alc allocator;
+    yyjson_alc_pool_init(&allocator, pool, pool_bytes);
+    yyjson_doc *doc =
+        yyjson_read_opts((char *)req->body.data, (size_t)req->body.bytes, 0, &allocator, NULL);
+    ifn_http_owner *o = NULL;
+    if (!doc)
+        goto done;
+    yyjson_val *root = yyjson_doc_get_root(doc), *v;
+    if (!ifn_http_keys(root, allowed))
+        goto done;
+    v = yyjson_obj_get(root, "model");
+    if (!yyjson_equals_str(v, s->alias)) {
+        *error = "Unknown model alias";
+        goto done;
+    }
+    o = ifn_http_alloc(s, sizeof *o + (size_t)req->body.bytes);
+    if (!o) {
+        *http = 503;
+        *error = "Request budget unavailable";
+        goto done;
+    }
+    memset(o, 0, sizeof *o);
+    o->allocator = s->config.serving.allocator;
+    o->capacity = (size_t)req->body.bytes;
+    IFN_INFER_INIT(o->input);
+    o->input.kind = IFN_INPUT_CHAT;
+    o->request = s->config.request_defaults;
+    o->request.cache_scope = (ifn_infer_bytes){0};
+    yyjson_val *messages = yyjson_obj_get(root, "messages");
+    size_t count = yyjson_arr_size(messages);
+    if (!yyjson_is_arr(messages) || !count || count > IFN_HTTP_MESSAGES)
+        goto invalid;
+    static const char *const message_keys[] = {"role", "content", "name", NULL};
+    for (size_t i = 0; i < count; i++) {
+        yyjson_val *m = yyjson_arr_get(messages, i);
+        if (!ifn_http_keys(m, message_keys))
+            goto invalid;
+        ifn_infer_message_v1 *target = &o->messages[i];
+        IFN_INFER_INIT(*target);
+        v = yyjson_obj_get(m, "role");
+        target->role = yyjson_equals_str(v, "system")      ? IFN_ROLE_SYSTEM
+                       : yyjson_equals_str(v, "developer") ? IFN_ROLE_DEVELOPER
+                       : yyjson_equals_str(v, "user")      ? IFN_ROLE_USER
+                       : yyjson_equals_str(v, "assistant") ? IFN_ROLE_ASSISTANT
+                                                           : 0;
+        if (!target->role ||
+            !ifn_http_copy_string(o, yyjson_obj_get(m, "content"), &target->content))
+            goto invalid;
+        target->content_present = 1;
+        v = yyjson_obj_get(m, "name");
+        if (v && !ifn_http_copy_string(o, v, &target->name))
+            goto invalid;
+    }
+    o->input.messages = (ifn_infer_array){o->messages, count, sizeof o->messages[0], 0};
+    v = yyjson_obj_get(root, "stream");
+    if (v) {
+        if (!yyjson_is_bool(v))
+            goto invalid;
+        *stream = yyjson_get_bool(v);
+    }
+    v = yyjson_obj_get(root, "stream_options");
+    if (v) {
+        static const char *const keys[] = {"include_usage", NULL};
+        if (!*stream || !ifn_http_keys(v, keys))
+            goto invalid;
+        yyjson_val *include = yyjson_obj_get(v, "include_usage");
+        if (!yyjson_is_bool(include))
+            goto invalid;
+        *usage = yyjson_get_bool(include);
+    }
+    v = yyjson_obj_get(root, "n");
+    if (v && (!yyjson_is_uint(v) || yyjson_get_uint(v) != 1))
+        goto invalid;
+    const char *const zero_options[] = {"presence_penalty", "frequency_penalty"};
+    for (unsigned i = 0; i < 2; i++) {
+        v = yyjson_obj_get(root, zero_options[i]);
+        if (v && (!yyjson_is_num(v) || yyjson_get_num(v) != 0))
+            goto invalid;
+    }
+    v = yyjson_obj_get(root, "temperature");
+    if (v) {
+        double d = yyjson_get_num(v);
+        if (!yyjson_is_num(v) || !isfinite(d) || d < 0 || d > 2)
+            goto invalid;
+        o->request.temperature = (float)d;
+    }
+    v = yyjson_obj_get(root, "top_p");
+    if (v) {
+        double d = yyjson_get_num(v);
+        if (!yyjson_is_num(v) || !isfinite(d) || d <= 0 || d > 1)
+            goto invalid;
+        o->request.top_p = (float)d;
+    }
+    v = yyjson_obj_get(root, "seed");
+    if (v) {
+        if (!yyjson_is_uint(v))
+            goto invalid;
+        o->request.seed = yyjson_get_uint(v);
+    }
+    yyjson_val *a = yyjson_obj_get(root, "max_tokens"),
+               *b = yyjson_obj_get(root, "max_completion_tokens");
+    if ((a && (!yyjson_is_uint(a) || !yyjson_get_uint(a))) ||
+        (b && (!yyjson_is_uint(b) || !yyjson_get_uint(b))) ||
+        (a && b && yyjson_get_uint(a) != yyjson_get_uint(b)))
+        goto invalid;
+    if (a || b)
+        o->request.max_output_tokens = yyjson_get_uint(a ? a : b);
+    v = yyjson_obj_get(root, "stop");
+    if (v) {
+        size_t stops = yyjson_is_arr(v) ? yyjson_arr_size(v) : 1;
+        if (!stops || stops > IFN_HTTP_STOPS)
+            goto invalid;
+        for (size_t i = 0; i < stops; i++)
+            if (!ifn_http_copy_string(o, yyjson_is_arr(v) ? yyjson_arr_get(v, i) : v,
+                                      &o->stops[i]) ||
+                !o->stops[i].bytes || o->stops[i].bytes > 256)
+                goto invalid;
+        o->request.stops = (ifn_infer_array){o->stops, stops, sizeof o->stops[0], 0};
+    }
+    goto done;
+invalid:
+    ifn_http_owner_free(o, o);
+    o = NULL;
+done:
+    if (doc)
+        yyjson_doc_free(doc);
+    ifn_http_free(s, pool);
+    return o;
+}
+
+/* The input parser validates UTF-8; provider text uses the public valid-UTF-8 contract.
+ * Fixed output limits count escaped bytes, so control-character expansion is bounded. */
+static bool ifn_http_escape(char *out, size_t capacity, size_t *used, const void *input,
+                            size_t bytes) {
+    const unsigned char *p = input;
+    static const char hex[] = "0123456789abcdef";
+    for (size_t i = 0; i < bytes; i++) {
+        size_t need = p[i] < 32 ? 6 : (p[i] == '"' || p[i] == '\\') ? 2 : 1;
+        if (need > capacity - *used)
+            return false;
+        if (need == 6) {
+            memcpy(out + *used, "\\u00", 4);
+            out[*used + 4] = hex[p[i] >> 4];
+            out[*used + 5] = hex[p[i] & 15];
+        } else if (need == 2) {
+            out[*used] = '\\';
+            out[*used + 1] = (char)p[i];
+        } else
+            out[*used] = (char)p[i];
+        *used += need;
+    }
+    return true;
+}
+
+static bool ifn_http_append(char *out, size_t capacity, size_t *used, const char *text) {
+    size_t n = strlen(text);
+    if (n > capacity - *used)
+        return false;
+    memcpy(out + *used, text, n);
+    *used += n;
+    return true;
+}
+
+static ifn_http_job *ifn_http_lookup(ifn_http_server *s, ifn_transport_id id) {
+    for (uint32_t i = 0; i < s->config.serving.retained; i++) {
+        ifn_http_job *j = &s->jobs[i];
+        if (j->used && j->connection.slot == id.slot && j->connection.generation == id.generation)
+            return j;
+    }
+    return NULL;
+}
+
+static void ifn_http_closed(void *context, ifn_transport_id id, int completed) {
+    (void)completed;
+    ifn_http_job *j = ifn_http_lookup(context, id);
+    if (j)
+        j->closed = true;
+}
+
+static void ifn_http_pump(void *);
+
+static void ifn_http_writable(void *context, ifn_transport_id id) {
+    (void)id;
+    ifn_http_pump(context);
+}
+
+static void ifn_http_listening(void *context, uint16_t port) {
+    ifn_http_server *s = context;
+    if (s->config.listening)
+        s->config.listening(s->config.worker_context, port);
+}
+
+static void ifn_http_request(void *context, ifn_transport_id id, const ifn_transport_request *req) {
+    ifn_http_server *s = context;
+    if (ifn_http_equal(req->path, "/health/live")) {
+        ifn_http_reply(s, id, 200, "{\"status\":\"live\"}");
+        return;
+    }
+    if (ifn_http_equal(req->path, "/health/ready")) {
+        bool ready = !s->closing && ifn_serving_ready(s->core);
+        ifn_http_reply(s, id, ready ? 200 : 503,
+                       ready ? "{\"status\":\"ready\"}" : "{\"status\":\"unready\"}");
+        return;
+    }
+    char principal[64] = "loopback";
+    size_t principal_bytes = 8;
+    if (s->config.authorize) {
+        principal_bytes = 0;
+        if (!s->config.authorize(s->config.authorization_context, req->authorization, principal,
+                                 sizeof principal, &principal_bytes) ||
+            !principal_bytes || principal_bytes > sizeof principal) {
+            ifn_http_error(s, id, 401, "Unauthorized");
+            return;
+        }
+    } else if (req->authorization.bytes) {
+        ifn_http_error(s, id, 401, "Authentication is not configured");
+        return;
+    }
+    if (ifn_http_equal(req->path, "/v1/models")) {
+        char body[384];
+        snprintf(body, sizeof body,
+                 "{\"object\":\"list\",\"data\":[{\"id\":\"%s\",\"object\":\"model\",\"owned_by\":"
+                 "\"artalis\"}]}",
+                 s->alias);
+        ifn_http_reply(s, id, 200, body);
+        return;
+    }
+    if (s->closing) {
+        ifn_http_error(s, id, 503, "Server draining");
+        return;
+    }
+    if (req->content_type.bytes < 16 || memcmp(req->content_type.data, "application/json", 16) ||
+        (req->content_type.bytes > 16 && ((const char *)req->content_type.data)[16] != ';')) {
+        ifn_http_error(s, id, 415, "Use application/json");
+        return;
+    }
+    ifn_http_job *job = NULL;
+    for (uint32_t i = 0; i < s->config.serving.retained; i++)
+        if (!s->jobs[i].used) {
+            job = &s->jobs[i];
+            break;
+        }
+    if (!job) {
+        ifn_http_error(s, id, 503, "Retained response limit reached");
+        return;
+    }
+    uint64_t arrival = req->started_ns;
+    if (!arrival || arrival > ifn_http_now(s) || s->config.deadline_ns > UINT64_MAX - arrival ||
+        ifn_http_now(s) >= arrival + s->config.deadline_ns) {
+        ifn_http_error(s, id, 504, "Request deadline expired");
+        return;
+    }
+    bool stream, usage;
+    const char *error;
+    unsigned code;
+    ifn_http_owner *owner = ifn_http_parse(s, req, &stream, &usage, &error, &code);
+    if (!owner) {
+        ifn_http_error(s, id, code, error);
+        return;
+    }
+    size_t memory = IFN_HTTP_FRAME + (stream ? 0 : 3 * s->config.answer_bytes + 1024);
+    char *buffer = ifn_http_alloc(s, memory);
+    if (!buffer) {
+        ifn_http_owner_free(owner, owner);
+        ifn_http_error(s, id, 503, "Response budget unavailable");
+        return;
+    }
+    memset(job, 0, sizeof *job);
+    job->used = true;
+    job->streaming = stream;
+    job->usage = usage;
+    job->connection = id;
+    job->memory = job->frame = buffer;
+    job->content = buffer + IFN_HTTP_FRAME;
+    job->reasoning = job->content + (stream ? 0 : s->config.answer_bytes);
+    job->answer = job->reasoning + (stream ? 0 : s->config.answer_bytes);
+    job->stamp = ifn_http_now(s);
+    time_t created = time(NULL);
+    job->created = created < 0 ? 0 : (uint64_t)created;
+    ifn_serving_envelope envelope = {&owner->input,
+                                     &owner->request,
+                                     owner,
+                                     ifn_http_owner_free,
+                                     sizeof *owner + owner->capacity,
+                                     {principal, principal_bytes},
+                                     req->started_ns + s->config.deadline_ns};
+    ifn_serving_status status = ifn_serving_submit(s->core, &envelope, &job->job);
+    if (status != IFN_SERVING_OK) {
+        job->used = false;
+        ifn_http_free(s, buffer);
+        ifn_http_owner_free(owner, owner);
+        ifn_http_error(s, id,
+                       ifn_http_now(s) >= envelope.deadline_ns ? 504
+                       : status == IFN_SERVING_PRINCIPAL_FULL  ? 429
+                                                               : 503,
+                       "Admission limit or worker unavailable");
+        return;
+    }
+    ifn_http_pump(s);
+}
+
+static bool ifn_http_headers(ifn_http_server *s, ifn_http_job *j) {
+    if (j->begun)
+        return true;
+    /* A failed begin may already have committed a wire prefix. Never try a
+     * second response on this connection, regardless of the backend. */
+    j->begun = true;
+    const ifn_transport_header headers[] = {{"Cache-Control", "no-store"},
+                                            {"X-Accel-Buffering", "no"}};
+    return s->config.network->begin(s->transport, j->connection, 200,
+                                    j->streaming ? "text/event-stream" : "application/json",
+                                    headers, j->streaming ? 2 : 1) == IFN_TRANSPORT_OK;
+}
+
+static bool ifn_http_chunk(ifn_http_server *s, ifn_http_job *j, uint32_t kind, const char *text,
+                           size_t bytes) {
+    size_t used = 0;
+    int n = snprintf(j->frame, IFN_HTTP_FRAME,
+                     "data: {\"id\":\"chatcmpl-%" PRIu64
+                     "\",\"object\":\"chat.completion.chunk\",\"created\":%" PRIu64
+                     ",\"model\":\"%s\",\"choices\":[{\"index\":0,\"delta\":{%s\"%s\":\"",
+                     j->job.generation, j->created, s->alias,
+                     j->role_sent ? "" : "\"role\":\"assistant\",",
+                     kind == IFN_EVENT_REASONING ? "reasoning_content" : "content");
+    if (n < 0 || (size_t)n >= IFN_HTTP_FRAME)
+        return false;
+    used = (size_t)n;
+    if (!ifn_http_escape(j->frame, IFN_HTTP_FRAME, &used, text, bytes) ||
+        !ifn_http_append(j->frame, IFN_HTTP_FRAME, &used, "\"},\"finish_reason\":null}]}\n\n"))
+        return false;
+    j->frame_bytes = used;
+    j->role_sent = true;
+    return true;
+}
+
+static bool ifn_http_final(ifn_http_server *s, ifn_http_job *j, const ifn_serving_result *r) {
+    if (r->generated_tokens > UINT64_MAX - r->input_tokens)
+        return false;
+    const char *finish = r->native_finish == IFN_FINISH_OUTPUT_LIMIT_V1 ? "length" : "stop";
+    if (j->streaming) {
+        int n = snprintf(j->frame, IFN_HTTP_FRAME,
+                         "data: {\"id\":\"chatcmpl-%" PRIu64
+                         "\",\"object\":\"chat.completion.chunk\",\"created\":%" PRIu64
+                         ",\"model\":\"%s\",\"choices\":[{"
+                         "\"index\":0,\"delta\":{%s},\"finish_reason\":\"%s\"}]}\n\n",
+                         j->job.generation, j->created, s->alias,
+                         j->role_sent ? "" : "\"role\":\"assistant\"", finish);
+        if (n < 0 || (size_t)n >= IFN_HTTP_FRAME)
+            return false;
+        j->frame_bytes = (size_t)n;
+        if (j->usage) {
+            n = snprintf(j->frame + j->frame_bytes, IFN_HTTP_FRAME - j->frame_bytes,
+                         "data: {\"id\":\"chatcmpl-%" PRIu64
+                         "\",\"object\":\"chat.completion.chunk\",\"created\":%" PRIu64
+                         ",\"model\":\"%s\",\"choices\":[],"
+                         "\"usage\":{\"prompt_tokens\":%" PRIu64 ",\"completion_tokens\":%" PRIu64
+                         ",\"total_tokens\":%" PRIu64 "}}\n\n",
+                         j->job.generation, j->created, s->alias, r->input_tokens,
+                         r->generated_tokens, r->input_tokens + r->generated_tokens);
+            if (n < 0 || (size_t)n >= IFN_HTTP_FRAME - j->frame_bytes)
+                return false;
+            j->frame_bytes += (size_t)n;
+        }
+        return ifn_http_append(j->frame, IFN_HTTP_FRAME, &j->frame_bytes, "data: [DONE]\n\n");
+    }
+    size_t cap = s->config.answer_bytes + 1024, used = 0;
+    int n = snprintf(j->answer, cap,
+                     "{\"id\":\"chatcmpl-%" PRIu64
+                     "\",\"object\":\"chat.completion\",\"created\":%" PRIu64
+                     ",\"model\":\"%s\",\"choices\":[{\"index\":0,"
+                     "\"message\":{\"role\":\"assistant\",\"content\":\"",
+                     j->job.generation, j->created, s->alias);
+    if (n < 0 || (size_t)n >= cap)
+        return false;
+    used = (size_t)n;
+    if (j->content_bytes > cap - used)
+        return false;
+    memcpy(j->answer + used, j->content, j->content_bytes);
+    used += j->content_bytes;
+    if (!ifn_http_append(j->answer, cap, &used, "\",\"reasoning_content\":\""))
+        return false;
+    if (j->reasoning_bytes > cap - used)
+        return false;
+    memcpy(j->answer + used, j->reasoning, j->reasoning_bytes);
+    used += j->reasoning_bytes;
+    n = snprintf(j->answer + used, cap - used,
+                 "\"},\"finish_reason\":\"%s\"}],\"usage\":{\"prompt_tokens\":%" PRIu64
+                 ",\"completion_tokens\":%" PRIu64 ",\"total_tokens\":%" PRIu64 "}}",
+                 finish, r->input_tokens, r->generated_tokens,
+                 r->input_tokens + r->generated_tokens);
+    if (n < 0 || (size_t)n >= cap - used)
+        return false;
+    j->answer_bytes = used + (size_t)n;
+    j->collected = true;
+    return true;
+}
+
+static void ifn_http_fail(ifn_http_server *s, ifn_http_job *j, unsigned status,
+                          const char *message) {
+    if (!j->closed) {
+        if (j->begun)
+            (void)s->config.network->abort_response(s->transport, j->connection);
+        else
+            ifn_http_error(s, j->connection, status, message);
+    }
+    j->begun = true;
+    j->terminal = true;
+    j->finishing = true;
+    if (!j->closed)
+        (void)ifn_serving_cancel(s->core, j->job, IFN_SERVING_REASON_BACKPRESSURE, NULL, NULL);
+}
+
+static bool ifn_http_stalled(ifn_http_server *s, ifn_http_job *j, uint64_t now) {
+    size_t pending = j->begun ? s->config.network->pending(s->transport, j->connection) : 0;
+    uint64_t progress = j->begun ? s->config.network->progress(s->transport, j->connection) : 0;
+    bool waiting = pending || j->frame_bytes;
+    if (progress > j->progress || (waiting && !j->armed))
+        j->stamp = now;
+    j->progress = progress;
+    j->armed = waiting;
+    return waiting && now - j->stamp >= s->config.stall_ns;
+}
+
+static void ifn_http_pump(void *context) {
+    ifn_http_server *s = context;
+    if (s->pumping)
+        return;
+    s->pumping = true;
+    const ifn_transport_api_v1 *n = s->config.network;
+    uint64_t now = ifn_http_now(s);
+    if (atomic_load(&s->stop) && !s->closing) {
+        s->closing = true;
+        s->shutdown_at = now;
+        ifn_serving_shutdown(s->core);
+    }
+    ifn_serving_poll(s->core);
+    for (uint32_t index = 0; index < s->config.serving.retained; index++) {
+        ifn_http_job *j = &s->jobs[index];
+        if (!j->used)
+            continue;
+        if (j->closed && !j->retired) {
+            (void)ifn_serving_retire(s->core, j->job);
+            j->retired = true;
+        }
+        if (j->retired) {
+            ifn_serving_result r;
+            if (ifn_serving_result_get(s->core, j->job, &r) == IFN_SERVING_STALE) {
+                ifn_http_free(s, j->memory);
+                j->used = false;
+            }
+            continue;
+        }
+        ifn_serving_result result;
+        bool ready = ifn_serving_result_get(s->core, j->job, &result) == IFN_SERVING_OK;
+        if (!j->finishing && ready &&
+            (result.reason || result.native_status != IFN_OK || result.close_status)) {
+            ifn_http_fail(s, j,
+                          result.reason == IFN_SERVING_REASON_DEADLINE   ? 504
+                          : result.reason == IFN_SERVING_REASON_REJECTED ? 400
+                                                                         : 503,
+                          "Generation failed or expired");
+            continue;
+        }
+        if (ifn_http_stalled(s, j, now)) {
+            ifn_http_fail(s, j, 504, "Output stalled");
+            continue;
+        }
+        if (j->finishing)
+            continue;
+        /* Bounded work per loop turn, independent of the number of queued tokens. */
+        for (unsigned batch = 0; batch < 16 && !j->closed && !j->finishing; batch++) {
+            if (j->frame_bytes) {
+                if (!ifn_http_headers(s, j)) {
+                    ifn_http_fail(s, j, 503, "Cannot start response");
+                    break;
+                }
+                ifn_transport_status status =
+                    n->write(s->transport, j->connection, j->frame, j->frame_bytes);
+                if (status == IFN_TRANSPORT_BLOCKED)
+                    break;
+                if (status != IFN_TRANSPORT_OK) {
+                    ifn_http_fail(s, j, 503, "Transport write failed");
+                    break;
+                }
+                j->frame_bytes = 0;
+                if (j->terminal) {
+                    if (n->finish(s->transport, j->connection) != IFN_TRANSPORT_OK)
+                        ifn_http_fail(s, j, 503, "Cannot finish response");
+                    else
+                        j->finishing = true;
+                    break;
+                }
+            }
+            if (j->collected) {
+                size_t bytes = j->answer_bytes - j->offset;
+                if (bytes > IFN_HTTP_FRAME)
+                    bytes = IFN_HTTP_FRAME;
+                memcpy(j->frame, j->answer + j->offset, bytes);
+                j->offset += bytes;
+                j->frame_bytes = bytes;
+                if (j->offset == j->answer_bytes)
+                    j->terminal = true;
+                continue;
+            }
+            char text[4096];
+            size_t bytes;
+            uint32_t kind;
+            uint64_t sequence;
+            ifn_serving_status got =
+                ifn_serving_read(s->core, j->job, text, sizeof text, &bytes, &kind, &sequence);
+            (void)sequence;
+            if (got == IFN_SERVING_OK) {
+                if (kind == IFN_EVENT_REASONING &&
+                    !(s->config.request_defaults.output_flags & IFN_INFER_OUTPUT_REASONING)) {
+                    ifn_http_fail(s, j, 503, "Unexpected reasoning output");
+                    break;
+                }
+                if (j->streaming) {
+                    if (!ifn_http_chunk(s, j, kind, text, bytes)) {
+                        ifn_http_fail(s, j, 503, "Frame budget exceeded");
+                        break;
+                    }
+                } else {
+                    char *out = kind == IFN_EVENT_REASONING ? j->reasoning : j->content;
+                    size_t *used =
+                        kind == IFN_EVENT_REASONING ? &j->reasoning_bytes : &j->content_bytes;
+                    size_t previous = *used;
+                    if (!ifn_http_escape(out, s->config.answer_bytes, used, text, bytes) ||
+                        j->content_bytes + j->reasoning_bytes > s->config.answer_bytes) {
+                        *used = previous;
+                        ifn_http_fail(s, j, 503, "Answer budget exceeded");
+                        break;
+                    }
+                }
+                continue;
+            }
+            if (got != IFN_SERVING_EMPTY) {
+                ifn_http_fail(s, j, 503, "Invalid output event");
+                break;
+            }
+            if (ready && result.cleanup_complete && !j->terminal) {
+                if (!ifn_http_final(s, j, &result)) {
+                    ifn_http_fail(s, j, 503, "Response budget exceeded");
+                    break;
+                }
+                if (j->streaming)
+                    j->terminal = true;
+                continue;
+            }
+            break;
+        }
+        if (!j->closed && ifn_http_stalled(s, j, now))
+            ifn_http_fail(s, j, 504, "Output stalled");
+    }
+    (void)ifn_serving_ack(s->core);
+    if (!s->closing) {
+        ifn_serving_id id;
+        if (ifn_serving_dispatch(s->core, &id) == IFN_SERVING_OK)
+            s->config.dispatch(s->config.worker_context);
+    } else {
+        bool jobs = false;
+        for (uint32_t i = 0; i < s->config.serving.retained; i++)
+            jobs |= s->jobs[i].used;
+        if (!jobs || now - s->shutdown_at >= s->config.shutdown_ns) {
+            s->failed = s->failed || jobs;
+            n->stop(s->transport);
+        }
+    }
+    s->pumping = false;
+}
+
+ifn_serving_status ifn_http_create(const ifn_http_config *c, ifn_http_server **out) {
+    if (out)
+        *out = NULL;
+    if (!out || !c || c->struct_size != sizeof *c || !c->network ||
+        c->network->struct_size < sizeof *c->network || c->network->major != 1 ||
+        !c->network->create || !c->network->run || !c->network->port || !c->network->wake ||
+        !c->network->begin || !c->network->write || !c->network->finish || !c->network->progress ||
+        !c->network->pending || !c->network->abort_response || !c->network->stop ||
+        !c->network->destroy || !c->serving.allocator.allocate || !c->serving.allocator.release ||
+        !c->serving.now_ns || !c->dispatch || !c->model_alias || !c->deadline_ns || !c->stall_ns ||
+        !c->shutdown_ns || c->answer_bytes < 1024 || c->answer_bytes > 4 * 1024 * 1024 ||
+        c->serving.event_bytes > 4096 || c->transport.output_bytes < IFN_HTTP_FRAME + 64 ||
+        !c->serving.retained || c->serving.retained > 1024 ||
+        c->request_defaults.hdr.struct_size != sizeof c->request_defaults ||
+        c->request_defaults.cache_scope.bytes || c->request_defaults.output_kind != IFN_OUTPUT_TEXT)
+        return IFN_SERVING_INVALID;
+    size_t alias = strlen(c->model_alias);
+    if (!alias || alias >= 128)
+        return IFN_SERVING_INVALID;
+    for (size_t i = 0; i < alias; i++)
+        if (!((c->model_alias[i] >= 'a' && c->model_alias[i] <= 'z') ||
+              (c->model_alias[i] >= 'A' && c->model_alias[i] <= 'Z') ||
+              (c->model_alias[i] >= '0' && c->model_alias[i] <= '9') || c->model_alias[i] == '-' ||
+              c->model_alias[i] == '_' || c->model_alias[i] == '.'))
+            return IFN_SERVING_INVALID;
+    ifn_http_server *s = c->serving.allocator.allocate(c->serving.allocator.context, sizeof *s);
+    if (!s)
+        return IFN_SERVING_MEMORY;
+    memset(s, 0, sizeof *s);
+    s->config = *c;
+    memcpy(s->alias, c->model_alias, alias + 1);
+    atomic_init(&s->stop, false);
+    s->jobs = ifn_http_alloc(s, sizeof *s->jobs * c->serving.retained);
+    if (!s->jobs) {
+        ifn_http_free(s, s);
+        return IFN_SERVING_MEMORY;
+    }
+    memset(s->jobs, 0, sizeof *s->jobs * c->serving.retained);
+    ifn_transport_config tc = c->transport;
+    tc.now_ns = c->serving.now_ns;
+    tc.clock_context = c->serving.context;
+    tc.allocator = c->serving.allocator;
+    tc.routes = ifn_http_routes;
+    tc.route_count = sizeof ifn_http_routes / sizeof *ifn_http_routes;
+    tc.callbacks = (ifn_transport_callbacks){.request = ifn_http_request,
+                                             .writable = ifn_http_writable,
+                                             .closed = ifn_http_closed,
+                                             .listening = ifn_http_listening,
+                                             .tick = ifn_http_pump,
+                                             .context = s};
+    if (c->network->create(&tc, &s->transport) != IFN_TRANSPORT_OK) {
+        ifn_http_free(s, s->jobs);
+        ifn_http_free(s, s);
+        return IFN_SERVING_INVALID;
+    }
+    ifn_serving_config sc = c->serving;
+    sc.now_ns = ifn_http_core_now;
+    sc.notify = ifn_http_notify;
+    sc.context = s;
+    ifn_serving_status status = ifn_serving_create(&sc, &s->core);
+    if (status != IFN_SERVING_OK) {
+        c->network->destroy(&s->transport);
+        ifn_http_free(s, s->jobs);
+        ifn_http_free(s, s);
+        return status;
+    }
+    *out = s;
+    return IFN_SERVING_OK;
+}
+
+ifn_serving *ifn_http_core(ifn_http_server *s) {
+    return s ? s->core : NULL;
+}
+
+uint16_t ifn_http_port(const ifn_http_server *s) {
+    return s ? s->config.network->port(s->transport) : 0;
+}
+
+ifn_serving_status ifn_http_run(ifn_http_server *s) {
+    if (!s || s->running)
+        return IFN_SERVING_INVALID;
+    s->running = true;
+    ifn_transport_status status = s->config.network->run(s->transport);
+    s->running = false;
+    return status == IFN_TRANSPORT_OK && !s->failed ? IFN_SERVING_OK : IFN_SERVING_PROVIDER_ERROR;
+}
+
+void ifn_http_stop(ifn_http_server *s) {
+    if (s) {
+        atomic_store(&s->stop, true);
+        (void)s->config.network->wake(s->transport);
+    }
+}
+
+ifn_serving_status ifn_http_destroy(ifn_http_server **pointer) {
+    if (!pointer)
+        return IFN_SERVING_INVALID;
+    ifn_http_server *s = *pointer;
+    if (!s)
+        return IFN_SERVING_OK;
+    if (s->running)
+        return IFN_SERVING_BUSY;
+    ifn_serving_shutdown(s->core);
+    for (uint32_t i = 0; i < s->config.serving.retained; i++) {
+        ifn_http_job *j = &s->jobs[i];
+        if (!j->used)
+            continue;
+        if (!j->closed)
+            (void)s->config.network->abort_response(s->transport, j->connection);
+        if (!j->retired) {
+            (void)ifn_serving_retire(s->core, j->job);
+            j->retired = true;
+        }
+    }
+    ifn_serving_poll(s->core);
+    for (uint32_t i = 0; i < s->config.serving.retained; i++) {
+        ifn_http_job *j = &s->jobs[i];
+        if (!j->used)
+            continue;
+        ifn_serving_result result;
+        if (ifn_serving_result_get(s->core, j->job, &result) != IFN_SERVING_STALE)
+            return IFN_SERVING_BUSY;
+        ifn_http_free(s, j->memory);
+        j->used = false;
+    }
+    (void)ifn_serving_ack(s->core);
+    ifn_serving_status status = ifn_serving_destroy(&s->core);
+    if (status != IFN_SERVING_OK)
+        return status;
+    s->config.network->destroy(&s->transport);
+    ifn_http_free(s, s->jobs);
+    ifn_http_free(s, s);
+    *pointer = NULL;
+    return IFN_SERVING_OK;
+}

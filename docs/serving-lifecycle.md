@@ -1,5 +1,9 @@
 # Serving lifecycle core (experimental POSIX)
 
+The later [HTTP/transport stage](serving-transport.md) now composes this core
+with a replaceable network table; the stage-1 evidence below remains scoped to
+the lifecycle itself.
+
 `libinkleberry-serving.a` is an optional, independent C11 library consuming the
 negotiated public inference provider table. It has no HTTP, JSON, Keel, CUDA,
 model mathematics, evaluation dependency or thread creation. The existing inference

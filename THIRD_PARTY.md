@@ -52,3 +52,16 @@ Its MIT notice is retained in `.claude/skills/c-audit/LICENSE.bitnet`.
 The call-graph/lexical audit method in `tools/check_audit_boundaries.py` adapts
 Jev Bush's BSD-0-Clause tools at `85fd51f8c99b1b8b7ea26d33e02413e681a9271d`.
 These are developer audits, not imported model algorithms or runtime dependencies.
+
+## Optional serving dependencies (not linked into inference)
+Keel v3.6.0, MIT, commit bedc7c63b9cb8f41ef56271981c33661e6aff804.
+Sources in vendor/keel are an unmodified build subset from that release.
+
+The optional HTTP protocol uses yyjson 0.13.0 (MIT), commit
+`6447536015f3d600f3d65323b10976103b337ca7`; see `vendor/yyjson/LICENSE`.
+Both dependency inventories are pinned in `config/serving-dependencies.json`.
+Neither dependency is linked into the inference runtime or amalgamation.
+
+Keel bundles llhttp 9.3.1 (MIT). Its upstream license is retained separately in
+`vendor/serving-licenses/llhttp.LICENSE`, with release provenance in the same
+dependency manifest; the Keel export itself remains unmodified.
