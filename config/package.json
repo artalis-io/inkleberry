@@ -748,7 +748,8 @@
     "vendor/yyjson/yyjson.c",
     "vendor/yyjson/yyjson.h",
     "tools/qualify_service.py",
-    "docs/validation/serving-package-2026-11-29.md"
+    "docs/validation/serving-package-2026-11-29.md",
+    "docs/validation/serving-package-2026-11-29.json"
   ],
   "public_headers": [
     "include/ifn.h",
