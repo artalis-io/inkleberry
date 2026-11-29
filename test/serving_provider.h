@@ -384,6 +384,14 @@ static inline void ifn_serving_test_end(ifn_serving_test *t) {
         ifn_serving_shutdown(t->server);
         assert(ifn_serving_worker_unbind(t->server) == IFN_SERVING_OK);
         assert(!ifn_serving_ack(t->server));
+        ifn_serving_metrics metrics;
+        assert(ifn_serving_metrics_get(t->server, &metrics) == IFN_SERVING_OK);
+        assert(!metrics.retained && !metrics.active && !metrics.queued);
+        assert(metrics.admitted == metrics.retired);
+        uint64_t outcomes = 0;
+        for (unsigned i = 0; i < IFN_SERVING_OUTCOMES; i++)
+            outcomes += metrics.outcomes[i];
+        assert(outcomes == metrics.retired && metrics.queue_wait.count == metrics.retired);
         assert(ifn_serving_destroy(&t->server) == IFN_SERVING_OK);
     }
     assert(!t->live && !t->bytes && !t->owners);

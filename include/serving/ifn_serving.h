@@ -78,8 +78,33 @@ typedef struct {
     uint32_t reason, native_called, native_finish, cleanup_complete;
     ifn_status native_status, close_status, cancel_status;
     uint64_t input_tokens, generated_tokens, reused_tokens;
+    /* Copied diagnostics, never native spans. Timings use the shared monotonic clock. */
+    uint64_t queue_ns, first_output_ns, run_ns, decode_ns;
+    uint32_t first_output, decode_valid, usage_valid;
     ifn_infer_error_v1 error, cleanup_error, cancel_error; /* owned fixed-size copies */
 } ifn_serving_result;
+
+/* Loop-owned, fixed-cardinality metrics. Counters/sums saturate instead of wrapping.
+ * Outcomes/tokens/timings are accounted once, at final native/transport retirement.
+ * First output is admission -> first copied visible event, not socket delivery.
+ * Decode time/tokens use matched, valid public-provider run minus prefill timing. */
+#define IFN_SERVING_METRIC_BUCKETS 8
+#define IFN_SERVING_OUTCOMES (IFN_SERVING_REASON_REJECTED + 1)
+
+typedef struct {
+    uint64_t count, sum_ns, buckets[IFN_SERVING_METRIC_BUCKETS]; /* cumulative */
+} ifn_serving_histogram;
+
+typedef struct {
+    uint32_t ready, active, queued, retained, queue_capacity, retained_capacity;
+    uint64_t admitted, retired, outcomes[IFN_SERVING_OUTCOMES];
+    uint64_t input_tokens, generated_tokens, decode_tokens, decode_ns;
+    ifn_serving_histogram queue_wait, first_output, run;
+} ifn_serving_metrics;
+
+/* Bucket upper bound; UINT64_MAX is +Inf. Invalid index also returns +Inf. */
+uint64_t ifn_serving_histogram_bound_ns(unsigned);
+ifn_serving_status ifn_serving_metrics_get(const ifn_serving *, ifn_serving_metrics *);
 
 ifn_serving_status ifn_serving_create(const ifn_serving_config *, ifn_serving **);
 /* Loop only. Requires unbound/joined worker, no retained jobs or pending hints.

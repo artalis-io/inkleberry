@@ -728,6 +728,7 @@ $(BUILD_DIR)/serving-http-host$(EXE): test/serving_http_host.c test/serving_prov
 	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serving_http_host.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 serving-http-check: $(BUILD_DIR)/serving-http-host$(EXE)
 	$(PYTHON) test/serving_http.py $(BUILD_DIR)/serving-http-host$(EXE)
+	$(PYTHON) test/http_qualification.py $(BUILD_DIR)/serving-http-host$(EXE)
 	$(BUILD_DIR)/serving-http-fake$(EXE)
 	$(BUILD_DIR)/serving-http-oom$(EXE)
 check: serving-http-check
