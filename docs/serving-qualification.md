@@ -120,3 +120,8 @@ A timeout/nonzero worker or incomplete stream fails qualification. The superviso
 kills only its own process group after cleanup; it never recreates the worker and
 continues. Public exposure, TLS, broad harness compatibility and cache reuse need
 separate qualification.
+
+Executed Blackwell campaigns and CPU regression evidence are recorded in
+[the dated validation report](validation/persistent-http-2026-11-29.md). Native
+resource qualification requires numeric device-memory telemetry; GB10 unified
+memory needs a separately reviewed measurement path.

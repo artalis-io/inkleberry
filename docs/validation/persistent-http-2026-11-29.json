@@ -1,0 +1,280 @@
+{
+  "format_version": 1,
+  "date": "2026-11-29",
+  "scope": "Persistent HTTP state/recovery and fixed-cardinality metrics; not a throughput/quality release qualification",
+  "base_revision": "1df2c413e5ef6bae610856229e2ef46748af2e66",
+  "qualified_source_revision": "4a399eff12296f921574f640f658e92ef9a2781a",
+  "hardware": {
+    "host": "core-1",
+    "gpu": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+    "uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+    "driver": "620.70.10",
+    "cuda": "13.5.37",
+    "architecture": "sm_120a"
+  },
+  "keel_version": "3.6.0",
+  "campaigns": [
+    {
+      "profile": "ar",
+      "seed": 5091,
+      "measured_actions": 1000,
+      "warmup_actions": 8,
+      "passed": true,
+      "server_loads": 1,
+      "http_requests": 7178,
+      "retired_jobs": 2144,
+      "seconds": 162.10205870401114,
+      "outcomes": {
+        "ok": 1514,
+        "cancelled": 504,
+        "deadline": 0,
+        "backpressure": 0,
+        "shutdown": 0,
+        "provider": 0,
+        "notification": 0,
+        "rejected": 126
+      },
+      "resources": {
+        "rss_start_mib": 576.80078125,
+        "rss_peak_mib": 576.890625,
+        "rss_growth_mib": 0.08984375,
+        "vram_start_mib": 16274,
+        "vram_growth_mib": 0,
+        "descriptors_min": 45,
+        "descriptors_max": 45,
+        "threads_min": 7,
+        "threads_max": 7,
+        "cpu_cores_average": 0.8458115691514834
+      },
+      "latencies": {
+        "ALPHA": {
+          "recovery_seconds": {
+            "count": 500,
+            "minimum": 0.03902445800486021,
+            "maximum": 0.04200986700016074,
+            "p50": 0.04002532601589337,
+            "p95": 0.04188062000321224,
+            "p99": 0.04197524499613792
+          },
+          "first_visible_sse_seconds": {
+            "count": 500,
+            "minimum": 0.029751285997917876,
+            "maximum": 0.030182966002030298,
+            "p50": 0.02991792099783197,
+            "p95": 0.03004685800988227,
+            "p99": 0.030109203013125807
+          }
+        },
+        "BETA": {
+          "recovery_seconds": {
+            "count": 500,
+            "minimum": 0.03955263498937711,
+            "maximum": 0.04213623100076802,
+            "p50": 0.04067351698176935,
+            "p95": 0.041744551999727264,
+            "p99": 0.041855011018924415
+          },
+          "first_visible_sse_seconds": {
+            "count": 500,
+            "minimum": 0.029474404000211507,
+            "maximum": 0.03043672302737832,
+            "p50": 0.02969667300931178,
+            "p95": 0.02982890498242341,
+            "p99": 0.029885010997531936
+          }
+        }
+      },
+      "model_sha256": {
+        "tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+        "model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1"
+      }
+    },
+    {
+      "profile": "fixed",
+      "seed": 5092,
+      "measured_actions": 128,
+      "warmup_actions": 8,
+      "passed": true,
+      "server_loads": 1,
+      "http_requests": 1015,
+      "retired_jobs": 291,
+      "seconds": 73.19186648502364,
+      "outcomes": {
+        "ok": 206,
+        "cancelled": 68,
+        "deadline": 0,
+        "backpressure": 0,
+        "shutdown": 0,
+        "provider": 0,
+        "notification": 0,
+        "rejected": 17
+      },
+      "resources": {
+        "rss_start_mib": 581.43359375,
+        "rss_peak_mib": 581.5078125,
+        "rss_growth_mib": 0.07421875,
+        "vram_start_mib": 16658,
+        "vram_growth_mib": 0,
+        "descriptors_min": 45,
+        "descriptors_max": 45,
+        "threads_min": 7,
+        "threads_max": 7,
+        "cpu_cores_average": 0.8437793877650698
+      },
+      "latencies": {
+        "ALPHA": {
+          "recovery_seconds": {
+            "count": 64,
+            "minimum": 0.03942695300793275,
+            "maximum": 0.04158902500057593,
+            "p50": 0.040529416990466416,
+            "p95": 0.04068178901798092,
+            "p99": 0.04158902500057593
+          },
+          "first_visible_sse_seconds": {
+            "count": 64,
+            "minimum": 0.03033402599976398,
+            "maximum": 0.030588665016693994,
+            "p50": 0.030429200996877626,
+            "p95": 0.030526580987498164,
+            "p99": 0.030588665016693994
+          }
+        },
+        "BETA": {
+          "recovery_seconds": {
+            "count": 64,
+            "minimum": 0.039211344002978876,
+            "maximum": 0.0424396249873098,
+            "p50": 0.0403351100103464,
+            "p95": 0.04231800799607299,
+            "p99": 0.0424396249873098
+          },
+          "first_visible_sse_seconds": {
+            "count": 64,
+            "minimum": 0.030027768021682277,
+            "maximum": 0.03041192499222234,
+            "p50": 0.030229526018956676,
+            "p95": 0.030348998989211395,
+            "p99": 0.03041192499222234
+          }
+        }
+      },
+      "model_sha256": {
+        "tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+        "model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+        "mtp.safetensors": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2"
+      }
+    },
+    {
+      "profile": "adaptive",
+      "seed": 5093,
+      "measured_actions": 128,
+      "warmup_actions": 8,
+      "passed": true,
+      "server_loads": 1,
+      "http_requests": 1020,
+      "retired_jobs": 291,
+      "seconds": 73.80809973800206,
+      "outcomes": {
+        "ok": 206,
+        "cancelled": 68,
+        "deadline": 0,
+        "backpressure": 0,
+        "shutdown": 0,
+        "provider": 0,
+        "notification": 0,
+        "rejected": 17
+      },
+      "resources": {
+        "rss_start_mib": 597.16015625,
+        "rss_peak_mib": 597.36328125,
+        "rss_growth_mib": 0.203125,
+        "vram_start_mib": 16662,
+        "vram_growth_mib": 0,
+        "descriptors_min": 45,
+        "descriptors_max": 45,
+        "threads_min": 7,
+        "threads_max": 7,
+        "cpu_cores_average": 0.8419694749429608
+      },
+      "latencies": {
+        "ALPHA": {
+          "recovery_seconds": {
+            "count": 64,
+            "minimum": 0.03972214399254881,
+            "maximum": 0.041045074991416186,
+            "p50": 0.04082978601218201,
+            "p95": 0.0409796139865648,
+            "p99": 0.041045074991416186
+          },
+          "first_visible_sse_seconds": {
+            "count": 64,
+            "minimum": 0.030325222993269563,
+            "maximum": 0.030640293000033125,
+            "p50": 0.030469833000097424,
+            "p95": 0.030569085996830836,
+            "p99": 0.030640293000033125
+          }
+        },
+        "BETA": {
+          "recovery_seconds": {
+            "count": 64,
+            "minimum": 0.03762523099430837,
+            "maximum": 0.041740285989362746,
+            "p50": 0.04061675100820139,
+            "p95": 0.04167346400208771,
+            "p99": 0.041740285989362746
+          },
+          "first_visible_sse_seconds": {
+            "count": 64,
+            "minimum": 0.03014617899316363,
+            "maximum": 0.030411104002268985,
+            "p50": 0.030262146989116445,
+            "p95": 0.030345574021339417,
+            "p99": 0.030411104002268985
+          }
+        }
+      },
+      "model_sha256": {
+        "tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+        "model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+        "mtp.safetensors": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2"
+      }
+    }
+  ],
+  "source_inputs_sha256": {
+    "include/serving/ifn_serving.h": "26143333eef51679663b610c38db1cf1f27412f97e7628e97893f9c92ff484c4",
+    "src/serving/core.c": "ae5328e42023842bf824c26942220415c3915124719ec0f801d58e2d09ad81ab",
+    "src/serving/http/server.c": "dacb47fdbd3b2f25c79054cae9926a1390b3b818b3c959b091a1dfee413f95da",
+    "tools/qualify_http.py": "655f09adfa4c7feae3611613629bdbc478b3caa3c613d1b22155efc11e1f19d9",
+    "test/serving.c": "eb16644681bfca5b6e77006d90b1397a1780e4a4b3e65f87d5931b381402df6e",
+    "test/serving_http.py": "4e27b1ebe5d1a16de8eb94d1fa4b5a2b1ab5d05bf2bb3179c2439d124fd2b9f4",
+    "test/http_qualification.py": "06ea4b9e3fabc9007ef3d5c248404467d249336a326f40078a76cb1e15283df6"
+  },
+  "executable_sha256": {
+    "server": "66fc48b347830d8c7acdf5c15c7b4cf6a486f3767ca2bb06dc61d38d3662ff47",
+    "provider": "44202016a3bfc9c5e7a2923be8a8df3d5823c263503ceb51a1dc250eba9af1f5"
+  },
+  "cpu_validation": {
+    "socket_tests": 22,
+    "qualification_oracle_tests": 3,
+    "alternative_transport_cases": 6,
+    "startup_allocation_fault_boundaries": 20,
+    "sanitizers": [
+      "ASan/UBSan",
+      "TSan"
+    ],
+    "platforms": [
+      "macOS ARM64",
+      "Linux AMD64"
+    ]
+  },
+  "limits": [
+    "Short public copy probes; not broad model quality or context qualification",
+    "Prefix caching disabled; no cache-hit or cross-principal cache qualification",
+    "Finite campaigns, not an overnight soak",
+    "Mixed disruption latency is not a peak-throughput benchmark",
+    "No GB10/Ampere HTTP GPU campaign or Windows serving qualification",
+    "Production deployment, TLS and broad harness/tool APIs not part of this work"
+  ]
+}

@@ -129,7 +129,7 @@ capacities at the composition root for a deployment, not inside inference.
 
 ## Validation and limits
 
-- `test/serving_http.py`: 20 real-socket tests against a CPU public-ABI double,
+- `test/serving_http.py`: 22 real-socket tests against a CPU public-ABI double,
   including fragmented UTF-8 bodies, SSE ordering, native validation, deadlines,
   authentication, allocation faults, seeded malformed protocol inputs, FIN/RST,
   queue limits, keepalive and shutdown.
