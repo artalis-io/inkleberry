@@ -165,11 +165,13 @@ def package(kind, output, version=None, gpu=False, build_root=ROOT, cuda_profile
                              ('llhttp.LICENSE', 'vendor/serving-licenses/llhttp.LICENSE'),
                              ('yyjson.LICENSE', 'vendor/yyjson/LICENSE')]:
             add('share/inkleberry/licenses/' + target, ROOT / path)
+        dependencies = json.loads(read_file(ROOT / 'config/serving-dependencies.json'))['dependencies']
+        keel = next(item for item in dependencies if item['name'] == 'Keel')
         serving_identity = dict(format_version=1, source_revision=source['source_revision'],
             source_mode=source['mode'], association=source['association'],
             source_inventory_sha256=hashlib.sha256(json.dumps(source['source_files'],sort_keys=True).encode()).hexdigest(),
-            transport='keel', transport_version='3.6.0',
-            runtime_dependencies_bundled=False)
+            transport='keel', transport_version=keel['version'], transport_source_revision=keel['commit'],
+            cuda_driver_toolkit_bundled=False)
         entries['SERVING.json']=(json.dumps(serving_identity,sort_keys=True,indent=2)+'\n').encode()
         modes['SERVING.json']=0o644
         entries['README.md']=read_file(ROOT / 'docs/serving-package.md')

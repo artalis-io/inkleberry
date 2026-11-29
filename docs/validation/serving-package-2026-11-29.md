@@ -19,6 +19,7 @@ using the existing `keel-ci26` development image, no GPU or systemd manager.
   using mocked service-manager commands.
 - macOS service checks skip the three explicitly Linux-only cases; credential,
   configuration, notification and package tests pass.
+- Full `make sanitize` with LLVM 22: passed.
 - `make serving-http-sanitize SAN_CC=/opt/homebrew/opt/llvm/bin/clang`: passed.
 - `make serving-http-thread-sanitize SAN_CC=/opt/homebrew/opt/llvm/bin/clang`: passed.
 - `make fuzz-smoke amalgamation-fuzz-smoke` with LLVM 22 and 1,000 executions per

@@ -193,6 +193,10 @@ elif tool=='systemctl':
                 manifest=json.load(tar.extractfile(prefix+'/MANIFEST.json'))
                 for name,value in manifest['files'].items():
                     self.assertEqual(hashlib.sha256(tar.extractfile(prefix+'/'+name).read()).hexdigest(),value)
+                identity=json.load(tar.extractfile(prefix+'/SERVING.json'))
+                pin=json.loads((ROOT/'config/serving-dependencies.json').read_text())['dependencies'][0]
+                self.assertEqual(identity['transport_version'],pin['version'])
+                self.assertEqual(identity['transport_source_revision'],pin['commit'])
                 sums=tar.extractfile(prefix+'/SHA256SUMS').read().decode()
                 self.assertIn('  bin/inkleberry-serve\n',sums)
                 self.assertIn('  SERVING.json\n',sums)
