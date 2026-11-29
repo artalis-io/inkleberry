@@ -514,12 +514,117 @@ static void ifn_serving_test_unresponsive(const char *path) {
         pause();
 }
 
+typedef struct {
+    ifn_infer_emit_fn emit;
+    void *context;
+} ifn_serving_test_timed;
+
+static uint32_t ifn_serving_test_timed_emit(void *context, const ifn_infer_event_v1 *event) {
+    ifn_serving_test *t = ifn_serving_test_current;
+    atomic_fetch_add(&t->now, 100);
+    ifn_serving_test_timed *timed = context;
+    return timed->emit(timed->context, event);
+}
+
+static ifn_status ifn_serving_test_timed_run(ifn_infer_request *request, ifn_infer_emit_fn emit,
+                                             void *context, ifn_infer_error_v1 *error) {
+    ifn_serving_test_timed timed = {emit, context};
+    return ifn_serving_test_run(request, ifn_serving_test_timed_emit, &timed, error);
+}
+
+static ifn_status ifn_serving_test_timed_result(const ifn_infer_request *request,
+                                                ifn_infer_result_v1 *out,
+                                                ifn_infer_error_v1 *error) {
+    ifn_status status = ifn_serving_test_result(request, out, error);
+    out->timing_valid = IFN_INFER_TIME_RUN | IFN_INFER_TIME_PREFILL;
+    out->run_ns = 200;
+    out->prefill_ns = 100;
+    return status;
+}
+
+static void ifn_serving_test_metrics(void) {
+    ifn_serving_test t;
+    ifn_serving_test_init(&t);
+    t.create_advance = 200;
+    ifn_serving_config config = ifn_serving_test_config(&t);
+    assert(ifn_serving_create(&config, &t.server) == IFN_SERVING_OK);
+    ifn_infer_api_v1 api = ifn_serving_test_api;
+    api.request_run = ifn_serving_test_timed_run;
+    api.request_result = ifn_serving_test_timed_result;
+    assert(ifn_serving_worker_bind(t.server, &api, &t.model, &t.session) == IFN_SERVING_OK);
+    ifn_serving_id id = ifn_serving_test_submit(&t, "alice");
+    atomic_fetch_add(&t.now, 50);
+    ifn_serving_test_dispatch(&t, id);
+    ifn_serving_metrics metrics;
+    assert(ifn_serving_metrics_get(t.server, &metrics) == IFN_SERVING_OK);
+    assert(metrics.active == 1 && metrics.retained == 1 && metrics.admitted == 1);
+    assert(!metrics.queued && !metrics.retired);
+    ifn_serving_test_step(&t);
+    ifn_serving_result result = ifn_serving_test_get(&t, id);
+    assert(result.queue_ns == 50 && result.first_output && result.first_output_ns == 350);
+    assert(result.run_ns == 300 && result.decode_valid && result.decode_ns == 100);
+    assert(ifn_serving_metrics_get(t.server, &metrics) == IFN_SERVING_OK && !metrics.retired);
+    assert(ifn_serving_retire(t.server, id) == IFN_SERVING_OK);
+    for (unsigned repeat = 0; repeat < 2; repeat++) {
+        ifn_serving_poll(t.server);
+        assert(ifn_serving_metrics_get(t.server, &metrics) == IFN_SERVING_OK);
+        assert(metrics.retired == 1 && metrics.outcomes[IFN_SERVING_REASON_NONE] == 1);
+        assert(metrics.input_tokens == 12 && metrics.generated_tokens == 3);
+        assert(metrics.decode_tokens == 3 && metrics.decode_ns == 100);
+        assert(metrics.queue_wait.sum_ns == 50 && metrics.first_output.sum_ns == 350);
+        assert(metrics.run.sum_ns == 300 && metrics.run.count == 1);
+        for (unsigned i = 0; i < IFN_SERVING_METRIC_BUCKETS; i++)
+            assert(metrics.queue_wait.buckets[i] == 1);
+    }
+    assert(ifn_serving_metrics_get(NULL, &metrics) == IFN_SERVING_INVALID);
+    assert(ifn_serving_metrics_get(t.server, NULL) == IFN_SERVING_INVALID);
+    assert(ifn_serving_histogram_bound_ns(IFN_SERVING_METRIC_BUCKETS) == UINT64_MAX);
+    ifn_serving_test_end(&t);
+}
+
+static ifn_status ifn_serving_test_huge_result(const ifn_infer_request *request,
+                                               ifn_infer_result_v1 *out,
+                                               ifn_infer_error_v1 *error) {
+    ifn_status status = ifn_serving_test_result(request, out, error);
+    out->input_tokens = out->generated_tokens = UINT64_MAX;
+    out->timing_valid = IFN_INFER_TIME_RUN | IFN_INFER_TIME_PREFILL;
+    out->run_ns = 1;
+    out->prefill_ns = 2; /* invalid optional timing must not invent decode time */
+    return status;
+}
+
+static void ifn_serving_test_metrics_saturation(void) {
+    ifn_serving_test t;
+    ifn_serving_test_init(&t);
+    ifn_serving_config config = ifn_serving_test_config(&t);
+    assert(ifn_serving_create(&config, &t.server) == IFN_SERVING_OK);
+    ifn_infer_api_v1 api = ifn_serving_test_api;
+    api.request_result = ifn_serving_test_huge_result;
+    assert(ifn_serving_worker_bind(t.server, &api, &t.model, &t.session) == IFN_SERVING_OK);
+    for (unsigned i = 0; i < 2; i++) {
+        ifn_serving_envelope e = ifn_serving_test_envelope(&t, "alice");
+        ((ifn_serving_test_owner *)e.owner)->request.max_output_tokens = UINT64_MAX;
+        ifn_serving_id id;
+        assert(ifn_serving_submit(t.server, &e, &id) == IFN_SERVING_OK);
+        ifn_serving_test_dispatch(&t, id);
+        ifn_serving_test_step(&t);
+        assert(ifn_serving_retire(t.server, id) == IFN_SERVING_OK);
+    }
+    ifn_serving_metrics m;
+    assert(ifn_serving_metrics_get(t.server, &m) == IFN_SERVING_OK);
+    assert(m.input_tokens == UINT64_MAX && m.generated_tokens == UINT64_MAX);
+    assert(!m.decode_ns && !m.decode_tokens && m.retired == 2);
+    ifn_serving_test_end(&t);
+}
+
 int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1], "--unresponsive")) {
         ifn_serving_test_unresponsive(argv[2]);
         return 1;
     }
     assert(argc == 1);
+    ifn_serving_test_metrics();
+    ifn_serving_test_metrics_saturation();
     ifn_serving_test_control_failure(false);
     ifn_serving_test_control_failure(true);
     ifn_serving_test_rejected_requests();

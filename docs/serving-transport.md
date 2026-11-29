@@ -129,7 +129,7 @@ capacities at the composition root for a deployment, not inside inference.
 
 ## Validation and limits
 
-- `test/serving_http.py`: 20 real-socket tests against a CPU public-ABI double,
+- `test/serving_http.py`: 22 real-socket tests against a CPU public-ABI double,
   including fragmented UTF-8 bodies, SSE ordering, native validation, deadlines,
   authentication, allocation faults, seeded malformed protocol inputs, FIN/RST,
   queue limits, keepalive and shutdown.
@@ -159,3 +159,6 @@ serving, tools/Responses APIs, broad harness compatibility, long-context serving
 GPU throughput and production availability are not established by CPU tests.
 Actual qualification results and unexecuted checks are recorded separately in
 `docs/validation/serving-transport-2026-11-29.md`.
+
+Authenticated `/metrics` and the persistent HTTP qualification runner are described
+in [serving metrics and qualification](serving-qualification.md).

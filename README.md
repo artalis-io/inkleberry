@@ -92,6 +92,7 @@ See [release contents](docs/releases.md).
 - [Serving contract design](docs/serving-contract.md)
 - [Experimental POSIX serving lifecycle core](docs/serving-lifecycle.md)
 - [HTTP/SSE server and replaceable Keel transport (v3.6.0)](docs/serving-transport.md)
+- [Serving metrics and persistent HTTP qualification](docs/serving-qualification.md)
 - [Conversations and streaming](docs/conversation-streaming.md)
 - [Native ABI schema](abi/README.md)
 

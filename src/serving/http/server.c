@@ -8,6 +8,7 @@
 #include <math.h>
 #include <inttypes.h>
 #include <time.h>
+#include <stdarg.h>
 #define IFN_HTTP_FRAME 65536u
 #define IFN_HTTP_MESSAGES 64u
 #define IFN_HTTP_STOPS 8u
@@ -42,11 +43,13 @@ struct ifn_http_server {
     atomic_bool stop;
     bool closing, running, failed, pumping;
     uint64_t shutdown_at;
+    uint64_t chat_requests, completed_responses, aborted_responses, errors[6];
 };
 
 static const ifn_transport_route ifn_http_routes[] = {{"GET", "/health/live"},
                                                       {"GET", "/health/ready"},
                                                       {"GET", "/v1/models"},
+                                                      {"GET", "/metrics"},
                                                       {"POST", "/v1/chat/completions"}};
 
 static void *ifn_http_alloc(ifn_http_server *s, size_t bytes) {
@@ -81,19 +84,142 @@ static bool ifn_http_equal(ifn_infer_bytes b, const char *text) {
     return b.bytes == strlen(text) && (!b.bytes || !memcmp(b.data, text, (size_t)b.bytes));
 }
 
-static void ifn_http_reply(ifn_http_server *s, ifn_transport_id id, unsigned status,
-                           const char *body) {
+static void ifn_http_reply_type(ifn_http_server *s, ifn_transport_id id, unsigned status,
+                                const char *type, const char *body) {
     const ifn_transport_api_v1 *n = s->config.network;
     const ifn_transport_header headers[] = {{"Cache-Control", "no-store"}, {"Retry-After", "1"}};
-    if (n->begin(s->transport, id, status, "application/json", headers,
-                 status == 429 || status == 503 ? 2 : 1) != IFN_TRANSPORT_OK ||
+    if (n->begin(s->transport, id, status, type, headers, status == 429 || status == 503 ? 2 : 1) !=
+            IFN_TRANSPORT_OK ||
         n->write(s->transport, id, body, strlen(body)) != IFN_TRANSPORT_OK ||
         n->finish(s->transport, id) != IFN_TRANSPORT_OK)
         (void)n->abort_response(s->transport, id);
 }
 
+static void ifn_http_reply(ifn_http_server *s, ifn_transport_id id, unsigned status,
+                           const char *body) {
+    ifn_http_reply_type(s, id, status, "application/json", body);
+}
+
+static void ifn_http_increment(uint64_t *value) {
+    if (*value != UINT64_MAX)
+        (*value)++;
+}
+
+static const unsigned ifn_http_error_codes[] = {400, 401, 415, 429, 503, 504};
+
+/* Fixed-capacity text exposition: names/labels are compile-time policy only. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((format(printf, 4, 5)))
+#endif
+static bool
+ifn_http_metric_text(char *out, size_t cap, size_t *used, const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    int n = vsnprintf(out + *used, cap - *used, format, args);
+    va_end(args);
+    if (n < 0 || (size_t)n >= cap - *used)
+        return false;
+    *used += (size_t)n;
+    return true;
+}
+
+static bool ifn_http_histogram(char *out, size_t cap, size_t *used, const char *name,
+                               const ifn_serving_histogram *h) {
+    if (!ifn_http_metric_text(out, cap, used, "# TYPE %s histogram\n", name))
+        return false;
+    for (unsigned i = 0; i < IFN_SERVING_METRIC_BUCKETS; i++) {
+        uint64_t bound = ifn_serving_histogram_bound_ns(i);
+        char label[32];
+        if (bound == UINT64_MAX)
+            memcpy(label, "+Inf", 5);
+        else
+            snprintf(label, sizeof label, "%.9g", (double)bound / 1e9);
+        if (!ifn_http_metric_text(out, cap, used, "%s_bucket{le=\"%s\"} %" PRIu64 "\n", name, label,
+                                  h->buckets[i]))
+            return false;
+    }
+    return ifn_http_metric_text(out, cap, used, "%s_sum %.9g\n%s_count %" PRIu64 "\n", name,
+                                (double)h->sum_ns / 1e9, name, h->count);
+}
+
+static void ifn_http_metrics_reply(ifn_http_server *s, ifn_transport_id id) {
+    ifn_serving_metrics m;
+    if (ifn_serving_metrics_get(s->core, &m) != IFN_SERVING_OK) {
+        (void)s->config.network->abort_response(s->transport, id);
+        return;
+    }
+    uint64_t responses = 0;
+    for (uint32_t i = 0; i < s->config.serving.retained; i++)
+        responses += s->jobs[i].used ? 1 : 0;
+    char text[16384];
+    size_t used = 0;
+
+    const struct {
+        const char *name;
+        uint64_t value;
+    } gauges[] = {{"ifn_http_retained_responses", responses},
+                  {"ifn_serving_ready", m.ready},
+                  {"ifn_serving_active_jobs", m.active},
+                  {"ifn_serving_queued_jobs", m.queued},
+                  {"ifn_serving_retained_jobs", m.retained},
+                  {"ifn_serving_queue_capacity", m.queue_capacity},
+                  {"ifn_serving_retained_capacity", m.retained_capacity}},
+      counters[] = {{"ifn_serving_jobs_admitted_total", m.admitted},
+                    {"ifn_serving_jobs_retired_total", m.retired},
+                    {"ifn_serving_input_tokens_total", m.input_tokens},
+                    {"ifn_serving_generated_tokens_total", m.generated_tokens},
+                    {"ifn_serving_decode_tokens_total", m.decode_tokens},
+                    {"ifn_http_chat_requests_total", s->chat_requests},
+                    {"ifn_http_chat_responses_completed_total", s->completed_responses},
+                    {"ifn_http_chat_responses_aborted_total", s->aborted_responses}};
+
+    for (size_t i = 0; i < sizeof gauges / sizeof *gauges; i++)
+        if (!ifn_http_metric_text(text, sizeof text, &used, "# TYPE %s gauge\n%s %" PRIu64 "\n",
+                                  gauges[i].name, gauges[i].name, gauges[i].value))
+            goto failed;
+    for (size_t i = 0; i < sizeof counters / sizeof *counters; i++)
+        if (!ifn_http_metric_text(text, sizeof text, &used, "# TYPE %s counter\n%s %" PRIu64 "\n",
+                                  counters[i].name, counters[i].name, counters[i].value))
+            goto failed;
+    static const char *const outcomes[] = {"ok",       "cancelled", "deadline",     "backpressure",
+                                           "shutdown", "provider",  "notification", "rejected"};
+    _Static_assert(sizeof outcomes / sizeof *outcomes == IFN_SERVING_REASON_REJECTED + 1,
+                   "Outcome labels follow the public reasons");
+    if (!ifn_http_metric_text(text, sizeof text, &used, "# TYPE ifn_serving_jobs_total counter\n"))
+        goto failed;
+    for (unsigned i = 0; i <= IFN_SERVING_REASON_REJECTED; i++)
+        if (!ifn_http_metric_text(text, sizeof text, &used,
+                                  "ifn_serving_jobs_total{outcome=\"%s\"} %" PRIu64 "\n",
+                                  outcomes[i], m.outcomes[i]))
+            goto failed;
+    if (!ifn_http_metric_text(text, sizeof text, &used, "# TYPE ifn_http_errors_total counter\n"))
+        goto failed;
+    for (unsigned i = 0; i < sizeof ifn_http_error_codes / sizeof *ifn_http_error_codes; i++)
+        if (!ifn_http_metric_text(text, sizeof text, &used,
+                                  "ifn_http_errors_total{status=\"%u\"} %" PRIu64 "\n",
+                                  ifn_http_error_codes[i], s->errors[i]))
+            goto failed;
+    if (!ifn_http_metric_text(text, sizeof text, &used,
+                              "# TYPE ifn_serving_decode_seconds_total "
+                              "counter\nifn_serving_decode_seconds_total %.9g\n",
+                              (double)m.decode_ns / 1e9) ||
+        !ifn_http_histogram(text, sizeof text, &used, "ifn_serving_queue_wait_seconds",
+                            &m.queue_wait) ||
+        !ifn_http_histogram(text, sizeof text, &used, "ifn_serving_first_output_seconds",
+                            &m.first_output) ||
+        !ifn_http_histogram(text, sizeof text, &used, "ifn_serving_run_seconds", &m.run))
+        goto failed;
+    ifn_http_reply_type(s, id, 200, "text/plain; version=0.0.4; charset=utf-8", text);
+    return;
+failed:
+    (void)s->config.network->abort_response(s->transport, id);
+}
+
 static void ifn_http_error(ifn_http_server *s, ifn_transport_id id, unsigned status,
                            const char *message) {
+    for (unsigned i = 0; i < sizeof ifn_http_error_codes / sizeof *ifn_http_error_codes; i++)
+        if (ifn_http_error_codes[i] == status)
+            ifn_http_increment(&s->errors[i]);
     char body[512];
     int bytes =
         snprintf(body, sizeof body, "{\"error\":{\"message\":\"%s\",\"type\":\"%s\"}}", message,
@@ -353,10 +479,12 @@ static ifn_http_job *ifn_http_lookup(ifn_http_server *s, ifn_transport_id id) {
 }
 
 static void ifn_http_closed(void *context, ifn_transport_id id, int completed) {
-    (void)completed;
+    ifn_http_server *s = context;
     ifn_http_job *j = ifn_http_lookup(context, id);
-    if (j)
+    if (j && !j->closed) {
         j->closed = true;
+        ifn_http_increment(completed ? &s->completed_responses : &s->aborted_responses);
+    }
 }
 
 static void ifn_http_pump(void *);
@@ -384,6 +512,8 @@ static void ifn_http_request(void *context, ifn_transport_id id, const ifn_trans
                        ready ? "{\"status\":\"ready\"}" : "{\"status\":\"unready\"}");
         return;
     }
+    if (ifn_http_equal(req->path, "/v1/chat/completions"))
+        ifn_http_increment(&s->chat_requests);
     char principal[64] = "loopback";
     size_t principal_bytes = 8;
     if (s->config.authorize) {
@@ -396,6 +526,10 @@ static void ifn_http_request(void *context, ifn_transport_id id, const ifn_trans
         }
     } else if (req->authorization.bytes) {
         ifn_http_error(s, id, 401, "Authentication is not configured");
+        return;
+    }
+    if (ifn_http_equal(req->path, "/metrics")) {
+        ifn_http_metrics_reply(s, id);
         return;
     }
     if (ifn_http_equal(req->path, "/v1/models")) {

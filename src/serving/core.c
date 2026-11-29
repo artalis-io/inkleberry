@@ -17,7 +17,7 @@ typedef struct {
 typedef struct {
     ifn_serving *server;
     bool used, detached, observed, observed_done;
-    uint64_t generation, queue_deadline;
+    uint64_t generation, queue_deadline, admitted_at, first_output_at;
     unsigned phase; /* loop only; worker does not change queue membership */
     ifn_serving_envelope envelope;
     unsigned char principal[64];
@@ -41,11 +41,64 @@ struct ifn_serving {
     size_t stride;
     uint32_t retained, queued;
     uint64_t generation;
-    atomic_uint active; /* slot + 1, zero means empty */
+    ifn_serving_metrics metrics; /* serialized loop only */
+    atomic_uint active;          /* slot + 1, zero means empty */
     atomic_bool bound, healthy, draining, pending, worker_busy;
     const ifn_infer_api_v1 *api;
     ifn_infer_session *session;
 };
+
+static uint64_t ifn_serving_sum(uint64_t a, uint64_t b) {
+    return b > UINT64_MAX - a ? UINT64_MAX : a + b;
+}
+
+uint64_t ifn_serving_histogram_bound_ns(unsigned index) {
+    static const uint64_t bounds[] = {
+        UINT64_C(1000000),    UINT64_C(10000000),    UINT64_C(100000000),    UINT64_C(1000000000),
+        UINT64_C(5000000000), UINT64_C(30000000000), UINT64_C(120000000000), UINT64_MAX};
+    return index < IFN_SERVING_METRIC_BUCKETS ? bounds[index] : UINT64_MAX;
+}
+
+static void ifn_serving_observe(ifn_serving_histogram *h, uint64_t ns) {
+    h->count = ifn_serving_sum(h->count, 1);
+    h->sum_ns = ifn_serving_sum(h->sum_ns, ns);
+    for (unsigned i = 0; i < IFN_SERVING_METRIC_BUCKETS; i++)
+        if (ns <= ifn_serving_histogram_bound_ns(i))
+            h->buckets[i] = ifn_serving_sum(h->buckets[i], 1);
+}
+
+static void ifn_serving_account(ifn_serving *s, const ifn_serving_result *r) {
+    ifn_serving_metrics *m = &s->metrics;
+    m->retired = ifn_serving_sum(m->retired, 1);
+    unsigned outcome = r->reason < IFN_SERVING_OUTCOMES ? r->reason : IFN_SERVING_REASON_PROVIDER;
+    m->outcomes[outcome] = ifn_serving_sum(m->outcomes[outcome], 1);
+    ifn_serving_observe(&m->queue_wait, r->queue_ns);
+    if (r->first_output)
+        ifn_serving_observe(&m->first_output, r->first_output_ns);
+    if (r->native_called)
+        ifn_serving_observe(&m->run, r->run_ns);
+    if (r->usage_valid) {
+        m->input_tokens = ifn_serving_sum(m->input_tokens, r->input_tokens);
+        m->generated_tokens = ifn_serving_sum(m->generated_tokens, r->generated_tokens);
+        if (r->decode_valid) {
+            m->decode_ns = ifn_serving_sum(m->decode_ns, r->decode_ns);
+            m->decode_tokens = ifn_serving_sum(m->decode_tokens, r->generated_tokens);
+        }
+    }
+}
+
+ifn_serving_status ifn_serving_metrics_get(const ifn_serving *s, ifn_serving_metrics *out) {
+    if (!s || !out)
+        return IFN_SERVING_INVALID;
+    *out = s->metrics;
+    out->ready = (uint32_t)ifn_serving_ready(s);
+    out->active = atomic_load(&s->active) ? 1 : 0;
+    out->queued = s->queued;
+    out->retained = s->retained;
+    out->queue_capacity = s->config.queued;
+    out->retained_capacity = s->config.retained;
+    return IFN_SERVING_OK;
+}
 
 static ifn_serving_job *ifn_serving_lookup(ifn_serving *s, ifn_serving_id id) {
     if (!s || id.slot >= s->config.retained)
@@ -72,6 +125,8 @@ static void ifn_serving_queued_end(ifn_serving *s, ifn_serving_job *j, unsigned 
     s->queued--;
     j->phase = IFN_SERVING_TERMINAL;
     j->result.reason = atomic_load(&j->reason);
+    uint64_t now = s->config.now_ns(s->config.context);
+    j->result.queue_ns = now >= j->admitted_at ? now - j->admitted_at : 0;
     atomic_store_explicit(&j->terminal, true, memory_order_release);
     atomic_store_explicit(&j->done, true, memory_order_release);
 }
@@ -192,6 +247,8 @@ ifn_serving_status ifn_serving_submit(ifn_serving *s, const ifn_serving_envelope
     j->late_reason = 0;
     j->cancel_status = IFN_OK;
     IFN_INFER_INIT(j->cancel_error);
+    j->admitted_at = now;
+    j->first_output_at = 0;
     j->generation = ++s->generation;
     j->phase = IFN_SERVING_QUEUED;
     j->queue_deadline = now + s->config.queue_wait_ns;
@@ -211,6 +268,7 @@ ifn_serving_status ifn_serving_submit(ifn_serving *s, const ifn_serving_envelope
     atomic_init(&j->done, false);
     s->retained++;
     s->queued++;
+    s->metrics.admitted = ifn_serving_sum(s->metrics.admitted, 1);
     *out = (ifn_serving_id){slot, j->generation};
     return IFN_SERVING_OK;
 }
@@ -353,6 +411,8 @@ static uint32_t IFN_INFER_CALL ifn_serving_emit(void *context, const ifn_infer_e
     chunk->bytes = (uint32_t)e->text.bytes;
     memcpy(chunk + 1, e->text.data, (size_t)e->text.bytes);
     j->sequence++;
+    if (!j->first_output_at)
+        j->first_output_at = s->config.now_ns(s->config.context);
     atomic_store_explicit(&j->written, written + 1, memory_order_release);
     ifn_serving_wake(s);
     if (!atomic_load(&s->healthy)) {
@@ -424,6 +484,8 @@ ifn_serving_status ifn_serving_worker_step(ifn_serving *s) {
         return IFN_SERVING_OK;
     }
     ifn_serving_result r = {0};
+    uint64_t started = s->config.now_ns(s->config.context);
+    r.queue_ns = started >= j->admitted_at ? started - j->admitted_at : 0;
     IFN_INFER_INIT(r.error);
     IFN_INFER_INIT(r.cleanup_error);
     ifn_infer_request *request = NULL;
@@ -448,7 +510,15 @@ ifn_serving_status ifn_serving_worker_step(ifn_serving *s) {
             ifn_serving_stop(j, IFN_SERVING_REASON_DEADLINE);
         if (!atomic_load(&j->reason)) {
             r.native_called = 1;
+            uint64_t run_at = s->config.now_ns(s->config.context);
             r.native_status = api->request_run(request, ifn_serving_emit, j, &r.error);
+            uint64_t ended = s->config.now_ns(s->config.context);
+            r.run_ns = ended >= run_at ? ended - run_at : 0;
+            if (j->first_output_at) {
+                r.first_output = 1;
+                r.first_output_ns =
+                    j->first_output_at >= j->admitted_at ? j->first_output_at - j->admitted_at : 0;
+            }
             ifn_infer_result_v1 native;
             ifn_infer_error_v1 fetch;
             IFN_INFER_INIT(native);
@@ -468,6 +538,14 @@ ifn_serving_status ifn_serving_worker_step(ifn_serving *s) {
                     (r.native_status == IFN_OK && (native.finish_reason < IFN_FINISH_EOS_V1 ||
                                                    native.finish_reason > IFN_FINISH_CALLBACK_V1)))
                     ifn_serving_stop(j, IFN_SERVING_REASON_PROVIDER);
+                else
+                    r.usage_valid = 1;
+                uint32_t timings = IFN_INFER_TIME_RUN | IFN_INFER_TIME_PREFILL;
+                if (r.usage_valid && (native.timing_valid & timings) == timings &&
+                    native.run_ns >= native.prefill_ns) {
+                    r.decode_ns = native.run_ns - native.prefill_ns;
+                    r.decode_valid = r.decode_ns != 0;
+                }
                 if (r.native_status == IFN_OK)
                     r.native_status = native.status;
                 r.native_finish = native.finish_reason;
@@ -581,6 +659,7 @@ void ifn_serving_poll(ifn_serving *s) {
         atomic_store(&j->read, atomic_load_explicit(&j->written, memory_order_acquire));
         if (!atomic_load_explicit(&j->done, memory_order_acquire))
             continue;
+        ifn_serving_account(s, &j->result);
         void *owner = j->envelope.owner;
         ifn_infer_release_fn release = j->envelope.release;
         s->config.allocator.release(s->config.allocator.context, j->ring);

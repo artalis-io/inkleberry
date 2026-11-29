@@ -52,6 +52,7 @@ static uint64_t ifn_http_test_now(void *context) {
 
 static unsigned ifn_http_test_delay;
 static bool ifn_http_test_paced, ifn_http_test_length;
+static const char *ifn_http_test_probe;
 static atomic_uint ifn_http_test_cancelled;
 
 static ifn_status ifn_http_test_create_request(ifn_infer_session *session,
@@ -65,10 +66,27 @@ static ifn_status ifn_http_test_create_request(ifn_infer_session *session,
         error->status = IFN_INVALID_ARGUMENT;
         return IFN_INVALID_ARGUMENT;
     }
+    ifn_http_test_probe = NULL;
+    static const char prefix[] =
+        "Repeat exactly the identifier after the colon, without punctuation or explanation: ";
+    if (input->messages.count && m[0].content.bytes > sizeof prefix - 1 &&
+        !memcmp(m[0].content.data, prefix, sizeof prefix - 1)) {
+        size_t n = (size_t)m[0].content.bytes - (sizeof prefix - 1);
+        const char *tail = (const char *)m[0].content.data + sizeof prefix - 1;
+        if (n == 5 && !memcmp(tail, "ALPHA", 5))
+            ifn_http_test_probe = "ALPHA";
+        if (n == 4 && !memcmp(tail, "BETA", 4))
+            ifn_http_test_probe = "BETA";
+    }
     ifn_http_test_paced =
         input->messages.count && m[0].content.bytes == 5 && !memcmp(m[0].content.data, "paced", 5);
+    bool long_run = input->messages.count && m[0].content.bytes == 9 &&
+                    !memcmp(m[0].content.data, "qual-long", 9);
+    ifn_http_test_paced |= long_run;
     ifn_serving_test_current->events =
-        ifn_http_test_paced ? 128
+        ifn_http_test_probe   ? 1
+        : long_run            ? 1024
+        : ifn_http_test_paced ? 128
         : input->messages.count && m[0].content.bytes == 5 && !memcmp(m[0].content.data, "empty", 5)
             ? 0
             : 3;
@@ -104,7 +122,12 @@ typedef struct {
 
 static uint32_t ifn_http_test_paced_emit(void *context, const ifn_infer_event_v1 *event) {
     ifn_http_test_emitter *e = context;
-    uint32_t status = e->emit(e->context, event);
+    ifn_infer_event_v1 copy = *event;
+    if (ifn_http_test_probe) {
+        copy.kind = IFN_EVENT_CONTENT;
+        copy.text = (ifn_infer_bytes){ifn_http_test_probe, strlen(ifn_http_test_probe)};
+    }
+    uint32_t status = e->emit(e->context, &copy);
     if (ifn_http_test_paced) {
         struct timespec pause_time = {0, 1000000};
         nanosleep(&pause_time, NULL);

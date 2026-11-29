@@ -58,6 +58,63 @@ class Http(unittest.TestCase):
         connection.close()
         return status, headers, data
 
+    def metrics(self):
+        status, headers, body = self.request(path='/metrics')
+        self.assertEqual(status, 200, body)
+        self.assertTrue(headers['Content-Type'].startswith('text/plain; version=0.0.4'))
+        return {line.rsplit(' ', 1)[0]: float(line.rsplit(' ', 1)[1])
+                for line in body.decode().splitlines() if line and not line.startswith('#')}
+
+    def idle_metrics(self, retired):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            values = self.metrics()
+            if values['ifn_serving_jobs_retired_total'] == retired and not values['ifn_serving_retained_jobs'] and not values['ifn_http_retained_responses']:
+                return values
+            time.sleep(.005)
+        self.fail('Jobs did not retire: ' + repr(values))
+
+    def test_metrics_accounting_privacy_and_authorization(self):
+        initial = self.metrics()
+        self.assertEqual(initial['ifn_serving_ready'], 1)
+        self.assertEqual(initial['ifn_serving_jobs_admitted_total'], 0)
+        self.assertEqual(self.request(path='/metrics', headers={'Authorization':'Bearer private-secret'})[0], 401)
+        self.assertEqual(self.request(chat('private-marker'))[0], 200)
+        values = self.idle_metrics(1)
+        self.assertEqual(values['ifn_serving_jobs_admitted_total'], 1)
+        self.assertEqual(values['ifn_serving_jobs_total{outcome="ok"}'], 1)
+        self.assertEqual(values['ifn_serving_input_tokens_total'], 12)
+        self.assertEqual(values['ifn_serving_generated_tokens_total'], 3)
+        self.assertEqual(values['ifn_serving_run_seconds_count'], 1)
+        self.assertEqual(values['ifn_serving_first_output_seconds_count'], 1)
+        self.assertEqual(values['ifn_http_errors_total{status="401"}'], 1)
+        self.assertEqual(values['ifn_serving_decode_tokens_total'], 0, 'No provider timing -> no invented decode rate')
+        for histogram in ['queue_wait', 'first_output', 'run']:
+            prefix = 'ifn_serving_' + histogram + '_seconds'
+            buckets = [values[key] for key in values if key.startswith(prefix + '_bucket')]
+            self.assertEqual(buckets, sorted(buckets))
+            self.assertEqual(values[prefix + '_bucket{le="+Inf"}'], values[prefix + '_count'])
+        body = self.request(path='/metrics')[2]
+        for private in [b'private-marker', b'private-secret', b'loopback', b'inkling-mini', b'chatcmpl']:
+            self.assertNotIn(private, body)
+        self.assertEqual(self.metrics()['ifn_serving_jobs_retired_total'], 1)
+
+    def test_metrics_cancelled_native_work_survives_transport_retirement(self):
+        client = socket.create_connection(('127.0.0.1', self.port), timeout=5)
+        data = json.dumps(chat('delay:1500', stream=True)).encode()
+        client.sendall(f'POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {len(data)}\r\n\r\n'.encode()+data)
+        self.assertTrue(select.select([self.server.stdout], [], [], 5)[0])
+        self.assertEqual(self.server.stdout.readline().strip(), 'RUN')
+        self.assertEqual(self.metrics()['ifn_serving_active_jobs'], 1)
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
+        client.close()
+        self.assertEqual(self.request(chat())[0], 200)
+        values = self.idle_metrics(2)
+        self.assertEqual(values['ifn_serving_jobs_total{outcome="cancelled"}'], 1)
+        self.assertEqual(values['ifn_serving_jobs_total{outcome="ok"}'], 1)
+        self.assertEqual(values['ifn_http_chat_responses_aborted_total'], 1)
+        self.assertEqual(values['ifn_serving_run_seconds_count'], 2)
+
     def test_models_health_and_collected_unicode(self):
         for path in ['/health/live', '/health/ready', '/v1/models']:
             status, _, body = self.request(path=path)
