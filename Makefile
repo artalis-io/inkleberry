@@ -659,3 +659,41 @@ $(BUILD_DIR)/logit-boundary.o: test/logit_boundary.c test/benchmark_prompts.h $(
 $(BUILD_DIR)/logit-boundary$(EXE): $(BUILD_DIR)/logit-boundary.o $(GPU_STATIC) $(HOST_STATIC)
 	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
 check: $(BUILD_DIR)/logit-boundary.o
+
+# Optional POSIX serving lifecycle library: public provider ABI only, no GPU/HTTP.
+ifneq ($(IFN_WINDOWS),1)
+.PHONY: serving serving-check serving-sanitize serving-thread-sanitize install-serving
+$(BUILD_DIR)/serving-core.o: $(SERVING) $(SERVING_HEADERS) include/ifn_infer.h $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,$<,$@)
+$(BUILD_DIR)/libinkleberry-serving.a: $(BUILD_DIR)/serving-core.o
+	$(AR) rcs $@ $^
+serving: $(BUILD_DIR)/libinkleberry-serving.a
+$(BUILD_DIR)/serving-test$(EXE): test/serving.c $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serving.c $(BUILD_DIR)/libinkleberry-serving.a,$(THREAD_LIBS) $(LDFLAGS),$@)
+serving-check: $(BUILD_DIR)/serving-test$(EXE)
+	$(BUILD_DIR)/serving-test$(EXE)
+	$(PYTHON) test/serving_supervisor.py $(BUILD_DIR)/serving-test$(EXE)
+check: serving-check
+serving-sanitize: | $(BUILD_DIR)
+	$(SAN_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Iinclude -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer $(SERVING) test/serving.c -pthread -o $(BUILD_DIR)/serving-asan
+	$(BUILD_DIR)/serving-asan
+serving-thread-sanitize: | $(BUILD_DIR)
+	$(SAN_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Iinclude -fsanitize=thread $(SERVING) test/serving.c -pthread -o $(BUILD_DIR)/serving-tsan
+	$(BUILD_DIR)/serving-tsan
+install-serving: install serving
+	mkdir -p $(DESTDIR)$(INCLUDEDIR)/serving
+	cp $(SERVING_HEADERS) $(DESTDIR)$(INCLUDEDIR)/serving/
+	cp $(BUILD_DIR)/libinkleberry-serving.a $(DESTDIR)$(LIBDIR)/
+.PHONY: serving-install-check
+serving-install-check: DESTDIR = $(CURDIR)/$(BUILD_DIR)/stage
+serving-install-check: PREFIX = /usr/local
+serving-install-check: install-serving
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include,test/serving.c $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-serving.a,$(THREAD_LIBS) $(LDFLAGS),$(BUILD_DIR)/serving-installed$(EXE))
+	$(BUILD_DIR)/serving-installed$(EXE)
+	$(CXX) $(CXX_WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include -x c++ -fsyntax-only $(BUILD_DIR)/stage/usr/local/include/serving/ifn_serving.h
+install-check: serving-install-check
+.PHONY: uninstall-serving
+uninstall-serving:
+	rm -f $(DESTDIR)$(LIBDIR)/libinkleberry-serving.a $(DESTDIR)$(INCLUDEDIR)/serving/ifn_serving.h
+thread-sanitize: serving-thread-sanitize
+endif

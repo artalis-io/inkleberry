@@ -325,11 +325,14 @@ before network integration; barriers establish ordering rather than timing sleep
 Existing public-ABI lifetime tests, persistent-worker qualification and raw-token
 tool-use regressions support the provider side of this design. They do **not**
 establish that a serving scheduler, Keel streaming integration or third-party
-harness contract has passed these acceptance tests. Those stages remain unbuilt.
+harness contract has passed these acceptance tests. The separate POSIX lifecycle core now implements stage 1; see
+[implementation and tests](serving-lifecycle.md). HTTP/Keel and real-provider serving
+qualification remain unbuilt.
 
 Keep protocol tests against the installed public provider ABI, including an
 unsupported-capability provider, so generic serving code cannot accidentally link
 private engine structures. Record model/backend/Keel revisions and executed versus
 unexecuted harness configurations. Re-run the transport suite when Keel changes;
 re-run model-backed gates when inference behavior or native build/link behavior
-changes. Implement stage 1 only after review of this contract.
+changes. Keep stages 2 and 3 separate from the lifecycle core; do not infer their readiness
+from stage-1 CPU tests.

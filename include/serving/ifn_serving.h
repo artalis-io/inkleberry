@@ -1,0 +1,123 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_SERVING_H
+#define IFN_SERVING_H
+#include <ifn_infer.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Experimental, separate static library. Not an extension of provider ABI 1.1.
+ * POSIX implementation; no HTTP, event loop or worker threads are created.
+ * Non-worker functions belong to one serialized caller loop. */
+typedef struct ifn_serving ifn_serving;
+typedef uint32_t ifn_serving_status;
+
+enum {
+    IFN_SERVING_OK,
+    IFN_SERVING_INVALID,
+    IFN_SERVING_MEMORY,
+    IFN_SERVING_NOT_READY,
+    IFN_SERVING_GLOBAL_FULL,
+    IFN_SERVING_PRINCIPAL_FULL,
+    IFN_SERVING_STALE,
+    IFN_SERVING_BUSY,
+    IFN_SERVING_EMPTY,
+    IFN_SERVING_SMALL_BUFFER,
+    IFN_SERVING_PROVIDER_ERROR,
+    IFN_SERVING_TOO_LATE
+};
+
+enum {
+    IFN_SERVING_REASON_NONE,
+    IFN_SERVING_REASON_CANCEL,
+    IFN_SERVING_REASON_DEADLINE,
+    IFN_SERVING_REASON_BACKPRESSURE,
+    IFN_SERVING_REASON_SHUTDOWN,
+    IFN_SERVING_REASON_PROVIDER,
+    IFN_SERVING_REASON_NOTIFY,
+    IFN_SERVING_REASON_REJECTED
+};
+
+typedef struct {
+    uint32_t slot;
+    uint64_t generation;
+} ifn_serving_id;
+
+typedef struct {
+    size_t struct_size;
+    uint32_t retained, queued, per_principal, ring_slots, event_bytes;
+    size_t max_envelope_bytes;
+    uint64_t queue_wait_ns;
+    /* Allocator returns max_align_t-aligned storage; context outlives destruction. */
+    ifn_infer_allocator allocator;
+    /* Thread-safe, nonblocking monotonic nanoseconds; shared origin on loop/worker. */
+    uint64_t (*now_ns)(void *);
+    /* Nonblocking hint only; 0 succeeds. May coalesce, must not reenter core.
+     * Context survives worker join and notification retirement. */
+    int (*notify)(void *);
+    void *context;
+} ifn_serving_config;
+
+typedef struct {
+    const ifn_infer_input_v1 *input;
+    const ifn_infer_request_config_v1 *request;
+    void *owner;
+    ifn_infer_release_fn release;
+    size_t owned_bytes;
+    ifn_infer_bytes principal;
+    uint64_t deadline_ns;
+} ifn_serving_envelope;
+
+/* Caller constructs a fully owned, immutable envelope, including every nested
+ * message/stop/extension span. It must not borrow HTTP/parser/stack storage.
+ * submit copies this descriptor and principal, not its pointed-to graph.
+ * On success owner/release transfer until retirement; on failure caller retains
+ * them. release runs once on the loop; allocator/release/notify cannot reenter.
+ * Only text-chat requests are admitted initially; cache_scope must be empty. */
+typedef struct {
+    uint32_t reason, native_called, native_finish, cleanup_complete;
+    ifn_status native_status, close_status, cancel_status;
+    uint64_t input_tokens, generated_tokens, reused_tokens;
+    ifn_infer_error_v1 error, cleanup_error, cancel_error; /* owned fixed-size copies */
+} ifn_serving_result;
+
+ifn_serving_status ifn_serving_create(const ifn_serving_config *, ifn_serving **);
+/* Loop only. Requires unbound/joined worker, no retained jobs or pending hints.
+ * Failure keeps the object alive. Caller retires external watcher callbacks. */
+ifn_serving_status ifn_serving_destroy(ifn_serving **);
+int ifn_serving_ready(const ifn_serving *);
+ifn_serving_status ifn_serving_submit(ifn_serving *, const ifn_serving_envelope *,
+                                      ifn_serving_id *);
+ifn_serving_status ifn_serving_dispatch(ifn_serving *, ifn_serving_id *);
+/* Initialize an optional error output with IFN_INFER_INIT before calling. */
+ifn_serving_status ifn_serving_cancel(ifn_serving *, ifn_serving_id, uint32_t reason,
+                                      uint32_t *native_disposition, ifn_infer_error_v1 *);
+void ifn_serving_tick(ifn_serving *);
+void ifn_serving_shutdown(ifn_serving *);
+/* Read copies one complete chunk; SMALL_BUFFER leaves it queued and reports
+ * required bytes. Sequence is provider sequence, starting at zero. */
+ifn_serving_status ifn_serving_read(ifn_serving *, ifn_serving_id, void *, size_t, size_t *,
+                                    uint32_t *kind, uint64_t *sequence);
+ifn_serving_status ifn_serving_result_get(ifn_serving *, ifn_serving_id, ifn_serving_result *);
+/* Detach transport, discard output. Reclaim only after native cleanup; poll
+ * performs later reclamation. IDs, not job pointers, may survive slot reuse. */
+ifn_serving_status ifn_serving_retire(ifn_serving *, ifn_serving_id);
+void ifn_serving_poll(ifn_serving *);
+/* Clear-and-recheck: nonzero means loop must continue pumping immediately. */
+int ifn_serving_ack(ifn_serving *);
+
+/* Worker only, serialized on one caller-owned thread. Model/session are borrowed
+ * prepared handles, bootstrapped and ultimately closed by that same worker.
+ * Session is exclusively loaned until unbind: no other request submitter.
+ * Provider/table stay loaded through destruction. No implicit GPU bootstrap. */
+ifn_serving_status ifn_serving_worker_bind(ifn_serving *, const ifn_infer_api_v1 *,
+                                           ifn_infer_model *, ifn_infer_session *);
+/* OK reports completed lifecycle work; inspect the job result for native success. */
+ifn_serving_status ifn_serving_worker_step(ifn_serving *);
+/* Failed close retains slot/handle; another step retries close only. Poisoned
+ * workers never dispatch new jobs. Caller supplies bounded recovery/supervision. */
+ifn_serving_status ifn_serving_worker_unbind(ifn_serving *);
+#ifdef __cplusplus
+}
+#endif
+#endif
