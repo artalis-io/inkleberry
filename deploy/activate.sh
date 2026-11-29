@@ -45,6 +45,13 @@ fi
 was_active=0
 systemctl --user is-active --quiet "$unit" && was_active=1
 changed=0
+reset_failure() {
+    # An inactive instance may be garbage-collected between manager calls.
+    # reset-failed rejects an unloaded unit; only failed units need it.
+    if systemctl --user is-failed --quiet "$unit"; then
+        systemctl --user reset-failed "$unit"
+    fi
+}
 restore() {
     result=$?
     trap - EXIT HUP INT TERM
@@ -54,7 +61,7 @@ restore() {
             ln -s "$old" "$base/.restore-$$"
             mv -Tf "$base/.restore-$$" "$base/current"
             if [ "$was_active" = 1 ]; then
-                systemctl --user reset-failed "$unit"
+                reset_failure
                 systemctl --user start "$unit" || echo 'Rollback service start failed: operator intervention required' >&2
             fi
         else
@@ -72,7 +79,7 @@ systemctl --user stop "$unit"
 ln -s "$release" "$base/.next-$$"
 mv -Tf "$base/.next-$$" "$base/current"
 changed=1
-systemctl --user reset-failed "$unit"
+reset_failure
 systemctl --user start "$unit"
 # Type=notify becomes active only after this worker binds its own listener.
 pid=$(systemctl --user show "$unit" -p MainPID --value)

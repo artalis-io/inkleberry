@@ -165,6 +165,8 @@ elif tool=='systemctl':
         print({'FragmentPath':os.environ['FAKE_TEMPLATE'],'MainPID':'123',
                'StatusText':'Serving 127.0.0.1:8080'}[prop])
     elif action=='is-active':sys.exit(0 if state.read_text()=='active' else 3)
+    elif action=='is-failed':sys.exit(1)
+    elif action=='reset-failed' and state.read_text()=='inactive':sys.exit(1)
     elif action=='stop':state.write_text('inactive')
     elif action=='start':
         if current.name=='broken':sys.exit(1)
