@@ -32,7 +32,6 @@ fragment=$(systemctl --user show "$unit" -p FragmentPath --value)
 [ -n "$fragment" ] && cmp -s "$fragment" "$release/share/inkleberry/inkleberry@.service" || { echo 'Unit template differs; review/install it before activation' >&2; exit 2; }
 check=$(systemd-run --user --quiet --wait --pipe --collect --unit "inkleberry-check-$instance-$$" \
     --property="EnvironmentFile=$config" --property="LoadCredential=api-key:$key" \
-    --property='Environment=INKLEBERRY_API_KEY_FILE=%d/api-key' \
     "$release/bin/inkleberry-serve" --check-config)
 port=$(printf '%s\n' "$check" | sed -n 's/^.*"port":\([0-9][0-9]*\),.*$/\1/p')
 case "$port" in ''|*[!0-9]*) echo 'Invalid preflight response' >&2; exit 1;; esac

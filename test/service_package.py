@@ -30,7 +30,7 @@ class Service(unittest.TestCase):
         for name in ['tokenizer.json','model-00001-of-00001.safetensors','mtp.safetensors']:
             (self.model/name).write_text('fixture')
         self.key=self.root/'secret';self.key.write_text('fixture-secret\n');self.key.chmod(0o600)
-        self.env={k:v for k,v in os.environ.items() if not k.startswith(('INKLEBERRY_', 'WATCHDOG_','NOTIFY_SOCKET'))}
+        self.env={k:v for k,v in os.environ.items() if not k.startswith(('INKLEBERRY_', 'WATCHDOG_','NOTIFY_SOCKET','CREDENTIALS_DIRECTORY'))}
         self.env.update(INKLEBERRY_SERVE_MODEL=str(self.model),
             INKLEBERRY_TOKENIZER_SHA256='0'*64,INKLEBERRY_WEIGHTS_SHA256='1'*64,
             INKLEBERRY_API_KEY_FILE=str(self.key),CUDA_VISIBLE_DEVICES='GPU-00000000-0000-0000-0000-000000000000')
@@ -59,6 +59,21 @@ class Service(unittest.TestCase):
         self.assertEqual(self.check(INKLEBERRY_API_KEY_FILE=str(link)).returncode,2)
         for data in ['', 'x\ny', 'x\r\n', 'x\x00y', 'x'*257]:
             self.key.write_text(data);self.assertEqual(self.check().returncode,2)
+
+    def test_systemd_credential_directory_without_environment_specifier(self):
+        folder=self.root/'credentials';folder.mkdir()
+        key=folder/'api-key';key.write_text('fixture-secret\n');key.chmod(0o600)
+        env=dict(self.env,CREDENTIALS_DIRECTORY=str(folder))
+        del env['INKLEBERRY_API_KEY_FILE']
+        result=subprocess.run([str(OPTIONS),str(PROVIDER)],env=env,capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        key.chmod(0o644)
+        result=subprocess.run([str(OPTIONS),str(PROVIDER)],env=env,capture_output=True,text=True)
+        self.assertEqual(result.returncode,2)
+        # An explicitly malformed file path must never silently fall back.
+        key.chmod(0o600);env['INKLEBERRY_API_KEY_FILE']='%d/api-key'
+        result=subprocess.run([str(OPTIONS),str(PROVIDER)],env=env,capture_output=True,text=True)
+        self.assertEqual(result.returncode,2)
 
     def test_notification_datagram(self):
         path=str(self.root/'notify')

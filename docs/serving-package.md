@@ -65,8 +65,10 @@ UUID. `fixed`/`adaptive` additionally require the verified MTP hash.
 
 Install a private, existing operator credential as `demo.key` with mode 0600;
 it must contain 1–256 printable non-space ASCII bytes, optionally one final LF.
-The template uses `LoadCredential`; the secret never appears in a command line
-or environment value. Do not set `INKLEBERRY_API_KEY` in service mode. Configuration
+The template uses `LoadCredential`; the native host reads `api-key` from the
+manager-provided `CREDENTIALS_DIRECTORY`. This also works for transient preflight
+units without relying on `%d` expansion in D-Bus Environment properties. The
+secret never appears in a command line or environment value. Do not set `INKLEBERRY_API_KEY` in service mode. Configuration
 uses systemd EnvironmentFile syntax; no helper sources or evaluates it as shell.
 
 `--check-config` validates capacities, deadlines, known service environment names,
@@ -151,7 +153,8 @@ It leaves shared templates and existing services untouched. Supply an extracted,
 independently verified serving archive and its trusted `SHA256SUMS` digest:
 
 ```sh
-INKLEBERRY_TEST_GPU_UUID=GPU-... python3 tools/run_cuda_smoke.py \
+INKLEBERRY_TEST_GPU_UUID=GPU-... INKLEBERRY_TEST_TIMEOUT_SECONDS=1200 \
+  python3 tools/run_cuda_smoke.py /usr/local/cuda/lib64 \
   python3 tools/qualify_service.py \
   --release /external/verified-release --sums-sha256 EXPECTED_SUMS_SHA256 \
   --model /external/model --tokenizer-sha256 TOKENIZER_SHA256 \

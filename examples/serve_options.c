@@ -77,6 +77,15 @@ static int ifn_serve_option_regular(const char *path) {
 
 static int ifn_serve_option_key(ifn_serve_options *o) {
     const char *path = getenv("INKLEBERRY_API_KEY_FILE");
+    char credential_path[4096];
+    if (!path) {
+        const char *directory = getenv("CREDENTIALS_DIRECTORY");
+        if (directory && directory[0] == '/') {
+            int n = snprintf(credential_path, sizeof credential_path, "%s/api-key", directory);
+            if (n > 0 && (size_t)n < sizeof credential_path)
+                path = credential_path;
+        }
+    }
     if (!path || path[0] != '/' || getenv("INKLEBERRY_API_KEY"))
         return ifn_serve_option_error(
             "INKLEBERRY_API_KEY_FILE (use a private file, not an environment key)");

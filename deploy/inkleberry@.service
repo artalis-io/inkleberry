@@ -9,7 +9,6 @@ Type=notify
 NotifyAccess=main
 EnvironmentFile=%E/inkleberry/%i.env
 LoadCredential=api-key:%E/inkleberry/%i.key
-Environment=INKLEBERRY_API_KEY_FILE=%d/api-key
 Environment=CUDA_CACHE_PATH=%t/inkleberry-%i/cuda-cache
 Environment=XDG_CACHE_HOME=%t/inkleberry-%i
 ExecStartPre=%h/.local/share/inkleberry/%i/current/bin/inkleberry-serve --check-config
