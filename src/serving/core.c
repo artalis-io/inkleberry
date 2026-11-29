@@ -381,7 +381,8 @@ ifn_serving_status ifn_serving_worker_bind(ifn_serving *s, const ifn_infer_api_v
     if (api->backend_info(&b, NULL) || api->model_info(model, &m, NULL) ||
         api->session_info(session, &v, NULL) || !b.max_active_runs || !b.max_prepared_sessions ||
         m.state != IFN_HANDLE_READY || !(m.enabled_features & IFN_INFER_CAP_TEXT_CHAT) ||
-        v.state != IFN_HANDLE_READY || !v.max_active_runs)
+        !(v.enabled_features & IFN_INFER_CAP_TEXT_CHAT) || v.state != IFN_HANDLE_READY ||
+        !v.max_active_runs)
         return IFN_SERVING_PROVIDER_ERROR;
     s->api = api;
     s->session = session;

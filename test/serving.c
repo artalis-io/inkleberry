@@ -43,7 +43,7 @@ typedef struct {
     atomic_bool notify_fail;
     unsigned events, close_fail, bad_event, bad_result, error_flags;
     ifn_status create_fail, run_fail, result_fail, cancel_fail;
-    uint64_t features, create_advance;
+    uint64_t features, session_features, create_advance;
     size_t allocations, fail_at, live, bytes, owners;
     ifn_serving *server;
     struct ifn_infer_model model;
@@ -140,6 +140,7 @@ static ifn_status ifn_serving_test_session(ifn_infer_session *s, ifn_infer_sessi
     (void)e;
     out->state = IFN_HANDLE_READY;
     out->max_active_runs = 1;
+    out->enabled_features = ifn_serving_test_current->session_features;
     return IFN_OK;
 }
 
@@ -298,7 +299,7 @@ static void ifn_serving_test_init(ifn_serving_test *t) {
     atomic_init(&t->active, 0);
     atomic_init(&t->cancelling, 0);
     t->events = 3;
-    t->features = IFN_INFER_CAP_TEXT_CHAT;
+    t->features = t->session_features = IFN_INFER_CAP_TEXT_CHAT;
     ifn_serving_test_current = t;
 }
 
@@ -762,6 +763,10 @@ static void ifn_serving_test_invalid(void) {
     e.release(e.owner, e.owner);
     assert(ifn_serving_worker_unbind(t.server) == IFN_SERVING_OK);
     t.features = 0;
+    assert(ifn_serving_worker_bind(t.server, &ifn_serving_test_api, &t.model, &t.session) ==
+           IFN_SERVING_PROVIDER_ERROR);
+    t.features = IFN_INFER_CAP_TEXT_CHAT;
+    t.session_features = 0;
     assert(ifn_serving_worker_bind(t.server, &ifn_serving_test_api, &t.model, &t.session) ==
            IFN_SERVING_PROVIDER_ERROR);
     ifn_infer_api_v1 invalid = ifn_serving_test_api;

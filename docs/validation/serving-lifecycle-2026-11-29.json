@@ -5,8 +5,8 @@
   "base_revision": "2dffdf4bd11063f3244cedae7cd44541c28b67bc",
   "source_inputs_sha256": {
     "include/serving/ifn_serving.h": "c6dac7f9e6e2e8a73fcd3c5c504bf5063d02eabd60c07e46f8bed42e3048bde1",
-    "src/serving/core.c": "9076175ca698de74652b5d016f2580562808e205d0ee84ce9aa4fdeb2e95dac1",
-    "test/serving.c": "f65e110930abfdc28eda05038b08924491f370544b6b51e80125128b5e574bf7",
+    "src/serving/core.c": "b4c68a42a2388d432be1408e0d1bd7fb748a868cc9742ca5950324414ce0c8d5",
+    "test/serving.c": "74883a25eb25a274678a889f04d0995448d7960be5455481f72e5433de8800e4",
     "test/serving_supervisor.py": "907443e270e6c98d57d1cc5056b49369e23f396b8a557d8201a2c74635cfcdb6"
   },
   "executed": {
