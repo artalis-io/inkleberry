@@ -22,7 +22,8 @@ interface above the concrete adapter.
 | Metric | Meaning |
 | --- | --- |
 | `ifn_serving_ready` | Prepared/bound, healthy and accepting lifecycle work. |
-| `ifn_serving_active_jobs`, `queued_jobs`, `retained_jobs` | Current native execution slot, waiting jobs, and all retained ownership including draining/canceled jobs. Prefill/create/cleanup belong to the active slot. |
+| `ifn_serving_active_jobs`, `queued_jobs`, `retained_jobs` | Current native execution slot, waiting jobs, and retained lifecycle ownership including draining/canceled jobs. Prefill/create/cleanup belong to the active slot. |
+| `ifn_http_retained_responses` | Protocol response buffers still awaiting reclamation; can lag core retirement by one loop turn. |
 | `ifn_serving_queue_capacity`, `retained_capacity` | Explicit configured bounds; queue saturation is distinct from worker failure. |
 | `ifn_serving_jobs_admitted_total`, `jobs_retired_total` | Accepted envelopes versus final native/transport retirement. They converge at quiescence. |
 | `ifn_serving_jobs_total{outcome=...}` | Exactly one final reason per retired job: ok, cancelled, deadline, backpressure, shutdown, provider, notification or rejected. Sum equals retired. |
@@ -98,7 +99,7 @@ validate the final accounting. ASan/UBSan and TSan targets include the short run
 
 ## Evidence and resource acceptance
 
-A new output directory contains `manifest.json`, ordered `history.jsonl`,
+A new output directory contains `manifest.json`, exact `command.json`, ordered `history.jsonl`,
 `server.stderr.log` and `summary.json`, including failure disposition. Keep the
 seed and history on failures. Submit sequence and server response IDs allow
 correlation without recording credentials/prompts/completions. Concurrency order
@@ -109,7 +110,7 @@ CPU time and GPU memory/utilization/power/temperature where available. Default
 steady-state growth gates are 256 MiB RSS, 64 MiB VRAM, at most four transient
 additional descriptors and no thread growth. These are explicit qualification
 tolerances, not production resource limits or a proof of absence of all leaks.
-Every checkpoint must remain ready/quiescent with admitted=retired and reconciled
+Every checkpoint must remain ready/quiescent in both core and protocol with admitted=retired and reconciled
 outcomes. Compare recovery latency/first-visible-SSE distributions for the same
 probe; no peak-throughput claim is made from the mixed disruption workload.
 

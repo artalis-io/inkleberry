@@ -69,7 +69,7 @@ class Http(unittest.TestCase):
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
             values = self.metrics()
-            if values['ifn_serving_jobs_retired_total'] == retired and not values['ifn_serving_retained_jobs']:
+            if values['ifn_serving_jobs_retired_total'] == retired and not values['ifn_serving_retained_jobs'] and not values['ifn_http_retained_responses']:
                 return values
             time.sleep(.005)
         self.fail('Jobs did not retire: ' + repr(values))

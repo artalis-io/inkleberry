@@ -148,13 +148,17 @@ static void ifn_http_metrics_reply(ifn_http_server *s, ifn_transport_id id) {
         (void)s->config.network->abort_response(s->transport, id);
         return;
     }
+    uint64_t responses = 0;
+    for (uint32_t i = 0; i < s->config.serving.retained; i++)
+        responses += s->jobs[i].used ? 1 : 0;
     char text[16384];
     size_t used = 0;
 
     const struct {
         const char *name;
         uint64_t value;
-    } gauges[] = {{"ifn_serving_ready", m.ready},
+    } gauges[] = {{"ifn_http_retained_responses", responses},
+                  {"ifn_serving_ready", m.ready},
                   {"ifn_serving_active_jobs", m.active},
                   {"ifn_serving_queued_jobs", m.queued},
                   {"ifn_serving_retained_jobs", m.retained},

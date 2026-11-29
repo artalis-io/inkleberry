@@ -25,7 +25,7 @@ import threading
 import time
 from model_release import digest
 from process_tree import run
-from qualification_source import files, verify
+from qualification_source import verify
 
 ROOT = Path(__file__).resolve().parents[1]
 ACTIONS = ('collected', 'stream', 'concurrent', 'reject', 'unauthorized',
@@ -96,7 +96,8 @@ class Client:
 
     def idle(self):
         return self.wait(lambda m: not m['ifn_serving_retained_jobs'] and
-                         not m['ifn_serving_active_jobs'] and not m['ifn_serving_queued_jobs'])
+                         not m['ifn_serving_active_jobs'] and not m['ifn_serving_queued_jobs'] and
+                         not m['ifn_http_retained_responses'])
 
     def wait(self, predicate):
         deadline = time.monotonic() + 15
@@ -125,12 +126,14 @@ class Client:
                     line = r.readline()
                     if not line: break
                     if not line.startswith(b'data: '): continue
+                    if done: raise ValueError('Data after stream terminal')
                     if line[6:].strip() == b'[DONE]': done += 1; continue
                     chunk = json.loads(line[6:]); chunks.append(chunk)
                     if first is None and chunk['choices'] and chunk['choices'][0]['delta'].get('content'):
                         first = time.monotonic() - started
                 if done != 1 or sum(bool(c['choices'] and c['choices'][0]['finish_reason']) for c in chunks) != 1:
                     raise ValueError('Truncated or duplicated stream terminal')
+                if len({c['id'] for c in chunks})!=1: raise ValueError('Mixed response identities')
                 text = ''.join(c['choices'][0]['delta'].get('content', '') for c in chunks if c['choices'])
                 usage = chunks[-1]['usage']
                 finish = next(c['choices'][0]['finish_reason'] for c in chunks
@@ -179,11 +182,23 @@ def resource_sample(pid, gpu):
 
 
 def campaign(args):
-    source = dict(mode='fixture-working-tree', source_files=files(ROOT)) if args.fixture else verify(ROOT,args.source_revision,args.source_manifest)
+    if args.fixture:
+        # Reference-free checks intentionally omit docs/release material. Attest
+        # the CPU fixture's explicit inputs, never claim full native provenance.
+        inputs = ['tools/qualify_http.py', 'test/serving_http_host.c', 'test/serving_provider.h',
+                  'include/serving/ifn_serving.h', 'src/serving/core.c',
+                  'src/serving/http/server.c', 'src/serving/transports/keel/transport.c']
+        source = dict(mode='cpu-fixture-input-hashes', source_files={p:digest(ROOT/p) for p in inputs})
+    else:
+        if os.environ.get('CUDA_VISIBLE_DEVICES')!=args.gpu:
+            raise ValueError('Native child must run under the explicit idle-GPU guard')
+        source = verify(ROOT,args.source_revision,args.source_manifest)
     command = [str(args.server)] if args.fixture else [str(args.server), str(args.model), str(args.provider), '0', args.profile]
     manifest = dict(format_version=1, source=source, command=command, server_sha256=digest(args.server),
                     seed=args.seed, steps=args.steps, warmup=args.warmup, gpu=args.gpu,
-                    profile=args.profile, cache_reuse='disabled', fixture=args.fixture)
+                    profile=args.profile, cache_reuse='disabled', fixture=args.fixture,
+                    limits=dict(checkpoint_every=args.checkpoint_every,timeout_seconds=args.timeout_seconds,
+                                rss_growth_mib=args.max_rss_growth_mib,vram_growth_mib=args.max_vram_growth_mib))
     if not args.fixture:
         manifest['provider_sha256'] = digest(args.provider)
         manifest['model_sha256'] = {name: digest(args.model/name) for name in
@@ -197,6 +212,7 @@ def campaign(args):
     latency = {name: [] for name in ['ALPHA','BETA']}
     first_output = {name: [] for name in latency}
     failure = None
+    started=time.monotonic()
     try:
         with (args.output/'server.stderr.log').open('x') as stderr, (args.output/'history.jsonl').open('x') as history:
             process = subprocess.Popen(command,stdout=subprocess.PIPE,stderr=stderr,text=True,
@@ -313,6 +329,7 @@ def campaign(args):
                 except subprocess.TimeoutExpired: process.kill(); process.wait(timeout=15)
             if drain: drain.join(timeout=5)
             if process.stdout: process.stdout.close()
+        report['elapsed_seconds']=time.monotonic()-started
         (args.output/'summary.json').write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps(dict(passed=report['passed'],seed=args.seed,report=str(args.output/'summary.json'))))
     if failure: raise failure
@@ -355,6 +372,7 @@ def main():
     if not args.fixture:
         env.update(INKLEBERRY_TEST_GPU_UUID=args.gpu,INKLEBERRY_TEST_TIMEOUT_SECONDS=str(args.timeout_seconds),INKLEBERRY_TEST_LONG_RUN='1')
         command=[sys.executable,str(ROOT/'tools/run_cuda_smoke.py'),str(args.provider.parent),*command]
+    (args.output/'command.json').write_text(json.dumps(command)+'\n')
     try:
         result=run(command,env=env,timeout=args.timeout_seconds+30)
         if result.returncode: raise ValueError('Qualification exited '+str(result.returncode))
