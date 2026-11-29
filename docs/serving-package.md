@@ -131,11 +131,13 @@ systemctl --user restart inkleberry@demo.service
 /exact/release/share/inkleberry/activate.sh demo /exact/old-release "$OLD_EXPECTED_SUMS"
 ```
 
-The template runs unprivileged, drops capabilities, disables core dumps, uses
+The template runs unprivileged with `NoNewPrivileges`, disables core dumps, uses
 private systemd credentials, a private disposable runtime/cache directory and
 restart limits. It does not impose speculative CPU/RAM limits or hide GPU devices.
 `deploy/hardening.conf` is an optional filesystem/mount-namespace drop-in requiring
-working unprivileged user namespaces. Validate it on the target; never change
+working unprivileged user namespaces. Capability bounding is applied there;
+applying it without a user namespace can fail in a user manager with status
+218/CAPABILITIES. Validate the drop-in on the target; never change
 host security policy to force it. Runtime directories are disposable; immutable
 external models and release/credential records must survive recreation.
 
