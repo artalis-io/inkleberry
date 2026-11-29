@@ -1,0 +1,209 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE
+#endif
+#define _POSIX_C_SOURCE 200809L
+#include "serve_options.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+extern char **environ;
+
+void ifn_serve_options_defaults(ifn_serve_options *o) {
+    *o = (ifn_serve_options){.profile = "ar",
+                             .port = 8080,
+                             .connections = 64,
+                             .retained = 16,
+                             .queued = 8,
+                             .per_principal = 2,
+                             .queue_ms = 30000,
+                             .deadline_ms = 120000,
+                             .stall_ms = 5000,
+                             .shutdown_ms = 30000};
+}
+
+static int ifn_serve_option_error(const char *name) {
+    fprintf(stderr, "Invalid or missing service configuration: %s\n", name);
+    return -1;
+}
+
+static int ifn_serve_option_number(const char *name, uint32_t *out, uint32_t maximum) {
+    const char *s = getenv(name);
+    if (!s)
+        return 0;
+    uint32_t value = 0;
+    if (!*s)
+        return ifn_serve_option_error(name);
+    for (; *s; s++) {
+        if (*s < '0' || *s > '9' || value > maximum / 10 ||
+            (value == maximum / 10 && (uint32_t)(*s - '0') > maximum % 10))
+            return ifn_serve_option_error(name);
+        value = value * 10 + (uint32_t)(*s - '0');
+    }
+    if (!value)
+        return ifn_serve_option_error(name);
+    *out = value;
+    return 0;
+}
+
+static int ifn_serve_option_hash(const char *name) {
+    const char *s = getenv(name);
+    if (!s || strlen(s) != 64)
+        return ifn_serve_option_error(name);
+    for (unsigned i = 0; i < 64; i++)
+        if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f')))
+            return ifn_serve_option_error(name);
+    return 0;
+}
+
+int ifn_serve_options_hashes(const char *profile) {
+    return ifn_serve_option_hash("INKLEBERRY_TOKENIZER_SHA256") ||
+           ifn_serve_option_hash("INKLEBERRY_WEIGHTS_SHA256") ||
+           (strcmp(profile, "ar") && ifn_serve_option_hash("INKLEBERRY_MTP_SHA256"));
+}
+
+static int ifn_serve_option_regular(const char *path) {
+    struct stat st;
+    return path && path[0] == '/' && !stat(path, &st) && S_ISREG(st.st_mode) && st.st_size > 0 &&
+           !access(path, R_OK);
+}
+
+static int ifn_serve_option_key(ifn_serve_options *o) {
+    const char *path = getenv("INKLEBERRY_API_KEY_FILE");
+    if (!path || path[0] != '/' || getenv("INKLEBERRY_API_KEY"))
+        return ifn_serve_option_error(
+            "INKLEBERRY_API_KEY_FILE (use a private file, not an environment key)");
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0)
+        return ifn_serve_option_error("INKLEBERRY_API_KEY_FILE");
+    struct stat st;
+    int valid = !fstat(fd, &st) && S_ISREG(st.st_mode) && !(st.st_mode & 077) &&
+                (st.st_uid == geteuid() || st.st_uid == 0) && st.st_size > 0 && st.st_size <= 257;
+    char key[258];
+    size_t used = 0;
+    while (valid && used < sizeof key) {
+        ssize_t n = read(fd, key + used, sizeof key - used);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0) {
+            valid = 0;
+            break;
+        }
+        if (!n)
+            break;
+        used += (size_t)n;
+    }
+    close(fd);
+    if (used && key[used - 1] == '\n')
+        used--;
+    if (!valid || !used || used > 256)
+        return ifn_serve_option_error("INKLEBERRY_API_KEY_FILE");
+    for (size_t i = 0; i < used; i++)
+        if ((unsigned char)key[i] < 33 || (unsigned char)key[i] > 126)
+            return ifn_serve_option_error("INKLEBERRY_API_KEY_FILE");
+    memcpy(o->credential, key, used);
+    o->credential[used] = 0;
+    o->key = o->credential;
+    return 0;
+}
+
+int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
+    static const char *const names[] = {"MODEL",       "PROFILE",  "PORT",          "CONNECTIONS",
+                                        "RETAINED",    "QUEUED",   "PER_PRINCIPAL", "QUEUE_MS",
+                                        "DEADLINE_MS", "STALL_MS", "SHUTDOWN_MS",   NULL};
+    const char prefix[] = "INKLEBERRY_SERVE_";
+    for (char **entry = environ; *entry; entry++) {
+        if (strncmp(*entry, prefix, sizeof prefix - 1))
+            continue;
+        const char *name = *entry + sizeof prefix - 1;
+        int known = 0;
+        for (unsigned i = 0; names[i]; i++)
+            if (!strncmp(name, names[i], strlen(names[i])) && name[strlen(names[i])] == '=')
+                known = 1;
+        if (!known)
+            return ifn_serve_option_error("unknown INKLEBERRY_SERVE_ field");
+    }
+    o->model = getenv("INKLEBERRY_SERVE_MODEL");
+    o->provider = provider;
+    const char *profile = getenv("INKLEBERRY_SERVE_PROFILE");
+    if (profile)
+        o->profile = profile;
+    if (strcmp(o->profile, "ar") && strcmp(o->profile, "fixed") && strcmp(o->profile, "adaptive"))
+        return ifn_serve_option_error("INKLEBERRY_SERVE_PROFILE");
+    if (ifn_serve_options_hashes(o->profile) || !o->model || o->model[0] != '/')
+        return ifn_serve_option_error("INKLEBERRY_SERVE_MODEL / artifact hashes");
+    const char *files[] = {"tokenizer.json", "model-00001-of-00001.safetensors", "mtp.safetensors"};
+    for (unsigned i = 0; i < (strcmp(o->profile, "ar") ? 3u : 2u); i++) {
+        char path[4096];
+        int n = snprintf(path, sizeof path, "%s/%s", o->model, files[i]);
+        if (n < 0 || (size_t)n >= sizeof path || !ifn_serve_option_regular(path))
+            return ifn_serve_option_error("INKLEBERRY_SERVE_MODEL files");
+    }
+    if (!ifn_serve_option_regular(provider))
+        return ifn_serve_option_error("paired provider file");
+    const char *gpu = getenv("CUDA_VISIBLE_DEVICES");
+    if (!gpu || strlen(gpu) != 40 || strncmp(gpu, "GPU-", 4))
+        return ifn_serve_option_error("CUDA_VISIBLE_DEVICES (one UUID)");
+    for (unsigned i = 4; i < 40; i++) {
+        int separator = i == 12 || i == 17 || i == 22 || i == 27;
+        if (separator ? gpu[i] != '-'
+                      : !((gpu[i] >= '0' && gpu[i] <= '9') || (gpu[i] >= 'a' && gpu[i] <= 'f')))
+            return ifn_serve_option_error("CUDA_VISIBLE_DEVICES (one UUID)");
+    }
+    if (ifn_serve_option_key(o) ||
+        ifn_serve_option_number("INKLEBERRY_SERVE_PORT", &o->port, 65535) ||
+        ifn_serve_option_number("INKLEBERRY_SERVE_CONNECTIONS", &o->connections, 1024) ||
+        ifn_serve_option_number("INKLEBERRY_SERVE_RETAINED", &o->retained, 1024) ||
+        ifn_serve_option_number("INKLEBERRY_SERVE_QUEUED", &o->queued, 1024) ||
+        ifn_serve_option_number("INKLEBERRY_SERVE_PER_PRINCIPAL", &o->per_principal, 1024) ||
+        ifn_serve_option_number("INKLEBERRY_SERVE_QUEUE_MS", &o->queue_ms, 600000) ||
+        ifn_serve_option_number("INKLEBERRY_SERVE_DEADLINE_MS", &o->deadline_ms, 3600000) ||
+        ifn_serve_option_number("INKLEBERRY_SERVE_STALL_MS", &o->stall_ms, 600000) ||
+        ifn_serve_option_number("INKLEBERRY_SERVE_SHUTDOWN_MS", &o->shutdown_ms, 60000))
+        return -1;
+    if (o->queued > o->retained || o->per_principal > o->retained || o->queue_ms > o->deadline_ms)
+        return ifn_serve_option_error("capacity/deadline relationship");
+    const char *watchdog = getenv("WATCHDOG_USEC");
+    if (watchdog) {
+        uint32_t usec = 0;
+        if (ifn_serve_option_number("WATCHDOG_USEC", &usec, UINT32_MAX))
+            return -1;
+        o->watchdog_ns = (uint64_t)usec * 1000 / 2;
+    }
+    return 0;
+}
+
+int ifn_serve_notify(const char *message) {
+    const char *path = getenv("NOTIFY_SOCKET");
+    if (!path)
+        return 0;
+    struct sockaddr_un address;
+    memset(&address, 0, sizeof address);
+    address.sun_family = AF_UNIX;
+    size_t n = strlen(path);
+    if (!n || n >= sizeof address.sun_path || (path[0] != '/' && path[0] != '@'))
+        return -1;
+    memcpy(address.sun_path, path, n + 1);
+    if (path[0] == '@')
+        address.sun_path[0] = 0;
+    int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+    if (fd < 0)
+        return -1;
+    int flags = fcntl(fd, F_GETFL);
+    int result = -1;
+    if (flags >= 0 && !fcntl(fd, F_SETFL, flags | O_NONBLOCK) && !fcntl(fd, F_SETFD, FD_CLOEXEC)) {
+        socklen_t bytes =
+            (socklen_t)(offsetof(struct sockaddr_un, sun_path) + n + (path[0] == '@' ? 0 : 1));
+        ssize_t sent = sendto(fd, message, strlen(message), 0, (struct sockaddr *)&address, bytes);
+        result = sent == (ssize_t)strlen(message) ? 0 : -1;
+    }
+    close(fd);
+    return result;
+}

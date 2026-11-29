@@ -14,6 +14,7 @@ import platform
 import re
 import tarfile
 from cuda_profile import validate as validate_cuda_profile
+from qualification_source import verify as verify_source
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -43,7 +44,8 @@ def read_file(path, base=ROOT):
     return path.read_bytes()
 
 
-def package(kind, output, version=None, gpu=False, build_root=ROOT, cuda_profile=None):
+def package(kind, output, version=None, gpu=False, build_root=ROOT, cuda_profile=None,
+            serving=False, source_revision=None, source_manifest=None, serve_binary=None):
     expected_version = (ROOT / 'VERSION').read_text().strip()
     version = expected_version if version is None else version
     if version != expected_version: raise ValueError('Package version must match VERSION and the compiled header')
@@ -51,6 +53,13 @@ def package(kind, output, version=None, gpu=False, build_root=ROOT, cuda_profile
         raise ValueError('Invalid package version')
     if gpu and (kind != 'runtime' or platform.system() not in ('Linux', 'Windows')):
         raise ValueError('GPU runtime packaging requires Linux or native Windows')
+    source = None
+    if serving:
+        if kind != 'runtime' or not gpu or platform.system() != 'Linux':
+            raise ValueError('Serving packages require a Linux GPU runtime build')
+        source = verify_source(ROOT, source_revision or '', source_manifest)
+    elif source_revision is not None or source_manifest is not None or serve_binary is not None:
+        raise ValueError('Serving source/binary identity requires --serving')
     profile = None
     if cuda_profile is not None and not gpu:
         raise ValueError('CUDA identity is only valid for GPU runtime packages')
@@ -147,6 +156,23 @@ def package(kind, output, version=None, gpu=False, build_root=ROOT, cuda_profile
         modes.update({'README.md': 0o644, 'DEPENDENCIES.json': 0o644})
     else:
         raise ValueError('Unknown package kind')
+    if serving:
+        binary = serve_binary if serve_binary is not None else build_root / '.build/inkleberry-serve'
+        add('bin/inkleberry-serve', binary, True, build_root)
+        for name in ['inkleberry@.service', 'service.env.example', 'activate.sh', 'hardening.conf']:
+            add('share/inkleberry/' + name, ROOT / 'deploy' / name, name.endswith('.sh'))
+        for target, path in [('Keel.LICENSE', 'vendor/keel/LICENSE'),
+                             ('llhttp.LICENSE', 'vendor/serving-licenses/llhttp.LICENSE'),
+                             ('yyjson.LICENSE', 'vendor/yyjson/LICENSE')]:
+            add('share/inkleberry/licenses/' + target, ROOT / path)
+        serving_identity = dict(format_version=1, source_revision=source['source_revision'],
+            source_mode=source['mode'], association=source['association'],
+            source_inventory_sha256=hashlib.sha256(json.dumps(source['source_files'],sort_keys=True).encode()).hexdigest(),
+            transport='keel', transport_version='3.6.0',
+            runtime_dependencies_bundled=False)
+        entries['SERVING.json']=(json.dumps(serving_identity,sort_keys=True,indent=2)+'\n').encode()
+        modes['SERVING.json']=0o644
+        entries['README.md']=read_file(ROOT / 'docs/serving-package.md')
     metadata = {
         'format_version': 1, 'kind': kind, 'version': version,
         'platform': platform.system().lower() + '-' + platform.machine() if kind == 'runtime' else None,
@@ -159,11 +185,18 @@ def package(kind, output, version=None, gpu=False, build_root=ROOT, cuda_profile
         entries['CUDA-PROFILE.json'] = (json.dumps(profile, sort_keys=True, indent=2) + '\n').encode()
         modes['CUDA-PROFILE.json'] = 0o644
         metadata['files']['CUDA-PROFILE.json'] = hashlib.sha256(entries['CUDA-PROFILE.json']).hexdigest()
+    if serving:
+        sums = ''.join(hashlib.sha256(data).hexdigest() + '  ' + name + '\n'
+                       for name,data in sorted(entries.items()))
+        entries['SHA256SUMS']=sums.encode();modes['SHA256SUMS']=0o644
+        metadata['files']['SHA256SUMS']=hashlib.sha256(entries['SHA256SUMS']).hexdigest()
+        metadata['serving']=True
     entries['MANIFEST.json'] = (json.dumps(metadata, sort_keys=True, indent=2) + '\n').encode()
     modes['MANIFEST.json'] = 0o644
     suffix = ('-' + metadata['platform'] + ('-cuda' if gpu else '')) if kind == 'runtime' else ''
     if profile is not None:
         suffix += '-sm' + profile['cuda_arch'] + ('-experimental' if profile['experimental'] else '')
+    if serving: suffix += '-serving-' + source['source_revision'][:12]
     prefix = 'inkleberry-' + kind + '-' + version + suffix
     output.mkdir(parents=True, exist_ok=True)
     path = output / (prefix + '.tar.gz')
@@ -200,9 +233,14 @@ def main():
     parser.add_argument('--gpu', action='store_true')
     parser.add_argument('--cuda-profile', type=Path)
     parser.add_argument('--build-root', type=Path, default=ROOT)
+    parser.add_argument('--serving', action='store_true')
+    parser.add_argument('--source-revision')
+    parser.add_argument('--source-manifest', type=Path)
+    parser.add_argument('--serve-binary', type=Path)
     args = parser.parse_args()
     try:
-        path = package(args.kind, args.out, args.version, args.gpu, args.build_root, args.cuda_profile)
+        path = package(args.kind, args.out, args.version, args.gpu, args.build_root, args.cuda_profile,
+                       args.serving, args.source_revision, args.source_manifest, args.serve_binary)
     except (ValueError, OSError) as error:
         parser.exit(1, str(error) + '\n')
     print(path)

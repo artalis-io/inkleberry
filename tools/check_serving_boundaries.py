@@ -13,9 +13,9 @@ def verify(root):
                root/'include/serving/ifn_transport.h']
     for path in generic:
         text = path.read_text()
-        if re.search(r'#\s*include\s*[<"][^>"\n]*(?:keel|cuda|engine_|internal\.h)', text, re.I):
+        if re.search(r'#\s*include\s*[<"][^>"\n]*(?:keel|cuda|systemd|engine_|internal\.h)', text, re.I):
             raise ValueError('Network/private-engine header above adapter: ' + str(path))
-        if re.search(r'\b(?:Kl[A-Z]\w*|kl_\w+|ifn_transport_keel_api)\b', strip(text)):
+        if re.search(r'\b(?:Kl[A-Z]\w*|kl_\w+|sd_notify|sd_watchdog_enabled|ifn_transport_keel_api)\b', strip(text)):
             raise ValueError('Concrete backend concept above adapter: ' + str(path))
     adapter = root/'src/serving/transports/keel/transport.c'
     if re.search(r'#\s*include\s*[<"][^>"\n]*(?:yyjson|engine_|internal\.h)', adapter.read_text()):

@@ -737,9 +737,9 @@ $(BUILD_DIR)/serving-http-fake$(EXE): test/serving_transport_fake.c test/serving
 serving-http-check: $(BUILD_DIR)/serving-http-fake$(EXE)
 .PHONY: serving-http-sanitize serving-http-thread-sanitize
 serving-http-sanitize:
-	$(MAKE) BUILD_DIR=.build/http-asan CC='$(SAN_CC)' CFLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all' LDFLAGS='-fsanitize=address,undefined' serving-http-check
+	$(MAKE) BUILD_DIR=.build/http-asan CC='$(SAN_CC)' CFLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all' LDFLAGS='-fsanitize=address,undefined' serving-http-check service-package-check
 serving-http-thread-sanitize:
-	$(MAKE) BUILD_DIR=.build/http-tsan CC='$(SAN_CC)' CFLAGS='-O1 -g -fsanitize=thread' LDFLAGS='-fsanitize=thread' serving-http-check
+	$(MAKE) BUILD_DIR=.build/http-tsan CC='$(SAN_CC)' CFLAGS='-O1 -g -fsanitize=thread' LDFLAGS='-fsanitize=thread' serving-http-check service-package-check
 thread-sanitize: serving-http-thread-sanitize
 $(BUILD_DIR)/serving-http-oom$(EXE): test/serving_http_oom.c test/serving_provider.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a
 	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serving_http_oom.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
@@ -765,8 +765,26 @@ uninstall-serving-http:
 	rm -f $(DESTDIR)$(LIBDIR)/libinkleberry-serving-http.a $(DESTDIR)$(LIBDIR)/libinkleberry-transport-keel.a $(DESTDIR)$(LIBDIR)/libinkleberry-serving-keel-dependency.a
 	rm -f $(DESTDIR)$(PREFIX)/share/inkleberry/serving-licenses/Keel.LICENSE $(DESTDIR)$(PREFIX)/share/inkleberry/serving-licenses/yyjson.LICENSE $(DESTDIR)$(PREFIX)/share/inkleberry/serving-licenses/llhttp.LICENSE
 .PHONY: serving-native
-$(BUILD_DIR)/inkleberry-serve$(EXE): examples/serve.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a
-	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,examples/serve.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS) $(if $(filter Linux,$(shell uname -s)),-ldl,),$@)
+$(BUILD_DIR)/inkleberry-serve$(EXE): examples/serve.c examples/serve_options.c examples/serve_options.h include/ifn_version.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,examples/serve.c examples/serve_options.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS) $(if $(filter Linux,$(shell uname -s)),-ldl,),$@)
 serving-native: $(BUILD_DIR)/inkleberry-serve$(EXE)
 check: serving-native
+endif
+
+# Reuse the native GPU/runtime package graph; service payload is opt-in on Linux.
+ifeq ($(shell uname -s),Linux)
+.PHONY: serving-package
+serving-package: all $(GENERATE) infer-shared $(CUDA_STATIC) $(GPU_STATIC) $(INFER_STATIC) serving-native
+	$(PYTHON) tools/release.py runtime --gpu --serving --build-root '$(IFN_PACKAGE_BUILD_ROOT)' --cuda-profile '$(BUILD_DIR)/cuda-profile.json' --serve-binary '$(abspath $(BUILD_DIR)/inkleberry-serve)' --source-revision '$(SERVING_SOURCE_REVISION)' $(if $(SERVING_SOURCE_MANIFEST),--source-manifest '$(SERVING_SOURCE_MANIFEST)',)
+endif
+
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/serve-options-test$(EXE): test/serve_options.c examples/serve_options.c examples/serve_options.h $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS),test/serve_options.c examples/serve_options.c,$(LDFLAGS),$@)
+$(BUILD_DIR)/serve-provider.so: test/serve_provider.c test/serving_provider.h $(PUBLIC_HEADERS) $(SERVING_HEADERS) $(BUILD_DIR)/config
+	$(CC) $(CFLAGS) $(WARNFLAGS) -Iinclude -fPIC $(PLAIN_SHARED_FLAGS) test/serve_provider.c $(THREAD_LIBS) $(LDFLAGS) -o $@
+.PHONY: service-package-check
+service-package-check: serving-native $(BUILD_DIR)/serve-options-test$(EXE) $(BUILD_DIR)/serve-provider.so
+	$(PYTHON) test/service_package.py $(BUILD_DIR)/serve-options-test$(EXE) $(BUILD_DIR)/inkleberry-serve$(EXE) $(BUILD_DIR)/serve-provider.so
+check: service-package-check
 endif

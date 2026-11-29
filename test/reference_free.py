@@ -17,10 +17,13 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='ifn-reference-free-') as tmp:
         root = Path(tmp)
-        for name in ['VERSION', 'Makefile', 'LICENSE', 'UPSTREAM.json', 'inkleberry.pc.in', 'inkleberry-infer.pc.in']:
+        for name in ['VERSION', 'Makefile', 'LICENSE', 'NOTICE', 'THIRD_PARTY.md', 'UPSTREAM.json', 'inkleberry.pc.in', 'inkleberry-infer.pc.in', 'inkleberry-static-infer.pc.in']:
             shutil.copy2(ROOT / name, root / name)
-        for name in ['include', 'src', 'cuda', 'cli', 'test', 'tools', 'abi', 'config', 'dist', 'examples', 'fuzz', 'mk', 'scripts', 'vendor']:
+        for name in ['include', 'src', 'cuda', 'cli', 'test', 'tools', 'abi', 'config', 'dist', 'examples', 'fuzz', 'mk', 'scripts', 'vendor', 'deploy']:
             shutil.copytree(ROOT / name, root / name, ignore=shutil.ignore_patterns('__pycache__', '*.zig', 'build'))
+        (root / 'docs').mkdir()
+        for name in ['runtime-package.md', 'serving-package.md']:
+            shutil.copy2(ROOT / 'docs' / name, root / 'docs' / name)
         assert not (root / 'reference').exists() and not list(root.rglob('*.zig'))
         verifier = [sys.executable, str(root / 'tools/verify_upstream.py')]
         subprocess.run(verifier, check=True, capture_output=True)
