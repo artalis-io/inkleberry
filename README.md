@@ -89,6 +89,7 @@ See [release contents](docs/releases.md).
 - [Checkpoint storage and memory mapping](docs/storage.md)
 - [Inference API](docs/inference-abi.md)
 - [Serving contract design](docs/serving-contract.md)
+- [Experimental POSIX serving lifecycle core](docs/serving-lifecycle.md)
 - [Conversations and streaming](docs/conversation-streaming.md)
 - [Native ABI schema](abi/README.md)
 

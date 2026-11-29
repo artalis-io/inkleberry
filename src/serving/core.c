@@ -1,0 +1,621 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#include <serving/ifn_serving.h>
+#include <pthread.h>
+#include <stdalign.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <string.h>
+
+enum { IFN_SERVING_QUEUED, IFN_SERVING_DISPATCHED, IFN_SERVING_TERMINAL };
+
+typedef struct {
+    uint64_t sequence;
+    uint32_t kind, bytes;
+} ifn_serving_chunk;
+
+typedef struct {
+    ifn_serving *server;
+    bool used, detached, observed, observed_done;
+    uint64_t generation, queue_deadline;
+    unsigned phase; /* loop only; worker does not change queue membership */
+    ifn_serving_envelope envelope;
+    unsigned char principal[64];
+    unsigned char *ring;
+    atomic_uint_fast64_t written, read;
+    atomic_uint reason;
+    atomic_bool terminal, done;
+    pthread_mutex_t gate;
+    unsigned late_reason; /* gate: provisional stop lost the native terminal race */
+    ifn_status cancel_status;
+    ifn_infer_error_v1 cancel_error;
+    bool sealed; /* gate: native completion/abandonment cannot be cancelled */
+    ifn_infer_request *published, *closing; /* gate / worker-only respectively */
+    uint64_t sequence;
+    ifn_serving_result result;
+} ifn_serving_job;
+
+struct ifn_serving {
+    ifn_serving_config config;
+    ifn_serving_job *jobs;
+    size_t stride;
+    uint32_t retained, queued;
+    uint64_t generation;
+    atomic_uint active; /* slot + 1, zero means empty */
+    atomic_bool bound, healthy, draining, pending, worker_busy;
+    const ifn_infer_api_v1 *api;
+    ifn_infer_session *session;
+};
+
+static ifn_serving_job *ifn_serving_lookup(ifn_serving *s, ifn_serving_id id) {
+    if (!s || id.slot >= s->config.retained)
+        return NULL;
+    ifn_serving_job *j = &s->jobs[id.slot];
+    return j->used && j->generation == id.generation ? j : NULL;
+}
+
+static void ifn_serving_stop(ifn_serving_job *j, unsigned reason) {
+    unsigned expected = IFN_SERVING_REASON_NONE;
+    atomic_compare_exchange_strong(&j->reason, &expected, reason);
+    if (reason == IFN_SERVING_REASON_PROVIDER || reason == IFN_SERVING_REASON_NOTIFY)
+        atomic_store(&j->server->healthy, false);
+}
+
+static void ifn_serving_wake(ifn_serving *s) {
+    if (!atomic_exchange_explicit(&s->pending, true, memory_order_acq_rel) &&
+        s->config.notify(s->config.context))
+        atomic_store(&s->healthy, false);
+}
+
+static void ifn_serving_queued_end(ifn_serving *s, ifn_serving_job *j, unsigned reason) {
+    ifn_serving_stop(j, reason);
+    s->queued--;
+    j->phase = IFN_SERVING_TERMINAL;
+    j->result.reason = atomic_load(&j->reason);
+    atomic_store_explicit(&j->terminal, true, memory_order_release);
+    atomic_store_explicit(&j->done, true, memory_order_release);
+}
+
+ifn_serving_status ifn_serving_create(const ifn_serving_config *c, ifn_serving **out) {
+    if (out)
+        *out = NULL;
+    if (!out || !c || c->struct_size != sizeof *c || !c->allocator.allocate ||
+        !c->allocator.release || !c->now_ns || !c->notify || !c->retained || c->retained > 1024 ||
+        !c->queued || c->queued > c->retained || !c->per_principal ||
+        c->per_principal > c->retained || c->ring_slots < 2 || c->ring_slots > 1024 ||
+        (c->ring_slots & (c->ring_slots - 1)) || !c->event_bytes || c->event_bytes > 65536 ||
+        !c->max_envelope_bytes || !c->queue_wait_ns)
+        return IFN_SERVING_INVALID;
+    size_t stride = sizeof(ifn_serving_chunk) + c->event_bytes;
+    stride = (stride + alignof(max_align_t) - 1) & ~(alignof(max_align_t) - 1);
+    if (stride > SIZE_MAX / c->ring_slots || sizeof(ifn_serving_job) > SIZE_MAX / c->retained)
+        return IFN_SERVING_INVALID;
+    ifn_serving *s = c->allocator.allocate(c->allocator.context, sizeof *s);
+    if (!s)
+        return IFN_SERVING_MEMORY;
+    memset(s, 0, sizeof *s);
+    s->config = *c;
+    s->stride = stride;
+    atomic_init(&s->active, 0);
+    atomic_init(&s->bound, false);
+    atomic_init(&s->healthy, false);
+    atomic_init(&s->draining, false);
+    atomic_init(&s->pending, false);
+    atomic_init(&s->worker_busy, false);
+    s->jobs = c->allocator.allocate(c->allocator.context, sizeof *s->jobs * c->retained);
+    if (!s->jobs) {
+        c->allocator.release(c->allocator.context, s);
+        return IFN_SERVING_MEMORY;
+    }
+    memset(s->jobs, 0, sizeof *s->jobs * c->retained);
+    for (unsigned i = 0; i < c->retained; i++) {
+        if (pthread_mutex_init(&s->jobs[i].gate, NULL)) {
+            while (i)
+                pthread_mutex_destroy(&s->jobs[--i].gate);
+            c->allocator.release(c->allocator.context, s->jobs);
+            c->allocator.release(c->allocator.context, s);
+            return IFN_SERVING_MEMORY;
+        }
+    }
+    *out = s;
+    return IFN_SERVING_OK;
+}
+
+ifn_serving_status ifn_serving_destroy(ifn_serving **pointer) {
+    if (!pointer)
+        return IFN_SERVING_INVALID;
+    ifn_serving *s = *pointer;
+    if (!s)
+        return IFN_SERVING_OK;
+    if (atomic_load(&s->bound) || atomic_load(&s->worker_busy) || s->retained ||
+        atomic_load(&s->pending))
+        return IFN_SERVING_BUSY;
+    for (unsigned i = 0; i < s->config.retained; i++)
+        pthread_mutex_destroy(&s->jobs[i].gate);
+    ifn_infer_allocator a = s->config.allocator;
+    a.release(a.context, s->jobs);
+    a.release(a.context, s);
+    *pointer = NULL;
+    return IFN_SERVING_OK;
+}
+
+int ifn_serving_ready(const ifn_serving *s) {
+    if (!s || !atomic_load(&s->bound) || !atomic_load(&s->healthy) || atomic_load(&s->draining))
+        return 0;
+    unsigned active = atomic_load(&s->active);
+    return !active || !atomic_load(&s->jobs[active - 1].reason);
+}
+
+ifn_serving_status ifn_serving_submit(ifn_serving *s, const ifn_serving_envelope *e,
+                                      ifn_serving_id *out) {
+    if (out)
+        *out = (ifn_serving_id){0};
+    if (!s || !e || !out || !e->owner || !e->release || !e->input || !e->request ||
+        !e->owned_bytes || e->owned_bytes > s->config.max_envelope_bytes || !e->principal.data ||
+        !e->principal.bytes || e->principal.bytes > 64 ||
+        e->input->hdr.struct_size < sizeof *e->input || e->input->kind != IFN_INPUT_CHAT ||
+        e->request->hdr.struct_size < sizeof *e->request ||
+        e->request->output_kind != IFN_OUTPUT_TEXT || !e->request->max_event_bytes ||
+        e->request->max_event_bytes > s->config.event_bytes || e->request->cache_scope.bytes ||
+        e->request->cache_scope.data)
+        return IFN_SERVING_INVALID;
+    if (!ifn_serving_ready(s))
+        return IFN_SERVING_NOT_READY;
+    uint64_t now = s->config.now_ns(s->config.context);
+    if (!now || e->deadline_ns <= now || s->config.queue_wait_ns > UINT64_MAX - now ||
+        s->generation == UINT64_MAX)
+        return IFN_SERVING_INVALID;
+    unsigned principal = 0, slot = s->config.retained;
+    for (unsigned i = 0; i < s->config.retained; i++) {
+        ifn_serving_job *j = &s->jobs[i];
+        if (!j->used) {
+            if (slot == s->config.retained)
+                slot = i;
+            continue;
+        }
+        principal += j->envelope.principal.bytes == e->principal.bytes &&
+                     !memcmp(j->principal, e->principal.data, (size_t)e->principal.bytes);
+    }
+    if (principal >= s->config.per_principal)
+        return IFN_SERVING_PRINCIPAL_FULL;
+    if (slot == s->config.retained || s->queued >= s->config.queued)
+        return IFN_SERVING_GLOBAL_FULL;
+    unsigned char *ring =
+        s->config.allocator.allocate(s->config.allocator.context, s->stride * s->config.ring_slots);
+    if (!ring)
+        return IFN_SERVING_MEMORY;
+    ifn_serving_job *j = &s->jobs[slot];
+    j->server = s;
+    j->used = true;
+    j->detached = j->observed = j->observed_done = false;
+    j->sealed = false;
+    j->late_reason = 0;
+    j->cancel_status = IFN_OK;
+    IFN_INFER_INIT(j->cancel_error);
+    j->generation = ++s->generation;
+    j->phase = IFN_SERVING_QUEUED;
+    j->queue_deadline = now + s->config.queue_wait_ns;
+    if (j->queue_deadline > e->deadline_ns)
+        j->queue_deadline = e->deadline_ns;
+    j->envelope = *e;
+    memcpy(j->principal, e->principal.data, (size_t)e->principal.bytes);
+    j->envelope.principal.data = j->principal;
+    j->ring = ring;
+    j->sequence = 0;
+    j->published = j->closing = NULL;
+    memset(&j->result, 0, sizeof j->result);
+    atomic_init(&j->written, 0);
+    atomic_init(&j->read, 0);
+    atomic_init(&j->reason, IFN_SERVING_REASON_NONE);
+    atomic_init(&j->terminal, false);
+    atomic_init(&j->done, false);
+    s->retained++;
+    s->queued++;
+    *out = (ifn_serving_id){slot, j->generation};
+    return IFN_SERVING_OK;
+}
+
+ifn_serving_status ifn_serving_cancel(ifn_serving *s, ifn_serving_id id, uint32_t reason,
+                                      uint32_t *disposition, ifn_infer_error_v1 *error) {
+    if (disposition)
+        *disposition = 0;
+    if (error && (error->hdr.struct_size < sizeof *error ||
+                  error->hdr.struct_size > IFN_INFER_RECORD_MAX_BYTES))
+        return IFN_SERVING_INVALID;
+    if (reason == IFN_SERVING_REASON_NONE || reason > IFN_SERVING_REASON_NOTIFY)
+        return IFN_SERVING_INVALID;
+    ifn_serving_job *j = ifn_serving_lookup(s, id);
+    if (!j)
+        return IFN_SERVING_STALE;
+    if (atomic_load_explicit(&j->terminal, memory_order_acquire))
+        return IFN_SERVING_TOO_LATE;
+    if (j->phase == IFN_SERVING_QUEUED) {
+        ifn_serving_queued_end(s, j, reason);
+        return IFN_SERVING_OK;
+    }
+    ifn_status status = IFN_OK;
+    uint32_t native = 0;
+    pthread_mutex_lock(&j->gate);
+    if (j->sealed) {
+        pthread_mutex_unlock(&j->gate);
+        return IFN_SERVING_TOO_LATE;
+    }
+    unsigned prior = atomic_load(&j->reason);
+    ifn_serving_stop(j, reason);
+    if (j->published) {
+        ifn_infer_error_v1 local;
+        IFN_INFER_INIT(local);
+        status = s->api->request_cancel(j->published, &native, &local);
+        if (status == IFN_OK && native != IFN_CANCEL_ACCEPTED &&
+            native != IFN_CANCEL_ALREADY_REQUESTED && native != IFN_CANCEL_TOO_LATE) {
+            status = IFN_INVALID_ARGUMENT;
+            local.status = status;
+        }
+        if (error)
+            *error = local;
+        if (status != IFN_OK) {
+            j->cancel_status = status;
+            j->cancel_error = local;
+        }
+        /* A callback may have observed the stop flag before native cancellation
+         * returns TOO_LATE. Keep that cause if the native run was cancelled;
+         * only a successful native terminal discards the provisional reason. */
+        if (status == IFN_OK && native == IFN_CANCEL_TOO_LATE && !prior)
+            j->late_reason = reason;
+    }
+    pthread_mutex_unlock(&j->gate);
+    if (disposition)
+        *disposition = native;
+    if (status != IFN_OK) {
+        atomic_store(&s->healthy, false);
+        return IFN_SERVING_PROVIDER_ERROR;
+    }
+    return native == IFN_CANCEL_TOO_LATE ? IFN_SERVING_TOO_LATE : IFN_SERVING_OK;
+}
+
+void ifn_serving_tick(ifn_serving *s) {
+    if (!s)
+        return;
+    uint64_t now = s->config.now_ns(s->config.context);
+    for (unsigned i = 0; i < s->config.retained; i++) {
+        ifn_serving_job *j = &s->jobs[i];
+        if (!j->used)
+            continue;
+        unsigned reason =
+            atomic_load(&s->draining)   ? IFN_SERVING_REASON_SHUTDOWN
+            : !atomic_load(&s->healthy) ? IFN_SERVING_REASON_PROVIDER
+            : now >= (j->phase == IFN_SERVING_QUEUED ? j->queue_deadline : j->envelope.deadline_ns)
+                ? IFN_SERVING_REASON_DEADLINE
+                : IFN_SERVING_REASON_NONE;
+        if (reason)
+            (void)ifn_serving_cancel(s, (ifn_serving_id){i, j->generation}, reason, NULL, NULL);
+    }
+}
+
+void ifn_serving_shutdown(ifn_serving *s) {
+    if (!s)
+        return;
+    atomic_store(&s->draining, true);
+    ifn_serving_tick(s);
+}
+
+ifn_serving_status ifn_serving_dispatch(ifn_serving *s, ifn_serving_id *out) {
+    if (!s || !out)
+        return IFN_SERVING_INVALID;
+    *out = (ifn_serving_id){0};
+    ifn_serving_tick(s);
+    if (!ifn_serving_ready(s))
+        return IFN_SERVING_NOT_READY;
+    if (atomic_load(&s->active) || atomic_load(&s->worker_busy))
+        return IFN_SERVING_BUSY;
+    ifn_serving_job *next = NULL;
+    unsigned slot = 0;
+    for (unsigned i = 0; i < s->config.retained; i++) {
+        ifn_serving_job *j = &s->jobs[i];
+        if (j->used && j->phase == IFN_SERVING_QUEUED &&
+            (!next || j->generation < next->generation)) {
+            next = j;
+            slot = i;
+        }
+    }
+    if (!next)
+        return IFN_SERVING_EMPTY;
+    next->phase = IFN_SERVING_DISPATCHED;
+    s->queued--;
+    *out = (ifn_serving_id){slot, next->generation};
+    atomic_store_explicit(&s->active, slot + 1, memory_order_release);
+    return IFN_SERVING_OK;
+}
+
+static uint32_t IFN_INFER_CALL ifn_serving_emit(void *context, const ifn_infer_event_v1 *e) {
+    ifn_serving_job *j = context;
+    ifn_serving *s = j->server;
+    if (s->config.now_ns(s->config.context) >= j->envelope.deadline_ns)
+        ifn_serving_stop(j, IFN_SERVING_REASON_DEADLINE);
+    if (atomic_load(&j->reason))
+        return IFN_CALLBACK_CANCEL;
+    if (!e || e->hdr.struct_size < sizeof *e || e->sequence != j->sequence ||
+        (e->kind != IFN_EVENT_CONTENT && e->kind != IFN_EVENT_REASONING) || !e->text.data ||
+        !e->text.bytes || e->text.bytes > s->config.event_bytes) {
+        ifn_serving_stop(j, IFN_SERVING_REASON_PROVIDER);
+        return IFN_CALLBACK_CANCEL;
+    }
+    uint64_t written = atomic_load_explicit(&j->written, memory_order_relaxed);
+    uint64_t read = atomic_load_explicit(&j->read, memory_order_acquire);
+    if (written == UINT64_MAX || written - read >= s->config.ring_slots) {
+        ifn_serving_stop(j, IFN_SERVING_REASON_BACKPRESSURE);
+        return IFN_CALLBACK_CANCEL;
+    }
+    ifn_serving_chunk *chunk =
+        (void *)(j->ring + (written & (s->config.ring_slots - 1)) * s->stride);
+    chunk->sequence = e->sequence;
+    chunk->kind = e->kind;
+    chunk->bytes = (uint32_t)e->text.bytes;
+    memcpy(chunk + 1, e->text.data, (size_t)e->text.bytes);
+    j->sequence++;
+    atomic_store_explicit(&j->written, written + 1, memory_order_release);
+    ifn_serving_wake(s);
+    if (!atomic_load(&s->healthy)) {
+        ifn_serving_stop(j, IFN_SERVING_REASON_NOTIFY);
+        return IFN_CALLBACK_CANCEL;
+    }
+    return IFN_CALLBACK_CONTINUE;
+}
+
+ifn_serving_status ifn_serving_worker_bind(ifn_serving *s, const ifn_infer_api_v1 *api,
+                                           ifn_infer_model *model, ifn_infer_session *session) {
+    if (!s || !api || !model || !session ||
+        api->struct_size < offsetof(ifn_infer_api_v1, request_close) + sizeof api->request_close ||
+        api->abi_major != 1 || api->abi_minor < 1 || !api->backend_info || !api->model_info ||
+        !api->session_info || !api->request_create || !api->request_run || !api->request_result ||
+        !api->request_cancel || !api->request_close)
+        return IFN_SERVING_INVALID;
+    if (atomic_load(&s->bound) || atomic_load(&s->draining))
+        return IFN_SERVING_BUSY;
+    ifn_infer_backend_info_v1 b;
+    ifn_infer_model_info_v1 m;
+    ifn_infer_session_info_v1 v;
+    IFN_INFER_INIT(b);
+    IFN_INFER_INIT(m);
+    IFN_INFER_INIT(v);
+    if (api->backend_info(&b, NULL) || api->model_info(model, &m, NULL) ||
+        api->session_info(session, &v, NULL) || !b.max_active_runs || !b.max_prepared_sessions ||
+        m.state != IFN_HANDLE_READY || !(m.enabled_features & IFN_INFER_CAP_TEXT_CHAT) ||
+        !(v.enabled_features & IFN_INFER_CAP_TEXT_CHAT) || v.state != IFN_HANDLE_READY ||
+        !v.max_active_runs)
+        return IFN_SERVING_PROVIDER_ERROR;
+    s->api = api;
+    s->session = session;
+    atomic_store(&s->healthy, true);
+    atomic_store_explicit(&s->bound, true, memory_order_release);
+    return IFN_SERVING_OK;
+}
+
+static void ifn_serving_worker_finish(ifn_serving *s, ifn_serving_job *j) {
+    atomic_store(&s->active, 0);
+    atomic_store_explicit(&j->done, true, memory_order_release); /* last job access */
+    atomic_store(&s->worker_busy, false);
+    ifn_serving_wake(s);
+}
+
+ifn_serving_status ifn_serving_worker_step(ifn_serving *s) {
+    if (!s || !atomic_load_explicit(&s->bound, memory_order_acquire))
+        return IFN_SERVING_NOT_READY;
+    if (atomic_exchange(&s->worker_busy, true))
+        return IFN_SERVING_BUSY;
+    unsigned active = atomic_load_explicit(&s->active, memory_order_acquire);
+    if (!active) {
+        atomic_store(&s->worker_busy, false);
+        return IFN_SERVING_EMPTY;
+    }
+    ifn_serving_job *j = &s->jobs[active - 1];
+    const ifn_infer_api_v1 *api = s->api;
+    if (atomic_load_explicit(&j->terminal, memory_order_acquire)) {
+        if (!j->closing) {
+            atomic_store(&s->worker_busy, false);
+            return IFN_SERVING_PROVIDER_ERROR;
+        }
+        ifn_status close = api->request_close(&j->closing, NULL);
+        if (close || j->closing) {
+            atomic_store(&s->worker_busy, false);
+            return IFN_SERVING_PROVIDER_ERROR;
+        }
+        ifn_serving_worker_finish(s, j);
+        return IFN_SERVING_OK;
+    }
+    ifn_serving_result r = {0};
+    IFN_INFER_INIT(r.error);
+    IFN_INFER_INIT(r.cleanup_error);
+    ifn_infer_request *request = NULL;
+    bool invalid_success = false;
+    if (s->config.now_ns(s->config.context) >= j->envelope.deadline_ns)
+        ifn_serving_stop(j, IFN_SERVING_REASON_DEADLINE);
+    if (!atomic_load(&j->reason)) {
+        r.native_status = api->request_create(s->session, j->envelope.input, j->envelope.request,
+                                              &request, &r.error);
+        if (r.native_status != IFN_OK && request)
+            invalid_success = true;
+        if (r.native_status == IFN_OK && !request) {
+            invalid_success = true;
+            r.native_status = IFN_INVALID_ARGUMENT;
+        }
+    }
+    if (request && r.native_status == IFN_OK) {
+        pthread_mutex_lock(&j->gate);
+        j->published = request;
+        pthread_mutex_unlock(&j->gate);
+        if (s->config.now_ns(s->config.context) >= j->envelope.deadline_ns)
+            ifn_serving_stop(j, IFN_SERVING_REASON_DEADLINE);
+        if (!atomic_load(&j->reason)) {
+            r.native_called = 1;
+            r.native_status = api->request_run(request, ifn_serving_emit, j, &r.error);
+            ifn_infer_result_v1 native;
+            ifn_infer_error_v1 fetch;
+            IFN_INFER_INIT(native);
+            IFN_INFER_INIT(fetch);
+            ifn_status got = api->request_result(request, &native, &fetch);
+            if (got)
+                ifn_serving_stop(j, IFN_SERVING_REASON_PROVIDER);
+            if (got && r.native_status == IFN_OK) {
+                r.native_status = got;
+                r.error = fetch;
+            }
+            if (!got) {
+                if (native.status != r.native_status || native.prefix_reused_tokens ||
+                    native.generated_tokens > j->envelope.request->max_output_tokens ||
+                    (r.native_status == IFN_CANCELLED &&
+                     native.finish_reason != IFN_FINISH_CANCELLED_V1) ||
+                    (r.native_status == IFN_OK && (native.finish_reason < IFN_FINISH_EOS_V1 ||
+                                                   native.finish_reason > IFN_FINISH_CALLBACK_V1)))
+                    ifn_serving_stop(j, IFN_SERVING_REASON_PROVIDER);
+                if (r.native_status == IFN_OK)
+                    r.native_status = native.status;
+                r.native_finish = native.finish_reason;
+                r.input_tokens = native.input_tokens;
+                r.generated_tokens = native.generated_tokens;
+                r.reused_tokens = native.prefix_reused_tokens;
+            }
+        }
+        pthread_mutex_lock(&j->gate);
+        j->published = NULL;
+        j->sealed = true;
+        if (j->late_reason && r.native_status == IFN_OK && atomic_load(&s->healthy)) {
+            unsigned expected = j->late_reason;
+            atomic_compare_exchange_strong(&j->reason, &expected, IFN_SERVING_REASON_NONE);
+        }
+        pthread_mutex_unlock(&j->gate);
+    }
+    pthread_mutex_lock(&j->gate);
+    j->sealed = true;
+    r.cancel_status = j->cancel_status;
+    r.cancel_error = j->cancel_error;
+    pthread_mutex_unlock(&j->gate);
+    if (r.native_status == IFN_CANCELLED && !atomic_load(&j->reason))
+        ifn_serving_stop(j, IFN_SERVING_REASON_PROVIDER);
+    if (request)
+        r.close_status = api->request_close(&request, &r.cleanup_error);
+    bool rejected =
+        !r.native_called && !request && !invalid_success && !r.error.flags &&
+        (r.native_status == IFN_INVALID_ARGUMENT || r.native_status == IFN_OUT_OF_MEMORY ||
+         r.native_status == IFN_UNSUPPORTED || r.native_status == IFN_LIMIT);
+    if (rejected)
+        ifn_serving_stop(j, IFN_SERVING_REASON_REJECTED);
+    if (r.close_status || request ||
+        r.error.flags & (IFN_INFER_ERR_SESSION_POISONED | IFN_INFER_ERR_CLEANUP_PENDING) ||
+        (r.native_status != IFN_OK && r.native_status != IFN_CANCELLED && !rejected))
+        ifn_serving_stop(j, IFN_SERVING_REASON_PROVIDER);
+    r.reason = atomic_load(&j->reason);
+    j->result = r;
+    j->closing = request;
+    atomic_store_explicit(&j->terminal, true, memory_order_release);
+    if (r.close_status || request) {
+        atomic_store(&s->worker_busy, false);
+        ifn_serving_wake(s);
+        return IFN_SERVING_PROVIDER_ERROR;
+    }
+    ifn_serving_worker_finish(s, j);
+    return IFN_SERVING_OK;
+}
+
+ifn_serving_status ifn_serving_worker_unbind(ifn_serving *s) {
+    if (!s)
+        return IFN_SERVING_INVALID;
+    if (atomic_load(&s->active) || atomic_load(&s->worker_busy))
+        return IFN_SERVING_BUSY;
+    s->session = NULL;
+    s->api = NULL;
+    atomic_store(&s->healthy, false);
+    atomic_store_explicit(&s->bound, false, memory_order_release);
+    return IFN_SERVING_OK;
+}
+
+ifn_serving_status ifn_serving_read(ifn_serving *s, ifn_serving_id id, void *buffer,
+                                    size_t capacity, size_t *bytes, uint32_t *kind,
+                                    uint64_t *sequence) {
+    if (bytes)
+        *bytes = 0;
+    ifn_serving_job *j = ifn_serving_lookup(s, id);
+    if (!j)
+        return IFN_SERVING_STALE;
+    if (!bytes || !kind || !sequence || (!buffer && capacity))
+        return IFN_SERVING_INVALID;
+    uint64_t read = atomic_load_explicit(&j->read, memory_order_relaxed);
+    if (read == atomic_load_explicit(&j->written, memory_order_acquire))
+        return IFN_SERVING_EMPTY;
+    ifn_serving_chunk *chunk = (void *)(j->ring + (read & (s->config.ring_slots - 1)) * s->stride);
+    *bytes = chunk->bytes;
+    if (capacity < chunk->bytes)
+        return IFN_SERVING_SMALL_BUFFER;
+    memcpy(buffer, chunk + 1, chunk->bytes);
+    *kind = chunk->kind;
+    *sequence = chunk->sequence;
+    atomic_store_explicit(&j->read, read + 1, memory_order_release);
+    return IFN_SERVING_OK;
+}
+
+ifn_serving_status ifn_serving_result_get(ifn_serving *s, ifn_serving_id id,
+                                          ifn_serving_result *out) {
+    ifn_serving_job *j = ifn_serving_lookup(s, id);
+    if (!j)
+        return IFN_SERVING_STALE;
+    if (!out)
+        return IFN_SERVING_INVALID;
+    if (!atomic_load_explicit(&j->terminal, memory_order_acquire))
+        return IFN_SERVING_NOT_READY;
+    *out = j->result;
+    out->cleanup_complete = atomic_load_explicit(&j->done, memory_order_acquire);
+    j->observed = true;
+    j->observed_done = out->cleanup_complete != 0;
+    return IFN_SERVING_OK;
+}
+
+void ifn_serving_poll(ifn_serving *s) {
+    if (!s)
+        return;
+    ifn_serving_tick(s);
+    for (unsigned i = 0; i < s->config.retained; i++) {
+        ifn_serving_job *j = &s->jobs[i];
+        if (!j->used || !j->detached)
+            continue;
+        j->observed = true;
+        atomic_store(&j->read, atomic_load_explicit(&j->written, memory_order_acquire));
+        if (!atomic_load_explicit(&j->done, memory_order_acquire))
+            continue;
+        void *owner = j->envelope.owner;
+        ifn_infer_release_fn release = j->envelope.release;
+        s->config.allocator.release(s->config.allocator.context, j->ring);
+        j->ring = NULL;
+        j->used = false;
+        s->retained--;
+        release(owner, owner);
+    }
+}
+
+ifn_serving_status ifn_serving_retire(ifn_serving *s, ifn_serving_id id) {
+    ifn_serving_job *j = ifn_serving_lookup(s, id);
+    if (!j)
+        return IFN_SERVING_STALE;
+    j->detached = true;
+    if (!atomic_load_explicit(&j->terminal, memory_order_acquire))
+        (void)ifn_serving_cancel(s, id, IFN_SERVING_REASON_CANCEL, NULL, NULL);
+    ifn_serving_poll(s);
+    return IFN_SERVING_OK;
+}
+
+int ifn_serving_ack(ifn_serving *s) {
+    if (!s)
+        return 0;
+    atomic_store_explicit(&s->pending, false, memory_order_seq_cst);
+    for (unsigned i = 0; i < s->config.retained; i++) {
+        ifn_serving_job *j = &s->jobs[i];
+        if (j->used &&
+            ((atomic_load_explicit(&j->terminal, memory_order_acquire) &&
+              (!j->observed ||
+               (!j->observed_done && atomic_load_explicit(&j->done, memory_order_acquire)))) ||
+             atomic_load_explicit(&j->written, memory_order_acquire) != atomic_load(&j->read))) {
+            atomic_store(&s->pending, true);
+            return 1;
+        }
+    }
+    return 0;
+}

@@ -1,0 +1,44 @@
+{
+  "format_version": 1,
+  "date": "2026-11-29",
+  "scope": "POSIX serving lifecycle core; fake public-ABI provider only",
+  "base_revision": "2dffdf4bd11063f3244cedae7cd44541c28b67bc",
+  "source_inputs_sha256": {
+    "include/serving/ifn_serving.h": "c6dac7f9e6e2e8a73fcd3c5c504bf5063d02eabd60c07e46f8bed42e3048bde1",
+    "src/serving/core.c": "b4c68a42a2388d432be1408e0d1bd7fb748a868cc9742ca5950324414ce0c8d5",
+    "test/serving.c": "74883a25eb25a274678a889f04d0995448d7960be5455481f72e5433de8800e4",
+    "test/serving_supervisor.py": "907443e270e6c98d57d1cc5056b49369e23f396b8a557d8201a2c74635cfcdb6"
+  },
+  "executed": {
+    "controller_macos_arm64": [
+      "focused lifecycle and owned-process supervisor",
+      "installed C consumer and C++ header",
+      "ASan/UBSan focused and full host suite",
+      "TSan focused and full host suite",
+      "host, provider ABI and install regressions",
+      "lint and audit boundaries",
+      "reference-free and source/binary distribution checks",
+      "3000-run modular and amalgamated fuzz smoke targets",
+      "Clang static analyzer: no diagnostics"
+    ],
+    "core_1_linux_amd64": [
+      "GCC lifecycle and owned-process supervisor",
+      "installed C consumer and C++ header",
+      "Clang 18 ASan/UBSan",
+      "Clang 18 TSan"
+    ]
+  },
+  "not_executed": [
+    "Keel HTTP/SSE and real socket tests",
+    "GPU-backed serving performance/parity",
+    "External serving harness integration",
+    "Windows serving support"
+  ],
+  "unchanged": [
+    "Inference provider ABI",
+    "Numerical defaults",
+    "CUDA kernels",
+    "Golden sequences"
+  ],
+  "raw_evidence": "External data/inkleberry-serving-lifecycle-2026-11-29 and isolated core-1 scratch workspace"
+}

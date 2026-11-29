@@ -2,6 +2,7 @@
 """Guard translation-unit isolation without modifying algorithm expressions."""
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
@@ -30,6 +31,21 @@ float get(struct foreign x) { return 1E-4f + 0xEF + E + x.E + H + state; }
         self.assertIn('1E-4f + 0xEF',value)
         self.assertIn('x.E',value)
         self.assertIn('ifn_am_unit_E + x.E + ifn_am_unit_H + ifn_am_unit_state',value)
+    def test_optional_serving_stays_out_of_embedding(self):
+        groups = amalgamate.sources()
+        self.assertEqual(groups['SERVING'], ['src/serving/core.c'])
+        for text in amalgamate.generated().values():
+            self.assertNotIn('ifn_serving', text)
+        manifest = (ROOT/'config/sources.mk').read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); (root/'config').mkdir()
+            path = root/'config/sources.mk'
+            for invalid in [manifest + '\nUNKNOWN = src/serving/core.c\n',
+                            '\n'.join(line for line in manifest.splitlines() if not line.startswith('SERVING_HEADERS'))]:
+                path.write_text(invalid)
+                with self.assertRaises(ValueError):
+                    amalgamate.sources(root)
+
     def test_outputs_are_hermetic(self):
         outputs=amalgamate.generated()
         for name,text in outputs.items():

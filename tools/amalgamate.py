@@ -30,7 +30,9 @@ def sources(root=ROOT):
         if any(Path(p).is_absolute() or '..' in Path(p).parts for p in paths):
             raise ValueError('Source paths must stay inside the checkout')
         result[match[1]] = paths
-    if set(result) != {'HOST', 'GPU_HOST', 'INFER', 'PUBLIC_HEADERS'}:
+    required = {'HOST', 'GPU_HOST', 'INFER', 'PUBLIC_HEADERS'}
+    optional = {'SERVING', 'SERVING_HEADERS'}
+    if set(result) not in (required, required | optional):
         raise ValueError('Incomplete source manifest')
     return result
 
