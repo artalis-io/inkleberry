@@ -32,7 +32,8 @@ def sources(root=ROOT):
         result[match[1]] = paths
     required = {'HOST', 'GPU_HOST', 'INFER', 'PUBLIC_HEADERS'}
     optional = {'SERVING', 'SERVING_HEADERS'}
-    if set(result) not in (required, required | optional):
+    transport = {'SERVING_HTTP', 'SERVING_HTTP_HEADERS', 'SERVING_KEEL', 'SERVING_KEEL_HEADERS'}
+    if set(result) not in (required, required | optional, required | optional | transport):
         raise ValueError('Incomplete source manifest')
     return result
 

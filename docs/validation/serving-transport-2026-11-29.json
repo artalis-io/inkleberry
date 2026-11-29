@@ -1,0 +1,137 @@
+{
+  "format_version": 1,
+  "date": "2026-11-29",
+  "scope": "Experimental POSIX HTTP/SSE serving with replaceable transport; native Blackwell smoke",
+  "base_revision": "648ae482d0777dd863ec1884f9f5151e3dee319c",
+  "source_inputs_sha256": {
+    "include/serving/ifn_http.h": "51a6c8f6cf86f83e018f3c85a1b9a0df3cf651222bd5f4027986b4f5f85e4b3b",
+    "include/serving/ifn_transport.h": "e5fd0150af7a4e052164761e9be29d1efea415e83cb2bab42d62fad865d7f93e",
+    "include/serving/ifn_transport_keel.h": "29315be83b6bd59e43d86ba2afe6beef7b996c78022d861daeb07e62d69209dc",
+    "include/serving/ifn_serving.h": "c6dac7f9e6e2e8a73fcd3c5c504bf5063d02eabd60c07e46f8bed42e3048bde1",
+    "src/serving/http/server.c": "8484f5b1cdf6bea0e7479eb9412911024fe736af103f0bd3bf990a36515497f0",
+    "src/serving/transports/keel/transport.c": "40b60e3539fc806c38441f370c2b64dfe8c314f5c737535d5dde9eb1c27bb5da",
+    "src/serving/core.c": "b4c68a42a2388d432be1408e0d1bd7fb748a868cc9742ca5950324414ce0c8d5",
+    "examples/serve.c": "827b439c0179b46f282c54a36fb1f9564bc6797553bfd1e348dcb74ebe04e434",
+    "test/serving_http.py": "afeb8b6bcb760903d54e637a348d75b5d4723550a09e8eec6a0a2f7ac57a8d93",
+    "test/serving_http_host.c": "3e33f8c1e19967f1aa0832f6b83a93b7ca18dedf39975ef86f49f9c655860192",
+    "test/serving_transport_fake.c": "97f4991bf0da539af009f3e3a75d752748acd592cdf198e72d573a8b4db2a447",
+    "test/serving_http_oom.c": "61c514bb6d84d167db59c7edff05b83435ba770af2879f1e975719d3eeca1489",
+    "test/serving_provider.h": "724dbc0e1d2ae0412f67e6482e2486d05f3dcfa476b62e8bba71b81a74535172",
+    "test/serving_native.py": "3c79cb3fb180b39e571d90f92454ff2cb095a92420f360c13e7c78902c744771",
+    "config/serving-dependencies.json": "8fa154403a5b6eaf4e8f848e107d03538bb061f267919be428dc7a09c18e9699"
+  },
+  "dependencies": [
+    {
+      "name": "Keel",
+      "version": "3.6.0",
+      "tag": "v3.6.0",
+      "commit": "bedc7c63b9cb8f41ef56271981c33661e6aff804",
+      "root": "vendor/keel",
+      "license": "MIT"
+    },
+    {
+      "name": "yyjson",
+      "version": "0.13.0",
+      "tag": "0.13.0",
+      "commit": "6447536015f3d600f3d65323b10976103b337ca7",
+      "root": "vendor/yyjson",
+      "license": "MIT"
+    },
+    {
+      "name": "llhttp license supplement",
+      "version": "9.3.1",
+      "tag": "release/v9.3.1",
+      "commit": "4fce8cac9433aa4728428bb3b26880d32ad05c88",
+      "root": "vendor/serving-licenses",
+      "license": "MIT"
+    }
+  ],
+  "cpu": {
+    "controller": "macOS 26.6.2 ARM64, Apple cc and Clang 22.1.8 sanitizers",
+    "linux": "core-1, Linux AMD64, GCC 13.3 / Clang 18.1.3",
+    "socket_tests": 20,
+    "alternative_transport_cases": 6,
+    "startup_allocation_fault_boundaries": 20,
+    "protocol_fuzz_seed": 5071,
+    "protocol_fuzz_cases": 66,
+    "sanitizers": [
+      "ASan/UBSan",
+      "TSan"
+    ],
+    "installed_consumers": [
+      "C real sockets with installed SDK only",
+      "C++ public headers"
+    ]
+  },
+  "native": {
+    "host": "core-1",
+    "gpu": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+    "uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+    "driver": "620.70.10",
+    "cuda_arch": "sm_120a",
+    "model_revision": "c9d028302cd0f035fdf8e7e91f089a4ce94d2195",
+    "artifacts": {
+      "tokenizer": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+      "weights": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+      "mtp": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2"
+    },
+    "provider_binary_sha256": "1530bfdeb7655bf89788455ff477b11d39a683e9c9f2a96afda533480e9e6101",
+    "server_binary_sha256": "33a8617971bddef2818a62893e6edb71555b26c9882d504b4bbff19aa21d36bb",
+    "external_client": "openai Python 2.8.1 in isolated venv",
+    "profiles": {
+      "ar": {
+        "profile": "ar",
+        "checks": [
+          "ready_after_native_prepare",
+          "collected_streamed_content_finish_usage_parity",
+          "two_clients_serialized_without_corruption",
+          "disconnect_then_native_session_reuse",
+          "clean_worker_provider_shutdown"
+        ],
+        "direct_compared": true,
+        "external_openai_client": "collected and streamed passed",
+        "seconds": 49.339,
+        "status": "passed"
+      },
+      "fixed": {
+        "profile": "fixed",
+        "checks": [
+          "ready_after_native_prepare",
+          "collected_streamed_content_finish_usage_parity",
+          "two_clients_serialized_without_corruption",
+          "disconnect_then_native_session_reuse",
+          "clean_worker_provider_shutdown"
+        ],
+        "direct_compared": false,
+        "external_openai_client": "collected and streamed passed",
+        "seconds": 50.416,
+        "status": "passed"
+      },
+      "adaptive": {
+        "profile": "adaptive",
+        "checks": [
+          "ready_after_native_prepare",
+          "collected_streamed_content_finish_usage_parity",
+          "two_clients_serialized_without_corruption",
+          "disconnect_then_native_session_reuse",
+          "clean_worker_provider_shutdown"
+        ],
+        "direct_compared": false,
+        "external_openai_client": "collected and streamed passed",
+        "seconds": 50.334,
+        "status": "passed"
+      }
+    },
+    "repetitions": 1,
+    "performance_qualification": false
+  },
+  "not_executed": [
+    "Windows HTTP serving",
+    "HTTP/2 and completion backends",
+    "TLS/public deployment",
+    "broad harness/tool/Responses compatibility",
+    "GB10/Ampere HTTP native qualification",
+    "long-context serving and throughput/latency qualification",
+    "network/model hot reload and authenticated prefix-cache reuse"
+  ]
+}

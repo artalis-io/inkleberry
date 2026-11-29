@@ -1,7 +1,8 @@
-# Serving contract — design for review
+# Serving contract
 
-Status: contract revision 1, updated 28 November 2026; proposed for review.
-No scheduler, HTTP server or new inference ABI is implemented by this document.
+Status: contract revision 2, updated 29 November 2026.
+The POSIX lifecycle and replaceable HTTP transport are implemented separately;
+see [transport implementation and limits](serving-transport.md).
 
 Build a reusable C serving layer that consumes `ifn_infer_api_v1`. Inkleberry Finn
 remains the model provider: weights, tokenization/templates, GPU execution,
@@ -20,18 +21,19 @@ do not link `eval/` into a server or automatically execute client-requested tool
 
 ## Dependency and capability baseline
 
-Design reviewed against [Keel v3.5.0](https://github.com/artalis-io/keel/releases/tag/v3.5.0),
-commit `7035bce47302052f96fd5095e94809e828e9c0c7`. No dependency is vendored yet.
-At implementation, recheck the newest stable release and pin its tag, full commit
-and license. The anticipated Keel update can be adopted independently of model
-mathematics and the provider ABI, after transport lifecycle tests pass.
+Implemented with [Keel v3.6.0](https://github.com/artalis-io/keel/releases/tag/v3.6.0),
+commit `bedc7c63b9cb8f41ef56271981c33661e6aff804`, MIT, pinned with per-file
+checksums. The network adapter exclusively owns Keel objects and includes.
+The protocol/coordinator uses an injected `ifn_transport_api_v1` table; neither
+it nor the lifecycle core depends on Keel types or operations. Independent
+JSON parsing uses pinned yyjson 0.13.0, not Keel's JSON helpers.
 
 Authoritative inspected Keel surfaces at that revision:
 
 | Surface | Contract used by this design |
 | --- | --- |
 | `include/keel/async.h`, `docs/contracts/async_lifecycle.md` | One terminal per suspended operation; complete/cancel on the loop thread only. Disconnect can cancel while worker work remains outstanding. |
-| `include/keel/thread_pool.h` | Work runs on a worker; done runs on the loop; never-started work has a shutdown cancel callback. Pool destruction joins workers. |
+| Worker execution | Caller-owned, separate from the transport; no network-library pool is required. |
 | `include/keel/http_response.h`, `http_sse.h`, `drain.h` | Streaming copies input bytes; bounded drain, accepted bytes are not delivery acknowledgments; write errors are not safely replayable frames. |
 | `include/keel/http_server.h` | Suspended hang-up policy, explicit deadlines, server draining and event-context lifetime. |
 | `include/keel/event_ctx.h` | Public watcher/timer APIs; context must outlive attached work and teardown callbacks. |
@@ -81,22 +83,23 @@ response and subsequently discover an invalid prompt.
 
 ## Ownership and threads
 
-Use one Keel event-loop thread and one explicit GPU worker, initially a
-`KlThreadPool` with `num_workers=1`. Set a small explicit pool capacity and submit
-only one job at a time; the bounded application admission queue owns waiting work.
-Do not use automatic core-count worker defaults for GPU inference.
+Use one transport loop and one explicit caller-owned GPU worker. The composition
+root creates the worker; transport replacement does not change its implementation.
+Submit only one job at a time; the bounded application queue owns waiting work.
+Do not derive GPU worker concurrency from the host CPU count.
 
 | Resource | Owner and lifetime |
 | --- | --- |
 | Provider handle and immutable function table | Process; unload after all models, sessions, requests and worker callbacks are finished. |
 | Model/session and all non-cancel ABI calls | GPU worker, including load, prepare, request creation/run/result/close and teardown. Loop never tokenizes against an executing session. |
-| HTTP request/response, `KlAsyncOp`, timers and transport drain | Event-loop thread; worker never reads or writes a Keel connection or response pointer. |
+| Borrowed HTTP spans, response IDs and output drain | Transport loop via the generic v-table; worker never owns network handles. |
+| Keel requests/responses, `KlAsyncOp`, watchers and timers | Concrete adapter only; never exposed to protocol, lifecycle or inference. |
 | Admitted input envelope | Server-owned, validated and copied before handler/body storage expires; immutable until worker completion. |
 | Inference callback event | Borrowed only during callback; copy into bounded server storage before returning. |
 | Output ring and copied terminal record | Job-owned until worker completion and loop retirement of all queued data/notifications. No native result span survives native request close. |
 | Job registry entry | Server-owned retention record; stays alive after disconnect while worker or notifications can still reference it. |
 
-Pin a job during any loop callback that can reenter Keel and trigger cancellation.
+Pin a job during any loop callback that can reenter the transport and trigger cancellation.
 A transport callback clears the connection attachment before releasing that
 attachment's lifetime interest. It never frees storage a worker or a queued done
 callback can still access. Retire a registry entry only after compute completion,
@@ -122,7 +125,7 @@ promised by this milestone.
 
 Admission order is a loop-assigned monotonic sequence; cancellation removes a
 queued job without dispatching it. There is no hidden second admission queue in
-the thread pool. Publish at most one worker job, and dispatch its successor only
+the worker dispatcher. Publish at most one worker job, and dispatch its successor only
 after the loop has observed native cleanup and slot release. Unexpected `BUSY`
 from this exclusively owned session is an invariant failure to investigate, not
 a spin/retry loop or permission to load another provider instance.
@@ -281,9 +284,8 @@ identities and configured capacities, not input contents.
 On shutdown: mark unready and stop admission; reject queued work; signal active
 cancellation; keep driving the event loop for worker completion and output
 retirement; close native request/session/model on their owner worker; join the
-pool after outstanding work is retired; detach notification watchers; free Keel
-server/context; unload the provider last. Pool free joins threads, so do not call
-it as a cancellation mechanism on a busy or hung worker. At the finite grace
+worker after outstanding work is retired; detach notification watchers; free Keel
+server/context; unload the provider last. Joining threads is not a cancellation mechanism on a busy or hung worker. At the finite grace
 limit the supervisor may terminate the whole process; never forcibly free live
 native handles, cancel a C thread, or unload a provider underneath execution.
 
@@ -325,9 +327,10 @@ before network integration; barriers establish ordering rather than timing sleep
 Existing public-ABI lifetime tests, persistent-worker qualification and raw-token
 tool-use regressions support the provider side of this design. They do **not**
 establish that a serving scheduler, Keel streaming integration or third-party
-harness contract has passed these acceptance tests. The separate POSIX lifecycle core now implements stage 1; see
-[implementation and tests](serving-lifecycle.md). HTTP/Keel and real-provider serving
-qualification remain unbuilt.
+harness contract has passed all acceptance tests. The POSIX lifecycle implements
+stage 1; see [implementation and tests](serving-lifecycle.md). Stage 2 now has
+real-socket, alternative-transport, allocation-fault and sanitizer coverage.
+See [transport tests and current qualification limits](serving-transport.md).
 
 Keep protocol tests against the installed public provider ABI, including an
 unsupported-capability provider, so generic serving code cannot accidentally link

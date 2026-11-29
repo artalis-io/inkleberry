@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""Real HTTP/1.1 sockets against the replaceable Keel adapter and CPU ABI double."""
+import concurrent.futures
+import http.client
+import json
+import os
+from pathlib import Path
+import select
+import random
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+import unittest
+
+PROGRAM = str(Path(sys.argv.pop(1)).resolve())
+
+
+def chat(content='hello', **options):
+    return dict(model='inkling-mini', messages=[dict(role='user', content=content)], **options)
+
+
+class Http(unittest.TestCase):
+    def setUp(self):
+        self.server = subprocess.Popen([PROGRAM], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.assertTrue(select.select([self.server.stdout], [], [], 10)[0], 'No listen event')
+        line = self.server.stdout.readline()
+        self.assertTrue(line.strip().isdigit(), line)
+        self.port = int(line)
+
+    def stop(self):
+        if self.server.poll() is None:
+            self.server.send_signal(signal.SIGTERM)
+        try:
+            out, err = self.server.communicate(timeout=8)
+        except subprocess.TimeoutExpired:
+            self.server.kill()
+            out, err = self.server.communicate()
+            self.fail('HTTP shutdown did not finish: ' + err[-2000:])
+        self.assertEqual(self.server.returncode, 0, err[-4000:])
+        summaries = [json.loads(line) for line in out.splitlines() if line.startswith('{')]
+        return summaries[-1] if summaries else {}
+
+    def tearDown(self):
+        if self.server.stdout and not self.server.stdout.closed:
+            self.stop()
+
+    def request(self, value=None, path='/v1/chat/completions', content_type='application/json', headers=None):
+        connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        body = json.dumps(value, ensure_ascii=False).encode() if isinstance(value, dict) else value
+        actual_headers = dict(headers or {})
+        if value is not None: actual_headers['Content-Type'] = content_type
+        connection.request('GET' if value is None else 'POST', path, body, actual_headers)
+        response = connection.getresponse()
+        status, headers, data = response.status, dict(response.getheaders()), response.read()
+        connection.close()
+        return status, headers, data
+
+    def test_models_health_and_collected_unicode(self):
+        for path in ['/health/live', '/health/ready', '/v1/models']:
+            status, _, body = self.request(path=path)
+            self.assertEqual(status, 200)
+            self.assertIsInstance(json.loads(body), dict)
+        status, _, body = self.request(chat())
+        self.assertEqual(status, 200, body)
+        plan = json.loads(body)
+        self.assertEqual(plan['choices'][0]['message'], dict(role='assistant', content='éé', reasoning_content='é'))
+        self.assertEqual(plan['choices'][0]['finish_reason'], 'stop')
+        self.assertEqual(plan['usage'], dict(prompt_tokens=12, completion_tokens=3, total_tokens=15))
+        self.assertGreater(plan['created'], 0)
+
+    def test_sse_order_usage_and_exactly_one_finish(self):
+        status, headers, body = self.request(chat(stream=True, stream_options=dict(include_usage=True)))
+        self.assertEqual(status, 200, body)
+        self.assertEqual(headers['Content-Type'], 'text/event-stream')
+        events = [line[6:] for line in body.decode().splitlines() if line.startswith('data: ')]
+        self.assertEqual(events[-1], '[DONE]')
+        self.assertEqual(events.count('[DONE]'), 1)
+        chunks = [json.loads(line) for line in events[:-1]]
+        self.assertEqual(len({c['id'] for c in chunks}), 1)
+        self.assertEqual(len({c['created'] for c in chunks}), 1)
+        choices = [c['choices'][0] for c in chunks if c['choices']]
+        self.assertEqual(choices[0]['delta']['role'], 'assistant')
+        self.assertEqual(''.join(c['delta'].get('content', '') for c in choices), 'éé')
+        self.assertEqual(''.join(c['delta'].get('reasoning_content', '') for c in choices), 'é')
+        self.assertEqual([c['finish_reason'] for c in choices if c['finish_reason']], ['stop'])
+        self.assertEqual(chunks[-1]['usage']['total_tokens'], 15)
+
+    def test_invalid_and_unsupported_requests(self):
+        cases = [b'{', b'{"model":"inkling-mini","model":"inkling-mini","messages":[{"role":"user","content":"x"}]}',
+                 chat(tools=[]), chat(n=2), chat(seed=-1), chat(temperature=float('nan')),
+                 chat(max_tokens=8, max_completion_tokens=9), chat(stop=[]),
+                 dict(model='unknown', messages=[dict(role='user', content='x')]),
+                 dict(model='inkling-mini', messages=[dict(role='tool', content='x')]),
+                 dict(model='inkling-mini', messages=[dict(role='user', content=[dict(type='text', text='x')])]),
+                 dict(model='inkling-mini', messages=[dict(role='user', content='x', unknown=1)])]
+        for value in cases:
+            with self.subTest(value=value):
+                status, _, body = self.request(value)
+                self.assertEqual(status, 400, body)
+                self.assertIn('error', json.loads(body))
+        status, _, _ = self.request(chat(), content_type='application/x-www-form-urlencoded')
+        self.assertEqual(status, 415)
+
+    def test_seeded_malformed_protocol_inputs_recover(self):
+        rng = random.Random(5071)
+        cases = [bytes(rng.randrange(256) for _ in range(rng.randrange(1024))) for _ in range(64)]
+        cases += [b'[' * 1024 + b'0' + b']' * 1024,
+                  b'{"model":"inkling-mini","messages":[{"role":"user","content":"\\u0000"}]}']
+        for index, value in enumerate(cases):
+            with self.subTest(seed=5071, case=index):
+                status, _, body = self.request(value)
+                self.assertEqual(status, 400, body)
+        self.assertEqual(self.request(chat())[0], 200)
+
+    def test_native_validation_precedes_success_headers(self):
+        status, headers, body = self.request(chat('reject-native', stream=True))
+        self.assertEqual(status, 400, body)
+        self.assertEqual(headers['Content-Type'], 'application/json')
+        self.assertNotIn(b'[DONE]', body)
+        self.assertEqual(self.request(chat())[0], 200, 'Validation rejection poisoned the worker')
+
+    def test_fragmented_body_preserves_headers_and_utf8(self):
+        data = json.dumps(chat('Árvíztűrő tükörfúrógép' * 1200), ensure_ascii=False).encode()
+        client = socket.create_connection(('127.0.0.1', self.port), timeout=5)
+        try:
+            client.sendall(f'POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {len(data)}\r\n\r\n'.encode())
+            for offset in range(0, len(data), 257):
+                client.sendall(data[offset:offset+257])
+            response = http.client.HTTPResponse(client); response.begin()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(json.loads(response.read())['choices'][0]['message']['content'], 'éé')
+        finally:
+            client.close()
+
+    def test_queue_principal_cap(self):
+        clients = []
+        try:
+            for _ in range(2):
+                c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+                c.request('POST', '/v1/chat/completions', json.dumps(chat('delay:1000')),
+                          {'Content-Type': 'application/json'})
+                clients.append(c)
+            # Both requests need to be admitted; the worker announces actual run entry.
+            self.assertTrue(select.select([self.server.stdout], [], [], 5)[0])
+            self.assertEqual(self.server.stdout.readline().strip(), 'RUN')
+            status, _, body = self.request(chat())
+            self.assertEqual(status, 429, body)
+        finally:
+            for client in clients:
+                client.close()
+
+    def test_rst_cancels_preoutput_and_next_request_recovers(self):
+        client = socket.create_connection(('127.0.0.1', self.port), timeout=5)
+        data = json.dumps(chat('delay:1500', stream=True)).encode()
+        client.sendall(f'POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {len(data)}\r\n\r\n'.encode()+data)
+        self.assertTrue(select.select([self.server.stdout], [], [], 5)[0])
+        self.assertEqual(self.server.stdout.readline().strip(), 'RUN')
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
+        client.close()
+        status, _, body = self.request(chat())
+        self.assertEqual(status, 200, body)
+        summary = self.stop()
+        self.assertGreaterEqual(summary['cancelled'], 1)
+
+    def test_keepalive_repeated_requests_and_generation_reuse(self):
+        client = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        try:
+            ids = []
+            for _ in range(12):
+                client.request('POST', '/v1/chat/completions', json.dumps(chat()), {'Content-Type':'application/json'})
+                response = client.getresponse()
+                self.assertEqual(response.status, 200)
+                ids.append(json.loads(response.read())['id'])
+            self.assertEqual(len(set(ids)), len(ids))
+        finally:
+            client.close()
+
+    def test_empty_stream_and_output_limit(self):
+        status, _, data = self.request(chat('empty', stream=True))
+        self.assertEqual(status, 200)
+        chunks = [json.loads(line[6:]) for line in data.decode().splitlines() if line.startswith('data: {')]
+        self.assertEqual(chunks[0]['choices'][0]['delta']['role'], 'assistant')
+        self.assertEqual(data.count(b'[DONE]'), 1)
+        for stream in [False, True]:
+            status, _, data = self.request(chat('length', stream=stream, max_tokens=3))
+            self.assertEqual(status, 200)
+            self.assertIn(b'"finish_reason":"length"', data)
+
+    def test_pipelined_input_closes_after_first_without_second_inference(self):
+        client = socket.create_connection(('127.0.0.1', self.port), timeout=5)
+        data = json.dumps(chat()).encode()
+        first = f'POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {len(data)}\r\n\r\n'.encode()+data
+        second = f'POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {len(data)}\r\n\r\n'.encode()+data
+        try:
+            client.sendall(first+second)
+            wire = b''
+            while True:
+                chunk = client.recv(65536)
+                if not chunk: break
+                wire += chunk
+            self.assertEqual(wire.count(b'HTTP/1.1 200'), 1, wire)
+            self.assertIn(b'Connection: close', wire)
+            self.assertIn(b'chatcmpl-1', wire)
+            self.assertNotIn(b'chatcmpl-2', wire)
+            self.assertEqual(self.request(chat())[0], 200)
+        finally:
+            client.close()
+
+    def test_configured_credential_policy(self):
+        self.assertEqual(self.request(chat(), headers={'Authorization':'Bearer wrong'})[0], 401)
+        self.assertEqual(self.request(chat(), headers={'Authorization':'Bearer test-key'})[0], 200)
+
+    def test_request_allocation_failures_are_bounded_and_recoverable(self):
+        for offset in range(1, 13):
+            with self.subTest(offset=offset):
+                try:
+                    status, _, _ = self.request(chat(stream=True), headers={'Authorization':f'Fault {offset}'})
+                    self.assertIn(status, [200, 400, 413, 415, 500, 503])
+                except (http.client.HTTPException, ConnectionError):
+                    pass  # Failures after headers close the stream, never replay it.
+                self.assertEqual(self.request(path='/health/live')[0], 200)
+        self.assertEqual(self.request(chat())[0], 200)
+
+    def test_options_are_preserved_through_worker_creation(self):
+        status, _, body = self.request(chat('assert-options', seed=2**64-1, max_tokens=42,
+            max_completion_tokens=42, temperature=.4, top_p=.8, stop=['END','STOP']))
+        self.assertEqual(status, 200, body)
+
+    def test_prefill_is_not_an_output_stall(self):
+        status, _, body = self.request(chat('delay:500', stream=True))
+        self.assertEqual(status, 200, body)
+        self.assertIn(b'data: [DONE]', body)
+
+    def test_total_deadline_during_preoutput(self):
+        status, headers, body = self.request(chat('delay:2500', stream=True))
+        self.assertEqual(status, 504, body)
+        self.assertEqual(headers['Content-Type'], 'application/json')
+        self.assertNotIn(b'[DONE]', body)
+        self.assertEqual(self.request(chat())[0], 200)
+
+    def test_incomplete_body_never_reaches_provider(self):
+        client = socket.create_connection(('127.0.0.1', self.port), timeout=5)
+        client.sendall(b'POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{"model"')
+        client.shutdown(socket.SHUT_WR)
+        try:
+            response = client.recv(1024)
+            self.assertNotIn(b'200 OK', response)
+        finally:
+            client.close()
+        self.assertEqual(self.request(chat())[0], 200)
+        self.assertEqual(self.stop()['creates'], 1)
+
+    def test_fin_behind_unread_pipeline_cancels_active_work(self):
+        client = socket.create_connection(('127.0.0.1', self.port), timeout=5)
+        body = json.dumps(chat('delay:1500', stream=True)).encode()
+        client.sendall(f'POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n'.encode()+body)
+        self.assertTrue(select.select([self.server.stdout], [], [], 5)[0])
+        self.assertEqual(self.server.stdout.readline().strip(), 'RUN')
+        client.sendall(b'GET /health/live HTTP/1.1\r\nHost: localhost\r\n\r\n')
+        client.shutdown(socket.SHUT_WR)
+        client.close()
+        self.assertEqual(self.request(chat())[0], 200)
+        self.assertGreaterEqual(self.stop()['cancelled'], 1)
+
+    def test_reset_during_stream(self):
+        client = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        client.request('POST','/v1/chat/completions',json.dumps(chat('paced',stream=True)),{'Content-Type':'application/json'})
+        response = client.getresponse()
+        self.assertEqual(response.status, 200)
+        self.assertTrue(response.readline().startswith(b'data: '))
+        client.sock.setsockopt(socket.SOL_SOCKET,socket.SO_LINGER,struct.pack('ii',1,0))
+        response.close();client.close()
+        self.assertEqual(self.request(chat())[0], 200)
+        self.assertGreaterEqual(self.stop()['cancelled'], 1)
+
+    def test_shutdown_during_native_work(self):
+        client = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        try:
+            client.request('POST', '/v1/chat/completions', json.dumps(chat('delay:1500')), {'Content-Type':'application/json'})
+            self.assertTrue(select.select([self.server.stdout], [], [], 5)[0])
+            self.assertEqual(self.server.stdout.readline().strip(), 'RUN')
+            summary = self.stop()
+            self.assertGreaterEqual(summary['cancelled'], 1)
+        finally:
+            client.close()
+
+
+if __name__ == '__main__':
+    unittest.main()

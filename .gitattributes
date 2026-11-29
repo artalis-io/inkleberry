@@ -1,3 +1,8 @@
 # Generated/provenance files must have identical bytes on every checkout.
 * text=auto eol=lf
 *.png binary
+
+# Preserve exact upstream dependency bytes across platforms.
+vendor/keel/** -text linguist-vendored
+vendor/yyjson/** -text linguist-vendored
+vendor/serving-licenses/** -text linguist-vendored

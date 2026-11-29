@@ -1,0 +1,257 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
+ * CPU socket fixture, reuses the authoritative lifecycle provider double. */
+#include "serving_provider.h"
+#include <serving/ifn_http.h>
+#include <serving/ifn_transport_keel.h>
+#include <signal.h>
+#include <limits.h>
+
+static pthread_mutex_t ifn_http_test_gate = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t ifn_http_test_changed = PTHREAD_COND_INITIALIZER;
+static bool ifn_http_test_work, ifn_http_test_exit;
+static ifn_http_server *ifn_http_test_server;
+
+static void ifn_http_test_dispatch(void *context) {
+    (void)context;
+    pthread_mutex_lock(&ifn_http_test_gate);
+    ifn_http_test_work = true;
+    pthread_cond_signal(&ifn_http_test_changed);
+    pthread_mutex_unlock(&ifn_http_test_gate);
+}
+
+static void *ifn_http_test_worker(void *context) {
+    ifn_serving_test *t = context;
+    for (;;) {
+        pthread_mutex_lock(&ifn_http_test_gate);
+        while (!ifn_http_test_work && !ifn_http_test_exit)
+            pthread_cond_wait(&ifn_http_test_changed, &ifn_http_test_gate);
+        bool exit = ifn_http_test_exit;
+        ifn_http_test_work = false;
+        pthread_mutex_unlock(&ifn_http_test_gate);
+        if (exit)
+            break;
+        (void)ifn_serving_worker_step(t->server);
+    }
+    return NULL;
+}
+
+static void *ifn_http_test_signal(void *context) {
+    sigset_t *signals = context;
+    int signal_number;
+    if (!sigwait(signals, &signal_number))
+        ifn_http_stop(ifn_http_test_server);
+    return NULL;
+}
+
+static uint64_t ifn_http_test_now(void *context) {
+    (void)context;
+    struct timespec time;
+    clock_gettime(CLOCK_MONOTONIC, &time);
+    return (uint64_t)time.tv_sec * 1000000000 + (uint64_t)time.tv_nsec;
+}
+
+static unsigned ifn_http_test_delay;
+static bool ifn_http_test_paced, ifn_http_test_length;
+static atomic_uint ifn_http_test_cancelled;
+
+static ifn_status ifn_http_test_create_request(ifn_infer_session *session,
+                                               const ifn_infer_input_v1 *input,
+                                               const ifn_infer_request_config_v1 *config,
+                                               ifn_infer_request **out, ifn_infer_error_v1 *error) {
+    const ifn_infer_message_v1 *m = input->messages.data;
+    if (input->messages.count && m[0].content.bytes == 13 &&
+        !memcmp(m[0].content.data, "reject-native", 13)) {
+        *out = NULL;
+        error->status = IFN_INVALID_ARGUMENT;
+        return IFN_INVALID_ARGUMENT;
+    }
+    ifn_http_test_paced =
+        input->messages.count && m[0].content.bytes == 5 && !memcmp(m[0].content.data, "paced", 5);
+    ifn_serving_test_current->events =
+        ifn_http_test_paced ? 128
+        : input->messages.count && m[0].content.bytes == 5 && !memcmp(m[0].content.data, "empty", 5)
+            ? 0
+            : 3;
+    ifn_http_test_length =
+        input->messages.count && m[0].content.bytes == 6 && !memcmp(m[0].content.data, "length", 6);
+    if (input->messages.count && m[0].content.bytes == 14 &&
+        !memcmp(m[0].content.data, "assert-options", 14)) {
+        assert(config->seed == UINT64_MAX && config->max_output_tokens == 42);
+        assert(config->temperature == 0.4f && config->top_p == 0.8f);
+        assert(config->stops.count == 2);
+        const ifn_infer_bytes *stops = config->stops.data;
+        assert(stops[0].bytes == 3 && !memcmp(stops[0].data, "END", 3));
+    }
+    assert(!config->cache_scope.bytes && !config->cache_scope.data);
+    ifn_http_test_delay = 0;
+    if (input->messages.count && m[0].content.bytes > 6 &&
+        !memcmp(m[0].content.data, "delay:", 6)) {
+        char text[32] = {0};
+        size_t bytes = (size_t)m[0].content.bytes - 6;
+        if (bytes > 20)
+            bytes = 20;
+        memcpy(text, (const char *)m[0].content.data + 6, bytes);
+        unsigned delay = (unsigned)strtoul(text, NULL, 10);
+        ifn_http_test_delay = delay < 3000 ? delay : 3000;
+    }
+    return ifn_serving_test_create(session, input, config, out, error);
+}
+
+typedef struct {
+    ifn_infer_emit_fn emit;
+    void *context;
+} ifn_http_test_emitter;
+
+static uint32_t ifn_http_test_paced_emit(void *context, const ifn_infer_event_v1 *event) {
+    ifn_http_test_emitter *e = context;
+    uint32_t status = e->emit(e->context, event);
+    if (ifn_http_test_paced) {
+        struct timespec pause_time = {0, 1000000};
+        nanosleep(&pause_time, NULL);
+    }
+    return status;
+}
+
+static ifn_status ifn_http_test_generate(ifn_infer_request *request, ifn_infer_emit_fn emit,
+                                         void *context, ifn_infer_error_v1 *error) {
+    puts("RUN");
+    fflush(stdout);
+    uint64_t deadline = ifn_http_test_now(NULL) + (uint64_t)ifn_http_test_delay * 1000000;
+    while (ifn_http_test_now(NULL) < deadline && !atomic_load(&request->cancelled)) {
+        struct timespec pause_time = {0, 1000000};
+        nanosleep(&pause_time, NULL);
+    }
+    ifn_http_test_emitter emitter = {emit, context};
+    ifn_status status = ifn_serving_test_run(request, ifn_http_test_paced_emit, &emitter, error);
+    if (status == IFN_OK && ifn_http_test_length)
+        request->result.finish_reason = IFN_FINISH_OUTPUT_LIMIT_V1;
+    if (status == IFN_CANCELLED)
+        atomic_fetch_add(&ifn_http_test_cancelled, 1);
+    return status;
+}
+
+static int ifn_http_test_authorize(void *context, ifn_infer_bytes header, char *principal,
+                                   size_t capacity, size_t *bytes) {
+    ifn_serving_test *t = context;
+    if (header.bytes) {
+        if (header.bytes > 6 && !memcmp(header.data, "Fault ", 6)) {
+            char number[32] = {0};
+            size_t count = (size_t)header.bytes - 6;
+            if (count > 20)
+                return 0;
+            memcpy(number, (const char *)header.data + 6, count);
+            size_t offset = (size_t)strtoull(number, NULL, 10);
+            if (!offset || offset > 50)
+                return 0;
+            t->fail_at = t->allocations + offset;
+        } else if (header.bytes != 15 || memcmp(header.data, "Bearer test-key", 15))
+            return 0;
+    }
+    assert(capacity >= 8);
+    memcpy(principal, "loopback", 8);
+    *bytes = 8;
+    return 1;
+}
+
+static const ifn_transport_api_v1 *ifn_http_test_base;
+static ifn_transport *ifn_http_test_network;
+static ifn_transport_callbacks ifn_http_test_callbacks;
+static ifn_serving_test *ifn_http_test_allocator;
+
+static void ifn_http_test_closed(void *context, ifn_transport_id id, int completed) {
+    (void)context;
+    ifn_http_test_allocator->fail_at = 0;
+    assert(ifn_http_test_base->write(ifn_http_test_network, id, "stale", 5) ==
+           IFN_TRANSPORT_CLOSED);
+    assert(ifn_http_test_base->begin(ifn_http_test_network, id, 200, "application/json", NULL, 0) ==
+           IFN_TRANSPORT_CLOSED);
+    ifn_http_test_callbacks.closed(ifn_http_test_callbacks.context, id, completed);
+}
+
+static ifn_transport_status ifn_http_test_network_create(const ifn_transport_config *config,
+                                                         ifn_transport **out) {
+    ifn_transport_config c = *config;
+    ifn_http_test_callbacks = c.callbacks;
+    ifn_http_test_allocator = c.allocator.context;
+    c.callbacks.closed = ifn_http_test_closed;
+    ifn_transport_status status = ifn_http_test_base->create(&c, out);
+    if (status == IFN_TRANSPORT_OK)
+        ifn_http_test_network = *out;
+    return status;
+}
+
+static void ifn_http_test_listening(void *context, uint16_t port) {
+    (void)context;
+    printf("%u\n", port);
+    fflush(stdout);
+}
+
+int main(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
+    sigset_t signals;
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGTERM);
+    pthread_sigmask(SIG_BLOCK, &signals, NULL);
+    ifn_serving_test t;
+    ifn_serving_test_init(&t);
+    ifn_http_config c = {0};
+    c.struct_size = sizeof c;
+    c.serving = ifn_serving_test_config(&t);
+    c.serving.now_ns = ifn_http_test_now;
+    c.serving.event_bytes = 4096;
+    c.serving.ring_slots = 16;
+    c.serving.queue_wait_ns = UINT64_C(500000000);
+    c.serving.max_envelope_bytes = 2 * 1024 * 1024;
+    c.request_defaults = (ifn_infer_request_config_v1){0};
+    IFN_INFER_INIT(c.request_defaults);
+    c.request_defaults.output_kind = IFN_OUTPUT_TEXT;
+    c.request_defaults.output_flags = IFN_INFER_OUTPUT_REASONING;
+    c.request_defaults.max_event_bytes = 4096;
+    c.request_defaults.max_output_tokens = 128;
+    c.request_defaults.top_p = 0.95f;
+    c.transport.struct_size = sizeof c.transport;
+    c.transport.bind_address = "127.0.0.1";
+    c.transport.connections = 16;
+    c.transport.body_bytes = 1024 * 1024;
+    c.transport.output_bytes = 131072;
+    c.transport.read_timeout_ms = 2000;
+    c.transport.request_timeout_ms = 5000;
+    c.transport.tick_ms = 5;
+    ifn_http_test_base = ifn_transport_keel_api();
+    ifn_transport_api_v1 network = *ifn_http_test_base;
+    network.create = ifn_http_test_network_create;
+    c.network = &network;
+    c.model_alias = "inkling-mini";
+    c.answer_bytes = 65536;
+    c.deadline_ns = UINT64_C(2000000000);
+    c.stall_ns = UINT64_C(200000000);
+    c.shutdown_ns = UINT64_C(2000000000);
+    c.authorize = ifn_http_test_authorize;
+    c.authorization_context = &t;
+    c.dispatch = ifn_http_test_dispatch;
+    c.listening = ifn_http_test_listening;
+    assert(ifn_http_create(&c, &ifn_http_test_server) == IFN_SERVING_OK);
+    t.server = ifn_http_core(ifn_http_test_server);
+    ifn_infer_api_v1 provider = ifn_serving_test_api;
+    provider.request_create = ifn_http_test_create_request;
+    provider.request_run = ifn_http_test_generate;
+    assert(ifn_serving_worker_bind(t.server, &provider, &t.model, &t.session) == IFN_SERVING_OK);
+    pthread_t worker, signal_thread;
+    assert(!pthread_create(&worker, NULL, ifn_http_test_worker, &t));
+    assert(!pthread_create(&signal_thread, NULL, ifn_http_test_signal, &signals));
+    assert(ifn_http_run(ifn_http_test_server) == IFN_SERVING_OK);
+    pthread_mutex_lock(&ifn_http_test_gate);
+    ifn_http_test_exit = true;
+    pthread_cond_signal(&ifn_http_test_changed);
+    pthread_mutex_unlock(&ifn_http_test_gate);
+    assert(!pthread_join(worker, NULL));
+    assert(!pthread_join(signal_thread, NULL));
+    assert(ifn_serving_worker_unbind(t.server) == IFN_SERVING_OK);
+    assert(ifn_http_destroy(&ifn_http_test_server) == IFN_SERVING_OK);
+    t.server = NULL;
+    printf("{\"cancelled\":%u,\"creates\":%u}\n", atomic_load(&ifn_http_test_cancelled),
+           atomic_load(&t.creates));
+    ifn_serving_test_end(&t);
+    return 0;
+}

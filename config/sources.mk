@@ -7,3 +7,7 @@ PUBLIC_HEADERS = include/ifn.h include/ifn_core.h include/ifn_version.h include/
 # Optional POSIX lifecycle adapter, excluded from inference/amalgamation groups.
 SERVING = src/serving/core.c
 SERVING_HEADERS = include/serving/ifn_serving.h
+SERVING_HTTP = src/serving/http/server.c
+SERVING_HTTP_HEADERS = include/serving/ifn_http.h include/serving/ifn_transport.h
+SERVING_KEEL = src/serving/transports/keel/transport.c
+SERVING_KEEL_HEADERS = include/serving/ifn_transport_keel.h

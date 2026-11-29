@@ -60,7 +60,8 @@ compiled CUDA implementation. See [embedding](docs/embedding.md) and the
 
 The current backend supports one prepared GPU session and one active generation
 per process. Independent streams have separate state; scheduling belongs to the
-caller. CPU generation, multimodal input and HTTP serving are not implemented.
+caller. CPU generation and multimodal input are not implemented. An optional experimental
+POSIX HTTP/SSE serving stack is available with a replaceable network transport.
 
 ## Distribution
 
@@ -90,6 +91,7 @@ See [release contents](docs/releases.md).
 - [Inference API](docs/inference-abi.md)
 - [Serving contract design](docs/serving-contract.md)
 - [Experimental POSIX serving lifecycle core](docs/serving-lifecycle.md)
+- [HTTP/SSE server and replaceable Keel transport (v3.6.0)](docs/serving-transport.md)
 - [Conversations and streaming](docs/conversation-streaming.md)
 - [Native ABI schema](abi/README.md)
 
