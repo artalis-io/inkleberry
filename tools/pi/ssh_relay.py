@@ -29,6 +29,8 @@ def remote(a):
     c = http.client.HTTPConnection('127.0.0.1', a.port, timeout=120)
     done = threading.Event()
     connection = []
+    stopping = threading.Event()
+    errors = []
 
     def forward():
         try:
@@ -44,23 +46,31 @@ def remote(a):
                     break
                 sys.stdout.buffer.write(data)
                 sys.stdout.buffer.flush()
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+        except (OSError, http.client.HTTPException) as error:
+            if not stopping.is_set():
+                errors.append(error)
         finally:
             done.set()
 
-    threading.Thread(target=forward, daemon=True).start()
+    worker = threading.Thread(target=forward, daemon=True)
+    worker.start()
     try:
         while not done.is_set():
             if select.select([sys.stdin.buffer], [], [], .05)[0]:
                 break  # EOF from controller: close the actual native connection.
     finally:
+        stopping.set()
         if connection and connection[0]:
             try:
                 connection[0].shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
+        worker.join(timeout=5)
         c.close()
+        if worker.is_alive():
+            raise RuntimeError("Upstream relay did not stop after cancellation")
+        if errors:
+            raise errors[0]
 
 
 def local(a):
