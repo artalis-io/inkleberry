@@ -1,0 +1,99 @@
+{
+  "passed": true,
+  "pi_version": "0.73.1",
+  "node": "v22.22.0",
+  "phases": [
+    {
+      "name": "repair",
+      "passed": true,
+      "tool_results": 4
+    },
+    {
+      "name": "reopen",
+      "passed": true,
+      "retained_messages": 9
+    },
+    {
+      "name": "search-and-edit",
+      "passed": true
+    },
+    {
+      "name": "cancel-and-recover",
+      "passed": true,
+      "answer": "514",
+      "observed_active": true,
+      "native_cancel_delta": 1
+    }
+  ],
+  "requests": 13,
+  "context_tokens": 8192,
+  "max_output_tokens": 1024,
+  "profile": "ar",
+  "provider_defaults_unchanged": true,
+  "dependencies": {
+    "pi-ai": {
+      "version": "0.73.1",
+      "package_sha256": "a0843d454ed489200148c5bde5f35b4a5b0e991e04056f6640022aabcb1471d3"
+    },
+    "pi-agent-core": {
+      "version": "0.73.1",
+      "package_sha256": "e634bfda7906066f333ea507de4f5f538bbe933978297ef0ae61a8c6b1805f65"
+    },
+    "pi-tui": {
+      "version": "0.73.1",
+      "package_sha256": "2a49dea4322c1c71324bc51ad5b168da33eaf20a78214f557694131cf738ad08"
+    }
+  },
+  "client_sha256": "87c58e104ab82ae726eedee259c3703fa4164bf55e4f80e39f2b71a818f78a10",
+  "fixture_sha256": "131493784922ab20e22fc75c6ab4c5800542c8c3edea63455868726eb95be2a7",
+  "duration_seconds": 17.789116667000002,
+  "format_version": 1,
+  "host": "core (rtx-85b4)",
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+  "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+  "driver": "620.70.10",
+  "cuda_toolkit": "13.5.37",
+  "provider_sha256": "122abe0e48785cb0610e6f52ce5c1ab2d9653ae98dfc4cd7c0a62413a13ba748",
+  "server_sha256": "bd99590904f12e65cb7a340a3574db861ff5d85c05e1661107466e6483d44d35",
+  "server_base_source": "9450220ffed4092745dd9c0979203985bfc913a5",
+  "tool_adapter_sha256": "bb4686512b4f71c4fbd6680573bf9d8340c96767d503ddd5178c0583e80d268c",
+  "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+  "weights_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+  "loaded_idle_vram_mib": 16274,
+  "measurement_kind": "functional qualification, not throughput benchmark",
+  "network": "loopback HTTP through ordinary SSH command relay (forwarding prohibited)",
+  "client_containment": "macOS sandbox-exec, clean environment, private disposable files",
+  "prior_complete_pass": {
+    "report": "supervised-v3",
+    "passed": true
+  },
+  "not_qualified": [
+    "general autonomous coding reliability",
+    "long-context sessions",
+    "Pi extensions",
+    "GB10",
+    "Ampere",
+    "container runtime"
+  ],
+  "consecutive_final_runs": [
+    {
+      "passed": true,
+      "seconds": 17.789116667000002,
+      "requests": 13
+    },
+    {
+      "passed": true,
+      "seconds": 20.841857208,
+      "requests": 13
+    }
+  ],
+  "server_exit": 0,
+  "gpu_memory_after_shutdown_mib": 2,
+  "final_server_counters": {
+    "ifn_serving_jobs_admitted_total": 53.0,
+    "ifn_serving_jobs_retired_total": 53.0,
+    "ifn_serving_active_jobs": 0.0,
+    "ifn_serving_retained_jobs": 0.0,
+    "ifn_serving_jobs_total{outcome=\"cancelled\"}": 3.0
+  }
+}

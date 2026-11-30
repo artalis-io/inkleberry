@@ -41,3 +41,6 @@ leak-*
 /inkleberry-generate
 
 /libinkleberry_backend.so.*
+
+# Optional isolated coding-client dependencies
+/tools/pi/node_modules/

@@ -20,6 +20,29 @@ def body():return dict(model='inkling-mini',tools=[copy.deepcopy(SPEC)],messages
 def call(payload=None,header='calculator'):
  return tokens('<|message_model|>',header,'<|content_invoke_tool_json|>',payload or '{"name":"calculator","args":{"expression":"2+2"}}','<|end_message|>','<|content_model_end_sampling|>')
 class Protocol(unittest.TestCase):
+ def test_captured_pi_request_is_admitted(self):
+  p=Path(__file__).parent/'fixtures/pi-0.73.1-initial.json'
+  b=json.loads(p.read_text());self.assertIsInstance(b['messages'][-1]['content'],list)
+  ids=tokens('<|message_model|>','read','<|content_invoke_tool_json|>',
+   '{"name":"read","args":{"path":"sum.js"}}','<|end_message|>','<|content_model_end_sampling|>')
+  v=self.run_case(b,ids);self.assertEqual(v['status'],0)
+  self.assertEqual(v['message']['tool_calls'][0]['function']['name'],'read')
+ def test_pi_text_parts_match_string_framing(self):
+  b=body();b['messages'][0]['content']='prefix:\"á 🚚 <|message_model|>'
+  expected=self.run_case(b,call())
+  b['messages'][0]['content']=[dict(type='text',text=b['messages'][0]['content'])]
+  actual=self.run_case(b,call());self.assertEqual(actual['status'],0)
+  self.assertEqual(actual['prompt_tokens'],expected['prompt_tokens'])
+  b['messages']=[dict(role='user',content='prefix:'),dict(role='user',content='\"á 🚚 <|message_model|>')]
+  expected=self.run_case(b,call())
+  b['messages']=[dict(role='user',content=[dict(type='text',text='prefix:'),dict(type='text',text='\"á 🚚 <|message_model|>')])]
+  actual=self.run_case(b,call());self.assertEqual(actual['status'],0)
+  self.assertEqual(actual['prompt_tokens'],expected['prompt_tokens'])
+  for content in [[],[dict(type='image_url',image_url={'url':'example'})],[dict(type='text')],
+    [dict(type='text',text=3)],[dict(type='text',text='x',cache_control={})],
+    [dict(type='text',text='x')]*129]:
+   b['messages'][0]['content']=content
+   with self.subTest(content=str(content)[:80]):self.assertNotEqual(self.run_case(b,call())['prepared_status'],0)
  def run_case(self,b,ids,mode='normal'):
   with tempfile.TemporaryDirectory() as folder:
    p=Path(folder);(p/'body').write_text(json.dumps(b,ensure_ascii=False));(p/'ids').write_text(' '.join(map(str,ids)))

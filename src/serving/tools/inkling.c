@@ -144,6 +144,32 @@ static bool ifn_tool_string(ifn_tool_turn *t, yyjson_val *v) {
     return yyjson_is_str(v) && ifn_tool_part_add(t, yyjson_get_str(v), yyjson_get_len(v), 0);
 }
 
+static bool ifn_tool_text_message(ifn_tool_turn *t, const char *marker, const char *name,
+                                  yyjson_val *text) {
+    return ifn_tool_tag(t, marker) && (!name || ifn_tool_part_add(t, name, strlen(name), 0)) &&
+           ifn_tool_tag(t, "<|content_text|>") && ifn_tool_string(t, text) &&
+           ifn_tool_tag(t, "<|end_message|>");
+}
+
+static bool ifn_tool_content(ifn_tool_turn *t, const char *marker, const char *name,
+                             yyjson_val *v) {
+    if (yyjson_is_str(v))
+        return ifn_tool_text_message(t, marker, name, v);
+    if (!yyjson_is_arr(v) || !yyjson_arr_size(v) || yyjson_arr_size(v) > 128)
+        return false;
+    /* The checkpoint template frames each text part as its own message.
+     * Images and provider-specific metadata must fail, never disappear silently. */
+    static const char *const keys[] = {"type", "text", NULL};
+    for (size_t i = 0; i < yyjson_arr_size(v); i++) {
+        yyjson_val *part = yyjson_arr_get(v, i);
+        if (!ifn_tool_keys(part, keys) ||
+            !yyjson_equals_str(yyjson_obj_get(part, "type"), "text") ||
+            !ifn_tool_text_message(t, marker, name, yyjson_obj_get(part, "text")))
+            return false;
+    }
+    return true;
+}
+
 static int ifn_tool_key_compare(yyjson_val *a, yyjson_val *b) {
     size_t x = yyjson_get_len(a), y = yyjson_get_len(b), n = x < y ? x : y;
     int c = memcmp(yyjson_get_str(a), yyjson_get_str(b), n);
@@ -345,11 +371,7 @@ static bool ifn_tool_prompt(ifn_tool_turn *t) {
         }
         if (content && !yyjson_is_null(content) &&
             !(assistant && calls && yyjson_is_str(content) && !yyjson_get_len(content))) {
-            if (!yyjson_is_str(content) || !ifn_tool_tag(t, marker) ||
-                (toolname && !ifn_tool_part_add(t, toolname, strlen(toolname), 0)) ||
-                (!toolname && name && !ifn_tool_string(t, name)) ||
-                !ifn_tool_tag(t, "<|content_text|>") || !ifn_tool_string(t, content) ||
-                !ifn_tool_tag(t, "<|end_message|>"))
+            if (!ifn_tool_content(t, marker, toolname ? toolname : yyjson_get_str(name), content))
                 return false;
         } else if (!assistant || !calls)
             return false;
