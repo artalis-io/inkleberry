@@ -257,6 +257,11 @@ static bool ifn_engine_runtime_local_cancelled(ifn_session *s) {
            (s->request_control && s->request_control->cancelled(s->request_control->context));
 }
 
+static void ifn_engine_runtime_local_prefilled(ifn_session *s, size_t tokens) {
+    if (s->status == IFN_OK && s->request_control && s->request_control->prefilled)
+        s->request_control->prefilled(s->request_control->context, tokens);
+}
+
 static void ifn_engine_runtime_local_run(ifn_session *s, const int32_t *tokens, int32_t n,
                                          bool lm) {
     ifn_engine_runtime_local_copy(s, s->d_tokens, tokens, (size_t)n * 4, 0);
@@ -431,6 +436,7 @@ static ifn_status ifn_engine_runtime_local_generate_impl(
             slots[1] = 0;
         }
     }
+    ifn_engine_runtime_local_prefilled(s, start_pos);
     size_t offset = start_pos;
     for (unsigned target = 0;
          target < 2 && s->status == IFN_OK && !ifn_engine_runtime_local_cancelled(s); target++) {
@@ -448,6 +454,7 @@ static ifn_status ifn_engine_runtime_local_generate_impl(
                 ifn_engine_runtime_local_run(s, tokens + offset, chunk, false);
                 offset += (size_t)chunk;
             }
+            ifn_engine_runtime_local_prefilled(s, offset);
         }
         if (!ifn_engine_runtime_local_cancelled(s))
             ifn_prefix_save(s, slots[target], (uint32_t)offset);
@@ -465,6 +472,7 @@ static ifn_status ifn_engine_runtime_local_generate_impl(
             ifn_engine_runtime_local_run(s, tokens + i, last_batch, i + (size_t)last_batch == n);
             i += (size_t)last_batch;
         }
+        ifn_engine_runtime_local_prefilled(s, i);
     }
     if (!ifn_engine_runtime_local_cancelled(s))
         ifn_prefix_prompt(s, tokens, (uint32_t)n, options.draft_tokens != 0);

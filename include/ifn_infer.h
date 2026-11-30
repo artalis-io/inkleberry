@@ -119,6 +119,7 @@ enum {
 #define IFN_INFER_CAP_SPECULATION (UINT64_C(1) << 6)
 #define IFN_INFER_CAP_MEMORY_PLAN (UINT64_C(1) << 7)
 #define IFN_INFER_CAP_ARTIFACT_VERIFY (UINT64_C(1) << 9)
+#define IFN_INFER_CAP_PREFILL_PROGRESS (UINT64_C(1) << 10)
 #define IFN_INFER_CAP_LOGITS_EXTENSION (UINT64_C(1) << 8)
 
 typedef struct {
@@ -334,6 +335,9 @@ typedef struct {
     ifn_infer_out hdr;
     uint32_t state;
     uint32_t cancel_requested;
+    /* With CAP_PREFILL_PROGRESS: synchronized or cache-restored prompt prefix,
+     * monotonic through the run and retained after cancellation. Zero before
+     * work; partial at a cancelled prefill; full before decode. */
     uint64_t prompt_tokens_processed;
     uint64_t generated_tokens;
 } ifn_infer_progress_v1;

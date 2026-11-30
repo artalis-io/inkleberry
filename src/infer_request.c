@@ -7,6 +7,11 @@ static bool ifn_infer_request_local_cancelled(void *context) {
     return (atomic_load_explicit(&r->control, memory_order_acquire) & IFN_INFER_CANCEL) != 0;
 }
 
+static void ifn_infer_request_local_prefilled(void *context, uint64_t tokens) {
+    ifn_infer_request *r = context;
+    atomic_store_explicit(&r->processed, tokens, memory_order_release);
+}
+
 static ifn_status ifn_infer_request_local_array_valid(ifn_infer_array a, size_t element,
                                                       size_t maximum) {
     if (a.reserved || a.count > maximum || (a.count && (!a.data || a.stride < element)) ||
@@ -424,7 +429,6 @@ ifn_status ifn_infer_request_run(ifn_infer_request *r, ifn_infer_emit_fn emit, v
     r->context = context;
     r->started = ifn_infer_now();
     ifn_status rc = IFN_OK;
-    bool native_called = false;
     ifn_infer_error_v1 native_error;
     IFN_INFER_INIT(native_error);
     ifn_infer_error_v1 cleanup_error;
@@ -433,8 +437,8 @@ ifn_status ifn_infer_request_run(ifn_infer_request *r, ifn_infer_emit_fn emit, v
     if (!ifn_infer_request_local_cancelled(r))
         rc = ifn_infer_request_local_scope_begin(r);
     if (!rc && !ifn_infer_request_local_cancelled(r)) {
-        native_called = true;
-        ifn_run_control control = {ifn_infer_request_local_cancelled, r};
+        ifn_run_control control = {ifn_infer_request_local_cancelled, r,
+                                   ifn_infer_request_local_prefilled};
         rc = ifn_session_generate_controlled(
             s->native, r->tokens, r->token_count, (size_t)r->config.max_output_tokens, &r->decode,
             ifn_infer_request_local_token_event, r, &stats, &control);
@@ -448,8 +452,6 @@ ifn_status ifn_infer_request_run(ifn_infer_request *r, ifn_infer_emit_fn emit, v
     }
     if (rc)
         (void)ifn_infer_native_error(&native_error, rc, IFN_STAGE_DECODE);
-    if (native_called)
-        atomic_store_explicit(&r->processed, r->token_count, memory_order_relaxed);
     if (!rc && r->callback_status)
         rc = r->callback_status;
     if (!rc && !ifn_infer_request_local_cancelled(r) && r->stream) {
@@ -572,7 +574,7 @@ ifn_status ifn_infer_request_progress(const ifn_infer_request *r, ifn_infer_prog
     v.cancel_requested =
         (atomic_load_explicit(&r->control, memory_order_acquire) & IFN_INFER_CANCEL) != 0;
     v.generated_tokens = atomic_load_explicit(&r->generated, memory_order_relaxed);
-    v.prompt_tokens_processed = atomic_load_explicit(&r->processed, memory_order_relaxed);
+    v.prompt_tokens_processed = atomic_load_explicit(&r->processed, memory_order_acquire);
     return ifn_infer_native_error(e, ifn_infer_output(out, &v, sizeof v), IFN_STAGE_VALIDATE);
 }
 

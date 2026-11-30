@@ -809,7 +809,11 @@
     "tools/qualify_context.py",
     "docs/serving-context.md",
     "docs/validation/serving-context-2026-11-30.md",
-    "docs/validation/serving-context-2026-11-30.json"
+    "docs/validation/serving-context-2026-11-30.json",
+    "test/prefill_cancel.c",
+    "test/prefill_qualification.py",
+    "tools/qualify_prefill.py",
+    "docs/prefill-cancellation.md"
   ],
   "public_headers": [
     "include/ifn.h",

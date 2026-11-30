@@ -9,6 +9,9 @@
 typedef struct {
     bool (*cancelled)(void *);
     void *context;
+    /* Optional worker-only observation after synchronized prompt chunks/cache
+     * restore. Borrowed until generation returns; never blocks or reenters. */
+    void (*prefilled)(void *, uint64_t);
 } ifn_run_control;
 
 ifn_status ifn_session_generate_controlled(ifn_session *, const int32_t *, size_t, size_t,

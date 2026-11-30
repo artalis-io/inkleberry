@@ -276,6 +276,9 @@ int ifn_prefill_global_sconv_prep_store(void *handle, float *qrgs, float *k_proj
 typedef struct {
     bool (*cancelled)(void *);
     void *context;
+    /* Optional worker-only observation after synchronized prompt chunks/cache
+     * restore. Borrowed until generation returns; never blocks or reenters. */
+    void (*prefilled)(void *, uint64_t);
 } ifn_run_control;
 
 ifn_status ifn_session_generate_controlled(ifn_session *, const int32_t *, size_t, size_t,
@@ -687,7 +690,7 @@ bool ifn_clock_from_ticks(uint64_t, uint64_t, uint64_t *);
     (IFN_INFER_CAP_TEXT_CHAT | IFN_INFER_CAP_RAW_TEXT | IFN_INFER_CAP_RAW_TOKEN_IO |               \
      IFN_INFER_CAP_REASONING_OUTPUT | IFN_INFER_CAP_REASONING_HISTORY |                            \
      IFN_INFER_CAP_PREFIX_CACHE | IFN_INFER_CAP_SPECULATION | IFN_INFER_CAP_MEMORY_PLAN |          \
-     IFN_INFER_CAP_ARTIFACT_VERIFY)
+     IFN_INFER_CAP_ARTIFACT_VERIFY | IFN_INFER_CAP_PREFILL_PROGRESS)
 #define IFN_INFER_CANCEL 1u
 #define IFN_INFER_SEALED 2u
 #define IFN_INFER_MAX_INPUT (32u * 1024u * 1024u)
@@ -6436,6 +6439,11 @@ static bool ifn_am_engine_runtime_ifn_engine_runtime_local_cancelled(ifn_session
            (s->request_control && s->request_control->cancelled(s->request_control->context));
 }
 
+static void ifn_am_engine_runtime_ifn_engine_runtime_local_prefilled(ifn_session *s, size_t tokens) {
+    if (s->status == IFN_OK && s->request_control && s->request_control->prefilled)
+        s->request_control->prefilled(s->request_control->context, tokens);
+}
+
 static void ifn_am_engine_runtime_ifn_engine_runtime_local_run(ifn_session *s, const int32_t *tokens, int32_t n,
                                          bool lm) {
     ifn_am_engine_runtime_ifn_engine_runtime_local_copy(s, s->d_tokens, tokens, (size_t)n * 4, 0);
@@ -6610,6 +6618,7 @@ static ifn_status ifn_am_engine_runtime_ifn_engine_runtime_local_generate_impl(
             slots[1] = 0;
         }
     }
+    ifn_am_engine_runtime_ifn_engine_runtime_local_prefilled(s, start_pos);
     size_t offset = start_pos;
     for (unsigned target = 0;
          target < 2 && s->status == IFN_OK && !ifn_am_engine_runtime_ifn_engine_runtime_local_cancelled(s); target++) {
@@ -6627,6 +6636,7 @@ static ifn_status ifn_am_engine_runtime_ifn_engine_runtime_local_generate_impl(
                 ifn_am_engine_runtime_ifn_engine_runtime_local_run(s, tokens + offset, chunk, false);
                 offset += (size_t)chunk;
             }
+            ifn_am_engine_runtime_ifn_engine_runtime_local_prefilled(s, offset);
         }
         if (!ifn_am_engine_runtime_ifn_engine_runtime_local_cancelled(s))
             ifn_prefix_save(s, slots[target], (uint32_t)offset);
@@ -6644,6 +6654,7 @@ static ifn_status ifn_am_engine_runtime_ifn_engine_runtime_local_generate_impl(
             ifn_am_engine_runtime_ifn_engine_runtime_local_run(s, tokens + i, last_batch, i + (size_t)last_batch == n);
             i += (size_t)last_batch;
         }
+        ifn_am_engine_runtime_ifn_engine_runtime_local_prefilled(s, i);
     }
     if (!ifn_am_engine_runtime_ifn_engine_runtime_local_cancelled(s))
         ifn_prefix_prompt(s, tokens, (uint32_t)n, options.draft_tokens != 0);
@@ -7860,6 +7871,11 @@ static bool ifn_am_infer_request_ifn_infer_request_local_cancelled(void *context
     return (atomic_load_explicit(&r->control, memory_order_acquire) & IFN_INFER_CANCEL) != 0;
 }
 
+static void ifn_am_infer_request_ifn_infer_request_local_prefilled(void *context, uint64_t tokens) {
+    ifn_infer_request *r = context;
+    atomic_store_explicit(&r->processed, tokens, memory_order_release);
+}
+
 static ifn_status ifn_am_infer_request_ifn_infer_request_local_array_valid(ifn_infer_array a, size_t element,
                                                       size_t maximum) {
     if (a.reserved || a.count > maximum || (a.count && (!a.data || a.stride < element)) ||
@@ -8277,7 +8293,6 @@ ifn_status ifn_infer_request_run(ifn_infer_request *r, ifn_infer_emit_fn emit, v
     r->context = context;
     r->started = ifn_infer_now();
     ifn_status rc = IFN_OK;
-    bool native_called = false;
     ifn_infer_error_v1 native_error;
     IFN_INFER_INIT(native_error);
     ifn_infer_error_v1 cleanup_error;
@@ -8286,8 +8301,8 @@ ifn_status ifn_infer_request_run(ifn_infer_request *r, ifn_infer_emit_fn emit, v
     if (!ifn_am_infer_request_ifn_infer_request_local_cancelled(r))
         rc = ifn_am_infer_request_ifn_infer_request_local_scope_begin(r);
     if (!rc && !ifn_am_infer_request_ifn_infer_request_local_cancelled(r)) {
-        native_called = true;
-        ifn_run_control control = {ifn_am_infer_request_ifn_infer_request_local_cancelled, r};
+        ifn_run_control control = {ifn_am_infer_request_ifn_infer_request_local_cancelled, r,
+                                   ifn_am_infer_request_ifn_infer_request_local_prefilled};
         rc = ifn_session_generate_controlled(
             s->native, r->tokens, r->token_count, (size_t)r->config.max_output_tokens, &r->decode,
             ifn_am_infer_request_ifn_infer_request_local_token_event, r, &stats, &control);
@@ -8301,8 +8316,6 @@ ifn_status ifn_infer_request_run(ifn_infer_request *r, ifn_infer_emit_fn emit, v
     }
     if (rc)
         (void)ifn_infer_native_error(&native_error, rc, IFN_STAGE_DECODE);
-    if (native_called)
-        atomic_store_explicit(&r->processed, r->token_count, memory_order_relaxed);
     if (!rc && r->callback_status)
         rc = r->callback_status;
     if (!rc && !ifn_am_infer_request_ifn_infer_request_local_cancelled(r) && r->stream) {
@@ -8425,7 +8438,7 @@ ifn_status ifn_infer_request_progress(const ifn_infer_request *r, ifn_infer_prog
     v.cancel_requested =
         (atomic_load_explicit(&r->control, memory_order_acquire) & IFN_INFER_CANCEL) != 0;
     v.generated_tokens = atomic_load_explicit(&r->generated, memory_order_relaxed);
-    v.prompt_tokens_processed = atomic_load_explicit(&r->processed, memory_order_relaxed);
+    v.prompt_tokens_processed = atomic_load_explicit(&r->processed, memory_order_acquire);
     return ifn_infer_native_error(e, ifn_infer_output(out, &v, sizeof v), IFN_STAGE_VALIDATE);
 }
 

@@ -111,6 +111,15 @@ ifn_status ifn_session_generate_controlled(ifn_session *s, const int32_t *tokens
         while (!atomic_load(&ifn_infer_mock_resume))
             ifn_test_yield();
     }
+    if (atomic_load(&ifn_infer_mock_pause) == 3) {
+        if (control->prefilled)
+            control->prefilled(control->context, n / 2);
+        atomic_store(&ifn_infer_mock_arrived, 1);
+        while (!atomic_load(&ifn_infer_mock_resume))
+            ifn_test_yield();
+    }
+    if (control->prefilled && !control->cancelled(control->context))
+        control->prefilled(control->context, n);
     stats->generation.prompt_tokens = (uint32_t)n;
     if (control->cancelled(control->context))
         return IFN_CANCELLED;

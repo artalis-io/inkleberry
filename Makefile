@@ -832,3 +832,12 @@ $(BUILD_DIR)/context-tokens$(EXE): test/context_tokens.c $(HOST_STATIC) $(BUILD_
 context-qualification-check:
 	$(PYTHON) test/context_qualification.py
 check: context-qualification-check
+
+# Linux native qualification, linked only against the installed public provider.
+.PHONY: prefill-cancel
+prefill-cancel: $(BUILD_DIR)/config
+	$(CC) $(CFLAGS) $(WARNFLAGS) -I$(PREFIX)/include -Itest test/prefill_cancel.c -L$(PREFIX)/lib -Wl,-rpath,$(PREFIX)/lib -linkleberry_backend -lpthread -o $(BUILD_DIR)/prefill-cancel
+.PHONY: prefill-qualification-check
+prefill-qualification-check:
+	$(PYTHON) test/prefill_qualification.py
+check: prefill-qualification-check

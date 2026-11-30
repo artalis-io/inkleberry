@@ -293,6 +293,58 @@ static int ifn_infer_local_lifecycle(const char *fixture) {
     return 0;
 }
 
+static int ifn_infer_local_partial_progress(void) {
+    ifn_infer_model *m = NULL;
+    ifn_infer_session *s = NULL;
+    ifn_infer_request *r = NULL;
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_ready_model(&m, NULL) == IFN_OK);
+    ifn_infer_model_info_v1 info;
+    IFN_INFER_INIT(info);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->model_info(m, &info, NULL) == IFN_OK &&
+                          (info.enabled_features & IFN_INFER_CAP_PREFILL_PROGRESS));
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->session_create(m, &ifn_infer_local_sc, &s, NULL) ==
+                          IFN_OK);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->session_prepare(s, NULL) == IFN_OK);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_create(
+                              s, &ifn_infer_local_input, &ifn_infer_local_rc, &r, NULL) == IFN_OK);
+    ifn_infer_progress_v1 progress;
+    IFN_INFER_INIT(progress);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_progress(r, &progress, NULL) == IFN_OK &&
+                          !progress.prompt_tokens_processed);
+    atomic_store(&ifn_infer_mock_pause, 3);
+    atomic_store(&ifn_infer_mock_arrived, 0);
+    atomic_store(&ifn_infer_mock_resume, 0);
+    ifn_infer_local_worker task = {r, IFN_OK, 0};
+    ifn_test_thread thread;
+    IFN_INFER_LOCAL_CHECK(!ifn_test_thread_create(&thread, NULL, ifn_infer_local_run, &task));
+    while (!atomic_load(&ifn_infer_mock_arrived))
+        ifn_test_yield();
+    int observed = ifn_infer_local_api->request_progress(r, &progress, NULL) == IFN_OK &&
+                   progress.state == IFN_REQUEST_RUNNING && progress.prompt_tokens_processed == 1 &&
+                   !progress.generated_tokens;
+    uint32_t disposition = 0;
+    ifn_status cancelled = ifn_infer_local_api->request_cancel(r, &disposition, NULL);
+    atomic_store(&ifn_infer_mock_resume, 1);
+    IFN_INFER_LOCAL_CHECK(!ifn_test_thread_join(thread, NULL));
+    atomic_store(&ifn_infer_mock_pause, 0);
+    IFN_INFER_LOCAL_CHECK(observed && cancelled == IFN_OK && disposition == IFN_CANCEL_ACCEPTED &&
+                          task.status == IFN_CANCELLED && !task.events);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_progress(r, &progress, NULL) == IFN_OK &&
+                          progress.prompt_tokens_processed == 1 && !progress.generated_tokens);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_close(&r, NULL) == IFN_OK);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_create(
+                              s, &ifn_infer_local_input, &ifn_infer_local_rc, &r, NULL) == IFN_OK);
+    task = (ifn_infer_local_worker){r, IFN_OK, 0};
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_run(r, ifn_infer_local_count_event,
+                                                           &task.events, NULL) == IFN_OK);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_progress(r, &progress, NULL) == IFN_OK &&
+                          progress.prompt_tokens_processed == 2);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_close(&r, NULL) == IFN_OK);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->session_close(&s, NULL) == IFN_OK);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->model_close(&m, NULL) == IFN_OK);
+    return 0;
+}
+
 static int ifn_infer_local_invalid_inputs(void) {
     ifn_infer_error_v1 error;
     IFN_INFER_INIT(error);
@@ -716,6 +768,7 @@ int main(int argc, char **argv) {
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_profiles() == 0);
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_diagnostics() == 0);
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_invalid_inputs() == 0);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_partial_progress() == 0);
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_lifecycle(argc > 1 ? argv[1] : NULL) == 0);
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_fault_injection() == 0);
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_context_budget(argc > 1 ? argv[1] : NULL) == 0);
