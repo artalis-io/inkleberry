@@ -780,6 +780,8 @@
     "test/pi_cancelled_turn.mjs",
     "docs/validation/pi-cancel-resume-2026-11-30.json",
     "docs/validation/pi-cancel-resume-2026-11-30.md",
+    "docs/validation/pi-hf-reference-2026-11-30.md",
+    "docs/validation/pi-hf-reference-2026-11-30.json",
     "tools/pi/reliability_cases.json",
     "tools/pi/reliability_policy.mjs",
     "tools/pi_oracles.py",

@@ -170,3 +170,5 @@ append-only persistence and reopening through the actual SDK. The ordinary CPU
 workflow does not install Pi and reports this SDK check as skipped.
 
 [Recorded cancellation/reopen results](validation/pi-cancel-resume-2026-11-30.md) cover two real native executions with this explicit policy.
+The [HF reference probe](validation/pi-hf-reference-2026-11-30.md) reproduces the
+frozen repeated-read decision independently; it does not make the full suite pass.
