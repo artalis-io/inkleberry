@@ -225,6 +225,7 @@ class Http(unittest.TestCase):
         self.assertEqual(self.metrics()['ifn_serving_active_jobs'], 1)
         client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
         client.close()
+        self.idle_metrics(1)
         self.assertEqual(self.request(chat())[0], 200)
         values = self.idle_metrics(2)
         self.assertEqual(values['ifn_serving_jobs_total{outcome="cancelled"}'], 1)
@@ -334,6 +335,7 @@ class Http(unittest.TestCase):
         self.assertEqual(self.server.stdout.readline().strip(), 'RUN')
         client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
         client.close()
+        self.idle_metrics(1)
         status, _, body = self.request(chat())
         self.assertEqual(status, 200, body)
         summary = self.stop()
@@ -414,6 +416,7 @@ class Http(unittest.TestCase):
         self.assertEqual(status, 504, body)
         self.assertEqual(headers['Content-Type'], 'application/json')
         self.assertNotIn(b'[DONE]', body)
+        self.idle_metrics(1)
         self.assertEqual(self.request(chat())[0], 200)
         records=self.stop()['observations']
         final=[r for r in records if r['event']=='finished' and r['request_id']==request_id]
