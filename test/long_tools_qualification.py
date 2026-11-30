@@ -3,12 +3,31 @@
 import json
 from pathlib import Path
 import sys
+import tempfile
+from types import SimpleNamespace
+from unittest.mock import patch
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from qualify_long_tools import decode_response,validate_turn
+from qualify_long_tools import decode_response,validate_turn,server_launch
 
 
 class LongTools(unittest.TestCase):
+    def test_native_launch_uses_paired_service_contract_and_private_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);server=root/'server';server.write_bytes(b'fixture-executable')
+            provider=root/'provider';provider.write_bytes(b'fixture-provider')
+            output=root/'receipt';output.mkdir()
+            args=SimpleNamespace(output=output,server=server,provider=provider,model=root)
+            with patch.dict('qualify_long_tools.os.environ',{'INKLEBERRY_API_KEY':'must-not-propagate'}):
+                command,env=server_launch(args,'fixture-secret')
+            self.assertEqual(command[1:],['--serve']);self.assertNotIn('fixture-secret',' '.join(command))
+            self.assertEqual(env['INKLEBERRY_SERVE_TOOLS'],'1')
+            self.assertEqual(env['INKLEBERRY_SERVE_CONTEXT_TOKENS'],'65536')
+            self.assertNotIn('INKLEBERRY_API_KEY',env)
+            key=Path(env['INKLEBERRY_API_KEY_FILE'])
+            self.assertEqual(key.read_text().strip(),'fixture-secret');self.assertEqual(key.stat().st_mode&0o777,0o600)
+            self.assertEqual((output/'bundle/lib/libinkleberry_backend.so.1').read_bytes(),provider.read_bytes())
+
     def usage(self):return dict(prompt_tokens=8192,completion_tokens=20)
     def call(self,args='{"id":"ORDER-A-935"}'):
         return dict(role='assistant',content=None,tool_calls=[dict(id='call-1',type='function',

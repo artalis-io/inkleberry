@@ -8,6 +8,8 @@ import random
 import secrets
 import select
 import signal
+import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -135,20 +137,39 @@ def exchange(client,counter,model,messages,stream,trace,number):
     finally:connection.close()
 
 
+def server_launch(a,key):
+    bundle=a.output/'bundle'
+    (bundle/'bin').mkdir(parents=True);(bundle/'lib').mkdir()
+    server=bundle/'bin/inkleberry-serve'
+    shutil.copy2(a.server,server)
+    shutil.copy2(a.provider,bundle/'lib/libinkleberry_backend.so.1')
+    key_file=a.output/'api-key'
+    fd=os.open(key_file,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+    with os.fdopen(fd,'w') as output:output.write(key+'\n')
+    with socket.socket() as reservation:
+        reservation.bind(('127.0.0.1',0));port=reservation.getsockname()[1]
+    env=dict(os.environ,INKLEBERRY_SERVE_MODEL=str(a.model),INKLEBERRY_SERVE_PROFILE='ar',
+             INKLEBERRY_API_KEY_FILE=str(key_file),INKLEBERRY_SERVE_TOOLS='1',
+             INKLEBERRY_SERVE_CONTEXT_TOKENS='65536',INKLEBERRY_SERVE_PORT=str(port))
+    env.pop('INKLEBERRY_API_KEY',None)
+    return [str(server),'--serve'],env
+
+
 def campaign(a):
     if os.environ.get('CUDA_VISIBLE_DEVICES')!=a.gpu:raise ValueError('Idle GPU guard required')
     source=verify(ROOT,a.source_revision,a.source_manifest)
     paths=[a.server,a.provider,a.counter,a.model/'tokenizer.json',a.model/'model-00001-of-00001.safetensors']
     identities={str(p):digest(p) for p in paths}
-    command=[str(a.server),str(a.model),str(a.provider),'0','ar']
+    key=secrets.token_hex(32)
+    command,env=server_launch(a,key)
+    identities.update({str(p):digest(p) for p in [Path(command[0]),a.output/'bundle/lib/libinkleberry_backend.so.1']})
     (a.output/'manifest.json').write_text(json.dumps(dict(source=source,artifacts=identities,command=command,
         gpu=a.gpu,context_tokens=65536,targets=a.targets,seed=935,max_tokens=1024,temperature=0),indent=2)+'\n')
     report=dict(passed=False,cases=[]);process=None;drain=None
     try:
-        key=secrets.token_hex(32)
         with (a.output/'server.stderr.log').open('x') as log:
             process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=log,text=True,
-                env=dict(os.environ,INKLEBERRY_API_KEY=key,INKLEBERRY_SERVE_TOOLS='1',INKLEBERRY_SERVE_CONTEXT_TOKENS='65536'))
+                env=env)
             if not select.select([process.stdout],[],[],180)[0]:raise ValueError('No native listen event')
             port=listening_port(process.stdout.readline())
             def discard():
