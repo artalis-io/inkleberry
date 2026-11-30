@@ -66,6 +66,33 @@ class Protocol(unittest.TestCase):
     call('{"name":"other","args":{}}','other'),call('{"name":"calculator","args":[]}'),
     tokens('<|message_model|>','<|content_xml|>'),[200006],call()+[200006]]:
    with self.subTest(ids=ids[:4]):self.assertNotEqual(self.run_case(body(),ids)['status'],0)
+ def test_output_limit_text_is_valid_but_incomplete_calls_never_succeed(self):
+  for section in ['<|content_text|>','<|content_thinking|>']:
+   ids=tokens('<|message_model|>',section,'Partial á 🚚')
+   value=self.run_case(body(),ids,'limit');self.assertEqual(value['status'],0)
+   if section=='<|content_text|>':
+    self.assertEqual(value['message']['content'],'Partial á 🚚')
+    self.assertEqual(''.join(d.get('content','') for d in value['deltas']),'Partial á 🚚')
+   else:
+    self.assertEqual(value['message']['reasoning_content'],'')
+    self.assertFalse(any('reasoning_content' in d for d in value['deltas']))
+  for i in range(len(call())):
+   with self.subTest(prefix=i):
+    ids=call()[:i]
+    # Empty generation has no unsafe invocation. Every nonempty prefix is a
+    # partial header, invocation or completed call lacking EOS.
+    if ids:self.assertNotEqual(self.run_case(body(),ids,'limit')['status'],0)
+  for text in ['á','€','🚚']:
+   data=text.encode()
+   for cut in range(1,len(data)):
+    ids=tokens('<|message_model|>','<|content_text|>','prefix ')+list(data[:cut])
+    value=self.run_case(body(),ids,'limit');self.assertEqual(value['status'],0)
+    self.assertEqual(value['message']['content'],'prefix ')
+  for invalid_tail in [[0xe0,0x80],[0xed,0xa0],[0xf0,0x80],[0xf4,0x90],[0xff],[0x80,0x80,0x80,0x80]]:
+   ids=tokens('<|message_model|>','<|content_text|>')+invalid_tail
+   self.assertNotEqual(self.run_case(body(),ids,'limit')['status'],0)
+  invalid=tokens('<|message_model|>','<|content_text|>')+[255]
+  self.assertNotEqual(self.run_case(body(),invalid,'limit')['status'],0)
  def test_history_rejects_wrong_duplicate_and_missing_results(self):
   b=body();b['messages'].append(dict(role='assistant',content=None,tool_calls=[dict(id='call_42_0',type='function',function=dict(name='calculator',arguments='{}'))]))
   self.assertNotEqual(self.run_case(b,call())['prepared_status'],0)

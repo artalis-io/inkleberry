@@ -122,16 +122,36 @@ static ifn_status ifn_http_test_create_request(ifn_infer_session *session,
             strcpy(response_buffer,
                    "<|message_model|>other<|content_invoke_tool_json|>{\"name\":\"other\",\"args\":"
                    "{}}<|end_message|><|content_model_end_sampling|>");
-        const char *response = followup ? "<|message_model|><|content_text|>The result is "
-                                          "4.<|end_message|><|content_model_end_sampling|>"
-                                        : response_buffer;
+        if (strstr(prompt, "limit-text"))
+            strcpy(response_buffer, "<|message_model|><|content_text|>Partial answer");
+        if (strstr(prompt, "limit-think"))
+            strcpy(response_buffer, "<|message_model|><|content_thinking|>Hidden thought");
+        if (strstr(prompt, "limit-header"))
+            strcpy(response_buffer, "<|message_model|>calcu");
+        if (strstr(prompt, "limit-call"))
+            strcpy(response_buffer, "<|message_model|>calculator<|content_invoke_tool_json|>"
+                                    "{\"name\":\"calculator\",\"args\":{\"expression\":\"");
+        if (strstr(prompt, "limit-after-call"))
+            snprintf(response_buffer, sizeof response_buffer, "%s", one);
+        if (strstr(prompt, "limit-stream-call"))
+            snprintf(response_buffer, sizeof response_buffer,
+                     "%s<|message_model|>calculator<|content_invoke_tool_json|>{", one);
+        const char *response = followup && !strstr(prompt, "limit-")
+                                   ? "<|message_model|><|content_text|>The result is "
+                                     "4.<|end_message|><|content_model_end_sampling|>"
+                                   : response_buffer;
         assert(!ifn_tool_test_encode(NULL, response, strlen(response), 1, ifn_http_test_tokens,
                                      32768, &ifn_http_test_raw_count));
         if (strstr(prompt, "truncated-call") && ifn_http_test_raw_count)
             ifn_http_test_raw_count--;
         ifn_serving_test_current->events = (unsigned)ifn_http_test_raw_count;
         ifn_http_test_paced = true;
-        ifn_http_test_length = false;
+        ifn_http_test_length = strstr(prompt, "limit-") != NULL;
+        if (ifn_http_test_raw_count > config->max_output_tokens) {
+            ifn_http_test_raw_count = (size_t)config->max_output_tokens;
+            ifn_http_test_length = true;
+        }
+        ifn_serving_test_current->events = (unsigned)ifn_http_test_raw_count;
         ifn_http_test_delay = 0;
         ifn_http_test_probe = NULL;
         return ifn_serving_test_create(session, input, config, out, error);

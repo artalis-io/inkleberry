@@ -429,6 +429,50 @@ class Http(unittest.TestCase):
         self.idle_metrics(1)
         status,_,raw=self.request(self.tool_chat());self.assertEqual(status,200,raw)
 
+    def test_tool_mode_output_limit_preserves_text_and_reasoning_policy(self):
+        retired=0
+        for stream in [False,True]:
+            for content in ['limit-text','limit-think']:
+                status,_,raw=self.request(self.tool_chat(content,stream=stream))
+                self.assertEqual(status,200,raw)
+                self.assertIn(b'"finish_reason":"length"',raw)
+                self.assertNotIn(b'tool_calls',raw)
+                if content=='limit-think':self.assertIn(b'Hidden thought',raw) # Host opts in.
+                if content=='limit-text':self.assertEqual(raw.count(b'Partial answer'),1)
+                if stream:self.assertEqual(raw.count(b'[DONE]'),1)
+                retired+=1;self.idle_metrics(retired)
+        self.assertEqual(self.request(self.tool_chat())[0],200)
+
+    def test_incomplete_budget_is_non_retryable_before_headers(self):
+        retired=0
+        for stream in [False,True]:
+            for content in ['limit-header','limit-call']+([] if stream else ['limit-after-call']):
+                status,headers,raw=self.request(self.tool_chat(content,stream=stream))
+                self.assertEqual(status,422,raw);self.assertNotIn('Retry-After',headers)
+                error=json.loads(raw)['error']
+                self.assertEqual(error['code'],'incomplete_generation')
+                self.assertEqual(error['param'],'max_tokens')
+                self.assertNotIn(b'tool_calls',raw)
+                retired+=1;values=self.idle_metrics(retired)
+                self.assertEqual(values['ifn_http_errors_total{status="503"}'],0)
+        self.assertEqual(values['ifn_http_errors_total{status="422"}'],retired)
+        self.assertEqual(self.request(self.tool_chat())[0],200)
+
+    def test_streamed_incomplete_budget_has_error_and_no_success_terminal(self):
+        status,_,raw=self.request(self.tool_chat('limit-stream-call',stream=True))
+        self.assertEqual(status,200,raw)
+        frames=[json.loads(v[6:]) for v in raw.decode().splitlines() if v.startswith('data: {')]
+        self.assertTrue(any('tool_calls' in x['choices'][0]['delta'] for x in frames if 'choices' in x))
+        self.assertEqual(frames[-1]['error']['code'],'incomplete_generation')
+        self.assertNotIn(b'[DONE]',raw)
+        self.assertFalse(any(x['choices'][0]['finish_reason'] for x in frames if x.get('choices')))
+        values=self.idle_metrics(1)
+        self.assertEqual(values['ifn_http_errors_total{status="422"}'],0) # Headers were already 200.
+        self.assertEqual(values['ifn_http_incomplete_generations_total'],1)
+        self.assertEqual(values['ifn_http_output_limits_total'],1)
+        self.assertEqual(values['ifn_http_errors_total{status="503"}'],0)
+        self.assertEqual(self.request(self.tool_chat())[0],200)
+
     def test_tool_request_allocation_faults_retire_owned_state(self):
         for offset in range(1,9):
             try:

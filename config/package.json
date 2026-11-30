@@ -757,6 +757,7 @@
     "docs/design/streaming-tool-calls.md",
     "test/tools_driver.c",
     "test/tools_protocol.py",
+    "test/output_limit_sdk.mjs",
     "tools/qualify_tools.py",
     "test/tool_qualification.py",
     "src/serving/tools/AGENTS.md",

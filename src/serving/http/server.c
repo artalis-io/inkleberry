@@ -28,7 +28,7 @@ typedef struct {
 
 typedef struct {
     bool used, closed, streaming, usage, begun, terminal, finishing, retired, collected, armed,
-        role_sent;
+        role_sent, tool_finished;
     ifn_transport_id connection;
     ifn_serving_id job;
     ifn_tool_turn *tool;
@@ -47,7 +47,8 @@ struct ifn_http_server {
     atomic_bool stop;
     bool closing, running, failed, pumping;
     uint64_t shutdown_at;
-    uint64_t chat_requests, completed_responses, aborted_responses, errors[6];
+    uint64_t chat_requests, completed_responses, aborted_responses, output_limits,
+        incomplete_generations, errors[7];
 };
 
 static const ifn_transport_route ifn_http_routes[] = {{"GET", "/health/live"},
@@ -111,7 +112,7 @@ static void ifn_http_increment(uint64_t *value) {
         (*value)++;
 }
 
-static const unsigned ifn_http_error_codes[] = {400, 401, 415, 429, 503, 504};
+static const unsigned ifn_http_error_codes[] = {400, 401, 415, 422, 429, 503, 504};
 
 /* Fixed-capacity text exposition: names/labels are compile-time policy only. */
 #if defined(__GNUC__) || defined(__clang__)
@@ -177,7 +178,9 @@ static void ifn_http_metrics_reply(ifn_http_server *s, ifn_transport_id id) {
                     {"ifn_serving_decode_tokens_total", m.decode_tokens},
                     {"ifn_http_chat_requests_total", s->chat_requests},
                     {"ifn_http_chat_responses_completed_total", s->completed_responses},
-                    {"ifn_http_chat_responses_aborted_total", s->aborted_responses}};
+                    {"ifn_http_chat_responses_aborted_total", s->aborted_responses},
+                    {"ifn_http_output_limits_total", s->output_limits},
+                    {"ifn_http_incomplete_generations_total", s->incomplete_generations}};
 
     for (size_t i = 0; i < sizeof gauges / sizeof *gauges; i++)
         if (!ifn_http_metric_text(text, sizeof text, &used, "# TYPE %s gauge\n%s %" PRIu64 "\n",
@@ -726,8 +729,8 @@ static bool ifn_http_tool_chunk(ifn_http_server *s, ifn_http_job *j, ifn_infer_b
 static bool ifn_http_final(ifn_http_server *s, ifn_http_job *j, const ifn_serving_result *r) {
     if (r->generated_tokens > UINT64_MAX - r->input_tokens)
         return false;
-    if (j->tool && s->config.tools->finish(j->tool, r->native_finish))
-        return false;
+    if (r->native_finish == IFN_FINISH_OUTPUT_LIMIT_V1)
+        ifn_http_increment(&s->output_limits);
     const char *finish = j->tool && s->config.tools->calls(j->tool)       ? "tool_calls"
                          : r->native_finish == IFN_FINISH_OUTPUT_LIMIT_V1 ? "length"
                                                                           : "stop";
@@ -829,6 +832,34 @@ static void ifn_http_fail(ifn_http_server *s, ifn_http_job *j, unsigned status,
     j->finishing = true;
     if (!j->closed)
         (void)ifn_serving_cancel(s->core, j->job, IFN_SERVING_REASON_BACKPRESSURE, NULL, NULL);
+}
+
+/* Constant policy error: safe to embed in JSON/SSE, no generated arguments. */
+static void ifn_http_incomplete(ifn_http_server *s, ifn_http_job *j) {
+    static const char body[] =
+        "{\"error\":{\"message\":\"Output token limit reached before a valid assistant turn "
+        "was complete. Increase max_tokens; do not execute tool calls from this turn.\","
+        "\"type\":\"invalid_request_error\",\"code\":\"incomplete_generation\",\"param\":\"max_"
+        "tokens\"}}";
+    ifn_http_increment(&s->output_limits);
+    ifn_http_increment(&s->incomplete_generations);
+    if (!j->begun) {
+        for (unsigned i = 0; i < sizeof ifn_http_error_codes / sizeof *ifn_http_error_codes; i++)
+            if (ifn_http_error_codes[i] == 422)
+                ifn_http_increment(&s->errors[i]);
+        ifn_http_reply(s, j->connection, 422, body);
+        j->begun = j->terminal = j->finishing = true;
+    } else {
+        /* Headers cannot be changed. SDK stream readers recognize error frames;
+         * no successful finish_reason or [DONE] follows this response. */
+        int bytes = snprintf(j->frame, IFN_HTTP_FRAME, "data: %s\n\n", body);
+        if (bytes < 0 || (size_t)bytes >= IFN_HTTP_FRAME) {
+            ifn_http_fail(s, j, 503, "Cannot format output-limit error");
+            return;
+        }
+        j->frame_bytes = (size_t)bytes;
+        j->terminal = true;
+    }
 }
 
 static bool ifn_http_stalled(ifn_http_server *s, ifn_http_job *j, uint64_t now) {
@@ -987,6 +1018,17 @@ static void ifn_http_pump(void *context) {
                 break;
             }
             if (ready && result.cleanup_complete && !j->terminal) {
+                if (j->tool && !j->tool_finished) {
+                    ifn_status status = s->config.tools->finish(j->tool, result.native_finish);
+                    if (status == IFN_LIMIT && result.native_finish == IFN_FINISH_OUTPUT_LIMIT_V1)
+                        ifn_http_incomplete(s, j);
+                    else if (status)
+                        ifn_http_fail(s, j, 503, "Invalid generated tool turn");
+                    else
+                        j->tool_finished = true;
+                    /* finish may expose final text; drain it before the terminal. */
+                    continue;
+                }
                 if (!ifn_http_final(s, j, &result)) {
                     ifn_http_fail(s, j, 503, "Response budget exceeded");
                     break;
