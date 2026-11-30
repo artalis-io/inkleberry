@@ -107,3 +107,5 @@ do not force speculative outputs to match AR raw tokens or refresh goldens.
 End-to-end tool latency is not isolated decode throughput, and draft acceptance
 rates are not exposed by the current public HTTP metrics. Do not invent acceptance
 measurements from output tokens alone.
+
+Executed device/profile results: [RTX and GB10 speculative serving qualification](validation/speculative-serving-2026-11-30.md).
