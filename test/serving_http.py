@@ -176,8 +176,10 @@ class Http(unittest.TestCase):
         c.request('POST','/v1/chat/completions',json.dumps(chat('paced',stream=True)),{'Content-Type':'application/json'})
         response=c.getresponse();request_id=response.getheader('X-Request-ID')
         self.assertEqual(response.status,200);self.assertTrue(response.readline().startswith(b'data: '))
+        admitted=self.metrics()['ifn_serving_jobs_admitted_total']
         c.sock.setsockopt(socket.SOL_SOCKET,socket.SO_LINGER,struct.pack('ii',1,0))
         response.close();c.close()
+        self.idle_metrics(admitted)
         self.assertEqual(self.request(chat())[0],200)
         records=self.stop()['observations']
         final=[r for r in records if r['event']=='finished' and r['request_id']==request_id]
@@ -440,6 +442,7 @@ class Http(unittest.TestCase):
         client.sendall(b'GET /health/live HTTP/1.1\r\nHost: localhost\r\n\r\n')
         client.shutdown(socket.SHUT_WR)
         client.close()
+        self.idle_metrics(1)
         self.assertEqual(self.request(chat())[0], 200)
         self.assertGreaterEqual(self.stop()['cancelled'], 1)
 
@@ -451,6 +454,9 @@ class Http(unittest.TestCase):
         self.assertTrue(response.readline().startswith(b'data: '))
         client.sock.setsockopt(socket.SOL_SOCKET,socket.SO_LINGER,struct.pack('ii',1,0))
         response.close();client.close()
+        # Reset only retires the transport synchronously. Wait for bounded native
+        # cleanup before asserting that a fresh ordinary request is admitted.
+        self.idle_metrics(1)
         self.assertEqual(self.request(chat())[0], 200)
         self.assertGreaterEqual(self.stop()['cancelled'], 1)
 
