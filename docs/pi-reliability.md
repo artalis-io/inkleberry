@@ -49,9 +49,10 @@ output might evade exact repetition detection; the request and time bounds still
 apply.
 
 Every outgoing history is independently checked for unique call IDs, declared
-function names, parsed object arguments and exactly correlated results. Previous
+function names, parsed object arguments and exactly correlated results. In the frozen `preserve` mode, previous
 request messages must remain an unchanged prefix on subsequent turns and after
-session reopening. Compaction, extensions and Pi-level automatic retries are disabled. The pinned HTTP SDK may still retry an error; every actual fetch attempt consumes the same request budget, and any ordinary HTTP error fails the case even if a later retry succeeds. History
+session reopening. The explicit cancellation branch described below is the sole
+exception in `abandon-no-tools` mode; all preceding context remains protected. Compaction, extensions and Pi-level automatic retries are disabled. The pinned HTTP SDK may still retry an error; every actual fetch attempt consumes the same request budget, and any ordinary HTTP error fails the case even if a later retry succeeds. History
 corruption, HTTP/provider errors, tool loops, budget exhaustion, integrity failures
 and acceptance-test failures are reported separately. A well-formed API history
 does not prove the model's mathematical framing or numerical execution correct;
@@ -130,3 +131,44 @@ workflow proves the qualification machinery works, not that the model passed
 these tasks.
 
 The [controlled failure investigation](validation/pi-failure-investigation-2026-11-30.md) separates interrupted-turn history, output-budget limits, repeatable read decisions and process-state controls. It does not change the frozen score.
+
+## Explicit abandonment of an interrupted turn
+
+Cancellation stops inference; it does not by itself retract the user's instruction.
+The frozen baseline deliberately preserves that instruction. When a user explicitly
+abandons the cancelled task, clients may instead select:
+
+```sh
+python3 tools/qualify_pi.py --suite reliability --cancel-policy abandon-no-tools \
+  --node /absolute/path/to/node --client-root /external/pinned-pi-client \
+  --base-url http://127.0.0.1:18755/v1 --key-file /external/qualification-api-key \
+  --output /external/new-cancellation-run
+```
+
+For the Docker client, set `IFN_PI_CANCEL_POLICY=abandon-no-tools`. The default is
+`preserve`, including when reproducing the original qualification score.
+
+`tools/pi/cancelled_turn.mjs` exposes `abandonCancelledTurn(manager)` for the pinned
+Pi client. After awaiting `session.abort()` and the pending prompt, dispose the
+AgentSession, call this operation on its SessionManager, then recreate the session
+from the saved file before submitting the replacement task. It branches before
+only the final user/aborted-assistant pair and appends an audit marker. Original
+entries remain unchanged and accessible in the session tree. The old instruction
+is absent from the new model context, rather than merely contradicted by a prompt.
+No fetch interception, server history rewrite, model update or token-budget change
+implements this behavior.
+
+This is an explicit **abandon** operation, not automatic resume behavior. It refuses
+completed/error turns, tool calls, tool results or additional state in the interrupted
+turn. It cannot undo filesystem or external effects. Such cases require retaining
+the turn and reconciling actual results before continuing. Plain `abort()` followed
+by another `prompt()` retains Pi's upstream semantics.
+
+Run `node --test test/pi_cancelled_turn.mjs` for dependency-free policy tests.
+Setting `IFN_PI_CLIENT_ROOT` to an existing Pi 0.73.1 installation additionally tests
+append-only persistence and reopening through the actual SDK. The ordinary CPU
+workflow does not install Pi and reports this SDK check as skipped.
+
+[Recorded cancellation/reopen results](validation/pi-cancel-resume-2026-11-30.md) cover two real native executions with this explicit policy.
+The [HF reference probe](validation/pi-hf-reference-2026-11-30.md) reproduces the
+frozen repeated-read decision independently; it does not make the full suite pass.
