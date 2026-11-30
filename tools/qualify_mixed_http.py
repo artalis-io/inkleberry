@@ -161,13 +161,28 @@ def grade(output,counter,model,report):
                 queued_cancellations_without_native=cancelled_queued)
 
 
+def interrupt_request():
+    return dict(model='inkling-mini',messages=[dict(role='user',content=
+        'Count upward from 1 to 10000. Write every integer, one per line, without skipping or summarizing.')],
+        max_tokens=4096,temperature=0,stream=True,stream_options=dict(include_usage=True))
+
+
 class Workload:
     def __init__(self,client,args):
-        self.client,self.args=client,args;self.pending=[];self.sequence=0
+        self.client,self.args=client,args;self.pending=[];self.sequence=0;self.prepared={}
+
+    def prepare(self,request):
+        key=json.dumps(request,sort_keys=True)
+        if key not in self.prepared:
+            if self.pending:raise ValueError('Precount requests before starting contended work')
+            self.prepared[key]=count_request(self.args.counter,self.args.model,request,
+                self.args.output/f'prepared-{len(self.prepared):03d}.json')
+        return self.prepared[key]
 
     def submit(self,request,label):
+        tokens=self.prepare(request)
         self.sequence+=1;folder=self.args.output/f'request-{self.sequence:04d}';folder.mkdir()
-        tokens=count_request(self.args.counter,self.args.model,request,folder/'request.json')
+        (folder/'request.json').write_text(json.dumps(request))
         previous={r['request_id'] for r in request_records(self.args.output/'server.stderr.log')}
         started=time.monotonic_ns();connection=self.client.open(request)
         item=dict(connection=connection,folder=folder,request=request,tokens=tokens,started=started,label=label)
@@ -230,9 +245,7 @@ class Workload:
             finish(primary,dict(record_id='ORDER-A-935') if action=='long_short' else dict(answer='cobalt-river-4371'))
             finish(survivor,dict(answer='ALPHA'),True)
         else:
-            request=body(copy.deepcopy(long_messages),True) if action=='active_reset' else dict(
-                model='inkling-mini',messages=[dict(role='user',content='Count upward from 1 to 10000. Write every integer, one per line, without skipping or summarizing.')],
-                max_tokens=4096,temperature=0,stream=True,stream_options=dict(include_usage=True))
+            request=body(copy.deepcopy(long_messages),True) if action=='active_reset' else interrupt_request()
             primary=self.submit(request,'injected-active')
             self.active()
             if action!='active_reset':self.visible(primary)
@@ -301,6 +314,12 @@ def campaign(a):
             _,call_message=work.finish(item,dict(record_id='ORDER-A-935'))
             tool_history=tool_messages+[call_message,dict(role='tool',tool_call_id=call_message['tool_calls'][0]['id'],
                 content=json.dumps(dict(value='cobalt-river-4371'))),dict(role='user',content='Return only the value just returned by the tool.')]
+            # Tokenizer subprocesses must not consume the overlap window. Count
+            # every immutable request shape before contention, and independently
+            # recount actual wire requests after the campaign.
+            for request in [Client.body('ALPHA',True),Client.body('BETA'),Client.body('BETA',True),interrupt_request()]+[
+                body(messages,stream) for messages in [long_messages,tool_history] for stream in [False,True]]:
+                work.prepare(request)
             sampler=threading.Thread(target=sample);sampler.start()
             for entry in schedule(a.seed,a.repetitions):
                 if process.poll() is not None:raise ValueError('Worker exited unexpectedly')

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
@@ -87,6 +88,16 @@ class Mixed(unittest.TestCase):
         self.assertEqual(q.request_records(path),[record])
         folder=self.paths[0];(folder/'admission.json').write_text('{"request_id":"wrong"}')
         with self.assertRaises(ValueError):self.grade()
+
+    def test_slow_tokenizer_work_is_prepared_outside_contention(self):
+        args=SimpleNamespace(output=self.root,counter=None,model=None)
+        work=q.Workload(None,args);request=q.Client.body('ALPHA',True)
+        with patch.object(q,'count_request',return_value=32) as counter:
+            self.assertEqual(work.prepare(request),32)
+            work.pending.append(object())
+            self.assertEqual(work.prepare(request),32);counter.assert_called_once()
+            with self.assertRaises(ValueError):work.prepare(q.Client.body('BETA'))
+            counter.assert_called_once()
 
     def test_seed_replays_every_action_and_warmup(self):
         self.assertEqual(q.schedule(1,5),q.schedule(1,5));self.assertNotEqual(q.schedule(1,5),q.schedule(2,5))
