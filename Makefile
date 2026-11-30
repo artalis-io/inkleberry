@@ -815,5 +815,6 @@ serving-tools-check: $(BUILD_DIR)/tools-driver$(EXE)
 	$(PYTHON) test/tool_qualification.py
 	$(PYTHON) test/pi_qualification.py
 	$(PYTHON) test/pi_oracles.py
+	$(PYTHON) test/pi_investigation.py
 check: serving-tools-check
 endif

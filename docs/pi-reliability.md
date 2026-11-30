@@ -128,3 +128,5 @@ Recorded hardware results are in
 [the reliability receipt](validation/pi-reliability-2026-11-30.md). A green CPU
 workflow proves the qualification machinery works, not that the model passed
 these tasks.
+
+The [controlled failure investigation](validation/pi-failure-investigation-2026-11-30.md) separates interrupted-turn history, output-budget limits, repeatable read decisions and process-state controls. It does not change the frozen score.
