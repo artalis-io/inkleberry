@@ -596,10 +596,10 @@ ifn_serving_status ifn_serving_worker_step(ifn_serving *s) {
         ifn_serving_stop(j, IFN_SERVING_REASON_PROVIDER);
     if (request)
         r.close_status = api->request_close(&request, &r.cleanup_error);
-    bool rejected =
-        !r.native_called && !request && !invalid_success && !r.error.flags &&
-        (r.native_status == IFN_INVALID_ARGUMENT || r.native_status == IFN_OUT_OF_MEMORY ||
-         r.native_status == IFN_UNSUPPORTED || r.native_status == IFN_LIMIT);
+    bool rejected = !r.native_called && !request && !invalid_success && !r.error.flags &&
+                    (r.native_status == IFN_INVALID_ARGUMENT ||
+                     r.native_status == IFN_OUT_OF_MEMORY || r.native_status == IFN_UNSUPPORTED ||
+                     r.native_status == IFN_LIMIT || r.native_status == IFN_INFER_CONTEXT_LIMIT);
     if (rejected)
         ifn_serving_stop(j, IFN_SERVING_REASON_REJECTED);
     if (r.close_status || request ||

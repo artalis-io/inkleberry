@@ -218,3 +218,8 @@ measurement definitions, best-effort delivery and pressure behavior. The provide
 scheduler and transport do not perform log I/O. Embedders can install a different
 `ifn_http_config.observe` sink or omit it. Monitor
 `ifn_http_observation_dropped_total`; it has no per-request metric labels.
+
+## Context budgets
+
+See [context admission and qualification](serving-context.md) for session capacity,
+recoverable context errors and real-prefill qualification. Defaults remain unchanged.

@@ -102,6 +102,40 @@ class Http(unittest.TestCase):
         for private in ['private-prompt-marker','private-client-marker','private-auth-body','private-credential','expression','calculator']:
             self.assertNotIn(private,serialized)
 
+    def test_context_limits_reject_without_execution_and_recover(self):
+        self.stop()
+        self.server=subprocess.Popen([PROGRAM],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,
+            env=dict(os.environ,IFN_HTTP_TEST_CONTEXT_LIMIT='1'))
+        self.assertTrue(select.select([self.server.stdout],[],[],10)[0])
+        self.port=int(self.server.stdout.readline())
+        before=self.idle_metrics(0)
+        rejected=[]
+        for stream in [False,True]:
+            for option in ['max_tokens','max_completion_tokens']:
+                for content,limit in [('x'*8160,27),('hello',8192),('hello',2**64-1),('é'*4090,32)]:
+                    status,headers,raw=self.request(chat(content,stream=stream,**{option:limit}))
+                    self.assertEqual(status,400,raw)
+                    self.assertNotIn('Retry-After',headers)
+                    self.assertEqual(json.loads(raw)['error']['code'],'context_length_exceeded')
+                    self.assertIn('Reduce messages',json.loads(raw)['error']['message'])
+                    rejected.append(headers['X-Request-ID'])
+        for stream in [False,True]:
+            status,headers,raw=self.request(self.tool_chat('x'*9000,stream=stream))
+            self.assertEqual(status,400,raw)
+            self.assertEqual(json.loads(raw)['error']['code'],'context_length_exceeded')
+            rejected.append(headers['X-Request-ID'])
+        after=self.idle_metrics(len(rejected))
+        self.assertEqual(after['ifn_serving_generated_tokens_total'],before['ifn_serving_generated_tokens_total'])
+        self.assertEqual(after['ifn_serving_input_tokens_total'],before['ifn_serving_input_tokens_total'])
+        self.assertEqual(after['ifn_http_context_limits_total'],len(rejected))
+        self.assertEqual(self.request(chat('hello'))[0],200)
+        records=self.stop()['observations']
+        final=[r for r in records if r['event']=='finished' and r['request_id'] in rejected]
+        self.assertEqual(len(final),len(rejected))
+        for r in final:
+            self.assertEqual(r['outcome'],'rejected');self.assertFalse(r['native_called'])
+            self.assertTrue(r['cleanup_complete']);self.assertIsNone(r['run_ns'])
+
     def test_queued_deadline_observation_has_no_invented_native_usage(self):
         primary=http.client.HTTPConnection('127.0.0.1',self.port,timeout=5)
         primary.request('POST','/v1/chat/completions',json.dumps(chat('delay:1000')),{'Content-Type':'application/json'})

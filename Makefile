@@ -824,3 +824,11 @@ serving-tools-check: $(BUILD_DIR)/tools-driver$(EXE)
 	$(PYTHON) test/pi_investigation.py
 check: serving-tools-check
 endif
+
+# Qualification-only public-tokenizer client; never linked into serving/runtime.
+$(BUILD_DIR)/context-tokens$(EXE): test/context_tokens.c $(HOST_STATIC) $(BUILD_DIR)/config
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) test/context_tokens.c $(HOST_STATIC) $(LDLIBS) -o $@
+.PHONY: context-qualification-check
+context-qualification-check:
+	$(PYTHON) test/context_qualification.py
+check: context-qualification-check

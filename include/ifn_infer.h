@@ -19,7 +19,13 @@ extern "C" {
 
 /* Existing IFN_OK..IFN_CANCELLED retain their current values 0..11.
  * Facade-specific statuses append without renumbering the low-level API. */
-enum { IFN_INFER_ABI_MISMATCH = 12, IFN_INFER_INVALID_STATE = 13, IFN_INFER_NOT_READY = 14 };
+enum {
+    IFN_INFER_ABI_MISMATCH = 12,
+    IFN_INFER_INVALID_STATE = 13,
+    IFN_INFER_NOT_READY = 14,
+    /* Valid input cannot fit prompt + reserved output in this session. No run. */
+    IFN_INFER_CONTEXT_LIMIT = 15
+};
 typedef struct ifn_infer_model ifn_infer_model;
 typedef struct ifn_infer_session ifn_infer_session;
 typedef struct ifn_infer_request ifn_infer_request;

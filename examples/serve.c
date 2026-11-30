@@ -175,6 +175,7 @@ static void *ifn_serve_worker(void *context) {
         h->extension.payload_bytes = sizeof h->tuning;
         h->defaults.extensions = (ifn_infer_array){&h->extension, 1, sizeof h->extension, 0};
     }
+    sc.context_tokens = h->options->context_tokens;
     source.directory = ifn_serve_bytes(h->directory);
     source.format_id = ifn_serve_bytes("inkling-safetensors");
     if (!status)
@@ -280,8 +281,8 @@ int main(int argc, char **argv) {
         if (ifn_serve_options_environment(&options, paired))
             return 2;
         if (!strcmp(argv[1], "--check-config")) {
-            printf("{\"status\":\"valid\",\"port\":%u,\"profile\":\"%s\"}\n", options.port,
-                   options.profile);
+            printf("{\"status\":\"valid\",\"port\":%u,\"profile\":\"%s\",\"context_tokens\":%u}\n",
+                   options.port, options.profile, options.context_tokens);
             return 0;
         }
     } else {
@@ -309,6 +310,8 @@ int main(int argc, char **argv) {
         if (options.key && (!*options.key || strlen(options.key) > 256))
             return 2;
     }
+    if (ifn_serve_options_context(&options))
+        return 2;
     sigset_t signals;
     sigemptyset(&signals);
     sigaddset(&signals, SIGTERM);

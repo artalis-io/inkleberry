@@ -210,3 +210,12 @@ and C calling convention. Its PE export table contains only
 `IFN_PROVIDER_OS` (1) continues to mean errno; `IFN_PROVIDER_WIN32` (5) reports
 `GetLastError` values without reinterpreting them as errno. The error record's
 layout is unchanged.
+
+### Context reservation errors
+
+`request_create` returns `IFN_INFER_CONTEXT_LIMIT` (15) when the complete prompt
+plus reserved output exceeds session capacity. Equality is accepted. This is a
+validation-stage, recoverable input rejection: no request handle or native run,
+no implicit truncation. The additive status leaves v1 table/record layouts intact.
+Older providers may instead report generic input/buffer errors; use matched
+server/provider artifacts for typed HTTP errors.

@@ -7881,11 +7881,10 @@ static ifn_status ifn_am_infer_request_ifn_infer_request_local_request_options(i
         supported &= ~IFN_INFER_CAP_SPECULATION;
     if (c->required_features & ~supported)
         return IFN_UNSUPPORTED;
-    if (!c->max_output_tokens || c->max_output_tokens > r->session->config.context_tokens ||
-        !isfinite(c->temperature) || c->temperature < 0 || !isfinite(c->top_p) || c->top_p <= 0 ||
-        c->top_p > 1 || c->top_k < 0 || c->top_k > 200058 || c->output_kind < IFN_OUTPUT_TEXT ||
-        c->output_kind > IFN_OUTPUT_DISCARD || c->max_event_bytes < 4 ||
-        c->max_event_bytes > 65536 || c->reserved ||
+    if (!c->max_output_tokens || !isfinite(c->temperature) || c->temperature < 0 ||
+        !isfinite(c->top_p) || c->top_p <= 0 || c->top_p > 1 || c->top_k < 0 || c->top_k > 200058 ||
+        c->output_kind < IFN_OUTPUT_TEXT || c->output_kind > IFN_OUTPUT_DISCARD ||
+        c->max_event_bytes < 4 || c->max_event_bytes > 65536 || c->reserved ||
         (c->output_flags & ~IFN_INFER_OUTPUT_REASONING) || c->history_policy > 1 ||
         !ifn_infer_span(c->cache_scope, sizeof r->scope))
         return IFN_INVALID_ARGUMENT;
@@ -7940,6 +7939,8 @@ static ifn_status ifn_am_infer_request_ifn_infer_request_local_request_options(i
         chat->effort = v.thinking_effort;
         chat->enable_thinking = v.enable_thinking;
     }
+    if (c->max_output_tokens >= r->session->config.context_tokens)
+        return IFN_INFER_CONTEXT_LIMIT;
     r->config = *c;
     /* Borrowed configuration pointers never survive creation. */
     r->config.extensions = (ifn_infer_array){0};
@@ -7972,9 +7973,10 @@ static ifn_status ifn_am_infer_request_ifn_infer_request_local_encode(ifn_infer_
         return IFN_OUT_OF_MEMORY;
     if (in->kind == IFN_INPUT_TOKENS) {
         if (in->text.data || in->text.bytes || ifn_infer_no_extensions(in->messages) ||
-            !in->tokens || !in->token_count || in->token_count > capacity ||
-            r->config.output_kind == IFN_OUTPUT_TEXT)
+            !in->tokens || !in->token_count || r->config.output_kind == IFN_OUTPUT_TEXT)
             return IFN_INVALID_ARGUMENT;
+        if (in->token_count > capacity)
+            return IFN_INFER_CONTEXT_LIMIT;
         for (size_t i = 0; i < in->token_count; i++) {
             if (in->tokens[i] < 0 || in->tokens[i] >= 200058)
                 return IFN_INVALID_ARGUMENT;
@@ -8050,7 +8052,9 @@ static ifn_status ifn_am_infer_request_ifn_infer_request_local_encode(ifn_infer_
     } else
         rc = IFN_UNSUPPORTED;
     ifn_tokenizer_scratch_destroy(scratch);
-    return !rc && !r->token_count ? IFN_INVALID_ARGUMENT : rc;
+    return rc == IFN_BUFFER_TOO_SMALL ? IFN_INFER_CONTEXT_LIMIT
+           : !rc && !r->token_count   ? IFN_INVALID_ARGUMENT
+                                      : rc;
 }
 
 static uint32_t ifn_am_infer_request_ifn_infer_request_local_emit_event(ifn_infer_request *r, uint32_t kind,
@@ -8212,7 +8216,10 @@ ifn_status ifn_infer_request_create(ifn_infer_session *s, const ifn_infer_input_
     if (rc) {
         ifn_am_infer_request_ifn_infer_request_local_release_request(r);
         ifn_infer_unlock(&s->busy);
-        return ifn_infer_native_error(e, rc, IFN_STAGE_VALIDATE);
+        return rc == IFN_INFER_CONTEXT_LIMIT
+                   ? ifn_infer_error(e, rc, IFN_STAGE_VALIDATE,
+                                     "prompt plus reserved output exceeds session context")
+                   : ifn_infer_native_error(e, rc, IFN_STAGE_VALIDATE);
     }
     s->children++;
     uint64_t now = ifn_infer_now();
