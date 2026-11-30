@@ -1,0 +1,108 @@
+{
+  "format_version": 1,
+  "kind": "output-limit-reporting-native-qualification",
+  "date": "2026-11-30",
+  "passed": true,
+  "candidate_source_revision": "e62a6ae37765d3710c3418a63bf7ed2ab0546d2f",
+  "source_archive_sha256": "9d51fb2b586ac4925d1f686bf599da1843f209a51343d13e66bce31f7391c0b2",
+  "server_binary_sha256": "f2c15ce81edaf44c87e4a1881c062cc0a1aee4e77518039fd5df130594da0c07",
+  "provider_sha256": "122abe0e48785cb0610e6f52ce5c1ab2d9653ae98dfc4cd7c0a62413a13ba748",
+  "weights_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+  "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+  "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+  "device": "RTX PRO 6000 Blackwell Max-Q",
+  "profile": "ar",
+  "numerics": "unchanged NVFP4/FP8-KV provider and sampling",
+  "collector_sha256": "6884e94cb25f05a26f09ba42dc4cbe436be690987545f2bea5096ce9db657f65",
+  "cases": [
+    {
+      "name": "former-503-stream",
+      "status": 200,
+      "seconds": 5.7450813334435225,
+      "request_sha256": "0a9d5f0f8f6b3adb192a9f1e7cecea5d8aa483faa1a657e81f3951d786db3cbf",
+      "response_sha256": "42dba17a281353d825a05216436f84109e046665f126a77463eb8760e0e5df31",
+      "finish_reason": "length",
+      "completion_tokens": 1024
+    },
+    {
+      "name": "former-503-collected",
+      "status": 200,
+      "seconds": 5.5383473336696625,
+      "request_sha256": "7f298c539fa873d18209d46ef5e3198934903b9770fee700e1d9b2552c1a3d07",
+      "response_sha256": "6f67e56a80e2051465e990a4293a2419a076da2b92ddf89979594766bbd7c7bc",
+      "finish_reason": "length",
+      "completion_tokens": 1024
+    },
+    {
+      "name": "partial-tool-collected",
+      "status": 422,
+      "seconds": 1.1978259580209851,
+      "request_sha256": "4b0a62c697ebdc4c8a1dc30b5dd0b8e7f962a57173397e50b4fdbb40d75f3791",
+      "response_sha256": "7e1d4b97a1b315728887a295c9e23e93d3754ec9c077bdc9fe5a3c7ac6999f13",
+      "error_code": "incomplete_generation",
+      "error_param": "max_tokens"
+    },
+    {
+      "name": "partial-tool-stream",
+      "status": 422,
+      "seconds": 1.1152069997042418,
+      "request_sha256": "5b0dc44bb2a1f54c934ccf2763f863f19e8af4a9e3743caf4542965ba6e9a104",
+      "response_sha256": "7e1d4b97a1b315728887a295c9e23e93d3754ec9c077bdc9fe5a3c7ac6999f13",
+      "error_code": "incomplete_generation",
+      "error_param": "max_tokens"
+    },
+    {
+      "name": "complete-tool-after-errors",
+      "status": 200,
+      "seconds": 1.160422084853053,
+      "request_sha256": "3a0f07710e77cc9a15c31b60e2778d37cae7fc97f22539ffd5e6c5805107def0",
+      "response_sha256": "c90b128f8364a71569b80e90a920a0e7f0f45cb5c98443576528839b950c1838",
+      "finish_reason": "tool_calls",
+      "completion_tokens": 51
+    },
+    {
+      "name": "ordinary-after-errors",
+      "status": 200,
+      "seconds": 0.7430990841239691,
+      "request_sha256": "7373d3d76deb0d60c7d80307ddbe26c007b9aa2c2e74086e5682ea0dc70355b0",
+      "response_sha256": "0d086db2e8ab771f96c10b33d64ec683ab0a04dbe4244322f053a6ed33cb4121",
+      "finish_reason": "stop",
+      "completion_tokens": 4
+    }
+  ],
+  "metrics_sha256": "ee491d19af4c0aae6dbc25b085d0523455f44e21fc62fe2ead84c788c5374b07",
+  "metrics": {
+    "output_limits": 4,
+    "incomplete_generations": 2,
+    "http_422": 2,
+    "http_503": 0,
+    "active_jobs": 0,
+    "retained_jobs": 0
+  },
+  "sdk": {
+    "version": "6.26.0",
+    "passed": true,
+    "budget_errors_retried": false,
+    "ordinary_503_attempts": 3,
+    "subsequent_request_succeeded": true,
+    "report_sha256": "80787d5be33790770d8d4a13573075e0549fbf4a2b1851060d54ae27883462b9",
+    "test_script_sha256": "059a78511e5099e9ec51094b960a5006f92782582d69d454f46839625ab03c4a"
+  },
+  "server_exit": 0,
+  "gpu_after_mib": 2,
+  "other_gpu_after_mib": 26,
+  "external_artifacts": "/Users/mark/artalis.io/data/ifn-output-limit-20261130",
+  "remote_artifacts": "/data/scratch/ifn-output-limit-20261130",
+  "limitations": [
+    "GPU checks exercised budget exhaustion before SSE output; the already-started SSE error path is covered by real HTTP sockets and the real SDK against the CPU provider double.",
+    "Generated tool calls were inspected, not executed by the replay collector. No model, native kernel, golden or sampling changes."
+  ],
+  "local_validation": {
+    "host_install_contracts": "passed",
+    "lint_audits": "passed",
+    "reference_free_release": "passed",
+    "asan_ubsan": "passed with installed LLVM 22.1.8",
+    "modular_amalgamated_fuzz": "passed",
+    "initial_apple_asan": "Stopped in runtime initialization before main; retained sample, rerun with LLVM passed"
+  }
+}

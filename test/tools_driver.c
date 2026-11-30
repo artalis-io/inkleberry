@@ -93,7 +93,16 @@ int main(int argc, char **argv) {
     }
     fclose(f);
     if (!status)
-        status = a->finish(t, IFN_FINISH_EOS_V1);
+        status = a->finish(t, argc > 3 && !strcmp(argv[3], "limit") ? IFN_FINISH_OUTPUT_LIMIT_V1
+                                                                    : IFN_FINISH_EOS_V1);
+    while (!status) {
+        ifn_infer_bytes delta;
+        status = a->next(t, 42, &delta);
+        if (status || !delta.bytes)
+            break;
+        printf("%s%.*s", comma ? "," : "", (int)delta.bytes, (const char *)delta.data);
+        comma = true;
+    }
     printf("],\"status\":%u", status);
     if (!status) {
         ifn_infer_bytes message;

@@ -254,7 +254,8 @@ normal transport finish are allowed; neither is an exactly-once delivery claim.
 
 Before headers, return a normal structured HTTP error. After streaming begins,
 attempt one structured stream error only if the transport still has safe capacity;
-otherwise close. Never append a normal finish or `[DONE]` after failure. A dead
+otherwise close. A deterministic incomplete output-limit turn may emit a typed SSE
+error frame after headers; it still has no normal finish or `[DONE]` after failure. A dead
 connection receives no writes. Collected responses return an error rather than a
 success-shaped partial answer. Never automatically retry after partial output.
 

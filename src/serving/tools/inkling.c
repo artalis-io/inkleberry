@@ -709,11 +709,51 @@ static ifn_status ifn_tool_next(ifn_tool_turn *t, uint64_t generation, ifn_infer
     return IFN_OK;
 }
 
+/* Byte-level tokenization may stop within one UTF-8 scalar. Keep only a valid
+ * trailing prefix; strict section validation still rejects invalid bytes elsewhere. */
+static void ifn_tool_trim_utf8(ifn_tool_turn *t) {
+    if (!t->body_bytes)
+        return;
+    size_t at = t->body_bytes - 1;
+    while (at && ((unsigned char)t->body[at] & 0xc0) == 0x80)
+        at--;
+    unsigned char lead = (unsigned char)t->body[at];
+    size_t need = lead >= 0xc2 && lead <= 0xdf   ? 2
+                  : lead >= 0xe0 && lead <= 0xef ? 3
+                  : lead >= 0xf0 && lead <= 0xf4 ? 4
+                                                 : 1;
+    size_t have = t->body_bytes - at;
+    if (have >= need)
+        return;
+    if (have > 1) {
+        unsigned char second = (unsigned char)t->body[at + 1];
+        if ((lead == 0xe0 && second < 0xa0) || (lead == 0xed && second >= 0xa0) ||
+            (lead == 0xf0 && second < 0x90) || (lead == 0xf4 && second >= 0x90))
+            return;
+    }
+    t->body_bytes = at;
+}
+
 static ifn_status ifn_tool_finish(ifn_tool_turn *t, uint32_t reason) {
     if (!t)
         return IFN_INVALID_ARGUMENT;
-    return !t->failed && t->ended && !t->pending && reason == IFN_FINISH_EOS_V1 ? IFN_OK
-                                                                                : IFN_FORMAT;
+    if (t->failed || t->pending)
+        return IFN_FORMAT;
+    if (reason == IFN_FINISH_OUTPUT_LIMIT_V1) {
+        /* Never turn a budget-exhausted invocation/header into executable calls.
+         * Text sections may be closed locally; this does not manufacture EOS. */
+        if (t->call_count || t->state == 1 || (t->state == 2 && t->section == IFN_TOOL_INVOKE))
+            return IFN_LIMIT;
+        if (t->state == 2) {
+            ifn_tool_trim_utf8(t);
+            ifn_status status = ifn_tool_push(t, IFN_TOOL_END);
+            if (status)
+                return IFN_LIMIT; /* Includes incomplete/invalid UTF-8 text. */
+        }
+        t->ended = true; /* Seal the turn; native finish remains OUTPUT_LIMIT. */
+        return IFN_OK;
+    }
+    return t->ended && reason == IFN_FINISH_EOS_V1 ? IFN_OK : IFN_FORMAT;
 }
 
 static ifn_status ifn_tool_message(ifn_tool_turn *t, uint64_t gen, ifn_infer_bytes *out) {

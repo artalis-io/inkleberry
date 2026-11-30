@@ -18,7 +18,10 @@ typedef struct ifn_tool_turn ifn_tool_turn;
 /* Request-private adapter. create validates/copies JSON; prepare runs on the
  * worker before native creation. All other operations belong to the loop.
  * next returns a borrowed JSON delta, or an empty span. message returns the
- * complete JSON message after successful finish. Keep generation constant
+ * complete JSON message after successful finish. Output-limit finish may queue
+ * a final text delta: drain next again before message/terminal delivery. IFN_LIMIT
+ * from finish means an incomplete budget-exhausted turn, not a provider failure.
+ * Keep generation constant
  * across next/message for a turn. No adapter executes client tools. */
 typedef struct {
     size_t struct_size;

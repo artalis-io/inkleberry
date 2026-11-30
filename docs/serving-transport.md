@@ -117,8 +117,9 @@ user and assistant roles, optional names, temperature, top-p, uint64 seed, strin
 stops, one candidate, and matching `max_tokens`/`max_completion_tokens`. Unknown,
 duplicate or unsupported options fail with 400; non-JSON bodies fail with 415.
 Native request validation precedes success headers. Reasoning is separately named
-and requires explicit provider-default opt-in. Streaming errors abort without a
+and requires explicit provider-default opt-in. Streaming transport/provider errors abort without a
 normal finish or `[DONE]`; clients must treat truncated streams as failures.
+Output-budget handling is described below.
 
 Defaults in the example: 64 connections, 16 retained jobs, 8 queued, 2 retained
 per principal, 1 MiB input/answer budgets, 30 s queue wait, 120 s total request
@@ -165,3 +166,40 @@ in [serving metrics and qualification](serving-qualification.md).
 
 
 Optional function-tool support is described in [the tool contract](design/streaming-tool-calls.md). It uses a separate model adapter and raw-token ABI; the original text path remains unchanged.
+
+## Output limits and incomplete tool turns
+
+A clean native output-limit result is not a transient backend failure. Valid text
+returns HTTP 200 with `finish_reason: "length"`, for collected and streamed output,
+including requests using the tool-aware adapter. An open text/thinking section is
+closed at the byte boundary; an incomplete trailing UTF-8 scalar is omitted.
+Reasoning visibility still follows the configured opt-in. No token budget, sampling
+parameter, kernel or inference result is changed.
+
+A limit reached in a tool invocation, a new message header, or a tool-bearing turn
+without a normal end marker must not authorize execution. Before response headers,
+return HTTP 422 with error `code: "incomplete_generation"`, `param: "max_tokens"`
+and advice to increase the budget. There is no `Retry-After`. A request repeated
+unchanged is not a recovery action. If streaming has already started, emit the same
+error object in a `data:` SSE frame, then close without a successful finish reason
+or `[DONE]`. Consumers must discard calls from any failed/incomplete turn, even
+when a prior complete call was streamed. The server never executes tools.
+
+Malformed protocol, provider failures and capacity failures retain their existing
+error handling; reaching a limit does not excuse malformed bytes already rejected.
+`ifn_http_output_limits_total` counts successfully classified budget exhaustion;
+`ifn_http_incomplete_generations_total` counts its rejected turns, including errors
+after streaming headers. `ifn_http_errors_total{status="422"}` counts actual HTTP
+422 responses, not streams whose headers were already HTTP 200.
+
+The optional SDK regression uses an existing installation, without downloading:
+
+```sh
+make .build/serving-http-host
+node test/output_limit_sdk.mjs .build/serving-http-host /external/openai-6.26.0
+```
+
+It verifies default SDK retries do not replay 422 responses or SSE errors, valid
+text returns `length`, ordinary 503 failures still retry, and a subsequent request
+succeeds. Socket/protocol regressions run in ordinary `make check` without Node,
+SDK packages, models or CUDA.
