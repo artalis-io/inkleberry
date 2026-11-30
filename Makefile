@@ -858,3 +858,8 @@ endif
 mixed-http-qualification-check:
 	$(PYTHON) test/mixed_http_qualification.py
 check: mixed-http-qualification-check
+
+.PHONY: http-telemetry-check
+http-telemetry-check:
+	$(PYTHON) test/http_telemetry.py
+check: http-telemetry-check

@@ -1,7 +1,8 @@
 # Inference provider ABI
 
 The experimental v1 facade is implemented in `include/ifn_infer.h`. Native GPU
-execution remains Linux AMD64/Blackwell; host tests run without CUDA. The original
+evidence is specific to device, profile and workload; see the Linux AMD64/Blackwell
+and ARM64/GB10 build and validation reports. Host tests run without CUDA. The original
 parser, tokenizer, generation CLI and low-level engine APIs remain available.
 CUDA mathematics is unchanged. Reviewed namespace/host-error adapters retain
 reconstructable upstream provenance.

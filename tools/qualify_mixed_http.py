@@ -17,7 +17,7 @@ from model_release import digest
 from process_tree import run
 from qualification_source import verify
 from qualify_context import listening_port
-from qualify_http import Client, reset, resource_sample, summary
+from qualify_http import Client, reset, resource_sample, summary, device_memory_growth
 from qualify_long_tools import (body, calibrate, decode_response, server_launch,
                                tool_count, validate_turn)
 
@@ -164,7 +164,8 @@ def grade(output,counter,model,report):
     if cancelled_queued!=report['repetitions']+1:raise ValueError('Queued cancellation reached native execution')
     for sample in report['checkpoints']:
         base=report['checkpoints'][0]
-        if sample['rss_mib']-base['rss_mib']>256 or sample['vram_mib']-base['vram_mib']>64:
+        growth=device_memory_growth(sample,base)
+        if sample['rss_mib']-base['rss_mib']>256 or (growth is not None and growth>64):
             raise ValueError('Steady-state memory growth')
         if sample['descriptors']>base['descriptors']+4 or sample['threads']>base['threads']:
             raise ValueError('Steady-state descriptor/thread growth')

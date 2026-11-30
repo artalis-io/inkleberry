@@ -157,6 +157,52 @@ def reset(connection):
     connection.close()
 
 
+
+def device_sample(text,meminfo=None):
+    parts=[p.strip() for p in text.strip().split(',')]
+    if len(parts)!=5:raise ValueError('Malformed device telemetry')
+    name,memory=parts[:2]
+    result=dict(gpu_name=name)
+    if memory.isdigit():
+        result.update(gpu_memory_kind='dedicated',vram_mib=int(memory))
+    elif name=='NVIDIA GB10' and memory in ('N/A','[N/A]'):
+        if meminfo is None:raise ValueError('GB10 system-memory telemetry required')
+        values={}
+        for line in meminfo.splitlines():
+            fields=line.split()
+            if fields and fields[0] in ('MemTotal:','MemAvailable:'):
+                if len(fields)!=3 or fields[2]!='kB' or not fields[1].isdigit():
+                    raise ValueError('Malformed system-memory measurement')
+                values[fields[0][:-1]]=int(fields[1])/1024
+        total,available=values.get('MemTotal',0),values.get('MemAvailable',-1)
+        if not 8192<=available<=total:raise ValueError('GB10 memory headroom below 8 GiB or unavailable')
+        result.update(gpu_memory_kind='unified',vram_mib=None,
+                      system_memory_total_mib=total,system_memory_available_mib=available)
+    else:raise ValueError('Device memory telemetry unavailable')
+    for key,value in zip(['gpu_utilization_percent','gpu_power_watts','gpu_temperature_c'],parts[2:]):
+        if value in ('N/A','[N/A]'):result[key]=None;continue
+        number=float(value)
+        if not math.isfinite(number) or number<0:raise ValueError('Invalid device telemetry')
+        result[key]=number
+    return result
+
+
+def device_memory_growth(sample,baseline):
+    """None means unmeasured, never zero: GB10 has no per-device allocation counter."""
+    kinds=[x.get('gpu_memory_kind','dedicated') for x in (sample,baseline)]
+    if kinds==['unified','unified']:
+        for x in (sample,baseline):
+            available=x.get('system_memory_available_mib')
+            if x.get('gpu_name')!='NVIDIA GB10' or x.get('vram_mib') is not None or not isinstance(available,(int,float)) or not math.isfinite(available) or available<8192:
+                raise ValueError('Incomplete unified-memory telemetry')
+        return None
+    if kinds!=['dedicated','dedicated']:raise ValueError('Device memory measurement kind changed')
+    values=[x.get('vram_mib') for x in (sample,baseline)]
+    if any(not isinstance(v,(int,float)) or not math.isfinite(v) or v<0 for v in values):
+        raise ValueError('Numeric device memory required')
+    return values[0]-values[1]
+
+
 def resource_sample(pid, gpu):
     proc = Path('/proc')/str(pid)
     sample = dict(time_ns=time.monotonic_ns())
@@ -170,14 +216,10 @@ def resource_sample(pid, gpu):
         # Controller CPU fixture only; Linux native qualification requires /proc.
         sample['rss_mib'] = int(subprocess.check_output(['ps','-p',str(pid),'-o','rss='], text=True))/1024
     if gpu:
-        value = subprocess.check_output(['nvidia-smi','-i',gpu,'--query-gpu=memory.used,utilization.gpu,power.draw,temperature.gpu',
+        value = subprocess.check_output(['nvidia-smi','-i',gpu,'--query-gpu=name,memory.used,utilization.gpu,power.draw,temperature.gpu',
                                         '--format=csv,noheader,nounits'],text=True,timeout=15).strip()
-        parts=[p.strip() for p in value.split(',')]
-        if len(parts)!=4 or not parts[0].isdigit(): raise ValueError('Device memory telemetry unavailable')
-        sample['vram_mib'] = int(parts[0])
-        for name,text in zip(['gpu_utilization_percent','gpu_power_watts','gpu_temperature_c'],parts[1:]):
-            try: sample[name]=float(text)
-            except ValueError: sample[name]=None
+        meminfo=Path('/proc/meminfo').read_text() if value.startswith('NVIDIA GB10,') else None
+        sample.update(device_sample(value,meminfo))
     return sample
 
 
@@ -300,8 +342,10 @@ def campaign(args):
                     base=report['samples'][0]
                     if sample['rss_mib']-base['rss_mib']>args.max_rss_growth_mib:
                         raise ValueError('Steady-state host memory growth exceeded threshold')
-                    if 'vram_mib' in sample and sample['vram_mib']-base['vram_mib']>args.max_vram_growth_mib:
-                        raise ValueError('Steady-state device memory growth exceeded threshold')
+                    if 'vram_mib' in sample:
+                        growth=device_memory_growth(sample,base)
+                        if growth is not None and growth>args.max_vram_growth_mib:
+                            raise ValueError('Steady-state device memory growth exceeded threshold')
                     if sample.get('descriptors',0)>base.get('descriptors',0)+4 or sample.get('threads',0)>base.get('threads',0):
                         raise ValueError('Descriptor/thread growth detected')
                     print(json.dumps(dict(checkpoint=index,retired=m['ifn_serving_jobs_retired_total'],rss_mib=sample['rss_mib'])),flush=True)

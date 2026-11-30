@@ -122,6 +122,9 @@ continues. Public exposure, TLS, broad harness compatibility and cache reuse nee
 separate qualification.
 
 Executed Blackwell campaigns and CPU regression evidence are recorded in
-[the dated validation report](validation/persistent-http-2026-11-29.md). Native
-resource qualification requires numeric device-memory telemetry; GB10 unified
-memory needs a separately reviewed measurement path.
+[the dated validation report](validation/persistent-http-2026-11-29.md). Dedicated-memory GPUs require numeric device-memory telemetry. On GB10 only,
+unavailable VRAM is recorded as `null` with `gpu_memory_kind: unified`; process
+RSS and Linux `MemTotal`/`MemAvailable` are recorded separately. At least 8 GiB
+of system-memory headroom must remain. These system counters cannot attribute
+GPU allocations or establish a per-device VRAM-growth bound. Other devices with
+unavailable memory still fail closed; the idle-compute guard is unchanged.

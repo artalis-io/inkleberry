@@ -4,8 +4,10 @@ The host library needs a C11 compiler and `libm`. Development targets also use
 Make, Python 3 standard library, a C++ compiler for header-consumer checks and
 clang-format 18 for formatting. No Python package installation is required.
 CUDA execution needs a compatible NVIDIA driver, CUDA toolkit and cuBLAS.
-The current GPU qualification target is Linux AMD64/Blackwell `sm_120a` with
-CUDA 13.5. Host checks also run on macOS ARM64; that is not a macOS GPU backend.
+The reference GPU configuration is Linux AMD64/Blackwell `sm_120a` with
+CUDA 13.5. Linux ARM64/GB10 uses `CUDA_ARCH=121a`; serving qualification uses the
+installed CUDA 13.0 toolkit. Qualification remains specific to the recorded
+profile and workloads. Host checks also run on macOS ARM64; that is not a macOS GPU backend.
 
 ```sh
 make -j8
@@ -51,6 +53,12 @@ while still rejecting any compute process. Unavailable counters on other devices
 fail closed. Check system-memory headroom separately before model-backed GB10
 tests. C/CUDA declaration and layout checks do not execute kernels.
 Native model workflows do. A CPU-only CI result does not qualify GPU execution.
+
+For native GB10 builds, pass `CUDA_ARCH=121a` consistently to the existing Make
+targets; no alternate build system or emulation is needed. Keep model files
+external and reserve an idle GPU before executing model-backed checks. The HTTP
+qualifiers record GB10's unavailable per-device VRAM as `null`, with host RSS and
+system-memory headroom measured separately; they do not equate that to zero usage.
 
 ```sh
 make generated-check       # production pins and native ABI schema
