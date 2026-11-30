@@ -830,6 +830,8 @@
     "tools/qualify_mixed_http.py",
     "test/mixed_http_qualification.py",
     "test/http_telemetry.py",
+    "docs/validation/gb10-serving-2026-11-30.md",
+    "docs/validation/gb10-serving-2026-11-30.json",
     "docs/mixed-http-qualification.md",
     "docs/validation/mixed-http-2026-11-30.md",
     "docs/validation/mixed-http-2026-11-30.json"
