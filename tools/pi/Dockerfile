@@ -3,6 +3,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends ripgrep && rm -
 WORKDIR /client
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund --fetch-retries=0 --fetch-timeout=60000
-COPY qualify.mjs reliability.mjs reliability_policy.mjs reliability_cases.json cancelled_turn.mjs ./
+COPY qualify.mjs reliability.mjs reliability_policy.mjs reliability_cases.json cancelled_turn.mjs long_context.mjs long_context_fixture.mjs long_context_cases.json ./
 USER node
 ENTRYPOINT ["node", "/client/qualify.mjs"]

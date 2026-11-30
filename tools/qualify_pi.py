@@ -49,26 +49,31 @@ def main():
     p.add_argument('--rg', type=Path, default=Path(shutil.which('rg') or '/nonexistent'))
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--timeout', type=int)
-    p.add_argument('--suite', choices=('smoke','reliability'), default='smoke')
+    p.add_argument('--suite', choices=('smoke','reliability','long-context'), default='smoke')
+    p.add_argument('--counter',type=Path,help='Existing public context-token counter for long-context grading')
+    p.add_argument('--tokenizer',type=Path,help='External tokenizer.json for independent long-context counts')
     p.add_argument('--cancel-policy', choices=('preserve','abandon-no-tools'), default='preserve',
                    help='Explicit reliability client policy; preserve is the frozen baseline')
     a = p.parse_args()
     if a.suite != 'reliability' and a.cancel_policy != 'preserve':
         p.error('--cancel-policy is only supported by the reliability suite')
     if a.timeout is None:
-        a.timeout=600 if a.suite=='reliability' else 300
+        a.timeout=600 if a.suite in ('reliability','long-context') else 300
     u = endpoint(a.base_url)
     if sys.platform != 'darwin' or not Path('/usr/bin/sandbox-exec').is_file():
         p.error('This supervisor requires macOS sandbox-exec; use tools/pi/Dockerfile for a contained Linux client')
     if not 10 <= a.timeout <= 900:
         p.error('Timeout must be 10–900 seconds')
     client, node, rg = a.client_root.resolve(), a.node.resolve(), a.rg.resolve()
-    script = Path(__file__).resolve().parent/'pi'/('qualify.mjs' if a.suite=='smoke' else 'reliability.mjs')
+    scripts={'smoke':'qualify.mjs','reliability':'reliability.mjs','long-context':'long_context.mjs'}
+    script = Path(__file__).resolve().parent/'pi'/scripts[a.suite]
     package = client/'node_modules/@mariozechner/pi-coding-agent/package.json'
     if json.loads(package.read_text())['version'] != '0.73.1':
         p.error('Install Pi 0.73.1 into a separate client directory first')
     if not node.is_file() or not rg.is_file():
         p.error('Existing Node.js and ripgrep executables are required; nothing is downloaded')
+    if a.suite=='long-context' and (not a.counter or not a.tokenizer or not a.counter.is_file() or not a.tokenizer.is_file()):
+        p.error('Long-context grading requires an existing counter and external tokenizer')
     key = a.key_file.read_bytes()
     if not key.strip() or len(key) > 257:
         p.error('Invalid qualification credential')
@@ -102,6 +107,9 @@ def main():
         cancellation_policy=a.cancel_policy,
         cancelled_turn_sha256=hashlib.sha256((script.parent/'cancelled_turn.mjs').read_bytes()).hexdigest(),
         package_sha256=hashlib.sha256(package.read_bytes()).hexdigest())
+    if a.suite=='long-context':
+        provenance.update(counter_sha256=hashlib.sha256(a.counter.read_bytes()).hexdigest(),
+                          tokenizer_sha256=hashlib.sha256(a.tokenizer.read_bytes()).hexdigest())
     (output/'client.json').write_text(json.dumps(provenance, indent=2)+'\n')
     with (output/'client.log').open('x') as log:
         try:
@@ -110,6 +118,17 @@ def main():
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
             (output/'supervisor.json').write_text(json.dumps(dict(passed=False,error=type(error).__name__))+'\n')
             return 1
+    if a.suite=='long-context':
+        from grade_long_pi import grade
+        result_grade=grade(output,a.counter.resolve(),a.tokenizer.resolve(),result.returncode)
+        if (hashlib.sha256(a.counter.read_bytes()).hexdigest()!=provenance['counter_sha256'] or
+                hashlib.sha256(a.tokenizer.read_bytes()).hexdigest()!=provenance['tokenizer_sha256']):
+            result_grade['passed']=False
+            result_grade['failure']='Counter/tokenizer changed during qualification'
+            (output/'qualification.json').write_text(json.dumps(result_grade,indent=2)+'\n')
+        (output/'supervisor.json').write_text(json.dumps(dict(passed=result_grade['passed'],exit=result.returncode))+'\n')
+        print(json.dumps(result_grade))
+        return 0 if result_grade['passed'] else 1
     if a.suite=='reliability':
         from pi_oracles import grade
         qualification=grade(output,node,profile,client_exit=result.returncode)

@@ -1,0 +1,7 @@
+{
+  "format_version": 1,
+  "cases": [
+    {"id":"8k-plus","seed":935,"filler_chars":15000,"minimum_tokens":8192,"a":"cobalt-river-8k-4371","b":"amber-hill-8k-6824"},
+    {"id":"16k-plus","seed":936,"filler_chars":30000,"minimum_tokens":16384,"a":"cobalt-river-16k-1953","b":"amber-hill-16k-8206"}
+  ]
+}

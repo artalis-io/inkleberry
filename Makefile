@@ -826,8 +826,8 @@ check: serving-tools-check
 endif
 
 # Qualification-only public-tokenizer client; never linked into serving/runtime.
-$(BUILD_DIR)/context-tokens$(EXE): test/context_tokens.c $(HOST_STATIC) $(BUILD_DIR)/config
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) test/context_tokens.c $(HOST_STATIC) $(LDLIBS) -o $@
+$(BUILD_DIR)/context-tokens$(EXE): test/context_tokens.c $(HOST_STATIC) $(BUILD_DIR)/libinkleberry-tools.a $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/context_tokens.c $(BUILD_DIR)/libinkleberry-tools.a $(BUILD_DIR)/libinkleberry-serving-http.a $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
 .PHONY: context-qualification-check
 context-qualification-check:
 	$(PYTHON) test/context_qualification.py
@@ -841,3 +841,15 @@ prefill-cancel: $(BUILD_DIR)/config
 prefill-qualification-check:
 	$(PYTHON) test/prefill_qualification.py
 check: prefill-qualification-check
+
+.PHONY: long-tools-qualification-check
+long-tools-qualification-check:
+	$(PYTHON) test/long_tools_qualification.py
+	$(PYTHON) test/long_pi_qualification.py
+check: long-tools-qualification-check
+ifneq ($(IFN_WINDOWS),1)
+.PHONY: context-counter-check
+context-counter-check: $(BUILD_DIR)/context-tokens$(EXE) $(BUILD_DIR)/chat-fixture.json
+	$(PYTHON) test/context_counter.py $(BUILD_DIR)/context-tokens$(EXE) $(BUILD_DIR)/chat-fixture.json
+check: context-counter-check
+endif
