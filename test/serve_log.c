@@ -15,6 +15,16 @@ static uint64_t ifn_log_test_now(void) {
     return (uint64_t)t.tv_sec * 1000000000 + (uint64_t)t.tv_nsec;
 }
 
+static void ifn_log_test_admit(ifn_serve_log *log, const ifn_http_observation *record) {
+    const struct timespec pause = {0, 1000000};
+    for (unsigned i = 0; i < 1000; i++) {
+        if (!ifn_serve_log_observe(log, record))
+            return;
+        nanosleep(&pause, NULL);
+    }
+    assert(!"logger admission timed out");
+}
+
 int main(void) {
     ifn_http_observation r = {0};
     strcpy(r.request_id, "req-test-1");
@@ -42,23 +52,29 @@ int main(void) {
     assert(!pipe(pipes));
     ifn_serve_log *log = ifn_serve_log_start(pipes[1]);
     assert(log);
-    unsigned accepted = 0;
     for (unsigned i = 0; i < 3; i++)
-        if (!ifn_serve_log_observe(log, &r))
-            accepted++;
-    assert(accepted && ifn_serve_log_stop(&log) && !log);
-    close(pipes[1]);
+        ifn_log_test_admit(log, &r);
+    int read_flags = fcntl(pipes[0], F_GETFL);
+    assert(read_flags >= 0 && !fcntl(pipes[0], F_SETFL, read_flags | O_NONBLOCK));
     char output[8192];
     size_t used = 0;
-    ssize_t n;
-    while ((n = read(pipes[0], output + used, sizeof output - used)) > 0)
-        used += (size_t)n;
-    assert(n == 0);
-    close(pipes[0]);
     unsigned lines = 0;
-    for (size_t i = 0; i < used; i++)
-        lines += output[i] == '\n';
-    assert(lines == accepted);
+    uint64_t deadline = ifn_log_test_now() + UINT64_C(2000000000);
+    while (lines < 3 && ifn_log_test_now() < deadline) {
+        ssize_t n = read(pipes[0], output + used, sizeof output - used);
+        if (n > 0) {
+            for (ssize_t i = 0; i < n; i++)
+                lines += output[used + (size_t)i] == '\n';
+            used += (size_t)n;
+        } else {
+            assert(n < 0 && (errno == EAGAIN || errno == EINTR));
+            const struct timespec pause = {0, 1000000};
+            nanosleep(&pause, NULL);
+        }
+    }
+    assert(lines == 3 && ifn_serve_log_stop(&log) && !log);
+    close(pipes[1]);
+    close(pipes[0]);
     /* A completely full borrowed pipe must never block producer or shutdown. */
     assert(!pipe(pipes));
     int flags = fcntl(pipes[1], F_GETFL);
@@ -72,6 +88,7 @@ int main(void) {
     assert(!fcntl(pipes[1], F_SETFL, flags));
     log = ifn_serve_log_start(pipes[1]);
     assert(log);
+    ifn_log_test_admit(log, &r);
     unsigned drops = 0;
     uint64_t start = ifn_log_test_now();
     for (unsigned i = 0; i < 1000; i++)
