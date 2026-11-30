@@ -85,7 +85,8 @@
     "budget_errors_retried": false,
     "ordinary_503_attempts": 3,
     "subsequent_request_succeeded": true,
-    "report_sha256": "80787d5be33790770d8d4a13573075e0549fbf4a2b1851060d54ae27883462b9"
+    "report_sha256": "80787d5be33790770d8d4a13573075e0549fbf4a2b1851060d54ae27883462b9",
+    "test_script_sha256": "059a78511e5099e9ec51094b960a5006f92782582d69d454f46839625ab03c4a"
   },
   "server_exit": 0,
   "gpu_after_mib": 2,
@@ -95,5 +96,13 @@
   "limitations": [
     "GPU checks exercised budget exhaustion before SSE output; the already-started SSE error path is covered by real HTTP sockets and the real SDK against the CPU provider double.",
     "Generated tool calls were inspected, not executed by the replay collector. No model, native kernel, golden or sampling changes."
-  ]
+  ],
+  "local_validation": {
+    "host_install_contracts": "passed",
+    "lint_audits": "passed",
+    "reference_free_release": "passed",
+    "asan_ubsan": "passed with installed LLVM 22.1.8",
+    "modular_amalgamated_fuzz": "passed",
+    "initial_apple_asan": "Stopped in runtime initialization before main; retained sample, rerun with LLVM passed"
+  }
 }

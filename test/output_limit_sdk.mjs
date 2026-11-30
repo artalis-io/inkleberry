@@ -17,7 +17,7 @@ const child=spawn(path.resolve(binary),[],{stdio:['ignore','pipe','pipe']});
 let stderr='';child.stderr.on('data',b=>{stderr+=b;});
 const lines=createInterface({input:child.stdout});
 try {
- const [line]=await once(lines,'line');assert.match(line,/^\d+$/);
+ const [line]=await once(lines,'line',{signal:AbortSignal.timeout(10000)});assert.match(line,/^\d+$/);
  const baseURL=`http://127.0.0.1:${line}`;
  const client=new OpenAI({baseURL:baseURL+'/v1',apiKey:'test-key',timeout:5000}); // Default retries.
  const body=(content,stream=false)=>({model:'inkling-mini',messages:[{role:'user',content}],stream,max_tokens:128,
@@ -59,4 +59,5 @@ try {
   const timer=setTimeout(()=>child.kill('SIGKILL'),8000);
   try {const [code]=await exit;assert.equal(code,0,stderr);} finally {clearTimeout(timer);}
  }
+ assert.equal(child.exitCode,0,stderr);
 }

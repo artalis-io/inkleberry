@@ -64,3 +64,16 @@ The native GPU checks did not force an error after SSE output had already begun;
 that boundary was exercised with real sockets and the real SDK using the CPU
 provider double. This is serving-protocol qualification, not a new quality or
 performance benchmark. The underlying Pi model task failures remain separate.
+
+## Local verification
+
+`make -j4 check install-check install-contract-check`, lint/source audits, and
+`make sanitize SAN_CC=/opt/homebrew/opt/llvm/bin/clang SAN_CXX=/opt/homebrew/opt/llvm/bin/clang++`
+passed. Modular and amalgamated fuzz-smoke targets also passed with that LLVM 22
+compiler. An initial Apple-toolchain sanitizer process was stopped after sampling
+showed it spinning in ASan/dyld initialization before application main; its log and
+sample are retained separately. No project code was changed to work around it.
+
+The final normal rebuild/install contracts, `reference-free-check`, extracted
+source/C/C++ embedding/runtime `release-check`, final lint/source audits and the
+real SDK consumer rerun all passed. CI results are tracked separately on PR #29.
