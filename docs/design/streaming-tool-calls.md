@@ -76,3 +76,5 @@ The native binary's composition root opts into this adapter only when configured
 
 References: the checkpoint's external `chat_template.jinja` and the official
 [OpenAI function-calling streaming contract](https://developers.openai.com/api/docs/guides/function-calling).
+
+Text content may also be a nonempty array of at most 128 `{ "type": "text", "text": "…" }` parts. Each part uses the checkpoint's separate message framing; untrusted text never becomes control tokens. Other part types/fields are rejected. The optional [Pi qualification](../pi-qualification.md) exercises this through a real client.

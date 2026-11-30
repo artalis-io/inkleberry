@@ -358,6 +358,17 @@ class Http(unittest.TestCase):
         status,_,raw=self.request(body);self.assertEqual(status,200,raw)
         self.assertEqual(json.loads(raw)['choices'][0]['message']['content'],'The result is 4.')
 
+    def test_pi_text_parts_and_invalid_multimodal_content(self):
+        body=self.tool_chat()
+        body['messages'][0]['content']=[dict(type='text',text='cal'),dict(type='text',text='culate')]
+        status,_,raw=self.request(body);self.assertEqual(status,200,raw)
+        self.assertEqual(json.loads(raw)['choices'][0]['finish_reason'],'tool_calls')
+        for content in [[],[dict(type='image_url',image_url={'url':'example'})],
+                        [dict(type='text',text=3)],[dict(type='text',text='x',unknown=True)]]:
+            body['messages'][0]['content']=content
+            status,_,raw=self.request(body);self.assertEqual(status,400,raw)
+        status,_,raw=self.request(self.tool_chat());self.assertEqual(status,200,raw)
+
     def test_tools_stream_multiple_calls_and_usage(self):
         status,_,raw=self.request(self.tool_chat('two-calls',stream=True,stream_options=dict(include_usage=True),max_tokens=256))
         self.assertEqual(status,200,raw)
