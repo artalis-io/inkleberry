@@ -108,6 +108,15 @@ class Mixed(unittest.TestCase):
         value['id']=self.paths[0].name;(folder/'response.txt').write_text(json.dumps(value))
         with self.assertRaises(ValueError):self.grade()
 
+    def test_gb10_uses_rss_and_headroom_without_inventing_vram(self):
+        report=copy.deepcopy(self.report)
+        for sample in report['checkpoints']:
+            sample.update(gpu_name='NVIDIA GB10',gpu_memory_kind='unified',vram_mib=None,
+                system_memory_available_mib=81920)
+        self.assertTrue(self.grade(report)['passed'])
+        report['checkpoints'][-1]['system_memory_available_mib']=8191
+        with self.assertRaises(ValueError):self.grade(report)
+
     def test_seed_replays_every_action_and_warmup(self):
         self.assertEqual(q.schedule(1,5),q.schedule(1,5));self.assertNotEqual(q.schedule(1,5),q.schedule(2,5))
         for rep in range(6):self.assertEqual({e['action'] for e in q.schedule(1,5) if e['repetition']==rep},set(q.ACTIONS))

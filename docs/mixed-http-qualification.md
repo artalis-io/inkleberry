@@ -66,3 +66,11 @@ change isolation policy to produce it. Native ABI cache-scope qualification rema
 separate. No GB10, Ampere or speculative tool qualification follows from an RTX AR
 run. CPU oracle regressions run with `make mixed-http-qualification-check` and are
 not native inference evidence.
+
+GB10 has no numeric per-device VRAM counter. Its telemetry records `vram_mib: null`
+and an explicit unified-memory kind, plus system total/available memory. Sampling
+and checkpoints require at least 8 GiB available; process RSS, descriptor and thread
+bounds remain enforced. The dedicated-GPU 64 MiB VRAM-growth check remains intact
+on other devices. System headroom is a safety observation, not an attribution of
+GPU allocations or proof of leak-free unified GPU memory. Workloads, token counts,
+semantic expectations, cancellation and queue assertions are unchanged.
