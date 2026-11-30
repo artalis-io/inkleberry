@@ -687,7 +687,7 @@ install-serving: install serving
 .PHONY: serving-install-check
 serving-install-check: DESTDIR = $(CURDIR)/$(BUILD_DIR)/stage
 serving-install-check: PREFIX = /usr/local
-serving-install-check: install-serving
+serving-install-check: install-serving install-serving-tools
 	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include,test/serving.c $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-serving.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-tools.a,$(THREAD_LIBS) $(LDFLAGS),$(BUILD_DIR)/serving-installed$(EXE))
 	$(BUILD_DIR)/serving-installed$(EXE)
 	$(CXX) $(CXX_WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include -x c++ -fsyntax-only $(BUILD_DIR)/stage/usr/local/include/serving/ifn_serving.h
@@ -853,3 +853,8 @@ context-counter-check: $(BUILD_DIR)/context-tokens$(EXE) $(BUILD_DIR)/chat-fixtu
 	$(PYTHON) test/context_counter.py $(BUILD_DIR)/context-tokens$(EXE) $(BUILD_DIR)/chat-fixture.json
 check: context-counter-check
 endif
+
+.PHONY: mixed-http-qualification-check
+mixed-http-qualification-check:
+	$(PYTHON) test/mixed_http_qualification.py
+check: mixed-http-qualification-check
