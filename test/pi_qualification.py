@@ -36,6 +36,7 @@ class Qualification(unittest.TestCase):
         self.assertIn('(subpath "/Users")', profile)
         self.assertIn('(remote ip "localhost:1234")', profile)
         self.assertNotIn('(subpath "/Users/demo")', profile)
+        self.assertIn('/opt/node/lib/node_modules/npm',profile)
 
     def relay(self, streaming):
         disconnected = threading.Event()

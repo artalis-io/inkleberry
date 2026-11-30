@@ -24,7 +24,7 @@ def sandbox(output, client, node, script, port):
     # The agent can read public dependencies, but no personal files. Children
     # inherit the sandbox; writes and networking stay within this test boundary.
     quote = json.dumps
-    reads = [client, node.parent, script.parent]
+    reads = [client, node.parent, node.parent.parent/'lib/node_modules/npm', script.parent]
     ancestors = set()
     for p in [output, *reads]:
         ancestors.update(p.parents)
@@ -48,15 +48,18 @@ def main():
     p.add_argument('--node', type=Path, default=Path(shutil.which('node') or '/nonexistent'))
     p.add_argument('--rg', type=Path, default=Path(shutil.which('rg') or '/nonexistent'))
     p.add_argument('--output', type=Path, required=True)
-    p.add_argument('--timeout', type=int, default=300)
+    p.add_argument('--timeout', type=int)
+    p.add_argument('--suite', choices=('smoke','reliability'), default='smoke')
     a = p.parse_args()
+    if a.timeout is None:
+        a.timeout=600 if a.suite=='reliability' else 300
     u = endpoint(a.base_url)
     if sys.platform != 'darwin' or not Path('/usr/bin/sandbox-exec').is_file():
         p.error('This supervisor requires macOS sandbox-exec; use tools/pi/Dockerfile for a contained Linux client')
     if not 10 <= a.timeout <= 900:
         p.error('Timeout must be 10–900 seconds')
     client, node, rg = a.client_root.resolve(), a.node.resolve(), a.rg.resolve()
-    script = Path(__file__).resolve().parent/'pi/qualify.mjs'
+    script = Path(__file__).resolve().parent/'pi'/('qualify.mjs' if a.suite=='smoke' else 'reliability.mjs')
     package = client/'node_modules/@mariozechner/pi-coding-agent/package.json'
     if json.loads(package.read_text())['version'] != '0.73.1':
         p.error('Install Pi 0.73.1 into a separate client directory first')
@@ -82,6 +85,13 @@ def main():
         IFN_PI_CLIENT_ROOT=str(client), IFN_PI_BASE_URL=a.base_url,
         IFN_PI_STATE=str(output/'state'), IFN_PI_WORKSPACE=str(output/'project'),
         IFN_PI_KEY_FILE=str(output/'api-key'))
+    if a.suite=='reliability':
+        npm=node.parent/'npm'
+        preflight=subprocess.run(['/usr/bin/sandbox-exec','-f',str(profile),str(npm),'--version'],
+            env=env,cwd=output,capture_output=True,text=True,timeout=10)
+        (output/'npm-preflight.log').write_text(preflight.stdout+preflight.stderr)
+        if preflight.returncode:
+            p.error('npm is not usable inside the qualification sandbox; see npm-preflight.log')
     provenance = dict(client_version='0.73.1', node_sha256=hashlib.sha256(node.read_bytes()).hexdigest(),
         rg_sha256=hashlib.sha256(rg.read_bytes()).hexdigest(),
         script_sha256=hashlib.sha256(script.read_bytes()).hexdigest(),
@@ -94,6 +104,13 @@ def main():
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
             (output/'supervisor.json').write_text(json.dumps(dict(passed=False,error=type(error).__name__))+'\n')
             return 1
+    if a.suite=='reliability':
+        from pi_oracles import grade
+        qualification=grade(output,node,profile,client_exit=result.returncode)
+        passed=result.returncode==0 and qualification['passed']
+        (output/'supervisor.json').write_text(json.dumps(dict(passed=passed,exit=result.returncode))+'\n')
+        print(json.dumps(dict(passed=passed,report=str(output/'qualification.json'))))
+        return 0 if passed else 1
     (output/'supervisor.json').write_text(json.dumps(dict(passed=result.returncode==0,exit=result.returncode))+'\n')
     print(json.dumps(dict(passed=result.returncode==0,report=str(output/'state/run/report.json'))))
     return result.returncode
