@@ -34,6 +34,16 @@ def schedule(seed,repetitions):
 
 
 
+
+def response_identity(payload,stream):
+    chunks=([json.loads(line[6:]) for line in payload.splitlines() if line.startswith('data: ') and line[6:].strip()!='[DONE]']
+            if stream else [json.loads(payload)])
+    ids={c.get('id') for c in chunks}
+    if len(ids)!=1 or not isinstance(next(iter(ids)),str) or not next(iter(ids)):
+        raise ValueError('Missing or mixed completion identity')
+    return ids.pop()
+
+
 def count_request(counter,model,request,path):
     if request.get('tools'):
         return tool_count(counter,model,request,path)
@@ -92,7 +102,7 @@ def grade(output,counter,model,report):
     if report.get('exit_status')!=0:raise ValueError('Unclean server shutdown')
     if len(report['checkpoints'])!=report['repetitions']+1 or not report['samples']:
         raise ValueError('Incomplete resource telemetry')
-    final=observations(output/'server.stderr.log');ids=set();queues=[];first_outputs=[]
+    final=observations(output/'server.stderr.log');ids=set();completions=set();queues=[];first_outputs=[]
     measured={a:0 for a in ACTIONS};latencies={};cancelled_queued=0
     for episode in report['episodes']:
         action=episode['action'];before=episode['before'];after=episode['after'];invariants(after)
@@ -119,8 +129,11 @@ def grade(output,counter,model,report):
             folder=output/item['trace'];request=json.loads((folder/'request.json').read_text())
             tokens=count_request(counter,model,request,folder/'grade-count.json')
             metadata=json.loads((folder/'metadata.json').read_text())
-            message,finish,usage=decode_response(metadata['status'],metadata['headers'],
-                (folder/'response.txt').read_text(),request.get('stream',False))
+            payload=(folder/'response.txt').read_text()
+            message,finish,usage=decode_response(metadata['status'],metadata['headers'],payload,request.get('stream',False))
+            completion=response_identity(payload,request.get('stream',False))
+            if completion in completions:raise ValueError('Reused completion identity')
+            completions.add(completion)
             expected=(dict(record_id='ORDER-A-935') if item['label']=='long-tool' else
                 dict(answer='cobalt-river-4371') if item['label']=='tool-result' else
                 dict(answer='ALPHA' if item['label']=='queued-short' else 'BETA'))
@@ -206,6 +219,7 @@ class Workload:
             k:v for k,v in headers.items() if k in ('x-request-id','content-type')},elapsed_ns=elapsed)))
         message,finish,usage=decode_response(response.status,headers,payload,item['request'].get('stream',False))
         validate_turn(message,finish,usage,item['tokens'],**expected)
+        response_identity(payload,item['request'].get('stream',False))
         self.close(item)
         return dict(trace=item['folder'].name,label=item['label'],expected=expected,queued=queued),message
 

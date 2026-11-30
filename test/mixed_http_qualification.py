@@ -52,7 +52,7 @@ class Mixed(unittest.TestCase):
                     message=dict(role='assistant',content=None,tool_calls=[dict(id='call-1',type='function',
                         function=dict(name='lookup_record',arguments='{"id":"ORDER-A-935"}'))]);finish='tool_calls'
                 usage=dict(prompt_tokens=tokens,completion_tokens=2)
-                (folder/'response.txt').write_text(json.dumps(dict(choices=[dict(message=message,finish_reason=finish)],usage=usage)))
+                (folder/'response.txt').write_text(json.dumps(dict(id=folder.name,choices=[dict(message=message,finish_reason=finish)],usage=usage)))
                 identity='req-'+folder.name
                 (folder/'admission.json').write_text(json.dumps(dict(request_id=identity)))
                 (folder/'metadata.json').write_text(json.dumps(dict(status=200,headers={'x-request-id':identity},elapsed_ns=1000000)))
@@ -98,6 +98,15 @@ class Mixed(unittest.TestCase):
             self.assertEqual(work.prepare(request),32);counter.assert_called_once()
             with self.assertRaises(ValueError):work.prepare(q.Client.body('BETA'))
             counter.assert_called_once()
+
+    def test_mixed_or_reused_completion_identity_is_rejected(self):
+        def stream(ids):return ''.join('data: '+json.dumps(dict(id=i,choices=[]))+'\n\n' for i in ids)+'data: [DONE]\n\n'
+        self.assertEqual(q.response_identity(stream(['one','one']),True),'one')
+        for raw in [stream(['one','two']),stream([None]),stream([])]:
+            with self.assertRaises(ValueError):q.response_identity(raw,True)
+        folder=self.paths[-1];value=json.loads((folder/'response.txt').read_text())
+        value['id']=self.paths[0].name;(folder/'response.txt').write_text(json.dumps(value))
+        with self.assertRaises(ValueError):self.grade()
 
     def test_seed_replays_every_action_and_warmup(self):
         self.assertEqual(q.schedule(1,5),q.schedule(1,5));self.assertNotEqual(q.schedule(1,5),q.schedule(2,5))
