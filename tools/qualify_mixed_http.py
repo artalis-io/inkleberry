@@ -152,10 +152,11 @@ def grade(output,counter,model,report):
                 native['input_tokens']!=tokens or native['output_tokens']!=usage['completion_tokens']):
                 raise ValueError('Response/lifecycle mismatch')
             if native['native_status'] or native['close_status']:raise ValueError('Native error')
-            if native.get('first_output_ns') is not None:first_outputs.append(native['first_output_ns']/1e9)
+            if not episode['warmup'] and native.get('first_output_ns') is not None:
+                first_outputs.append(native['first_output_ns']/1e9)
             if item['label']=='queued-short':
                 if native['queue_ns']<=0:raise ValueError('No real queue wait')
-                queues.append(native['queue_ns'])
+                if not episode['warmup']:queues.append(native['queue_ns'])
             if not episode['warmup']:
                 name=action+'/'+item['label'];latencies.setdefault(name,[]).append(metadata['elapsed_ns']/1e9)
         if not episode['warmup']:measured[action]+=1

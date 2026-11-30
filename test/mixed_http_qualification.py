@@ -113,6 +113,7 @@ class Mixed(unittest.TestCase):
         for rep in range(6):self.assertEqual({e['action'] for e in q.schedule(1,5) if e['repetition']==rep},set(q.ACTIONS))
     def test_complete_wire_and_lifecycle_matrix_passes(self):
         result=self.grade();self.assertTrue(result['passed']);self.assertEqual(result['queued_cancellations_without_native'],2)
+        self.assertEqual(result['queue_seconds']['count'],5)
         self.assertEqual(set(result['measured_actions']),set(q.ACTIONS))
     def test_failure_empty_or_fabricated_pass_cannot_qualify(self):
         for mutate in [lambda r:r.update(episodes=[],passed=True),lambda r:r.update(exit_status=1),
