@@ -617,12 +617,42 @@ static void ifn_serving_test_metrics_saturation(void) {
     ifn_serving_test_end(&t);
 }
 
+static ifn_status ifn_serving_test_prepare_input(void *owner, ifn_infer_error_v1 *error) {
+    (void)error;
+    ifn_serving_test_owner *o = owner;
+    ifn_serving_test_pause(o->test, IFN_TEST_CREATE);
+    return IFN_OK;
+}
+
+static void ifn_serving_test_cancel_prepare(void) {
+    ifn_serving_test t;
+    ifn_serving_test_init(&t);
+    t.pause = IFN_TEST_CREATE;
+    ifn_serving_test_start(&t);
+    ifn_serving_envelope e = ifn_serving_test_envelope(&t, "prepare");
+    e.prepare = ifn_serving_test_prepare_input;
+    ifn_serving_id id;
+    assert(ifn_serving_submit(t.server, &e, &id) == IFN_SERVING_OK);
+    ifn_serving_test_dispatch(&t, id);
+    pthread_t worker = ifn_serving_test_thread(&t);
+    ifn_serving_test_wait(&t, IFN_TEST_CREATE);
+    assert(ifn_serving_cancel(t.server, id, IFN_SERVING_REASON_CANCEL, NULL, NULL) ==
+           IFN_SERVING_OK);
+    ifn_serving_test_release(&t, IFN_TEST_CREATE);
+    assert(!pthread_join(worker, NULL));
+    ifn_serving_result r = ifn_serving_test_get(&t, id);
+    assert(!r.native_called && !atomic_load(&t.creates) && r.reason == IFN_SERVING_REASON_CANCEL);
+    assert(ifn_serving_retire(t.server, id) == IFN_SERVING_OK);
+    ifn_serving_test_end(&t);
+}
+
 int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1], "--unresponsive")) {
         ifn_serving_test_unresponsive(argv[2]);
         return 1;
     }
     assert(argc == 1);
+    ifn_serving_test_cancel_prepare();
     ifn_serving_test_metrics();
     ifn_serving_test_metrics_saturation();
     ifn_serving_test_control_failure(false);

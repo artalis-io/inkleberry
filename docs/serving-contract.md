@@ -1,6 +1,6 @@
 # Serving contract
 
-Status: contract revision 2, updated 29 November 2026.
+Status: contract revision 3, updated 30 November 2026.
 The POSIX lifecycle and replaceable HTTP transport are implemented separately;
 see [transport implementation and limits](serving-transport.md).
 
@@ -69,8 +69,9 @@ Support typed system/developer/user/assistant messages and names, `stream`,
 limits through their actual ABI mappings. If both token-limit spellings are
 provided they must agree. `n` must be 1. Neutral disabled options may be accepted
 only when their semantics are exactly represented; unsupported non-neutral
-penalties, tools, logprobs, structured-output guarantees, multimodal parts and
-unknown options get actionable 400 errors. Anthropic Messages/Responses APIs and
+penalties, logprobs, structured-output guarantees, multimodal parts and
+unknown options get actionable 400 errors. Function tools are an opt-in adapter
+using the raw-token ABI; see [its contract](design/streaming-tool-calls.md). Anthropic Messages/Responses APIs and
 harnesses requiring tool execution are separate milestones, not implied support.
 Backend extensions use an explicit provider-qualified configuration namespace;
 never pass arbitrary request JSON into the provider.

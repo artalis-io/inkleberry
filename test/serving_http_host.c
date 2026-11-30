@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * CPU socket fixture, reuses the authoritative lifecycle provider double. */
 #include "serving_provider.h"
+#include "tools_codec.h"
 #include <serving/ifn_http.h>
 #include <serving/ifn_transport_keel.h>
 #include <signal.h>
@@ -50,6 +51,9 @@ static uint64_t ifn_http_test_now(void *context) {
     return (uint64_t)time.tv_sec * 1000000000 + (uint64_t)time.tv_nsec;
 }
 
+static bool ifn_http_test_raw;
+static int32_t ifn_http_test_tokens[32768];
+static size_t ifn_http_test_raw_count;
 static unsigned ifn_http_test_delay;
 static bool ifn_http_test_paced, ifn_http_test_length;
 static const char *ifn_http_test_probe;
@@ -59,6 +63,79 @@ static ifn_status ifn_http_test_create_request(ifn_infer_session *session,
                                                const ifn_infer_input_v1 *input,
                                                const ifn_infer_request_config_v1 *config,
                                                ifn_infer_request **out, ifn_infer_error_v1 *error) {
+    ifn_http_test_raw = input->kind == IFN_INPUT_TOKENS;
+    if (ifn_http_test_raw) {
+        assert(config->output_kind == IFN_OUTPUT_RAW_TOKENS &&
+               config->max_event_bytes == sizeof(int32_t));
+        bool followup = false;
+        for (size_t i = 0; i < input->token_count; i++)
+            if (input->tokens[i] == 200003)
+                followup = true;
+        char prompt[65537];
+        size_t chars = 0;
+        for (size_t i = 0; i < input->token_count && chars < sizeof prompt - 1; i++)
+            if (input->tokens[i] >= 0 && input->tokens[i] < 256)
+                prompt[chars++] = (char)input->tokens[i];
+        prompt[chars] = 0;
+        bool declaration = false;
+        for (size_t i = 0; i < input->token_count; i++)
+            if (input->tokens[i] == 200024)
+                declaration = true;
+        if (!declaration && !strstr(prompt, "force-call"))
+            followup = true;
+        const char *one = "<|message_model|>calculator<|content_invoke_tool_json|>{\"name\":"
+                          "\"calculator\",\"args\":{\"expression\":\"2+2\"}}<|end_message|>";
+        char response_buffer[32768];
+        snprintf(response_buffer, sizeof response_buffer, "%s<|content_model_end_sampling|>", one);
+        if (strstr(prompt, "two-calls"))
+            snprintf(response_buffer, sizeof response_buffer, "%s%s<|content_model_end_sampling|>",
+                     one, one);
+        if (strstr(prompt, "split-arguments")) {
+            char argument[601];
+            memset(argument, 'x', 600);
+            argument[600] = 0;
+            snprintf(
+                response_buffer, sizeof response_buffer,
+                "<|message_model|>calculator<|content_invoke_tool_json|>{\"name\":\"calculator\","
+                "\"args\":{\"expression\":\"%s\"}}<|end_message|><|content_model_end_sampling|>",
+                argument);
+        }
+        if (strstr(prompt, "budget-answer")) {
+            char quotes[601];
+            for (size_t q = 0; q < 300; q++) {
+                quotes[q * 2] = '\\';
+                quotes[q * 2 + 1] = '"';
+            }
+            quotes[600] = 0;
+            char one_budget[2048];
+            snprintf(one_budget, sizeof one_budget,
+                     "<|message_model|>calculator<|content_invoke_tool_json|>{\"name\":"
+                     "\"calculator\",\"args\":{\"expression\":\"%s\"}}<|end_message|>",
+                     quotes);
+            snprintf(response_buffer, sizeof response_buffer, "%s%s<|content_model_end_sampling|>",
+                     one_budget, one_budget);
+        }
+        if (strstr(prompt, "malformed-call"))
+            strcpy(response_buffer, "<|message_model|>calculator<|content_invoke_tool_json|>{bad}<|"
+                                    "end_message|><|content_model_end_sampling|>");
+        if (strstr(prompt, "unknown-tool"))
+            strcpy(response_buffer,
+                   "<|message_model|>other<|content_invoke_tool_json|>{\"name\":\"other\",\"args\":"
+                   "{}}<|end_message|><|content_model_end_sampling|>");
+        const char *response = followup ? "<|message_model|><|content_text|>The result is "
+                                          "4.<|end_message|><|content_model_end_sampling|>"
+                                        : response_buffer;
+        assert(!ifn_tool_test_encode(NULL, response, strlen(response), 1, ifn_http_test_tokens,
+                                     32768, &ifn_http_test_raw_count));
+        if (strstr(prompt, "truncated-call") && ifn_http_test_raw_count)
+            ifn_http_test_raw_count--;
+        ifn_serving_test_current->events = (unsigned)ifn_http_test_raw_count;
+        ifn_http_test_paced = true;
+        ifn_http_test_length = false;
+        ifn_http_test_delay = 0;
+        ifn_http_test_probe = NULL;
+        return ifn_serving_test_create(session, input, config, out, error);
+    }
     const ifn_infer_message_v1 *m = input->messages.data;
     if (input->messages.count && m[0].content.bytes == 13 &&
         !memcmp(m[0].content.data, "reject-native", 13)) {
@@ -126,6 +203,12 @@ static uint32_t ifn_http_test_paced_emit(void *context, const ifn_infer_event_v1
     if (ifn_http_test_probe) {
         copy.kind = IFN_EVENT_CONTENT;
         copy.text = (ifn_infer_bytes){ifn_http_test_probe, strlen(ifn_http_test_probe)};
+    }
+    if (ifn_http_test_raw) {
+        copy.kind = IFN_EVENT_TOKENS;
+        copy.text = (ifn_infer_bytes){0};
+        copy.tokens = &ifn_http_test_tokens[event->sequence];
+        copy.token_count = 1;
     }
     uint32_t status = e->emit(e->context, &copy);
     if (ifn_http_test_paced) {
@@ -246,8 +329,11 @@ int main(int argc, char **argv) {
     network.create = ifn_http_test_network_create;
     c.network = &network;
     c.model_alias = "inkling-mini";
-    c.answer_bytes = 65536;
-    c.deadline_ns = UINT64_C(2000000000);
+    c.tools = ifn_inkling_tools_api();
+    c.tools_codec = ifn_tool_test_codec();
+    c.answer_bytes = getenv("IFN_HTTP_TEST_SMALL_ANSWER") ? 1024 : 65536;
+    c.deadline_ns =
+        getenv("IFN_HTTP_TEST_SMALL_ANSWER") ? UINT64_C(10000000000) : UINT64_C(2000000000);
     c.stall_ns = UINT64_C(200000000);
     c.shutdown_ns = UINT64_C(2000000000);
     c.authorize = ifn_http_test_authorize;

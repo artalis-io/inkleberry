@@ -66,6 +66,9 @@ typedef struct {
     size_t owned_bytes;
     ifn_infer_bytes principal;
     uint64_t deadline_ns;
+    /* Optional bounded input preparation on the worker, before native create.
+     * May populate preallocated owned input storage, not network state. */
+    ifn_status (*prepare)(void *, ifn_infer_error_v1 *);
 } ifn_serving_envelope;
 
 /* Caller constructs a fully owned, immutable envelope, including every nested
@@ -73,7 +76,7 @@ typedef struct {
  * submit copies this descriptor and principal, not its pointed-to graph.
  * On success owner/release transfer until retirement; on failure caller retains
  * them. release runs once on the loop; allocator/release/notify cannot reenter.
- * Only text-chat requests are admitted initially; cache_scope must be empty. */
+ * Text chat and explicitly opted-in raw-token requests are admitted; cache_scope must be empty. */
 typedef struct {
     uint32_t reason, native_called, native_finish, cleanup_complete;
     ifn_status native_status, close_status, cancel_status;

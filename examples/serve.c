@@ -5,6 +5,8 @@
 #include <serving/ifn_http.h>
 #include <serving/ifn_transport_keel.h>
 #include <ifn_infer_inkling.h>
+#include <ifn_core.h>
+#include <serving/ifn_tools_inkling.h>
 #include <dlfcn.h>
 #include <ifn_version.h>
 #include "serve_options.h"
@@ -27,11 +29,26 @@ typedef struct {
     const char *directory, *profile, *key;
     ifn_serve_options *options;
     bool service;
+    ifn_tokenizer *tool_tokenizer;
+    ifn_tokenizer_scratch *tool_scratch;
     ifn_infer_request_config_v1 defaults;
     ifn_infer_inkling_request_v1 tuning;
     ifn_infer_extension_v1 extension;
     ifn_http_server *http;
 } ifn_serve_host;
+
+static ifn_status ifn_serve_tool_encode(void *context, const char *p, size_t n, uint32_t special,
+                                        int32_t *out, size_t capacity, size_t *needed) {
+    ifn_serve_host *h = context;
+    return ifn_tokenizer_encode(h->tool_tokenizer, p, n, special, h->tool_scratch, out, capacity,
+                                needed);
+}
+
+static ifn_status ifn_serve_tool_decode(void *context, int32_t id, const void **out,
+                                        size_t *bytes) {
+    ifn_serve_host *h = context;
+    return ifn_tokenizer_decode(h->tool_tokenizer, id, 0, out, bytes);
+}
 
 static void *ifn_serve_allocate(void *context, size_t bytes) {
     (void)context;
@@ -332,6 +349,16 @@ int main(int argc, char **argv) {
         dlclose(module);
         return 1;
     }
+    if (options.tools) {
+        char path[4096];
+        int n = snprintf(path, sizeof path, "%s/tokenizer.json", options.model);
+        /* Models are operator-supplied immutable inputs; the provider verifies
+         * the expected manifest before readiness. This codec uses that same file. */
+        if (n < 0 || (size_t)n >= sizeof path ||
+            ifn_tokenizer_open(path, NULL, &host.tool_tokenizer) ||
+            ifn_tokenizer_scratch_create(NULL, &host.tool_scratch))
+            return 1;
+    }
     pthread_t worker;
     if (pthread_create(&worker, NULL, ifn_serve_worker, &host)) {
         dlclose(module);
@@ -354,7 +381,7 @@ int main(int argc, char **argv) {
     config.serving.per_principal = options.per_principal;
     config.serving.ring_slots = 64;
     config.serving.event_bytes = 4096;
-    config.serving.max_envelope_bytes = 2 * 1024 * 1024;
+    config.serving.max_envelope_bytes = (options.tools ? 4u : 2u) * 1024 * 1024;
     config.serving.queue_wait_ns = (uint64_t)options.queue_ms * 1000000;
     config.serving.allocator = (ifn_infer_allocator){NULL, ifn_serve_allocate, ifn_serve_release};
     config.serving.now_ns = ifn_serve_now;
@@ -371,6 +398,10 @@ int main(int argc, char **argv) {
     config.transport.tick_ms = 5;
     config.network = ifn_transport_keel_api(); /* The only concrete-backend selection. */
     config.model_alias = "inkling-mini";
+    if (options.tools) {
+        config.tools = ifn_inkling_tools_api();
+        config.tools_codec = (ifn_tool_codec){&host, ifn_serve_tool_encode, ifn_serve_tool_decode};
+    }
     config.deadline_ns = (uint64_t)options.deadline_ms * 1000000;
     config.stall_ns = (uint64_t)options.stall_ms * 1000000;
     config.shutdown_ns = (uint64_t)options.shutdown_ms * 1000000;
@@ -411,6 +442,8 @@ int main(int argc, char **argv) {
     pthread_join(worker, NULL);
     if (host.status || ifn_http_destroy(&host.http) != IFN_SERVING_OK)
         return 1;
+    ifn_tokenizer_scratch_destroy(host.tool_scratch);
+    ifn_tokenizer_close(host.tool_tokenizer);
     dlclose(module);
     pthread_cond_destroy(&host.changed);
     pthread_mutex_destroy(&host.gate);
