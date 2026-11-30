@@ -1,0 +1,145 @@
+{
+  "format_version": 1,
+  "date": "2026-11-29",
+  "build": {
+    "source_revision": "17cfd3b64fe7b5a5faa00074951a9115e3f192ba",
+    "archive_sha256": "f912cc5f2eee0db567515e0c147ed38cc1f2b1cb0d70a482add9be96991bfa9e",
+    "sums_sha256": "c52f079327f1b69323acb740b7ea8a53ba67b9dce41474860ae29e85a973eea3",
+    "serve_sha256": "981a879008ba774333334e6cc19f7b56b7c1f050fa8d80145f6e9b1f7fdc7659",
+    "provider_sha256": "a045930f69616f666ec9197bd0953f0358b3c26ba72db0120c8eea8f39eff8a9",
+    "hostname": "rtx-85b4",
+    "cuda_profile": {
+      "cuda_arch": "120a",
+      "experimental": false,
+      "format_version": 1,
+      "launch_policy": "pdl",
+      "qualification": "not-established-by-build",
+      "target_sm": 120
+    },
+    "duration_seconds": 303.1774440589943
+  },
+  "recovery": {
+    "passed": true,
+    "instance": "qualify-e20e9e338e",
+    "gpu": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+    "events": [
+      {
+        "step": "initial",
+        "MainPID": "907137",
+        "NRestarts": "0",
+        "MemoryCurrent": "180596736",
+        "CPUUsageNSec": "48615845000",
+        "ActiveState": "active"
+      },
+      {
+        "step": "crash-restart",
+        "MainPID": "907235",
+        "NRestarts": "1",
+        "MemoryCurrent": "181112832",
+        "CPUUsageNSec": "49437849000",
+        "ActiveState": "active"
+      },
+      {
+        "step": "bad-checksum-refused"
+      },
+      {
+        "step": "failed-start-rollback",
+        "MainPID": "907435",
+        "NRestarts": "0",
+        "MemoryCurrent": "183222272",
+        "CPUUsageNSec": "48635327000",
+        "ActiveState": "active"
+      },
+      {
+        "step": "upgrade",
+        "MainPID": "907519",
+        "NRestarts": "0",
+        "MemoryCurrent": "206245888",
+        "CPUUsageNSec": "49756845000",
+        "ActiveState": "active"
+      },
+      {
+        "step": "rollback",
+        "MainPID": "907606",
+        "NRestarts": "0",
+        "MemoryCurrent": "206569472",
+        "CPUUsageNSec": "48638002000",
+        "ActiveState": "active"
+      },
+      {
+        "step": "clean-stop-start",
+        "MainPID": "907659",
+        "NRestarts": "0",
+        "MemoryCurrent": "205602816",
+        "CPUUsageNSec": "49760414000",
+        "ActiveState": "active"
+      }
+    ],
+    "release_sums_sha256": "c52f079327f1b69323acb740b7ea8a53ba67b9dce41474860ae29e85a973eea3",
+    "source": {
+      "association": "operator-attested archive; file hashes verified, not a signed build attestation",
+      "cuda_driver_toolkit_bundled": false,
+      "format_version": 1,
+      "source_inventory_sha256": "73831ce12776c0155c554f7632c0201cd7b08bc3fd81d6f10eaa57ac65b65742",
+      "source_mode": "archive-manifest",
+      "source_revision": "17cfd3b64fe7b5a5faa00074951a9115e3f192ba",
+      "transport": "keel",
+      "transport_source_revision": "bedc7c63b9cb8f41ef56271981c33661e6aff804",
+      "transport_version": "3.6.0"
+    },
+    "reboot_executed": false,
+    "probe_sha256": "81824eb7dac2999b4ebff40fc07e547a2d747b0a24768f60a6f83485ae952b29",
+    "cleanup_worker_stopped": true
+  },
+  "environment": {
+    "os": "Pop!_OS 24.04 Linux AMD64",
+    "systemd": "255.4-1ubuntu8.19pop0",
+    "compiler": "GCC 13.3.0",
+    "cuda": "13.5.37",
+    "driver": "620.70.10",
+    "gpu": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+    "profile": "ar",
+    "user_linger": false
+  },
+  "sampled_resources": {
+    "interval_seconds": 1,
+    "samples": 303,
+    "peak_device_memory_mib": 16204.0,
+    "peak_device_power_w": 93.73,
+    "note": "Sampled peaks only; not an inference throughput/energy benchmark. MemoryCurrent events are cgroup charges, not full mmap RSS."
+  },
+  "postflight": {
+    "no_test_units_or_timers": true,
+    "test_credentials_removed": true,
+    "test_release_root_removed": true,
+    "selected_gpu_memory_mib": 2,
+    "other_gpu_memory_mib": 26,
+    "listen_ports_unchanged": true
+  },
+  "resolved_findings": [
+    {
+      "source": "8583a51",
+      "failure": "Transient Environment leaves %d literal",
+      "resolution": "Use manager CREDENTIALS_DIRECTORY",
+      "cleanup": true
+    },
+    {
+      "source": "fb69d18",
+      "failure": "reset-failed rejects unloaded instance",
+      "resolution": "Reset only a failed instance",
+      "cleanup": true
+    },
+    {
+      "source": "967e528",
+      "failure": "User-manager capability bounding fails 218/CAPABILITIES",
+      "resolution": "Move capability bounding into optional PrivateUsers drop-in",
+      "cleanup": true
+    }
+  ],
+  "not_executed": [
+    "Actual host reboot",
+    "Optional namespace-hardening drop-in",
+    "Supervised fixed/adaptive profiles",
+    "Active-generation systemd stop (this drill stops an idle worker)"
+  ]
+}

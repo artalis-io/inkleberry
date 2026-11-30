@@ -882,6 +882,8 @@ static void ifn_http_pump(void *context) {
             n->stop(s->transport);
         }
     }
+    if (s->config.pulse)
+        s->config.pulse(s->config.worker_context, !s->closing && ifn_serving_ready(s->core));
     s->pumping = false;
 }
 

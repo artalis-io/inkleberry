@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""Real native configuration, credential and notification boundaries; no CUDA."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import http.client
+import signal
+import time
+import unittest
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'tools'))
+import release
+from cuda_profile import profile
+
+OPTIONS=Path(sys.argv.pop(1)).resolve()
+SERVER=Path(sys.argv.pop(1)).resolve()
+PROVIDER=Path(sys.argv.pop(1)).resolve()
+
+
+class Service(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.root=Path(self.tmp.name)
+        self.model=self.root/'external-model';self.model.mkdir()
+        for name in ['tokenizer.json','model-00001-of-00001.safetensors','mtp.safetensors']:
+            (self.model/name).write_text('fixture')
+        self.key=self.root/'secret';self.key.write_text('fixture-secret\n');self.key.chmod(0o600)
+        self.env={k:v for k,v in os.environ.items() if not k.startswith(('INKLEBERRY_', 'WATCHDOG_','NOTIFY_SOCKET','CREDENTIALS_DIRECTORY'))}
+        self.env.update(INKLEBERRY_SERVE_MODEL=str(self.model),
+            INKLEBERRY_TOKENIZER_SHA256='0'*64,INKLEBERRY_WEIGHTS_SHA256='1'*64,
+            INKLEBERRY_API_KEY_FILE=str(self.key),CUDA_VISIBLE_DEVICES='GPU-00000000-0000-0000-0000-000000000000')
+
+    def tearDown(self):self.tmp.cleanup()
+
+    def check(self,**values):
+        return subprocess.run([str(OPTIONS),str(PROVIDER)],env=dict(self.env,**values),capture_output=True,text=True)
+
+    def test_configuration_and_private_credential(self):
+        result=self.check();self.assertEqual(result.returncode,0,result.stderr)
+        for name,value in [('INKLEBERRY_SERVE_PORT','0'),('INKLEBERRY_SERVE_PORT','65536'),
+            ('INKLEBERRY_SERVE_RETAINED','-1'),('INKLEBERRY_SERVE_QUEUE_MS','+50'),
+            ('INKLEBERRY_SERVE_DEADLINE_MS','42949672960'),('INKLEBERRY_SERVE_QUEUED','100'),
+            ('INKLEBERRY_SERVE_PROFILE','unknown'),('INKLEBERRY_SERVE_PORRT','1234'),
+            ('CUDA_VISIBLE_DEVICES','0'),('CUDA_VISIBLE_DEVICES',self.env['CUDA_VISIBLE_DEVICES']+',GPU-other'),
+            ('INKLEBERRY_API_KEY','must-not-be-logged'),('INKLEBERRY_SERVE_MODEL',str(self.root/'absent')),
+            ('INKLEBERRY_TOKENIZER_SHA256','secret-invalid-hash')]:
+            with self.subTest(name=name,value=value):
+                bad=self.check(**{name:value});self.assertEqual(bad.returncode,2)
+                self.assertNotIn('must-not-be-logged',bad.stdout+bad.stderr)
+                self.assertNotIn('secret-invalid-hash',bad.stdout+bad.stderr)
+        self.key.chmod(0o644);self.assertEqual(self.check().returncode,2)
+        self.key.chmod(0o600)
+        link=self.root/'linked-key';link.symlink_to(self.key)
+        self.assertEqual(self.check(INKLEBERRY_API_KEY_FILE=str(link)).returncode,2)
+        for data in ['', 'x\ny', 'x\r\n', 'x\x00y', 'x'*257]:
+            self.key.write_text(data);self.assertEqual(self.check().returncode,2)
+
+    def test_systemd_credential_directory_without_environment_specifier(self):
+        folder=self.root/'credentials';folder.mkdir()
+        key=folder/'api-key';key.write_text('fixture-secret\n');key.chmod(0o600)
+        env=dict(self.env,CREDENTIALS_DIRECTORY=str(folder))
+        del env['INKLEBERRY_API_KEY_FILE']
+        result=subprocess.run([str(OPTIONS),str(PROVIDER)],env=env,capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        key.chmod(0o644)
+        result=subprocess.run([str(OPTIONS),str(PROVIDER)],env=env,capture_output=True,text=True)
+        self.assertEqual(result.returncode,2)
+        # An explicitly malformed file path must never silently fall back.
+        key.chmod(0o600);env['INKLEBERRY_API_KEY_FILE']='%d/api-key'
+        result=subprocess.run([str(OPTIONS),str(PROVIDER)],env=env,capture_output=True,text=True)
+        self.assertEqual(result.returncode,2)
+
+    def test_notification_datagram(self):
+        path=str(self.root/'notify')
+        with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as listener:
+            listener.bind(path);listener.settimeout(2)
+            result=self.check(NOTIFY_SOCKET=path)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(listener.recv(1024),b'READY=1')
+        self.assertEqual(self.check(NOTIFY_SOCKET=str(self.root/'absent')).returncode,3)
+
+    @unittest.skipUnless(sys.platform=='linux','Packaged service composition is Linux-only')
+    def test_packaged_config_does_not_load_provider_or_follow_mutable_current(self):
+        bundle=self.root/'release';(bundle/'bin').mkdir(parents=True);(bundle/'lib').mkdir()
+        shutil.copy2(SERVER,bundle/'bin/inkleberry-serve')
+        (bundle/'lib/libinkleberry_backend.so.1').write_text('deliberately not an ELF library')
+        current=self.root/'current';current.symlink_to(bundle,target_is_directory=True)
+        result=subprocess.run([str(current/'bin/inkleberry-serve'),'--check-config'],env=self.env,capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(json.loads(result.stdout)['status'],'valid')
+        self.assertNotIn('fixture-secret',result.stdout+result.stderr)
+        result=subprocess.run([str(current/'bin/inkleberry-serve'),'--serve'],env=self.env,capture_output=True,text=True)
+        self.assertNotEqual(result.returncode,0)
+
+    @unittest.skipUnless(sys.platform=='linux','Packaged systemd composition is Linux-only')
+    def test_ready_watchdog_and_unhealthy_withdrawal_use_actual_server(self):
+        bundle=self.root/'bundle';(bundle/'bin').mkdir(parents=True);(bundle/'lib').mkdir()
+        shutil.copy2(SERVER,bundle/'bin/inkleberry-serve')
+        shutil.copy2(PROVIDER,bundle/'lib/libinkleberry_backend.so.1')
+        with socket.socket() as free:
+            free.bind(('127.0.0.1',0));port=free.getsockname()[1]
+        notify=self.root/'notify';listener=socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM)
+        listener.bind(str(notify));listener.settimeout(3)
+        env=dict(self.env,INKLEBERRY_SERVE_PORT=str(port),NOTIFY_SOCKET=str(notify),WATCHDOG_USEC='200000')
+        with (self.root/'stderr').open('w+') as errors:
+            server=subprocess.Popen([str(bundle/'bin/inkleberry-serve'),'--serve'],env=env,stdout=subprocess.DEVNULL,stderr=errors)
+            try:
+                self.assertIn(b'READY=1',listener.recv(1024))
+                self.assertEqual(listener.recv(1024),b'WATCHDOG=1')
+                c=http.client.HTTPConnection('127.0.0.1',port,timeout=5)
+                c.request('POST','/v1/chat/completions',json.dumps(dict(model='inkling-mini',messages=[dict(role='user',content='fault')])),
+                    {'Content-Type':'application/json','Authorization':'Bearer fixture-secret'})
+                response=c.getresponse();self.assertEqual(response.status,503);response.read();c.close()
+                listener.settimeout(.3)
+                # Discard already queued healthy pulses; then unready must stop acknowledgements.
+                while True:
+                    try:listener.recv(1024)
+                    except socket.timeout:break
+                with self.assertRaises(socket.timeout):listener.recv(1024)
+                server.send_signal(signal.SIGTERM)
+                self.assertIn(b'STOPPING=1',listener.recv(1024))
+                server.wait(timeout=5);self.assertEqual(server.returncode,0)
+            finally:
+                if server.poll() is None:server.kill();server.wait(timeout=5)
+                listener.close()
+
+    @unittest.skipUnless(sys.platform=='linux','Activation uses Linux coreutils')
+    def test_activation_rejects_drift_and_restores_failed_candidate(self):
+        home=self.root/'home';base=home/'.local/share/inkleberry/test'
+        config=home/'.config/inkleberry';config.mkdir(parents=True)
+        (config/'test.env').write_text('fixture');(config/'test.key').write_text('private')
+        template=ROOT/'deploy/inkleberry@.service'
+        releases=[]
+        for label in ['old','new','broken']:
+            release=base/'releases'/label;(release/'bin').mkdir(parents=True)
+            (release/'share/inkleberry').mkdir(parents=True)
+            (release/'bin/inkleberry-serve').write_text(label)
+            (release/'bin/inkleberry-serve').chmod(0o755)
+            shutil.copy2(template,release/'share/inkleberry/inkleberry@.service')
+            paths=['bin/inkleberry-serve','share/inkleberry/inkleberry@.service']
+            (release/'SHA256SUMS').write_text(''.join(hashlib.sha256((release/p).read_bytes()).hexdigest()+'  '+p+'\n' for p in paths))
+            releases.append(release)
+        old,new,broken=releases;(base/'current').symlink_to(old)
+        state=self.root/'state';state.write_text('active')
+        calls=self.root/'calls';binpath=self.root/'fake-bin';binpath.mkdir()
+        fake=binpath/'dispatch';fake.write_text('''#!/usr/bin/env python3
+import os,sys
+from pathlib import Path
+args=sys.argv[1:];tool=Path(sys.argv[0]).name
+base=Path(os.environ['FAKE_BASE']);state=Path(os.environ['FAKE_STATE'])
+with open(os.environ['FAKE_CALLS'],'a') as out:out.write(tool+' '+' '.join(args)+'\\n')
+current=(base/'current').resolve()
+if tool=='systemd-run':print('{"status":"valid","port":8080,"profile":"ar"}')
+elif tool=='curl':pass
+elif tool=='readlink':print(current/'bin/inkleberry-serve')
+elif tool=='systemctl':
+    action=args[1]
+    if action=='show':
+        prop=args[args.index('-p')+1]
+        print({'FragmentPath':os.environ['FAKE_TEMPLATE'],'MainPID':'123',
+               'StatusText':'Serving 127.0.0.1:8080'}[prop])
+    elif action=='is-active':sys.exit(0 if state.read_text()=='active' else 3)
+    elif action=='is-failed':sys.exit(1)
+    elif action=='reset-failed' and state.read_text()=='inactive':sys.exit(1)
+    elif action=='stop':state.write_text('inactive')
+    elif action=='start':
+        if current.name=='broken':sys.exit(1)
+        state.write_text('active')
+''');fake.chmod(0o755)
+        for name in ['systemctl','systemd-run','curl','readlink']:(binpath/name).symlink_to(fake)
+        env=dict(os.environ,HOME=str(home),XDG_CONFIG_HOME=str(home/'.config'),PATH=str(binpath)+':'+os.environ['PATH'],
+                 FAKE_BASE=str(base),FAKE_STATE=str(state),FAKE_CALLS=str(calls),FAKE_TEMPLATE=str(template))
+        def activate(release,checksum=None):
+            expected=checksum or hashlib.sha256((release/'SHA256SUMS').read_bytes()).hexdigest()
+            return subprocess.run(['sh',str(ROOT/'deploy/activate.sh'),'test',str(release),expected],env=env,capture_output=True,text=True)
+        self.assertNotEqual(activate(new,'0'*64).returncode,0)
+        self.assertFalse(calls.exists());self.assertEqual((base/'current').resolve(),old)
+        self.assertEqual(activate(new).returncode,0)
+        self.assertEqual((base/'current').resolve(),new)
+        result=activate(broken);self.assertNotEqual(result.returncode,0)
+        self.assertEqual((base/'current').resolve(),new);self.assertEqual(state.read_text(),'active')
+        self.assertEqual(activate(old).returncode,0)
+        self.assertEqual((base/'current').resolve(),old)
+        self.assertEqual((config/'test.key').read_text(),'private')
+
+    def test_serving_package_is_allowlisted_and_pinned(self):
+        # Exercise the existing package graph with public CPU fixture artifacts.
+        from unittest.mock import patch
+        version=(ROOT/'VERSION').read_text().strip();build=self.root/'build';build.mkdir()
+        for name in ['inkleberry','libinkleberry.so.'+version,'libinkleberry.a',
+            'inkleberry-generate','libinkleberry_backend.so.1','libinkleberry-cuda.a',
+            'libinkleberry-gpu.a','libinkleberry-infer.a']:(build/name).write_bytes(b'fixture')
+        shutil.copy2(SERVER,build/'serve')
+        (build/'cuda-profile.json').write_text(json.dumps(profile('120a')))
+        (build/'PRIVATE.key').write_text('must-never-be-packaged')
+        source=dict(source_revision='a'*40,mode='test-fixture',association='CPU fixture only',source_files={'file':'0'*64})
+        with patch('release.platform.system',return_value='Linux'),patch('release.verify_source',return_value=source):
+            archive=release.package('runtime',self.root/'archives',gpu=True,build_root=build,
+                serving=True,source_revision='a'*40,serve_binary=build/'serve')
+            import tarfile
+            with tarfile.open(archive) as tar:
+                names=tar.getnames();prefix=names[0].split('/')[0]
+                self.assertTrue(any(n.endswith('/bin/inkleberry-serve') for n in names))
+                self.assertFalse(any(n.endswith(('.key','.py','.safetensors')) for n in names))
+                manifest=json.load(tar.extractfile(prefix+'/MANIFEST.json'))
+                for name,value in manifest['files'].items():
+                    self.assertEqual(hashlib.sha256(tar.extractfile(prefix+'/'+name).read()).hexdigest(),value)
+                identity=json.load(tar.extractfile(prefix+'/SERVING.json'))
+                pin=json.loads((ROOT/'config/serving-dependencies.json').read_text())['dependencies'][0]
+                self.assertEqual(identity['transport_version'],pin['version'])
+                self.assertEqual(identity['transport_source_revision'],pin['commit'])
+                sums=tar.extractfile(prefix+'/SHA256SUMS').read().decode()
+                self.assertIn('  bin/inkleberry-serve\n',sums)
+                self.assertIn('  SERVING.json\n',sums)
+        with self.assertRaises(ValueError):release.package('runtime',self.root/'bad',serving=True)
+
+
+if __name__=='__main__':unittest.main()

@@ -6,6 +6,9 @@
 #include <serving/ifn_transport_keel.h>
 #include <ifn_infer_inkling.h>
 #include <dlfcn.h>
+#include <ifn_version.h>
+#include "serve_options.h"
+#include <unistd.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -22,6 +25,8 @@ typedef struct {
     ifn_status status;
     const ifn_infer_api_v1 *api;
     const char *directory, *profile, *key;
+    ifn_serve_options *options;
+    bool service;
     ifn_infer_request_config_v1 defaults;
     ifn_infer_inkling_request_v1 tuning;
     ifn_infer_extension_v1 extension;
@@ -50,15 +55,6 @@ static ifn_infer_bytes ifn_serve_bytes(const char *text) {
     return (ifn_infer_bytes){text, text ? strlen(text) : 0};
 }
 
-static bool ifn_serve_hash(const char *text) {
-    if (!text || strlen(text) != 64)
-        return false;
-    for (size_t i = 0; i < 64; i++)
-        if (!((text[i] >= '0' && text[i] <= '9') || (text[i] >= 'a' && text[i] <= 'f')))
-            return false;
-    return true;
-}
-
 static void ifn_serve_signal_work(void *context) {
     ifn_serve_host *h = context;
     pthread_mutex_lock(&h->gate);
@@ -68,9 +64,27 @@ static void ifn_serve_signal_work(void *context) {
 }
 
 static void ifn_serve_listening(void *context, uint16_t port) {
-    (void)context;
+    ifn_serve_host *h = context;
+    char status[128];
+    snprintf(status, sizeof status, "READY=1\nSTATUS=Serving 127.0.0.1:%u", port);
+    if (h->service && ifn_serve_notify(status)) {
+        fputs("Cannot notify supervisor of readiness\n", stderr);
+        ifn_http_stop(h->http);
+    }
     printf("{\"port\":%u}\n", port);
     fflush(stdout);
+}
+
+static void ifn_serve_pulse(void *context, int ready) {
+    ifn_serve_host *h = context;
+    ifn_serve_options *o = h->options;
+    if (!h->service || !ready || !o->watchdog_ns)
+        return;
+    uint64_t now = ifn_serve_now(NULL);
+    if (now - o->notified_at >= o->watchdog_ns) {
+        if (!ifn_serve_notify("WATCHDOG=1"))
+            o->notified_at = now;
+    }
 }
 
 static int ifn_serve_authorize(void *context, ifn_infer_bytes authorization, char *principal,
@@ -207,42 +221,83 @@ static void *ifn_serve_signals(void *context) {
     sigaddset(&set, SIGTERM);
     sigaddset(&set, SIGINT);
     int signal_number;
-    if (!sigwait(&set, &signal_number))
+    if (!sigwait(&set, &signal_number)) {
+        if (h->service)
+            (void)ifn_serve_notify("STOPPING=1\nSTATUS=Retiring active requests");
         ifn_http_stop(h->http);
+    }
     return NULL;
 }
 
 int main(int argc, char **argv) {
-    if (argc < 3 || argc > 5) {
-        fprintf(stderr, "usage: %s MODEL_DIRECTORY PROVIDER_LIBRARY [PORT] [ar|fixed|adaptive]\n",
-                argv[0]);
-        return 2;
+    if (argc == 2 && !strcmp(argv[1], "--version")) {
+        printf("Inkleberry Finn serving %s\n", IFN_VERSION_STRING);
+        return 0;
     }
-    char *end = NULL;
-    unsigned long port = argc > 3 ? strtoul(argv[3], &end, 10) : 8080;
-    if (port > 65535 || (argc > 3 && (!*argv[3] || *end)))
+    ifn_serve_options options;
+    ifn_serve_options_defaults(&options);
+    bool service = argc == 2 && (!strcmp(argv[1], "--serve") || !strcmp(argv[1], "--check-config"));
+    char paired[4096];
+    if (service) {
+#ifdef __linux__
+        ssize_t n = readlink("/proc/self/exe", paired, sizeof paired - 1);
+        if (n <= 0 || (size_t)n >= sizeof paired - 1)
+            return 2;
+        paired[n] = 0;
+        char *name = strrchr(paired, '/');
+        if (!name)
+            return 2;
+        *name = 0;
+        name = strrchr(paired, '/');
+        if (!name)
+            return 2;
+        const char suffix[] = "/lib/libinkleberry_backend.so.1";
+        if ((size_t)(name - paired) + sizeof suffix > sizeof paired)
+            return 2;
+        memcpy(name, suffix, sizeof suffix);
+#else
+        fputs("Packaged service mode requires Linux\n", stderr);
         return 2;
-    const char *profile = argc > 4 ? argv[4] : "ar";
-    if (strcmp(profile, "ar") && strcmp(profile, "fixed") && strcmp(profile, "adaptive"))
-        return 2;
-    if (!ifn_serve_hash(getenv("INKLEBERRY_TOKENIZER_SHA256")) ||
-        !ifn_serve_hash(getenv("INKLEBERRY_WEIGHTS_SHA256")) ||
-        (strcmp(profile, "ar") && !ifn_serve_hash(getenv("INKLEBERRY_MTP_SHA256")))) {
-        fputs("Supply verified external model SHA256 environment values (see deployment "
-              "documentation).\n",
-              stderr);
-        return 2;
+#endif
+        if (ifn_serve_options_environment(&options, paired))
+            return 2;
+        if (!strcmp(argv[1], "--check-config")) {
+            printf("{\"status\":\"valid\",\"port\":%u,\"profile\":\"%s\"}\n", options.port,
+                   options.profile);
+            return 0;
+        }
+    } else {
+        if (argc < 3 || argc > 5) {
+            fprintf(stderr,
+                    "usage: %s MODEL_DIRECTORY PROVIDER_LIBRARY [PORT] [ar|fixed|adaptive]\n"
+                    "       %s --serve | --check-config | --version\n",
+                    argv[0], argv[0]);
+            return 2;
+        }
+        char *end = NULL;
+        unsigned long port = argc > 3 ? strtoul(argv[3], &end, 10) : 8080;
+        if (port > 65535 || (argc > 3 && (!*argv[3] || *end)))
+            return 2;
+        options.port = (uint32_t)port;
+        options.model = argv[1];
+        options.provider = argv[2];
+        options.profile = argc > 4 ? argv[4] : "ar";
+        if (strcmp(options.profile, "ar") && strcmp(options.profile, "fixed") &&
+            strcmp(options.profile, "adaptive"))
+            return 2;
+        if (ifn_serve_options_hashes(options.profile))
+            return 2;
+        options.key = getenv("INKLEBERRY_API_KEY");
+        if (options.key && (!*options.key || strlen(options.key) > 256))
+            return 2;
     }
-    const char *key = getenv("INKLEBERRY_API_KEY");
-    if (key && (!*key || strlen(key) > 256))
-        return 2;
     sigset_t signals;
     sigemptyset(&signals);
     sigaddset(&signals, SIGTERM);
     sigaddset(&signals, SIGINT);
     if (pthread_sigmask(SIG_BLOCK, &signals, NULL))
         return 1;
-    void *module = dlopen(argv[2], RTLD_NOW | RTLD_LOCAL);
+    void *module = dlopen(options.provider, RTLD_NOW | RTLD_LOCAL);
     if (!module) {
         fputs("Cannot load provider library\n", stderr);
         return 1;
@@ -268,9 +323,11 @@ int main(int argc, char **argv) {
         dlclose(module);
         return 1;
     }
-    host.directory = argv[1];
-    host.profile = profile;
-    host.key = key;
+    host.directory = options.model;
+    host.profile = options.profile;
+    host.key = options.key;
+    host.options = &options;
+    host.service = service;
     if (pthread_mutex_init(&host.gate, NULL) || pthread_cond_init(&host.changed, NULL)) {
         dlclose(module);
         return 1;
@@ -292,34 +349,35 @@ int main(int argc, char **argv) {
     ifn_http_config config = {0};
     config.struct_size = sizeof config;
     config.serving.struct_size = sizeof config.serving;
-    config.serving.retained = 16;
-    config.serving.queued = 8;
-    config.serving.per_principal = 2;
+    config.serving.retained = options.retained;
+    config.serving.queued = options.queued;
+    config.serving.per_principal = options.per_principal;
     config.serving.ring_slots = 64;
     config.serving.event_bytes = 4096;
     config.serving.max_envelope_bytes = 2 * 1024 * 1024;
-    config.serving.queue_wait_ns = UINT64_C(30000000000);
+    config.serving.queue_wait_ns = (uint64_t)options.queue_ms * 1000000;
     config.serving.allocator = (ifn_infer_allocator){NULL, ifn_serve_allocate, ifn_serve_release};
     config.serving.now_ns = ifn_serve_now;
     config.request_defaults = host.defaults;
     config.answer_bytes = 1024 * 1024;
     config.transport.struct_size = sizeof config.transport;
     config.transport.bind_address = "127.0.0.1";
-    config.transport.port = (uint16_t)port;
-    config.transport.connections = 64;
+    config.transport.port = (uint16_t)options.port;
+    config.transport.connections = options.connections;
     config.transport.body_bytes = 1024 * 1024;
     config.transport.output_bytes = 256 * 1024;
     config.transport.read_timeout_ms = 10000;
-    config.transport.request_timeout_ms = 120000;
+    config.transport.request_timeout_ms = options.deadline_ms;
     config.transport.tick_ms = 5;
     config.network = ifn_transport_keel_api(); /* The only concrete-backend selection. */
     config.model_alias = "inkling-mini";
-    config.deadline_ns = UINT64_C(120000000000);
-    config.stall_ns = UINT64_C(5000000000);
-    config.shutdown_ns = UINT64_C(30000000000);
+    config.deadline_ns = (uint64_t)options.deadline_ms * 1000000;
+    config.stall_ns = (uint64_t)options.stall_ms * 1000000;
+    config.shutdown_ns = (uint64_t)options.shutdown_ms * 1000000;
     config.dispatch = ifn_serve_signal_work;
     config.worker_context = &host;
     config.listening = ifn_serve_listening;
+    config.pulse = ifn_serve_pulse;
     config.authorize = ifn_serve_authorize;
     config.authorization_context = &host;
     ifn_serving_status status = ifn_http_create(&config, &host.http);

@@ -21,6 +21,7 @@ class BoundaryTests(unittest.TestCase):
     def test_concrete_network_concepts_are_rejected_above_adapter(self):
         for changed, injected in [('src/serving/http/server.c', '\nKlHttpResponse *ifn_bad;\n'),
                                   ('include/serving/ifn_transport.h', '\n#include <keel/async.h>\n'),
+                                  ('src/serving/http/server.c', '\n#include <systemd/sd-daemon.h>\n'),
                                   ('src/serving/core.c', '\nvoid ifn_bad(void){kl_async_cancel(0,0);}\n'),
                                   ('src/serving/transports/keel/transport.c', '\n#include <yyjson.h>\n')]:
             with self.subTest(changed=changed), tempfile.TemporaryDirectory() as directory:

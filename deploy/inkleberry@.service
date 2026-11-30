@@ -1,0 +1,41 @@
+# User service: install deliberately; no host provisioning or automatic activation.
+[Unit]
+Description=Inkleberry Finn inference (%i)
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+[Service]
+Type=notify
+NotifyAccess=main
+EnvironmentFile=%E/inkleberry/%i.env
+LoadCredential=api-key:%E/inkleberry/%i.key
+Environment=CUDA_CACHE_PATH=%t/inkleberry-%i/cuda-cache
+Environment=XDG_CACHE_HOME=%t/inkleberry-%i
+ExecStartPre=%h/.local/share/inkleberry/%i/current/bin/inkleberry-serve --check-config
+ExecStart=%h/.local/share/inkleberry/%i/current/bin/inkleberry-serve --serve
+Restart=on-failure
+RestartSec=5s
+RestartPreventExitStatus=2
+TimeoutStartSec=300s
+TimeoutStopSec=75s
+WatchdogSec=30s
+WatchdogSignal=SIGTERM
+KillMode=control-group
+SendSIGKILL=yes
+RuntimeDirectory=inkleberry-%i
+RuntimeDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+LimitCORE=0
+CPUAccounting=yes
+MemoryAccounting=yes
+TasksAccounting=yes
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

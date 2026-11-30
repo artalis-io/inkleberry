@@ -25,6 +25,8 @@ typedef struct {
     int (*authorize)(void *, ifn_infer_bytes, char *, size_t, size_t *);
     void *authorization_context;
     void (*listening)(void *, uint16_t); /* context = worker_context */
+    /* Optional nonblocking loop observer, same context; never reenter the server. */
+    void (*pulse)(void *, int ready);
 } ifn_http_config;
 
 ifn_serving_status ifn_http_create(const ifn_http_config *, ifn_http_server **);

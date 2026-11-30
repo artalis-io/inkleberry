@@ -9,6 +9,7 @@ The baseline v1.0 layout is regression-tested without retaining pre-release symb
 | Source | Explicitly allowlisted maintained C/CUDA, headers, schema, tools, tests, docs and generated embedding files | Reference implementations, experiments, model files, build outputs and private state |
 | Embedding | `dist/ifn.h`, `dist/ifn.c`, C examples and notices | Python/Zig, source tree, generators and test fixtures |
 | Host runtime/SDK | Host executable, shared library, public headers and dependency manifest | Development tools, sources, reference files and models |
+| Linux serving | GPU runtime plus native HTTP host, service template, configuration, activation/rollback and source identity | Models, credentials, host provisioning and proprietary driver/SDK libraries |
 | GPU runtime/SDK | Host runtime plus native generation command, provider and CUDA implementation archive | Proprietary driver/SDK libraries and model files |
 
 ```sh
@@ -50,3 +51,5 @@ See [library integration](library-integration.md) for contracts and native relea
 GPU runtime archives now include `CUDA-PROFILE.json` and a `-sm120a`, `-sm121a`
 or `-sm86-experimental` suffix. Packaging requires the profile emitted by the
 GPU build; metadata describes build identity, not runtime qualification.
+
+See [supervised Linux serving](serving-package.md) for opt-in serving artifacts and lifecycle operations.
