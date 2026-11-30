@@ -61,10 +61,12 @@ def main():
     try:
         with (a.output/'history.jsonl').open('x') as log,(a.output/'stderr.log').open('x') as err:
             result=run(command,stdout=log,stderr=err,env=dict(os.environ,INKLEBERRY_TEST_GPU_UUID=a.gpu,
-                       INKLEBERRY_TEST_TIMEOUT_SECONDS='600'),timeout=630)
+                       INKLEBERRY_TEST_TIMEOUT_SECONDS='600',INKLEBERRY_TEST_GUARD_STDERR='1'),timeout=630)
         if result.returncode:raise ValueError('Owned worker failed: '+str(result.returncode))
         records=[json.loads(line) for line in (a.output/'history.jsonl').read_text().splitlines()]
         report=validate(records)
+        if verify(ROOT,a.source_revision,a.source_manifest)!=source:
+            raise ValueError("Qualification source changed")
         for path,identity in identities.items():
             if digest(Path(path))!=identity:raise ValueError('Qualification input changed')
     except BaseException as error:

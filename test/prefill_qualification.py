@@ -3,9 +3,13 @@
 import copy
 from pathlib import Path
 import sys
+import json
+import tempfile
+from types import SimpleNamespace
+from unittest.mock import patch
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from qualify_prefill import validate
+from qualify_prefill import main, validate
 
 
 def fixture():
@@ -20,6 +24,28 @@ def fixture():
 
 
 class PrefillProof(unittest.TestCase):
+    def test_supervisor_separates_guard_diagnostics_and_verifies_source(self):
+        for changed in [False,True]:
+            with tempfile.TemporaryDirectory() as directory:
+                root=Path(directory)
+                executable=root/'client';executable.write_bytes(b'client')
+                provider=root/'provider';provider.write_bytes(b'provider')
+                for name in ['tokenizer.json','model-00001-of-00001.safetensors','mtp.safetensors']:
+                    (root/name).write_bytes(b'fixture-not-executed')
+                output=root/'receipt'
+                argv=['qualify_prefill','--executable',str(executable),'--provider',str(provider),
+                      '--model',str(root),'--output',str(output),'--gpu','GPU-not-executed',
+                      '--library-path',str(root),'--source-revision','0'*40]
+                def fake_run(command,**kwargs):
+                    self.assertEqual(kwargs['env']['INKLEBERRY_TEST_GUARD_STDERR'],'1')
+                    for record in fixture():kwargs['stdout'].write(json.dumps(record)+'\n')
+                    return SimpleNamespace(returncode=0)
+                with patch.object(sys,'argv',argv),patch('qualify_prefill.sys.platform','linux'),patch('qualify_prefill.run',side_effect=fake_run),patch('qualify_prefill.verify',side_effect=[{'source':'a'},{'source':'b' if changed else 'a'}]):
+                    if changed:
+                        with self.assertRaises(ValueError):main()
+                    else:main()
+                self.assertEqual(json.loads((output/'summary.json').read_text())['passed'],not changed)
+
     def test_complete_matrix(self):self.assertEqual(len(validate(fixture())['cases']),9)
     def test_reject_incomplete_or_duplicate_history(self):
         for history in [fixture()[:-1],fixture()+[dict(kind='end',passed=True)],fixture()[1:]]:
