@@ -93,6 +93,7 @@ See [release contents](docs/releases.md).
 - [Experimental POSIX serving lifecycle core](docs/serving-lifecycle.md)
 - [HTTP/SSE server and replaceable Keel transport (v3.6.0)](docs/serving-transport.md)
 - [Serving metrics and persistent HTTP qualification](docs/serving-qualification.md)
+- [Mixed long-prefill, tool and cancellation qualification](docs/mixed-http-qualification.md)
 - [Supervised Linux serving package](docs/serving-package.md)
 - [Conversations and streaming](docs/conversation-streaming.md)
 - [Native ABI schema](abi/README.md)

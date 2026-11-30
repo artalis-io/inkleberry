@@ -291,7 +291,7 @@ def campaign(a):
         INKLEBERRY_SERVE_RETAINED='16',INKLEBERRY_SERVE_QUEUE_MS='30000',
         INKLEBERRY_SERVE_DEADLINE_MS='120000',INKLEBERRY_SERVE_STALL_MS='5000')
     for p in [Path(command[0]),a.output/'bundle/lib/libinkleberry_backend.so.1']:identities[str(p)]=digest(p)
-    manifest=dict(source=source,artifacts=identities,command=command,seed=a.seed,repetitions=a.repetitions,
+    manifest=dict(source=source,artifacts=identities,command=command,gpu=a.gpu,seed=a.seed,repetitions=a.repetitions,
         warmup_cycles=1,context_tokens=65536,long_target=32768,tool_target=16384,
         profile='ar',cache_reuse='disabled by HTTP policy',sampling_interval_seconds=.5,
         cancellation_phase='HTTP activation/content observed; exact native phase not inferred',
