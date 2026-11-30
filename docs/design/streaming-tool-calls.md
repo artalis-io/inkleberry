@@ -15,7 +15,7 @@ Ordinary text requests retain their current path and numerical defaults.
 
 Initial protocol: function declarations, `tool_choice: auto|none`, assistant
 `tool_calls`, correlated `role: tool` results, collected responses and SSE deltas.
-Required/named choices, `strict:true`, parallel execution guarantees and arbitrary
+Required/named choices, `strict:true`, parallel call controls and arbitrary
 JSON-schema enforcement are rejected explicitly. The server never executes tools.
 Call arguments must be JSON objects; duplicate keys, unknown names, mismatched
 headers, unresolved/duplicate IDs and truncated calls cannot produce successful

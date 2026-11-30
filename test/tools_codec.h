@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
- * Byte tokenizer fixture; never model-quality evidence. */
+ * Byte tokenizer with one boundary-sensitive merge; never model-quality evidence. */
 #ifndef IFN_TEST_TOOLS_CODEC_H
 #define IFN_TEST_TOOLS_CODEC_H
 #include <serving/ifn_tools_inkling.h>
@@ -32,6 +32,10 @@ static inline ifn_status ifn_tool_test_encode(void *context, const char *p, size
                     break;
                 }
             }
+        if (take == 1 && at + 1 < bytes && p[at] == ':' && p[at + 1] == '"') {
+            id = 256;
+            take = 2;
+        }
         if (count < cap && out)
             out[count] = id;
         count++;
@@ -45,6 +49,11 @@ static inline ifn_status ifn_tool_test_decode(void *context, int32_t id, const v
                                               size_t *bytes) {
     const unsigned char *table = context;
     /* Fixtures initialize once before any test worker starts. */
+    if (id == 256) {
+        *out = ":\"";
+        *bytes = 2;
+        return IFN_OK;
+    }
     if (id < 0 || id > 255)
         return IFN_INVALID_ARGUMENT;
     *out = &table[id];

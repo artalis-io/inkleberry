@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Isolated native HTTP tool-call/result qualification; never executes model code."""
-import argparse,hashlib,http.client,json,os,secrets,signal,socket,subprocess,sys,tempfile,time
+import argparse,hashlib,http.client,json,os,re,secrets,signal,socket,subprocess,sys,tempfile,time
 from pathlib import Path
 from process_tree import run
 
@@ -13,6 +13,9 @@ def request_http(port,key,body=None,path='/v1/chat/completions'):
         if r.status!=200:raise RuntimeError('HTTP status '+str(r.status)+': '+data.decode()[:300])
         return data
     finally:c.close()
+
+def numeric_answer(text,expected):
+    return re.fullmatch(r'(?:The (?:result|answer) is )?(?:\*\*)?'+re.escape(expected)+r'(?:\*\*)?\.?',text.strip(),re.IGNORECASE) is not None
 
 def child(a):
     report=dict(passed=False,client_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),source=json.loads((a.bundle/'SERVING.json').read_text()),events=[])
@@ -70,14 +73,14 @@ def child(a):
                     follow=dict(body,stream=False,messages=body['messages']+[message,dict(role='tool',tool_call_id=call['id'],content='514')])
                     follow.pop('stream_options',None)
                     answer=json.loads(request_http(port,key,follow))['choices'][0]
-                    if answer['finish_reason']!='stop' or '514' not in answer['message']['content']:raise RuntimeError('Incorrect tool-result answer')
-                    report['events'].append(dict(stream=stream,tool=fn['name'],call_id=call['id'],result='514',finish=answer['finish_reason']))
+                    if answer['finish_reason']!='stop' or not numeric_answer(answer['message']['content'],'514'):raise RuntimeError('Incorrect tool-result answer')
+                    report['events'].append(dict(stream=stream,tool=fn['name'],call_id=call['id'],result='514',answer=answer['message']['content'],finish=answer['finish_reason']))
                 ordinary=dict(model='inkling-mini',messages=[dict(role='user',content='What is 2 + 2? Answer with the number only.')],temperature=0,max_tokens=128)
                 for name,request in [('ordinary-after-tools',ordinary),('tool-choice-none',dict(ordinary,tools=[tool],tool_choice='none'))]:
                     choice=json.loads(request_http(port,key,request))['choices'][0]
-                    if choice['finish_reason']!='stop' or '4' not in choice['message']['content'] or choice['message'].get('tool_calls'):
+                    if choice['finish_reason']!='stop' or not numeric_answer(choice['message']['content'],'4') or choice['message'].get('tool_calls'):
                         raise RuntimeError('Text compatibility probe failed: '+name)
-                    report['events'].append(dict(probe=name,passed=True))
+                    report['events'].append(dict(probe=name,answer=choice['message']['content'],passed=True))
                 metrics=request_http(port,key,path='/metrics').decode()
                 report['metrics']={line.rsplit(' ',1)[0]:float(line.rsplit(' ',1)[1]) for line in metrics.splitlines() if line and not line.startswith('#')}
                 report['passed']=True

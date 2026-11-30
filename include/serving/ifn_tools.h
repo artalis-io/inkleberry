@@ -18,7 +18,8 @@ typedef struct ifn_tool_turn ifn_tool_turn;
 /* Request-private adapter. create validates/copies JSON; prepare runs on the
  * worker before native creation. All other operations belong to the loop.
  * next returns a borrowed JSON delta, or an empty span. message returns the
- * complete JSON message after finish. No adapter executes client tools. */
+ * complete JSON message after successful finish. Keep generation constant
+ * across next/message for a turn. No adapter executes client tools. */
 typedef struct {
     size_t struct_size;
     ifn_status (*create)(const ifn_tool_codec *, ifn_infer_allocator, ifn_infer_bytes, uint32_t,

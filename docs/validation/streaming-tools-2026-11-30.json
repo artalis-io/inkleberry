@@ -1,0 +1,142 @@
+{
+  "format_version": 1,
+  "date": "2026-11-30",
+  "hardware": {
+    "host": "rtx-85b4",
+    "ssh_alias": "core",
+    "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+    "gpu": "RTX PRO 6000 Blackwell Max-Q",
+    "cuda": "13.5.37",
+    "compiler": "GCC 13.3.0",
+    "profile": "ar"
+  },
+  "package": {
+    "source_revision": "9450220ffed4092745dd9c0979203985bfc913a5",
+    "bundle": "/data/scratch/ifn-tools-20261130-9450220-input/extracted/inkleberry-runtime-0.2.0-dev-linux-x86_64-cuda-sm120a-serving-9450220ffed4",
+    "archive_sha256": "533320ff0c4118a9a437c15e53e1f8359a2bc31d1269e1835e4a27b2a9c42c39",
+    "serve_sha256": "ed6ef4160b2aca2c4ef5e434b96fbe849a8a679e786999e9f842658507050493",
+    "provider_sha256": "122abe0e48785cb0610e6f52ce5c1ab2d9653ae98dfc4cd7c0a62413a13ba748"
+  },
+  "qualification": {
+    "passed": true,
+    "client_sha256": "5998cc1014ab925a67bb99893482a7dfcee7d93f795ba2f2b87e6b842111d8f3",
+    "source": {
+      "association": "operator-attested archive; file hashes verified, not a signed build attestation",
+      "cuda_driver_toolkit_bundled": false,
+      "format_version": 1,
+      "source_inventory_sha256": "05b170b11008b45d920f8ee49337df8e0d73c33a9dd28c878468e25da0d232fa",
+      "source_mode": "archive-manifest",
+      "source_revision": "9450220ffed4092745dd9c0979203985bfc913a5",
+      "transport": "keel",
+      "transport_source_revision": "bedc7c63b9cb8f41ef56271981c33661e6aff804",
+      "transport_version": "3.6.0"
+    },
+    "events": [
+      {
+        "stream": false,
+        "tool": "calculator",
+        "call_id": "call_1_0",
+        "result": "514",
+        "answer": "514",
+        "finish": "stop"
+      },
+      {
+        "stream": true,
+        "tool": "calculator",
+        "call_id": "call_3_0",
+        "result": "514",
+        "answer": "514",
+        "finish": "stop"
+      },
+      {
+        "probe": "ordinary-after-tools",
+        "answer": "4\n",
+        "passed": true
+      },
+      {
+        "probe": "tool-choice-none",
+        "answer": "4",
+        "passed": true
+      }
+    ],
+    "server_sha256": "ed6ef4160b2aca2c4ef5e434b96fbe849a8a679e786999e9f842658507050493",
+    "provider_sha256": "122abe0e48785cb0610e6f52ce5c1ab2d9653ae98dfc4cd7c0a62413a13ba748",
+    "startup_seconds": 48.63794073599274,
+    "metrics": {
+      "ifn_http_retained_responses": 0.0,
+      "ifn_serving_ready": 1.0,
+      "ifn_serving_active_jobs": 0.0,
+      "ifn_serving_queued_jobs": 0.0,
+      "ifn_serving_retained_jobs": 0.0,
+      "ifn_serving_queue_capacity": 8.0,
+      "ifn_serving_retained_capacity": 16.0,
+      "ifn_serving_jobs_admitted_total": 6.0,
+      "ifn_serving_jobs_retired_total": 6.0,
+      "ifn_serving_input_tokens_total": 662.0,
+      "ifn_serving_generated_tokens_total": 434.0,
+      "ifn_serving_decode_tokens_total": 0.0,
+      "ifn_http_chat_requests_total": 6.0,
+      "ifn_http_chat_responses_completed_total": 6.0,
+      "ifn_http_chat_responses_aborted_total": 0.0,
+      "ifn_serving_jobs_total{outcome=\"ok\"}": 6.0,
+      "ifn_serving_jobs_total{outcome=\"cancelled\"}": 0.0,
+      "ifn_serving_jobs_total{outcome=\"deadline\"}": 0.0,
+      "ifn_serving_jobs_total{outcome=\"backpressure\"}": 0.0,
+      "ifn_serving_jobs_total{outcome=\"shutdown\"}": 0.0,
+      "ifn_serving_jobs_total{outcome=\"provider\"}": 0.0,
+      "ifn_serving_jobs_total{outcome=\"notification\"}": 0.0,
+      "ifn_serving_jobs_total{outcome=\"rejected\"}": 0.0,
+      "ifn_http_errors_total{status=\"400\"}": 0.0,
+      "ifn_http_errors_total{status=\"401\"}": 0.0,
+      "ifn_http_errors_total{status=\"415\"}": 0.0,
+      "ifn_http_errors_total{status=\"429\"}": 0.0,
+      "ifn_http_errors_total{status=\"503\"}": 0.0,
+      "ifn_http_errors_total{status=\"504\"}": 0.0,
+      "ifn_serving_decode_seconds_total": 0.0,
+      "ifn_serving_queue_wait_seconds_bucket{le=\"0.001\"}": 6.0,
+      "ifn_serving_queue_wait_seconds_bucket{le=\"0.01\"}": 6.0,
+      "ifn_serving_queue_wait_seconds_bucket{le=\"0.1\"}": 6.0,
+      "ifn_serving_queue_wait_seconds_bucket{le=\"1\"}": 6.0,
+      "ifn_serving_queue_wait_seconds_bucket{le=\"5\"}": 6.0,
+      "ifn_serving_queue_wait_seconds_bucket{le=\"30\"}": 6.0,
+      "ifn_serving_queue_wait_seconds_bucket{le=\"120\"}": 6.0,
+      "ifn_serving_queue_wait_seconds_bucket{le=\"+Inf\"}": 6.0,
+      "ifn_serving_queue_wait_seconds_sum": 9.7428e-05,
+      "ifn_serving_queue_wait_seconds_count": 6.0,
+      "ifn_serving_first_output_seconds_bucket{le=\"0.001\"}": 0.0,
+      "ifn_serving_first_output_seconds_bucket{le=\"0.01\"}": 0.0,
+      "ifn_serving_first_output_seconds_bucket{le=\"0.1\"}": 6.0,
+      "ifn_serving_first_output_seconds_bucket{le=\"1\"}": 6.0,
+      "ifn_serving_first_output_seconds_bucket{le=\"5\"}": 6.0,
+      "ifn_serving_first_output_seconds_bucket{le=\"30\"}": 6.0,
+      "ifn_serving_first_output_seconds_bucket{le=\"120\"}": 6.0,
+      "ifn_serving_first_output_seconds_bucket{le=\"+Inf\"}": 6.0,
+      "ifn_serving_first_output_seconds_sum": 0.271043447,
+      "ifn_serving_first_output_seconds_count": 6.0,
+      "ifn_serving_run_seconds_bucket{le=\"0.001\"}": 0.0,
+      "ifn_serving_run_seconds_bucket{le=\"0.01\"}": 0.0,
+      "ifn_serving_run_seconds_bucket{le=\"0.1\"}": 1.0,
+      "ifn_serving_run_seconds_bucket{le=\"1\"}": 6.0,
+      "ifn_serving_run_seconds_bucket{le=\"5\"}": 6.0,
+      "ifn_serving_run_seconds_bucket{le=\"30\"}": 6.0,
+      "ifn_serving_run_seconds_bucket{le=\"120\"}": 6.0,
+      "ifn_serving_run_seconds_bucket{le=\"+Inf\"}": 6.0,
+      "ifn_serving_run_seconds_sum": 2.08039673,
+      "ifn_serving_run_seconds_count": 6.0
+    },
+    "server_exit": 0,
+    "duration_seconds": 50.90985981898848
+  },
+  "postflight": {
+    "selected_gpu_memory_mib": 2,
+    "other_gpu_memory_mib": 26,
+    "no_compute_processes": true,
+    "listening_ports_unchanged": true,
+    "server_clean_exit": true
+  },
+  "limitations": [
+    "No new throughput or broad model-quality claim",
+    "No GB10/Ampere or speculative-profile tool qualification",
+    "Forced tool choices and strict schemas are rejected"
+  ]
+}

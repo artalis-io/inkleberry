@@ -8,7 +8,12 @@ TAGS={'<|message_user|>':200000,'<|message_model|>':200001,'<|message_system|>':
  '<|content_thinking|>':200008,'<|end_message|>':200010,'<|content_xml|>':200024,'<|content_invoke_tool_json|>':200049}
 def tokens(*parts):
     out=[]
-    for p in parts:out.extend([TAGS[p]] if p in TAGS else p.encode())
+    for p in parts:
+        if p in TAGS:out.append(TAGS[p]);continue
+        chunks=p.encode().split(b':"')
+        for i,chunk in enumerate(chunks):
+            if i:out.append(256)
+            out.extend(chunk)
     return out
 SPEC=dict(type='function',function=dict(name='calculator',description='Calculate.',parameters=dict(type='object',properties=dict(expression=dict(type='string')))))
 def body():return dict(model='inkling-mini',tools=[copy.deepcopy(SPEC)],messages=[dict(role='user',content='2+2?')])
@@ -47,6 +52,17 @@ class Protocol(unittest.TestCase):
   v=self.run_case(b,call());self.assertEqual(v['status'],0)
   self.assertNotEqual(v['message']['tool_calls'][0]['id'],'call_42_0')
   b['messages'].append(dict(role='tool',tool_call_id='call_42_0',content='4'));self.assertNotEqual(self.run_case(b,call())['prepared_status'],0)
+ def test_every_truncated_call_is_rejected(self):
+  ids=call()
+  for i in range(len(ids)):
+   with self.subTest(prefix=i):self.assertNotEqual(self.run_case(body(),ids[:i])['status'],0)
+ def test_sse_argument_fragments_preserve_unicode_boundaries(self):
+  args=dict(expression='x'*495+'🚚'*30)
+  v=self.run_case(body(),call(json.dumps(dict(name='calculator',args=args),ensure_ascii=False)))
+  self.assertEqual(v['status'],0)
+  deltas=[c for d in v['deltas'] for c in d.get('tool_calls',[])]
+  self.assertGreater(len(deltas),1)
+  self.assertEqual(json.loads(''.join(c['function']['arguments'] for c in deltas)),args)
  def test_allocation_failure(self):
   v=self.run_case(body(),call(),'oom');self.assertNotEqual(v['prepared_status'],0)
  def test_reasoning_is_not_exposed_without_opt_in(self):
