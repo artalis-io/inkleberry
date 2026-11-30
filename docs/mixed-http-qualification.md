@@ -26,7 +26,8 @@ One full cycle warms up the same workload before five measured repetitions by
 default. The schedule, requests, responses, metrics, lifecycle records and telemetry
 stay in a fresh external receipt. The final grader rereads wire/lifecycle evidence,
 checks exact answers/arguments, finishes, usage, IDs, queue waits, cancellation
-counts, no native execution for queued cancellations, clean retirement and zero
+counts, admission/response correlation, no native execution for each specifically
+identified queued cancellation, clean retirement and zero
 unexpected provider/deadline/output-limit outcomes. Short content and usage must
 match the clean-session baseline. Missing episodes, resource telemetry or ordinary
 responses fail rather than receive partial qualification credit.

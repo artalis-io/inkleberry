@@ -30,11 +30,15 @@ class Mixed(unittest.TestCase):
             baselines={name:dict(content=name,usage=dict(prompt_tokens=32,completion_tokens=2)) for name in ['ALPHA','BETA']},
             checkpoints=[dict(rss_mib=100,vram_mib=200,descriptors=5,threads=3)]*2)
         for entry in q.schedule(5090,1):
-            e=dict(entry,before=metrics(cancelled,rejected),responses=[]);action=entry['action']
+            e=dict(entry,before=metrics(cancelled,rejected),responses=[],cancelled=[]);action=entry['action']
             cancelled+=2 if action=='queued_reset' else int(action in ('active_reset','decode_reset'))
             rejected+=int(action=='long_short');e['after']=metrics(cancelled,rejected)
-            if action=='queued_reset':self.records.append(dict(event='finished',request_id='queued-'+str(len(self.records)),
-                cleanup_complete=True,native_called=False,outcome='disconnected'))
+            for n in range(2 if action=='queued_reset' else int(action in ('active_reset','decode_reset'))):
+                folder=self.root/f'cancel-{len(self.records)}';folder.mkdir();identity='req-'+folder.name
+                (folder/'admission.json').write_text(json.dumps(dict(request_id=identity)))
+                queued=action=='queued_reset' and n==0
+                e['cancelled'].append(dict(trace=folder.name,queued=queued))
+                self.records.append(dict(event='finished',request_id=identity,cleanup_complete=True,native_called=not queued,outcome='disconnected'))
             labels=(['long-tool' if action=='long_short' else 'tool-result'] if action in ('long_short','tool_short') else [])+['queued-short','recovery']
             for label in labels:
                 folder=self.root/f'request-{len(self.paths)}';folder.mkdir();self.paths.append(folder)
@@ -49,6 +53,7 @@ class Mixed(unittest.TestCase):
                 usage=dict(prompt_tokens=tokens,completion_tokens=2)
                 (folder/'response.txt').write_text(json.dumps(dict(choices=[dict(message=message,finish_reason=finish)],usage=usage)))
                 identity='req-'+folder.name
+                (folder/'admission.json').write_text(json.dumps(dict(request_id=identity)))
                 (folder/'metadata.json').write_text(json.dumps(dict(status=200,headers={'x-request-id':identity},elapsed_ns=1000000)))
                 self.records.append(dict(event='finished',request_id=identity,cleanup_complete=True,native_called=True,
                     outcome='completed',response_complete=True,input_tokens=tokens,output_tokens=2,
@@ -58,7 +63,7 @@ class Mixed(unittest.TestCase):
         self.write_records()
     def tearDown(self):self.temp.cleanup()
     def write_records(self):
-        (self.root/'server.stderr.log').write_text('\n'.join(json.dumps(dict(type='request',**r)) for r in self.records))
+        (self.root/'server.stderr.log').write_text(''.join(json.dumps(dict(type='request',**r))+'\n' for r in self.records))
     def grade(self,report=None):
         with patch.object(q,'count_request',side_effect=lambda c,m,b,p:b['_fixture_tokens']):
             return q.grade(self.root,None,None,self.report if report is None else report)
@@ -75,6 +80,13 @@ class Mixed(unittest.TestCase):
             tool.assert_called_once()
         for messages in [[],[{'role':'assistant','content':'x'}],[{'role':'user','content':'x'}]*2]:
             with self.assertRaises(ValueError):q.count_request(Path('/counter'),self.root,dict(messages=messages),self.root/'bad.json')
+
+    def test_log_reader_waits_for_complete_lines_and_correlates_admission(self):
+        path=self.root/'partial.log';record=dict(type='request',event='admitted',request_id='req-1')
+        path.write_text(json.dumps(record)+'\n'+json.dumps(record)[:20])
+        self.assertEqual(q.request_records(path),[record])
+        folder=self.paths[0];(folder/'admission.json').write_text('{"request_id":"wrong"}')
+        with self.assertRaises(ValueError):self.grade()
 
     def test_seed_replays_every_action_and_warmup(self):
         self.assertEqual(q.schedule(1,5),q.schedule(1,5));self.assertNotEqual(q.schedule(1,5),q.schedule(2,5))

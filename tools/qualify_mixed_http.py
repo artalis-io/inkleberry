@@ -63,12 +63,17 @@ def invariants(metrics):
             raise ValueError('Unexpected admitted job outcome: '+reason)
 
 
-def observations(path):
+def request_records(path):
     records=[]
-    for line in path.read_text().splitlines():
-        if not line.startswith('{'):continue
+    for line in path.read_text().splitlines(keepends=True):
+        if not line.endswith('\n') or not line.startswith('{'):continue
         value=json.loads(line)
         if value.get('type')=='request':records.append(value)
+    return records
+
+
+def observations(path):
+    records=request_records(path)
     final={}
     for value in records:
         if value['event'] not in ('finished','rejected'):continue
@@ -89,14 +94,23 @@ def grade(output,counter,model,report):
         raise ValueError('Incomplete resource telemetry')
     final=observations(output/'server.stderr.log');ids=set();queues=[];first_outputs=[]
     measured={a:0 for a in ACTIONS};latencies={};cancelled_queued=0
-    for record in final.values():
-        if record['event']=='finished' and not record['native_called'] and record['outcome'] in ('cancelled','disconnected'):
-            cancelled_queued+=1
     for episode in report['episodes']:
         action=episode['action'];before=episode['before'];after=episode['after'];invariants(after)
         delta=after['ifn_serving_jobs_total{outcome="cancelled"}']-before['ifn_serving_jobs_total{outcome="cancelled"}']
         required=2 if action=='queued_reset' else int(action in ('active_reset','decode_reset'))
         if delta!=required:raise ValueError('Wrong cancellation disposition/count')
+        injected=episode.get('cancelled',[])
+        if len(injected)!=required or sum(c['queued'] for c in injected)!=int(action=='queued_reset'):
+            raise ValueError('Missing cancellation identities')
+        for item in injected:
+            identity=json.loads((output/item['trace']/'admission.json').read_text())['request_id']
+            if identity in ids:raise ValueError('Reused cancellation identity')
+            ids.add(identity);native=final[identity]
+            if native['event']!='finished' or native['outcome'] not in ('cancelled','disconnected'):
+                raise ValueError('Wrong injected failure disposition')
+            if item['queued']:
+                if native['native_called']:raise ValueError('Queued cancellation executed native work')
+                cancelled_queued+=1
         rejected=after['ifn_http_errors_total{status="429"}']-before['ifn_http_errors_total{status="429"}']
         if rejected!=int(action=='long_short'):raise ValueError('Saturation was not isolated')
         labels=([('long-tool' if action=='long_short' else 'tool-result')] if action in ('long_short','tool_short') else [])+['queued-short','recovery']
@@ -117,6 +131,8 @@ def grade(output,counter,model,report):
                 baseline=report['baselines'][expected['answer']]
                 if dict(content=message['content'],usage=usage)!=baseline:raise ValueError('Clean baseline drift')
             identity=metadata['headers']['x-request-id']
+            if identity!=json.loads((folder/'admission.json').read_text())['request_id']:
+                raise ValueError('Admission/response identity mismatch')
             if identity in ids:raise ValueError('Reused HTTP identity')
             ids.add(identity);native=final[identity]
             if (native['outcome']!='completed' or not native['native_called'] or not native['response_complete'] or
@@ -141,7 +157,7 @@ def grade(output,counter,model,report):
     if not queues:raise ValueError('No queued work verified')
     return dict(passed=True,measured_actions=measured,queue_seconds=summary([x/1e9 for x in queues]),
                 latency_seconds={k:summary(v) for k,v in latencies.items()},
-                first_output_seconds=summary(first_outputs),responses_verified=len(ids),
+                first_output_seconds=summary(first_outputs),responses_verified=sum(len(e['responses']) for e in report['episodes']),
                 queued_cancellations_without_native=cancelled_queued)
 
 
@@ -152,9 +168,20 @@ class Workload:
     def submit(self,request,label):
         self.sequence+=1;folder=self.args.output/f'request-{self.sequence:04d}';folder.mkdir()
         tokens=count_request(self.args.counter,self.args.model,request,folder/'request.json')
+        previous={r['request_id'] for r in request_records(self.args.output/'server.stderr.log')}
         started=time.monotonic_ns();connection=self.client.open(request)
         item=dict(connection=connection,folder=folder,request=request,tokens=tokens,started=started,label=label)
-        self.pending.append(item);return item
+        self.pending.append(item)
+        deadline=time.monotonic()+5
+        while time.monotonic()<deadline:
+            current={r['request_id'] for r in request_records(self.args.output/'server.stderr.log')}-previous
+            if current:
+                if len(current)!=1:raise ValueError('Ambiguous owned request admission')
+                item['request_id']=current.pop()
+                (folder/'admission.json').write_text(json.dumps(dict(request_id=item['request_id'])))
+                return item
+            time.sleep(.005)
+        raise ValueError('Missing request admission observation')
 
     def finish(self,item,expected,queued=False):
         response=item['connection'].getresponse();headers={k.lower():v for k,v in response.getheaders()}
@@ -188,7 +215,7 @@ class Workload:
             if any(c.get('delta',{}).get('content') for c in value.get('choices',[])):return
 
     def episode(self,entry,long_messages,tool_history):
-        e=dict(entry,before=self.client.idle(),responses=[]);action=entry['action']
+        e=dict(entry,before=self.client.idle(),responses=[],cancelled=[]);action=entry['action']
         def finish(item,expected,queued=False):
             record,message=self.finish(item,expected,queued);e['responses'].append(record);return message
         short=Client.body('ALPHA',True)
@@ -211,9 +238,11 @@ class Workload:
             if action!='active_reset':self.visible(primary)
             if action=='queued_reset':
                 removed=self.submit(Client.body('BETA'),'injected-queued');self.queued();self.close(removed)
+                e['cancelled'].append(dict(trace=removed['folder'].name,queued=True))
                 self.client.wait(lambda m:m['ifn_serving_active_jobs']==1 and m['ifn_serving_queued_jobs']==0)
             survivor=self.submit(short,'queued-short');self.queued()
             self.close(primary)
+            e['cancelled'].append(dict(trace=primary['folder'].name,queued=False))
             if 'response' in primary:primary['response'].close()
             finish(survivor,dict(answer='ALPHA'),True)
         self.client.idle()
