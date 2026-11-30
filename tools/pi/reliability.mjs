@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
+import {abandonCancelledTurn} from './cancelled_turn.mjs';
 import {Budget,digest,auditHistory,verifyReplay,failureSignals} from './reliability_policy.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url));
@@ -34,11 +35,13 @@ modelRegistry.registerProvider('inkleberry',{baseUrl,api:'openai-completions',ap
   id:'inkling-mini',name:'Inkleberry Finn',reasoning:false,input:['text'],contextWindow:8192,maxTokens:1024,
   cost:{input:0,output:0,cacheRead:0,cacheWrite:0},
   compat:{supportsStore:false,supportsReasoningEffort:false,maxTokensField:'max_tokens'}}]});
+const cancelPolicy=process.env.IFN_PI_CANCEL_POLICY||'preserve';
+assert.ok(['preserve','abandon-no-tools'].includes(cancelPolicy),'unknown cancellation policy');
 const originalFetch=globalThis.fetch;
 let current,active;
 const report={kind:'pi-agent-reliability',format_version:1,passed:false,client_passed:false,pi_version:'0.73.1',
   node:process.version,dependencies:dependencyVersions,manifest_sha256:createHash('sha256').update(fs.readFileSync(path.join(here,'reliability_cases.json'))).digest('hex'),
-  context_tokens:8192,max_output_tokens:1024,profile:'ar',sampling:'unchanged provider defaults',
+  cancellation_policy:cancelPolicy,context_tokens:8192,max_output_tokens:1024,profile:'ar',sampling:'unchanged provider defaults',
   budgets:{requests_per_case:16,seconds_per_case:120,identical_results_without_file_progress:3},cases:[]};
 function log(name,value) {fs.appendFileSync(path.join(current.output,name+'.jsonl'),JSON.stringify(value)+'\n');}
 function persist() {fs.writeFileSync(path.join(output,'report.json'),JSON.stringify(report,null,2)+'\n');}
@@ -158,9 +161,21 @@ try {
         const cancelled=await quiesce();
         assert.ok(cancelled['ifn_serving_jobs_total{outcome="cancelled"}']>entry.before['ifn_serving_jobs_total{outcome="cancelled"}']);
         const count=session.state.messages.length,file=manager.getSessionFile();assert.ok(file);
-        session.dispose();active=null;session=await createSession(SessionManager.open(file));
-        assert.equal(session.state.messages.length,count,'reopen lost messages');
-        entry.cancelled_and_reopened=true;entry.retained_messages=count;
+        session.dispose();active=null;
+        if(cancelPolicy==='abandon-no-tools') {
+          assert.equal(current.previous.at(-1)?.role,'user');
+          const entries=structuredClone(manager.getEntries());
+          entry.abandoned_turn=abandonCancelledTurn(manager);
+          assert.equal(digest(manager.getEntries().slice(0,entries.length)),digest(entries),'audit entries changed');
+          // This is the one explicit client-side branch transition. Future
+          // requests still must replay all context before the abandoned user turn.
+          current.previous=current.previous.slice(0,-1);
+          log('history-branches',entry.abandoned_turn);
+        }
+        session=await createSession(SessionManager.open(file));
+        assert.equal(session.state.messages.length,cancelPolicy==='preserve'?count:count-2,'reopen context mismatch');
+        entry.cancelled_and_reopened=true;entry.retained_audit_messages=count;
+        entry.retained_context_messages=session.state.messages.length;
       }
       await session.prompt(spec.prompt+' Modify source files only; you may add source or test JavaScript files, but preserve existing tests and package.json.');finalAnswer(session);
       const results=current.results;

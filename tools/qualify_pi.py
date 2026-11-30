@@ -50,7 +50,11 @@ def main():
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--timeout', type=int)
     p.add_argument('--suite', choices=('smoke','reliability'), default='smoke')
+    p.add_argument('--cancel-policy', choices=('preserve','abandon-no-tools'), default='preserve',
+                   help='Explicit reliability client policy; preserve is the frozen baseline')
     a = p.parse_args()
+    if a.suite != 'reliability' and a.cancel_policy != 'preserve':
+        p.error('--cancel-policy is only supported by the reliability suite')
     if a.timeout is None:
         a.timeout=600 if a.suite=='reliability' else 300
     u = endpoint(a.base_url)
@@ -84,7 +88,7 @@ def main():
         TMPDIR=str(output/'tmp'), PI_OFFLINE='1', PI_TELEMETRY='0',
         IFN_PI_CLIENT_ROOT=str(client), IFN_PI_BASE_URL=a.base_url,
         IFN_PI_STATE=str(output/'state'), IFN_PI_WORKSPACE=str(output/'project'),
-        IFN_PI_KEY_FILE=str(output/'api-key'))
+        IFN_PI_KEY_FILE=str(output/'api-key'), IFN_PI_CANCEL_POLICY=a.cancel_policy)
     if a.suite=='reliability':
         npm=node.parent/'npm'
         preflight=subprocess.run(['/usr/bin/sandbox-exec','-f',str(profile),str(npm),'--version'],
@@ -95,6 +99,8 @@ def main():
     provenance = dict(client_version='0.73.1', node_sha256=hashlib.sha256(node.read_bytes()).hexdigest(),
         rg_sha256=hashlib.sha256(rg.read_bytes()).hexdigest(),
         script_sha256=hashlib.sha256(script.read_bytes()).hexdigest(),
+        cancellation_policy=a.cancel_policy,
+        cancelled_turn_sha256=hashlib.sha256((script.parent/'cancelled_turn.mjs').read_bytes()).hexdigest(),
         package_sha256=hashlib.sha256(package.read_bytes()).hexdigest())
     (output/'client.json').write_text(json.dumps(provenance, indent=2)+'\n')
     with (output/'client.log').open('x') as log:
