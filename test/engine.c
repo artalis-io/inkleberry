@@ -2,6 +2,7 @@
  * Control-flow/resource simulation only. Numerics require model-backed native qualification. */
 #include "mock_gpu.h"
 #include "engine_internal.h"
+#include <assert.h>
 #include "ifn_infer.h"
 #include "checked_prefill.h"
 #include <math.h>
@@ -119,10 +120,15 @@ void ifn_ar_forward(ifn_session *s, int32_t n, bool lm) {
     ifn_engine_local_forward_calls++;
 }
 
+static bool ifn_engine_local_prefill_fault;
+
 void ifn_ar_prefill(ifn_session *s, const int32_t *tokens, int32_t n) {
     (void)tokens;
     s->blas = &ifn_engine_local_marker;
-    s->position += n;
+    if (ifn_engine_local_prefill_fault)
+        s->status = IFN_GPU_ERROR;
+    else
+        s->position += n;
 }
 
 static int ifn_engine_local_session_copy(void *p, void *dst, const void *src, size_t n, int kind,
@@ -245,6 +251,25 @@ static void *ifn_engine_local_generate_thread(void *p) {
     return NULL;
 }
 
+typedef struct {
+    bool cancelled;
+    uint64_t seen, cancel_at;
+    unsigned calls;
+} ifn_engine_local_progress;
+
+static bool ifn_engine_local_progress_cancelled(void *context) {
+    return ((ifn_engine_local_progress *)context)->cancelled;
+}
+
+static void ifn_engine_local_progress_report(void *context, uint64_t tokens) {
+    ifn_engine_local_progress *p = context;
+    assert(tokens >= p->seen);
+    p->seen = tokens;
+    p->calls++;
+    if (p->cancel_at && tokens >= p->cancel_at)
+        p->cancelled = true;
+}
+
 static bool ifn_engine_local_request_cancelled(void *context) {
     return atomic_load_explicit((atomic_bool *)context, memory_order_acquire);
 }
@@ -303,6 +328,34 @@ int main(void) {
     IFN_MOCK_GPU_LOCAL_CHECK(ifn_session_create(w, &c, NULL, &s) == IFN_FORMAT && s);
     IFN_MOCK_GPU_LOCAL_CHECK(ifn_session_destroy(&s) == IFN_OK && !s && m.live == 1);
     w->views[0].type = view_type;
+    /* Cancel at an observed synchronized prompt boundary, not a wall-clock delay. */
+    IFN_MOCK_GPU_LOCAL_CHECK(ifn_session_create(w, &c, NULL, &s) == IFN_OK);
+    int32_t prompt_progress_tokens[80];
+    for (size_t i = 0; i < 80; i++)
+        prompt_progress_tokens[i] = 42;
+    ifn_engine_local_progress progress = {.cancel_at = 72};
+    ifn_run_control progress_control = {ifn_engine_local_progress_cancelled, &progress,
+                                        ifn_engine_local_progress_report};
+    ifn_decode_stats progress_stats;
+    IFN_MOCK_GPU_LOCAL_CHECK(ifn_session_generate_controlled(s, prompt_progress_tokens, 80, 8, NULL,
+                                                             NULL, NULL, &progress_stats,
+                                                             &progress_control) == IFN_CANCELLED);
+    IFN_MOCK_GPU_LOCAL_CHECK(progress.seen == 72 && progress.calls == 2 &&
+                             !progress_stats.generation.generated_tokens);
+    progress = (ifn_engine_local_progress){0};
+    IFN_MOCK_GPU_LOCAL_CHECK(ifn_session_generate_controlled(s, prompt_progress_tokens, 80, 8, NULL,
+                                                             NULL, NULL, &progress_stats,
+                                                             &progress_control) == IFN_OK);
+    IFN_MOCK_GPU_LOCAL_CHECK(progress.seen == 80 && progress.calls == 3);
+    /* A failed synchronized chunk must not publish successful progress. */
+    progress = (ifn_engine_local_progress){0};
+    ifn_engine_local_prefill_fault = true;
+    IFN_MOCK_GPU_LOCAL_CHECK(ifn_session_generate_controlled(s, prompt_progress_tokens, 80, 8, NULL,
+                                                             NULL, NULL, &progress_stats,
+                                                             &progress_control) == IFN_GPU_ERROR);
+    IFN_MOCK_GPU_LOCAL_CHECK(progress.seen == 0 && progress.calls == 1);
+    ifn_engine_local_prefill_fault = false;
+    IFN_MOCK_GPU_LOCAL_CHECK(ifn_session_destroy(&s) == IFN_OK);
     for (unsigned format = 0; format < 3; format++) {
         c.kv_format = format;
         IFN_MOCK_GPU_LOCAL_CHECK(ifn_session_create(w, &c, NULL, &s) == IFN_OK && s);
@@ -323,7 +376,7 @@ int main(void) {
         ifn_generate_stats stats;
         atomic_bool request_cancel;
         atomic_init(&request_cancel, true);
-        ifn_run_control control = {ifn_engine_local_request_cancelled, &request_cancel};
+        ifn_run_control control = {ifn_engine_local_request_cancelled, &request_cancel, NULL};
         ifn_decode_stats controlled_stats;
         size_t before_controlled = ifn_engine_local_forward_calls;
         IFN_MOCK_GPU_LOCAL_CHECK(
@@ -410,7 +463,7 @@ int main(void) {
     IFN_MOCK_GPU_LOCAL_CHECK(ifn_session_create(w, &c, NULL, &s) == IFN_OK);
     atomic_bool pre_cancel;
     atomic_init(&pre_cancel, true);
-    ifn_run_control pre_control = {ifn_engine_local_request_cancelled, &pre_cancel};
+    ifn_run_control pre_control = {ifn_engine_local_request_cancelled, &pre_cancel, NULL};
     ifn_decode_stats pre_stats;
     int32_t pre_tokens[2] = {1, 2};
     m.fail_op = IFN_MOCK_GPU_LOCAL_ENTER;
