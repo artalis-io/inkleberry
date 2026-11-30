@@ -70,3 +70,6 @@ Any wrong answer, ordinary request error, incomplete stream, usage mismatch,
 telemetry error or failed recovery makes qualification fail. Successful cache
 allocation alone never establishes context support. CPU oracle tests prove the
 acceptance machinery and budget boundaries, not long-context model quality.
+
+Executed hardware results, caveats and exact commands are recorded in the
+[30 November qualification](validation/serving-context-2026-11-30.md).

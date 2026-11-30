@@ -1,0 +1,161 @@
+{
+  "format_version": 1,
+  "passed": true,
+  "source_revision": "67e3035829ad8f6b84cff5e967ec67d6795633f8",
+  "binary_build_source": "e7f263f98ff3fecd0f7b08633e28305088c62f02",
+  "runtime_source_unchanged_after_binary_build": true,
+  "device": "RTX PRO 6000 Blackwell Max-Q",
+  "cuda_arch": "sm_120a",
+  "cuda_toolkit": "13.5.37",
+  "driver": "620.70.10",
+  "artifacts": {
+    "/data/scratch/ifn-context-20261130/source/.build/inkleberry-serve": "65ea10b35d8fc52f4aef18bd2cae5b9a8d483c9ec2a0cb33ab7f79900b0e5c76",
+    "/data/scratch/ifn-context-20261130/source/libinkleberry_backend.so.1": "aaa9131e0befd203fe576ac44cdfca6085922f59fd7f15e955adc4e4a0df9115",
+    "/data/scratch/ifn-context-20261130/source/.build/context-tokens": "5dc4d7579d3ca0c011571b96a636659bc6607c0f97aab22d7e52f8d78480964a",
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0/tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0/model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1"
+  },
+  "context_tokens": 65536,
+  "profile": "ar",
+  "retrieval": [
+    {
+      "target_tokens": 512,
+      "prompt_tokens": [
+        517
+      ],
+      "passed": 15,
+      "requests": 15,
+      "stream_requests": 6,
+      "median_visible_ms": 71.2460685
+    },
+    {
+      "target_tokens": 2048,
+      "prompt_tokens": [
+        2041
+      ],
+      "passed": 15,
+      "requests": 15,
+      "stream_requests": 6,
+      "median_visible_ms": 190.885532
+    },
+    {
+      "target_tokens": 8192,
+      "prompt_tokens": [
+        8191
+      ],
+      "passed": 15,
+      "requests": 15,
+      "stream_requests": 6,
+      "median_visible_ms": 780.1028065
+    },
+    {
+      "target_tokens": 16384,
+      "prompt_tokens": [
+        16387
+      ],
+      "passed": 15,
+      "requests": 15,
+      "stream_requests": 6,
+      "median_visible_ms": 1606.2452125
+    },
+    {
+      "target_tokens": 32768,
+      "prompt_tokens": [
+        32761
+      ],
+      "passed": 15,
+      "requests": 15,
+      "stream_requests": 6,
+      "median_visible_ms": 3449.6620385
+    }
+  ],
+  "exact_boundary": {
+    "prompt_tokens": 20,
+    "reserved_output_tokens": 65516,
+    "passed": true
+  },
+  "rejected": [
+    {
+      "stream": false,
+      "max_tokens": 65517,
+      "status": 400
+    },
+    {
+      "stream": false,
+      "max_tokens": 65536,
+      "status": 400
+    },
+    {
+      "stream": false,
+      "max_tokens": 18446744073709551615,
+      "status": 400
+    },
+    {
+      "stream": true,
+      "max_tokens": 65517,
+      "status": 400
+    },
+    {
+      "stream": true,
+      "max_tokens": 65536,
+      "status": 400
+    },
+    {
+      "stream": true,
+      "max_tokens": 18446744073709551615,
+      "status": 400
+    }
+  ],
+  "rejection_native_runs": 0,
+  "cancellation": {
+    "passed": true,
+    "native_phase": "unobserved"
+  },
+  "recovery": {
+    "request_id": "req-e3543785b0942537c09bde15cb5ee58d-85",
+    "stream": true,
+    "usage": {
+      "prompt_tokens": 20,
+      "completion_tokens": 3,
+      "total_tokens": 23
+    },
+    "elapsed_ns": 34445752,
+    "first_visible_ns": 21660604
+  },
+  "exit_status": 0,
+  "lifecycle": {
+    "final_records": 85,
+    "cleanup_complete": 85,
+    "duplicate_final_records": 0,
+    "context_rejections": 6
+  },
+  "resources": {
+    "sample_count": 207,
+    "interval_seconds": 0.5,
+    "max_observed_vram_mib": 17184,
+    "max_observed_rss_mib": 578.1796875
+  },
+  "receipts": {
+    "manifest.json": "9d2e22c7fce5926707fa387862e212f3830dd94d4d245f60103c211085201598",
+    "summary.json": "a342881ee35fa8b50731daee9845db70b143e16d39469e08e7e6e15d5fb13d03",
+    "server.stderr.log": "3bf980ffb66e20e12533afa67b2e33a522bda6a079c1776b18db15bb0f07d641"
+  },
+  "checks": {
+    "http_tests": 40,
+    "qualification_oracle_tests": 7,
+    "host_install": true,
+    "asan_ubsan": true,
+    "linux_tsan": true,
+    "fuzz": true,
+    "release_extraction": true,
+    "architecture_audits": true
+  },
+  "limits": [
+    "Ordinary text AR adapter only; no long-context tool/agent qualification.",
+    "65536 is allocated session capacity, not demonstrated prompt-length quality.",
+    "Native cancellation phase cannot be established through this HTTP test.",
+    "Six streaming samples per size across three positions; this is a mixed retrieval workload, not sustained decode throughput.",
+    "Device memory is sampled, not a guaranteed peak; no separate prefill/decode timing was exposed.",
+    "GB10 and Ampere were not run."
+  ]
+}
