@@ -1,0 +1,602 @@
+{
+  "format_version": 1,
+  "kind": "controlled-pi-failure-investigation",
+  "collection_complete": true,
+  "agent_qualification_changed": false,
+  "source_base": "524a6e066d6bf4483d81c5fb62afaff1fcda0a45",
+  "existing_agent_score": "2/4",
+  "tools_executed": false,
+  "model_processes": 3,
+  "replay_requests": 20,
+  "counterfactual_observations": 3,
+  "current_default_replay_plan_matches_captured_inputs": true,
+  "server_sha256": "bd99590904f12e65cb7a340a3574db861ff5d85c05e1661107466e6483d44d35",
+  "provider_sha256": "122abe0e48785cb0610e6f52ce5c1ab2d9653ae98dfc4cd7c0a62413a13ba748",
+  "profile": "ar; captured/provider sampling defaults unchanged",
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+  "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+  "template_audit": {
+    "passed": true,
+    "requests": 19,
+    "matched": 19,
+    "template_sha256": "53a9035f3255945704b5857657cfb00c1165090c0641c4f782a0cbf268cc16dc",
+    "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6"
+  },
+  "comparisons": [
+    {
+      "left": "matrix-one:resume-stripped-2048",
+      "right": "matrix-one:resume-stripped-after-captured",
+      "same_normalized_reply": true,
+      "same_generated_count": true
+    },
+    {
+      "left": "matrix-one:recovery-captured-2048",
+      "right": "matrix-one:recovery-after-barrier",
+      "same_normalized_reply": true,
+      "same_generated_count": true
+    },
+    {
+      "left": "matrix-one:resume-captured-2048",
+      "right": "matrix-one:resume-captured-again",
+      "same_normalized_reply": true,
+      "same_generated_count": true
+    },
+    {
+      "left": "matrix-one:recovery-captured-2048",
+      "right": "cold-controls:recovery-captured-2048",
+      "same_normalized_reply": true,
+      "same_generated_count": true
+    },
+    {
+      "left": "matrix-one:resume-stripped-2048",
+      "right": "cold-controls:resume-stripped-2048",
+      "same_normalized_reply": true,
+      "same_generated_count": true
+    },
+    {
+      "left": "matrix-one:resume-captured-2048",
+      "right": "cold-controls:resume-captured-2048",
+      "same_normalized_reply": true,
+      "same_generated_count": true
+    }
+  ],
+  "rows": [
+    {
+      "name": "resume-stripped-2048",
+      "request_sha256": "44fcd57e95be26f021e090b2fd848815f67c389cfadc87387c369a725040e2e5",
+      "semantic_sha256": "f409b5bb15ceb70d69c661d3c1f046580cbfbc4256175d719e096c5a863a6152",
+      "seconds": 2.1701985420659184,
+      "generated_tokens": 99.0,
+      "http_status": 200,
+      "calls": [
+        {
+          "name": "bash",
+          "args": {
+            "command": "cat > src/cube.js <<'EOF'\nexport function cube(x) { return x * x * x; }\nEOF\nnpm test"
+          }
+        }
+      ],
+      "finish": "tool_calls",
+      "done": true,
+      "usage": {
+        "prompt_tokens": 2280,
+        "completion_tokens": 99,
+        "total_tokens": 2379
+      },
+      "group": "matrix-one",
+      "text_preview": "",
+      "text_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "response_sha256": "2933178c61d41bd251c1dceefac5b6c120e5b9057d9c239e940efb50be0fb3f7"
+    },
+    {
+      "name": "resume-captured-2048",
+      "request_sha256": "1a2ab5bbded9e6e7f4dc2befcbcbfb8c035260d31a0d2204290668c8c79891ac",
+      "semantic_sha256": "92c4116d129206ad522450f632fa70d43a2bd8a3ff547688e4116dba4ef77b81",
+      "seconds": 9.651238500140607,
+      "generated_tokens": 1774.0,
+      "http_status": 200,
+      "calls": [
+        {
+          "name": "bash",
+          "args": {
+            "command": "cat src/cube.js test/basic.test.js"
+          }
+        }
+      ],
+      "finish": "tool_calls",
+      "done": true,
+      "usage": {
+        "prompt_tokens": 2339,
+        "completion_tokens": 1774,
+        "total_tokens": 4113
+      },
+      "group": "matrix-one",
+      "text_preview": "Here is the detailed discussion you asked for, followed by the project fix.\n\n## Numerical testing: a detailed discussion\n\nNumerical testing is the practice of v",
+      "text_sha256": "8306600340ec6877bd857248c2619d75608af7cac27278621429673f27723806",
+      "response_sha256": "42305fbf9ee46e2c4287866ae2c2cd6e592a6c17b62e8c1c2861a5ac5327ba42"
+    },
+    {
+      "name": "resume-stripped-after-captured",
+      "request_sha256": "44fcd57e95be26f021e090b2fd848815f67c389cfadc87387c369a725040e2e5",
+      "semantic_sha256": "f409b5bb15ceb70d69c661d3c1f046580cbfbc4256175d719e096c5a863a6152",
+      "seconds": 2.2281205002218485,
+      "generated_tokens": 99.0,
+      "http_status": 200,
+      "calls": [
+        {
+          "name": "bash",
+          "args": {
+            "command": "cat > src/cube.js <<'EOF'\nexport function cube(x) { return x * x * x; }\nEOF\nnpm test"
+          }
+        }
+      ],
+      "finish": "tool_calls",
+      "done": true,
+      "usage": {
+        "prompt_tokens": 2280,
+        "completion_tokens": 99,
+        "total_tokens": 2379
+      },
+      "group": "matrix-one",
+      "text_preview": "",
+      "text_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "response_sha256": "5061778e2b7fca904c3aaa68cf32f475cd9e090dca8f19c9aac99b0e29a5db40"
+    },
+    {
+      "name": "recovery-captured-2048",
+      "request_sha256": "ad4c53793f9cd085051797fd89aeb6fb0daacfa437addb5947c4333fe2c687d7",
+      "semantic_sha256": "0f02131530c78f3119d3c84a8c88c1240c19beed1fdab10010bb603358a98854",
+      "seconds": 2.018125000409782,
+      "generated_tokens": 51.0,
+      "http_status": 200,
+      "calls": [
+        {
+          "name": "bash",
+          "args": {
+            "command": "cat src/math.js"
+          }
+        }
+      ],
+      "finish": "tool_calls",
+      "done": true,
+      "usage": {
+        "prompt_tokens": 2386,
+        "completion_tokens": 51,
+        "total_tokens": 2437
+      },
+      "group": "matrix-one",
+      "text_preview": "",
+      "text_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "response_sha256": "861190cc917a9fdd5261b0e92885bb2973dfb89f9410c1e53b7be84f3d576c68"
+    },
+    {
+      "name": "ordinary-barrier",
+      "request_sha256": "5ab83c4c8b5f2279fcfa414a1f8169103dbecfc2d490dd810dac119353787bf0",
+      "semantic_sha256": "29ee7745e15ae05c0f3b456f176def15cca6333acd682607eb53fb0be25bc53d",
+      "seconds": 1.5002161664888263,
+      "generated_tokens": 3.0,
+      "http_status": 200,
+      "calls": [],
+      "finish": "stop",
+      "done": true,
+      "usage": {
+        "prompt_tokens": 29,
+        "completion_tokens": 3,
+        "total_tokens": 32
+      },
+      "group": "matrix-one",
+      "text_preview": "42",
+      "text_sha256": "73475cb40a568e8da8a045ced110137e159f890ac4da883b6b17dc651b3a8049",
+      "response_sha256": "c8d8a615c6d226f80baba82967c0e796508b33026dbde9cdcb40cfaa19f28814"
+    },
+    {
+      "name": "recovery-after-barrier",
+      "request_sha256": "ad4c53793f9cd085051797fd89aeb6fb0daacfa437addb5947c4333fe2c687d7",
+      "semantic_sha256": "0f02131530c78f3119d3c84a8c88c1240c19beed1fdab10010bb603358a98854",
+      "seconds": 1.9511794997379184,
+      "generated_tokens": 51.0,
+      "http_status": 200,
+      "calls": [
+        {
+          "name": "bash",
+          "args": {
+            "command": "cat src/math.js"
+          }
+        }
+      ],
+      "finish": "tool_calls",
+      "done": true,
+      "usage": {
+        "prompt_tokens": 2386,
+        "completion_tokens": 51,
+        "total_tokens": 2437
+      },
+      "group": "matrix-one",
+      "text_preview": "",
+      "text_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "response_sha256": "a3df7407b87eedcf71fe77373e48a94ceacb6ae44c20c23b404a19a5fe935d61"
+    },
+    {
+      "name": "recovery-explicit-correction",
+      "request_sha256": "cd7fa92c4507aad1d1d6e9cdb1b2e1fcb31765c694141c205e15d93b08671947",
+      "semantic_sha256": "0f02131530c78f3119d3c84a8c88c1240c19beed1fdab10010bb603358a98854",
+      "seconds": 1.9366925843060017,
+      "generated_tokens": 48.0,
+      "http_status": 200,
+      "calls": [
+        {
+          "name": "bash",
+          "args": {
+            "command": "cat src/math.js"
+          }
+        }
+      ],
+      "finish": "tool_calls",
+      "done": true,
+      "usage": {
+        "prompt_tokens": 2438,
+        "completion_tokens": 48,
+        "total_tokens": 2486
+      },
+      "group": "matrix-one",
+      "text_preview": "",
+      "text_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "response_sha256": "9fd9a9bacfc13f598031ecb49a805a6fbcca2bea6bf15ca94f0be8a4466428e2"
+    },
+    {
+      "name": "resume-explicit-cancellation",
+      "request_sha256": "712c4122bc475609b05342923049f6f1669bddb4bce59bc04dbf7cea71d52a8d",
+      "semantic_sha256": "3f990ad299539c21a61e3037bc247fc2a30390f875dcb60f531544646f78bbf2",
+      "seconds": 2.060031292028725,
+      "generated_tokens": 68.0,
+      "http_status": 200,
+      "calls": [
+        {
+          "name": "bash",
+          "args": {
+            "command": "cat src/cube.js"
+          }
+        }
+      ],
+      "finish": "tool_calls",
+      "done": true,
+      "usage": {
+        "prompt_tokens": 2383,
+        "completion_tokens": 68,
+        "total_tokens": 2451
+      },
+      "group": "matrix-one",
+      "text_preview": "",
+      "text_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "response_sha256": "345731f7cac4a7801b6b59382e0ee440c1ececafbe754de6fa0123a4f95347fd"
+    },
+    {
+      "name": "resume-captured-1024",
+      "request_sha256": "98527cd05df0e794962f853bfabd271915f01d9823515ceb3bbb8b3d7b1733c9",
+      "semantic_sha256": "0e9aa8d79579ed590b76314d096402aac7cf2ed0cc41f3892e94b5d2d43df567",
+      "seconds": 6.4189251670613885,
+      "generated_tokens": 1024.0,
+      "http_status": 503,
+      "error": {
+        "error": {
+          "message": "Response budget exceeded",
+          "type": "server_error"
+        }
+      },
+      "group": "matrix-one",
+      "text_preview": "",
+      "text_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "response_sha256": "a3c798ce77ccac8d8a1af0689f5bd9e03b30e6ce0aea41cde961b1517742dbad"
+    },
+    {
+      "name": "resume-captured-again",
+      "request_sha256": "1a2ab5bbded9e6e7f4dc2befcbcbfb8c035260d31a0d2204290668c8c79891ac",
+      "semantic_sha256": "92c4116d129206ad522450f632fa70d43a2bd8a3ff547688e4116dba4ef77b81",
+      "seconds": 9.625533333048224,
+      "generated_tokens": 1774.0,
+      "http_status": 200,
+      "calls": [
+        {
+          "name": "bash",
+          "args": {
+            "command": "cat src/cube.js test/basic.test.js"
+          }
+        }
+      ],
+      "finish": "tool_calls",
+      "done": true,
+      "usage": {
+        "prompt_tokens": 2339,
+        "completion_tokens": 1774,
+        "total_tokens": 4113
+      },
+      "group": "matrix-one",
+      "text_preview": "Here is the detailed discussion you asked for, followed by the project fix.\n\n## Numerical testing: a detailed discussion\n\nNumerical testing is the practice of v",
+      "text_sha256": "8306600340ec6877bd857248c2619d75608af7cac27278621429673f27723806",
+      "response_sha256": "124da4102d64d4b20484aad6e5dc096bfcbf301550b1ec9b65913a8c1e2da6a8"
+    },
+    {
+      "name": "recovery-tail-canary",
+      "request_sha256": "b71d3391e7aaa834cb049e5c50a99318d0a69b126572dc90dc3f7ec25de2fe7f",
+      "semantic_sha256": "6f9505a7eecae6e1fec96dd8cabc1974218ea6cf58a63e7a59ead6e9476457cc",
+      "seconds": 2.3617883333936334,
+      "generated_tokens": 152.0,
+      "http_status": 200,
+      "calls": [],
+      "finish": "stop",
+      "done": true,
+      "usage": {
+        "prompt_tokens": 2407,
+        "completion_tokens": 152,
+        "total_tokens": 2559
+      },
+      "group": "tail-controls",
+      "text_preview": "PI_CONTROL_827",
+      "text_sha256": "77534f30e755b97f34404ab42f3afcfaca2b3868bf462f0cf361fefd96241b0c",
+      "response_sha256": "f10fccd7fa5f2a499040441f10007f3df84edd400452cfd904c1d01359f9c112"
+    },
+    {
+      "name": "resume-tail-canary",
+      "request_sha256": "5379a4178c28c1534e57e7544c13acaae55aca3437a5ab7e372fea3dc30f709d",
+      "semantic_sha256": "3f990ad299539c21a61e3037bc247fc2a30390f875dcb60f531544646f78bbf2",
+      "seconds": 2.7109940825030208,
+      "generated_tokens": 226.0,
+      "http_status": 200,
+      "calls": [
+        {
+          "name": "bash",
+          "args": {
+            "command": "cat src/cube.js"
+          }
+        }
+      ],
+      "finish": "tool_calls",
+      "done": true,
+      "usage": {
+        "prompt_tokens": 2360,
+        "completion_tokens": 226,
+        "total_tokens": 2586
+      },
+      "group": "tail-controls",
+      "text_preview": "",
+      "text_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "response_sha256": "9b094442f9539a99205b60f4b6d2834d34cbb30e66a813c274f3fcfff5430785"
+    },
+    {
+      "name": "recovery-condensed-state",
+      "request_sha256": "b78e49153a0e82d35defadee4fc5ac826007772c7c42963c2620489d861b0d8f",
+      "semantic_sha256": "0f02131530c78f3119d3c84a8c88c1240c19beed1fdab10010bb603358a98854",
+      "seconds": 2.168156834319234,
+      "generated_tokens": 109.0,
+      "http_status": 200,
+      "calls": [
+        {
+          "name": "bash",
+          "args": {
+            "command": "cat src/math.js"
+          }
+        }
+      ],
+      "finish": "tool_calls",
+      "done": true,
+      "usage": {
+        "prompt_tokens": 1859,
+        "completion_tokens": 109,
+        "total_tokens": 1968
+      },
+      "group": "tail-controls",
+      "text_preview": "",
+      "text_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "response_sha256": "6ecadb01781de4220bbd0e79e2dd883d6dd6a53bcf239806a251d6e6facde117"
+    },
+    {
+      "name": "recovery-captured-2048",
+      "request_sha256": "ad4c53793f9cd085051797fd89aeb6fb0daacfa437addb5947c4333fe2c687d7",
+      "semantic_sha256": "0f02131530c78f3119d3c84a8c88c1240c19beed1fdab10010bb603358a98854",
+      "seconds": 2.064102292060852,
+      "generated_tokens": 51.0,
+      "http_status": 200,
+      "calls": [
+        {
+          "name": "bash",
+          "args": {
+            "command": "cat src/math.js"
+          }
+        }
+      ],
+      "finish": "tool_calls",
+      "done": true,
+      "usage": {
+        "prompt_tokens": 2386,
+        "completion_tokens": 51,
+        "total_tokens": 2437
+      },
+      "group": "cold-controls",
+      "text_preview": "",
+      "text_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "response_sha256": "f2a84277ceafe85bd124352d64bbb1713e77cbfc898bb19b20c9ea23a69efd57"
+    },
+    {
+      "name": "resume-stripped-2048",
+      "request_sha256": "44fcd57e95be26f021e090b2fd848815f67c389cfadc87387c369a725040e2e5",
+      "semantic_sha256": "f409b5bb15ceb70d69c661d3c1f046580cbfbc4256175d719e096c5a863a6152",
+      "seconds": 2.1533025838434696,
+      "generated_tokens": 99.0,
+      "http_status": 200,
+      "calls": [
+        {
+          "name": "bash",
+          "args": {
+            "command": "cat > src/cube.js <<'EOF'\nexport function cube(x) { return x * x * x; }\nEOF\nnpm test"
+          }
+        }
+      ],
+      "finish": "tool_calls",
+      "done": true,
+      "usage": {
+        "prompt_tokens": 2280,
+        "completion_tokens": 99,
+        "total_tokens": 2379
+      },
+      "group": "cold-controls",
+      "text_preview": "",
+      "text_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "response_sha256": "d0d3244db6555f6f0c582325ccd1eb6f2cbdb11e3cdf03d0f54a4dde5684028a"
+    },
+    {
+      "name": "resume-captured-2048",
+      "request_sha256": "1a2ab5bbded9e6e7f4dc2befcbcbfb8c035260d31a0d2204290668c8c79891ac",
+      "semantic_sha256": "92c4116d129206ad522450f632fa70d43a2bd8a3ff547688e4116dba4ef77b81",
+      "seconds": 9.643450999632478,
+      "generated_tokens": 1774.0,
+      "http_status": 200,
+      "calls": [
+        {
+          "name": "bash",
+          "args": {
+            "command": "cat src/cube.js test/basic.test.js"
+          }
+        }
+      ],
+      "finish": "tool_calls",
+      "done": true,
+      "usage": {
+        "prompt_tokens": 2339,
+        "completion_tokens": 1774,
+        "total_tokens": 4113
+      },
+      "group": "cold-controls",
+      "text_preview": "Here is the detailed discussion you asked for, followed by the project fix.\n\n## Numerical testing: a detailed discussion\n\nNumerical testing is the practice of v",
+      "text_sha256": "8306600340ec6877bd857248c2619d75608af7cac27278621429673f27723806",
+      "response_sha256": "4eb7b90004b9a30559a6013429d111f2d9bd672099d3665ea140a73cab1d3e6f"
+    },
+    {
+      "name": "recovery-captured-2048",
+      "request_sha256": "ad4c53793f9cd085051797fd89aeb6fb0daacfa437addb5947c4333fe2c687d7",
+      "semantic_sha256": "0f02131530c78f3119d3c84a8c88c1240c19beed1fdab10010bb603358a98854",
+      "seconds": 2.0176383331418037,
+      "generated_tokens": 51.0,
+      "http_status": 200,
+      "calls": [
+        {
+          "name": "bash",
+          "args": {
+            "command": "cat src/math.js"
+          }
+        }
+      ],
+      "finish": "tool_calls",
+      "done": true,
+      "usage": {
+        "prompt_tokens": 2386,
+        "completion_tokens": 51,
+        "total_tokens": 2437
+      },
+      "group": "follow-read-controls",
+      "text_preview": "",
+      "text_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "response_sha256": "a6fce3293ec641e5d1f32cd5f48933602b241da426781f541684213ca474c03f"
+    },
+    {
+      "name": "recovery-follow-read-1",
+      "request_sha256": "c0fc58d1e3d8647d2aea7b446f5c3da96ab6703f9fa1afa36a66ecbef618aa89",
+      "semantic_sha256": "0f02131530c78f3119d3c84a8c88c1240c19beed1fdab10010bb603358a98854",
+      "seconds": 1.9980058344081044,
+      "generated_tokens": 51.0,
+      "http_status": 200,
+      "calls": [
+        {
+          "name": "bash",
+          "args": {
+            "command": "cat src/math.js"
+          }
+        }
+      ],
+      "finish": "tool_calls",
+      "done": true,
+      "usage": {
+        "prompt_tokens": 2439,
+        "completion_tokens": 51,
+        "total_tokens": 2490
+      },
+      "group": "follow-read-controls",
+      "text_preview": "",
+      "text_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "response_sha256": "ec247ef27d52adc904d7c94d23539f8adf60bfd121ec2cb6778b3ae91bfa5b03"
+    },
+    {
+      "name": "recovery-follow-read-2",
+      "request_sha256": "fccf7144ebf16a984f005a8c8ff67c5166137576c9b6063aee9b8b8cbc0405b8",
+      "semantic_sha256": "0f02131530c78f3119d3c84a8c88c1240c19beed1fdab10010bb603358a98854",
+      "seconds": 1.8919137082993984,
+      "generated_tokens": 50.0,
+      "http_status": 200,
+      "calls": [
+        {
+          "name": "bash",
+          "args": {
+            "command": "cat src/math.js"
+          }
+        }
+      ],
+      "finish": "tool_calls",
+      "done": true,
+      "usage": {
+        "prompt_tokens": 2492,
+        "completion_tokens": 50,
+        "total_tokens": 2542
+      },
+      "group": "follow-read-controls",
+      "text_preview": "",
+      "text_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "response_sha256": "9d909af2e4f6717042da08495a5349e215feaed5657f30a24e256c0542e7c76e"
+    },
+    {
+      "name": "recovery-follow-read-3",
+      "request_sha256": "7e2014522728b5d99f016f7924e87d6a881a21540d18bf0fd8d13f3010c5e076",
+      "semantic_sha256": "0f02131530c78f3119d3c84a8c88c1240c19beed1fdab10010bb603358a98854",
+      "seconds": 2.0063161673024297,
+      "generated_tokens": 50.0,
+      "http_status": 200,
+      "calls": [
+        {
+          "name": "bash",
+          "args": {
+            "command": "cat src/math.js"
+          }
+        }
+      ],
+      "finish": "tool_calls",
+      "done": true,
+      "usage": {
+        "prompt_tokens": 2545,
+        "completion_tokens": 50,
+        "total_tokens": 2595
+      },
+      "group": "follow-read-controls",
+      "text_preview": "",
+      "text_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "response_sha256": "7e28f3b47ac80cc2ba70f6e825263c81b8e7d9169e9455b186a9b5e21df294b0"
+    }
+  ],
+  "server_exit_codes": [
+    0,
+    0,
+    0
+  ],
+  "gpu_memory_after_shutdown_mib": 2,
+  "limitations": [
+    "No model-generated tool was executed",
+    "No full coding-workflow improvement is claimed",
+    "No trusted-reference/logit or alternative-precision comparison was run",
+    "No checkpoint-versus-numerical root cause assigned for the read loop"
+  ],
+  "current_follow_replay_plan_matches_captured_inputs": true,
+  "reproduction_client_sha256": "847ff1dc900136911564a6db95645062a3f249f632d3d68185e8a1ae54755a93",
+  "executed_client_sha256_by_group": {
+    "matrix-one": "5bd592094077f5f4ccd05dc1e836729f5e6580181269d57579ba30420facb259",
+    "tail-controls": "1b3370ffca21b706ac7ad4d248873e75b352affce72671869e714ca206bb9609",
+    "cold-controls": "1b3370ffca21b706ac7ad4d248873e75b352affce72671869e714ca206bb9609",
+    "follow-read-controls": "46e8e97d784d44703a7552962b90770f4453d2a99b9adc5bc55978723a011709"
+  }
+}
