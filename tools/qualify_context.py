@@ -142,6 +142,7 @@ def campaign(args):
     (args.output/'manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
     report = dict(passed=False, runs=[], samples=[], failures=[], server_loads=1)
     process = None
+    completed = False
     stop = threading.Event()
     sampler = None
     drain = None
@@ -193,7 +194,8 @@ def campaign(args):
                             record.update(passed=False, failure=str(error))
                             report['failures'].append(str(error))
                         after = client.idle()
-                        record['decode_seconds'] = after['ifn_serving_decode_seconds_total']-before['ifn_serving_decode_seconds_total']
+                        decode = after['ifn_serving_decode_seconds_total']-before['ifn_serving_decode_seconds_total']
+                        record['decode_seconds'] = decode if decode > 0 else None
                         report['runs'].append(record)
                         (args.output/'progress.json').write_text(json.dumps(report, indent=2)+'\n')
             text = 'Return only 4.'
@@ -228,13 +230,19 @@ def campaign(args):
                 raise ValueError('Large-context request did not retire as cancelled')
             report['cancellation'] = dict(native_phase='unobserved', metrics=m)
             report['recovery'] = generate(client, warm, count(args, warm), '4', True)
+            # Stop telemetry while its owned process still exists. Hash verification
+            # after exit can take seconds; that must not look like a lost worker.
+            stop.set()
+            sampler.join(timeout=20)
+            if sampler.is_alive():
+                raise ValueError('Telemetry thread did not stop before shutdown')
             process.send_signal(signal.SIGTERM)
             if process.wait(timeout=40) != 0:
                 raise ValueError('Server shutdown failed')
             for path, identity in artifacts.items():
                 if digest(Path(path)) != identity:
                     raise ValueError('Qualification input changed')
-            report['passed'] = not report['failures']
+            completed = True
     except BaseException as error:
         report['failures'].append(str(error))
         raise
@@ -242,6 +250,8 @@ def campaign(args):
         stop.set()
         if sampler:
             sampler.join(timeout=20)
+            if sampler.is_alive():
+                report['failures'].append('Telemetry thread did not stop')
         if process and process.poll() is None:
             process.terminate()
             try:
@@ -253,6 +263,7 @@ def campaign(args):
         if process and process.stdout:
             process.stdout.close()
         report['exit_status'] = None if process is None else process.returncode
+        report['passed'] = completed and not report['failures'] and report['exit_status'] == 0
         for target in args.targets:
             for position in [.1,.5,.9]:
                 for stream in [False,True]:

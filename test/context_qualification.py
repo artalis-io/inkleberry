@@ -3,10 +3,12 @@
 import json
 from pathlib import Path
 import sys
+import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from qualify_context import calibrated, listening_port, prompt, validate_response
+from qualify_context import calibrated, listening_port, main, prompt, validate_response
 
 
 class ContextAcceptance(unittest.TestCase):
@@ -21,6 +23,22 @@ class ContextAcceptance(unittest.TestCase):
 
     def check(self, frames, streaming=False, status=200):
         return validate_response(status,{'x-request-id':'req-test-1'},frames,streaming,512,'cobalt-river-4371')
+
+    def test_guard_failure_leaves_failed_receipt_and_never_overwrites(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            artifact=root/'artifact';artifact.write_text('fixture-not-executed')
+            output=root/'receipt'
+            argv=['qualify_context','--server',str(artifact),'--provider',str(artifact),
+                  '--counter',str(artifact),'--model',str(root),'--output',str(output),
+                  '--source-revision','0'*40,'--gpu','GPU-not-executed']
+            with patch.object(sys,'argv',argv),patch('qualify_context.run',return_value=SimpleNamespace(returncode=3)) as run:
+                with self.assertRaises(SystemExit) as error:main()
+                self.assertEqual(error.exception.code,3);self.assertEqual(run.call_count,1)
+            self.assertFalse(json.loads((output/'summary.json').read_text())['passed'])
+            with patch.object(sys,'argv',argv),patch('qualify_context.run') as run:
+                with self.assertRaises(FileExistsError):main()
+                run.assert_not_called()
 
     def test_native_listen_notification_is_json_not_fixture_text(self):
         self.assertEqual(listening_port('{"port": 12345}'),12345)
