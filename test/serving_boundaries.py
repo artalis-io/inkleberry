@@ -25,6 +25,9 @@ class BoundaryTests(unittest.TestCase):
                                   ('include/serving/ifn_transport.h', '\n#include <keel/async.h>\n'),
                                   ('src/serving/http/server.c', '\n#include <systemd/sd-daemon.h>\n'),
                                   ('src/serving/core.c', '\nvoid ifn_bad(void){kl_async_cancel(0,0);}\n'),
+                                  ('src/serving/core.c', '\nvoid ifn_bad(void){printf("request");}\n'),
+                                  ('src/serving/http/server.c', '\nvoid ifn_bad(void){ifn_serve_log_observe(0,0);}\n'),
+                                  ('include/serving/ifn_http.h', '\n#include "../../examples/serve_log.h"\n'),
                                   ('src/serving/transports/keel/transport.c', '\n#include <yyjson.h>\n')]:
             with self.subTest(changed=changed), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)

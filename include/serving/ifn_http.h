@@ -9,6 +9,51 @@ extern "C" {
 #endif
 typedef struct ifn_http_server ifn_http_server;
 
+/* Payload-free records. No principal, request header/body, generated content,
+ * tool arguments or provider diagnostic strings are exposed to this sink. */
+enum { IFN_HTTP_ADMITTED, IFN_HTTP_REJECTED, IFN_HTTP_FINISHED };
+
+enum {
+    IFN_HTTP_ERROR_NONE,
+    IFN_HTTP_ERROR_INVALID_REQUEST,
+    IFN_HTTP_ERROR_UNAUTHORIZED,
+    IFN_HTTP_ERROR_MEDIA_TYPE,
+    IFN_HTTP_ERROR_ADMISSION,
+    IFN_HTTP_ERROR_UNAVAILABLE,
+    IFN_HTTP_ERROR_DEADLINE,
+    IFN_HTTP_ERROR_TRANSPORT,
+    IFN_HTTP_ERROR_INVALID_OUTPUT,
+    IFN_HTTP_ERROR_INCOMPLETE_GENERATION,
+    IFN_HTTP_ERROR_BACKEND
+};
+
+enum {
+    IFN_HTTP_PENDING,
+    IFN_HTTP_COMPLETED,
+    IFN_HTTP_REJECTION,
+    IFN_HTTP_CANCELLED,
+    IFN_HTTP_DEADLINE,
+    IFN_HTTP_OUTPUT_LIMIT,
+    IFN_HTTP_INCOMPLETE,
+    IFN_HTTP_BACKEND_FAILURE,
+    IFN_HTTP_DISCONNECTED,
+    IFN_HTTP_FAILED,
+    IFN_HTTP_SHUTDOWN
+};
+
+typedef struct {
+    char request_id[80], build_id[65], model_id[65];
+    uint32_t event, outcome, error_code, http_status, response_complete;
+    uint32_t native_called, native_reason, native_status, close_status, native_finish;
+    uint32_t cleanup_complete, usage_valid, first_output, first_response, elapsed_valid;
+    uint64_t elapsed_ns, queue_ns, first_output_ns, first_response_ns, run_ns;
+    uint64_t input_tokens, generated_tokens;
+} ifn_http_observation;
+
+const char *ifn_http_event_name(uint32_t);
+const char *ifn_http_outcome_name(uint32_t);
+const char *ifn_http_error_name(uint32_t);
+
 typedef struct {
     size_t struct_size;
     ifn_serving_config serving;
@@ -30,6 +75,15 @@ typedef struct {
     void (*pulse)(void *, int ready);
     const ifn_tool_api *tools; /* optional model adapter, borrowed until destroy */
     ifn_tool_codec tools_codec;
+    /* Copied, bounded safe ASCII. Namespace <=32 bytes; caller supplies a unique
+     * process/replica namespace for globally unique IDs. Default is server-local.
+     * Build/model IDs <=64 bytes are operator identity labels, not attestations. */
+    const char *request_namespace, *build_id, *model_id;
+    /* Optional loop-only sink: copy the borrowed record, return promptly without
+     * reentry. Zero accepts; nonzero drops and increments a bounded-cardinality
+     * metric. Sink failure must not alter request admission/execution. */
+    int (*observe)(void *, const ifn_http_observation *);
+    void *observation_context;
 
 } ifn_http_config;
 

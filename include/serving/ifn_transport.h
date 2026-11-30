@@ -67,7 +67,8 @@ typedef struct {
  * destroy. The caller keeps route strings valid until destroy. run blocks until
  * stop, which is loop-only. wake is bounded/thread-safe and never calls tick
  * synchronously. Destroy only after run returns and all producers are joined.
- * begin commits headers; validate application input before calling it. A begin
+ * begin borrows type/header strings only for the call and commits/copies them;
+ * validate application input before calling it. A begin
  * failure can have committed a prefix: abort rather than starting a second head.
  * write OK copies the WHOLE buffer; BLOCKED copies ZERO bytes and arranges a
  * writable callback. LIMIT can never fit. ERROR may have made wire progress:

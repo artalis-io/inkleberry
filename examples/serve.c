@@ -10,6 +10,7 @@
 #include <dlfcn.h>
 #include <ifn_version.h>
 #include "serve_options.h"
+#include "serve_log.h"
 #include <unistd.h>
 #include <pthread.h>
 #include <signal.h>
@@ -373,6 +374,12 @@ int main(int argc, char **argv) {
         pthread_join(worker, NULL);
         return 1;
     }
+    char request_namespace[33];
+    if (ifn_serve_log_namespace(request_namespace)) {
+        fputs("Cannot establish request identity namespace\n", stderr);
+        return 1;
+    }
+    ifn_serve_log *log = ifn_serve_log_start(STDERR_FILENO);
     ifn_http_config config = {0};
     config.struct_size = sizeof config;
     config.serving.struct_size = sizeof config.serving;
@@ -398,6 +405,15 @@ int main(int argc, char **argv) {
     config.transport.tick_ms = 5;
     config.network = ifn_transport_keel_api(); /* The only concrete-backend selection. */
     config.model_alias = "inkling-mini";
+    config.request_namespace = request_namespace;
+    config.build_id = options.build_id;
+    if (!config.build_id)
+        config.build_id = IFN_VERSION_STRING;
+    config.model_id = getenv("INKLEBERRY_WEIGHTS_SHA256");
+    if (!config.model_id)
+        config.model_id = "unverified";
+    config.observe = ifn_serve_log_observe;
+    config.observation_context = log;
     if (options.tools) {
         config.tools = ifn_inkling_tools_api();
         config.tools_codec = (ifn_tool_codec){&host, ifn_serve_tool_encode, ifn_serve_tool_decode};
@@ -422,6 +438,7 @@ int main(int argc, char **argv) {
     pthread_mutex_unlock(&host.gate);
     if (status != IFN_SERVING_OK || boot) {
         pthread_join(worker, NULL);
+        (void)ifn_serve_log_stop(&log);
         return 1;
     }
     pthread_t signal_thread;
@@ -440,10 +457,13 @@ int main(int argc, char **argv) {
     pthread_cond_signal(&host.changed);
     pthread_mutex_unlock(&host.gate);
     pthread_join(worker, NULL);
-    if (host.status || ifn_http_destroy(&host.http) != IFN_SERVING_OK)
+    if (host.status || ifn_http_destroy(&host.http) != IFN_SERVING_OK) {
+        (void)ifn_serve_log_stop(&log);
         return 1;
+    }
     ifn_tokenizer_scratch_destroy(host.tool_scratch);
     ifn_tokenizer_close(host.tool_tokenizer);
+    (void)ifn_serve_log_stop(&log);
     dlclose(module);
     pthread_cond_destroy(&host.changed);
     pthread_mutex_destroy(&host.gate);

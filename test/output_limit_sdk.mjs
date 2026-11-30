@@ -29,7 +29,7 @@ try {
  async function count(){return (await metrics()).ifn_http_chat_requests_total;}
  for(const streaming of [false,true]) {
   const before=await count();
-  await assert.rejects(()=>client.chat.completions.create(body('limit-call',streaming)),e=>e.status===422&&e.code==='incomplete_generation');
+  await assert.rejects(()=>client.chat.completions.create(body('limit-call',streaming)),e=>e.status===422&&e.code==='incomplete_generation'&&/^req-test-process-/.test(e.requestID));
   assert.equal(await count()-before,1,'SDK retried the deterministic output-limit error');
  }
  {
@@ -43,7 +43,7 @@ try {
    let text='',terminal=0;
    for await(const chunk of answer) {text+=chunk.choices[0]?.delta.content||'';if(chunk.choices[0]?.finish_reason){assert.equal(chunk.choices[0].finish_reason,'length');terminal++;}}
    assert.equal(text,'Partial answer');assert.equal(terminal,1);
-  } else {assert.equal(answer.choices[0].message.content,'Partial answer');assert.equal(answer.choices[0].finish_reason,'length');}
+  } else {assert.match(answer._request_id,/^req-test-process-/);assert.equal(answer.choices[0].message.content,'Partial answer');assert.equal(answer.choices[0].finish_reason,'length');}
  }
  const before=await count();
  await assert.rejects(()=>client.chat.completions.create(body('malformed-call')),e=>e.status===503);

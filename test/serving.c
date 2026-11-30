@@ -646,12 +646,58 @@ static void ifn_serving_test_cancel_prepare(void) {
     ifn_serving_test_end(&t);
 }
 
+static unsigned ifn_serving_test_retirement_count;
+static ifn_serving_id ifn_serving_test_retirement_id;
+static ifn_serving_result ifn_serving_test_retirement_result;
+
+static void ifn_serving_test_retired(void *context, ifn_serving_id id,
+                                     const ifn_serving_result *r) {
+    ifn_serving_test *t = context;
+    assert(t->owners == 1 && r->cleanup_complete);
+    ifn_serving_test_retirement_count++;
+    ifn_serving_test_retirement_id = id;
+    ifn_serving_test_retirement_result = *r;
+}
+
+static void ifn_serving_test_retirement(void) {
+    ifn_serving_test t;
+    ifn_serving_test_init(&t);
+    ifn_serving_config c = ifn_serving_test_config(&t);
+    c.retired = ifn_serving_test_retired;
+    assert(ifn_serving_create(&c, &t.server) == IFN_SERVING_OK);
+    assert(ifn_serving_worker_bind(t.server, &ifn_serving_test_api, &t.model, &t.session) ==
+           IFN_SERVING_OK);
+    ifn_serving_id first;
+    for (unsigned i = 0; i < 2; i++) {
+        ifn_serving_envelope e = ifn_serving_test_envelope(&t, "retirement");
+        ifn_serving_id id;
+        assert(ifn_serving_submit(t.server, &e, &id) == IFN_SERVING_OK);
+        if (!i)
+            first = id;
+        else
+            assert(id.generation != first.generation);
+        ifn_serving_test_dispatch(&t, id);
+        ifn_serving_test_step(&t);
+        assert(ifn_serving_test_retirement_count == i);
+        assert(ifn_serving_retire(t.server, id) == IFN_SERVING_OK);
+        assert(ifn_serving_test_retirement_count == i + 1);
+        assert(ifn_serving_test_retirement_id.generation == id.generation);
+        assert(ifn_serving_test_retirement_result.input_tokens == 12);
+        assert(ifn_serving_test_retirement_result.generated_tokens == 3);
+        ifn_serving_poll(t.server);
+        ifn_serving_poll(t.server);
+        assert(ifn_serving_test_retirement_count == i + 1 && !t.owners);
+    }
+    ifn_serving_test_end(&t);
+}
+
 int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1], "--unresponsive")) {
         ifn_serving_test_unresponsive(argv[2]);
         return 1;
     }
     assert(argc == 1);
+    ifn_serving_test_retirement();
     ifn_serving_test_cancel_prepare();
     ifn_serving_test_metrics();
     ifn_serving_test_metrics_saturation();

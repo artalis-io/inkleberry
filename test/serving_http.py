@@ -74,6 +74,86 @@ class Http(unittest.TestCase):
             time.sleep(.005)
         self.fail('Jobs did not retire: ' + repr(values))
 
+    def test_request_observations_correlate_success_errors_and_exclude_payloads(self):
+        expected={}
+        for content in ['private-prompt-marker','limit-text','limit-call','malformed-call']:
+            status,headers,_=self.request(self.tool_chat(content),headers={'X-Request-ID':'private-client-marker'})
+            request_id=headers['X-Request-ID'];self.assertRegex(request_id,r'^req-test-process-[0-9]+$')
+            self.assertNotIn(request_id,expected);expected[request_id]=status
+        status,headers,_=self.request(chat('private-auth-body'),headers={'Authorization':'Bearer private-credential'})
+        self.assertEqual(status,401);expected[headers['X-Request-ID']]=status
+        summary=self.stop();records=summary['observations']
+        self.assertEqual(summary['retire_notifications'],sum(r['event']=='finished' for r in records))
+        terminal=[r for r in records if r['event'] in ['finished','rejected']]
+        self.assertEqual(len(terminal),len(expected))
+        self.assertEqual({r['request_id']:r['http_status'] for r in terminal},expected)
+        self.assertEqual(len({r['request_id'] for r in terminal}),len(expected))
+        outcomes={r['outcome'] for r in terminal}
+        self.assertTrue({'completed','output_limit','incomplete_generation','failed','rejected'}<=outcomes)
+        for r in records:
+            self.assertEqual(r['build_id'],'test-build');self.assertEqual(r['model_id'],'test-model')
+            self.assertEqual(r['schema_version'],1)
+            self.assertEqual(set(r),{'schema_version','type','event','request_id','build_id','model_id',
+                'outcome','error_code','http_status','response_complete','native_called','cleanup_complete',
+                'native_reason','native_status','close_status','native_finish','elapsed_ns','queue_ns',
+                'first_output_ns','first_response_ns','run_ns','input_tokens','output_tokens'})
+            if r['event']=='finished':self.assertTrue(r['cleanup_complete'])
+        serialized=json.dumps(records)
+        for private in ['private-prompt-marker','private-client-marker','private-auth-body','private-credential','expression','calculator']:
+            self.assertNotIn(private,serialized)
+
+    def test_queued_deadline_observation_has_no_invented_native_usage(self):
+        primary=http.client.HTTPConnection('127.0.0.1',self.port,timeout=5)
+        primary.request('POST','/v1/chat/completions',json.dumps(chat('delay:1000')),{'Content-Type':'application/json'})
+        self.assertTrue(select.select([self.server.stdout],[],[],5)[0])
+        self.assertEqual(self.server.stdout.readline().strip(),'RUN')
+        status,headers,raw=self.request(chat())
+        self.assertEqual(status,504,raw);request_id=headers['X-Request-ID']
+        response=primary.getresponse();self.assertEqual(response.status,200);response.read();primary.close()
+        self.idle_metrics(2)
+        self.assertEqual(self.request(chat())[0],200)
+        records=self.stop()['observations']
+        final=[r for r in records if r['event']=='finished' and r['request_id']==request_id]
+        self.assertEqual(len(final),1);record=final[0]
+        self.assertEqual(record['outcome'],'deadline');self.assertFalse(record['native_called'])
+        self.assertIsNone(record['run_ns']);self.assertIsNone(record['input_tokens'])
+        self.assertIsNone(record['output_tokens']);self.assertGreaterEqual(record['queue_ns'],400000000)
+
+    def test_observer_failure_cannot_change_requests(self):
+        self.stop()
+        self.server=subprocess.Popen([PROGRAM],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,
+            env=dict(os.environ,IFN_HTTP_TEST_DROP_OBSERVATIONS='1'))
+        self.port=int(self.server.stdout.readline())
+        for _ in range(3):self.assertEqual(self.request(chat())[0],200)
+        values=self.idle_metrics(3)
+        self.assertEqual(values['ifn_http_observation_dropped_total'],6)
+        self.assertEqual(self.stop()['observations'],[])
+
+    def test_concurrent_request_ids_and_late_cancel_observations(self):
+        def submit(i):
+            status,headers,_=self.request(chat('paced' if i==0 else 'hello',stream=bool(i%2)))
+            return status,headers['X-Request-ID']
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            results=list(pool.map(submit,range(4)))
+        self.assertEqual(len({r[1] for r in results}),4)
+        # A disconnected request must still produce one final native retirement record.
+        c=http.client.HTTPConnection('127.0.0.1',self.port,timeout=5)
+        c.request('POST','/v1/chat/completions',json.dumps(chat('paced',stream=True)),{'Content-Type':'application/json'})
+        response=c.getresponse();request_id=response.getheader('X-Request-ID')
+        self.assertEqual(response.status,200);self.assertTrue(response.readline().startswith(b'data: '))
+        c.sock.setsockopt(socket.SOL_SOCKET,socket.SO_LINGER,struct.pack('ii',1,0))
+        response.close();c.close()
+        self.assertEqual(self.request(chat())[0],200)
+        records=self.stop()['observations']
+        final=[r for r in records if r['event']=='finished' and r['request_id']==request_id]
+        self.assertEqual(len(final),1);self.assertTrue(final[0]['cleanup_complete'])
+        self.assertFalse(final[0]['response_complete'])
+        self.assertIn(final[0]['outcome'],['cancelled','disconnected'])
+        for r in records:
+            if r['event']=='finished' and r['native_called'] and r['native_status']==0:
+                self.assertEqual(r['input_tokens'],12);self.assertIsInstance(r['output_tokens'],int)
+                self.assertGreaterEqual(r['elapsed_ns'],r['queue_ns'])
+
     def test_metrics_accounting_privacy_and_authorization(self):
         initial = self.metrics()
         self.assertEqual(initial['ifn_serving_ready'], 1)
@@ -293,10 +373,16 @@ class Http(unittest.TestCase):
 
     def test_total_deadline_during_preoutput(self):
         status, headers, body = self.request(chat('delay:2500', stream=True))
+        request_id = headers['X-Request-ID']
         self.assertEqual(status, 504, body)
         self.assertEqual(headers['Content-Type'], 'application/json')
         self.assertNotIn(b'[DONE]', body)
         self.assertEqual(self.request(chat())[0], 200)
+        records=self.stop()['observations']
+        final=[r for r in records if r['event']=='finished' and r['request_id']==request_id]
+        self.assertEqual(len(final),1);self.assertEqual(final[0]['outcome'],'deadline')
+        self.assertEqual(final[0]['error_code'],'deadline_exceeded')
+        self.assertTrue(final[0]['cleanup_complete'])
 
     def test_incomplete_body_never_reaches_provider(self):
         client = socket.create_connection(('127.0.0.1', self.port), timeout=5)
