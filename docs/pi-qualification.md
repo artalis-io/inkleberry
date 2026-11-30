@@ -58,8 +58,8 @@ remain unsupported as documented in the tool contract.
 
 The macOS supervisor consumes an existing Pi installation and Node/ripgrep
 executables. It installs nothing, clears inherited environment credentials,
-disables extensions, skills, personal context discovery, updates, retries and
-compaction, and runs descendants inside `sandbox-exec`. Personal user files are
+disables extensions, skills, personal context discovery, updates, Pi-level retries and
+compaction (the pinned HTTP SDK can still retry an HTTP error), and runs descendants inside `sandbox-exec`. Personal user files are
 unreadable; writes are restricted to a newly created evidence directory, and
 network access is restricted to the supplied loopback port. Use an ephemeral
 qualification API key and a separately started, idle-GPU-guarded server.
@@ -145,3 +145,5 @@ it does not qualify arbitrary repositories, long autonomous sessions, every Pi
 extension, other GPU architectures or general coding-agent quality. A broader
 prompt encountered a tool loop during discovery. Keep the bounded failure check;
 do not hide it by changing kernels, goldens or numerical defaults.
+
+The separate [multi-turn reliability suite](pi-reliability.md) adds fixed multi-file tasks, independent private acceptance tests, error recovery and tool-loop limits; use `--suite reliability`.

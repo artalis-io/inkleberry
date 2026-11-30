@@ -1,0 +1,58 @@
+{
+  "source_case": "failure-recovery",
+  "expected_reason": "tool-loop",
+  "file_contents_unchanged": true,
+  "calls": [
+    {
+      "name": "bash",
+      "args": {
+        "command": "cat src/math.js"
+      },
+      "result": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "export function multiply(a,b) { return a + b; }\n"
+            }
+          ]
+        },
+        "isError": false
+      }
+    },
+    {
+      "name": "bash",
+      "args": {
+        "command": "cat src/math.js"
+      },
+      "result": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "export function multiply(a,b) { return a + b; }\n"
+            }
+          ]
+        },
+        "isError": false
+      }
+    },
+    {
+      "name": "bash",
+      "args": {
+        "command": "cat src/math.js"
+      },
+      "result": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "export function multiply(a,b) { return a + b; }\n"
+            }
+          ]
+        },
+        "isError": false
+      }
+    }
+  ]
+}

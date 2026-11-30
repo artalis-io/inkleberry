@@ -107,3 +107,5 @@ Native Windows x64 MSVC/clang-cl build instructions are in [docs/build.md](docs/
 Function tool calls: [serving adapter contract and opt-in configuration](docs/design/streaming-tool-calls.md).
 
 Real coding-agent client: [Pi qualification and reproducible workflow](docs/pi-qualification.md).
+
+Multi-turn coding reliability: [fixed Pi tasks, independent grading and loop budgets](docs/pi-reliability.md).

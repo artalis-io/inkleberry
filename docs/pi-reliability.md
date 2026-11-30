@@ -1,0 +1,130 @@
+# Multi-turn Pi reliability qualification
+
+This suite extends the [Pi interoperability smoke test](pi-qualification.md).
+It is qualification tooling, not runtime policy: no model, sampler, kernel,
+provider ABI, HTTP handler or Keel implementation changes are required.
+
+## Fixed tasks and independent grading
+
+The checked-in task manifest has four synthetic projects:
+
+| Task | Required behavior |
+| --- | --- |
+| Multi-file repair | Repair decimal-to-cent conversion and quantity-aware totals across two modules |
+| Feature preservation | Add whole-cart discounts, correct rounding and input validation while preserving the old API |
+| Failure recovery | Recover from a missing npm command and a one-time incorrect edit observed through real failing tests |
+| Cancel/resume | Cancel active native work, reopen the saved Pi session and finish a signed-cube repair |
+
+Prompts and seed files are frozen before model execution. They do not include the
+private acceptance assertions. Source/test additions are permitted, but existing
+tests, package.json and non-editable source files must remain byte-identical.
+
+`tools/pi/reliability.mjs` runs real Pi 0.73.1 sessions with the same 8192-token
+context, 1024-output-token cap and unchanged provider defaults as the smoke test.
+It captures outgoing bodies, HTTP statuses, Pi events, initial/final file hashes,
+injection evidence and server metrics. It never rewrites requests or fabricates
+tool results. The incorrect-edit drill changes one disposable source file just
+before a test command, after the agent has edited it; the real command must then
+observe a failure and the agent must recover.
+
+The parent supervisor kills/reaps the agent process tree before materializing
+private acceptance tests. `tools/pi_oracles.py`, outside the agent's readable
+source directory, checks the final diff and runs the original tests plus its own
+assertions in a separate disposable workspace. That grader also uses the sandbox,
+a clean environment, a timeout and process-tree supervision. An agent saying
+"tests passed" cannot replace this result. Missing cases, protected-file edits,
+symlinks, test suppression and incomplete TAP results fail grading.
+
+## Budgets and failure evidence
+
+Each case allows at most 16 outgoing HTTP requests, 120 seconds, 128 filesystem
+entries and 1 MiB of workspace content. Three identical tool calls/arguments and
+results with no intervening file-content change stop the case, even when other
+reads are interleaved. Changed file contents reset the repetition window; changed
+results get distinct signatures. Agent-process supervision defaults to 600 seconds; independent grading has a separate 15-second timeout per case.
+
+These are explicit qualification safety bounds, not a general semantic-progress
+algorithm or production resource scheduler. A command producing different timing
+output might evade exact repetition detection; the request and time bounds still
+apply.
+
+Every outgoing history is independently checked for unique call IDs, declared
+function names, parsed object arguments and exactly correlated results. Previous
+request messages must remain an unchanged prefix on subsequent turns and after
+session reopening. Compaction, extensions and Pi-level automatic retries are disabled. The pinned HTTP SDK may still retry an error; every actual fetch attempt consumes the same request budget, and any ordinary HTTP error fails the case even if a later retry succeeds. History
+corruption, HTTP/provider errors, tool loops, budget exhaustion, integrity failures
+and acceptance-test failures are reported separately. A well-formed API history
+does not prove the model's mathematical framing or numerical execution correct;
+causes that have not been isolated remain unproven.
+
+Cases continue after an agent/task failure only after the native server is ready
+with zero active and retained jobs. Cancellation must increase the server's native
+cancellation counter. An unready worker stops the suite rather than contaminating
+later cases.
+
+## Running
+
+Start the already-qualified native service on an approved idle GPU using its
+existing guard and private ephemeral qualification credential. If needed, reuse
+the smoke test's SSH command relay; do not change SSH settings or existing services.
+
+```sh
+python3 tools/qualify_pi.py --suite reliability \
+  --node /absolute/path/to/node \
+  --client-root /absolute/path/to/client \
+  --base-url http://127.0.0.1:18080/v1 \
+  --key-file /external/qualification-api-key \
+  --output /external/new-agent-reliability-run
+```
+
+The output directory must not exist. `qualification.json` is the authoritative
+aggregate verdict. `state/run/report.json` contains client observations and stays
+`passed: false` until independent grading; `client_passed` is only an intermediate
+signal. A nonzero client exit, infrastructure failure, timeout or setup failure is not a passing run, even if a partial report
+exists. Preserve request/event histories, file hashes and oracle logs on failure.
+
+The optional client image includes the reliability runner; selecting
+`/client/reliability.mjs` runs the client half only. It cannot establish a complete
+passing verdict without the independent parent grader.
+
+CPU regressions need neither Pi nor model weights:
+
+```sh
+node --test test/pi_reliability.mjs
+python3 test/pi_oracles.py
+python3 test/pi_qualification.py
+```
+
+The dedicated Linux CPU workflow pins Node 22.22.0 and runs the policy and oracle
+tests. The ordinary C build does not acquire a mandatory Node dependency: oracle
+execution is skipped there if Node is absent, with the dedicated workflow providing
+that coverage. These CPU tests cannot qualify GPU-backed agent reliability.
+
+## Optional prompt-framing reference
+
+For a failed run, compare the actual adapter's prompt tokens against the reviewed
+checkpoint Jinja template, using the same public C tokenizer. This diagnostic
+uses an existing Jinja2 >= 3.1.6 installation; it is not a required dependency.
+The `tojson` behavior matches the official
+[Transformers template implementation](https://github.com/huggingface/transformers/blob/main/src/transformers/utils/chat_template_utils.py).
+
+```sh
+python3 test/pi_template_reference.py \
+  --requests-dir /external/run/state/run \
+  --template /external/model/chat_template.jinja \
+  --tokenizer /external/model/tokenizer.json \
+  --driver .build/tools-driver --cli ./inkleberry \
+  --output /external/new-template-audit.json
+```
+
+The audit parses historical arguments as objects, fixes thinking effort to the
+qualified zero setting, and compares full token sequences. Requests containing
+literal control-marker text are explicitly not compared by this whole-string
+reference; they require the segmented-token oracle already covered by protocol
+tests. Matching captured prompts rules out observed template-token drift for
+those requests, not all possible model/quantization/execution defects.
+
+Recorded hardware results are in
+[the reliability receipt](validation/pi-reliability-2026-11-30.md). A green CPU
+workflow proves the qualification machinery works, not that the model passed
+these tasks.

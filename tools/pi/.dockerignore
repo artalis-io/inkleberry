@@ -3,3 +3,6 @@
 !package.json
 !package-lock.json
 !qualify.mjs
+!reliability.mjs
+!reliability_policy.mjs
+!reliability_cases.json

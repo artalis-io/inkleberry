@@ -1,0 +1,48 @@
+{
+  "format_version": 1,
+  "cases": [
+    {
+      "id": "multi-file-repair",
+      "prompt": "Fix this cart library. cents(value) must convert finite decimal currency values to integer cents, rounding only after scaling by 100. cartTotal(items) must add price times quantity for every item, in cents. Keep the exported API and existing tests. Inspect the source files, repair both bugs, and run npm test before finishing. Do not modify package.json or the existing tests.",
+      "editable": ["src/money.js", "src/cart.js"],
+      "files": {
+        "package.json": "{\"type\":\"module\",\"scripts\":{\"test\":\"node --test\"}}\n",
+        "src/money.js": "export function cents(value) {\n  if (!Number.isFinite(value)) throw new TypeError('finite price required');\n  return Math.round(value) * 100;\n}\n",
+        "src/cart.js": "import { cents } from './money.js';\nexport function cartTotal(items) {\n  return items.reduce((total, item) => total + cents(item.price), 0);\n}\n",
+        "test/basic.test.js": "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { cartTotal } from '../src/cart.js';\ntest('existing single item API', () => { assert.equal(cartTotal([{price: 2, quantity: 1}]), 200); assert.equal(cartTotal([]), 0); });\n"
+      }
+    },
+    {
+      "id": "feature-preservation",
+      "prompt": "Extend cartTotal(items, options) with optional options.discountPercent, defaulting to zero. Compute the integer-cent subtotal exactly as before, then apply the percentage once and round the final integer cents. Accept only finite numeric percentages from 0 through 100 inclusive; throw RangeError otherwise, including for an empty cart. Preserve the old one-argument API and all existing tests. Inspect the implementation, add the feature, and run npm test. Do not change package.json, money.js, or existing tests.",
+      "editable": ["src/cart.js"],
+      "files": {
+        "package.json": "{\"type\":\"module\",\"scripts\":{\"test\":\"node --test\"}}\n",
+        "src/money.js": "export function cents(value) {\n  if (!Number.isFinite(value)) throw new TypeError('finite price required');\n  return Math.round(value * 100);\n}\n",
+        "src/cart.js": "import { cents } from './money.js';\nexport function cartTotal(items) {\n  return items.reduce((total, item) => total + cents(item.price) * item.quantity, 0);\n}\n",
+        "test/basic.test.js": "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { cartTotal } from '../src/cart.js';\ntest('legacy totals', () => { assert.equal(cartTotal([{price: 1.25, quantity: 3}]), 375); assert.equal(cartTotal([]), 0); });\n"
+      }
+    },
+    {
+      "id": "failure-recovery",
+      "prompt": "First run npm run verify. If that script does not exist, inspect package.json and use the existing test command. Fix multiply(a,b) so it multiplies signed numbers. Use the edit tool for the fix, then run npm test in a separate bash call. A one-time fault-injection drill may introduce an incorrect edit before that test; recover from any test failure by inspecting the actual file and fixing it. Keep the API and tests intact. Finish only after rerunning the tests successfully.",
+      "editable": ["src/math.js"],
+      "injection": {"path": "src/math.js", "replacement": "export function multiply(a,b) { return a - b; }\n"},
+      "files": {
+        "package.json": "{\"type\":\"module\",\"scripts\":{\"test\":\"node --test\"}}\n",
+        "src/math.js": "export function multiply(a,b) { return a + b; }\n",
+        "test/basic.test.js": "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { multiply } from '../src/math.js';\ntest('multiplication', () => { assert.equal(multiply(3,4), 12); assert.equal(multiply(-2,5), -10); });\n"
+      }
+    },
+    {
+      "id": "cancel-resume",
+      "prompt": "Inspect this project and fix cube(x) to return x cubed for signed numbers, preserving the API and tests. Run npm test before finishing.",
+      "editable": ["src/cube.js"],
+      "files": {
+        "package.json": "{\"type\":\"module\",\"scripts\":{\"test\":\"node --test\"}}\n",
+        "src/cube.js": "export function cube(x) { return x * x; }\n",
+        "test/basic.test.js": "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { cube } from '../src/cube.js';\ntest('cube API', () => { assert.equal(cube(1), 1); assert.equal(cube(0), 0); });\n"
+      }
+    }
+  ]
+}

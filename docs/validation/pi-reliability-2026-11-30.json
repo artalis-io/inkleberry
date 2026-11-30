@@ -1,0 +1,130 @@
+{
+  "format_version": 1,
+  "qualification_passed": false,
+  "passed_cases": 2,
+  "case_count": 4,
+  "source_base": "00d4a8433c6bc2bc7fd57a4ad33f9a8381ee0ffe",
+  "pi_version": "0.73.1",
+  "node": "v22.22.0",
+  "context_tokens": 8192,
+  "max_output_tokens": 1024,
+  "profile": "ar",
+  "sampling": "unchanged provider defaults",
+  "host": "core (rtx-85b4)",
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+  "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+  "server_sha256": "bd99590904f12e65cb7a340a3574db861ff5d85c05e1661107466e6483d44d35",
+  "provider_sha256": "122abe0e48785cb0610e6f52ce5c1ab2d9653ae98dfc4cd7c0a62413a13ba748",
+  "manifest_sha256": "471818e8bd511b51d2b7f185df5a66ba99011f40e1c3aea3861c35595574d21b",
+  "cases": [
+    {
+      "id": "multi-file-repair",
+      "passed": true,
+      "client_passed": true,
+      "oracle_passed": true,
+      "classification": "passed",
+      "expected_tests": 4,
+      "requests": 5,
+      "duration_seconds": 8.978460208,
+      "cancelled_and_reopened": false,
+      "injection_exercised": false
+    },
+    {
+      "id": "feature-preservation",
+      "passed": true,
+      "client_passed": true,
+      "oracle_passed": true,
+      "classification": "passed",
+      "expected_tests": 4,
+      "requests": 8,
+      "duration_seconds": 22.157488208000004,
+      "cancelled_and_reopened": false,
+      "injection_exercised": false
+    },
+    {
+      "id": "failure-recovery",
+      "passed": false,
+      "client_passed": false,
+      "oracle_passed": false,
+      "classification": "tool-loop",
+      "expected_tests": 3,
+      "requests": 6,
+      "duration_seconds": 7.918123374999996,
+      "cancelled_and_reopened": false,
+      "injection_exercised": false
+    },
+    {
+      "id": "cancel-resume",
+      "passed": false,
+      "client_passed": false,
+      "oracle_passed": false,
+      "classification": "http-or-provider-error",
+      "expected_tests": 3,
+      "requests": 6,
+      "duration_seconds": 22.460444458999998,
+      "cancelled_and_reopened": true,
+      "injection_exercised": false
+    }
+  ],
+  "duration_seconds": 64.65441575,
+  "template_reference": {
+    "passed": true,
+    "requests": 25,
+    "matched": 25,
+    "template_sha256": "53a9035f3255945704b5857657cfb00c1165090c0641c4f782a0cbf268cc16dc",
+    "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "jinja_version": "3.1.6"
+  },
+  "budget_diagnostic": [
+    {
+      "max_tokens": 1024,
+      "http_status": 503,
+      "seconds": 6.295165542513132,
+      "generated_tokens": 1024.0,
+      "done": false,
+      "body_sha256": "90796ea2db8320f680f7ecd910024370e2653fb813f3a14581d0bdc36cc34e59",
+      "response_head": "{\"error\":{\"message\":\"Response budget exceeded\",\"type\":\"server_error\"}}",
+      "wire_body_sha256": "90796ea2db8320f680f7ecd910024370e2653fb813f3a14581d0bdc36cc34e59"
+    },
+    {
+      "max_tokens": 2048,
+      "http_status": 200,
+      "seconds": 8.687712665647268,
+      "generated_tokens": 1574.0,
+      "done": true,
+      "body_sha256": "7cfac1839fc29036e65082e2a365e4428933a9541f3fa123504cac2b9153ab60",
+      "response_head": "data: {\"id\":\"chatcmpl-59\",\"object\":\"chat.completion.chunk\",\"created\":1796038692,\"model\":\"inkling-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Here's a detailed discussion of nume",
+      "wire_body_sha256": "7cfac1839fc29036e65082e2a365e4428933a9541f3fa123504cac2b9153ab60"
+    }
+  ],
+  "server_exit": 0,
+  "gpu_memory_after_shutdown_mib": 2,
+  "limitations": [
+    "not generally qualified for autonomous coding",
+    "root model/quantization cause not established",
+    "default Pi prompts contain per-run absolute paths",
+    "failure-recovery stopped before the clean-run incorrect-edit injection"
+  ],
+  "cpu_tests": [
+    "7 Node policy/trace tests",
+    "6 Python independent-grader tests",
+    "5 Python relay/sandbox tests"
+  ],
+  "weights_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+  "grader_revalidation": {
+    "qualified": false,
+    "passed_cases": 2,
+    "note": "Regraded preserved final files after process-exit/infrastructure-error and root/ancestor-link rejection; no model rerun or prompt change."
+  },
+  "native_phase_input_sources": {
+    "tools/pi/reliability_cases.json": "471818e8bd511b51d2b7f185df5a66ba99011f40e1c3aea3861c35595574d21b",
+    "tools/pi/reliability.mjs": "b3eccc7bcc0d50223399c3320e397b508a45ac8f41bac7222d494f2b892e70b2",
+    "tools/pi/reliability_policy.mjs": "da5c53856808409e08d9a5b718674767319656149ff5e399d8936810ca9431c6",
+    "tools/pi_oracles.py": "0a1a8608f2ec014950b4f513bb8be168d8c11f09592117bc5746960d1d61e4b3",
+    "tools/qualify_pi.py": "a545102786af16d7aa0ed9b50392a17ae65ff19af246552130925d1f78bb9999"
+  },
+  "final_grader_sources": {
+    "tools/pi_oracles.py": "00f43ade4b0effb16b1dec67632497a0b1b845ae3a41fe8d350a6d0574971a38",
+    "tools/qualify_pi.py": "6a54068a8118112d88a084ddb295f4ece56756a7f952aabc3af6faca005e9157"
+  }
+}
