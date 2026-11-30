@@ -815,7 +815,16 @@
     "tools/qualify_prefill.py",
     "docs/prefill-cancellation.md",
     "docs/validation/prefill-cancellation-2026-11-30.md",
-    "docs/validation/prefill-cancellation-2026-11-30.json"
+    "docs/validation/prefill-cancellation-2026-11-30.json",
+    "tools/qualify_long_tools.py",
+    "tools/grade_long_pi.py",
+    "tools/pi/long_context.mjs",
+    "tools/pi/long_context_fixture.mjs",
+    "tools/pi/long_context_cases.json",
+    "test/long_tools_qualification.py",
+    "test/long_pi_qualification.py",
+    "docs/long-context-tools.md",
+    "test/context_counter.py"
   ],
   "public_headers": [
     "include/ifn.h",
