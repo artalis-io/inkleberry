@@ -47,3 +47,8 @@ worker group; failures are not hidden by recreating a session. CPU barriers veri
 public progress semantics; fake-backend engine tests check synchronized-chunk
 success, cancellation and failed-chunk suppression. These are not GPU evidence.
 Native results must be recorded separately before claiming physical qualification.
+
+Executed Blackwell results are in the
+[dated qualification](validation/prefill-cancellation-2026-11-30.md). The count is
+historical work observed in that request, not a guarantee that cancelled KV state
+remains reusable; cancellation invalidation and result status remain authoritative.

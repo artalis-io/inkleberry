@@ -1,0 +1,132 @@
+{
+  "format_version": 1,
+  "passed": true,
+  "source_revision": "d3361e2eac21125a06bcdadf96914bf5fc42d94a",
+  "provider_build_source": "5d0e5a8be169cde560c73b246b6e5a8aa07fc1d3",
+  "provider_sources_unchanged_after_build": true,
+  "device": "RTX PRO 6000 Blackwell Max-Q",
+  "arch": "sm_120a",
+  "toolkit": "13.5.37",
+  "driver": "620.70.10",
+  "artifacts": {
+    "/data/scratch/ifn-prefill-20261130/source/.build/prefill-cancel": "dc880e3aea2f7c7b865dfc934fb2041e546c16cf787003118569057e553948e5",
+    "/data/scratch/ifn-prefill-20261130/source/.build/prefill-sdk/lib/libinkleberry_backend.so.1": "f9edf75d14c8c3ab2d0eb530479a48494fcd3d1d7558e9112063a1af0140f244",
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0/tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0/model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0/mtp.safetensors": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2"
+  },
+  "profiles": [
+    "ar",
+    "fixed",
+    "adaptive"
+  ],
+  "cases": [
+    {
+      "kind": "prefill",
+      "profile": 0,
+      "repetition": 0,
+      "passed": true,
+      "observed": 2048,
+      "processed": 4096,
+      "input_tokens": 32788,
+      "generated": 0,
+      "cancel_ns": 177943880
+    },
+    {
+      "kind": "prefill",
+      "profile": 0,
+      "repetition": 1,
+      "passed": true,
+      "observed": 2048,
+      "processed": 4096,
+      "input_tokens": 32788,
+      "generated": 0,
+      "cancel_ns": 177490758
+    },
+    {
+      "kind": "prefill",
+      "profile": 0,
+      "repetition": 2,
+      "passed": true,
+      "observed": 2048,
+      "processed": 4096,
+      "input_tokens": 32788,
+      "generated": 0,
+      "cancel_ns": 177650511
+    },
+    {
+      "kind": "prefill",
+      "profile": 1,
+      "repetition": 0,
+      "passed": true,
+      "observed": 2048,
+      "processed": 4096,
+      "input_tokens": 32788,
+      "generated": 0,
+      "cancel_ns": 192319127
+    },
+    {
+      "kind": "prefill",
+      "profile": 1,
+      "repetition": 1,
+      "passed": true,
+      "observed": 2048,
+      "processed": 4096,
+      "input_tokens": 32788,
+      "generated": 0,
+      "cancel_ns": 192198753
+    },
+    {
+      "kind": "prefill",
+      "profile": 1,
+      "repetition": 2,
+      "passed": true,
+      "observed": 2048,
+      "processed": 4096,
+      "input_tokens": 32788,
+      "generated": 0,
+      "cancel_ns": 192445841
+    },
+    {
+      "kind": "prefill",
+      "profile": 2,
+      "repetition": 0,
+      "passed": true,
+      "observed": 2048,
+      "processed": 4096,
+      "input_tokens": 32788,
+      "generated": 0,
+      "cancel_ns": 192681841
+    },
+    {
+      "kind": "prefill",
+      "profile": 2,
+      "repetition": 1,
+      "passed": true,
+      "observed": 2048,
+      "processed": 4096,
+      "input_tokens": 32788,
+      "generated": 0,
+      "cancel_ns": 192518091
+    },
+    {
+      "kind": "prefill",
+      "profile": 2,
+      "repetition": 2,
+      "passed": true,
+      "observed": 2048,
+      "processed": 4096,
+      "input_tokens": 32788,
+      "generated": 0,
+      "cancel_ns": 192606336
+    }
+  ],
+  "recovery_token_agreement": true,
+  "cache_reuse": 0,
+  "post_exit_vram_mib": 2,
+  "receipts": {
+    "manifest.json": "58abb8b51a9947541445b4ed0e1db0a71b9463a511271f58ddb7ec2e8f3c820c",
+    "summary.json": "28ba9cac26d52f6b25f6fff67c584dd887d06aef5d0d5a8d6a97496697ae14ae",
+    "history.jsonl": "02bb1e3373836687db08ce9f4bb5976981df36f33157c26f4e8814224b57879b"
+  }
+}
