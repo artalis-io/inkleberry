@@ -2,10 +2,28 @@
  * CPU socket fixture, reuses the authoritative lifecycle provider double. */
 #include "serving_provider.h"
 #include "tools_codec.h"
+#include "../examples/serve_log.h"
 #include <serving/ifn_http.h>
 #include <serving/ifn_transport_keel.h>
 #include <signal.h>
 #include <limits.h>
+
+static ifn_http_observation ifn_http_test_observations[512];
+static size_t ifn_http_test_observation_count, ifn_http_test_retire_notifications;
+
+static void ifn_http_test_retired(void *context, ifn_serving_id id, const ifn_serving_result *r) {
+    (void)id;
+    assert(context == ifn_serving_test_current && r->cleanup_complete);
+    ifn_http_test_retire_notifications++;
+}
+
+static int ifn_http_test_observe(void *context, const ifn_http_observation *o) {
+    (void)context;
+    if (getenv("IFN_HTTP_TEST_DROP_OBSERVATIONS") || ifn_http_test_observation_count == 512)
+        return 1;
+    ifn_http_test_observations[ifn_http_test_observation_count++] = *o;
+    return 0;
+}
 
 static pthread_mutex_t ifn_http_test_gate = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t ifn_http_test_changed = PTHREAD_COND_INITIALIZER;
@@ -324,6 +342,7 @@ int main(int argc, char **argv) {
     ifn_http_config c = {0};
     c.struct_size = sizeof c;
     c.serving = ifn_serving_test_config(&t);
+    c.serving.retired = ifn_http_test_retired;
     c.serving.now_ns = ifn_http_test_now;
     c.serving.event_bytes = 4096;
     c.serving.ring_slots = 16;
@@ -349,6 +368,12 @@ int main(int argc, char **argv) {
     network.create = ifn_http_test_network_create;
     c.network = &network;
     c.model_alias = "inkling-mini";
+    char namespace_label[] = "test-process", build_label[] = "test-build",
+         model_label[] = "test-model";
+    c.request_namespace = namespace_label;
+    c.build_id = build_label;
+    c.model_id = model_label;
+    c.observe = ifn_http_test_observe;
     c.tools = ifn_inkling_tools_api();
     c.tools_codec = ifn_tool_test_codec();
     c.answer_bytes = getenv("IFN_HTTP_TEST_SMALL_ANSWER") ? 1024 : 65536;
@@ -361,6 +386,9 @@ int main(int argc, char **argv) {
     c.dispatch = ifn_http_test_dispatch;
     c.listening = ifn_http_test_listening;
     assert(ifn_http_create(&c, &ifn_http_test_server) == IFN_SERVING_OK);
+    memset(namespace_label, 'x', strlen(namespace_label));
+    memset(build_label, 'x', strlen(build_label));
+    memset(model_label, 'x', strlen(model_label));
     t.server = ifn_http_core(ifn_http_test_server);
     ifn_infer_api_v1 provider = ifn_serving_test_api;
     provider.request_create = ifn_http_test_create_request;
@@ -379,8 +407,15 @@ int main(int argc, char **argv) {
     assert(ifn_serving_worker_unbind(t.server) == IFN_SERVING_OK);
     assert(ifn_http_destroy(&ifn_http_test_server) == IFN_SERVING_OK);
     t.server = NULL;
-    printf("{\"cancelled\":%u,\"creates\":%u}\n", atomic_load(&ifn_http_test_cancelled),
-           atomic_load(&t.creates));
+    printf("{\"cancelled\":%u,\"creates\":%u,\"observations\":[",
+           atomic_load(&ifn_http_test_cancelled), atomic_load(&t.creates));
+    for (size_t i = 0; i < ifn_http_test_observation_count; i++) {
+        char line[2048];
+        size_t bytes = ifn_serve_log_format(&ifn_http_test_observations[i], line, sizeof line);
+        assert(bytes);
+        printf("%s%.*s", i ? "," : "", (int)(bytes - 1), line);
+    }
+    printf("],\"retire_notifications\":%zu}\n", ifn_http_test_retire_notifications);
     ifn_serving_test_end(&t);
     return 0;
 }

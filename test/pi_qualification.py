@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Qualification containment and real relay EOF/UTF-8 regression tests; no GPU/Pi."""
 import http.server
+import http.client
 import importlib.util
 import json
 import os
@@ -21,6 +22,14 @@ spec.loader.exec_module(module)
 
 
 class Qualification(unittest.TestCase):
+    def test_relay_request_identity_rejects_header_injection(self):
+        spec=importlib.util.spec_from_file_location('relay',ROOT/'tools/pi/ssh_relay.py')
+        relay=importlib.util.module_from_spec(spec);spec.loader.exec_module(relay)
+        self.assertEqual(relay.request_identity('req-test-1'),'req-test-1')
+        self.assertIsNone(relay.request_identity(None))
+        for value in ['', 'x'*81, 'bad\r\nAuthorization: secret', 'árvíz', 123]:
+            with self.subTest(value=value),self.assertRaises(ValueError):relay.request_identity(value)
+
     def test_endpoint_is_local_and_credential_free(self):
         self.assertEqual(module.endpoint('http://127.0.0.1:8080/v1').port, 8080)
         for value in ('https://example.com/v1','http://127.0.0.1/v1','http://user:secret@localhost:80/v1',
@@ -57,6 +66,7 @@ class Qualification(unittest.TestCase):
                 else:
                     self.send_header('Content-Length', str(len(body)))
                 self.send_header('Content-Type', 'text/event-stream' if streaming else 'application/json')
+                self.send_header('X-Request-ID', 'req-fixture-1')
                 self.end_headers()
                 if streaming:
                     self.wfile.write(('%x\r\n'%len(body)).encode()+body+b'\r\n')
@@ -81,7 +91,9 @@ class Qualification(unittest.TestCase):
                 child.stdin.write((json.dumps(dict(method='POST',path='/v1/chat/completions',body=body))+'\n').encode())
                 child.stdin.flush()
                 self.assertTrue(select.select([child.stdout],[],[],5)[0])
-                self.assertEqual(json.loads(child.stdout.readline())['status'],200)
+                metadata=json.loads(child.stdout.readline())
+                self.assertEqual(metadata['status'],200)
+                self.assertEqual(metadata['request_id'],'req-fixture-1')
                 self.assertEqual(child.stdout.read1(4096),'árvíztűrő — 🚚'.encode())
                 if streaming:
                     child.stdin.close()
@@ -104,6 +116,12 @@ class Qualification(unittest.TestCase):
         self.relay(True)
 
     def test_local_relay_cancels_before_upstream_headers(self):
+        self.local_relay(True)
+
+    def test_local_relay_preserves_safe_request_identity(self):
+        self.local_relay(False)
+
+    def local_relay(self, cancel):
         disconnected = threading.Event()
         started = threading.Event()
 
@@ -114,6 +132,12 @@ class Qualification(unittest.TestCase):
             def do_POST(self):
                 self.rfile.read(int(self.headers['Content-Length']))
                 started.set()
+                if not cancel:
+                    self.send_response(200);self.send_header('Content-Type','application/json')
+                    self.send_header('X-Request-ID','req-fixture-2')
+                    self.send_header('X-Private-Header','must-not-be-forwarded')
+                    self.send_header('Content-Length','2');self.end_headers();self.wfile.write(b'{}')
+                    return
                 self.connection.settimeout(5)
                 if self.connection.recv(1) == b'':
                     disconnected.set()
@@ -139,8 +163,15 @@ class Qualification(unittest.TestCase):
                 client=socket.create_connection(('127.0.0.1',port),timeout=5)
                 client.sendall(b'POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer test-only-key\r\nContent-Length: 2\r\n\r\n{}')
                 self.assertTrue(started.wait(5))
-                client.close();client=None
-                self.assertTrue(disconnected.wait(5),'early client EOF left upstream work running')
+                if cancel:
+                    client.close();client=None
+                    self.assertTrue(disconnected.wait(5),'early client EOF left upstream work running')
+                else:
+                    response=http.client.HTTPResponse(client);response.begin()
+                    self.assertEqual(response.status,200)
+                    self.assertEqual(response.getheader('X-Request-ID'),'req-fixture-2')
+                    self.assertIsNone(response.getheader('X-Private-Header'))
+                    self.assertEqual(response.read(),b'{}');response.close();client.close();client=None
                 child.terminate();child.wait(timeout=10)
         finally:
             if client:client.close()

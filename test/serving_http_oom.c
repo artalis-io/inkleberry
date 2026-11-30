@@ -43,6 +43,20 @@ static size_t ifn_http_test_oom(size_t fail) {
     c.transport.body_bytes = 1024;
     c.transport.output_bytes = 131072;
     ifn_http_server *server = NULL;
+    if (!fail) {
+        char long_label[81];
+        memset(long_label, 'x', 80);
+        long_label[80] = 0;
+        const char *invalid[] = {"", "bad\nlabel", "bad\"label", long_label};
+        const char **fields[] = {&c.request_namespace, &c.build_id, &c.model_id};
+        for (size_t field = 0; field < 3; field++) {
+            for (size_t i = 0; i < sizeof invalid / sizeof *invalid; i++) {
+                *fields[field] = invalid[i];
+                assert(ifn_http_create(&c, &server) == IFN_SERVING_INVALID && !server);
+            }
+            *fields[field] = NULL;
+        }
+    }
     size_t descriptors = ifn_http_test_descriptors();
     ifn_serving_status status = ifn_http_create(&c, &server);
     if (status == IFN_SERVING_OK)

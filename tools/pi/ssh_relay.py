@@ -21,6 +21,15 @@ import sys
 PATHS = ('/v1/chat/completions', '/health/ready', '/metrics', '/v1/models')
 
 
+def request_identity(value):
+    if value is None:
+        return None
+    if (not isinstance(value, str) or not 1 <= len(value) <= 80 or not value.isascii() or
+            any(not (c.isalnum() or c in '-_.') for c in value)):
+        raise ValueError('Invalid upstream request identity')
+    return value
+
+
 def remote(a):
     request = json.loads(sys.stdin.buffer.readline(1024 * 1024))
     if request['path'] not in PATHS or request['method'] not in ('GET', 'POST'):
@@ -39,7 +48,8 @@ def remote(a):
                       {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key})
             connection.append(c.sock)
             response = c.getresponse()
-            print(json.dumps(dict(status=response.status, content_type=response.getheader('Content-Type'))), flush=True)
+            print(json.dumps(dict(status=response.status, content_type=response.getheader('Content-Type'),
+                                  request_id=request_identity(response.getheader('X-Request-ID')))), flush=True)
             while True:
                 data = response.read1(4096)
                 if not data:
@@ -129,6 +139,9 @@ def local(a):
                 header = json.loads(line)
                 self.send_response(header['status'])
                 self.send_header('Content-Type', header['content_type'])
+                identity = request_identity(header.get('request_id'))
+                if identity is not None:
+                    self.send_header('X-Request-ID', identity)
                 self.send_header('Connection', 'close')
                 self.end_headers()
                 self.close_connection = True

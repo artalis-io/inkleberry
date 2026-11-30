@@ -126,7 +126,7 @@ static int ifn_serve_option_key(ifn_serve_options *o) {
 int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
     static const char *const names[] = {
         "TOOLS",         "MODEL",    "PROFILE",     "PORT",     "CONNECTIONS", "RETAINED", "QUEUED",
-        "PER_PRINCIPAL", "QUEUE_MS", "DEADLINE_MS", "STALL_MS", "SHUTDOWN_MS", NULL};
+        "PER_PRINCIPAL", "QUEUE_MS", "DEADLINE_MS", "STALL_MS", "SHUTDOWN_MS", "BUILD_ID", NULL};
     const char prefix[] = "INKLEBERRY_SERVE_";
     for (char **entry = environ; *entry; entry++) {
         if (strncmp(*entry, prefix, sizeof prefix - 1))
@@ -138,6 +138,18 @@ int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
                 known = 1;
         if (!known)
             return ifn_serve_option_error("unknown INKLEBERRY_SERVE_ field");
+    }
+    o->build_id = getenv("INKLEBERRY_SERVE_BUILD_ID");
+    if (o->build_id) {
+        size_t n = strnlen(o->build_id, 65);
+        if (!n || n == 65)
+            return ifn_serve_option_error("INKLEBERRY_SERVE_BUILD_ID");
+        for (size_t i = 0; i < n; i++) {
+            char c = o->build_id[i];
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                  c == '-' || c == '_' || c == '.'))
+                return ifn_serve_option_error("INKLEBERRY_SERVE_BUILD_ID");
+        }
     }
     const char *tools = getenv("INKLEBERRY_SERVE_TOOLS");
     if (tools && strcmp(tools, "0") && strcmp(tools, "1"))

@@ -6,7 +6,7 @@
 #include <stddef.h>
 
 typedef struct {
-    const char *model, *provider, *profile, *key;
+    const char *model, *provider, *profile, *key, *build_id;
     char credential[257];
     uint32_t tools;
     uint32_t port, connections, retained, queued, per_principal;

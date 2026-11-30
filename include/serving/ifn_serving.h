@@ -10,6 +10,7 @@ extern "C" {
  * POSIX implementation; no HTTP, event loop or worker threads are created.
  * Non-worker functions belong to one serialized caller loop. */
 typedef struct ifn_serving ifn_serving;
+typedef struct ifn_serving_result ifn_serving_result;
 typedef uint32_t ifn_serving_status;
 
 enum {
@@ -56,6 +57,9 @@ typedef struct {
      * Context survives worker join and notification retirement. */
     int (*notify)(void *);
     void *context;
+    /* Optional loop-only retirement notification, after cleanup/accounting and
+     * before owner release. Borrowed result; nonblocking, must not reenter core. */
+    void (*retired)(void *, ifn_serving_id, const ifn_serving_result *);
 } ifn_serving_config;
 
 typedef struct {
@@ -77,7 +81,7 @@ typedef struct {
  * On success owner/release transfer until retirement; on failure caller retains
  * them. release runs once on the loop; allocator/release/notify cannot reenter.
  * Text chat and explicitly opted-in raw-token requests are admitted; cache_scope must be empty. */
-typedef struct {
+struct ifn_serving_result {
     uint32_t reason, native_called, native_finish, cleanup_complete;
     ifn_status native_status, close_status, cancel_status;
     uint64_t input_tokens, generated_tokens, reused_tokens;
@@ -85,7 +89,7 @@ typedef struct {
     uint64_t queue_ns, first_output_ns, run_ns, decode_ns;
     uint32_t first_output, decode_valid, usage_valid;
     ifn_infer_error_v1 error, cleanup_error, cancel_error; /* owned fixed-size copies */
-} ifn_serving_result;
+};
 
 /* Loop-owned, fixed-cardinality metrics. Counters/sums saturate instead of wrapping.
  * Outcomes/tokens/timings are accounted once, at final native/transport retirement.

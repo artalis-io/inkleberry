@@ -684,6 +684,11 @@ void ifn_serving_poll(ifn_serving *s) {
         if (!atomic_load_explicit(&j->done, memory_order_acquire))
             continue;
         ifn_serving_account(s, &j->result);
+        if (s->config.retired) {
+            ifn_serving_result result = j->result;
+            result.cleanup_complete = 1;
+            s->config.retired(s->config.context, (ifn_serving_id){i, j->generation}, &result);
+        }
         void *owner = j->envelope.owner;
         ifn_infer_release_fn release = j->envelope.release;
         s->config.allocator.release(s->config.allocator.context, j->ring);

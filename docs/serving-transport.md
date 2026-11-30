@@ -203,3 +203,18 @@ It verifies default SDK retries do not replay 422 responses or SSE errors, valid
 text returns `length`, ordinary 503 failures still retry, and a subsequent request
 succeeds. Socket/protocol regressions run in ordinary `make check` without Node,
 SDK packages, models or CUDA.
+
+## Request correlation and lifecycle records
+
+Chat responses, including pre-admission errors, carry a server-generated
+`X-Request-ID`. The CLI emits payload-free JSONL lifecycle records on stderr using
+a bounded, replaceable diagnostics sink. Set `INKLEBERRY_SERVE_BUILD_ID` to the
+release/commit label used by your artifact manifest; the default is the binary's
+version. Model identity uses the startup-verified weights checksum. Labels are
+validated by `--check-config`; incoming request IDs are not trusted or echoed.
+
+See [the observation contract](design/request-observability.md) for ownership,
+measurement definitions, best-effort delivery and pressure behavior. The provider,
+scheduler and transport do not perform log I/O. Embedders can install a different
+`ifn_http_config.observe` sink or omit it. Monitor
+`ifn_http_observation_dropped_total`; it has no per-request metric labels.

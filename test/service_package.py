@@ -48,11 +48,13 @@ class Service(unittest.TestCase):
             ('INKLEBERRY_SERVE_PROFILE','unknown'),('INKLEBERRY_SERVE_PORRT','1234'),
             ('CUDA_VISIBLE_DEVICES','0'),('CUDA_VISIBLE_DEVICES',self.env['CUDA_VISIBLE_DEVICES']+',GPU-other'),
             ('INKLEBERRY_API_KEY','must-not-be-logged'),('INKLEBERRY_SERVE_MODEL',str(self.root/'absent')),
-            ('INKLEBERRY_TOKENIZER_SHA256','secret-invalid-hash')]:
+            ('INKLEBERRY_SERVE_BUILD_ID',''),('INKLEBERRY_SERVE_BUILD_ID','bad\nlabel'),
+            ('INKLEBERRY_SERVE_BUILD_ID','x'*65),('INKLEBERRY_TOKENIZER_SHA256','secret-invalid-hash')]:
             with self.subTest(name=name,value=value):
                 bad=self.check(**{name:value});self.assertEqual(bad.returncode,2)
                 self.assertNotIn('must-not-be-logged',bad.stdout+bad.stderr)
                 self.assertNotIn('secret-invalid-hash',bad.stdout+bad.stderr)
+        self.assertEqual(self.check(INKLEBERRY_SERVE_BUILD_ID='release-abc123').returncode,0)
         self.key.chmod(0o644);self.assertEqual(self.check().returncode,2)
         self.key.chmod(0o600)
         link=self.root/'linked-key';link.symlink_to(self.key)
