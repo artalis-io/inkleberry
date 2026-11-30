@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Independent acceptance checks for real long-context tool conversations."""
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -25,7 +26,8 @@ class LongTools(unittest.TestCase):
             self.assertEqual(env['INKLEBERRY_SERVE_CONTEXT_TOKENS'],'65536')
             self.assertNotIn('INKLEBERRY_API_KEY',env)
             key=Path(env['INKLEBERRY_API_KEY_FILE'])
-            self.assertEqual(key.read_text().strip(),'fixture-secret');self.assertEqual(key.stat().st_mode&0o777,0o600)
+            self.assertEqual(key.read_text().strip(),'fixture-secret')
+            if os.name=='posix':self.assertEqual(key.stat().st_mode&0o777,0o600)
             self.assertEqual((output/'bundle/lib/libinkleberry_backend.so.1').read_bytes(),provider.read_bytes())
 
     def usage(self):return dict(prompt_tokens=8192,completion_tokens=20)
