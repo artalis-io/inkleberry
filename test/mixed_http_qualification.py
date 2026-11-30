@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Adversarial acceptance tests for mixed native HTTP qualification receipts."""
+import copy
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
+import qualify_mixed_http as q
+
+
+def metrics(cancelled=0,rejected=0):
+    m={k:0 for k in ['ifn_serving_active_jobs','ifn_serving_queued_jobs','ifn_serving_retained_jobs',
+        'ifn_http_retained_responses','ifn_http_observation_dropped_total','ifn_http_incomplete_generations_total',
+        'ifn_http_output_limits_total']}
+    for reason in ['ok','cancelled','deadline','backpressure','shutdown','provider','notification','rejected']:
+        m[f'ifn_serving_jobs_total{{outcome="{reason}"}}']=cancelled if reason=='cancelled' else 0
+    m.update(ifn_serving_ready=1,ifn_serving_jobs_admitted_total=cancelled,ifn_serving_jobs_retired_total=cancelled)
+    m['ifn_http_errors_total{status="429"}']=rejected
+    return m
+
+
+class Mixed(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name)
+        self.records=[];self.paths=[];cancelled=0;rejected=0
+        self.report=dict(seed=5090,repetitions=1,exit_status=0,episodes=[],samples=[{}],
+            baselines={name:dict(content=name,usage=dict(prompt_tokens=32,completion_tokens=2)) for name in ['ALPHA','BETA']},
+            checkpoints=[dict(rss_mib=100,vram_mib=200,descriptors=5,threads=3)]*2)
+        for entry in q.schedule(5090,1):
+            e=dict(entry,before=metrics(cancelled,rejected),responses=[]);action=entry['action']
+            cancelled+=2 if action=='queued_reset' else int(action in ('active_reset','decode_reset'))
+            rejected+=int(action=='long_short');e['after']=metrics(cancelled,rejected)
+            if action=='queued_reset':self.records.append(dict(event='finished',request_id='queued-'+str(len(self.records)),
+                cleanup_complete=True,native_called=False,outcome='disconnected'))
+            labels=(['long-tool' if action=='long_short' else 'tool-result'] if action in ('long_short','tool_short') else [])+['queued-short','recovery']
+            for label in labels:
+                folder=self.root/f'request-{len(self.paths)}';folder.mkdir();self.paths.append(folder)
+                tokens=32768 if label=='long-tool' else 16384 if label=='tool-result' else 32
+                request=dict(_fixture_tokens=tokens,stream=False)
+                (folder/'request.json').write_text(json.dumps(request))
+                message=dict(role='assistant',content='ALPHA' if label=='queued-short' else 'BETA' if label=='recovery' else 'cobalt-river-4371')
+                finish='stop'
+                if label=='long-tool':
+                    message=dict(role='assistant',content=None,tool_calls=[dict(id='call-1',type='function',
+                        function=dict(name='lookup_record',arguments='{"id":"ORDER-A-935"}'))]);finish='tool_calls'
+                usage=dict(prompt_tokens=tokens,completion_tokens=2)
+                (folder/'response.txt').write_text(json.dumps(dict(choices=[dict(message=message,finish_reason=finish)],usage=usage)))
+                identity='req-'+folder.name
+                (folder/'metadata.json').write_text(json.dumps(dict(status=200,headers={'x-request-id':identity},elapsed_ns=1000000)))
+                self.records.append(dict(event='finished',request_id=identity,cleanup_complete=True,native_called=True,
+                    outcome='completed',response_complete=True,input_tokens=tokens,output_tokens=2,
+                    native_status=0,close_status=0,queue_ns=1000000,first_output_ns=2000000))
+                e['responses'].append(dict(trace=folder.name,label=label,expected={'answer':'fabricated-credit-is-ignored'}))
+            self.report['episodes'].append(e)
+        self.write_records()
+    def tearDown(self):self.temp.cleanup()
+    def write_records(self):
+        (self.root/'server.stderr.log').write_text('\n'.join(json.dumps(dict(type='request',**r)) for r in self.records))
+    def grade(self,report=None):
+        with patch.object(q,'tool_count',side_effect=lambda c,m,b,p:b['_fixture_tokens']):
+            return q.grade(self.root,None,None,self.report if report is None else report)
+    def test_seed_replays_every_action_and_warmup(self):
+        self.assertEqual(q.schedule(1,5),q.schedule(1,5));self.assertNotEqual(q.schedule(1,5),q.schedule(2,5))
+        for rep in range(6):self.assertEqual({e['action'] for e in q.schedule(1,5) if e['repetition']==rep},set(q.ACTIONS))
+    def test_complete_wire_and_lifecycle_matrix_passes(self):
+        result=self.grade();self.assertTrue(result['passed']);self.assertEqual(result['queued_cancellations_without_native'],2)
+        self.assertEqual(set(result['measured_actions']),set(q.ACTIONS))
+    def test_failure_empty_or_fabricated_pass_cannot_qualify(self):
+        for mutate in [lambda r:r.update(episodes=[],passed=True),lambda r:r.update(exit_status=1),
+            lambda r:r.update(samples=[]),lambda r:r['episodes'][0].update(responses=[]),
+            lambda r:r['episodes'].reverse(),lambda r:r['episodes'][0]['after'].update(ifn_serving_retained_jobs=1)]:
+            report=copy.deepcopy(self.report);mutate(report)
+            with self.assertRaises((ValueError,KeyError)):self.grade(report)
+    def test_wrong_answer_usage_errors_or_identity_are_rejected(self):
+        folder=next(p for p in self.paths if json.loads((p/'request.json').read_text())['_fixture_tokens']==32)
+        original=(folder/'response.txt').read_text()
+        for change in ['answer','finish','usage']:
+            value=json.loads(original)
+            if change=='answer':value['choices'][0]['message']['content']='WRONG'
+            if change=='finish':value['choices'][0]['finish_reason']='length'
+            if change=='usage':value['usage']['prompt_tokens']+=1
+            (folder/'response.txt').write_text(json.dumps(value))
+            with self.assertRaises(ValueError):self.grade()
+        (folder/'response.txt').write_text(original)
+        metadata=json.loads((folder/'metadata.json').read_text());metadata['status']=503
+        (folder/'metadata.json').write_text(json.dumps(metadata))
+        with self.assertRaises(ValueError):self.grade()
+    def test_stale_cleanup_native_error_no_queue_or_duplicate_terminal_rejected(self):
+        original=copy.deepcopy(self.records)
+        for field,value in [('cleanup_complete',False),('native_status',9),('queue_ns',0),('input_tokens',1)]:
+            self.records=copy.deepcopy(original)
+            for r in self.records:
+                if r.get('native_called'):r[field]=value
+            self.write_records()
+            with self.assertRaises(ValueError):self.grade()
+        self.records=original+[original[-1]];self.write_records()
+        with self.assertRaises(ValueError):self.grade()
+    def test_queued_cancel_must_not_execute_and_counters_must_reconcile(self):
+        for r in self.records:
+            if not r.get('native_called'):r['native_called']=True
+        self.write_records()
+        with self.assertRaises(ValueError):self.grade()
+        for key in ['ifn_serving_jobs_admitted_total','ifn_serving_jobs_total{outcome="provider"}',
+                    'ifn_http_observation_dropped_total']:
+            m=metrics();m[key]=1
+            with self.assertRaises(ValueError):q.invariants(m)
+    def test_resource_growth_and_missing_measured_repetitions_rejected(self):
+        for field,amount in [('rss_mib',257),('vram_mib',65),('descriptors',5),('threads',1)]:
+            report=copy.deepcopy(self.report);report['checkpoints']=[dict(report['checkpoints'][0]),dict(report['checkpoints'][0])]
+            report['checkpoints'][-1][field]+=amount
+            with self.assertRaises(ValueError):self.grade(report)
+        report=copy.deepcopy(self.report);report['repetitions']=2
+        with self.assertRaises(ValueError):self.grade(report)
+
+
+if __name__=='__main__':unittest.main()

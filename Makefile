@@ -853,3 +853,8 @@ context-counter-check: $(BUILD_DIR)/context-tokens$(EXE) $(BUILD_DIR)/chat-fixtu
 	$(PYTHON) test/context_counter.py $(BUILD_DIR)/context-tokens$(EXE) $(BUILD_DIR)/chat-fixture.json
 check: context-counter-check
 endif
+
+.PHONY: mixed-http-qualification-check
+mixed-http-qualification-check:
+	$(PYTHON) test/mixed_http_qualification.py
+check: mixed-http-qualification-check
