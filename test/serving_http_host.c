@@ -81,6 +81,23 @@ static ifn_status ifn_http_test_create_request(ifn_infer_session *session,
                                                const ifn_infer_input_v1 *input,
                                                const ifn_infer_request_config_v1 *config,
                                                ifn_infer_request **out, ifn_infer_error_v1 *error) {
+    /* Byte-token CPU double; actual model tokenization is covered by infer/native tests. */
+    size_t prompt_tokens = input->kind == IFN_INPUT_TOKENS ? (size_t)input->token_count : 0;
+    if (input->kind == IFN_INPUT_CHAT) {
+        prompt_tokens = 3;
+        for (size_t i = 0; i < input->messages.count; i++) {
+            const ifn_infer_message_v1 *m =
+                (const void *)((const char *)input->messages.data + i * input->messages.stride);
+            prompt_tokens += (size_t)m->content.bytes + 3;
+        }
+    }
+    if (getenv("IFN_HTTP_TEST_CONTEXT_LIMIT") &&
+        (config->max_output_tokens >= 8192 || prompt_tokens > 8192 - config->max_output_tokens)) {
+        *out = NULL;
+        error->status = IFN_INFER_CONTEXT_LIMIT;
+        error->stage = IFN_STAGE_VALIDATE;
+        return IFN_INFER_CONTEXT_LIMIT;
+    }
     ifn_http_test_raw = input->kind == IFN_INPUT_TOKENS;
     if (ifn_http_test_raw) {
         assert(config->output_kind == IFN_OUTPUT_RAW_TOKENS &&

@@ -8,13 +8,14 @@
 typedef struct {
     const char *model, *provider, *profile, *key, *build_id;
     char credential[257];
-    uint32_t tools;
+    uint32_t tools, context_tokens;
     uint32_t port, connections, retained, queued, per_principal;
     uint32_t queue_ms, deadline_ms, stall_ms, shutdown_ms;
     uint64_t watchdog_ns, notified_at;
 } ifn_serve_options;
 
 void ifn_serve_options_defaults(ifn_serve_options *);
+int ifn_serve_options_context(ifn_serve_options *);
 /* Caller supplies the immutable paired provider path; no GPU/library is loaded. */
 int ifn_serve_options_environment(ifn_serve_options *, const char *provider);
 int ifn_serve_options_hashes(const char *profile);

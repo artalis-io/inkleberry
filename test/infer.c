@@ -365,7 +365,7 @@ static int ifn_infer_local_invalid_inputs(void) {
     ifn_infer_request_config_v1 bad = ifn_infer_local_rc;
     bad.max_output_tokens = UINT64_MAX;
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_create(s, &ifn_infer_local_input, &bad, &r,
-                                                              NULL) == IFN_INVALID_ARGUMENT &&
+                                                              NULL) == IFN_INFER_CONTEXT_LIMIT &&
                           !r);
     bad = ifn_infer_local_rc;
     bad.extensions.count = UINT64_MAX;
@@ -383,6 +383,77 @@ static int ifn_infer_local_invalid_inputs(void) {
                           !r);
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->session_close(&s, NULL) == IFN_OK &&
                           ifn_infer_local_api->model_close(&m, NULL) == IFN_OK);
+    return 0;
+}
+
+static int ifn_infer_local_context_budget(const char *fixture) {
+    ifn_infer_model *m = NULL;
+    ifn_infer_session *s = NULL;
+    ifn_infer_request *r = NULL;
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_ready_model(&m, fixture) == IFN_OK);
+    ifn_infer_session_config_v1 sc = ifn_infer_local_sc;
+    sc.context_tokens = 256;
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->session_create(m, &sc, &s, NULL) == IFN_OK);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->session_prepare(s, NULL) == IFN_OK);
+    ifn_infer_input_v1 input = ifn_infer_local_input;
+    ifn_infer_request_config_v1 config = ifn_infer_local_rc;
+    int32_t tokens[249];
+    for (size_t i = 0; i < 249; i++)
+        tokens[i] = 65;
+    input.tokens = tokens;
+    input.token_count = 248;
+    unsigned calls = atomic_load(&ifn_infer_mock_calls);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_create(s, &input, &config, &r, NULL) ==
+                          IFN_OK);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_close(&r, NULL) == IFN_OK);
+    input.token_count++;
+    ifn_infer_error_v1 error;
+    IFN_INFER_INIT(error);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_create(s, &input, &config, &r, &error) ==
+                              IFN_INFER_CONTEXT_LIMIT &&
+                          !r && error.stage == IFN_STAGE_VALIDATE && !error.flags);
+    IFN_INFER_LOCAL_CHECK(atomic_load(&ifn_infer_mock_calls) == calls);
+    if (fixture) {
+        const char text[] = "A multibyte name: caf\xc3\xa9. Repeat exactly.";
+        ifn_chat_message message = {0};
+        message.role = IFN_CHAT_USER;
+        message.content = text;
+        message.content_bytes = sizeof text - 1;
+        ifn_chat_options chat = IFN_CHAT_OPTIONS_INIT;
+        size_t count = 0;
+        ifn_tokenizer_scratch *scratch = NULL;
+        IFN_INFER_LOCAL_CHECK(ifn_tokenizer_scratch_create(NULL, &scratch) == IFN_OK);
+        uint32_t prefix = 0;
+        ifn_status counted =
+            ifn_chat_encode(m->tokenizer, &message, 1, &chat, scratch, NULL, 0, &count, &prefix);
+        IFN_INFER_LOCAL_CHECK((counted == IFN_OK || counted == IFN_BUFFER_TOO_SMALL) && count &&
+                              count < 256);
+        ifn_tokenizer_scratch_destroy(scratch);
+        ifn_infer_message_v1 public_message;
+        IFN_INFER_INIT(public_message);
+        public_message.role = IFN_ROLE_USER;
+        public_message.content_present = 1;
+        public_message.content = (ifn_infer_bytes){text, sizeof text - 1};
+        input.kind = IFN_INPUT_CHAT;
+        input.tokens = NULL;
+        input.token_count = 0;
+        input.messages = (ifn_infer_array){&public_message, 1, sizeof public_message, 0};
+        config.max_output_tokens = 256 - count;
+        IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_create(s, &input, &config, &r, NULL) ==
+                              IFN_OK);
+        IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_close(&r, NULL) == IFN_OK);
+        config.max_output_tokens++;
+        IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_create(s, &input, &config, &r, &error) ==
+                                  IFN_INFER_CONTEXT_LIMIT &&
+                              !r);
+    }
+    input = ifn_infer_local_input;
+    config = ifn_infer_local_rc;
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_create(s, &input, &config, &r, NULL) ==
+                          IFN_OK);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_close(&r, NULL) == IFN_OK);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->session_close(&s, NULL) == IFN_OK);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->model_close(&m, NULL) == IFN_OK);
     return 0;
 }
 
@@ -647,6 +718,7 @@ int main(int argc, char **argv) {
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_invalid_inputs() == 0);
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_lifecycle(argc > 1 ? argv[1] : NULL) == 0);
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_fault_injection() == 0);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_context_budget(argc > 1 ? argv[1] : NULL) == 0);
     if (argc > 1)
         IFN_INFER_LOCAL_CHECK(ifn_infer_local_text_and_recovery(argv[1]) == 0);
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_cancellation_races() == 0);

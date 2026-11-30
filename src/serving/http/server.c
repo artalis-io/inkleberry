@@ -51,7 +51,7 @@ struct ifn_http_server {
     bool closing, running, failed, pumping;
     uint64_t shutdown_at;
     uint64_t chat_requests, completed_responses, aborted_responses, output_limits,
-        incomplete_generations, observation_drops, errors[7];
+        incomplete_generations, observation_drops, context_limits, errors[7];
 };
 
 const char *ifn_http_event_name(uint32_t value) {
@@ -85,7 +85,8 @@ const char *ifn_http_error_name(uint32_t value) {
                                         "transport_error",
                                         "invalid_output",
                                         "incomplete_generation",
-                                        "backend_failure"};
+                                        "backend_failure",
+                                        "context_length_exceeded"};
     return value < sizeof names / sizeof *names ? names[value] : "unknown";
 }
 
@@ -232,7 +233,8 @@ static void ifn_http_metrics_reply(ifn_http_server *s, ifn_transport_id id) {
                     {"ifn_http_chat_responses_aborted_total", s->aborted_responses},
                     {"ifn_http_output_limits_total", s->output_limits},
                     {"ifn_http_incomplete_generations_total", s->incomplete_generations},
-                    {"ifn_http_observation_dropped_total", s->observation_drops}};
+                    {"ifn_http_observation_dropped_total", s->observation_drops},
+                    {"ifn_http_context_limits_total", s->context_limits}};
 
     for (size_t i = 0; i < sizeof gauges / sizeof *gauges; i++)
         if (!ifn_http_metric_text(text, sizeof text, &used, "# TYPE %s gauge\n%s %" PRIu64 "\n",
@@ -450,6 +452,8 @@ static ifn_status ifn_http_prepare_tools(void *context, ifn_infer_error_v1 *erro
     ifn_http_owner *o = context;
     ifn_status status = o->tool_api->prepare(o->tool);
     if (status) {
+        if (status == IFN_BUFFER_TOO_SMALL)
+            status = IFN_LIMIT;
         error->status = status;
         return status;
     }
@@ -1007,6 +1011,8 @@ static bool ifn_http_final(ifn_http_server *s, ifn_http_job *j, const ifn_servin
 
 static void ifn_http_fail(ifn_http_server *s, ifn_http_job *j, unsigned status, uint32_t code,
                           const char *message) {
+    if (code == IFN_HTTP_ERROR_CONTEXT_LIMIT && j->observation.error_code != code)
+        ifn_http_increment(&s->context_limits);
     j->observation.error_code = code;
     if (!j->closed) {
         if (j->begun)
@@ -1096,15 +1102,20 @@ static void ifn_http_pump(void *context) {
         bool ready = ifn_serving_result_get(s->core, j->job, &result) == IFN_SERVING_OK;
         if (!j->finishing && ready &&
             (result.reason || result.native_status != IFN_OK || result.close_status)) {
-            ifn_http_fail(s, j,
-                          result.reason == IFN_SERVING_REASON_DEADLINE   ? 504
-                          : result.reason == IFN_SERVING_REASON_REJECTED ? 400
-                                                                         : 503,
-                          result.reason == IFN_SERVING_REASON_DEADLINE ? IFN_HTTP_ERROR_DEADLINE
-                          : result.reason == IFN_SERVING_REASON_REJECTED
-                              ? IFN_HTTP_ERROR_INVALID_REQUEST
-                              : IFN_HTTP_ERROR_BACKEND,
-                          "Generation failed or expired");
+            bool context_limit = result.reason == IFN_SERVING_REASON_REJECTED &&
+                                 result.native_status == IFN_INFER_CONTEXT_LIMIT;
+            ifn_http_fail(
+                s, j,
+                result.reason == IFN_SERVING_REASON_DEADLINE   ? 504
+                : result.reason == IFN_SERVING_REASON_REJECTED ? 400
+                                                               : 503,
+                context_limit                                  ? IFN_HTTP_ERROR_CONTEXT_LIMIT
+                : result.reason == IFN_SERVING_REASON_DEADLINE ? IFN_HTTP_ERROR_DEADLINE
+                : result.reason == IFN_SERVING_REASON_REJECTED ? IFN_HTTP_ERROR_INVALID_REQUEST
+                                                               : IFN_HTTP_ERROR_BACKEND,
+                context_limit ? "Prompt plus requested output exceeds the session context. "
+                                "Reduce messages or max_tokens; do not retry unchanged."
+                              : "Generation failed or expired");
             continue;
         }
         if (ifn_http_stalled(s, j, now)) {

@@ -19,6 +19,7 @@ extern char **environ;
 void ifn_serve_options_defaults(ifn_serve_options *o) {
     *o = (ifn_serve_options){.profile = "ar",
                              .port = 8080,
+                             .context_tokens = 8192,
                              .connections = 64,
                              .retained = 16,
                              .queued = 8,
@@ -50,6 +51,13 @@ static int ifn_serve_option_number(const char *name, uint32_t *out, uint32_t max
     if (!value)
         return ifn_serve_option_error(name);
     *out = value;
+    return 0;
+}
+
+int ifn_serve_options_context(ifn_serve_options *o) {
+    if (ifn_serve_option_number("INKLEBERRY_SERVE_CONTEXT_TOKENS", &o->context_tokens, 1048576) ||
+        o->context_tokens < 64)
+        return ifn_serve_option_error("INKLEBERRY_SERVE_CONTEXT_TOKENS");
     return 0;
 }
 
@@ -124,9 +132,10 @@ static int ifn_serve_option_key(ifn_serve_options *o) {
 }
 
 int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
-    static const char *const names[] = {
-        "TOOLS",         "MODEL",    "PROFILE",     "PORT",     "CONNECTIONS", "RETAINED", "QUEUED",
-        "PER_PRINCIPAL", "QUEUE_MS", "DEADLINE_MS", "STALL_MS", "SHUTDOWN_MS", "BUILD_ID", NULL};
+    static const char *const names[] = {"CONTEXT_TOKENS", "TOOLS",       "MODEL",       "PROFILE",
+                                        "PORT",           "CONNECTIONS", "RETAINED",    "QUEUED",
+                                        "PER_PRINCIPAL",  "QUEUE_MS",    "DEADLINE_MS", "STALL_MS",
+                                        "SHUTDOWN_MS",    "BUILD_ID",    NULL};
     const char prefix[] = "INKLEBERRY_SERVE_";
     for (char **entry = environ; *entry; entry++) {
         if (strncmp(*entry, prefix, sizeof prefix - 1))
@@ -162,6 +171,8 @@ int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
         o->profile = profile;
     if (strcmp(o->profile, "ar") && strcmp(o->profile, "fixed") && strcmp(o->profile, "adaptive"))
         return ifn_serve_option_error("INKLEBERRY_SERVE_PROFILE");
+    if (ifn_serve_options_context(o))
+        return 1;
     if (ifn_serve_options_hashes(o->profile) || !o->model || o->model[0] != '/')
         return ifn_serve_option_error("INKLEBERRY_SERVE_MODEL / artifact hashes");
     const char *files[] = {"tokenizer.json", "model-00001-of-00001.safetensors", "mtp.safetensors"};
