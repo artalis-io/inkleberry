@@ -749,7 +749,15 @@
     "vendor/yyjson/yyjson.h",
     "tools/qualify_service.py",
     "docs/validation/serving-package-2026-11-29.md",
-    "docs/validation/serving-package-2026-11-29.json"
+    "docs/validation/serving-package-2026-11-29.json",
+    "include/serving/ifn_tools.h",
+    "include/serving/ifn_tools_inkling.h",
+    "src/serving/tools/inkling.c",
+    "test/tools_codec.h",
+    "docs/design/streaming-tool-calls.md",
+    "test/tools_driver.c",
+    "test/tools_protocol.py",
+    "tools/qualify_tools.py"
   ],
   "public_headers": [
     "include/ifn.h",

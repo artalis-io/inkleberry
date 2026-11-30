@@ -155,10 +155,13 @@ python3 tools/run_cuda_smoke.py "$PWD/.build/sdk/lib" \
 ```
 
 These are experimental serving components. HTTP/2, TLS termination, Windows
-serving, tools/Responses APIs, broad harness compatibility, long-context serving,
+serving, Responses APIs, broad harness compatibility, long-context serving,
 GPU throughput and production availability are not established by CPU tests.
 Actual qualification results and unexecuted checks are recorded separately in
 `docs/validation/serving-transport-2026-11-29.md`.
 
 Authenticated `/metrics` and the persistent HTTP qualification runner are described
 in [serving metrics and qualification](serving-qualification.md).
+
+
+Optional function-tool support is described in [the tool contract](design/streaming-tool-calls.md). It uses a separate model adapter and raw-token ABI; the original text path remains unchanged.

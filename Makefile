@@ -688,7 +688,7 @@ install-serving: install serving
 serving-install-check: DESTDIR = $(CURDIR)/$(BUILD_DIR)/stage
 serving-install-check: PREFIX = /usr/local
 serving-install-check: install-serving
-	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include,test/serving.c $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-serving.a,$(THREAD_LIBS) $(LDFLAGS),$(BUILD_DIR)/serving-installed$(EXE))
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include,test/serving.c $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-serving.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-tools.a,$(THREAD_LIBS) $(LDFLAGS),$(BUILD_DIR)/serving-installed$(EXE))
 	$(BUILD_DIR)/serving-installed$(EXE)
 	$(CXX) $(CXX_WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include -x c++ -fsyntax-only $(BUILD_DIR)/stage/usr/local/include/serving/ifn_serving.h
 install-check: serving-install-check
@@ -715,6 +715,8 @@ $(BUILD_DIR)/serving-http.o: $(SERVING_HTTP) $(SERVING_HTTP_HEADERS) $(SERVING_H
 	$(call ifn_compile,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude -Ivendor/yyjson,$<,$@)
 $(BUILD_DIR)/serving-yyjson.o: vendor/yyjson/yyjson.c vendor/yyjson/yyjson.h $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CFLAGS) -std=c11 -Ivendor/yyjson,$<,$@)
+$(BUILD_DIR)/serving-tools.o: $(SERVING_TOOLS) $(SERVING_TOOLS_HEADERS) vendor/yyjson/yyjson.h $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude -Ivendor/yyjson,$<,$@)
 $(BUILD_DIR)/libinkleberry-serving-http.a: $(BUILD_DIR)/serving-http.o $(BUILD_DIR)/serving-yyjson.o
 	$(AR) rcs $@ $^
 $(BUILD_DIR)/serving-keel.o: $(SERVING_KEEL) $(SERVING_KEEL_HEADERS) include/serving/ifn_transport.h $(PUBLIC_HEADERS) config/serving-dependencies.json $(BUILD_DIR)/config
@@ -724,8 +726,8 @@ $(BUILD_DIR)/libinkleberry-transport-keel.a: $(BUILD_DIR)/serving-keel.o
 $(BUILD_DIR)/libkeel.a: config/serving-dependencies.json $(BUILD_DIR)/config
 	env -u MAKEFLAGS -u MFLAGS -u MAKEOVERRIDES -u CFLAGS -u CPPFLAGS -u LDFLAGS $(MAKE) -B -C vendor/keel CC='$(CC)' KEEL_LIB='$(abspath $@)' OBJDIR='$(abspath $(BUILD_DIR)/keel)' KEEL_EXTRA_CFLAGS='$(filter -fsanitize% -fno-sanitize% -fno-omit-frame-pointer -g,$(CFLAGS))' $(abspath $@)
 serving-http: $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a serving
-$(BUILD_DIR)/serving-http-host$(EXE): test/serving_http_host.c test/serving_provider.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a
-	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serving_http_host.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+$(BUILD_DIR)/serving-http-host$(EXE): test/serving_http_host.c test/serving_provider.h test/tools_codec.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serving_http_host.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 serving-http-check: $(BUILD_DIR)/serving-http-host$(EXE)
 	$(PYTHON) test/serving_http.py $(BUILD_DIR)/serving-http-host$(EXE)
 	$(PYTHON) test/http_qualification.py $(BUILD_DIR)/serving-http-host$(EXE)
@@ -737,9 +739,9 @@ $(BUILD_DIR)/serving-http-fake$(EXE): test/serving_transport_fake.c test/serving
 serving-http-check: $(BUILD_DIR)/serving-http-fake$(EXE)
 .PHONY: serving-http-sanitize serving-http-thread-sanitize
 serving-http-sanitize:
-	$(MAKE) BUILD_DIR=.build/http-asan CC='$(SAN_CC)' CFLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all' LDFLAGS='-fsanitize=address,undefined' serving-http-check service-package-check
+	$(MAKE) BUILD_DIR=.build/http-asan HOST_STATIC=.build/http-asan/libinkleberry-codec.a CC='$(SAN_CC)' CFLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all' LDFLAGS='-fsanitize=address,undefined' serving-http-check service-package-check serving-tools-check
 serving-http-thread-sanitize:
-	$(MAKE) BUILD_DIR=.build/http-tsan CC='$(SAN_CC)' CFLAGS='-O1 -g -fsanitize=thread' LDFLAGS='-fsanitize=thread' serving-http-check service-package-check
+	$(MAKE) BUILD_DIR=.build/http-tsan HOST_STATIC=.build/http-tsan/libinkleberry-codec.a CC='$(SAN_CC)' CFLAGS='-O1 -g -fsanitize=thread' LDFLAGS='-fsanitize=thread' serving-http-check service-package-check serving-tools-check
 thread-sanitize: serving-http-thread-sanitize
 $(BUILD_DIR)/serving-http-oom$(EXE): test/serving_http_oom.c test/serving_provider.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a
 	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serving_http_oom.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
@@ -755,18 +757,18 @@ install-serving-http: install-serving serving-http
 	cp vendor/yyjson/LICENSE $(DESTDIR)$(PREFIX)/share/inkleberry/serving-licenses/yyjson.LICENSE
 serving-http-install-check: DESTDIR = $(CURDIR)/$(BUILD_DIR)/stage
 serving-http-install-check: PREFIX = /usr/local
-serving-http-install-check: install-serving-http
-	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include,test/serving_http_host.c $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-serving-http.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-transport-keel.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-serving-keel-dependency.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-serving.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$(BUILD_DIR)/serving-http-installed$(EXE))
+serving-http-install-check: install-serving-http install-serving-tools
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include,test/serving_http_host.c $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-serving-http.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-transport-keel.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-serving-keel-dependency.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-serving.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-tools.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$(BUILD_DIR)/serving-http-installed$(EXE))
 	$(PYTHON) test/serving_http.py $(BUILD_DIR)/serving-http-installed$(EXE)
 	$(CXX) $(CXX_WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include -x c++ -fsyntax-only $(BUILD_DIR)/stage/usr/local/include/serving/ifn_http.h $(BUILD_DIR)/stage/usr/local/include/serving/ifn_transport_keel.h
 install-check: serving-http-install-check
 uninstall-serving-http:
-	rm -f $(DESTDIR)$(INCLUDEDIR)/serving/ifn_http.h $(DESTDIR)$(INCLUDEDIR)/serving/ifn_transport.h $(DESTDIR)$(INCLUDEDIR)/serving/ifn_transport_keel.h
+	rm -f $(DESTDIR)$(INCLUDEDIR)/serving/ifn_http.h $(DESTDIR)$(INCLUDEDIR)/serving/ifn_tools.h $(DESTDIR)$(INCLUDEDIR)/serving/ifn_transport.h $(DESTDIR)$(INCLUDEDIR)/serving/ifn_transport_keel.h
 	rm -f $(DESTDIR)$(LIBDIR)/libinkleberry-serving-http.a $(DESTDIR)$(LIBDIR)/libinkleberry-transport-keel.a $(DESTDIR)$(LIBDIR)/libinkleberry-serving-keel-dependency.a
 	rm -f $(DESTDIR)$(PREFIX)/share/inkleberry/serving-licenses/Keel.LICENSE $(DESTDIR)$(PREFIX)/share/inkleberry/serving-licenses/yyjson.LICENSE $(DESTDIR)$(PREFIX)/share/inkleberry/serving-licenses/llhttp.LICENSE
 .PHONY: serving-native
-$(BUILD_DIR)/inkleberry-serve$(EXE): examples/serve.c examples/serve_options.c examples/serve_options.h include/ifn_version.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a
-	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,examples/serve.c examples/serve_options.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS) $(if $(filter Linux,$(shell uname -s)),-ldl,),$@)
+$(BUILD_DIR)/inkleberry-serve$(EXE): examples/serve.c examples/serve_options.c examples/serve_options.h include/ifn_version.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC)
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,examples/serve.c examples/serve_options.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS) $(if $(filter Linux,$(shell uname -s)),-ldl,),$@)
 serving-native: $(BUILD_DIR)/inkleberry-serve$(EXE)
 check: serving-native
 endif
@@ -787,4 +789,28 @@ $(BUILD_DIR)/serve-provider.so: test/serve_provider.c test/serving_provider.h $(
 service-package-check: serving-native $(BUILD_DIR)/serve-options-test$(EXE) $(BUILD_DIR)/serve-provider.so
 	$(PYTHON) test/service_package.py $(BUILD_DIR)/serve-options-test$(EXE) $(BUILD_DIR)/inkleberry-serve$(EXE) $(BUILD_DIR)/serve-provider.so
 check: service-package-check
+endif
+
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/libinkleberry-tools.a: $(BUILD_DIR)/serving-tools.o
+	$(AR) rcs $@ $^
+endif
+
+ifneq ($(IFN_WINDOWS),1)
+.PHONY: install-serving-tools uninstall-serving-tools
+install-serving-tools: $(BUILD_DIR)/libinkleberry-tools.a
+	mkdir -p $(DESTDIR)$(INCLUDEDIR)/serving $(DESTDIR)$(LIBDIR)
+	cp $(SERVING_TOOLS_HEADERS) $(DESTDIR)$(INCLUDEDIR)/serving/
+	cp $(BUILD_DIR)/libinkleberry-tools.a $(DESTDIR)$(LIBDIR)/
+uninstall-serving-tools:
+	rm -f $(DESTDIR)$(LIBDIR)/libinkleberry-tools.a $(DESTDIR)$(INCLUDEDIR)/serving/ifn_tools_inkling.h
+endif
+
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/tools-driver$(EXE): test/tools_driver.c test/tools_codec.h $(BUILD_DIR)/libinkleberry-tools.a $(BUILD_DIR)/libinkleberry-serving-http.a $(HOST_STATIC)
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/tools_driver.c $(BUILD_DIR)/libinkleberry-tools.a $(BUILD_DIR)/libinkleberry-serving-http.a $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+.PHONY: serving-tools-check
+serving-tools-check: $(BUILD_DIR)/tools-driver$(EXE)
+	$(PYTHON) test/tools_protocol.py $(BUILD_DIR)/tools-driver$(EXE)
+check: serving-tools-check
 endif

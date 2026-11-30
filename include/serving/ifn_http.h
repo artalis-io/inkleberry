@@ -3,6 +3,7 @@
 #define IFN_HTTP_H
 #include <serving/ifn_serving.h>
 #include <serving/ifn_transport.h>
+#include <serving/ifn_tools.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -27,6 +28,9 @@ typedef struct {
     void (*listening)(void *, uint16_t); /* context = worker_context */
     /* Optional nonblocking loop observer, same context; never reenter the server. */
     void (*pulse)(void *, int ready);
+    const ifn_tool_api *tools; /* optional model adapter, borrowed until destroy */
+    ifn_tool_codec tools_codec;
+
 } ifn_http_config;
 
 ifn_serving_status ifn_http_create(const ifn_http_config *, ifn_http_server **);

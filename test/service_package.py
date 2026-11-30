@@ -42,7 +42,7 @@ class Service(unittest.TestCase):
 
     def test_configuration_and_private_credential(self):
         result=self.check();self.assertEqual(result.returncode,0,result.stderr)
-        for name,value in [('INKLEBERRY_SERVE_PORT','0'),('INKLEBERRY_SERVE_PORT','65536'),
+        for name,value in [('INKLEBERRY_SERVE_TOOLS','yes'),('INKLEBERRY_SERVE_PORT','0'),('INKLEBERRY_SERVE_PORT','65536'),
             ('INKLEBERRY_SERVE_RETAINED','-1'),('INKLEBERRY_SERVE_QUEUE_MS','+50'),
             ('INKLEBERRY_SERVE_DEADLINE_MS','42949672960'),('INKLEBERRY_SERVE_QUEUED','100'),
             ('INKLEBERRY_SERVE_PROFILE','unknown'),('INKLEBERRY_SERVE_PORRT','1234'),

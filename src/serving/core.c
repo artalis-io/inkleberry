@@ -208,9 +208,11 @@ ifn_serving_status ifn_serving_submit(ifn_serving *s, const ifn_serving_envelope
     if (!s || !e || !out || !e->owner || !e->release || !e->input || !e->request ||
         !e->owned_bytes || e->owned_bytes > s->config.max_envelope_bytes || !e->principal.data ||
         !e->principal.bytes || e->principal.bytes > 64 ||
-        e->input->hdr.struct_size < sizeof *e->input || e->input->kind != IFN_INPUT_CHAT ||
-        e->request->hdr.struct_size < sizeof *e->request ||
-        e->request->output_kind != IFN_OUTPUT_TEXT || !e->request->max_event_bytes ||
+        e->input->hdr.struct_size < sizeof *e->input ||
+        !((e->input->kind == IFN_INPUT_CHAT && e->request->output_kind == IFN_OUTPUT_TEXT) ||
+          (e->input->kind == IFN_INPUT_TOKENS &&
+           e->request->output_kind == IFN_OUTPUT_RAW_TOKENS)) ||
+        e->request->hdr.struct_size < sizeof *e->request || !e->request->max_event_bytes ||
         e->request->max_event_bytes > s->config.event_bytes || e->request->cache_scope.bytes ||
         e->request->cache_scope.data)
         return IFN_SERVING_INVALID;
@@ -392,9 +394,27 @@ static uint32_t IFN_INFER_CALL ifn_serving_emit(void *context, const ifn_infer_e
         ifn_serving_stop(j, IFN_SERVING_REASON_DEADLINE);
     if (atomic_load(&j->reason))
         return IFN_CALLBACK_CANCEL;
-    if (!e || e->hdr.struct_size < sizeof *e || e->sequence != j->sequence ||
-        (e->kind != IFN_EVENT_CONTENT && e->kind != IFN_EVENT_REASONING) || !e->text.data ||
-        !e->text.bytes || e->text.bytes > s->config.event_bytes) {
+    if (!e || e->hdr.struct_size < sizeof *e || e->sequence != j->sequence) {
+        ifn_serving_stop(j, IFN_SERVING_REASON_PROVIDER);
+        return IFN_CALLBACK_CANCEL;
+    }
+    bool raw = j->envelope.request->output_kind == IFN_OUTPUT_RAW_TOKENS;
+    size_t bytes = 0;
+    const void *data = NULL;
+    if (e) {
+        if (raw && e->kind == IFN_EVENT_TOKENS && e->tokens && e->token_count &&
+            e->token_count <= s->config.event_bytes / sizeof(int32_t) && !e->text.bytes &&
+            !e->text.data) {
+            bytes = (size_t)e->token_count * sizeof(int32_t);
+            data = e->tokens;
+        } else if (!raw && (e->kind == IFN_EVENT_CONTENT || e->kind == IFN_EVENT_REASONING) &&
+                   e->text.data && e->text.bytes && e->text.bytes <= s->config.event_bytes &&
+                   !e->tokens && !e->token_count) {
+            bytes = (size_t)e->text.bytes;
+            data = e->text.data;
+        }
+    }
+    if (!data || !bytes || bytes > j->envelope.request->max_event_bytes) {
         ifn_serving_stop(j, IFN_SERVING_REASON_PROVIDER);
         return IFN_CALLBACK_CANCEL;
     }
@@ -408,8 +428,8 @@ static uint32_t IFN_INFER_CALL ifn_serving_emit(void *context, const ifn_infer_e
         (void *)(j->ring + (written & (s->config.ring_slots - 1)) * s->stride);
     chunk->sequence = e->sequence;
     chunk->kind = e->kind;
-    chunk->bytes = (uint32_t)e->text.bytes;
-    memcpy(chunk + 1, e->text.data, (size_t)e->text.bytes);
+    chunk->bytes = (uint32_t)bytes;
+    memcpy(chunk + 1, data, bytes);
     j->sequence++;
     if (!j->first_output_at)
         j->first_output_at = s->config.now_ns(s->config.context);
@@ -492,7 +512,11 @@ ifn_serving_status ifn_serving_worker_step(ifn_serving *s) {
     bool invalid_success = false;
     if (s->config.now_ns(s->config.context) >= j->envelope.deadline_ns)
         ifn_serving_stop(j, IFN_SERVING_REASON_DEADLINE);
-    if (!atomic_load(&j->reason)) {
+    if (!atomic_load(&j->reason) && j->envelope.prepare)
+        r.native_status = j->envelope.prepare(j->envelope.owner, &r.error);
+    if (s->config.now_ns(s->config.context) >= j->envelope.deadline_ns)
+        ifn_serving_stop(j, IFN_SERVING_REASON_DEADLINE);
+    if (!atomic_load(&j->reason) && !r.native_status) {
         r.native_status = api->request_create(s->session, j->envelope.input, j->envelope.request,
                                               &request, &r.error);
         if (r.native_status != IFN_OK && request)

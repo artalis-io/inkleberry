@@ -344,7 +344,7 @@ static inline ifn_serving_envelope ifn_serving_test_envelope(ifn_serving_test *t
     return (ifn_serving_envelope){&owner->input, &owner->request,
                                   owner,         ifn_serving_test_owner_free,
                                   sizeof *owner, {principal, strlen(principal)},
-                                  10000};
+                                  10000,         NULL};
 }
 
 static inline ifn_serving_id ifn_serving_test_submit(ifn_serving_test *t, const char *principal) {

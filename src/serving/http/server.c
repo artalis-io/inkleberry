@@ -19,6 +19,9 @@ typedef struct {
     ifn_infer_request_config_v1 request;
     ifn_infer_message_v1 messages[IFN_HTTP_MESSAGES];
     ifn_infer_bytes stops[IFN_HTTP_STOPS];
+    const ifn_tool_api *tool_api;
+    ifn_tool_turn *tool;
+    size_t tool_bytes;
     size_t used, capacity;
     char text[];
 } ifn_http_owner;
@@ -28,6 +31,7 @@ typedef struct {
         role_sent;
     ifn_transport_id connection;
     ifn_serving_id job;
+    ifn_tool_turn *tool;
     char *memory, *frame, *content, *reasoning, *answer;
     size_t frame_bytes, content_bytes, reasoning_bytes, answer_bytes, offset;
     uint64_t stamp, progress, created;
@@ -64,6 +68,8 @@ static void ifn_http_free(ifn_http_server *s, void *p) {
 static void ifn_http_owner_free(void *context, void *pointer) {
     (void)context;
     ifn_http_owner *o = pointer;
+    if (o->tool)
+        o->tool_api->destroy(o->tool);
     o->allocator.release(o->allocator.context, o);
 }
 
@@ -275,11 +281,24 @@ static bool ifn_http_copy_string(ifn_http_owner *o, yyjson_val *value, ifn_infer
     return true;
 }
 
+static ifn_status ifn_http_prepare_tools(void *context, ifn_infer_error_v1 *error) {
+    ifn_http_owner *o = context;
+    ifn_status status = o->tool_api->prepare(o->tool);
+    if (status) {
+        error->status = status;
+        return status;
+    }
+    o->input = *o->tool_api->input(o->tool);
+    return IFN_OK;
+}
+
 static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_request *req,
                                       bool *stream, bool *usage, const char **error,
                                       unsigned *http) {
     static const char *const allowed[] = {"model",
                                           "messages",
+                                          "tools",
+                                          "tool_choice",
                                           "stream",
                                           "stream_options",
                                           "temperature",
@@ -334,32 +353,61 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
     o->input.kind = IFN_INPUT_CHAT;
     o->request = s->config.request_defaults;
     o->request.cache_scope = (ifn_infer_bytes){0};
-    yyjson_val *messages = yyjson_obj_get(root, "messages");
-    size_t count = yyjson_arr_size(messages);
-    if (!yyjson_is_arr(messages) || !count || count > IFN_HTTP_MESSAGES)
-        goto invalid;
-    static const char *const message_keys[] = {"role", "content", "name", NULL};
-    for (size_t i = 0; i < count; i++) {
-        yyjson_val *m = yyjson_arr_get(messages, i);
-        if (!ifn_http_keys(m, message_keys))
+    bool tooling = yyjson_obj_get(root, "tools") != NULL;
+    if (tooling) {
+        if (!s->config.tools) {
+            *error = "Tool adapter is not configured";
             goto invalid;
-        ifn_infer_message_v1 *target = &o->messages[i];
-        IFN_INFER_INIT(*target);
-        v = yyjson_obj_get(m, "role");
-        target->role = yyjson_equals_str(v, "system")      ? IFN_ROLE_SYSTEM
-                       : yyjson_equals_str(v, "developer") ? IFN_ROLE_DEVELOPER
-                       : yyjson_equals_str(v, "user")      ? IFN_ROLE_USER
-                       : yyjson_equals_str(v, "assistant") ? IFN_ROLE_ASSISTANT
-                                                           : 0;
-        if (!target->role ||
-            !ifn_http_copy_string(o, yyjson_obj_get(m, "content"), &target->content))
+        }
+        if (o->request.history_policy != IFN_HISTORY_OMIT_REASONING) {
+            *error = "Tool turns currently require omitted reasoning history";
             goto invalid;
-        target->content_present = 1;
-        v = yyjson_obj_get(m, "name");
-        if (v && !ifn_http_copy_string(o, v, &target->name))
+        }
+        o->tool_api = s->config.tools;
+        ifn_status status =
+            s->config.tools->create(&s->config.tools_codec, o->allocator, req->body,
+                                    o->request.output_flags, &o->tool, &o->tool_bytes);
+        if (status) {
+            *http = status == IFN_OUT_OF_MEMORY ? 503 : 400;
+            *error = "Invalid tools/history (function tools; auto/none; strict=false; matched "
+                     "result IDs)";
             goto invalid;
+        }
+        o->tool_api = s->config.tools;
+        o->input = *o->tool_api->input(o->tool);
+        o->request.output_kind = IFN_OUTPUT_RAW_TOKENS;
+        o->request.required_features |= IFN_INFER_CAP_RAW_TOKEN_IO;
+        o->request.max_event_bytes = sizeof(int32_t);
+    } else {
+        if (yyjson_obj_get(root, "tool_choice"))
+            goto invalid;
+        yyjson_val *messages = yyjson_obj_get(root, "messages");
+        size_t count = yyjson_arr_size(messages);
+        if (!yyjson_is_arr(messages) || !count || count > IFN_HTTP_MESSAGES)
+            goto invalid;
+        static const char *const message_keys[] = {"role", "content", "name", NULL};
+        for (size_t i = 0; i < count; i++) {
+            yyjson_val *m = yyjson_arr_get(messages, i);
+            if (!ifn_http_keys(m, message_keys))
+                goto invalid;
+            ifn_infer_message_v1 *target = &o->messages[i];
+            IFN_INFER_INIT(*target);
+            v = yyjson_obj_get(m, "role");
+            target->role = yyjson_equals_str(v, "system")      ? IFN_ROLE_SYSTEM
+                           : yyjson_equals_str(v, "developer") ? IFN_ROLE_DEVELOPER
+                           : yyjson_equals_str(v, "user")      ? IFN_ROLE_USER
+                           : yyjson_equals_str(v, "assistant") ? IFN_ROLE_ASSISTANT
+                                                               : 0;
+            if (!target->role ||
+                !ifn_http_copy_string(o, yyjson_obj_get(m, "content"), &target->content))
+                goto invalid;
+            target->content_present = 1;
+            v = yyjson_obj_get(m, "name");
+            if (v && !ifn_http_copy_string(o, v, &target->name))
+                goto invalid;
+        }
+        o->input.messages = (ifn_infer_array){o->messages, count, sizeof o->messages[0], 0};
     }
-    o->input.messages = (ifn_infer_array){o->messages, count, sizeof o->messages[0], 0};
     v = yyjson_obj_get(root, "stream");
     if (v) {
         if (!yyjson_is_bool(v))
@@ -415,6 +463,10 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
         o->request.max_output_tokens = yyjson_get_uint(a ? a : b);
     v = yyjson_obj_get(root, "stop");
     if (v) {
+        if (tooling) {
+            *error = "Stop strings are unsupported for tool turns";
+            goto invalid;
+        }
         size_t stops = yyjson_is_arr(v) ? yyjson_arr_size(v) : 1;
         if (!stops || stops > IFN_HTTP_STOPS)
             goto invalid;
@@ -583,6 +635,7 @@ static void ifn_http_request(void *context, ifn_transport_id id, const ifn_trans
     }
     memset(job, 0, sizeof *job);
     job->used = true;
+    job->tool = owner->tool;
     job->streaming = stream;
     job->usage = usage;
     job->connection = id;
@@ -597,9 +650,10 @@ static void ifn_http_request(void *context, ifn_transport_id id, const ifn_trans
                                      &owner->request,
                                      owner,
                                      ifn_http_owner_free,
-                                     sizeof *owner + owner->capacity,
+                                     sizeof *owner + owner->capacity + owner->tool_bytes,
                                      {principal, principal_bytes},
-                                     req->started_ns + s->config.deadline_ns};
+                                     req->started_ns + s->config.deadline_ns,
+                                     owner->tool ? ifn_http_prepare_tools : NULL};
     ifn_serving_status status = ifn_serving_submit(s->core, &envelope, &job->job);
     if (status != IFN_SERVING_OK) {
         job->used = false;
@@ -649,10 +703,34 @@ static bool ifn_http_chunk(ifn_http_server *s, ifn_http_job *j, uint32_t kind, c
     return true;
 }
 
+static bool ifn_http_tool_chunk(ifn_http_server *s, ifn_http_job *j, ifn_infer_bytes delta) {
+    int n = snprintf(
+        j->frame, IFN_HTTP_FRAME,
+        "data: {\"id\":\"chatcmpl-%" PRIu64 "\",\"object\":\"chat.completion.chunk\","
+        "\"created\":%" PRIu64 ",\"model\":\"%s\",\"choices\":[{\"index\":0,\"delta\":{%s",
+        j->job.generation, j->created, s->alias, j->role_sent ? "" : "\"role\":\"assistant\",");
+    if (n < 0 || (size_t)n >= IFN_HTTP_FRAME || delta.bytes < 2)
+        return false;
+    size_t used = (size_t)n;
+    if (delta.bytes - 1 > IFN_HTTP_FRAME - used)
+        return false;
+    memcpy(j->frame + used, (const char *)delta.data + 1, (size_t)delta.bytes - 1);
+    used += (size_t)delta.bytes - 1;
+    if (!ifn_http_append(j->frame, IFN_HTTP_FRAME, &used, ",\"finish_reason\":null}]}\n\n"))
+        return false;
+    j->frame_bytes = used;
+    j->role_sent = true;
+    return true;
+}
+
 static bool ifn_http_final(ifn_http_server *s, ifn_http_job *j, const ifn_serving_result *r) {
     if (r->generated_tokens > UINT64_MAX - r->input_tokens)
         return false;
-    const char *finish = r->native_finish == IFN_FINISH_OUTPUT_LIMIT_V1 ? "length" : "stop";
+    if (j->tool && s->config.tools->finish(j->tool, r->native_finish))
+        return false;
+    const char *finish = j->tool && s->config.tools->calls(j->tool)       ? "tool_calls"
+                         : r->native_finish == IFN_FINISH_OUTPUT_LIMIT_V1 ? "length"
+                                                                          : "stop";
     if (j->streaming) {
         int n = snprintf(j->frame, IFN_HTTP_FRAME,
                          "data: {\"id\":\"chatcmpl-%" PRIu64
@@ -678,6 +756,33 @@ static bool ifn_http_final(ifn_http_server *s, ifn_http_job *j, const ifn_servin
             j->frame_bytes += (size_t)n;
         }
         return ifn_http_append(j->frame, IFN_HTTP_FRAME, &j->frame_bytes, "data: [DONE]\n\n");
+    }
+    if (j->tool) {
+        ifn_infer_bytes message;
+        if (s->config.tools->message(j->tool, j->job.generation, &message))
+            return false;
+        size_t cap = s->config.answer_bytes + 1024;
+        int n = snprintf(j->answer, cap,
+                         "{\"id\":\"chatcmpl-%" PRIu64
+                         "\",\"object\":\"chat.completion\",\"created\":%" PRIu64
+                         ",\"model\":\"%s\",\"choices\":[{\"index\":0,\"message\":",
+                         j->job.generation, j->created, s->alias);
+        if (n < 0 || (size_t)n >= cap || message.bytes > cap - (size_t)n)
+            return false;
+        size_t used = (size_t)n;
+        memcpy(j->answer + used, message.data, (size_t)message.bytes);
+        used += (size_t)message.bytes;
+        n = snprintf(j->answer + used, cap - used,
+                     ",\"finish_reason\":\"%s\"}],\"usage\":{\"prompt_tokens\":%" PRIu64
+                     ",\"completion_tokens\":%" PRIu64 ",\"total_tokens\":%" PRIu64 "}}",
+                     finish, r->input_tokens, r->generated_tokens,
+                     r->input_tokens + r->generated_tokens);
+        if (n < 0 || (size_t)n >= cap - used)
+            return false;
+        j->answer_bytes = used + (size_t)n;
+        j->offset = 0;
+        j->collected = true;
+        return true;
     }
     size_t cap = s->config.answer_bytes + 1024, used = 0;
     int n = snprintf(j->answer, cap,
@@ -818,6 +923,20 @@ static void ifn_http_pump(void *context) {
                     j->terminal = true;
                 continue;
             }
+            if (j->tool) {
+                ifn_infer_bytes delta;
+                if (s->config.tools->next(j->tool, j->job.generation, &delta)) {
+                    ifn_http_fail(s, j, 503, "Invalid tool delta");
+                    break;
+                }
+                if (delta.bytes) {
+                    if (j->streaming && !ifn_http_tool_chunk(s, j, delta)) {
+                        ifn_http_fail(s, j, 503, "Tool frame budget exceeded");
+                        break;
+                    }
+                    continue;
+                }
+            }
             char text[4096];
             size_t bytes;
             uint32_t kind;
@@ -826,6 +945,19 @@ static void ifn_http_pump(void *context) {
                 ifn_serving_read(s->core, j->job, text, sizeof text, &bytes, &kind, &sequence);
             (void)sequence;
             if (got == IFN_SERVING_OK) {
+                if (j->tool) {
+                    int32_t token;
+                    if (kind != IFN_EVENT_TOKENS || bytes != sizeof token) {
+                        ifn_http_fail(s, j, 503, "Invalid raw-token event");
+                        break;
+                    }
+                    memcpy(&token, text, sizeof token);
+                    if (s->config.tools->push(j->tool, token)) {
+                        ifn_http_fail(s, j, 503, "Invalid generated tool turn");
+                        break;
+                    }
+                    continue;
+                }
                 if (kind == IFN_EVENT_REASONING &&
                     !(s->config.request_defaults.output_flags & IFN_INFER_OUTPUT_REASONING)) {
                     ifn_http_fail(s, j, 503, "Unexpected reasoning output");
@@ -890,6 +1022,12 @@ static void ifn_http_pump(void *context) {
 ifn_serving_status ifn_http_create(const ifn_http_config *c, ifn_http_server **out) {
     if (out)
         *out = NULL;
+    if (c && c->tools &&
+        (c->tools->struct_size < sizeof *c->tools || !c->tools->create || !c->tools->input ||
+         !c->tools->prepare || !c->tools->push || !c->tools->next || !c->tools->finish ||
+         !c->tools->message || !c->tools->calls || !c->tools->destroy || !c->tools_codec.encode ||
+         !c->tools_codec.decode))
+        return IFN_SERVING_INVALID;
     if (!out || !c || c->struct_size != sizeof *c || !c->network ||
         c->network->struct_size < sizeof *c->network || c->network->major != 1 ||
         !c->network->create || !c->network->run || !c->network->port || !c->network->wake ||

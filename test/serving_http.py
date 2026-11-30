@@ -344,6 +344,114 @@ class Http(unittest.TestCase):
         finally:
             client.close()
 
+    def tool_chat(self, content='calculate', **extra):
+        return chat(content, tools=[dict(type='function', function=dict(name='calculator',
+            parameters=dict(type='object', properties=dict(expression=dict(type='string')))))], **extra)
+
+    def test_tools_collected_and_correlated_result(self):
+        body=self.tool_chat()
+        status,_,raw=self.request(body);self.assertEqual(status,200,raw)
+        answer=json.loads(raw);choice=answer['choices'][0];self.assertEqual(choice['finish_reason'],'tool_calls')
+        message=choice['message'];call=message['tool_calls'][0]
+        self.assertEqual(json.loads(call['function']['arguments']),{'expression':'2+2'})
+        body['messages'] += [message,dict(role='tool',tool_call_id=call['id'],content='4')]
+        status,_,raw=self.request(body);self.assertEqual(status,200,raw)
+        self.assertEqual(json.loads(raw)['choices'][0]['message']['content'],'The result is 4.')
+
+    def test_tools_stream_multiple_calls_and_usage(self):
+        status,_,raw=self.request(self.tool_chat('two-calls',stream=True,stream_options=dict(include_usage=True),max_tokens=256))
+        self.assertEqual(status,200,raw)
+        frames=[json.loads(v[6:]) for v in raw.decode().splitlines() if v.startswith('data: {')]
+        calls={}
+        for f in frames:
+            if not f['choices']:continue
+            for c in f['choices'][0]['delta'].get('tool_calls',[]):
+                acc=calls.setdefault(c['index'],dict(arguments=''))
+                if 'id' in c:acc['id']=c['id']
+                acc['arguments']+=c['function'].get('arguments','')
+        self.assertEqual(len(calls),2);self.assertNotEqual(calls[0]['id'],calls[1]['id'])
+        self.assertTrue(all(json.loads(c['arguments'])==dict(expression='2+2') for c in calls.values()))
+        self.assertEqual(frames[-2]['choices'][0]['finish_reason'],'tool_calls')
+        self.assertIn('usage',frames[-1]);self.assertTrue(raw.endswith(b'data: [DONE]\n\n'))
+
+    def test_tools_split_validated_arguments(self):
+        status,_,raw=self.request(self.tool_chat('split-arguments',stream=True,max_tokens=1024))
+        self.assertEqual(status,200,raw)
+        chunks=[json.loads(v[6:])['choices'][0]['delta'] for v in raw.decode().splitlines() if v.startswith('data: {')]
+        calls=[c for d in chunks for c in d.get('tool_calls',[])]
+        self.assertGreater(len(calls),1)
+        self.assertIn('id',calls[0]);self.assertNotIn('id',calls[1])
+        self.assertEqual(json.loads(''.join(c['function']['arguments'] for c in calls)),dict(expression='x'*600))
+
+    def test_tools_invalid_choices_and_history_never_run(self):
+        import copy
+        bodies=[]
+        for value in ['required',dict(type='function',function=dict(name='calculator')),True]:
+            bodies.append(self.tool_chat(tool_choice=value))
+        b=self.tool_chat();b['tools'][0]['function']['strict']=True;bodies.append(b)
+        b=self.tool_chat();b['messages'].append(dict(role='tool',tool_call_id='unknown',content='4'));bodies.append(b)
+        b=self.tool_chat(stop='STOP');bodies.append(b)
+        b=self.tool_chat();b['tools']*=2;bodies.append(b)
+        for b in bodies:
+            status,_,raw=self.request(copy.deepcopy(b));self.assertEqual(status,400,raw)
+        self.assertEqual(self.stop().get('creates'),0)
+
+    def test_tools_none_and_invalid_native_turns(self):
+        status,_,raw=self.request(self.tool_chat(tool_choice='none'));self.assertEqual(status,200,raw)
+        self.assertNotIn('tool_calls',json.loads(raw)['choices'][0]['message'])
+        for index,content in enumerate(['malformed-call','unknown-tool','truncated-call','force-call']):
+            status,_,raw=self.request(self.tool_chat(content,**({'tool_choice':'none'} if content=='force-call' else {})))
+            self.assertEqual(status,503,raw)
+            self.idle_metrics(2+index)
+        status,_,raw=self.request(self.tool_chat());self.assertEqual(status,200,raw)
+
+
+    def test_tools_truncated_stream_has_no_success_terminal(self):
+        c=http.client.HTTPConnection('127.0.0.1',self.port,timeout=5)
+        c.request('POST','/v1/chat/completions',json.dumps(self.tool_chat('truncated-call',stream=True)),{'Content-Type':'application/json'})
+        r=c.getresponse();self.assertEqual(r.status,200)
+        try:data=r.read()
+        except http.client.IncompleteRead as error:data=error.partial
+        finally:c.close()
+        self.assertIn(b'tool_calls',data);self.assertNotIn(b'[DONE]',data)
+        self.assertNotIn(b'"finish_reason":"tool_calls"',data)
+        self.idle_metrics(1)
+        status,_,raw=self.request(self.tool_chat());self.assertEqual(status,200,raw)
+
+    def test_tool_request_allocation_faults_retire_owned_state(self):
+        for offset in range(1,9):
+            try:
+                status,_,_=self.request(self.tool_chat(stream=True),headers={'Authorization':f'Fault {offset}'})
+                self.assertIn(status,[200,400,413,500,503])
+            except (http.client.HTTPException,ConnectionError):pass
+            end=time.monotonic()+3
+            while self.request(path='/health/ready')[0]!=200:
+                self.assertLess(time.monotonic(),end);time.sleep(.005)
+        status,_,raw=self.request(self.tool_chat());self.assertEqual(status,200,raw)
+
+    def test_tool_stream_disconnect_does_not_contaminate_next_turn(self):
+        c=http.client.HTTPConnection('127.0.0.1',self.port,timeout=5)
+        c.request('POST','/v1/chat/completions',json.dumps(self.tool_chat('two-calls',stream=True,max_tokens=256)),{'Content-Type':'application/json'})
+        sock=c.sock;r=c.getresponse();self.assertEqual(r.status,200)
+        while True:
+            line=r.readline();self.assertTrue(line,'Stream ended before a call')
+            if b'tool_calls' in line:break
+        if sock:sock.setsockopt(socket.SOL_SOCKET,socket.SO_LINGER,struct.pack('ii',1,0))
+        r.close();c.close()
+        self.idle_metrics(1)
+        status,_,raw=self.request(self.tool_chat());self.assertEqual(status,200,raw)
+        self.assertEqual(len(json.loads(raw)['choices'][0]['message']['tool_calls']),1)
+
+    def test_tool_collected_budget_rejects_expansion_without_overwrite(self):
+        self.stop()
+        self.server=subprocess.Popen([PROGRAM],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,
+            env=dict(os.environ,IFN_HTTP_TEST_SMALL_ANSWER='1'))
+        self.port=int(self.server.stdout.readline())
+        status,_,raw=self.request(self.tool_chat('budget-answer',max_tokens=2048))
+        self.assertEqual(status,503,raw);self.assertIn(b'budget',raw.lower())
+        self.idle_metrics(1)
+        status,_,raw=self.request(self.tool_chat());self.assertEqual(status,200,raw)
+
 
 if __name__ == '__main__':
     unittest.main()

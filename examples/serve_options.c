@@ -124,9 +124,9 @@ static int ifn_serve_option_key(ifn_serve_options *o) {
 }
 
 int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
-    static const char *const names[] = {"MODEL",       "PROFILE",  "PORT",          "CONNECTIONS",
-                                        "RETAINED",    "QUEUED",   "PER_PRINCIPAL", "QUEUE_MS",
-                                        "DEADLINE_MS", "STALL_MS", "SHUTDOWN_MS",   NULL};
+    static const char *const names[] = {
+        "TOOLS",         "MODEL",    "PROFILE",     "PORT",     "CONNECTIONS", "RETAINED", "QUEUED",
+        "PER_PRINCIPAL", "QUEUE_MS", "DEADLINE_MS", "STALL_MS", "SHUTDOWN_MS", NULL};
     const char prefix[] = "INKLEBERRY_SERVE_";
     for (char **entry = environ; *entry; entry++) {
         if (strncmp(*entry, prefix, sizeof prefix - 1))
@@ -139,6 +139,10 @@ int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
         if (!known)
             return ifn_serve_option_error("unknown INKLEBERRY_SERVE_ field");
     }
+    const char *tools = getenv("INKLEBERRY_SERVE_TOOLS");
+    if (tools && strcmp(tools, "0") && strcmp(tools, "1"))
+        return ifn_serve_option_error("INKLEBERRY_SERVE_TOOLS");
+    o->tools = tools && !strcmp(tools, "1");
     o->model = getenv("INKLEBERRY_SERVE_MODEL");
     o->provider = provider;
     const char *profile = getenv("INKLEBERRY_SERVE_PROFILE");
