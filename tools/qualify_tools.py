@@ -4,7 +4,7 @@ import argparse,hashlib,http.client,json,os,secrets,signal,socket,subprocess,sys
 from pathlib import Path
 from process_tree import run
 
-def http(port,key,body=None,path='/v1/chat/completions'):
+def request_http(port,key,body=None,path='/v1/chat/completions'):
     c=http.client.HTTPConnection('127.0.0.1',port,timeout=60)
     try:
         c.request('GET' if body is None else 'POST',path,None if body is None else json.dumps(body),
@@ -15,7 +15,7 @@ def http(port,key,body=None,path='/v1/chat/completions'):
     finally:c.close()
 
 def child(a):
-    report=dict(passed=False,source=json.loads((a.bundle/'SERVING.json').read_text()),events=[])
+    report=dict(passed=False,client_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),source=json.loads((a.bundle/'SERVING.json').read_text()),events=[])
     a.output.mkdir(parents=True,exist_ok=False)
     path=a.output/'report.json';path.write_text(json.dumps(report,indent=2)+'\n')
     binary=a.bundle/'bin/inkleberry-serve'
@@ -35,7 +35,7 @@ def child(a):
                 while time.monotonic()-started<300:
                     if server.poll() is not None:raise RuntimeError('Server exited at startup; inspect server.log')
                     if ('{"port":'+str(port)+'}') in (a.output/'server.log').read_text():
-                        http(port,key,path='/health/ready');break
+                        request_http(port,key,path='/health/ready');break
                     time.sleep(.2)
                 else:raise RuntimeError('Native server startup timeout')
                 report['startup_seconds']=time.monotonic()-started
@@ -45,7 +45,7 @@ def child(a):
                     body=dict(model='inkling-mini',messages=[dict(role='user',content='Use the calculator tool exactly once with expression "19*23+7*11". After receiving its result, answer with that number only.')],
                         tools=[tool],tool_choice='auto',temperature=0,max_tokens=512,stream=stream)
                     if stream:body['stream_options']=dict(include_usage=True)
-                    raw=http(port,key,body)
+                    raw=request_http(port,key,body)
                     if stream:
                         if not raw.endswith(b'data: [DONE]\n\n'):raise RuntimeError('Missing successful SSE terminal')
                         calls={};content='';finish=None
@@ -69,16 +69,16 @@ def child(a):
                         raise RuntimeError('Unexpected calculator arguments')
                     follow=dict(body,stream=False,messages=body['messages']+[message,dict(role='tool',tool_call_id=call['id'],content='514')])
                     follow.pop('stream_options',None)
-                    answer=json.loads(http(port,key,follow))['choices'][0]
+                    answer=json.loads(request_http(port,key,follow))['choices'][0]
                     if answer['finish_reason']!='stop' or '514' not in answer['message']['content']:raise RuntimeError('Incorrect tool-result answer')
                     report['events'].append(dict(stream=stream,tool=fn['name'],call_id=call['id'],result='514',finish=answer['finish_reason']))
                 ordinary=dict(model='inkling-mini',messages=[dict(role='user',content='What is 2 + 2? Answer with the number only.')],temperature=0,max_tokens=128)
                 for name,request in [('ordinary-after-tools',ordinary),('tool-choice-none',dict(ordinary,tools=[tool],tool_choice='none'))]:
-                    choice=json.loads(http(port,key,request))['choices'][0]
+                    choice=json.loads(request_http(port,key,request))['choices'][0]
                     if choice['finish_reason']!='stop' or '4' not in choice['message']['content'] or choice['message'].get('tool_calls'):
                         raise RuntimeError('Text compatibility probe failed: '+name)
                     report['events'].append(dict(probe=name,passed=True))
-                metrics=http(port,key,path='/metrics').decode()
+                metrics=request_http(port,key,path='/metrics').decode()
                 report['metrics']={line.rsplit(' ',1)[0]:float(line.rsplit(' ',1)[1]) for line in metrics.splitlines() if line and not line.startswith('#')}
                 report['passed']=True
             finally:

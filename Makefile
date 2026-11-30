@@ -812,5 +812,6 @@ $(BUILD_DIR)/tools-driver$(EXE): test/tools_driver.c test/tools_codec.h $(BUILD_
 .PHONY: serving-tools-check
 serving-tools-check: $(BUILD_DIR)/tools-driver$(EXE)
 	$(PYTHON) test/tools_protocol.py $(BUILD_DIR)/tools-driver$(EXE)
+	$(PYTHON) test/tool_qualification.py
 check: serving-tools-check
 endif

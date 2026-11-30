@@ -757,7 +757,8 @@
     "docs/design/streaming-tool-calls.md",
     "test/tools_driver.c",
     "test/tools_protocol.py",
-    "tools/qualify_tools.py"
+    "tools/qualify_tools.py",
+    "test/tool_qualification.py"
   ],
   "public_headers": [
     "include/ifn.h",
