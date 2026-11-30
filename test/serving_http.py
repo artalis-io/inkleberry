@@ -125,6 +125,7 @@ class Http(unittest.TestCase):
             self.assertEqual(json.loads(raw)['error']['code'],'context_length_exceeded')
             rejected.append(headers['X-Request-ID'])
         after=self.idle_metrics(len(rejected))
+        self.assertEqual(after['ifn_serving_run_seconds_count'],before['ifn_serving_run_seconds_count'])
         self.assertEqual(after['ifn_serving_generated_tokens_total'],before['ifn_serving_generated_tokens_total'])
         self.assertEqual(after['ifn_serving_input_tokens_total'],before['ifn_serving_input_tokens_total'])
         self.assertEqual(after['ifn_http_context_limits_total'],len(rejected))

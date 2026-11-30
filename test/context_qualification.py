@@ -6,7 +6,7 @@ import sys
 import unittest
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from qualify_context import calibrated, prompt, validate_response
+from qualify_context import calibrated, listening_port, prompt, validate_response
 
 
 class ContextAcceptance(unittest.TestCase):
@@ -21,6 +21,12 @@ class ContextAcceptance(unittest.TestCase):
 
     def check(self, frames, streaming=False, status=200):
         return validate_response(status,{'x-request-id':'req-test-1'},frames,streaming,512,'cobalt-river-4371')
+
+    def test_native_listen_notification_is_json_not_fixture_text(self):
+        self.assertEqual(listening_port('{"port": 12345}'),12345)
+        for line in ['12345','{"port":true}','{"port":0}','{"port":65536}','{"port":"12345"}']:
+            with self.subTest(line=line),self.assertRaises((ValueError,KeyError,TypeError)):
+                listening_port(line)
 
     def test_positive_collected_and_streaming(self):
         self.assertEqual(self.check(self.collected())['prompt_tokens'],512)

@@ -35,6 +35,13 @@ def prompt(repeats, position, secret):
             + '\nReturn only the exact value of RECORD_TARGET, without quotes or explanation.')
 
 
+def listening_port(line):
+    value = json.loads(line)['port']
+    if type(value) is not int or not 0 < value <= 65535:
+        raise ValueError('Invalid listen notification')
+    return value
+
+
 def validate_response(status, headers, frames, streaming, expected_tokens, secret):
     if status != 200:
         raise ValueError('Ordinary generation failed: HTTP ' + str(status))
@@ -137,6 +144,7 @@ def campaign(args):
     process = None
     stop = threading.Event()
     sampler = None
+    drain = None
     key = secrets.token_hex(32)
     def sample():
         while not stop.wait(.5):
@@ -155,9 +163,13 @@ def campaign(args):
             if not select.select([process.stdout], [], [], 180)[0]:
                 raise ValueError('Server did not start')
             line = process.stdout.readline().strip()
-            if not line.isdigit():
-                raise ValueError('Invalid listen notification')
-            client = Client(int(line), key)
+            port = listening_port(line)
+            def discard():
+                for _ in process.stdout:
+                    pass
+            drain = threading.Thread(target=discard)
+            drain.start()
+            client = Client(port, key)
             sampler = threading.Thread(target=sample)
             sampler.start()
             client.idle()
@@ -196,8 +208,9 @@ def campaign(args):
                     if status != 400 or json.loads(raw)['error']['code'] != 'context_length_exceeded':
                         raise ValueError('Expected non-retryable context rejection')
                     after = client.idle()
-                    if after['ifn_serving_generated_tokens_total'] != before['ifn_serving_generated_tokens_total']:
-                        raise ValueError('Rejected request executed')
+                    for metric in ['ifn_serving_run_seconds_count','ifn_serving_generated_tokens_total','ifn_serving_input_tokens_total']:
+                        if after[metric] != before[metric]:
+                            raise ValueError('Rejected request executed: '+metric)
                     report['rejections'].append(dict(stream=stream,max_tokens=maximum,status=status))
             # Interrupt a real large-context request after worker activation. HTTP alone
             # cannot prove whether native execution is still in prefill; report that limit.
@@ -235,6 +248,8 @@ def campaign(args):
                 process.wait(timeout=40)
             except subprocess.TimeoutExpired:
                 process.kill(); process.wait()
+        if drain:
+            drain.join(timeout=5)
         if process and process.stdout:
             process.stdout.close()
         report['exit_status'] = None if process is None else process.returncode
@@ -280,6 +295,10 @@ def main():
     (args.output/'command.json').write_text(json.dumps(command)+'\n')
     result = run(command,env=env,timeout=args.timeout_seconds+30)
     if result.returncode:
+        receipt = args.output/'summary.json'
+        if not receipt.exists():
+            receipt.write_text(json.dumps(dict(passed=False, failures=[
+                'Guarded qualification exited '+str(result.returncode)]), indent=2)+'\n')
         raise SystemExit(result.returncode)
 
 
