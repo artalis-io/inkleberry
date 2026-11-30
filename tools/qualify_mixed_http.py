@@ -19,7 +19,7 @@ from qualification_source import verify
 from qualify_context import listening_port
 from qualify_http import Client, reset, resource_sample, summary, device_memory_growth
 from qualify_long_tools import (body, calibrate, decode_response, server_launch,
-                               tool_count, validate_turn)
+                               tool_count, validate_turn, artifact_identities)
 
 ROOT=Path(__file__).resolve().parents[1]
 ACTIONS=('long_short','tool_short','active_reset','decode_reset','queued_reset')
@@ -283,8 +283,7 @@ class Workload:
 def campaign(a):
     if os.environ.get('CUDA_VISIBLE_DEVICES')!=a.gpu:raise ValueError('Idle GPU guard required')
     source=verify(ROOT,a.source_revision,a.source_manifest)
-    paths=[a.server,a.provider,a.counter,a.model/'tokenizer.json',a.model/'model-00001-of-00001.safetensors']
-    identities={str(p):digest(p) for p in paths}
+    identities=artifact_identities(a)
     command,env=server_launch(a,secrets.token_hex(32))
     # Fix the existing production contract explicitly; inherited deployment knobs
     # must not silently change the qualification's queue/deadline policy.
@@ -294,7 +293,7 @@ def campaign(a):
     for p in [Path(command[0]),a.output/'bundle/lib/libinkleberry_backend.so.1']:identities[str(p)]=digest(p)
     manifest=dict(source=source,artifacts=identities,command=command,gpu=a.gpu,seed=a.seed,repetitions=a.repetitions,
         warmup_cycles=1,context_tokens=65536,long_target=32768,tool_target=16384,
-        profile='ar',cache_reuse='disabled by HTTP policy',sampling_interval_seconds=.5,
+        profile=a.profile,cache_reuse='disabled by HTTP policy',sampling_interval_seconds=.5,
         cancellation_phase='HTTP activation/content observed; exact native phase not inferred',
         queue_ms=30000,deadline_ms=120000,per_principal=2)
     (a.output/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
@@ -378,6 +377,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ['server','provider','counter','model','output']:p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--gpu',required=True);p.add_argument('--source-revision',required=True)
+    p.add_argument('--profile',choices=['ar','fixed','adaptive'],default='ar')
     p.add_argument('--source-manifest',type=Path);p.add_argument('--seed',type=int,default=5090)
     p.add_argument('--repetitions',type=int,default=5)
     p.add_argument('--child',action='store_true',help=argparse.SUPPRESS);a=p.parse_args()

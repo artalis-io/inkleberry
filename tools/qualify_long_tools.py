@@ -137,6 +137,16 @@ def exchange(client,counter,model,messages,stream,trace,number):
     finally:connection.close()
 
 
+
+def artifact_identities(a):
+    paths=[a.server,a.provider,a.counter,a.model/'tokenizer.json',a.model/'model-00001-of-00001.safetensors']
+    if a.profile!='ar':paths.append(a.model/'mtp.safetensors')
+    identities={str(p):digest(p) for p in paths}
+    if a.profile!='ar' and identities[str(a.model/'mtp.safetensors')]!=os.environ.get('INKLEBERRY_MTP_SHA256'):
+        raise ValueError('Speculative qualification requires the verified MTP checksum')
+    return identities
+
+
 def server_launch(a,key):
     bundle=a.output/'bundle'
     (bundle/'bin').mkdir(parents=True);(bundle/'lib').mkdir()
@@ -148,7 +158,7 @@ def server_launch(a,key):
     with os.fdopen(fd,'w') as output:output.write(key+'\n')
     with socket.socket() as reservation:
         reservation.bind(('127.0.0.1',0));port=reservation.getsockname()[1]
-    env=dict(os.environ,INKLEBERRY_SERVE_MODEL=str(a.model),INKLEBERRY_SERVE_PROFILE='ar',
+    env=dict(os.environ,INKLEBERRY_SERVE_MODEL=str(a.model),INKLEBERRY_SERVE_PROFILE=a.profile,
              INKLEBERRY_API_KEY_FILE=str(key_file),INKLEBERRY_SERVE_TOOLS='1',
              INKLEBERRY_SERVE_CONTEXT_TOKENS='65536',INKLEBERRY_SERVE_PORT=str(port))
     env.pop('INKLEBERRY_API_KEY',None)
@@ -158,13 +168,12 @@ def server_launch(a,key):
 def campaign(a):
     if os.environ.get('CUDA_VISIBLE_DEVICES')!=a.gpu:raise ValueError('Idle GPU guard required')
     source=verify(ROOT,a.source_revision,a.source_manifest)
-    paths=[a.server,a.provider,a.counter,a.model/'tokenizer.json',a.model/'model-00001-of-00001.safetensors']
-    identities={str(p):digest(p) for p in paths}
+    identities=artifact_identities(a)
     key=secrets.token_hex(32)
     command,env=server_launch(a,key)
     identities.update({str(p):digest(p) for p in [Path(command[0]),a.output/'bundle/lib/libinkleberry_backend.so.1']})
     (a.output/'manifest.json').write_text(json.dumps(dict(source=source,artifacts=identities,command=command,
-        gpu=a.gpu,context_tokens=65536,targets=a.targets,seed=935,max_tokens=1024,temperature=0),indent=2)+'\n')
+        gpu=a.gpu,profile=a.profile,context_tokens=65536,targets=a.targets,seed=935,max_tokens=1024,temperature=0),indent=2)+'\n')
     report=dict(passed=False,cases=[]);process=None;drain=None
     try:
         with (a.output/'server.stderr.log').open('x') as log:
@@ -223,6 +232,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ['server','provider','counter','model','output']:p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--gpu',required=True);p.add_argument('--source-revision',required=True)
+    p.add_argument('--profile',choices=['ar','fixed','adaptive'],default='ar')
     p.add_argument('--source-manifest',type=Path);p.add_argument('--targets',type=int,nargs='+',default=[8192,16384,32768])
     p.add_argument('--child',action='store_true',help=argparse.SUPPRESS)
     a=p.parse_args()
