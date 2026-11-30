@@ -33,6 +33,21 @@ def schedule(seed,repetitions):
     return result
 
 
+
+def count_request(counter,model,request,path):
+    if request.get('tools'):
+        return tool_count(counter,model,request,path)
+    # The ordinary counter intentionally takes user text, whereas --tools takes
+    # complete JSON. Do not invent a second chat template or silently count a
+    # multi-message request with the single-user helper.
+    messages=request.get('messages',[])
+    if len(messages)!=1 or messages[0].get('role')!='user' or not isinstance(messages[0].get('content'),str):
+        raise ValueError('Ordinary counter requires one text user message')
+    path.write_text(json.dumps(request))
+    text=path.with_suffix('.txt');text.write_text(messages[0]['content'])
+    return int(subprocess.check_output([str(counter),str(model/'tokenizer.json'),str(text)],text=True,timeout=30))
+
+
 def invariants(metrics):
     for name in ['ifn_serving_active_jobs','ifn_serving_queued_jobs','ifn_serving_retained_jobs',
                  'ifn_http_retained_responses','ifn_http_observation_dropped_total',
@@ -88,7 +103,7 @@ def grade(output,counter,model,report):
         if [i['label'] for i in episode['responses']]!=labels:raise ValueError('Missing ordinary response')
         for item in episode['responses']:
             folder=output/item['trace'];request=json.loads((folder/'request.json').read_text())
-            tokens=tool_count(counter,model,request,folder/'grade-count.json')
+            tokens=count_request(counter,model,request,folder/'grade-count.json')
             metadata=json.loads((folder/'metadata.json').read_text())
             message,finish,usage=decode_response(metadata['status'],metadata['headers'],
                 (folder/'response.txt').read_text(),request.get('stream',False))
@@ -136,7 +151,7 @@ class Workload:
 
     def submit(self,request,label):
         self.sequence+=1;folder=self.args.output/f'request-{self.sequence:04d}';folder.mkdir()
-        tokens=tool_count(self.args.counter,self.args.model,request,folder/'request.json')
+        tokens=count_request(self.args.counter,self.args.model,request,folder/'request.json')
         started=time.monotonic_ns();connection=self.client.open(request)
         item=dict(connection=connection,folder=folder,request=request,tokens=tokens,started=started,label=label)
         self.pending.append(item);return item

@@ -60,8 +60,22 @@ class Mixed(unittest.TestCase):
     def write_records(self):
         (self.root/'server.stderr.log').write_text('\n'.join(json.dumps(dict(type='request',**r)) for r in self.records))
     def grade(self,report=None):
-        with patch.object(q,'tool_count',side_effect=lambda c,m,b,p:b['_fixture_tokens']):
+        with patch.object(q,'count_request',side_effect=lambda c,m,b,p:b['_fixture_tokens']):
             return q.grade(self.root,None,None,self.report if report is None else report)
+    def test_counter_selects_public_chat_or_tool_interface(self):
+        request=q.Client.body('ALPHA',True)
+        with patch.object(q.subprocess,'check_output',return_value='123') as counter:
+            self.assertEqual(q.count_request(Path('/counter'),self.root,request,self.root/'plain.json'),123)
+        self.assertNotIn('--tools',counter.call_args.args[0])
+        self.assertEqual((self.root/'plain.txt').read_text(),request['messages'][0]['content'])
+        self.assertEqual(json.loads((self.root/'plain.json').read_text()),request)
+        with patch.object(q,'tool_count',return_value=456) as tool:
+            body=dict(request,tools=[{'type':'function'}])
+            self.assertEqual(q.count_request(Path('/counter'),self.root,body,self.root/'tools.json'),456)
+            tool.assert_called_once()
+        for messages in [[],[{'role':'assistant','content':'x'}],[{'role':'user','content':'x'}]*2]:
+            with self.assertRaises(ValueError):q.count_request(Path('/counter'),self.root,dict(messages=messages),self.root/'bad.json')
+
     def test_seed_replays_every_action_and_warmup(self):
         self.assertEqual(q.schedule(1,5),q.schedule(1,5));self.assertNotEqual(q.schedule(1,5),q.schedule(2,5))
         for rep in range(6):self.assertEqual({e['action'] for e in q.schedule(1,5) if e['repetition']==rep},set(q.ACTIONS))
