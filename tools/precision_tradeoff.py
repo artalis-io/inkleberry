@@ -123,7 +123,7 @@ def code_source(text):
 def code_check(text,image,directory):
  directory.mkdir(exist_ok=False);directory.chmod(0o755)
  marker='IFN_CHECK_'+os.urandom(16).hex()
- (directory/'answer.c').write_text(code_source(text));(directory/'check.c').write_text(HARNESS.replace('IFN_HELDOUT_CHECK_COMPLETE',marker))
+ (directory/'answer.c').write_text(code_source(text)+'\n'+HARNESS.split('int main(void)')[0]);(directory/'check.c').write_text(HARNESS.replace('IFN_HELDOUT_CHECK_COMPLETE',marker))
  name='ifn-tradeoff-'+os.urandom(8).hex()
  command=['docker','run','--name',name,'--rm','--pull=never','--network=none','--read-only',
           '--cap-drop=ALL','--security-opt=no-new-privileges','--pids-limit=64','--memory=256m','--cpus=1',
@@ -278,7 +278,7 @@ def campaign(a):
              workloads=manifest,profiles={},scope='Existing profiles: expert precision also differs for NVFP4; exact is not all-BF16.')
  try:
   oracle=[]
-  variants=[REFERENCE_CODE,REFERENCE_CODE.replace('x<lo?lo','x<lo?x'),REFERENCE_CODE.replace('return c;','return c+1;'),REFERENCE_CODE.replace('return 0;return 1;','return 1;return 1;'),REFERENCE_CODE.replace('return i;','return n;')]
+  variants=[REFERENCE_CODE,REFERENCE_CODE.replace('x<lo?lo','x<lo?x'),REFERENCE_CODE.replace('return c;','return c+1;'),REFERENCE_CODE.replace('return 0;return 1;','return 1;return 1;'),REFERENCE_CODE.replace('return i;','return n;'),REFERENCE_CODE.replace('int is_nondecreasing','_Bool is_nondecreasing')]
   for i,code in enumerate(variants):
    passed=code_check(code,image,a.output/f'oracle-{i}')['compiled_and_executed'];oracle.append(passed)
    if passed!=(i==0):raise ValueError('Code oracle self-check failed')

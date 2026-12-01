@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from precision_tradeoff import validate,quality,grade,prompt,prepare,COPY,NEEDLES,JSON_EXPECTED,KINDS,TARGETS,terminal_sample_error
+from precision_tradeoff import validate,quality,grade,prompt,prepare,COPY,NEEDLES,JSON_EXPECTED,KINDS,TARGETS,terminal_sample_error,code_check,REFERENCE_CODE
 from compare_phase_reference import ids_hash
 
 class Tradeoff(unittest.TestCase):
@@ -30,6 +30,21 @@ class Tradeoff(unittest.TestCase):
   for error,n in [(KeyError('VmRSS'),71),(KeyError('other'),72),(RuntimeError('GPU'),72)]:self.assertFalse(terminal_sample_error(error,n,process))
   process.wait.return_value=1;self.assertFalse(terminal_sample_error(KeyError('VmRSS'),72,process))
   process.wait.side_effect=subprocess.TimeoutExpired('native',5);self.assertFalse(terminal_sample_error(KeyError('VmRSS'),72,process))
+ def test_sandbox_preserves_signature_check_and_cleanup_on_timeout(self):
+  import subprocess
+  from unittest.mock import Mock
+  commands=[]
+  def fake(command,**kwargs):
+   commands.append(command)
+   if command[1]=='run':raise subprocess.TimeoutExpired(command,30)
+   return Mock(returncode=0)
+  with tempfile.TemporaryDirectory() as tmp,patch('precision_tradeoff.subprocess.run',side_effect=fake):
+   root=Path(tmp)/'code';result=code_check(REFERENCE_CODE,'sha256:test',root)
+   text=(root/'answer.c').read_text()
+   self.assertIn('int is_nondecreasing(const int*,size_t);',text)
+   self.assertFalse(result['compiled_and_executed'])
+  self.assertIn('--network=none',commands[0]);self.assertIn('--read-only',commands[0])
+  self.assertEqual(commands[-1][:3],['docker','rm','-f'])
  def test_valid_complete_matrix(self):validate(self.rows(),self.manifest(),'nvfp4')
  def test_no_missing_or_duplicate_repetitions(self):
   for rows in [self.rows()[:-1],self.rows()[:-1]+[self.rows()[0]]]:
