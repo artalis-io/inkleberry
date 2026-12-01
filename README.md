@@ -99,7 +99,7 @@ inkleberry/
 │   ├── design/              Architecture proposals and design decisions
 │   ├── audits/              Engineering audits and their scope
 │   └── validation/          Dated, source-specific qualification receipts
-├── reference/               Historical designs, benchmarks, reports and demo media
+├── reference/               Historical designs, benchmarks and reports
 ├── vendor/                  Reviewed, pinned third-party dependencies
 ├── .github/                 CI workflows and branch-protection policy
 ├── .claude/skills/          Repository-local engineering audit instructions
@@ -114,8 +114,8 @@ and the optional `eval/tool_use/` harness serve different purposes.
 `dist/` is generated from canonical modules and checked in for embedding; edit
 `src/` and regenerate with `make amalgamation`. `eval/` and `reference/` are excluded
 from production source/runtime packages. Historical receipts remain useful for
-provenance, but are not current API or operational instructions; old media under
-`reference/assets/` is archival rather than required for development or deployment.
+provenance, but are not current API or operational instructions. Obsolete demo
+media has been removed; previous versions remain available in Git history.
 
 `tools/` and `test/` retain their existing command paths and named test families;
 another broad relocation is unnecessary. See the [tool index](tools/README.md)

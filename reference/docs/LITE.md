@@ -110,10 +110,6 @@ If the hallway is the bottleneck, shrinking weight boxes lets you move far more 
 
 ### Step 4: The Real Magic Trick — Guess 7 Words Ahead for Free (Speculative Decoding)
 
-<p align="center">
-  <img src="assets/lite-speculative.gif" alt="3Blue1Brown-style animation of the RTX 5090 memory hallway and 8-token lossless speculative decoding" width="820"/>
-</p>
-
 After Steps 1–3, generating 1 token at a time hits the hallway's practical limit: **`195 tok/s`** in accuracy-first `fp8` and **`~260 tok/s`** in opt-in `nvfp4` (up from `144 tok/s` in unquantized `exact` mode). So how did we reach **`422.4 tok/s`** code (`T=1.0`) / **`486.8 tok/s`** code-copy in default `fp8/q4` — and **`589.5 / 771.6 tok/s`** (`P0, T=0`) in opt-in `nvfp4/q4`?
 
 Remember those **~90% idle calculators** inside the factory? Checking **8 tokens at the exact same time** only requires hauling the weights through the hallway **once** — so verifying 8 words costs barely more time than generating 1 word!
@@ -252,10 +248,6 @@ On Inkling-2-Mini, that breaks for **three** reasons:
 ---
 
 ### The Breakthrough: A Smart 1.8 MB "Bouncer" at Runtime
-
-<p align="center">
-  <img src="assets/lite-abliteration.gif" alt="3Blue1Brown-style animation of Fisher-LDA runtime-gated geometric abliteration in 2,304-D space" width="820"/>
-</p>
 
 Instead of touching the 19 GB weights at all, we leave the model **100% untouched** and place a tiny **1.8 MB sidecar** (`--ablation`) at the exit of each of the 48 steps.
 
