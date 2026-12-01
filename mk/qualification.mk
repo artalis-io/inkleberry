@@ -79,6 +79,7 @@ precision-probe-check:
 	$(PYTHON) test/head_replay.py
 	$(PYTHON) test/layer_trace.py
 	$(PYTHON) test/projection_reference.py
+	$(PYTHON) test/quantization_diagnosis.py
 check: precision-probe-check
 
 # Test-only head substitution over frozen normalized states.

@@ -903,7 +903,12 @@
     "tools/README.md",
     "apps/serve/README.md",
     "docs/validation/project-layout-2026-12-01.json",
-    "docs/validation/project-layout-2026-12-01.md"
+    "docs/validation/project-layout-2026-12-01.md",
+    "tools/quantization_diagnosis.py",
+    "test/quantization_diagnosis.py",
+    "docs/quantization-diagnosis.md",
+    "docs/validation/rtx-quantization-diagnosis-2026-12-01.md",
+    "docs/validation/rtx-quantization-diagnosis-2026-12-01.json"
   ],
   "public_headers": [
     "include/ifn.h",

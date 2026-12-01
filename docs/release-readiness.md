@@ -102,3 +102,9 @@ actual policy/profile instead of overwriting history. A newly merged feature doe
 not inherit every older hardware result automatically. Update running gates only
 after their final independent grader passes, and distinguish pending work from
 failures that reproduce in a trusted reference.
+
+The [CPU quantization audit](validation/rtx-quantization-diagnosis-2026-12-01.md)
+checks all first-projection weights against original BF16: zero scale/code policy
+mismatches, with 9.49% relative L2 represented-weight error. This supports the
+existing first-operator attribution to weight precision; it does not resolve
+whole-model 8K quality or change the default precision policy.
