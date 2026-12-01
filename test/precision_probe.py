@@ -15,7 +15,7 @@ class Precision(unittest.TestCase):
   return case,row
  def test_common_prefix_and_first_divergence_are_authoritative(self):
   case,row=self.setup_case();self.assertEqual(validate(row,case,2,1),1)
-  for key,value in [('first_divergence',0),('runs',1),('kv_format',0),('capture_preserved_output',False),('graphs',False),('prompt_sha256','bad')]:
+  for key,value in [('first_divergence',0),('first_divergence',True),('finish',0),('runs',1),('kv_format',0),('capture_preserved_output',False),('graphs',False),('prompt_sha256','bad')]:
    bad=dict(row,**{key:value})
    with self.assertRaises(ValueError):validate(bad,case,2,1)
  def test_no_divergence_requires_entire_reference_sequence(self):
@@ -29,6 +29,8 @@ class Precision(unittest.TestCase):
    root=Path(d);(root/'case-0.logits.f32').write_bytes(logits.tobytes());result=boundary(row,case,root,root)
    self.assertEqual(result['native_margin_over_reference'],.25);self.assertEqual(result['reference_margin_over_native'],.125)
    self.assertEqual(result['reference_choice_native_rank'],2);self.assertEqual(result['native_choice_reference_rank_in_top10'],2)
+   case['reference']['top10_by_step'][1]['logits'][1]=1.0
+   tied=boundary(row,case,root,root);self.assertEqual(tied['native_choice_reference_rank_in_top10'],1);self.assertEqual(tied['reference_margin_over_native'],0)
    logits[3]=2;(root/'case-0.logits.f32').write_bytes(logits.tobytes())
    with self.assertRaises(ValueError):boundary(row,case,root,root)
  def test_truncated_logits_never_produce_a_comparison(self):

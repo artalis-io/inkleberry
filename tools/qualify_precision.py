@@ -33,8 +33,10 @@ def validate(row,case,mode,kv):
  ids=row['tokens'];ids_hash(ids)
  if any(type(row[k]) is not int for k in ['case','weight_mode','kv_format','runs','prompt_tokens','finish']):raise ValueError('Invalid receipt counter')
  if (row.get('kind')!='precision-result' or row['case']!=case['which'] or row['weight_mode']!=mode or row['kv_format']!=kv or row['graphs'] is not True or row['runs']!=2 or row['capture_preserved_output'] is not True or row['prompt_tokens']!=len(case['prompt']) or row['prompt_sha256']!=case['prompt_sha256'] or row['reference_sha256']!=case['reference']['output_sha256'] or not 1<=len(ids)<=1536):raise ValueError('Invalid precision receipt')
+ if row['finish'] not in (0,1) or (row['finish']==1)!=(ids[-1]==200006) or 200006 in ids[:-1]:raise ValueError('Invalid terminal token/finish')
  ref=case['reference']['tokens'];first=next((i for i,(a,b) in enumerate(zip(ids,ref)) if a!=b),None)
  if first is None and len(ids)!=len(ref):first=min(len(ids),len(ref))
+ if first is not None and type(row['first_divergence']) is not int:raise ValueError('Invalid divergence counter')
  if row['first_divergence']!=first or (first is not None and first>=len(ids)):raise ValueError('Invalid divergence boundary')
  return first
 
@@ -51,7 +53,7 @@ def boundary(row,case,directory,reference_root):
  result=dict(output_index=index,shared_prefix_sha256=ids_hash(case['prompt']+row['tokens'][:index]),native_selected=token,reference_selected=expected,native_top10_ids=native_top,native_top10_logits=[logits[i] for i in native_top],reference_top10_ids=top['ids'],reference_top10_logits=top['logits'],native_margin_over_reference=float(logits[token]-logits[expected]),reference_choice_native_rank=1+sum(v>logits[expected] for v in logits),native_logits_sha256=digest(directory/f"case-{case['which']}.logits.f32"))
  if token in top['ids']:
   result['reference_margin_over_native']=top['logits'][top['ids'].index(expected)]-top['logits'][top['ids'].index(token)]
-  result['native_choice_reference_rank_in_top10']=top['ids'].index(token)+1
+  result['native_choice_reference_rank_in_top10']=1+sum(v>top['logits'][top['ids'].index(token)] for v in top['logits'])
  else:
   result['reference_margin_over_native_lower_bound']=top['logits'][0]-top['logits'][-1]
   result['native_choice_reference_rank_in_top10']=None
