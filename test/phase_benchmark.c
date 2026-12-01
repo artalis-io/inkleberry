@@ -55,6 +55,11 @@ static void ifn_phase_progress(void *context, uint64_t tokens) {
     ifn_phase_observe(&c->phase, tokens, ifn_host_now_ns());
 }
 
+static bool ifn_phase_cancelled(void *context) {
+    const ifn_phase_clock *c = context;
+    return c->invalid || c->phase.invalid;
+}
+
 static void ifn_phase_hash(const int32_t *tokens, size_t count, char hex[65]) {
     ifn_sha256 hash;
     unsigned char result[32];
@@ -177,7 +182,7 @@ int main(int argc, char **argv) {
                 clock.phase.expected = count;
                 IFN_PHASE_TRY(ifn_stream_reset(stream, ifn_phase_text, &clock));
                 ifn_decode_stats stats = {0};
-                ifn_run_control control = {NULL, &clock, ifn_phase_progress};
+                ifn_run_control control = {ifn_phase_cancelled, &clock, ifn_phase_progress};
                 uint64_t begin = ifn_host_now_ns();
                 IFN_PHASE_TRY(ifn_session_generate_controlled(session, ids, count, IFN_PHASE_OUTPUT,
                                                               &options, ifn_phase_token, &clock,

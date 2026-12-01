@@ -143,7 +143,8 @@ def campaign(a):
      if row.get('revision')=='phase-v1':report['rows'].append(row)
      if len(report['rows'])%6==0:print(json.dumps(dict(completed=len(report['rows']),profile=a.profile)),flush=True)
    code=process.wait(timeout=45);stop.set();sampler.join(timeout=20)
-   if code or sampler.is_alive() or failures:raise ValueError('Native execution/telemetry failed: '+str(failures))
+   report['exit_status']=code
+   if code or sampler.is_alive() or failures:raise ValueError('Native execution/telemetry failed: exit='+str(code)+' failures='+str(failures))
   report['analysis']=grade(report['rows'],manifest,a.profile)
   for path,h in identities.items():
    if digest(Path(path))!=h:raise ValueError('Artifact changed')
