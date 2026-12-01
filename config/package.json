@@ -885,7 +885,10 @@
     "docs/validation/rtx-precision-tradeoff-2026-12-01.json",
     "docs/validation/rtx-precision-tradeoff-2026-12-01.md",
     "docs/audits/2026-12-01-c-audit.md",
-    "docs/audits/2026-12-01-axis-audit.md"
+    "docs/audits/2026-12-01-axis-audit.md",
+    "tools/qualify_heldout_http.py",
+    "test/heldout_http_qualification.py",
+    "docs/heldout-http-qualification.md"
   ],
   "public_headers": [
     "include/ifn.h",
