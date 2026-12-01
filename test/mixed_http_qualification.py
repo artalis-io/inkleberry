@@ -200,6 +200,9 @@ class Endurance(unittest.TestCase):
     write_records=Mixed.write_records
 
     def test_complete_prefix_and_slow_reader_receipts(self):
+        for block in q.schedule_blocks(5090,4,True):
+            self.assertEqual(block[-1]['action'],'prefix_reuse')
+            self.assertEqual(len(block),7)
         result=self.grade();self.assertTrue(result['passed'])
         self.assertEqual(result['measured_actions']['prefix_reuse'],1)
         self.assertEqual(result['measured_actions']['slow_reader'],1)

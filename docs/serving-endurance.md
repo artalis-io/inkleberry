@@ -22,7 +22,10 @@ The existing `tools/qualify_mixed_http.py` accepts `--prefix-cache` and an expli
   result, queued request and deterministic recovery. Native work may finish while
   its HTTP response remains unread; this is valid progress, not a test failure.
 
-The other five episodes retain long/short contention, tool-result histories,
+The cache-probe episode ends every cycle so resource checkpoints compare the
+same populated-cache workload. The other six episodes are shuffled.
+
+The other five original episodes retain long/short contention, tool-result histories,
 saturation/429, active cancellation, queued cancellation without native work,
 and deterministic recovery. Delayed reading does not prove a specific TCP/CUDA
 phase or that a stall timeout fired. Deterministic transport backpressure tests

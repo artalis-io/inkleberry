@@ -30,8 +30,10 @@ ACTIONS=('long_short','tool_short','active_reset','decode_reset','queued_reset')
 def schedule_blocks(seed,repetitions,prefix_cache=False):
     rng=random.Random(seed)
     for repetition in range(repetitions+1):
-        block=list(ACTIONS)+(['prefix_reuse','slow_reader'] if prefix_cache else [])
+        block=list(ACTIONS)+(['slow_reader'] if prefix_cache else [])
         rng.shuffle(block)
+        # Compare resource checkpoints after identical populated-cache work.
+        if prefix_cache:block.append('prefix_reuse')
         yield [dict(action=a,repetition=repetition,warmup=repetition==0) for a in block]
 
 
