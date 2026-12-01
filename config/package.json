@@ -914,7 +914,9 @@
     "test/projection_override.c",
     "test/projection_intervention.py",
     "tools/qualify_projection_intervention.py",
-    "docs/projection-intervention.md"
+    "docs/projection-intervention.md",
+    "docs/validation/rtx-second-gpu-projection-2026-12-02.json",
+    "docs/validation/rtx-second-gpu-projection-2026-12-02.md"
   ],
   "public_headers": [
     "include/ifn.h",

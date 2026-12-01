@@ -91,3 +91,7 @@ in the receipt. This does not rewrite the frozen reference or relax token/finish
 matching: fresh no-op controls on the second device must reproduce the frozen
 sequences before intervention is admitted. Report concurrent host/GPU workloads;
 such a run cannot qualify isolated performance or replace the endurance result.
+
+The [second-RTX receipt](validation/rtx-second-gpu-projection-2026-12-02.md)
+records successful native execution of the four variants, including recovery of
+the complete frozen HF code sequence by the targeted BF16 replacement.
