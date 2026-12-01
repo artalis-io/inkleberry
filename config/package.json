@@ -841,7 +841,13 @@
     "test/serving_benchmark.py",
     "docs/serving-profile-benchmarks.md",
     "docs/validation/serving-profiles-2026-12-01.md",
-    "docs/validation/serving-profiles-2026-12-01.json"
+    "docs/validation/serving-profiles-2026-12-01.json",
+    "test/phase_benchmark.c",
+    "test/phase_observer.h",
+    "test/phase_observer.c",
+    "tools/benchmark_phases.py",
+    "test/phase_benchmark.py",
+    "docs/phase-benchmarks.md"
   ],
   "public_headers": [
     "include/ifn.h",

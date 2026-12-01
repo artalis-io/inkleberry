@@ -870,3 +870,18 @@ $(BUILD_DIR)/profile-export-test$(EXE): $(BUILD_DIR)/facade-benchmark.o test/inf
 serving-benchmark-check: $(BUILD_DIR)/profile-export-test$(EXE)
 	$(PYTHON) test/serving_benchmark.py $(BUILD_DIR)/profile-export-test$(EXE)
 check: serving-benchmark-check
+
+$(BUILD_DIR)/phase-benchmark.o: test/phase_benchmark.c test/phase_observer.h $(PUBLIC_HEADERS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
+$(BUILD_DIR)/phase-benchmark$(EXE): $(BUILD_DIR)/phase-benchmark.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+$(BUILD_DIR)/phase-observer$(EXE): test/phase_observer.c test/phase_observer.h $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/phase_observer.c,$(LDFLAGS) $(LDLIBS),$@)
+.PHONY: phase-observer-check
+phase-observer-check: $(BUILD_DIR)/phase-observer$(EXE) $(BUILD_DIR)/phase-benchmark.o
+	$(BUILD_DIR)/phase-observer$(EXE)
+check: phase-observer-check
+.PHONY: phase-benchmark-check
+phase-benchmark-check:
+	$(PYTHON) test/phase_benchmark.py
+check: phase-benchmark-check
