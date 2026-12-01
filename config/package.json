@@ -872,7 +872,13 @@
     "tools/qualify_layers.py",
     "docs/layer-traces.md",
     "docs/validation/rtx-layer-traces-2026-12-01.json",
-    "docs/validation/rtx-layer-traces-2026-12-01.md"
+    "docs/validation/rtx-layer-traces-2026-12-01.md",
+    "test/projection_capture.h",
+    "test/projection_reference.py",
+    "tools/projection_reference.py",
+    "docs/projection-reference.md",
+    "docs/validation/rtx-projection-reference-2026-12-01.json",
+    "docs/validation/rtx-projection-reference-2026-12-01.md"
   ],
   "public_headers": [
     "include/ifn.h",
