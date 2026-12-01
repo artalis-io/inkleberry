@@ -63,6 +63,38 @@ per process. Independent streams have separate state; scheduling belongs to the
 caller. CPU generation and multimodal input are not implemented. An optional experimental
 POSIX HTTP/SSE serving stack is available with a replaceable network transport.
 
+## Measured performance
+
+Inkling-2-Mini NVFP4, single GPU, FP8 KV and CUDA graphs; measured on
+1 December 2026. Each case used one warmup and five measured runs. Fixed uses
+four drafts; adaptive uses seven drafts with prompt lookup.
+
+Median effective decode rates after the first native token:
+
+| GPU / workload | AR | Fixed | Adaptive |
+|---|---:|---:|---:|
+| RTX PRO 6000 Blackwell Max-Q — prose | 241 tok/s | 237 tok/s | 255 tok/s |
+| RTX PRO 6000 Blackwell Max-Q — code | 239 tok/s | 524 tok/s | 616 tok/s |
+| DGX Spark GB10 — prose | 71 tok/s | 57 tok/s | 66 tok/s |
+| DGX Spark GB10 — code | 71 tok/s | 123 tok/s | 137 tok/s |
+
+These short completions contain 75 prose or 93 code tokens. Rates include
+callback/verification/drain overhead; speculative bursts can favor the
+post-first-token measurement. They are not sustained maximum throughput.
+
+For the 8,846-token retrieval prompt, prompt tokens divided by median time to
+first native token gives this **prefill approximation**:
+
+| GPU | AR | Fixed | Adaptive |
+|---|---:|---:|---:|
+| RTX PRO 6000 Blackwell Max-Q | 10,294 tok/s | 9,506 tok/s | 9,516 tok/s |
+| DGX Spark GB10 | 2,687 tok/s | 2,531 tok/s | 2,538 tok/s |
+
+This includes first-token generation overhead; pure prefill time was not isolated.
+Speculation benefits the measured coding/tool workloads, while AR remains the
+conservative general-purpose default. See the [full results and methodology](docs/validation/serving-profiles-2026-12-01.md)
+for HTTP latency, acceptance, memory, variability, quality checks and artifact identities.
+
 ## Distribution
 
 ```sh
