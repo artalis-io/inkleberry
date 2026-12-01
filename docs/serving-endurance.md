@@ -113,3 +113,6 @@ Mutation tests reject incomplete duration, worker recreation, wrong cache behavi
 changed-suffix contamination, missing reader pause, invalid telemetry, wrong
 responses/usage, missing cancellations, missing readiness transition and incomplete
 service cleanup. CPU receipt tests do not establish native GPU correctness.
+
+Current execution evidence and pending acceptance gates are recorded in the
+[RTX qualification report](validation/serving-endurance-2026-12-01.md).

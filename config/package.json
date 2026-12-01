@@ -897,7 +897,9 @@
     "docs/validation/http-prefix-cache-2026-12-01.json",
     "docs/validation/http-prefix-cache-2026-12-01.md",
     "test/service_qualification.py",
-    "docs/serving-endurance.md"
+    "docs/serving-endurance.md",
+    "docs/validation/serving-endurance-2026-12-01.json",
+    "docs/validation/serving-endurance-2026-12-01.md"
   ],
   "public_headers": [
     "include/ifn.h",

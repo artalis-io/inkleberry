@@ -1,0 +1,616 @@
+{
+  "format_version": 1,
+  "date": "2026-12-01",
+  "status": "overnight_running",
+  "checked_utc": "2026-12-01T18:59:54.101037+00:00",
+  "source_revision": "bbf2a7e36efbcef13d833334e23fc0491712862a",
+  "source_manifest_sha256": "a82046feec3f0d687493cfad45c7e5276f132ef40bbd9e1d5301826103408197",
+  "source_association": "operator-attested archive; file hashes verified, not a signed build attestation",
+  "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+  "backend": "epoll",
+  "profile": "nvfp4-ar",
+  "prefix_cache": true,
+  "host_budget_mib": 2048,
+  "context_tokens": 65536,
+  "long_prompt_target": 33024,
+  "rehearsal": {
+    "passed": true,
+    "requested_measured_seconds": 60,
+    "actual_measured_seconds": 65.44607552600792,
+    "elapsed_seconds": 144.57638775301166,
+    "cycles": 5,
+    "graded_responses": 100,
+    "jobs": 128,
+    "intentional_cancellations": 25,
+    "queued_cancellations_without_native": 5,
+    "resources": {
+      "rss_mib": {
+        "sampled_peak": 1263.40625,
+        "minimum_checkpoint": 1262.71484375,
+        "maximum_checkpoint": 1263.390625
+      },
+      "vram_mib": {
+        "sampled_peak": 17184,
+        "minimum_checkpoint": 17184,
+        "maximum_checkpoint": 17184
+      },
+      "descriptors": {
+        "sampled_peak": 47,
+        "minimum_checkpoint": 45,
+        "maximum_checkpoint": 45
+      },
+      "threads": {
+        "sampled_peak": 8,
+        "minimum_checkpoint": 8,
+        "maximum_checkpoint": 8
+      }
+    },
+    "grade": {
+      "passed": true,
+      "measured_actions": {
+        "long_short": 4,
+        "tool_short": 4,
+        "active_reset": 4,
+        "decode_reset": 4,
+        "queued_reset": 4,
+        "prefix_reuse": 4,
+        "slow_reader": 4
+      },
+      "queue_seconds": {
+        "count": 24,
+        "minimum": 0.012429714,
+        "maximum": 3.936615925,
+        "p50": 0.178303263,
+        "p95": 3.921729199,
+        "p99": 3.936615925
+      },
+      "latency_seconds": {
+        "queued_reset/queued-short": {
+          "count": 4,
+          "minimum": 0.079565755,
+          "maximum": 0.090009507,
+          "p50": 0.085021068,
+          "p95": 0.090009507,
+          "p99": 0.090009507
+        },
+        "queued_reset/recovery": {
+          "count": 4,
+          "minimum": 0.039752406,
+          "maximum": 0.039810695,
+          "p50": 0.039776503,
+          "p95": 0.039810695,
+          "p99": 0.039810695
+        },
+        "tool_short/tool-result": {
+          "count": 4,
+          "minimum": 1.993111186,
+          "maximum": 2.016243088,
+          "p50": 2.002660301,
+          "p95": 2.016243088,
+          "p99": 2.016243088
+        },
+        "tool_short/queued-short": {
+          "count": 4,
+          "minimum": 2.019868705,
+          "maximum": 2.042763834,
+          "p50": 2.028600061,
+          "p95": 2.042763834,
+          "p99": 2.042763834
+        },
+        "tool_short/recovery": {
+          "count": 4,
+          "minimum": 0.039174874,
+          "maximum": 0.041275382,
+          "p50": 0.040367906,
+          "p95": 0.041275382,
+          "p99": 0.041275382
+        },
+        "slow_reader/slow-tool": {
+          "count": 4,
+          "minimum": 2.442125333,
+          "maximum": 5.89166638,
+          "p50": 5.760626035,
+          "p95": 5.89166638,
+          "p99": 5.89166638
+        },
+        "slow_reader/queued-short": {
+          "count": 4,
+          "minimum": 2.432009302,
+          "maximum": 5.88117129,
+          "p50": 5.751351007,
+          "p95": 5.88117129,
+          "p99": 5.88117129
+        },
+        "slow_reader/recovery": {
+          "count": 4,
+          "minimum": 0.039366287,
+          "maximum": 0.041310245,
+          "p50": 0.039505629,
+          "p95": 0.041310245,
+          "p99": 0.041310245
+        },
+        "decode_reset/queued-short": {
+          "count": 4,
+          "minimum": 0.050369502,
+          "maximum": 0.092819639,
+          "p50": 0.076460713,
+          "p95": 0.092819639,
+          "p99": 0.092819639
+        },
+        "decode_reset/recovery": {
+          "count": 4,
+          "minimum": 0.039581295,
+          "maximum": 0.040868741,
+          "p50": 0.039727518,
+          "p95": 0.040868741,
+          "p99": 0.040868741
+        },
+        "long_short/long-tool": {
+          "count": 4,
+          "minimum": 0.458951484,
+          "maximum": 3.932570026,
+          "p50": 3.887168582,
+          "p95": 3.932570026,
+          "p99": 3.932570026
+        },
+        "long_short/queued-short": {
+          "count": 4,
+          "minimum": 0.491086716,
+          "maximum": 3.962423383,
+          "p50": 3.917674035,
+          "p95": 3.962423383,
+          "p99": 3.962423383
+        },
+        "long_short/recovery": {
+          "count": 4,
+          "minimum": 0.039314207,
+          "maximum": 0.041342394,
+          "p50": 0.040358672,
+          "p95": 0.041342394,
+          "p99": 0.041342394
+        },
+        "active_reset/queued-short": {
+          "count": 4,
+          "minimum": 0.137071317,
+          "maximum": 0.217110656,
+          "p50": 0.14198328,
+          "p95": 0.217110656,
+          "p99": 0.217110656
+        },
+        "active_reset/recovery": {
+          "count": 4,
+          "minimum": 0.039796634,
+          "maximum": 0.040849602,
+          "p50": 0.039808301,
+          "p95": 0.040849602,
+          "p99": 0.040849602
+        },
+        "prefix_reuse/cache-cold": {
+          "count": 4,
+          "minimum": 3.882126761,
+          "maximum": 3.97747351,
+          "p50": 3.941333011,
+          "p95": 3.97747351,
+          "p99": 3.97747351
+        },
+        "prefix_reuse/cache-warm": {
+          "count": 4,
+          "minimum": 0.459381871,
+          "maximum": 0.462234308,
+          "p50": 0.460852468,
+          "p95": 0.462234308,
+          "p99": 0.462234308
+        },
+        "prefix_reuse/cache-changed": {
+          "count": 4,
+          "minimum": 0.459364805,
+          "maximum": 0.461655915,
+          "p50": 0.459491829,
+          "p95": 0.461655915,
+          "p99": 0.461655915
+        },
+        "prefix_reuse/cache-replay": {
+          "count": 4,
+          "minimum": 0.459415513,
+          "maximum": 0.460821871,
+          "p50": 0.460053807,
+          "p95": 0.460821871,
+          "p99": 0.460821871
+        },
+        "prefix_reuse/recovery": {
+          "count": 4,
+          "minimum": 0.039651322,
+          "maximum": 0.041471753,
+          "p50": 0.03983328,
+          "p95": 0.041471753,
+          "p99": 0.041471753
+        }
+      },
+      "hourly_latency_seconds": {
+        "0": {
+          "queued_reset/queued-short": {
+            "count": 4,
+            "minimum": 0.079565755,
+            "maximum": 0.090009507,
+            "p50": 0.085021068,
+            "p95": 0.090009507,
+            "p99": 0.090009507
+          },
+          "queued_reset/recovery": {
+            "count": 4,
+            "minimum": 0.039752406,
+            "maximum": 0.039810695,
+            "p50": 0.039776503,
+            "p95": 0.039810695,
+            "p99": 0.039810695
+          },
+          "tool_short/tool-result": {
+            "count": 4,
+            "minimum": 1.993111186,
+            "maximum": 2.016243088,
+            "p50": 2.002660301,
+            "p95": 2.016243088,
+            "p99": 2.016243088
+          },
+          "tool_short/queued-short": {
+            "count": 4,
+            "minimum": 2.019868705,
+            "maximum": 2.042763834,
+            "p50": 2.028600061,
+            "p95": 2.042763834,
+            "p99": 2.042763834
+          },
+          "tool_short/recovery": {
+            "count": 4,
+            "minimum": 0.039174874,
+            "maximum": 0.041275382,
+            "p50": 0.040367906,
+            "p95": 0.041275382,
+            "p99": 0.041275382
+          },
+          "slow_reader/slow-tool": {
+            "count": 4,
+            "minimum": 2.442125333,
+            "maximum": 5.89166638,
+            "p50": 5.760626035,
+            "p95": 5.89166638,
+            "p99": 5.89166638
+          },
+          "slow_reader/queued-short": {
+            "count": 4,
+            "minimum": 2.432009302,
+            "maximum": 5.88117129,
+            "p50": 5.751351007,
+            "p95": 5.88117129,
+            "p99": 5.88117129
+          },
+          "slow_reader/recovery": {
+            "count": 4,
+            "minimum": 0.039366287,
+            "maximum": 0.041310245,
+            "p50": 0.039505629,
+            "p95": 0.041310245,
+            "p99": 0.041310245
+          },
+          "decode_reset/queued-short": {
+            "count": 4,
+            "minimum": 0.050369502,
+            "maximum": 0.092819639,
+            "p50": 0.076460713,
+            "p95": 0.092819639,
+            "p99": 0.092819639
+          },
+          "decode_reset/recovery": {
+            "count": 4,
+            "minimum": 0.039581295,
+            "maximum": 0.040868741,
+            "p50": 0.039727518,
+            "p95": 0.040868741,
+            "p99": 0.040868741
+          },
+          "long_short/long-tool": {
+            "count": 4,
+            "minimum": 0.458951484,
+            "maximum": 3.932570026,
+            "p50": 3.887168582,
+            "p95": 3.932570026,
+            "p99": 3.932570026
+          },
+          "long_short/queued-short": {
+            "count": 4,
+            "minimum": 0.491086716,
+            "maximum": 3.962423383,
+            "p50": 3.917674035,
+            "p95": 3.962423383,
+            "p99": 3.962423383
+          },
+          "long_short/recovery": {
+            "count": 4,
+            "minimum": 0.039314207,
+            "maximum": 0.041342394,
+            "p50": 0.040358672,
+            "p95": 0.041342394,
+            "p99": 0.041342394
+          },
+          "active_reset/queued-short": {
+            "count": 4,
+            "minimum": 0.137071317,
+            "maximum": 0.217110656,
+            "p50": 0.14198328,
+            "p95": 0.217110656,
+            "p99": 0.217110656
+          },
+          "active_reset/recovery": {
+            "count": 4,
+            "minimum": 0.039796634,
+            "maximum": 0.040849602,
+            "p50": 0.039808301,
+            "p95": 0.040849602,
+            "p99": 0.040849602
+          },
+          "prefix_reuse/cache-cold": {
+            "count": 4,
+            "minimum": 3.882126761,
+            "maximum": 3.97747351,
+            "p50": 3.941333011,
+            "p95": 3.97747351,
+            "p99": 3.97747351
+          },
+          "prefix_reuse/cache-warm": {
+            "count": 4,
+            "minimum": 0.459381871,
+            "maximum": 0.462234308,
+            "p50": 0.460852468,
+            "p95": 0.462234308,
+            "p99": 0.462234308
+          },
+          "prefix_reuse/cache-changed": {
+            "count": 4,
+            "minimum": 0.459364805,
+            "maximum": 0.461655915,
+            "p50": 0.459491829,
+            "p95": 0.461655915,
+            "p99": 0.461655915
+          },
+          "prefix_reuse/cache-replay": {
+            "count": 4,
+            "minimum": 0.459415513,
+            "maximum": 0.460821871,
+            "p50": 0.460053807,
+            "p95": 0.460821871,
+            "p99": 0.460821871
+          },
+          "prefix_reuse/recovery": {
+            "count": 4,
+            "minimum": 0.039651322,
+            "maximum": 0.041471753,
+            "p50": 0.03983328,
+            "p95": 0.041471753,
+            "p99": 0.041471753
+          }
+        }
+      },
+      "first_output_seconds": {
+        "count": 80,
+        "minimum": 0.029363548,
+        "maximum": 3.966755399,
+        "p50": 0.095969641,
+        "p95": 3.908138781,
+        "p99": 3.966755399
+      },
+      "responses_verified": 100,
+      "queued_cancellations_without_native": 5
+    },
+    "artifacts": {
+      "/data/scratch/ifn-serving-endurance-20261201/source-rc/.build/inkleberry-serve": "7145f4d8cd284c016990136e6c989b1aaaff262ae559d2201b85c3c36b192ae9",
+      "/data/scratch/ifn-serving-endurance-20261201/source-rc/.build/sdk/lib/libinkleberry_backend.so.1": "5dd2822ab8dfe77fc085a3bd7eed96fc47a19df95aaba9df03ac49eb2ed3b602",
+      "/data/scratch/ifn-serving-endurance-20261201/source-rc/.build/context-tokens": "439d7b84440083ff437eb775ac960952524a77bd5023269d830aa1b97a8cd5cf",
+      "/data/models/safetensors/inkling-2-mini-c9d028302cd0/tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+      "/data/models/safetensors/inkling-2-mini-c9d028302cd0/model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+      "/data/scratch/ifn-serving-endurance-20261201/rehearsal-rc/bundle/bin/inkleberry-serve": "7145f4d8cd284c016990136e6c989b1aaaff262ae559d2201b85c3c36b192ae9",
+      "/data/scratch/ifn-serving-endurance-20261201/rehearsal-rc/bundle/lib/libinkleberry_backend.so.1": "5dd2822ab8dfe77fc085a3bd7eed96fc47a19df95aaba9df03ac49eb2ed3b602"
+    }
+  },
+  "service_recovery": {
+    "passed": true,
+    "instance": "qualify-05eb6f00c2",
+    "gpu": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+    "events": [
+      {
+        "step": "initial",
+        "MainPID": "393719",
+        "NRestarts": "0",
+        "MemoryCurrent": "181264384",
+        "CPUUsageNSec": "49247870000",
+        "ActiveState": "active",
+        "http_unready_observed": false,
+        "recovery_seconds": 0.007306870946194977
+      },
+      {
+        "step": "crash-restart",
+        "MainPID": "395039",
+        "NRestarts": "1",
+        "MemoryCurrent": "180596736",
+        "CPUUsageNSec": "48238814000",
+        "ActiveState": "active",
+        "http_unready_observed": true,
+        "recovery_seconds": 53.94652507395949
+      },
+      {
+        "step": "bad-checksum-refused"
+      },
+      {
+        "step": "failed-start-rollback",
+        "MainPID": "395909",
+        "NRestarts": "0",
+        "MemoryCurrent": "181297152",
+        "CPUUsageNSec": "48135605000",
+        "ActiveState": "active",
+        "http_unready_observed": false,
+        "recovery_seconds": 0.009177377040032297
+      },
+      {
+        "step": "upgrade",
+        "MainPID": "396598",
+        "NRestarts": "0",
+        "MemoryCurrent": "205893632",
+        "CPUUsageNSec": "48828939000",
+        "ActiveState": "active",
+        "http_unready_observed": false,
+        "recovery_seconds": 0.005176085978746414
+      },
+      {
+        "step": "rollback",
+        "MainPID": "396873",
+        "NRestarts": "0",
+        "MemoryCurrent": "205664256",
+        "CPUUsageNSec": "48273600000",
+        "ActiveState": "active",
+        "http_unready_observed": false,
+        "recovery_seconds": 0.004842507012654096
+      },
+      {
+        "step": "clean-stop-start",
+        "MainPID": "397538",
+        "NRestarts": "0",
+        "MemoryCurrent": "181325824",
+        "CPUUsageNSec": "49283298000",
+        "ActiveState": "active",
+        "http_unready_observed": false,
+        "recovery_seconds": 0.00905847700778395
+      }
+    ],
+    "release_sums_sha256": "00eef7b7afbe2f113ef78ffed91ee7ab95d4183e2e0c00b20749c969beae8f3b",
+    "source": {
+      "association": "operator-attested archive; file hashes verified, not a signed build attestation",
+      "cuda_driver_toolkit_bundled": false,
+      "format_version": 1,
+      "source_inventory_sha256": "481b8b00828022731e621b6e68853bfde04551b1b56fa1338b049a1edf1e9657",
+      "source_mode": "archive-manifest",
+      "source_revision": "bbf2a7e36efbcef13d833334e23fc0491712862a",
+      "transport": "keel",
+      "transport_source_revision": "bedc7c63b9cb8f41ef56271981c33661e6aff804",
+      "transport_version": "3.6.0"
+    },
+    "reboot_executed": false,
+    "prefix_cache": true,
+    "host_budget_mib": 2048,
+    "probe_sha256": "81824eb7dac2999b4ebff40fc07e547a2d747b0a24768f60a6f83485ae952b29",
+    "cleanup_worker_stopped": true
+  },
+  "package": {
+    "archive": "/data/scratch/ifn-serving-endurance-20261201/source-rc/.build/releases/inkleberry-runtime-0.2.0-dev-linux-x86_64-cuda-sm120a-serving-bbf2a7e36efb.tar.gz",
+    "archive_sha256": "290a2a1bc1f48e2aa4fb81eb81b3032711306b25dd23d3d776fecf8900820b78",
+    "release": "/data/scratch/ifn-serving-endurance-20261201/release-rc/inkleberry-runtime-0.2.0-dev-linux-x86_64-cuda-sm120a-serving-bbf2a7e36efb",
+    "sums_sha256": "00eef7b7afbe2f113ef78ffed91ee7ab95d4183e2e0c00b20749c969beae8f3b"
+  },
+  "runtime_package_parity": [
+    {
+      "build": "/data/scratch/ifn-serving-endurance-20261201/source-rc/.build/inkleberry-serve",
+      "packaged": "/data/scratch/ifn-serving-endurance-20261201/release-rc/inkleberry-runtime-0.2.0-dev-linux-x86_64-cuda-sm120a-serving-bbf2a7e36efb/bin/inkleberry-serve",
+      "sha256": "7145f4d8cd284c016990136e6c989b1aaaff262ae559d2201b85c3c36b192ae9",
+      "identical": true
+    },
+    {
+      "build": "/data/scratch/ifn-serving-endurance-20261201/source-rc/.build/sdk/lib/libinkleberry_backend.so.1",
+      "packaged": "/data/scratch/ifn-serving-endurance-20261201/release-rc/inkleberry-runtime-0.2.0-dev-linux-x86_64-cuda-sm120a-serving-bbf2a7e36efb/lib/libinkleberry_backend.so.1",
+      "sha256": "5dd2822ab8dfe77fc085a3bd7eed96fc47a19df95aaba9df03ac49eb2ed3b602",
+      "identical": true
+    }
+  ],
+  "overnight": {
+    "status": "running",
+    "requested_measured_seconds": 28800,
+    "unit": "ifn-http-endurance-20261201.service",
+    "tmux_session": "ifn-endurance-20261201",
+    "runtime_max_seconds": 30720,
+    "command": [
+      "systemd-run",
+      "--user",
+      "--wait",
+      "--collect",
+      "--unit=ifn-http-endurance-20261201",
+      "--property=RuntimeMaxSec=30720",
+      "--property=TimeoutStopSec=90",
+      "--property=KillMode=control-group",
+      "--property=Restart=no",
+      "--property=StandardOutput=append:/data/scratch/ifn-serving-endurance-20261201/overnight-controller.log",
+      "--property=StandardError=append:/data/scratch/ifn-serving-endurance-20261201/overnight-controller.log",
+      "--working-directory=/data/scratch/ifn-serving-endurance-20261201/source-rc",
+      "--setenv=LD_LIBRARY_PATH=/usr/local/cuda/lib64",
+      "--setenv=INKLEBERRY_TOKENIZER_SHA256=7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+      "--setenv=INKLEBERRY_WEIGHTS_SHA256=65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+      "/usr/bin/python3",
+      "tools/qualify_mixed_http.py",
+      "--server",
+      "/data/scratch/ifn-serving-endurance-20261201/source-rc/.build/inkleberry-serve",
+      "--provider",
+      "/data/scratch/ifn-serving-endurance-20261201/source-rc/.build/sdk/lib/libinkleberry_backend.so.1",
+      "--counter",
+      "/data/scratch/ifn-serving-endurance-20261201/source-rc/.build/context-tokens",
+      "--model",
+      "/data/models/safetensors/inkling-2-mini-c9d028302cd0",
+      "--gpu",
+      "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+      "--source-revision",
+      "bbf2a7e36efbcef13d833334e23fc0491712862a",
+      "--source-manifest",
+      "/data/scratch/ifn-serving-endurance-20261201/source-rc-manifest.json",
+      "--prefix-cache",
+      "--host-budget-mib",
+      "2048",
+      "--seconds",
+      "28800",
+      "--output",
+      "/data/scratch/ifn-serving-endurance-20261201/overnight"
+    ],
+    "observed_worker": {
+      "pid": 399349,
+      "executable": "/data/scratch/ifn-serving-endurance-20261201/overnight/bundle/bin/inkleberry-serve",
+      "observed_utc": "2026-12-01T18:57:52.797317+00:00"
+    },
+    "result_path": "/data/scratch/ifn-serving-endurance-20261201/overnight/summary.json"
+  },
+  "preliminary_failures": [
+    {
+      "receipt": "rehearsal",
+      "failure": "Expected serving state not reached",
+      "summary_sha256": "c275e6559cb319fb265f80c320a20bb88d1dcd68a5dde257b01f7ff5f91ad57f"
+    },
+    {
+      "receipt": "rehearsal-final",
+      "failure": "Cold/warm/changed prefix contract failed",
+      "summary_sha256": "1c5ea125e57a567ace376fd1b3fb2af3e303c21260e4065e62427ec428a06d45"
+    },
+    {
+      "receipt": "rehearsal-qualified",
+      "failure": "Steady-state memory growth",
+      "summary_sha256": "25122c932a4e121a8252170264e47896df5868deef56873a768e9638c64bb66e"
+    }
+  ],
+  "validation": {
+    "host_install_contract": "passed at candidate source",
+    "lint": "passed",
+    "reference_free_release": "passed at candidate source",
+    "cpu_receipt_tests": "18 passed",
+    "ports_unchanged_after_service_drill": true,
+    "service_test_unit_removed": true
+  },
+  "evidence_sha256": {
+    "rehearsal-evidence.tar": "21584b0f245b5560b268039639390a14be58ef898072ca96d44d6f6f7beaf195",
+    "service-evidence.tar": "08abc2753c8b5775cc431fcced7bd95351a28ad3136bcf92642e713036e41953",
+    "rehearsal-rc/summary.json": "612645e4d9ac93b084c8d40786c11a8be4787684ca05923b2b1da209834f0797",
+    "service-recovery.json": "11273b8965fb0e1c52823cc6a63a21fe7d3d5276bcc246d48deb96cabc844e00",
+    "build-rc.log": "dab5dccd481e59ae3b7514bb562f1b58f08ce39098043636aa83871ccbb248e2"
+  },
+  "raw_local": "/Users/mark/artalis.io/data/ifn-serving-endurance-20261201",
+  "raw_remote": "/data/scratch/ifn-serving-endurance-20261201",
+  "limitations": [
+    "Eight-hour result is pending; this report cannot qualify endurance yet.",
+    "Single credential/trust domain and one active native generation; no multi-tenant native HTTP or batching qualification.",
+    "No host reboot, GPU driver/device-loss or cross-version schema/ABI recovery was tested.",
+    "User lingering remains disabled; host boot provisioning is unchanged.",
+    "This lifecycle workload does not resolve existing model-quality or native/reference numerical differences.",
+    "Non-crash service recovery_seconds values measure readiness polling after the blocking activation/start command, not full startup latency."
+  ]
+}
