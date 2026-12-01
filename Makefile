@@ -903,6 +903,7 @@ precision-probe-check:
 	$(PYTHON) test/precision_probe.py
 	$(PYTHON) test/head_replay.py
 	$(PYTHON) test/layer_trace.py
+	$(PYTHON) test/projection_reference.py
 check: precision-probe-check
 
 # Test-only head substitution over frozen normalized states.
@@ -913,7 +914,7 @@ $(BUILD_DIR)/head-replay$(EXE): $(BUILD_DIR)/head-replay.o $(GPU_STATIC) $(HOST_
 check: $(BUILD_DIR)/head-replay.o
 
 # Sparse layer traces reuse the existing test-only forward/prefill hooks.
-$(BUILD_DIR)/layer-trace.o: test/layer_trace.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+$(BUILD_DIR)/layer-trace.o: test/layer_trace.c test/projection_capture.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
 $(BUILD_DIR)/layer-trace$(EXE): $(BUILD_DIR)/layer-trace.o $(BUILD_DIR)/numerical-forward.o $(BUILD_DIR)/numerical-prefill.o $(GPU_STATIC) $(HOST_STATIC)
 	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)

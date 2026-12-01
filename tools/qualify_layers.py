@@ -15,6 +15,7 @@ from process_tree import run
 from qualification_source import verify
 from qualify_head_replay import receipt
 from qualify_precision import MATRIX
+from projection_reference import analyse, decomposition
 ROOT = Path(__file__).resolve().parents[1]
 LAYER_STAGES = {k:(8 if k == 'router_ids' else STAGES[k]) for k in (
     'embedding','attention_input','qrgs','key_projection','attention_output_projection',
@@ -112,19 +113,30 @@ def campaign(a):
     for name in ['model-00001-of-00001.safetensors','tokenizer.json']:
         if [h for p,h in prior['artifacts'].items() if Path(p).name == name] != [digest(a.model/name)]:
             raise ValueError('Model identity mismatch')
-    prompt = a.head_root/'prompt.i32'
+    projection_prior = None
+    if a.projection:
+        previous_path = a.projection/'report.json'
+        projection_prior = json.loads(previous_path.read_text())
+        if projection_prior.get('completed') is not True or projection_prior.get('gpu_uuid') != a.gpu:
+            raise ValueError('Completed same-device layer trace required')
+        identities[str(previous_path)] = digest(previous_path)
+        for name in ['model-00001-of-00001.safetensors','tokenizer.json']:
+            if [h for p,h in projection_prior['artifacts'].items() if Path(p).name==name] != [digest(a.model/name)]:
+                raise ValueError('Layer model identity mismatch')
+    prompt = a.head_root/'prompt.i32' 
     data = prompt.read_bytes()
     count = prompt_identity(data,prior['prompt_sha256'])
     report = dict(completed=False,source=source,gpu_uuid=a.gpu,artifacts=identities,
                   graphs=False,mtp=False,prompt_tokens=count,rows=[],comparisons=[],
                   note='Sparse diagnostic. exact retains mixed experts; differences are not defect evidence.')
-    traces = []
+    traces = []; projections = []
     try:
         for i,(weight,kv,mode,fmt) in enumerate(MATRIX):
             directory = a.output/f'state-{i}'; directory.mkdir()
             log = directory/'run.log'
             command = [sys.executable,str(ROOT/'tools/run_cuda_smoke.py'),'/usr/local/cuda/lib64',
                        str(a.binary),str(a.model),weight,kv,str(prompt),str(directory)]
+            if a.projection: command.append('--projection')
             with log.open('x') as out:
                 result = run(command,env=dict(os.environ,CUDA_VISIBLE_DEVICES='',INKLEBERRY_TEST_GPU_UUID=a.gpu,
                               INKLEBERRY_TEST_TIMEOUT_SECONDS='1200'),timeout=1230,stdout=out,stderr=subprocess.STDOUT)
@@ -148,13 +160,40 @@ def campaign(a):
             if trace[count-1,48,'final_norm'] != selected_norm:
                 raise ValueError('Selected normalized state differs from trace')
             hashes = {n:digest(directory/n) for n in ['norm.f32','trace-1.bin','trace-1.jsonl','trace-2.bin','trace-2.jsonl']}
-            report['rows'].append(dict(weight=weight,kv=kv,native=rows[0],hashes=hashes))
+            detail = None
+            if a.projection:
+                previous = projection_prior['rows'][i]
+                if (previous['weight'],previous['kv']) != (weight,kv) or any(hashes[n]!=previous['hashes'][n] for n in hashes):
+                    raise ValueError('Projection observer changed the prior layer traces')
+                suffixes = ['json','x.f16','weights.f16','source.bin','y.f32']+(['scales.bin'] if mode==2 else [])
+                for suffix in suffixes:
+                    names = [f'projection-{r}.{suffix}' for r in (1,2)]
+                    values = [digest(directory/n) for n in names]
+                    if values[0]!=values[1]: raise ValueError('Projection operands/repetitions differ')
+                    hashes.update(zip(names,values))
+                detail = analyse(directory)
+                if detail['meta']['kind']!=mode or detail['meta']['batch']!=2048:
+                    raise ValueError('Projection operator identity changed')
+                if (directory/'projection-1.y.f32').read_bytes()!=trace[0,0,'qrgs']:
+                    raise ValueError('Projection output disagrees with layer trace')
+                projections.append(dict(reference=detail['reference'],observed=detail['observed']))
+                detail.pop('observed')
+                for key in ['reference','bounds']:
+                    values=detail.pop(key);name=key+'.f64'
+                    with (directory/name).open('xb') as f: f.write(struct.pack('<'+'d'*len(values),*values))
+                    hashes[name]=digest(directory/name)
+                if detail['arithmetic']['bound_violations']:
+                    report['projection_failure']=detail
+                    raise ValueError('Projection arithmetic exceeds the predeclared FP32 bound')
+            report['rows'].append(dict(weight=weight,kv=kv,native=rows[0],hashes=hashes,projection=detail))
             traces.append(trace)
             print(json.dumps(report['rows'][-1]),flush=True)
         for left,right,label in [(0,3,'weights-fp8-kv'),(1,2,'weights-bf16-kv'),(0,1,'kv-nvfp4'),(3,2,'kv-exact')]:
             result = compare(traces[left],traces[right])
             report['comparisons'].append(dict(label=label,left=left,right=right,**result))
             print(json.dumps(dict(label=label,first_difference=result['first_difference'])),flush=True)
+        if a.projection:
+            report['projection_decomposition']=[dict(label=label,**decomposition(projections[left],projections[right])) for left,right,label in [(0,3,'weights-fp8-kv'),(1,2,'weights-bf16-kv')]]
         for path,sha in identities.items():
             if digest(Path(path)) != sha: raise ValueError('Input changed')
         for i,row in enumerate(report['rows']):
@@ -171,9 +210,10 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ['binary','head-root','model','output']: p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--gpu',required=True);p.add_argument('--source-revision',required=True)
-    p.add_argument('--source-manifest',type=Path);a=p.parse_args()
+    p.add_argument('--source-manifest',type=Path);p.add_argument('--projection',type=Path);a=p.parse_args()
     if sys.platform != 'linux' or sys.byteorder != 'little': p.error('Little-endian native Linux required')
     for name in ['binary','head_root','model']: setattr(a,name,getattr(a,name).resolve(strict=True))
+    if a.projection: a.projection=a.projection.resolve(strict=True)
     a.output = a.output.resolve();a.output.mkdir(parents=True,exist_ok=False)
     campaign(a)
 if __name__ == '__main__': main()

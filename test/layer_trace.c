@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "projection_capture.h"
 
 #define IFN_LAYER_LIMIT 16384u
 static FILE *ifn_layer_data, *ifn_layer_index;
@@ -63,6 +64,11 @@ void ifn_test_numeric_trace(ifn_session *s, int32_t batch, unsigned visit, const
         s->status = IFN_GPU_ERROR;
         return;
     }
+    if (ifn_projection_directory && s->position == 0 && visit == 0 && !strcmp(stage, "qrgs") &&
+        ifn_projection_capture(s, batch, data)) {
+        s->status = IFN_IO;
+        return;
+    }
     if (!strcmp(stage, "router_weights") &&
         ifn_layer_write(s, batch, visit, "router_ids", batch > 8 ? s->p_route_ids : s->route_ids, 8,
                         1))
@@ -85,8 +91,11 @@ static int ifn_layer_token_callback(void *context, int32_t token) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 6 || strlen(argv[1]) > 1500 || strlen(argv[5]) > 1500)
+    if ((argc != 6 && argc != 7) || strlen(argv[1]) > 1500 || strlen(argv[5]) > 1500 ||
+        (argc == 7 && strcmp(argv[6], "--projection")))
         return 2;
+    if (argc == 7)
+        ifn_projection_directory = argv[5];
     ifn_weight_config wc = IFN_WEIGHT_CONFIG_INIT;
     if (!strcmp(argv[2], "nvfp4"))
         wc.mode = IFN_WEIGHT_NVFP4;
@@ -141,6 +150,8 @@ int main(int argc, char **argv) {
     int32_t saved_position = -1, saved_token = -1;
     for (unsigned run = 0; run < 3; run++) {
         ifn_layer_enabled = run != 0;
+        ifn_projection_run = run;
+        ifn_projection_calls = 0;
         ifn_layer_records = 0;
         ifn_layer_offset = 0;
         if (ifn_layer_enabled) {
@@ -174,7 +185,8 @@ int main(int argc, char **argv) {
             if (fclose(ifn_layer_index))
                 error = 1;
             ifn_layer_index = NULL;
-            IFN_LAYER_TRY(error || !ifn_layer_records);
+            IFN_LAYER_TRY(error || !ifn_layer_records ||
+                          (ifn_projection_directory && ifn_projection_calls != 1));
         }
     }
     snprintf(path, sizeof path, "%s/norm.f32", argv[5]);
