@@ -53,6 +53,13 @@ def pi_receipt(value):
  return value
 
 
+def provider_environment(env,mode,operands):
+ from precision_tradeoff import PINNED
+ return dict(env,INKLEBERRY_TEST_PROJECTION_MODE=mode,INKLEBERRY_TEST_PROJECTION_OPERANDS=str(operands),
+             INKLEBERRY_TOKENIZER_SHA256=PINNED['tokenizer.json'],
+             INKLEBERRY_WEIGHTS_SHA256=PINNED['model-00001-of-00001.safetensors'])
+
+
 def serve(a):
  if os.environ.get('CUDA_VISIBLE_DEVICES')!=a.gpu:raise ValueError('Explicit idle GPU guard required')
  source=verify(ROOT,a.source_revision,a.source_manifest)
@@ -79,7 +86,7 @@ def serve(a):
   if not grade((a.cases/c['reference']).read_text(),(a.cases/c['harness']).read_text(),code_image,a.output/('calibration-'+task))['passed']:
    raise ValueError('Scorer calibration failed: '+task)
  key=secrets.token_hex(32);command,env=server_launch(a,key)
- env.update(INKLEBERRY_TEST_PROJECTION_MODE=a.mode,INKLEBERRY_TEST_PROJECTION_OPERANDS=str(a.operands))
+ env=provider_environment(env,a.mode,a.operands)
  identities[str(Path(command[0]))]=digest(Path(command[0]))
  identities[str(a.output/'bundle/lib/libinkleberry_backend.so.1')]=digest(a.output/'bundle/lib/libinkleberry_backend.so.1')
  process=None;drain=None;seen=set();contents={}
@@ -87,7 +94,9 @@ def serve(a):
   with (a.output/'server.stderr.log').open('x') as stderr:
    process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=stderr,text=True,env=env)
    if not select.select([process.stdout],[],[],180)[0]:raise ValueError('No native listen event')
-   port=listening_port(process.stdout.readline())
+   line=process.stdout.readline()
+   if not line:raise ValueError('Server exited before readiness; inspect server.stderr.log')
+   port=listening_port(line)
    drain=threading.Thread(target=lambda:list(process.stdout),daemon=True);drain.start()
    client=Client(port,key);report['initial_metrics']=client.idle()
    report['initial_resources']=resource_sample(process.pid,a.gpu)

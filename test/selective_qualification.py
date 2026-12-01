@@ -10,7 +10,7 @@ import unittest
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
 from selective_cases import TASKS,HEADERS,REFERENCE,harness
-from qualify_selective_http import frozen,pi_receipt
+from qualify_selective_http import frozen,pi_receipt,provider_environment
 import hashlib,json
 BINARY=Path(sys.argv.pop(1)).resolve() if len(sys.argv)>1 and not sys.argv[1].startswith('-') else None
 
@@ -83,6 +83,16 @@ class Selective(unittest.TestCase):
    answer.write_text(HEADERS+code+harness('gcd').split('int main(void)')[0])
    r=subprocess.run([*shlex.split(os.environ.get('CC','cc')),'-std=c11','-Wall','-Werror','-c',str(answer),'-o',str(root/'wrong.o')],capture_output=True,timeout=30)
    self.assertNotEqual(r.returncode,0)
+
+ def test_diagnostic_server_supplies_verified_artifact_contract(self):
+  from precision_tradeoff import PINNED
+  original=dict(INKLEBERRY_API_KEY_FILE='private-path',INKLEBERRY_TOKENIZER_SHA256='stale')
+  resolved=provider_environment(original,'bf16',Path('/external/operands'))
+  self.assertEqual(original['INKLEBERRY_TOKENIZER_SHA256'],'stale')
+  self.assertEqual(resolved['INKLEBERRY_TOKENIZER_SHA256'],PINNED['tokenizer.json'])
+  self.assertEqual(resolved['INKLEBERRY_WEIGHTS_SHA256'],PINNED['model-00001-of-00001.safetensors'])
+  self.assertEqual(resolved['INKLEBERRY_API_KEY_FILE'],'private-path')
+  self.assertEqual(resolved['INKLEBERRY_TEST_PROJECTION_MODE'],'bf16')
 
  def test_frozen_generators_are_reproducible(self):
   for kind in TASKS:self.assertEqual(harness(kind),harness(kind))
