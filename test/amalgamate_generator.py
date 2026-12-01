@@ -2,6 +2,7 @@
 """Guard translation-unit isolation without modifying algorithm expressions."""
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import unittest
 ROOT=Path(__file__).resolve().parents[1]
@@ -55,6 +56,12 @@ float get(struct foreign x) { return 1E-4f + 0xEF + E + x.E + H + state; }
                 (root/'src'/folder/'internal.h').write_text('/* duplicate basename */\n')
             with self.assertRaisesRegex(ValueError,'Ambiguous private header'):
                 amalgamate.generated(root)
+
+    def test_ambiguous_native_source_basenames_fail_build(self):
+        result=subprocess.run(['make','-n','HOST=src/core/foundation.c src/model/foundation.c','all'],
+            cwd=ROOT,capture_output=True,text=True)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('Canonical native C sources must have unique basenames',result.stderr)
 
     def test_outputs_are_hermetic(self):
         outputs=amalgamate.generated()

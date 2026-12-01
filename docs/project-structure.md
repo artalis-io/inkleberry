@@ -101,3 +101,6 @@ basename ordering in amalgamation. Duplicate private header basenames are reject
 the build also rejects duplicate canonical native C basenames rather than allowing
 VPATH to select the wrong file. Audits traverse nested runtime C while keeping the
 separate serving audit boundary. CUDA/vendor source files remain in place.
+
+The [physical layout validation receipt](validation/project-layout-2026-12-01.md)
+records exact file/object equivalence and platform/build checks.
