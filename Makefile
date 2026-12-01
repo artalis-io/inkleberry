@@ -865,6 +865,8 @@ http-telemetry-check:
 check: http-telemetry-check
 
 .PHONY: serving-benchmark-check
-serving-benchmark-check:
-	$(PYTHON) test/serving_benchmark.py
+$(BUILD_DIR)/profile-export-test$(EXE): $(BUILD_DIR)/facade-benchmark.o test/infer_mock.c $(INFER_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$(BUILD_DIR)/facade-benchmark.o test/infer_mock.c $(INFER_STATIC) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+serving-benchmark-check: $(BUILD_DIR)/profile-export-test$(EXE)
+	$(PYTHON) test/serving_benchmark.py $(BUILD_DIR)/profile-export-test$(EXE)
 check: serving-benchmark-check

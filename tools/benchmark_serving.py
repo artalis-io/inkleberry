@@ -2,9 +2,10 @@
 """Matched profile measurements on an owned HTTP server; never an existing endpoint."""
 import argparse
 import ast
-import hashlib
+import statistics
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import subprocess
@@ -66,6 +67,13 @@ def native_grade(rows,profile):
     if len(rows)!=42:raise ValueError('Native companion must contain seven complete six-run cases')
     seen=set()
     for r in rows:
+        for name in ['case','run','generated','elapsed_ns','first_token_ns','accepted','drafts','steps','lookup_steps','finish','prompt_tokens']:
+            if type(r[name]) is not int or r[name]<0:raise ValueError('Invalid native numeric field: '+name)
+        if type(r['warmup']) is not bool or not 0<r['generated']<=1024 or r['finish'] not in (0,1):raise ValueError('Invalid native finish/usage')
+        if r['finish']==0 and r['generated']!=1024:raise ValueError('Invalid output-limit accounting')
+        if any(not re.fullmatch('[0-9a-f]{64}',r[name]) for name in ['input_sha256','config_sha256']):raise ValueError('Invalid native identity')
+        if any(type(t) is not int or not 0<=t<2**31 for t in r['tokens']):raise ValueError('Invalid output token')
+        if r['lookup_steps']>r['steps']:raise ValueError('Invalid lookup accounting')
         key=(r['case'],r['run'])
         if key in seen or key[0] not in range(7) or key[1] not in range(6):raise ValueError('Duplicate/invalid native repetition')
         seen.add(key)
@@ -77,6 +85,37 @@ def native_grade(rows,profile):
         if len({r['input_sha256'] for r in selected})!=1 or len({r['config_sha256'] for r in selected})!=1:
             raise ValueError('Native input/config identity changed between repetitions')
     return rows
+
+
+
+def analyze(native,requests,profile):
+    native_grade(native,profile)
+    expected={(name,r) for name in [*NAMES,'tool-call','tool-result'] for r in range(6)}
+    indexed={(r['case'],r['repetition']):r for r in requests}
+    if len(indexed)!=len(requests) or set(indexed)!=expected:raise ValueError('Incomplete/duplicate HTTP repetitions')
+    result={}
+    for i,name in enumerate(NAMES):
+        rows=[r for r in native if r['case']==i]
+        for r in rows:
+            h=indexed[name,r['run']]
+            if h['warmup']!=r['warmup'] or h['usage']['prompt_tokens']!=r['prompt_tokens'] or h['usage']['completion_tokens']!=r['generated']:
+                raise ValueError('Native/HTTP usage or warmup mismatch')
+        measured=[r for r in rows if not r['warmup']]
+        def metric(values):
+            value=summary(values)
+            if values:value['sample_cv']=statistics.stdev(values)/statistics.mean(values) if len(values)>1 and statistics.mean(values) else 0
+            return value
+        drafts=sum(r['drafts'] for r in measured);steps=sum(r['steps'] for r in measured);accepted=sum(r['accepted'] for r in measured)
+        result[name]=dict(prompt_tokens=measured[0]['prompt_tokens'],output_tokens=[r['generated'] for r in measured],
+            finish_reasons=[r['finish'] for r in measured],
+            native_ttft_seconds=metric([r['first_token_ns']/1e9 for r in measured]),
+            native_elapsed_seconds=metric([r['elapsed_ns']/1e9 for r in measured]),
+            native_post_first_token_tps=metric([(r['generated']-1)*1e9/(r['elapsed_ns']-r['first_token_ns']) for r in measured if r['generated']>1 and r['elapsed_ns']>r['first_token_ns']]),
+            accepted_candidate_ratio=accepted/drafts if drafts else None,
+            accepted_candidates_per_verification=accepted/steps if steps else None,
+            lookup_steps=sum(r['lookup_steps'] for r in measured),
+            deterministic_tokens=len({tuple(r['tokens']) for r in measured})==1)
+    return dict(cases=result,quality_checks_passed=all(all(r['quality'].values()) for r in requests))
 
 
 def campaign(a):
@@ -139,6 +178,7 @@ def campaign(a):
         if verify(ROOT,a.source_revision,a.source_manifest)!=source:raise ValueError('Source changed')
         report['latencies']={name:{k:summary([r[k] for r in report['requests'] if r['case']==name and not r['warmup']])
                             for k in ['ttft_seconds','elapsed_seconds']} for name in [*NAMES,'tool-call','tool-result']}
+        report['analysis']=analyze(native,report['requests'],a.profile)
         report['passed']=True
     except BaseException as e:report['failure']=str(e);raise
     finally:
