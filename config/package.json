@@ -881,7 +881,9 @@
     "docs/validation/rtx-projection-reference-2026-12-01.md",
     "tools/precision_tradeoff.py",
     "test/precision_tradeoff.py",
-    "docs/precision-tradeoff.md"
+    "docs/precision-tradeoff.md",
+    "docs/validation/rtx-precision-tradeoff-2026-12-01.json",
+    "docs/validation/rtx-precision-tradeoff-2026-12-01.md"
   ],
   "public_headers": [
     "include/ifn.h",

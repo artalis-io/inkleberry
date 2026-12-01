@@ -57,7 +57,7 @@ only when both profiles pass and generated token sequences match. Prose and code
 can have different output lengths despite valid answers; their latency/rates
 remain workload-specific, not controlled throughput speedups.
 
-RSS and device memory are sampled every 0.5 seconds, including loading. The
+RSS and device memory are sampled at a nominal 0.5-second interval (plus query overhead), including loading. The
 reported peak is a **sampled peak**, which may miss shorter transients. Steady
 state starts after the first warm-up response. The GPU guard requires an approved
 idle UUID, and periodic compute-process checks reject foreign workloads without
@@ -74,6 +74,35 @@ Quality and execution completeness are separate. A completed study may contain
 failed tasks. Failures retain diagnostic timings but receive no qualified decode
 rate. Do not rank a short refusal or truncated answer as a speed improvement.
 Repeated greedy responses are not independent quality samples.
+
+## Bounded order/thermal control
+
+The measurement client also accepts one narrow selector after `tradeoff`:
+`copy-8192`. Under the same guard, the Python collector accepts
+`--child --spot-check --mode exact|fp8|nvfp4`. It reuses a completed study's
+`cases/` directory and validates exactly six records for this case; ordinary
+validation still requires all 72 records. The actual follow-up used reverse
+profile order and waited for an idle GPU temperature of at most 55°C before each
+profile, with a bounded 180-second wait. It records SM/memory clocks and both
+thermal-slowdown flags. It changes no clocks, power limits or cooling settings.
+
+For an individual guarded control, create a fresh output directory with a `cases`
+symlink to the completed study's absolute `cases/` path, then create its `exact`
+subdirectory and run (repeat with `fp8` and `nvfp4` after cooling):
+
+```sh
+INKLEBERRY_TEST_GPU_UUID="$GPU" INKLEBERRY_TEST_TIMEOUT_SECONDS=600 \
+python3 tools/run_cuda_smoke.py /usr/local/cuda/lib64 \
+  python3 tools/precision_tradeoff.py --child --spot-check --mode exact \
+  --binary "$PWD/.build/phase-benchmark" --counter "$PWD/.build/context-tokens" \
+  --model /external/inkling-model --output /external/new-control/exact \
+  --gpu "$GPU" --source-revision FULL_COMMIT_SHA \
+  --code-image sha256:EXISTING_COMPILER_IMAGE_ID
+```
+
+This records a capture, not a new task score. Require its token hashes to match
+the completed main study before treating it as a matched-output control. Recorded
+controllers and receipts retain the exact cooldown sequence used for the report.
 
 ## Reproduction
 

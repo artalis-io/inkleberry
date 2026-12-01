@@ -1,0 +1,3297 @@
+{
+  "kind": "rtx-heldout-precision-tradeoff",
+  "date": "2026-12-01",
+  "completed": true,
+  "measurement_revision": "5d08c3128e8bb7360a3f8791eb281817394c0303",
+  "grading_revision": "35251f21d4ec262035da87bc09084153b3a53ed8",
+  "spot_revision": "7cc22d8ecea07dd62c37eb2f9c9d7c4f4c3016ff",
+  "raw_report_sha256": "ad9757e6951277c1efea946cd06b629a852f896ae7efc82615504adfec9cac67",
+  "strict_assessment_sha256": "8ba5b8c4fc914605af695c6f89a7b8202ee88716b14a214c7f309dac87dbeb60",
+  "spot_report_sha256": "902002c3954c8058e3fcd82d2ac2f093aaacb95e81afb8eca790e7ea61a9e6da",
+  "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+  "environment": [
+    {
+      "command": [
+        "nvidia-smi",
+        "--query-gpu=uuid,name,driver_version,memory.used,power.limit",
+        "--format=csv,noheader,nounits"
+      ],
+      "stdout": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 620.70.10, 2, 300.00\nGPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 620.70.10, 26, 300.00\n"
+    },
+    {
+      "command": [
+        "/usr/local/cuda/bin/nvcc",
+        "--version"
+      ],
+      "stdout": "nvcc: NVIDIA (R) Cuda compiler driver\nCopyright (c) 2005-2026 NVIDIA Corporation\nBuilt on Mon_Oct_12_19:25:48_PDT_2026\nCuda compilation tools, release 13.5, V13.5.37\nBuild cuda_13.5.r13.5/compiler.39125733_0\n"
+    },
+    {
+      "command": [
+        "cc",
+        "--version"
+      ],
+      "stdout": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0\nCopyright (C) 2023 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\n\n"
+    }
+  ],
+  "model_hashes": {
+    "tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1"
+  },
+  "artifacts": {
+    "/data/scratch/ifn-rtx-precision-tradeoff-20261201-r2/source/.build/phase-benchmark": "b44a5a030e38073623c6f629be83c1d82e589e4ed0bfb74277bdbfa8696e3c07",
+    "/data/scratch/ifn-rtx-precision-tradeoff-20261201-r2/source/.build/context-tokens": "439d7b84440083ff437eb775ac960952524a77bd5023269d830aa1b97a8cd5cf",
+    "/data/scratch/ifn-rtx-precision-tradeoff-20261201-r2/matrix/cases/manifest.json": "043ec5db144ebd0f0e5686b45e32bded70790a655cf9d4f9b9879a98fbb7de11"
+  },
+  "compiler_image_id": "sha256:179b6f6f2aca9f0dd2709890c4a1de9d7b1ff73d9e0c011ba89be62e9c150161",
+  "workloads": {
+    "revision": "precision-tradeoff-v1",
+    "cases": [
+      {
+        "kind": "json",
+        "target": 0,
+        "file": "json-0.txt",
+        "prompt_tokens": 306,
+        "sha256": "d34ae5b3c78d0516d0a40005a7fc079285372f80925a0d79a5752a14904d711d",
+        "input_sha256": "a73a95c84a7527e6adf62a23e122de8e642c94b580dd92516a37791f14b51a7a"
+      },
+      {
+        "kind": "json",
+        "target": 8192,
+        "file": "json-8192.txt",
+        "prompt_tokens": 8206,
+        "sha256": "9cd57ca34999b89ed011d3b07d0e6e05ebebb63b28695af0a9f1966a641babd3",
+        "input_sha256": "d4f1916c81878f274167fbe4bc9731ee1d0fcd643a6d38aa3a39aeae22d0b467"
+      },
+      {
+        "kind": "json",
+        "target": 32768,
+        "file": "json-32768.txt",
+        "prompt_tokens": 32782,
+        "sha256": "e0339f9874832fc77e2030aa433a6e5c5d2b4ab19583bec46dac9dd7c7a0ac24",
+        "input_sha256": "94b07a5a471b85ca53315287e3dfcb7bd95c572f4c65275418cad9cb454de55f"
+      },
+      {
+        "kind": "copy",
+        "target": 0,
+        "file": "copy-0.txt",
+        "prompt_tokens": 450,
+        "sha256": "48c67c9f4118ceb921e254dd626093d78e3f76d39c1f71cf2a2c5ec20ba52df5",
+        "input_sha256": "1af4f1b410e109de5d0ba68dd8f34f65eb73b8b7c692eb9808b443dd865a4640"
+      },
+      {
+        "kind": "copy",
+        "target": 8192,
+        "file": "copy-8192.txt",
+        "prompt_tokens": 8194,
+        "sha256": "f6e19613d44053d0a89f70361f62bb6d267b299eadc944aae1ed3365ed40efea",
+        "input_sha256": "0516ffdfa8f3153cbd3408443b4fb37b8d48bca40c69aff5aa7341845d0d7283"
+      },
+      {
+        "kind": "copy",
+        "target": 32768,
+        "file": "copy-32768.txt",
+        "prompt_tokens": 32770,
+        "sha256": "8042deae301b1286fe82ee9fad32f0e5354abd4d3b8c9f985c2e26e8695429cc",
+        "input_sha256": "ca372ca8c8a56cb668172a7bf2522167f468a7c2dcc90f8db924ee27aa4b9d0d"
+      },
+      {
+        "kind": "code",
+        "target": 0,
+        "file": "code-0.txt",
+        "prompt_tokens": 176,
+        "sha256": "1b1b26f3b5126a87187499032073cfe44d872ab361adbd036ee3931d5cd6f433",
+        "input_sha256": "07e8fda075bbceffd5a8dfe53691e03a79fde33fd8e933368194adf0b29495e0"
+      },
+      {
+        "kind": "code",
+        "target": 8192,
+        "file": "code-8192.txt",
+        "prompt_tokens": 8204,
+        "sha256": "73eeb77e6f5e3a9946491ecce270db2313bacc8a442896cb627c5055ba11b871",
+        "input_sha256": "2a85d4e278395bf382f74dd6591b23c38560bbe683d5d95b00d0e1fb45b6a753"
+      },
+      {
+        "kind": "code",
+        "target": 32768,
+        "file": "code-32768.txt",
+        "prompt_tokens": 32780,
+        "sha256": "73b31bac96cb6f4a68c3e5c085c6b9d48754b7c7fcc8808b04a3a25219accc83",
+        "input_sha256": "209907c94278e3798cb30a9e439cd31d65e722255e0f5a7984c67994474b8311"
+      },
+      {
+        "kind": "prose",
+        "target": 0,
+        "file": "prose-0.txt",
+        "prompt_tokens": 91,
+        "sha256": "30eb6bdb85a6b658cd84c510468f93e3cd59f43d34bf9a296a9ac288b5686dac",
+        "input_sha256": "3f8d248ef2248cbe4988fcb94b1a68cf88f306df428c2ee99efe56e1f014e79a"
+      },
+      {
+        "kind": "prose",
+        "target": 8192,
+        "file": "prose-8192.txt",
+        "prompt_tokens": 8199,
+        "sha256": "c43012e8a0effe9715d881c1e5d65076aa8ac64bb530f37418e3a11752e60908",
+        "input_sha256": "0ab05fa98bdf1e0f9b6bf04d15b1abf4e7cfee29b109064fd94cb6deda4d7c59"
+      },
+      {
+        "kind": "prose",
+        "target": 32768,
+        "file": "prose-32768.txt",
+        "prompt_tokens": 32775,
+        "sha256": "4fe325af55e33418ce8e60753907e8918927dd818627675d952b83c8f71ccf2d",
+        "input_sha256": "de335ea24e96c472b79ec02ef3ccee05eafe6757ad4ee1d29be2edc19df3b46c"
+      }
+    ],
+    "context_tokens": 65536,
+    "maximum_new_tokens": 1536,
+    "kv": "fp8",
+    "graphs": true,
+    "mtp": false,
+    "temperature": 0,
+    "top_p": 0.95,
+    "seed": 0,
+    "warmups": 1,
+    "repetitions": 5,
+    "scope": "Held out from prior qualification prompts; not a claim about training-set exclusion."
+  },
+  "completion": {
+    "exit_status": 0,
+    "completed": true,
+    "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+    "elapsed_seconds": 1001.1681306899991,
+    "gpu_after": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 2\nGPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 26\n",
+    "compute_processes": ""
+  },
+  "main_generations": 216,
+  "spot_generations": 18,
+  "main_measured_generations": 180,
+  "original_code_oracle": [
+    true,
+    false,
+    false,
+    false,
+    false
+  ],
+  "strict_code_oracle": [
+    true,
+    false,
+    false,
+    false,
+    false,
+    false
+  ],
+  "profiles": {
+    "nvfp4": {
+      "capture_sha256": "1045fc99d8d6bae58d4bfa6dbec731e593b708dc0895cbefb264bb5f8a8a7e91",
+      "resources": {
+        "sample_period_seconds": 0.5,
+        "sampled_peak_vram_mib": 17184,
+        "steady_vram_mib": {
+          "count": 449,
+          "minimum": 17184,
+          "maximum": 17184,
+          "p50": 17184,
+          "p95": 17184,
+          "p99": 17184
+        },
+        "sampled_peak_rss_mib": 14944.3671875,
+        "steady_rss_mib": {
+          "count": 449,
+          "minimum": 577.19140625,
+          "maximum": 582.75,
+          "p50": 581.4921875,
+          "p95": 582.75,
+          "p99": 582.75
+        }
+      },
+      "passed_cases": 10,
+      "total_cases": 12,
+      "initial_assessment_passed_cases": 10,
+      "functional_cases_passed": 9,
+      "functional_cases": 9,
+      "all_repetitions_deterministic": true,
+      "failures": [
+        {
+          "kind": "prose",
+          "target": 0,
+          "failed_checks": [
+            "word_bounds"
+          ]
+        },
+        {
+          "kind": "prose",
+          "target": 8192,
+          "failed_checks": [
+            "word_bounds"
+          ]
+        }
+      ],
+      "cases": [
+        {
+          "kind": "json",
+          "target": 0,
+          "qualified": true,
+          "prompt_tokens": 306,
+          "generated_tokens": [
+            555,
+            555,
+            555,
+            555,
+            555
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 5888.923585212089,
+            "maximum": 5895.517557082482,
+            "p50": 5890.7288283067,
+            "p95": 5895.517557082482,
+            "p99": 5895.517557082482,
+            "sample_cv": 0.0005371647270277647
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 233.32175888945878,
+            "maximum": 233.64399357082414,
+            "p50": 233.50425620093733,
+            "p95": 233.64399357082414,
+            "p99": 233.64399357082414,
+            "sample_cv": 0.0005570052583608257
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 233.32175888945878,
+            "maximum": 233.64399357082414,
+            "p50": 233.50425620093733,
+            "p95": 233.64399357082414,
+            "p99": 233.64399357082414,
+            "sample_cv": 0.0005570052583608257
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 52.213492,
+            "maximum": 52.292653,
+            "p50": 52.274576,
+            "p95": 52.292653,
+            "p99": 52.292653,
+            "sample_cv": 0.0007093222296324867
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 2423.41189,
+            "maximum": 2426.667305,
+            "p50": 2424.768664,
+            "p95": 2426.667305,
+            "p99": 2426.667305,
+            "sample_cv": 0.000538534469410461
+          },
+          "itl_ms": {
+            "count": 2770,
+            "minimum": 4.22774,
+            "maximum": 4.330448,
+            "p50": 4.284457,
+            "p95": 4.31234,
+            "p99": 4.318619
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "a0d451d9bbacb0f9d8c98f3f415cb32d8d20fc6b9aa6601924e45959b8775450"
+          ]
+        },
+        {
+          "kind": "json",
+          "target": 8192,
+          "qualified": true,
+          "prompt_tokens": 8206,
+          "generated_tokens": [
+            555,
+            555,
+            555,
+            555,
+            555
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 10384.828945890114,
+            "maximum": 10414.673738699723,
+            "p50": 10400.508724040126,
+            "p95": 10414.673738699723,
+            "p99": 10414.673738699723,
+            "sample_cv": 0.0010352922355115466
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 218.15381502164288,
+            "maximum": 218.41474171233236,
+            "p50": 218.30031821448245,
+            "p95": 218.41474171233236,
+            "p99": 218.41474171233236,
+            "sample_cv": 0.0004773715219679185
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 218.15381502164288,
+            "maximum": 218.41474171233236,
+            "p50": 218.30031821448245,
+            "p95": 218.41474171233236,
+            "p99": 218.41474171233236,
+            "sample_cv": 0.0004773715219679185
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 788.238163,
+            "maximum": 790.508452,
+            "p50": 789.317723,
+            "p95": 790.508452,
+            "p99": 790.508452,
+            "sample_cv": 0.0010378776240367105
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 3326.002677,
+            "maximum": 3327.718479,
+            "p50": 3327.318908,
+            "p95": 3327.718479,
+            "p99": 3327.718479,
+            "sample_cv": 0.00019701698955003357
+          },
+          "itl_ms": {
+            "count": 2770,
+            "minimum": 4.55396,
+            "maximum": 4.602143,
+            "p50": 4.580671,
+            "p95": 4.591467,
+            "p99": 4.595363
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "a0d451d9bbacb0f9d8c98f3f415cb32d8d20fc6b9aa6601924e45959b8775450"
+          ]
+        },
+        {
+          "kind": "json",
+          "target": 32768,
+          "qualified": true,
+          "prompt_tokens": 32782,
+          "generated_tokens": [
+            555,
+            555,
+            555,
+            555,
+            555
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 9596.716055405786,
+            "maximum": 9720.104422077833,
+            "p50": 9684.498546957713,
+            "p95": 9720.104422077833,
+            "p99": 9720.104422077833,
+            "sample_cv": 0.005424340381375378
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 197.50038873530937,
+            "maximum": 197.66359130388534,
+            "p50": 197.6437545893018,
+            "p95": 197.66359130388534,
+            "p99": 197.66359130388534,
+            "sample_cv": 0.0003435745267175794
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 197.50038873530937,
+            "maximum": 197.66359130388534,
+            "p50": 197.6437545893018,
+            "p95": 197.66359130388534,
+            "p99": 197.66359130388534,
+            "sample_cv": 0.0003435745267175794
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 3372.932785,
+            "maximum": 3416.301742,
+            "p50": 3385.343431,
+            "p95": 3416.301742,
+            "p99": 3416.301742,
+            "sample_cv": 0.00543645280900365
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 6175.662958,
+            "maximum": 6219.410004,
+            "p50": 6188.164464,
+            "p95": 6219.410004,
+            "p99": 6219.410004,
+            "sample_cv": 0.0029308528998172522
+          },
+          "itl_ms": {
+            "count": 2770,
+            "minimum": 5.039411,
+            "maximum": 5.096458,
+            "p50": 5.060513,
+            "p95": 5.070359,
+            "p99": 5.074495
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "a0d451d9bbacb0f9d8c98f3f415cb32d8d20fc6b9aa6601924e45959b8775450"
+          ]
+        },
+        {
+          "kind": "copy",
+          "target": 0,
+          "qualified": true,
+          "prompt_tokens": 450,
+          "generated_tokens": [
+            361,
+            361,
+            361,
+            361,
+            361
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 6997.786149272544,
+            "maximum": 7001.23504897924,
+            "p50": 6999.072420708831,
+            "p95": 7001.23504897924,
+            "p99": 7001.23504897924,
+            "sample_cv": 0.00022954756941554117
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 233.5248682247386,
+            "maximum": 233.7213949236862,
+            "p50": 233.64395074280588,
+            "p95": 233.7213949236862,
+            "p99": 233.7213949236862,
+            "sample_cv": 0.0003336385788524705
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 233.5248682247386,
+            "maximum": 233.7213949236862,
+            "p50": 233.64395074280588,
+            "p95": 233.7213949236862,
+            "p99": 233.7213949236862,
+            "sample_cv": 0.0003336385788524705
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 64.574733,
+            "maximum": 64.621124,
+            "p50": 64.594904,
+            "p95": 64.621124,
+            "p99": 64.621124,
+            "sample_cv": 0.0002995558671180158
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 1604.88441,
+            "maximum": 1606.205949,
+            "p50": 1605.374398,
+            "p95": 1606.205949,
+            "p99": 1606.205949,
+            "sample_cv": 0.0003234384826284084
+          },
+          "itl_ms": {
+            "count": 1800,
+            "minimum": 4.240921,
+            "maximum": 4.322125,
+            "p50": 4.281823,
+            "p95": 4.303036,
+            "p99": 4.310687
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "967875449e3da94f48759227397264c7b160ffd5633992aebbd58722cbf7d6f1"
+          ]
+        },
+        {
+          "kind": "copy",
+          "target": 8192,
+          "qualified": true,
+          "prompt_tokens": 8194,
+          "generated_tokens": [
+            361,
+            361,
+            361,
+            361,
+            361
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 10209.16542864754,
+            "maximum": 10248.473386766436,
+            "p50": 10231.475648934995,
+            "p95": 10248.473386766436,
+            "p99": 10248.473386766436,
+            "sample_cv": 0.0016156843135753348
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 217.4800915144868,
+            "maximum": 218.5258381111605,
+            "p50": 218.48230855316115,
+            "p95": 218.5258381111605,
+            "p99": 218.5258381111605,
+            "sample_cv": 0.002040335497367179
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 217.4800915144868,
+            "maximum": 218.5258381111605,
+            "p50": 218.48230855316115,
+            "p95": 218.5258381111605,
+            "p99": 218.5258381111605,
+            "sample_cv": 0.002040335497367179
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 799.865552,
+            "maximum": 802.917626,
+            "p50": 801.186881,
+            "p95": 802.917626,
+            "p99": 802.917626,
+            "sample_cv": 0.001602540012958301
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 2448.247234,
+            "maximum": 2458.231742,
+            "p50": 2448.581074,
+            "p95": 2458.231742,
+            "p99": 2458.231742,
+            "sample_cv": 0.0017451802378854605
+          },
+          "itl_ms": {
+            "count": 1800,
+            "minimum": 4.561051,
+            "maximum": 4.674404,
+            "p50": 4.577465,
+            "p95": 4.630556,
+            "p99": 4.652149
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "967875449e3da94f48759227397264c7b160ffd5633992aebbd58722cbf7d6f1"
+          ]
+        },
+        {
+          "kind": "copy",
+          "target": 32768,
+          "qualified": true,
+          "prompt_tokens": 32770,
+          "generated_tokens": [
+            361,
+            361,
+            361,
+            361,
+            361
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 9235.584018798172,
+            "maximum": 9299.372655892455,
+            "p50": 9267.26453863428,
+            "p95": 9299.372655892455,
+            "p99": 9299.372655892455,
+            "sample_cv": 0.0028657427317140844
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 197.6567588095899,
+            "maximum": 197.7369048589201,
+            "p50": 197.70046907055817,
+            "p95": 197.7369048589201,
+            "p99": 197.7369048589201,
+            "sample_cv": 0.00015880353786040365
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 197.6567588095899,
+            "maximum": 197.7369048589201,
+            "p50": 197.70046907055817,
+            "p95": 197.7369048589201,
+            "p99": 197.7369048589201,
+            "sample_cv": 0.00015880353786040365
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 3524.427549,
+            "maximum": 3548.54741,
+            "p50": 3536.440608,
+            "p95": 3548.54741,
+            "p99": 3548.54741,
+            "sample_cv": 0.002847659847273868
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 5345.752532,
+            "maximum": 5369.606507,
+            "p50": 5357.364718,
+            "p95": 5369.606507,
+            "p99": 5369.606507,
+            "sample_cv": 0.001864324897714834
+          },
+          "itl_ms": {
+            "count": 1800,
+            "minimum": 5.035585,
+            "maximum": 5.102197,
+            "p50": 5.05828,
+            "p95": 5.068205,
+            "p99": 5.072261
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "967875449e3da94f48759227397264c7b160ffd5633992aebbd58722cbf7d6f1"
+          ]
+        },
+        {
+          "kind": "code",
+          "target": 0,
+          "qualified": true,
+          "prompt_tokens": 176,
+          "generated_tokens": [
+            270,
+            270,
+            270,
+            270,
+            270
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 4037.327941298353,
+            "maximum": 4042.243465334478,
+            "p50": 4038.0153448254027,
+            "p95": 4042.243465334478,
+            "p99": 4042.243465334478,
+            "sample_cv": 0.0005664642117931915
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 235.65803735087556,
+            "maximum": 235.69986488807538,
+            "p50": 235.67702411291012,
+            "p95": 235.69986488807538,
+            "p99": 235.69986488807538,
+            "sample_cv": 6.865124839172667e-05
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 235.65803735087556,
+            "maximum": 235.69986488807538,
+            "p50": 235.67702411291012,
+            "p95": 235.69986488807538,
+            "p99": 235.69986488807538,
+            "sample_cv": 6.865124839172667e-05
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 43.870212,
+            "maximum": 43.926248,
+            "p50": 43.913979,
+            "p95": 43.926248,
+            "p99": 43.926248,
+            "sample_cv": 0.0005865283353142118
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 1185.189553,
+            "maximum": 1185.348436,
+            "p50": 1185.308885,
+            "p95": 1185.348436,
+            "p99": 1185.348436,
+            "sample_cv": 6.300017967205679e-05
+          },
+          "itl_ms": {
+            "count": 1345,
+            "minimum": 4.204886,
+            "maximum": 4.284517,
+            "p50": 4.243215,
+            "p95": 4.266109,
+            "p99": 4.274812
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "a0a5cf6ec4d6543dfc2ad6960aa7f78489af73d480dc68d3750b1755b850657a"
+          ]
+        },
+        {
+          "kind": "code",
+          "target": 8192,
+          "qualified": true,
+          "prompt_tokens": 8204,
+          "generated_tokens": [
+            305,
+            305,
+            305,
+            305,
+            305
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 10088.977861168298,
+            "maximum": 10109.505475708775,
+            "p50": 10099.549190667443,
+            "p95": 10109.505475708775,
+            "p99": 10109.505475708775,
+            "sample_cv": 0.00094159322307156
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 218.43022152375391,
+            "maximum": 218.5187536072127,
+            "p50": 218.50023146002644,
+            "p95": 218.5187536072127,
+            "p99": 218.5187536072127,
+            "sample_cv": 0.0001997476412979571
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 218.43022152375391,
+            "maximum": 218.5187536072127,
+            "p50": 218.50023146002644,
+            "p95": 218.5187536072127,
+            "p99": 218.5187536072127,
+            "sample_cv": 0.0001997476412979571
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 811.824648,
+            "maximum": 813.471544,
+            "p50": 812.646865,
+            "p95": 813.471544,
+            "p99": 813.471544,
+            "sample_cv": 0.0009342228671411464
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 2203.557921,
+            "maximum": 2204.708228,
+            "p50": 2203.93721,
+            "p95": 2204.708228,
+            "p99": 2204.708228,
+            "sample_cv": 0.00022849921312967966
+          },
+          "itl_ms": {
+            "count": 1520,
+            "minimum": 4.559899,
+            "maximum": 4.598338,
+            "p50": 4.576864,
+            "p95": 4.585838,
+            "p99": 4.589995
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "e5258471b4e010ba8bb23922ee3123b8f8d62065c0b82c42c9ea768801c09398"
+          ]
+        },
+        {
+          "kind": "code",
+          "target": 32768,
+          "qualified": true,
+          "prompt_tokens": 32780,
+          "generated_tokens": [
+            305,
+            305,
+            305,
+            305,
+            305
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 9289.696652882365,
+            "maximum": 9325.531858523742,
+            "p50": 9303.532098108428,
+            "p95": 9325.531858523742,
+            "p99": 9325.531858523742,
+            "sample_cv": 0.001453301587068521
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 197.64239281094,
+            "maximum": 197.6962253361554,
+            "p50": 197.6690279122862,
+            "p95": 197.6962253361554,
+            "p99": 197.6962253361554,
+            "sample_cv": 0.00011329397088995405
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 197.64239281094,
+            "maximum": 197.6962253361554,
+            "p50": 197.6690279122862,
+            "p95": 197.6962253361554,
+            "p99": 197.6962253361554,
+            "sample_cv": 0.00011329397088995405
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 3515.422608,
+            "maximum": 3528.963301,
+            "p50": 3523.714857,
+            "p95": 3528.963301,
+            "p99": 3528.963301,
+            "sample_cv": 0.0014511129698391518
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 5053.12447,
+            "maximum": 5066.876577,
+            "p50": 5061.833517,
+            "p95": 5066.876577,
+            "p99": 5066.876577,
+            "sample_cv": 0.0010331085694283138
+          },
+          "itl_ms": {
+            "count": 1520,
+            "minimum": 5.038059,
+            "maximum": 5.099155,
+            "p50": 5.058664,
+            "p95": 5.070222,
+            "p99": 5.076208
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "e5258471b4e010ba8bb23922ee3123b8f8d62065c0b82c42c9ea768801c09398"
+          ]
+        },
+        {
+          "kind": "prose",
+          "target": 0,
+          "qualified": false,
+          "prompt_tokens": 91,
+          "generated_tokens": [
+            421,
+            421,
+            421,
+            421,
+            421
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 2711.337511434917,
+            "maximum": 2713.903863325654,
+            "p50": 2712.8771603557543,
+            "p95": 2713.903863325654,
+            "p99": 2713.903863325654,
+            "sample_cv": 0.0003808093527466035
+          },
+          "decode_tps": null,
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 235.86470581906258,
+            "maximum": 235.92460653067081,
+            "p50": 235.88967114103673,
+            "p95": 235.92460653067081,
+            "p99": 235.92460653067081,
+            "sample_cv": 0.0001131322191307507
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 33.828969,
+            "maximum": 33.867197,
+            "p50": 33.844252,
+            "p95": 33.867197,
+            "p99": 33.867197,
+            "sample_cv": 0.0004551420294814101
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 1814.067779,
+            "maximum": 1814.531397,
+            "p50": 1814.322759,
+            "p95": 1814.531397,
+            "p99": 1814.531397,
+            "sample_cv": 0.00011701789684310132
+          },
+          "itl_ms": {
+            "count": 2100,
+            "minimum": 4.188804,
+            "maximum": 4.27753,
+            "p50": 4.241014,
+            "p95": 4.263859,
+            "p99": 4.271049
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "b094a0cbfb57ac3cbe4589305de68f9dacb2a37283e8d87361ffafbbd3c3b362"
+          ]
+        },
+        {
+          "kind": "prose",
+          "target": 8192,
+          "qualified": false,
+          "prompt_tokens": 8199,
+          "generated_tokens": [
+            532,
+            532,
+            532,
+            532,
+            532
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 10105.079740393292,
+            "maximum": 10119.262974940832,
+            "p50": 10110.212263629026,
+            "p95": 10119.262974940832,
+            "p99": 10119.262974940832,
+            "sample_cv": 0.0005171910908180768
+          },
+          "decode_tps": null,
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 218.04506631890172,
+            "maximum": 218.37042266339247,
+            "p50": 218.3607310542587,
+            "p95": 218.37042266339247,
+            "p99": 218.37042266339247,
+            "sample_cv": 0.0006374511366676627
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 810.54214,
+            "maximum": 811.702614,
+            "p50": 811.267789,
+            "p95": 811.702614,
+            "p99": 811.702614,
+            "sample_cv": 0.0005287756714151481
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 3242.180088,
+            "maximum": 3246.965244,
+            "p50": 3243.012941,
+            "p95": 3246.965244,
+            "p99": 3246.965244,
+            "sample_cv": 0.00058224994830611
+          },
+          "itl_ms": {
+            "count": 2655,
+            "minimum": 4.561444,
+            "maximum": 4.643399,
+            "p50": 4.580433,
+            "p95": 4.59171,
+            "p99": 4.608215
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "69d1bde5fdd8e0e9b75f91416cf3e496a59872caa28d7b0401187eefd0f4c3d5"
+          ]
+        },
+        {
+          "kind": "prose",
+          "target": 32768,
+          "qualified": true,
+          "prompt_tokens": 32775,
+          "generated_tokens": [
+            650,
+            650,
+            650,
+            650,
+            650
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 9270.763418388413,
+            "maximum": 9302.965480462271,
+            "p50": 9295.591840353363,
+            "p95": 9302.965480462271,
+            "p99": 9302.965480462271,
+            "sample_cv": 0.001399434087149908
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 197.49387376666243,
+            "maximum": 197.63333881871924,
+            "p50": 197.62018573963775,
+            "p95": 197.63333881871924,
+            "p99": 197.63333881871924,
+            "sample_cv": 0.00034641699155626705
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 197.49387376666243,
+            "maximum": 197.63333881871924,
+            "p50": 197.62018573963775,
+            "p95": 197.63333881871924,
+            "p99": 197.63333881871924,
+            "sample_cv": 0.00034641699155626705
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 3523.419696,
+            "maximum": 3535.629652,
+            "p50": 3526.191013,
+            "p95": 3535.629652,
+            "p99": 3535.629652,
+            "sample_cv": 0.0013988657392479589
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 6809.583868,
+            "maximum": 6819.59317,
+            "p50": 6811.310417,
+            "p95": 6819.59317,
+            "p99": 6819.59317,
+            "sample_cv": 0.0006089210410011796
+          },
+          "itl_ms": {
+            "count": 3245,
+            "minimum": 5.043641,
+            "maximum": 5.109181,
+            "p50": 5.061328,
+            "p95": 5.071494,
+            "p99": 5.07606
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "24b69acd1d14bb38d321eef89bca61f19599da91ffee07ec14a4182a5ed40b59"
+          ]
+        }
+      ],
+      "measured_temperature_range_c": [
+        41.11,
+        86.05
+      ]
+    },
+    "fp8": {
+      "capture_sha256": "1869c435dbfac06f81216563e2165aa5261bdc226c5831504beb575bc5683fed",
+      "resources": {
+        "sample_period_seconds": 0.5,
+        "sampled_peak_vram_mib": 19518,
+        "steady_vram_mib": {
+          "count": 520,
+          "minimum": 19518,
+          "maximum": 19518,
+          "p50": 19518,
+          "p95": 19518,
+          "p99": 19518
+        },
+        "sampled_peak_rss_mib": 15263.60546875,
+        "steady_rss_mib": {
+          "count": 520,
+          "minimum": 578.40625,
+          "maximum": 583.859375,
+          "p50": 582.67578125,
+          "p95": 583.859375,
+          "p99": 583.859375
+        }
+      },
+      "passed_cases": 10,
+      "total_cases": 12,
+      "initial_assessment_passed_cases": 10,
+      "functional_cases_passed": 9,
+      "functional_cases": 9,
+      "all_repetitions_deterministic": true,
+      "failures": [
+        {
+          "kind": "prose",
+          "target": 0,
+          "failed_checks": [
+            "word_bounds"
+          ]
+        },
+        {
+          "kind": "prose",
+          "target": 8192,
+          "failed_checks": [
+            "word_bounds"
+          ]
+        }
+      ],
+      "cases": [
+        {
+          "kind": "json",
+          "target": 0,
+          "qualified": true,
+          "prompt_tokens": 306,
+          "generated_tokens": [
+            555,
+            555,
+            555,
+            555,
+            555
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 5440.921619576735,
+            "maximum": 5455.048174671356,
+            "p50": 5447.489159674595,
+            "p95": 5455.048174671356,
+            "p99": 5455.048174671356,
+            "sample_cv": 0.001045158472200815
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 185.93278751105603,
+            "maximum": 185.9543193138164,
+            "p50": 185.94459538112852,
+            "p95": 185.9543193138164,
+            "p99": 185.9543193138164,
+            "sample_cv": 5.5372406068249085e-05
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 185.93278751105603,
+            "maximum": 185.9543193138164,
+            "p50": 185.94459538112852,
+            "p95": 185.9543193138164,
+            "p99": 185.9543193138164,
+            "sample_cv": 5.5372406068249085e-05
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 56.400687,
+            "maximum": 56.543325,
+            "p50": 56.48092,
+            "p95": 56.543325,
+            "p99": 56.543325,
+            "sample_cv": 0.001018191817321056
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 3035.622137,
+            "maximum": 3036.108179,
+            "p50": 3035.865288,
+            "p95": 3036.108179,
+            "p99": 3036.108179,
+            "sample_cv": 7.225778453282087e-05
+          },
+          "itl_ms": {
+            "count": 2770,
+            "minimum": 5.292221,
+            "maximum": 5.443703,
+            "p50": 5.381998,
+            "p95": 5.417593,
+            "p99": 5.423602
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "a0d451d9bbacb0f9d8c98f3f415cb32d8d20fc6b9aa6601924e45959b8775450"
+          ]
+        },
+        {
+          "kind": "json",
+          "target": 8192,
+          "qualified": true,
+          "prompt_tokens": 8206,
+          "generated_tokens": [
+            555,
+            555,
+            555,
+            555,
+            555
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 9890.180822985907,
+            "maximum": 9941.701684441077,
+            "p50": 9917.55995055312,
+            "p95": 9941.701684441077,
+            "p99": 9941.701684441077,
+            "sample_cv": 0.0019803915624290766
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 176.09805593922388,
+            "maximum": 176.11348261991114,
+            "p50": 176.10842850733215,
+            "p95": 176.11348261991114,
+            "p99": 176.11348261991114,
+            "sample_cv": 3.6373251233136866e-05
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 176.09805593922388,
+            "maximum": 176.11348261991114,
+            "p50": 176.10842850733215,
+            "p95": 176.11348261991114,
+            "p99": 176.11348261991114,
+            "sample_cv": 3.6373251233136866e-05
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 825.726505,
+            "maximum": 830.020229,
+            "p50": 827.750809,
+            "p95": 830.020229,
+            "p99": 830.020229,
+            "sample_cv": 0.0019773340637273358
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 3971.489457,
+            "maximum": 3975.938119,
+            "p50": 3973.528745,
+            "p95": 3975.938119,
+            "p99": 3975.938119,
+            "sample_cv": 0.0004342367106976093
+          },
+          "itl_ms": {
+            "count": 2770,
+            "minimum": 5.655816,
+            "maximum": 5.71,
+            "p50": 5.677981,
+            "p95": 5.687114,
+            "p99": 5.692733
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "a0d451d9bbacb0f9d8c98f3f415cb32d8d20fc6b9aa6601924e45959b8775450"
+          ]
+        },
+        {
+          "kind": "json",
+          "target": 32768,
+          "qualified": true,
+          "prompt_tokens": 32782,
+          "generated_tokens": [
+            555,
+            555,
+            555,
+            555,
+            555
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 9123.82016473307,
+            "maximum": 9180.491679107257,
+            "p50": 9139.41787644588,
+            "p95": 9180.491679107257,
+            "p99": 9180.491679107257,
+            "sample_cv": 0.0024756151623083794
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 162.56090983066554,
+            "maximum": 162.6091500601385,
+            "p50": 162.58052366458287,
+            "p95": 162.6091500601385,
+            "p99": 162.6091500601385,
+            "sample_cv": 0.0001130760756435836
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 162.56090983066554,
+            "maximum": 162.6091500601385,
+            "p50": 162.58052366458287,
+            "p95": 162.6091500601385,
+            "p99": 162.6091500601385,
+            "sample_cv": 0.0001130760756435836
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 3571.147583,
+            "maximum": 3593.352951,
+            "p50": 3587.217892,
+            "p95": 3593.352951,
+            "p99": 3593.352951,
+            "sample_cv": 0.0024732983268206127
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 6978.077325,
+            "maximum": 7001.112582,
+            "p50": 6994.748363,
+            "p95": 7001.112582,
+            "p99": 7001.112582,
+            "sample_cv": 0.0013209073254262915
+          },
+          "itl_ms": {
+            "count": 2770,
+            "minimum": 6.130152,
+            "maximum": 6.195933,
+            "p50": 6.150633,
+            "p95": 6.161509,
+            "p99": 6.167229
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "a0d451d9bbacb0f9d8c98f3f415cb32d8d20fc6b9aa6601924e45959b8775450"
+          ]
+        },
+        {
+          "kind": "copy",
+          "target": 0,
+          "qualified": true,
+          "prompt_tokens": 450,
+          "generated_tokens": [
+            361,
+            361,
+            361,
+            361,
+            361
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 6479.244582282454,
+            "maximum": 6486.520894265788,
+            "p50": 6482.826854801951,
+            "p95": 6486.520894265788,
+            "p99": 6486.520894265788,
+            "sample_cv": 0.00044002214668103617
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 185.88853250534504,
+            "maximum": 185.9130638071808,
+            "p50": 185.89410065737684,
+            "p95": 185.9130638071808,
+            "p99": 185.9130638071808,
+            "sample_cv": 5.139681329749311e-05
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 185.88853250534504,
+            "maximum": 185.9130638071808,
+            "p50": 185.89410065737684,
+            "p95": 185.9130638071808,
+            "p99": 185.9130638071808,
+            "sample_cv": 5.139681329749311e-05
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 69.695873,
+            "maximum": 69.759621,
+            "p50": 69.747242,
+            "p95": 69.759621,
+            "p99": 69.759621,
+            "sample_cv": 0.0004157735864257226
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 2006.126664,
+            "maximum": 2006.393623,
+            "p50": 2006.304025,
+            "p95": 2006.393623,
+            "p99": 2006.393623,
+            "sample_cv": 4.8863216603288145e-05
+          },
+          "itl_ms": {
+            "count": 1800,
+            "minimum": 5.330279,
+            "maximum": 5.425604,
+            "p50": 5.380606,
+            "p95": 5.409209,
+            "p99": 5.417041
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "967875449e3da94f48759227397264c7b160ffd5633992aebbd58722cbf7d6f1"
+          ]
+        },
+        {
+          "kind": "copy",
+          "target": 8192,
+          "qualified": true,
+          "prompt_tokens": 8194,
+          "generated_tokens": [
+            361,
+            361,
+            361,
+            361,
+            361
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 9794.192683218114,
+            "maximum": 9802.310614678483,
+            "p50": 9795.356497504908,
+            "p95": 9802.310614678483,
+            "p99": 9802.310614678483,
+            "sample_cv": 0.00037061000115526805
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 176.13904955949138,
+            "maximum": 176.1488681292457,
+            "p50": 176.1418297849406,
+            "p95": 176.1488681292457,
+            "p99": 176.1488681292457,
+            "sample_cv": 2.5674164159305065e-05
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 176.13904955949138,
+            "maximum": 176.1488681292457,
+            "p50": 176.1418297849406,
+            "p95": 176.1488681292457,
+            "p99": 176.1488681292457,
+            "sample_cv": 2.5674164159305065e-05
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 836.24156,
+            "maximum": 836.94148,
+            "p50": 836.837641,
+            "p95": 836.94148,
+            "p99": 836.94148,
+            "sample_cv": 0.0003734192891260922
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 2880.070104,
+            "maximum": 2880.744315,
+            "p50": 2880.55138,
+            "p95": 2880.744315,
+            "p99": 2880.744315,
+            "sample_cv": 9.716138378250148e-05
+          },
+          "itl_ms": {
+            "count": 1800,
+            "minimum": 5.655767,
+            "maximum": 5.717932,
+            "p50": 5.676979,
+            "p95": 5.686333,
+            "p99": 5.690229
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "967875449e3da94f48759227397264c7b160ffd5633992aebbd58722cbf7d6f1"
+          ]
+        },
+        {
+          "kind": "copy",
+          "target": 32768,
+          "qualified": true,
+          "prompt_tokens": 32770,
+          "generated_tokens": [
+            361,
+            361,
+            361,
+            361,
+            361
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 8936.350943485302,
+            "maximum": 8959.107800461328,
+            "p50": 8944.566938670683,
+            "p95": 8959.107800461328,
+            "p99": 8959.107800461328,
+            "sample_cv": 0.000993472841746469
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 162.59166386198305,
+            "maximum": 162.62702359753078,
+            "p50": 162.60812439215812,
+            "p95": 162.62702359753078,
+            "p99": 162.62702359753078,
+            "sample_cv": 8.532095930307601e-05
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 162.59166386198305,
+            "maximum": 162.62702359753078,
+            "p50": 162.60812439215812,
+            "p95": 162.62702359753078,
+            "p99": 162.62702359753078,
+            "sample_cv": 8.532095930307601e-05
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 3658.056011,
+            "maximum": 3667.368909,
+            "p50": 3664.021872,
+            "p95": 3667.368909,
+            "p99": 3667.368909,
+            "sample_cv": 0.000992791338325465
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 5872.178355,
+            "maximum": 5881.322625,
+            "p50": 5877.919953,
+            "p95": 5881.322625,
+            "p99": 5881.322625,
+            "sample_cv": 0.0006025802238580915
+          },
+          "itl_ms": {
+            "count": 1800,
+            "minimum": 6.126867,
+            "maximum": 6.195852,
+            "p50": 6.149121,
+            "p95": 6.161009,
+            "p99": 6.170083
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "967875449e3da94f48759227397264c7b160ffd5633992aebbd58722cbf7d6f1"
+          ]
+        },
+        {
+          "kind": "code",
+          "target": 0,
+          "qualified": true,
+          "prompt_tokens": 176,
+          "generated_tokens": [
+            270,
+            270,
+            270,
+            270,
+            270
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 3660.248040451897,
+            "maximum": 3666.8024911422763,
+            "p50": 3665.2599704338472,
+            "p95": 3666.8024911422763,
+            "p99": 3666.8024911422763,
+            "sample_cv": 0.0007458271274640741
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 186.5648528214185,
+            "maximum": 187.50442138388053,
+            "p50": 187.4886911735221,
+            "p95": 187.50442138388053,
+            "p99": 187.50442138388053,
+            "sample_cv": 0.0021800140247302206
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 186.5648528214185,
+            "maximum": 187.50442138388053,
+            "p50": 187.4886911735221,
+            "p95": 187.50442138388053,
+            "p99": 187.50442138388053,
+            "sample_cv": 0.0021800140247302206
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 48.336008,
+            "maximum": 48.508611,
+            "p50": 48.368647,
+            "p95": 48.508611,
+            "p99": 48.508611,
+            "sample_cv": 0.0014643055237181003
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 1482.963978,
+            "maximum": 1490.330259,
+            "p50": 1483.10954,
+            "p95": 1490.330259,
+            "p99": 1490.330259,
+            "sample_cv": 0.0021527988996819947
+          },
+          "itl_ms": {
+            "count": 1345,
+            "minimum": 5.269676,
+            "maximum": 5.434438,
+            "p50": 5.340605,
+            "p95": 5.379595,
+            "p99": 5.417282
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "a0a5cf6ec4d6543dfc2ad6960aa7f78489af73d480dc68d3750b1755b850657a"
+          ]
+        },
+        {
+          "kind": "code",
+          "target": 8192,
+          "qualified": true,
+          "prompt_tokens": 8204,
+          "generated_tokens": [
+            270,
+            270,
+            270,
+            270,
+            270
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 9762.112339099856,
+            "maximum": 9770.085417282093,
+            "p50": 9767.942685579494,
+            "p95": 9770.085417282093,
+            "p99": 9770.085417282093,
+            "sample_cv": 0.00032470397656354403
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 176.13467249201432,
+            "maximum": 176.14466663772873,
+            "p50": 176.1428161133675,
+            "p95": 176.14466663772873,
+            "p99": 176.14466663772873,
+            "sample_cv": 2.340084354642417e-05
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 176.13467249201432,
+            "maximum": 176.14466663772873,
+            "p50": 176.1428161133675,
+            "p95": 176.14466663772873,
+            "p99": 176.14466663772873,
+            "sample_cv": 2.340084354642417e-05
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 840.016471,
+            "maximum": 840.72208,
+            "p50": 840.203177,
+            "p95": 840.72208,
+            "p99": 840.72208,
+            "sample_cv": 0.0003331416162352911
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 2367.159201,
+            "maximum": 2367.879643,
+            "p50": 2367.38758,
+            "p95": 2367.879643,
+            "p99": 2367.879643,
+            "sample_cv": 0.00012446064847001923
+          },
+          "itl_ms": {
+            "count": 1345,
+            "minimum": 5.654855,
+            "maximum": 5.710921,
+            "p50": 5.676869,
+            "p95": 5.687065,
+            "p99": 5.691871
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "facc612e30d361aee36dc5a24031b99a6d303569f738e422bcb351d862f9e869"
+          ]
+        },
+        {
+          "kind": "code",
+          "target": 32768,
+          "qualified": true,
+          "prompt_tokens": 32780,
+          "generated_tokens": [
+            309,
+            309,
+            309,
+            309,
+            309
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 9058.763939696697,
+            "maximum": 9087.317133371047,
+            "p50": 9068.382632910363,
+            "p95": 9087.317133371047,
+            "p99": 9087.317133371047,
+            "sample_cv": 0.0012134383672436683
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 162.57714734972254,
+            "maximum": 162.63554285078143,
+            "p50": 162.6028436061312,
+            "p95": 162.63554285078143,
+            "p99": 162.63554285078143,
+            "sample_cv": 0.00015591499865967562
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 162.57714734972254,
+            "maximum": 162.63554285078143,
+            "p50": 162.6028436061312,
+            "p95": 162.63554285078143,
+            "p99": 162.63554285078143,
+            "sample_cv": 0.00015591499865967562
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 3607.571859,
+            "maximum": 3618.912047,
+            "p50": 3615.096764,
+            "p95": 3618.912047,
+            "p99": 3618.912047,
+            "sample_cv": 0.0012101296337835282
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 5501.744726,
+            "maximum": 5513.385642,
+            "p50": 5508.889599,
+            "p95": 5513.385642,
+            "p99": 5513.385642,
+            "sample_cv": 0.0008171174462457399
+          },
+          "itl_ms": {
+            "count": 1540,
+            "minimum": 6.128429,
+            "maximum": 6.201931,
+            "p50": 6.149231,
+            "p95": 6.162231,
+            "p99": 6.170274
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "5fbef00e1ce078cd21ecfc59137610acd31b6af4ab3e8a1f4917e842c475120e"
+          ]
+        },
+        {
+          "kind": "prose",
+          "target": 0,
+          "qualified": false,
+          "prompt_tokens": 91,
+          "generated_tokens": [
+            409,
+            409,
+            409,
+            409,
+            409
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 2471.441139696119,
+            "maximum": 2472.6927765633504,
+            "p50": 2471.6999186810726,
+            "p95": 2472.6927765633504,
+            "p99": 2472.6927765633504,
+            "sample_cv": 0.00019903196939471653
+          },
+          "decode_tps": null,
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 188.30533553605284,
+            "maximum": 188.33902777845603,
+            "p50": 188.3167831989999,
+            "p95": 188.33902777845603,
+            "p99": 188.33902777845603,
+            "sample_cv": 6.95369321150345e-05
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 37.116655,
+            "maximum": 37.153541,
+            "p50": 37.129795,
+            "p95": 37.153541,
+            "p99": 37.153541,
+            "sample_cv": 0.0003656789494478468
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 2203.416416,
+            "maximum": 2203.81764,
+            "p50": 2203.682072,
+            "p95": 2203.81764,
+            "p99": 2203.81764,
+            "sample_cv": 6.887891149847734e-05
+          },
+          "itl_ms": {
+            "count": 2040,
+            "minimum": 5.231048,
+            "maximum": 5.371922,
+            "p50": 5.312331,
+            "p95": 5.348096,
+            "p99": 5.357501
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "1f7e68e9fd5929025d5283caeb6aeabc0cfb5f8f9217bdd357cbc00c0a28695c"
+          ]
+        },
+        {
+          "kind": "prose",
+          "target": 8192,
+          "qualified": false,
+          "prompt_tokens": 8199,
+          "generated_tokens": [
+            582,
+            582,
+            582,
+            582,
+            582
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 9868.640190246488,
+            "maximum": 9876.67648542504,
+            "p50": 9871.114083010589,
+            "p95": 9876.67648542504,
+            "p99": 9876.67648542504,
+            "sample_cv": 0.00032313526981196124
+          },
+          "decode_tps": null,
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 176.0546059595853,
+            "maximum": 176.0773068864507,
+            "p50": 176.06191809536054,
+            "p95": 176.0773068864507,
+            "p99": 176.0773068864507,
+            "sample_cv": 5.171799435583319e-05
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 830.444758,
+            "maximum": 831.128143,
+            "p50": 830.934125,
+            "p95": 831.128143,
+            "p99": 831.128143,
+            "sample_cv": 0.000323986551350041
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 4130.550144,
+            "maximum": 4131.091442,
+            "p50": 4130.765443,
+            "p95": 4131.091442,
+            "p99": 4131.091442,
+            "sample_cv": 5.293364551654818e-05
+          },
+          "itl_ms": {
+            "count": 2905,
+            "minimum": 5.657459,
+            "maximum": 5.715868,
+            "p50": 5.679623,
+            "p95": 5.689188,
+            "p99": 5.693865
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "a20863b868827d2aff81fe2de89e402cc397053c8b21f935b3e8457cc116888a"
+          ]
+        },
+        {
+          "kind": "prose",
+          "target": 32768,
+          "qualified": true,
+          "prompt_tokens": 32775,
+          "generated_tokens": [
+            695,
+            695,
+            695,
+            695,
+            695
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 9092.98453862035,
+            "maximum": 9113.891870302534,
+            "p50": 9102.87682947716,
+            "p95": 9113.891870302534,
+            "p99": 9113.891870302534,
+            "sample_cv": 0.0008484766793352446
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 162.53155793467698,
+            "maximum": 162.55854775354086,
+            "p50": 162.53582092471194,
+            "p95": 162.55854775354086,
+            "p99": 162.55854775354086,
+            "sample_cv": 6.870883616685595e-05
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 162.53155793467698,
+            "maximum": 162.55854775354086,
+            "p50": 162.53582092471194,
+            "p95": 162.55854775354086,
+            "p99": 162.55854775354086,
+            "sample_cv": 6.870883616685595e-05
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 3596.476697,
+            "maximum": 3604.741633,
+            "p50": 3600.833839,
+            "p95": 3604.741633,
+            "p99": 3604.741633,
+            "sample_cv": 0.0008475329119430311
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 7866.405267,
+            "maximum": 7874.558491,
+            "p50": 7870.721616,
+            "p95": 7874.558491,
+            "p99": 7874.558491,
+            "sample_cv": 0.00037447981900612636
+          },
+          "itl_ms": {
+            "count": 3470,
+            "minimum": 6.130772,
+            "maximum": 6.205988,
+            "p50": 6.152246,
+            "p95": 6.162561,
+            "p99": 6.168561
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "3b5bd324a7615e6369591d85471b387377343877b18a2a097058c60f76f8796a"
+          ]
+        }
+      ],
+      "measured_temperature_range_c": [
+        73.4,
+        87.01
+      ]
+    },
+    "exact": {
+      "capture_sha256": "fc27b170d53b4396d0fabd3489ce2187d9d87ff4454d5b65f26a395eb002d51b",
+      "resources": {
+        "sample_period_seconds": 0.5,
+        "sampled_peak_vram_mib": 20572,
+        "steady_vram_mib": {
+          "count": 616,
+          "minimum": 20572,
+          "maximum": 20572,
+          "p50": 20572,
+          "p95": 20572,
+          "p99": 20572
+        },
+        "sampled_peak_rss_mib": 15234.0078125,
+        "steady_rss_mib": {
+          "count": 616,
+          "minimum": 579.19140625,
+          "maximum": 584.54296875,
+          "p50": 583.578125,
+          "p95": 584.54296875,
+          "p99": 584.54296875
+        }
+      },
+      "passed_cases": 11,
+      "total_cases": 12,
+      "initial_assessment_passed_cases": 11,
+      "functional_cases_passed": 9,
+      "functional_cases": 9,
+      "all_repetitions_deterministic": true,
+      "failures": [
+        {
+          "kind": "prose",
+          "target": 0,
+          "failed_checks": [
+            "word_bounds"
+          ]
+        }
+      ],
+      "cases": [
+        {
+          "kind": "json",
+          "target": 0,
+          "qualified": true,
+          "prompt_tokens": 306,
+          "generated_tokens": [
+            555,
+            555,
+            555,
+            555,
+            555
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 5209.862542203505,
+            "maximum": 5226.654290313692,
+            "p50": 5216.649588390152,
+            "p95": 5226.654290313692,
+            "p99": 5226.654290313692,
+            "sample_cv": 0.0013806431587036247
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 146.26116814539697,
+            "maximum": 146.2783864407502,
+            "p50": 146.26965934650195,
+            "p95": 146.2783864407502,
+            "p99": 146.2783864407502,
+            "sample_cv": 4.275141851184547e-05
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 146.26116814539697,
+            "maximum": 146.2783864407502,
+            "p50": 146.26965934650195,
+            "p95": 146.2783864407502,
+            "p99": 146.2783864407502,
+            "sample_cv": 4.275141851184547e-05
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 58.862491,
+            "maximum": 59.031699,
+            "p50": 58.970596,
+            "p95": 59.031699,
+            "p99": 59.031699,
+            "sample_cv": 0.0012190829658699448
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 3846.262026,
+            "maximum": 3846.769451,
+            "p50": 3846.380377,
+            "p95": 3846.769451,
+            "p99": 3846.769451,
+            "sample_cv": 5.251896053503213e-05
+          },
+          "itl_ms": {
+            "count": 2770,
+            "minimum": 6.812395,
+            "maximum": 6.879297,
+            "p50": 6.837092,
+            "p95": 6.850844,
+            "p99": 6.856823
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "a0d451d9bbacb0f9d8c98f3f415cb32d8d20fc6b9aa6601924e45959b8775450"
+          ]
+        },
+        {
+          "kind": "json",
+          "target": 8192,
+          "qualified": true,
+          "prompt_tokens": 8206,
+          "generated_tokens": [
+            555,
+            555,
+            555,
+            555,
+            555
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 9739.507680657533,
+            "maximum": 9808.362712841948,
+            "p50": 9773.254621212762,
+            "p95": 9808.362712841948,
+            "p99": 9808.362712841948,
+            "sample_cv": 0.002864408202504708
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 141.2139987256915,
+            "maximum": 141.23561933379042,
+            "p50": 141.23132884326088,
+            "p95": 141.23561933379042,
+            "p99": 141.23561933379042,
+            "sample_cv": 6.986223743100003e-05
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 141.2139987256915,
+            "maximum": 141.23561933379042,
+            "p50": 141.23132884326088,
+            "p95": 141.23561933379042,
+            "p99": 141.23561933379042,
+            "sample_cv": 6.986223743100003e-05
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 836.958566,
+            "maximum": 842.853969,
+            "p50": 839.952574,
+            "p95": 842.853969,
+            "p99": 842.853969,
+            "sample_cv": 0.00285476352950822
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 4759.961355,
+            "maximum": 4765.486012,
+            "p50": 4762.464703,
+            "p95": 4765.486012,
+            "p99": 4765.486012,
+            "sample_cv": 0.00046109586362026755
+          },
+          "itl_ms": {
+            "count": 2770,
+            "minimum": 7.060895,
+            "maximum": 7.106755,
+            "p50": 7.080866,
+            "p95": 7.091682,
+            "p99": 7.096329
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "a0d451d9bbacb0f9d8c98f3f415cb32d8d20fc6b9aa6601924e45959b8775450"
+          ]
+        },
+        {
+          "kind": "json",
+          "target": 32768,
+          "qualified": true,
+          "prompt_tokens": 32782,
+          "generated_tokens": [
+            555,
+            555,
+            555,
+            555,
+            555
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 9053.747114878293,
+            "maximum": 9096.328535337005,
+            "p50": 9072.265043069998,
+            "p95": 9096.328535337005,
+            "p99": 9096.328535337005,
+            "sample_cv": 0.001855269137323018
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 132.52034690316225,
+            "maximum": 132.55322147984623,
+            "p50": 132.5418299539147,
+            "p95": 132.55322147984623,
+            "p99": 132.55322147984623,
+            "sample_cv": 0.00011097276281296466
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 132.52034690316225,
+            "maximum": 132.55322147984623,
+            "p50": 132.5418299539147,
+            "p95": 132.55322147984623,
+            "p99": 132.55322147984623,
+            "sample_cv": 0.00011097276281296466
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 3604.194967,
+            "maximum": 3621.134855,
+            "p50": 3613.745438,
+            "p95": 3621.134855,
+            "p99": 3621.134855,
+            "sample_cv": 0.0018524588087694323
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 7784.564075,
+            "maximum": 7800.936486,
+            "p50": 7793.186978,
+            "p95": 7800.936486,
+            "p99": 7800.936486,
+            "sample_cv": 0.0008194590456958415
+          },
+          "itl_ms": {
+            "count": 2770,
+            "minimum": 7.520578,
+            "maximum": 7.600369,
+            "p50": 7.545006,
+            "p95": 7.556993,
+            "p99": 7.566338
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "a0d451d9bbacb0f9d8c98f3f415cb32d8d20fc6b9aa6601924e45959b8775450"
+          ]
+        },
+        {
+          "kind": "copy",
+          "target": 0,
+          "qualified": true,
+          "prompt_tokens": 450,
+          "generated_tokens": [
+            361,
+            361,
+            361,
+            361,
+            361
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 6280.241543672207,
+            "maximum": 6285.827646126007,
+            "p50": 6282.438586335721,
+            "p95": 6285.827646126007,
+            "p99": 6285.827646126007,
+            "sample_cv": 0.0003634103602405438
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 146.2286354799865,
+            "maximum": 146.24590443828842,
+            "p50": 146.24253372911292,
+            "p95": 146.24590443828842,
+            "p99": 146.24590443828842,
+            "sample_cv": 4.8657033992705635e-05
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 146.2286354799865,
+            "maximum": 146.24590443828842,
+            "p50": 146.24253372911292,
+            "p95": 146.24590443828842,
+            "p99": 146.24590443828842,
+            "sample_cv": 4.8657033992705635e-05
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 71.899753,
+            "maximum": 71.965583,
+            "p50": 71.937891,
+            "p95": 71.965583,
+            "p99": 71.965583,
+            "sample_cv": 0.00036610782213537303
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 2533.539408,
+            "maximum": 2533.847479,
+            "p50": 2533.594452,
+            "p95": 2533.847479,
+            "p99": 2533.847479,
+            "sample_cv": 4.7996154159696e-05
+          },
+          "itl_ms": {
+            "count": 1800,
+            "minimum": 6.816131,
+            "maximum": 6.872146,
+            "p50": 6.838235,
+            "p95": 6.84825,
+            "p99": 6.853037
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "967875449e3da94f48759227397264c7b160ffd5633992aebbd58722cbf7d6f1"
+          ]
+        },
+        {
+          "kind": "copy",
+          "target": 8192,
+          "qualified": true,
+          "prompt_tokens": 8194,
+          "generated_tokens": [
+            361,
+            361,
+            361,
+            361,
+            361
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 9717.672003280697,
+            "maximum": 9737.104650779971,
+            "p50": 9723.739771581639,
+            "p95": 9737.104650779971,
+            "p99": 9737.104650779971,
+            "sample_cv": 0.0007590679835439014
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 141.2677653524869,
+            "maximum": 141.27884910959287,
+            "p50": 141.27206108184814,
+            "p95": 141.27884910959287,
+            "p99": 141.27884910959287,
+            "sample_cv": 3.310952784399291e-05
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 141.2677653524869,
+            "maximum": 141.27884910959287,
+            "p50": 141.27206108184814,
+            "p95": 141.27884910959287,
+            "p99": 141.27884910959287,
+            "sample_cv": 3.310952784399291e-05
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 841.856214,
+            "maximum": 843.519908,
+            "p50": 842.99836,
+            "p95": 843.519908,
+            "p99": 843.519908,
+            "sample_cv": 0.0007499160337698013
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 3389.995483,
+            "maximum": 3391.859443,
+            "p50": 3391.306988,
+            "p95": 3391.859443,
+            "p99": 3391.859443,
+            "sample_cv": 0.00020498628756948813
+          },
+          "itl_ms": {
+            "count": 1800,
+            "minimum": 7.056378,
+            "maximum": 7.127967,
+            "p50": 7.077991,
+            "p95": 7.088046,
+            "p99": 7.092283
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "967875449e3da94f48759227397264c7b160ffd5633992aebbd58722cbf7d6f1"
+          ]
+        },
+        {
+          "kind": "copy",
+          "target": 32768,
+          "qualified": true,
+          "prompt_tokens": 32770,
+          "generated_tokens": [
+            361,
+            361,
+            361,
+            361,
+            361
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 8879.974513318777,
+            "maximum": 8906.469874483151,
+            "p50": 8888.896088493872,
+            "p95": 8906.469874483151,
+            "p99": 8906.469874483151,
+            "sample_cv": 0.0011228831227224631
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 132.51984568342263,
+            "maximum": 132.53794758405448,
+            "p50": 132.53053838335998,
+            "p95": 132.53794758405448,
+            "p99": 132.53794758405448,
+            "sample_cv": 5.400864261459475e-05
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 132.51984568342263,
+            "maximum": 132.53794758405448,
+            "p50": 132.53053838335998,
+            "p95": 132.53794758405448,
+            "p99": 132.53794758405448,
+            "sample_cv": 5.400864261459475e-05
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 3679.670466,
+            "maximum": 3690.650633,
+            "p50": 3686.966351,
+            "p95": 3690.650633,
+            "p99": 3690.650633,
+            "sample_cv": 0.0011226159411701407
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 6396.023484,
+            "maximum": 6406.993626,
+            "p50": 6403.185845,
+            "p95": 6406.993626,
+            "p99": 6406.993626,
+            "sample_cv": 0.0006391844927416475
+          },
+          "itl_ms": {
+            "count": 1800,
+            "minimum": 7.521449,
+            "maximum": 7.597085,
+            "p50": 7.544875,
+            "p95": 7.558957,
+            "p99": 7.569742
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "967875449e3da94f48759227397264c7b160ffd5633992aebbd58722cbf7d6f1"
+          ]
+        },
+        {
+          "kind": "code",
+          "target": 0,
+          "qualified": true,
+          "prompt_tokens": 176,
+          "generated_tokens": [
+            270,
+            270,
+            270,
+            270,
+            270
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 3421.3024715780643,
+            "maximum": 3423.9969464172686,
+            "p50": 3423.402668519039,
+            "p95": 3423.9969464172686,
+            "p99": 3423.9969464172686,
+            "sample_cv": 0.0003219664811626099
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 146.45213618782535,
+            "maximum": 146.5362457327556,
+            "p50": 146.50939240315935,
+            "p95": 146.5362457327556,
+            "p99": 146.5362457327556,
+            "sample_cv": 0.00023154293003770196
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 146.45213618782535,
+            "maximum": 146.5362457327556,
+            "p50": 146.50939240315935,
+            "p95": 146.5362457327556,
+            "p99": 146.5362457327556,
+            "sample_cv": 0.00023154293003770196
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 51.712339,
+            "maximum": 51.761734,
+            "p50": 51.724088,
+            "p95": 51.761734,
+            "p99": 51.761734,
+            "sample_cv": 0.0003890879029751038
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 1887.429767,
+            "maximum": 1888.527765,
+            "p50": 1887.782356,
+            "p95": 1888.527765,
+            "p99": 1888.527765,
+            "sample_cv": 0.00023387565193827735
+          },
+          "itl_ms": {
+            "count": 1345,
+            "minimum": 6.803832,
+            "maximum": 6.930696,
+            "p50": 6.825815,
+            "p95": 6.83521,
+            "p99": 6.841389
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "a0a5cf6ec4d6543dfc2ad6960aa7f78489af73d480dc68d3750b1755b850657a"
+          ]
+        },
+        {
+          "kind": "code",
+          "target": 8192,
+          "qualified": true,
+          "prompt_tokens": 8204,
+          "generated_tokens": [
+            305,
+            305,
+            305,
+            305,
+            305
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 9657.499408563506,
+            "maximum": 9667.085614951815,
+            "p50": 9666.167192651752,
+            "p95": 9667.085614951815,
+            "p99": 9667.085614951815,
+            "sample_cv": 0.0004188394408188954
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 141.2397714552426,
+            "maximum": 141.26475778170743,
+            "p50": 141.25348677785098,
+            "p95": 141.26475778170743,
+            "p99": 141.26475778170743,
+            "sample_cv": 7.006802783085071e-05
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 141.2397714552426,
+            "maximum": 141.26475778170743,
+            "p50": 141.25348677785098,
+            "p95": 141.26475778170743,
+            "p99": 141.26475778170743,
+            "sample_cv": 7.006802783085071e-05
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 848.997231,
+            "maximum": 849.835634,
+            "p50": 849.069252,
+            "p95": 849.835634,
+            "p99": 849.835634,
+            "sample_cv": 0.00042862330118928255
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 3000.970229,
+            "maximum": 3001.840941,
+            "p50": 3001.393767,
+            "p95": 3001.840941,
+            "p99": 3001.840941,
+            "sample_cv": 0.00011345042546087152
+          },
+          "itl_ms": {
+            "count": 1520,
+            "minimum": 7.06413,
+            "maximum": 7.139304,
+            "p50": 7.078702,
+            "p95": 7.089969,
+            "p99": 7.103811
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "e5258471b4e010ba8bb23922ee3123b8f8d62065c0b82c42c9ea768801c09398"
+          ]
+        },
+        {
+          "kind": "code",
+          "target": 32768,
+          "qualified": true,
+          "prompt_tokens": 32780,
+          "generated_tokens": [
+            309,
+            309,
+            309,
+            309,
+            309
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 9002.338995242579,
+            "maximum": 9017.553739566827,
+            "p50": 9009.118923538099,
+            "p95": 9017.553739566827,
+            "p99": 9017.553739566827,
+            "sample_cv": 0.000613686996111825
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 132.50470341147428,
+            "maximum": 132.53607103215302,
+            "p50": 132.52037133911884,
+            "p95": 132.53607103215302,
+            "p99": 132.53607103215302,
+            "sample_cv": 8.774865517127277e-05
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 132.50470341147428,
+            "maximum": 132.53607103215302,
+            "p50": 132.52037133911884,
+            "p95": 132.53607103215302,
+            "p99": 132.53607103215302,
+            "sample_cv": 8.774865517127277e-05
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 3635.454378,
+            "maximum": 3641.632122,
+            "p50": 3638.880525,
+            "p95": 3641.632122,
+            "p99": 3641.632122,
+            "sample_cv": 0.0006164521476686128
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 5959.705219,
+            "maximum": 5966.066564,
+            "p50": 5962.762743,
+            "p95": 5966.066564,
+            "p99": 5966.066564,
+            "sample_cv": 0.00038467389079064126
+          },
+          "itl_ms": {
+            "count": 1540,
+            "minimum": 7.522601,
+            "maximum": 7.604486,
+            "p50": 7.545376,
+            "p95": 7.562562,
+            "p99": 7.57452
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "5fbef00e1ce078cd21ecfc59137610acd31b6af4ab3e8a1f4917e842c475120e"
+          ]
+        },
+        {
+          "kind": "prose",
+          "target": 0,
+          "qualified": false,
+          "prompt_tokens": 91,
+          "generated_tokens": [
+            474,
+            474,
+            474,
+            474,
+            474
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 2316.758353014959,
+            "maximum": 2318.211284476801,
+            "p50": 2317.807942562376,
+            "p95": 2318.211284476801,
+            "p99": 2318.211284476801,
+            "sample_cv": 0.000257376398491246
+          },
+          "decode_tps": null,
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 146.47506034658682,
+            "maximum": 146.49578063317196,
+            "p50": 146.47859392037722,
+            "p95": 146.49578063317196,
+            "p99": 146.49578063317196,
+            "sample_cv": 5.6656873438699135e-05
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 39.566621,
+            "maximum": 39.62512,
+            "p50": 39.590217,
+            "p95": 39.62512,
+            "p99": 39.62512,
+            "sample_cv": 0.0005486959249536368
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 3268.319872,
+            "maximum": 3268.790652,
+            "p50": 3268.723438,
+            "p95": 3268.790652,
+            "p99": 3268.790652,
+            "sample_cv": 6.017277743461248e-05
+          },
+          "itl_ms": {
+            "count": 2365,
+            "minimum": 6.799856,
+            "maximum": 6.863683,
+            "p50": 6.826888,
+            "p95": 6.839596,
+            "p99": 6.846096
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "1df5b46047323b00615f8cd99a6c3662b18ade56c4e562347bef138f8ff13919"
+          ]
+        },
+        {
+          "kind": "prose",
+          "target": 8192,
+          "qualified": true,
+          "prompt_tokens": 8199,
+          "generated_tokens": [
+            679,
+            679,
+            679,
+            679,
+            679
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 9786.315555165238,
+            "maximum": 9798.667885979961,
+            "p50": 9791.833139424423,
+            "p95": 9798.667885979961,
+            "p99": 9798.667885979961,
+            "sample_cv": 0.0005128912561575697
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 141.20112564254472,
+            "maximum": 141.2169942639571,
+            "p50": 141.20561748586098,
+            "p95": 141.2169942639571,
+            "p99": 141.2169942639571,
+            "sample_cv": 4.611027776820565e-05
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 141.20112564254472,
+            "maximum": 141.2169942639571,
+            "p50": 141.20561748586098,
+            "p95": 141.2169942639571,
+            "p99": 141.2169942639571,
+            "sample_cv": 4.611027776820565e-05
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 837.060392,
+            "maximum": 838.107483,
+            "p50": 837.639317,
+            "p95": 838.107483,
+            "p99": 838.107483,
+            "sample_cv": 0.0005048154256168826
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 5638.326936,
+            "maximum": 5639.655948,
+            "p50": 5638.899842,
+            "p95": 5639.655948,
+            "p99": 5639.655948,
+            "sample_cv": 9.079667569338639e-05
+          },
+          "itl_ms": {
+            "count": 3390,
+            "minimum": 7.061766,
+            "maximum": 7.165675,
+            "p50": 7.081777,
+            "p95": 7.092964,
+            "p99": 7.098653
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "1f82fb740bcb47935d396e243484b1b9ce816851b953e774f3c9b37bd6b62ce0"
+          ]
+        },
+        {
+          "kind": "prose",
+          "target": 32768,
+          "qualified": true,
+          "prompt_tokens": 32775,
+          "generated_tokens": [
+            700,
+            700,
+            700,
+            700,
+            700
+          ],
+          "prefill_tps": {
+            "count": 5,
+            "minimum": 9048.32017566,
+            "maximum": 9052.204933370986,
+            "p50": 9051.913352776493,
+            "p95": 9052.204933370986,
+            "p99": 9052.204933370986,
+            "sample_cv": 0.00022245700169544623
+          },
+          "decode_tps": {
+            "count": 5,
+            "minimum": 132.51522472867285,
+            "maximum": 132.53493813846535,
+            "p50": 132.52339862844414,
+            "p95": 132.53493813846535,
+            "p99": 132.53493813846535,
+            "sample_cv": 6.5033084220525e-05
+          },
+          "diagnostic_decode_tps": {
+            "count": 5,
+            "minimum": 132.51522472867285,
+            "maximum": 132.53493813846535,
+            "p50": 132.52339862844414,
+            "p95": 132.53493813846535,
+            "p99": 132.53493813846535,
+            "sample_cv": 6.5033084220525e-05
+          },
+          "ttft_ms": {
+            "count": 5,
+            "minimum": 3621.025388,
+            "maximum": 3622.559674,
+            "p50": 3621.104179,
+            "p95": 3622.559674,
+            "p99": 3622.559674,
+            "sample_cv": 0.00022166133070452074
+          },
+          "latency_ms": {
+            "count": 5,
+            "minimum": 8895.149831,
+            "maximum": 8897.226426,
+            "p50": 8895.957086,
+            "p95": 8897.226426,
+            "p99": 8897.226426,
+            "sample_cv": 9.353492756076149e-05
+          },
+          "itl_ms": {
+            "count": 3495,
+            "minimum": 7.521589,
+            "maximum": 7.602984,
+            "p50": 7.545376,
+            "p95": 7.558446,
+            "p99": 7.570955
+          },
+          "deterministic_tokens": true,
+          "output_hashes": [
+            "891374d60fc58beb87810d28ed4a3a28f076ba1580821ce96f518db4dfd83a8a"
+          ]
+        }
+      ],
+      "measured_temperature_range_c": [
+        74.41,
+        87.71
+      ]
+    }
+  },
+  "comparison": [
+    {
+      "kind": "json",
+      "target": 0,
+      "qualified": {
+        "nvfp4": true,
+        "fp8": true,
+        "exact": true
+      },
+      "matched_decode_ratio_to_nvfp4": {
+        "nvfp4": 1.0,
+        "fp8": 0.7963220816888138,
+        "exact": 0.6264111058456792
+      },
+      "all_output_tokens_identical": true
+    },
+    {
+      "kind": "json",
+      "target": 8192,
+      "qualified": {
+        "nvfp4": true,
+        "fp8": true,
+        "exact": true
+      },
+      "matched_decode_ratio_to_nvfp4": {
+        "nvfp4": 1.0,
+        "fp8": 0.80672547776272,
+        "exact": 0.6469588775610468
+      },
+      "all_output_tokens_identical": true
+    },
+    {
+      "kind": "json",
+      "target": 32768,
+      "qualified": {
+        "nvfp4": true,
+        "fp8": true,
+        "exact": true
+      },
+      "matched_decode_ratio_to_nvfp4": {
+        "nvfp4": 1.0,
+        "fp8": 0.822593782446709,
+        "exact": 0.6706097555641609
+      },
+      "all_output_tokens_identical": true
+    },
+    {
+      "kind": "copy",
+      "target": 0,
+      "qualified": {
+        "nvfp4": true,
+        "fp8": true,
+        "exact": true
+      },
+      "matched_decode_ratio_to_nvfp4": {
+        "nvfp4": 1.0,
+        "fp8": 0.7956298464667213,
+        "exact": 0.6259204797050192
+      },
+      "all_output_tokens_identical": true
+    },
+    {
+      "kind": "copy",
+      "target": 8192,
+      "qualified": {
+        "nvfp4": true,
+        "fp8": true,
+        "exact": true
+      },
+      "matched_decode_ratio_to_nvfp4": {
+        "nvfp4": 1.0,
+        "fp8": 0.8062063741059462,
+        "exact": 0.6466064095412732
+      },
+      "all_output_tokens_identical": true
+    },
+    {
+      "kind": "copy",
+      "target": 32768,
+      "qualified": {
+        "nvfp4": true,
+        "fp8": true,
+        "exact": true
+      },
+      "matched_decode_ratio_to_nvfp4": {
+        "nvfp4": 1.0,
+        "fp8": 0.8224974131655914,
+        "exact": 0.670360262706613
+      },
+      "all_output_tokens_identical": true
+    },
+    {
+      "kind": "code",
+      "target": 0,
+      "qualified": {
+        "nvfp4": true,
+        "fp8": true,
+        "exact": true
+      },
+      "matched_decode_ratio_to_nvfp4": {
+        "nvfp4": 1.0,
+        "fp8": 0.7955323259839638,
+        "exact": 0.6216532687249496
+      },
+      "all_output_tokens_identical": true
+    },
+    {
+      "kind": "code",
+      "target": 8192,
+      "qualified": {
+        "nvfp4": true,
+        "fp8": true,
+        "exact": true
+      },
+      "matched_decode_ratio_to_nvfp4": {
+        "nvfp4": 1.0,
+        "fp8": null,
+        "exact": 0.6464683622254772
+      },
+      "all_output_tokens_identical": false
+    },
+    {
+      "kind": "code",
+      "target": 32768,
+      "qualified": {
+        "nvfp4": true,
+        "fp8": true,
+        "exact": true
+      },
+      "matched_decode_ratio_to_nvfp4": {
+        "nvfp4": 1.0,
+        "fp8": null,
+        "exact": null
+      },
+      "all_output_tokens_identical": false
+    },
+    {
+      "kind": "prose",
+      "target": 0,
+      "qualified": {
+        "nvfp4": false,
+        "fp8": false,
+        "exact": false
+      },
+      "matched_decode_ratio_to_nvfp4": {
+        "nvfp4": null,
+        "fp8": null,
+        "exact": null
+      },
+      "all_output_tokens_identical": false
+    },
+    {
+      "kind": "prose",
+      "target": 8192,
+      "qualified": {
+        "nvfp4": false,
+        "fp8": false,
+        "exact": true
+      },
+      "matched_decode_ratio_to_nvfp4": {
+        "nvfp4": null,
+        "fp8": null,
+        "exact": null
+      },
+      "all_output_tokens_identical": false
+    },
+    {
+      "kind": "prose",
+      "target": 32768,
+      "qualified": {
+        "nvfp4": true,
+        "fp8": true,
+        "exact": true
+      },
+      "matched_decode_ratio_to_nvfp4": {
+        "nvfp4": 1.0,
+        "fp8": null,
+        "exact": null
+      },
+      "all_output_tokens_identical": false
+    }
+  ],
+  "manual_prose_review": [
+    {
+      "mode": "nvfp4",
+      "target": 0,
+      "run": 1,
+      "content_sha256": "a1ca786e88abd1602255138dd8502fba503de2af8f93a7cce4d53b67b1f8ffbb",
+      "paragraph_words": [
+        55,
+        52,
+        54,
+        46,
+        41,
+        45
+      ],
+      "note": "Coherent scene progression; grammatical error: a apprentice."
+    },
+    {
+      "mode": "nvfp4",
+      "target": 8192,
+      "run": 1,
+      "content_sha256": "eaea9eda8cbe8dec90da47f620e39c057c957c0480edbb04fd72e1dd6a6bae0f",
+      "paragraph_words": [
+        82,
+        70,
+        68,
+        70,
+        60,
+        60
+      ],
+      "note": "Coherent overall, requested topic sequence present; no refusal or runaway loop observed."
+    },
+    {
+      "mode": "nvfp4",
+      "target": 32768,
+      "run": 1,
+      "content_sha256": "d171a97f1a78ea22e07d51d246f9d85195a417363838a39a7c38bf49c2e7a997",
+      "paragraph_words": [
+        81,
+        87,
+        82,
+        86,
+        85,
+        78
+      ],
+      "note": "Coherent overall, requested topic sequence present; no refusal or runaway loop observed."
+    },
+    {
+      "mode": "fp8",
+      "target": 0,
+      "run": 1,
+      "content_sha256": "0b24d1113debdf197a33b1ccb1913d3ea1ce2fe1547ef7e432b0995c4068cfe7",
+      "paragraph_words": [
+        53,
+        53,
+        48,
+        49,
+        41,
+        42
+      ],
+      "note": "Coherent overall, requested topic sequence present; no refusal or runaway loop observed."
+    },
+    {
+      "mode": "fp8",
+      "target": 8192,
+      "run": 1,
+      "content_sha256": "086606f1f3d8f86d5969a5e58ff1cfe1d5b68f7d6a40c10d23b6c8bf499ae011",
+      "paragraph_words": [
+        67,
+        76,
+        68,
+        67,
+        72,
+        70
+      ],
+      "note": "Coherent overall, requested topic sequence present; no refusal or runaway loop observed."
+    },
+    {
+      "mode": "fp8",
+      "target": 32768,
+      "run": 1,
+      "content_sha256": "8623496dc1fc385ce67e2d282f3e2be6acee5dc9a673e7f7225a9c9647a78319",
+      "paragraph_words": [
+        88,
+        94,
+        91,
+        87,
+        84,
+        76
+      ],
+      "note": "Coherent overall; awkward/physically implausible phrase: sound of its beam."
+    },
+    {
+      "mode": "exact",
+      "target": 0,
+      "run": 1,
+      "content_sha256": "f6900484236633670946a970442cdf4d5029e84f86b4a4d24ab0bfafeaa4f3d4",
+      "paragraph_words": [
+        65,
+        58,
+        56,
+        54,
+        49,
+        50
+      ],
+      "note": "Coherent overall, requested topic sequence present; no refusal or runaway loop observed."
+    },
+    {
+      "mode": "exact",
+      "target": 8192,
+      "run": 1,
+      "content_sha256": "fd91538f3e9a9d7507d823096101574849182f41b53f8510e4eb87f002291046",
+      "paragraph_words": [
+        81,
+        86,
+        87,
+        90,
+        87,
+        83
+      ],
+      "note": "Coherent overall, requested topic sequence present; no refusal or runaway loop observed."
+    },
+    {
+      "mode": "exact",
+      "target": 32768,
+      "run": 1,
+      "content_sha256": "2994d5d7283b302d4dd392e8fd915db91e3d7fd1e99ee97d301e763e57344d39",
+      "paragraph_words": [
+        88,
+        93,
+        93,
+        91,
+        82,
+        78
+      ],
+      "note": "Coherent overall, requested topic sequence present; no refusal or runaway loop observed."
+    }
+  ],
+  "recommendation": "Retain NVFP4 default. FP8 showed no task-pass gain and was slower/larger. Exact gained one prose word-bound case, not a functional-task gain.",
+  "scope": "Existing profiles; NVFP4 also changes final expert formats. Native exact is not all-BF16. Already-tokenized AR, not HTTP. No default, runtime, kernel or golden change.",
+  "reverse_order_control": {
+    "completed": true,
+    "order": [
+      "exact",
+      "fp8",
+      "nvfp4"
+    ],
+    "cooldown_target_c": 55,
+    "rows": [
+      {
+        "mode": "exact",
+        "capture_sha256": "3cbf354abc6a668b0756fb061d30fff7eb4de5db07408e6cf1662610bd6bc898",
+        "cooldown_samples": [
+          41.38
+        ],
+        "decode_tps": {
+          "count": 5,
+          "minimum": 141.05626017535047,
+          "maximum": 141.14245497983524,
+          "p50": 141.09953465596877,
+          "p95": 141.14245497983524,
+          "p99": 141.14245497983524,
+          "sample_cv": 0.00025330308106439583
+        },
+        "prefill_tps": {
+          "count": 5,
+          "minimum": 10193.218286921216,
+          "maximum": 10223.223065030521,
+          "p50": 10206.877906795104,
+          "p95": 10223.223065030521,
+          "p99": 10223.223065030521,
+          "sample_cv": 0.0010570736340761737
+        },
+        "temperature_c": [
+          48.31,
+          57.87
+        ],
+        "sm_clock_mhz": [
+          2040,
+          2047,
+          2092,
+          2182,
+          2250,
+          2287,
+          2295
+        ],
+        "memory_clock_mhz": [
+          13365
+        ],
+        "sw_thermal": [
+          "Not Active"
+        ],
+        "hw_thermal": [
+          "Not Active"
+        ],
+        "matched_output_sha256": "967875449e3da94f48759227397264c7b160ffd5633992aebbd58722cbf7d6f1"
+      },
+      {
+        "mode": "fp8",
+        "capture_sha256": "6cbe00bd17fec006c3038d5c239313116632f3fb012fb4d33e88d89560c06e7f",
+        "cooldown_samples": [
+          50.76
+        ],
+        "decode_tps": {
+          "count": 5,
+          "minimum": 176.09358619643154,
+          "maximum": 176.19478406205238,
+          "p50": 176.1169083606243,
+          "p95": 176.19478406205238,
+          "p99": 176.19478406205238,
+          "sample_cv": 0.00023266082223446263
+        },
+        "prefill_tps": {
+          "count": 5,
+          "minimum": 10186.287342553038,
+          "maximum": 10224.373910419923,
+          "p50": 10211.471104792505,
+          "p95": 10224.373910419923,
+          "p99": 10224.373910419923,
+          "sample_cv": 0.001465895251900352
+        },
+        "temperature_c": [
+          56.18,
+          63.14
+        ],
+        "sm_clock_mhz": [
+          2017,
+          2025,
+          2032,
+          2040,
+          2122,
+          2137,
+          2205,
+          2287,
+          2295
+        ],
+        "memory_clock_mhz": [
+          13365
+        ],
+        "sw_thermal": [
+          "Not Active"
+        ],
+        "hw_thermal": [
+          "Not Active"
+        ],
+        "matched_output_sha256": "967875449e3da94f48759227397264c7b160ffd5633992aebbd58722cbf7d6f1"
+      },
+      {
+        "mode": "nvfp4",
+        "capture_sha256": "8815d70a89c3349cb48be20deed778546aa43788aae1ca6b8800f5e3d05592ac",
+        "cooldown_samples": [
+          56.46,
+          55.48,
+          54.68
+        ],
+        "decode_tps": {
+          "count": 5,
+          "minimum": 218.64208667386885,
+          "maximum": 218.84648253720388,
+          "p50": 218.80300614884524,
+          "p95": 218.84648253720388,
+          "p99": 218.84648253720388,
+          "sample_cv": 0.0003594497049980575
+        },
+        "prefill_tps": {
+          "count": 5,
+          "minimum": 10349.59456435858,
+          "maximum": 10391.194314759216,
+          "p50": 10377.051863811217,
+          "p95": 10391.194314759216,
+          "p99": 10391.194314759216,
+          "sample_cv": 0.0017261618373198744
+        },
+        "temperature_c": [
+          60.07,
+          66.32
+        ],
+        "sm_clock_mhz": [
+          2040,
+          2047,
+          2055,
+          2100,
+          2122,
+          2197,
+          2295
+        ],
+        "memory_clock_mhz": [
+          13365
+        ],
+        "sw_thermal": [
+          "Not Active"
+        ],
+        "hw_thermal": [
+          "Not Active"
+        ],
+        "matched_output_sha256": "967875449e3da94f48759227397264c7b160ffd5633992aebbd58722cbf7d6f1"
+      }
+    ],
+    "gpu_after": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05, 2\nGPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a, 26\n",
+    "compute_processes": ""
+  }
+}

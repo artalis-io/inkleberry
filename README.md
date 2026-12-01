@@ -105,6 +105,24 @@ locate the first observed difference at the initial Q/R/G/S projection.
 The [prepared-operand reference](docs/validation/rtx-projection-reference-2026-12-01.md)
 finds its arithmetic residual small relative to the represented-weight delta.
 
+### RTX precision trade-off (AR)
+
+Matched 8K retrieval, 361 identical generated tokens, FP8 KV, graphs on, MTP off;
+one warm-up and five measurements per case. Existing profiles retain mixed
+experts; `exact` is BF16 dense, not an all-BF16 model.
+
+| Profile | Held-out gates | Decode tok/s | Sampled device GiB |
+| --- | ---: | ---: | ---: |
+| NVFP4 | 10/12 | 218.5 | 16.78 |
+| FP8 dense | 10/12 | 176.1 | 19.06 |
+| BF16 dense (`exact`) | 11/12 | 141.3 | 20.09 |
+
+All profiles passed all JSON, retrieval and compiled-C cases; failures were prose
+word bounds. A cooled reverse-order check reproduced decode rates. **Keep NVFP4
+as the default** on this evidence. See [full results, latency/prefill data and
+limitations](docs/validation/rtx-precision-tradeoff-2026-12-01.md) and
+[reproduction](docs/precision-tradeoff.md). This is not an HTTP or speculative benchmark.
+
 ### Earlier short-completion measurements
 
 Inkling-2-Mini NVFP4, single GPU, FP8 KV and CUDA graphs; measured on
