@@ -105,3 +105,16 @@ check: heldout-http-qualification-check
 prefix-http-qualification-check:
 	$(PYTHON) test/prefix_http_qualification.py
 check: prefix-http-qualification-check
+
+# First-projection BF16 intervention uses test-only taps; production archives unchanged.
+$(BUILD_DIR)/projection-intervention.o: test/projection_intervention.c test/precision_probe.c test/projection_override.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
+$(BUILD_DIR)/projection-intervention$(EXE): $(BUILD_DIR)/projection-intervention.o $(BUILD_DIR)/numerical-forward.o $(BUILD_DIR)/numerical-prefill.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+$(BUILD_DIR)/projection-override-test$(EXE): test/projection_override.c test/projection_override.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$(LDFLAGS) $(LDLIBS),$@)
+.PHONY: projection-intervention-check
+projection-intervention-check: $(BUILD_DIR)/projection-intervention.o $(BUILD_DIR)/projection-override-test$(EXE)
+	$(BUILD_DIR)/projection-override-test$(EXE)
+	$(PYTHON) test/projection_intervention.py
+check: projection-intervention-check
