@@ -75,6 +75,15 @@ class Selective(unittest.TestCase):
   with self.assertRaises(ValueError):pi_receipt(value)
   with self.assertRaises(ValueError):pi_receipt(dict(executed=False,suites={}))
 
+ @unittest.skipIf(sys.platform=='win32','POSIX trusted compiler; mandatory Linux coverage')
+ def test_wrong_abi_is_rejected_even_when_values_match(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d);answer=root/'wrong.c'
+   code='unsigned long gcd_unsigned(unsigned a,unsigned b){while(b){unsigned t=a%b;a=b;b=t;}return a;}\n'
+   answer.write_text(HEADERS+code+harness('gcd').split('int main(void)')[0])
+   r=subprocess.run([*shlex.split(os.environ.get('CC','cc')),'-std=c11','-Wall','-Werror','-c',str(answer),'-o',str(root/'wrong.o')],capture_output=True,timeout=30)
+   self.assertNotEqual(r.returncode,0)
+
  def test_frozen_generators_are_reproducible(self):
   for kind in TASKS:self.assertEqual(harness(kind),harness(kind))
   with self.assertRaises(ValueError):harness('unknown')

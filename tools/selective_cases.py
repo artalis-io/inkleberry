@@ -136,7 +136,7 @@ def prepare(counter,model,root):
 def grade(text,oracle,image,output):
  output.mkdir();output.chmod(0o755)
  marker='IFN_CODE_'+os.urandom(16).hex()
- (output/'answer.c').write_text(code_source(text)+'\n')
+ (output/'answer.c').write_text(code_source(text)+'\n'+oracle.split('int main(void)')[0])
  (output/'check.c').write_text(oracle.replace('IFN_SELECTIVE_OK',marker))
  name='ifn-selective-'+os.urandom(8).hex()
  command=['docker','run','--rm','--name',name,'--pull=never','--network=none','--read-only',
