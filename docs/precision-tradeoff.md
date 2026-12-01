@@ -133,7 +133,9 @@ read-only root and inputs, unprivileged user, dropped capabilities, no new
 privileges, bounded resources, and writable temporary storage. The trusted test
 harness is a separate translation unit. Signature declarations are checked in the
 answer's translation unit. Successful execution must produce a per-run marker;
-container cleanup runs even on timeout. Positive and deliberately wrong reference
+combined compiler/program output is bounded to 65,536 bytes on the controller;
+overflow fails the code check. Container cleanup runs even on timeout or output
+overflow. Positive and deliberately wrong reference
 implementations exercise the oracle before inference.
 
 All native children run through `run_cuda_smoke.py` and the process-tree
@@ -141,6 +143,6 @@ supervisor. Source, binary, model, input, content and token identities are check
 Do not overwrite failed output directories. Retain collection failures separately
 from task-quality failures. Keep production defaults unchanged until candidate
 profiles have also passed the real serving workload and broader quality coverage.
-The provider currently exposes FP8/exact with MTP-loaded model profiles; these
-MTP-disabled native measurements do not directly qualify their serving memory or
-performance contract.
+The provider exposes MTP-free `fp8-ar`/`exact-ar` as well as MTP-loaded
+`fp8-mtp`/`exact-mtp`. These MTP-disabled native measurements do not directly
+qualify HTTP behavior or the additional memory/work of an MTP-loaded profile.

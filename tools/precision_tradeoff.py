@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import re
+import selectors
 import subprocess
 import sys
 import tempfile
@@ -120,6 +121,27 @@ def code_source(text):
  return match[1] if match else text.strip()
 
 
+def sandbox_output(command,timeout=30,limit=65536):
+ # Bound the controller too: container memory limits do not bound PIPE capture.
+ process=subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+ output=bytearray();deadline=time.monotonic()+timeout
+ try:
+  with selectors.DefaultSelector() as selector:
+   selector.register(process.stdout,selectors.EVENT_READ)
+   while True:
+    remaining=deadline-time.monotonic()
+    if remaining<=0 or not selector.select(remaining):raise subprocess.TimeoutExpired(command,timeout)
+    chunk=os.read(process.stdout.fileno(),min(8192,limit+1-len(output)))
+    if not chunk:
+     return process.wait(timeout=max(.001,deadline-time.monotonic())),output.decode('utf-8',errors='replace')
+    output.extend(chunk)
+    if len(output)>limit:raise ValueError(f'Sandbox output exceeds {limit}-byte limit')
+ finally:
+  if process.poll() is None:process.kill()
+  process.wait(timeout=5)
+  process.stdout.close()
+
+
 def code_check(text,image,directory):
  directory.mkdir(exist_ok=False);directory.chmod(0o755)
  marker='IFN_CHECK_'+os.urandom(16).hex()
@@ -131,11 +153,11 @@ def code_check(text,image,directory):
           '--mount',f'type=bind,src={directory},dst=/input,readonly',image,
           'sh','-c','cc -std=c11 -O2 -Wall -Wextra -Werror -pedantic /input/answer.c /input/check.c -lm -o /tmp/check && /tmp/check']
  try:
-  result=subprocess.run(command,capture_output=True,text=True,timeout=30)
-  (directory/'compiler.log').write_text(result.stdout+result.stderr)
-  return dict(compiled_and_executed=result.returncode==0 and result.stdout.strip()==marker)
- except subprocess.TimeoutExpired:
-  (directory/'compiler.log').write_text('Sandbox timeout\n');return dict(compiled_and_executed=False)
+  status,output=sandbox_output(command)
+  (directory/'compiler.log').write_text(output)
+  return dict(compiled_and_executed=status==0 and output.strip()==marker)
+ except (subprocess.TimeoutExpired,ValueError) as error:
+  (directory/'compiler.log').write_text('Sandbox rejected: '+str(error)+'\n');return dict(compiled_and_executed=False)
  finally:subprocess.run(['docker','rm','-f',name],capture_output=True,timeout=15)
 
 

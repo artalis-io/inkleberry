@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -38,13 +39,30 @@ class Tradeoff(unittest.TestCase):
    commands.append(command)
    if command[1]=='run':raise subprocess.TimeoutExpired(command,30)
    return Mock(returncode=0)
-  with tempfile.TemporaryDirectory() as tmp,patch('precision_tradeoff.subprocess.run',side_effect=fake):
+  with tempfile.TemporaryDirectory() as tmp,patch('precision_tradeoff.sandbox_output',side_effect=lambda command:fake(command)),patch('precision_tradeoff.subprocess.run',side_effect=fake):
    root=Path(tmp)/'code';result=code_check(REFERENCE_CODE,'sha256:test',root)
    text=(root/'answer.c').read_text()
    self.assertIn('int is_nondecreasing(const int*,size_t);',text)
    self.assertFalse(result['compiled_and_executed'])
   self.assertIn('--network=none',commands[0]);self.assertIn('--read-only',commands[0])
   self.assertEqual(commands[-1][:3],['docker','rm','-f'])
+ @unittest.skipUnless(os.name=='posix','Native runner requires Linux selectable pipes')
+ def test_sandbox_capture_bounds_stdout_stderr_and_timeout(self):
+  import subprocess
+  from precision_tradeoff import sandbox_output
+  status,output=sandbox_output([sys.executable,'-c','import sys; print("ok"); print("err",file=sys.stderr)'])
+  self.assertEqual(status,0);self.assertEqual(set(output.splitlines()),{'ok','err'})
+  for stream in ['stdout','stderr']:
+   with self.subTest(stream=stream),self.assertRaises(ValueError):
+    sandbox_output([sys.executable,'-c',f'import sys; sys.{stream}.write("x"*131072)'])
+  with self.assertRaises(subprocess.TimeoutExpired):
+   sandbox_output([sys.executable,'-c','import time; time.sleep(10)'],timeout=.1)
+ def test_sandbox_overflow_rejects_grade_and_removes_container(self):
+  from unittest.mock import Mock
+  with tempfile.TemporaryDirectory() as tmp,patch('precision_tradeoff.sandbox_output',side_effect=ValueError('output limit')),patch('precision_tradeoff.subprocess.run',return_value=Mock(returncode=0)) as cleanup:
+   root=Path(tmp)/'code';self.assertFalse(code_check(REFERENCE_CODE,'sha256:test',root)['compiled_and_executed'])
+   self.assertIn('output limit',(root/'compiler.log').read_text())
+   self.assertEqual(cleanup.call_args.args[0][:3],['docker','rm','-f'])
  def test_speed_ratios_require_quality_and_identical_token_work(self):
   def cases():return [dict(kind=k,target=t,prompt_tokens=t or 100,qualified=True,output_hashes=['a'*64],decode_tps=dict(p50=100)) for k in KINDS for t in TARGETS]
   profiles={m:dict(cases=cases()) for m in ['nvfp4','fp8','exact']}

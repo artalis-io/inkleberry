@@ -147,5 +147,6 @@ part of the evidence; this new suite does not erase them or prove a repair.
 
 Before promoting another profile, qualify the actual serving configuration and
 broader held-out tasks. These native tests deliberately omit MTP weights/work;
-the provider's existing FP8/exact profiles load MTP and have a different memory
-contract. No HTTP, GB10/Ampere, vLLM or new HF comparison was executed here.
+the provider also exposes MTP-free `fp8-ar`/`exact-ar`, while `fp8-mtp` and
+`exact-mtp` load additional weights and have a different memory contract. No HTTP,
+GB10/Ampere, vLLM or new HF comparison was executed in the native study.
