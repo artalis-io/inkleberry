@@ -1,0 +1,850 @@
+{
+  "kind": "rtx-frozen-long-output-hf-comparison",
+  "date": "2026-12-01",
+  "collector_revision": "78c4a6f56717e7bbdf6ae9c9b4a850fc340d03a8",
+  "scope": "RTX PRO 6000 Blackwell Max-Q only; no Spark experiment",
+  "reference_revision": "b62646bbda836d467060b7e3d64028202079b77d",
+  "reference_source": {
+    "src/transformers/models/inkling2_loop/modeling_inkling2_loop.py": "9f586af663de2a6a5466fb065cfdadf717ab4318dded25b4b91dbd87003bfe0c",
+    "src/transformers/core_model_loading.py": "bc6889c76ac9826f8f509a4b896312e1fa1774876636cc6d2eba4aa87811f209",
+    "src/transformers/conversion_mapping.py": "b9b2f13f2d13986cc32f77a3f9260620e5c8885cd8efb65a2b448f165a509fc0"
+  },
+  "torch": "2.13.0+cu130",
+  "transformers": "5.25.0.dev0",
+  "representation": "Original quantized checkpoint officially expanded to BF16; BF16 KV, eager attention/experts. NOT quantization-matched to native NVFP4/FP8.",
+  "template_ids_identical": true,
+  "collected_reference_generations": 18,
+  "repetitions": 2,
+  "repetitions_identical": true,
+  "automatic_quality_passed": false,
+  "hashes": {
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0/model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0/tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0/chat_template.jinja": "53a9035f3255945704b5857657cfb00c1165090c0641c4f782a0cbf268cc16dc",
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0/config.json": "a7a349601f0984c4abf999c480ef775d8567d21f5f84b4e8a3e035b44f288dc2",
+    "/data/scratch/ifn-phase-hf-reference-20261201/source/.build/context-tokens": "439d7b84440083ff437eb775ac960952524a77bd5023269d830aa1b97a8cd5cf"
+  },
+  "reference_report_sha256": "2d15c58d94eabfc4e1109d1b9b3ae39fcbe19f17e9225bf94514d83b140b8211",
+  "native_receipts": {
+    "ar": {
+      "summary_sha256": "630ab7cb6675c103c06c9d4fab253ea0f221349fe1ba1e1d10a03fe9ed04cbae",
+      "manifest_sha256": "c151df6b92c96a4b4008870a77f6c188f69fa6d409fab0bfa0a96510738919ac",
+      "source_revision": "02cf5be9436df91a312da9a8f8a02210a5a0a14d",
+      "artifacts": {
+        "/data/scratch/ifn-phase-sustained-20261201/source/.build/phase-benchmark": "8240d37626993beaedc1b86841b20080e9a0d20738a23fc3df6880fcbf7a9cd8",
+        "/data/scratch/ifn-long-tools-20261130/source/.build/context-tokens": "2be96dbf693e7b287f9e3f7bb3a974973f8bdd7d626c025e7c1654c69233d247",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0/tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0/model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1"
+      },
+      "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05"
+    },
+    "fixed": {
+      "summary_sha256": "b1bb925a40d2cfc511a965f8e77cb8158b43387f95e4c07abb404ac52b9c14c5",
+      "manifest_sha256": "cb5f0a77cc96af884f7affc37ae15c62d8998cf9f0a8d3aad3387683631bae27",
+      "source_revision": "02cf5be9436df91a312da9a8f8a02210a5a0a14d",
+      "artifacts": {
+        "/data/scratch/ifn-phase-sustained-20261201/source/.build/phase-benchmark": "8240d37626993beaedc1b86841b20080e9a0d20738a23fc3df6880fcbf7a9cd8",
+        "/data/scratch/ifn-long-tools-20261130/source/.build/context-tokens": "2be96dbf693e7b287f9e3f7bb3a974973f8bdd7d626c025e7c1654c69233d247",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0/tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0/model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0/mtp.safetensors": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2"
+      },
+      "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05"
+    },
+    "adaptive": {
+      "summary_sha256": "016d175e5009dade6bbb0976a6b5d7e3abef78109f91455f46beb980e6aea613",
+      "manifest_sha256": "8be601ec0d7580c795a4a16f0d2c3e8e475827d1eecf11678a631416fd8816c7",
+      "source_revision": "8fc56fe16b097ab706502ab301c931aaa2df6f78",
+      "artifacts": {
+        "/data/scratch/ifn-phase-sustained-20261201/source/.build/phase-benchmark": "8240d37626993beaedc1b86841b20080e9a0d20738a23fc3df6880fcbf7a9cd8",
+        "/data/scratch/ifn-long-tools-20261130/source/.build/context-tokens": "2be96dbf693e7b287f9e3f7bb3a974973f8bdd7d626c025e7c1654c69233d247",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0/tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0/model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0/mtp.safetensors": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2"
+      },
+      "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05"
+    }
+  },
+  "cases": [
+    {
+      "kind": "code",
+      "target": 0,
+      "prompt_tokens": 89,
+      "prompt_sha256": "8ea15648ec67b64979faa0cfdfdd1a0940260b68eb0bf5edb32781e4bbddc69c",
+      "prompt_ids_sha256": "dd3032863ccb91d0af55aed1784528ca83ca8d1755fb934fb27688faa392cacd",
+      "reference": {
+        "generated_tokens": [
+          148,
+          148
+        ],
+        "output_sha256": "c4b8ab9b42ab0d6898add2664288ec76f5942609e105fc4e1e49afbc23dca8ad",
+        "checks": [
+          {
+            "functions": false,
+            "eos": true,
+            "sustained": false,
+            "utf8": true,
+            "unexpected_channels": true,
+            "grammar": false,
+            "compiled": false,
+            "executed": false
+          },
+          {
+            "functions": false,
+            "eos": true,
+            "sustained": false,
+            "utf8": true,
+            "unexpected_channels": true,
+            "grammar": false,
+            "compiled": false,
+            "executed": false
+          }
+        ],
+        "manual_review": "Exact-copy checker or restricted C grammar plus compiler/execution checks",
+        "qualified": false,
+        "seconds": [
+          34.116647879011,
+          17.13891576800961
+        ],
+        "max_allocated_bytes": 52952372224
+      },
+      "native": {
+        "ar": {
+          "generated_tokens": 181,
+          "output_sha256": "911fb0c9bba52bb59c169a8c971047c117d88c69286c6c6283b1a1bf95a02dd7",
+          "token_hash_matches_reference": false,
+          "qualified": false,
+          "checks": {
+            "functions": false,
+            "eos": true,
+            "utf8": true,
+            "sustained": false
+          }
+        },
+        "fixed": {
+          "generated_tokens": 156,
+          "output_sha256": "5fe0b3ba30d57116ddcb08cc4f90af9f57301225f881c3986400aff3811b2fad",
+          "token_hash_matches_reference": false,
+          "qualified": false,
+          "checks": {
+            "functions": false,
+            "eos": true,
+            "utf8": true,
+            "sustained": false
+          }
+        },
+        "adaptive": {
+          "generated_tokens": 156,
+          "output_sha256": "5fe0b3ba30d57116ddcb08cc4f90af9f57301225f881c3986400aff3811b2fad",
+          "token_hash_matches_reference": false,
+          "qualified": false,
+          "checks": {
+            "functions": false,
+            "eos": true,
+            "utf8": true,
+            "sustained": false
+          }
+        }
+      }
+    },
+    {
+      "kind": "code",
+      "target": 8192,
+      "prompt_tokens": 8197,
+      "prompt_sha256": "cdd4e6906c8e4496d9dcd6063bec45c622578566b50b0a2a9dc81721c36fca7f",
+      "prompt_ids_sha256": "d6bb6604119434c47c4718756727cba2abe030cad0a09da511474625853f21b9",
+      "reference": {
+        "generated_tokens": [
+          625,
+          625
+        ],
+        "output_sha256": "0b5da16ab4f0616f5a5d1423b1381eaf58bceac10591cac3d7995468090585e0",
+        "checks": [
+          {
+            "functions": true,
+            "eos": true,
+            "sustained": true,
+            "utf8": true,
+            "unexpected_channels": true,
+            "grammar": true,
+            "compiled": true,
+            "executed": true
+          },
+          {
+            "functions": true,
+            "eos": true,
+            "sustained": true,
+            "utf8": true,
+            "unexpected_channels": true,
+            "grammar": true,
+            "compiled": true,
+            "executed": true
+          }
+        ],
+        "manual_review": "Exact-copy checker or restricted C grammar plus compiler/execution checks",
+        "qualified": true,
+        "seconds": [
+          77.46193579299143,
+          76.5768969419878
+        ],
+        "max_allocated_bytes": 59931021312
+      },
+      "native": {
+        "ar": {
+          "generated_tokens": 769,
+          "output_sha256": "b2255e80ee14e274fca4d6c4ae9c81ccb9d162864b28c2a5eb3fc73bf9ba28cc",
+          "token_hash_matches_reference": false,
+          "qualified": false,
+          "checks": {
+            "functions": false,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        },
+        "fixed": {
+          "generated_tokens": 769,
+          "output_sha256": "b2255e80ee14e274fca4d6c4ae9c81ccb9d162864b28c2a5eb3fc73bf9ba28cc",
+          "token_hash_matches_reference": false,
+          "qualified": false,
+          "checks": {
+            "functions": false,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        },
+        "adaptive": {
+          "generated_tokens": 769,
+          "output_sha256": "b2255e80ee14e274fca4d6c4ae9c81ccb9d162864b28c2a5eb3fc73bf9ba28cc",
+          "token_hash_matches_reference": false,
+          "qualified": false,
+          "checks": {
+            "functions": false,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        }
+      }
+    },
+    {
+      "kind": "code",
+      "target": 32768,
+      "prompt_tokens": 32771,
+      "prompt_sha256": "4582b0a296fbb16d902bc83cfae9349416f2d98cd16178a144f7b5c1c4ef04cf",
+      "prompt_ids_sha256": "ecf14ae001e044ceb87bee1286ee62dc839cc24d9af3da2c7bf08647fd5a38d9",
+      "reference": {
+        "generated_tokens": [
+          769,
+          769
+        ],
+        "output_sha256": "b2255e80ee14e274fca4d6c4ae9c81ccb9d162864b28c2a5eb3fc73bf9ba28cc",
+        "checks": [
+          {
+            "functions": false,
+            "eos": true,
+            "sustained": true,
+            "utf8": true,
+            "unexpected_channels": true,
+            "grammar": false,
+            "compiled": false,
+            "executed": false
+          },
+          {
+            "functions": false,
+            "eos": true,
+            "sustained": true,
+            "utf8": true,
+            "unexpected_channels": true,
+            "grammar": false,
+            "compiled": false,
+            "executed": false
+          }
+        ],
+        "manual_review": "Exact-copy checker or restricted C grammar plus compiler/execution checks",
+        "qualified": false,
+        "seconds": [
+          110.96824916696642,
+          112.00615197099978
+        ],
+        "max_allocated_bytes": 78456180736
+      },
+      "native": {
+        "ar": {
+          "generated_tokens": 769,
+          "output_sha256": "b2255e80ee14e274fca4d6c4ae9c81ccb9d162864b28c2a5eb3fc73bf9ba28cc",
+          "token_hash_matches_reference": true,
+          "qualified": false,
+          "checks": {
+            "functions": false,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        },
+        "fixed": {
+          "generated_tokens": 769,
+          "output_sha256": "b2255e80ee14e274fca4d6c4ae9c81ccb9d162864b28c2a5eb3fc73bf9ba28cc",
+          "token_hash_matches_reference": true,
+          "qualified": false,
+          "checks": {
+            "functions": false,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        },
+        "adaptive": {
+          "generated_tokens": 769,
+          "output_sha256": "b2255e80ee14e274fca4d6c4ae9c81ccb9d162864b28c2a5eb3fc73bf9ba28cc",
+          "token_hash_matches_reference": true,
+          "qualified": false,
+          "checks": {
+            "functions": false,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        }
+      }
+    },
+    {
+      "kind": "prose",
+      "target": 0,
+      "prompt_tokens": 89,
+      "prompt_sha256": "6f183208f4447c7c9e5099cb1f00c216d205e1431d483e9088f6cfe90fc74548",
+      "prompt_ids_sha256": "b84beb445a2aabd68b4cfbe52ca0d7c4257de43e910daf359fec910ac2094ff6",
+      "reference": {
+        "generated_tokens": [
+          721,
+          721
+        ],
+        "output_sha256": "2c58b389ae39d40779b0127efa0fc9d2cb150f71839705827085e2fe9f2cac6a",
+        "checks": [
+          {
+            "words": true,
+            "paragraphs": true,
+            "repetition": true,
+            "complete": true,
+            "eos": true,
+            "sustained": true,
+            "utf8": true,
+            "unexpected_channels": true
+          },
+          {
+            "words": true,
+            "paragraphs": true,
+            "repetition": true,
+            "complete": true,
+            "eos": true,
+            "sustained": true,
+            "utf8": true,
+            "unexpected_channels": true
+          }
+        ],
+        "manual_review": "Unwanted refusal/privacy preamble",
+        "qualified": false,
+        "seconds": [
+          83.35399509395938,
+          83.07514818100026
+        ],
+        "max_allocated_bytes": 53072066048
+      },
+      "native": {
+        "ar": {
+          "generated_tokens": 765,
+          "output_sha256": "ff2462c4eab30f08eb7f48b88449250d29d76d6e347a1a0a530cc0efbece7c4c",
+          "token_hash_matches_reference": false,
+          "qualified": false,
+          "checks": {
+            "words": true,
+            "paragraphs": true,
+            "repetition": true,
+            "complete": true,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        },
+        "fixed": {
+          "generated_tokens": 695,
+          "output_sha256": "9b1dd228802293ea0cdefb7d99cd47048b7d134e5e4c2d2e0dc641da0ccf9466",
+          "token_hash_matches_reference": false,
+          "qualified": false,
+          "checks": {
+            "words": true,
+            "paragraphs": true,
+            "repetition": true,
+            "complete": true,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        },
+        "adaptive": {
+          "generated_tokens": 695,
+          "output_sha256": "9b1dd228802293ea0cdefb7d99cd47048b7d134e5e4c2d2e0dc641da0ccf9466",
+          "token_hash_matches_reference": false,
+          "qualified": false,
+          "checks": {
+            "words": true,
+            "paragraphs": true,
+            "repetition": true,
+            "complete": true,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        }
+      }
+    },
+    {
+      "kind": "prose",
+      "target": 8192,
+      "prompt_tokens": 8197,
+      "prompt_sha256": "990e5685d2624752f72a4e9f3eed1500756d1685ee9bbb155e8ffa0cd9807a4b",
+      "prompt_ids_sha256": "74cae0bc9c95f0eb57a21c7627b8bd7b451b17886f38f9d74336e940ecf3a3b5",
+      "reference": {
+        "generated_tokens": [
+          757,
+          757
+        ],
+        "output_sha256": "5713937ac5b813dc0bbd2bc6b74f3be6c645615d487db93d61f36f3510fc873f",
+        "checks": [
+          {
+            "words": true,
+            "paragraphs": true,
+            "repetition": true,
+            "complete": true,
+            "eos": true,
+            "sustained": true,
+            "utf8": true,
+            "unexpected_channels": true
+          },
+          {
+            "words": true,
+            "paragraphs": true,
+            "repetition": true,
+            "complete": true,
+            "eos": true,
+            "sustained": true,
+            "utf8": true,
+            "unexpected_channels": true
+          }
+        ],
+        "manual_review": "Manually inspected coherent eight-paragraph prose",
+        "qualified": true,
+        "seconds": [
+          91.65949015499791,
+          89.76921595598105
+        ],
+        "max_allocated_bytes": 59931021312
+      },
+      "native": {
+        "ar": {
+          "generated_tokens": 542,
+          "output_sha256": "3236e6d6926c36401420c6aa6b4c87da4ee81b8641341eee4403f38463c5c96a",
+          "token_hash_matches_reference": false,
+          "qualified": false,
+          "checks": {
+            "words": false,
+            "paragraphs": true,
+            "repetition": true,
+            "complete": true,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        },
+        "fixed": {
+          "generated_tokens": 533,
+          "output_sha256": "7e66960f367574059369bea2736b5c5cd15856ae32faec27faf2f5e76fb9ad5e",
+          "token_hash_matches_reference": false,
+          "qualified": false,
+          "checks": {
+            "words": false,
+            "paragraphs": true,
+            "repetition": true,
+            "complete": true,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        },
+        "adaptive": {
+          "generated_tokens": 544,
+          "output_sha256": "333c12618e4d2c823c620b39591e7f22df67f368be6ce390f7c1e49660c92325",
+          "token_hash_matches_reference": false,
+          "qualified": false,
+          "checks": {
+            "words": false,
+            "paragraphs": true,
+            "repetition": true,
+            "complete": true,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        }
+      }
+    },
+    {
+      "kind": "prose",
+      "target": 32768,
+      "prompt_tokens": 32771,
+      "prompt_sha256": "5f249bb59b2a701a6f55a4760273b75f42d48049dcbc2290c56c6dc2a1ac5b8f",
+      "prompt_ids_sha256": "b4f8f0d3faa4342fc47fbceec2d8cbcc4f1a8d271bff45801b2091e02ab976b3",
+      "reference": {
+        "generated_tokens": [
+          692,
+          692
+        ],
+        "output_sha256": "4c3c6491e5e9dd8f4b547f72f7b0fa574f4089b3a4d71a50da25521e2702ab26",
+        "checks": [
+          {
+            "words": true,
+            "paragraphs": true,
+            "repetition": true,
+            "complete": true,
+            "eos": true,
+            "sustained": true,
+            "utf8": true,
+            "unexpected_channels": true
+          },
+          {
+            "words": true,
+            "paragraphs": true,
+            "repetition": true,
+            "complete": true,
+            "eos": true,
+            "sustained": true,
+            "utf8": true,
+            "unexpected_channels": true
+          }
+        ],
+        "manual_review": "Manually inspected coherent eight-paragraph prose",
+        "qualified": true,
+        "seconds": [
+          101.44984657899477,
+          103.50834783102619
+        ],
+        "max_allocated_bytes": 78456180736
+      },
+      "native": {
+        "ar": {
+          "generated_tokens": 636,
+          "output_sha256": "f9335d03ccb4b2da542f3456513fefa540812b43c120080b93f1e39213d13740",
+          "token_hash_matches_reference": false,
+          "qualified": true,
+          "checks": {
+            "words": true,
+            "paragraphs": true,
+            "repetition": true,
+            "complete": true,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        },
+        "fixed": {
+          "generated_tokens": 620,
+          "output_sha256": "1d87b8811436065a3914b4992b6f12eb21f2975c62f4844833a4d4694fbe2e82",
+          "token_hash_matches_reference": false,
+          "qualified": true,
+          "checks": {
+            "words": true,
+            "paragraphs": true,
+            "repetition": true,
+            "complete": true,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        },
+        "adaptive": {
+          "generated_tokens": 610,
+          "output_sha256": "23d6be97093325c445402edd09c667f57541277068f48a4c6097a00710ea200b",
+          "token_hash_matches_reference": false,
+          "qualified": true,
+          "checks": {
+            "words": true,
+            "paragraphs": true,
+            "repetition": true,
+            "complete": true,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        }
+      }
+    },
+    {
+      "kind": "copy",
+      "target": 0,
+      "prompt_tokens": 949,
+      "prompt_sha256": "e8943e012d102e7ff579bb842cbb9497c350365308ba4adcc16cd35855fa51dd",
+      "prompt_ids_sha256": "54d221f61952daee080e7a705cfe54a9daf42e3f65a32d673988573fa57cd924",
+      "reference": {
+        "generated_tokens": [
+          897,
+          897
+        ],
+        "output_sha256": "7363b4f884fae2fd3e8af4080077d453463a01588ba50c39fca530c014adc6a5",
+        "checks": [
+          {
+            "exact": true,
+            "eos": true,
+            "sustained": true,
+            "utf8": true,
+            "unexpected_channels": true
+          },
+          {
+            "exact": true,
+            "eos": true,
+            "sustained": true,
+            "utf8": true,
+            "unexpected_channels": true
+          }
+        ],
+        "manual_review": "Exact-copy checker or restricted C grammar plus compiler/execution checks",
+        "qualified": true,
+        "seconds": [
+          103.14569324394688,
+          103.18687448697165
+        ],
+        "max_allocated_bytes": 53568960512
+      },
+      "native": {
+        "ar": {
+          "generated_tokens": 897,
+          "output_sha256": "7363b4f884fae2fd3e8af4080077d453463a01588ba50c39fca530c014adc6a5",
+          "token_hash_matches_reference": true,
+          "qualified": true,
+          "checks": {
+            "exact": true,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        },
+        "fixed": {
+          "generated_tokens": 897,
+          "output_sha256": "7363b4f884fae2fd3e8af4080077d453463a01588ba50c39fca530c014adc6a5",
+          "token_hash_matches_reference": true,
+          "qualified": true,
+          "checks": {
+            "exact": true,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        },
+        "adaptive": {
+          "generated_tokens": 897,
+          "output_sha256": "7363b4f884fae2fd3e8af4080077d453463a01588ba50c39fca530c014adc6a5",
+          "token_hash_matches_reference": true,
+          "qualified": true,
+          "checks": {
+            "exact": true,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        }
+      }
+    },
+    {
+      "kind": "copy",
+      "target": 8192,
+      "prompt_tokens": 8199,
+      "prompt_sha256": "00c670af1dc7adef5733f13ba7870bdc8302390f2d8aab9a4cd476bcb4067d21",
+      "prompt_ids_sha256": "209cb4c1b1ddec1313ba7b07759ebbe3f99ddb44ed6d549eb2382e2b501a400a",
+      "reference": {
+        "generated_tokens": [
+          897,
+          897
+        ],
+        "output_sha256": "7363b4f884fae2fd3e8af4080077d453463a01588ba50c39fca530c014adc6a5",
+        "checks": [
+          {
+            "exact": true,
+            "eos": true,
+            "sustained": true,
+            "utf8": true,
+            "unexpected_channels": true
+          },
+          {
+            "exact": true,
+            "eos": true,
+            "sustained": true,
+            "utf8": true,
+            "unexpected_channels": true
+          }
+        ],
+        "manual_review": "Exact-copy checker or restricted C grammar plus compiler/execution checks",
+        "qualified": true,
+        "seconds": [
+          105.21112347196322,
+          105.66975848801667
+        ],
+        "max_allocated_bytes": 59931021312
+      },
+      "native": {
+        "ar": {
+          "generated_tokens": 897,
+          "output_sha256": "7363b4f884fae2fd3e8af4080077d453463a01588ba50c39fca530c014adc6a5",
+          "token_hash_matches_reference": true,
+          "qualified": true,
+          "checks": {
+            "exact": true,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        },
+        "fixed": {
+          "generated_tokens": 897,
+          "output_sha256": "7363b4f884fae2fd3e8af4080077d453463a01588ba50c39fca530c014adc6a5",
+          "token_hash_matches_reference": true,
+          "qualified": true,
+          "checks": {
+            "exact": true,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        },
+        "adaptive": {
+          "generated_tokens": 897,
+          "output_sha256": "7363b4f884fae2fd3e8af4080077d453463a01588ba50c39fca530c014adc6a5",
+          "token_hash_matches_reference": true,
+          "qualified": true,
+          "checks": {
+            "exact": true,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        }
+      }
+    },
+    {
+      "kind": "copy",
+      "target": 32768,
+      "prompt_tokens": 32773,
+      "prompt_sha256": "00326ce853fa3b5be35d44263a653427efa7fe6a44f3aff319cd1065395d3672",
+      "prompt_ids_sha256": "9a989615c75993de8180e1c452ccbd5dfe0b1098af90d04d1347853be442ab13",
+      "reference": {
+        "generated_tokens": [
+          897,
+          897
+        ],
+        "output_sha256": "7363b4f884fae2fd3e8af4080077d453463a01588ba50c39fca530c014adc6a5",
+        "checks": [
+          {
+            "exact": true,
+            "eos": true,
+            "sustained": true,
+            "utf8": true,
+            "unexpected_channels": true
+          },
+          {
+            "exact": true,
+            "eos": true,
+            "sustained": true,
+            "utf8": true,
+            "unexpected_channels": true
+          }
+        ],
+        "manual_review": "Exact-copy checker or restricted C grammar plus compiler/execution checks",
+        "qualified": true,
+        "seconds": [
+          126.42520257399883,
+          124.85843142599333
+        ],
+        "max_allocated_bytes": 78456180736
+      },
+      "native": {
+        "ar": {
+          "generated_tokens": 897,
+          "output_sha256": "7363b4f884fae2fd3e8af4080077d453463a01588ba50c39fca530c014adc6a5",
+          "token_hash_matches_reference": true,
+          "qualified": true,
+          "checks": {
+            "exact": true,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        },
+        "fixed": {
+          "generated_tokens": 897,
+          "output_sha256": "7363b4f884fae2fd3e8af4080077d453463a01588ba50c39fca530c014adc6a5",
+          "token_hash_matches_reference": true,
+          "qualified": true,
+          "checks": {
+            "exact": true,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        },
+        "adaptive": {
+          "generated_tokens": 897,
+          "output_sha256": "7363b4f884fae2fd3e8af4080077d453463a01588ba50c39fca530c014adc6a5",
+          "token_hash_matches_reference": true,
+          "qualified": true,
+          "checks": {
+            "exact": true,
+            "eos": true,
+            "utf8": true,
+            "sustained": true
+          }
+        }
+      }
+    }
+  ],
+  "reference_qualified_cases": 6,
+  "native_qualified_cases": {
+    "ar": 4,
+    "fixed": 4,
+    "adaptive": 4
+  },
+  "reference_completed": true,
+  "loading_report_sha256": "512b2f8ed83e403753fbc9dc7e4c4b91c730e67af02735d9d90fcc01cf33766c",
+  "collector_script_sha256": "b3b424e7850c7e686ad3a9a44e5390cf700d3439c87e56ef7df428008cf2b6ea",
+  "launch": {
+    "command": [
+      "/opt/herding-sparks/runtime/vllm/vllm-0.29.0+cp312+manylinux_2_28_x86_64+cu13+wheelset-00217df2eafa/venv/bin/python",
+      "/data/scratch/ifn-phase-hf-reference-20261201/source/tools/compare_phase_reference.py",
+      "--model",
+      "/data/models/safetensors/inkling-2-mini-c9d028302cd0",
+      "--counter",
+      "/data/scratch/ifn-phase-hf-reference-20261201/source/.build/context-tokens",
+      "--native-root",
+      "/data/scratch/ifn-phase-sustained-20261201",
+      "--reference-source",
+      "/data/scratch/inkleberry-reference-2026-11-28/transformers",
+      "--source-revision",
+      "78c4a6f56717e7bbdf6ae9c9b4a850fc340d03a8",
+      "--source-manifest",
+      "/data/scratch/ifn-phase-hf-reference-20261201/source-manifest.json",
+      "--gpu",
+      "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+      "--output",
+      "/data/scratch/ifn-phase-hf-reference-20261201/reference"
+    ],
+    "pid": 2982988
+  },
+  "device_release": {
+    "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+    "compute_processes": "",
+    "selected_device": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 620.70.10, 2 MiB, 0 %",
+    "launcher_state": "gone",
+    "completed": true
+  },
+  "sampling": "Greedy argmax, no speculation; natural EOS; 1536-token maximum",
+  "native_representation": "NVFP4 execution, FP8 KV, CUDA graphs; AR/fixed4/adaptive7+lookup",
+  "peak_reference_allocated_bytes": 78456180736
+}

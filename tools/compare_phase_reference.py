@@ -50,7 +50,7 @@ def collect(a):
  hashes={str(p):digest(p) for p in paths}
  for profile in ['ar','fixed','adaptive']:
   d=a.native_root/profile;m=json.loads((d/'manifest.json').read_text());receipt=json.loads((d/'summary.json').read_text())
-  if receipt['exit_status'] or m['workloads']!=manifest['workloads']:raise ValueError('Invalid native receipt/corpus')
+  if receipt['exit_status'] or m['gpu']!=a.gpu or m['workloads']!=manifest['workloads']:raise ValueError('Invalid native receipt/corpus')
   grade(receipt['rows'],m['workloads'],profile)
   for name in ['model-00001-of-00001.safetensors','tokenizer.json']:
    old=[h for p,h in m['artifacts'].items() if Path(p).name==name]
@@ -74,7 +74,7 @@ def collect(a):
  for case in cases:
   rendered=tokenizer.apply_chat_template([dict(role='user',content=case['text'])],chat_template=template,tokenize=False,reasoning_effort='none')+'<|message_model|><|content_text|>'
   if tokenizer.encode(rendered,add_special_tokens=False)!=case['ids']:raise ValueError('Official template/tokenizer differs from exact native input')
- report=dict(completed=False,kind='phase-v1-hf-behavioral-reference',source=source,reference_revision=REFERENCE,reference_source=reference,torch=torch.__version__,transformers=transformers.__version__,representation='Original quantized checkpoint officially expanded to BF16; BF16 KV, eager attention/experts. NOT quantization-matched to native NVFP4/FP8.',hashes=hashes,native=native,cases=cases,runs=[],template_ids_identical=True,maximum_new_tokens=1536,repetitions=2,prefill_chunk=2048)
+ report=dict(completed=False,gpu_uuid=a.gpu,kind='phase-v1-hf-behavioral-reference',source=source,reference_revision=REFERENCE,reference_source=reference,torch=torch.__version__,transformers=transformers.__version__,representation='Original quantized checkpoint officially expanded to BF16; BF16 KV, eager attention/experts. NOT quantization-matched to native NVFP4/FP8.',hashes=hashes,native=native,cases=cases,runs=[],template_ids_identical=True,maximum_new_tokens=1536,repetitions=2,prefill_chunk=2048)
  (a.output/'manifest.json').write_text(json.dumps({k:v for k,v in report.items() if k not in ('native','runs')},indent=2)+'\n')
  torch.set_num_threads(8);torch.backends.cuda.matmul.allow_tf32=False;torch.backends.cudnn.allow_tf32=False;torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction=False
  try:
