@@ -9,9 +9,15 @@ and a versioned C interface for embedding in applications and serving layers.
 See [library integration and qualification](docs/library-integration.md) for ABI,
 diagnostics, artifact verification and model-backed release checks.
 
-Current model support is Inkling-2-Mini. Native execution is qualified on Linux
-AMD64 with an RTX PRO 6000 Blackwell; host tooling is tested on Linux AMD64 and
-macOS ARM64. GPU kernels use CUDA C++20. The C runtime needs neither Python nor Zig.
+Current model support is Inkling-2-Mini. Native CUDA execution is tested on Linux
+AMD64/RTX PRO 6000 Blackwell, Linux ARM64/GB10 and experimental Windows/Ampere.
+Qualification remains device-, profile- and workload-specific. Host/SDK checks
+cover Linux, macOS and native MSVC/clang-cl Windows. GPU kernels use CUDA C++20;
+the C runtime needs neither Python nor Zig.
+
+See the [documentation index](docs/README.md), [project structure](docs/project-structure.md)
+and [release-readiness matrix](docs/release-readiness.md) for ownership, tested
+configurations and remaining qualification gaps.
 
 ## Build
 

@@ -17,18 +17,27 @@ Never replace maintained inference code with unqualified upstream changes.
 
 ## Architecture and naming
 
+Use [the project map](docs/project-structure.md) and [documentation index](docs/README.md)
+for ownership. [Release readiness](docs/release-readiness.md) separates build,
+runtime, quality and operational evidence; historical results never qualify a
+new configuration automatically. Qualification/diagnostic Make rules live in
+`mk/qualification.mk`; production source membership remains in `config/sources.mk`.
+
 | Path | Responsibility |
 | --- | --- |
 | `include/ifn*.h` | Public API, types and ownership contracts |
+| `include/serving/`, `src/serving/` | Optional lifecycle/protocol/transport/model-tool boundaries |
 | `src/` | Canonical C host, readers, tokenizer, inference and execution state |
 | `src/cuda/` | Checked adapters around the retained native implementation |
 | `cuda/` | Namespace-adapted CUDA C++20 kernels and bridge |
 | `abi/cuda.json` | Internal bridge schema; generated declarations/layout checks |
 | `config/sources.mk` | Canonical source groups for modular/amalgamated builds |
+| `mk/` | Shared Make policy and qualification/diagnostic recipes |
 | `dist/ifn.h`, `dist/ifn.c` | Generated embedding distribution |
 | `cli/`, `examples/` | Thin clients of the library |
 | `test/`, `fuzz/` | Public consumers, regression tests and malformed-input checks |
 | `tools/` | Maintained Python standard-library build/validation helpers |
+| `eval/` | Optional independent installed-ABI task assessment; excluded from runtime/source packages |
 | `reference/` | Historical designs and recorded qualification evidence only |
 
 Public functions/types use `ifn_`, macros/constants `IFN_`, environment controls
