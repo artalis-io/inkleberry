@@ -888,7 +888,9 @@
     "docs/audits/2026-12-01-axis-audit.md",
     "tools/qualify_heldout_http.py",
     "test/heldout_http_qualification.py",
-    "docs/heldout-http-qualification.md"
+    "docs/heldout-http-qualification.md",
+    "docs/validation/heldout-http-2026-12-01.json",
+    "docs/validation/heldout-http-2026-12-01.md"
   ],
   "public_headers": [
     "include/ifn.h",

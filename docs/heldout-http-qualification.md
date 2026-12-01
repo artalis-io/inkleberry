@@ -37,7 +37,8 @@ The epoll archive is checked and hashed; recorded build provenance associates it
 with the server, not a cryptographically signed link attestation.
 
 RSS, device memory, descriptors, threads, CPU time, utilization, temperature and
-power are sampled nominally every 0.5 seconds plus query overhead. After a full
+power are sampled nominally every 0.5 seconds plus query overhead, starting
+after readiness; model-loading peaks are not measured. After a full
 warmup block, identical-workload checkpoints allow at most 256 MiB RSS / 64 MiB
 VRAM growth, four transient descriptors and no thread growth. These are explicit
 qualification tolerances, not imposed production quotas or a memory-leak proof.
@@ -81,3 +82,5 @@ make heldout-http-qualification-check
 This verifies the selected NVFP4 text serving path. It does not qualify prefix-cache
 scope isolation (reuse is disabled), tool execution, other precisions/GPUs,
 concurrent GPU execution, completion backends, Internet exposure or TLS.
+
+Executed RTX evidence: [1 December 2026](validation/heldout-http-2026-12-01.md).
