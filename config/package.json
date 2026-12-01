@@ -839,7 +839,9 @@
     "docs/validation/speculative-serving-2026-11-30.json",
     "tools/benchmark_serving.py",
     "test/serving_benchmark.py",
-    "docs/serving-profile-benchmarks.md"
+    "docs/serving-profile-benchmarks.md",
+    "docs/validation/serving-profiles-2026-12-01.md",
+    "docs/validation/serving-profiles-2026-12-01.json"
   ],
   "public_headers": [
     "include/ifn.h",

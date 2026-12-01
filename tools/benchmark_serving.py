@@ -125,7 +125,7 @@ def campaign(a):
     native=native_grade([json.loads(l) for l in a.native_report.read_text().splitlines()],a.profile)
     identities.update({str(p):digest(p) for p in [a.native_report,*[a.workloads/f'{i}.txt' for i in range(7)]]})
     command,env=server_launch(a,os.urandom(32).hex());key=(a.output/'api-key').read_text().strip()
-    manifest=dict(source=source,profile=a.profile,artifacts=identities,context_tokens=65536,max_tokens=1024,
+    manifest=dict(source=source,profile=a.profile,gpu=a.gpu,artifacts=identities,context_tokens=65536,max_tokens=1024,
                   temperature=0,top_p=.95,seed=0,warmup=1,repetitions=5,workload_revision='serving-profiles-v1')
     (a.output/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     report=dict(passed=False,requests=[],samples=[]);process=None;stop=threading.Event();sampler=None;failures=[]

@@ -91,7 +91,10 @@ includes full SSE consumption. Do not divide protocol chunk counts by time and
 call that native token throughput: a delta can contain several tokens. Native
 post-first-token throughput uses native generated tokens minus the first token
 and elapsed minus first-token time; single-token answers have no such rate.
-It includes callbacks/verification overhead, not isolated kernel time.
+It includes callbacks/verification overhead, not isolated kernel time. Speculative
+batches emit bursts: excluding time through the first token can favor short
+completions. Use HTTP end-to-end time as the primary serving comparison, and do
+not extrapolate short post-first-token rates to sustained long completions.
 
 Acceptance comes from the existing engine counters in the separate native
 companion, not inferred from HTTP output counts. Report accepted candidates /
@@ -116,3 +119,5 @@ reports the limited automated quality checks separately from measurement success
 receipts can be regraded with the pure `analyze(native_rows, http_requests, profile)`
 helper without rerunning inference; record the measurement and analysis revisions
 separately when doing so.
+
+Executed results: [RTX and GB10 profile comparison, 1 December 2026](validation/serving-profiles-2026-12-01.md).
