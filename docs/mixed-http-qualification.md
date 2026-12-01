@@ -1,7 +1,7 @@
 # Mixed-workload HTTP qualification
 
 `tools/qualify_mixed_http.py` composes existing native HTTP/tool checks in one
-loaded AR worker. It owns a fresh paired authenticated `--serve` installation,
+loaded worker (AR by default). It owns a fresh paired authenticated `--serve` installation,
 private key, loopback port and process group. It never uses an existing service.
 No runtime, scheduling, kernel, sampling or numerical-golden changes are required.
 
@@ -74,3 +74,9 @@ bounds remain enforced. The dedicated-GPU 64 MiB VRAM-growth check remains intac
 on other devices. System headroom is a safety observation, not an attribution of
 GPU allocations or proof of leak-free unified GPU memory. Workloads, token counts,
 semantic expectations, cancellation and queue assertions are unchanged.
+
+Use `--profile fixed` or `--profile adaptive` to qualify the existing speculative
+profiles, with the verified external MTP hash. Profile and MTP identity are recorded
+and checked; baseline probes remain local to the selected profile. Cases, budgets,
+queue limits and failure rules are unchanged. See the [tool qualification profile
+contract](long-context-tools.md#existing-speculative-profiles).

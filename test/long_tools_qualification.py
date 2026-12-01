@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from qualify_long_tools import decode_response,validate_turn,server_launch
+from qualify_long_tools import decode_response,validate_turn,server_launch,artifact_identities
 
 
 class LongTools(unittest.TestCase):
@@ -18,7 +18,7 @@ class LongTools(unittest.TestCase):
             root=Path(directory);server=root/'server';server.write_bytes(b'fixture-executable')
             provider=root/'provider';provider.write_bytes(b'fixture-provider')
             output=root/'receipt';output.mkdir()
-            args=SimpleNamespace(output=output,server=server,provider=provider,model=root)
+            args=SimpleNamespace(output=output,server=server,provider=provider,model=root,profile='ar')
             with patch.dict('qualify_long_tools.os.environ',{'INKLEBERRY_API_KEY':'must-not-propagate'}):
                 command,env=server_launch(args,'fixture-secret')
             self.assertEqual(command[1:],['--serve']);self.assertNotIn('fixture-secret',' '.join(command))
@@ -29,6 +29,32 @@ class LongTools(unittest.TestCase):
             self.assertEqual(key.read_text().strip(),'fixture-secret')
             if os.name=='posix':self.assertEqual(key.stat().st_mode&0o777,0o600)
             self.assertEqual((output/'bundle/lib/libinkleberry_backend.so.1').read_bytes(),provider.read_bytes())
+
+    def test_profile_selection_and_mtp_identity_are_explicit(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            for name in ['server','provider','counter','tokenizer.json','model-00001-of-00001.safetensors','mtp.safetensors']:
+                (root/name).write_bytes(name.encode())
+            args=SimpleNamespace(server=root/'server',provider=root/'provider',counter=root/'counter',model=root,profile='ar')
+            with patch.dict(os.environ,{},clear=True):
+                self.assertNotIn(str(root/'mtp.safetensors'),artifact_identities(args))
+                for profile in ['fixed','adaptive']:
+                    args.profile=profile
+                    with self.assertRaises(ValueError):artifact_identities(args)
+            expected=hashlib.sha256((root/'mtp.safetensors').read_bytes()).hexdigest()
+            for profile in ['fixed','adaptive']:
+                args.profile=profile;args.output=root/profile;args.output.mkdir()
+                with patch.dict(os.environ,{'INKLEBERRY_MTP_SHA256':expected}):
+                    identities=artifact_identities(args);command,env=server_launch(args,'fixture-key')
+                self.assertEqual(identities[str(root/'mtp.safetensors')],expected)
+                self.assertEqual(env['INKLEBERRY_SERVE_PROFILE'],profile)
+                self.assertEqual(env['INKLEBERRY_MTP_SHA256'],expected)
+                self.assertEqual(command[1:],['--serve'])
+                with patch.dict(os.environ,{'INKLEBERRY_MTP_SHA256':'0'*64}):
+                    with self.assertRaises(ValueError):artifact_identities(args)
+            (root/'mtp.safetensors').unlink()
+            with self.assertRaises(FileNotFoundError):artifact_identities(args)
 
     def usage(self):return dict(prompt_tokens=8192,completion_tokens=20)
     def call(self,args='{"id":"ORDER-A-935"}'):

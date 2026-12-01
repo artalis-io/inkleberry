@@ -6,7 +6,7 @@ context qualification separate from tool/agent claims.
 
 ## Native OpenAI-compatible tool matrix
 
-`tools/qualify_long_tools.py` owns one native AR server and uses the existing idle
+`tools/qualify_long_tools.py` owns one native server (AR by default) and uses the existing idle
 GPU guard, source attestation and process-group supervisor. It constructs real
 8K, 16K and 32K prompts from deterministic opaque record identifiers, calibrated
 through the **public Inkling tool adapter and tokenizer**. `context-tokens` gains
@@ -86,3 +86,26 @@ JavaScript fixture generation is checked against an independent Python definitio
 Existing protocol, sandbox, host/install, sanitizer and release suites remain in
 place. Report executed native/SDK checks separately from CPU oracle checks; retain
 failed receipts rather than adjusting kernels, numerical goldens or frozen tasks.
+
+## Existing speculative profiles
+
+Both `qualify_long_tools.py` and `qualify_mixed_http.py` accept
+`--profile ar|fixed|adaptive`, defaulting to `ar`. Workloads, context sizes,
+request budgets and acceptance checks are unchanged. Each campaign owns a new
+server with one explicit profile; it never changes a live worker's profile.
+
+For `fixed` or `adaptive`, supply the approved `INKLEBERRY_MTP_SHA256` as well as
+the existing tokenizer/base-weight hashes. The qualifier includes `mtp.safetensors`
+in its before/after artifact identity and rejects an absent/mismatched expected
+MTP checksum before launching. The existing native CLI remains the authority for
+profile tuning: fixed four-token drafts, or adaptive seven-token drafts with
+lookup and threshold 0.8. No new tuning knobs or model arithmetic are introduced.
+
+Run the same real Pi suite against an owned server configured with the matching
+profile. Compare semantic correctness and each profile's own recovery baseline;
+do not force speculative outputs to match AR raw tokens or refresh goldens.
+End-to-end tool latency is not isolated decode throughput, and draft acceptance
+rates are not exposed by the current public HTTP metrics. Do not invent acceptance
+measurements from output tokens alone.
+
+Executed device/profile results: [RTX and GB10 speculative serving qualification](validation/speculative-serving-2026-11-30.md).
