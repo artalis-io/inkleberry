@@ -2,6 +2,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #define _POSIX_C_SOURCE 200809L
 #include "ifn_engine.h"
+#include "ifn_chat.h"
 #include "ifn_infer.h"
 #include "ifn_infer_inkling.h"
 #include <stdio.h>
@@ -52,16 +53,52 @@ static uint32_t ifn_benchmark_event(void *p, const ifn_infer_event_v1 *event) {
 }
 #endif
 
+static int ifn_benchmark_export(const char *directory) {
+    char text[100000], path[4096];
+    for (unsigned i = 0; i < 7; i++) {
+        if (ifn_benchmark_prompt(i, text, sizeof text))
+            return 2;
+        int n = snprintf(path, sizeof path, "%s/%u.txt", directory, i);
+        if (n < 0 || (size_t)n >= sizeof path)
+            return 2;
+        FILE *file = fopen(path, "wx");
+        if (!file)
+            return 2;
+        size_t bytes = strlen(text);
+        int failed = fwrite(text, 1, bytes, file) != bytes;
+        if (fclose(file))
+            failed = 1;
+        if (failed)
+            return 2;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
-    if (argc != 2)
+    if (argc == 3 && !strcmp(argv[1], "--export-serving-workloads"))
+        return ifn_benchmark_export(argv[2]);
+    int serving = argc == 4 && !strcmp(argv[2], "--serving");
+    unsigned selected = 0;
+    if (serving) {
+        if (!strcmp(argv[3], "fixed"))
+            selected = 1;
+        else if (!strcmp(argv[3], "adaptive"))
+            selected = 2;
+        else if (strcmp(argv[3], "ar"))
+            return 2;
+#ifdef IFN_BENCH_FACADE
         return 2;
+#endif
+    } else if (argc != 2)
+        return 2;
+    size_t maximum = serving ? 1024 : 96;
     ifn_tokenizer *t = NULL;
     ifn_tokenizer_scratch *scratch = NULL;
     ifn_inkling_checkpoint *cp = NULL;
     ifn_gpu_weights *weights = NULL;
     ifn_session *session = NULL;
     char path[2048], mtp[2048], text[160000], rendered[170000];
-    int32_t ids[32768], out[128];
+    int32_t ids[32768], out[1024];
     ifn_status rc = IFN_OK;
 #ifdef IFN_BENCH_FACADE
     (void)cp;
@@ -92,12 +129,14 @@ int main(int argc, char **argv) {
 #ifndef IFN_BENCH_FACADE
     snprintf(path, sizeof path, "%s/model-00001-of-00001.safetensors", argv[1]);
     snprintf(mtp, sizeof mtp, "%s/mtp.safetensors", argv[1]);
-    IFN_BENCH_TRY(ifn_inkling_checkpoint_open(path, mtp, NULL, &cp));
+    IFN_BENCH_TRY(ifn_inkling_checkpoint_open(path, serving && !selected ? NULL : mtp, NULL, &cp));
     ifn_weight_config wc = IFN_WEIGHT_CONFIG_INIT;
+    if (serving && !selected)
+        wc.with_mtp = 0;
     IFN_BENCH_TRY(ifn_gpu_weights_create(&wc, NULL, &weights));
     IFN_BENCH_TRY(ifn_gpu_weights_load(weights, cp));
     ifn_session_config sc = IFN_SESSION_CONFIG_INIT;
-    sc.context_tokens = 32768;
+    sc.context_tokens = serving ? 65536 : 32768;
     IFN_BENCH_TRY(ifn_session_create(weights, &sc, NULL, &session));
 #else
     ifn_infer_model_config_v1 mc;
@@ -133,21 +172,35 @@ int main(int argc, char **argv) {
         goto done;
     }
     static const char *const ifn_benchmark_profiles[] = {"ar", "fixed", "adaptive", "sampled"};
-    for (unsigned profile = 0; profile < 4; profile++) {
+    for (unsigned profile = serving ? selected : 0; profile < (serving ? selected + 1 : 4);
+         profile++) {
         for (unsigned c = 0; c < 7; c++) {
             if (ifn_benchmark_prompt(c, text, sizeof text)) {
                 rc = IFN_LIMIT;
                 goto done;
             }
             size_t bytes = 0, count = 0;
-            IFN_BENCH_TRY(ifn_render_user_prompt(text, strlen(text), IFN_THINK_NONE, rendered,
-                                                 sizeof rendered, &bytes));
-            IFN_BENCH_TRY(ifn_tokenizer_encode(t, rendered, bytes, 1, scratch, ids, 32768, &count));
+            if (serving) {
+                ifn_chat_message message = {0};
+                message.role = IFN_CHAT_USER;
+                message.content = text;
+                message.content_bytes = strlen(text);
+                ifn_chat_options chat = IFN_CHAT_OPTIONS_INIT;
+                uint32_t prefix = 0;
+                IFN_BENCH_TRY(
+                    ifn_chat_encode(t, &message, 1, &chat, scratch, ids, 32768, &count, &prefix));
+            } else {
+                IFN_BENCH_TRY(ifn_render_user_prompt(text, strlen(text), IFN_THINK_NONE, rendered,
+                                                     sizeof rendered, &bytes));
+                IFN_BENCH_TRY(
+                    ifn_tokenizer_encode(t, rendered, bytes, 1, scratch, ids, 32768, &count));
+            }
             ifn_decode_options options = IFN_DECODE_OPTIONS_INIT;
-            options.draft_tokens = profile == 1 || profile == 2 ? 7 : 0;
+            options.draft_tokens =
+                profile == 1 || profile == 2 ? (serving && profile == 1 ? 4 : 7) : 0;
             options.adaptive = options.prompt_lookup = profile == 2;
             options.temperature = profile == 3 ? 0.7f : 0;
-            options.seed = 42;
+            options.seed = serving ? 0 : 42;
             ifn_sha256 input_hash;
             unsigned char hash[32];
             char input_sha[65], config_sha[65], settings[512];
@@ -163,14 +216,14 @@ int main(int argc, char **argv) {
             }
             ifn_sha256_final(&input_hash, hash);
             ifn_sha256_hex(hash, input_sha);
-            int length =
-                snprintf(settings, sizeof settings,
-                         "native-benchmark-v2/%s/%llu/96/%08x/%08x/%d/%llu/%u/%u/%u/%08x",
-                         representation, (unsigned long long)sc.context_tokens,
-                         ifn_benchmark_float_bits(options.temperature),
-                         ifn_benchmark_float_bits(options.top_p), options.top_k,
-                         (unsigned long long)options.seed, options.draft_tokens, options.adaptive,
-                         options.prompt_lookup, ifn_benchmark_float_bits(options.spec_threshold));
+            int length = snprintf(
+                settings, sizeof settings, "%s/%s/%llu/%zu/%08x/%08x/%d/%llu/%u/%u/%u/%08x",
+                serving ? "native-serving-v1" : "native-benchmark-v2", representation,
+                (unsigned long long)sc.context_tokens, maximum,
+                ifn_benchmark_float_bits(options.temperature),
+                ifn_benchmark_float_bits(options.top_p), options.top_k,
+                (unsigned long long)options.seed, options.draft_tokens, options.adaptive,
+                options.prompt_lookup, ifn_benchmark_float_bits(options.spec_threshold));
             if (length < 0 || (size_t)length >= sizeof settings ||
                 !ifn_sha256_hash(settings, (size_t)length, hash)) {
                 rc = IFN_LIMIT;
@@ -187,8 +240,9 @@ int main(int argc, char **argv) {
                 ifn_decode_stats stats = {0};
 #ifndef IFN_BENCH_FACADE
                 uint64_t start = ifn_benchmark_now();
-                IFN_BENCH_TRY(ifn_session_generate_ex(session, ids, count, 96, &options, out, 128,
-                                                      ifn_benchmark_token, &clock, &stats));
+                IFN_BENCH_TRY(ifn_session_generate_ex(session, ids, count, maximum, &options, out,
+                                                      serving ? 1024 : 128, ifn_benchmark_token,
+                                                      &clock, &stats));
 #else
                 clock.tokens = out;
                 ifn_infer_request_config_v1 config;
@@ -226,19 +280,30 @@ int main(int argc, char **argv) {
                 IFN_BENCH_TRY(api->request_close(&request, &error));
 #endif
                 uint64_t end = ifn_benchmark_now();
-                printf("{\"workload_revision\":\"native-benchmark-v2\","
+                printf("{\"workload_revision\":\"%s\","
                        "\"input_sha256\":\"%s\",\"config_sha256\":\"%s\",\"case\":%u,\"profile\":"
                        "\"%s\",\"run\":%u,\"warmup\":%s,\"prompt_tokens\":"
                        "%zu,\"elapsed_ns\":%llu,\"first_token_ns\":%llu,\"generated\":%u,"
                        "\"drafts\":%u,\"accepted\":%u,\"tokens\":[",
-                       input_sha, config_sha, c, ifn_benchmark_profiles[profile], run,
-                       run ? "false" : "true", count, (unsigned long long)(end - start),
+                       serving ? "native-serving-v1" : "native-benchmark-v2", input_sha, config_sha,
+                       c, ifn_benchmark_profiles[profile], run, run ? "false" : "true", count,
+                       (unsigned long long)(end - start),
                        (unsigned long long)(clock.first ? clock.first - start : 0),
                        stats.generation.generated_tokens, stats.total_drafts,
                        stats.accepted_drafts);
                 for (uint32_t i = 0; i < stats.generation.generated_tokens; i++)
                     printf("%s%d", i ? "," : "", out[i]);
-                puts("]}");
+                if (serving) {
+                    ifn_decode_info info = IFN_DECODE_INFO_INIT;
+#ifndef IFN_BENCH_FACADE
+                    IFN_BENCH_TRY(ifn_session_decode_info(session, &info));
+#endif
+                    printf(
+                        "],\"steps\":%u,\"lookup_steps\":%u,\"draft_launches\":%u,\"finish\":%u}\n",
+                        stats.speculative_steps, info.lookup_steps, info.draft_launches,
+                        stats.generation.finish_reason);
+                } else
+                    puts("]}");
                 fflush(stdout);
             }
         }

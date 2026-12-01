@@ -863,3 +863,8 @@ check: mixed-http-qualification-check
 http-telemetry-check:
 	$(PYTHON) test/http_telemetry.py
 check: http-telemetry-check
+
+.PHONY: serving-benchmark-check
+serving-benchmark-check:
+	$(PYTHON) test/serving_benchmark.py
+check: serving-benchmark-check
