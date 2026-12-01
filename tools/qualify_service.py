@@ -193,8 +193,10 @@ def main():
         # If stopping failed, leave the independent timer and unit intact for
         # its bounded retry and operator inspection, rather than hiding the worker.
         a.output.parent.mkdir(parents=True,exist_ok=True)
+        if report['passed']:
+            try:validate_report(report)
+            except ValueError as error:report.update(passed=False,validation_error=str(error))
         a.output.write_text(json.dumps(report,indent=2)+'\n')
-    validate_report(report)
     print(json.dumps(dict(passed=report['passed'],report=str(a.output))))
     if not report['passed']:raise RuntimeError('Service qualification/cleanup failed')
 

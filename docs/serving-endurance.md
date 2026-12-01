@@ -59,7 +59,10 @@ receipts and lifecycle logs preserve order for failure diagnosis; a seed replays
 the workload recipe, not OS scheduling. Log admissions are consumed incrementally
 and distinct request shapes are independently recounted once during final grading,
 avoiding repeated full-log scans and repeated tokenization over long campaigns.
-The final report includes all episodes, samples and latency/queue distributions.
+The final report includes all episodes, samples and latency/queue distributions,
+including hourly latency distributions for equivalent workload labels. Decode
+throughput is reported only when valid provider timing exists in the metrics;
+HTTP wall latency must not be relabeled as isolated decode throughput.
 The private temporary credential is removed at cleanup, including failed runs.
 
 The grader requires full seeded coverage, requested measured duration, one worker,

@@ -130,7 +130,7 @@ def grade(output,counter,model,report):
         raise ValueError('Incomplete resource telemetry')
     final=observations(output/'server.stderr.log');ids=set();completions=set();queues=[];first_outputs=[]
     actions=list(ACTIONS)+(['prefix_reuse','slow_reader'] if report.get('prefix_cache') else [])
-    measured={a:0 for a in actions};latencies={};cancelled_queued=0;counted={}
+    measured={a:0 for a in actions};latencies={};cancelled_queued=0;counted={};windows={}
     if report.get('seconds',0):
         if not math.isfinite(report.get('measured_seconds',-1)) or report['measured_seconds']<report['seconds']:
             raise ValueError('Requested endurance duration not completed')
@@ -205,6 +205,8 @@ def grade(output,counter,model,report):
                 if not episode['warmup']:queues.append(native['queue_ns'])
             if not episode['warmup']:
                 name=action+'/'+item['label'];latencies.setdefault(name,[]).append(metadata['elapsed_ns']/1e9)
+                hour=str(int(episode.get('since_warmup_seconds',0)//3600))
+                windows.setdefault(hour,{}).setdefault(name,[]).append(metadata['elapsed_ns']/1e9)
         if not episode['warmup']:measured[action]+=1
     if any(n!=report['repetitions'] for n in measured.values()):raise ValueError('Incomplete measured matrix')
     if cancelled_queued!=report['repetitions']+1:raise ValueError('Queued cancellation reached native execution')
@@ -224,6 +226,7 @@ def grade(output,counter,model,report):
             raise ValueError('Endurance job inventory differs')
     return dict(passed=True,measured_actions=measured,queue_seconds=summary([x/1e9 for x in queues]),
                 latency_seconds={k:summary(v) for k,v in latencies.items()},
+                hourly_latency_seconds={h:{k:summary(v) for k,v in cells.items()} for h,cells in windows.items()},
                 first_output_seconds=summary(first_outputs),responses_verified=sum(len(e['responses']) for e in report['episodes']),
                 queued_cancellations_without_native=cancelled_queued)
 
@@ -417,7 +420,9 @@ def campaign(a):
                 for entry in block:
                     if process.poll() is not None:raise ValueError('Worker exited unexpectedly')
                     client.record('episode',**entry)
-                    episode=work.episode(entry,long_messages,tool_history);report['episodes'].append(episode)
+                    episode=work.episode(entry,long_messages,tool_history)
+                    episode['since_warmup_seconds']=0 if measured_start is None else time.monotonic()-measured_start
+                    report['episodes'].append(episode)
                     if failures:raise ValueError('Telemetry failed: '+failures[0])
                 report['checkpoints'].append(resource_sample(process.pid,a.gpu))
                 check_resources(report['checkpoints'][-1],report['checkpoints'][0])
