@@ -94,9 +94,10 @@ static void ifn_phase_json(const char *text, size_t bytes) {
 }
 
 int main(int argc, char **argv) {
-    int tradeoff = argc == 6;
-    if ((argc != 4 && argc != 6) || strlen(argv[1]) > 1700 || strlen(argv[3]) > 1700 ||
-        (tradeoff && (strcmp(argv[2], "ar") || strcmp(argv[5], "tradeoff"))))
+    int tradeoff = argc == 6 || argc == 7;
+    if ((argc != 4 && argc != 6 && argc != 7) || strlen(argv[1]) > 1700 || strlen(argv[3]) > 1700 ||
+        (tradeoff && (strcmp(argv[2], "ar") || strcmp(argv[5], "tradeoff"))) ||
+        (argc == 7 && strcmp(argv[6], "copy-8192")))
         return 2;
     unsigned profile;
     if (!strcmp(argv[2], "ar"))
@@ -167,6 +168,8 @@ int main(int argc, char **argv) {
     const unsigned targets[] = {0, 8192, 32768};
     for (unsigned kind = 0; kind < (tradeoff ? 4u : 3u); kind++) {
         for (unsigned target = 0; target < 3; target++) {
+            if (argc == 7 && (kind != 1 || target != 1))
+                continue;
             snprintf(path, sizeof path, "%s/%s-%u.txt", argv[3], kinds[kind], targets[target]);
             FILE *input = fopen(path, "rb");
             if (!input) {

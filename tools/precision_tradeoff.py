@@ -69,8 +69,8 @@ size_t find_first(const int *a,size_t n,int target){for(size_t i=0;i<n;i++)if(a[
 """
 
 
-def terminal_sample_error(error,completed,process):
- if completed!=72 or not isinstance(error,(KeyError,ProcessLookupError,FileNotFoundError)):return False
+def terminal_sample_error(error,completed,process,expected=72):
+ if completed!=expected or not isinstance(error,(KeyError,ProcessLookupError,FileNotFoundError)):return False
  if isinstance(error,KeyError) and error.args!=('VmRSS',):return False
  try:return process.wait(timeout=5)==0
  except subprocess.TimeoutExpired:return False
@@ -158,8 +158,8 @@ def quality(kind,text):
              complete=bool(text) and text[-1] in '.!?',repetition=not grams or max(grams.values())<4)
 
 
-def validate(rows,manifest,mode):
- expected={(k,t,r) for k in KINDS for t in TARGETS for r in range(6)};seen=set()
+def validate(rows,manifest,mode,single_case=False):
+ expected={(k,t,r) for k in KINDS for t in TARGETS for r in range(6) if not single_case or (k,t)==('copy',8192)};seen=set()
  cases={(c['kind'],c['target']):c for c in manifest['cases']}
  for row in rows:
   for k in ['target','run','prompt_tokens','generated_tokens','setup_ns','prefill_ns','decode_ns','total_ns','first_token_ns','finish','replacements','drafts','accepted','steps','lookup_steps','weight_mode','kv_format']:
@@ -235,18 +235,25 @@ def collect(a):
  report=dict(completed=False,source=source,mode=a.mode,artifacts=hashes,baseline=baseline,rows=[],samples=[]);stop=threading.Event();errors=[];process=None;sampler=None
  try:
   with (a.output/'native.log').open('x') as log:
-   process=subprocess.Popen([str(a.binary),str(a.model),'ar',str(a.output.parent/'cases'),a.mode,'tradeoff'],stdout=subprocess.PIPE,stderr=log,text=True,stdin=subprocess.DEVNULL)
+   command=[str(a.binary),str(a.model),'ar',str(a.output.parent/'cases'),a.mode,'tradeoff']
+   if a.spot_check:command.append('copy-8192')
+   process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=log,text=True,stdin=subprocess.DEVNULL)
    def sample():
     observed=0
     while not stop.is_set():
      try:
-      report['samples'].append(resource_sample(process.pid,a.gpu))
+      sample=resource_sample(process.pid,a.gpu)
+      if a.spot_check:
+       fields=subprocess.check_output(['nvidia-smi','-i',a.gpu,'--query-gpu=clocks.current.sm,clocks.current.memory,clocks_event_reasons.sw_thermal_slowdown,clocks_event_reasons.hw_thermal_slowdown','--format=csv,noheader,nounits'],text=True,timeout=15).strip().split(',')
+       if len(fields)!=4:raise ValueError('Missing spot-check clock telemetry')
+       sample.update(sm_clock_mhz=int(fields[0]),memory_clock_mhz=int(fields[1]),sw_thermal=fields[2].strip(),hw_thermal=fields[3].strip())
+      report['samples'].append(sample)
       if observed%4==0:
        apps=subprocess.check_output(['nvidia-smi','--query-compute-apps=gpu_uuid,pid','--format=csv,noheader,nounits'],text=True,timeout=15)
        if any(line.split(',')[0].strip()==a.gpu and line.split(',')[1].strip()!=str(process.pid) for line in apps.splitlines()):raise ValueError('Unrelated workload appeared on the selected GPU')
       observed+=1
      except Exception as e:
-      if terminal_sample_error(e,len(report['rows']),process):report['terminal_sample_omitted']=str(e)
+      if terminal_sample_error(e,len(report['rows']),process,6 if a.spot_check else 72):report['terminal_sample_omitted']=str(e)
       else:
        errors.append(str(e))
        try:process.terminate()
@@ -263,7 +270,7 @@ def collect(a):
      if len(report['rows'])%6==0:print(json.dumps(dict(mode=a.mode,completed=len(report['rows']),case=row['kind'],target=row['target'])),flush=True)
    code=process.wait(timeout=45);stop.set();sampler.join(timeout=20)
    if code or errors or sampler.is_alive():raise ValueError('Native/telemetry failure: '+str(code)+' '+str(errors))
-  validate(report['rows'],manifest,a.mode)
+  validate(report['rows'],manifest,a.mode,a.spot_check)
   samples=report['samples'];steady=[s for s in samples if s['time_ns']>=report['rows'][0]['received_ns']]
   if not samples or not steady:raise ValueError('Missing measured steady state')
   report['resources']=dict(sample_period_seconds=.5,sampled_peak_vram_mib=max(s['vram_mib'] for s in samples),
@@ -333,10 +340,12 @@ def main():
  for name in ['binary','counter','model','output']:p.add_argument('--'+name,type=Path,required=True)
  p.add_argument('--gpu',required=True);p.add_argument('--source-revision',required=True);p.add_argument('--source-manifest',type=Path)
  p.add_argument('--code-image',required=True);p.add_argument('--cuda-runtime',type=Path,default=Path('/usr/local/cuda/lib64'))
+ p.add_argument('--spot-check',action='store_true',help='Child-only reverse-order study: frozen 8K retrieval case')
  p.add_argument('--child',action='store_true',help=argparse.SUPPRESS);p.add_argument('--mode',choices=MODES,help=argparse.SUPPRESS);a=p.parse_args()
  if sys.platform!='linux':p.error('Native Linux required')
  for name in ['binary','counter','model','cuda_runtime']:setattr(a,name,getattr(a,name).resolve(strict=True))
  a.output=a.output.resolve()
  if a.child:collect(a);return
+ if a.spot_check:p.error('--spot-check requires --child and a frozen cases directory')
  a.output.mkdir(parents=True,exist_ok=False);campaign(a)
 if __name__=='__main__':main()

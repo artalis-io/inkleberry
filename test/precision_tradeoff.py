@@ -56,6 +56,15 @@ class Tradeoff(unittest.TestCase):
   self.assertIsNone(compare_profiles(profiles)[0]['matched_decode_ratio_to_nvfp4']['fp8'])
   profiles['exact']['cases'].pop()
   with self.assertRaises(ValueError):compare_profiles(profiles)
+ def test_spot_mode_cannot_weaken_full_matrix_validation(self):
+  from unittest.mock import Mock
+  rows=[r for r in self.rows() if (r['kind'],r['target'])==('copy',8192)]
+  validate(rows,self.manifest(),'nvfp4',single_case=True)
+  with self.assertRaises(ValueError):validate(rows,self.manifest(),'nvfp4')
+  with self.assertRaises(ValueError):validate(rows[:-1],self.manifest(),'nvfp4',single_case=True)
+  process=Mock();process.wait.return_value=0
+  self.assertTrue(terminal_sample_error(KeyError('VmRSS'),6,process,6))
+  self.assertFalse(terminal_sample_error(KeyError('VmRSS'),6,process))
  def test_valid_complete_matrix(self):validate(self.rows(),self.manifest(),'nvfp4')
  def test_no_missing_or_duplicate_repetitions(self):
   for rows in [self.rows()[:-1],self.rows()[:-1]+[self.rows()[0]]]:
