@@ -890,3 +890,15 @@ check: phase-benchmark-check
 phase-reference-check:
 	$(PYTHON) test/phase_reference.py
 check: phase-reference-check
+
+# Diagnostic AR precision controls; reuses the established isolated head replay.
+$(BUILD_DIR)/precision-probe.o: test/precision_probe.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
+$(BUILD_DIR)/precision-probe$(EXE): $(BUILD_DIR)/precision-probe.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+check: $(BUILD_DIR)/precision-probe.o
+
+.PHONY: precision-probe-check
+precision-probe-check:
+	$(PYTHON) test/precision_probe.py
+check: precision-probe-check
