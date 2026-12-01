@@ -908,7 +908,13 @@
     "test/quantization_diagnosis.py",
     "docs/quantization-diagnosis.md",
     "docs/validation/rtx-quantization-diagnosis-2026-12-01.md",
-    "docs/validation/rtx-quantization-diagnosis-2026-12-01.json"
+    "docs/validation/rtx-quantization-diagnosis-2026-12-01.json",
+    "test/projection_intervention.c",
+    "test/projection_override.h",
+    "test/projection_override.c",
+    "test/projection_intervention.py",
+    "tools/qualify_projection_intervention.py",
+    "docs/projection-intervention.md"
   ],
   "public_headers": [
     "include/ifn.h",
