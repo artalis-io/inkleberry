@@ -60,24 +60,48 @@ tests. This is a lexical guard, not a general C parser or proof about indirect c
 ## Findings and compatibility
 
 No new cross-layer leak was confirmed. A **Medium completion-backend qualification
-gap (AX44-1)** was reproduced by running the same HTTP contracts over pollcomp:
+gap (AX44-1)** was reproduced in allocation-fault recovery over pollcomp:
 
-- `test_fin_behind_unread_pipeline_cancels_active_work` completes without the
-  expected native cancellation (`cancelled == 0`).
-- Allocation-fault HTTP tests cause the server loop to return an error; the test
-  host then aborts at `test/serving_http_host.c:417`. Subsequent health checks are
-  refused. Both ordinary request and tool allocation-fault tests are affected.
+- Ordinary and tool allocation-fault HTTP tests cause the server loop to return
+  an error; the test host aborts at `test/serving_http_host.c:417`. Subsequent
+  health checks are refused. This differs from default readiness recovery.
+- The full macOS pollcomp run reports 3 failures and 10 errors across 40 tests;
+  many errors are follow-on connection refusals after those server exits. A
+  focused FIN + allocation-fault rerun reports 2 failures and 9 follow-on errors.
+  No ASan/UBSan memory diagnostic appeared. The root cause in Keel versus its
+  adapter is not yet established; these results do not prove memory corruption.
+- **Rejected cancellation-defect candidate:**
+  `test_fin_behind_unread_pipeline_cancels_active_work` also reports no native
+  cancellation. However, `vendor/keel/src/event_pollcomp.c:50` advertises prompt
+  hangup capability only on Linux, and `include/keel/http_server.h:71` plus
+  `src/protocols/http/async.c:36` explicitly document best-effort peek detection
+  elsewhere. A FIN behind unread bytes is then invisible until the finite
+  operation deadline. That test's prompt-hangup assertions are too strong for
+  macOS pollcomp; this is a capability-sensitive test/qualification limitation,
+  not an undisclosed cancellation regression. Inkleberry sets finite deadlines
+  and already describes this fallback in `docs/serving-contract.md`.
 
-A focused FIN + allocation-fault rerun reproduces both failures (2 failures and
-9 follow-on errors). The full pollcomp run reports 3 failures and 10 errors across
-40 tests; many errors
-are follow-on connection refusals after those server exits. This is confirmed
-behavior, not a proven root cause in Keel versus its adapter. No ASan/UBSan memory
-diagnostic appeared. Do not equate this with a newly discovered corruption or
-claim completion-backend qualification. The smallest next step is to isolate
-these failing contracts, compare the pinned readiness/completion close and
-resource-exhaustion paths, and fix them in a separate reviewed change. Do not
-weaken tests or silently switch event models to hide failures.
+Linux GCC 13 ASan/UBSan control on `core` confirms the distinction:
+
+- Default epoll: the complete HTTP target passed, including all 40 socket tests,
+  three qualification tests, fake-transport tests and startup-OOM ownership tests.
+- Portable pollcomp: 40 socket tests produced 4 failures and 10 errors. The two
+  allocation-fault exits reproduce AX44-1. FIN-behind-unread-input passes here,
+  consistent with the advertised Linux hangup capability.
+- **AX44-2 (Medium, completion observation conformance):** pollcomp also fails
+  `test_metrics_cancelled_native_work_survives_transport_retirement` (completed
+  count 2 versus expected 1) and
+  `test_request_observations_correlate_success_errors_and_exclude_payloads`
+  (expected terminal outcome categories are missing). Both recur in a focused
+  run alongside FIN and ordinary allocation faults: 4 tests, 3 failures and 9
+  follow-on errors. Separate test-server processes prevent the allocation-fault
+  exit from explaining these other tests' failures. Root cause is not yet
+  established; do not infer duplicate model execution solely from a counter.
+
+The smallest next step is to isolate resource-exhaustion recovery and compare the
+pinned readiness/completion paths. Keep hangup tests capability-aware, adding a
+bounded-deadline assertion for weaker platforms rather than promising identical
+notification timing. Do not silently switch event models or suppress OOM failures.
 
 The production/benchmark defaults use readiness; PR #44 changes no serving or
 vendor code. This existing optional-backend gap does not invalidate its native
@@ -88,7 +112,8 @@ precision results. The grading-output allocation issue is fixed in the
 | --- | --- |
 | macOS / kqueue / Keel adapter | Existing full HTTP ASan/UBSan checks passed in PR #44 validation. |
 | macOS / portable pollcomp / Keel adapter | Built and exercised under ASan/UBSan, but failed the contracts in AX44-1. Not qualified; not a test of io_uring/IOCP kernel behavior. |
-| Linux / epoll / Keel adapter | Existing mandatory Linux CI and earlier RTX HTTP qualification; no new native GPU HTTP campaign in this audit. |
+| Linux / epoll / Keel adapter | Fresh full CPU HTTP target passed under GCC ASan/UBSan on `core`; earlier RTX HTTP qualification remains separate. |
+| Linux / pollcomp / Keel adapter | Built/executed under GCC ASan/UBSan; allocation recovery and metrics/observation contracts fail (AX44-1/2). Prompt FIN detection passes. Not qualified. |
 | Linux / io_uring | Vendored implementation inspected read-only; not executed or newly qualified in this pass. |
 | Windows / select or IOCP | Inference-host portability does not imply Windows serving support. Current serving core is explicitly POSIX; not qualified. |
 | Fake transport / generic HTTP | Existing independently linked fake transport exercises blocked writes, partial failures, accepted-without-drain and stale/lifetime behavior without Keel. |
@@ -122,7 +147,8 @@ is `/tmp/ifn-pr44-axis-pollcomp.log`; the focused reproduction is
 `/tmp/ifn-pr44-axis-pollcomp-repro.log`. Isolated objects avoid mixing sanitizer
 flags or event backends with the ordinary build.
 
-First isolate AX44-1 before offering completion transports. The next product
+First isolate AX44-1/2 and align capability-sensitive tests before offering
+completion transports. The next product
 qualification is the held-out semantic workload through the actual
 persistent HTTP/SSE server with the selected NVFP4 profile, including recovery
 probes after cancellation and scope changes. That bridges native task evidence
@@ -132,3 +158,12 @@ becomes a supported deployment option.
 
 GitHub issue creation returned HTTP 410 because repository issues are disabled;
 AX44-1 remains tracked here. No repository setting was changed.
+
+Linux controls use the same source archive's unchanged serving/vendor files in
+`/data/scratch/ifn-pr44-audit-20261201`, isolated `BUILD_DIR=.build/axis-epoll`
+and `.build/axis-pollcomp`, matching `HOST_STATIC` paths, `CC=gcc`, the same
+ASan/UBSan flags above, and `make -j4 serving-http-check`. Set `BACKEND=pollcomp`
+only for the latter. Logs are `axis-epoll-linux.log`, `axis-pollcomp-linux.log`
+and `axis-pollcomp-linux-repro.log` in that external directory. No GPU or installed
+inference services were used. Mac readiness control additionally reran the FIN,
+ordinary allocation-fault and tool allocation-fault tests: 3/3 passed.
