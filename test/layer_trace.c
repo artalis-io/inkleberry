@@ -29,7 +29,7 @@ static int ifn_layer_write(ifn_session *s, int32_t batch, unsigned visit, const 
             if (integers) {
                 int32_t value;
                 memcpy(&value, host + i * 4, 4);
-                if (value < 0 || value >= 128)
+                if (value < 0 || value >= IFN_INKLING_EXPERTS)
                     return 1;
             } else {
                 float value;
