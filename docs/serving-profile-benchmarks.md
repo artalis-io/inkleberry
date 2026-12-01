@@ -114,7 +114,8 @@ qualifications rather than hide them behind a single tokens/s number.
 The runner's `analysis` section pairs all 42 native/HTTP usages, rejects missing or
 duplicate repetitions, and reports native timing/rate distributions, weighted
 candidate acceptance, lookup counts and deterministic-token observations. It also
-reports the limited automated quality checks separately from measurement success.
+retains the limited automated quality flags and exits nonzero if any fail. Passing
+these checks still requires reviewing prose/explanation and C semantics.
 `sample_cv` is sample standard deviation divided by the mean. Retained older
 receipts can be regraded with the pure `analyze(native_rows, http_requests, profile)`
 helper without rerunning inference; record the measurement and analysis revisions

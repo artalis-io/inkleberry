@@ -179,6 +179,7 @@ def campaign(a):
         report['latencies']={name:{k:summary([r[k] for r in report['requests'] if r['case']==name and not r['warmup']])
                             for k in ['ttft_seconds','elapsed_seconds']} for name in [*NAMES,'tool-call','tool-result']}
         report['analysis']=analyze(native,report['requests'],a.profile)
+        if not report['analysis']['quality_checks_passed']:raise ValueError('Automated output quality checks failed; measurements retained')
         report['passed']=True
     except BaseException as e:report['failure']=str(e);raise
     finally:
