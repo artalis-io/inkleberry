@@ -129,7 +129,7 @@ def code_check(text,image,directory):
           '--cap-drop=ALL','--security-opt=no-new-privileges','--pids-limit=64','--memory=256m','--cpus=1',
           '--user=65534:65534','--tmpfs=/tmp:rw,exec,nosuid,size=64m,mode=1777',
           '--mount',f'type=bind,src={directory},dst=/input,readonly',image,
-          'sh','-c','cc -std=c11 -O2 -Wall -Wextra -Werror -pedantic /input/answer.c /input/check.c -o /tmp/check && /tmp/check']
+          'sh','-c','cc -std=c11 -O2 -Wall -Wextra -Werror -pedantic /input/answer.c /input/check.c -lm -o /tmp/check && /tmp/check']
  try:
   result=subprocess.run(command,capture_output=True,text=True,timeout=30)
   (directory/'compiler.log').write_text(result.stdout+result.stderr)
