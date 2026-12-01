@@ -95,3 +95,7 @@ Real native cross-scope hit/miss and cancellation coverage also lives in the
 installed-ABI [worker lifetime suite](worker-lifetime-qualification.md). HTTP
 principal policy and native scope isolation are separate contracts; test both.
 Different devices/profiles require their own qualification before broader claims.
+
+The [RTX HTTP qualification report](validation/http-prefix-cache-2026-12-01.md)
+records exact native parity, real reuse, cancellation recovery, latency and
+resource measurements, including the remaining quality and coverage limits.
