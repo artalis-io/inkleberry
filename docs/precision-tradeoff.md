@@ -43,8 +43,9 @@ GEMM operands as before.
 
 Prefill duration is the existing synchronized prompt-progress phase, including
 its final forward/head work. Post-prefill decode rate is `(generated-1)/decode`.
-TTFT runs from request entry to the first token callback. End-to-end request
-latency includes stream processing; model loading and subsequent grading are
+TTFT runs from generation-API entry with already-tokenized input to the first
+token callback. Generation-call wall latency includes stream processing;
+tokenization, the caller's cache reset, model loading and subsequent grading are
 outside these timers. Inter-token latencies use callback timestamps after the
 first token, including EOS. Streaming/callback measurement overhead is identical
 across profiles; no server or network latency is measured.
@@ -63,6 +64,11 @@ idle UUID, and periodic compute-process checks reject foreign workloads without
 terminating them. No clocks, power limits, drivers or services are changed.
 Profiles run in fixed NVFP4 → FP8 → exact order; thermal/order effects are not
 counterbalanced. Retain telemetry and variability when interpreting differences.
+
+The primary controlled speed view is 8K retrieval, provided token outputs match
+and all relevant tasks pass. If they do not, report no controlled speed ratio
+rather than substituting a favourable case. VRAM reflects a fixed 65,536-token
+session capacity, not separately right-sized allocations for each prompt length.
 
 Quality and execution completeness are separate. A completed study may contain
 failed tasks. Failures retain diagnostic timings but receive no qualified decode
