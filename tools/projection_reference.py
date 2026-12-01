@@ -110,3 +110,15 @@ def decomposition(left,right):
                 represented_delta_rms=math.sqrt(math.fsum(v*v for v in represented)/len(actual)),
                 arithmetic_delta_rms=math.sqrt(math.fsum(v*v for v in rest)/len(actual)),
                 arithmetic_delta_relative_l2=math.sqrt(math.fsum(v*v for v in rest)/norm) if norm else None)
+
+
+def controls(rows):
+    if len(rows)!=4: raise ValueError('Four projection profiles required')
+    x=[r['hashes']['projection-1.x.f16'] for r in rows]
+    if len(set(x))!=1: raise ValueError('Profile inputs differ; cannot attribute delta to weights')
+    for left,right in [(0,1),(2,3)]:
+        names=['projection-1.'+s for s in ['json','source.bin','weights.f16','y.f32']]
+        if left==0: names.append('projection-1.scales.bin')
+        if any(rows[left]['hashes'][n]!=rows[right]['hashes'][n] for n in names):
+            raise ValueError('Initial projection unexpectedly depends on KV precision')
+    return dict(common_fp16_input_sha256=x[0],fixed_weight_kv_controls_byte_identical=True)

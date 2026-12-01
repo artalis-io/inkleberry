@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from projection_reference import analyse, bf16_row, nvfp4_row, scale, residual, decomposition
+from projection_reference import analyse, bf16_row, nvfp4_row, scale, residual, decomposition, controls
 
 class Projection(unittest.TestCase):
     def fixture(self,root,kind=2):
@@ -75,6 +75,15 @@ class Projection(unittest.TestCase):
             with self.assertRaises(ValueError):analyse(root,shape=(2,16))
             self.fixture(root);(root/'projection-1.y.f32').write_bytes(struct.pack('<2f',math.nan,17))
             with self.assertRaises(ValueError):analyse(root,shape=(2,16))
+
+    def test_weight_attribution_requires_identical_inputs_and_kv_controls(self):
+        import copy
+        names=['x.f16','json','source.bin','weights.f16','y.f32','scales.bin']
+        rows=[dict(hashes={'projection-1.'+n:'0'*64 for n in names}) for _ in range(4)]
+        self.assertTrue(controls(rows)['fixed_weight_kv_controls_byte_identical'])
+        for name in ['x.f16','weights.f16','y.f32']:
+            bad=copy.deepcopy(rows);bad[1]['hashes']['projection-1.'+name]='1'*64
+            with self.assertRaises(ValueError):controls(bad)
 
     def test_decomposition_keeps_arithmetic_separate(self):
         a=dict(observed=[3,5],reference=[2,4]);b=dict(observed=[1,1],reference=[1,1])

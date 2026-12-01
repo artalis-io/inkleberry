@@ -15,7 +15,7 @@ from process_tree import run
 from qualification_source import verify
 from qualify_head_replay import receipt
 from qualify_precision import MATRIX
-from projection_reference import analyse, decomposition
+from projection_reference import analyse, decomposition, controls
 ROOT = Path(__file__).resolve().parents[1]
 LAYER_STAGES = {k:(8 if k == 'router_ids' else STAGES[k]) for k in (
     'embedding','attention_input','qrgs','key_projection','attention_output_projection',
@@ -193,6 +193,7 @@ def campaign(a):
             report['comparisons'].append(dict(label=label,left=left,right=right,**result))
             print(json.dumps(dict(label=label,first_difference=result['first_difference'])),flush=True)
         if a.projection:
+            report['projection_controls']=controls(report['rows'])
             report['projection_decomposition']=[dict(label=label,**decomposition(projections[left],projections[right])) for left,right,label in [(0,3,'weights-fp8-kv'),(1,2,'weights-bf16-kv')]]
         for path,sha in identities.items():
             if digest(Path(path)) != sha: raise ValueError('Input changed')
