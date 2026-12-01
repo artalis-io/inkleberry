@@ -64,7 +64,9 @@ class Tradeoff(unittest.TestCase):
   self.assertTrue(all(r['decode_tps'] is None for r in result['cases']))
   self.assertEqual(result['cases'][0]['diagnostic_decode_tps']['p50'],2e9/30)
  def test_preparation_deterministic_frozen_and_no_overwrite(self):
-  def fake(counter,tokenizer,path):return 100+path.read_text().count('Archive weather record:')*13
+  def fake(counter,tokenizer,path):
+   self.assertLessEqual(path.stat().st_size,1024*1024)
+   return 100+path.read_text().count('Archive weather record:')*13
   def token_ids(command,**kwargs):return json.dumps([1]*fake(None,None,Path(command[2]))).encode()
   with tempfile.TemporaryDirectory() as tmp,patch('precision_tradeoff.count',side_effect=fake),patch('precision_tradeoff.subprocess.check_output',side_effect=token_ids):
    root=Path(tmp);one=prepare(None,None,root/'one');two=prepare(None,None,root/'two')

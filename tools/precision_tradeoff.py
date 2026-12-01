@@ -92,10 +92,14 @@ def prepare(counter,tokenizer,output):
  for kind in KINDS:
   for target in TARGETS:
    path=output/f'{kind}-{target}.txt'
-   def write(n):path.write_text(prompt(kind,n));return count(counter,tokenizer,path)
+   def write(n):
+    text=prompt(kind,n)
+    if len(text.encode())>1024*1024:raise ValueError('Prompt calibration exceeds counter input budget')
+    path.write_text(text);return count(counter,tokenizer,path)
    actual=write(0)
    if target:
-    low,high=0,target
+    low,high=0,1
+    while write(high)<target:high*=2
     while low<high:
      mid=(low+high)//2
      if write(mid)<target:low=mid+1
