@@ -38,6 +38,13 @@ class Counter(unittest.TestCase):
     def test_ordinary_mode_still_counts_user_chat(self):
         self.input.write_text('hello');result=self.invoke(False)
         self.assertEqual(result.returncode,0,result.stderr);self.assertGreater(int(result.stdout),0)
+    def test_export_ids_matches_plain_count_and_template_boundaries(self):
+        self.input.write_text('árvíz hello')
+        counted=self.invoke(False);self.assertEqual(counted.returncode,0)
+        result=subprocess.run([str(PROGRAM),str(self.tokenizer),str(self.input),'--ids'],capture_output=True,text=True,timeout=10)
+        self.assertEqual(result.returncode,0,result.stderr);ids=json.loads(result.stdout)
+        self.assertEqual(len(ids),int(counted.stdout));self.assertTrue(all(type(x) is int and x>=0 for x in ids))
+        self.assertEqual(ids[0],TAGS['message_system']);self.assertEqual(ids[-2:],[TAGS['message_model'],TAGS['content_text']])
     def test_invalid_json_and_excessive_tool_input_never_publish_a_count(self):
         for value in ['{bad-json','x'*65537]:
             self.input.write_text(value);result=self.invoke()
