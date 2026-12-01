@@ -27,30 +27,35 @@ class Mixed(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name)
         self.records=[];self.paths=[];cancelled=0;rejected=0
-        self.report=dict(seed=5090,repetitions=1,exit_status=0,episodes=[],samples=[{}],
+        prefix=getattr(self,'prefix_cache',False)
+        self.report=dict(seed=5090,repetitions=1,exit_status=0,episodes=[],prefix_cache=prefix,
+            seconds=60 if prefix else 0,measured_seconds=61,server_loads=1,
+            samples=[dict(rss_mib=100,vram_mib=200,descriptors=5,threads=3)],
             baselines={name:dict(content=name,usage=dict(prompt_tokens=32,completion_tokens=2)) for name in ['ALPHA','BETA']},
             checkpoints=[dict(rss_mib=100,vram_mib=200,descriptors=5,threads=3)]*2)
-        for entry in q.schedule(5090,1):
+        for entry in q.schedule(5090,1,prefix):
             e=dict(entry,before=metrics(cancelled,rejected),responses=[],cancelled=[]);action=entry['action']
-            cancelled+=2 if action=='queued_reset' else int(action in ('active_reset','decode_reset'))
+            cancelled+=2 if action=='queued_reset' else int(action in ('active_reset','decode_reset','prefix_reuse','slow_reader'))
             rejected+=int(action=='long_short');e['after']=metrics(cancelled,rejected)
-            for n in range(2 if action=='queued_reset' else int(action in ('active_reset','decode_reset'))):
+            for n in range(2 if action=='queued_reset' else int(action in ('active_reset','decode_reset','prefix_reuse','slow_reader'))):
                 folder=self.root/f'cancel-{len(self.records)}';folder.mkdir();identity='req-'+folder.name
                 (folder/'admission.json').write_text(json.dumps(dict(request_id=identity)))
                 queued=action=='queued_reset' and n==0
                 e['cancelled'].append(dict(trace=folder.name,queued=queued))
                 self.records.append(dict(event='finished',request_id=identity,cleanup_complete=True,native_called=not queued,outcome='disconnected'))
-            labels=(['long-tool' if action=='long_short' else 'tool-result'] if action in ('long_short','tool_short') else [])+['queued-short','recovery']
+            labels=(['cache-cold','cache-warm','cache-changed','cache-replay','recovery'] if action=='prefix_reuse' else
+                (['long-tool' if action=='long_short' else 'tool-result'] if action in ('long_short','tool_short') else [])+['queued-short','recovery'])
+            if action=='slow_reader':e['reader_pause_seconds']=2.01
             for label in labels:
                 folder=self.root/f'request-{len(self.paths)}';folder.mkdir();self.paths.append(folder)
-                tokens=32768 if label=='long-tool' else 16384 if label=='tool-result' else 32
+                tokens=32768 if label=='long-tool' or label.startswith('cache-') else 16384 if label=='tool-result' else 32
                 request=dict(_fixture_tokens=tokens,stream=False)
                 (folder/'request.json').write_text(json.dumps(request))
                 message=dict(role='assistant',content='ALPHA' if label=='queued-short' else 'BETA' if label=='recovery' else 'cobalt-river-4371')
                 finish='stop'
-                if label=='long-tool':
+                if label=='long-tool' or label.startswith('cache-'):
                     message=dict(role='assistant',content=None,tool_calls=[dict(id='call-1',type='function',
-                        function=dict(name='lookup_record',arguments='{"id":"ORDER-A-935"}'))]);finish='tool_calls'
+                        function=dict(name='lookup_record',arguments=json.dumps(dict(id='ORDER-B-935' if label=='cache-changed' else 'ORDER-A-935'))))]);finish='tool_calls'
                 usage=dict(prompt_tokens=tokens,completion_tokens=2)
                 (folder/'response.txt').write_text(json.dumps(dict(id=folder.name,choices=[dict(message=message,finish_reason=finish)],usage=usage)))
                 identity='req-'+folder.name
@@ -59,8 +64,23 @@ class Mixed(unittest.TestCase):
                 self.records.append(dict(event='finished',request_id=identity,cleanup_complete=True,native_called=True,
                     outcome='completed',response_complete=True,input_tokens=tokens,output_tokens=2,
                     native_status=0,close_status=0,queue_ns=1000000,first_output_ns=2000000))
-                e['responses'].append(dict(trace=folder.name,label=label,expected={'answer':'fabricated-credit-is-ignored'}))
+                item=dict(trace=folder.name,label=label,expected={'answer':'fabricated-credit-is-ignored'})
+                if label.startswith('cache-'):
+                    before=metrics();after=metrics()
+                    before.update(ifn_serving_prefix_reused_tokens_total=0,ifn_serving_prefix_reuse_requests_total=0)
+                    after.update(ifn_serving_prefix_cache_enabled=1,ifn_serving_prefix_reused_tokens_total=0 if label=='cache-cold' else 32768,
+                        ifn_serving_prefix_reuse_requests_total=0 if label=='cache-cold' else 1)
+                    after['ifn_serving_jobs_admitted_total']=after['ifn_serving_jobs_retired_total']=1
+                    after['ifn_serving_jobs_total{outcome="ok"}']=1
+                    item.update(cache_before=before,cache_after=after)
+                e['responses'].append(item)
             self.report['episodes'].append(e)
+        if prefix:
+            total=sum(len(e['responses'])+len(e['cancelled']) for e in self.report['episodes'])+3
+            self.report['final_metrics']=metrics(cancelled,rejected)
+            self.report['final_metrics'].update(ifn_serving_jobs_admitted_total=total,ifn_serving_jobs_retired_total=total)
+            self.report['final_metrics']['ifn_serving_jobs_total{outcome="ok"}']=total-cancelled
+            for i in range(3):self.records.append(dict(event='finished',request_id='baseline-'+str(i),cleanup_complete=True))
         self.write_records()
     def tearDown(self):self.temp.cleanup()
     def write_records(self):
@@ -170,6 +190,47 @@ class Mixed(unittest.TestCase):
             with self.assertRaises(ValueError):self.grade(report)
         report=copy.deepcopy(self.report);report['repetitions']=2
         with self.assertRaises(ValueError):self.grade(report)
+
+
+class Endurance(unittest.TestCase):
+    prefix_cache=True
+    setUp=Mixed.setUp
+    tearDown=Mixed.tearDown
+    grade=Mixed.grade
+    write_records=Mixed.write_records
+
+    def test_complete_prefix_and_slow_reader_receipts(self):
+        result=self.grade();self.assertTrue(result['passed'])
+        self.assertEqual(result['measured_actions']['prefix_reuse'],1)
+        self.assertEqual(result['measured_actions']['slow_reader'],1)
+
+    def test_short_duration_restart_missing_cache_and_reader_pause_rejected(self):
+        for mutate in [lambda r:r.update(measured_seconds=59),lambda r:r.update(server_loads=2),
+            lambda r:r['samples'][0].update(rss_mib=float('nan')),
+            lambda r:next(e for e in r['episodes'] if e['action']=='slow_reader').update(reader_pause_seconds=0),
+            lambda r:r['final_metrics'].update(ifn_serving_jobs_retired_total=0)]:
+            report=copy.deepcopy(self.report);mutate(report)
+            with self.assertRaises((ValueError,KeyError)):self.grade(report)
+        for label in ('cache-cold','cache-warm','cache-changed','cache-replay'):
+            report=copy.deepcopy(self.report)
+            item=next(i for e in report['episodes'] for i in e['responses'] if i['label']==label)
+            item['cache_after']['ifn_serving_prefix_reused_tokens_total']=1 if label=='cache-cold' else 0
+            with self.assertRaises(ValueError):self.grade(report)
+
+    def test_changed_suffix_must_return_its_own_record(self):
+        item=next(i for e in self.report['episodes'] for i in e['responses'] if i['label']=='cache-changed')
+        p=self.root/item['trace']/'response.txt';v=json.loads(p.read_text())
+        v['choices'][0]['message']['tool_calls'][0]['function']['arguments']='{"id":"ORDER-A-935"}'
+        p.write_text(json.dumps(v))
+        with self.assertRaises(ValueError):self.grade()
+
+    def test_incremental_log_partial_lines_and_truncation(self):
+        path=self.root/'incremental.log';v=dict(type='request',event='admitted',request_id='one')
+        path.write_text(json.dumps(v)+'\n'+json.dumps(v)[:20]);log=q.AdmissionLog(path)
+        self.assertEqual(log.read(),[v]);self.assertEqual(log.read(),[])
+        with path.open('a') as f:f.write(json.dumps(v)[20:]+'\n')
+        self.assertEqual(log.read(),[v]);path.write_text('')
+        with self.assertRaises(ValueError):log.read()
 
 
 if __name__=='__main__':unittest.main()

@@ -930,3 +930,8 @@ check: heldout-http-qualification-check
 prefix-http-qualification-check:
 	$(PYTHON) test/prefix_http_qualification.py
 check: prefix-http-qualification-check
+
+.PHONY: service-recovery-qualification-check
+service-recovery-qualification-check:
+	$(PYTHON) test/service_qualification.py
+check: service-recovery-qualification-check

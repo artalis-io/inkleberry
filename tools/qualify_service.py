@@ -40,13 +40,13 @@ def reseal(path):
         '  '+line.split('  ',1)[1]+'\n' for line in lines))
 
 
-def request(port, key, chat=False):
+def request(port, key, chat=False, path=None):
     c=http.client.HTTPConnection('127.0.0.1',port,timeout=45)
     try:
         body=None if not chat else json.dumps(dict(model='inkling-mini',
             messages=[dict(role='user',content='What is 2 + 2? Answer briefly.')],
             max_tokens=32,temperature=0))
-        c.request('POST' if chat else 'GET', '/v1/chat/completions' if chat else '/health/ready',
+        c.request('POST' if chat else 'GET', path or ('/v1/chat/completions' if chat else '/health/ready'),
                   body, {'Authorization':'Bearer '+key,'Content-Type':'application/json'})
         r=c.getresponse();data=r.read()
         if r.status!=200: raise RuntimeError('Unexpected HTTP status: '+str(r.status))
@@ -54,7 +54,22 @@ def request(port, key, chat=False):
             result=json.loads(data)
             if not result.get('choices'):raise RuntimeError('Missing generation')
             return hashlib.sha256(json.dumps(result['choices'][0]['message'],sort_keys=True).encode()).hexdigest()
+        return data
     finally:c.close()
+
+
+def validate_report(report):
+    expected=['initial','crash-restart','bad-checksum-refused','failed-start-rollback','upgrade','rollback','clean-stop-start']
+    if not report.get('passed') or not report.get('cleanup_worker_stopped') or [e['step'] for e in report['events']]!=expected:
+        raise ValueError('Incomplete service recovery receipt')
+    initial,restarted=report['events'][:2]
+    if initial['MainPID']==restarted['MainPID'] or int(restarted['NRestarts'])<1 or not restarted.get('http_unready_observed'):
+        raise ValueError('Crash/restart readiness transition not established')
+    for event in report['events']:
+        if 'MainPID' in event and (event['ActiveState']!='active' or int(event['MainPID'])<=0):
+            raise ValueError('Unhealthy serving event')
+    if len(report.get('probe_sha256',''))!=64:raise ValueError('Missing deterministic recovery probe')
+    return True
 
 
 def main():
@@ -66,8 +81,11 @@ def main():
     p.add_argument('--weights-sha256',required=True)
     p.add_argument('--gpu',required=True)
     p.add_argument('--output',required=True,type=Path)
+    p.add_argument('--prefix-cache',action='store_true')
+    p.add_argument('--host-budget-mib',type=int,default=2048)
     a=p.parse_args()
     if sys.platform!='linux':p.error('Linux required')
+    if not 1<=a.host_budget_mib<=1048576:p.error('Invalid host budget')
     if os.environ.get('INKLEBERRY_TEST_GPU_UUID')!=a.gpu or os.environ.get('CUDA_VISIBLE_DEVICES')!=a.gpu:
         p.error('Run through the explicitly approved idle-GPU guard')
     release=a.release.resolve(strict=True);model=a.model.resolve(strict=True)
@@ -84,7 +102,7 @@ def main():
     report=dict(passed=False,instance=name,gpu=a.gpu,events=events,
                 release_sums_sha256=a.sums_sha256,
                 source=json.loads((release/'SERVING.json').read_text()),
-                reboot_executed=False)
+                reboot_executed=False,prefix_cache=a.prefix_cache,host_budget_mib=a.host_budget_mib)
     if any(x.exists() or x.is_symlink() for x in (base,env,keyfile,fragment)):
         raise RuntimeError('Isolation path conflict')
     with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
@@ -104,13 +122,20 @@ def main():
         if expected_probe is None:expected_probe=observed
         if observed!=expected_probe:raise RuntimeError('Post-recovery deterministic probe changed')
         report['probe_sha256']=observed
+        if a.prefix_cache:
+            from qualify_http import metrics
+            if metrics(request(port,key,path='/metrics').decode())['ifn_serving_prefix_cache_enabled']!=1:
+                raise RuntimeError('Recovered service lost cache configuration')
     def ready(previous=None):
-        end=time.monotonic()+330
+        started=time.monotonic();end=started+330;saw_unready=False
         while time.monotonic()<end:
             v=state()
-            if v['ActiveState']=='active' and v['MainPID']!='0' and v['MainPID']!=previous:
-                try:request(port,key);return v
-                except (OSError,RuntimeError):pass
+            available=True
+            try:request(port,key)
+            except (OSError,RuntimeError):available=False;saw_unready=True
+            if available and v['ActiveState']=='active' and v['MainPID']!='0' and v['MainPID']!=previous:
+                if previous and not saw_unready:raise RuntimeError('Missing HTTP readiness interruption')
+                return dict(v,http_unready_observed=saw_unready,recovery_seconds=time.monotonic()-started)
             time.sleep(.5)
         raise RuntimeError('Readiness timed out')
     try:
@@ -125,6 +150,7 @@ def main():
         values=dict(INKLEBERRY_SERVE_MODEL=str(model),INKLEBERRY_SERVE_PROFILE='ar',
             INKLEBERRY_SERVE_PORT=str(port),CUDA_VISIBLE_DEVICES=a.gpu,
             INKLEBERRY_TOKENIZER_SHA256=a.tokenizer_sha256,INKLEBERRY_WEIGHTS_SHA256=a.weights_sha256)
+        if a.prefix_cache:values.update(INKLEBERRY_SERVE_PREFIX_CACHE='1',INKLEBERRY_SERVE_HOST_BUDGET_MIB=str(a.host_budget_mib))
         if os.environ.get('LD_LIBRARY_PATH'):values['LD_LIBRARY_PATH']=os.environ['LD_LIBRARY_PATH']
         if any(any(ch in v for ch in '\n\r"\\%') for v in values.values()):
             raise RuntimeError('Unsupported EnvironmentFile value; use a simple isolated path')
@@ -150,7 +176,7 @@ def main():
         activate(first);probe();events.append(dict(step='rollback',**ready()))
         ctl('stop',unit)
         if state()['MainPID']!='0':raise RuntimeError('Clean stop left worker')
-        ctl('start',unit);probe();events.append(dict(step='clean-stop-start',**ready()))
+        ctl('start',unit);v=ready();probe();events.append(dict(step='clean-stop-start',**v))
         report['passed']=True
     finally:
         # Unit name is unique and created by this invocation. Never stop another instance.
@@ -168,6 +194,7 @@ def main():
         # its bounded retry and operator inspection, rather than hiding the worker.
         a.output.parent.mkdir(parents=True,exist_ok=True)
         a.output.write_text(json.dumps(report,indent=2)+'\n')
+    validate_report(report)
     print(json.dumps(dict(passed=report['passed'],report=str(a.output))))
     if not report['passed']:raise RuntimeError('Service qualification/cleanup failed')
 
