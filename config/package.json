@@ -890,7 +890,12 @@
     "test/heldout_http_qualification.py",
     "docs/heldout-http-qualification.md",
     "docs/validation/heldout-http-2026-12-01.json",
-    "docs/validation/heldout-http-2026-12-01.md"
+    "docs/validation/heldout-http-2026-12-01.md",
+    "tools/qualify_prefix_http.py",
+    "test/prefix_http_qualification.py",
+    "docs/http-prefix-cache.md",
+    "docs/validation/http-prefix-cache-2026-12-01.json",
+    "docs/validation/http-prefix-cache-2026-12-01.md"
   ],
   "public_headers": [
     "include/ifn.h",

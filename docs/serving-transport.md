@@ -110,7 +110,8 @@ callback. With no key configured, only anonymous loopback access is allowed;
 unexpected credentials are rejected. Deployments must separately provide TLS,
 credential rotation and per-user verified principal mapping before external use.
 The built-in single credential is not multi-tenant authentication. Prefix reuse
-is disabled: the protocol rejects request defaults with a nonempty cache scope.
+is off by default. The opt-in [prefix policy](http-prefix-cache.md) derives scopes
+from verified principals; client/default cache scopes remain forbidden.
 
 The OpenAI-compatible text subset accepts string messages with system, developer,
 user and assistant roles, optional names, temperature, top-p, uint64 seed, string

@@ -8,7 +8,7 @@
 typedef struct {
     const char *model, *provider, *profile, *key, *build_id;
     char credential[257];
-    uint32_t tools, context_tokens;
+    uint32_t tools, context_tokens, prefix_cache, host_budget_mib;
     uint32_t port, connections, retained, queued, per_principal;
     uint32_t queue_ms, deadline_ms, stall_ms, shutdown_ms;
     uint64_t watchdog_ns, notified_at;

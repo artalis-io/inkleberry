@@ -925,3 +925,8 @@ check: $(BUILD_DIR)/layer-trace.o
 heldout-http-qualification-check:
 	$(PYTHON) test/heldout_http_qualification.py
 check: heldout-http-qualification-check
+
+.PHONY: prefix-http-qualification-check
+prefix-http-qualification-check:
+	$(PYTHON) test/prefix_http_qualification.py
+check: prefix-http-qualification-check

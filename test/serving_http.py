@@ -24,7 +24,10 @@ def chat(content='hello', **options):
 
 class Http(unittest.TestCase):
     def setUp(self):
-        self.server = subprocess.Popen([PROGRAM], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.start()
+
+    def start(self, **environment):
+        self.server = subprocess.Popen([PROGRAM], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=dict(os.environ, **environment))
         self.assertTrue(select.select([self.server.stdout], [], [], 10)[0], 'No listen event')
         line = self.server.stdout.readline()
         self.assertTrue(line.strip().isdigit(), line)
@@ -73,6 +76,42 @@ class Http(unittest.TestCase):
                 return values
             time.sleep(.005)
         self.fail('Jobs did not retire: ' + repr(values))
+
+    def test_prefix_reuse_uses_verified_principals_and_rejects_client_scopes(self):
+        self.stop();self.start(IFN_HTTP_TEST_PREFIX_CACHE='1')
+        def snapshot():
+            status,_,data=self.request(path='/metrics',headers={'Authorization':'Bearer test-key'})
+            self.assertEqual(status,200)
+            return {line.rsplit(' ',1)[0]:float(line.rsplit(' ',1)[1]) for line in data.decode().splitlines() if line and not line.startswith('#')}
+        def idle():
+            deadline=time.monotonic()+3
+            while time.monotonic()<deadline:
+                m=snapshot()
+                if not m['ifn_serving_retained_jobs'] and not m['ifn_http_retained_responses']:return m
+                time.sleep(.005)
+            self.fail('Prefix job failed to retire')
+        self.assertEqual(self.request(chat())[0],401)
+        self.assertEqual(snapshot()['ifn_serving_prefix_cache_enabled'],1)
+        total=0
+        for key,hit in [('test-key',False),('test-key',True),('other-key',False),('other-key',True),('test-key',False)]:
+            status,_,_=self.request(chat(),headers={'Authorization':'Bearer '+key,'X-Cache-Scope':'other'})
+            self.assertEqual(status,200);total+=4 if hit else 0
+            self.assertEqual(idle()['ifn_serving_prefix_reused_tokens_total'],total)
+        self.assertEqual(self.request(chat(cache_scope='other'),headers={'Authorization':'Bearer test-key'})[0],400)
+        self.assertEqual(idle()['ifn_serving_prefix_reused_tokens_total'],total)
+        for _ in range(5):self.assertEqual(self.server.stdout.readline().strip(),'RUN')
+        client=socket.create_connection(('127.0.0.1',self.port),timeout=5)
+        data=json.dumps(chat('delay:1500',stream=True)).encode()
+        client.sendall(f'POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer test-key\r\nContent-Type: application/json\r\nContent-Length: {len(data)}\r\n\r\n'.encode()+data)
+        self.assertTrue(select.select([self.server.stdout],[],[],5)[0])
+        self.assertEqual(self.server.stdout.readline().strip(),'RUN')
+        self.assertEqual(snapshot()['ifn_serving_active_jobs'],1)
+        client.setsockopt(socket.SOL_SOCKET,socket.SO_LINGER,struct.pack('ii',1,0));client.close()
+        idle();before=snapshot()['ifn_serving_prefix_reused_tokens_total']
+        self.assertEqual(self.request(chat(),headers={'Authorization':'Bearer test-key'})[0],200)
+        self.assertEqual(idle()['ifn_serving_prefix_reused_tokens_total'],before)
+        self.assertEqual(self.request(chat(),headers={'Authorization':'Bearer test-key'})[0],200)
+        self.assertEqual(idle()['ifn_serving_prefix_reused_tokens_total'],before+4)
 
     def test_request_observations_correlate_success_errors_and_exclude_payloads(self):
         expected={}

@@ -132,10 +132,11 @@ static int ifn_serve_option_key(ifn_serve_options *o) {
 }
 
 int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
-    static const char *const names[] = {"CONTEXT_TOKENS", "TOOLS",       "MODEL",       "PROFILE",
-                                        "PORT",           "CONNECTIONS", "RETAINED",    "QUEUED",
-                                        "PER_PRINCIPAL",  "QUEUE_MS",    "DEADLINE_MS", "STALL_MS",
-                                        "SHUTDOWN_MS",    "BUILD_ID",    NULL};
+    static const char *const names[] = {
+        "CONTEXT_TOKENS",  "TOOLS",    "MODEL",       "PROFILE",       "PORT",
+        "CONNECTIONS",     "RETAINED", "QUEUED",      "PER_PRINCIPAL", "QUEUE_MS",
+        "DEADLINE_MS",     "STALL_MS", "SHUTDOWN_MS", "BUILD_ID",      "PREFIX_CACHE",
+        "HOST_BUDGET_MIB", NULL};
     const char prefix[] = "INKLEBERRY_SERVE_";
     for (char **entry = environ; *entry; entry++) {
         if (strncmp(*entry, prefix, sizeof prefix - 1))
@@ -164,6 +165,12 @@ int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
     if (tools && strcmp(tools, "0") && strcmp(tools, "1"))
         return ifn_serve_option_error("INKLEBERRY_SERVE_TOOLS");
     o->tools = tools && !strcmp(tools, "1");
+    const char *cache = getenv("INKLEBERRY_SERVE_PREFIX_CACHE");
+    if (cache && strcmp(cache, "0") && strcmp(cache, "1"))
+        return ifn_serve_option_error("INKLEBERRY_SERVE_PREFIX_CACHE");
+    o->prefix_cache = cache && !strcmp(cache, "1");
+    if (ifn_serve_option_number("INKLEBERRY_SERVE_HOST_BUDGET_MIB", &o->host_budget_mib, 1048576))
+        return -1;
     o->model = getenv("INKLEBERRY_SERVE_MODEL");
     o->provider = provider;
     const char *profile = getenv("INKLEBERRY_SERVE_PROFILE");
@@ -206,6 +213,8 @@ int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
         return -1;
     if (o->queued > o->retained || o->per_principal > o->retained || o->queue_ms > o->deadline_ms)
         return ifn_serve_option_error("capacity/deadline relationship");
+    if (o->prefix_cache && (!o->key || !o->host_budget_mib))
+        return ifn_serve_option_error("prefix cache requires credentials and HOST_BUDGET_MIB");
     const char *watchdog = getenv("WATCHDOG_USEC");
     if (watchdog) {
         uint32_t usec = 0;

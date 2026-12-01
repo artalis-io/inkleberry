@@ -59,7 +59,7 @@ reasons and token usage. Ordinary failures are fatal; errors are not retried unt
 something passes. Injected disruptions must retire within a bounded wait before
 an ordinary recovery probe is submitted. No worker/session restart is accepted.
 
-Prefix reuse remains disabled. This tests request isolation and recovery, not
+This baseline qualification explicitly disables prefix reuse. This tests request isolation and recovery, not
 cache-hit or authenticated cache-scope correctness. A before-headers disconnect
 does not prove which CUDA phase was interrupted; deterministic CPU barriers cover
 native-entry cancellation separately. Do not infer long-context quality here.
@@ -128,3 +128,6 @@ RSS and Linux `MemTotal`/`MemAvailable` are recorded separately. At least 8 GiB
 of system-memory headroom must remain. These system counters cannot attribute
 GPU allocations or establish a per-device VRAM-growth bound. Other devices with
 unavailable memory still fail closed; the idle-compute guard is unchanged.
+
+Opt-in cache counters, configuration and separate native qualification are
+documented in [HTTP prefix reuse](http-prefix-cache.md).

@@ -159,7 +159,7 @@ def server_launch(a,key):
     with socket.socket() as reservation:
         reservation.bind(('127.0.0.1',0));port=reservation.getsockname()[1]
     env=dict(os.environ,INKLEBERRY_SERVE_MODEL=str(a.model),INKLEBERRY_SERVE_PROFILE=a.profile,
-             INKLEBERRY_API_KEY_FILE=str(key_file),INKLEBERRY_SERVE_TOOLS='1',
+             INKLEBERRY_API_KEY_FILE=str(key_file),INKLEBERRY_SERVE_TOOLS='1',INKLEBERRY_SERVE_PREFIX_CACHE='0',
              INKLEBERRY_SERVE_CONTEXT_TOKENS='65536',INKLEBERRY_SERVE_PORT=str(port))
     env.pop('INKLEBERRY_API_KEY',None)
     return [str(server),'--serve'],env

@@ -68,7 +68,9 @@ typedef struct {
     void (*dispatch)(void *);
     void *worker_context;
     /* Optional credential policy writes a verified principal (1..64 bytes).
-     * No credentials configured means one anonymous loopback principal. */
+     * No credentials configured means one anonymous loopback principal.
+     * prefix_cache requires this policy and nonempty verified credentials;
+     * principals define trust domains, not arbitrary client-supplied cache keys. */
     int (*authorize)(void *, ifn_infer_bytes, char *, size_t, size_t *);
     void *authorization_context;
     void (*listening)(void *, uint16_t); /* context = worker_context */
