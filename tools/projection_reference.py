@@ -39,7 +39,7 @@ def bf16_row(source):
 
 
 def exact(path,size):
-    data = path.read_bytes()
+    with path.open('rb') as f: data = f.read(size+1)
     if len(data) != size: raise ValueError('Invalid operand size: '+path.name)
     return data
 

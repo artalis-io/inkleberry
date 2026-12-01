@@ -102,6 +102,8 @@ remain under investigation. [RTX precision controls](docs/validation/rtx-precisi
 localize the code discrepancy to the weight/execution profile; its kernel-level
 cause remains unproven. [Aligned layer traces](docs/validation/rtx-layer-traces-2026-12-01.md)
 locate the first observed difference at the initial Q/R/G/S projection.
+The [prepared-operand reference](docs/validation/rtx-projection-reference-2026-12-01.md)
+finds its arithmetic residual small relative to the represented-weight delta.
 
 ### Earlier short-completion measurements
 
