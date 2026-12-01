@@ -20,7 +20,8 @@ typedef struct {
     int32_t tokens[IFN_PHASE_OUTPUT];
     size_t bytes, count;
     uint64_t first;
-    unsigned invalid;
+    unsigned invalid, timed_tokens;
+    uint64_t token_times[IFN_PHASE_OUTPUT];
 } ifn_phase_clock;
 
 static int ifn_phase_text(void *context, uint32_t channel, const char *text, size_t bytes) {
@@ -36,12 +37,15 @@ static int ifn_phase_text(void *context, uint32_t channel, const char *text, siz
 
 static int ifn_phase_token(void *context, int32_t token) {
     ifn_phase_clock *c = context;
+    uint64_t now = c->timed_tokens || !c->first ? ifn_host_now_ns() : 0;
     if (!c->first)
-        c->first = ifn_host_now_ns();
+        c->first = now;
     if (c->count == IFN_PHASE_OUTPUT) {
         c->invalid = 1;
         return 0;
     }
+    if (c->timed_tokens)
+        c->token_times[c->count] = now;
     c->tokens[c->count++] = token;
     if (ifn_stream_push_token(c->stream, token)) {
         c->invalid = 1;
@@ -90,7 +94,9 @@ static void ifn_phase_json(const char *text, size_t bytes) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 4 || strlen(argv[1]) > 1700 || strlen(argv[3]) > 1700)
+    int tradeoff = argc == 6;
+    if ((argc != 4 && argc != 6) || strlen(argv[1]) > 1700 || strlen(argv[3]) > 1700 ||
+        (tradeoff && (strcmp(argv[2], "ar") || strcmp(argv[5], "tradeoff"))))
         return 2;
     unsigned profile;
     if (!strcmp(argv[2], "ar"))
@@ -101,6 +107,15 @@ int main(int argc, char **argv) {
         profile = 2;
     else
         return 2;
+    ifn_weight_mode mode = IFN_WEIGHT_NVFP4;
+    if (tradeoff) {
+        if (!strcmp(argv[4], "exact"))
+            mode = IFN_WEIGHT_EXACT;
+        else if (!strcmp(argv[4], "fp8"))
+            mode = IFN_WEIGHT_FP8;
+        else if (strcmp(argv[4], "nvfp4"))
+            return 2;
+    }
     ifn_status status = IFN_OK;
     ifn_tokenizer *t = NULL;
     ifn_tokenizer_scratch *scratch = NULL;
@@ -130,18 +145,27 @@ int main(int argc, char **argv) {
     IFN_PHASE_TRY(ifn_inkling_checkpoint_open(path, profile ? mtp : NULL, NULL, &checkpoint));
     ifn_weight_config wc = IFN_WEIGHT_CONFIG_INIT;
     wc.with_mtp = profile != 0;
+    wc.mode = mode;
     IFN_PHASE_TRY(ifn_gpu_weights_create(&wc, NULL, &weights));
     IFN_PHASE_TRY(ifn_gpu_weights_load(weights, checkpoint));
     ifn_inkling_checkpoint_close(checkpoint);
     checkpoint = NULL;
     ifn_session_config sc = IFN_SESSION_CONFIG_INIT;
     sc.context_tokens = 65536;
+    sc.kv_format = IFN_KV_FP8;
+    sc.use_graphs = 1;
     IFN_PHASE_TRY(ifn_session_create(weights, &sc, NULL, &session));
     ifn_stream_options so = IFN_STREAM_OPTIONS_INIT;
     IFN_PHASE_TRY(ifn_stream_create(t, &so, NULL, ifn_phase_text, &clock, &stream));
-    const char *kinds[] = {"copy", "code", "prose"};
+    if (tradeoff) {
+        printf("{\"revision\":\"tradeoff-ready-v1\",\"weight_mode\":%u}\n", mode);
+        fflush(stdout);
+    }
+    const char *original[] = {"copy", "code", "prose"};
+    const char *heldout[] = {"json", "copy", "code", "prose"};
+    const char **kinds = tradeoff ? heldout : original;
     const unsigned targets[] = {0, 8192, 32768};
-    for (unsigned kind = 0; kind < 3; kind++) {
+    for (unsigned kind = 0; kind < (tradeoff ? 4u : 3u); kind++) {
         for (unsigned target = 0; target < 3; target++) {
             snprintf(path, sizeof path, "%s/%s-%u.txt", argv[3], kinds[kind], targets[target]);
             FILE *input = fopen(path, "rb");
@@ -179,6 +203,7 @@ int main(int argc, char **argv) {
                 memset(&clock, 0, sizeof clock);
                 clock.stream = stream;
                 clock.text = content;
+                clock.timed_tokens = (unsigned)tradeoff;
                 clock.phase.expected = count;
                 IFN_PHASE_TRY(ifn_stream_reset(stream, ifn_phase_text, &clock));
                 ifn_decode_stats stats = {0};
@@ -201,19 +226,39 @@ int main(int argc, char **argv) {
                 char output_hash[65];
                 ifn_phase_hash(clock.tokens, clock.count, output_hash);
                 printf(
-                    "{\"revision\":\"phase-v1\",\"kind\":\"%s\",\"target\":%u,\"profile\":\"%s\","
+                    "{\"revision\":\"%s\",\"kind\":\"%s\",\"target\":%u,\"profile\":\"%s\","
                     "\"run\":%u,\"warmup\":%s,\"prompt_tokens\":%zu,\"generated_tokens\":%zu,"
                     "\"input_sha256\":\"%s\",\"output_sha256\":\"%s\",\"setup_ns\":%" PRIu64 ","
                     "\"prefill_ns\":%" PRIu64 ",\"decode_ns\":%" PRIu64 ",\"total_ns\":%" PRIu64 ","
                     "\"first_token_ns\":%" PRIu64 ",\"finish\":%u,\"replacements\":%" PRIu64 ","
                     "\"drafts\":%u,\"accepted\":%u,\"steps\":%u,\"lookup_steps\":%u,\"content\":",
-                    kinds[kind], targets[target], argv[2], repetition,
-                    repetition ? "false" : "true", count, clock.count, input_hash, output_hash,
-                    clock.phase.start - begin, clock.phase.end - clock.phase.start,
-                    end - clock.phase.end, end - begin, clock.first - begin,
-                    stats.generation.finish_reason, info.utf8_replacements, stats.total_drafts,
-                    stats.accepted_drafts, stats.speculative_steps, detail.lookup_steps);
+                    tradeoff ? "precision-tradeoff-v1" : "phase-v1", kinds[kind], targets[target],
+                    argv[2], repetition, repetition ? "false" : "true", count, clock.count,
+                    input_hash, output_hash, clock.phase.start - begin,
+                    clock.phase.end - clock.phase.start, end - clock.phase.end, end - begin,
+                    clock.first - begin, stats.generation.finish_reason, info.utf8_replacements,
+                    stats.total_drafts, stats.accepted_drafts, stats.speculative_steps,
+                    detail.lookup_steps);
                 ifn_phase_json(content, clock.bytes);
+                if (tradeoff) {
+                    unsigned char sum[32];
+                    char content_hash[65];
+                    if (!ifn_sha256_hash(content, clock.bytes, sum)) {
+                        status = IFN_INVALID_ARGUMENT;
+                        goto done;
+                    }
+                    ifn_sha256_hex(sum, content_hash);
+                    printf(",\"weight_mode\":%u,\"kv_format\":%u,\"graphs\":true,"
+                           "\"content_sha256\":\"%s\",\"tokens\":[",
+                           mode, sc.kv_format, content_hash);
+                    for (size_t i = 0; i < clock.count; i++)
+                        printf("%s%d", i ? "," : "", clock.tokens[i]);
+                    printf("],\"itl_ns\":[");
+                    for (size_t i = 1; i < clock.count; i++)
+                        printf("%s%" PRIu64, i > 1 ? "," : "",
+                               clock.token_times[i] - clock.token_times[i - 1]);
+                    printf("]");
+                }
                 puts("}");
                 fflush(stdout);
             }

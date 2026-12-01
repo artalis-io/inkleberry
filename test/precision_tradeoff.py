@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+import copy
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
+from precision_tradeoff import validate,quality,grade,prompt,prepare,COPY,NEEDLES,JSON_EXPECTED,KINDS,TARGETS,terminal_sample_error
+from compare_phase_reference import ids_hash
+
+class Tradeoff(unittest.TestCase):
+ def manifest(self):return dict(revision='precision-tradeoff-v1',cases=[dict(kind=k,target=t,prompt_tokens=t or 100,input_sha256=hashlib.sha256(f'{k}/{t}'.encode()).hexdigest()) for k in KINDS for t in TARGETS])
+ def rows(self):
+  rows=[]
+  for case in self.manifest()['cases']:
+   for r in range(6):
+    rows.append(dict(**{k:case[k] for k in ['kind','target','prompt_tokens','input_sha256']},run=r,warmup=r==0,
+      revision='precision-tradeoff-v1',profile='ar',weight_mode=2,kv_format=1,graphs=True,generated_tokens=3,
+      tokens=[1,2,200006],output_sha256=ids_hash([1,2,200006]),content='test',content_sha256=hashlib.sha256(b'test').hexdigest(),
+      setup_ns=10,prefill_ns=20,decode_ns=30,total_ns=60,first_token_ns=31,itl_ns=[3,4],finish=1,replacements=0,drafts=0,accepted=0,steps=0,lookup_steps=0))
+  return rows
+ def test_terminal_telemetry_race_requires_complete_success(self):
+  from unittest.mock import Mock
+  import subprocess
+  process=Mock();process.wait.return_value=0
+  self.assertTrue(terminal_sample_error(KeyError('VmRSS'),72,process))
+  for error,n in [(KeyError('VmRSS'),71),(KeyError('other'),72),(RuntimeError('GPU'),72)]:self.assertFalse(terminal_sample_error(error,n,process))
+  process.wait.return_value=1;self.assertFalse(terminal_sample_error(KeyError('VmRSS'),72,process))
+  process.wait.side_effect=subprocess.TimeoutExpired('native',5);self.assertFalse(terminal_sample_error(KeyError('VmRSS'),72,process))
+ def test_valid_complete_matrix(self):validate(self.rows(),self.manifest(),'nvfp4')
+ def test_no_missing_or_duplicate_repetitions(self):
+  for rows in [self.rows()[:-1],self.rows()[:-1]+[self.rows()[0]]]:
+   with self.assertRaises(ValueError):validate(rows,self.manifest(),'nvfp4')
+ def test_configuration_identity_and_accounting_fail_closed(self):
+  for key,value in [('weight_mode',1),('kv_format',0),('graphs',False),('warmup',1),('generated_tokens',True),('input_sha256','bad'),('tokens',[2,1,200006]),('content','changed'),('accepted',1),('total_ns',59),('first_token_ns',29),('itl_ns',[True,4]),('itl_ns',[50,50])]:
+   rows=self.rows();rows[0][key]=value
+   with self.subTest(key=key),self.assertRaises(ValueError):validate(rows,self.manifest(),'nvfp4')
+ def test_json_types_values_duplicates_and_fences(self):
+  self.assertTrue(all(quality('json',json.dumps(JSON_EXPECTED)).values()))
+  wrong=copy.deepcopy(JSON_EXPECTED);wrong[0]['count']=True
+  for value in [json.dumps(wrong),'```json\n'+json.dumps(JSON_EXPECTED)+'\n```','[{"station":"S01","station":"S02"}]',json.dumps(JSON_EXPECTED[:-1])]:self.assertFalse(all(quality('json',value).values()))
+ def test_retrieval_exact_and_needles_distributed(self):
+  self.assertTrue(all(quality('copy',COPY).values()))
+  self.assertFalse(all(quality('copy',COPY.lower()).values()))
+  text=prompt('copy',120)
+  positions=[text.index(k+'='+v) for k,v in NEEDLES.items()]
+  self.assertGreater(max(positions)-min(positions),len(text)*.6)
+  self.assertEqual(len([v for v in NEEDLES.values() if v in text]),12)
+ def test_prose_length_order_and_repetition(self):
+  topics=['ferry dock','lighthouse','fish market','repair workshop','storm clouds','evening departure']
+  paragraphs=[t+' '+ ' '.join(f'word{n}_{i}' for i in range(78))+'.' for n,t in enumerate(topics)]
+  text='\n\n'.join(paragraphs)
+  self.assertTrue(all(quality('prose',text).values()))
+  self.assertFalse(all(quality('prose','\n\n'.join(reversed(paragraphs))).values()))
+  self.assertFalse(all(quality('prose','\n\n'.join(t+' short.' for t in topics)).values()))
+ def test_failed_quality_cannot_publish_qualified_speed(self):
+  rows=self.rows()
+  with tempfile.TemporaryDirectory() as tmp,patch('precision_tradeoff.code_check',return_value=dict(compiled_and_executed=False)):
+   result=grade(rows,self.manifest(),'nvfp4','unused',Path(tmp))
+  self.assertEqual(result['passed_cases'],0)
+  self.assertTrue(all(r['decode_tps'] is None for r in result['cases']))
+  self.assertEqual(result['cases'][0]['diagnostic_decode_tps']['p50'],2e9/30)
+ def test_preparation_deterministic_frozen_and_no_overwrite(self):
+  def fake(counter,tokenizer,path):return 100+path.read_text().count('Archive weather record:')*13
+  def token_ids(command,**kwargs):return json.dumps([1]*fake(None,None,Path(command[2]))).encode()
+  with tempfile.TemporaryDirectory() as tmp,patch('precision_tradeoff.count',side_effect=fake),patch('precision_tradeoff.subprocess.check_output',side_effect=token_ids):
+   root=Path(tmp);one=prepare(None,None,root/'one');two=prepare(None,None,root/'two')
+   self.assertEqual(one,two);self.assertEqual(len(one['cases']),12)
+   for case in one['cases']:
+    self.assertEqual(hashlib.sha256((root/'one'/case['file']).read_bytes()).hexdigest(),case['sha256'])
+   with self.assertRaises(FileExistsError):prepare(None,None,root/'one')
+
+if __name__=='__main__':unittest.main()

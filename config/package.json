@@ -878,7 +878,9 @@
     "tools/projection_reference.py",
     "docs/projection-reference.md",
     "docs/validation/rtx-projection-reference-2026-12-01.json",
-    "docs/validation/rtx-projection-reference-2026-12-01.md"
+    "docs/validation/rtx-projection-reference-2026-12-01.md",
+    "tools/precision_tradeoff.py",
+    "test/precision_tradeoff.py"
   ],
   "public_headers": [
     "include/ifn.h",
