@@ -869,7 +869,10 @@
     "docs/validation/rtx-head-cross-replay-2026-12-01.md",
     "test/layer_trace.c",
     "test/layer_trace.py",
-    "tools/qualify_layers.py"
+    "tools/qualify_layers.py",
+    "docs/layer-traces.md",
+    "docs/validation/rtx-layer-traces-2026-12-01.json",
+    "docs/validation/rtx-layer-traces-2026-12-01.md"
   ],
   "public_headers": [
     "include/ifn.h",

@@ -100,7 +100,8 @@ reproduces several failures independently; two 8K native/reference discrepancies
 remain under investigation. [RTX precision controls](docs/validation/rtx-precision-controls-2026-12-01.md) and
 [frozen-state head replay](docs/validation/rtx-head-cross-replay-2026-12-01.md)
 localize the code discrepancy to the weight/execution profile; its kernel-level
-cause remains unproven.
+cause remains unproven. [Aligned layer traces](docs/validation/rtx-layer-traces-2026-12-01.md)
+locate the first observed difference at the initial Q/R/G/S projection.
 
 ### Earlier short-completion measurements
 
