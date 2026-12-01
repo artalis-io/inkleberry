@@ -35,6 +35,8 @@ struct ifn_infer_session {
 struct ifn_infer_request {
     atomic_bool cancelled, sealed;
     ifn_infer_result_v1 result;
+    unsigned char scope[64];
+    size_t scope_bytes;
 };
 
 typedef struct {
@@ -46,7 +48,10 @@ typedef struct {
     atomic_bool notify_fail;
     unsigned events, close_fail, bad_event, bad_result, error_flags;
     ifn_status create_fail, run_fail, result_fail, cancel_fail;
-    uint64_t features, session_features, create_advance;
+    uint64_t features, session_features, create_advance, reused_tokens;
+    unsigned char captured_scope[64];
+    size_t captured_scope_bytes;
+    uint64_t captured_required_features;
     size_t allocations, fail_at, live, bytes, owners;
     ifn_serving *server;
     struct ifn_infer_model model;
@@ -126,6 +131,7 @@ static inline ifn_status ifn_serving_test_backend(ifn_infer_backend_info_v1 *b,
                                                   ifn_infer_error_v1 *e) {
     (void)e;
     b->max_active_runs = b->max_prepared_sessions = 1;
+    b->compiled_features = ifn_serving_test_current->features;
     return IFN_OK;
 }
 
@@ -135,6 +141,7 @@ static inline ifn_status ifn_serving_test_model(ifn_infer_model *m, ifn_infer_mo
     (void)e;
     out->state = IFN_HANDLE_READY;
     out->enabled_features = ifn_serving_test_current->features;
+    out->supported_features = ifn_serving_test_current->features;
     return IFN_OK;
 }
 
@@ -156,6 +163,11 @@ static inline ifn_status ifn_serving_test_create(ifn_infer_session *s, const ifn
     (void)i;
     (void)c;
     ifn_serving_test *t = ifn_serving_test_current;
+    assert(c->cache_scope.bytes <= sizeof t->captured_scope);
+    t->captured_scope_bytes = (size_t)c->cache_scope.bytes;
+    if (c->cache_scope.bytes)
+        memcpy(t->captured_scope, c->cache_scope.data, (size_t)c->cache_scope.bytes);
+    t->captured_required_features = c->required_features;
     atomic_fetch_add(&t->creates, 1);
     ifn_serving_test_pause(t, IFN_TEST_CREATE);
     atomic_fetch_add(&t->now, t->create_advance);
@@ -166,6 +178,9 @@ static inline ifn_status ifn_serving_test_create(ifn_infer_session *s, const ifn
     }
     *r = calloc(1, sizeof **r);
     assert(*r);
+    (*r)->scope_bytes = (size_t)c->cache_scope.bytes;
+    if ((*r)->scope_bytes)
+        memcpy((*r)->scope, c->cache_scope.data, (*r)->scope_bytes);
     atomic_init(&(*r)->cancelled, false);
     atomic_init(&(*r)->sealed, false);
     return IFN_OK;
@@ -200,6 +215,7 @@ static inline ifn_status ifn_serving_test_run(ifn_infer_request *r, ifn_infer_em
                               : status == IFN_CANCELLED ? IFN_FINISH_CANCELLED_V1
                                                         : IFN_FINISH_ERROR_V1;
     r->result.input_tokens = 12;
+    r->result.prefix_reused_tokens = t->reused_tokens;
     r->result.generated_tokens = emitted;
     if (status && status != IFN_CANCELLED) {
         error->status = status;

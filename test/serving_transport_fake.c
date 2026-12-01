@@ -241,6 +241,10 @@ int main(void) {
         config.shutdown_ns = UINT64_C(2000000000);
         config.dispatch = ifn_fake_dispatch;
         config.worker_context = &t;
+        config.serving.prefix_cache = 1;
+        assert(ifn_http_create(&config, &ifn_fake_server) == IFN_SERVING_INVALID);
+        assert(!ifn_fake_server); /* no verified identity policy */
+        config.serving.prefix_cache = 0;
         assert(ifn_http_create(&config, &ifn_fake_server) == IFN_SERVING_OK);
         t.server = ifn_http_core(ifn_fake_server);
         assert(ifn_serving_worker_bind(t.server, &ifn_serving_test_api, &t.model, &t.session) ==

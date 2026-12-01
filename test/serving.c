@@ -691,6 +691,63 @@ static void ifn_serving_test_retirement(void) {
     ifn_serving_test_end(&t);
 }
 
+static void ifn_serving_test_prefix_policy(void) {
+    ifn_serving_test t;
+    ifn_serving_test_init(&t);
+    ifn_serving_config c = ifn_serving_test_config(&t);
+    c.prefix_cache = 2;
+    assert(ifn_serving_create(&c, &t.server) == IFN_SERVING_INVALID);
+    c.prefix_cache = 1;
+    assert(ifn_serving_create(&c, &t.server) == IFN_SERVING_OK);
+    assert(ifn_serving_worker_bind(t.server, &ifn_serving_test_api, &t.model, &t.session) ==
+           IFN_SERVING_PROVIDER_ERROR);
+    t.features |= IFN_INFER_CAP_PREFIX_CACHE;
+    assert(ifn_serving_worker_bind(t.server, &ifn_serving_test_api, &t.model, &t.session) ==
+           IFN_SERVING_OK);
+    char principal[] = "alice";
+    ifn_serving_envelope e = ifn_serving_test_envelope(&t, principal);
+    ifn_serving_id id;
+    ((ifn_infer_request_config_v1 *)e.request)->cache_scope = (ifn_infer_bytes){"forged", 6};
+    assert(ifn_serving_submit(t.server, &e, &id) == IFN_SERVING_INVALID);
+    ((ifn_infer_request_config_v1 *)e.request)->cache_scope = (ifn_infer_bytes){0};
+    ((ifn_infer_request_config_v1 *)e.request)->hdr.struct_size++;
+    assert(ifn_serving_submit(t.server, &e, &id) == IFN_SERVING_INVALID);
+    ((ifn_infer_request_config_v1 *)e.request)->hdr.struct_size--;
+    assert(ifn_serving_submit(t.server, &e, &id) == IFN_SERVING_OK);
+    memset(principal, 'X', 5);
+    t.reused_tokens = 4;
+    ifn_serving_test_dispatch(&t, id);
+    ifn_serving_test_step(&t);
+    assert(t.captured_scope_bytes == 5 && !memcmp(t.captured_scope, "alice", 5));
+    assert(t.captured_required_features & IFN_INFER_CAP_PREFIX_CACHE);
+    assert(!e.request->cache_scope.bytes); /* never mutate caller-owned options */
+    ifn_serving_result result = ifn_serving_test_get(&t, id);
+    assert(result.usage_valid && result.reused_tokens == 4 && !result.reason);
+    assert(ifn_serving_retire(t.server, id) == IFN_SERVING_OK);
+    ifn_serving_metrics m;
+    assert(ifn_serving_metrics_get(t.server, &m) == IFN_SERVING_OK);
+    assert(m.prefix_cache_enabled && m.prefix_reuse_requests == 1 && m.prefix_reused_tokens == 4);
+    ifn_serving_poll(t.server);
+    assert(ifn_serving_metrics_get(t.server, &m) == IFN_SERVING_OK);
+    assert(m.prefix_reused_tokens == 4); /* retirement accounts once */
+    id = ifn_serving_test_submit(&t, "bob");
+    t.reused_tokens = 0;
+    ifn_serving_test_dispatch(&t, id);
+    ifn_serving_test_step(&t);
+    assert(t.captured_scope_bytes == 3 && !memcmp(t.captured_scope, "bob", 3));
+    assert(ifn_serving_retire(t.server, id) == IFN_SERVING_OK);
+    id = ifn_serving_test_submit(&t, "alice");
+    t.reused_tokens = 13; /* provider may not claim more reused input than it saw */
+    ifn_serving_test_dispatch(&t, id);
+    ifn_serving_test_step(&t);
+    result = ifn_serving_test_get(&t, id);
+    assert(!result.usage_valid && result.reason == IFN_SERVING_REASON_PROVIDER);
+    assert(ifn_serving_retire(t.server, id) == IFN_SERVING_OK);
+    assert(ifn_serving_metrics_get(t.server, &m) == IFN_SERVING_OK);
+    assert(m.prefix_reused_tokens == 4);
+    ifn_serving_test_end(&t);
+}
+
 int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1], "--unresponsive")) {
         ifn_serving_test_unresponsive(argv[2]);
@@ -709,6 +766,7 @@ int main(int argc, char **argv) {
     ifn_serving_test_invalid();
     ifn_serving_test_one_slot();
     ifn_serving_test_cancel_close_race();
+    ifn_serving_test_prefix_policy();
     ifn_serving_test_basic();
     ifn_serving_test_limits();
     ifn_serving_test_queued_deadline();

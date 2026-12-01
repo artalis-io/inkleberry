@@ -40,6 +40,13 @@ class Service(unittest.TestCase):
     def check(self,**values):
         return subprocess.run([str(OPTIONS),str(PROVIDER)],env=dict(self.env,**values),capture_output=True,text=True)
 
+    def test_prefix_cache_requires_explicit_budget_and_credentials(self):
+        self.assertNotEqual(self.check(INKLEBERRY_SERVE_PREFIX_CACHE='yes').returncode,0)
+        self.assertNotEqual(self.check(INKLEBERRY_SERVE_PREFIX_CACHE='1').returncode,0)
+        self.assertNotEqual(self.check(INKLEBERRY_SERVE_PREFIX_CACHE='1',INKLEBERRY_SERVE_HOST_BUDGET_MIB='0').returncode,0)
+        self.assertEqual(self.check(INKLEBERRY_SERVE_PREFIX_CACHE='1',INKLEBERRY_SERVE_HOST_BUDGET_MIB='2048').returncode,0)
+        self.assertNotEqual(self.check(INKLEBERRY_SERVE_PREFIX_CACHE='1',INKLEBERRY_SERVE_HOST_BUDGET_MIB='1048577').returncode,0)
+
     def test_configuration_and_private_credential(self):
         result=self.check();self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(self.check(INKLEBERRY_SERVE_CONTEXT_TOKENS="32768").returncode,0)

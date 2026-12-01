@@ -78,6 +78,9 @@ static void ifn_serving_account(ifn_serving *s, const ifn_serving_result *r) {
     if (r->native_called)
         ifn_serving_observe(&m->run, r->run_ns);
     if (r->usage_valid) {
+        m->prefix_reused_tokens = ifn_serving_sum(m->prefix_reused_tokens, r->reused_tokens);
+        if (r->reused_tokens)
+            m->prefix_reuse_requests = ifn_serving_sum(m->prefix_reuse_requests, 1);
         m->input_tokens = ifn_serving_sum(m->input_tokens, r->input_tokens);
         m->generated_tokens = ifn_serving_sum(m->generated_tokens, r->generated_tokens);
         if (r->decode_valid) {
@@ -91,6 +94,7 @@ ifn_serving_status ifn_serving_metrics_get(const ifn_serving *s, ifn_serving_met
     if (!s || !out)
         return IFN_SERVING_INVALID;
     *out = s->metrics;
+    out->prefix_cache_enabled = s->config.prefix_cache;
     out->ready = (uint32_t)ifn_serving_ready(s);
     out->active = atomic_load(&s->active) ? 1 : 0;
     out->queued = s->queued;
@@ -139,7 +143,7 @@ ifn_serving_status ifn_serving_create(const ifn_serving_config *c, ifn_serving *
         !c->queued || c->queued > c->retained || !c->per_principal ||
         c->per_principal > c->retained || c->ring_slots < 2 || c->ring_slots > 1024 ||
         (c->ring_slots & (c->ring_slots - 1)) || !c->event_bytes || c->event_bytes > 65536 ||
-        !c->max_envelope_bytes || !c->queue_wait_ns)
+        !c->max_envelope_bytes || !c->queue_wait_ns || c->prefix_cache > 1)
         return IFN_SERVING_INVALID;
     size_t stride = sizeof(ifn_serving_chunk) + c->event_bytes;
     stride = (stride + alignof(max_align_t) - 1) & ~(alignof(max_align_t) - 1);
@@ -212,9 +216,10 @@ ifn_serving_status ifn_serving_submit(ifn_serving *s, const ifn_serving_envelope
         !((e->input->kind == IFN_INPUT_CHAT && e->request->output_kind == IFN_OUTPUT_TEXT) ||
           (e->input->kind == IFN_INPUT_TOKENS &&
            e->request->output_kind == IFN_OUTPUT_RAW_TOKENS)) ||
-        e->request->hdr.struct_size < sizeof *e->request || !e->request->max_event_bytes ||
-        e->request->max_event_bytes > s->config.event_bytes || e->request->cache_scope.bytes ||
-        e->request->cache_scope.data)
+        e->request->hdr.struct_size < sizeof *e->request ||
+        (s->config.prefix_cache && e->request->hdr.struct_size != sizeof *e->request) ||
+        !e->request->max_event_bytes || e->request->max_event_bytes > s->config.event_bytes ||
+        e->request->cache_scope.bytes || e->request->cache_scope.data)
         return IFN_SERVING_INVALID;
     if (!ifn_serving_ready(s))
         return IFN_SERVING_NOT_READY;
@@ -464,6 +469,9 @@ ifn_serving_status ifn_serving_worker_bind(ifn_serving *s, const ifn_infer_api_v
         !(v.enabled_features & IFN_INFER_CAP_TEXT_CHAT) || v.state != IFN_HANDLE_READY ||
         !v.max_active_runs)
         return IFN_SERVING_PROVIDER_ERROR;
+    if (s->config.prefix_cache && (!(b.compiled_features & IFN_INFER_CAP_PREFIX_CACHE) ||
+                                   !(m.supported_features & IFN_INFER_CAP_PREFIX_CACHE)))
+        return IFN_SERVING_PROVIDER_ERROR;
     s->api = api;
     s->session = session;
     atomic_store(&s->healthy, true);
@@ -517,8 +525,16 @@ ifn_serving_status ifn_serving_worker_step(ifn_serving *s) {
     if (s->config.now_ns(s->config.context) >= j->envelope.deadline_ns)
         ifn_serving_stop(j, IFN_SERVING_REASON_DEADLINE);
     if (!atomic_load(&j->reason) && !r.native_status) {
-        r.native_status = api->request_create(s->session, j->envelope.input, j->envelope.request,
-                                              &request, &r.error);
+        ifn_infer_request_config_v1 local;
+        const ifn_infer_request_config_v1 *config = j->envelope.request;
+        if (s->config.prefix_cache) {
+            local = *config;
+            local.cache_scope = j->envelope.principal;
+            local.required_features |= IFN_INFER_CAP_PREFIX_CACHE;
+            config = &local;
+        }
+        r.native_status =
+            api->request_create(s->session, j->envelope.input, config, &request, &r.error);
         if (r.native_status != IFN_OK && request)
             invalid_success = true;
         if (r.native_status == IFN_OK && !request) {
@@ -555,7 +571,9 @@ ifn_serving_status ifn_serving_worker_step(ifn_serving *s) {
                 r.error = fetch;
             }
             if (!got) {
-                if (native.status != r.native_status || native.prefix_reused_tokens ||
+                if (native.status != r.native_status ||
+                    (!s->config.prefix_cache && native.prefix_reused_tokens) ||
+                    native.prefix_reused_tokens > native.input_tokens ||
                     native.generated_tokens > j->envelope.request->max_output_tokens ||
                     (r.native_status == IFN_CANCELLED &&
                      native.finish_reason != IFN_FINISH_CANCELLED_V1) ||

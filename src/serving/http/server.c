@@ -218,6 +218,7 @@ static void ifn_http_metrics_reply(ifn_http_server *s, ifn_transport_id id) {
         uint64_t value;
     } gauges[] = {{"ifn_http_retained_responses", responses},
                   {"ifn_serving_ready", m.ready},
+                  {"ifn_serving_prefix_cache_enabled", m.prefix_cache_enabled},
                   {"ifn_serving_active_jobs", m.active},
                   {"ifn_serving_queued_jobs", m.queued},
                   {"ifn_serving_retained_jobs", m.retained},
@@ -227,6 +228,8 @@ static void ifn_http_metrics_reply(ifn_http_server *s, ifn_transport_id id) {
                     {"ifn_serving_jobs_retired_total", m.retired},
                     {"ifn_serving_input_tokens_total", m.input_tokens},
                     {"ifn_serving_generated_tokens_total", m.generated_tokens},
+                    {"ifn_serving_prefix_reused_tokens_total", m.prefix_reused_tokens},
+                    {"ifn_serving_prefix_reuse_requests_total", m.prefix_reuse_requests},
                     {"ifn_serving_decode_tokens_total", m.decode_tokens},
                     {"ifn_http_chat_requests_total", s->chat_requests},
                     {"ifn_http_chat_responses_completed_total", s->completed_responses},
@@ -746,6 +749,11 @@ static void ifn_http_request(void *context, ifn_transport_id id, const ifn_trans
                  s->request_namespace, s->chat_requests);
         memcpy(observation.build_id, s->build_id, sizeof observation.build_id);
         memcpy(observation.model_id, s->model_id, sizeof observation.model_id);
+    }
+    if (s->config.serving.prefix_cache && !req->authorization.bytes) {
+        ifn_http_reject(s, id, &observation, req->started_ns, 401,
+                        "Credentials required for prefix reuse");
+        return;
     }
     char principal[64] = "loopback";
     size_t principal_bytes = 8;
@@ -1315,7 +1323,8 @@ ifn_serving_status ifn_http_create(const ifn_http_config *c, ifn_http_server **o
         c->serving.event_bytes > 4096 || c->transport.output_bytes < IFN_HTTP_FRAME + 64 ||
         !c->serving.retained || c->serving.retained > 1024 ||
         c->request_defaults.hdr.struct_size != sizeof c->request_defaults ||
-        c->request_defaults.cache_scope.bytes || c->request_defaults.output_kind != IFN_OUTPUT_TEXT)
+        c->request_defaults.cache_scope.bytes || (c->serving.prefix_cache && !c->authorize) ||
+        c->request_defaults.output_kind != IFN_OUTPUT_TEXT)
         return IFN_SERVING_INVALID;
     if (!ifn_http_identity(c->request_namespace, 33) || !ifn_http_identity(c->build_id, 65) ||
         !ifn_http_identity(c->model_id, 65))

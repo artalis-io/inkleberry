@@ -176,6 +176,9 @@ static void *ifn_serve_worker(void *context) {
         h->defaults.extensions = (ifn_infer_array){&h->extension, 1, sizeof h->extension, 0};
     }
     sc.context_tokens = h->options->context_tokens;
+    if (h->options->host_budget_mib)
+        mc.max_owned_host_bytes = sc.max_owned_host_bytes =
+            (uint64_t)h->options->host_budget_mib * 1024 * 1024;
     source.directory = ifn_serve_bytes(h->directory);
     source.format_id = ifn_serve_bytes("inkling-safetensors");
     if (!status)
@@ -389,6 +392,7 @@ int main(int argc, char **argv) {
     config.serving.retained = options.retained;
     config.serving.queued = options.queued;
     config.serving.per_principal = options.per_principal;
+    config.serving.prefix_cache = options.prefix_cache;
     config.serving.ring_slots = 64;
     config.serving.event_bytes = 4096;
     config.serving.max_envelope_bytes = (options.tools ? 4u : 2u) * 1024 * 1024;

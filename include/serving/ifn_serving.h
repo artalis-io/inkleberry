@@ -60,6 +60,8 @@ typedef struct {
     /* Optional loop-only retirement notification, after cleanup/accounting and
      * before owner release. Borrowed result; nonblocking, must not reenter core. */
     void (*retired)(void *, ifn_serving_id, const ifn_serving_result *);
+    /* Opt-in: worker derives scope only from the copied trusted principal. */
+    uint32_t prefix_cache;
 } ifn_serving_config;
 
 typedef struct {
@@ -80,7 +82,10 @@ typedef struct {
  * submit copies this descriptor and principal, not its pointed-to graph.
  * On success owner/release transfer until retirement; on failure caller retains
  * them. release runs once on the loop; allocator/release/notify cannot reenter.
- * Text chat and explicitly opted-in raw-token requests are admitted; cache_scope must be empty. */
+ * Text chat and explicitly opted-in raw-token requests are admitted; cache_scope must be empty (the
+ * worker supplies it when prefix_cache is enabled).
+ * Prefix-enabled envelopes require the current exact request-record size so
+ * unknown input tails cannot be lost when deriving the local configuration. */
 struct ifn_serving_result {
     uint32_t reason, native_called, native_finish, cleanup_complete;
     ifn_status native_status, close_status, cancel_status;
@@ -107,6 +112,8 @@ typedef struct {
     uint64_t admitted, retired, outcomes[IFN_SERVING_OUTCOMES];
     uint64_t input_tokens, generated_tokens, decode_tokens, decode_ns;
     ifn_serving_histogram queue_wait, first_output, run;
+    uint64_t prefix_reused_tokens, prefix_reuse_requests;
+    uint32_t prefix_cache_enabled;
 } ifn_serving_metrics;
 
 /* Bucket upper bound; UINT64_MAX is +Inf. Invalid index also returns +Inf. */

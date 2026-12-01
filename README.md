@@ -63,6 +63,10 @@ per process. Independent streams have separate state; scheduling belongs to the
 caller. CPU generation and multimodal input are not implemented. An optional experimental
 POSIX HTTP/SSE serving stack is available with a replaceable network transport.
 
+HTTP [prefix reuse](docs/http-prefix-cache.md) is available as an explicit
+credential-scoped opt-in with a provider-owned host-allocation budget. It remains
+off by default; transport and inference mathematics are unchanged.
+
 ## Measured performance
 
 ### Sustained native phases

@@ -76,6 +76,8 @@ static unsigned ifn_http_test_delay;
 static bool ifn_http_test_paced, ifn_http_test_length;
 static const char *ifn_http_test_probe;
 static atomic_uint ifn_http_test_cancelled;
+static unsigned char ifn_http_test_cache_scope[64];
+static size_t ifn_http_test_cache_scope_bytes;
 
 static ifn_status ifn_http_test_create_request(ifn_infer_session *session,
                                                const ifn_infer_input_v1 *input,
@@ -232,7 +234,8 @@ static ifn_status ifn_http_test_create_request(ifn_infer_session *session,
         const ifn_infer_bytes *stops = config->stops.data;
         assert(stops[0].bytes == 3 && !memcmp(stops[0].data, "END", 3));
     }
-    assert(!config->cache_scope.bytes && !config->cache_scope.data);
+    if (!getenv("IFN_HTTP_TEST_PREFIX_CACHE"))
+        assert(!config->cache_scope.bytes && !config->cache_scope.data);
     ifn_http_test_delay = 0;
     if (input->messages.count && m[0].content.bytes > 6 &&
         !memcmp(m[0].content.data, "delay:", 6)) {
@@ -275,6 +278,13 @@ static uint32_t ifn_http_test_paced_emit(void *context, const ifn_infer_event_v1
 
 static ifn_status ifn_http_test_generate(ifn_infer_request *request, ifn_infer_emit_fn emit,
                                          void *context, ifn_infer_error_v1 *error) {
+    /* Deterministic cache metadata double, not a native-cache correctness test. */
+    if (getenv("IFN_HTTP_TEST_PREFIX_CACHE"))
+        ifn_serving_test_current->reused_tokens =
+            request->scope_bytes && request->scope_bytes == ifn_http_test_cache_scope_bytes &&
+                    !memcmp(request->scope, ifn_http_test_cache_scope, request->scope_bytes)
+                ? 4
+                : 0;
     puts("RUN");
     fflush(stdout);
     uint64_t deadline = ifn_http_test_now(NULL) + (uint64_t)ifn_http_test_delay * 1000000;
@@ -286,6 +296,11 @@ static ifn_status ifn_http_test_generate(ifn_infer_request *request, ifn_infer_e
     ifn_status status = ifn_serving_test_run(request, ifn_http_test_paced_emit, &emitter, error);
     if (status == IFN_OK && ifn_http_test_length)
         request->result.finish_reason = IFN_FINISH_OUTPUT_LIMIT_V1;
+    if (getenv("IFN_HTTP_TEST_PREFIX_CACHE")) {
+        ifn_http_test_cache_scope_bytes = status ? 0 : request->scope_bytes;
+        if (ifn_http_test_cache_scope_bytes)
+            memcpy(ifn_http_test_cache_scope, request->scope, request->scope_bytes);
+    }
     if (status == IFN_CANCELLED)
         atomic_fetch_add(&ifn_http_test_cancelled, 1);
     return status;
@@ -294,6 +309,13 @@ static ifn_status ifn_http_test_generate(ifn_infer_request *request, ifn_infer_e
 static int ifn_http_test_authorize(void *context, ifn_infer_bytes header, char *principal,
                                    size_t capacity, size_t *bytes) {
     ifn_serving_test *t = context;
+    if (getenv("IFN_HTTP_TEST_PREFIX_CACHE") && header.bytes == 16 &&
+        !memcmp(header.data, "Bearer other-key", 16)) {
+        assert(capacity >= 5);
+        memcpy(principal, "other", 5);
+        *bytes = 5;
+        return 1;
+    }
     if (header.bytes) {
         if (header.bytes > 6 && !memcmp(header.data, "Fault ", 6)) {
             char number[32] = {0};
@@ -363,6 +385,10 @@ int main(int argc, char **argv) {
     c.serving.now_ns = ifn_http_test_now;
     c.serving.event_bytes = 4096;
     c.serving.ring_slots = 16;
+    if (getenv("IFN_HTTP_TEST_PREFIX_CACHE")) {
+        c.serving.prefix_cache = 1;
+        t.features |= IFN_INFER_CAP_PREFIX_CACHE;
+    }
     c.serving.queue_wait_ns = UINT64_C(500000000);
     c.serving.max_envelope_bytes = 2 * 1024 * 1024;
     c.request_defaults = (ifn_infer_request_config_v1){0};
