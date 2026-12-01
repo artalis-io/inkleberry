@@ -123,7 +123,7 @@ def campaign(a):
         for name in ['model-00001-of-00001.safetensors','tokenizer.json']:
             if [h for p,h in projection_prior['artifacts'].items() if Path(p).name==name] != [digest(a.model/name)]:
                 raise ValueError('Layer model identity mismatch')
-    prompt = a.head_root/'prompt.i32' 
+    prompt = a.head_root/'prompt.i32'
     data = prompt.read_bytes()
     count = prompt_identity(data,prior['prompt_sha256'])
     report = dict(completed=False,source=source,gpu_uuid=a.gpu,artifacts=identities,
