@@ -84,3 +84,10 @@ buffer isolation, model descriptor preservation and backend-error propagation.
 Python fixtures reject changed controls, missing coverage and false identities.
 Native CUDA build, graph execution and resulting task quality still require the
 model-backed run; host tests cannot establish them.
+
+An explicitly approved second GPU may run this experiment concurrently using
+`--gpu SECOND_UUID --reference-gpu ORIGINAL_UUID`. Both identities are retained
+in the receipt. This does not rewrite the frozen reference or relax token/finish
+matching: fresh no-op controls on the second device must reproduce the frozen
+sequences before intervention is admitted. Report concurrent host/GPU workloads;
+such a run cannot qualify isolated performance or replace the endurance result.
