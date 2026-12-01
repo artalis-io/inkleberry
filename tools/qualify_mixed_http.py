@@ -366,7 +366,7 @@ def campaign(a):
         INKLEBERRY_SERVE_DEADLINE_MS='120000',INKLEBERRY_SERVE_STALL_MS='5000')
     for p in [Path(command[0]),a.output/'bundle/lib/libinkleberry_backend.so.1']:identities[str(p)]=digest(p)
     manifest=dict(source=source,artifacts=identities,command=command,gpu=a.gpu,seed=a.seed,repetitions=a.repetitions,
-        warmup_cycles=1,context_tokens=65536,long_target=32768,tool_target=16384,
+        warmup_cycles=1,context_tokens=65536,long_target=33024 if a.prefix_cache else 32768,tool_target=16384,
         profile=a.profile,cache_reuse='verified-principal' if a.prefix_cache else 'disabled by HTTP policy',host_budget_mib=a.host_budget_mib,seconds=a.seconds,sampling_interval_seconds=.5,
         cancellation_phase='HTTP activation/content observed; exact native phase not inferred',
         queue_ms=30000,deadline_ms=120000,per_principal=2)
@@ -401,7 +401,8 @@ def campaign(a):
                 message,_,usage=decode_response(200,metadata['headers'],raw,True)
                 report['baselines'][name]=dict(content=message['content'],usage=usage)
             rng=random.Random(a.seed);dense=''.join(rng.choice('0123456789ABCDEF') for _ in range(60000))
-            long_messages,_=calibrate(a.counter,a.model,32768,dense,a.output/'calibrate-long.json')
+            # Keep the changed record after the existing 32K checkpoint, not inside it.
+            long_messages,_=calibrate(a.counter,a.model,33024 if a.prefix_cache else 32768,dense,a.output/'calibrate-long.json')
             tool_messages,_=calibrate(a.counter,a.model,16384,dense,a.output/'calibrate-tool.json')
             item=work.submit(body(tool_messages,False),'tool-history')
             _,call_message=work.finish(item,dict(record_id='ORDER-A-935'))

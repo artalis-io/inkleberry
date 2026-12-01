@@ -10,10 +10,12 @@ tests is evidence for that configuration, not general production certification.
 The existing `tools/qualify_mixed_http.py` accepts `--prefix-cache` and an explicit
 `--host-budget-mib` (2,048 by default). These add two episodes to each seeded cycle:
 
-- Cancel visible native output, then require a 32K tool request to miss; an
+- Cancel visible native output, then require a ~32K tool request to miss; an
   identical SSE request must hit. Change only the requested record in the suffix,
   require reuse with the new correct record, then replay the original request and
-  require its correct record and reuse. Every response is independently counted
+  require its correct record and reuse. Cache-mode calibration targets 33,024
+  tokens, placing the changed record after the existing 32,768-token checkpoint.
+  Every response is independently counted
   and validated; caller-supplied cache keys are never used.
 - Start a tool-call stream, reduce its receive buffer, verify another request
   queues, then pause reading for two seconds. Require the complete valid streamed
