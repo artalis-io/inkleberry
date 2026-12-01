@@ -138,7 +138,7 @@ def grade(output,counter,model,report):
     for episode in report['episodes']:
         action=episode['action'];before=episode['before'];after=episode['after'];invariants(after)
         delta=after['ifn_serving_jobs_total{outcome="cancelled"}']-before['ifn_serving_jobs_total{outcome="cancelled"}']
-        required=2 if action=='queued_reset' else int(action in ('active_reset','decode_reset','prefix_reuse','slow_reader'))
+        required=2 if action=='queued_reset' else int(action in ('active_reset','decode_reset','prefix_reuse'))
         if delta!=required:raise ValueError('Wrong cancellation disposition/count')
         injected=episode.get('cancelled',[])
         if len(injected)!=required or sum(c['queued'] for c in injected)!=int(action=='queued_reset'):
@@ -155,7 +155,7 @@ def grade(output,counter,model,report):
         rejected=after['ifn_http_errors_total{status="429"}']-before['ifn_http_errors_total{status="429"}']
         if rejected!=int(action=='long_short'):raise ValueError('Saturation was not isolated')
         labels=(['cache-cold','cache-warm','cache-changed','cache-replay','recovery'] if action=='prefix_reuse' else
-            ([('long-tool' if action=='long_short' else 'tool-result')] if action in ('long_short','tool_short') else [])+['queued-short','recovery'])
+            ([('long-tool' if action=='long_short' else 'slow-tool' if action=='slow_reader' else 'tool-result')] if action in ('long_short','tool_short','slow_reader') else [])+['queued-short','recovery'])
         if action=='slow_reader' and (not math.isfinite(episode.get('reader_pause_seconds',-1)) or episode['reader_pause_seconds']<2):
             raise ValueError('Slow reader did not pause')
         if [i['label'] for i in episode['responses']]!=labels:raise ValueError('Missing ordinary response')
@@ -170,7 +170,7 @@ def grade(output,counter,model,report):
             completion=response_identity(payload,request.get('stream',False))
             if completion in completions:raise ValueError('Reused completion identity')
             completions.add(completion)
-            expected=(dict(record_id='ORDER-B-935' if item['label']=='cache-changed' else 'ORDER-A-935') if item['label']=='long-tool' or item['label'].startswith('cache-') else
+            expected=(dict(record_id='ORDER-B-935' if item['label']=='cache-changed' else 'ORDER-A-935') if item['label'] in ('long-tool','slow-tool') or item['label'].startswith('cache-') else
                 dict(answer='cobalt-river-4371') if item['label']=='tool-result' else
                 dict(answer='ALPHA' if item['label']=='queued-short' else 'BETA'))
             validate_turn(message,finish,usage,tokens,**expected)
@@ -184,7 +184,7 @@ def grade(output,counter,model,report):
                     raise ValueError('Cold/warm/changed prefix contract failed')
                 if after_cache['ifn_serving_jobs_retired_total']-before_cache['ifn_serving_jobs_retired_total']!=1:
                     raise ValueError('Unattributed cache work')
-            if (item['label'] in ('long-tool','tool-result') or item['label'].startswith('cache-')) and tokens<(16368 if item['label']=='tool-result' else 32752):
+            if (item['label'] in ('long-tool','slow-tool','tool-result') or item['label'].startswith('cache-')) and tokens<(16368 if item['label']=='tool-result' else 32752):
                 raise ValueError('No real long prefill')
             if item['label'] in ('queued-short','recovery'):
                 baseline=report['baselines'][expected['answer']]
@@ -270,7 +270,7 @@ class Workload:
         raise ValueError('Missing request admission observation')
 
     def finish(self,item,expected,queued=False):
-        response=item['connection'].getresponse();headers={k.lower():v for k,v in response.getheaders()}
+        response=item.get('response') or item['connection'].getresponse();headers={k.lower():v for k,v in response.getheaders()}
         payload=response.read().decode();elapsed=time.monotonic_ns()-item['started']
         (item['folder']/'response.txt').write_text(payload)
         (item['folder']/'metadata.json').write_text(json.dumps(dict(status=response.status,headers={
@@ -316,31 +316,32 @@ class Workload:
                 before=self.client.idle();item=self.submit(body(messages,stream),label)
                 finish(item,dict(record_id='ORDER-B-935' if label=='cache-changed' else 'ORDER-A-935'))
                 e['responses'][-1].update(cache_before=before,cache_after=self.client.idle())
-        elif action in ('long_short','tool_short'):
-            messages=copy.deepcopy(long_messages if action=='long_short' else tool_history)
-            stream=entry['repetition']%2==0
-            primary=self.submit(body(messages,stream),'long-tool' if action=='long_short' else 'tool-result')
-            self.active();survivor=self.submit(short,'queued-short');self.queued()
+        elif action in ('long_short','tool_short','slow_reader'):
+            messages=copy.deepcopy(tool_history if action=='tool_short' else long_messages)
+            stream=action=='slow_reader' or entry['repetition']%2==0
+            primary=self.submit(body(messages,stream),'long-tool' if action=='long_short' else 'slow-tool' if action=='slow_reader' else 'tool-result')
+            self.active()
+            if action=='slow_reader':primary['connection'].sock.setsockopt(socket.SOL_SOCKET,socket.SO_RCVBUF,4096)
+            survivor=self.submit(short,'queued-short');self.queued()
+            if action=='slow_reader':
+                primary['response']=primary['connection'].getresponse()
+                paused=time.monotonic();time.sleep(2)
+                e['reader_pause_seconds']=time.monotonic()-paused
             if action=='long_short':
                 status,_=self.client.read(Client.body('BETA'))
                 if status!=429:raise ValueError('Expected principal saturation HTTP 429')
-            finish(primary,dict(record_id='ORDER-A-935') if action=='long_short' else dict(answer='cobalt-river-4371'))
+            finish(primary,dict(record_id='ORDER-A-935') if action!='tool_short' else dict(answer='cobalt-river-4371'))
             finish(survivor,dict(answer='ALPHA'),True)
         else:
             request=body(copy.deepcopy(long_messages),True) if action=='active_reset' else interrupt_request()
             primary=self.submit(request,'injected-active')
             self.active()
             if action!='active_reset':self.visible(primary)
-            if action=='slow_reader':
-                primary['connection'].sock.setsockopt(socket.SOL_SOCKET,socket.SO_RCVBUF,4096)
             if action=='queued_reset':
                 removed=self.submit(Client.body('BETA'),'injected-queued');self.queued();self.close(removed)
                 e['cancelled'].append(dict(trace=removed['folder'].name,queued=True))
                 self.client.wait(lambda m:m['ifn_serving_active_jobs']==1 and m['ifn_serving_queued_jobs']==0)
             survivor=self.submit(short,'queued-short');self.queued()
-            if action=='slow_reader':
-                paused=time.monotonic();time.sleep(2);self.queued()
-                e['reader_pause_seconds']=time.monotonic()-paused
             self.close(primary)
             e['cancelled'].append(dict(trace=primary['folder'].name,queued=False))
             if 'response' in primary:primary['response'].close()

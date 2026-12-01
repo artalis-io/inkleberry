@@ -35,25 +35,25 @@ class Mixed(unittest.TestCase):
             checkpoints=[dict(rss_mib=100,vram_mib=200,descriptors=5,threads=3)]*2)
         for entry in q.schedule(5090,1,prefix):
             e=dict(entry,before=metrics(cancelled,rejected),responses=[],cancelled=[]);action=entry['action']
-            cancelled+=2 if action=='queued_reset' else int(action in ('active_reset','decode_reset','prefix_reuse','slow_reader'))
+            cancelled+=2 if action=='queued_reset' else int(action in ('active_reset','decode_reset','prefix_reuse'))
             rejected+=int(action=='long_short');e['after']=metrics(cancelled,rejected)
-            for n in range(2 if action=='queued_reset' else int(action in ('active_reset','decode_reset','prefix_reuse','slow_reader'))):
+            for n in range(2 if action=='queued_reset' else int(action in ('active_reset','decode_reset','prefix_reuse'))):
                 folder=self.root/f'cancel-{len(self.records)}';folder.mkdir();identity='req-'+folder.name
                 (folder/'admission.json').write_text(json.dumps(dict(request_id=identity)))
                 queued=action=='queued_reset' and n==0
                 e['cancelled'].append(dict(trace=folder.name,queued=queued))
                 self.records.append(dict(event='finished',request_id=identity,cleanup_complete=True,native_called=not queued,outcome='disconnected'))
             labels=(['cache-cold','cache-warm','cache-changed','cache-replay','recovery'] if action=='prefix_reuse' else
-                (['long-tool' if action=='long_short' else 'tool-result'] if action in ('long_short','tool_short') else [])+['queued-short','recovery'])
+                (['long-tool' if action=='long_short' else 'slow-tool' if action=='slow_reader' else 'tool-result'] if action in ('long_short','tool_short','slow_reader') else [])+['queued-short','recovery'])
             if action=='slow_reader':e['reader_pause_seconds']=2.01
             for label in labels:
                 folder=self.root/f'request-{len(self.paths)}';folder.mkdir();self.paths.append(folder)
-                tokens=32768 if label=='long-tool' or label.startswith('cache-') else 16384 if label=='tool-result' else 32
+                tokens=32768 if label in ('long-tool','slow-tool') or label.startswith('cache-') else 16384 if label=='tool-result' else 32
                 request=dict(_fixture_tokens=tokens,stream=False)
                 (folder/'request.json').write_text(json.dumps(request))
                 message=dict(role='assistant',content='ALPHA' if label=='queued-short' else 'BETA' if label=='recovery' else 'cobalt-river-4371')
                 finish='stop'
-                if label=='long-tool' or label.startswith('cache-'):
+                if label in ('long-tool','slow-tool') or label.startswith('cache-'):
                     message=dict(role='assistant',content=None,tool_calls=[dict(id='call-1',type='function',
                         function=dict(name='lookup_record',arguments=json.dumps(dict(id='ORDER-B-935' if label=='cache-changed' else 'ORDER-A-935'))))]);finish='tool_calls'
                 usage=dict(prompt_tokens=tokens,completion_tokens=2)

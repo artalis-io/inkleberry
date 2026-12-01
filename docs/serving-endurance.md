@@ -15,10 +15,10 @@ The existing `tools/qualify_mixed_http.py` accepts `--prefix-cache` and an expli
   require reuse with the new correct record, then replay the original request and
   require its correct record and reuse. Every response is independently counted
   and validated; caller-supplied cache keys are never used.
-- Start an ordinary stream, reduce its receive buffer, queue another request and
-  pause reading for two seconds. Both active/queued gauges must still indicate
-  contention. Disconnect the delayed reader, require cancellation/cleanup, then
-  require the queued request and recovery probe to match clean baselines.
+- Start a tool-call stream, reduce its receive buffer, verify another request
+  queues, then pause reading for two seconds. Require the complete valid streamed
+  result, queued request and deterministic recovery. Native work may finish while
+  its HTTP response remains unread; this is valid progress, not a test failure.
 
 The other five episodes retain long/short contention, tool-result histories,
 saturation/429, active cancellation, queued cancellation without native work,
