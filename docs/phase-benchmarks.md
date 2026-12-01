@@ -56,3 +56,14 @@ on invalid observations or quality failure and preserves those receipts. Warmups
 are excluded from rates; summaries include median/min/max and sample coefficient
 of variation. Resource sampling can miss peaks; GB10 VRAM remains unavailable,
 with system headroom reported independently.
+
+Each case has its own qualification flag. Failed cases expose no qualified
+`decode_tps`; their raw observed rate remains under `diagnostic_decode_tps` for
+investigation. Do not rank profiles using different subsets of passing cases. A
+research controller may retain complete, instrument-valid failed runs for matched
+comparison, but must keep their failures visible and must not call the matrix
+qualified. This does not bypass the runner’s nonzero quality-failure exit.
+
+Resource sampling treats a missing terminal `/proc` RSS field as an omitted final
+sample only after all 54 native rows and a verified zero process exit within five
+seconds. Other telemetry failures fail measurement; missing values are never zero.

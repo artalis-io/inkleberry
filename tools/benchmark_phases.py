@@ -102,15 +102,25 @@ def grade(rows,manifest,profile):
    all_rows=[r for r in rows if (r['kind'],r['target'])==(kind,target)]
    if len({r['input_sha256'] for r in all_rows})!=1:raise ValueError('Input changed across repetitions')
    measured=[r for r in all_rows if not r['warmup']]
-   summaries.append(dict(kind=kind,target=target,prompt_tokens=measured[0]['prompt_tokens'],
+   qualified=all(all(c['checks'].values()) for c in checks if (c['kind'],c['target'])==(kind,target))
+   decode=distribution([(r['generated_tokens']-1)*1e9/r['decode_ns'] for r in measured])
+   summaries.append(dict(kind=kind,target=target,qualified=qualified,prompt_tokens=measured[0]['prompt_tokens'],
        generated_tokens=[r['generated_tokens'] for r in measured],
        prefill_tps=distribution([r['prompt_tokens']*1e9/r['prefill_ns'] for r in measured]),
-       decode_tps=distribution([(r['generated_tokens']-1)*1e9/r['decode_ns'] for r in measured]),
+       decode_tps=decode if qualified else None,diagnostic_decode_tps=decode,
        prefill_seconds=distribution([r['prefill_ns']/1e9 for r in measured]),
        decode_seconds=distribution([r['decode_ns']/1e9 for r in measured]),
        ttft_seconds=distribution([r['first_token_ns']/1e9 for r in measured]),
        deterministic_tokens=len({r['output_sha256'] for r in measured})==1))
  return dict(qualified=all(all(q['checks'].values()) for q in checks),quality=checks,cases=summaries)
+
+
+def terminal_sample_error(error, completed, process):
+ # A reaped/zombie process can lose /proc RSS before wait observes its exit.
+ # Only a complete successful native run may omit that final sample.
+ if completed!=54 or not isinstance(error,KeyError) or error.args!=('VmRSS',):return False
+ try:return process.wait(timeout=5)==0
+ except subprocess.TimeoutExpired:return False
 
 
 def campaign(a):
@@ -132,7 +142,8 @@ def campaign(a):
     while not stop.is_set():
      try:report['samples'].append(resource_sample(process.pid,a.gpu))
      except Exception as e:
-      if process.poll() is None:failures.append(str(e))
+      if terminal_sample_error(e,len(report['rows']),process):report['terminal_sample_omitted']='VmRSS unavailable after all 54 rows; native exit verified zero'
+      else:failures.append(str(e))
       return
      stop.wait(.5)
    sampler=threading.Thread(target=sample);sampler.start()
