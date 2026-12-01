@@ -95,6 +95,7 @@ See [release contents](docs/releases.md).
 - [Serving metrics and persistent HTTP qualification](docs/serving-qualification.md)
 - [Mixed long-prefill, tool and cancellation qualification](docs/mixed-http-qualification.md)
 - [Fixed/adaptive HTTP qualification on RTX and GB10](docs/validation/speculative-serving-2026-11-30.md)
+- [AR/fixed/adaptive serving performance](docs/validation/serving-profiles-2026-12-01.md)
 - [DGX Spark GB10 serving results](docs/validation/gb10-serving-2026-11-30.md)
 - [Supervised Linux serving package](docs/serving-package.md)
 - [Conversations and streaming](docs/conversation-streaming.md)
