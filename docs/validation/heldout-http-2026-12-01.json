@@ -1,0 +1,776 @@
+{
+  "format_version": 1,
+  "date": "2026-12-01",
+  "source_revision": "277235cdc661e633f18822127cac3f44fb4fce8c",
+  "source_association": "operator-attested archive; file hashes verified, not a signed build attestation",
+  "source_manifest_sha256": "787863e589f8139b462c305e72946c58a37c7c86aa5a6c1569cee81b3e9a9328",
+  "raw_manifest_sha256": "02e5e02f5e41484c138bd454ca05732750a9189a02e103cebc404fd77b1d870c",
+  "raw_summary_sha256": "85beedefef65ba43fd3b190bcb17593f9d06b9a81b00913a238d6b3629b682db",
+  "wire_archive_sha256": "4032d120b14f04175d1b1340f1c49d3361c5d2b0f83e36bdd192f24caedce67b",
+  "build_log_sha256": "93eb4702d66597344b01a5912f37b590b2e64a8916584f1fd6cfed6277d9dc49",
+  "artifacts": {
+    "/data/scratch/ifn-heldout-http-20261201/source/.build/inkleberry-serve": "65ea10b35d8fc52f4aef18bd2cae5b9a8d483c9ec2a0cb33ab7f79900b0e5c76",
+    "/data/scratch/ifn-heldout-http-20261201/source/.build/sdk/lib/libinkleberry_backend.so.1": "ade32abe4730bc0bf58a469805fbb16f51e785b10f19e0902ed1f71e0bb1093f",
+    "/data/scratch/ifn-heldout-http-20261201/source/.build/context-tokens": "439d7b84440083ff437eb775ac960952524a77bd5023269d830aa1b97a8cd5cf",
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0/tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0/model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+    "/data/scratch/ifn-rtx-precision-tradeoff-20261201-r2/matrix/nvfp4/capture.json": "1045fc99d8d6bae58d4bfa6dbec731e593b708dc0895cbefb264bb5f8a8a7e91",
+    "/data/scratch/ifn-heldout-http-20261201/source/.build/libkeel.a": "2480b2003e112234266b04eeaf8caaec945c69fed273641fec39be57d82e7d69",
+    "/data/scratch/ifn-rtx-precision-tradeoff-20261201-r2/matrix/cases/manifest.json": "043ec5db144ebd0f0e5686b45e32bded70790a655cf9d4f9b9879a98fbb7de11",
+    "/data/scratch/ifn-rtx-precision-tradeoff-20261201-r2/matrix/cases/json-0.txt": "d34ae5b3c78d0516d0a40005a7fc079285372f80925a0d79a5752a14904d711d",
+    "/data/scratch/ifn-rtx-precision-tradeoff-20261201-r2/matrix/cases/json-8192.txt": "9cd57ca34999b89ed011d3b07d0e6e05ebebb63b28695af0a9f1966a641babd3",
+    "/data/scratch/ifn-rtx-precision-tradeoff-20261201-r2/matrix/cases/json-32768.txt": "e0339f9874832fc77e2030aa433a6e5c5d2b4ab19583bec46dac9dd7c7a0ac24",
+    "/data/scratch/ifn-rtx-precision-tradeoff-20261201-r2/matrix/cases/copy-0.txt": "48c67c9f4118ceb921e254dd626093d78e3f76d39c1f71cf2a2c5ec20ba52df5",
+    "/data/scratch/ifn-rtx-precision-tradeoff-20261201-r2/matrix/cases/copy-8192.txt": "f6e19613d44053d0a89f70361f62bb6d267b299eadc944aae1ed3365ed40efea",
+    "/data/scratch/ifn-rtx-precision-tradeoff-20261201-r2/matrix/cases/copy-32768.txt": "8042deae301b1286fe82ee9fad32f0e5354abd4d3b8c9f985c2e26e8695429cc",
+    "/data/scratch/ifn-rtx-precision-tradeoff-20261201-r2/matrix/cases/code-0.txt": "1b1b26f3b5126a87187499032073cfe44d872ab361adbd036ee3931d5cd6f433",
+    "/data/scratch/ifn-rtx-precision-tradeoff-20261201-r2/matrix/cases/code-8192.txt": "73eeb77e6f5e3a9946491ecce270db2313bacc8a442896cb627c5055ba11b871",
+    "/data/scratch/ifn-rtx-precision-tradeoff-20261201-r2/matrix/cases/code-32768.txt": "73b31bac96cb6f4a68c3e5c085c6b9d48754b7c7fcc8808b04a3a25219accc83",
+    "/data/scratch/ifn-rtx-precision-tradeoff-20261201-r2/matrix/cases/prose-0.txt": "30eb6bdb85a6b658cd84c510468f93e3cd59f43d34bf9a296a9ac288b5686dac",
+    "/data/scratch/ifn-rtx-precision-tradeoff-20261201-r2/matrix/cases/prose-8192.txt": "c43012e8a0effe9715d881c1e5d65076aa8ac64bb530f37418e3a11752e60908",
+    "/data/scratch/ifn-rtx-precision-tradeoff-20261201-r2/matrix/cases/prose-32768.txt": "4fe325af55e33418ce8e60753907e8918927dd818627675d952b83c8f71ccf2d",
+    "/data/scratch/ifn-heldout-http-20261201/run/bundle/bin/inkleberry-serve": "65ea10b35d8fc52f4aef18bd2cae5b9a8d483c9ec2a0cb33ab7f79900b0e5c76",
+    "/data/scratch/ifn-heldout-http-20261201/run/bundle/lib/libinkleberry_backend.so.1": "ade32abe4730bc0bf58a469805fbb16f51e785b10f19e0902ed1f71e0bb1093f"
+  },
+  "compiler_image_id": "sha256:179b6f6f2aca9f0dd2709890c4a1de9d7b1ff73d9e0c011ba89be62e9c150161",
+  "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+  "host_alias": "core",
+  "environment": {
+    "kernel": "Linux 7.2.15-76070215-generic x86_64 GNU/Linux\n",
+    "cpu": "Architecture:                            x86_64\nCPU op-mode(s):                          32-bit, 64-bit\nAddress sizes:                           52 bits physical, 57 bits virtual\nByte Order:                              Little Endian\nCPU(s):                                  128\nOn-line CPU(s) list:                     0-127\nVendor ID:                               AuthenticAMD\nModel name:                              AMD Ryzen Threadripper 9980X 64-Cores\nCPU family:                              26\nModel:                                   8\nThread(s) per core:                      2\nCore(s) per socket:                      64\nSocket(s):                               1\nStepping:                                1\nFrequency boost:                         enabled\nCPU(s) scaling MHz:                      32%\nCPU max MHz:                             5476.2891\nCPU min MHz:                             1220.6190\nBogoMIPS:                                6390.88\nFlags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ht syscall nx mmxext fxsr_opt pdpe1gb rdtscp lm constant_tsc rep_good amd_lbr_v2 nopl xtopology nonstop_tsc cpuid extd_apicid aperfmperf rapl pni pclmulqdq monitor ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt aes xsave avx f16c rdrand lahf_lm cmp_legacy svm extapic cr8_legacy abm sse4a misalignsse 3dnowprefetch osvw ibs skinit wdt tce topoext perfctr_core perfctr_nb bpext perfctr_llc mwaitx cpuid_fault cpb cat_l3 cdp_l3 hw_pstate ssbd mba perfmon_v2 ibrs ibpb stibp ibrs_enhanced vmmcall fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid cqm rdt_a avx512f avx512dq rdseed adx smap avx512ifma clflushopt clwb avx512cd sha_ni avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves cqm_llc cqm_occup_llc cqm_mbm_total cqm_mbm_local user_shstk avx_vnni avx512_bf16 clzero irperf xsaveerptr rdpru wbnoinvd amd_ppin cppc arat npt lbrv svm_lock nrip_save tsc_scale vmcb_clean flushbyasid decodeassists pausefilter pfthreshold avic v_vmsave_vmload vgif x2avic v_spec_ctrl vnmi avx512vbmi umip pku ospke avx512_vbmi2 gfni vaes vpclmulqdq avx512_vnni avx512_bitalg avx512_vpopcntdq la57 rdpid bus_lock_detect movdiri movdir64b overflow_recov succor smca fsrm avx512_vp2intersect flush_l1d debug_swap amd_lbr_pmc_freeze\nVirtualization:                          AMD-V\nL1d cache:                               3 MiB (64 instances)\nL1i cache:                               2 MiB (64 instances)\nL2 cache:                                64 MiB (64 instances)\nL3 cache:                                256 MiB (8 instances)\nNUMA node(s):                            1\nNUMA node0 CPU(s):                       0-127\nVulnerability Gather data sampling:      Not affected\nVulnerability Ghostwrite:                Not affected\nVulnerability Indirect target selection: Not affected\nVulnerability Itlb multihit:             Not affected\nVulnerability L1tf:                      Not affected\nVulnerability Mds:                       Not affected\nVulnerability Meltdown:                  Not affected\nVulnerability Mmio stale data:           Not affected\nVulnerability Old microcode:             Not affected\nVulnerability Reg file data sampling:    Not affected\nVulnerability Retbleed:                  Not affected\nVulnerability Spec rstack overflow:      Mitigation; Reduced Speculation\nVulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl\nVulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization\nVulnerability Spectre v2:                Mitigation; Enhanced / Automatic IBRS; IBPB conditional; STIBP always-on; PBRSB-eIBRS Not affected; BHI Not affected\nVulnerability Srbds:                     Not affected\nVulnerability Tsa:                       Not affected\nVulnerability Tsx async abort:           Not affected\nVulnerability Vmscape:                   Mitigation; IBPB before exit to userspace\n",
+    "driver": "0, GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 97887 MiB, 300.00 W, 620.70.10\n1, GPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 97887 MiB, 300.00 W, 620.70.10\n",
+    "cuda": "nvcc: NVIDIA (R) Cuda compiler driver\nCopyright (c) 2005-2026 NVIDIA Corporation\nBuilt on Mon_Oct_12_19:25:48_PDT_2026\nCuda compilation tools, release 13.5, V13.5.37\nBuild cuda_13.5.r13.5/compiler.39125733_0\n",
+    "compiler": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0\nCopyright (C) 2023 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\n\n",
+    "python": "Python 3.12.3\n"
+  },
+  "command": [
+    "/usr/bin/python3",
+    "/data/scratch/ifn-heldout-http-20261201/source/tools/run_cuda_smoke.py",
+    "/data/scratch/ifn-heldout-http-20261201/source/.build/sdk/lib",
+    "/usr/bin/python3",
+    "/data/scratch/ifn-heldout-http-20261201/source/tools/qualify_heldout_http.py",
+    "--child",
+    "--server",
+    "/data/scratch/ifn-heldout-http-20261201/source/.build/inkleberry-serve",
+    "--provider",
+    "/data/scratch/ifn-heldout-http-20261201/source/.build/sdk/lib/libinkleberry_backend.so.1",
+    "--counter",
+    "/data/scratch/ifn-heldout-http-20261201/source/.build/context-tokens",
+    "--keel-archive",
+    "/data/scratch/ifn-heldout-http-20261201/source/.build/libkeel.a",
+    "--model",
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0",
+    "--cases",
+    "/data/scratch/ifn-rtx-precision-tradeoff-20261201-r2/matrix/cases",
+    "--native-capture",
+    "/data/scratch/ifn-rtx-precision-tradeoff-20261201-r2/matrix/nvfp4/capture.json",
+    "--code-image",
+    "sha256:179b6f6f2aca9f0dd2709890c4a1de9d7b1ff73d9e0c011ba89be62e9c150161",
+    "--source-revision",
+    "277235cdc661e633f18822127cac3f44fb4fce8c",
+    "--source-manifest",
+    "/data/scratch/ifn-heldout-http-20261201/source-manifest.json",
+    "--gpu",
+    "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+    "--output",
+    "/data/scratch/ifn-heldout-http-20261201/run"
+  ],
+  "server_pid": 11462,
+  "server_loads": 1,
+  "exit_status": 0,
+  "elapsed_seconds": 564.4468376300065,
+  "task_requests": 144,
+  "measured_task_requests": 120,
+  "warmup_task_requests": 24,
+  "total_admitted_jobs": 170,
+  "baseline_probes": 2,
+  "cancellations": 12,
+  "recovery_probes": 12,
+  "protocols": [
+    "collected",
+    "sse"
+  ],
+  "backend": "epoll",
+  "configuration": {
+    "revision": "precision-tradeoff-v1",
+    "cases": [
+      {
+        "kind": "json",
+        "target": 0,
+        "file": "json-0.txt",
+        "prompt_tokens": 306,
+        "sha256": "d34ae5b3c78d0516d0a40005a7fc079285372f80925a0d79a5752a14904d711d",
+        "input_sha256": "a73a95c84a7527e6adf62a23e122de8e642c94b580dd92516a37791f14b51a7a"
+      },
+      {
+        "kind": "json",
+        "target": 8192,
+        "file": "json-8192.txt",
+        "prompt_tokens": 8206,
+        "sha256": "9cd57ca34999b89ed011d3b07d0e6e05ebebb63b28695af0a9f1966a641babd3",
+        "input_sha256": "d4f1916c81878f274167fbe4bc9731ee1d0fcd643a6d38aa3a39aeae22d0b467"
+      },
+      {
+        "kind": "json",
+        "target": 32768,
+        "file": "json-32768.txt",
+        "prompt_tokens": 32782,
+        "sha256": "e0339f9874832fc77e2030aa433a6e5c5d2b4ab19583bec46dac9dd7c7a0ac24",
+        "input_sha256": "94b07a5a471b85ca53315287e3dfcb7bd95c572f4c65275418cad9cb454de55f"
+      },
+      {
+        "kind": "copy",
+        "target": 0,
+        "file": "copy-0.txt",
+        "prompt_tokens": 450,
+        "sha256": "48c67c9f4118ceb921e254dd626093d78e3f76d39c1f71cf2a2c5ec20ba52df5",
+        "input_sha256": "1af4f1b410e109de5d0ba68dd8f34f65eb73b8b7c692eb9808b443dd865a4640"
+      },
+      {
+        "kind": "copy",
+        "target": 8192,
+        "file": "copy-8192.txt",
+        "prompt_tokens": 8194,
+        "sha256": "f6e19613d44053d0a89f70361f62bb6d267b299eadc944aae1ed3365ed40efea",
+        "input_sha256": "0516ffdfa8f3153cbd3408443b4fb37b8d48bca40c69aff5aa7341845d0d7283"
+      },
+      {
+        "kind": "copy",
+        "target": 32768,
+        "file": "copy-32768.txt",
+        "prompt_tokens": 32770,
+        "sha256": "8042deae301b1286fe82ee9fad32f0e5354abd4d3b8c9f985c2e26e8695429cc",
+        "input_sha256": "ca372ca8c8a56cb668172a7bf2522167f468a7c2dcc90f8db924ee27aa4b9d0d"
+      },
+      {
+        "kind": "code",
+        "target": 0,
+        "file": "code-0.txt",
+        "prompt_tokens": 176,
+        "sha256": "1b1b26f3b5126a87187499032073cfe44d872ab361adbd036ee3931d5cd6f433",
+        "input_sha256": "07e8fda075bbceffd5a8dfe53691e03a79fde33fd8e933368194adf0b29495e0"
+      },
+      {
+        "kind": "code",
+        "target": 8192,
+        "file": "code-8192.txt",
+        "prompt_tokens": 8204,
+        "sha256": "73eeb77e6f5e3a9946491ecce270db2313bacc8a442896cb627c5055ba11b871",
+        "input_sha256": "2a85d4e278395bf382f74dd6591b23c38560bbe683d5d95b00d0e1fb45b6a753"
+      },
+      {
+        "kind": "code",
+        "target": 32768,
+        "file": "code-32768.txt",
+        "prompt_tokens": 32780,
+        "sha256": "73b31bac96cb6f4a68c3e5c085c6b9d48754b7c7fcc8808b04a3a25219accc83",
+        "input_sha256": "209907c94278e3798cb30a9e439cd31d65e722255e0f5a7984c67994474b8311"
+      },
+      {
+        "kind": "prose",
+        "target": 0,
+        "file": "prose-0.txt",
+        "prompt_tokens": 91,
+        "sha256": "30eb6bdb85a6b658cd84c510468f93e3cd59f43d34bf9a296a9ac288b5686dac",
+        "input_sha256": "3f8d248ef2248cbe4988fcb94b1a68cf88f306df428c2ee99efe56e1f014e79a"
+      },
+      {
+        "kind": "prose",
+        "target": 8192,
+        "file": "prose-8192.txt",
+        "prompt_tokens": 8199,
+        "sha256": "c43012e8a0effe9715d881c1e5d65076aa8ac64bb530f37418e3a11752e60908",
+        "input_sha256": "0ab05fa98bdf1e0f9b6bf04d15b1abf4e7cfee29b109064fd94cb6deda4d7c59"
+      },
+      {
+        "kind": "prose",
+        "target": 32768,
+        "file": "prose-32768.txt",
+        "prompt_tokens": 32775,
+        "sha256": "4fe325af55e33418ce8e60753907e8918927dd818627675d952b83c8f71ccf2d",
+        "input_sha256": "de335ea24e96c472b79ec02ef3ccee05eafe6757ad4ee1d29be2edc19df3b46c"
+      }
+    ],
+    "context_tokens": 65536,
+    "maximum_new_tokens": 1536,
+    "kv": "fp8",
+    "graphs": true,
+    "mtp": false,
+    "temperature": 0,
+    "top_p": 0.95,
+    "seed": 0,
+    "warmups": 1,
+    "repetitions": 5,
+    "scope": "Held out from prior qualification prompts; not a claim about training-set exclusion."
+  },
+  "transport_and_recovery_passed": true,
+  "native_http_parity": true,
+  "quality_all_passed": false,
+  "quality_cases_passed": 10,
+  "quality_cases_total": 12,
+  "cases": [
+    {
+      "kind": "json",
+      "target": 0,
+      "qualified": true,
+      "checks": {
+        "schema": true,
+        "values": true
+      },
+      "latency_ms": {
+        "collected": {
+          "count": 5,
+          "minimum": 2424.762657,
+          "maximum": 2428.998887,
+          "p50": 2426.245101,
+          "p95": 2428.998887,
+          "p99": 2428.998887
+        },
+        "sse": {
+          "count": 5,
+          "minimum": 2422.833991,
+          "maximum": 2428.776347,
+          "p50": 2426.891789,
+          "p95": 2428.776347,
+          "p99": 2428.776347
+        }
+      }
+    },
+    {
+      "kind": "json",
+      "target": 8192,
+      "qualified": true,
+      "checks": {
+        "schema": true,
+        "values": true
+      },
+      "latency_ms": {
+        "collected": {
+          "count": 5,
+          "minimum": 3353.385294,
+          "maximum": 3364.668476,
+          "p50": 3363.560774,
+          "p95": 3364.668476,
+          "p99": 3364.668476
+        },
+        "sse": {
+          "count": 5,
+          "minimum": 3355.620708,
+          "maximum": 3366.211222,
+          "p50": 3361.641112,
+          "p95": 3366.211222,
+          "p99": 3366.211222
+        }
+      }
+    },
+    {
+      "kind": "json",
+      "target": 32768,
+      "qualified": true,
+      "checks": {
+        "schema": true,
+        "values": true
+      },
+      "latency_ms": {
+        "collected": {
+          "count": 5,
+          "minimum": 6275.665607,
+          "maximum": 6358.662173,
+          "p50": 6349.096394,
+          "p95": 6358.662173,
+          "p99": 6358.662173
+        },
+        "sse": {
+          "count": 5,
+          "minimum": 6265.062544,
+          "maximum": 6359.340669,
+          "p50": 6344.77889,
+          "p95": 6359.340669,
+          "p99": 6359.340669
+        }
+      }
+    },
+    {
+      "kind": "copy",
+      "target": 0,
+      "qualified": true,
+      "checks": {
+        "exact_retrieval": true
+      },
+      "latency_ms": {
+        "collected": {
+          "count": 5,
+          "minimum": 1606.787835,
+          "maximum": 1612.14037,
+          "p50": 1607.56998,
+          "p95": 1612.14037,
+          "p99": 1612.14037
+        },
+        "sse": {
+          "count": 5,
+          "minimum": 1607.972455,
+          "maximum": 1611.45941,
+          "p50": 1608.743373,
+          "p95": 1611.45941,
+          "p99": 1611.45941
+        }
+      }
+    },
+    {
+      "kind": "copy",
+      "target": 8192,
+      "qualified": true,
+      "checks": {
+        "exact_retrieval": true
+      },
+      "latency_ms": {
+        "collected": {
+          "count": 5,
+          "minimum": 2460.008455,
+          "maximum": 2476.069204,
+          "p50": 2472.540892,
+          "p95": 2476.069204,
+          "p99": 2476.069204
+        },
+        "sse": {
+          "count": 5,
+          "minimum": 2460.744059,
+          "maximum": 2474.520319,
+          "p50": 2472.043146,
+          "p95": 2474.520319,
+          "p99": 2474.520319
+        }
+      }
+    },
+    {
+      "kind": "copy",
+      "target": 32768,
+      "qualified": true,
+      "checks": {
+        "exact_retrieval": true
+      },
+      "latency_ms": {
+        "collected": {
+          "count": 5,
+          "minimum": 5317.8331,
+          "maximum": 5433.61048,
+          "p50": 5430.009791,
+          "p95": 5433.61048,
+          "p99": 5433.61048
+        },
+        "sse": {
+          "count": 5,
+          "minimum": 5326.480738,
+          "maximum": 5431.432694,
+          "p50": 5428.445332,
+          "p95": 5431.432694,
+          "p99": 5431.432694
+        }
+      }
+    },
+    {
+      "kind": "code",
+      "target": 0,
+      "qualified": true,
+      "checks": {
+        "nonempty": true,
+        "compiled_and_executed": true
+      },
+      "latency_ms": {
+        "collected": {
+          "count": 5,
+          "minimum": 1185.073197,
+          "maximum": 1187.754813,
+          "p50": 1187.226446,
+          "p95": 1187.754813,
+          "p99": 1187.754813
+        },
+        "sse": {
+          "count": 5,
+          "minimum": 1185.792116,
+          "maximum": 1190.318588,
+          "p50": 1187.751407,
+          "p95": 1190.318588,
+          "p99": 1190.318588
+        }
+      }
+    },
+    {
+      "kind": "code",
+      "target": 8192,
+      "qualified": true,
+      "checks": {
+        "nonempty": true,
+        "compiled_and_executed": true
+      },
+      "latency_ms": {
+        "collected": {
+          "count": 5,
+          "minimum": 2210.115379,
+          "maximum": 2217.666702,
+          "p50": 2215.210306,
+          "p95": 2217.666702,
+          "p99": 2217.666702
+        },
+        "sse": {
+          "count": 5,
+          "minimum": 2211.160315,
+          "maximum": 2218.31328,
+          "p50": 2215.985575,
+          "p95": 2218.31328,
+          "p99": 2218.31328
+        }
+      }
+    },
+    {
+      "kind": "code",
+      "target": 32768,
+      "qualified": true,
+      "checks": {
+        "nonempty": true,
+        "compiled_and_executed": true
+      },
+      "latency_ms": {
+        "collected": {
+          "count": 5,
+          "minimum": 5048.422266,
+          "maximum": 5094.512397,
+          "p50": 5088.354242,
+          "p95": 5094.512397,
+          "p99": 5094.512397
+        },
+        "sse": {
+          "count": 5,
+          "minimum": 5051.073005,
+          "maximum": 5096.827262,
+          "p50": 5086.055631,
+          "p95": 5096.827262,
+          "p99": 5096.827262
+        }
+      }
+    },
+    {
+      "kind": "prose",
+      "target": 0,
+      "qualified": false,
+      "checks": {
+        "paragraphs": true,
+        "word_bounds": false,
+        "topics": true,
+        "complete": true,
+        "repetition": true
+      },
+      "latency_ms": {
+        "collected": {
+          "count": 5,
+          "minimum": 1814.054561,
+          "maximum": 1816.971856,
+          "p50": 1815.44214,
+          "p95": 1816.971856,
+          "p99": 1816.971856
+        },
+        "sse": {
+          "count": 5,
+          "minimum": 1814.520553,
+          "maximum": 1818.798316,
+          "p50": 1815.572409,
+          "p95": 1818.798316,
+          "p99": 1818.798316
+        }
+      }
+    },
+    {
+      "kind": "prose",
+      "target": 8192,
+      "qualified": false,
+      "checks": {
+        "paragraphs": true,
+        "word_bounds": false,
+        "topics": true,
+        "complete": true,
+        "repetition": true
+      },
+      "latency_ms": {
+        "collected": {
+          "count": 5,
+          "minimum": 3235.636213,
+          "maximum": 3252.065334,
+          "p50": 3248.171277,
+          "p95": 3252.065334,
+          "p99": 3252.065334
+        },
+        "sse": {
+          "count": 5,
+          "minimum": 3235.4247,
+          "maximum": 3251.412327,
+          "p50": 3248.980312,
+          "p95": 3251.412327,
+          "p99": 3251.412327
+        }
+      }
+    },
+    {
+      "kind": "prose",
+      "target": 32768,
+      "qualified": true,
+      "checks": {
+        "paragraphs": true,
+        "word_bounds": true,
+        "topics": true,
+        "complete": true,
+        "repetition": true
+      },
+      "latency_ms": {
+        "collected": {
+          "count": 5,
+          "minimum": 6765.50605,
+          "maximum": 6828.20741,
+          "p50": 6816.739235,
+          "p95": 6828.20741,
+          "p99": 6828.20741
+        },
+        "sse": {
+          "count": 5,
+          "minimum": 6775.868877,
+          "maximum": 6828.962132,
+          "p50": 6815.793571,
+          "p95": 6828.962132,
+          "p99": 6828.962132
+        }
+      }
+    }
+  ],
+  "interruptions": [
+    {
+      "run": 0,
+      "phase": "before_output",
+      "request_id": "req-8d40d3e458d08b9b7fdad42a2a5e60c8-27",
+      "native_called": true,
+      "native_status": 11,
+      "output_tokens": 0
+    },
+    {
+      "run": 0,
+      "phase": "during_output",
+      "request_id": "req-8d40d3e458d08b9b7fdad42a2a5e60c8-29",
+      "native_called": true,
+      "native_status": 11,
+      "output_tokens": 2
+    },
+    {
+      "run": 1,
+      "phase": "before_output",
+      "request_id": "req-8d40d3e458d08b9b7fdad42a2a5e60c8-55",
+      "native_called": true,
+      "native_status": 11,
+      "output_tokens": 0
+    },
+    {
+      "run": 1,
+      "phase": "during_output",
+      "request_id": "req-8d40d3e458d08b9b7fdad42a2a5e60c8-57",
+      "native_called": true,
+      "native_status": 11,
+      "output_tokens": 2
+    },
+    {
+      "run": 2,
+      "phase": "before_output",
+      "request_id": "req-8d40d3e458d08b9b7fdad42a2a5e60c8-83",
+      "native_called": true,
+      "native_status": 11,
+      "output_tokens": 0
+    },
+    {
+      "run": 2,
+      "phase": "during_output",
+      "request_id": "req-8d40d3e458d08b9b7fdad42a2a5e60c8-85",
+      "native_called": true,
+      "native_status": 11,
+      "output_tokens": 2
+    },
+    {
+      "run": 3,
+      "phase": "before_output",
+      "request_id": "req-8d40d3e458d08b9b7fdad42a2a5e60c8-111",
+      "native_called": true,
+      "native_status": 11,
+      "output_tokens": 0
+    },
+    {
+      "run": 3,
+      "phase": "during_output",
+      "request_id": "req-8d40d3e458d08b9b7fdad42a2a5e60c8-113",
+      "native_called": true,
+      "native_status": 11,
+      "output_tokens": 3
+    },
+    {
+      "run": 4,
+      "phase": "before_output",
+      "request_id": "req-8d40d3e458d08b9b7fdad42a2a5e60c8-139",
+      "native_called": true,
+      "native_status": 11,
+      "output_tokens": 0
+    },
+    {
+      "run": 4,
+      "phase": "during_output",
+      "request_id": "req-8d40d3e458d08b9b7fdad42a2a5e60c8-141",
+      "native_called": true,
+      "native_status": 11,
+      "output_tokens": 2
+    },
+    {
+      "run": 5,
+      "phase": "before_output",
+      "request_id": "req-8d40d3e458d08b9b7fdad42a2a5e60c8-167",
+      "native_called": true,
+      "native_status": 11,
+      "output_tokens": 0
+    },
+    {
+      "run": 5,
+      "phase": "during_output",
+      "request_id": "req-8d40d3e458d08b9b7fdad42a2a5e60c8-169",
+      "native_called": true,
+      "native_status": 11,
+      "output_tokens": 2
+    }
+  ],
+  "resources": {
+    "sample_count": 869,
+    "sampling_starts": "after ready/listen, excludes model-loading peak",
+    "sampled_peak_vram_mib": 17184,
+    "sampled_peak_rss_mib": 581.109375,
+    "checkpoint_rss_growth_mib": 0.00390625,
+    "checkpoint_vram_growth_mib": 0,
+    "descriptors": [
+      45,
+      45,
+      45,
+      45,
+      45,
+      45
+    ],
+    "threads": [
+      8,
+      8,
+      8,
+      8,
+      8,
+      8
+    ],
+    "recovery_seconds": {
+      "count": 12,
+      "minimum": 0.0390108689898625,
+      "maximum": 0.040499972994439304,
+      "p50": 0.03948220796883106,
+      "p95": 0.040499972994439304,
+      "p99": 0.040499972994439304
+    },
+    "sampled_power_watts": {
+      "count": 869,
+      "minimum": 53.64,
+      "maximum": 304.48,
+      "p50": 273.78,
+      "p95": 300.53,
+      "p99": 302.92
+    },
+    "sampled_temperature_c": {
+      "count": 869,
+      "minimum": 36.61,
+      "maximum": 86.52,
+      "p50": 82.71,
+      "p95": 85.5,
+      "p99": 86.05
+    }
+  },
+  "final_metrics": {
+    "ifn_http_retained_responses": 0.0,
+    "ifn_serving_ready": 1.0,
+    "ifn_serving_active_jobs": 0.0,
+    "ifn_serving_queued_jobs": 0.0,
+    "ifn_serving_retained_jobs": 0.0,
+    "ifn_serving_queue_capacity": 8.0,
+    "ifn_serving_retained_capacity": 16.0,
+    "ifn_serving_jobs_admitted_total": 170.0,
+    "ifn_serving_jobs_retired_total": 170.0,
+    "ifn_serving_input_tokens_total": 2176789.0,
+    "ifn_serving_generated_tokens_total": 62827.0,
+    "ifn_serving_decode_tokens_total": 0.0,
+    "ifn_http_chat_requests_total": 170.0,
+    "ifn_http_chat_responses_completed_total": 158.0,
+    "ifn_http_chat_responses_aborted_total": 12.0,
+    "ifn_http_output_limits_total": 0.0,
+    "ifn_http_incomplete_generations_total": 0.0,
+    "ifn_http_observation_dropped_total": 0.0,
+    "ifn_http_context_limits_total": 0.0,
+    "ifn_serving_jobs_total{outcome=\"ok\"}": 158.0,
+    "ifn_serving_jobs_total{outcome=\"cancelled\"}": 12.0,
+    "ifn_serving_jobs_total{outcome=\"deadline\"}": 0.0,
+    "ifn_serving_jobs_total{outcome=\"backpressure\"}": 0.0,
+    "ifn_serving_jobs_total{outcome=\"shutdown\"}": 0.0,
+    "ifn_serving_jobs_total{outcome=\"provider\"}": 0.0,
+    "ifn_serving_jobs_total{outcome=\"notification\"}": 0.0,
+    "ifn_serving_jobs_total{outcome=\"rejected\"}": 0.0,
+    "ifn_http_errors_total{status=\"400\"}": 0.0,
+    "ifn_http_errors_total{status=\"401\"}": 0.0,
+    "ifn_http_errors_total{status=\"415\"}": 0.0,
+    "ifn_http_errors_total{status=\"422\"}": 0.0,
+    "ifn_http_errors_total{status=\"429\"}": 0.0,
+    "ifn_http_errors_total{status=\"503\"}": 0.0,
+    "ifn_http_errors_total{status=\"504\"}": 0.0,
+    "ifn_serving_decode_seconds_total": 0.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"0.001\"}": 170.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"0.01\"}": 170.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"0.1\"}": 170.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"1\"}": 170.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"5\"}": 170.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"30\"}": 170.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"120\"}": 170.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"+Inf\"}": 170.0,
+    "ifn_serving_queue_wait_seconds_sum": 0.002108401,
+    "ifn_serving_queue_wait_seconds_count": 170.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"0.001\"}": 0.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"0.01\"}": 0.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"0.1\"}": 68.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"1\"}": 116.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"5\"}": 164.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"30\"}": 164.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"120\"}": 164.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"+Inf\"}": 164.0,
+    "ifn_serving_first_output_seconds_sum": 211.133827,
+    "ifn_serving_first_output_seconds_count": 164.0,
+    "ifn_serving_run_seconds_bucket{le=\"0.001\"}": 0.0,
+    "ifn_serving_run_seconds_bucket{le=\"0.01\"}": 0.0,
+    "ifn_serving_run_seconds_bucket{le=\"0.1\"}": 20.0,
+    "ifn_serving_run_seconds_bucket{le=\"1\"}": 26.0,
+    "ifn_serving_run_seconds_bucket{le=\"5\"}": 124.0,
+    "ifn_serving_run_seconds_bucket{le=\"30\"}": 170.0,
+    "ifn_serving_run_seconds_bucket{le=\"120\"}": 170.0,
+    "ifn_serving_run_seconds_bucket{le=\"+Inf\"}": 170.0,
+    "ifn_serving_run_seconds_sum": 503.487943,
+    "ifn_serving_run_seconds_count": 170.0
+  },
+  "final_device_memory_mib": {
+    "GPU0": 2,
+    "GPU1": 26
+  },
+  "final_compute_processes": [],
+  "local_validation": {
+    "receipt_tests_macos": 13,
+    "receipt_tests_linux": 13,
+    "host_install_contract": "passed",
+    "lint_reference_free_release": "passed",
+    "asan_ubsan": "passed",
+    "fuzz_smoke_3000_per_target": "passed"
+  },
+  "limitations": [
+    "Quality retains native short/8K prose word-bound failures; not full model quality qualification.",
+    "Cache reuse disabled; no cache-scope isolation claim.",
+    "No new tool, other GPU/precision, completion transport or external client qualification.",
+    "No load-time memory peaks or isolated decode throughput measured."
+  ],
+  "device_release_sha256": "09c59835aebd91138407c7413c9d2de1a00ab1f8b17fbebcb97b3a715a9b8d84"
+}

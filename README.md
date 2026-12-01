@@ -123,6 +123,17 @@ as the default** on this evidence. See [full results, latency/prefill data and
 limitations](docs/validation/rtx-precision-tradeoff-2026-12-01.md) and
 [reproduction](docs/precision-tradeoff.md). This is not an HTTP or speculative benchmark.
 
+### Persistent HTTP/SSE qualification
+
+On the RTX, one loaded NVFP4 worker served **144 frozen task requests** with
+exact native content/usage parity over collected HTTP and SSE, plus twelve
+cancellation/recovery cycles. All 170 jobs reconciled and shutdown was clean.
+Quality remained **10/12**: JSON, retrieval and compiled C passed at every tested
+context; two existing prose word-bound failures persisted. Device memory stayed
+at 16.78 GiB, with no descriptor/thread growth. Only Linux epoll was used.
+See [results and limits](docs/validation/heldout-http-2026-12-01.md) and
+[reproduction](docs/heldout-http-qualification.md).
+
 ### Earlier short-completion measurements
 
 Inkling-2-Mini NVFP4, single GPU, FP8 KV and CUDA graphs; measured on

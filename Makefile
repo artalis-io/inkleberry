@@ -920,3 +920,8 @@ $(BUILD_DIR)/layer-trace.o: test/layer_trace.c test/projection_capture.h $(IFN_H
 $(BUILD_DIR)/layer-trace$(EXE): $(BUILD_DIR)/layer-trace.o $(BUILD_DIR)/numerical-forward.o $(BUILD_DIR)/numerical-prefill.o $(GPU_STATIC) $(HOST_STATIC)
 	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
 check: $(BUILD_DIR)/layer-trace.o
+
+.PHONY: heldout-http-qualification-check
+heldout-http-qualification-check:
+	$(PYTHON) test/heldout_http_qualification.py
+check: heldout-http-qualification-check
