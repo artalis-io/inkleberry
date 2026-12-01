@@ -860,7 +860,13 @@
     "tools/qualify_precision.py",
     "docs/precision-controls.md",
     "docs/validation/rtx-precision-controls-2026-12-01.md",
-    "docs/validation/rtx-precision-controls-2026-12-01.json"
+    "docs/validation/rtx-precision-controls-2026-12-01.json",
+    "test/head_replay.c",
+    "test/head_replay.py",
+    "tools/qualify_head_replay.py",
+    "docs/head-cross-replay.md",
+    "docs/validation/rtx-head-cross-replay-2026-12-01.json",
+    "docs/validation/rtx-head-cross-replay-2026-12-01.md"
   ],
   "public_headers": [
     "include/ifn.h",

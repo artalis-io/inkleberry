@@ -901,4 +901,12 @@ check: $(BUILD_DIR)/precision-probe.o
 .PHONY: precision-probe-check
 precision-probe-check:
 	$(PYTHON) test/precision_probe.py
+	$(PYTHON) test/head_replay.py
 check: precision-probe-check
+
+# Test-only head substitution over frozen normalized states.
+$(BUILD_DIR)/head-replay.o: test/head_replay.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
+$(BUILD_DIR)/head-replay$(EXE): $(BUILD_DIR)/head-replay.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+check: $(BUILD_DIR)/head-replay.o
