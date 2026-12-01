@@ -885,3 +885,8 @@ check: phase-observer-check
 phase-benchmark-check:
 	$(PYTHON) test/phase_benchmark.py
 check: phase-benchmark-check
+
+.PHONY: phase-reference-check
+phase-reference-check:
+	$(PYTHON) test/phase_reference.py
+check: phase-reference-check

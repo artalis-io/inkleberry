@@ -32,7 +32,7 @@ static void ifn_context_release(void *context, void *pointer) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3 && (argc != 4 || strcmp(argv[3], "--tools")))
+    if (argc != 3 && (argc != 4 || (strcmp(argv[3], "--tools") && strcmp(argv[3], "--ids"))))
         return 2;
     FILE *file = fopen(argv[2], "rb");
     if (!file)
@@ -52,7 +52,7 @@ int main(int argc, char **argv) {
     if (!status)
         status = ifn_tokenizer_scratch_create(NULL, &scratch);
     size_t tokens = 0;
-    if (!status && argc == 4) {
+    if (!status && argc == 4 && !strcmp(argv[3], "--tools")) {
         ifn_context_codec context = {tokenizer, scratch};
         ifn_tool_codec codec = {&context, ifn_context_encode, ifn_context_decode};
         const ifn_tool_api *api = ifn_inkling_tools_api();
@@ -76,8 +76,27 @@ int main(int argc, char **argv) {
             ifn_chat_encode(tokenizer, &message, 1, &options, scratch, NULL, 0, &tokens, &prefix);
         if (status == IFN_BUFFER_TOO_SMALL)
             status = IFN_OK;
+        if (!status && argc == 4) {
+            int32_t *ids = tokens && tokens <= 65536 ? malloc(tokens * sizeof *ids) : NULL;
+            if (!ids)
+                status = IFN_LIMIT;
+            else {
+                size_t written = 0;
+                status = ifn_chat_encode(tokenizer, &message, 1, &options, scratch, ids, tokens,
+                                         &written, &prefix);
+                if (!status && written != tokens)
+                    status = IFN_INVALID_ARGUMENT;
+                if (!status) {
+                    putchar('[');
+                    for (size_t i = 0; i < written; i++)
+                        printf("%s%d", i ? "," : "", (int)ids[i]);
+                    puts("]");
+                }
+                free(ids);
+            }
+        }
     }
-    if (!status)
+    if (!status && (argc == 3 || !strcmp(argv[3], "--tools")))
         printf("%zu\n", tokens);
     ifn_tokenizer_scratch_destroy(scratch);
     ifn_tokenizer_close(tokenizer);

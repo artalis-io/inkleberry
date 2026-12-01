@@ -849,7 +849,12 @@
     "test/phase_benchmark.py",
     "docs/phase-benchmarks.md",
     "docs/validation/sustained-phases-2026-12-01.md",
-    "docs/validation/sustained-phases-2026-12-01.json"
+    "docs/validation/sustained-phases-2026-12-01.json",
+    "tools/compare_phase_reference.py",
+    "test/phase_reference.py",
+    "docs/phase-hf-reference.md",
+    "docs/validation/phase-hf-reference-2026-12-01.md",
+    "docs/validation/phase-hf-reference-2026-12-01.json"
   ],
   "public_headers": [
     "include/ifn.h",

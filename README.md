@@ -95,7 +95,9 @@ The frozen long-code tasks fail correctness/instruction-following, and some pros
 cases also fail qualification. Failed cells have no qualified decode rate. The
 full matrix therefore **does not pass quality qualification**. AR remains the
 conservative default. See [phase results, failures and provenance](docs/validation/sustained-phases-2026-12-01.md)
-and the [reproduction guide](docs/phase-benchmarks.md).
+and the [reproduction guide](docs/phase-benchmarks.md). The [RTX HF comparison](docs/validation/phase-hf-reference-2026-12-01.md)
+reproduces several failures independently; two 8K native/reference discrepancies
+remain under investigation.
 
 ### Earlier short-completion measurements
 
