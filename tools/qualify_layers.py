@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 from compare_numerics import STAGES, floats
+from compare_phase_reference import ids_hash
 from model_release import digest
 from process_tree import run
 from qualification_source import verify
@@ -34,6 +35,15 @@ def expected(count):
             for visit in visits:
                 result[pos,visit,stage] = (width,'i32' if stage == 'router_ids' else 'f32',batch)
     return result
+
+
+def prompt_identity(data, sha):
+    if not data or len(data)%4:
+        raise ValueError('Invalid prompt bytes')
+    count = len(data)//4; expected(count)
+    if ids_hash(struct.unpack('<'+'i'*count,data)) != sha:
+        raise ValueError('Prompt differs from audited head experiment')
+    return count
 
 
 def load(directory, count, run=1):
@@ -104,8 +114,7 @@ def campaign(a):
             raise ValueError('Model identity mismatch')
     prompt = a.head_root/'prompt.i32'
     data = prompt.read_bytes()
-    if not data or len(data)%4: raise ValueError('Invalid prompt')
-    count = len(data)//4; expected(count)
+    count = prompt_identity(data,prior['prompt_sha256'])
     report = dict(completed=False,source=source,gpu_uuid=a.gpu,artifacts=identities,
                   graphs=False,mtp=False,prompt_tokens=count,rows=[],comparisons=[],
                   note='Sparse diagnostic. exact retains mixed experts; differences are not defect evidence.')

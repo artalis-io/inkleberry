@@ -7,7 +7,8 @@ import sys
 import tempfile
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from qualify_layers import expected, load, compare, metrics
+from qualify_layers import expected, load, compare, metrics, prompt_identity
+from compare_phase_reference import ids_hash
 
 class Layers(unittest.TestCase):
     def fixture(self,root):
@@ -19,6 +20,14 @@ class Layers(unittest.TestCase):
                 out.write(payload);offset+=len(payload)
         (root/'trace-1.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in rows))
         return rows
+
+    def test_exact_prompt_identity_not_just_token_count(self):
+        data=struct.pack('<33i',*range(33));sha=ids_hash(list(range(33)))
+        self.assertEqual(prompt_identity(data,sha),33)
+        changed=struct.pack('<33i',*range(1,34))
+        invalid=struct.pack('<33i',-1,*range(32))
+        for value in [changed,invalid,data[:-1],b'']:
+            with self.assertRaises(ValueError):prompt_identity(value,sha)
 
     def test_complete_repeated_states_have_no_differences(self):
         with tempfile.TemporaryDirectory() as tmp:
