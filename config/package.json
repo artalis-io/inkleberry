@@ -854,7 +854,13 @@
     "test/phase_reference.py",
     "docs/phase-hf-reference.md",
     "docs/validation/phase-hf-reference-2026-12-01.md",
-    "docs/validation/phase-hf-reference-2026-12-01.json"
+    "docs/validation/phase-hf-reference-2026-12-01.json",
+    "test/precision_probe.c",
+    "test/precision_probe.py",
+    "tools/qualify_precision.py",
+    "docs/precision-controls.md",
+    "docs/validation/rtx-precision-controls-2026-12-01.md",
+    "docs/validation/rtx-precision-controls-2026-12-01.json"
   ],
   "public_headers": [
     "include/ifn.h",
