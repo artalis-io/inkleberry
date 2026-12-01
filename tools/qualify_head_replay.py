@@ -82,6 +82,8 @@ def campaign(a):
                 raise ValueError('First token changed from full generation')
             if type(row['position']) is not int or not 0 <= row['position'] < 65536:
                 raise ValueError('Invalid capture position')
+            if report['states'] and row['position'] != report['states'][0]['receipt']['position']:
+                raise ValueError('Upstream states are not at the same position')
             logits = floats(directory/'own.logits.f32', VOCAB)
             if logits[row['selected']] != max(logits):
                 raise ValueError('Capture argmax mismatch')
