@@ -118,6 +118,12 @@ fixed the 8K word-bound case, not short-form instruction following generally.
   clang-format 18/reference-free checks, ASan/UBSan and modular/amalgamated fuzz
   smoke passed. The added single-case control rejects incomplete primary matrices.
   Final extracted release checks exercise the published package.
+- An extra macOS ASan-instrumented installed Python ctypes test failed with
+  `interceptors not installed`, including an attempted runtime preload. This is
+  outside the standard `make sanitize` gate. Normal installed/ctypes and extracted
+  release checks passed; no production workaround was introduced. Both failed
+  test logs remain external under `/tmp/ifn-tradeoff-final-asan.log` and
+  `/tmp/ifn-tradeoff-ffi-preload.log`.
 - The first preparation attempt exceeded the counter's 1 MiB input budget. It
   ran **zero GPU generations**. Bounded calibration fixed it without changing
   task text or grading criteria; the failed directory/logs were preserved.
