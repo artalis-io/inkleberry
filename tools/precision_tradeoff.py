@@ -204,6 +204,26 @@ def grade(rows,manifest,mode,image,output):
  return dict(passed_cases=sum(r['qualified'] for r in result),total_cases=12,checks=checks,cases=result)
 
 
+def compare_profiles(profiles):
+ expected={(k,t) for k in KINDS for t in TARGETS};cases={}
+ for mode in MODES:
+  rows=profiles[mode]['cases'];mapped={(r['kind'],r['target']):r for r in rows}
+  if len(rows)!=12 or mapped.keys()!=expected:raise ValueError('Incomplete comparison cases')
+  cases[mode]=mapped
+ result=[]
+ for kind in KINDS:
+  for target in TARGETS:
+   rows={m:cases[m][kind,target] for m in MODES}
+   if len({r['prompt_tokens'] for r in rows.values()})!=1:raise ValueError('Comparison input lengths differ')
+   base=rows['nvfp4'];ratios={}
+   for mode,row in rows.items():
+    comparable=base['qualified'] and row['qualified'] and len(base['output_hashes'])==1 and row['output_hashes']==base['output_hashes']
+    ratios[mode]=row['decode_tps']['p50']/base['decode_tps']['p50'] if comparable and base['decode_tps']['p50'] else None
+   result.append(dict(kind=kind,target=target,qualified={m:r['qualified'] for m,r in rows.items()},
+                      matched_decode_ratio_to_nvfp4=ratios,all_output_tokens_identical=len({tuple(r['output_hashes']) for r in rows.values()})==1 and len(base['output_hashes'])==1))
+ return result
+
+
 def collect(a):
  if os.environ.get('CUDA_VISIBLE_DEVICES')!=a.gpu:raise ValueError('Guarded GPU required')
  source=verify(ROOT,a.source_revision,a.source_manifest)
@@ -299,6 +319,7 @@ def campaign(a):
   for mode in MODES:
    receipt=json.loads((a.output/mode/'capture.json').read_text())
    report['profiles'][mode]['analysis']=grade(receipt['rows'],manifest,mode,image,a.output/mode)
+  report['comparison']=compare_profiles({m:r['analysis'] for m,r in report['profiles'].items()})
   for path,h in identities.items():
    if digest(Path(path))!=h:raise ValueError('Benchmark artifact changed')
   if {name:digest(a.model/name) for name in PINNED}!=PINNED or verify(ROOT,a.source_revision,a.source_manifest)!=source:raise ValueError('Model/source changed')

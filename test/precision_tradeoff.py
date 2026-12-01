@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from precision_tradeoff import validate,quality,grade,prompt,prepare,COPY,NEEDLES,JSON_EXPECTED,KINDS,TARGETS,terminal_sample_error,code_check,REFERENCE_CODE
+from precision_tradeoff import validate,quality,grade,prompt,prepare,COPY,NEEDLES,JSON_EXPECTED,KINDS,TARGETS,terminal_sample_error,code_check,REFERENCE_CODE,compare_profiles
 from compare_phase_reference import ids_hash
 
 class Tradeoff(unittest.TestCase):
@@ -45,6 +45,17 @@ class Tradeoff(unittest.TestCase):
    self.assertFalse(result['compiled_and_executed'])
   self.assertIn('--network=none',commands[0]);self.assertIn('--read-only',commands[0])
   self.assertEqual(commands[-1][:3],['docker','rm','-f'])
+ def test_speed_ratios_require_quality_and_identical_token_work(self):
+  def cases():return [dict(kind=k,target=t,prompt_tokens=t or 100,qualified=True,output_hashes=['a'*64],decode_tps=dict(p50=100)) for k in KINDS for t in TARGETS]
+  profiles={m:dict(cases=cases()) for m in ['nvfp4','fp8','exact']}
+  profiles['fp8']['cases'][0]['decode_tps']['p50']=200
+  self.assertEqual(compare_profiles(profiles)[0]['matched_decode_ratio_to_nvfp4']['fp8'],2)
+  profiles['fp8']['cases'][0]['output_hashes']=['b'*64]
+  self.assertIsNone(compare_profiles(profiles)[0]['matched_decode_ratio_to_nvfp4']['fp8'])
+  profiles['fp8']['cases'][0]['output_hashes']=['a'*64];profiles['fp8']['cases'][0]['qualified']=False
+  self.assertIsNone(compare_profiles(profiles)[0]['matched_decode_ratio_to_nvfp4']['fp8'])
+  profiles['exact']['cases'].pop()
+  with self.assertRaises(ValueError):compare_profiles(profiles)
  def test_valid_complete_matrix(self):validate(self.rows(),self.manifest(),'nvfp4')
  def test_no_missing_or_duplicate_repetitions(self):
   for rows in [self.rows()[:-1],self.rows()[:-1]+[self.rows()[0]]]:
