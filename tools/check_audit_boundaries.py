@@ -92,7 +92,7 @@ def path_to(graph, root, targets):
 
 
 def audit(root):
-    graph = {};findings = [];files = sorted((root/'src').glob('*.c'))
+    graph = {};findings = [];files = sorted(p for p in (root/'src').rglob('*.c') if 'serving' not in p.relative_to(root/'src').parts)
     if not files:raise ValueError('No canonical C source files')
     for file in files:
         text = strip(file.read_text(encoding='utf-8'))

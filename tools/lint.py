@@ -8,7 +8,7 @@ p = argparse.ArgumentParser(); p.add_argument('--root', type=Path, default=Path(
 root = a.root
 sources = [f for directory in ['src', 'cuda', 'include', 'dist'] for f in (root / directory).rglob('*')
            if f.suffix in ('.c', '.h', '.cpp', '.cu', '.cuh', '.hpp')]
-if not list((root / 'src').glob('*.c')): raise SystemExit('No production C sources found')
+if not list((root / 'src').rglob('*.c')): raise SystemExit('No production C sources found')
 for path in sorted(sources):
     code = ''.join(t if not t.startswith(('/*', '//', '"', "'")) else ' ' for t in TOKEN.findall(path.read_text()))
     if re.search(r'\b(exit|_Exit|quick_exit|abort|assert|system|popen)\s*\(', code):

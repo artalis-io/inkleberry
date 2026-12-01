@@ -2,7 +2,7 @@
  * CPU socket fixture, reuses the authoritative lifecycle provider double. */
 #include "serving_provider.h"
 #include "tools_codec.h"
-#include "../examples/serve_log.h"
+#include "../apps/serve/serve_log.h"
 #include <serving/ifn_http.h>
 #include <serving/ifn_transport_keel.h>
 #include <signal.h>

@@ -31,7 +31,7 @@ RPATH_ROOT = -Wl,-rpath,'$(CURDIR)'
 RPATH_STAGE = -Wl,-rpath,'$(CURDIR)/$(BUILD_DIR)/stage/usr/local/lib'
 INSTALLED_SHARED_LINK = -L$(BUILD_DIR)/stage/usr/local/lib -linkleberry
 INSTALLED_SHARED_PROGRAM = $(BUILD_DIR)/installed-shared$(EXE)
-PROVIDER_FLAGS = -shared -Wl,-soname,libinkleberry_backend.so.1 -Wl,--version-script=src/infer.exports -Wl,-z,defs
+PROVIDER_FLAGS = -shared -Wl,-soname,libinkleberry_backend.so.1 -Wl,--version-script=src/infer/infer.exports -Wl,-z,defs
 BACKEND_DEFS := -DIFN_SHARED
 CUDA_PIC_FLAGS = -Xcompiler=$(PIC_FLAGS),$(HIDDEN_FLAGS)
 CLI_HOST = $(PIC)
@@ -68,12 +68,12 @@ endif
 export PYTHONUTF8 := 1
 CFLAGS := /O2 /MD /GS
 WARNFLAGS := $(C_STD) /W4 /WX
-CPPFLAGS := -Iinclude -Isrc -D_CRT_SECURE_NO_WARNINGS -D_CRT_NONSTDC_NO_WARNINGS
+CPPFLAGS := -Iinclude $(PRIVATE_CPPFLAGS) -D_CRT_SECURE_NO_WARNINGS -D_CRT_NONSTDC_NO_WARNINGS
 CXX_WARNFLAGS := /nologo /utf-8 /std:c++14 /W4 /WX /EHsc /MD
 CXX20_WARNFLAGS := /nologo /utf-8 /std:c++20 /W4 /WX /EHsc /MD /O2
 DEPFLAGS :=
 # Conservative header prerequisites replace GCC .d files for native MSVC.
-IFN_HEADER_DEPS := $(wildcard include/*.h src/*.h test/*.h src/cuda/*.h)
+IFN_HEADER_DEPS := $(wildcard include/*.h src/*.h $(addsuffix *.h,$(PRIVATE_SOURCE_DIRS)) test/*.h src/cuda/*.h)
 PIC_FLAGS :=
 HIDDEN_FLAGS :=
 THREAD_LIBS :=
@@ -95,10 +95,10 @@ SHARED_REAL = $(SHARED)
 SHARED_ABI = $(SHARED)
 SHARED_FLAGS := /DLL /IMPLIB:$(BUILD_DIR)/inkleberry-1.lib
 PLAIN_SHARED_FLAGS := /DLL
-MOCK_EXPORT_FLAGS := /DEF:src/infer.def
+MOCK_EXPORT_FLAGS := /DEF:src/infer/infer.def
 INSTALLED_SHARED_LINK = $(BUILD_DIR)/stage/usr/local/lib/inkleberry-1.lib
 INSTALLED_SHARED_PROGRAM = $(BUILD_DIR)/stage/usr/local/bin/installed-shared.exe
-PROVIDER_FLAGS = /DLL /DEF:src/infer.def /IMPLIB:$(BUILD_DIR)/inkleberry_backend-1.lib
+PROVIDER_FLAGS = /DLL /DEF:src/infer/infer.def /IMPLIB:$(BUILD_DIR)/inkleberry_backend-1.lib
 BACKEND_DEFS :=
 CLI_HOST = $(OBJ)
 PROVIDER_HOST = $(OBJ)

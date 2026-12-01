@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_CUDA_GEOMETRY_CONTRACT_HPP
 #define IFN_CUDA_GEOMETRY_CONTRACT_HPP
-#include "../inkling_geometry.h"
+#include "../model/inkling_geometry.h"
 static_assert(IFN_INKLING_HIDDEN == ifn_cuda::IFN_CUDA_HIDDEN, "Inkling hidden mismatch");
 static_assert(IFN_INKLING_QUERY == ifn_cuda::IFN_CUDA_Q_DIM, "Inkling query mismatch");
 static_assert(IFN_INKLING_KV == ifn_cuda::IFN_CUDA_KV_DIM, "Inkling kv mismatch");

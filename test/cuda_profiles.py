@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory(prefix='ifn-target-') as tmp:
 with tempfile.TemporaryDirectory(prefix='ifn-geometry-') as tmp:
     source = Path(tmp) / 'geometry.cpp'
     for drift in [False, True]:
-        source.write_text('#include "config.hpp"\n#include "' + (ROOT/'src/inkling_geometry.h').as_posix() + '"\n' +
+        source.write_text('#include "config.hpp"\n#include "' + (ROOT/'src/model/inkling_geometry.h').as_posix() + '"\n' +
                           ('#undef IFN_INKLING_HIDDEN\n#define IFN_INKLING_HIDDEN 2305\n' if drift else '') +
                           '#include "' + (ROOT/'src/cuda/geometry_contract.hpp').as_posix() + '"\n')
         result = subprocess.run([x for x in base if x != '-I' + str(ROOT)] + ['-I' + str(ROOT/'test/cuda-stubs'),

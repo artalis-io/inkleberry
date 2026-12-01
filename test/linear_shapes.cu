@@ -2,7 +2,7 @@
  * Diagnostic of unchanged production dispatch, not a new numerical policy.
  * Synthetic exactly representable FP4/FP16 operands; no model data required. */
 #include "kernels.hpp"
-#include "../src/checked_prefill.h"
+#include "../src/engine/checked_prefill.h"
 #include <cuda.h>
 #include <cmath>
 #include <vector>
