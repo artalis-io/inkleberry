@@ -878,7 +878,14 @@
     "tools/projection_reference.py",
     "docs/projection-reference.md",
     "docs/validation/rtx-projection-reference-2026-12-01.json",
-    "docs/validation/rtx-projection-reference-2026-12-01.md"
+    "docs/validation/rtx-projection-reference-2026-12-01.md",
+    "tools/precision_tradeoff.py",
+    "test/precision_tradeoff.py",
+    "docs/precision-tradeoff.md",
+    "docs/validation/rtx-precision-tradeoff-2026-12-01.json",
+    "docs/validation/rtx-precision-tradeoff-2026-12-01.md",
+    "docs/audits/2026-12-01-c-audit.md",
+    "docs/audits/2026-12-01-axis-audit.md"
   ],
   "public_headers": [
     "include/ifn.h",

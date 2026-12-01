@@ -884,6 +884,7 @@ check: phase-observer-check
 .PHONY: phase-benchmark-check
 phase-benchmark-check:
 	$(PYTHON) test/phase_benchmark.py
+	$(PYTHON) test/precision_tradeoff.py
 check: phase-benchmark-check
 
 .PHONY: phase-reference-check
