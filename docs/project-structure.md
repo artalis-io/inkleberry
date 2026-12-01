@@ -10,16 +10,19 @@ change kernel mathematics, model policy or public ownership contracts.
 | --- | --- | --- |
 | `include/ifn*.h` | Public host, model, engine and versioned provider contracts | Installed C interface; no network or private CUDA types. |
 | `include/serving/` | Optional lifecycle, HTTP, transport and model-tool contracts | Separate from the inference ABI and base amalgamation. |
-| `src/host_*`, foundation/readers/tokenizer/chat/weights modules | Host portability, inputs, model roles and representation policy | OS details stay behind host helpers; model/quant policy is not HTTP policy. |
-| `src/infer*` | Opaque model/session/request provider facade | Explicit lifetime, status, cancellation, capabilities and budgets. |
-| `src/engine*`, `src/gpu_cuda.c`, `src/cuda/` | Native execution state and checked GPU/resource adapters | No HTTP, CLI environment policy, evaluation or service supervision. |
+| `src/core/` | Allocation/error foundations, JSON and SHA-256 | Shared host mechanisms, independent of HTTP. |
+| `src/platform/` | POSIX/Windows mapping and clocks | OS calls stay behind the existing host interfaces. |
+| `src/model/` | Checkpoint loading, tokenizer/chat/streaming, geometry and weight policy | Existing host source group and representation policy are preserved. |
+| `src/infer/` | Opaque model/session/request provider facade | Explicit lifetime, status, cancellation, capabilities and budgets. |
+| `src/engine/`, `src/cuda/` | Native execution state and checked GPU/resource adapters | No HTTP, CLI environment policy, evaluation or service supervision. |
 | `cuda/` | Native CUDA C++ kernels and implementation bridge | Pinned mathematical provenance; C++ here is intentional. |
 | `src/serving/core.c` | Admission, queueing, cancellation, copied output and retirement | Uses the public inference vtable, not private engine/CUDA internals. |
 | `src/serving/http/` | HTTP validation, protocol, JSON/SSE and lifecycle coordination | Uses generic transport/model-tool interfaces. |
 | `src/serving/tools/` | Inkling-specific tool templating/projection adapter | Not the repository's developer `tools/`; no network or scheduling ownership. |
 | `src/serving/transports/keel/` | Concrete network implementation | Keel concepts stop at this adapter. |
 | `cli/` | Thin host/native command-line clients | No second inference implementation. |
-| `examples/` | Embedding examples **and the production serving composition root** | `serve.c`, options and log sink own threads/configuration/supervision glue. They are maintained package inputs, not disposable demo code. |
+| `examples/` | Embedding and inspection examples | Thin public-library consumers. |
+| `apps/serve/` | Production serving composition root, options and log sink | Owns application threads/configuration/supervision glue; not part of the inference library. |
 | `deploy/` | Opt-in unit, configuration and activation/rollback helper | No drivers, host provisioning, model files or credentials. |
 | `config/` | Canonical sources, dependency provenance, namespace and package inventories | `sources.mk` defines membership; `package.json` defines archive inputs. |
 | `mk/` | Shared Make policy and qualification/diagnostic build rules | Root Make remains the entry point; no parallel build system. |
@@ -56,13 +59,14 @@ Model-tool behavior and network implementation remain independent of scheduling.
   amalgamated builds; do not create another source inventory in a new directory.
 - `mk/toolchain.mk` and `mk/cuda-profile.mk` own compiler/platform and target policy.
 - `mk/qualification.mk` contains the existing qualification/diagnostic target
-  recipes, included at the same Make position. Target names, flags and file paths
-  are preserved. Some qualify/diagnostic objects are still compiled by `check`;
+  recipes, included at the same Make position. Public targets, object/artifact
+  basenames and numerical compiler flags are preserved; source paths and private
+  header search paths follow the relocated modules. Some qualify/diagnostic objects are still compiled by `check`;
   GPU execution remains explicit and guarded.
 - `config/package.json` must include required Make fragments and maintained source
   guides. `eval/` remains excluded; repository-only evidence uses repository links.
-- Tests are named beside their existing contracts. Keep source paths and dated
-  historical links stable; moving every `test/` or `tools/` file by category would
+- Tests are named beside their existing contracts. Keep public commands and dated
+  historical evidence stable; moving every `test/` or `tools/` file by category would
   add path churn without strengthening the runtime boundary.
 
 Build products such as `.build/`, root binaries/libraries and macOS debug bundles
@@ -80,6 +84,20 @@ An old failure remains in its receipt even when a later policy resolves it.
 Do not convert CPU/mock CI into model qualification or a running soak into a pass.
 
 This reconciliation is deliberately mechanical. It does not rename ABI symbols,
-move numerical modules, alter dependencies or redesign the serving architecture.
+change numerical module contents, alter dependencies or redesign the serving architecture.
 An experiment's remote pinned source remains immutable while local organization
 work proceeds in a separate checkout.
+
+## Updating an existing checkout
+
+Run `make clean` before building after the layout transition: old generated `.d`
+files can refer to removed source paths. Public Make commands, installed headers,
+ABI symbols, model formats and executable names are unchanged. No forwarding
+source copies or alternate build system are retained. The generated bridge stays
+at `src/cuda_abi.h` because its schema/output contract is independent of this move.
+
+Private header discovery follows the canonical source directories and preserves
+basename ordering in amalgamation. Duplicate private header basenames are rejected;
+the build also rejects duplicate canonical native C basenames rather than allowing
+VPATH to select the wrong file. Audits traverse nested runtime C while keeping the
+separate serving audit boundary. CUDA/vendor source files remain in place.

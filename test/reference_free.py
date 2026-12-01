@@ -19,7 +19,7 @@ def main():
         root = Path(tmp)
         for name in ['VERSION', 'Makefile', 'LICENSE', 'NOTICE', 'THIRD_PARTY.md', 'UPSTREAM.json', 'inkleberry.pc.in', 'inkleberry-infer.pc.in', 'inkleberry-static-infer.pc.in']:
             shutil.copy2(ROOT / name, root / name)
-        for name in ['include', 'src', 'cuda', 'cli', 'test', 'tools', 'abi', 'config', 'dist', 'examples', 'fuzz', 'mk', 'scripts', 'vendor', 'deploy']:
+        for name in ['include', 'src', 'cuda', 'cli', 'test', 'tools', 'abi', 'config', 'dist', 'examples', 'apps', 'fuzz', 'mk', 'scripts', 'vendor', 'deploy']:
             shutil.copytree(ROOT / name, root / name, ignore=shutil.ignore_patterns('__pycache__', '*.zig', 'build'))
         (root / 'docs').mkdir()
         for name in ['runtime-package.md', 'serving-package.md']:

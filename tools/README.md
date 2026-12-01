@@ -14,7 +14,7 @@ renaming stable commands or breaking dated reproduction instructions.
 | Native semantics and persistent provider | `semantic_acceptance.py`, `run_worker_lifetime.py`, `check_worker_lifetime.py` |
 | HTTP lifecycle, context and metrics | `qualify_http.py`, `qualify_context.py`, `qualify_prefill.py`, `qualify_mixed_http.py`, `qualify_heldout_http.py`, `qualify_prefix_http.py` |
 | Tool protocol / real client | `qualify_tools.py`, `qualify_long_tools.py`, `qualify_pi.py`, `grade_long_pi.py`, `pi/` |
-| Packaged operations | `qualify_service.py`; deployment payload stays in `deploy/` |
+| Packaged operations | `qualify_service.py`; application composition stays in `apps/serve/`, deployment payload in `deploy/` |
 | Performance | `benchmark_serving.py`, `benchmark_phases.py`, `precision_tradeoff.py` |
 | Numerical diagnosis | `compare_numerics.py`, `first_divergence.py`, `compare_boundary_logits.py`, `compare_phase_reference.py`, `qualify_precision.py`, `qualify_head_replay.py`, `qualify_layers.py`, `projection_reference.py` |
 

@@ -59,7 +59,10 @@ def namespace(text, stem):
 def generated(root=ROOT):
     groups = sources(root)
     public = {Path(p).name: p for p in groups['PUBLIC_HEADERS']}
-    private = {p.name: p.relative_to(root).as_posix() for p in sorted((root / 'src').glob('*.h'))}
+    directories = {root / 'src'} | {root / Path(p).parent for g in ('HOST','GPU_HOST','INFER') for p in groups[g]}
+    private_paths = sorted({p for d in directories for p in d.glob('*.h')},key=lambda p:p.name)
+    private = {p.name: p.relative_to(root).as_posix() for p in private_paths}
+    if len(private)!=len(private_paths):raise ValueError('Ambiguous private header basename')
     if len(public) != len(groups['PUBLIC_HEADERS']) or set(public) & set(private):
         raise ValueError('Ambiguous header basename')
     known = {**public, **private}

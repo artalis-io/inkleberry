@@ -15,7 +15,7 @@ def verify(root):
         text = path.read_text()
         if re.search(r'(?<![.>])\b(?:printf|fprintf|puts|fputs|fwrite|fopen|open|write|pthread_create|pthread_cancel|ifn_serve_log_\w*)\s*\(', strip(text)):
             raise ValueError('Direct logging/I/O or owned thread above composition root: ' + str(path))
-        if re.search(r'#\s*include\s*[<"][^>"\n]*(?:serve_log|examples/)', text):
+        if re.search(r'#\s*include\s*[<"][^>"\n]*(?:serve_log|examples/|apps/)', text):
             raise ValueError('Composition-root log sink above application boundary: ' + str(path))
         if re.search(r'#\s*include\s*[<"][^>"\n]*(?:keel|cuda|systemd|tools_inkling|engine_|internal\.h)', text, re.I):
             raise ValueError('Network/private-engine header above adapter: ' + str(path))

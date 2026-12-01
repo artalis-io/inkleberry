@@ -46,6 +46,16 @@ float get(struct foreign x) { return 1E-4f + 0xEF + E + x.E + H + state; }
                 with self.assertRaises(ValueError):
                     amalgamate.sources(root)
 
+    def test_ambiguous_nested_private_headers_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);(root/'config').mkdir()
+            (root/'config/sources.mk').write_text((ROOT/'config/sources.mk').read_text())
+            for folder in ('core','model'):
+                (root/'src'/folder).mkdir(parents=True)
+                (root/'src'/folder/'internal.h').write_text('/* duplicate basename */\n')
+            with self.assertRaisesRegex(ValueError,'Ambiguous private header'):
+                amalgamate.generated(root)
+
     def test_outputs_are_hermetic(self):
         outputs=amalgamate.generated()
         for name,text in outputs.items():

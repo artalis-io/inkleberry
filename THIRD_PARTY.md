@@ -6,14 +6,14 @@ upstream terms and attribution. This inventory applies to the maintained library
 | Material | Source | Treatment |
 |---|---|---|
 | Retained CUDA kernels/bridge | tensorfish/squid5090 `d10c0abb2c8990be81c08ba84c66a8333a691b33` | CUDA identifiers adapted to the project namespace; reversing `config/native-namespace.json` and reviewed host-only error adapters in `config/native-host-adaptations.json` and platform hooks in `config/native-platform-adaptations.json` reproduces every original hash in `UPSTREAM.json`. Retired host implementation removed; Apache-2.0 and existing NOTICE chain |
-| `src/safetensors.c` | Translation/rework of pinned `src/safetensors.zig` | Apache-2.0; original author and changes identified in file header |
+| `src/model/safetensors.c` | Translation/rework of pinned `src/safetensors.zig` | Apache-2.0; original author and changes identified in file header |
 | `src/cuda_abi.h`, `test/cuda_abi_c.c`, `test/cuda_abi_probe.cu` | Generated from `abi/cuda.json`; initial declarations derived from pinned `src/cuda.zig`, compared against actual CUDA bridge | Apache-2.0; generated attribution and exact-byte CI verification |
 | `.clang-format` | artalis-io/jev-bush `85fd51f8c99b1b8b7ea26d33e02413e681a9271d` | Copied formatting policy, 0BSD |
 | Makefile/API/error/testing conventions | Same Jev Bush revision | Adapted engineering patterns; no Jev model/numerical engine imported |
-| `src/tokenizer.c`, `src/tokenizer_load.c` | Translation/rework of pinned `src/tokenizer.zig` | Apache-2.0; original author, changed validation/ownership and preserved lexer/merge behavior identified |
-| `src/inkling.c` | Architecture/role binding derived from pinned `src/weights.zig` and `src/constants.zig` | Apache-2.0; layout validation only, no packing math replacement |
-| `src/tokenizer_profile.h` | Public Inkling ByteLevel configuration | Supported-profile schema only; no vocabulary, merges or model bytes embedded |
-| `src/json.c` | Extracted first-port JSON primitives plus strict configuration comparison | Apache-2.0; reused across checkpoint and tokenizer readers |
+| `src/model/tokenizer.c`, `src/model/tokenizer_load.c` | Translation/rework of pinned `src/tokenizer.zig` | Apache-2.0; original author, changed validation/ownership and preserved lexer/merge behavior identified |
+| `src/model/inkling.c` | Architecture/role binding derived from pinned `src/weights.zig` and `src/constants.zig` | Apache-2.0; layout validation only, no packing math replacement |
+| `src/model/tokenizer_profile.h` | Public Inkling ByteLevel configuration | Supported-profile schema only; no vocabulary, merges or model bytes embedded |
+| `src/core/json.c` | Extracted first-port JSON primitives plus strict configuration comparison | Apache-2.0; reused across checkpoint and tokenizer readers |
 | Other C host/test/helper additions | Artalis | Apache-2.0 |
 | Amalgamation distribution pattern | Jev Bush `85fd51f8c99b1b8b7ea26d33e02413e681a9271d` | Generated from this project’s modules; no numerical code imported |
 | CUDA runtime/cuBLAS/toolkit | Operator's installed NVIDIA toolkit | Not vendored; NVIDIA terms govern separately |

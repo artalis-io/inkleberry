@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #define _POSIX_C_SOURCE 200809L
-#include "../examples/serve_log.h"
+#include "../apps/serve/serve_log.h"
 #include <assert.h>
 #include <fcntl.h>
 #include <errno.h>

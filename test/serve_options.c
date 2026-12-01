@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#include "../examples/serve_options.h"
+#include "../apps/serve/serve_options.h"
 #include <stdio.h>
 
 int main(int argc, char **argv) {

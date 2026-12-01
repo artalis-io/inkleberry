@@ -9,7 +9,7 @@ SAN_CXX ?= clang++
 CFLAGS ?= -O2
 LDLIBS += -lm
 WARNFLAGS = -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Wformat=2 -Werror
-CPPFLAGS += -Iinclude -Isrc -D_FILE_OFFSET_BITS=64
+CPPFLAGS += -Iinclude $(PRIVATE_CPPFLAGS) -D_FILE_OFFSET_BITS=64
 PREFIX ?= /usr/local
 LIBDIR ?= $(PREFIX)/lib
 INCLUDEDIR ?= $(PREFIX)/include
@@ -31,14 +31,20 @@ endif
 CUDA_ROOT ?= $(if $(CUDA_PATH),$(subst \,/,$(CUDA_PATH)),/usr/local/cuda)
 NVCC = $(CUDA_ROOT)/bin/nvcc
 CUDA_ARCH ?= 120a
-CUDAFLAGS = -O3 --use_fast_math -std=c++20 -gencode arch=compute_$(CUDA_ARCH),code=sm_$(CUDA_ARCH) --expt-relaxed-constexpr -Icuda
+CUDAFLAGS = $(PRIVATE_CPPFLAGS) -O3 --use_fast_math -std=c++20 -gencode arch=compute_$(CUDA_ARCH),code=sm_$(CUDA_ARCH) --expt-relaxed-constexpr -Icuda
 CUDA_RUNTIME_PATH ?= $(CUDA_ROOT)/lib64
 CUDA_LIBS = -L$(CUDA_ROOT)/lib64 -lcudart -lcublas -L$(CUDA_ROOT)/lib64/stubs -lcuda -lstdc++ -lm -lpthread
 include config/sources.mk
-OBJ = $(HOST:src/%.c=$(BUILD_DIR)/%.o)
-PIC = $(HOST:src/%.c=$(BUILD_DIR)/%.pic.o)
-IFN_HEADER_DEPS = $(wildcard include/*.h src/*.h)
-CUDA_HEADERS = $(wildcard cuda/*.hpp cuda/*.cuh src/cuda/*.h src/cuda/*.hpp) src/inkling_geometry.h
+ifneq ($(words $(notdir $(HOST) $(GPU_HOST) $(INFER))),$(words $(sort $(notdir $(HOST) $(GPU_HOST) $(INFER)))))
+$(error Canonical native C sources must have unique basenames)
+endif
+PRIVATE_SOURCE_DIRS = $(sort $(dir $(HOST) $(GPU_HOST) $(INFER)))
+PRIVATE_CPPFLAGS = -Isrc $(addprefix -I,$(PRIVATE_SOURCE_DIRS))
+vpath %.c $(PRIVATE_SOURCE_DIRS)
+OBJ = $(addprefix $(BUILD_DIR)/,$(notdir $(HOST:.c=.o)))
+PIC = $(addprefix $(BUILD_DIR)/,$(notdir $(HOST:.c=.pic.o)))
+IFN_HEADER_DEPS = $(wildcard include/*.h src/*.h $(addsuffix *.h,$(PRIVATE_SOURCE_DIRS)))
+CUDA_HEADERS = $(wildcard cuda/*.hpp cuda/*.cuh src/cuda/*.h src/cuda/*.hpp) src/model/inkling_geometry.h
 CUDA_MATH = kernels_gemv kernels_inkling kernels_dspark kernels_prefill
 CUDA_OBJECTS = $(addprefix $(BUILD_DIR)/,$(addsuffix .cuda.o,$(CUDA_MATH)))
 ifeq ($(shell uname -s),Darwin)
@@ -67,9 +73,9 @@ $(BUILD_DIR)/config: FORCE | $(BUILD_DIR)
 	@printf '%s\n' '$(CC) $(CXX) $(AR) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(LDFLAGS)' '$(CUDA_ROOT) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) $(CUDA_PIC_FLAGS) $(CXX_WARNFLAGS) $(CUDA_LIBS) $(IFN_LINKER) $(PROVIDER_FLAGS) $(IFN_VERSION) $(HARDEN) $(PROGRAM_COMPILE) $(PROGRAM_HARDEN)' > $@.tmp
 	@cmp -s $@.tmp $@ || mv $@.tmp $@
 	@rm -f $@.tmp
-$(BUILD_DIR)/%.o: src/%.c include/ifn.h src/internal.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+$(BUILD_DIR)/%.o: %.c include/ifn.h src/core/internal.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(DEPFLAGS),$<,$@)
-$(BUILD_DIR)/%.pic.o: src/%.c include/ifn.h src/internal.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+$(BUILD_DIR)/%.pic.o: %.c include/ifn.h src/core/internal.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(PIC_FLAGS) $(HIDDEN_FLAGS) -DIFN_SHARED -DIFN_BUILD_SHARED $(DEPFLAGS),$<,$@)
 $(HOST_STATIC): $(OBJ)
 	$(call ifn_archive,$@,$^)
@@ -186,7 +192,7 @@ install-check: install
 $(BUILD_DIR)/%.cuda.o: cuda/%.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) -c $< -o $@
 $(BUILD_DIR)/abi-probe.o: test/cuda_abi_probe.cu src/cuda_abi.h cuda/cuda_abi.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
-	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) -Isrc -c $< -o $@
+	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) $(PRIVATE_CPPFLAGS) -c $< -o $@
 $(BUILD_DIR)/abi-c.o: test/cuda_abi_c.c src/cuda_abi.h $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
 $(BUILD_DIR)/abi-probe$(EXE): $(BUILD_DIR)/abi-probe.o $(BUILD_DIR)/abi-c.o $(CUDA_OBJECTS)
@@ -206,7 +212,7 @@ clean:
 # GPU backend is opt-in; the host library still builds without CUDA.
 .PHONY: gpu
 gpu: generated-check $(GPU_STATIC)
-$(BUILD_DIR)/checked-weights.cuda.o: src/cuda/checked_weights.cu src/cuda/capability.h src/checked_cuda.h cuda/cuda_abi.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
+$(BUILD_DIR)/checked-weights.cuda.o: src/cuda/checked_weights.cu src/cuda/capability.h src/engine/checked_cuda.h cuda/cuda_abi.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) -c $< -o $@
 $(GPU_STATIC): $(BUILD_DIR)/checked-prefill.cuda.o $(BUILD_DIR)/engine_bind.o $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_forward.o $(BUILD_DIR)/engine_spec.o $(BUILD_DIR)/engine_adaptive.o $(BUILD_DIR)/engine_prefix.o $(BUILD_DIR)/engine_prefill.o $(BUILD_DIR)/engine_runtime.o $(BUILD_DIR)/gpu_cuda.o $(BUILD_DIR)/checked-weights.cuda.o $(filter-out $(BUILD_DIR)/kernels_prefill.cuda.o,$(CUDA_OBJECTS))
 	rm -f $@
@@ -220,8 +226,8 @@ $(WEIGHTS_CLI): $(BUILD_DIR)/gpu-context.o $(BUILD_DIR)/gpu-weight-main.o $(GPU_
 
 $(BUILD_DIR)/gpu-context.o: test/gpu_context.cu include/ifn_gpu.h $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) -Iinclude -c $< -o $@
-$(BUILD_DIR)/packing.o: test/packing.cu src/checked_cuda.h $(BUILD_DIR)/config
-	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) -Isrc -c $< -o $@
+$(BUILD_DIR)/packing.o: test/packing.cu src/engine/checked_cuda.h $(BUILD_DIR)/config
+	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) $(PRIVATE_CPPFLAGS) -c $< -o $@
 $(BUILD_DIR)/packing$(EXE): $(BUILD_DIR)/packing.o $(GPU_STATIC)
 	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS),$@)
 .PHONY: gpu-packing-check install-gpu
@@ -248,7 +254,7 @@ $(BUILD_DIR)/generate.o: cli/generate.c include/ifn_engine.h $(BUILD_DIR)/config
 $(BUILD_DIR)/ar-compare.o: test/ar_compare.c include/ifn_engine.h $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
 
-$(BUILD_DIR)/checked-prefill.cuda.o: src/cuda/checked_prefill.cu src/checked_prefill.h cuda/kernels_prefill.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
+$(BUILD_DIR)/checked-prefill.cuda.o: src/cuda/checked_prefill.cu src/engine/checked_prefill.h cuda/kernels_prefill.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) -c $< -o $@
 
 $(BUILD_DIR)/engine-test$(EXE): test/engine.c test/mock_gpu.h $(BUILD_DIR)/engine_bind.o $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_runtime.o $(BUILD_DIR)/engine_adaptive.o $(BUILD_DIR)/engine_prefix.o $(HOST_STATIC) $(BUILD_DIR)/config
@@ -280,8 +286,8 @@ $(BUILD_DIR)/adaptive-compare.o: test/adaptive_compare.c test/decode_compare.c t
 
 $(BUILD_DIR)/lookup-test$(EXE): test/lookup.c $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$< $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
-$(BUILD_DIR)/adaptive-graph.o: test/adaptive_graph.cu src/checked_cuda.h $(BUILD_DIR)/config
-	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) -Isrc -c $< -o $@
+$(BUILD_DIR)/adaptive-graph.o: test/adaptive_graph.cu src/engine/checked_cuda.h $(BUILD_DIR)/config
+	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) $(PRIVATE_CPPFLAGS) -c $< -o $@
 $(BUILD_DIR)/adaptive-graph$(EXE): $(BUILD_DIR)/adaptive-graph.o $(GPU_STATIC) $(HOST_STATIC)
 	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS),$@)
 
@@ -309,7 +315,7 @@ $(BUILD_DIR)/chat-native$(EXE): $(BUILD_DIR)/chat-native.o $(BUILD_DIR)/session-
 	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
 
 # Serving ABI: separate from libinkleberry's CPU-only parser/tokenizer contract.
-INFER_OBJ = $(INFER:src/%.c=$(BUILD_DIR)/%.o)
+INFER_OBJ = $(addprefix $(BUILD_DIR)/,$(notdir $(INFER:.c=.o)))
 .PHONY: infer infer-check infer-shared
 infer: $(INFER_STATIC)
 $(INFER_STATIC): $(INFER_OBJ)
@@ -320,20 +326,20 @@ infer-check: $(BUILD_DIR)/infer-test$(EXE) $(BUILD_DIR)/chat-fixture.json
 	$(BUILD_DIR)/infer-test$(EXE) $(BUILD_DIR)/chat-fixture.json
 check: infer-check
 BACKEND_C = $(INFER) $(GPU_HOST)
-BACKEND_OBJ = $(BACKEND_C:src/%.c=$(BUILD_DIR)/backend-%.o)
+BACKEND_OBJ = $(addprefix $(BUILD_DIR)/backend-,$(notdir $(BACKEND_C:.c=.o)))
 BACKEND_CUDA = $(addprefix $(BUILD_DIR)/backend-,$(addsuffix .cuda.o,kernels_gemv kernels_inkling kernels_dspark)) $(BUILD_DIR)/backend-checked-weights.cuda.o $(BUILD_DIR)/backend-checked-prefill.cuda.o
-$(BUILD_DIR)/backend-%.o: src/%.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+$(BUILD_DIR)/backend-%.o: %.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(PIC_FLAGS) $(HIDDEN_FLAGS) $(BACKEND_DEFS) $(DEPFLAGS),$<,$@)
 $(BUILD_DIR)/backend-%.cuda.o: cuda/%.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) $(CUDA_PIC_FLAGS) -c $< -o $@
-$(BUILD_DIR)/backend-checked-weights.cuda.o: src/cuda/checked_weights.cu src/checked_cuda.h cuda/cuda_abi.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
+$(BUILD_DIR)/backend-checked-weights.cuda.o: src/cuda/checked_weights.cu src/engine/checked_cuda.h cuda/cuda_abi.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) $(CUDA_PIC_FLAGS) -c $< -o $@
-$(BUILD_DIR)/backend-checked-prefill.cuda.o: src/cuda/checked_prefill.cu src/checked_prefill.h cuda/kernels_prefill.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
+$(BUILD_DIR)/backend-checked-prefill.cuda.o: src/cuda/checked_prefill.cu src/engine/checked_prefill.h cuda/kernels_prefill.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) $(CUDA_PIC_FLAGS) -c $< -o $@
 # Reuse the existing PIC host/kernel objects; static SDK code generation is unchanged.
-$(GENERATE): $(BUILD_DIR)/generate.o $(GPU_HOST:src/%.c=$(BUILD_DIR)/backend-%.o) $(BACKEND_CUDA) $(PIC)
+$(GENERATE): $(BUILD_DIR)/generate.o $(addprefix $(BUILD_DIR)/backend-,$(notdir $(GPU_HOST:.c=.o))) $(BACKEND_CUDA) $(PIC)
 	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS) $(PROGRAM_HARDEN),$@)
-$(PROVIDER): $(BACKEND_OBJ) $(BACKEND_CUDA) $(PROVIDER_HOST) src/infer.exports src/infer.def
+$(PROVIDER): $(BACKEND_OBJ) $(BACKEND_CUDA) $(PROVIDER_HOST) src/infer/infer.exports src/infer/infer.def
 	$(call ifn_shared,$(CXX),,$(BACKEND_OBJ) $(BACKEND_CUDA) $(PROVIDER_HOST),$(PROVIDER_FLAGS) $(CUDA_LIBS) $(LDFLAGS),$@)
 infer-shared: generated-check $(PROVIDER)
 $(BUILD_DIR)/infer-native.o: test/infer_native.c include/ifn_infer.h $(BUILD_DIR)/config
@@ -342,11 +348,11 @@ $(BUILD_DIR)/infer-native$(EXE): $(BUILD_DIR)/infer-native.o $(INFER_STATIC) $(G
 	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
 
 $(BUILD_DIR)/infer-consumer$(EXE): test/infer_consumer.c $(BUILD_DIR)/stage/usr/local/include/ifn_infer.h $(INFER_STATIC) $(HOST_STATIC) $(BUILD_DIR)/config
-	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include -Iinclude -Isrc,test/infer_consumer.c test/infer_mock.c $(BUILD_DIR)/stage/usr/local/lib/$(notdir $(INFER_STATIC)) $(BUILD_DIR)/stage/usr/local/lib/$(notdir $(HOST_STATIC)),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include -Iinclude $(PRIVATE_CPPFLAGS),test/infer_consumer.c test/infer_mock.c $(BUILD_DIR)/stage/usr/local/lib/$(notdir $(INFER_STATIC)) $(BUILD_DIR)/stage/usr/local/lib/$(notdir $(HOST_STATIC)),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 $(BUILD_DIR)/stage/usr/local/include/ifn_infer.h: install
 $(BUILD_DIR)/infer-mock.pic.o: test/infer_mock.c $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(PIC_FLAGS) $(DEPFLAGS),$<,$@)
-$(MOCK_PROVIDER): $(INFER:src/%.c=$(BUILD_DIR)/%.pic.o) $(PROVIDER_HOST) $(BUILD_DIR)/infer-mock.pic.o
+$(MOCK_PROVIDER): $(addprefix $(BUILD_DIR)/,$(notdir $(INFER:.c=.pic.o))) $(PROVIDER_HOST) $(BUILD_DIR)/infer-mock.pic.o
 	$(call ifn_shared,$(CC),,$^,$(PLAIN_SHARED_FLAGS) $(MOCK_EXPORT_FLAGS) $(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 .PHONY: infer-consumer-check
 infer-consumer-check: $(BUILD_DIR)/infer-consumer$(EXE) $(MOCK_PROVIDER)
@@ -547,11 +553,11 @@ $(BUILD_DIR)/cuda-profile.json: tools/cuda_profile.py $(BUILD_DIR)/config
 	$(PYTHON) tools/cuda_profile.py --arch '$(CUDA_ARCH)' $(if $(filter 1,$(EXPERIMENTAL_AMPERE)),--experimental,) --out $@
 $(GPU_STATIC) $(CUDA_STATIC) $(PROVIDER): | $(BUILD_DIR)/cuda-profile.json
 
-$(BUILD_DIR)/cuda-policy-120$(EXE): test/cuda_policy.cpp src/cuda/geometry_contract.hpp src/inkling_geometry.h test/cuda-stubs/cuda_runtime.h src/cuda/launch_policy.hpp src/cuda/resource_policy.hpp src/cuda/prefill_resources.hpp src/cuda/target_profile.h $(BUILD_DIR)/config
+$(BUILD_DIR)/cuda-policy-120$(EXE): test/cuda_policy.cpp src/cuda/geometry_contract.hpp src/model/inkling_geometry.h test/cuda-stubs/cuda_runtime.h src/cuda/launch_policy.hpp src/cuda/resource_policy.hpp src/cuda/prefill_resources.hpp src/cuda/target_profile.h $(BUILD_DIR)/config
 	$(call ifn_program,$(CXX),$(CXX20_WARNFLAGS) $(filter -fsanitize% -fno-sanitize% -fno-omit-frame-pointer -g,$(CFLAGS)) -Itest/cuda-stubs -Icuda -DIFN_CUDA_TARGET_SM=120,$<,$(THREAD_LIBS) $(LDFLAGS),$@)
-$(BUILD_DIR)/cuda-policy-121$(EXE): test/cuda_policy.cpp src/cuda/geometry_contract.hpp src/inkling_geometry.h test/cuda-stubs/cuda_runtime.h src/cuda/launch_policy.hpp src/cuda/resource_policy.hpp src/cuda/prefill_resources.hpp src/cuda/target_profile.h $(BUILD_DIR)/config
+$(BUILD_DIR)/cuda-policy-121$(EXE): test/cuda_policy.cpp src/cuda/geometry_contract.hpp src/model/inkling_geometry.h test/cuda-stubs/cuda_runtime.h src/cuda/launch_policy.hpp src/cuda/resource_policy.hpp src/cuda/prefill_resources.hpp src/cuda/target_profile.h $(BUILD_DIR)/config
 	$(call ifn_program,$(CXX),$(CXX20_WARNFLAGS) $(filter -fsanitize% -fno-sanitize% -fno-omit-frame-pointer -g,$(CFLAGS)) -Itest/cuda-stubs -Icuda -DIFN_CUDA_TARGET_SM=121,$<,$(THREAD_LIBS) $(LDFLAGS),$@)
-$(BUILD_DIR)/cuda-policy-86$(EXE): test/cuda_policy.cpp src/cuda/geometry_contract.hpp src/inkling_geometry.h test/cuda-stubs/cuda_runtime.h src/cuda/launch_policy.hpp src/cuda/resource_policy.hpp src/cuda/prefill_resources.hpp src/cuda/target_profile.h $(BUILD_DIR)/config
+$(BUILD_DIR)/cuda-policy-86$(EXE): test/cuda_policy.cpp src/cuda/geometry_contract.hpp src/model/inkling_geometry.h test/cuda-stubs/cuda_runtime.h src/cuda/launch_policy.hpp src/cuda/resource_policy.hpp src/cuda/prefill_resources.hpp src/cuda/target_profile.h $(BUILD_DIR)/config
 	$(call ifn_program,$(CXX),$(CXX20_WARNFLAGS) $(filter -fsanitize% -fno-sanitize% -fno-omit-frame-pointer -g,$(CFLAGS)) -Itest/cuda-stubs -Icuda -DIFN_CUDA_TARGET_SM=86 -DIFN_CUDA_ENABLE_EXPERIMENTAL_AMPERE=1,$<,$(THREAD_LIBS) $(LDFLAGS),$@)
 .PHONY: cuda-policy-check
 cuda-policy-check: $(BUILD_DIR)/cuda-policy-120$(EXE) $(BUILD_DIR)/cuda-policy-121$(EXE) $(BUILD_DIR)/cuda-policy-86$(EXE)
@@ -585,7 +591,7 @@ release-build-info:
 	@$(info IFN_RELEASE_CUDA_RUNTIME_PATH=$(CUDA_RUNTIME_PATH))
 	@:
 
-$(BUILD_DIR)/linear-shapes.o: test/linear_shapes.cu $(CUDA_HEADERS) src/checked_prefill.h $(BUILD_DIR)/config
+$(BUILD_DIR)/linear-shapes.o: test/linear_shapes.cu $(CUDA_HEADERS) src/engine/checked_prefill.h $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) -c $< -o $@
 $(BUILD_DIR)/linear-shapes$(EXE): $(BUILD_DIR)/linear-shapes.o $(CUDA_STATIC)
 	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
@@ -597,7 +603,7 @@ linear-shape-check: generated-check $(BUILD_DIR)/linear-shapes$(EXE)
 check: $(BUILD_DIR)/native-benchmark.o $(BUILD_DIR)/facade-benchmark.o
 
 # Test instrumentation replaces only this archive member; production builds do not enable taps.
-$(BUILD_DIR)/numerical-forward.o: src/engine_forward.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+$(BUILD_DIR)/numerical-forward.o: src/engine/engine_forward.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -DIFN_TEST_NUMERICS,$<,$@)
 $(BUILD_DIR)/numerical.o: test/numerical.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
@@ -612,7 +618,7 @@ numerical-compare-check:
 	$(PYTHON) test/boundary_logits.py
 check: numerical-compare-check
 
-$(BUILD_DIR)/numerical-prefill.o: src/engine_prefill.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+$(BUILD_DIR)/numerical-prefill.o: src/engine/engine_prefill.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -DIFN_TEST_NUMERICS,$<,$@)
 check: $(BUILD_DIR)/numerical-prefill.o
 
@@ -726,8 +732,8 @@ $(BUILD_DIR)/libinkleberry-transport-keel.a: $(BUILD_DIR)/serving-keel.o
 $(BUILD_DIR)/libkeel.a: config/serving-dependencies.json $(BUILD_DIR)/config
 	env -u MAKEFLAGS -u MFLAGS -u MAKEOVERRIDES -u CFLAGS -u CPPFLAGS -u LDFLAGS $(MAKE) -B -C vendor/keel CC='$(CC)' KEEL_LIB='$(abspath $@)' OBJDIR='$(abspath $(BUILD_DIR)/keel)' KEEL_EXTRA_CFLAGS='$(filter -fsanitize% -fno-sanitize% -fno-omit-frame-pointer -g,$(CFLAGS))' $(abspath $@)
 serving-http: $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a serving
-$(BUILD_DIR)/serving-http-host$(EXE): test/serving_http_host.c test/serving_provider.h test/tools_codec.h examples/serve_log.c examples/serve_log.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a
-	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serving_http_host.c examples/serve_log.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+$(BUILD_DIR)/serving-http-host$(EXE): test/serving_http_host.c test/serving_provider.h test/tools_codec.h apps/serve/serve_log.c apps/serve/serve_log.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serving_http_host.c apps/serve/serve_log.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 serving-http-check: $(BUILD_DIR)/serving-http-host$(EXE)
 	$(PYTHON) test/serving_http.py $(BUILD_DIR)/serving-http-host$(EXE)
 	$(PYTHON) test/http_qualification.py $(BUILD_DIR)/serving-http-host$(EXE)
@@ -758,7 +764,7 @@ install-serving-http: install-serving serving-http
 serving-http-install-check: DESTDIR = $(CURDIR)/$(BUILD_DIR)/stage
 serving-http-install-check: PREFIX = /usr/local
 serving-http-install-check: install-serving-http install-serving-tools
-	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include,test/serving_http_host.c examples/serve_log.c $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-serving-http.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-transport-keel.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-serving-keel-dependency.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-serving.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-tools.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$(BUILD_DIR)/serving-http-installed$(EXE))
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include,test/serving_http_host.c apps/serve/serve_log.c $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-serving-http.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-transport-keel.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-serving-keel-dependency.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-serving.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-tools.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$(BUILD_DIR)/serving-http-installed$(EXE))
 	$(PYTHON) test/serving_http.py $(BUILD_DIR)/serving-http-installed$(EXE)
 	$(CXX) $(CXX_WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include -x c++ -fsyntax-only $(BUILD_DIR)/stage/usr/local/include/serving/ifn_http.h $(BUILD_DIR)/stage/usr/local/include/serving/ifn_transport_keel.h
 install-check: serving-http-install-check
@@ -766,15 +772,15 @@ uninstall-serving-http:
 	rm -f $(DESTDIR)$(INCLUDEDIR)/serving/ifn_http.h $(DESTDIR)$(INCLUDEDIR)/serving/ifn_tools.h $(DESTDIR)$(INCLUDEDIR)/serving/ifn_transport.h $(DESTDIR)$(INCLUDEDIR)/serving/ifn_transport_keel.h
 	rm -f $(DESTDIR)$(LIBDIR)/libinkleberry-serving-http.a $(DESTDIR)$(LIBDIR)/libinkleberry-transport-keel.a $(DESTDIR)$(LIBDIR)/libinkleberry-serving-keel-dependency.a
 	rm -f $(DESTDIR)$(PREFIX)/share/inkleberry/serving-licenses/Keel.LICENSE $(DESTDIR)$(PREFIX)/share/inkleberry/serving-licenses/yyjson.LICENSE $(DESTDIR)$(PREFIX)/share/inkleberry/serving-licenses/llhttp.LICENSE
-$(BUILD_DIR)/serve-log-test$(EXE): test/serve_log.c examples/serve_log.c examples/serve_log.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-serving.a
-	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serve_log.c examples/serve_log.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-serving.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+$(BUILD_DIR)/serve-log-test$(EXE): test/serve_log.c apps/serve/serve_log.c apps/serve/serve_log.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-serving.a
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serve_log.c apps/serve/serve_log.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-serving.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 .PHONY: serving-log-check
 serving-log-check: $(BUILD_DIR)/serve-log-test$(EXE)
 	$(BUILD_DIR)/serve-log-test$(EXE)
 check: serving-log-check
 .PHONY: serving-native
-$(BUILD_DIR)/inkleberry-serve$(EXE): examples/serve.c examples/serve_options.c examples/serve_options.h examples/serve_log.c examples/serve_log.h include/ifn_version.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC)
-	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,examples/serve.c examples/serve_options.c examples/serve_log.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS) $(if $(filter Linux,$(shell uname -s)),-ldl,),$@)
+$(BUILD_DIR)/inkleberry-serve$(EXE): apps/serve/serve.c apps/serve/serve_options.c apps/serve/serve_options.h apps/serve/serve_log.c apps/serve/serve_log.h include/ifn_version.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC)
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,apps/serve/serve.c apps/serve/serve_options.c apps/serve/serve_log.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS) $(if $(filter Linux,$(shell uname -s)),-ldl,),$@)
 serving-native: $(BUILD_DIR)/inkleberry-serve$(EXE)
 check: serving-native
 endif
@@ -787,8 +793,8 @@ serving-package: all $(GENERATE) infer-shared $(CUDA_STATIC) $(GPU_STATIC) $(INF
 endif
 
 ifneq ($(IFN_WINDOWS),1)
-$(BUILD_DIR)/serve-options-test$(EXE): test/serve_options.c examples/serve_options.c examples/serve_options.h $(BUILD_DIR)/config
-	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS),test/serve_options.c examples/serve_options.c,$(LDFLAGS),$@)
+$(BUILD_DIR)/serve-options-test$(EXE): test/serve_options.c apps/serve/serve_options.c apps/serve/serve_options.h $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS),test/serve_options.c apps/serve/serve_options.c,$(LDFLAGS),$@)
 $(BUILD_DIR)/serve-provider.so: test/serve_provider.c test/serving_provider.h $(PUBLIC_HEADERS) $(SERVING_HEADERS) $(BUILD_DIR)/config
 	$(CC) $(CFLAGS) $(WARNFLAGS) -Iinclude -fPIC $(PLAIN_SHARED_FLAGS) test/serve_provider.c $(THREAD_LIBS) $(LDFLAGS) -o $@
 .PHONY: service-package-check

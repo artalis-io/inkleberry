@@ -27,7 +27,8 @@ new configuration automatically. Qualification/diagnostic Make rules live in
 | --- | --- |
 | `include/ifn*.h` | Public API, types and ownership contracts |
 | `include/serving/`, `src/serving/` | Optional lifecycle/protocol/transport/model-tool boundaries |
-| `src/` | Canonical C host, readers, tokenizer, inference and execution state |
+| `src/core/`, `src/platform/`, `src/model/` | Shared host mechanisms, OS adapters and model/input policy |
+| `src/engine/`, `src/infer/` | Native execution and versioned provider implementation |
 | `src/cuda/` | Checked adapters around the retained native implementation |
 | `cuda/` | Namespace-adapted CUDA C++20 kernels and bridge |
 | `abi/cuda.json` | Internal bridge schema; generated declarations/layout checks |
@@ -35,6 +36,7 @@ new configuration automatically. Qualification/diagnostic Make rules live in
 | `mk/` | Shared Make policy and qualification/diagnostic recipes |
 | `dist/ifn.h`, `dist/ifn.c` | Generated embedding distribution |
 | `cli/`, `examples/` | Thin clients of the library |
+| `apps/serve/` | Production server composition, configuration and log sink |
 | `test/`, `fuzz/` | Public consumers, regression tests and malformed-input checks |
 | `tools/` | Maintained Python standard-library build/validation helpers |
 | `eval/` | Optional independent installed-ABI task assessment; excluded from runtime/source packages |
