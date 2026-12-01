@@ -847,7 +847,9 @@
     "test/phase_observer.c",
     "tools/benchmark_phases.py",
     "test/phase_benchmark.py",
-    "docs/phase-benchmarks.md"
+    "docs/phase-benchmarks.md",
+    "docs/validation/sustained-phases-2026-12-01.md",
+    "docs/validation/sustained-phases-2026-12-01.json"
   ],
   "public_headers": [
     "include/ifn.h",

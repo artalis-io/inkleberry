@@ -65,6 +65,40 @@ POSIX HTTP/SSE serving stack is available with a replaceable network transport.
 
 ## Measured performance
 
+### Sustained native phases
+
+Directly observed synchronized prefill and sustained decode, with one warmup and
+five measured repetitions per case. Inkling-2-Mini NVFP4, FP8 KV and CUDA graphs;
+fixed uses four drafts, adaptive seven drafts plus prompt lookup. Kernels and
+runtime defaults are unchanged.
+
+Observed prefill throughput for the exact-copy prompts:
+
+| GPU / actual prompt tokens | AR | Fixed | Adaptive |
+|---|---:|---:|---:|
+| RTX PRO 6000 Blackwell Max-Q / 8199 | 10,474 tok/s | 9,697 tok/s | 9,647 tok/s |
+| RTX PRO 6000 Blackwell Max-Q / 32773 | 9,629 tok/s | 8,888 tok/s | 9,009 tok/s |
+| DGX Spark GB10 / 8199 | 2,696 tok/s | 2,547 tok/s | 2,541 tok/s |
+| DGX Spark GB10 / 32773 | 2,562 tok/s | 2,423 tok/s | 2,416 tok/s |
+
+Qualified exact-copy decode, **897 generated tokens**, ending naturally at EOS:
+
+| GPU / actual prompt tokens | AR | Fixed | Adaptive |
+|---|---:|---:|---:|
+| RTX PRO 6000 Blackwell Max-Q / 8199 | 218 tok/s | 607 tok/s | 836 tok/s |
+| RTX PRO 6000 Blackwell Max-Q / 32773 | 198 tok/s | 569 tok/s | 807 tok/s |
+| DGX Spark GB10 / 8199 | 64 tok/s | 136 tok/s | 174 tok/s |
+| DGX Spark GB10 / 32773 | 56 tok/s | 127 tok/s | 166 tok/s |
+
+Copy is particularly lookup-friendly; these are not general prose/code rates.
+The frozen long-code tasks fail correctness/instruction-following, and some prose
+cases also fail qualification. Failed cells have no qualified decode rate. The
+full matrix therefore **does not pass quality qualification**. AR remains the
+conservative default. See [phase results, failures and provenance](docs/validation/sustained-phases-2026-12-01.md)
+and the [reproduction guide](docs/phase-benchmarks.md).
+
+### Earlier short-completion measurements
+
 Inkling-2-Mini NVFP4, single GPU, FP8 KV and CUDA graphs; measured on
 1 December 2026. Each case used one warmup and five measured runs. Fixed uses
 four drafts; adaptive uses seven drafts with prompt lookup.
@@ -127,6 +161,7 @@ See [release contents](docs/releases.md).
 - [Serving metrics and persistent HTTP qualification](docs/serving-qualification.md)
 - [Mixed long-prefill, tool and cancellation qualification](docs/mixed-http-qualification.md)
 - [Fixed/adaptive HTTP qualification on RTX and GB10](docs/validation/speculative-serving-2026-11-30.md)
+- [Observed prefill and sustained native decode](docs/validation/sustained-phases-2026-12-01.md)
 - [AR/fixed/adaptive serving performance](docs/validation/serving-profiles-2026-12-01.md)
 - [DGX Spark GB10 serving results](docs/validation/gb10-serving-2026-11-30.md)
 - [Supervised Linux serving package](docs/serving-package.md)
