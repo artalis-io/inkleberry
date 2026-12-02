@@ -168,7 +168,8 @@ To exercise an actual version-to-version upgrade, additionally provide
 `--previous-release /external/verified-previous-release` and
 `--previous-sums-sha256 PREVIOUS_EXPECTED_SUMS_SHA256`. Both releases are verified
 before any service operation. The drill starts with the previous release, upgrades
-to the candidate, then rolls back to the previous release. It checks the running
+to the candidate, crashes/restarts that candidate, then rolls back to the previous
+release. It checks the running
 executable's resolved release path and records each selected checksum inventory.
 Both must accept the same external configuration, model and deterministic probe;
 a changed service template or incompatible configuration fails closed. Without

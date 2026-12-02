@@ -42,6 +42,16 @@ class Recovery(unittest.TestCase):
         del bad['releases']['candidate']['source']
         with self.assertRaises(ValueError):validate_report(bad)
 
+    def test_candidate_itself_must_recover_after_upgrade(self):
+        self.report['previous_release_supplied']=True
+        with self.assertRaises(ValueError):validate_report(self.report)
+        self.report['events'].insert(5,dict(step='candidate-crash-restart',MainPID='99',
+            ActiveState='active',NRestarts='2',http_unready_observed=True))
+        self.assertTrue(validate_report(self.report))
+        for change in (dict(MainPID='5'),dict(NRestarts='1'),dict(http_unready_observed=False)):
+            bad=copy.deepcopy(self.report);bad['events'][5].update(change)
+            with self.assertRaises(ValueError):validate_report(bad)
+
     def test_release_checks_fail_before_service_operations(self):
         with tempfile.TemporaryDirectory() as tmp:
             release=Path(tmp)

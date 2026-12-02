@@ -67,6 +67,7 @@ def verified_release(path, expected):
 
 def validate_report(report):
     expected=['initial','crash-restart','bad-checksum-refused','failed-start-rollback','upgrade','rollback','clean-stop-start']
+    if report.get('previous_release_supplied'):expected.insert(expected.index('rollback'),'candidate-crash-restart')
     if not report.get('passed') or not report.get('cleanup_worker_stopped') or [e['step'] for e in report['events']]!=expected:
         raise ValueError('Incomplete service recovery receipt')
     initial,restarted=report['events'][:2]
@@ -75,12 +76,18 @@ def validate_report(report):
     for event in report['events']:
         if 'MainPID' in event and (event['ActiveState']!='active' or int(event['MainPID'])<=0):
             raise ValueError('Unhealthy serving event')
+    if report.get('previous_release_supplied'):
+        upgrade=next(e for e in report['events'] if e['step']=='upgrade')
+        recovered=next(e for e in report['events'] if e['step']=='candidate-crash-restart')
+        if (upgrade['MainPID']==recovered['MainPID'] or
+                int(recovered['NRestarts'])<=int(upgrade['NRestarts']) or not recovered.get('http_unready_observed')):
+            raise ValueError('Candidate crash recovery not established')
     if len(report.get('probe_sha256',''))!=64:raise ValueError('Missing deterministic recovery probe')
     if 'releases' in report:
         releases=report['releases']
         for event in report['events']:
             if 'MainPID' not in event:continue
-            expected=releases['candidate' if event['step']=='upgrade' else 'previous']
+            expected=releases['candidate' if event['step'] in ('upgrade','candidate-crash-restart') else 'previous']
             if event.get('release_sums_sha256')!=expected['sums_sha256']:
                 raise ValueError('Wrong release selected during recovery')
         for release in releases.values():
@@ -122,7 +129,7 @@ def main():
     report=dict(passed=False,instance=name,gpu=a.gpu,events=events,
                 release_sums_sha256=a.sums_sha256,
                 source=json.loads((release/'SERVING.json').read_text()),
-                reboot_executed=False,prefix_cache=a.prefix_cache,host_budget_mib=a.host_budget_mib)
+                previous_release_supplied=bool(a.previous_release),reboot_executed=False,prefix_cache=a.prefix_cache,host_budget_mib=a.host_budget_mib)
     report['releases']={label:dict(sums_sha256=sums(path),source=json.loads((path/'SERVING.json').read_text()))
                         for label,path in [('previous',previous),('candidate',release)]}
     if any(x.exists() or x.is_symlink() for x in (base,env,keyfile,fragment)):
@@ -198,7 +205,10 @@ def main():
         activate(broken,success=False);v=ready(first);probe()
         if (base/'current').resolve()!=first:raise RuntimeError('Failed activation did not roll back')
         events.append(dict(step='failed-start-rollback',**v))
-        activate(second);probe();events.append(dict(step='upgrade',**ready(second)))
+        activate(second);probe();v=ready(second);events.append(dict(step='upgrade',**v))
+        if a.previous_release:
+            old=v['MainPID'];ctl('kill','--kill-who=main','--signal=SIGKILL',unit)
+            v=ready(second,old);probe();events.append(dict(step='candidate-crash-restart',**v))
         activate(first);probe();events.append(dict(step='rollback',**ready(first)))
         ctl('stop',unit)
         if state()['MainPID']!='0':raise RuntimeError('Clean stop left worker')
