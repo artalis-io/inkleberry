@@ -30,6 +30,21 @@ class LongTools(unittest.TestCase):
             if os.name=='posix':self.assertEqual(key.stat().st_mode&0o777,0o600)
             self.assertEqual((output/'bundle/lib/libinkleberry_backend.so.1').read_bytes(),provider.read_bytes())
 
+    def test_launch_failure_cleans_only_its_own_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);server=root/'server';server.write_bytes(b'fixture-executable')
+            provider=root/'provider';provider.write_bytes(b'fixture-provider')
+            output=root/'receipt';output.mkdir()
+            args=SimpleNamespace(output=output,server=server,provider=provider,model=root,profile='ar')
+            with patch('qualify_long_tools.socket.socket',side_effect=OSError('injected bind setup')):
+                with self.assertRaises(OSError):server_launch(args,'fixture-secret')
+            self.assertFalse((output/'api-key').exists())
+            # Use a fresh output bundle, but an existing key owned by someone else.
+            args.output=root/'other';args.output.mkdir()
+            existing=args.output/'api-key';existing.write_text('existing-credential')
+            with self.assertRaises(FileExistsError):server_launch(args,'must-not-replace')
+            self.assertEqual(existing.read_text(),'existing-credential')
+
     def test_profile_selection_and_mtp_identity_are_explicit(self):
         import hashlib
         with tempfile.TemporaryDirectory() as directory:
@@ -57,7 +72,7 @@ class LongTools(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):artifact_identities(args)
 
     def test_temporary_key_removed_on_startup_and_manifest_failure(self):
-        for failure in ('spawn','manifest'):
+        for failure in ('spawn','manifest','existing-key'):
             with self.subTest(failure=failure),tempfile.TemporaryDirectory() as directory:
                 root=Path(directory);output=root/'receipt';output.mkdir()
                 server=root/'server';server.write_bytes(b'fixture-executable')
@@ -66,12 +81,14 @@ class LongTools(unittest.TestCase):
                     model=root,profile='ar',gpu='GPU-fixture',source_revision='a'*40,
                     source_manifest=None,targets=[8192])
                 if failure=='manifest':(output/'manifest.json').mkdir()
+                if failure=='existing-key':(output/'api-key').write_text('existing-credential')
                 with patch.dict(os.environ,{'CUDA_VISIBLE_DEVICES':args.gpu}), \
                         patch('qualify_long_tools.verify',return_value={}), \
                         patch('qualify_long_tools.artifact_identities',return_value={}), \
                         patch('qualify_long_tools.subprocess.Popen',side_effect=OSError('injected spawn failure')):
                     with self.assertRaises(OSError):campaign(args)
-                self.assertFalse((output/'api-key').exists())
+                if failure=='existing-key':self.assertEqual((output/'api-key').read_text(),'existing-credential')
+                else:self.assertFalse((output/'api-key').exists())
                 self.assertFalse(json.loads((output/'summary.json').read_text())['passed'])
 
     def usage(self):return dict(prompt_tokens=8192,completion_tokens=20)

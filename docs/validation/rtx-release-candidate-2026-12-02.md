@@ -117,7 +117,8 @@ Final evidence collection found that the original long-tool controller retained
 its stopped-instance test key. It was removed explicitly. The first local evidence
 archive was discarded; final collection excludes key files. The maintained runner
 now removes its key in `finally`, including pre-spawn manifest-write and process
-startup failures, with real-filesystem CPU regressions for both paths. No production
+startup failures, with real-filesystem CPU regressions for both paths and preservation of pre-existing
+credentials. Launch failures remove only keys created by that launch. No production
 credential was involved, and no credentials are included in the final retained
 archive. This tooling fix changes no installed runtime bytes or GPU results.
 
