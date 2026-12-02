@@ -1,0 +1,8 @@
+{
+  "scope": "Single-owner streaming lifecycle and callback reentry. Finite guard relation plus selected Unicode/stop/reset partitions, not a complete Unicode proof.",
+  "files": {
+    "src/model/stream.c": "f08b4f16b66febe06cd95948b460d7951a86f8f5ff51c78418fc7912aae4cb7f",
+    "include/ifn_chat.h": "a98cca72db1e611f09b636e78e4f946ea88edf2d89059a0eb5c8d25e47fbcb4d",
+    "docs/conversation-streaming.md": "db8f633e158dcaf9d840eb5eab4d9b17ecc5153e4a64efcf866fa87907c3b848"
+  }
+}

@@ -1,6 +1,6 @@
 # Formal verification coverage
 
-Reviewed 2 December 2026. Twelve host protocols have source-pinned TLA+/Lean
+Reviewed 2 December 2026. Thirteen host protocols have source-pinned TLA+/Lean
 verification, actual-C regressions and executed negative variants. Each guide
 records exact bounds, fairness/ownership assumptions and its dated receipt.
 This index describes those scopes; it does not extend an old GPU result to a
@@ -20,6 +20,7 @@ new build or claim a whole-program/compiler proof.
 | Deferred preparation | Owned input survives prepare/create/run/close and interrupted publication | [Preparation](formal-preparation.md) |
 | SPSC output ring | Complete payload publication, safe reclamation, FIFO and counter fence | [Ring](formal-ring.md) |
 | Allocator budgets | Header-inclusive CAS reservation, exact rollback and retained free charge | [Budgets](formal-budget.md) |
+| Streaming filter | Terminal/reset state, callback ownership and selected buffered-byte partitions | [Streaming](formal-stream.md) |
 
 ## What the checks establish
 
@@ -50,13 +51,7 @@ subsequent source-layout changes are later than the measured endurance source.
 These are opportunities for additional formal evidence, not reported defects.
 Audit the existing tests before adding another model; keep one scope per milestone.
 
-1. **Streaming filter lifecycle.** `src/model/stream.c` is outside these twelve
-   models. Pin finish idempotency, sticky-error/reset behavior, callback stop and
-   rejected reentry, then relate buffered UTF-8/overlapping stop prefixes to emitted
-   bytes and counters. Reuse the existing 90 independent Unicode/stop fixtures,
-   partition fuzzing and public stream tests; add only missing formal/actual-C
-   cases. See [the stream contract](conversation-streaming.md).
-2. **Artifact extent arithmetic.** A focused Lean proof could connect validated
+1. **Artifact extent arithmetic.** A focused Lean proof could connect validated
    tensor dimensions, element sizes and file offsets to bounded reads/uploads.
    Reuse existing malformed-checkpoint, allocation-fault and parser fuzz tests.
    Check the actual reader/decoder paths before selecting a finite policy domain.

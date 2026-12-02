@@ -62,3 +62,5 @@ owned materialization, provider handoff and cleanup-gated retirement.
 [SPSC output ring](formal-ring.md) verifies payload publication, reclamation, capacity, counter exhaustion and quiescent reuse.
 
 [Allocator budgets](formal-budget.md) verifies header-inclusive CAS reservation, failed allocation rollback, nested charges and deallocation ordering.
+
+[Streaming lifecycle](formal-stream.md) verifies finish/reset, callback reentry, sticky errors and selected Unicode/stop partitions.

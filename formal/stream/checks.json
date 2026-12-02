@@ -1,0 +1,85 @@
+[
+  {
+    "name": "prefix",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "replacement",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "strict",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "callback-stop",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "MC_Buggy_Reentry",
+    "expect": "CallbackOwner",
+    "events": [
+      "CallbackEntered",
+      "ReentryMutated"
+    ]
+  },
+  {
+    "name": "MC_Buggy_Reset",
+    "expect": "FreshGeneration",
+    "events": [
+      "UnicodeFinished",
+      "Reset"
+    ]
+  },
+  {
+    "name": "MC_Buggy_Seal",
+    "expect": "StopDisposition",
+    "events": [
+      "CallbackReturned",
+      "Finished"
+    ]
+  },
+  {
+    "name": "MC_Buggy_Count",
+    "expect": "CountMatches",
+    "events": [
+      "CounterPublished",
+      "CallbackEntered"
+    ]
+  },
+  {
+    "name": "MC_Witness_Callback",
+    "expect": "SeenCallback",
+    "events": [
+      "CallbackEntered"
+    ]
+  },
+  {
+    "name": "MC_Witness_Error",
+    "expect": "SeenError",
+    "events": [
+      "UnicodeFinished"
+    ]
+  },
+  {
+    "name": "MC_Witness_Reentry",
+    "expect": "SeenReentry",
+    "events": [
+      "CallbackEntered",
+      "ReentryRefused"
+    ]
+  },
+  {
+    "name": "MC_Witness_Reset",
+    "expect": "SeenReset",
+    "events": [
+      "Finished",
+      "Finished",
+      "Reset"
+    ]
+  }
+]
