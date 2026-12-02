@@ -30,6 +30,15 @@ class Qualification(unittest.TestCase):
         for value in ['', 'x'*81, 'bad\r\nAuthorization: secret', 'árvíz', 123]:
             with self.subTest(value=value),self.assertRaises(ValueError):relay.request_identity(value)
 
+    def test_recovery_policy_refuses_non_reliability_suites(self):
+        for suite in ('smoke','long-context'):
+            result=subprocess.run([sys.executable,str(ROOT/'tools/qualify_pi.py'),
+                '--suite',suite,'--recovery-policy','correct-once',
+                '--base-url','http://127.0.0.1:1234/v1','--key-file','/missing',
+                '--client-root','/missing','--output','/missing'],capture_output=True,text=True)
+            self.assertEqual(result.returncode,2)
+            self.assertIn('--recovery-policy is only supported',result.stderr)
+
     def test_endpoint_is_local_and_credential_free(self):
         self.assertEqual(module.endpoint('http://127.0.0.1:8080/v1').port, 8080)
         for value in ('https://example.com/v1','http://127.0.0.1/v1','http://user:secret@localhost:80/v1',
