@@ -1,6 +1,6 @@
 # Formal verification coverage
 
-Reviewed 2 December 2026. Thirteen host protocols have source-pinned TLA+/Lean
+Reviewed 2 December 2026. Fourteen host protocols have source-pinned TLA+/Lean
 verification, actual-C regressions and executed negative variants. Each guide
 records exact bounds, fairness/ownership assumptions and its dated receipt.
 This index describes those scopes; it does not extend an old GPU result to a
@@ -21,6 +21,7 @@ new build or claim a whole-program/compiler proof.
 | SPSC output ring | Complete payload publication, safe reclamation, FIFO and counter fence | [Ring](formal-ring.md) |
 | Allocator budgets | Header-inclusive CAS reservation, exact rollback and retained free charge | [Budgets](formal-budget.md) |
 | Streaming filter | Terminal/reset state, callback ownership and selected buffered-byte partitions | [Streaming](formal-stream.md) |
+| Artifact extents | Checked arithmetic, validated spans and admission/cleanup ownership | [Artifact extents](formal-extents.md) |
 
 ## What the checks establish
 
@@ -46,17 +47,12 @@ Later changes retain their own regressions and do not inherit that run merely
 because the protocols are verified. The notification acknowledgement fix and the
 subsequent source-layout changes are later than the measured endurance source.
 
-## Useful next scopes
+## Further verification
 
-These are opportunities for additional formal evidence, not reported defects.
-Audit the existing tests before adding another model; keep one scope per milestone.
-
-1. **Artifact extent arithmetic.** A focused Lean proof could connect validated
-   tensor dimensions, element sizes and file offsets to bounded reads/uploads.
-   Reuse existing malformed-checkpoint, allocation-fault and parser fuzz tests.
-   Check the actual reader/decoder paths before selecting a finite policy domain.
-
-Neither requires changing kernels, numerical defaults, Keel or production services.
-Broad model capability and operator-owned machine recovery are separate concerns;
-engine-introduced numerical regressions and error/resource handling remain engine
-responsibilities.
+The two next scopes from the initial review are now recorded above. Further
+formal work should start with a concrete risk and an audit of existing evidence.
+The current models do not establish whole-program C/compiler correctness or CUDA
+numerical fidelity. Preserve the existing fuzz, sanitizer, real-device and
+installed-consumer checks alongside these bounded models. Model capabilities and
+operator-owned machine recovery remain separate responsibilities; engine-induced
+numerical regressions and error/resource handling remain engine responsibilities.

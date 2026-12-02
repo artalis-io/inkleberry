@@ -1,0 +1,110 @@
+[
+  {
+    "name": "mapped",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "borrowed",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "file-fail",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "directory-fail",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "map-fail",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "header-fail",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "past-end",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "overlap",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "gap",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "MC_Buggy_Range",
+    "expect": "ValidatedRange",
+    "events": [
+      "ExtentChecked",
+      "ExtentChecked"
+    ]
+  },
+  {
+    "name": "MC_Buggy_Publish",
+    "expect": "PublicationValid",
+    "events": [
+      "DirectoryAllocated",
+      "Published"
+    ]
+  },
+  {
+    "name": "MC_Buggy_Overlap",
+    "expect": "PublicationValid",
+    "events": [
+      "PayloadAccounted",
+      "CoverageChecked",
+      "Published"
+    ]
+  },
+  {
+    "name": "MC_Buggy_Owner",
+    "expect": "TableOwner",
+    "events": [
+      "DirectoryAllocated",
+      "OwnerFreedEarly"
+    ]
+  },
+  {
+    "name": "MC_Witness_Published",
+    "expect": "SeenPublication",
+    "events": [
+      "CoverageChecked",
+      "Published"
+    ]
+  },
+  {
+    "name": "MC_Witness_Partial",
+    "expect": "SeenPartial",
+    "events": [
+      "FileAllocated"
+    ]
+  },
+  {
+    "name": "MC_Witness_Error",
+    "expect": "SeenFailure",
+    "events": [
+      "DirectoryAllocated"
+    ]
+  },
+  {
+    "name": "MC_Witness_Unmap",
+    "expect": "SeenUnmap",
+    "events": [
+      "CloseRequested",
+      "UnmappedOwned"
+    ]
+  }
+]

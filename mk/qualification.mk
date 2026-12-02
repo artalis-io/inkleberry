@@ -339,3 +339,17 @@ formal-stream-check: formal-stream-data-check
 check: formal-stream-data-check
 serving-http-check: formal-stream-data-check
 endif
+
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-extents$(EXE): test/formal_extents.c src/model/safetensors.c src/core/foundation.c $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/formal_extents.c $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-extents-data-check formal-extents-check
+formal-extents-data-check: $(BUILD_DIR)/formal-extents$(EXE)
+	$(PYTHON) tools/formal/extents.py --driver $(BUILD_DIR)/formal-extents$(EXE)
+	$(BUILD_DIR)/formal-extents$(EXE)
+	$(PYTHON) test/formal_extents.py --cc "$(CC)" --host "$(HOST_STATIC)" --flags "$(CFLAGS) $(LDFLAGS)"
+formal-extents-check: formal-extents-data-check
+	$(PYTHON) tools/formal/extents.py --driver $(BUILD_DIR)/formal-extents$(EXE) --proofs
+check: formal-extents-data-check
+serving-http-check: formal-extents-data-check
+endif

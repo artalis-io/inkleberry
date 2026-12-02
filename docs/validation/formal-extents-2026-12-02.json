@@ -1,0 +1,166 @@
+{
+  "passed": true,
+  "lean_version": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+  "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+  "driver_sha256": "69d07fd2c067ed7e7cbbb082663f9e0543c781087c1d7cf45ee862eb2dba325a",
+  "runner_sha256": "a0528dfb158dc3acc89cf5016ee4b62925751acaf801b87318f1659026dfd37b",
+  "source_mapping": {
+    "scope": "64-bit checked extent arithmetic and safetensors parser admission/cleanup. Immutable borrowed backing and valid exclusive close; no CUDA upload proof.",
+    "files": {
+      "src/model/safetensors.c": "7954bfd1409b3738c96a718557466d5f7a80daee0f1872aae3a84cc666ed7c85",
+      "src/core/foundation.c": "efb2790e2a9df19e1afd794710a5fb7c18a974f9262f468c25b3c8f716063a60",
+      "src/core/json.c": "f477562b751b322543f6bbc32b54546c4f254925805738b6e236748dafb7bd24",
+      "src/platform/file_map.h": "63b1441fe1cd39e0ad41125d68e02fe1f90d679f876373c040676bc27122b0f1",
+      "include/ifn_core.h": "67e298a54ab6cddb185954f9f9967922be225121bf4acbc4f8e2455ba4d95333",
+      "docs/storage.md": "802799cdcba8f265ddca464f684a471b9fd77d90b46fd04d02887d3f42006c09"
+    }
+  },
+  "inputs": {
+    "overlap.cfg": "fa11eaabf5823a6b63ad0116337479e2e57298db0059fe369092ed2ecdaacc66",
+    "Extents.lean": "06efc5b9b07bee95691c99854605a56f3d16b8e6a1ba5932eb65672c254c92f9",
+    "past-end.cfg": "53731edc2afcdcd768e4e762eeaac6f3179fdb6be00ab43b88f9dba89e38346f",
+    "MC_Witness_Published.cfg": "ba11a739e76fc85bac412e383d355657e7f93f23e79e2e6ffa1ef040f5d3b582",
+    "MC_Buggy_Publish.cfg": "1ffd8ade0d7b1ac4685ac9a3886eea48f8636198a458abd3072c36169ef88137",
+    "MC_Witness_Partial.cfg": "a0f8d5b225a9499b80e68db2d260ec34a62b7b84c530084e0da6040ba65d2fb6",
+    "MC_Witness_Error.cfg": "c9395c73f515ca7747e13cdf0d8e3a02ce6c9c96b6fc59907153f39545bc4149",
+    "Extents.tla": "4b47bb11af11be34f23e3bd428ed611144476bb69b1d726b6e226c15fb3e1acf",
+    "borrowed.cfg": "f40276e6cd80927b0ee47ee75827c485e5f6f3e8a2c0dc341b283e6f95925308",
+    "map-fail.cfg": "6ebeac2fe0808af7cd7f2eb735160d8c388fbc714d4c7c9787991ecdc3b8db98",
+    "MC_Witness_Unmap.cfg": "99d02c4223b1ba764f3f6165b9629e7e9402dc3a5a236be6e090189ef4800e25",
+    "file-fail.cfg": "3064b722ebd37e87025f33c820519117ea79bac81ca6e01c666ab545102499d2",
+    "MC_Buggy_Owner.cfg": "7f296a4e603768eefc78a023eb7074faac37895bf96bf30d03e1817e108f1d77",
+    "checks.json": "45cf79e90d3b23fb06997ef453e550631dad5da6df7294bd3e6b6d7d090f6add",
+    "header-fail.cfg": "e45ca5daf2c25295f2c53e20824e6bd79f06edeff886263160e15ce2bcea5c92",
+    "gap.cfg": "9342790da9489050f3c044ff678d3190a7379940f33f1b53767c8ecf8c4c0bae",
+    "MC_Buggy_Range.cfg": "702d6e02e91e226f63e9bb5180f3bb83e93132f08cf8d193cc835bc524cde777",
+    "directory-fail.cfg": "687d6d3d51514fbeda64050ca765cbdf51fbe4fb63f7498d42c0cde94a17836b",
+    "ExtentsData.lean": "99b2f10056bd3630f845cc84d0a48582ac67447981e5cb7bf2722fd859e140f6",
+    "MC_Buggy_Overlap.cfg": "bca8b378f53abc4a5ff89711b7cbfae407551837f58c37160be7b51b62a63069",
+    "mapped.cfg": "92dd7be8e91d791447771728030d7002ecce8c095a17f192fdbf831b959632ad",
+    "source-map.json": "a51a039f8e5e8578c1e92a974d52a921dfc6e3cacfe1ffe63be1ea2df94c81e8"
+  },
+  "checks": [
+    {
+      "name": "Lean",
+      "theorems": 9,
+      "finite_table_axioms": [],
+      "general_arithmetic_axioms": [
+        "propext",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "Lean missing row",
+      "rejected": true
+    },
+    {
+      "name": "mapped",
+      "expected": "ok",
+      "seconds": 0.9771190416067839,
+      "distinct_states": 16
+    },
+    {
+      "name": "borrowed",
+      "expected": "ok",
+      "seconds": 0.7993820002302527,
+      "distinct_states": 14
+    },
+    {
+      "name": "file-fail",
+      "expected": "ok",
+      "seconds": 0.7620720006525517,
+      "distinct_states": 4
+    },
+    {
+      "name": "directory-fail",
+      "expected": "ok",
+      "seconds": 0.7528640413656831,
+      "distinct_states": 6
+    },
+    {
+      "name": "map-fail",
+      "expected": "ok",
+      "seconds": 0.7560346247628331,
+      "distinct_states": 2
+    },
+    {
+      "name": "header-fail",
+      "expected": "ok",
+      "seconds": 0.7829767074435949,
+      "distinct_states": 8
+    },
+    {
+      "name": "past-end",
+      "expected": "ok",
+      "seconds": 0.7805779576301575,
+      "distinct_states": 10
+    },
+    {
+      "name": "overlap",
+      "expected": "ok",
+      "seconds": 0.8095164997503161,
+      "distinct_states": 12
+    },
+    {
+      "name": "gap",
+      "expected": "ok",
+      "seconds": 0.7874657912179828,
+      "distinct_states": 13
+    },
+    {
+      "name": "MC_Buggy_Range",
+      "expected": "ValidatedRange",
+      "seconds": 0.7849819594994187,
+      "distinct_states": 7
+    },
+    {
+      "name": "MC_Buggy_Publish",
+      "expected": "PublicationValid",
+      "seconds": 0.7852514171972871,
+      "distinct_states": 6
+    },
+    {
+      "name": "MC_Buggy_Overlap",
+      "expected": "PublicationValid",
+      "seconds": 0.7686547925695777,
+      "distinct_states": 11
+    },
+    {
+      "name": "MC_Buggy_Owner",
+      "expected": "TableOwner",
+      "seconds": 0.8251212080940604,
+      "distinct_states": 15
+    },
+    {
+      "name": "MC_Witness_Published",
+      "expected": "SeenPublication",
+      "seconds": 0.905497333034873,
+      "distinct_states": 11
+    },
+    {
+      "name": "MC_Witness_Partial",
+      "expected": "SeenPartial",
+      "seconds": 1.8131707925349474,
+      "distinct_states": 3
+    },
+    {
+      "name": "MC_Witness_Error",
+      "expected": "SeenFailure",
+      "seconds": 1.3673609578981996,
+      "distinct_states": 4
+    },
+    {
+      "name": "MC_Witness_Unmap",
+      "expected": "SeenUnmap",
+      "seconds": 0.889144666492939,
+      "distinct_states": 14
+    }
+  ],
+  "evidence_root": "/Users/mark/artalis.io/data/ifn-formal-extents-2026-12-02/proof-final",
+  "artifact_cases": 960,
+  "arithmetic_cases": 98,
+  "header_cases": 15,
+  "compiled_negative_variants": 9,
+  "review": "Five-question self-review; docs/formal-extents.md",
+  "scope": "64-bit host artifact admission/extent arithmetic; no runtime changes"
+}
