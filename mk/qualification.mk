@@ -367,3 +367,16 @@ formal-tools-check: formal-tools-data-check
 check: formal-tools-data-check
 serving-http-check: formal-tools-data-check
 endif
+
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-deadlines$(EXE): test/formal_deadlines.c test/serving_provider.h src/serving/core.c $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/formal_deadlines.c $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-deadlines-data-check formal-deadlines-check
+formal-deadlines-data-check: $(BUILD_DIR)/formal-deadlines$(EXE) formal-admission-data-check formal-retirement-data-check
+	$(PYTHON) tools/formal/deadlines.py --driver $(BUILD_DIR)/formal-deadlines$(EXE)
+	$(PYTHON) test/formal_deadlines.py --cc "$(CC)" --host "$(HOST_STATIC)" --flags "$(CFLAGS) $(LDFLAGS)"
+formal-deadlines-check: formal-deadlines-data-check
+	$(PYTHON) tools/formal/deadlines.py --driver $(BUILD_DIR)/formal-deadlines$(EXE) --proofs
+check: formal-deadlines-data-check
+serving-http-check: formal-deadlines-data-check
+endif

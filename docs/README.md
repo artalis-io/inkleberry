@@ -68,3 +68,5 @@ owned materialization, provider handoff and cleanup-gated retirement.
 [Artifact extents](formal-extents.md) verifies checked arithmetic, parser admission, bounded spans and failure cleanup.
 
 [Tool framing](formal-tools.md) verifies adapter guards, finalization, fragments and conversation-safe call IDs.
+
+[Deadline settlement](formal-deadlines.md) verifies deadline/completion arbitration, retained cleanup and clock bounds.
