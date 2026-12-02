@@ -19,6 +19,12 @@ See the [documentation index](docs/README.md), [project structure](docs/project-
 and [release-readiness matrix](docs/release-readiness.md) for ownership, tested
 configurations and remaining qualification gaps.
 
+The [eight-hour RTX HTTP/cache run](docs/validation/serving-endurance-2026-12-01.md)
+passed with one persistent worker, 34,940 ordinary-response checks and 8,735
+intentional cancellations. Settled RSS grew 0.53 MiB and GPU memory stayed flat.
+The report records a temporary latency slowdown, exact tested artifacts and scope;
+this serving-stability result does not qualify general model quality.
+
 ## Build
 
 ```sh

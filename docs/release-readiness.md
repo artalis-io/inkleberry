@@ -1,6 +1,6 @@
 # Release readiness and qualification matrix
 
-Evidence index reviewed **1 December 2026**. This describes recorded runs, not a
+Evidence index reviewed **2 December 2026**. This describes recorded runs, not a
 blanket qualification of every commit, context or profile. Follow each receipt
 for exact source, model/tokenizer, compiler, driver, KV precision, graph policy,
 sampling parameters and artifact hashes. A current release candidate must match
@@ -33,7 +33,7 @@ than treating a profile name as a complete reproducibility contract.
 
 | Platform / profile | Build and native execution | HTTP / lifecycle evidence | Boundary |
 | --- | --- | --- | --- |
-| Linux AMD64, RTX PRO 6000 Blackwell Max-Q, `sm_120a`, NVFP4 AR | Runtime-tested; engine/provider parity and deterministic repetitions | Scoped passes: text/context, tools, mixed traffic, prefix caching | Preferred controlled target; eight-hour HTTP qualification remains pending in [PR #47](https://github.com/artalis-io/inkleberry/pull/47). |
+| Linux AMD64, RTX PRO 6000 Blackwell Max-Q, `sm_120a`, NVFP4 AR | Runtime-tested; engine/provider parity and deterministic repetitions | Scoped passes: text/context, tools, mixed traffic, prefix caching | Preferred controlled target; pinned eight-hour HTTP/cache qualification passed. [Receipt](validation/serving-endurance-2026-12-01.md). |
 | Same RTX, fixed/adaptive MTP | Runtime-tested | Scoped persistent, mixed, 8K/16K/32K tool and Pi history passes | Speculation is workload-dependent; no universal speedup or distribution-equivalence claim. |
 | Linux ARM64, DGX Spark GB10, `sm_121a`, NVFP4 AR | Runtime-tested; engine/provider agree on all original cases | Scoped tools, two mixed seeds and Pi history passes | Unified-memory telemetry; numerical differences remain. No equivalent eight-hour HTTP/cache/service-recovery qualification. |
 | Same GB10, fixed/adaptive MTP | Runtime-tested | Scoped persistent, mixed, long-tool and Pi history passes | Device/profile-specific quality and timings; do not inherit RTX qualification. |
@@ -58,8 +58,8 @@ Sources: [original RTX/GB10 sweep](validation/blackwell-gb10-2026-11-26.md),
 | Tool history | Real approximately 8K/16K/32K inputs on RTX and GB10; AR/fixed/adaptive | All tool schemas, unbounded histories or contexts above those tested. [Receipt](validation/speculative-serving-2026-11-30.md) |
 | Context admission | 65,536-token session reservations and over-limit rejection tested on RTX | Actual 65K prefill or 65K completion. Capacity is not exercised context length. [Receipt](validation/serving-context-2026-11-30.md) |
 | 64K+, 128K, 1M real prompts | No passing completed qualification indexed here | Do not advertise from a model setting, successful allocation or build. |
-| Native cache lifetime | RTX installed-ABI overnight run: 190,835 stress requests; scope switches and cancellations | Cache-enabled overnight HTTP, multiple native sessions or all devices/profiles. [Receipt](validation/worker-lifetime-2026-11-28.json) |
-| HTTP prefix reuse | RTX AR: 72 baseline-matching tasks, 12 cancellation recoveries, real long-prefix hits | Multi-credential native HTTP, distributed cache or long-term stability. [Receipt](validation/http-prefix-cache-2026-12-01.md) |
+| Native cache lifetime | RTX installed-ABI overnight run: 190,835 stress requests; scope switches and cancellations | Multiple native sessions or all devices/profiles. Separate pinned eight-hour HTTP/cache run passed below. [Receipt](validation/worker-lifetime-2026-11-28.json) |
+| HTTP prefix reuse | RTX AR: 72 baseline-matching tasks, 12 cancellation recoveries, real long-prefix hits | Multi-credential native HTTP or distributed cache. Separate eight-hour single-trust-domain run passed below. [Receipt](validation/http-prefix-cache-2026-12-01.md) |
 | Partial-prefill cancellation | RTX AR/fixed/adaptive: 3/3 per profile, verified partial progress and exact recovery | Kernel preemption, device-loss recovery or corresponding GB10/Ampere result. [Receipt](validation/prefill-cancellation-2026-11-30.md) |
 | Concurrent HTTP clients | Bounded FIFO queue, saturation, disconnect and recovery checks | Parallel GPU generations, continuous batching or tenant fairness. [Receipt](validation/mixed-http-2026-11-30.md) |
 
@@ -87,8 +87,8 @@ frozen cohort is regression evidence rather than a fresh held-out claim.
 | Gate | Current evidence / requirement |
 | --- | --- |
 | Source/artifact identity | Allowlisted, checksummed, extracted packages and installed consumers exist; manifests are not signatures. Match exact candidate/model/toolchain identity. [Contract](releases.md) |
-| Package recovery | Earlier real RTX crash/activation/rollback drill passed; renewal with caching and observed readiness outage is in [PR #47](https://github.com/artalis-io/inkleberry/pull/47). [Merged receipt](validation/serving-package-2026-11-29.md) |
-| Eight-hour mixed HTTP/cache test | **Pending, PR #47.** Require full duration, ordinary successes, correct cache/answers, bounded resources, reconciled jobs, unchanged inputs and clean shutdown. Do not infer success from partial progress. |
+| Package recovery | RTX cache-enabled packaged SIGKILL/restart, readiness outage, activation and rollback passed (53.95 s crash recovery). [Receipt](validation/serving-endurance-2026-12-01.md) |
+| Eight-hour mixed HTTP/cache test | **Passed (scoped):** 28,806.74 s, 34,940 ordinary checks, 8,735 intentional cancellations; fresh independent regrade passed. RSS growth 0.527 MiB; GPU memory flat. Temporary latency drift recovered; pinned source only. [Receipt](validation/serving-endurance-2026-12-01.md) |
 | Boot operation | Host user manager/lingering is an external prerequisite; a service restart drill is not a host reboot test. [Contract](serving-package.md) |
 | Public access | Current transport binds loopback; deploy external TLS/access policy separately. One configured key is one trust domain, not tenant administration. [Contract](http-prefix-cache.md) |
 | Hardware failure | Unkillable driver, GPU reset/device loss and host failure recovery not established by these runs. Fail closed; do not advertise automatic recovery. |
