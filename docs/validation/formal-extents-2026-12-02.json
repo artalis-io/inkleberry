@@ -165,7 +165,7 @@
   "review": "Five-question self-review; docs/formal-extents.md",
   "scope": "64-bit host artifact admission/extent arithmetic; no runtime changes",
   "portability_correction": {
-    "initial_ci_job": "https://github.com/artalis-io/inkleberry/actions/runs/46935077693/job/143654588222",
+    "initial_ci_job": "https://github.com/artalis-io/inkleberry/actions/runs/46935128083/job/143654588222",
     "failure": "Linux Lean stack overflow with flat 960-row kernel reduction",
     "proof_batches": 15,
     "rows_per_batch": 64,
