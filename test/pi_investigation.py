@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from investigate_pi import normalize,variants,follow_read
+from investigate_pi import normalize,variants,follow_read,captured_recovery
 
 class Investigation(unittest.TestCase):
  def test_streamed_arguments_and_volatile_ids(self):
@@ -37,6 +37,20 @@ class Investigation(unittest.TestCase):
    tail=dict(variants(root,tail=True));self.assertEqual(len(tail),3)
    self.assertIn('PI_CONTROL_827',tail['recovery-tail-canary']['messages'][-1]['content'])
    self.assertEqual(len(tail['recovery-condensed-state']['messages']),2)
+ def test_exact_captured_turns_preserve_budget_history_and_tools(self):
+  with tempfile.TemporaryDirectory() as folder:
+   root=Path(folder);(root/'failure-recovery').mkdir()
+   body=dict(model='inkling-mini',max_tokens=1024,stream=True,
+    messages=[dict(role='user',content='repair')],tools=[dict(type='function')])
+   path=root/'failure-recovery/requests.jsonl'
+   path.write_text(json.dumps(body)+'\n'+json.dumps(dict(body,max_tokens=64))+'\n')
+   before=path.read_bytes();selected=captured_recovery(root,[1,0])
+   self.assertEqual(selected,[('recovery-turn-1',dict(body,max_tokens=64)),('recovery-turn-0',body)])
+   selected[0][1]['messages'].clear()
+   self.assertEqual(captured_recovery(root,[1])[0][1]['messages'],body['messages'])
+   self.assertEqual(path.read_bytes(),before)
+   for invalid in [[],[-1],[2],[0,0],[True]]:
+    with self.subTest(indices=invalid),self.assertRaises(ValueError):captured_recovery(root,invalid)
  def test_counterfactual_followup_only_replays_known_read_bytes(self):
   body={'messages':[{'role':'user','content':'fix'}, {'role':'assistant','tool_calls':[{'id':'old','function':{'name':'bash','arguments':'{"command":"cat src/math.js"}'}}]}, {'role':'tool','tool_call_id':'old','content':'unchanged source'}]}
   value=dict(calls=[dict(name='bash',args=dict(command='cat src/math.js'))],text='')

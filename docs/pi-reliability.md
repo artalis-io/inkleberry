@@ -172,3 +172,10 @@ workflow does not install Pi and reports this SDK check as skipped.
 [Recorded cancellation/reopen results](validation/pi-cancel-resume-2026-11-30.md) cover two real native executions with this explicit policy.
 The [HF reference probe](validation/pi-hf-reference-2026-11-30.md) reproduces the
 frozen repeated-read decision independently; it does not make the full suite pass.
+
+The [2 December recovery-boundary comparison](validation/pi-recovery-boundary-2026-12-02.md)
+replays the exact newer captured histories under native NVFP4, replay, selective
+BF16 and HF. All repeat the same source read before any edit or fault injection.
+`tools/investigate_pi.py --recovery-turn INDEX` selects an exact captured request
+without changing its budget; repeat the flag to select multiple boundaries.
+The original loop guard and failed qualification remain in force.
