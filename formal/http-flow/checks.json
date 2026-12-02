@@ -1,0 +1,42 @@
+[
+  {
+    "name": "one",
+    "expect": "ok"
+  },
+  {
+    "name": "two",
+    "expect": "ok"
+  },
+  {
+    "name": "two-frames",
+    "expect": "ok"
+  },
+  {
+    "name": "errors",
+    "expect": "ok"
+  },
+  {
+    "name": "MC_Buggy_Drop",
+    "expect": "NoLoss"
+  },
+  {
+    "name": "MC_Buggy_Replay",
+    "expect": "NoReplay"
+  },
+  {
+    "name": "MC_Buggy_Release",
+    "expect": "CleanupBeforeRelease"
+  },
+  {
+    "name": "witness-blocked",
+    "expect": "NoBlockedWitness"
+  },
+  {
+    "name": "witness-other",
+    "expect": "NoOtherClientWitness"
+  },
+  {
+    "name": "witness-cleanup",
+    "expect": "NoCleanupWitness"
+  }
+]
