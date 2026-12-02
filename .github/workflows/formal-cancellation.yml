@@ -30,7 +30,7 @@ jobs:
               f.write('IFN_TLA_JAR='+str(root/'tla2tools.jar')+'\n')
               f.write('IFN_JAVA='+os.environ['JAVA_HOME_17_X64']+'/bin/java\n')
           PY
-      - name: Verify the fourteen host protocols separately
+      - name: Verify the fifteen host protocols separately
         run: |
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-cancellation" make formal-cancel-check infer-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-retirement" make formal-retirement-check
@@ -46,3 +46,4 @@ jobs:
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-budget" make formal-budget-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-stream" make formal-stream-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-extents" make formal-extents-check
+          IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-tools" make formal-tools-check

@@ -1,0 +1,190 @@
+{
+  "passed": true,
+  "lean_version": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+  "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+  "lean_thread_stack_kib": 2048,
+  "driver_sha256": "2311b679bc88006184d6e1a302a41ad4c213a84f9034305ddc194d901f1ca409",
+  "runner_sha256": "89ff31683f232104df1d98818132707b0b41aa75b2f65ff3c2bc4e4bbc62c07f",
+  "source_mapping": {
+    "scope": "Single-owner tool framing/finish/fragment/ID policy and caller drain obligations; no tool execution, full JSON-parser proof or native numerical claim.",
+    "files": {
+      "src/serving/tools/inkling.c": "512b7907cec1368cbeb7fb2646dff0957e6d92006f45d4250925c1e741486017",
+      "include/serving/ifn_tools.h": "1b9fc2295feef2e17c9a74db93e7240a80d689a39b4fdf04f6af9f5cc2426fc0",
+      "include/serving/ifn_tools_inkling.h": "786ca6ffe2a7c5e51d754ac8eb59fc0083a505f0b23a27d5494de822c14436c7",
+      "src/serving/http/server.c": "5b076420a2b8e35832c858cb908525f2be2491835c00748687c792976bbc6524",
+      "vendor/yyjson/yyjson.c": "d2d58ef0a3b2267862dc363832c4f3185fd375aea933d5d3419d1a940d6ece2e",
+      "vendor/yyjson/yyjson.h": "ef803cda5c06b8962face6dfa39c3284b3bcf3e73f4d7317664690cc779679ca",
+      "docs/long-context-tools.md": "df605e67bd47dd22adae90f28f442bcf2d2f735db6438176cc9e1aca3c069260"
+    }
+  },
+  "inputs": {
+    "text-limit.cfg": "254a981889bd7c311f491c8f04e14e00acec5723eaf8ff98ddf11247583e9637",
+    "tool.cfg": "cf1f99d2721989e80cd5f7b6875d1a2140ed4cdb2a0f57e6ed0cb48025497a5d",
+    "tool-capacity.cfg": "3bb46e8326fa24fde7830cc6820cd9fbec685f7af43617414fb08c3844986b4b",
+    "MC_Buggy_Drop.cfg": "fa9f91406b0c67a886ca597e8b5b15a62c3a63e9425ed658fa93ba0e3a54bb87",
+    "MC_Buggy_Final.cfg": "1c6ee1cc507409ef93358944bcf507c8188a412f62d5a229a23a9db30dc9526b",
+    "tool-invalid.cfg": "ba8f42ab6915739e7e3a3446e2ffd76ca426994549ce8dd33fd514ef3e5158f9",
+    "MC_Buggy_Push.cfg": "5fbdc80881c9133e87181595e03e640c56538e4dc2fdc611522f1aad61834881",
+    "checks.json": "1b7c8de929903ebd02a0a8e4d6137aa259ac22fd1f92312f3f6ae5e4414979fd",
+    "MC_Buggy_Finish.cfg": "1504d60bc4b91525617a176bba6e68174820bb13bfeaafe6c086e418c4710661",
+    "ToolsData.lean": "6e6a39777bfdadb7012c2076a3216b5ac0878cd4609d09223f18776190a2aebd",
+    "MC_Buggy_ID.cfg": "d15cd12444e85293d727424db49560a380f4d861c4f5a2a5bc51de2c605a7ba9",
+    "MC_Witness_Collision.cfg": "b5df52b7080476316f807f5527a73c787d4012e92d92445fe26461484d2ab7a3",
+    "text-header-cut.cfg": "f9b4f21594fe48e499013a2d3aec79044d317623f18d01bf1fb792a9a8b03aa4",
+    "Tools.tla": "e62d8cf61e4a72f4e76b014c6848144a69bd30b6e27e7fbde1d5d5550376eed9",
+    "MC_Witness_Tool.cfg": "48101fe4b72dad64e56d559de1537b39b18ab6c1cdafa8286ce91aa0be13c297",
+    "tool-header-cut.cfg": "e600011319515746d22ebd2f3e9baf0b9801a94202c6f4e5cfb391312f31f0ea",
+    "tool-body-cut.cfg": "20ef9a2ee990e84616c813a70dae96575c51c2a6971f163537eee689c2cf0384",
+    "MC_Witness_Pending.cfg": "6fb846261014dfd89de2928d4cf9ebbf49efca54c2ca033eff30d71c3a8d0c2f",
+    "Tools.lean": "137029eaacb18d4878ebbc060b9c1000b76604eecc7fc28b4c78f8e7f7876d7c",
+    "MC_Witness_Reject.cfg": "7a560e44af274b88d6585efc6da44086db9055147f7f56b3df212025c790550e",
+    "MC_Witness_Limit.cfg": "1ecf347237f099f7a31d1637e827baaf99f5a5733a866d2b1968741722409a21",
+    "source-map.json": "cea86e751f39f89ab7429f73c2cdd30ccb7965108bc2e36ef1bbeda86757a1fd",
+    "tool-limit.cfg": "68fda0ee4dd16139e9f066c85b03a7b9d999e5900809e6ad26b9fcdfaf3537ce",
+    "tool-no-history.cfg": "44a63c23adc076280318b063014ca3996bd9ffd79aac9db76c845dc5101d443e",
+    "text.cfg": "9e78cb08bd0f71aeb6ee474d89ccd56aee20f710e1fbde219ef9cc5e6286b4e7"
+  },
+  "checks": [
+    {
+      "name": "Lean",
+      "theorems": 9,
+      "finite_table_axioms": [],
+      "general_arithmetic_axioms": [
+        "propext",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "Lean missing row",
+      "rejected": true
+    },
+    {
+      "name": "tool",
+      "expected": "ok",
+      "seconds": 1.9596473332494497,
+      "distinct_states": 60
+    },
+    {
+      "name": "tool-no-history",
+      "expected": "ok",
+      "seconds": 2.0794948749244213,
+      "distinct_states": 60
+    },
+    {
+      "name": "tool-capacity",
+      "expected": "ok",
+      "seconds": 2.0877273743972182,
+      "distinct_states": 36
+    },
+    {
+      "name": "tool-invalid",
+      "expected": "ok",
+      "seconds": 2.3972661662846804,
+      "distinct_states": 5
+    },
+    {
+      "name": "tool-header-cut",
+      "expected": "ok",
+      "seconds": 2.889329833909869,
+      "distinct_states": 3
+    },
+    {
+      "name": "tool-body-cut",
+      "expected": "ok",
+      "seconds": 2.490365792065859,
+      "distinct_states": 4
+    },
+    {
+      "name": "tool-limit",
+      "expected": "ok",
+      "seconds": 1.5411383332684636,
+      "distinct_states": 52
+    },
+    {
+      "name": "text",
+      "expected": "ok",
+      "seconds": 1.5598292499780655,
+      "distinct_states": 32
+    },
+    {
+      "name": "text-limit",
+      "expected": "ok",
+      "seconds": 1.3845283752307296,
+      "distinct_states": 24
+    },
+    {
+      "name": "text-header-cut",
+      "expected": "ok",
+      "seconds": 1.7731179166585207,
+      "distinct_states": 3
+    },
+    {
+      "name": "MC_Buggy_Push",
+      "expected": "PushGate",
+      "seconds": 1.5921450415626168,
+      "distinct_states": 6
+    },
+    {
+      "name": "MC_Buggy_Finish",
+      "expected": "FinishGate",
+      "seconds": 2.546169999986887,
+      "distinct_states": 7
+    },
+    {
+      "name": "MC_Buggy_Drop",
+      "expected": "Ordered",
+      "seconds": 2.225849417038262,
+      "distinct_states": 21
+    },
+    {
+      "name": "MC_Buggy_Final",
+      "expected": "FinalDrained",
+      "seconds": 1.4153747912496328,
+      "distinct_states": 8
+    },
+    {
+      "name": "MC_Buggy_ID",
+      "expected": "IDs",
+      "seconds": 1.327393208630383,
+      "distinct_states": 5
+    },
+    {
+      "name": "MC_Witness_Tool",
+      "expected": "SeenTool",
+      "seconds": 1.7355823330581188,
+      "distinct_states": 53
+    },
+    {
+      "name": "MC_Witness_Reject",
+      "expected": "SeenReject",
+      "seconds": 1.6736154174432158,
+      "distinct_states": 4
+    },
+    {
+      "name": "MC_Witness_Limit",
+      "expected": "SeenLimitDrain",
+      "seconds": 1.6411820836365223,
+      "distinct_states": 15
+    },
+    {
+      "name": "MC_Witness_Collision",
+      "expected": "SeenCollision",
+      "seconds": 1.5078037502244115,
+      "distinct_states": 5
+    },
+    {
+      "name": "MC_Witness_Pending",
+      "expected": "SeenPending",
+      "seconds": 1.2160973325371742,
+      "distinct_states": 12
+    }
+  ],
+  "evidence_root": "/Users/mark/artalis.io/data/ifn-formal-tools-2026-12-02/run-3",
+  "guard_cases": 1152,
+  "fragment_cases": 63,
+  "identity_cases": 48,
+  "compiled_negative_variants": 7,
+  "existing_protocol_tests": 11,
+  "review": "Five-question self-review; docs/formal-tools.md",
+  "scope": "Serialized host tool framing and caller finalization; no runtime changes"
+}

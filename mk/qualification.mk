@@ -353,3 +353,18 @@ formal-extents-check: formal-extents-data-check
 check: formal-extents-data-check
 serving-http-check: formal-extents-data-check
 endif
+
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-tools$(EXE): test/formal_tools.c test/tools_codec.h src/serving/tools/inkling.c $(BUILD_DIR)/serving-yyjson.o $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -Ivendor/yyjson,test/formal_tools.c $(BUILD_DIR)/serving-yyjson.o $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-tools-data-check formal-tools-check
+formal-tools-data-check: $(BUILD_DIR)/formal-tools$(EXE) $(BUILD_DIR)/tools-driver$(EXE)
+	$(PYTHON) tools/formal/tools.py --driver $(BUILD_DIR)/formal-tools$(EXE)
+	$(BUILD_DIR)/formal-tools$(EXE)
+	$(PYTHON) test/formal_tools.py --cc "$(CC)" --host "$(HOST_STATIC)" --json-object "$(BUILD_DIR)/serving-yyjson.o" --flags "$(CFLAGS) $(LDFLAGS)"
+	$(PYTHON) test/tools_protocol.py $(BUILD_DIR)/tools-driver$(EXE)
+formal-tools-check: formal-tools-data-check
+	$(PYTHON) tools/formal/tools.py --driver $(BUILD_DIR)/formal-tools$(EXE) --proofs
+check: formal-tools-data-check
+serving-http-check: formal-tools-data-check
+endif
