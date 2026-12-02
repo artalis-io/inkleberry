@@ -1,5 +1,5 @@
 import ExtentsData
-set_option maxRecDepth 32768
+set_option maxRecDepth 8192
 set_option maxHeartbeats 3000000
 namespace InkleberryExtents
 def maximum : Nat := 18446744073709551615
@@ -24,15 +24,16 @@ def admitted (k : Nat) : Bool := Id.run do
   return expected <= maximum && last >= offset && expected == last-offset &&
     pad <= payload && offset <= payload && expected <= payload-offset &&
     pad+expected == payload && !(pad>0 && expected>0 && offset<pad)
-theorem fullCoverage : domain = List.range 960 ∧ rows.map (fun r=>r[0]!)=domain ∧
+theorem fullCoverage : domain = (List.range 15).map (fun i => (List.range 64).map (fun j => 64*i+j)) ∧
+  batches.map (fun batch => batch.map (fun r=>r[0]!))=domain ∧
   mathDomain=List.range 98 ∧ arithmetic.map (fun r=>r[0]!)=mathDomain ∧
   headers.map (fun r=>r[0]!)=List.range 15 := by decide
 def operation (k : Nat) : Nat := if k%2=0 then values[k/14]!+values[k/2%7]! else values[k/14]!*values[k/2%7]!
 theorem arithmeticAdmission : ∀ r ∈ arithmetic,
   r[1]! = (if operation r[0]! <= maximum then 1 else 0) ∧
   r[2]! = (if operation r[0]! <= maximum then operation r[0]! else 17) := by decide
-theorem artifactAdmission : ∀ r ∈ rows, r[1]! = (if admitted r[0]! then 0 else 1) := by decide
-theorem boundedPublication : ∀ r ∈ rows, r[2]! = 1 ∧ r[3]! = 1 ∧ r[4]! = 1 := by decide
+theorem artifactAdmission : ∀ batch ∈ batches, ∀ r ∈ batch, r[1]! = (if admitted r[0]! then 0 else 1) := by decide
+theorem boundedPublication : ∀ batch ∈ batches, ∀ r ∈ batch, r[2]! = 1 ∧ r[3]! = 1 ∧ r[4]! = 1 := by decide
 theorem headerAdmission : ∀ r ∈ headers, r[1]! = (if r[0]! = 10 then 0 else 1) ∧ r[2]! = 1 ∧ r[3]! = 1 := by decide
 theorem spanBound (size base offset bytes : Nat) (hb : base<=size)
   (ho : offset<=size-base) (hn : bytes<=size-base-offset) : base+offset+bytes<=size := by omega

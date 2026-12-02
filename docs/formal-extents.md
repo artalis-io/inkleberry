@@ -48,7 +48,11 @@ Raw proof logs and a summary are written only to a fresh external output directo
   checked multiplication bounds, bounded prefix products, header addition and
   base+offset+length bounds. Five finite proofs have no axioms; general arithmetic
   uses standard Lean `propext`/`Quot.sound` dependencies, printed and checked.
-  Removing a critical C row must fail coverage.
+  All 960 artifact rows are checked in fifteen proof batches of 64, keeping kernel
+  reduction depth bounded; independent coverage still requires the entire domain.
+  The runner uses a 2 MiB Lean thread stack on every platform. This corrects the
+  Linux stack overflow from the original flat proof without dropping cases,
+  replacing kernel checking or adding assumptions. Removing a critical C row must fail coverage.
 - **TLC:** memory/mapped admission, partial allocation, header/range validation,
   aggregate accounting, overlap checks, publication, exclusive close and cleanup
   are separate actions. Correct finite configurations check safety and conditional

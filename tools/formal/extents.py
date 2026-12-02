@@ -33,8 +33,9 @@ def generated(driver):
     if data['domain'] != list(range(960)) or [r[0] for r in data['rows']] != list(range(960)) or data['math_domain'] != list(range(98)) or [r[0] for r in data['math']] != list(range(98)) or [r[0] for r in data['headers']] != list(range(15)):
         raise ValueError('Missing extents full domain')
     lean = 'import Std\nnamespace InkleberryExtents\n'
-    lean += 'def domain : List Nat := '+str(data['domain'])+'\n'
-    lean += 'def rows : List (List Nat) := '+str(data['rows'])+'\n'
+    # Keep kernel reduction depth bounded without dropping any input rows.
+    lean += 'def domain : List (List Nat) := '+str([data['domain'][i:i+64] for i in range(0,960,64)])+'\n'
+    lean += 'def batches : List (List (List Nat)) := '+str([data['rows'][i:i+64] for i in range(0,960,64)])+'\n'
     lean += 'def mathDomain : List Nat := '+str(data['math_domain'])+'\n'
     lean += 'def arithmetic : List (List Nat) := '+str(data['math'])+'\n'
     lean += 'def headers : List (List Nat) := '+str(data['headers'])+'\n'
@@ -68,6 +69,7 @@ def proofs(args):
     output.mkdir(parents=True, exist_ok=False)
     report = {'passed': False, 'lean_version': version.stdout.strip(),
               'tlc_sha256': pins['tlc']['sha256'],
+              'lean_thread_stack_kib': 2048,
               'driver_sha256': hashlib.sha256(args.driver.resolve().read_bytes()).hexdigest(),
               'runner_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
               'source_mapping': json.loads((MODEL / 'source-map.json').read_text(encoding='utf-8')),
@@ -80,9 +82,9 @@ def proofs(args):
                                              encoding='utf-8', newline='\n')
         return result
 
-    require(recorded('lean-data', [lean, '-o', output / 'ExtentsData.olean', MODEL / 'ExtentsData.lean']))
+    require(recorded('lean-data', [lean, '--tstack=2048', '-o', output / 'ExtentsData.olean', MODEL / 'ExtentsData.lean']))
     env = dict(os.environ, LEAN_PATH=str(output))
-    result = recorded('lean', [lean, MODEL / 'Extents.lean'], env=env)
+    result = recorded('lean', [lean, '--tstack=2048', MODEL / 'Extents.lean'], env=env)
     require(result)
     if result.stdout.count('does not depend on any axioms') != 5 or result.stdout.count('depends on axioms: [propext, Quot.sound]') != 3 or result.stdout.count('depends on axioms: [propext]') != 1:
         raise ValueError('Unexpected proof dependencies')
@@ -95,9 +97,9 @@ def proofs(args):
     if mutated == text:
         raise ValueError('Missing-row mutation failed')
     (folder / 'ExtentsData.lean').write_text(mutated, encoding='utf-8', newline='\n')
-    require(recorded('lean-mutant-data', [lean, '-o', folder / 'ExtentsData.olean',
+    require(recorded('lean-mutant-data', [lean, '--tstack=2048', '-o', folder / 'ExtentsData.olean',
                                          folder / 'ExtentsData.lean'], cwd=folder))
-    result = recorded('lean-mutant', [lean, MODEL / 'Extents.lean'],
+    result = recorded('lean-mutant', [lean, '--tstack=2048', MODEL / 'Extents.lean'],
                       env=dict(env, LEAN_PATH=str(folder)))
     if not result.returncode or "tactic 'decide' proved that the proposition" not in result.stdout:
         raise ValueError('Lean missing-row proof did not fail as intended')
