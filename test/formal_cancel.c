@@ -9,6 +9,7 @@ static atomic_int ifn_test_pause, ifn_test_arrived, ifn_test_resume;
 
 static bool ifn_test_cas(atomic_uint *p, unsigned *old, unsigned value, memory_order success,
                          memory_order failure) {
+    (void)failure; /* Some standard-library CAS macros discard this argument. */
     if (atomic_exchange(&ifn_test_pause, 0)) {
         atomic_store(&ifn_test_arrived, 1);
         while (!atomic_load(&ifn_test_resume))
@@ -16,7 +17,6 @@ static bool ifn_test_cas(atomic_uint *p, unsigned *old, unsigned value, memory_o
     }
 #ifdef IFN_TEST_BUGGY_CANCEL
     (void)old;
-    (void)failure;
     atomic_fetch_or_explicit(p, value & IFN_INFER_CANCEL, success);
     return true;
 #else
