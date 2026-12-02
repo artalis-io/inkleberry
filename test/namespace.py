@@ -45,6 +45,9 @@ for directory in ['src', 'cuda', 'include', 'cli', 'examples', 'test', 'fuzz']:
             if path == root/'test/formal_startup.c' and name == 'main':
                 assert binding.strip() == 'ifn_startup_cli_main', (path, binding)
                 continue
+            if path == root/'test/formal_budget.c' and name == 'atomic_compare_exchange_weak_explicit':
+                assert binding.strip() == 'ifn_budget_cas', (path, binding)
+                continue
             if path == root/'test/formal_ring.c' and name in ('atomic_load_explicit', 'atomic_store_explicit'):
                 assert binding.strip() == ('IFN_RING_LOAD' if name == 'atomic_load_explicit' else 'IFN_RING_STORE'), (path, binding)
                 continue
