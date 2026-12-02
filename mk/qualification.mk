@@ -291,3 +291,17 @@ formal-preparation-check: formal-preparation-data-check
 check: formal-preparation-data-check
 serving-http-check: formal-preparation-data-check
 endif
+
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-ring$(EXE): test/formal_ring.c test/serving_provider.h src/serving/core.c $(INFER_STATIC) $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/formal_ring.c $(INFER_STATIC) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-ring-data-check formal-ring-check
+formal-ring-data-check: $(BUILD_DIR)/formal-ring$(EXE)
+	$(PYTHON) tools/formal/ring.py --driver $(BUILD_DIR)/formal-ring$(EXE)
+	$(BUILD_DIR)/formal-ring$(EXE)
+	$(PYTHON) test/formal_ring.py --cc "$(CC)" --host "$(HOST_STATIC)" --infer "$(INFER_STATIC)" --flags "$(CFLAGS) $(LDFLAGS)"
+formal-ring-check: formal-ring-data-check
+	$(PYTHON) tools/formal/ring.py --driver $(BUILD_DIR)/formal-ring$(EXE) --proofs
+check: formal-ring-data-check
+serving-http-check: formal-ring-data-check
+endif
