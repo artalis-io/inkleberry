@@ -1,0 +1,96 @@
+{
+  "date": "2026-12-02",
+  "baseline": "62330f1156c1f6875afb60d09e78ed72de6072c7",
+  "findings": {
+    "R1": {
+      "status": "resolved",
+      "required_checks": [
+        {
+          "context": "Host (ubuntu-24.04, gcc)",
+          "app_id": 15368
+        },
+        {
+          "context": "Host (ubuntu-24.04, clang)",
+          "app_id": 15368
+        },
+        {
+          "context": "sanitizers",
+          "app_id": 15368
+        },
+        {
+          "context": "lint",
+          "app_id": 15368
+        },
+        {
+          "context": "thread-sanitizer",
+          "app_id": 15368
+        },
+        {
+          "context": "cancellation",
+          "app_id": 15368
+        }
+      ],
+      "strict": true,
+      "enforce_admins": true,
+      "unrelated_protection_preserved": true,
+      "operation": "PATCH existing required_status_checks, adding the observed cancellation context/publisher only",
+      "before_sha256": "a67e3d8588e6a3e7111eb6790b2d48b8c32e3ac659a9f1fbe97a615a76a26c8e",
+      "after_sha256": "c3b7f6aef52956b253d05577362cb2c76dd0d0076f067ff9e813e1840252c327"
+    },
+    "R2": {
+      "status": "resolved",
+      "suites": [
+        "test/formal_retirement.py",
+        "test/formal_notification.py"
+      ],
+      "flags": [
+        "CFLAGS",
+        "LDFLAGS"
+      ],
+      "focused_modes": [
+        "normal",
+        "address+undefined",
+        "thread"
+      ],
+      "positive_compiles_per_suite": 3,
+      "missing_flags_negative_control": true
+    },
+    "R3": {
+      "status": "resolved",
+      "changed_runners": [
+        "tools/formal/admission.py",
+        "tools/formal/budget.py",
+        "tools/formal/extents.py",
+        "tools/formal/handles.py",
+        "tools/formal/http_flow.py",
+        "tools/formal/prefix.py",
+        "tools/formal/preparation.py",
+        "tools/formal/retirement.py",
+        "tools/formal/ring.py",
+        "tools/formal/shutdown.py",
+        "tools/formal/startup.py",
+        "tools/formal/stream.py",
+        "tools/formal/tools.py"
+      ],
+      "default_and_override_regression_runners": 16,
+      "real_default_retirement_proof_passed": true,
+      "reuse_rejected": true,
+      "driver_preserved": true
+    }
+  },
+  "scope": {
+    "runtime_changed": false,
+    "keel_changed": false,
+    "kernels_changed": false,
+    "models_changed": false,
+    "workflow_changed": false,
+    "repository_protection_changed": true
+  },
+  "focused_logs": {
+    "ifn-maintenance-tooling.log": "a54a72c4f6c0f93ffcce04d37d83c455f0cbc4c8693e0abb30ca1a51ad1ce922",
+    "ifn-maintenance-flags-asan.log": "268e5b1b49cd3593d42a49c6544bddfdbc54486f7ee5ad452e194e3e576a3590",
+    "ifn-maintenance-flags-tsan.log": "68b7066a0df6981c5f3ea8e8f56ca690d7b47d858ee56210655e44702784d64a",
+    "ifn-maintenance-default-proof.log": "695647a08c918c6a12899571870192b4abc17e1e2861b306831e4e7655feb314"
+  },
+  "raw_evidence": "/Users/mark/artalis.io/data/ifn-verification-maintenance-2026-12-02"
+}

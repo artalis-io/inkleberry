@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('notification_proof', ROOT / 'tools/formal/notification.py')
 proof = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(proof)
-CC = ['cc']
+CC, FLAGS = ['cc'], []
 
 
 def decisions(data):
@@ -82,7 +82,7 @@ class Notification(unittest.TestCase):
                 test = folder / ('driver-' + name + '.c')
                 test.write_text(driver.replace('../src/serving/core.c', core.as_posix()), encoding='utf-8')
                 binary = folder / name
-                result = proof.run(CC + ['-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', '-pthread',
+                result = proof.run(CC + FLAGS + ['-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', '-pthread',
                                         '-I' + str(ROOT / 'include'), '-I' + str(ROOT / 'test'),
                                         test, '-o', binary])
                 proof.require(result)  # compilation failure is never accepted as mutation detection
@@ -99,6 +99,7 @@ class Notification(unittest.TestCase):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--cc', default='cc')
+    parser.add_argument('--flags', default='')
     args, rest = parser.parse_known_args()
-    CC = shlex.split(args.cc)
+    CC, FLAGS = shlex.split(args.cc), shlex.split(args.flags)
     unittest.main(argv=[__file__] + rest)
