@@ -1,0 +1,11 @@
+{
+  "scope": "Provider parent-child ownership, close guards, preparation dispositions and caller-coordinated pointer lifetime. Native destruction is a returning mock boundary.",
+  "files": {
+    "src/infer/infer_model.c": "b676273c807e3e3f1379e80f9e644ca3a78931fd6ff5736285ec44c25db709c6",
+    "src/infer/infer_session.c": "f4575ee375c96acfeb91e977a431b67f555b82eb8498d62bf4b20d38b830d0f2",
+    "src/infer/infer_request.c": "c8be84992a89c4d08856927837e5a7a233e94ab019a94ce97a3f5b15c2769cde",
+    "src/infer/infer_internal.h": "d156c4274cb3a9a7367f8a7a2afb380ea54ee886df38e06dcd78d87798e1aceb",
+    "include/ifn_infer.h": "850fdcf643b761b404feca6159d64062f8319b2bcf9ec6717da2b6a6b221096a",
+    "docs/inference-abi.md": "c2570b5a661a8a726c167a3f751299045c64110ac4e9b111f338ffc9a1aa4f7e"
+  }
+}

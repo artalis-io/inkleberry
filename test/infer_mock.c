@@ -17,7 +17,7 @@ atomic_int ifn_infer_mock_pause, ifn_infer_mock_arrived, ifn_infer_mock_resume;
 atomic_uint ifn_infer_mock_uploads;
 atomic_uint ifn_infer_mock_resets, ifn_infer_mock_calls, ifn_infer_mock_enables;
 atomic_uint ifn_infer_mock_fail, ifn_infer_mock_close_fail, ifn_infer_mock_upload_fail;
-atomic_uint ifn_infer_mock_prefix_fail, ifn_infer_mock_disables;
+atomic_uint ifn_infer_mock_prefix_fail, ifn_infer_mock_disables, ifn_infer_mock_create_fail;
 const char *ifn_infer_mock_tokenizer;
 
 ifn_status ifn_gpu_weights_create(const ifn_weight_config *c, const ifn_options *a,
@@ -51,11 +51,16 @@ ifn_status ifn_session_create(ifn_gpu_weights *w, const ifn_session_config *c, c
                               ifn_session **out) {
     (void)w;
     (void)c;
+    unsigned fault = atomic_load(&ifn_infer_mock_create_fail);
+    if (fault == 1)
+        return IFN_BUSY;
+    if (fault == 2)
+        return IFN_GPU_ERROR;
     *out = ifn_infer_alloc(a, sizeof **out);
     if (!*out)
         return IFN_OUT_OF_MEMORY;
     (*out)->allocator = *a;
-    return IFN_OK;
+    return fault == 3 ? IFN_GPU_ERROR : IFN_OK;
 }
 
 ifn_status ifn_session_destroy(ifn_session **s) {

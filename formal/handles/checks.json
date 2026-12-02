@@ -1,0 +1,46 @@
+[
+  {
+    "name": "prepare-0",
+    "expect": "ok"
+  },
+  {
+    "name": "prepare-1",
+    "expect": "ok"
+  },
+  {
+    "name": "prepare-2",
+    "expect": "ok"
+  },
+  {
+    "name": "prepare-3",
+    "expect": "ok"
+  },
+  {
+    "name": "retry",
+    "expect": "ok"
+  },
+  {
+    "name": "MC_Buggy_Parent",
+    "expect": "ParentLifetime"
+  },
+  {
+    "name": "MC_Buggy_Failure",
+    "expect": "NativeLifetime"
+  },
+  {
+    "name": "MC_Buggy_Count",
+    "expect": "ChildConservation"
+  },
+  {
+    "name": "MC_Witness_Run",
+    "expect": "SeenRun"
+  },
+  {
+    "name": "MC_Witness_Retained",
+    "expect": "SeenRetained"
+  },
+  {
+    "name": "MC_Witness_Unpublished",
+    "expect": "SeenUnpublished"
+  }
+]

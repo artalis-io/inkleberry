@@ -261,3 +261,18 @@ formal-prefix-check: formal-prefix-data-check
 check: formal-prefix-data-check
 serving-http-check: formal-prefix-data-check
 endif
+
+# Ninth lifecycle: provider handles and parent-child ownership.
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-handles$(EXE): test/formal_handles.c test/formal_infer_fixture.h test/infer_mock.c $(INFER_STATIC) $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/formal_handles.c test/infer_mock.c $(INFER_STATIC) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-handles-data-check formal-handles-check
+formal-handles-data-check: $(BUILD_DIR)/formal-handles$(EXE)
+	$(PYTHON) tools/formal/handles.py --driver $(BUILD_DIR)/formal-handles$(EXE)
+	$(BUILD_DIR)/formal-handles$(EXE)
+	$(PYTHON) test/formal_handles.py --cc "$(CC)" --host "$(HOST_STATIC)" --infer "$(INFER_STATIC)" --flags "$(CFLAGS) $(LDFLAGS)"
+formal-handles-check: formal-handles-data-check
+	$(PYTHON) tools/formal/handles.py --driver $(BUILD_DIR)/formal-handles$(EXE) --proofs
+check: formal-handles-data-check
+serving-http-check: formal-handles-data-check
+endif
