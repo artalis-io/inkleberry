@@ -83,6 +83,8 @@ def validate_report(report):
                 int(recovered['NRestarts'])<=int(upgrade['NRestarts']) or not recovered.get('http_unready_observed')):
             raise ValueError('Candidate crash recovery not established')
     if len(report.get('probe_sha256',''))!=64:raise ValueError('Missing deterministic recovery probe')
+    if report.get('previous_release_supplied') and set(report.get('releases',{}))!={'previous','candidate'}:
+        raise ValueError('Missing upgrade/rollback release identities')
     if 'releases' in report:
         releases=report['releases']
         for event in report['events']:

@@ -53,3 +53,7 @@ or `-sm86-experimental` suffix. Packaging requires the profile emitted by the
 GPU build; metadata describes build identity, not runtime qualification.
 
 See [supervised Linux serving](serving-package.md) for opt-in serving artifacts and lifecycle operations.
+
+Source-pinned serving artifacts and their acceptance records are described in
+[release candidates](release-candidates.md). The single-stream RTX baseline is
+recorded in [the dated candidate report](validation/rtx-release-candidate-2026-12-02.md).

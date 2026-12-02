@@ -45,9 +45,16 @@ class Recovery(unittest.TestCase):
     def test_candidate_itself_must_recover_after_upgrade(self):
         self.report['previous_release_supplied']=True
         with self.assertRaises(ValueError):validate_report(self.report)
+        self.report['releases']={
+            'previous':dict(sums_sha256='a'*64,source={'source_revision':'1'*40}),
+            'candidate':dict(sums_sha256='b'*64,source={'source_revision':'2'*40})}
+        for event in self.report['events']:
+            event['release_sums_sha256']='b'*64 if event['step']=='upgrade' else 'a'*64
         self.report['events'].insert(5,dict(step='candidate-crash-restart',MainPID='99',
-            ActiveState='active',NRestarts='2',http_unready_observed=True))
+            ActiveState='active',NRestarts='2',http_unready_observed=True,release_sums_sha256='b'*64))
         self.assertTrue(validate_report(self.report))
+        bad=copy.deepcopy(self.report);del bad['releases']
+        with self.assertRaises(ValueError):validate_report(bad)
         for change in (dict(MainPID='5'),dict(NRestarts='1'),dict(http_unready_observed=False)):
             bad=copy.deepcopy(self.report);bad['events'][5].update(change)
             with self.assertRaises(ValueError):validate_report(bad)

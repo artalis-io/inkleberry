@@ -1,0 +1,373 @@
+{
+  "format_version": 1,
+  "date": "2026-12-02",
+  "completed_utc": "2026-12-02T23:04:01Z",
+  "status": "passed",
+  "milestone": "Single-user single-active-generation RTX runtime and serving baseline",
+  "version": "0.2.0-dev",
+  "source_revision": "6c49a8149499cd240de363b5b83cdb137ebdde8b",
+  "source_manifest_sha256": "05f1ca3c4d1ce38adfc94c2f9d68856d3143a08202573a08e3bc27b42db366c0",
+  "source_association": "operator-attested archive; file hashes verified, not a signed build attestation",
+  "artifact": {
+    "archive": "/data/scratch/ifn-rtx-release-candidate-20261202-6c49a81/source/.build/releases/inkleberry-runtime-0.2.0-dev-linux-x86_64-cuda-sm120a-serving-6c49a8149499.tar.gz",
+    "archive_sha256": "16a5427c1092f349c069ce5f292f1a1e3fee5978278ce9237b4df66133ae8a8e",
+    "release": "/data/scratch/ifn-rtx-release-candidate-20261202-6c49a81/installed/inkleberry-runtime-0.2.0-dev-linux-x86_64-cuda-sm120a-serving-6c49a8149499",
+    "sums_sha256": "bddc13dc11ae0566d5f91572c5d96b273fee68238a5c0d8d23be92ab39122001",
+    "server_sha256": "7145f4d8cd284c016990136e6c989b1aaaff262ae559d2201b85c3c36b192ae9",
+    "provider_sha256": "b51d171ca6bbefdc8b76da9bd9d066d5c48e0be9367a61a9f24e121b96e4f0bb",
+    "repeat_packaging_identical": true,
+    "cuda_profile": {
+      "cuda_arch": "120a",
+      "experimental": false,
+      "format_version": 1,
+      "launch_policy": "pdl",
+      "qualification": "not-established-by-build",
+      "target_sm": 120
+    },
+    "dependencies": {
+      "system": [
+        "C runtime",
+        "libm"
+      ],
+      "gpu": [
+        "compatible NVIDIA driver (libcuda.so.1)",
+        "CUDA runtime (libcudart)",
+        "cuBLAS and its dependencies",
+        "C++ runtime"
+      ],
+      "bundled_sdk_driver_libraries": false,
+      "python_required_at_runtime": false,
+      "zig_required_at_runtime": false,
+      "model_files_bundled": false
+    }
+  },
+  "transport": {
+    "association": "operator-attested archive; file hashes verified, not a signed build attestation",
+    "cuda_driver_toolkit_bundled": false,
+    "format_version": 1,
+    "source_inventory_sha256": "427ffe59eb6533dc44532ed4a28a77c4bf7920b13346d60ae9bbe25aaf6279ea",
+    "source_mode": "archive-manifest",
+    "source_revision": "6c49a8149499cd240de363b5b83cdb137ebdde8b",
+    "transport": "keel",
+    "transport_source_revision": "bedc7c63b9cb8f41ef56271981c33661e6aff804",
+    "transport_version": "3.6.0"
+  },
+  "model_files": {
+    "tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+    "mtp.safetensors": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2"
+  },
+  "environment": {
+    "platform": "Linux-7.2.15-76070215-generic-x86_64-with-glibc2.39",
+    "gpu": "0, GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 2 MiB, 97887 MiB, 0 %, 620.70.10, 300.00 W\n1, GPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 26 MiB, 97887 MiB, 0 %, 620.70.10, 300.00 W",
+    "cuda": "nvcc: NVIDIA (R) Cuda compiler driver\nCopyright (c) 2005-2026 NVIDIA Corporation\nBuilt on Mon_Oct_12_19:25:48_PDT_2026\nCuda compilation tools, release 13.5, V13.5.37\nBuild cuda_13.5.r13.5/compiler.39125733_0",
+    "compiler": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0\nCopyright (C) 2023 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+    "systemd": "systemd 255 (255.4-1ubuntu8.19pop0~1795122377~24.04~262549a)\n+PAM +AUDIT +SELINUX +APPARMOR +IMA +SMACK +SECCOMP +GCRYPT -GNUTLS +OPENSSL +ACL +BLKID +CURL +ELFUTILS +FIDO2 +IDN2 -IDN +IPTC +KMOD +LIBCRYPTSETUP +LIBFDISK +PCRE2 -PWQUALITY +P11KIT +QRENCODE +TPM2 +BZIP2 +LZ4 +XZ +ZLIB +ZSTD -BPF_FRAMEWORK -XKBCOMMON +UTMP +SYSVINIT default-hierarchy=unified"
+  },
+  "profile": {
+    "weights": "nvfp4",
+    "decode": "ar",
+    "kv": "fp8",
+    "graphs": true,
+    "http_backend": "epoll",
+    "http_native_slots": 1,
+    "cache": "mixed enabled/disabled suites",
+    "host_cache_budget_mib": 2048
+  },
+  "checks": {
+    "package_checksums": true,
+    "repeat_packaging": true,
+    "installed_runtime_byte_parity": true,
+    "mixed_http": true,
+    "long_tools": true,
+    "persistent_http": true,
+    "installed_abi": true,
+    "installed_provider_goldens": true,
+    "native_engine_goldens": true,
+    "cross_revision_recovery": true,
+    "independent_regrade": true,
+    "cleanup": true
+  },
+  "mixed_http": {
+    "measured_cycles": 5,
+    "warmup_cycles": 1,
+    "episodes": 42,
+    "responses_verified": 120,
+    "jobs": 153,
+    "intentional_cancellations": 30,
+    "queued_cancellations_without_native": 6,
+    "server_loads": 1,
+    "measured_seconds": 82.87108818197157,
+    "resources": {
+      "rss_mib": {
+        "minimum": 1262.75,
+        "maximum": 1263.4140625,
+        "first": 1262.75,
+        "last": 1263.4140625
+      },
+      "vram_mib": {
+        "minimum": 17184,
+        "maximum": 17184,
+        "first": 17184,
+        "last": 17184
+      },
+      "descriptors": {
+        "minimum": 45,
+        "maximum": 45,
+        "first": 45,
+        "last": 45
+      },
+      "threads": {
+        "minimum": 8,
+        "maximum": 8,
+        "first": 8,
+        "last": 8
+      }
+    },
+    "sampled_resources": {
+      "rss_mib": {
+        "minimum": 602.46875,
+        "maximum": 1263.4296875,
+        "first": 1259.390625,
+        "last": 1261.671875
+      },
+      "vram_mib": {
+        "minimum": 17184,
+        "maximum": 17184,
+        "first": 17184,
+        "last": 17184
+      },
+      "descriptors": {
+        "minimum": 46,
+        "maximum": 47,
+        "first": 46,
+        "last": 46
+      },
+      "threads": {
+        "minimum": 8,
+        "maximum": 8,
+        "first": 8,
+        "last": 8
+      }
+    }
+  },
+  "long_tools": {
+    "cases": 6,
+    "targets": [
+      8192,
+      16384,
+      32768
+    ],
+    "requests": 24
+  },
+  "persistent_http": {
+    "steps": 128,
+    "seed": 5091,
+    "server_loads": 1,
+    "actions": {
+      "queued_disconnect": 16,
+      "reject": 16,
+      "disconnect_before_headers": 16,
+      "concurrent": 16,
+      "unauthorized": 16,
+      "collected": 16,
+      "disconnect_stream": 16,
+      "stream": 16
+    },
+    "jobs": 291,
+    "http_requests": 972
+  },
+  "native": {
+    "golden_groups_per_consumer": 28,
+    "measured_repetitions_per_group": 5,
+    "warmup_repetitions_per_group": 1,
+    "consumers": [
+      {
+        "name": "installed-abi",
+        "command": [
+          "python3",
+          "tools/run_cuda_smoke.py",
+          "/usr/local/cuda/lib64",
+          "/data/scratch/ifn-rtx-release-candidate-20261202-6c49a81/installed-abi",
+          "/data/models/safetensors/inkling-2-mini-c9d028302cd0"
+        ],
+        "exit_code": 0,
+        "elapsed_seconds": 2.9695030250004493
+      },
+      {
+        "name": "installed-facade",
+        "command": [
+          "python3",
+          "tools/run_cuda_smoke.py",
+          "/usr/local/cuda/lib64",
+          "/data/scratch/ifn-rtx-release-candidate-20261202-6c49a81/installed-facade-benchmark",
+          "/data/models/safetensors/inkling-2-mini-c9d028302cd0"
+        ],
+        "exit_code": 0,
+        "elapsed_seconds": 80.53474156401353
+      },
+      {
+        "name": "native-engine",
+        "command": [
+          "python3",
+          "tools/run_cuda_smoke.py",
+          "/usr/local/cuda/lib64",
+          "/data/scratch/ifn-rtx-release-candidate-20261202-6c49a81/source/.build/native-benchmark",
+          "/data/models/safetensors/inkling-2-mini-c9d028302cd0"
+        ],
+        "exit_code": 0,
+        "elapsed_seconds": 80.98766650201287
+      }
+    ]
+  },
+  "service_recovery": {
+    "previous_release_supplied": true,
+    "previous_source": "bbf2a7e36efbcef13d833334e23fc0491712862a",
+    "candidate_source": "6c49a8149499cd240de363b5b83cdb137ebdde8b",
+    "previous_sums_sha256": "00eef7b7afbe2f113ef78ffed91ee7ab95d4183e2e0c00b20749c969beae8f3b",
+    "candidate_sums_sha256": "bddc13dc11ae0566d5f91572c5d96b273fee68238a5c0d8d23be92ab39122001",
+    "events": [
+      {
+        "step": "initial",
+        "MainPID": "1156766",
+        "NRestarts": "0",
+        "MemoryCurrent": "180838400",
+        "CPUUsageNSec": "50098557000",
+        "ActiveState": "active",
+        "http_unready_observed": false,
+        "recovery_seconds": 0.006560019974131137,
+        "release_sums_sha256": "00eef7b7afbe2f113ef78ffed91ee7ab95d4183e2e0c00b20749c969beae8f3b"
+      },
+      {
+        "step": "crash-restart",
+        "MainPID": "1157203",
+        "NRestarts": "1",
+        "MemoryCurrent": "180330496",
+        "CPUUsageNSec": "49224256000",
+        "ActiveState": "active",
+        "http_unready_observed": true,
+        "recovery_seconds": 54.94578539096983,
+        "release_sums_sha256": "00eef7b7afbe2f113ef78ffed91ee7ab95d4183e2e0c00b20749c969beae8f3b"
+      },
+      {
+        "step": "bad-checksum-refused"
+      },
+      {
+        "step": "failed-start-rollback",
+        "MainPID": "1157670",
+        "NRestarts": "0",
+        "MemoryCurrent": "179699712",
+        "CPUUsageNSec": "49258492000",
+        "ActiveState": "active",
+        "http_unready_observed": false,
+        "recovery_seconds": 0.009518267994280905,
+        "release_sums_sha256": "00eef7b7afbe2f113ef78ffed91ee7ab95d4183e2e0c00b20749c969beae8f3b"
+      },
+      {
+        "step": "upgrade",
+        "MainPID": "1158025",
+        "NRestarts": "0",
+        "MemoryCurrent": "206094336",
+        "CPUUsageNSec": "49918245000",
+        "ActiveState": "active",
+        "http_unready_observed": false,
+        "recovery_seconds": 0.005417533975560218,
+        "release_sums_sha256": "bddc13dc11ae0566d5f91572c5d96b273fee68238a5c0d8d23be92ab39122001"
+      },
+      {
+        "step": "candidate-crash-restart",
+        "MainPID": "1158432",
+        "NRestarts": "1",
+        "MemoryCurrent": "180195328",
+        "CPUUsageNSec": "49133841000",
+        "ActiveState": "active",
+        "http_unready_observed": true,
+        "recovery_seconds": 54.44358519295929,
+        "release_sums_sha256": "bddc13dc11ae0566d5f91572c5d96b273fee68238a5c0d8d23be92ab39122001"
+      },
+      {
+        "step": "rollback",
+        "MainPID": "1158876",
+        "NRestarts": "0",
+        "MemoryCurrent": "206356480",
+        "CPUUsageNSec": "49172961000",
+        "ActiveState": "active",
+        "http_unready_observed": false,
+        "recovery_seconds": 0.005487552029080689,
+        "release_sums_sha256": "00eef7b7afbe2f113ef78ffed91ee7ab95d4183e2e0c00b20749c969beae8f3b"
+      },
+      {
+        "step": "clean-stop-start",
+        "MainPID": "1159235",
+        "NRestarts": "0",
+        "MemoryCurrent": "180240384",
+        "CPUUsageNSec": "48232428000",
+        "ActiveState": "active",
+        "http_unready_observed": false,
+        "recovery_seconds": 0.009233754011802375,
+        "release_sums_sha256": "00eef7b7afbe2f113ef78ffed91ee7ab95d4183e2e0c00b20749c969beae8f3b"
+      }
+    ],
+    "probe_sha256": "81824eb7dac2999b4ebff40fc07e547a2d747b0a24768f60a6f83485ae952b29",
+    "cleanup_worker_stopped": true,
+    "qualifier_sha256": "3d2e3e57ceddf05edfaa1814ea755786d9d6504f6eaf619e071139655c2c6139",
+    "grader_sha256": "55fbfc654a9f0257191f5b40f1781ee231662fdef202e09ceff26994e9a3199d",
+    "qualifier_source_revision": "b53f8e612a1f1712a5a3429c12802b971981c5bf",
+    "grader_note": "Later fail-closed missing-identity regression; exact grader file hash recorded. No change to the executed recovery sequence."
+  },
+  "cleanup": {
+    "gpu_after": "0, GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 2 MiB, 0 %\n1, GPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 26 MiB, 0 %",
+    "unit_inventory_preserved": true,
+    "listening_ports_preserved": true,
+    "host_linger": "Linger=no"
+  },
+  "prior_endurance": "docs/validation/serving-endurance-2026-12-01.md",
+  "scope": {
+    "new_eight_hour_run": false,
+    "host_reboot_tested": false,
+    "driver_reset_tested": false,
+    "batch_decode_implemented": false,
+    "multi_user_auth_qualified": false,
+    "other_devices_requalified": false
+  },
+  "attempt_notes": [
+    "Initial diagnostic benchmark compile lacked its private host_clock.h harness include path; corrected invocation only. The installed public-ABI lifecycle client compiled successfully on the first attempt. No runtime, SDK, kernels, defaults or goldens were changed."
+  ],
+  "evidence_root": "/data/scratch/ifn-rtx-release-candidate-20261202-6c49a81",
+  "controller_copy": "/Users/mark/artalis.io/data/ifn-rtx-release-candidate-2026-12-02",
+  "receipt_sha256": {
+    "release-identity.json": "3f81353ab251c1614ab44b8a86b6587bf49a7630e21c18c9188f120fed0cdb39",
+    "campaign.json": "c32834ca0a8657d7f7ab5ce6b70d753ad819bafaec2e7447dd9a381a181481c8",
+    "service-command.json": "57619679002c326c4c686acdcda091797b5f552059445fc1f3d405018381f21d",
+    "service-recovery.json": "35acea6edcf5bf9811a5f009cdeb3a67104f28eba902d0638b3c31e95a7fd7d2",
+    "independent-regrade.json": "e163ca5af83c27251d39a9f5b864db01627df23a9804cb7f9a000755ec8f9b49",
+    "native-campaign.json": "20dd504843d7a27348e8434ca679d13f4218fff7f65e81f4211adbeb99aac081",
+    "mixed-http/manifest.json": "5e36fd105ec232f1d8c23b9d9803b15a52b10e537df662f85a3382f1e5925ebc",
+    "mixed-http/summary.json": "76e37aef88528b1bdc04527339d9e9e5616f8567401e1d3c8667a4bf7fb06e28",
+    "long-tools/manifest.json": "91a501dc9c5b862eb46244c8edb83ddfb220ee15cd8ad322c9200d3e0c4fab41",
+    "long-tools/summary.json": "e991d7607033e545cd438307172847bbb2af75252e2b18503a2258cee6c2ca68",
+    "persistent-http/manifest.json": "675e5c0931c65184848e58a710b7a5f5d80f09e456d0aad213911f7bd36168b4",
+    "persistent-http/summary.json": "4ac639cf0bbc3f0d4c3bda03999e0e0b658824b3632b68936b4ea1eba476da68",
+    "installed-abi.jsonl": "8e41a4e9a327f54febb8a236d22a0abdebecf078412e605b5309b467345ea5bd",
+    "installed-facade.jsonl": "3d822f2dc8b26d53d96d9723ecdcd58d7fbe71133c002c9aeefc516b22dceb1e",
+    "native-engine.jsonl": "d25caa814f89589d02b40d7779a204910bd00e1cf6c12bf6d739409eb4d73450",
+    "installed-facade-goldens.log": "5e627d990ab1608167038c752a1ee4b62b178d489303c00d3aefccb3867a3f18",
+    "native-engine-goldens.log": "5e627d990ab1608167038c752a1ee4b62b178d489303c00d3aefccb3867a3f18",
+    "installed-consumer-build.log": "48d1e369f218295c87f5d625f1753e4f6ab04588929301bc47b973cadabbc598",
+    "installed-benchmark-build-corrected.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "installed-benchmark-build-corrected.json": "4f11b1499317d7a871f8a9bf400c9c8f033fedb711b1790197f070b02077e8e0",
+    "qualify_service_candidate.py": "3d2e3e57ceddf05edfaa1814ea755786d9d6504f6eaf619e071139655c2c6139",
+    "qualify_service_grader.py": "55fbfc654a9f0257191f5b40f1781ee231662fdef202e09ceff26994e9a3199d"
+  },
+  "build_provenance": {
+    "build_flags": "cc g++ ar -Iinclude -Isrc -Isrc/core/ -Isrc/engine/ -Isrc/infer/ -Isrc/model/ -Isrc/platform/ -D_FILE_OFFSET_BITS=64 -D_FORTIFY_SOURCE=3 -O2 -fstack-protector-strong -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Wformat=2 -Werror -Wl,-z,relro,-z,now,-z,noexecstack\n/usr/local/cuda -Isrc -Isrc/core/ -Isrc/engine/ -Isrc/infer/ -Isrc/model/ -Isrc/platform/ -O3 --use_fast_math -std=c++20 -gencode arch=compute_120a,code=sm_120a --expt-relaxed-constexpr -Icuda -DIFN_CUDA_TARGET_SM=120 -DIFN_CUDA_ENABLE_EXPERIMENTAL_AMPERE=0 -Xcompiler=-fPIC,-fvisibility=hidden -std=c++11 -Wall -Wextra -Werror -L/usr/local/cuda/lib64 -lcudart -lcublas -L/usr/local/cuda/lib64/stubs -lcuda -lstdc++ -lm -lpthread  -shared -Wl,-soname,libinkleberry_backend.so.1 -Wl,--version-script=src/infer/infer.exports -Wl,-z,defs 0.2.0-dev 1 -fPIE -pie\n",
+    "sha256": {
+      "build.log": "5a8705389ecb0065fc593339983f1438c1046e39523f784c4e3168c283e77142",
+      "repackage.log": "fbd7e80cc2cafbc2017e4b3884daf8f0621c901e2c5c60bc3231ebf960f92bf3",
+      "source/.build/config": "62a721ef6b4402fdbac2f4553a8473c59c805c36f9a77f976550094e6d728768",
+      "source.tar": "43c2b7f81627d0b31fcc71a45fc0ee489cc0e4b874a0e764bf95dfc9af2c9780",
+      "source-manifest.json": "05f1ca3c4d1ce38adfc94c2f9d68856d3143a08202573a08e3bc27b42db366c0",
+      "collect.py": "4747bcbd9a91910d20fed1b117a23d98e0ad1d33546f2d5109736c267bc43579"
+    }
+  }
+}
