@@ -1301,7 +1301,9 @@
     "formal/deadlines/MC_Witness_Queue.cfg",
     "formal/deadlines/no-callback.cfg",
     "formal/deadlines/Deadlines.tla",
-    "formal/deadlines/source-map.json"
+    "formal/deadlines/source-map.json",
+    "docs/formal-closeout.md",
+    "docs/validation/formal-closeout-2026-12-02.json"
   ],
   "public_headers": [
     "include/ifn.h",

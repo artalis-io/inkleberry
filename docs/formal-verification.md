@@ -49,13 +49,15 @@ Later changes retain their own regressions and do not inherit that run merely
 because the protocols are verified. The notification acknowledgement fix and the
 subsequent source-layout changes are later than the measured endurance source.
 
-## Further verification
+## Closeout and further verification
 
-The planned lifecycle pass is complete. One coverage closeout remains; no further
-model is scheduled automatically. Further
-formal work should start with a concrete risk and an audit of existing evidence.
-The current models do not establish whole-program C/compiler correctness or CUDA
-numerical fidelity. Preserve the existing fuzz, sanitizer, real-device and
-installed-consumer checks alongside these bounded models. Model capabilities and
-operator-owned machine recovery remain separate responsibilities; engine-induced
-numerical regressions and error/resource handling remain engine responsibilities.
+The planned pass and [coverage closeout](formal-closeout.md) are complete. The
+closeout maps proof/test/assumption boundaries and records CI timings and three
+maintenance findings. In particular, the formal job runs but its `cancellation`
+status is not currently required by branch protection; the merge workflow has
+checked it manually. No settings change was made during the review.
+
+No new model is scheduled automatically. Further work should start with a concrete
+risk or a changed owning boundary. Preserve fuzz, sanitizer, real-device and
+installed-consumer evidence alongside these bounded models; they are not a
+whole-program C/compiler or CUDA numerical proof.

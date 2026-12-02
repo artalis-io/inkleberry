@@ -70,3 +70,5 @@ owned materialization, provider handoff and cleanup-gated retirement.
 [Tool framing](formal-tools.md) verifies adapter guards, finalization, fragments and conversation-safe call IDs.
 
 [Deadline settlement](formal-deadlines.md) verifies deadline/completion arbitration, retained cleanup and clock bounds.
+
+[Verification closeout](formal-closeout.md) maps all sixteen scopes, shared assumptions, maintenance findings and measured CI headroom.
