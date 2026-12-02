@@ -22,6 +22,12 @@ export class Budget {
     if (this.requests>=this.limit) {this.reason='request-budget';throw new Error(this.reason);}
     this.requests++;
   }
+  resumeLoop() {
+    if(this.reason!=='tool-loop') throw new Error(this.reason||'no tool loop');
+    this.reason=null;this.check();
+    if(this.requests>=this.limit) {this.reason='request-budget';throw new Error(this.reason);}
+    // Preserve elapsed time, admitted requests and all repeated-call counters.
+  }
   result(name,args,result,workspace) {
     this.check();
     if(this.workspace!==workspace) {this.calls.clear();this.workspace=workspace;}
@@ -31,6 +37,34 @@ export class Budget {
     if(repeats>=this.repetitions) {this.reason='tool-loop';throw new Error(this.reason);}
   }
 }
+export const recoveryPrompt='[Pi bounded recovery] The last tool call repeated three times with identical results and no workspace change. Use the source and errors already supplied to fix the task. Make the necessary source edit now, then run the existing tests. Do not repeat unchanged reads or merely describe a fix. Only one corrective turn is allowed; without a workspace content change the run will stop.';
+export class LoopRecovery {
+  constructor(policy='stop') {
+    if(!['stop','correct-once'].includes(policy)) throw new Error('unknown recovery policy');
+    this.policy=policy;this.used=false;this.phase='idle';this.workspace=null;
+  }
+  begin(budget,workspace) {
+    if(this.policy!=='correct-once' || this.used) throw new Error(budget.reason||'recovery-unavailable');
+    budget.resumeLoop();this.used=true;this.phase='queued';this.workspace=workspace;
+    return recoveryPrompt;
+  }
+  request(workspace,messages) {
+    if(this.phase==='queued') {
+      const last=messages.at(-1);
+      const text=typeof last?.content==='string'?last.content:
+        (last?.content||[]).filter(p=>p.type==='text').map(p=>p.text).join('');
+      if(last?.role!=='user' || text!==recoveryPrompt) throw new Error('recovery-feedback-missing');
+      this.phase='checking';
+    } else this.finish(workspace);
+  }
+  finish(workspace) {
+    if(this.phase==='queued' || this.phase==='checking') {
+      if(this.phase==='queued' || workspace===this.workspace) throw new Error('recovery-no-progress');
+      this.phase='progressed';
+    }
+  }
+}
+
 export function auditHistory(body) {
   if(!Array.isArray(body.messages) || !body.messages.length) throw new Error('missing messages');
   const names=new Set((body.tools||[]).map(t=>t.function?.name));

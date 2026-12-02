@@ -179,3 +179,34 @@ BF16 and HF. All repeat the same source read before any edit or fault injection.
 `tools/investigate_pi.py --recovery-turn INDEX` selects an exact captured request
 without changing its budget; repeat the flag to select multiple boundaries.
 The original loop guard and failed qualification remain in force.
+
+## Opt-in bounded tool-loop correction
+
+`--recovery-policy correct-once` (or `IFN_PI_RECOVERY_POLICY=correct-once`
+for the container client) permits one visible corrective steering message per
+case after the existing third identical tool/result with unchanged workspace.
+The default `stop` retains the frozen baseline. This is a Pi client policy, not
+an inference-engine or HTTP-server option; it does not change model defaults.
+
+The SDK appends the message after the authentic tool results. The next generation
+must change workspace content before another request or final answer is accepted.
+A repeated read, a claimed edit, rewriting identical bytes or a tool error alone
+does not count. A content change only permits continued assessment; independent
+file/test oracles still decide whether the task succeeded. A later loop receives
+no second corrective turn. Elapsed time, request counts and repeated-result
+counters are never reset; the original 16-request/120-second bounds remain.
+No cancelled history is removed by this policy.
+
+```sh
+python3 tools/qualify_pi.py --suite reliability \
+  --recovery-policy correct-once --cancel-policy preserve \
+  --client-root /external/existing-pi-client \
+  --base-url http://127.0.0.1:18080/v1 \
+  --key-file /external/private-key --output /external/new-corrective-run
+node --test test/pi_reliability.mjs
+```
+
+Compare against a new `--recovery-policy stop` run with identical source, model,
+SDK, sampling, budgets and tasks. Reports and provenance label the policy and each
+case's recovery use/phase. Keep the original failed qualification distinct; an
+intervention pass cannot retroactively qualify the unchanged policy.

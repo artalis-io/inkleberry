@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
-import {Budget,canonical,auditHistory,verifyReplay,failureSignals} from '../tools/pi/reliability_policy.mjs';
+import {Budget,LoopRecovery,recoveryPrompt,canonical,auditHistory,verifyReplay,failureSignals} from '../tools/pi/reliability_policy.mjs';
 const body=()=>({tools:[{function:{name:'read'}}],messages:[{role:'user',content:[{type:'text',text:'read file'}]},
  {role:'assistant',content:null,tool_calls:[{id:'call_a',function:{name:'read',arguments:'{"path":"a.js"}'}}]},
  {role:'tool',tool_call_id:'call_a',content:'file bytes'}]});
@@ -45,4 +45,51 @@ test('captured real Pi tool loop stops at the third unchanged result',()=>{
  assert.equal(fixture.calls.length,3);const b=new Budget();
  for(const call of fixture.calls.slice(0,2)) b.result(call.name,call.args,call.result,'unchanged');
  const last=fixture.calls.at(-1);assert.throws(()=>b.result(last.name,last.args,last.result,'unchanged'),/tool-loop/);
+});
+
+function trip(b,workspace='v1') {
+ b.result('read',{path:'a'},'same',workspace);b.result('read',{path:'a'},'same',workspace);
+ assert.throws(()=>b.result('read',{path:'a'},'same',workspace),/tool-loop/);
+}
+const feedback=()=>[{role:'user',content:[{type:'text',text:recoveryPrompt}]}];
+test('default policy retains fail-closed loop behavior',()=>{
+ const b=new Budget(),r=new LoopRecovery();trip(b);
+ assert.throws(()=>r.begin(b,'v1'),/tool-loop/);assert.equal(r.used,false);
+ assert.throws(()=>b.request(),/tool-loop/);
+ assert.throws(()=>new LoopRecovery('unbounded'),/unknown/);
+});
+test('one visible correction admits changed workspace and normal completion',()=>{
+ const b=new Budget(),r=new LoopRecovery('correct-once');b.request();trip(b);
+ assert.equal(r.begin(b,'v1'),recoveryPrompt);assert.equal(b.requests,1);
+ r.request('v1',feedback());b.request();r.finish('v2');assert.equal(r.phase,'progressed');
+ b.result('edit',{path:'a'},'changed','v2');b.request();assert.equal(b.requests,3);
+});
+test('missing feedback, text-only answers and another read do not count as progress',()=>{
+ for(const kind of ['missing','final','reread']) {
+  const b=new Budget(),r=new LoopRecovery('correct-once');trip(b);r.begin(b,'v1');
+  if(kind==='missing') assert.throws(()=>r.request('v1',[]),/feedback-missing/);
+  else {
+   r.request('v1',feedback());
+   assert.throws(()=>kind==='final'?r.finish('v1'):r.request('v1',feedback()),/no-progress/);
+  }
+ }
+});
+test('correction never resets elapsed time or request limits',()=>{
+ let now=0;const b=new Budget({now:()=>now,seconds:1}),r=new LoopRecovery('correct-once');
+ trip(b);now=1000;assert.throws(()=>r.begin(b,'v1'),/time-budget/);
+ const q=new Budget({requests:1});q.request();trip(q);
+ assert.throws(()=>new LoopRecovery('correct-once').begin(q,'v1'),/request-budget/);
+ assert.equal(q.requests,1);
+});
+test('second loop fails even after successful progress',()=>{
+ const b=new Budget(),r=new LoopRecovery('correct-once');trip(b);r.begin(b,'v1');
+ r.request('v1',feedback());r.finish('v2');
+ trip(b,'v2');assert.throws(()=>r.begin(b,'v2'),/tool-loop/);assert.equal(r.used,true);
+});
+test('same loop after correction fails immediately; failure results are not success',()=>{
+ const b=new Budget(),r=new LoopRecovery('correct-once');trip(b);r.begin(b,'v1');r.request('v1',feedback());
+ assert.throws(()=>b.result('read',{path:'a'},'same','v1'),/tool-loop/);
+ assert.throws(()=>r.begin(b,'v1'),/tool-loop/);
+ const e=new Budget();for(let i=0;i<2;i++) e.result('bash',{}, {isError:true},'v1');
+ assert.throws(()=>e.result('bash',{}, {isError:true},'v1'),/tool-loop/);
 });

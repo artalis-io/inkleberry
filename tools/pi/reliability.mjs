@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
 import {abandonCancelledTurn} from './cancelled_turn.mjs';
-import {Budget,digest,auditHistory,verifyReplay,failureSignals} from './reliability_policy.mjs';
+import {Budget,LoopRecovery,digest,auditHistory,verifyReplay,failureSignals} from './reliability_policy.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url));
 const manifest=JSON.parse(fs.readFileSync(path.join(here,'reliability_cases.json')));
@@ -37,11 +37,13 @@ modelRegistry.registerProvider('inkleberry',{baseUrl,api:'openai-completions',ap
   compat:{supportsStore:false,supportsReasoningEffort:false,maxTokensField:'max_tokens'}}]});
 const cancelPolicy=process.env.IFN_PI_CANCEL_POLICY||'preserve';
 assert.ok(['preserve','abandon-no-tools'].includes(cancelPolicy),'unknown cancellation policy');
+const recoveryPolicy=process.env.IFN_PI_RECOVERY_POLICY||'stop';
+assert.ok(['stop','correct-once'].includes(recoveryPolicy),'unknown recovery policy');
 const originalFetch=globalThis.fetch;
 let current,active;
 const report={kind:'pi-agent-reliability',format_version:1,passed:false,client_passed:false,pi_version:'0.73.1',
   node:process.version,dependencies:dependencyVersions,manifest_sha256:createHash('sha256').update(fs.readFileSync(path.join(here,'reliability_cases.json'))).digest('hex'),
-  cancellation_policy:cancelPolicy,context_tokens:8192,max_output_tokens:1024,profile:'ar',sampling:'unchanged provider defaults',
+  cancellation_policy:cancelPolicy,recovery_policy:recoveryPolicy,context_tokens:8192,max_output_tokens:1024,profile:'ar',sampling:'unchanged provider defaults',
   budgets:{requests_per_case:16,seconds_per_case:120,identical_results_without_file_progress:3},cases:[]};
 function log(name,value) {fs.appendFileSync(path.join(current.output,name+'.jsonl'),JSON.stringify(value)+'\n');}
 function persist() {fs.writeFileSync(path.join(output,'report.json'),JSON.stringify(report,null,2)+'\n');}
@@ -67,8 +69,13 @@ function halt(reason) {
 }
 globalThis.fetch=async(url,options)=>{
   if(String(url)!==baseUrl+'/chat/completions' || !options?.body) return originalFetch(url,options);
-  try {current.budget.request();} catch(error) {halt(current.budget.reason);throw error;}
-  const body=JSON.parse(options.body);log('requests',body);
+  const body=JSON.parse(options.body);
+  try {
+    current.budget.check();
+    current.recovery.request(digest(snapshot(current.cwd)),body.messages);
+    current.budget.request();
+  } catch(error) {halt(current.budget.reason||error.message);throw error;}
+  log('requests',body);
   try {
     const audit=auditHistory(body);verifyReplay(current.previous,body.messages);
     log('history-audit',audit);current.previous=body.messages;
@@ -119,8 +126,16 @@ async function createSession(manager) {
     }
     if(event.type==='tool_execution_end') {
       const args=current.args.get(event.toolCallId);current.results.push({name:event.toolName,args,isError:event.isError,signals:failureSignals(event.result)});
-      try {current.budget.result(event.toolName,args,{result:event.result,isError:event.isError},digest(snapshot(current.cwd)));}
-      catch(error) {halt(current.budget.reason||String(error));}
+      let workspaceHash;
+      try {workspaceHash=digest(snapshot(current.cwd));current.budget.result(event.toolName,args,{result:event.result,isError:event.isError},workspaceHash);}
+      catch(error) {
+        try {
+          const prompt=current.recovery.begin(current.budget,workspaceHash);
+          log('recoveries',{event:'corrective-turn-queued',prompt,workspace_sha256:workspaceHash});
+          // SDK steering preserves the real tool result and appends a visible user message.
+          current.steering=active.steer(prompt).catch(error=>halt('recovery-steering-failed'));
+        } catch(recoveryError) {halt(current.budget.reason||recoveryError.message);}
+      }
     }
   });
   return session;
@@ -130,13 +145,14 @@ function finalAnswer(session) {
   assert.equal(message?.stopReason,'stop','ordinary request did not finish successfully');
   assert.equal(current.http_errors.length,0,'ordinary HTTP error');
   current.budget.check();
+  current.recovery.finish(digest(snapshot(current.cwd)));
 }
 const started=performance.now();persist();
 try {
   for(const spec of manifest.cases) {
     const caseStarted=performance.now();
     const entry={id:spec.id,client_passed:false,classification:'unexecuted'};report.cases.push(entry);
-    current={spec,cwd:path.join(workspace,spec.id),output:path.join(output,spec.id),budget:new Budget(),
+    current={spec,cwd:path.join(workspace,spec.id),output:path.join(output,spec.id),budget:new Budget(),recovery:new LoopRecovery(recoveryPolicy),
       args:new Map(),results:[],http_errors:[],previous:null,aborting:null};
     fs.mkdirSync(current.cwd);fs.mkdirSync(current.output);process.chdir(current.cwd);
     for(const [file,bytes] of Object.entries(spec.files)) {
@@ -190,11 +206,14 @@ try {
     } catch(error) {
       entry.error=String(error.stack||error);
       entry.classification=current.history_error?'conversation-history':current.budget.reason||
-        (current.http_errors.length?'http-or-provider-error':'task-or-coverage-failure');
+        (String(error.message||'').startsWith('recovery-')?error.message:
+        (current.http_errors.length?'http-or-provider-error':'task-or-coverage-failure'));
     } finally {
       clearTimeout(timer);
       if(active) {await active.abort();active.dispose();active=null;}
       if(current.aborting) await current.aborting;
+      if(current.steering) await current.steering;
+      entry.recovery={policy:recoveryPolicy,used:current.recovery.used,phase:current.recovery.phase};
       entry.requests=current.budget.requests;entry.http_errors=current.http_errors;
       entry.tool_results=current.results;entry.final_files=snapshot(current.cwd);
       entry.duration_seconds=(performance.now()-caseStarted)/1000;
