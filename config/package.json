@@ -925,7 +925,9 @@
     "docs/validation/selective-heldout-pi-2026-12-02.json",
     "docs/validation/selective-heldout-pi-2026-12-02.md",
     "docs/validation/pi-recovery-boundary-2026-12-02.md",
-    "docs/validation/pi-recovery-boundary-2026-12-02.json"
+    "docs/validation/pi-recovery-boundary-2026-12-02.json",
+    "docs/validation/pi-bounded-recovery-2026-12-02.json",
+    "docs/validation/pi-bounded-recovery-2026-12-02.md"
   ],
   "public_headers": [
     "include/ifn.h",

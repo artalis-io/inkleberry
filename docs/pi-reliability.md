@@ -210,3 +210,7 @@ Compare against a new `--recovery-policy stop` run with identical source, model,
 SDK, sampling, budgets and tasks. Reports and provenance label the policy and each
 case's recovery use/phase. Keep the original failed qualification distinct; an
 intervention pass cannot retroactively qualify the unchanged policy.
+
+[Real bounded-recovery comparison](validation/pi-bounded-recovery-2026-12-02.md):
+the opt-in repairs the injected-failure task within 12 requests, but full reliability
+remains 2/4 because output-budget and cancellation failures persist. Keep it opt-in.

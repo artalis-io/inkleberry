@@ -1,0 +1,587 @@
+{
+  "date": "2026-12-02",
+  "kind": "pi-bounded-recovery-qualification",
+  "default_policy": "stop",
+  "native_source_revision": "9afae3bb9f582faad0e10abac3cb46f934f657c2",
+  "client_source_revision": "7823f6b7b42384210737f8e3312f3e0ab9a84a1c",
+  "gpu_uuid": "GPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a",
+  "repetitions_per_policy_per_revision": 1,
+  "inference_changed": false,
+  "comparisons": {
+    "initial": {
+      "completed": true,
+      "native_receipt_sha256": "35038fe4843103ad036e6da86cc02b19f1a8bcbd5fa5dcfb225b8a7876089947",
+      "modes": {
+        "stop": {
+          "smoke_passed": true,
+          "reliability_passed": 2,
+          "cases": [
+            {
+              "id": "multi-file-repair",
+              "passed": true,
+              "classification": "passed",
+              "oracle_passed": true
+            },
+            {
+              "id": "feature-preservation",
+              "passed": true,
+              "classification": "passed",
+              "oracle_passed": true
+            },
+            {
+              "id": "failure-recovery",
+              "passed": false,
+              "classification": "tool-loop",
+              "oracle_passed": false
+            },
+            {
+              "id": "cancel-resume",
+              "passed": false,
+              "classification": "task-or-coverage-failure",
+              "oracle_passed": false
+            }
+          ],
+          "raw_cases": [
+            {
+              "id": "multi-file-repair",
+              "client_passed": true,
+              "classification": "awaiting-independent-oracle",
+              "recovery": {
+                "policy": "stop",
+                "used": false,
+                "phase": "idle"
+              },
+              "requests": 5,
+              "duration_seconds": 8.574539583,
+              "injection_exercised": null
+            },
+            {
+              "id": "feature-preservation",
+              "client_passed": true,
+              "classification": "awaiting-independent-oracle",
+              "recovery": {
+                "policy": "stop",
+                "used": false,
+                "phase": "idle"
+              },
+              "requests": 8,
+              "duration_seconds": 21.937956666999998,
+              "injection_exercised": null
+            },
+            {
+              "id": "failure-recovery",
+              "client_passed": false,
+              "classification": "tool-loop",
+              "recovery": {
+                "policy": "stop",
+                "used": false,
+                "phase": "idle"
+              },
+              "requests": 6,
+              "duration_seconds": 8.154456583000007,
+              "injection_exercised": null
+            },
+            {
+              "id": "cancel-resume",
+              "client_passed": false,
+              "classification": "task-or-coverage-failure",
+              "recovery": {
+                "policy": "stop",
+                "used": false,
+                "phase": "idle"
+              },
+              "requests": 4,
+              "duration_seconds": 11.072446832999994,
+              "injection_exercised": null
+            }
+          ],
+          "budgets": {
+            "requests_per_case": 16,
+            "seconds_per_case": 120,
+            "identical_results_without_file_progress": 3
+          },
+          "cancellation_policy": "preserve",
+          "recovery_policy": "stop",
+          "manifest_sha256": "471818e8bd511b51d2b7f185df5a66ba99011f40e1c3aea3861c35595574d21b",
+          "client_provenance": {
+            "client_version": "0.73.1",
+            "node_sha256": "10b6a40344c5e688e2004604cb70a8fd9803e04bc517f245bae596f8e600e50c",
+            "rg_sha256": "80a40205d7e4bf50a9ea1d533972e175f0b9a81d7a411d0401ea6a9271251551",
+            "script_sha256": "fc1e5bbe9eccc432b812eb54c0d54465f058ceddbe3287b4350c4395ed5b1953",
+            "cancellation_policy": "preserve",
+            "recovery_policy": "stop",
+            "reliability_policy_sha256": "e71d30eceef38e2337cd3be41b909477311c20071f4437635dc6e2a509bcd7b7",
+            "cancelled_turn_sha256": "6104a72e9d70de8ee3cdb04ee8e43d562b82009b0f471f906fa6412a32ba77fa",
+            "package_sha256": "f8355b4a90ef7892ff7c8ddfc377fb20e6703e843b78e9a87b77d619d76d6d56"
+          },
+          "report_sha256": "93a289ceb1aa0dcb941073da22f76ddf94f5fc2fde6ae86b96d0892fe8fe2384",
+          "qualification_sha256": "dacb79df3dddcf47fe0a95f94d810c025b1381ac129a3a611abfa548a009504f",
+          "native_requests": 36,
+          "native_close": {
+            "kind": "projection-provider",
+            "mode": 0,
+            "source_sha256": "",
+            "prefill_hook_calls": 0,
+            "forward_hook_calls": 0,
+            "device_release_ok": true
+          },
+          "native_exit": 0,
+          "http_errors": [],
+          "output_budget_terminations": 1,
+          "resources_after": {
+            "time_ns": 395032905346231,
+            "cpu_seconds": 85.86,
+            "rss_mib": 608.51953125,
+            "descriptors": 45,
+            "threads": 8,
+            "gpu_name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+            "gpu_memory_kind": "dedicated",
+            "vram_mib": 17210,
+            "gpu_utilization_percent": 0.0,
+            "gpu_power_watts": 77.49,
+            "gpu_temperature_c": 54.41
+          }
+        },
+        "correct-once": {
+          "smoke_passed": true,
+          "reliability_passed": 1,
+          "cases": [
+            {
+              "id": "multi-file-repair",
+              "passed": true,
+              "classification": "passed",
+              "oracle_passed": true
+            },
+            {
+              "id": "feature-preservation",
+              "passed": false,
+              "classification": "http-or-provider-error",
+              "oracle_passed": false
+            },
+            {
+              "id": "failure-recovery",
+              "passed": false,
+              "classification": "task-or-coverage-failure",
+              "oracle_passed": true
+            },
+            {
+              "id": "cancel-resume",
+              "passed": false,
+              "classification": "task-or-coverage-failure",
+              "oracle_passed": false
+            }
+          ],
+          "raw_cases": [
+            {
+              "id": "multi-file-repair",
+              "client_passed": true,
+              "classification": "awaiting-independent-oracle",
+              "recovery": {
+                "policy": "correct-once",
+                "used": false,
+                "phase": "idle"
+              },
+              "requests": 5,
+              "duration_seconds": 8.3363785,
+              "injection_exercised": null
+            },
+            {
+              "id": "feature-preservation",
+              "client_passed": false,
+              "classification": "http-or-provider-error",
+              "recovery": {
+                "policy": "correct-once",
+                "used": false,
+                "phase": "idle"
+              },
+              "requests": 4,
+              "duration_seconds": 9.736807042,
+              "injection_exercised": null
+            },
+            {
+              "id": "failure-recovery",
+              "client_passed": false,
+              "classification": "task-or-coverage-failure",
+              "recovery": {
+                "policy": "correct-once",
+                "used": true,
+                "phase": "progressed"
+              },
+              "requests": 12,
+              "duration_seconds": 17.233615583,
+              "injection_exercised": null
+            },
+            {
+              "id": "cancel-resume",
+              "client_passed": false,
+              "classification": "task-or-coverage-failure",
+              "recovery": {
+                "policy": "correct-once",
+                "used": false,
+                "phase": "idle"
+              },
+              "requests": 4,
+              "duration_seconds": 13.334133458999997,
+              "injection_exercised": null
+            }
+          ],
+          "budgets": {
+            "requests_per_case": 16,
+            "seconds_per_case": 120,
+            "identical_results_without_file_progress": 3
+          },
+          "cancellation_policy": "preserve",
+          "recovery_policy": "correct-once",
+          "manifest_sha256": "471818e8bd511b51d2b7f185df5a66ba99011f40e1c3aea3861c35595574d21b",
+          "client_provenance": {
+            "client_version": "0.73.1",
+            "node_sha256": "10b6a40344c5e688e2004604cb70a8fd9803e04bc517f245bae596f8e600e50c",
+            "rg_sha256": "80a40205d7e4bf50a9ea1d533972e175f0b9a81d7a411d0401ea6a9271251551",
+            "script_sha256": "fc1e5bbe9eccc432b812eb54c0d54465f058ceddbe3287b4350c4395ed5b1953",
+            "cancellation_policy": "preserve",
+            "recovery_policy": "correct-once",
+            "reliability_policy_sha256": "e71d30eceef38e2337cd3be41b909477311c20071f4437635dc6e2a509bcd7b7",
+            "cancelled_turn_sha256": "6104a72e9d70de8ee3cdb04ee8e43d562b82009b0f471f906fa6412a32ba77fa",
+            "package_sha256": "f8355b4a90ef7892ff7c8ddfc377fb20e6703e843b78e9a87b77d619d76d6d56"
+          },
+          "report_sha256": "40bf8040e6a21d1aa4c82f782e68d16aada407a4d39e2439ab0ef99a8a03c264",
+          "qualification_sha256": "e537068455009fee23c2f3d67d0967d02f9df043c466c20c1d8ad24af68ecf3e",
+          "native_requests": 37,
+          "native_close": {
+            "kind": "projection-provider",
+            "mode": 0,
+            "source_sha256": "",
+            "prefill_hook_calls": 0,
+            "forward_hook_calls": 0,
+            "device_release_ok": true
+          },
+          "native_exit": 0,
+          "http_errors": [
+            {
+              "request_id": "req-144fa3ef56f3b16bd97d5eac3a9d5bb9-21",
+              "outcome": "incomplete_generation",
+              "http_status": 422
+            }
+          ],
+          "output_budget_terminations": 1,
+          "resources_after": {
+            "time_ns": 395169408987107,
+            "cpu_seconds": 82.75,
+            "rss_mib": 607.96875,
+            "descriptors": 45,
+            "threads": 8,
+            "gpu_name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+            "gpu_memory_kind": "dedicated",
+            "vram_mib": 17210,
+            "gpu_utilization_percent": 0.0,
+            "gpu_power_watts": 80.61,
+            "gpu_temperature_c": 61.14
+          }
+        }
+      }
+    },
+    "fresh": {
+      "completed": true,
+      "native_receipt_sha256": "7b26023883b5501adb73f0ab1db181a521b4a5207f0ec3a28c35bbe7550f0dad",
+      "modes": {
+        "stop": {
+          "smoke_passed": true,
+          "reliability_passed": 2,
+          "cases": [
+            {
+              "id": "multi-file-repair",
+              "passed": true,
+              "classification": "passed",
+              "oracle_passed": true
+            },
+            {
+              "id": "feature-preservation",
+              "passed": true,
+              "classification": "passed",
+              "oracle_passed": true
+            },
+            {
+              "id": "failure-recovery",
+              "passed": false,
+              "classification": "tool-loop",
+              "oracle_passed": false
+            },
+            {
+              "id": "cancel-resume",
+              "passed": false,
+              "classification": "task-or-coverage-failure",
+              "oracle_passed": false
+            }
+          ],
+          "raw_cases": [
+            {
+              "id": "multi-file-repair",
+              "client_passed": true,
+              "classification": "awaiting-independent-oracle",
+              "recovery": {
+                "policy": "stop",
+                "used": false,
+                "phase": "idle"
+              },
+              "requests": 5,
+              "duration_seconds": 8.106393916,
+              "injection_exercised": null
+            },
+            {
+              "id": "feature-preservation",
+              "client_passed": true,
+              "classification": "awaiting-independent-oracle",
+              "recovery": {
+                "policy": "stop",
+                "used": false,
+                "phase": "idle"
+              },
+              "requests": 11,
+              "duration_seconds": 29.387005666,
+              "injection_exercised": null
+            },
+            {
+              "id": "failure-recovery",
+              "client_passed": false,
+              "classification": "tool-loop",
+              "recovery": {
+                "policy": "stop",
+                "used": false,
+                "phase": "idle"
+              },
+              "requests": 6,
+              "duration_seconds": 7.799159334000003,
+              "injection_exercised": null
+            },
+            {
+              "id": "cancel-resume",
+              "client_passed": false,
+              "classification": "task-or-coverage-failure",
+              "recovery": {
+                "policy": "stop",
+                "used": false,
+                "phase": "idle"
+              },
+              "requests": 4,
+              "duration_seconds": 10.966130625000005,
+              "injection_exercised": null
+            }
+          ],
+          "budgets": {
+            "requests_per_case": 16,
+            "seconds_per_case": 120,
+            "identical_results_without_file_progress": 3
+          },
+          "cancellation_policy": "preserve",
+          "recovery_policy": "stop",
+          "manifest_sha256": "471818e8bd511b51d2b7f185df5a66ba99011f40e1c3aea3861c35595574d21b",
+          "client_provenance": {
+            "client_version": "0.73.1",
+            "node_sha256": "10b6a40344c5e688e2004604cb70a8fd9803e04bc517f245bae596f8e600e50c",
+            "rg_sha256": "80a40205d7e4bf50a9ea1d533972e175f0b9a81d7a411d0401ea6a9271251551",
+            "script_sha256": "fc1e5bbe9eccc432b812eb54c0d54465f058ceddbe3287b4350c4395ed5b1953",
+            "cancellation_policy": "preserve",
+            "recovery_policy": "stop",
+            "reliability_policy_sha256": "791c4176f5dcb90bdcce2eaa45cd9dd897a5af3949c1dfac56b13e9b42815d9a",
+            "cancelled_turn_sha256": "6104a72e9d70de8ee3cdb04ee8e43d562b82009b0f471f906fa6412a32ba77fa",
+            "package_sha256": "f8355b4a90ef7892ff7c8ddfc377fb20e6703e843b78e9a87b77d619d76d6d56"
+          },
+          "report_sha256": "4160b4d1088f5428b7144e2f8bdace262b2fcfc0bc57bacc7fefb2f7cbdc40c4",
+          "qualification_sha256": "bd994448a647a71fef645b8f2a3316e53ba58330b25c5c213439354312e9192f",
+          "native_requests": 38,
+          "native_close": {
+            "kind": "projection-provider",
+            "mode": 0,
+            "source_sha256": "",
+            "prefill_hook_calls": 0,
+            "forward_hook_calls": 0,
+            "device_release_ok": true
+          },
+          "native_exit": 0,
+          "http_errors": [],
+          "output_budget_terminations": 1,
+          "resources_after": {
+            "time_ns": 395432608722487,
+            "cpu_seconds": 88.82,
+            "rss_mib": 608.81640625,
+            "descriptors": 45,
+            "threads": 8,
+            "gpu_name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+            "gpu_memory_kind": "dedicated",
+            "vram_mib": 17210,
+            "gpu_utilization_percent": 0.0,
+            "gpu_power_watts": 81.44,
+            "gpu_temperature_c": 62.43
+          }
+        },
+        "correct-once": {
+          "smoke_passed": true,
+          "reliability_passed": 2,
+          "cases": [
+            {
+              "id": "multi-file-repair",
+              "passed": true,
+              "classification": "passed",
+              "oracle_passed": true
+            },
+            {
+              "id": "feature-preservation",
+              "passed": false,
+              "classification": "http-or-provider-error",
+              "oracle_passed": false
+            },
+            {
+              "id": "failure-recovery",
+              "passed": true,
+              "classification": "passed",
+              "oracle_passed": true
+            },
+            {
+              "id": "cancel-resume",
+              "passed": false,
+              "classification": "task-or-coverage-failure",
+              "oracle_passed": false
+            }
+          ],
+          "raw_cases": [
+            {
+              "id": "multi-file-repair",
+              "client_passed": true,
+              "classification": "awaiting-independent-oracle",
+              "recovery": {
+                "policy": "correct-once",
+                "used": false,
+                "phase": "idle"
+              },
+              "requests": 5,
+              "duration_seconds": 8.044996583,
+              "injection_exercised": null
+            },
+            {
+              "id": "feature-preservation",
+              "client_passed": false,
+              "classification": "http-or-provider-error",
+              "recovery": {
+                "policy": "correct-once",
+                "used": false,
+                "phase": "idle"
+              },
+              "requests": 4,
+              "duration_seconds": 9.596806250000002,
+              "injection_exercised": null
+            },
+            {
+              "id": "failure-recovery",
+              "client_passed": true,
+              "classification": "awaiting-independent-oracle",
+              "recovery": {
+                "policy": "correct-once",
+                "used": true,
+                "phase": "progressed"
+              },
+              "requests": 12,
+              "duration_seconds": 16.740785208000002,
+              "injection_exercised": true
+            },
+            {
+              "id": "cancel-resume",
+              "client_passed": false,
+              "classification": "task-or-coverage-failure",
+              "recovery": {
+                "policy": "correct-once",
+                "used": false,
+                "phase": "idle"
+              },
+              "requests": 5,
+              "duration_seconds": 12.571590540999997,
+              "injection_exercised": null
+            }
+          ],
+          "budgets": {
+            "requests_per_case": 16,
+            "seconds_per_case": 120,
+            "identical_results_without_file_progress": 3
+          },
+          "cancellation_policy": "preserve",
+          "recovery_policy": "correct-once",
+          "manifest_sha256": "471818e8bd511b51d2b7f185df5a66ba99011f40e1c3aea3861c35595574d21b",
+          "client_provenance": {
+            "client_version": "0.73.1",
+            "node_sha256": "10b6a40344c5e688e2004604cb70a8fd9803e04bc517f245bae596f8e600e50c",
+            "rg_sha256": "80a40205d7e4bf50a9ea1d533972e175f0b9a81d7a411d0401ea6a9271251551",
+            "script_sha256": "fc1e5bbe9eccc432b812eb54c0d54465f058ceddbe3287b4350c4395ed5b1953",
+            "cancellation_policy": "preserve",
+            "recovery_policy": "correct-once",
+            "reliability_policy_sha256": "791c4176f5dcb90bdcce2eaa45cd9dd897a5af3949c1dfac56b13e9b42815d9a",
+            "cancelled_turn_sha256": "6104a72e9d70de8ee3cdb04ee8e43d562b82009b0f471f906fa6412a32ba77fa",
+            "package_sha256": "f8355b4a90ef7892ff7c8ddfc377fb20e6703e843b78e9a87b77d619d76d6d56"
+          },
+          "report_sha256": "a60de124626262c448ee478fc94f8629f7aceb1b524cc6f2ab9da648ad8d3f66",
+          "qualification_sha256": "6c15a8c047556eea3d7f5e009fd7b14b65489e98fb93288c37c3fbe07c7d035f",
+          "native_requests": 39,
+          "native_close": {
+            "kind": "projection-provider",
+            "mode": 0,
+            "source_sha256": "",
+            "prefill_hook_calls": 0,
+            "forward_hook_calls": 0,
+            "device_release_ok": true
+          },
+          "native_exit": 0,
+          "http_errors": [
+            {
+              "request_id": "req-f219c2bbdc6c3660063c1d9fca249d63-22",
+              "outcome": "incomplete_generation",
+              "http_status": 422
+            }
+          ],
+          "output_budget_terminations": 1,
+          "resources_after": {
+            "time_ns": 395563180636261,
+            "cpu_seconds": 78.57,
+            "rss_mib": 608.796875,
+            "descriptors": 45,
+            "threads": 8,
+            "gpu_name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+            "gpu_memory_kind": "dedicated",
+            "vram_mib": 17210,
+            "gpu_utilization_percent": 0.0,
+            "gpu_power_watts": 85.32,
+            "gpu_temperature_c": 65.22
+          }
+        }
+      }
+    }
+  },
+  "fresh_recovery_audit": {
+    "history_prefix_preserved": true,
+    "corrective_messages": 1,
+    "injections": [
+      {
+        "kind": "incorrect-edit",
+        "path": "src/math.js",
+        "before_sha256": "f419d7cc1951420dee5a2383083db404856389da436b17295e40d000a4bbd7e4",
+        "after_sha256": "3ce986b9b15715439b2b39bef3975e9f9ecc0d6b742d858801dd79457c843d94"
+      }
+    ],
+    "requests": 12,
+    "duration_seconds": 16.740785208000002,
+    "recovery": {
+      "policy": "correct-once",
+      "used": true,
+      "phase": "progressed"
+    },
+    "injection_exercised": true,
+    "failed_test_observed": true
+  },
+  "artifacts": {
+    "/data/scratch/ifn-selective-heldout-20261202-r2/source/.build/inkleberry-serve": "7145f4d8cd284c016990136e6c989b1aaaff262ae559d2201b85c3c36b192ae9",
+    "/data/scratch/ifn-selective-heldout-20261202-r2/source/.build/libinkleberry-projection.so.1": "64adc0162e007f9e7ccf102cc068d98977805f3b9db2d80ef5b0268afc6e93c2",
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0/model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0/tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "/data/scratch/ifn-rtx-projection-reference-20261201/matrix/state-2/projection-1.source.bin": "81ad20afae0d028a9dacb0a6d2bba347b21b4e5c274cf8396bdee65888f612a9"
+  },
+  "conclusion": "The fresh opt-in run passes the targeted repair/injected-failure recovery with one steering message in 12 requests. Overall reliability remains 2/4: feature preservation hits output-limit HTTP 422 before recovery, and preserve-mode cancellation fails. Defaults remain stop.",
+  "identical_native_artifacts": true,
+  "original_task_manifest_sha256": "471818e8bd511b51d2b7f185df5a66ba99011f40e1c3aea3861c35595574d21b"
+}
