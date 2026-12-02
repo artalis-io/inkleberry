@@ -27,3 +27,6 @@ The optional repository-only `eval/` stack owns independent task cohorts and its
 own evidence, separate from runtime and ordinary host CI. See its
 [README](https://github.com/artalis-io/inkleberry/blob/main/eval/README.md).
 Bulk responses, weights, credentials and machine-local outputs stay outside Git.
+
+[Formal cancellation/seal verification](formal-cancellation.md) covers the first
+public inference lifecycle with TLC, Lean and real-ABI regressions.
