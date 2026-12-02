@@ -1,0 +1,11 @@
+{
+  "scope": "64-bit checked extent arithmetic and safetensors parser admission/cleanup. Immutable borrowed backing and valid exclusive close; no CUDA upload proof.",
+  "files": {
+    "src/model/safetensors.c": "7954bfd1409b3738c96a718557466d5f7a80daee0f1872aae3a84cc666ed7c85",
+    "src/core/foundation.c": "efb2790e2a9df19e1afd794710a5fb7c18a974f9262f468c25b3c8f716063a60",
+    "src/core/json.c": "f477562b751b322543f6bbc32b54546c4f254925805738b6e236748dafb7bd24",
+    "src/platform/file_map.h": "63b1441fe1cd39e0ad41125d68e02fe1f90d679f876373c040676bc27122b0f1",
+    "include/ifn_core.h": "67e298a54ab6cddb185954f9f9967922be225121bf4acbc4f8e2455ba4d95333",
+    "docs/storage.md": "802799cdcba8f265ddca464f684a471b9fd77d90b46fd04d02887d3f42006c09"
+  }
+}
