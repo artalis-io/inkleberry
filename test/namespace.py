@@ -39,6 +39,12 @@ for directory in ['src', 'cuda', 'include', 'cli', 'examples', 'test', 'fuzz']:
         for name, binding in re.findall(r'^#define[ \t]+(\w+)[ \t]*([^\n]*)', code, re.M):
             # Exact test-only seams around external C atomic primitives;
             # production APIs and symbol rules remain unchanged.
+            if path == root/'test/formal_startup.c' and name == 'dlclose':
+                assert binding.strip() == 'ifn_startup_dlclose', (path, binding)
+                continue
+            if path == root/'test/formal_startup.c' and name == 'main':
+                assert binding.strip() == 'ifn_startup_cli_main', (path, binding)
+                continue
             if path == root/'test/formal_notify.c' and name == 'atomic_exchange_explicit':
                 assert binding.strip() == '(object, value, order) ifn_notify_exchange(object, value, order)', (path, binding)
                 continue

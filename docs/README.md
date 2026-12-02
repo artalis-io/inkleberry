@@ -42,3 +42,6 @@ writes, partial-error aborts, multi-client progress and cleanup-gated disconnect
 
 [Shutdown ownership verification](formal-shutdown.md) covers the fifth lifecycle:
 async stop, admission freeze, deadline retention, worker join and teardown guards.
+
+[Provider startup verification](formal-startup.md) covers the sixth lifecycle:
+partial startup, publication, stop observation and fail-closed module ownership.

@@ -217,3 +217,17 @@ formal-shutdown-check: formal-shutdown-data-check
 check: formal-shutdown-data-check
 serving-http-check: formal-shutdown-data-check
 endif
+
+# Sixth lifecycle: actual composition-root startup and fail-closed ownership.
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-startup$(EXE): test/formal_startup.c test/formal_http_flow.c test/serving_provider.h apps/serve/serve.c apps/serve/serve_options.c apps/serve/serve_options.h apps/serve/serve_log.c apps/serve/serve_log.h $(BUILD_DIR)/serving-yyjson.o $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC)
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude -Ivendor/yyjson,test/formal_startup.c apps/serve/serve_options.c apps/serve/serve_log.c $(BUILD_DIR)/serving-yyjson.o $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS) $(if $(filter Linux,$(shell uname -s)),-ldl,),$@)
+.PHONY: formal-startup-data-check formal-startup-check
+formal-startup-data-check: $(BUILD_DIR)/formal-startup$(EXE)
+	$(PYTHON) tools/formal/startup.py --driver $(BUILD_DIR)/formal-startup$(EXE)
+	$(PYTHON) test/formal_startup.py --cc "$(CC)" --build $(BUILD_DIR) --host "$(HOST_STATIC)" --flags "$(CFLAGS) $(LDFLAGS)"
+formal-startup-check: formal-startup-data-check
+	$(PYTHON) tools/formal/startup.py --driver $(BUILD_DIR)/formal-startup$(EXE) --proofs
+check: formal-startup-data-check
+serving-http-check: formal-startup-data-check
+endif
