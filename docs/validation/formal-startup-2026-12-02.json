@@ -1,0 +1,218 @@
+{
+  "date": "2026-12-02",
+  "scope": "Sixth lifecycle: provider startup, partial-failure ownership and readiness publication",
+  "base_revision": "c248f62ea1b37c142ee04110765a29a871cf4b1a",
+  "production_changed": false,
+  "keel_changed": false,
+  "numerical_changes": false,
+  "proofs": {
+    "passed": true,
+    "lean_version": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+    "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "driver_sha256": "e5dcb9f44434f1a7159cc631207803dcfd93723522373b1952fc19e232a6a65a",
+    "runner_sha256": "a11222865ecaa13f452443e1aa5934ca93585042daf1d14e7bc1bbe19768bd8d",
+    "source_mapping": {
+      "scope": "Provider startup worker, boot/publication handshake, close ordering and caller module-retention branches. No native CUDA semantics; module unload and join are explicit caller obligations.",
+      "files": {
+        "apps/serve/serve.c": "0b11727cc8b27ca5976748bb29074df9d7ab25022a141b15c8cea6d06a36504c",
+        "src/serving/core.c": "6e66000cddac87e468074e2956cb442ae6dd3107ca4bb269fee6757e1f905392",
+        "src/serving/http/server.c": "5b076420a2b8e35832c858cb908525f2be2491835c00748687c792976bbc6524",
+        "include/ifn_infer.h": "850fdcf643b761b404feca6159d64062f8319b2bcf9ec6717da2b6a6b221096a",
+        "include/serving/ifn_serving.h": "050a442b930c9ed7cb959004a03d0a8173b18c6eef741c19722380c5561b3fd9",
+        "include/serving/ifn_http.h": "0715b6b44702e9889fc5de1c062f5c1ecd6dd01f658f265874a6af9038eee76c",
+        "docs/serving-lifecycle.md": "2b0004878edb27bc505d2b331f1058523d2f1b3bb9e2cb5df140bedc47e7f5ce",
+        "docs/inference-abi.md": "c2570b5a661a8a726c167a3f751299045c64110ac4e9b111f338ffc9a1aa4f7e"
+      }
+    },
+    "inputs": {
+      "MC_Failure_1.cfg": "98f0242889ffd9b5d5135442297d22beaa31f78aedfceb7f17594db5f5140cc2",
+      "MC_Failure_0.cfg": "ea0b9f973a4122d19099d193ae219c7d519cd71aac6b19fcb7a3d7a07e8cc343",
+      "MC_Failure_2.cfg": "65a79aadcfe15771bca5992fceaaf583a928192c6d2d0c69fdb44cb84e7b629a",
+      "MC_Failure_3.cfg": "f918fa9ccfb9579a16d7c837afd190c52723023ae9516f0de371036a4ee4601c",
+      "MC_Failure_7.cfg": "1d51da47e028dc5e66012929331f374d2c247f675b2ef6448028fdcaf1c6f592",
+      "MC_Hung.cfg": "5006742cb0d05e0643abffcb273c5858dbc0b2f14ac8637de7959975d7571a52",
+      "MC_Failure_6.cfg": "01ad637436d3b38240801bcc8c5f3850420d745b4759c2da47221310a96be1f8",
+      "MC_Failure_4.cfg": "d1efda099f484012b12a7db790b0a8b1bcdf139bf0d899e826bb38289abf47ab",
+      "StartupData.lean": "6f8e79d9d2839ecbc5d52ea8d7e8539825be99e0a25d3cca88eda946d1c5e746",
+      "MC_Failure_5.cfg": "62b5fbf50c1c5ac7a9574287d9dc56612a55e4a3fb6bb38cef02c6e50739dc6c",
+      "MC_Failure_10.cfg": "f3cddd93ed09e465a0de5bef5748c0d9b0731d4eeb721c3102ee2feb6e15c37b",
+      "Startup.tla": "adbf7f54a5a4797305836f3d0759456331ea14cd8ded5f7a58ea890f7bf1e4ed",
+      "MC_Witness_Failure.cfg": "40a444751b98b20aa8bd5d6b0d4c6f9e9f342e2f2bcba4a7a6fc1be9381fb39c",
+      "checks.json": "bb0686112c08c21f093fd5c35a8eb3466d9b5ce11a0d4a7162ceb55f65a9372f",
+      "MC_Witness_Stop.cfg": "6a54a051fc5fce141b2353528bc7f6fdb29ad4fdbe22755151d4b9ef2b372c36",
+      "MC_Witness_Ready.cfg": "8be1f0b0da125ee68b387aa1457ff5dee2b2842db169fb5658d60a3d9bbf9ef9",
+      "MC_Buggy_Close.cfg": "447c2bc2d866a1823eedadeafe929184a309c3f5c74e5bf0ff817a75577d856e",
+      "MC_Buggy_EarlyReady.cfg": "959175a58dfd9584fbd3ccdf633d5aa4a4e8fc5e05fdddf1653e4c2da9e63d2f",
+      "Startup.lean": "c652ce100b161470196ae35703b01496e66e8ff4654f443d82c54e0c87a898a6",
+      "MC_Witness_Unload.cfg": "609a40e041b7c5c2c79e59dd9e345bab7cbbc3ca65ae26dd00e0dfd6e2e8ffd3",
+      "MC_Failure_8.cfg": "ab40736ef322a2c4b248308b0f1aec763e2fdaa9c5f370af7c53ff4e1f57f2e4",
+      "MC_Failure_9.cfg": "5453c4c0d577c66040d4236f988f04eb9c66b7e93c8e3e939ecb5758c8c16945",
+      "MC_Buggy_Unload.cfg": "332268a08f50d06e36080e1d3f993297f289e2ca095c97557797e5102bf2ca0d",
+      "source-map.json": "3b3df734869264967762998b42d22380fbb24a23eefc6bcd392b8e2f68d7a3d3"
+    },
+    "checks": [
+      {
+        "name": "Lean",
+        "theorems": 5,
+        "axioms": []
+      },
+      {
+        "name": "Lean missing row",
+        "rejected": true
+      },
+      {
+        "name": "MC_Failure_0",
+        "expected": "ok",
+        "seconds": 0.9132727915421128,
+        "distinct_states": 56
+      },
+      {
+        "name": "MC_Failure_1",
+        "expected": "ok",
+        "seconds": 0.7077500410377979,
+        "distinct_states": 22
+      },
+      {
+        "name": "MC_Failure_2",
+        "expected": "ok",
+        "seconds": 0.6852518748492002,
+        "distinct_states": 25
+      },
+      {
+        "name": "MC_Failure_3",
+        "expected": "ok",
+        "seconds": 0.7511150408536196,
+        "distinct_states": 28
+      },
+      {
+        "name": "MC_Failure_4",
+        "expected": "ok",
+        "seconds": 0.704282084479928,
+        "distinct_states": 31
+      },
+      {
+        "name": "MC_Failure_5",
+        "expected": "ok",
+        "seconds": 0.6940053747966886,
+        "distinct_states": 34
+      },
+      {
+        "name": "MC_Failure_6",
+        "expected": "ok",
+        "seconds": 0.7068165838718414,
+        "distinct_states": 37
+      },
+      {
+        "name": "MC_Failure_7",
+        "expected": "ok",
+        "seconds": 0.6988755417987704,
+        "distinct_states": 40
+      },
+      {
+        "name": "MC_Failure_8",
+        "expected": "ok",
+        "seconds": 0.748475749976933,
+        "distinct_states": 51
+      },
+      {
+        "name": "MC_Failure_9",
+        "expected": "ok",
+        "seconds": 0.7327465824782848,
+        "distinct_states": 50
+      },
+      {
+        "name": "MC_Failure_10",
+        "expected": "ok",
+        "seconds": 0.7340593338012695,
+        "distinct_states": 53
+      },
+      {
+        "name": "MC_Hung",
+        "expected": "ok",
+        "seconds": 0.6647583749145269,
+        "distinct_states": 2
+      },
+      {
+        "name": "MC_Buggy_EarlyReady",
+        "expected": "SafeReady",
+        "seconds": 0.7349164998158813,
+        "distinct_states": 31
+      },
+      {
+        "name": "MC_Buggy_Unload",
+        "expected": "SafeUnload",
+        "seconds": 0.6904923748224974,
+        "distinct_states": 33
+      },
+      {
+        "name": "MC_Buggy_Close",
+        "expected": "SafeClose",
+        "seconds": 0.6907853335142136,
+        "distinct_states": 40
+      },
+      {
+        "name": "MC_Witness_Ready",
+        "expected": "SeenReady",
+        "seconds": 0.6862855423241854,
+        "distinct_states": 39
+      },
+      {
+        "name": "MC_Witness_Failure",
+        "expected": "SeenFailure",
+        "seconds": 0.7280821250751615,
+        "distinct_states": 13
+      },
+      {
+        "name": "MC_Witness_Stop",
+        "expected": "SeenStop",
+        "seconds": 0.6887131659314036,
+        "distinct_states": 3
+      },
+      {
+        "name": "MC_Witness_Unload",
+        "expected": "SeenUnload",
+        "seconds": 0.6777719995006919,
+        "distinct_states": 51
+      }
+    ]
+  },
+  "implementation": {
+    "exported_cases": 99,
+    "post_handoff_stop_cases": 1,
+    "compiled_mutants": [
+      "StageChain",
+      "ReadinessGate",
+      "CloseOrdering"
+    ],
+    "cli_cases": [
+      "missing module",
+      "missing symbol",
+      "rejected ABI",
+      "invalid table",
+      "failed model load retains mapping"
+    ],
+    "native_gpu_tests": "not run; no native, kernel, quantization or inference change",
+    "test_groups": 5
+  },
+  "executed_commands": [
+    "make -j4 check install-check install-contract-check",
+    "make CLANG_FORMAT=<clang-format-18> lint",
+    "make -j4 serving-http-sanitize SAN_CC=<clang>",
+    "make -j4 serving-http-thread-sanitize SAN_CC=<clang>",
+    "make formal-startup-data-check",
+    "IFN_LEAN=<pinned-lean> IFN_JAVA=<java> IFN_TLA_JAR=<pinned-jar> IFN_FORMAL_OUTPUT=<new-directory> make formal-startup-check",
+    "make release-check",
+    "make reference-free-check",
+    "make BUILD_DIR=.build/http-asan HOST_STATIC=.build/http-asan/libinkleberry-codec.a CC=<clang> CFLAGS=<asan-ubsan> LDFLAGS=<asan-ubsan> formal-startup-data-check",
+    "make BUILD_DIR=.build/http-tsan HOST_STATIC=.build/http-tsan/libinkleberry-codec.a CC=<clang> CFLAGS=<tsan> LDFLAGS=<tsan> formal-startup-data-check"
+  ],
+  "limits": [
+    "Finite decision evidence and bounded lifecycle model, not arbitrary C equivalence.",
+    "Provider calls must return for conditional progress.",
+    "Startup stop test writes host gate; no signal interruption claim.",
+    "Clean HTTP destruction and worker join are caller obligations.",
+    "Self-review, not independent review.",
+    "Three Linux-only package tests skipped locally on macOS; CI runs on Linux."
+  ],
+  "raw_evidence_directory": "/Users/mark/artalis.io/data/ifn-formal-startup-2026-12-02"
+}
