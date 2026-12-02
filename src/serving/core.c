@@ -731,7 +731,8 @@ ifn_serving_status ifn_serving_retire(ifn_serving *s, ifn_serving_id id) {
 int ifn_serving_ack(ifn_serving *s) {
     if (!s)
         return 0;
-    atomic_store_explicit(&s->pending, false, memory_order_seq_cst);
+    /* Acquire a coalesced worker publication before rechecking durable work. */
+    (void)atomic_exchange_explicit(&s->pending, false, memory_order_seq_cst);
     for (unsigned i = 0; i < s->config.retained; i++) {
         ifn_serving_job *j = &s->jobs[i];
         if (j->used &&

@@ -30,7 +30,8 @@ jobs:
               f.write('IFN_TLA_JAR='+str(root/'tla2tools.jar')+'\n')
               f.write('IFN_JAVA='+os.environ['JAVA_HOME_17_X64']+'/bin/java\n')
           PY
-      - name: Verify cancellation and retirement as separate lifecycle models
+      - name: Verify cancellation, retirement and notification as separate lifecycle models
         run: |
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-cancellation" make formal-cancel-check infer-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-retirement" make formal-retirement-check
+          IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-notification" make formal-notify-check

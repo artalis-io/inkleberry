@@ -37,8 +37,11 @@ for directory in ['src', 'cuda', 'include', 'cli', 'examples', 'test', 'fuzz']:
                 name = match[1]
                 assert name.startswith(('ifn_', 'IFN_', '__')) or name in ('main', 'LLVMFuzzerTestOneInput', 'static_assert', 'alignas'), (path, name)
         for name, binding in re.findall(r'^#define[ \t]+(\w+)[ \t]*([^\n]*)', code, re.M):
-            # This one test intercepts the external C atomic primitive, then
-            # includes the unchanged production request implementation.
+            # Exact test-only seams around external C atomic primitives;
+            # production APIs and symbol rules remain unchanged.
+            if path == root/'test/formal_notify.c' and name == 'atomic_exchange_explicit':
+                assert binding.strip() == '(object, value, order) ifn_notify_exchange(object, value, order)', (path, binding)
+                continue
             if path == root/'test/formal_cancel.c' and name == 'atomic_compare_exchange_weak_explicit':
                 assert binding.strip() == 'ifn_test_cas', (path, name, binding)
                 continue
