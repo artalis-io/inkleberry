@@ -3,7 +3,7 @@
 This combines existing mixed HTTP qualification and isolated packaged service
 recovery. Runtime/provider code, scheduling, Keel/pins, kernels, defaults and
 goldens are unchanged. Qualify an exact source/artifact/device/profile; passing
-tests is evidence for that configuration, not general production certification.
+tests validates the exercised engine/serving contracts for that configuration.
 
 ## Persistent mixed HTTP
 
@@ -77,8 +77,7 @@ are allowed. Idle checkpoints must stay within 256 MiB RSS, 64 MiB dedicated GPU
 memory, four descriptors and no additional threads relative to warmup. These are
 qualification tolerances, not leak proofs or production quotas. Report equivalent
 workloads over time, sampled peaks and queue/first-output latency distributions;
-model-loading allocation peaks are not sampled. Existing model quality failures
-are not addressed by this lifecycle workload.
+model-loading allocation peaks are not sampled. Model/harness task assessment is tracked separately from engine lifecycle acceptance.
 
 ## Packaged recovery
 

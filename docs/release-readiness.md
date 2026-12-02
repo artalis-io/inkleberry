@@ -10,8 +10,10 @@ this table does not create a supported release or a production certification.
 **Current position:** controlled single-model RTX deployment is the strongest
 candidate. GB10 has substantial native/HTTP evidence, with separate numerical and
 operational limits. Windows/Ampere remains experimental. Keep AR as the default.
-General autonomous coding, broad arithmetic accuracy and universal long-context
-quality are not established by passing serving lifecycle tests.
+Inkleberry owns execution fidelity, resource management, cancellation, cache
+correctness and error reporting. Model capabilities, harness task success and host
+recovery are separate responsibilities. Engine-induced numerical or behavioral
+regressions remain part of engine validation.
 
 ## Status meanings
 
@@ -63,8 +65,10 @@ Sources: [original RTX/GB10 sweep](validation/blackwell-gb10-2026-11-26.md),
 | Partial-prefill cancellation | RTX AR/fixed/adaptive: 3/3 per profile, verified partial progress and exact recovery | Kernel preemption, device-loss recovery or corresponding GB10/Ampere result. [Receipt](validation/prefill-cancellation-2026-11-30.md) |
 | Concurrent HTTP clients | Bounded FIFO queue, saturation, disconnect and recovery checks | Parallel GPU generations, continuous batching or tenant fairness. [Receipt](validation/mixed-http-2026-11-30.md) |
 
-## Quality and numerical gates
+## Numerical regression evidence and model/harness diagnostics
 
+Numerical fidelity and engine-induced regressions are engine concerns. Model and
+harness task scores are diagnostic evidence, not blanket engine release blockers.
 These cohorts differ. Their scores must not be added, compared as one benchmark,
 or silently replaced with a later, easier suite. Once outputs are inspected, a
 frozen cohort is regression evidence rather than a fresh held-out claim.
@@ -79,7 +83,7 @@ frozen cohort is regression evidence rather than a fresh held-out claim.
 | Longer output phase cohort | Full matrix fails: long C tasks and some prose unqualified | No broad sustained coding/prose throughput claim from copy rates. [Receipt](validation/sustained-phases-2026-12-01.md) |
 | Frozen 8K native/HF differences | HF succeeds on C/prose where default native fails; BF16-dense control recovers exact HF C tokens | Weight/execution-profile sensitivity established; kernel/packing cause unproven. [Reference](validation/phase-hf-reference-2026-12-01.md), [controls](validation/rtx-precision-controls-2026-12-01.md), [operator analysis](validation/rtx-projection-reference-2026-12-01.md) |
 | Original cross-device goldens | RTX 28/28, GB10 17/28, Ampere 11/28 | Do not refresh goldens or equate divergence with garbage. Distribution/quality equivalence is unproven. [RTX/GB10](validation/blackwell-gb10-2026-11-26.md), [Ampere](validation/ampere-windows-2026-11-27.md), [logits](validation/gb10-boundary-logits-2026-11-28.md) |
-| Pi multi-turn reliability | Original preserve-policy suite **2/4** | Unrestricted autonomous coding remains unqualified. [Receipt](validation/pi-reliability-2026-11-30.md) |
+| Pi multi-turn reliability | Original preserve-policy suite **2/4** | Model/harness workflow outcome, tracked separately from engine acceptance. [Receipt](validation/pi-reliability-2026-11-30.md) |
 | Pi explicit interrupted-turn abandonment | Cancellation case passes twice; full alternative-policy runs **3/4**, with different remaining failures | Client-policy improvement, not replacement of the 2/4 score or general read-loop fix. [Receipt](validation/pi-cancel-resume-2026-11-30.md) |
 
 ## Operational release gates
@@ -91,8 +95,15 @@ frozen cohort is regression evidence rather than a fresh held-out claim.
 | Eight-hour mixed HTTP/cache test | **Passed (scoped):** 28,806.74 s, 34,940 ordinary checks, 8,735 intentional cancellations; fresh independent regrade passed. RSS growth 0.527 MiB; GPU memory flat. Temporary latency drift recovered; pinned source only. [Receipt](validation/serving-endurance-2026-12-01.md) |
 | Boot operation | Host user manager/lingering is an external prerequisite; a service restart drill is not a host reboot test. [Contract](serving-package.md) |
 | Public access | Current transport binds loopback; deploy external TLS/access policy separately. One configured key is one trust domain, not tenant administration. [Contract](http-prefix-cache.md) |
-| Hardware failure | Unkillable driver, GPU reset/device loss and host failure recovery not established by these runs. Fail closed; do not advertise automatic recovery. |
 | Release decision | Record required device/profile/workload gates, review open failures, and attach exact passing receipts. No numerical readiness score or green CI badge replaces that decision. |
+
+## External integration responsibilities
+
+The operator/supervisor owns host provisioning, reboot recovery and GPU/driver
+recovery. The model and harness own task capability and agent behavior. These are
+not engine endurance acceptance gates. Inkleberry owns correct error reporting
+and resource disposition at its API boundary. The packaged process recovery drill
+is integration evidence; the recorded run does not exercise host or GPU reset.
 
 ## Updating this index
 

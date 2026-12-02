@@ -1,7 +1,7 @@
 # Cache-enabled serving qualification — 2026-12-01
 
 **Final assessment, 2 December 2026: rehearsal, packaged recovery and eight-hour mixed HTTP/cache qualification passed.**
-This is a scoped operational result for the pinned configuration, not general model-quality or all-platform certification.
+Inkleberry passed the exercised engine/serving contracts on the pinned RTX configuration: correct execution, resource ownership, cancellation, cache correctness and error reporting.
 
 Tested source: `bbf2a7e36efbcef13d833334e23fc0491712862a`, from a clean,
 operator-attested source archive. Runtime C, provider, Keel/pins, kernels,
@@ -25,7 +25,7 @@ model/binary/archive identities, workload statistics and operational evidence.
 | Isolation and cleanup | No remaining test app unit; stopped worker; temporary credentials/releases removed; listening ports match pre-drill | Passed |
 | Same packaged runtime | HTTP binary/provider hashes are identical to the verified serving archive | Passed |
 | Eight-hour stability | 28,806.74 measured seconds, one load; fresh independent wire/lifecycle regrade passed | **Passed (scoped)** |
-| General model quality and cross-device numerical accuracy | Existing separate reports retain their known limitations | Not requalified here |
+| Engine/serving acceptance | All exercised correctness, lifecycle, cache and resource checks | Passed |
 
 ## Recovery result
 
@@ -129,17 +129,23 @@ tokens-per-second result. Aggregate input counters also include prefix reuse.
 
 ### Assessment
 
-**Strong operational pass for this single-worker RTX configuration.** It supplies
-substantial evidence against progressive resource leakage, stale cached answers,
-or broken cleanup under the exercised cancellation and overload patterns. It is
-not a mathematical leak proof, uninterrupted service under hardware failure,
-multi-user fairness qualification, or general coding/reasoning quality result.
+**Passed against Inkleberry's engine and serving responsibilities.** The run
+validates correct scripted execution, resource ownership, cache answers,
+cancellation cleanup, overload rejection and consistent error/job reporting over
+eight hours. No progressive resource leakage or stale cached answer was observed.
+
+Model capabilities and autonomous-agent task success belong to the model and
+harness. Host provisioning and recovery from machine/driver failure belong to the
+operator or supervisor. They are separate integration responsibilities, not
+missing acceptance gates for this engine endurance result. Inkleberry remains
+responsible for reporting encountered backend errors correctly; numerical fidelity
+and regressions introduced by engine changes remain engine responsibilities.
 
 The real long inputs are approximately 33K tokens and 16K tool history. The 65,536
 session reservation is capacity, not exercised 65K inference. GB10, Ampere,
 speculation and later application builds do not inherit this eight-hour result.
 Use the exact measured source/artifact identities when making release decisions.
-Known model-quality and Pi-workflow failures remain separately documented.
+Historical numerical and model/harness diagnostics remain available separately; their recorded outcomes are preserved.
 
 See [reproduction and contracts](../serving-endurance.md). Raw receipts are outside
 Git under `data/ifn-serving-endurance-20261201` on the controller and

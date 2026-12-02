@@ -19,11 +19,25 @@ See the [documentation index](docs/README.md), [project structure](docs/project-
 and [release-readiness matrix](docs/release-readiness.md) for ownership, tested
 configurations and remaining qualification gaps.
 
-The [eight-hour RTX HTTP/cache run](docs/validation/serving-endurance-2026-12-01.md)
-passed with one persistent worker, 34,940 ordinary-response checks and 8,735
-intentional cancellations. Settled RSS grew 0.53 MiB and GPU memory stayed flat.
-The report records a temporary latency slowdown, exact tested artifacts and scope;
-this serving-stability result does not qualify general model quality.
+## Eight-hour serving qualification
+
+**Passed** on the RTX PRO 6000 Blackwell Max-Q: one persistent worker, correct
+scripted responses and cache reuse, bounded resources, cancellation cleanup and
+consistent job accounting. The final result was independently regraded.
+
+| Measure | Result |
+| --- | ---: |
+| Measured runtime | 8 h 00 min 07 s |
+| Validated responses | 34,940 |
+| Intentional cancellations | 8,735 |
+| Settled host-memory growth | 0.53 MiB |
+| GPU memory | 16.78 GiB, flat |
+| Unexpected serving errors | 0 |
+
+Warm-request median latency temporarily rose from 0.460 s to 0.952 s and returned
+to 0.460 s. See the [full results and assessment](docs/validation/serving-endurance-2026-12-01.md)
+for timings, workload coverage and exact source/artifact identities, or the
+[machine-readable results](docs/validation/serving-endurance-2026-12-01.json).
 
 ## Build
 

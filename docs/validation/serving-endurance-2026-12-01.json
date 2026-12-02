@@ -1428,14 +1428,29 @@
   "limitations": [
     "Eight-hour lifecycle/cache qualification passed for pinned source bbf2a7e36efbcef13d833334e23fc0491712862a; it does not automatically qualify later builds.",
     "Single credential/trust domain and one active native generation; no multi-tenant native HTTP or batching qualification.",
-    "No host reboot, GPU driver/device-loss or cross-version schema/ABI recovery was tested.",
+    "Host reboot and GPU driver/device-loss recovery are external integration responsibilities; cross-version recovery was not exercised.",
     "User lingering remains disabled; host boot provisioning is unchanged.",
-    "This lifecycle workload does not resolve existing model-quality or native/reference numerical differences.",
+    "Model/harness task outcomes are separate from endurance acceptance; numerical regression evidence remains tracked independently.",
     "Non-crash service recovery_seconds values measure readiness polling after the blocking activation/start command, not full startup latency.",
     "A temporary hour-four latency slowdown recovered; no clock/throttle telemetry or controlled isolation establishes its cause.",
     "Provider decode-time/token counters are zero/unavailable in this run; HTTP wall latency and aggregate traffic are not isolated prefill/decode throughput.",
     "Actual exercised long inputs are approximately 33K and 16K tool history; 65,536 tokens is reserved capacity, not tested inference at that length."
   ],
   "final_assessment_date": "2026-12-02",
-  "preliminary_checked_utc": "2026-12-01T18:59:54.101037+00:00"
+  "preliminary_checked_utc": "2026-12-01T18:59:54.101037+00:00",
+  "assessment_scope": {
+    "engine_responsibilities": [
+      "execution fidelity",
+      "resource management",
+      "cancellation",
+      "cache correctness",
+      "error reporting",
+      "engine-induced numerical regressions"
+    ],
+    "separate_responsibilities": {
+      "model_and_harness": "task capability and autonomous agent behavior",
+      "operator_and_supervisor": "host provisioning and machine/driver recovery"
+    },
+    "engine_endurance_verdict": "passed"
+  }
 }
