@@ -10,11 +10,12 @@ The root [README](../README.md) remains the product/build entry point.
 | Embed or use the provider | [Embedding](embedding.md), [inference ABI](inference-abi.md), [storage](storage.md), [conversation streaming](conversation-streaming.md) |
 | Understand architecture | [Project map](project-structure.md), [consistency design](design/architecture-and-numerical-consistency.md), [engineering guide](../AGENTS.md) |
 | Serve requests | [Serving contract](serving-contract.md), [lifecycle](serving-lifecycle.md), [transport](serving-transport.md), [tools](long-context-tools.md), [context](serving-context.md), [prefix reuse](http-prefix-cache.md) |
-| Package and operate | [Releases](releases.md), [runtime package](runtime-package.md), [serving package](serving-package.md), [metrics/qualification](serving-qualification.md) |
+| Package and operate | [Releases](releases.md), [runtime package](runtime-package.md), [serving package](serving-package.md), [metrics/qualification](serving-qualification.md), [eight-hour endurance and recovery](serving-endurance.md) |
 | Qualify native execution | [Semantic acceptance](semantic-acceptance.md), [worker lifetime](worker-lifetime-qualification.md), [prefill cancellation](prefill-cancellation.md) |
 | Qualify serving and clients | [Mixed HTTP](mixed-http-qualification.md), [frozen-task HTTP](heldout-http-qualification.md), [Pi](pi-qualification.md), [Pi reliability](pi-reliability.md) |
 | Measure performance | [Profile benchmarks](serving-profile-benchmarks.md), [synchronized phases](phase-benchmarks.md), [precision trade-off](precision-tradeoff.md) |
 | Investigate numerics | [HF phase reference](phase-hf-reference.md), [precision controls](precision-controls.md), [head replay](head-cross-replay.md), [layer traces](layer-traces.md), [projection reference](projection-reference.md), [selective held-out/client qualification](selective-heldout.md), [quantization diagnosis](quantization-diagnosis.md), [targeted intervention](projection-intervention.md) |
+| Review protocol proofs | [Formal verification coverage](formal-verification.md) |
 | Run audits | [Audit index](audits/README.md), [maturity comparison](audits/maturity-comparison.md) |
 
 Current contracts and reproduction guides live directly under `docs/`. Proposed

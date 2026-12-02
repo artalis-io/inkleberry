@@ -319,3 +319,8 @@ formal-budget-check: formal-budget-data-check
 check: formal-budget-data-check
 serving-http-check: formal-budget-data-check
 endif
+
+.PHONY: service-recovery-qualification-check
+service-recovery-qualification-check:
+	$(PYTHON) test/service_qualification.py
+check: service-recovery-qualification-check

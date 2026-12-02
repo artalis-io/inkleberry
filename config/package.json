@@ -1192,7 +1192,12 @@
     "formal/budget/nested.cfg",
     "formal/budget/one-level.cfg",
     "formal/budget/source-map.json",
-    "formal/budget/three-actors.cfg"
+    "formal/budget/three-actors.cfg",
+    "test/service_qualification.py",
+    "docs/serving-endurance.md",
+    "docs/validation/serving-endurance-2026-12-01.json",
+    "docs/validation/serving-endurance-2026-12-01.md",
+    "docs/formal-verification.md"
   ],
   "public_headers": [
     "include/ifn.h",

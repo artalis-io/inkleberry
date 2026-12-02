@@ -174,3 +174,6 @@ own unit/configuration/credentials/releases. A killed controller still has a
 bounded cleanup timer; inspect that uniquely named unit after an interrupted drill.
 This does not reboot the host or establish recovery from an unkillable GPU driver.
 Actual reboot and optional namespace-hardening qualification remain separate tests.
+
+For renewed cache-enabled recovery and measured overnight mixed HTTP qualification,
+see [serving release qualification](serving-endurance.md).

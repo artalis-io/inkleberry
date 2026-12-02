@@ -60,9 +60,9 @@ elapsed time includes queueing and response consumption; server lifecycle timing
 provides actual queue/first-output intervals. Neither is isolated prefill throughput.
 
 This establishes bounded progress under this single-principal FIFO workload,
-not preemptive scheduling or fairness between independent tenants. HTTP currently
-clears cache scopes and disables prefix reuse; do not claim cache-hit coverage or
-change isolation policy to produce it. Native ABI cache-scope qualification remains
+not preemptive scheduling or fairness between independent tenants. The default mode disables prefix reuse. The explicit cache-enabled
+[endurance mode](serving-endurance.md) adds real reuse and changed-suffix checks;
+default-mode results do not establish cache-hit coverage. Native ABI cache-scope qualification remains
 separate. No GB10, Ampere or speculative tool qualification follows from an RTX AR
 run. CPU oracle regressions run with `make mixed-http-qualification-check` and are
 not native inference evidence.
