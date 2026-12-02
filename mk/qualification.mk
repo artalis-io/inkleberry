@@ -246,3 +246,18 @@ formal-admission-check: formal-admission-data-check
 check: formal-admission-data-check
 serving-http-check: formal-admission-data-check
 endif
+
+# Eighth lifecycle: provider prefix scope isolation and invalidation.
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-prefix$(EXE): test/formal_prefix.c test/infer_mock.c src/infer/infer_request.c $(INFER_STATIC) $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/formal_prefix.c test/infer_mock.c $(INFER_STATIC) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-prefix-data-check formal-prefix-check
+formal-prefix-data-check: $(BUILD_DIR)/formal-prefix$(EXE)
+	$(PYTHON) tools/formal/prefix.py --driver $(BUILD_DIR)/formal-prefix$(EXE)
+	$(BUILD_DIR)/formal-prefix$(EXE)
+	$(PYTHON) test/formal_prefix.py --cc "$(CC)" --host "$(HOST_STATIC)" --infer "$(INFER_STATIC)" --flags "$(CFLAGS) $(LDFLAGS)"
+formal-prefix-check: formal-prefix-data-check
+	$(PYTHON) tools/formal/prefix.py --driver $(BUILD_DIR)/formal-prefix$(EXE) --proofs
+check: formal-prefix-data-check
+serving-http-check: formal-prefix-data-check
+endif

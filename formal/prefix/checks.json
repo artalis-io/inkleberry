@@ -1,0 +1,50 @@
+[
+  {
+    "name": "failure-0",
+    "expect": "ok"
+  },
+  {
+    "name": "failure-1",
+    "expect": "ok"
+  },
+  {
+    "name": "failure-2",
+    "expect": "ok"
+  },
+  {
+    "name": "failure-3",
+    "expect": "ok"
+  },
+  {
+    "name": "failure-4",
+    "expect": "ok"
+  },
+  {
+    "name": "three",
+    "expect": "ok"
+  },
+  {
+    "name": "MC_Buggy_Scope",
+    "expect": "NoCrossScope"
+  },
+  {
+    "name": "MC_Buggy_Reset",
+    "expect": "PoisonedFenced"
+  },
+  {
+    "name": "MC_Buggy_Lease",
+    "expect": "NoConcurrentClear"
+  },
+  {
+    "name": "MC_Witness_Reuse",
+    "expect": "SeenReuse"
+  },
+  {
+    "name": "MC_Witness_Poison",
+    "expect": "SeenPoison"
+  },
+  {
+    "name": "MC_Witness_Cancel",
+    "expect": "SeenCancel"
+  }
+]
