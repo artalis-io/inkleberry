@@ -1,0 +1,115 @@
+{
+  "date": "2026-12-02",
+  "scope": "Second lifecycle only: serving job retirement and slot reuse",
+  "base_revision": "462a5bf43258cfa8dbb240c7b184463cf17dc7ab",
+  "production_changed": false,
+  "keel_changed": false,
+  "numerical_changes": false,
+  "proofs": {
+    "passed": true,
+    "lean_version": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+    "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "driver_sha256": "2ee430421ca008e9bf90b0be8b1480949b55ebb99b0413adfa7860d7cd1717b5",
+    "runner_sha256": "2fa31e2f94a674cb87eecb1c9e6dbcc2334f04bc5b27a6f1f1021b8b2189015c",
+    "source_mapping": {
+      "scope": "Serving retirement and slot reuse only; loop operations and callbacks serialized/non-reentrant.",
+      "files": {
+        "src/serving/core.c": "949499ffb83ed565bc0541dc5a5a68c4f36917a2b1988a6e75238be28f6f9c85",
+        "include/serving/ifn_serving.h": "050a442b930c9ed7cb959004a03d0a8173b18c6eef741c19722380c5561b3fd9",
+        "docs/serving-lifecycle.md": "2b0004878edb27bc505d2b331f1058523d2f1b3bb9e2cb5df140bedc47e7f5ce"
+      }
+    },
+    "inputs": {
+      "MC_Buggy_Early.cfg": "47ccd42bc8c5ec4afba66e11334b3bd340bcebe271a272e61249198392bca752",
+      "witness-reuse.cfg": "b611c380edcead90d057ce327226e32302cc6e3d326f8e40df885b9c59f1968f",
+      "Retirement.tla": "bfbf6eaa0b769ac06dd39e11d533b18de5625243a9a8b54befc7cf4760622385",
+      "Retirement.lean": "09279e55c21353cb91f467f6b884c07128a047dfb3c36cd1c80e1c6da356d8fd",
+      "two.cfg": "db6fe93ed72ac90e3e79b1781932125942890b4aabdac3c10cea44cca0677e80",
+      "RetireData.tla": "db5f7e123d1a1bbc63193d1e0a94df994b72001f3c0a76687bc313e6e753c597",
+      "RetireData.lean": "b1bddebfbd17c8a042e6056a589071e172259134c57c6b6dd53495589026f1af",
+      "checks.json": "51764c03df35a837afefbd3726d317636a7d4297309d61031ad02e047fbe9e8a",
+      "witness-cleanup.cfg": "5d443b281869788a204e5f2c8d78a8c1eb6737ca5a975b73438a2a5949fe6ca6",
+      "one.cfg": "300bab5158362415934a029c5b3906a26c2675d67ddec5642ca70861c43f75d1",
+      "MC_Buggy_Stale.cfg": "a77f825ca7d895805557040eef104220964bca4ab3ec055df8446634474c5600",
+      "source-map.json": "f404d7f13d60df1ec075999de34c8dcad06d54de3c3d9769642d4eb27945b5d5"
+    },
+    "checks": [
+      {
+        "name": "Lean",
+        "theorems": 6,
+        "axioms": []
+      },
+      {
+        "name": "Lean missing row",
+        "rejected": true
+      },
+      {
+        "name": "one",
+        "expected": "ok",
+        "seconds": 1.494517708197236,
+        "distinct_states": 31
+      },
+      {
+        "name": "two",
+        "expected": "ok",
+        "seconds": 1.1490567494183779,
+        "distinct_states": 67
+      },
+      {
+        "name": "MC_Buggy_Early",
+        "expected": "CleanupBeforeRelease",
+        "seconds": 0.9823014587163925,
+        "distinct_states": 19
+      },
+      {
+        "name": "MC_Buggy_Stale",
+        "expected": "StaleIsolation",
+        "seconds": 0.9359619580209255,
+        "distinct_states": 26
+      },
+      {
+        "name": "witness-reuse",
+        "expected": "NoReuseWitness",
+        "seconds": 1.0314854579046369,
+        "distinct_states": 16
+      },
+      {
+        "name": "witness-cleanup",
+        "expected": "NoFailureRetirementWitness",
+        "seconds": 0.9766217917203903,
+        "distinct_states": 32
+      }
+    ]
+  },
+  "bounds": {
+    "slots": 1,
+    "generations": [
+      1,
+      2
+    ],
+    "cleanup_failures": 2,
+    "loop": "serialized; callbacks non-reentrant",
+    "progress": "weak fairness for successful close, worker finish, loop poll; requires eventual provider cleanup success"
+  },
+  "executed": [
+    "make formal-retirement-check (TLC, Lean, C exports, named C guard mutants, source drift tests, serving regressions)",
+    "make -j4 check install-check install-contract-check",
+    "make lint (clang-format 18)",
+    "make serving-sanitize (LLVM clang; ASan/UBSan)",
+    "make serving-thread-sanitize (LLVM clang; TSan)",
+    "make release-check (deterministic source, embedding and runtime archives; extracted build)",
+    "make reference-free-check (clean source without reference files)"
+  ],
+  "not_executed": [
+    "GPU inference: no production/numerical change",
+    "multi-slot formal scheduling",
+    "HTTP watcher/notification acknowledgement lifecycle"
+  ],
+  "raw_evidence": "/Users/mark/artalis.io/data/ifn-formal-retirement-20261202",
+  "self_review": "No independent agent/reviewer used; see docs/formal-retirement.md",
+  "implementation_test_hashes": {
+    "test/serving.c": "d94243cea1751082bab12f6a03f16261afe8f3aa1165b14716d7432587b69b0c",
+    "test/formal_retirement.c": "f99183552d8dd1a62c723ba05b5d6fc35049e918b12c8a5c3dba98efd40c5827",
+    "test/formal_retirement.py": "b38f886e3f8fc1553db80c9aa89ee23ae3ea43ead7f486a934e50ceaaa2fd8c0"
+  }
+}

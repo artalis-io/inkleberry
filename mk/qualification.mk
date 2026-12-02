@@ -150,3 +150,16 @@ formal-cancel-data-check: $(BUILD_DIR)/formal-cancel$(EXE) $(BUILD_DIR)/formal-c
 formal-cancel-check: formal-cancel-data-check
 	$(PYTHON) tools/formal/cancellation.py --driver $(BUILD_DIR)/formal-cancel$(EXE) --proofs
 check: formal-cancel-data-check
+
+ifneq ($(IFN_WINDOWS),1)
+# Second formal lifecycle: serving retirement after cleanup, then generation reuse.
+$(BUILD_DIR)/formal-retirement$(EXE): test/formal_retirement.c test/serving_provider.h src/serving/core.c $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/formal_retirement.c,$(THREAD_LIBS) $(LDFLAGS),$@)
+.PHONY: formal-retirement-data-check formal-retirement-check
+formal-retirement-data-check: $(BUILD_DIR)/formal-retirement$(EXE)
+	$(PYTHON) tools/formal/retirement.py --driver $(BUILD_DIR)/formal-retirement$(EXE)
+	$(PYTHON) test/formal_retirement.py --cc "$(CC)"
+formal-retirement-check: formal-retirement-data-check serving-check
+	$(PYTHON) tools/formal/retirement.py --driver $(BUILD_DIR)/formal-retirement$(EXE) --proofs
+check: formal-retirement-data-check
+endif
