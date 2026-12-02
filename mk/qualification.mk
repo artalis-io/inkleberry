@@ -163,3 +163,27 @@ formal-retirement-check: formal-retirement-data-check serving-check
 	$(PYTHON) tools/formal/retirement.py --driver $(BUILD_DIR)/formal-retirement$(EXE) --proofs
 check: formal-retirement-data-check
 endif
+
+# Third formal lifecycle: coalesced notifications and clear/acquire/recheck.
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-notify$(EXE): test/formal_notify.c test/serving_provider.h src/serving/core.c $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/formal_notify.c,$(THREAD_LIBS) $(LDFLAGS),$@)
+.PHONY: formal-notify-data-check formal-notify-check
+formal-notify-data-check: $(BUILD_DIR)/formal-notify$(EXE)
+	$(PYTHON) tools/formal/notification.py --driver $(BUILD_DIR)/formal-notify$(EXE)
+	$(BUILD_DIR)/formal-notify$(EXE)
+	$(PYTHON) test/formal_notification.py --cc "$(CC)"
+formal-notify-check: formal-notify-data-check
+	$(PYTHON) tools/formal/notification.py --driver $(BUILD_DIR)/formal-notify$(EXE) --proofs
+# Exercise the exact acknowledgement seam under both supported sanitizer modes.
+.PHONY: formal-notify-sanitize formal-notify-thread-sanitize
+formal-notify-sanitize: | $(BUILD_DIR)
+	$(SAN_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Iinclude -fsanitize=address,undefined -fno-sanitize-recover=all test/formal_notify.c -pthread -o $(BUILD_DIR)/formal-notify-asan
+	$(BUILD_DIR)/formal-notify-asan
+formal-notify-thread-sanitize: | $(BUILD_DIR)
+	$(SAN_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Iinclude -fsanitize=thread test/formal_notify.c -pthread -o $(BUILD_DIR)/formal-notify-tsan
+	$(BUILD_DIR)/formal-notify-tsan
+serving-sanitize: formal-notify-sanitize
+serving-thread-sanitize: formal-notify-thread-sanitize
+check: formal-notify-data-check
+endif

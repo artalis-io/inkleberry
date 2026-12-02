@@ -33,3 +33,6 @@ public inference lifecycle with TLC, Lean and real-ABI regressions.
 
 [Serving retirement and slot-reuse verification](formal-retirement.md) covers the
 second lifecycle independently, with cleanup-failure and stale-ID regressions.
+
+[Notification acknowledgement verification](formal-notification.md) covers the
+third lifecycle: acquire-clear, coalesced wake hints and durable-work rechecking.

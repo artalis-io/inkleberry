@@ -1,8 +1,9 @@
 {
   "scope": "Serving retirement and slot reuse only; loop operations and callbacks serialized/non-reentrant.",
   "files": {
-    "src/serving/core.c": "949499ffb83ed565bc0541dc5a5a68c4f36917a2b1988a6e75238be28f6f9c85",
+    "src/serving/core.c": "6e66000cddac87e468074e2956cb442ae6dd3107ca4bb269fee6757e1f905392",
     "include/serving/ifn_serving.h": "050a442b930c9ed7cb959004a03d0a8173b18c6eef741c19722380c5561b3fd9",
     "docs/serving-lifecycle.md": "2b0004878edb27bc505d2b331f1058523d2f1b3bb9e2cb5df140bedc47e7f5ce"
-  }
+  },
+  "review": "Notification wave: ack clear changed from seq_cst store to seq_cst exchange, acquiring prior coalesced publication. Retirement decisions, cleanup ownership and generation checks unchanged; complete retirement checks rerun."
 }
