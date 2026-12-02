@@ -49,8 +49,7 @@ static void ifn_ring_store_bool(volatile atomic_bool *p, bool v, memory_order o)
 #define atomic_load_explicit IFN_RING_LOAD
 #define atomic_store_explicit IFN_RING_STORE
 #include "../src/serving/core.c"
-#undef atomic_load_explicit
-#undef atomic_store_explicit
+/* Keep typed aliases: GCC atomic_load/store expand through the explicit macros. */
 
 static ifn_serving_job *ifn_ring_job;
 static unsigned ifn_ring_role, ifn_ring_edges = 15, ifn_ring_order = 3, ifn_ring_seen;
