@@ -70,6 +70,8 @@ Archive-based source trees additionally require their captured
 `--source-manifest`; see `tools/qualification_source.py`. Verify that qualifier
 launch copies have the same server/provider hashes as the installed archive. Keep
 raw wire/lifecycle receipts and rerun the independent mixed-workload grader.
+Confirm temporary key files are removed and exclude credentials when archiving
+evidence.
 Native golden-token and lifecycle consumers complement HTTP tests; record their
 linked provider and exact sources, rather than treating compilation as execution.
 

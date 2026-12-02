@@ -113,6 +113,14 @@ headers while linking inference against the installed provider; no product fix
 or fixture change was needed. Both attempt logs are retained. The public-ABI
 lifecycle client compiled on its first attempt.
 
+Final evidence collection found that the original long-tool controller retained
+its stopped-instance test key. It was removed explicitly. The first local evidence
+archive was discarded; final collection excludes key files. The maintained runner
+now removes its key in `finally`, including pre-spawn manifest-write and process
+startup failures, with real-filesystem CPU regressions for both paths. No production
+credential was involved, and no credentials are included in the final retained
+archive. This tooling fix changes no installed runtime bytes or GPU results.
+
 ## Milestone boundary
 
 This closes single-user, single-active-generation engine/serving development for

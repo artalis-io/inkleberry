@@ -170,12 +170,12 @@ def campaign(a):
     source=verify(ROOT,a.source_revision,a.source_manifest)
     identities=artifact_identities(a)
     key=secrets.token_hex(32)
-    command,env=server_launch(a,key)
-    identities.update({str(p):digest(p) for p in [Path(command[0]),a.output/'bundle/lib/libinkleberry_backend.so.1']})
-    (a.output/'manifest.json').write_text(json.dumps(dict(source=source,artifacts=identities,command=command,
-        gpu=a.gpu,profile=a.profile,context_tokens=65536,targets=a.targets,seed=935,max_tokens=1024,temperature=0),indent=2)+'\n')
     report=dict(passed=False,cases=[]);process=None;drain=None
     try:
+        command,env=server_launch(a,key)
+        identities.update({str(p):digest(p) for p in [Path(command[0]),a.output/'bundle/lib/libinkleberry_backend.so.1']})
+        (a.output/'manifest.json').write_text(json.dumps(dict(source=source,artifacts=identities,command=command,
+            gpu=a.gpu,profile=a.profile,context_tokens=65536,targets=a.targets,seed=935,max_tokens=1024,temperature=0),indent=2)+'\n')
         with (a.output/'server.stderr.log').open('x') as log:
             process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=log,text=True,
                 env=env)
@@ -223,6 +223,7 @@ def campaign(a):
             except subprocess.TimeoutExpired:process.kill();process.wait()
         if drain:drain.join(timeout=5)
         if process and process.stdout:process.stdout.close()
+        (a.output/'api-key').unlink(missing_ok=True)
         report['exit_status']=None if process is None else process.returncode
         (a.output/'summary.json').write_text(json.dumps(report,indent=2)+'\n')
     if not report['passed']:raise ValueError('Long-context tools did not qualify; evidence retained')

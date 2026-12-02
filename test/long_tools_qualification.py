@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from qualify_long_tools import decode_response,validate_turn,server_launch,artifact_identities
+from qualify_long_tools import decode_response,validate_turn,server_launch,artifact_identities,campaign
 
 
 class LongTools(unittest.TestCase):
@@ -55,6 +55,24 @@ class LongTools(unittest.TestCase):
                     with self.assertRaises(ValueError):artifact_identities(args)
             (root/'mtp.safetensors').unlink()
             with self.assertRaises(FileNotFoundError):artifact_identities(args)
+
+    def test_temporary_key_removed_on_startup_and_manifest_failure(self):
+        for failure in ('spawn','manifest'):
+            with self.subTest(failure=failure),tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);output=root/'receipt';output.mkdir()
+                server=root/'server';server.write_bytes(b'fixture-executable')
+                provider=root/'provider';provider.write_bytes(b'fixture-provider')
+                args=SimpleNamespace(output=output,server=server,provider=provider,counter=root/'counter',
+                    model=root,profile='ar',gpu='GPU-fixture',source_revision='a'*40,
+                    source_manifest=None,targets=[8192])
+                if failure=='manifest':(output/'manifest.json').mkdir()
+                with patch.dict(os.environ,{'CUDA_VISIBLE_DEVICES':args.gpu}), \
+                        patch('qualify_long_tools.verify',return_value={}), \
+                        patch('qualify_long_tools.artifact_identities',return_value={}), \
+                        patch('qualify_long_tools.subprocess.Popen',side_effect=OSError('injected spawn failure')):
+                    with self.assertRaises(OSError):campaign(args)
+                self.assertFalse((output/'api-key').exists())
+                self.assertFalse(json.loads((output/'summary.json').read_text())['passed'])
 
     def usage(self):return dict(prompt_tokens=8192,completion_tokens=20)
     def call(self,args='{"id":"ORDER-A-935"}'):

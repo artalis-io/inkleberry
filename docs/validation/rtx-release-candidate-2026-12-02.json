@@ -319,7 +319,9 @@
     "gpu_after": "0, GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 2 MiB, 0 %\n1, GPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 26 MiB, 0 %",
     "unit_inventory_preserved": true,
     "listening_ports_preserved": true,
-    "host_linger": "Linger=no"
+    "host_linger": "Linger=no",
+    "http_credential_files_removed": true,
+    "long_tool_key_cleanup": "The original long-tools controller retained its stopped-instance test key. It was explicitly removed before final evidence collection. The runner now removes the key in finally, including manifest-write and spawn failures; both failure paths have CPU regressions."
   },
   "prior_endurance": "docs/validation/serving-endurance-2026-12-01.md",
   "scope": {
@@ -331,7 +333,8 @@
     "other_devices_requalified": false
   },
   "attempt_notes": [
-    "Initial diagnostic benchmark compile lacked its private host_clock.h harness include path; corrected invocation only. The installed public-ABI lifecycle client compiled successfully on the first attempt. No runtime, SDK, kernels, defaults or goldens were changed."
+    "Initial diagnostic benchmark compile lacked its private host_clock.h harness include path; corrected invocation only. The installed public-ABI lifecycle client compiled successfully on the first attempt. No runtime, SDK, kernels, defaults or goldens were changed.",
+    "Final evidence collection detected the retained long-tools test key. The first local evidence archive was discarded, the stopped-instance key removed, and final collection excludes api-key files explicitly. No production credential was involved or printed; no credentials are included in the retained final evidence archive."
   ],
   "evidence_root": "/data/scratch/ifn-rtx-release-candidate-20261202-6c49a81",
   "controller_copy": "/Users/mark/artalis.io/data/ifn-rtx-release-candidate-2026-12-02",
