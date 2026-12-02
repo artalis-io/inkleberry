@@ -45,3 +45,6 @@ async stop, admission freeze, deadline retention, worker join and teardown guard
 
 [Provider startup verification](formal-startup.md) covers the sixth lifecycle:
 partial startup, publication, stop observation and fail-closed module ownership.
+
+[Admission and worker-handoff verification](formal-admission.md) covers the seventh
+lifecycle: queue cancellation/expiry, FIFO reuse, capacity and worker dispatch.

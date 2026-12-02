@@ -231,3 +231,18 @@ formal-startup-check: formal-startup-data-check
 check: formal-startup-data-check
 serving-http-check: formal-startup-data-check
 endif
+
+# Seventh lifecycle: queue admission, cancellation/expiry and worker handoff.
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-admission$(EXE): test/formal_admission.c test/serving_provider.h src/serving/core.c $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/formal_admission.c,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-admission-data-check formal-admission-check
+formal-admission-data-check: $(BUILD_DIR)/formal-admission$(EXE)
+	$(PYTHON) tools/formal/admission.py --driver $(BUILD_DIR)/formal-admission$(EXE)
+	$(BUILD_DIR)/formal-admission$(EXE)
+	$(PYTHON) test/formal_admission.py --cc "$(CC)" --flags "$(CFLAGS) $(LDFLAGS)"
+formal-admission-check: formal-admission-data-check
+	$(PYTHON) tools/formal/admission.py --driver $(BUILD_DIR)/formal-admission$(EXE) --proofs
+check: formal-admission-data-check
+serving-http-check: formal-admission-data-check
+endif
