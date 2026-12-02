@@ -187,3 +187,18 @@ serving-sanitize: formal-notify-sanitize
 serving-thread-sanitize: formal-notify-thread-sanitize
 check: formal-notify-data-check
 endif
+
+# Fourth formal lifecycle: HTTP backpressure/write disposition and disconnect.
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-http-flow$(EXE): test/formal_http_flow.c test/serving_provider.h src/serving/http/server.c $(BUILD_DIR)/serving-yyjson.o $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude -Ivendor/yyjson,test/formal_http_flow.c $(BUILD_DIR)/serving-yyjson.o $(BUILD_DIR)/libinkleberry-serving.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-http-data-check formal-http-check
+formal-http-data-check: $(BUILD_DIR)/formal-http-flow$(EXE)
+	$(PYTHON) tools/formal/http_flow.py --driver $(BUILD_DIR)/formal-http-flow$(EXE)
+	$(BUILD_DIR)/formal-http-flow$(EXE)
+	$(PYTHON) test/formal_http_flow.py --cc "$(CC)" --build $(BUILD_DIR) --flags "$(CFLAGS) $(LDFLAGS)"
+formal-http-check: formal-http-data-check
+	$(PYTHON) tools/formal/http_flow.py --driver $(BUILD_DIR)/formal-http-flow$(EXE) --proofs
+check: formal-http-data-check
+serving-http-check: formal-http-data-check
+endif

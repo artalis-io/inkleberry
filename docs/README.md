@@ -36,3 +36,6 @@ second lifecycle independently, with cleanup-failure and stale-ID regressions.
 
 [Notification acknowledgement verification](formal-notification.md) covers the
 third lifecycle: acquire-clear, coalesced wake hints and durable-work rechecking.
+
+[HTTP flow verification](formal-http-flow.md) covers the fourth lifecycle: blocked
+writes, partial-error aborts, multi-client progress and cleanup-gated disconnects.
