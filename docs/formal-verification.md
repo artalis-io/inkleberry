@@ -1,6 +1,6 @@
 # Formal verification coverage
 
-Reviewed 2 December 2026. Fifteen host protocols have source-pinned TLA+/Lean
+Reviewed 2 December 2026. Sixteen host protocols have source-pinned TLA+/Lean
 verification, actual-C regressions and executed negative variants. Each guide
 records exact bounds, fairness/ownership assumptions and its dated receipt.
 This index describes those scopes; it does not extend an old GPU result to a
@@ -21,6 +21,7 @@ new build or claim a whole-program/compiler proof.
 | SPSC output ring | Complete payload publication, safe reclamation, FIFO and counter fence | [Ring](formal-ring.md) |
 | Allocator budgets | Header-inclusive CAS reservation, exact rollback and retained free charge | [Budgets](formal-budget.md) |
 | Streaming filter | Terminal/reset state, callback ownership and selected buffered-byte partitions | [Streaming](formal-stream.md) |
+| Deadline settlement | Deadline/native seal arbitration, retained cleanup and absolute clock bounds | [Deadlines](formal-deadlines.md) |
 | Tool framing | Pending-output guards, finish/drain ordering, fragments and call IDs | [Tool framing](formal-tools.md) |
 | Artifact extents | Checked arithmetic, validated spans and admission/cleanup ownership | [Artifact extents](formal-extents.md) |
 
@@ -50,7 +51,8 @@ subsequent source-layout changes are later than the measured endurance source.
 
 ## Further verification
 
-The two next scopes from the initial review are now recorded above. Further
+The planned lifecycle pass is complete. One coverage closeout remains; no further
+model is scheduled automatically. Further
 formal work should start with a concrete risk and an audit of existing evidence.
 The current models do not establish whole-program C/compiler correctness or CUDA
 numerical fidelity. Preserve the existing fuzz, sanitizer, real-device and

@@ -1,0 +1,152 @@
+{
+  "passed": true,
+  "lean_version": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+  "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+  "lean_thread_stack_kib": 2048,
+  "driver_sha256": "ab3f0d98ac81e8cf491ab2a608ff990c79dc040f3f0c7ade6302bcddebc2b097",
+  "runner_sha256": "777f49385b9a3440f8ac8cca7e28fc9db7375747e8a3fbab6c0335b3d4333322",
+  "source_mapping": {
+    "scope": "Deadline/completion stop settlement and cleanup ownership composition; checked absolute deadline admission. Prior cancellation/admission/retirement models supply their contracts. HTTP source is caller context, not transport internals.",
+    "files": {
+      "src/serving/core.c": "6e66000cddac87e468074e2956cb442ae6dd3107ca4bb269fee6757e1f905392",
+      "include/serving/ifn_serving.h": "050a442b930c9ed7cb959004a03d0a8173b18c6eef741c19722380c5561b3fd9",
+      "include/ifn_infer.h": "850fdcf643b761b404feca6159d64062f8319b2bcf9ec6717da2b6a6b221096a",
+      "docs/serving-lifecycle.md": "2b0004878edb27bc505d2b331f1058523d2f1b3bb9e2cb5df140bedc47e7f5ce",
+      "src/serving/http/server.c": "5b076420a2b8e35832c858cb908525f2be2491835c00748687c792976bbc6524"
+    }
+  },
+  "inputs": {
+    "MC_Buggy_Release.cfg": "fb0cbac668f69f7ddf750227a5b9c11d20adc55cdeeddffed263e35cc699d183",
+    "MC_Witness_Accepted.cfg": "536e9317c2d1328cc66fcb5bafca0b04e731cb10031ac7eb15ebbcc074780946",
+    "MC_Buggy_Late.cfg": "ea6beea483113cf7d09fd15168db057cdcbbcd11f94b318ccbed57d75b1278b4",
+    "MC_Witness_Callback.cfg": "d2187c87c3341a957b57030ec8955b8d69db44074e2f6b067f52b28829d1e1c0",
+    "MC_Buggy_Cancelled.cfg": "cdc5b09455eaedd398c27114e67794883903db00db2fc61b49017da28c957e0b",
+    "deadline.cfg": "fd8f4f5e469f7e4e70ce4637bb72dd7ec65cdfd8da2ec5eefdcac984734858d2",
+    "MC_Witness_Close.cfg": "7e2a4dd25395e01d66759a98e9d8114f8978e24e1e6a07434d788bc66b105337",
+    "cancel.cfg": "7a5ead86dfb6967e6b300127ca5bd181b6d1f1d18eeee02f0200add5a12502f6",
+    "MC_Witness_Late.cfg": "fa71c23f0fd6a75725b3303c5d19f7fcd56ab1ea17b4f8f4d03c9d146c9681f2",
+    "DeadlinesData.lean": "63025119c924cbd27f16982a924385ba07ed8ee00d7b7bc6de67b48d28d81855",
+    "deadline-close.cfg": "bd16a460d26255233a814a9495b89cc69ba7004ebe7bd718de21813a8164bc7e",
+    "checks.json": "432e8be0d9f3e78d487a6f36729c6f0a81afbd769817ecdd2faae4c7a0169569",
+    "attached.cfg": "f640cf8e2f15ab3e5f943bac13c61adfbc9ec2ff915a136921e6f6901a74e253",
+    "Deadlines.lean": "b3f55c0e561b082a0404493a6be3c04836882ccc6f6090b071c3fa8f21e0c317",
+    "MC_Buggy_First.cfg": "d41de48b14fec235214c2d22167eea0d7a636fe303c20be94d8a64605dd5e2d7",
+    "cancel-close.cfg": "3eb36a7594e2e2968d9a2d2e77c5f13a8b143ddbc07478d911e88220f384da9d",
+    "MC_Witness_Queue.cfg": "dad9900769641622081cd59bb72c18325ecad7b9fe3729e389e3a9ef2fd1835c",
+    "no-callback.cfg": "e1c5ba4e6ff58fe8dafc87570a8f11f2cbd376f46dc2a1034a55a8fc2d88c0ea",
+    "Deadlines.tla": "363241b797daf43b9caa2cb64fece8a221ea84d0503661f3888c65a3a5e7d9a0",
+    "source-map.json": "8ca93c2c824dc34a71699ecacc88b659d02b0350f5aed8c99a970e7cc81b132c"
+  },
+  "checks": [
+    {
+      "name": "Lean",
+      "theorems": 7,
+      "finite_table_axioms": [],
+      "general_arithmetic_axioms": [
+        "propext",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "Lean missing row",
+      "rejected": true
+    },
+    {
+      "name": "deadline",
+      "expected": "ok",
+      "seconds": 1.2936063343659043,
+      "distinct_states": 1327
+    },
+    {
+      "name": "deadline-close",
+      "expected": "ok",
+      "seconds": 1.1823060419410467,
+      "distinct_states": 1728
+    },
+    {
+      "name": "cancel",
+      "expected": "ok",
+      "seconds": 1.344579165801406,
+      "distinct_states": 2387
+    },
+    {
+      "name": "cancel-close",
+      "expected": "ok",
+      "seconds": 1.6889649173244834,
+      "distinct_states": 3059
+    },
+    {
+      "name": "no-callback",
+      "expected": "ok",
+      "seconds": 1.228142624720931,
+      "distinct_states": 882
+    },
+    {
+      "name": "attached",
+      "expected": "ok",
+      "seconds": 1.173241375014186,
+      "distinct_states": 923
+    },
+    {
+      "name": "MC_Buggy_First",
+      "expected": "FirstCause",
+      "seconds": 1.168609625659883,
+      "distinct_states": 153
+    },
+    {
+      "name": "MC_Buggy_Cancelled",
+      "expected": "CancelledCause",
+      "seconds": 1.1374902501702309,
+      "distinct_states": 1027
+    },
+    {
+      "name": "MC_Buggy_Late",
+      "expected": "SettlementValid",
+      "seconds": 1.0584431672468781,
+      "distinct_states": 892
+    },
+    {
+      "name": "MC_Buggy_Release",
+      "expected": "CleanupOwnership",
+      "seconds": 0.9460256667807698,
+      "distinct_states": 249
+    },
+    {
+      "name": "MC_Witness_Late",
+      "expected": "SeenLateSuccess",
+      "seconds": 1.0678404169157147,
+      "distinct_states": 1106
+    },
+    {
+      "name": "MC_Witness_Callback",
+      "expected": "SeenCallbackLate",
+      "seconds": 1.0868839165195823,
+      "distinct_states": 1196
+    },
+    {
+      "name": "MC_Witness_Close",
+      "expected": "SeenCloseRetention",
+      "seconds": 0.9447314999997616,
+      "distinct_states": 457
+    },
+    {
+      "name": "MC_Witness_Queue",
+      "expected": "SeenQueuedExpiry",
+      "seconds": 0.9806326674297452,
+      "distinct_states": 5
+    },
+    {
+      "name": "MC_Witness_Accepted",
+      "expected": "SeenAcceptedDeadline",
+      "seconds": 1.0054839169606566,
+      "distinct_states": 1132
+    }
+  ],
+  "evidence_root": "/Users/mark/artalis.io/data/ifn-formal-deadlines-2026-12-02/run-2",
+  "public_schedules": 64,
+  "callback_races": 2,
+  "arithmetic_cases": 147,
+  "compiled_negative_variants": 7,
+  "review": "Five-question self-review; docs/formal-deadlines.md",
+  "scope": "Serving deadline/completion settlement and cleanup composition; no runtime changes"
+}
