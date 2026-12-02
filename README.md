@@ -1,316 +1,294 @@
 # Inkleberry Finn
 
-![Inkleberry Finn logo](logo.png)
+<p align="center">
+  <img src="logo.png" alt="Inkleberry Finn" width="520">
+</p>
 
-Inkleberry Finn is a C11 inference library for Inkling-2-Mini, with checkpoint
-loading, tokenization and native Blackwell GPU execution.
-It provides explicit resource ownership, recoverable errors, streaming generation
-and a versioned C interface for embedding in applications and serving layers.
-See [library integration and qualification](docs/library-integration.md) for ABI,
-diagnostics, artifact verification and model-backed release checks.
+**A C11 inference runtime and HTTP serving stack for Inkling-2-Mini.**
 
-Current model support is Inkling-2-Mini. Native CUDA execution is tested on Linux
-AMD64/RTX PRO 6000 Blackwell, Linux ARM64/GB10 and experimental Windows/Ampere.
-Qualification remains device-, profile- and workload-specific. Host/SDK checks
-cover Linux, macOS and native MSVC/clang-cl Windows. GPU kernels use CUDA C++20;
-the C runtime needs neither Python nor Zig.
+Embed a versioned C provider in your application, or run the optional
+OpenAI-compatible HTTP/SSE server. Inkleberry owns checkpoint loading,
+tokenization, native CUDA execution and request lifecycle management, with
+explicit ownership, bounded resources and recoverable errors.
 
-See the [documentation index](docs/README.md), [project structure](docs/project-structure.md)
-and [release-readiness matrix](docs/release-readiness.md) for ownership, tested
-configurations and remaining qualification gaps.
+[Build](#quickstart) · [Serve](#run-the-http-server) ·
+[C API](#embed-in-your-application) · [Performance](#measured-performance) ·
+[Verification](#verification) · [Documentation](docs/README.md)
 
-## Eight-hour serving qualification
+## What you get
 
-**Passed** on the RTX PRO 6000 Blackwell Max-Q: one persistent worker, correct
-scripted responses and cache reuse, bounded resources, cancellation cleanup and
-consistent job accounting. The final result was independently regraded.
+- **Native inference:** memory-mapped safetensors input, BPE tokenization,
+  conversation formatting, streaming output and CUDA graphs.
+- **Execution profiles:** NVFP4 weights; optional FP8/BF16 dense-weight profiles;
+  BF16, FP8 or Q4 KV caches; ordinary autoregressive decoding and opt-in
+  fixed/adaptive speculative decoding with prompt lookup.
+- **An embeddable C interface:** opaque handles, injected allocators, explicit
+  limits, request-owned cancellation and a versioned provider v-table.
+- **A serving layer:** collected JSON and streaming SSE, bounded admission and
+  output buffering, deadlines, cancellation, health/readiness and metrics.
+- **Tool-call support:** an Inkling-specific framing adapter, independent of HTTP
+  and scheduling. The caller executes tools; the server does not.
+- **Optional prefix reuse:** explicit native cache scopes and authenticated HTTP
+  policy. HTTP reuse is off by default.
+- **Deployable artifacts:** generated C amalgamation, installed C/C++ consumers,
+  checksummed source/SDK/runtime packages and an optional Linux systemd package
+  with activation, readiness checks and rollback.
 
-| Measure | Result |
-| --- | ---: |
-| Measured runtime | 8 h 00 min 07 s |
-| Validated responses | 34,940 |
-| Intentional cancellations | 8,735 |
-| Settled host-memory growth | 0.53 MiB |
-| GPU memory | 16.78 GiB, flat |
-| Unexpected serving errors | 0 |
+Current model support is **Inkling-2-Mini**. This is a model-specific engine, with
+one prepared GPU session and **one active generation per provider process**.
+Independent request streams and queued HTTP clients do not imply parallel GPU
+execution or continuous batching. CPU model generation and multimodal inference
+are not implemented.
 
-Warm-request median latency temporarily rose from 0.460 s to 0.952 s and returned
-to 0.460 s. See the [full results and assessment](docs/validation/serving-endurance-2026-12-01.md)
-for timings, workload coverage and exact source/artifact identities, or the
-[machine-readable results](docs/validation/serving-endurance-2026-12-01.json).
+## Architecture
 
-## Build
+```text
+HTTP/SSE server                 Embedded application
+       │                                │
+       ▼                                │
+Serving lifecycle                       │
+(admission, cancellation, output)       │
+       │                                │
+       └──────────────┬─────────────────┘
+                      ▼
+             Public C provider ABI
+                      │
+             Native C runtime
+                      │
+              CUDA execution
+```
+
+HTTP uses a separate transport v-table. The supplied adapter pins **Keel 3.6.0**;
+Keel types and event-loop concepts stay inside that adapter. The provider and
+runtime remain network-independent. Model-specific tool framing has its own
+adapter boundary. See [project ownership](docs/project-structure.md),
+[the inference ABI](docs/inference-abi.md) and
+[the transport contract](docs/serving-transport.md).
+
+## Quickstart
+
+### Build the host library
+
+Requires a C11 compiler and `libm`. Development builds also use Make, Python 3
+standard library and a C++ compiler for header-consumer checks. The runtime and
+embedding distribution require neither Python nor Zig.
 
 ```sh
 git clone https://github.com/artalis-io/inkleberry.git
 cd inkleberry
 make -j8
 make check install-check
-make lint                         # clang-format 18
 ```
 
-Development checks and generators use Python's standard library. CUDA builds
-require the NVIDIA toolkit; the tested configuration is CUDA 13.5, `sm_120a`.
+### Run native GPU inference
+
+Install a compatible NVIDIA driver, CUDA toolkit and cuBLAS independently.
+Use an available, reserved GPU and keep model assets outside the checkout.
+The model directory must contain the compatible Inkling-2-Mini
+`model-00001-of-00001.safetensors` and `tokenizer.json`; arbitrary GGUF files or
+other model architectures are not interchangeable inputs.
 
 ```sh
-make -j8 inkleberry-generate infer-shared
-./inkleberry inspect /external/model.safetensors
-./inkleberry-generate /external/model-directory 'What is 2 + 2?' 128 nvfp4 fp8 graph
+# RTX PRO 6000 Blackwell; use CUDA_ARCH=121a for DGX Spark GB10.
+make -j8 CUDA_ARCH=120a inkleberry-generate infer-shared
+CUDA_VISIBLE_DEVICES=GPU-APPROVED-ID \
+  ./inkleberry-generate /absolute/inkling-2-mini \
+  'What is 2 + 2?' 128 nvfp4 fp8 graph
 ```
 
-Use a reserved GPU when running inference. The public namespace is `ifn_*` / `IFN_*`, with `inkleberry` executables
-and `libinkleberry` libraries. This replaces the pre-release names; no compatibility aliases are provided. Build, installation and validation
-commands are in [the build guide](docs/build.md).
+The example selects NVFP4 weights, FP8 KV and CUDA graphs. Autoregressive decoding
+is the conservative default; speculation is an explicit, workload-dependent
+choice. Model files must remain immutable while mapped. See the
+[build guide](docs/build.md) for toolchains, installation, Windows builds and
+experimental Ampere configuration.
 
-## Embed
+## Run the HTTP server
 
-Use the modular headers under `include/`, or the generated two-file distribution:
+The optional server binds **loopback**. Supply external model assets and their
+independently verified SHA-256 hashes. The example uses one operator-provided
+bearer credential; it is one trust domain, not a multi-tenant identity system.
 
 ```sh
+make -j4 CUDA_ARCH=120a serving-native install-infer-backend \
+  PREFIX="$PWD/.build/sdk"
+
+export CUDA_VISIBLE_DEVICES=GPU-APPROVED-ID
+export INKLEBERRY_TOKENIZER_SHA256='<verified tokenizer.json SHA-256>'
+export INKLEBERRY_WEIGHTS_SHA256='<verified safetensors SHA-256>'
+export INKLEBERRY_API_KEY='<operator-provided credential>'
+
+.build/inkleberry-serve /absolute/inkling-2-mini \
+  "$PWD/.build/sdk/lib/libinkleberry_backend.so.1" 8080 ar
+```
+
+From another shell with the same credential configured:
+
+```sh
+curl -fsS http://127.0.0.1:8080/health/ready
+curl --fail-with-body http://127.0.0.1:8080/v1/chat/completions \
+  -H "Authorization: Bearer $INKLEBERRY_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"inkling-mini","messages":[{"role":"user","content":"Hello"}],"max_tokens":128,"stream":true}'
+```
+
+Health checks are unauthenticated; application and metrics endpoints use the
+configured authorization policy. External access requires a separately managed
+TLS/access layer. The API implements a documented OpenAI-compatible text/tool
+subset, not every OpenAI endpoint or option. Interrupted/error streams must be
+treated as failures, rather than successful partial answers.
+
+See [HTTP options, limits and API behavior](docs/serving-transport.md),
+[metrics](docs/serving-qualification.md), [prefix-cache policy](docs/http-prefix-cache.md)
+and [tool calls](docs/long-context-tools.md). For supervised operation, the
+[Linux serving package](docs/serving-package.md) includes isolated instance
+configuration, termination/restart handling and release activation/rollback.
+Models, credentials, CUDA and host provisioning remain external.
+
+## Embed in your application
+
+Use modular public headers and libraries, or the generated **`dist/ifn.h` +
+`dist/ifn.c`** amalgamation. Public symbols use `ifn_` / `IFN_`.
+
+```sh
+# Checkpoint inspection using only the host amalgamation and system libraries.
 cc -O2 -std=c11 -Idist dist/ifn.c examples/inspect.c -lm -o inspect
-./inspect /external/model.safetensors
+./inspect /absolute/inkling-2-mini/model-00001-of-00001.safetensors
 ```
 
-`dist/ifn.h` and `dist/ifn.c` are generated from the canonical modules. Host input
-APIs work with a C compiler alone; GPU inference additionally links the separately
-compiled CUDA implementation. See [embedding](docs/embedding.md) and the
-[versioned inference interface](docs/inference-abi.md).
+GPU embedding additionally links the separately compiled CUDA archive and NVIDIA
+libraries. The provider ABI supports capability discovery, owned sessions,
+request streams and cancellation without importing HTTP or Keel. Close children
+before parents; callback spans are borrowed and callbacks must return promptly.
+See [embedding](docs/embedding.md), [the ABI contract](docs/inference-abi.md) and
+[library integration](docs/library-integration.md).
 
-## Project structure
+## Platforms and qualification
 
-The layout separates the inference library, production application and developer
-qualification tooling. The remaining directories have distinct roles; generated,
-optional and historical content is identified below. Build outputs are omitted.
+| Target | Current evidence |
+| --- | --- |
+| Linux AMD64 · RTX PRO 6000 Blackwell Max-Q · `sm_120a` | Native and HTTP execution; strongest serving qualification, including a pinned eight-hour run. |
+| Linux ARM64 · DGX Spark GB10 · `sm_121a` | Native and HTTP execution; separate numerical and operational qualification. |
+| Windows x64 · MSVC / clang-cl · RTX 3090 Ti `sm_86` | Native host/build checks and experimental Ampere inference. POSIX HTTP serving is not qualified on Windows. |
+| macOS ARM64 | Portable host library and consumer checks; no CUDA inference backend. |
 
-```text
-inkleberry/
-├── include/                 Public C headers and versioned provider ABI
-│   └── serving/             Optional lifecycle, HTTP and transport interfaces
-├── src/                     Canonical library implementation
-│   ├── core/                Allocation/errors, JSON and SHA-256
-│   ├── platform/            POSIX/Windows clocks and file mapping
-│   ├── model/               Checkpoints, tokenizer/chat, geometry and weight policy
-│   ├── engine/              Execution, sampling, lookup and prefix state
-│   ├── infer/               Provider implementation and export maps
-│   ├── cuda/                Checked native adapters and host execution policy
-│   ├── serving/             Lifecycle, protocol, model-tool and transport adapters
-│   └── cuda_abi.h           Generated internal C/CUDA bridge declarations
-├── cuda/                    Pinned CUDA C++ kernels and implementation bridge
-├── abi/                     Internal bridge schema and generation contract
-├── apps/
-│   └── serve/               Production server entry point, options and log sink
-├── cli/                     Inspection and native generation commands
-├── examples/                Small public-library embedding examples
-├── deploy/                  Opt-in service, configuration and activation/rollback
-├── dist/                    Generated two-file embedding SDK: ifn.h and ifn.c
-├── config/                  Source/package inventories and dependency policies
-├── mk/                      Shared compiler, CUDA-profile and qualification rules
-├── scripts/                 Toolchain environment entry points (MSVC)
-├── tools/                   Build, audit, benchmark and qualification automation
-│   └── pi/                  Optional real-client integration and isolated harness
-├── test/                    Contract/fault tests, native clients and receipt graders
-├── fuzz/                    Malformed-input fuzzing entry points
-├── eval/                    Optional independent installed-ABI task assessment
-│   ├── diagnostics/         Task/reference investigation
-│   ├── sandbox/             Bounded generated-code execution
-│   ├── tool_use/            Separate fixed tool-use regression harness
-│   └── records/             Versioned assessment evidence; bulk data stays external
-├── docs/                    Current contracts, guides and evidence indexes
-│   ├── design/              Architecture proposals and design decisions
-│   ├── audits/              Engineering audits and their scope
-│   └── validation/          Dated, source-specific qualification receipts
-├── reference/               Historical designs, benchmarks and reports
-├── vendor/                  Reviewed, pinned third-party dependencies
-├── .github/                 CI workflows and branch-protection policy
-├── .claude/skills/          Repository-local engineering audit instructions
-├── Makefile                 Main build/install/check entry point
-└── VERSION                  Library/package version source
-```
-
-`cuda/` owns retained kernel mathematics; `src/cuda/` owns checked adapters around
-it. Likewise, developer `tools/`, the model-tool adapter in `src/serving/tools/`
-and the optional `eval/tool_use/` harness serve different purposes.
-
-`dist/` is generated from canonical modules and checked in for embedding; edit
-`src/` and regenerate with `make amalgamation`. `eval/` and `reference/` are excluded
-from production source/runtime packages. Historical receipts remain useful for
-provenance, but are not current API or operational instructions. Obsolete demo
-media has been removed; previous versions remain available in Git history.
-
-`tools/` and `test/` retain their existing command paths and named test families;
-another broad relocation is unnecessary. See the [tool index](tools/README.md)
-and [ownership map](docs/project-structure.md). `.build/`, root binaries/libraries,
-compiler caches and optional client dependencies are ignored generated outputs.
-Models, credentials and bulk experiment/customer data stay outside the source tree.
-
-## Capabilities
-
-- Read-only memory-mapped safetensors, checked tensor layouts and borrowed payloads.
-- BPE tokenization and typed text conversations, with bounded UTF-8/stop filtering.
-- Autoregressive and fixed/adaptive speculative generation; deterministic sampling.
-- BF16/FP8/Q4 KV, CUDA graphs and explicit prefix reuse with isolation scopes.
-- Request-owned cancellation, terminal results, capability discovery and budgets.
-
-The current backend supports one prepared GPU session and one active generation
-per process. Independent streams have separate state; scheduling belongs to the
-caller. CPU generation and multimodal input are not implemented. An optional experimental
-POSIX HTTP/SSE serving stack is available with a replaceable network transport.
-
-HTTP [prefix reuse](docs/http-prefix-cache.md) is available as an explicit
-credential-scoped opt-in with a provider-owned host-allocation budget. It remains
-off by default; transport and inference mathematics are unchanged.
+The recorded RTX configuration uses CUDA 13.5; GB10 serving uses CUDA 13.0.
+Build support, numerical behavior and serving qualification are separate claims.
+Cross-device token sequences can differ. The
+[release-readiness matrix](docs/release-readiness.md) records exact configurations,
+known differences, model/task diagnostics and remaining gaps. Historical results
+apply to their pinned inputs, not automatically to every later commit.
 
 ## Measured performance
 
-### Sustained native phases
+Inkling-2-Mini, NVFP4 weights, FP8 KV, CUDA graphs; **8,199 actual prompt tokens**
+and 897 output tokens on an exact-copy workload. Medians of five measured runs
+following one warmup, with request cache reuse disabled:
 
-Directly observed synchronized prefill and sustained decode, with one warmup and
-five measured repetitions per case. Inkling-2-Mini NVFP4, FP8 KV and CUDA graphs;
-fixed uses four drafts, adaptive seven drafts plus prompt lookup. Kernels and
-runtime defaults are unchanged.
-
-Observed prefill throughput for the exact-copy prompts:
-
-| GPU / actual prompt tokens | AR | Fixed | Adaptive |
-|---|---:|---:|---:|
-| RTX PRO 6000 Blackwell Max-Q / 8199 | 10,474 tok/s | 9,697 tok/s | 9,647 tok/s |
-| RTX PRO 6000 Blackwell Max-Q / 32773 | 9,629 tok/s | 8,888 tok/s | 9,009 tok/s |
-| DGX Spark GB10 / 8199 | 2,696 tok/s | 2,547 tok/s | 2,541 tok/s |
-| DGX Spark GB10 / 32773 | 2,562 tok/s | 2,423 tok/s | 2,416 tok/s |
-
-Qualified exact-copy decode, **897 generated tokens**, ending naturally at EOS:
-
-| GPU / actual prompt tokens | AR | Fixed | Adaptive |
-|---|---:|---:|---:|
-| RTX PRO 6000 Blackwell Max-Q / 8199 | 218 tok/s | 607 tok/s | 836 tok/s |
-| RTX PRO 6000 Blackwell Max-Q / 32773 | 198 tok/s | 569 tok/s | 807 tok/s |
-| DGX Spark GB10 / 8199 | 64 tok/s | 136 tok/s | 174 tok/s |
-| DGX Spark GB10 / 32773 | 56 tok/s | 127 tok/s | 166 tok/s |
-
-Copy is particularly lookup-friendly; these are not general prose/code rates.
-The frozen long-code tasks fail correctness/instruction-following, and some prose
-cases also fail qualification. Failed cells have no qualified decode rate. The
-full matrix therefore **does not pass quality qualification**. AR remains the
-conservative default. See [phase results, failures and provenance](docs/validation/sustained-phases-2026-12-01.md)
-and the [reproduction guide](docs/phase-benchmarks.md). The [RTX HF comparison](docs/validation/phase-hf-reference-2026-12-01.md)
-reproduces several failures independently; two 8K native/reference discrepancies
-remain under investigation. [RTX precision controls](docs/validation/rtx-precision-controls-2026-12-01.md) and
-[frozen-state head replay](docs/validation/rtx-head-cross-replay-2026-12-01.md)
-localize the code discrepancy to the weight/execution profile; its kernel-level
-cause remains unproven. [Aligned layer traces](docs/validation/rtx-layer-traces-2026-12-01.md)
-locate the first observed difference at the initial Q/R/G/S projection.
-The [prepared-operand reference](docs/validation/rtx-projection-reference-2026-12-01.md)
-finds its arithmetic residual small relative to the represented-weight delta.
-
-### RTX precision trade-off (AR)
-
-Matched 8K retrieval, 361 identical generated tokens, FP8 KV, graphs on, MTP off;
-one warm-up and five measurements per case. Existing profiles retain mixed
-experts; `exact` is BF16 dense, not an all-BF16 model.
-
-| Profile | Held-out gates | Decode tok/s | Sampled device GiB |
+| GPU | AR prefill, tokens/s | AR decode, tokens/s | Adaptive + lookup decode, tokens/s |
 | --- | ---: | ---: | ---: |
-| NVFP4 | 10/12 | 218.5 | 16.78 |
-| FP8 dense | 10/12 | 176.1 | 19.06 |
-| BF16 dense (`exact`) | 11/12 | 141.3 | 20.09 |
+| RTX PRO 6000 Blackwell Max-Q | 10,474 | 218.5 | 835.6 |
+| DGX Spark GB10 | 2,695.5 | 64.2 | 174.0 |
 
-All profiles passed all JSON, retrieval and compiled-C cases; failures were prose
-word bounds. A cooled reverse-order check reproduced decode rates. **Keep NVFP4
-as the default** on this evidence. See [full results, latency/prefill data and
-limitations](docs/validation/rtx-precision-tradeoff-2026-12-01.md) and
-[reproduction](docs/precision-tradeoff.md). This is not an HTTP or speculative benchmark.
+Copying is particularly favorable to prompt lookup. These rates are **not general
+prose/code throughput** or HTTP concurrency measurements. Prefill is a synchronized
+native phase; decode includes post-prefill delivery/drain. The full long-output
+quality matrix does not pass, so failed cases are not advertised as qualified
+throughput. See [methods](docs/phase-benchmarks.md) and the
+[full measurements](docs/validation/sustained-phases-2026-12-01.md) for 32K inputs,
+fixed speculation, variability, quality results and exact source/model identities.
 
-### Persistent HTTP/SSE qualification
+### Persistent serving evidence
 
-On the RTX, one loaded NVFP4 worker served **144 frozen task requests** with
-exact native content/usage parity over collected HTTP and SSE, plus twelve
-cancellation/recovery cycles. All 170 jobs reconciled and shutdown was clean.
-Quality remained **10/12**: JSON, retrieval and compiled C passed at every tested
-context; two existing prose word-bound failures persisted. Device memory stayed
-at 16.78 GiB, with no descriptor/thread growth. Only Linux epoll was used.
-See [results and limits](docs/validation/heldout-http-2026-12-01.md) and
-[reproduction](docs/heldout-http-qualification.md).
+A pinned RTX HTTP/cache qualification completed **8 h 00 min 07 s**, with 34,940
+ordinary validated checks, 8,735 intentional cancellations and zero unexpected
+serving errors. Settled host-memory growth was 0.53 MiB; sampled GPU memory stayed
+at 16.78 GiB. Separate packaged-process crash/restart and activation/rollback drills
+also passed. This measured revision predates the later notification fix and source
+reorganization; it is historical evidence, not a new endurance run of current
+`main`. [Report and machine-readable results](docs/validation/serving-endurance-2026-12-01.md).
 
-### Earlier short-completion measurements
+## Verification
 
-Inkling-2-Mini NVFP4, single GPU, FP8 KV and CUDA graphs; measured on
-1 December 2026. Each case used one warmup and five measured runs. Fixed uses
-four drafts; adaptive uses seven drafts with prompt lookup.
+**The planned formal-verification milestone is complete and adequate for the
+current host/runtime/serving lifecycle scope.** It is maintained alongside
+regressions and real-device qualification.
 
-Median effective decode rates after the first native token:
+| Evidence | Coverage |
+| --- | --- |
+| TLA+ / TLC | 16 source-pinned protocol scopes; 200 configurations: 87 positive, 54 deliberate faults and 59 reachability witnesses. |
+| Lean | 105 theorems covering independent policy and coverage propositions over actual C observations. |
+| C regressions and fault injection | Real entry points, ownership/error paths and compiled mutations checked against named failure oracles. |
+| Required Linux CI | GCC, Clang, ASan/UBSan with fuzzing, TSan, lint and lifecycle TLC/Lean checks. |
 
-| GPU / workload | AR | Fixed | Adaptive |
-|---|---:|---:|---:|
-| RTX PRO 6000 Blackwell Max-Q — prose | 241 tok/s | 237 tok/s | 255 tok/s |
-| RTX PRO 6000 Blackwell Max-Q — code | 239 tok/s | 524 tok/s | 616 tok/s |
-| DGX Spark GB10 — prose | 71 tok/s | 57 tok/s | 66 tok/s |
-| DGX Spark GB10 — code | 71 tok/s | 123 tok/s | 137 tok/s |
+The scopes cover cancellation, retirement, notifications, HTTP flow, shutdown,
+startup, admission, cache isolation, handles, preparation, output rings, allocator
+budgets, streaming, artifact extents, tool framing and deadline settlement.
 
-These short completions contain 75 prose or 93 code tokens. Rates include
-callback/verification/drain overhead; speculative bursts can favor the
-post-first-token measurement. They are not sustained maximum throughput.
+These are bounded models with explicit caller, provider and fairness assumptions.
+They do not constitute a whole-program C/compiler proof or verify CUDA arithmetic
+and model quality. Changes to an owning boundary require reviewing its model/source
+mapping and regressions. Further formal work starts from a concrete risk or changed
+contract, rather than adding models indefinitely.
 
-For the 8,846-token retrieval prompt, prompt tokens divided by median time to
-first native token gives this **prefill approximation**:
+See [verification coverage](docs/formal-verification.md),
+[the closeout](docs/formal-closeout.md) and
+[resolved maintenance findings](docs/formal-maintenance.md).
 
-| GPU | AR | Fixed | Adaptive |
-|---|---:|---:|---:|
-| RTX PRO 6000 Blackwell Max-Q | 10,294 tok/s | 9,506 tok/s | 9,516 tok/s |
-| DGX Spark GB10 | 2,687 tok/s | 2,531 tok/s | 2,538 tok/s |
+## Project layout
 
-This includes first-token generation overhead; pure prefill time was not isolated.
-Speculation benefits the measured coding/tool workloads, while AR remains the
-conservative general-purpose default. See the [full results and methodology](docs/validation/serving-profiles-2026-12-01.md)
-for HTTP latency, acceptance, memory, variability, quality checks and artifact identities.
-
-## Distribution
-
-```sh
-make packages                    # source, embedding and host runtime archives
-make runtime-gpu-package         # architecture-specific GPU runtime/SDK
-make release-check               # build and exercise extracted artifacts
+```text
+include/          Public C APIs; separate serving/transport contracts
+src/              C runtime, model, provider, platform and serving modules
+cuda/             Native CUDA C++20 kernels and bridge
+apps/serve/       HTTP server composition, configuration and logging
+cli/ · examples/  Command-line tools and public API consumers
+dist/             Generated C header/source amalgamation
+config/ · mk/     Source inventory, dependency pins, packaging and build policy
+abi/              Internal CUDA bridge schema
+deploy/           Optional Linux service configuration and release activation
+formal/           TLA+ models and Lean proofs
+test/ · fuzz/     Contracts, regressions, fault injection and fuzz harnesses
+tools/            Development, packaging and qualification helpers
+eval/             Optional independent task assessment; not runtime code
+docs/             Current contracts, designs and dated validation receipts
+vendor/           Pinned dependencies
+reference/        Historical design/evidence, outside production packages
 ```
 
-Packages use explicit file allowlists and checksum manifests. Model files,
-reference material, experiments and private state are excluded. Runtime archives
-contain no Python/Zig code. GPU packages declare their required driver/CUDA/cuBLAS
-libraries; proprietary SDK/driver binaries are supplied by the deployment host.
-See [release contents](docs/releases.md).
+The [project map](docs/project-structure.md) details ownership and dependency
+boundaries. Canonical modular sources drive the generated distribution; edit
+sources, then regenerate with `make amalgamation`.
+
+## Development and distribution
+
+```sh
+make lint                         # clang-format 18
+make sanitize
+make thread-sanitize
+make fuzz-smoke amalgamation-fuzz-smoke
+make generated-check amalgamation-check
+make source-package
+```
+
+Linux checks are required for merging. macOS portability is an optional manual
+workflow. Model-backed tests require external assets and an explicitly reserved
+GPU; CPU CI does not qualify native execution. Packages use explicit allowlists,
+checksums and extracted-consumer checks. See [build and CI](docs/build.md),
+[releases](docs/releases.md) and [engineering guidance](AGENTS.md).
 
 ## Documentation
 
-- [Contributor and agent guide](AGENTS.md) · [Claude Code guide](CLAUDE.md)
-- [Naming and pre-release API transition](docs/naming.md)
-- [Single-GPU RTX Blackwell / GB10 measurements](docs/validation/blackwell-gb10-2026-11-26.md)
-- [Build and testing](docs/build.md)
-- [Task-level semantic acceptance](docs/semantic-acceptance.md)
-- [Repeatable C/architecture/model audits](docs/audits/README.md)
-- [Experimental Ampere build profile](docs/experimental-ampere.md) — GPU qualification pending
-- [Embedding and amalgamation](docs/embedding.md)
-- [Checkpoint storage and memory mapping](docs/storage.md)
-- [Inference API](docs/inference-abi.md)
-- [Serving contract design](docs/serving-contract.md)
-- [Experimental POSIX serving lifecycle core](docs/serving-lifecycle.md)
-- [HTTP/SSE server and replaceable Keel transport (v3.6.0)](docs/serving-transport.md)
-- [Serving metrics and persistent HTTP qualification](docs/serving-qualification.md)
-- [Mixed long-prefill, tool and cancellation qualification](docs/mixed-http-qualification.md)
-- [Fixed/adaptive HTTP qualification on RTX and GB10](docs/validation/speculative-serving-2026-11-30.md)
-- [Observed prefill and sustained native decode](docs/validation/sustained-phases-2026-12-01.md)
-- [AR/fixed/adaptive serving performance](docs/validation/serving-profiles-2026-12-01.md)
-- [DGX Spark GB10 serving results](docs/validation/gb10-serving-2026-11-30.md)
-- [Supervised Linux serving package](docs/serving-package.md)
-- [Conversations and streaming](docs/conversation-streaming.md)
-- [Native ABI schema](abi/README.md)
+| Task | Start here |
+| --- | --- |
+| Build, install or embed | [Build](docs/build.md) · [Embedding](docs/embedding.md) · [C ABI](docs/inference-abi.md) |
+| Serve and operate | [Serving contract](docs/serving-contract.md) · [HTTP](docs/serving-transport.md) · [Linux package](docs/serving-package.md) |
+| Understand qualification | [Release readiness](docs/release-readiness.md) · [Verification](docs/formal-verification.md) · [Validation receipts](docs/validation/) |
+| Measure or diagnose | [Phase benchmarks](docs/phase-benchmarks.md) · [Precision trade-off](docs/precision-tradeoff.md) · [Metrics](docs/serving-qualification.md) |
+| Navigate the implementation | [Project map](docs/project-structure.md) · [Full documentation index](docs/README.md) |
 
-Historical designs and qualification receipts live
-under `reference/`, outside the production distribution. Attribution and source
-provenance are retained in [LICENSE](LICENSE), [NOTICE](NOTICE),
-[THIRD_PARTY.md](THIRD_PARTY.md) and `UPSTREAM.json`.
+## License
 
-Native Windows x64 MSVC/clang-cl build instructions are in [docs/build.md](docs/build.md#native-windows-x64). GPU architecture qualification remains separate from host portability.
-
-Function tool calls: [serving adapter contract and opt-in configuration](docs/design/streaming-tool-calls.md).
-
-Real coding-agent client: [Pi qualification and reproducible workflow](docs/pi-qualification.md).
-
-Multi-turn coding reliability: [fixed Pi tasks, independent grading and loop budgets](docs/pi-reliability.md).
+Code is licensed under [Apache-2.0](LICENSE). Retain [NOTICE](NOTICE) and the
+applicable [third-party notices](THIRD_PARTY.md); dependency provenance is recorded
+in [UPSTREAM.json](UPSTREAM.json). Model weights and tokenizer assets are external
+and remain subject to their own licenses.
