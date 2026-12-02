@@ -1,0 +1,124 @@
+{
+  "passed": true,
+  "lean_version": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+  "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+  "driver_sha256": "ddf59e1a200eafd5acb6bed80ca8ac1e06b45b001a1ee980e6e146689c774587",
+  "runner_sha256": "66ea1e129db121adf87172c961d0850161f9c670b12fc653fd7159c13f544988",
+  "source_mapping": {
+    "scope": "Single-owner streaming lifecycle and callback reentry. Finite guard relation plus selected Unicode/stop/reset partitions, not a complete Unicode proof.",
+    "files": {
+      "src/model/stream.c": "f08b4f16b66febe06cd95948b460d7951a86f8f5ff51c78418fc7912aae4cb7f",
+      "include/ifn_chat.h": "a98cca72db1e611f09b636e78e4f946ea88edf2d89059a0eb5c8d25e47fbcb4d",
+      "docs/conversation-streaming.md": "db8f633e158dcaf9d840eb5eab4d9b17ecc5153e4a64efcf866fa87907c3b848"
+    }
+  },
+  "inputs": {
+    "MC_Buggy_Reset.cfg": "6609b68cced680b59c18905cd99745618f4002806873ad7f10e7923da4ce5ffe",
+    "MC_Buggy_Seal.cfg": "a2f7b53c47cca06334151070abab5df297c1814d1552619b269d006c6167227b",
+    "prefix.cfg": "c77bd92c39ef8fa7bac6050f4a6399f33b6490076a412d049bcfa3ac1b2e2831",
+    "MC_Witness_Error.cfg": "0db4268855ad538a024fc65e441ce2af58dd3798176c800c551b36f8ea1c5a7b",
+    "replacement.cfg": "e98003400483d07503638d8ef6fc48cd7d3dd3d4cd5a0f5d853eb8789a32b4b0",
+    "MC_Witness_Callback.cfg": "29caa02f42dd5a8bded49572e16a6a150905b7d1451f1c9390367b3f6bfed3d8",
+    "StreamData.lean": "cd7dc19364989c9b1439cca6ff37cc5e0ea4ea09f89f2db8bdd5d069146c0202",
+    "MC_Witness_Reentry.cfg": "7885b70b5d3ef713af36f56d45d98fe98b91a64f1326cbd36332e6e8a5044b61",
+    "callback-stop.cfg": "f6b7eb6cc082c631f5937ccf56a126cc02486d403699d100f4dcd7436149b014",
+    "checks.json": "18556f763ade59e07227d3068c4aa4bc0c4f7c4f84dd8c1efa2932c0967c8d57",
+    "Stream.tla": "6f4ce209b6c9d360c9f10f5a8caa7626ca42e2fc6e913e6be51fceb1d61f01d0",
+    "strict.cfg": "58481de4e058d23758a6eb5413683569a71f79fcf7f2741bd6348026d70b15d7",
+    "MC_Buggy_Reentry.cfg": "eceb17bdba609e148dcd865cb7b8b3a510e0b1d6e4d0c80b7261cd6ed5d23540",
+    "MC_Buggy_Count.cfg": "b9c4c6c2f9c603a3742cff145703db651f9f7f1593b0017cb0c3071ea405a7c2",
+    "source-map.json": "69e25de3b7806ec13de38f5765875aac37d3af26769d6fb614c1102f8f81ee4b",
+    "MC_Witness_Reset.cfg": "e89d98660877c9817fed2ee590eff982a9afa8e5f298e1c08cfffda2013fe40b",
+    "Stream.lean": "8106aed05919b86ab77f9b95ca84afb2deb3e61ba15f6e0f8b5e2a79efe7fe75"
+  },
+  "checks": [
+    {
+      "name": "Lean",
+      "theorems": 6,
+      "axioms": []
+    },
+    {
+      "name": "Lean missing row",
+      "rejected": true
+    },
+    {
+      "name": "prefix",
+      "expected": "ok",
+      "seconds": 1.1780972499400377,
+      "distinct_states": 32
+    },
+    {
+      "name": "replacement",
+      "expected": "ok",
+      "seconds": 0.7746942918747663,
+      "distinct_states": 32
+    },
+    {
+      "name": "strict",
+      "expected": "ok",
+      "seconds": 0.7976797092705965,
+      "distinct_states": 22
+    },
+    {
+      "name": "callback-stop",
+      "expected": "ok",
+      "seconds": 0.7969446247443557,
+      "distinct_states": 32
+    },
+    {
+      "name": "MC_Buggy_Reentry",
+      "expected": "CallbackOwner",
+      "seconds": 0.7793887909501791,
+      "distinct_states": 7
+    },
+    {
+      "name": "MC_Buggy_Reset",
+      "expected": "FreshGeneration",
+      "seconds": 0.7594586675986648,
+      "distinct_states": 12
+    },
+    {
+      "name": "MC_Buggy_Seal",
+      "expected": "StopDisposition",
+      "seconds": 0.7617876250296831,
+      "distinct_states": 10
+    },
+    {
+      "name": "MC_Buggy_Count",
+      "expected": "CountMatches",
+      "seconds": 0.7517341254279017,
+      "distinct_states": 6
+    },
+    {
+      "name": "MC_Witness_Callback",
+      "expected": "SeenCallback",
+      "seconds": 0.7969045415520668,
+      "distinct_states": 6
+    },
+    {
+      "name": "MC_Witness_Error",
+      "expected": "SeenError",
+      "seconds": 0.765344874933362,
+      "distinct_states": 3
+    },
+    {
+      "name": "MC_Witness_Reentry",
+      "expected": "SeenReentry",
+      "seconds": 0.791266500018537,
+      "distinct_states": 7
+    },
+    {
+      "name": "MC_Witness_Reset",
+      "expected": "SeenReset",
+      "seconds": 0.783525750041008,
+      "distinct_states": 22
+    }
+  ],
+  "evidence_root": "/Users/mark/artalis.io/data/ifn-formal-stream-2026-12-02/proof-2",
+  "guard_cases": 420,
+  "partition_cases": 72,
+  "existing_oracle_cases": 90,
+  "compiled_negative_variants": 5,
+  "review": "Five-question self-review; docs/formal-stream.md",
+  "scope": "Host stream lifecycle; no runtime changes"
+}

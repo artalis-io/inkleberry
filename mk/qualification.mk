@@ -324,3 +324,18 @@ endif
 service-recovery-qualification-check:
 	$(PYTHON) test/service_qualification.py
 check: service-recovery-qualification-check
+
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-stream$(EXE): test/formal_stream.c src/model/stream.c $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/formal_stream.c $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-stream-data-check formal-stream-check
+formal-stream-data-check: $(BUILD_DIR)/formal-stream$(EXE) $(BUILD_DIR)/stream-driver$(EXE)
+	$(PYTHON) tools/formal/stream.py --driver $(BUILD_DIR)/formal-stream$(EXE)
+	$(BUILD_DIR)/formal-stream$(EXE)
+	$(PYTHON) test/formal_stream.py --cc "$(CC)" --host "$(HOST_STATIC)" --flags "$(CFLAGS) $(LDFLAGS)"
+	$(PYTHON) test/stream_cases.py $(BUILD_DIR)/stream-driver$(EXE)
+formal-stream-check: formal-stream-data-check
+	$(PYTHON) tools/formal/stream.py --driver $(BUILD_DIR)/formal-stream$(EXE) --proofs
+check: formal-stream-data-check
+serving-http-check: formal-stream-data-check
+endif
