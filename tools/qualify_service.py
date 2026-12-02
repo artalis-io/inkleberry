@@ -58,6 +58,13 @@ def request(port, key, chat=False, path=None):
     finally:c.close()
 
 
+def verified_release(path, expected):
+    path=path.resolve(strict=True)
+    if sums(path)!=expected:raise RuntimeError('Trusted manifest mismatch')
+    subprocess.run(['sha256sum','--check','--strict','--status','SHA256SUMS'],cwd=path,check=True)
+    return path
+
+
 def validate_report(report):
     expected=['initial','crash-restart','bad-checksum-refused','failed-start-rollback','upgrade','rollback','clean-stop-start']
     if not report.get('passed') or not report.get('cleanup_worker_stopped') or [e['step'] for e in report['events']]!=expected:
@@ -69,6 +76,16 @@ def validate_report(report):
         if 'MainPID' in event and (event['ActiveState']!='active' or int(event['MainPID'])<=0):
             raise ValueError('Unhealthy serving event')
     if len(report.get('probe_sha256',''))!=64:raise ValueError('Missing deterministic recovery probe')
+    if 'releases' in report:
+        releases=report['releases']
+        for event in report['events']:
+            if 'MainPID' not in event:continue
+            expected=releases['candidate' if event['step']=='upgrade' else 'previous']
+            if event.get('release_sums_sha256')!=expected['sums_sha256']:
+                raise ValueError('Wrong release selected during recovery')
+        for release in releases.values():
+            if len(release.get('sums_sha256',''))!=64 or not release.get('source'):
+                raise ValueError('Missing release identity')
     return True
 
 
@@ -76,6 +93,8 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--release',required=True,type=Path)
     p.add_argument('--sums-sha256',required=True)
+    p.add_argument('--previous-release',type=Path)
+    p.add_argument('--previous-sums-sha256')
     p.add_argument('--model',required=True,type=Path)
     p.add_argument('--tokenizer-sha256',required=True)
     p.add_argument('--weights-sha256',required=True)
@@ -84,13 +103,14 @@ def main():
     p.add_argument('--prefix-cache',action='store_true')
     p.add_argument('--host-budget-mib',type=int,default=2048)
     a=p.parse_args()
+    if bool(a.previous_release)!=bool(a.previous_sums_sha256):
+        p.error('Previous release and trusted sums hash must be supplied together')
     if sys.platform!='linux':p.error('Linux required')
     if not 1<=a.host_budget_mib<=1048576:p.error('Invalid host budget')
     if os.environ.get('INKLEBERRY_TEST_GPU_UUID')!=a.gpu or os.environ.get('CUDA_VISIBLE_DEVICES')!=a.gpu:
         p.error('Run through the explicitly approved idle-GPU guard')
-    release=a.release.resolve(strict=True);model=a.model.resolve(strict=True)
-    if sums(release)!=a.sums_sha256:raise RuntimeError('Trusted manifest mismatch')
-    subprocess.run(['sha256sum','--check','--strict','--status','SHA256SUMS'],cwd=release,check=True)
+    release=verified_release(a.release,a.sums_sha256);model=a.model.resolve(strict=True)
+    previous=verified_release(a.previous_release,a.previous_sums_sha256) if a.previous_release else release
     ctl('show-environment');command('systemd-run','--user','--version')
     name='qualify-'+secrets.token_hex(5);unit='inkleberry@'+name+'.service'
     timer='inkleberry-cleanup-'+name
@@ -103,6 +123,8 @@ def main():
                 release_sums_sha256=a.sums_sha256,
                 source=json.loads((release/'SERVING.json').read_text()),
                 reboot_executed=False,prefix_cache=a.prefix_cache,host_budget_mib=a.host_budget_mib)
+    report['releases']={label:dict(sums_sha256=sums(path),source=json.loads((path/'SERVING.json').read_text()))
+                        for label,path in [('previous',previous),('candidate',release)]}
     if any(x.exists() or x.is_symlink() for x in (base,env,keyfile,fragment)):
         raise RuntimeError('Isolation path conflict')
     with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
@@ -126,24 +148,28 @@ def main():
             from qualify_http import metrics
             if metrics(request(port,key,path='/metrics').decode())['ifn_serving_prefix_cache_enabled']!=1:
                 raise RuntimeError('Recovered service lost cache configuration')
-    def ready(previous=None):
+    def ready(expected,previous_pid=None):
         started=time.monotonic();end=started+330;saw_unready=False
         while time.monotonic()<end:
             v=state()
             available=True
             try:request(port,key)
             except (OSError,RuntimeError):available=False;saw_unready=True
-            if available and v['ActiveState']=='active' and v['MainPID']!='0' and v['MainPID']!=previous:
-                if previous and not saw_unready:raise RuntimeError('Missing HTTP readiness interruption')
-                return dict(v,http_unready_observed=saw_unready,recovery_seconds=time.monotonic()-started)
+            if available and v['ActiveState']=='active' and v['MainPID']!='0' and v['MainPID']!=previous_pid:
+                if previous_pid and not saw_unready:raise RuntimeError('Missing HTTP readiness interruption')
+                executable=Path('/proc')/v['MainPID']/'exe'
+                if executable.resolve(strict=True)!=(expected/'bin/inkleberry-serve').resolve(strict=True):
+                    raise RuntimeError('Running executable differs from selected release')
+                return dict(v,http_unready_observed=saw_unready,recovery_seconds=time.monotonic()-started,
+                            release_sums_sha256=sums(expected))
             time.sleep(.5)
         raise RuntimeError('Readiness timed out')
     try:
         (base/'releases').mkdir(parents=True);env.parent.mkdir(parents=True,exist_ok=True)
         fragment.parent.mkdir(parents=True,exist_ok=True)
         versions=[]
-        for label in ('a','b','broken'):
-            dest=base/'releases'/label;shutil.copytree(release,dest,symlinks=True);versions.append(dest)
+        for label,source in [('a',previous),('b',release),('broken',release)]:
+            dest=base/'releases'/label;shutil.copytree(source,dest,symlinks=True);versions.append(dest)
         first,second,broken=versions
         (broken/'lib/libinkleberry_backend.so.1').write_text('Intentional invalid provider for recovery drill\n')
         reseal(broken)
@@ -161,22 +187,22 @@ def main():
         command('systemd-run','--user','--quiet','--collect','--on-active=20min',
                 '--unit='+timer,shutil.which('systemctl'),'--user','stop',unit)
         timer_created=True
-        activate(first);v=ready();probe();events.append(dict(step='initial',**v))
+        activate(first);v=ready(first);probe();events.append(dict(step='initial',**v))
         old=v['MainPID'];ctl('kill','--kill-who=main','--signal=SIGKILL',unit)
-        v=ready(old);probe()
+        v=ready(first,old);probe()
         if int(v['NRestarts'])<1:raise RuntimeError('Crash did not use restart policy')
         events.append(dict(step='crash-restart',**v))
         old=v['MainPID'];activate(second,'0'*64,False)
         if state()['MainPID']!=old:raise RuntimeError('Bad checksum disturbed active worker')
         events.append(dict(step='bad-checksum-refused'))
-        activate(broken,success=False);v=ready();probe()
+        activate(broken,success=False);v=ready(first);probe()
         if (base/'current').resolve()!=first:raise RuntimeError('Failed activation did not roll back')
         events.append(dict(step='failed-start-rollback',**v))
-        activate(second);probe();events.append(dict(step='upgrade',**ready()))
-        activate(first);probe();events.append(dict(step='rollback',**ready()))
+        activate(second);probe();events.append(dict(step='upgrade',**ready(second)))
+        activate(first);probe();events.append(dict(step='rollback',**ready(first)))
         ctl('stop',unit)
         if state()['MainPID']!='0':raise RuntimeError('Clean stop left worker')
-        ctl('start',unit);v=ready();probe();events.append(dict(step='clean-stop-start',**v))
+        ctl('start',unit);v=ready(first);probe();events.append(dict(step='clean-stop-start',**v))
         report['passed']=True
     finally:
         # Unit name is unique and created by this invocation. Never stop another instance.
