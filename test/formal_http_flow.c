@@ -7,7 +7,7 @@
 
 typedef struct {
     uint64_t generation, progress;
-    bool live, begun, finishing, blocked, partial;
+    bool live, begun, finishing, blocked, partial, defer_abort;
     unsigned writes, aborts, finishes;
     char output[16384], refused[16384];
     size_t bytes, refused_bytes;
@@ -132,7 +132,8 @@ static ifn_transport_status ifn_flow_abort(ifn_transport *t, ifn_transport_id id
     ifn_flow_client *c = ifn_flow_lookup(t, id);
     c->aborts++;
     assert(c->aborts == 1);
-    ifn_flow_close(id.slot, 0); /* allowed synchronous closed reentry */
+    if (!c->defer_abort)
+        ifn_flow_close(id.slot, 0); /* allowed synchronous closed reentry */
     return IFN_TRANSPORT_OK;
 }
 
@@ -264,12 +265,14 @@ static void ifn_flow_stream(const ifn_flow_client *c, unsigned events) {
     assert(strstr(cursor, "data: [DONE]\n\n"));
 }
 
-static void ifn_flow_two_clients(bool partial) {
+static void ifn_flow_two_clients(unsigned failure) {
+    bool partial = failure != 0;
     ifn_serving_test t;
     ifn_flow_start(&t);
     ifn_transport *n = ifn_flow_network;
     n->clients[0].blocked = !partial;
     n->clients[0].partial = partial;
+    n->clients[0].defer_abort = failure == 2;
     ifn_flow_request(0);
     ifn_flow_request(1);
     assert(n->dispatches == 1);
@@ -288,6 +291,15 @@ static void ifn_flow_two_clients(bool partial) {
     assert(n->finished >= 1 && n->clients[0].finishes == 0);
     if (partial) {
         assert(n->clients[0].writes == 1 && n->clients[0].bytes == 3 && n->clients[0].aborts == 1);
+        if (failure == 2) {
+            assert(n->clients[0].live && n->finished == 1);
+            ifn_http_job *j = ifn_http_lookup(n->server, ifn_flow_id(0));
+            assert(j && j->finishing && !j->closed);
+            n->config.callbacks.writable(n->config.callbacks.context, ifn_flow_id(0));
+            assert(n->clients[0].writes == 1 && n->clients[0].aborts == 1);
+            ifn_flow_close(0, 0);
+        }
+
     } else {
         assert(n->clients[0].bytes == 0 && n->clients[0].refused_bytes);
         n->clients[0].blocked = false;
@@ -427,8 +439,9 @@ int main(int argc, char **argv) {
     }
     assert(argc == 1);
     ifn_flow_budget();
-    ifn_flow_two_clients(false);
-    ifn_flow_two_clients(true);
+    ifn_flow_two_clients(0);
+    ifn_flow_two_clients(1);
+    ifn_flow_two_clients(2);
     ifn_flow_disconnect(IFN_TEST_RUN, 0);
     ifn_flow_disconnect(IFN_TEST_CLOSE, 1);
     ifn_flow_reuse();

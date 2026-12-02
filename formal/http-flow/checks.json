@@ -38,5 +38,9 @@
   {
     "name": "witness-cleanup",
     "expect": "NoCleanupWitness"
+  },
+  {
+    "name": "witness-deferred",
+    "expect": "NoDeferredAbortWitness"
   }
 ]

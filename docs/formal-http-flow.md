@@ -28,7 +28,7 @@ replace existing tests or introduce a second server implementation.
 | Retire | Later pump detaches/cancels the core job; HTTP bookkeeping remains retained |
 | Cleanup / Reclaim | Core publishes done and retires; only a STALE core ID permits HTTP final observation and memory release |
 
-Loop callbacks serialize. Abort is allowed to deliver `closed` synchronously;
+Loop callbacks serialize. Abort may deliver `closed` synchronously or in a later loop callback;
 the coordinator's pump guard prevents recursive pumping. Writable callbacks are
 hints: even a stale writable ID may prompt bounded work for other valid jobs, but
 an old closed callback cannot close a recycled generation.
@@ -47,9 +47,10 @@ acceptance/drain, native cleanup and retirement separate. It checks:
 Positive runs cover one client/one frame, two clients/one frame, two clients/two
 frames, and a one-client error run. Three faulty variants must violate the exact
 named invariant: dropped BLOCKED frame, replay after partial failure, and release
-before cleanup. Three negated reachability witnesses establish block→unblock→
+before cleanup. Four negated reachability witnesses establish block→unblock→
 delivery, a healthy client progressing while another remains live and blocked,
-and retirement waiting for native cleanup. Parse errors, timeouts and unrelated
+retirement waiting for native cleanup, and a failed response waiting for a deferred
+abort-close callback. Parse errors, timeouts and unrelated
 violations never count as successful negative tests.
 
 A modeled visit handles one pending frame, abstracting a bounded real visit; it
@@ -89,6 +90,8 @@ through the injected transport vtable and a public fake inference provider:
    final marker occur correctly without duplication.
 2. A transport copies a three-byte prefix and fails. It receives one write and
    one abort, never a replay or successful finish; the other client still completes.
+   Both synchronous and deferred abort-close callbacks are exercised; repeated
+   writable/tick callbacks while awaiting closure cannot replay or reclaim it.
 3. A 32-event stream exceeds a single pump budget, yields, then resumes over bounded
    turns and emits every event in order plus exactly one final marker.
 4. Disconnect during a barrier-paused native run triggers cancellation. Duplicate
