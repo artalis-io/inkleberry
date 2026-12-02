@@ -118,3 +118,22 @@ projection-intervention-check: $(BUILD_DIR)/projection-intervention.o $(BUILD_DI
 	$(BUILD_DIR)/projection-override-test$(EXE)
 	$(PYTHON) test/projection_intervention.py
 check: projection-intervention-check
+
+# Diagnostic provider: public ABI/HTTP unchanged, private tap and native lifecycle only.
+$(BUILD_DIR)/projection-provider.o: test/projection_provider.c test/projection_override.h test/projection_operands.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(PIC_FLAGS) $(HIDDEN_FLAGS) $(BACKEND_DEFS),$<,$@)
+$(BUILD_DIR)/projection-runtime.o: src/engine/engine_runtime.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(PIC_FLAGS) $(HIDDEN_FLAGS) $(BACKEND_DEFS) -Difn_session_create=ifn_projection_base_create -Difn_session_destroy=ifn_projection_base_destroy,$<,$@)
+$(BUILD_DIR)/projection-forward.o: src/engine/engine_forward.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(PIC_FLAGS) $(HIDDEN_FLAGS) $(BACKEND_DEFS) -DIFN_TEST_NUMERICS,$<,$@)
+$(BUILD_DIR)/projection-prefill.o: src/engine/engine_prefill.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(PIC_FLAGS) $(HIDDEN_FLAGS) $(BACKEND_DEFS) -DIFN_TEST_NUMERICS,$<,$@)
+$(BUILD_DIR)/libinkleberry-projection.so.1: $(filter-out $(BUILD_DIR)/backend-engine_runtime.o $(BUILD_DIR)/backend-engine_forward.o $(BUILD_DIR)/backend-engine_prefill.o,$(BACKEND_OBJ)) $(BUILD_DIR)/projection-provider.o $(BUILD_DIR)/projection-runtime.o $(BUILD_DIR)/projection-forward.o $(BUILD_DIR)/projection-prefill.o $(BACKEND_CUDA) $(PROVIDER_HOST) src/infer/infer.exports
+	$(call ifn_shared,$(CXX),,$(filter %.o,$^),$(PROVIDER_FLAGS) $(CUDA_LIBS) $(LDFLAGS),$@)
+check: $(BUILD_DIR)/projection-provider.o $(BUILD_DIR)/projection-runtime.o $(BUILD_DIR)/projection-forward.o $(BUILD_DIR)/projection-prefill.o
+$(BUILD_DIR)/projection-provider-test$(EXE): test/projection_provider_lifecycle.c test/projection_provider.c test/projection_operands.h test/projection_override.h $(HOST_STATIC) $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$< $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+.PHONY: selective-qualification-check
+selective-qualification-check: $(BUILD_DIR)/projection-provider-test$(EXE)
+	$(PYTHON) test/selective_qualification.py $(BUILD_DIR)/projection-provider-test$(EXE)
+check: selective-qualification-check

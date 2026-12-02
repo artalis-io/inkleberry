@@ -914,7 +914,16 @@
     "test/projection_override.c",
     "test/projection_intervention.py",
     "tools/qualify_projection_intervention.py",
-    "docs/projection-intervention.md"
+    "docs/projection-intervention.md",
+    "test/projection_operands.h",
+    "test/projection_provider.c",
+    "test/projection_provider_lifecycle.c",
+    "test/selective_qualification.py",
+    "tools/selective_cases.py",
+    "tools/qualify_selective_http.py",
+    "docs/selective-heldout.md",
+    "docs/validation/selective-heldout-pi-2026-12-02.json",
+    "docs/validation/selective-heldout-pi-2026-12-02.md"
   ],
   "public_headers": [
     "include/ifn.h",
