@@ -1,0 +1,159 @@
+{
+  "date": "2026-12-02",
+  "scope": "Eighth lifecycle: provider facade prefix scope isolation and invalidation",
+  "base_revision": "58656ef67b03461629bc13e533d118304ec78b96",
+  "production_changed": false,
+  "keel_changed": false,
+  "numerical_changes": false,
+  "proofs": {
+    "passed": true,
+    "lean_version": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+    "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "driver_sha256": "4446e691663077c5e7ebafa74573e56ef18a8806d020728cfb291101f0bf9b90",
+    "runner_sha256": "683b6b635e4e623e78d16cdac5ae938771e0078ce19a2db61ae76e2bb88ae35d",
+    "source_mapping": {
+      "scope": "Provider facade cache-scope comparison, clear/enable, post-cancellation/error invalidation; serving verified-principal boundary. Native algorithms are external assumptions.",
+      "files": {
+        "src/infer/infer_request.c": "c8be84992a89c4d08856927837e5a7a233e94ab019a94ce97a3f5b15c2769cde",
+        "src/infer/infer_session.c": "f4575ee375c96acfeb91e977a431b67f555b82eb8498d62bf4b20d38b830d0f2",
+        "src/infer/infer_internal.h": "d156c4274cb3a9a7367f8a7a2afb380ea54ee886df38e06dcd78d87798e1aceb",
+        "src/serving/core.c": "6e66000cddac87e468074e2956cb442ae6dd3107ca4bb269fee6757e1f905392",
+        "include/ifn_infer.h": "850fdcf643b761b404feca6159d64062f8319b2bcf9ec6717da2b6a6b221096a",
+        "docs/inference-abi.md": "c2570b5a661a8a726c167a3f751299045c64110ac4e9b111f338ffc9a1aa4f7e",
+        "docs/http-prefix-cache.md": "3f72f7938aae317948dca98d6a1398f58da70c9a88984adb16fb3a3f1b94b6d3"
+      }
+    },
+    "inputs": {
+      "MC_Witness_Cancel.cfg": "67ad764feeff267398ae15d731dc4a0af739eae62918f1c568b42555f3253dfd",
+      "MC_Buggy_Reset.cfg": "b92add427f326254000c857f1337282fe6854dead0c49c3d76939dce4f0a2a90",
+      "MC_Witness_Reuse.cfg": "effec32dc9684024824975ee0d48f69a3b7d8bdbceaa38ea810c746360b33fb4",
+      "three.cfg": "8a7feffded70ed9350bca6c9f9a093ba7fcda2df991f2248ab9782cabdb96fa5",
+      "MC_Buggy_Scope.cfg": "7533e8e770d42ec23a8f5e12bc89a5ee24ba27d3e727418c6f77e35d6eacd226",
+      "MC_Buggy_Lease.cfg": "d8afb3cb654e7bd432b5bef383b73f841600bb38e10281465a417ee0fa3e2ed9",
+      "Prefix.lean": "69a98cc01a4c8d770d1946873a03b3d42624de51b4394edab53169ab0d006cd0",
+      "failure-4.cfg": "d76124dec67b2278860b3a1b64df1128105e730b7a9702bffb91f4f78d195c56",
+      "checks.json": "9086805d2eb4d67fbb3a3a9801773091c1c6cbc771f56f664e651294320adf13",
+      "failure-2.cfg": "7471a22c3fb59063fc35fb76f13fb188d3eb6553344ef766c402c0418e532290",
+      "failure-3.cfg": "43611ffb4ffce8772a0196847f1643dd9975f4db07debb9e86c64f5d630127a6",
+      "failure-1.cfg": "07f872dd3a54aacaa8b3872cfef064e681574e76d35349a0979b47a87301c126",
+      "failure-0.cfg": "e39b3d2a2cc9ac0027288a8820b4d75d263d89bada538b1afb4057187e92145d",
+      "PrefixData.lean": "16693cb6ee6571f0a6c0df2611dc5361729e747ab90be58c4057f7254e17691f",
+      "MC_Witness_Poison.cfg": "410fb9ac3cbc96be6c93116deceec5efb28bee0a280c5e11ece65c9f10373884",
+      "source-map.json": "06fb619e478fe2d25d3426d44b35a655b75f6859d5dfe5633455f415ae259af8",
+      "Prefix.tla": "3080617cd0f15e62bb52e5f91581a1944c15a8bff56e4376a47a704922e89584"
+    },
+    "checks": [
+      {
+        "name": "Lean",
+        "theorems": 5,
+        "axioms": []
+      },
+      {
+        "name": "Lean missing row",
+        "rejected": true
+      },
+      {
+        "name": "failure-0",
+        "expected": "ok",
+        "seconds": 1.47431820910424,
+        "distinct_states": 236
+      },
+      {
+        "name": "failure-1",
+        "expected": "ok",
+        "seconds": 1.0592507915571332,
+        "distinct_states": 122
+      },
+      {
+        "name": "failure-2",
+        "expected": "ok",
+        "seconds": 1.0466033751145005,
+        "distinct_states": 136
+      },
+      {
+        "name": "failure-3",
+        "expected": "ok",
+        "seconds": 1.0779767083004117,
+        "distinct_states": 178
+      },
+      {
+        "name": "failure-4",
+        "expected": "ok",
+        "seconds": 1.0232989573851228,
+        "distinct_states": 224
+      },
+      {
+        "name": "three",
+        "expected": "ok",
+        "seconds": 1.0687632914632559,
+        "distinct_states": 500
+      },
+      {
+        "name": "MC_Buggy_Scope",
+        "expected": "NoCrossScope",
+        "seconds": 0.8062014589086175,
+        "distinct_states": 188
+      },
+      {
+        "name": "MC_Buggy_Reset",
+        "expected": "PoisonedFenced",
+        "seconds": 0.8523687506094575,
+        "distinct_states": 45
+      },
+      {
+        "name": "MC_Buggy_Lease",
+        "expected": "NoConcurrentClear",
+        "seconds": 0.8802323332056403,
+        "distinct_states": 8
+      },
+      {
+        "name": "MC_Witness_Reuse",
+        "expected": "SeenReuse",
+        "seconds": 0.9109754581004381,
+        "distinct_states": 122
+      },
+      {
+        "name": "MC_Witness_Poison",
+        "expected": "SeenPoison",
+        "seconds": 0.8637469578534365,
+        "distinct_states": 33
+      },
+      {
+        "name": "MC_Witness_Cancel",
+        "expected": "SeenCancel",
+        "seconds": 0.9118607910349965,
+        "distinct_states": 6
+      }
+    ]
+  },
+  "implementation": {
+    "guard_cases": 48,
+    "public_scenario_groups": 6,
+    "compiled_mutants": [
+      "DisableBeforeChange",
+      "FailureDisposition",
+      "ScopePublication"
+    ],
+    "native_changes": "none; default-off mock fault controls only"
+  },
+  "limits": [
+    "Native disable/reset semantics are boundary assumptions, not a kernel proof.",
+    "Verified principal assignment and non-reassignment are serving caller obligations.",
+    "One live session/worker; handle close lifetime verified separately.",
+    "Returning native calls and fair worker steps for progress.",
+    "Self-review, not independent review.",
+    "Three Linux-only package tests skipped locally on macOS; CI runs on Linux.",
+    "GPU tests not rerun: native algorithms unchanged."
+  ],
+  "raw_evidence_directory": "/Users/mark/artalis.io/data/ifn-formal-prefix-2026-12-02",
+  "commands": [
+    "make -j4 check install-check install-contract-check",
+    "make lint CLANG_FORMAT=<clang-format-18>",
+    "make -j4 serving-http-sanitize SAN_CC=<clang>",
+    "make -j4 serving-http-thread-sanitize SAN_CC=<clang>",
+    "IFN_LEAN=<pinned-lean> IFN_JAVA=<java> IFN_TLA_JAR=<pinned-jar> IFN_FORMAL_OUTPUT=<new-directory> make formal-prefix-check",
+    "make release-check",
+    "make reference-free-check",
+    "make formal-prefix-data-check"
+  ]
+}
