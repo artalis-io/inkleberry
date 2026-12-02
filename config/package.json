@@ -923,7 +923,9 @@
     "tools/qualify_selective_http.py",
     "docs/selective-heldout.md",
     "docs/validation/selective-heldout-pi-2026-12-02.json",
-    "docs/validation/selective-heldout-pi-2026-12-02.md"
+    "docs/validation/selective-heldout-pi-2026-12-02.md",
+    "docs/validation/pi-recovery-boundary-2026-12-02.md",
+    "docs/validation/pi-recovery-boundary-2026-12-02.json"
   ],
   "public_headers": [
     "include/ifn.h",

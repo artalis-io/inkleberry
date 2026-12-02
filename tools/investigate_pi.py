@@ -18,6 +18,16 @@ def wire(body):
     return json.dumps(body,ensure_ascii=False,separators=(',',':')).encode()
 
 
+def captured_recovery(corpus, indices):
+    """Select exact captured bodies, without changing history or output budgets."""
+    bodies = [json.loads(line) for line in
+              (corpus/'failure-recovery'/'requests.jsonl').read_text().splitlines()]
+    if (not indices or len(set(indices)) != len(indices) or
+            any(type(i) is not int or i < 0 or i >= len(bodies) for i in indices)):
+        raise ValueError('Recovery turn indices must be unique and in range')
+    return [('recovery-turn-'+str(i), copy.deepcopy(bodies[i])) for i in indices]
+
+
 def variants(corpus, cold=False, tail=False):
     def last(name):
         return json.loads((corpus/name/'requests.jsonl').read_text().splitlines()[-1])
@@ -106,6 +116,8 @@ def main():
     p.add_argument('--key-file',type=Path,required=True)
     p.add_argument('--output',type=Path,required=True)
     mode=p.add_mutually_exclusive_group()
+    mode.add_argument('--recovery-turn',type=int,action='append',
+        help='Replay this zero-based recovery request unchanged; repeat to select multiple turns')
     mode.add_argument('--cold-controls',action='store_true')
     mode.add_argument('--tail-controls',action='store_true')
     mode.add_argument('--follow-read-controls',action='store_true')
@@ -132,9 +144,9 @@ def main():
         except (OSError,http.client.HTTPException,RuntimeError):pass
         if time.monotonic()>deadline:raise RuntimeError('Isolated server not ready/idle')
         time.sleep(.2)
-    report=dict(format_version=1,kind='pi-failure-investigation',cold_controls=a.cold_controls,tail_controls=a.tail_controls,counterfactual_read_replay=a.follow_read_controls,tools_executed=False,
+    report=dict(format_version=1,kind='pi-failure-investigation',cold_controls=a.cold_controls,tail_controls=a.tail_controls,counterfactual_read_replay=a.follow_read_controls,tools_executed=False,captured_recovery_turns=a.recovery_turn,
                 source_client_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),rows=[])
-    plan=variants(a.corpus,a.cold_controls,a.tail_controls)
+    plan=captured_recovery(a.corpus,a.recovery_turn) if a.recovery_turn is not None else variants(a.corpus,a.cold_controls,a.tail_controls)
     if a.follow_read_controls:plan=[next(pair for pair in plan if pair[0]=='recovery-captured-2048')]
     try:
         for name,body in plan:
