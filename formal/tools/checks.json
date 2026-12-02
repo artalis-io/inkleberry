@@ -1,0 +1,133 @@
+[
+  {
+    "name": "tool",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "tool-no-history",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "tool-capacity",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "tool-invalid",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "tool-header-cut",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "tool-body-cut",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "tool-limit",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "text",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "text-limit",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "text-header-cut",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "MC_Buggy_Push",
+    "expect": "PushGate",
+    "events": [
+      "CallValidated",
+      "PendingPushRejected"
+    ]
+  },
+  {
+    "name": "MC_Buggy_Finish",
+    "expect": "FinishGate",
+    "events": [
+      "CallValidated",
+      "PendingFinishRejected"
+    ]
+  },
+  {
+    "name": "MC_Buggy_Drop",
+    "expect": "Ordered",
+    "events": [
+      "FragmentDrained",
+      "FragmentDrained"
+    ]
+  },
+  {
+    "name": "MC_Buggy_Final",
+    "expect": "FinalDrained",
+    "events": [
+      "LimitTextFinished",
+      "FinalDelivered"
+    ]
+  },
+  {
+    "name": "MC_Buggy_ID",
+    "expect": "IDs",
+    "events": [
+      "CallValidated",
+      "FragmentDrained"
+    ]
+  },
+  {
+    "name": "MC_Witness_Tool",
+    "expect": "SeenTool",
+    "events": [
+      "FinishAccepted",
+      "FinalDelivered"
+    ]
+  },
+  {
+    "name": "MC_Witness_Reject",
+    "expect": "SeenReject",
+    "events": [
+      "BodyOpened",
+      "IncompleteRejected"
+    ]
+  },
+  {
+    "name": "MC_Witness_Limit",
+    "expect": "SeenLimitDrain",
+    "events": [
+      "LimitTextFinished",
+      "FragmentDrained",
+      "FinalDelivered"
+    ]
+  },
+  {
+    "name": "MC_Witness_Collision",
+    "expect": "SeenCollision",
+    "events": [
+      "CallValidated",
+      "FragmentDrained"
+    ]
+  },
+  {
+    "name": "MC_Witness_Pending",
+    "expect": "SeenPending",
+    "events": [
+      "PendingPushRejected",
+      "PendingFinishRejected"
+    ]
+  }
+]

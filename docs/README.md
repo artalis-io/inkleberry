@@ -66,3 +66,5 @@ owned materialization, provider handoff and cleanup-gated retirement.
 [Streaming lifecycle](formal-stream.md) verifies finish/reset, callback reentry, sticky errors and selected Unicode/stop partitions.
 
 [Artifact extents](formal-extents.md) verifies checked arithmetic, parser admission, bounded spans and failure cleanup.
+
+[Tool framing](formal-tools.md) verifies adapter guards, finalization, fragments and conversation-safe call IDs.

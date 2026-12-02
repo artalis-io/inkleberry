@@ -90,7 +90,7 @@ frozen cohort is regression evidence rather than a fresh held-out claim.
 
 | Gate | Current evidence / requirement |
 | --- | --- |
-| Host protocol verification | Fourteen source-pinned TLA+/Lean scopes with actual-C regressions and negative variants. Bounds and assumptions remain explicit; this is separate from native GPU qualification. [Coverage](formal-verification.md) |
+| Host protocol verification | Fifteen source-pinned TLA+/Lean scopes with actual-C regressions and negative variants. Bounds and assumptions remain explicit; this is separate from native GPU qualification. [Coverage](formal-verification.md) |
 | Source/artifact identity | Allowlisted, checksummed, extracted packages and installed consumers exist; manifests are not signatures. Match exact candidate/model/toolchain identity. [Contract](releases.md) |
 | Package recovery | RTX cache-enabled packaged SIGKILL/restart, readiness outage, activation and rollback passed (53.95 s crash recovery). [Receipt](validation/serving-endurance-2026-12-01.md) |
 | Eight-hour mixed HTTP/cache test | **Passed (scoped):** 28,806.74 s, 34,940 ordinary checks, 8,735 intentional cancellations; fresh independent regrade passed. RSS growth 0.527 MiB; GPU memory flat. Temporary latency drift recovered; pinned source only. [Receipt](validation/serving-endurance-2026-12-01.md) |

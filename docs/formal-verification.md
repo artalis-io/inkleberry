@@ -1,6 +1,6 @@
 # Formal verification coverage
 
-Reviewed 2 December 2026. Fourteen host protocols have source-pinned TLA+/Lean
+Reviewed 2 December 2026. Fifteen host protocols have source-pinned TLA+/Lean
 verification, actual-C regressions and executed negative variants. Each guide
 records exact bounds, fairness/ownership assumptions and its dated receipt.
 This index describes those scopes; it does not extend an old GPU result to a
@@ -21,6 +21,7 @@ new build or claim a whole-program/compiler proof.
 | SPSC output ring | Complete payload publication, safe reclamation, FIFO and counter fence | [Ring](formal-ring.md) |
 | Allocator budgets | Header-inclusive CAS reservation, exact rollback and retained free charge | [Budgets](formal-budget.md) |
 | Streaming filter | Terminal/reset state, callback ownership and selected buffered-byte partitions | [Streaming](formal-stream.md) |
+| Tool framing | Pending-output guards, finish/drain ordering, fragments and call IDs | [Tool framing](formal-tools.md) |
 | Artifact extents | Checked arithmetic, validated spans and admission/cleanup ownership | [Artifact extents](formal-extents.md) |
 
 ## What the checks establish
