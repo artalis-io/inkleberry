@@ -1,0 +1,12 @@
+{
+  "scope": "Owned deferred preparation, guarded real-provider request creation/publication, malformed results, cleanup and input copying. Existing lifecycle protocols supply cancellation/handle/native assumptions.",
+  "files": {
+    "src/serving/core.c": "6e66000cddac87e468074e2956cb442ae6dd3107ca4bb269fee6757e1f905392",
+    "src/infer/infer_request.c": "c8be84992a89c4d08856927837e5a7a233e94ab019a94ce97a3f5b15c2769cde",
+    "src/infer/infer_internal.h": "d156c4274cb3a9a7367f8a7a2afb380ea54ee886df38e06dcd78d87798e1aceb",
+    "include/serving/ifn_serving.h": "050a442b930c9ed7cb959004a03d0a8173b18c6eef741c19722380c5561b3fd9",
+    "include/ifn_infer.h": "850fdcf643b761b404feca6159d64062f8319b2bcf9ec6717da2b6a6b221096a",
+    "docs/serving-lifecycle.md": "2b0004878edb27bc505d2b331f1058523d2f1b3bb9e2cb5df140bedc47e7f5ce",
+    "docs/inference-abi.md": "c2570b5a661a8a726c167a3f751299045c64110ac4e9b111f338ffc9a1aa4f7e"
+  }
+}

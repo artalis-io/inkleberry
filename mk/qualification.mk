@@ -276,3 +276,18 @@ formal-handles-check: formal-handles-data-check
 check: formal-handles-data-check
 serving-http-check: formal-handles-data-check
 endif
+
+# Tenth lifecycle: deferred preparation through the real public provider facade.
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-preparation$(EXE): test/formal_preparation.c test/formal_infer_fixture.h test/infer_mock.c src/serving/core.c $(INFER_STATIC) $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/formal_preparation.c test/infer_mock.c $(INFER_STATIC) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-preparation-data-check formal-preparation-check
+formal-preparation-data-check: $(BUILD_DIR)/formal-preparation$(EXE)
+	$(PYTHON) tools/formal/preparation.py --driver $(BUILD_DIR)/formal-preparation$(EXE)
+	$(BUILD_DIR)/formal-preparation$(EXE)
+	$(PYTHON) test/formal_preparation.py --cc "$(CC)" --host "$(HOST_STATIC)" --infer "$(INFER_STATIC)" --flags "$(CFLAGS) $(LDFLAGS)"
+formal-preparation-check: formal-preparation-data-check
+	$(PYTHON) tools/formal/preparation.py --driver $(BUILD_DIR)/formal-preparation$(EXE) --proofs
+check: formal-preparation-data-check
+serving-http-check: formal-preparation-data-check
+endif
