@@ -95,5 +95,5 @@ export function verifyReplay(previous,current) {
 export function failureSignals(result) {
   const text=(result?.content||[]).filter(p=>p.type==='text').map(p=>p.text).join('\n');
   return {missing_script:/Missing script:[^\n]*verify/i.test(text),
-    failed_tests:/\bnot ok \d|^# fail [1-9]/m.test(text)};
+    failed_tests:/\bnot ok \d|^(?:#|ℹ) fail [1-9]\d*\s*$/m.test(text)};
 }

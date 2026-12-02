@@ -93,3 +93,12 @@ test('same loop after correction fails immediately; failure results are not succ
  const e=new Budget();for(let i=0;i<2;i++) e.result('bash',{}, {isError:true},'v1');
  assert.throws(()=>e.result('bash',{}, {isError:true},'v1'),/tool-loop/);
 });
+
+test('Node spec reporter failures survive a zero-exit pipe without false success',()=>{
+ for(const prefix of ['#','ℹ']) {
+  const failed=failureSignals({content:[{type:'text',text:`${prefix} tests 1\n${prefix} pass 0\n${prefix} fail 1\n`}]});
+  assert.equal(failed.failed_tests,true);
+  assert.equal(failureSignals({content:[{type:'text',text:`${prefix} fail 0\n`}]}).failed_tests,false);
+ }
+ assert.equal(failureSignals({content:[{type:'text',text:'a message about fail 1 is not a test summary'}]}).failed_tests,false);
+});
