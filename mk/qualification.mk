@@ -158,7 +158,7 @@ $(BUILD_DIR)/formal-retirement$(EXE): test/formal_retirement.c test/serving_prov
 .PHONY: formal-retirement-data-check formal-retirement-check
 formal-retirement-data-check: $(BUILD_DIR)/formal-retirement$(EXE)
 	$(PYTHON) tools/formal/retirement.py --driver $(BUILD_DIR)/formal-retirement$(EXE)
-	$(PYTHON) test/formal_retirement.py --cc "$(CC)"
+	$(PYTHON) test/formal_retirement.py --cc "$(CC)" --flags "$(CFLAGS) $(LDFLAGS)"
 formal-retirement-check: formal-retirement-data-check serving-check
 	$(PYTHON) tools/formal/retirement.py --driver $(BUILD_DIR)/formal-retirement$(EXE) --proofs
 check: formal-retirement-data-check
@@ -172,7 +172,7 @@ $(BUILD_DIR)/formal-notify$(EXE): test/formal_notify.c test/serving_provider.h s
 formal-notify-data-check: $(BUILD_DIR)/formal-notify$(EXE)
 	$(PYTHON) tools/formal/notification.py --driver $(BUILD_DIR)/formal-notify$(EXE)
 	$(BUILD_DIR)/formal-notify$(EXE)
-	$(PYTHON) test/formal_notification.py --cc "$(CC)"
+	$(PYTHON) test/formal_notification.py --cc "$(CC)" --flags "$(CFLAGS) $(LDFLAGS)"
 formal-notify-check: formal-notify-data-check
 	$(PYTHON) tools/formal/notification.py --driver $(BUILD_DIR)/formal-notify$(EXE) --proofs
 # Exercise the exact acknowledgement seam under both supported sanitizer modes.
@@ -379,4 +379,12 @@ formal-deadlines-check: formal-deadlines-data-check
 	$(PYTHON) tools/formal/deadlines.py --driver $(BUILD_DIR)/formal-deadlines$(EXE) --proofs
 check: formal-deadlines-data-check
 serving-http-check: formal-deadlines-data-check
+endif
+
+ifneq ($(IFN_WINDOWS),1)
+.PHONY: formal-tooling-check
+formal-tooling-check:
+	$(PYTHON) test/formal_tooling.py --cc "$(CC)" --flags "$(CFLAGS) $(LDFLAGS)"
+check: formal-tooling-check
+serving-http-check: formal-tooling-check
 endif

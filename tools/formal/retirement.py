@@ -145,7 +145,7 @@ def main():
     parser.add_argument('--driver', type=Path, required=True)
     parser.add_argument('--generate', action='store_true')
     parser.add_argument('--proofs', action='store_true')
-    parser.add_argument('--output', default=os.environ.get('IFN_FORMAL_OUTPUT', '.build/formal-retirement'))
+    parser.add_argument('--output', default=os.environ.get('IFN_FORMAL_OUTPUT', '.build/formal-retirement-proof'))
     args = parser.parse_args()
     source_check()
     for name, text in generated(args.driver.resolve()).items():

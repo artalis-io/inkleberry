@@ -2,8 +2,9 @@
 
 Reviewed **2 December 2026**, source `1354ea07695e098a856e7b7fc309e7d281339c26`.
 The planned sixteen-scope pass is complete. No new model or runtime change is
-recommended by this review. Three maintenance findings remain below; the most
-valuable is making the existing formal CI status branch-required.
+recommended by this review. The three historical maintenance findings below
+were subsequently [resolved](formal-maintenance.md): formal CI is now required,
+legacy mutant flags are forwarded, and default proof paths are disjoint.
 
 ## Evidence and classification
 

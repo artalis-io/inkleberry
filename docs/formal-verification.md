@@ -53,9 +53,9 @@ subsequent source-layout changes are later than the measured endurance source.
 
 The planned pass and [coverage closeout](formal-closeout.md) are complete. The
 closeout maps proof/test/assumption boundaries and records CI timings and three
-maintenance findings. In particular, the formal job runs but its `cancellation`
-status is not currently required by branch protection; the merge workflow has
-checked it manually. No settings change was made during the review.
+historical maintenance findings, now [resolved](formal-maintenance.md). The
+existing `cancellation` status is required by branch protection alongside the
+original five checks; strict checking and administrator enforcement remain enabled.
 
 No new model is scheduled automatically. Further work should start with a concrete
 risk or a changed owning boundary. Preserve fuzz, sanitizer, real-device and
