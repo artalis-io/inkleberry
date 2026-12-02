@@ -138,6 +138,188 @@ selective-qualification-check: $(BUILD_DIR)/projection-provider-test$(EXE)
 	$(PYTHON) test/selective_qualification.py $(BUILD_DIR)/projection-provider-test$(EXE)
 check: selective-qualification-check
 
+# First formal lifecycle: request-local cancellation versus the completion seal.
+$(BUILD_DIR)/formal-cancel$(EXE): test/formal_cancel.c test/infer_mock.c src/infer/infer_request.c $(INFER_STATIC) $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/formal_cancel.c test/infer_mock.c $(INFER_STATIC) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+$(BUILD_DIR)/formal-cancel-buggy$(EXE): test/formal_cancel.c test/infer_mock.c src/infer/infer_request.c $(INFER_STATIC) $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -DIFN_TEST_BUGGY_CANCEL,test/formal_cancel.c test/infer_mock.c $(INFER_STATIC) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-cancel-data-check formal-cancel-check
+formal-cancel-data-check: $(BUILD_DIR)/formal-cancel$(EXE) $(BUILD_DIR)/formal-cancel-buggy$(EXE)
+	$(PYTHON) tools/formal/cancellation.py --driver $(BUILD_DIR)/formal-cancel$(EXE) --buggy $(BUILD_DIR)/formal-cancel-buggy$(EXE) --check
+	$(PYTHON) test/formal_cancellation.py
+formal-cancel-check: formal-cancel-data-check
+	$(PYTHON) tools/formal/cancellation.py --driver $(BUILD_DIR)/formal-cancel$(EXE) --proofs
+check: formal-cancel-data-check
+
+ifneq ($(IFN_WINDOWS),1)
+# Second formal lifecycle: serving retirement after cleanup, then generation reuse.
+$(BUILD_DIR)/formal-retirement$(EXE): test/formal_retirement.c test/serving_provider.h src/serving/core.c $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/formal_retirement.c,$(THREAD_LIBS) $(LDFLAGS),$@)
+.PHONY: formal-retirement-data-check formal-retirement-check
+formal-retirement-data-check: $(BUILD_DIR)/formal-retirement$(EXE)
+	$(PYTHON) tools/formal/retirement.py --driver $(BUILD_DIR)/formal-retirement$(EXE)
+	$(PYTHON) test/formal_retirement.py --cc "$(CC)"
+formal-retirement-check: formal-retirement-data-check serving-check
+	$(PYTHON) tools/formal/retirement.py --driver $(BUILD_DIR)/formal-retirement$(EXE) --proofs
+check: formal-retirement-data-check
+endif
+
+# Third formal lifecycle: coalesced notifications and clear/acquire/recheck.
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-notify$(EXE): test/formal_notify.c test/serving_provider.h src/serving/core.c $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/formal_notify.c,$(THREAD_LIBS) $(LDFLAGS),$@)
+.PHONY: formal-notify-data-check formal-notify-check
+formal-notify-data-check: $(BUILD_DIR)/formal-notify$(EXE)
+	$(PYTHON) tools/formal/notification.py --driver $(BUILD_DIR)/formal-notify$(EXE)
+	$(BUILD_DIR)/formal-notify$(EXE)
+	$(PYTHON) test/formal_notification.py --cc "$(CC)"
+formal-notify-check: formal-notify-data-check
+	$(PYTHON) tools/formal/notification.py --driver $(BUILD_DIR)/formal-notify$(EXE) --proofs
+# Exercise the exact acknowledgement seam under both supported sanitizer modes.
+.PHONY: formal-notify-sanitize formal-notify-thread-sanitize
+formal-notify-sanitize: | $(BUILD_DIR)
+	$(SAN_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Iinclude -fsanitize=address,undefined -fno-sanitize-recover=all test/formal_notify.c -pthread -o $(BUILD_DIR)/formal-notify-asan
+	$(BUILD_DIR)/formal-notify-asan
+formal-notify-thread-sanitize: | $(BUILD_DIR)
+	$(SAN_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Iinclude -fsanitize=thread test/formal_notify.c -pthread -o $(BUILD_DIR)/formal-notify-tsan
+	$(BUILD_DIR)/formal-notify-tsan
+serving-sanitize: formal-notify-sanitize
+serving-thread-sanitize: formal-notify-thread-sanitize
+check: formal-notify-data-check
+endif
+
+# Fourth formal lifecycle: HTTP backpressure/write disposition and disconnect.
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-http-flow$(EXE): test/formal_http_flow.c test/serving_provider.h src/serving/http/server.c $(BUILD_DIR)/serving-yyjson.o $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude -Ivendor/yyjson,test/formal_http_flow.c $(BUILD_DIR)/serving-yyjson.o $(BUILD_DIR)/libinkleberry-serving.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-http-data-check formal-http-check
+formal-http-data-check: $(BUILD_DIR)/formal-http-flow$(EXE)
+	$(PYTHON) tools/formal/http_flow.py --driver $(BUILD_DIR)/formal-http-flow$(EXE)
+	$(BUILD_DIR)/formal-http-flow$(EXE)
+	$(PYTHON) test/formal_http_flow.py --cc "$(CC)" --build $(BUILD_DIR) --flags "$(CFLAGS) $(LDFLAGS)"
+formal-http-check: formal-http-data-check
+	$(PYTHON) tools/formal/http_flow.py --driver $(BUILD_DIR)/formal-http-flow$(EXE) --proofs
+check: formal-http-data-check
+serving-http-check: formal-http-data-check
+endif
+
+# Fifth formal lifecycle: shutdown, join and teardown ownership.
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-shutdown$(EXE): test/formal_shutdown.c test/formal_http_flow.c test/serving_provider.h src/serving/http/server.c src/serving/core.c $(BUILD_DIR)/serving-yyjson.o $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude -Ivendor/yyjson,test/formal_shutdown.c $(BUILD_DIR)/serving-yyjson.o,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-shutdown-data-check formal-shutdown-check
+formal-shutdown-data-check: $(BUILD_DIR)/formal-shutdown$(EXE)
+	$(PYTHON) tools/formal/shutdown.py --driver $(BUILD_DIR)/formal-shutdown$(EXE)
+	$(BUILD_DIR)/formal-shutdown$(EXE)
+	$(PYTHON) test/formal_shutdown.py --cc "$(CC)" --build $(BUILD_DIR) --flags "$(CFLAGS) $(LDFLAGS)"
+formal-shutdown-check: formal-shutdown-data-check
+	$(PYTHON) tools/formal/shutdown.py --driver $(BUILD_DIR)/formal-shutdown$(EXE) --proofs
+check: formal-shutdown-data-check
+serving-http-check: formal-shutdown-data-check
+endif
+
+# Sixth lifecycle: actual composition-root startup and fail-closed ownership.
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-startup$(EXE): test/formal_startup.c test/formal_http_flow.c test/serving_provider.h apps/serve/serve.c apps/serve/serve_options.c apps/serve/serve_options.h apps/serve/serve_log.c apps/serve/serve_log.h $(BUILD_DIR)/serving-yyjson.o $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC)
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude -Ivendor/yyjson,test/formal_startup.c apps/serve/serve_options.c apps/serve/serve_log.c $(BUILD_DIR)/serving-yyjson.o $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS) $(if $(filter Linux,$(shell uname -s)),-ldl,),$@)
+.PHONY: formal-startup-data-check formal-startup-check
+formal-startup-data-check: $(BUILD_DIR)/formal-startup$(EXE)
+	$(PYTHON) tools/formal/startup.py --driver $(BUILD_DIR)/formal-startup$(EXE)
+	$(PYTHON) test/formal_startup.py --cc "$(CC)" --build $(BUILD_DIR) --host "$(HOST_STATIC)" --flags "$(CFLAGS) $(LDFLAGS)"
+formal-startup-check: formal-startup-data-check
+	$(PYTHON) tools/formal/startup.py --driver $(BUILD_DIR)/formal-startup$(EXE) --proofs
+check: formal-startup-data-check
+serving-http-check: formal-startup-data-check
+endif
+
+# Seventh lifecycle: queue admission, cancellation/expiry and worker handoff.
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-admission$(EXE): test/formal_admission.c test/serving_provider.h src/serving/core.c $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/formal_admission.c,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-admission-data-check formal-admission-check
+formal-admission-data-check: $(BUILD_DIR)/formal-admission$(EXE)
+	$(PYTHON) tools/formal/admission.py --driver $(BUILD_DIR)/formal-admission$(EXE)
+	$(BUILD_DIR)/formal-admission$(EXE)
+	$(PYTHON) test/formal_admission.py --cc "$(CC)" --flags "$(CFLAGS) $(LDFLAGS)"
+formal-admission-check: formal-admission-data-check
+	$(PYTHON) tools/formal/admission.py --driver $(BUILD_DIR)/formal-admission$(EXE) --proofs
+check: formal-admission-data-check
+serving-http-check: formal-admission-data-check
+endif
+
+# Eighth lifecycle: provider prefix scope isolation and invalidation.
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-prefix$(EXE): test/formal_prefix.c test/infer_mock.c src/infer/infer_request.c $(INFER_STATIC) $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/formal_prefix.c test/infer_mock.c $(INFER_STATIC) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-prefix-data-check formal-prefix-check
+formal-prefix-data-check: $(BUILD_DIR)/formal-prefix$(EXE)
+	$(PYTHON) tools/formal/prefix.py --driver $(BUILD_DIR)/formal-prefix$(EXE)
+	$(BUILD_DIR)/formal-prefix$(EXE)
+	$(PYTHON) test/formal_prefix.py --cc "$(CC)" --host "$(HOST_STATIC)" --infer "$(INFER_STATIC)" --flags "$(CFLAGS) $(LDFLAGS)"
+formal-prefix-check: formal-prefix-data-check
+	$(PYTHON) tools/formal/prefix.py --driver $(BUILD_DIR)/formal-prefix$(EXE) --proofs
+check: formal-prefix-data-check
+serving-http-check: formal-prefix-data-check
+endif
+
+# Ninth lifecycle: provider handles and parent-child ownership.
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-handles$(EXE): test/formal_handles.c test/formal_infer_fixture.h test/infer_mock.c $(INFER_STATIC) $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/formal_handles.c test/infer_mock.c $(INFER_STATIC) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-handles-data-check formal-handles-check
+formal-handles-data-check: $(BUILD_DIR)/formal-handles$(EXE)
+	$(PYTHON) tools/formal/handles.py --driver $(BUILD_DIR)/formal-handles$(EXE)
+	$(BUILD_DIR)/formal-handles$(EXE)
+	$(PYTHON) test/formal_handles.py --cc "$(CC)" --host "$(HOST_STATIC)" --infer "$(INFER_STATIC)" --flags "$(CFLAGS) $(LDFLAGS)"
+formal-handles-check: formal-handles-data-check
+	$(PYTHON) tools/formal/handles.py --driver $(BUILD_DIR)/formal-handles$(EXE) --proofs
+check: formal-handles-data-check
+serving-http-check: formal-handles-data-check
+endif
+
+# Tenth lifecycle: deferred preparation through the real public provider facade.
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-preparation$(EXE): test/formal_preparation.c test/formal_infer_fixture.h test/infer_mock.c src/serving/core.c $(INFER_STATIC) $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/formal_preparation.c test/infer_mock.c $(INFER_STATIC) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-preparation-data-check formal-preparation-check
+formal-preparation-data-check: $(BUILD_DIR)/formal-preparation$(EXE)
+	$(PYTHON) tools/formal/preparation.py --driver $(BUILD_DIR)/formal-preparation$(EXE)
+	$(BUILD_DIR)/formal-preparation$(EXE)
+	$(PYTHON) test/formal_preparation.py --cc "$(CC)" --host "$(HOST_STATIC)" --infer "$(INFER_STATIC)" --flags "$(CFLAGS) $(LDFLAGS)"
+formal-preparation-check: formal-preparation-data-check
+	$(PYTHON) tools/formal/preparation.py --driver $(BUILD_DIR)/formal-preparation$(EXE) --proofs
+check: formal-preparation-data-check
+serving-http-check: formal-preparation-data-check
+endif
+
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-ring$(EXE): test/formal_ring.c test/serving_provider.h src/serving/core.c $(INFER_STATIC) $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/formal_ring.c $(INFER_STATIC) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-ring-data-check formal-ring-check
+formal-ring-data-check: $(BUILD_DIR)/formal-ring$(EXE)
+	$(PYTHON) tools/formal/ring.py --driver $(BUILD_DIR)/formal-ring$(EXE)
+	$(BUILD_DIR)/formal-ring$(EXE)
+	$(PYTHON) test/formal_ring.py --cc "$(CC)" --host "$(HOST_STATIC)" --infer "$(INFER_STATIC)" --flags "$(CFLAGS) $(LDFLAGS)"
+formal-ring-check: formal-ring-data-check
+	$(PYTHON) tools/formal/ring.py --driver $(BUILD_DIR)/formal-ring$(EXE) --proofs
+check: formal-ring-data-check
+serving-http-check: formal-ring-data-check
+endif
+
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-budget$(EXE): test/formal_budget.c test/infer_mock.c src/infer/infer.c $(INFER_STATIC) $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/formal_budget.c test/infer_mock.c $(INFER_STATIC) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-budget-data-check formal-budget-check
+formal-budget-data-check: $(BUILD_DIR)/formal-budget$(EXE)
+	$(PYTHON) tools/formal/budget.py --driver $(BUILD_DIR)/formal-budget$(EXE)
+	$(BUILD_DIR)/formal-budget$(EXE)
+	$(PYTHON) test/formal_budget.py --cc "$(CC)" --host "$(HOST_STATIC)" --infer "$(INFER_STATIC)" --flags "$(CFLAGS) $(LDFLAGS)"
+formal-budget-check: formal-budget-data-check
+	$(PYTHON) tools/formal/budget.py --driver $(BUILD_DIR)/formal-budget$(EXE) --proofs
+check: formal-budget-data-check
+serving-http-check: formal-budget-data-check
+endif
+
 .PHONY: service-recovery-qualification-check
 service-recovery-qualification-check:
 	$(PYTHON) test/service_qualification.py

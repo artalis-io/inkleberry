@@ -745,9 +745,9 @@ $(BUILD_DIR)/serving-http-fake$(EXE): test/serving_transport_fake.c test/serving
 serving-http-check: $(BUILD_DIR)/serving-http-fake$(EXE)
 .PHONY: serving-http-sanitize serving-http-thread-sanitize
 serving-http-sanitize:
-	$(MAKE) BUILD_DIR=.build/http-asan HOST_STATIC=.build/http-asan/libinkleberry-codec.a CC='$(SAN_CC)' CFLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all' LDFLAGS='-fsanitize=address,undefined' serving-http-check service-package-check serving-tools-check serving-log-check
+	$(MAKE) BUILD_DIR=.build/http-asan HOST_STATIC=.build/http-asan/libinkleberry-codec.a INFER_STATIC=.build/http-asan/libinkleberry-infer.a CC='$(SAN_CC)' CFLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all' LDFLAGS='-fsanitize=address,undefined' serving-http-check service-package-check serving-tools-check serving-log-check
 serving-http-thread-sanitize:
-	$(MAKE) BUILD_DIR=.build/http-tsan HOST_STATIC=.build/http-tsan/libinkleberry-codec.a CC='$(SAN_CC)' CFLAGS='-O1 -g -fsanitize=thread' LDFLAGS='-fsanitize=thread' serving-http-check service-package-check serving-tools-check serving-log-check
+	$(MAKE) BUILD_DIR=.build/http-tsan HOST_STATIC=.build/http-tsan/libinkleberry-codec.a INFER_STATIC=.build/http-tsan/libinkleberry-infer.a CC='$(SAN_CC)' CFLAGS='-O1 -g -fsanitize=thread' LDFLAGS='-fsanitize=thread' serving-http-check service-package-check serving-tools-check serving-log-check
 thread-sanitize: serving-http-thread-sanitize
 $(BUILD_DIR)/serving-http-oom$(EXE): test/serving_http_oom.c test/serving_provider.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a
 	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serving_http_oom.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)

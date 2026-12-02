@@ -15,6 +15,7 @@ The root [README](../README.md) remains the product/build entry point.
 | Qualify serving and clients | [Mixed HTTP](mixed-http-qualification.md), [frozen-task HTTP](heldout-http-qualification.md), [Pi](pi-qualification.md), [Pi reliability](pi-reliability.md) |
 | Measure performance | [Profile benchmarks](serving-profile-benchmarks.md), [synchronized phases](phase-benchmarks.md), [precision trade-off](precision-tradeoff.md) |
 | Investigate numerics | [HF phase reference](phase-hf-reference.md), [precision controls](precision-controls.md), [head replay](head-cross-replay.md), [layer traces](layer-traces.md), [projection reference](projection-reference.md), [selective held-out/client qualification](selective-heldout.md), [quantization diagnosis](quantization-diagnosis.md), [targeted intervention](projection-intervention.md) |
+| Review protocol proofs | [Formal verification coverage](formal-verification.md) |
 | Run audits | [Audit index](audits/README.md), [maturity comparison](audits/maturity-comparison.md) |
 
 Current contracts and reproduction guides live directly under `docs/`. Proposed
@@ -27,3 +28,37 @@ The optional repository-only `eval/` stack owns independent task cohorts and its
 own evidence, separate from runtime and ordinary host CI. See its
 [README](https://github.com/artalis-io/inkleberry/blob/main/eval/README.md).
 Bulk responses, weights, credentials and machine-local outputs stay outside Git.
+
+[Formal cancellation/seal verification](formal-cancellation.md) covers the first
+public inference lifecycle with TLC, Lean and real-ABI regressions.
+
+[Serving retirement and slot-reuse verification](formal-retirement.md) covers the
+second lifecycle independently, with cleanup-failure and stale-ID regressions.
+
+[Notification acknowledgement verification](formal-notification.md) covers the
+third lifecycle: acquire-clear, coalesced wake hints and durable-work rechecking.
+
+[HTTP flow verification](formal-http-flow.md) covers the fourth lifecycle: blocked
+writes, partial-error aborts, multi-client progress and cleanup-gated disconnects.
+
+[Shutdown ownership verification](formal-shutdown.md) covers the fifth lifecycle:
+async stop, admission freeze, deadline retention, worker join and teardown guards.
+
+[Provider startup verification](formal-startup.md) covers the sixth lifecycle:
+partial startup, publication, stop observation and fail-closed module ownership.
+
+[Admission and worker-handoff verification](formal-admission.md) covers the seventh
+lifecycle: queue cancellation/expiry, FIFO reuse, capacity and worker dispatch.
+
+[Prefix-cache verification](formal-prefix.md) covers the eighth lifecycle: scope
+isolation, cancellation/error invalidation and failed-reset fencing.
+
+[Provider handle ownership](formal-handles.md) verifies the ninth lifecycle:
+parent charges, publication, preparation failures and retained close retries.
+
+[Preparation and publication](formal-preparation.md) verifies the tenth lifecycle:
+owned materialization, provider handoff and cleanup-gated retirement.
+
+[SPSC output ring](formal-ring.md) verifies payload publication, reclamation, capacity, counter exhaustion and quiescent reuse.
+
+[Allocator budgets](formal-budget.md) verifies header-inclusive CAS reservation, failed allocation rollback, nested charges and deallocation ordering.

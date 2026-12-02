@@ -1,0 +1,170 @@
+{
+  "date": "2026-12-02",
+  "scope": "Seventh lifecycle: serialized loop queue admission, cancellation/expiry, FIFO generation dispatch and worker handoff",
+  "base_revision": "3fabf2e4244e6f3306d75b758e66535d7c061f92",
+  "production_changed": false,
+  "keel_changed": false,
+  "numerical_changes": false,
+  "proofs": {
+    "passed": true,
+    "lean_version": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+    "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "driver_sha256": "e8107da0b4d20b7211b9fe350a30757237e1094a00de440d6e719ded26e4dd63",
+    "runner_sha256": "65a8932c703e1b1b2370b29ca2617e0b525f2f7c9d7fa336d9dd5162390f003f",
+    "source_mapping": {
+      "scope": "Serialized loop admission/cancel/tick/dispatch; worker stop checks, active/busy publication and queued ownership. No native numerical or transport claim.",
+      "files": {
+        "src/serving/core.c": "6e66000cddac87e468074e2956cb442ae6dd3107ca4bb269fee6757e1f905392",
+        "include/serving/ifn_serving.h": "050a442b930c9ed7cb959004a03d0a8173b18c6eef741c19722380c5561b3fd9",
+        "include/ifn_infer.h": "850fdcf643b761b404feca6159d64062f8319b2bcf9ec6717da2b6a6b221096a",
+        "docs/serving-lifecycle.md": "2b0004878edb27bc505d2b331f1058523d2f1b3bb9e2cb5df140bedc47e7f5ce"
+      }
+    },
+    "inputs": {
+      "MC_Buggy_Admission.cfg": "d7c0425f7e8e98b5295823519cf45ba4c9a3ed71ef51e40d78cd3092536337b8",
+      "MC_Witness_Quota.cfg": "9a7ae0d0480341687116fd9c67b5c06f4a4817fa92eea755a6a671436c52f0f4",
+      "MC_Witness_Stale.cfg": "f2e0f0e626ec7c2a1a3678e552c739b3dd173805e22679b29455d4b02d7d9114",
+      "quotas.cfg": "e4ddffb5dfe2e34435249f1c74923ae37f584f9d30055f20f29434849cda26e3",
+      "two.cfg": "e661002755a1af3824159033f76be18b5e66f2b258ec562e8d885cf4e4f293e3",
+      "Admission.lean": "6d6a7e10a3955fb59d654c17b3ce3478d257e8fb7862a766ca7c49e2876af95c",
+      "checks.json": "5f1054894d5bc624c74476a6a42e0e9602cfa165daa6bb0dbd1227a02b9bedab",
+      "reuse.cfg": "e82a952140749342fc6e9e080a0660c396d8412586e2ef6bdedf545606cdb4fd",
+      "MC_Witness_Run.cfg": "21e986a51b0121d3e2c3cd9302896d70b60dcc4566ce6589bfdbc46a4c9bbc5f",
+      "one.cfg": "52a1d1523360c1f5d46c67889cdbe09760f49815ce33a6635683d03ebb9bccff",
+      "MC_Buggy_Expiry.cfg": "0c397bd37064d965072e6c539dacb1b4d1ab4a7fe71723cccde543dd58728b34",
+      "MC_Buggy_Count.cfg": "c33e9b70e5e88338cef3d93e790740fd1ab2eb180867634a9de52ca4b366b45a",
+      "AdmissionData.lean": "5b6437302e1357993bb78d6f511205b8517539c2b531fc64bf6fb1a451660e87",
+      "MC_Buggy_Stale.cfg": "30b69beb20dc8b77bf5c5cce3345281aa7721277cd1ba8df3f6fed4f4df45e61",
+      "MC_Witness_Reject.cfg": "cfc6aee908195dc74430864f34c37be8b36a23fd4c16a86cb50440eaf21ed4d9",
+      "source-map.json": "41d27abce132e753a3ec815083b6c10fdb9967a65ad0163d4d365fecf9cd5c31",
+      "Admission.tla": "645b07546e6af89d143ab8903b52a30a6f96491b67a76ed5db3ef07b7db38d1b",
+      "AdmissionData.tla": "21c9d75885f5a5be918ea8093d7ff3d06343aa24c4d4ce1af256cfd7c19a7ed2"
+    },
+    "checks": [
+      {
+        "name": "Lean",
+        "theorems": 6,
+        "axioms": []
+      },
+      {
+        "name": "Lean missing row",
+        "rejected": true
+      },
+      {
+        "name": "one",
+        "expected": "ok",
+        "seconds": 1.3329432904720306,
+        "distinct_states": 2642
+      },
+      {
+        "name": "two",
+        "expected": "ok",
+        "seconds": 7.91144191659987,
+        "distinct_states": 62717
+      },
+      {
+        "name": "reuse",
+        "expected": "ok",
+        "seconds": 20.312168166972697,
+        "distinct_states": 171287
+      },
+      {
+        "name": "quotas",
+        "expected": "ok",
+        "seconds": 4.079654874280095,
+        "distinct_states": 30420
+      },
+      {
+        "name": "MC_Buggy_Expiry",
+        "expected": "ExpiryGate",
+        "seconds": 0.8114387085661292,
+        "distinct_states": 83
+      },
+      {
+        "name": "MC_Buggy_Count",
+        "expected": "QueueBalance",
+        "seconds": 0.8665768327191472,
+        "distinct_states": 8
+      },
+      {
+        "name": "MC_Buggy_Stale",
+        "expected": "StaleIsolation",
+        "seconds": 0.8455652082338929,
+        "distinct_states": 126
+      },
+      {
+        "name": "MC_Witness_Run",
+        "expected": "SeenRun",
+        "seconds": 1.0204375423491001,
+        "distinct_states": 683
+      },
+      {
+        "name": "MC_Witness_Stale",
+        "expected": "SeenStale",
+        "seconds": 0.8435906246304512,
+        "distinct_states": 126
+      },
+      {
+        "name": "MC_Witness_Reject",
+        "expected": "SeenReject",
+        "seconds": 0.8083606660366058,
+        "distinct_states": 17
+      },
+      {
+        "name": "MC_Witness_Quota",
+        "expected": "SeenQuota",
+        "seconds": 0.7968789152801037,
+        "distinct_states": 2
+      },
+      {
+        "name": "MC_Buggy_Admission",
+        "expected": "NoAdmissionAfterShutdown",
+        "seconds": 0.8124152915552258,
+        "distinct_states": 16
+      }
+    ]
+  },
+  "implementation": {
+    "exported_guard_states": 136,
+    "public_api_scenario_groups": 5,
+    "compiled_mutants": [
+      "DispatchPolicy: exact deadline comparison",
+      "QueueBalance: missing queued decrement",
+      "CancelPolicy: generation match omitted",
+      "DispatchPolicy: shutdown readiness guard omitted"
+    ],
+    "barrier": "public provider CREATE boundary; no sleeps",
+    "gpu_tests": "not run; native code unchanged"
+  },
+  "broader_exploration": {
+    "receipt": "proofs-3/summary.json",
+    "current_ci_instance": false,
+    "note": "Earlier model: 3 requests, 2 slots, queue 1, two alternating principals. Completed before focusing CI on same-principal quota witness.",
+    "distinct_states": 857524,
+    "seconds": 122.55
+  },
+  "executed_commands": [
+    "make -j4 check install-check install-contract-check",
+    "make CLANG_FORMAT=<clang-format-18> lint",
+    "make -j4 serving-http-sanitize SAN_CC=<clang>",
+    "make -j4 serving-http-thread-sanitize SAN_CC=<clang>",
+    "IFN_LEAN=<pinned-lean> IFN_JAVA=<java> IFN_TLA_JAR=<pinned-jar> IFN_FORMAL_OUTPUT=<new-directory> make formal-admission-check",
+    "make release-check",
+    "make reference-free-check",
+    "make BUILD_DIR=.build/http-asan CC=<clang> CFLAGS=<asan-ubsan> LDFLAGS=<asan-ubsan> formal-admission-data-check",
+    "make BUILD_DIR=.build/http-tsan CC=<clang> CFLAGS=<tsan> LDFLAGS=<tsan> formal-admission-data-check",
+    "python3 test/package_policy.py"
+  ],
+  "limits": [
+    "Finite actual-C guard proofs and bounded lifecycle checks, not arbitrary C equivalence.",
+    "Serialized loop calls; one caller-owned worker; injected monotonic clock.",
+    "Clock may advance after dispatch queue sweep before active publication.",
+    "Provider check and call are separate: cancellation need not prevent a call already authorized by an earlier check.",
+    "Returning native calls and successful cleanup assumed in this model; existing lifecycles cover failure retention.",
+    "Model fixes provider bound/healthy; full guard export includes both.",
+    "Model admits at time 0, queue cutoff 1 and total cutoff 2.",
+    "Three Linux-only package tests skipped locally on macOS; Linux CI covers them.",
+    "Self-review, not independent review."
+  ],
+  "raw_evidence_directory": "/Users/mark/artalis.io/data/ifn-formal-admission-2026-12-02"
+}

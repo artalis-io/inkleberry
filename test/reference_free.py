@@ -19,10 +19,10 @@ def main():
         root = Path(tmp)
         for name in ['VERSION', 'Makefile', 'LICENSE', 'NOTICE', 'THIRD_PARTY.md', 'UPSTREAM.json', 'inkleberry.pc.in', 'inkleberry-infer.pc.in', 'inkleberry-static-infer.pc.in']:
             shutil.copy2(ROOT / name, root / name)
-        for name in ['include', 'src', 'cuda', 'cli', 'test', 'tools', 'abi', 'config', 'dist', 'examples', 'apps', 'fuzz', 'mk', 'scripts', 'vendor', 'deploy']:
+        for name in ['include', 'src', 'cuda', 'cli', 'test', 'tools', 'abi', 'config', 'dist', 'examples', 'apps', 'fuzz', 'mk', 'scripts', 'vendor', 'deploy', 'formal']:
             shutil.copytree(ROOT / name, root / name, ignore=shutil.ignore_patterns('__pycache__', '*.zig', 'build'))
         (root / 'docs').mkdir()
-        for name in ['runtime-package.md', 'serving-package.md']:
+        for name in ['runtime-package.md', 'serving-package.md', 'inference-abi.md', 'serving-lifecycle.md', 'serving-transport.md', 'http-prefix-cache.md']:
             shutil.copy2(ROOT / 'docs' / name, root / 'docs' / name)
         assert not (root / 'reference').exists() and not list(root.rglob('*.zig'))
         verifier = [sys.executable, str(root / 'tools/verify_upstream.py')]

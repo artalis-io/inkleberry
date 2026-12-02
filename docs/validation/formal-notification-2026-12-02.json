@@ -1,0 +1,217 @@
+{
+  "date": "2026-12-02",
+  "scope": "Third lifecycle: serving wake coalescing versus acknowledgement, durable-work scan and notifier failure",
+  "base_revision": "fc4996bf4fdbf0a2dc761d13e3840583c70679a0",
+  "production_change": "ifn_serving_ack: seq_cst store replaced with seq_cst exchange to acquire prior coalesced worker publication",
+  "keel_changed": false,
+  "numerical_changes": false,
+  "before": {
+    "base": "fc4996bf4fdbf0a2dc761d13e3840583c70679a0",
+    "core_sha256": "949499ffb83ed565bc0541dc5a5a68c4f36917a2b1988a6e75238be28f6f9c85",
+    "clear_acquires": 0,
+    "tlc_exit": 12,
+    "violation": "NoLostWake",
+    "model_sha256": "1f2f44a2287608a62c07d3ec37039a554a1753cce530ce691a99b2d5d14658dc"
+  },
+  "notification": {
+    "passed": true,
+    "lean_version": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+    "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "driver_sha256": "ddfef5bcf28cb98203aa6bac300c5957f6e611ae4f98c2ccf9e851e80982519b",
+    "runner_sha256": "d97dc773fb5b680eae196d9f6625899c2e8dfe85a198601153f0721444bce2cd",
+    "source_mapping": {
+      "scope": "Wake coalescing versus acknowledgement acquire-clear, durable-work scan, and notification failure. Serialized loop; one worker. Transport excluded.",
+      "files": {
+        "src/serving/core.c": "6e66000cddac87e468074e2956cb442ae6dd3107ca4bb269fee6757e1f905392",
+        "include/serving/ifn_serving.h": "050a442b930c9ed7cb959004a03d0a8173b18c6eef741c19722380c5561b3fd9",
+        "docs/serving-lifecycle.md": "2b0004878edb27bc505d2b331f1058523d2f1b3bb9e2cb5df140bedc47e7f5ce"
+      },
+      "review": "Notification wave: ack clear changed from seq_cst store to seq_cst exchange, acquiring prior coalesced publication. Retirement decisions, cleanup ownership and generation checks unchanged; complete retirement checks rerun."
+    },
+    "inputs": {
+      "Notification.tla": "1f2f44a2287608a62c07d3ec37039a554a1753cce530ce691a99b2d5d14658dc",
+      "witness-failure.cfg": "264ab6ab022e749009e6a37e81bfae746d7bd1120cdad65a29b8cc7c362d783f",
+      "witness-after-clear.cfg": "45de5fd250f7220adc184f2139a535dd1f0279eeaa1534f4ca80862221dca345",
+      "Notification.lean": "35c7f038ee282b7cbfcac01cbc3163961b3e6c4ce23fedd95b6df568fa5cfdd3",
+      "output2.cfg": "28d3c601e2946de551dd7f17e90c4e3e0997f96a3f2c92af8b1384af4bbd1d1e",
+      "output1.cfg": "00d05c7613e7547fdc7db822578e3046599fd6f887e0e045c67842525c1f7ed3",
+      "cleanup1.cfg": "e3c0ab2cc0c68cb6b56986fd9db351dcff941410f56add4333da160ad01855d0",
+      "witness-coalesced.cfg": "87e1cc3368ba2c1e0d0dafa54c11999edc3b92fd5bff88ccdf9effcfc00266bc",
+      "checks.json": "fecf5194419579ab462136ccaa607145b8a548d4244d69fab78ffe992f21884b",
+      "NotifyData.lean": "4a1aa742259fde7935f42a0f3b3e520f8bdd2942adf31909c998f556c2b69174",
+      "MC_Buggy_Cleanup.cfg": "652530146764c8f3411af78f4903c6559f43cd56b6b6fedd9dd510479a6baa15",
+      "terminal1.cfg": "e543cc8d861d23c3e50f19649a967d0e9efae8b0c8dc42606c1607c1f958c948",
+      "failure.cfg": "597d422c0428a9d27b397a3ae39d0ec591a8c7609e0584734d03cecad177b822",
+      "source-map.json": "a72db1c35b01487953cc4f2fd16c1dd22da5c4da61e70681812c8b72d4f97098",
+      "MC_Buggy_Acquire.cfg": "ef861bd55893171986915685e4adb634c0d3376b1cd42ba880ca7710bf4fba5b",
+      "NotifyData.tla": "2581175ceb28ac703d1357c2be2113a7e23e10c7858812a89d50613ca445872b"
+    },
+    "checks": [
+      {
+        "name": "Lean",
+        "theorems": 6,
+        "axioms": []
+      },
+      {
+        "name": "Lean missing row",
+        "rejected": true
+      },
+      {
+        "name": "output1",
+        "expected": "ok",
+        "seconds": 1.768748041242361,
+        "distinct_states": 31
+      },
+      {
+        "name": "output2",
+        "expected": "ok",
+        "seconds": 1.617336249910295,
+        "distinct_states": 83
+      },
+      {
+        "name": "terminal1",
+        "expected": "ok",
+        "seconds": 1.1361982077360153,
+        "distinct_states": 31
+      },
+      {
+        "name": "cleanup1",
+        "expected": "ok",
+        "seconds": 1.6311496244743466,
+        "distinct_states": 31
+      },
+      {
+        "name": "failure",
+        "expected": "ok",
+        "seconds": 1.7845323337242007,
+        "distinct_states": 83
+      },
+      {
+        "name": "MC_Buggy_Acquire",
+        "expected": "NoLostWake",
+        "seconds": 1.9366111252456903,
+        "distinct_states": 78
+      },
+      {
+        "name": "MC_Buggy_Cleanup",
+        "expected": "NoLostWake",
+        "seconds": 1.6718070823699236,
+        "distinct_states": 27
+      },
+      {
+        "name": "witness-coalesced",
+        "expected": "NoCoalescedWitness",
+        "seconds": 1.755959540605545,
+        "distinct_states": 56
+      },
+      {
+        "name": "witness-after-clear",
+        "expected": "NoAfterClearWitness",
+        "seconds": 1.6443713335320354,
+        "distinct_states": 28
+      },
+      {
+        "name": "witness-failure",
+        "expected": "NoFailureWitness",
+        "seconds": 2.5965840416029096,
+        "distinct_states": 14
+      }
+    ]
+  },
+  "retirement_recheck": {
+    "passed": true,
+    "checks": [
+      {
+        "name": "Lean",
+        "theorems": 6,
+        "axioms": []
+      },
+      {
+        "name": "Lean missing row",
+        "rejected": true
+      },
+      {
+        "name": "one",
+        "expected": "ok",
+        "seconds": 2.0588043332099915,
+        "distinct_states": 31
+      },
+      {
+        "name": "two",
+        "expected": "ok",
+        "seconds": 1.666441666893661,
+        "distinct_states": 67
+      },
+      {
+        "name": "MC_Buggy_Early",
+        "expected": "CleanupBeforeRelease",
+        "seconds": 1.7216387083753943,
+        "distinct_states": 19
+      },
+      {
+        "name": "MC_Buggy_Stale",
+        "expected": "StaleIsolation",
+        "seconds": 2.2987482082098722,
+        "distinct_states": 26
+      },
+      {
+        "name": "witness-reuse",
+        "expected": "NoReuseWitness",
+        "seconds": 1.4191053742542863,
+        "distinct_states": 16
+      },
+      {
+        "name": "witness-cleanup",
+        "expected": "NoFailureRetirementWitness",
+        "seconds": 1.4015344167128205,
+        "distinct_states": 32
+      }
+    ],
+    "source_mapping": {
+      "scope": "Serving retirement and slot reuse only; loop operations and callbacks serialized/non-reentrant.",
+      "files": {
+        "src/serving/core.c": "6e66000cddac87e468074e2956cb442ae6dd3107ca4bb269fee6757e1f905392",
+        "include/serving/ifn_serving.h": "050a442b930c9ed7cb959004a03d0a8173b18c6eef741c19722380c5561b3fd9",
+        "docs/serving-lifecycle.md": "2b0004878edb27bc505d2b331f1058523d2f1b3bb9e2cb5df140bedc47e7f5ce"
+      },
+      "review": "Notification wave: ack clear changed from seq_cst store to seq_cst exchange, acquiring prior coalesced publication. Retirement decisions, cleanup ownership and generation checks unchanged; complete retirement checks rerun."
+    }
+  },
+  "bounds": {
+    "slots": 1,
+    "ack_cycles": 1,
+    "worker": 1,
+    "output_publications": [
+      1,
+      2
+    ],
+    "terminal_publications": 1,
+    "cleanup_publications": 1,
+    "progress": "fair publication, wake, clear, scan and return; bounded nonblocking notifier; failed notification surfaces unhealthy"
+  },
+  "executed": [
+    "make formal-notify-check (six Lean theorems; ten TLC checks incl mutants/witnesses; C finite exports, compiled mutants and real public-entry barrier tests)",
+    "make formal-retirement-check (reviewed mapping; no retirement decision changes)",
+    "make -j4 check install-check install-contract-check",
+    "make lint (clang-format 18)",
+    "make serving-sanitize serving-thread-sanitize SAN_CC=/opt/homebrew/opt/llvm/bin/clang (new acknowledgement seam and existing serving regressions)",
+    "make release-check (deterministic source, embedding and runtime archives; extracted build)",
+    "make reference-free-check (clean source without retired reference files)",
+    "python3 test/namespace.py libinkleberry.a libinkleberry.dylib (final exact atomic-seam allowlist)"
+  ],
+  "initial_validation_issue": "Namespace checker interpreted a raw test callback-pointer declaration as a function named void; replaced with a named ifn_ typedef and reran successfully.",
+  "not_claimed": [
+    "Observed hardware stale-read reproduction",
+    "Full C11 memory-model/implementation equivalence",
+    "HTTP reactor/backpressure/timer scheduling qualification",
+    "Multi-slot or repeated-ack-cycle formal coverage",
+    "GPU quality or throughput qualification"
+  ],
+  "raw_evidence": "/Users/mark/artalis.io/data/ifn-formal-notification-20261202",
+  "self_review": "No independent reviewer used; five-question self-review recorded in docs/formal-notification.md",
+  "implementation_test_hashes": {
+    "test/formal_notify.c": "93c2bd1272eae442362d0772626deb1a9de7eb0d5ce3240ac8a34f992494aae3",
+    "test/formal_notification.py": "47e9651d6b080093d539624939e454cb8af03da655d7d368f1126aa1e2c88242",
+    "test/serving.c": "d94243cea1751082bab12f6a03f16261afe8f3aa1165b14716d7432587b69b0c"
+  }
+}

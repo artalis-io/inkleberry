@@ -1,0 +1,46 @@
+name: Lifecycle protocols (TLC and Lean)
+on:
+  push:
+    branches: [main, 'feat/**', 'fix/**']
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  cancellation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Fetch checksum-pinned proof tools into the runner temporary directory
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib,subprocess
+          pins=json.loads(pathlib.Path('formal/cancellation/tools.json').read_text())
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          for name,url,checksum in [('tla2tools.jar',pins['tlc']['url'],pins['tlc']['sha256']),
+              ('lean.tar.zst',pins['lean']['linux_url'],pins['lean']['linux_sha256'])]:
+              path=root/name
+              subprocess.run(['curl','--fail','--location','--retry','3','--connect-timeout','15',
+                  '--max-time','240',url,'--output',str(path)],check=True)
+              if hashlib.sha256(path.read_bytes()).hexdigest()!=checksum:raise SystemExit('Proof tool checksum mismatch')
+          subprocess.run(['tar','-xf',str(root/'lean.tar.zst'),'-C',str(root)],check=True)
+          with open(os.environ['GITHUB_ENV'],'a') as f:
+              f.write('IFN_LEAN='+str(root/('lean-'+pins['lean']['version']+'-linux/bin/lean'))+'\n')
+              f.write('IFN_TLA_JAR='+str(root/'tla2tools.jar')+'\n')
+              f.write('IFN_JAVA='+os.environ['JAVA_HOME_17_X64']+'/bin/java\n')
+          PY
+      - name: Verify the twelve serving lifecycles separately
+        run: |
+          IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-cancellation" make formal-cancel-check infer-check
+          IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-retirement" make formal-retirement-check
+          IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-notification" make formal-notify-check
+          IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-http-flow" make formal-http-check
+          IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-shutdown" make formal-shutdown-check
+          IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-startup" make formal-startup-check
+          IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-admission" make formal-admission-check
+          IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-prefix" make formal-prefix-check
+          IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-handles" make formal-handles-check
+          IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-preparation" make formal-preparation-check
+          IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-ring" make formal-ring-check
+          IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-budget" make formal-budget-check

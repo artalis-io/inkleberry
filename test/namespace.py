@@ -36,7 +36,27 @@ for directory in ['src', 'cuda', 'include', 'cli', 'examples', 'test', 'fuzz']:
             if match and not line.startswith('typedef '):
                 name = match[1]
                 assert name.startswith(('ifn_', 'IFN_', '__')) or name in ('main', 'LLVMFuzzerTestOneInput', 'static_assert', 'alignas'), (path, name)
-        for name in re.findall(r'^#define\s+(\w+)', code, re.M):
+        for name, binding in re.findall(r'^#define[ \t]+(\w+)[ \t]*([^\n]*)', code, re.M):
+            # Exact test-only seams around external C atomic primitives;
+            # production APIs and symbol rules remain unchanged.
+            if path == root/'test/formal_startup.c' and name == 'dlclose':
+                assert binding.strip() == 'ifn_startup_dlclose', (path, binding)
+                continue
+            if path == root/'test/formal_startup.c' and name == 'main':
+                assert binding.strip() == 'ifn_startup_cli_main', (path, binding)
+                continue
+            if path == root/'test/formal_budget.c' and name == 'atomic_compare_exchange_weak_explicit':
+                assert binding.strip() == 'ifn_budget_cas', (path, binding)
+                continue
+            if path == root/'test/formal_ring.c' and name in ('atomic_load_explicit', 'atomic_store_explicit'):
+                assert binding.strip() == ('IFN_RING_LOAD' if name == 'atomic_load_explicit' else 'IFN_RING_STORE'), (path, binding)
+                continue
+            if path == root/'test/formal_notify.c' and name == 'atomic_exchange_explicit':
+                assert binding.strip() == '(object, value, order) ifn_notify_exchange(object, value, order)', (path, binding)
+                continue
+            if path == root/'test/formal_cancel.c' and name == 'atomic_compare_exchange_weak_explicit':
+                assert binding.strip() == 'ifn_test_cas', (path, name, binding)
+                continue
             assert name.startswith(('IFN_', '_')), (path, name)
         for name in re.findall(r'^(?:struct|class|namespace)\s+(\w+)', code, re.M):
             assert name.startswith('ifn_'), (path, name)

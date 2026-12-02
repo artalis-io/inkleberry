@@ -1,0 +1,187 @@
+{
+  "date": "2026-12-02",
+  "scope": "Fifth lifecycle: asynchronous stop, draining, timeout retention, cleanup, worker join and teardown ownership",
+  "base_revision": "5ea653e6745c48330b00331c6e51460ca62d8726",
+  "production_changed": false,
+  "keel_changed": false,
+  "numerical_changes": false,
+  "proofs": {
+    "passed": true,
+    "lean_version": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+    "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "driver_sha256": "bac48ff5ce2228cf3466ab96bef7b129cded448bec3ba20c3988890574bca5ba",
+    "runner_sha256": "30372c876ffb2330547a6a94e7bf135613d0f3b16fd67aca1b41cbf5e7eda641",
+    "source_mapping": {
+      "scope": "Shutdown/drain, cleanup, worker quiescence/join and HTTP/core/module teardown. Joining and provider/module ownership are caller preconditions, not hidden API guards.",
+      "files": {
+        "src/serving/core.c": "6e66000cddac87e468074e2956cb442ae6dd3107ca4bb269fee6757e1f905392",
+        "src/serving/http/server.c": "5b076420a2b8e35832c858cb908525f2be2491835c00748687c792976bbc6524",
+        "apps/serve/serve.c": "0b11727cc8b27ca5976748bb29074df9d7ab25022a141b15c8cea6d06a36504c",
+        "include/serving/ifn_serving.h": "050a442b930c9ed7cb959004a03d0a8173b18c6eef741c19722380c5561b3fd9",
+        "include/serving/ifn_http.h": "0715b6b44702e9889fc5de1c062f5c1ecd6dd01f658f265874a6af9038eee76c",
+        "include/serving/ifn_transport.h": "1a9bdb4891c650dd74fd25097dc4f93887678b11b5eca04804b492ea84d6a0c8",
+        "docs/serving-lifecycle.md": "2b0004878edb27bc505d2b331f1058523d2f1b3bb9e2cb5df140bedc47e7f5ce",
+        "docs/serving-transport.md": "352570ac93de0e35454ad865622f4cd3e8e025b072f1be58fde5e4d940de7874"
+      }
+    },
+    "inputs": {
+      "witness-late.cfg": "b1d5d36e49c0a613767d8336695320ddce09b5988b3782ff7d02d2f0ffb71594",
+      "MC_Buggy_Admission.cfg": "530cfa4ef44315efd714cecbf265c5e79d104f96cd7f44f65cfc03365effb917",
+      "retry.cfg": "50418bcfbe2235dd4be1bdf779298c5d52ac6a7f6406ff5f5afdd46db2e8b61e",
+      "MC_Buggy_Deadline.cfg": "782ead8b275f0a574aafc497791fb4b27948b13e3f1fd756cca387ef31b75609",
+      "Shutdown.tla": "90cf00c1e9bac7aaee38bca21ed778742b07f3e5079d20012b2a14c2dc9689ef",
+      "ShutdownData.tla": "b61ecdba84035419b0842725916b9776111a8461b1d02c30e2577df1593c2597",
+      "checks.json": "81cd8e669945e53a761bca7dc336ae7454e9dc5b81c230f418773d1bd36f2e47",
+      "queued.cfg": "b3ef8e15b075d09497ae42350818a55a5fa2c671508a63810eba633f6723ceb0",
+      "MC_Buggy_Http.cfg": "a27218100d6b22b33409b71476b724fac0f896e1f23810e6437bd36fc7c44e8a",
+      "witness-retry.cfg": "4608022084cc52ed7782542a899b6c8fb19e0d4847260ac143a28ecf7d2aa967",
+      "one.cfg": "7390a6a306e9e125e44a83f68d0b914a569fef629bedb500daf50618ab8ca3a7",
+      "Shutdown.lean": "0a019fc3ac441875b64d06a4f901d2c24ac72ee2b0cfa1565458501facb82599",
+      "MC_Buggy_Join.cfg": "d7bb6acbeb47743ae599671ccdb9bd0ffe1e34fa23e84c80799ff87af92fce52",
+      "hung.cfg": "013e051e9411ebe0a9ef4860855bd8787287df862bf0d384674466dc81f6d425",
+      "source-map.json": "36abf00d397d36e582ef72092dacfea137c3d6be5645004c282e595760f19691",
+      "witness-timeout.cfg": "fb651a7c62e147799e38cf577a23b312f106ce1b9b32b1e76195e41b196b80b7",
+      "ShutdownData.lean": "a275a6981bf295fc069982fd704cb62ff273cf82519627567afd281ccbfb9a8b",
+      "witness-reject.cfg": "c299282b9787b92eac15427e9b7ef299f58b9eed657bb3ce0b00f0d08948a495"
+    },
+    "checks": [
+      {
+        "name": "Lean",
+        "theorems": 6,
+        "axioms": []
+      },
+      {
+        "name": "Lean missing row",
+        "rejected": true
+      },
+      {
+        "name": "one",
+        "expected": "ok",
+        "seconds": 1.871317457407713,
+        "distinct_states": 5927
+      },
+      {
+        "name": "queued",
+        "expected": "ok",
+        "seconds": 15.085487208329141,
+        "distinct_states": 83382
+      },
+      {
+        "name": "retry",
+        "expected": "ok",
+        "seconds": 18.863302875310183,
+        "distinct_states": 106125
+      },
+      {
+        "name": "hung",
+        "expected": "ok",
+        "seconds": 1.0206800419837236,
+        "distinct_states": 1354
+      },
+      {
+        "name": "MC_Buggy_Join",
+        "expected": "NoContextBeforeJoin",
+        "seconds": 0.922022458165884,
+        "distinct_states": 2833
+      },
+      {
+        "name": "MC_Buggy_Deadline",
+        "expected": "NoJobFreeBeforeCleanup",
+        "seconds": 0.7930328752845526,
+        "distinct_states": 182
+      },
+      {
+        "name": "MC_Buggy_Admission",
+        "expected": "NoAdmissionAfterDrain",
+        "seconds": 0.7775496663525701,
+        "distinct_states": 14
+      },
+      {
+        "name": "witness-timeout",
+        "expected": "NoTimeoutWitness",
+        "seconds": 0.7782774176448584,
+        "distinct_states": 43
+      },
+      {
+        "name": "witness-retry",
+        "expected": "NoRetryWitness",
+        "seconds": 0.7742055412381887,
+        "distinct_states": 34
+      },
+      {
+        "name": "witness-reject",
+        "expected": "NoRejectWitness",
+        "seconds": 0.773773250170052,
+        "distinct_states": 14
+      },
+      {
+        "name": "MC_Buggy_Http",
+        "expected": "NoHttpFreeBeforeQuiescence",
+        "seconds": 0.9843915412202477,
+        "distinct_states": 5428
+      },
+      {
+        "name": "witness-late",
+        "expected": "NoLateCallbackWitness",
+        "seconds": 0.9399275006726384,
+        "distinct_states": 5430
+      }
+    ]
+  },
+  "bounds": {
+    "jobs": [
+      1,
+      2
+    ],
+    "active_workers": 1,
+    "queued_jobs": [
+      0,
+      1
+    ],
+    "request_close_failures": [
+      0,
+      1
+    ],
+    "admission_policy_requests": 2,
+    "guard_inputs": 28,
+    "permanently_paused": "separate retained-failure property, not successful-release progress",
+    "progress": "fair loop/caller retries, transport drain/close, successful native/provider cleanup and worker join; no full C refinement claim"
+  },
+  "executed": [
+    "make formal-shutdown-check (six Lean theorems; twelve TLC configurations including four named faulty variants and four witnesses; real C entry-point guards and worker/callback schedules)",
+    "make -j4 check install-check install-contract-check",
+    "make lint (clang-format 18)",
+    "make BUILD_DIR=.build/shutdown-asan CC=/opt/homebrew/opt/llvm/bin/clang CFLAGS=\"-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer\" LDFLAGS=\"-fsanitize=address,undefined\" formal-shutdown-data-check",
+    "make BUILD_DIR=.build/shutdown-tsan CC=/opt/homebrew/opt/llvm/bin/clang CFLAGS=\"-O1 -g -fsanitize=thread\" LDFLAGS=\"-fsanitize=thread\" formal-shutdown-data-check",
+    "make release-check (deterministic source, embedding and runtime archives; extracted build)",
+    "make reference-free-check (clean source without retired reference files)"
+  ],
+  "C_scenarios": [
+    "accepted output remains undrained during shutdown, then drains successfully without abort",
+    "RUN pause: running destroy BUSY, queued cancellation without provider entry, HTTP/core post-drain rejection, correct ownership transfer",
+    "CLOSE pause: failed cleanup then retry, deferred close, orderly worker unbind/join",
+    "deadline with RUN paused: failure retains storage; repeated destroy retries; payload retirement before deferred close; queued close delivered during transport destroy with HTTP context alive",
+    "repeated live stop, NULL stop, BUSY destroy and repeated NULL destroy"
+  ],
+  "not_claimed": [
+    "API internally tracks or enforces external pthread_join",
+    "Real CUDA model/session-close or dynamic module-unload fault injection",
+    "Keel/reactor callback-quiescence implementation proof",
+    "Process/GPU/host failure recovery",
+    "Full C/model equivalence or unbounded queue verification"
+  ],
+  "review_notes": [
+    "Join is a caller precondition; bound false does not imply joined.",
+    "BUSY may make safe retirement progress; it is not a transactional rollback.",
+    "Payload release may precede deferred connection close during explicit teardown; callback context survives transport destruction.",
+    "Stop request and loop application are separate; deadline never substitutes for native cleanup."
+  ],
+  "initial_model_issue": "An unparenthesized disjunction/conditional in Request left successor state under-specified; corrected the model before accepting TLC evidence. No production bug inferred from that tool failure.",
+  "self_review": "No independent reviewer used; see docs/formal-shutdown.md",
+  "raw_evidence": "/Users/mark/artalis.io/data/ifn-formal-shutdown-20261202",
+  "implementation_test_hashes": {
+    "test/formal_shutdown.c": "6bd7068102d3c31d9d2d586143b0ba882cae04e0fac61c4e47b2fede5f417aeb",
+    "test/formal_shutdown.py": "5d36fc4d5e028072962e4b80de47c4811de6ba1586c7afac0fae0d738d7c1130",
+    "test/formal_http_flow.c": "c342f43c77d46ea2b8d9ad7500b8b2337f6c252a03246e94384309fd5f4e3114"
+  }
+}

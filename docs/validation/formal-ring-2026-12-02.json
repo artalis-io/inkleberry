@@ -1,0 +1,121 @@
+{
+  "passed": true,
+  "lean_version": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+  "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+  "driver_sha256": "a68156f610e359d9f14ecf5e407e080493ab7457533377540067bad2055f6075",
+  "runner_sha256": "1335dd9bd8d843006c8c84ea2a29d9f4bad1776703e5168b873bb03312c19d38",
+  "source_mapping": {
+    "scope": "SPSC payload publication, reclamation, capacity, counter exhaustion and quiescent generation reuse. Not a complete C11 memory-model/compiler proof.",
+    "files": {
+      "src/serving/core.c": "6e66000cddac87e468074e2956cb442ae6dd3107ca4bb269fee6757e1f905392",
+      "include/serving/ifn_serving.h": "050a442b930c9ed7cb959004a03d0a8173b18c6eef741c19722380c5561b3fd9",
+      "docs/serving-lifecycle.md": "2b0004878edb27bc505d2b331f1058523d2f1b3bb9e2cb5df140bedc47e7f5ce"
+    }
+  },
+  "inputs": {
+    "MC_Witness_Wrap.cfg": "a4387c82707cc1c5dae1b40896c7a4c65d05b608fe56dfe2d037fe4078803322",
+    "MC_Witness_Reuse.cfg": "72bb3d67ab11e1c9f1d1f94797dfa08b8b734e91fe80bfd691af56f3cee40516",
+    "MC_Buggy_Publish.cfg": "c3e278e3ff67067228750a64fdc7c6dd345706eaf6674f91e6116b2ce1915e70",
+    "MC_Buggy_Empty.cfg": "9e3f319d3af329835944adacfe93584dfcd7450b015a1baed46c8abdec67b159",
+    "Ring.lean": "1e02c65a73436bdf855fe25f9db8e29c0c919c14ce99c55f055b607372364383",
+    "MC_Buggy_Full.cfg": "353b0e166fae9c866ac9ef79c019db63e6abdaca0bceb74bee5e9f66d9df6f2f",
+    "capacity-two.cfg": "b691e63eaa6ef4656e1648a15c30b06692bd5da3459777e18065b3643224b954",
+    "capacity-four.cfg": "873bb7e213f6695599345408fa01a4e57f0f10ad5a8c37975ab1dbb346657328",
+    "MC_Witness_Full.cfg": "1f3dc5c63fd2b4f6b2e52217e922770c835f70d2b573346023b7eddaff207d85",
+    "Ring.tla": "23a41c1cef20b5525aa284987db44b26c740ce8e9aa2bd18b988c6db23f2e91a",
+    "MC_Buggy_Reclaim.cfg": "6f44fb89f4e49783e027fbe3807462dd1401d453510b27f7656d8a7613a8dce3",
+    "checks.json": "3754b723050be1f8c5ab7ec598db2123adecd9ab47b5080bfde55d1dfb52ecea",
+    "reuse.cfg": "451abf88eb40c4fee89705d9c73a66900a09cb9ce823caaa79c2252268ef243e",
+    "RingData.lean": "4591308f33a91731bd37526866eca00f931fbd91c7eca97188d8e56af75eb920",
+    "source-map.json": "c1e9121c4578dc9b0ad12eae218fa32bd4e146e8ff08af3a748f8fb71acc9698"
+  },
+  "checks": [
+    {
+      "name": "Lean",
+      "theorems": 7,
+      "finite_table_axioms": [],
+      "general_arithmetic_axioms": [
+        "propext",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "Lean missing row",
+      "rejected": true
+    },
+    {
+      "name": "capacity-two",
+      "expected": "ok",
+      "seconds": 0.9913528328761458,
+      "distinct_states": 201
+    },
+    {
+      "name": "capacity-four",
+      "expected": "ok",
+      "seconds": 0.8850717507302761,
+      "distinct_states": 452
+    },
+    {
+      "name": "reuse",
+      "expected": "ok",
+      "seconds": 0.8197259586304426,
+      "distinct_states": 230
+    },
+    {
+      "name": "MC_Buggy_Publish",
+      "expected": "PublishedPayload",
+      "seconds": 0.8166897082701325,
+      "distinct_states": 8
+    },
+    {
+      "name": "MC_Buggy_Reclaim",
+      "expected": "NoOverwrite",
+      "seconds": 0.8187358332797885,
+      "distinct_states": 45
+    },
+    {
+      "name": "MC_Buggy_Full",
+      "expected": "CapacityBound",
+      "seconds": 0.8519932925701141,
+      "distinct_states": 59
+    },
+    {
+      "name": "MC_Buggy_Empty",
+      "expected": "PublishedPayload",
+      "seconds": 1.0281522506847978,
+      "distinct_states": 76
+    },
+    {
+      "name": "MC_Witness_Wrap",
+      "expected": "SeenWrap",
+      "seconds": 0.7733284998685122,
+      "distinct_states": 68
+    },
+    {
+      "name": "MC_Witness_Full",
+      "expected": "SeenFullTerminal",
+      "seconds": 0.9717121254652739,
+      "distinct_states": 29
+    },
+    {
+      "name": "MC_Witness_Reuse",
+      "expected": "SeenReuse",
+      "seconds": 0.7809884995222092,
+      "distinct_states": 76
+    }
+  ],
+  "evidence_root": "/Users/mark/artalis.io/data/ifn-formal-ring-2026-12-02/proof-gcc-portable",
+  "scope": "Host SPSC protocol only; no runtime changes",
+  "c_cases": 264,
+  "compiled_negative_variants": 8,
+  "review": "Five-question self-review; see docs/formal-ring.md",
+  "local_checks": [
+    "check install-check install-contract-check",
+    "lint",
+    "serving-http-sanitize",
+    "serving-http-thread-sanitize",
+    "release-check",
+    "reference-free-check",
+    "final atomic-alias ASan/UBSan and TSan formal-ring-data-check"
+  ]
+}
