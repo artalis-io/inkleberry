@@ -1,0 +1,125 @@
+{
+  "passed": true,
+  "c_driver_sha256": "f7bdfa8a0c28ac789ff6a6bc07051dd5beda6b23830e982b4b667eb1fc65ed17",
+  "lean_version": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+  "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+  "inputs": {
+    "formal/cancellation/witness-late.cfg": "80996a91d46e0186bbdb588b330ce7037cd3f2e1231ed4633debda2c51b6d3e6",
+    "formal/cancellation/CancelData.tla": "3d188a7b0563c4e169cc4344dc8b1efdd1b69986dc2b5ce041f9330f30777241",
+    "formal/cancellation/Cancellation.tla": "f8dfac82f1ee81eb1465639d9df623e78cdf66b720ed8a13184532162c3844a3",
+    "formal/cancellation/tools.json": "cc1f2355202ebcaf7e2155c43d644883af342389f9379f388d6a5aef9652a630",
+    "formal/cancellation/two.cfg": "0eaf57012c083bb32a07df1496bc7d4dbad19c22eb80f6791128a05ab46bd4e2",
+    "formal/cancellation/lean-toolchain": "55e97be96000b5e9e290c9e74482e5e317861499a5540353ce845471bded8cea",
+    "formal/cancellation/MC_Buggy_CAS.cfg": "fe75566872311d09833be9203f966a42393d4648e4d7f1bd17e203f11462175f",
+    "formal/cancellation/checks.json": "5e51257e236ae23641102441f67a6bef9c020a7e9447a12689f468798b3767aa",
+    "formal/cancellation/witness-retry.cfg": "c69dab22db4d52154144e13ab3debee5d7416f92ff321cf4f2f160106bd20ec2",
+    "formal/cancellation/one.cfg": "49cc81d50a28230527699a46639e06a3e237ce231251d810c9872f72726f7617",
+    "formal/cancellation/spurious.cfg": "cd8831e27c6b9c1feb58b54e057130f0c598ca74613dab1c7bf12771aa4e3666",
+    "formal/cancellation/witness-accepted.cfg": "d73a40049056802eb24a83c9e8a293dfe2626747f6bbe1e5ce9852340bd963f1",
+    "formal/cancellation/CancelData.lean": "32c1da03218498948b518a1ac84893d94dc9c4cd86ccaa6bd9227c45f44399b7",
+    "formal/cancellation/source-map.json": "7efa53a6eceaf07f15b9cdfa7449594f53ccfc8eaf2ee104ff627a8428b4c918",
+    "formal/cancellation/Cancellation.lean": "bb52261881560c643c12d86dad22f447cb65f45a012b1c80b4e49b123319e145"
+  },
+  "source_mapping": {
+    "scope": "One live request: request_cancel control word versus request_run atomic seal and terminal classification. Lifetime/close, serving and CUDA excluded.",
+    "review": "Initial mapping: acquire loads, weak acq_rel CAS with failure reload, acq_rel fetch-or seal. Native return/cleanup/publication are separate actions. Failure classification is an overapproximation; accepted cancellation may fail but may not complete normally.",
+    "files": {
+      "src/infer/infer_request.c": "c8be84992a89c4d08856927837e5a7a233e94ab019a94ce97a3f5b15c2769cde",
+      "src/infer/infer_internal.h": "d156c4274cb3a9a7367f8a7a2afb380ea54ee886df38e06dcd78d87798e1aceb",
+      "src/infer/infer.c": "2e30ee588de9549bb15d6a6ae02fa5c1ac1e2904123b27102858406ee6f6e4f1",
+      "include/ifn_infer.h": "850fdcf643b761b404feca6159d64062f8319b2bcf9ec6717da2b6a6b221096a",
+      "docs/inference-abi.md": "c2570b5a661a8a726c167a3f751299045c64110ac4e9b111f338ffc9a1aa4f7e"
+    }
+  },
+  "checks": [
+    {
+      "kind": "Lean",
+      "theorems": 6,
+      "axioms": []
+    },
+    {
+      "kind": "Lean mutation",
+      "removed_input": 0,
+      "rejected": true
+    },
+    {
+      "name": "one",
+      "expected": "ok",
+      "exit": 0,
+      "seconds": 1.3935468345880508,
+      "states_generated": 407,
+      "distinct_states": 233
+    },
+    {
+      "name": "two",
+      "expected": "ok",
+      "exit": 0,
+      "seconds": 1.7524020420387387,
+      "states_generated": 7023,
+      "distinct_states": 2830
+    },
+    {
+      "name": "spurious",
+      "expected": "ok",
+      "exit": 0,
+      "seconds": 2.9895123755559325,
+      "states_generated": 48651,
+      "distinct_states": 19607
+    },
+    {
+      "name": "MC_Buggy_CAS",
+      "expected": "AcceptedNeverSuccess",
+      "exit": 12,
+      "seconds": 1.2274466250091791,
+      "states_generated": 2738,
+      "distinct_states": 1329
+    },
+    {
+      "name": "witness-accepted",
+      "expected": "NoAcceptedWitness",
+      "exit": 12,
+      "seconds": 1.6167119164019823,
+      "states_generated": 18117,
+      "distinct_states": 7891
+    },
+    {
+      "name": "witness-late",
+      "expected": "NoLateWitness",
+      "exit": 12,
+      "seconds": 1.4984329156577587,
+      "states_generated": 12608,
+      "distinct_states": 5636
+    },
+    {
+      "name": "witness-retry",
+      "expected": "NoRetryWitness",
+      "exit": 12,
+      "seconds": 1.6086896248161793,
+      "states_generated": 23909,
+      "distinct_states": 10276
+    }
+  ],
+  "date": "2026-12-02",
+  "scope": "Only request-local cancellation versus completion seal",
+  "production_code_changed": false,
+  "c_regression_passed": true,
+  "c_mutation_rejected": true,
+  "asan_ubsan_passed": true,
+  "infer_check_passed": true,
+  "self_review": true,
+  "proof_log_sha256": {
+    "lean-data.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "witness-accepted.log": "8a198ea4f1ffcb93f22f07dbcba8734e3963c00d0b7ff180599df08363ce1516",
+    "lean-missing-row-build.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "MC_Buggy_CAS.log": "65e9e2f2622c4e2a3aa9bf1be5c15287cfb07549b67dfa661e77155688f3aea6",
+    "lean-missing-row.log": "f7799d6fdd7749cb73a89951b9b1160baf2def283cf79c3a03a3e320e1e7bdda",
+    "witness-retry.log": "97b2e8c2b66b6d3eaa9f39b0a1128fade2a4b2394673548dd33cea2eaa74ce8b",
+    "one.log": "501d9de29199adf1f8fe22b6ad91e1e5c0e2a63b0efc2b59d9d5af724a42dc99",
+    "spurious.log": "14a721003cf67490f4d1d873a1c19e545656bbd54e91912bec2e52e59256cd73",
+    "two.log": "dee5d755abbdec9f8bf8a091b90397d6c3b666c5bd2d8d7697b2f0ca01e2386d",
+    "witness-late.log": "f8ac1f6afc3dd4f993ac7f3438f1c761bbcd02debc6d15664d3aee11c02174aa",
+    "lean.log": "ce8489f38fc4d38c9f8479e9803c708d919894de4e422e8796e1bdbfe82f14db"
+  },
+  "c_test_sha256": "efc08018b009cb861a7ae427babfe98ec409e63807f798a046ad107240a0d90e",
+  "runner_sha256": "0254e1399d194804a14223db3008021432c6b8d074acbf86e1b7ff0fb824e246"
+}

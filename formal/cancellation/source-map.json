@@ -1,0 +1,11 @@
+{
+  "scope": "One live request: request_cancel control word versus request_run atomic seal and terminal classification. Lifetime/close, serving and CUDA excluded.",
+  "review": "Initial mapping: acquire loads, weak acq_rel CAS with failure reload, acq_rel fetch-or seal. Native return/cleanup/publication are separate actions. Failure classification is an overapproximation; accepted cancellation may fail but may not complete normally.",
+  "files": {
+    "src/infer/infer_request.c": "c8be84992a89c4d08856927837e5a7a233e94ab019a94ce97a3f5b15c2769cde",
+    "src/infer/infer_internal.h": "d156c4274cb3a9a7367f8a7a2afb380ea54ee886df38e06dcd78d87798e1aceb",
+    "src/infer/infer.c": "2e30ee588de9549bb15d6a6ae02fa5c1ac1e2904123b27102858406ee6f6e4f1",
+    "include/ifn_infer.h": "850fdcf643b761b404feca6159d64062f8319b2bcf9ec6717da2b6a6b221096a",
+    "docs/inference-abi.md": "c2570b5a661a8a726c167a3f751299045c64110ac4e9b111f338ffc9a1aa4f7e"
+  }
+}

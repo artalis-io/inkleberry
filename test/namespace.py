@@ -36,7 +36,12 @@ for directory in ['src', 'cuda', 'include', 'cli', 'examples', 'test', 'fuzz']:
             if match and not line.startswith('typedef '):
                 name = match[1]
                 assert name.startswith(('ifn_', 'IFN_', '__')) or name in ('main', 'LLVMFuzzerTestOneInput', 'static_assert', 'alignas'), (path, name)
-        for name in re.findall(r'^#define\s+(\w+)', code, re.M):
+        for name, binding in re.findall(r'^#define[ \t]+(\w+)[ \t]*([^\n]*)', code, re.M):
+            # This one test intercepts the external C atomic primitive, then
+            # includes the unchanged production request implementation.
+            if path == root/'test/formal_cancel.c' and name == 'atomic_compare_exchange_weak_explicit':
+                assert binding.strip() == 'ifn_test_cas', (path, name, binding)
+                continue
             assert name.startswith(('IFN_', '_')), (path, name)
         for name in re.findall(r'^(?:struct|class|namespace)\s+(\w+)', code, re.M):
             assert name.startswith('ifn_'), (path, name)

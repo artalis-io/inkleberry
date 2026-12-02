@@ -1,0 +1,51 @@
+[
+  {
+    "name": "one",
+    "callers": 1,
+    "spurious_max": 0,
+    "expect": "ok",
+    "race": false
+  },
+  {
+    "name": "two",
+    "callers": 2,
+    "spurious_max": 0,
+    "expect": "ok",
+    "race": false
+  },
+  {
+    "name": "spurious",
+    "callers": 2,
+    "spurious_max": 2,
+    "expect": "ok",
+    "race": false
+  },
+  {
+    "name": "MC_Buggy_CAS",
+    "callers": 2,
+    "spurious_max": 2,
+    "expect": "AcceptedNeverSuccess",
+    "race": true
+  },
+  {
+    "name": "witness-accepted",
+    "callers": 2,
+    "spurious_max": 2,
+    "expect": "NoAcceptedWitness",
+    "race": false
+  },
+  {
+    "name": "witness-late",
+    "callers": 2,
+    "spurious_max": 2,
+    "expect": "NoLateWitness",
+    "race": false
+  },
+  {
+    "name": "witness-retry",
+    "callers": 2,
+    "spurious_max": 2,
+    "expect": "NoRetryWitness",
+    "race": false
+  }
+]

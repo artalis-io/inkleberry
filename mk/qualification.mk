@@ -137,3 +137,16 @@ $(BUILD_DIR)/projection-provider-test$(EXE): test/projection_provider_lifecycle.
 selective-qualification-check: $(BUILD_DIR)/projection-provider-test$(EXE)
 	$(PYTHON) test/selective_qualification.py $(BUILD_DIR)/projection-provider-test$(EXE)
 check: selective-qualification-check
+
+# First formal lifecycle: request-local cancellation versus the completion seal.
+$(BUILD_DIR)/formal-cancel$(EXE): test/formal_cancel.c test/infer_mock.c src/infer/infer_request.c $(INFER_STATIC) $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/formal_cancel.c test/infer_mock.c $(INFER_STATIC) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+$(BUILD_DIR)/formal-cancel-buggy$(EXE): test/formal_cancel.c test/infer_mock.c src/infer/infer_request.c $(INFER_STATIC) $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -DIFN_TEST_BUGGY_CANCEL,test/formal_cancel.c test/infer_mock.c $(INFER_STATIC) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-cancel-data-check formal-cancel-check
+formal-cancel-data-check: $(BUILD_DIR)/formal-cancel$(EXE) $(BUILD_DIR)/formal-cancel-buggy$(EXE)
+	$(PYTHON) tools/formal/cancellation.py --driver $(BUILD_DIR)/formal-cancel$(EXE) --buggy $(BUILD_DIR)/formal-cancel-buggy$(EXE) --check
+	$(PYTHON) test/formal_cancellation.py
+formal-cancel-check: formal-cancel-data-check
+	$(PYTHON) tools/formal/cancellation.py --driver $(BUILD_DIR)/formal-cancel$(EXE) --proofs
+check: formal-cancel-data-check
