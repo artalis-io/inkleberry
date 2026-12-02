@@ -1,0 +1,151 @@
+{
+  "date": "2026-12-02",
+  "scope": "Ninth lifecycle: provider parent-child ownership and preparation/close failure retention",
+  "base_revision": "10b107861461130e70516a923146b2a840e3a0d6",
+  "production_changed": false,
+  "keel_changed": false,
+  "numerical_changes": false,
+  "proofs": {
+    "passed": true,
+    "lean_version": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+    "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "driver_sha256": "c2bccc5b5aed1a39858c3bfd23170543091f28cf15e70eb726945a1bf08b2f1e",
+    "runner_sha256": "061cd3c78b99db6c205fe6619fa6750fc76a9a39f07c7efcd333978d49d0b125",
+    "source_mapping": {
+      "scope": "Provider parent-child ownership, close guards, preparation dispositions and caller-coordinated pointer lifetime. Native destruction is a returning mock boundary.",
+      "files": {
+        "src/infer/infer_model.c": "b676273c807e3e3f1379e80f9e644ca3a78931fd6ff5736285ec44c25db709c6",
+        "src/infer/infer_session.c": "f4575ee375c96acfeb91e977a431b67f555b82eb8498d62bf4b20d38b830d0f2",
+        "src/infer/infer_request.c": "c8be84992a89c4d08856927837e5a7a233e94ab019a94ce97a3f5b15c2769cde",
+        "src/infer/infer_internal.h": "d156c4274cb3a9a7367f8a7a2afb380ea54ee886df38e06dcd78d87798e1aceb",
+        "include/ifn_infer.h": "850fdcf643b761b404feca6159d64062f8319b2bcf9ec6717da2b6a6b221096a",
+        "docs/inference-abi.md": "c2570b5a661a8a726c167a3f751299045c64110ac4e9b111f338ffc9a1aa4f7e"
+      }
+    },
+    "inputs": {
+      "MC_Buggy_Failure.cfg": "d45cb3731caedbca9554ee0500a8630c7d9d114710f8c2e61ada3f526b8c4423",
+      "retry.cfg": "28723ca08267bcf872a3d8d9a34b080818ea55a0d2b38f28de7cb5600ac9c813",
+      "prepare-3.cfg": "2e5a977764e12adeda0d1379992c4903cad8a276298df4e6303bf06259f09e83",
+      "prepare-2.cfg": "43faadb0f27c141d168554b8ab3def4951583dc0b49d0fd8249820b5b718056e",
+      "prepare-0.cfg": "5bf72b46c5802da54cc0bc30447101bbb42d8acbda03ce27f35444e864cdd21a",
+      "prepare-1.cfg": "40a0bbb6e54b89d165f916a79c401dd140093e460801744bd5c908716cfb9ea2",
+      "Handles.lean": "424388ecf2633c22f7d6acbacebd8440755c9f38350fbd45a9214b0e94f778aa",
+      "checks.json": "9594168a8ac458c6a506367e16154d679502f0e71e0d338f256fddabe88596ff",
+      "MC_Witness_Retained.cfg": "2921437ab3e27bfe7e6324bbe141959630367fa7f817516c25b92e7b1e546a99",
+      "MC_Witness_Run.cfg": "e36eba90c2e1db2c291903805704da607dfa6818e182d3844bed3ee7375a2ec2",
+      "MC_Witness_Unpublished.cfg": "b226ddef556e31b520b9c86316c4ad471084b80a5d8d01cbee01ee8aaefc77a0",
+      "MC_Buggy_Count.cfg": "9f198184fd8e9a21521225aea9563a27360b08c675186527b4ef0bdc889b4894",
+      "HandlesData.lean": "8d43254c8116c4b98fdef0b596b9aff44e8f657f035c7c31e6a85bc71272b254",
+      "Handles.tla": "9567cbe34b9e0b01d30e8a44d28d429485cc261e4f4aa93c47b49102166be903",
+      "source-map.json": "c82aa2aa3f45cf7e053dd92f0e71fc8f52a153ca77814d08f535ccfe51a42048",
+      "MC_Buggy_Parent.cfg": "9cbad23b2f14ec3a8dedb4d92e997505e7e892180fd09660f09790a642a3c3f0"
+    },
+    "checks": [
+      {
+        "name": "Lean",
+        "theorems": 7,
+        "axioms": []
+      },
+      {
+        "name": "Lean missing row",
+        "rejected": true
+      },
+      {
+        "name": "prepare-0",
+        "expected": "ok",
+        "seconds": 0.9473914168775082,
+        "distinct_states": 195
+      },
+      {
+        "name": "prepare-1",
+        "expected": "ok",
+        "seconds": 0.8972777500748634,
+        "distinct_states": 221
+      },
+      {
+        "name": "prepare-2",
+        "expected": "ok",
+        "seconds": 0.813665708526969,
+        "distinct_states": 84
+      },
+      {
+        "name": "prepare-3",
+        "expected": "ok",
+        "seconds": 0.741870915517211,
+        "distinct_states": 84
+      },
+      {
+        "name": "retry",
+        "expected": "ok",
+        "seconds": 0.7961052916944027,
+        "distinct_states": 525
+      },
+      {
+        "name": "MC_Buggy_Parent",
+        "expected": "ParentLifetime",
+        "seconds": 0.7244715001434088,
+        "distinct_states": 40
+      },
+      {
+        "name": "MC_Buggy_Failure",
+        "expected": "NativeLifetime",
+        "seconds": 0.7300303336232901,
+        "distinct_states": 95
+      },
+      {
+        "name": "MC_Buggy_Count",
+        "expected": "ChildConservation",
+        "seconds": 0.7730766674503684,
+        "distinct_states": 124
+      },
+      {
+        "name": "MC_Witness_Run",
+        "expected": "SeenRun",
+        "seconds": 0.7470038756728172,
+        "distinct_states": 107
+      },
+      {
+        "name": "MC_Witness_Retained",
+        "expected": "SeenRetained",
+        "seconds": 0.9681720826774836,
+        "distinct_states": 67
+      },
+      {
+        "name": "MC_Witness_Unpublished",
+        "expected": "SeenUnpublished",
+        "seconds": 0.7448509596288204,
+        "distinct_states": 20
+      }
+    ]
+  },
+  "implementation": {
+    "guard_cases": 68,
+    "public_scenario_groups": 4,
+    "compiled_mutants": [
+      "ModelClose: missing child guard",
+      "ChildConservation: missing parent decrement",
+      "RequestClose: running close allowed"
+    ],
+    "native_changes": "none; default-off mock preparation failures only"
+  },
+  "limits": [
+    "Caller coordinates pointer lifetime; no arbitrary freed aliases are allowed.",
+    "Synthetic guard inputs include otherwise unreachable combinations, disposed only after observation.",
+    "One model/session, one or two sequential requests in the model; actual API tests include two prepared requests.",
+    "Native destruction returns and fails only up to the configured retry bound for liveness.",
+    "Self-review, not independent review.",
+    "Three Linux-only package tests skipped locally on macOS; CI runs on Linux.",
+    "No GPU rerun: native algorithms unchanged."
+  ],
+  "raw_evidence_directory": "/Users/mark/artalis.io/data/ifn-formal-handles-2026-12-02",
+  "commands": [
+    "make -j4 check install-check install-contract-check",
+    "make lint CLANG_FORMAT=<clang-format-18>",
+    "make -j4 serving-http-sanitize SAN_CC=<clang>",
+    "make -j4 serving-http-thread-sanitize SAN_CC=<clang>",
+    "IFN_LEAN=<pinned-lean> IFN_JAVA=<java> IFN_TLA_JAR=<pinned-jar> IFN_FORMAL_OUTPUT=<new-directory> make formal-handles-check",
+    "make release-check",
+    "make reference-free-check",
+    "make formal-handles-data-check (final ASan/UBSan and TSan build directories)"
+  ]
+}

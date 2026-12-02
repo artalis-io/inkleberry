@@ -51,3 +51,6 @@ lifecycle: queue cancellation/expiry, FIFO reuse, capacity and worker dispatch.
 
 [Prefix-cache verification](formal-prefix.md) covers the eighth lifecycle: scope
 isolation, cancellation/error invalidation and failed-reset fencing.
+
+[Provider handle ownership](formal-handles.md) verifies the ninth lifecycle:
+parent charges, publication, preparation failures and retained close retries.
