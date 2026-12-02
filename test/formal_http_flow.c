@@ -8,7 +8,7 @@
 typedef struct {
     uint64_t generation, progress;
     bool live, begun, finishing, blocked, partial, defer_abort;
-    unsigned writes, aborts, finishes;
+    unsigned writes, aborts, finishes, expected_status;
     char output[16384], refused[16384];
     size_t bytes, refused_bytes;
 } ifn_flow_client;
@@ -77,7 +77,7 @@ static ifn_transport_status ifn_flow_begin(ifn_transport *t, ifn_transport_id id
     (void)headers;
     (void)count;
     ifn_flow_client *c = ifn_flow_lookup(t, id);
-    assert(status == 200 && !c->begun);
+    assert(status == (c->expected_status ? c->expected_status : 200) && !c->begun);
     c->begun = true;
     return IFN_TRANSPORT_OK;
 }
@@ -180,7 +180,7 @@ static int ifn_flow_observe(void *context, const ifn_http_observation *o) {
     return 0;
 }
 
-static void ifn_flow_start(ifn_serving_test *t) {
+static void ifn_flow_start_with_api(ifn_serving_test *t, const ifn_transport_api_v1 *api) {
     ifn_serving_test_init(t);
     ifn_http_config c = {0};
     c.struct_size = sizeof c;
@@ -197,7 +197,7 @@ static void ifn_flow_start(ifn_serving_test *t) {
     c.request_defaults.max_event_bytes = 4096;
     c.request_defaults.max_output_tokens = 128;
     c.request_defaults.output_flags = IFN_INFER_OUTPUT_REASONING;
-    c.network = &ifn_flow_api;
+    c.network = api;
     c.model_alias = "mini";
     c.answer_bytes = 4096;
     c.deadline_ns = c.shutdown_ns = UINT64_C(2000000000);
@@ -211,6 +211,10 @@ static void ifn_flow_start(ifn_serving_test *t) {
     t->server = ifn_http_core(server);
     assert(ifn_serving_worker_bind(t->server, &ifn_serving_test_api, &t->model, &t->session) ==
            IFN_SERVING_OK);
+}
+
+static void ifn_flow_start(ifn_serving_test *t) {
+    ifn_flow_start_with_api(t, &ifn_flow_api);
 }
 
 static void ifn_flow_tick(void) {
@@ -432,7 +436,7 @@ static void ifn_flow_export(void) {
     puts("]}");
 }
 
-int main(int argc, char **argv) {
+static int ifn_flow_suite(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--export")) {
         ifn_flow_export();
         return 0;
@@ -449,3 +453,9 @@ int main(int argc, char **argv) {
          "disconnect/cleanup and stale-generation schedules passed");
     return 0;
 }
+
+#ifndef IFN_TEST_FLOW_EMBED
+int main(int argc, char **argv) {
+    return ifn_flow_suite(argc, argv);
+}
+#endif

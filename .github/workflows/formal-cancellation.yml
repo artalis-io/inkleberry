@@ -30,9 +30,10 @@ jobs:
               f.write('IFN_TLA_JAR='+str(root/'tla2tools.jar')+'\n')
               f.write('IFN_JAVA='+os.environ['JAVA_HOME_17_X64']+'/bin/java\n')
           PY
-      - name: Verify cancellation, retirement, notification and HTTP flow separately
+      - name: Verify the five serving lifecycles separately
         run: |
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-cancellation" make formal-cancel-check infer-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-retirement" make formal-retirement-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-notification" make formal-notify-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-http-flow" make formal-http-check
+          IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-shutdown" make formal-shutdown-check

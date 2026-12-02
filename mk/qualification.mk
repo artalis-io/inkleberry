@@ -202,3 +202,18 @@ formal-http-check: formal-http-data-check
 check: formal-http-data-check
 serving-http-check: formal-http-data-check
 endif
+
+# Fifth formal lifecycle: shutdown, join and teardown ownership.
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-shutdown$(EXE): test/formal_shutdown.c test/formal_http_flow.c test/serving_provider.h src/serving/http/server.c src/serving/core.c $(BUILD_DIR)/serving-yyjson.o $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude -Ivendor/yyjson,test/formal_shutdown.c $(BUILD_DIR)/serving-yyjson.o,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-shutdown-data-check formal-shutdown-check
+formal-shutdown-data-check: $(BUILD_DIR)/formal-shutdown$(EXE)
+	$(PYTHON) tools/formal/shutdown.py --driver $(BUILD_DIR)/formal-shutdown$(EXE)
+	$(BUILD_DIR)/formal-shutdown$(EXE)
+	$(PYTHON) test/formal_shutdown.py --cc "$(CC)" --build $(BUILD_DIR) --flags "$(CFLAGS) $(LDFLAGS)"
+formal-shutdown-check: formal-shutdown-data-check
+	$(PYTHON) tools/formal/shutdown.py --driver $(BUILD_DIR)/formal-shutdown$(EXE) --proofs
+check: formal-shutdown-data-check
+serving-http-check: formal-shutdown-data-check
+endif
