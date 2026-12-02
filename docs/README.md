@@ -39,3 +39,6 @@ third lifecycle: acquire-clear, coalesced wake hints and durable-work rechecking
 
 [HTTP flow verification](formal-http-flow.md) covers the fourth lifecycle: blocked
 writes, partial-error aborts, multi-client progress and cleanup-gated disconnects.
+
+[Shutdown ownership verification](formal-shutdown.md) covers the fifth lifecycle:
+async stop, admission freeze, deadline retention, worker join and teardown guards.
