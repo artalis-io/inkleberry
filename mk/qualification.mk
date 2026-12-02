@@ -305,3 +305,17 @@ formal-ring-check: formal-ring-data-check
 check: formal-ring-data-check
 serving-http-check: formal-ring-data-check
 endif
+
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-budget$(EXE): test/formal_budget.c test/infer_mock.c src/infer/infer.c $(INFER_STATIC) $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/formal_budget.c test/infer_mock.c $(INFER_STATIC) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-budget-data-check formal-budget-check
+formal-budget-data-check: $(BUILD_DIR)/formal-budget$(EXE)
+	$(PYTHON) tools/formal/budget.py --driver $(BUILD_DIR)/formal-budget$(EXE)
+	$(BUILD_DIR)/formal-budget$(EXE)
+	$(PYTHON) test/formal_budget.py --cc "$(CC)" --host "$(HOST_STATIC)" --infer "$(INFER_STATIC)" --flags "$(CFLAGS) $(LDFLAGS)"
+formal-budget-check: formal-budget-data-check
+	$(PYTHON) tools/formal/budget.py --driver $(BUILD_DIR)/formal-budget$(EXE) --proofs
+check: formal-budget-data-check
+serving-http-check: formal-budget-data-check
+endif

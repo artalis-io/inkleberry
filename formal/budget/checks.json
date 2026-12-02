@@ -1,0 +1,88 @@
+[
+  {
+    "name": "one-level",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "nested",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "three-actors",
+    "expect": "ok",
+    "events": []
+  },
+  {
+    "name": "MC_Buggy_CAS",
+    "expect": "Accounting",
+    "events": [
+      "SnapshotRead",
+      "SnapshotRead",
+      "Reserved",
+      "Reserved"
+    ]
+  },
+  {
+    "name": "MC_Buggy_Header",
+    "expect": "Accounting",
+    "events": [
+      "SnapshotRead",
+      "Reserved"
+    ]
+  },
+  {
+    "name": "MC_Buggy_Rollback",
+    "expect": "Accounting",
+    "events": [
+      "Reserved",
+      "UpstreamFailed",
+      "Refunded"
+    ]
+  },
+  {
+    "name": "MC_Buggy_Early",
+    "expect": "PhysicalCovered",
+    "events": [
+      "UpstreamAllocated",
+      "ReleaseCalled",
+      "Refunded"
+    ]
+  },
+  {
+    "name": "MC_Witness_Pending",
+    "expect": "SeenPending",
+    "events": [
+      "Reserved"
+    ]
+  },
+  {
+    "name": "MC_Witness_Retry",
+    "expect": "SeenRetry",
+    "events": [
+      "SnapshotRead",
+      "Reserved",
+      "CASRetry"
+    ]
+  },
+  {
+    "name": "MC_Witness_Nested",
+    "expect": "SeenRollback",
+    "events": [
+      "Reserved",
+      "Reserved",
+      "UpstreamFailed",
+      "Refunded"
+    ]
+  },
+  {
+    "name": "MC_Witness_Release",
+    "expect": "SeenRelease",
+    "events": [
+      "UpstreamAllocated",
+      "ReleaseCalled",
+      "UpstreamFreed"
+    ]
+  }
+]

@@ -1,0 +1,125 @@
+{
+  "passed": true,
+  "lean_version": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+  "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+  "driver_sha256": "ecb5fb3f922219a625c9324fd7399bf572ac78fe06f59ed93a7a8954abb95598",
+  "runner_sha256": "dcd176bfadfda01c990adae136cb95808e7c447fc218f43347f096476fa96304",
+  "source_mapping": {
+    "scope": "Header-inclusive scalar allocator reservation/CAS, upstream failure rollback, release ordering and nested budgets. Valid pointers released once; allocator owners remain alive.",
+    "files": {
+      "src/infer/infer.c": "2e30ee588de9549bb15d6a6ae02fa5c1ac1e2904123b27102858406ee6f6e4f1",
+      "src/infer/infer_internal.h": "d156c4274cb3a9a7367f8a7a2afb380ea54ee886df38e06dcd78d87798e1aceb",
+      "src/core/allocation_alignment.h": "fec04d9804d5865d4016673e835074271c91b983cc9045f78887e4497b2f74be",
+      "src/core/foundation.c": "efb2790e2a9df19e1afd794710a5fb7c18a974f9262f468c25b3c8f716063a60",
+      "include/ifn_infer.h": "850fdcf643b761b404feca6159d64062f8319b2bcf9ec6717da2b6a6b221096a",
+      "docs/inference-abi.md": "c2570b5a661a8a726c167a3f751299045c64110ac4e9b111f338ffc9a1aa4f7e"
+    }
+  },
+  "inputs": {
+    "Budget.tla": "ff56ce2a664b3276dd05c85538e4a9fda17f0c050ae6c10c8d2f1d282d07d626",
+    "Budget.lean": "269d0cb9ccff52dd9bd8004ada91b750c1389ab3b7c4d906b18156da4e3e0121",
+    "MC_Buggy_Early.cfg": "5a03269dcce81aae5155545944e49ae7df8fbb5bea450213342a4f7682dc13cb",
+    "MC_Buggy_Rollback.cfg": "f4f700acf51ad90588036bcf302ce439b9eb23c16daa323efb2a54de6d9327b0",
+    "nested.cfg": "19582258c56d868f078b790c6b8ad29ce1d12187ff3ab4214d1de14538872938",
+    "three-actors.cfg": "915174ee599f5bb7e9e7dc26ac6d93049af0685d26fa94d88fc81b044ee1f30c",
+    "MC_Witness_Nested.cfg": "f0649797785b07d584feecf57395aede5d11d1b7ded2137ca0611163c3a6bd63",
+    "MC_Buggy_CAS.cfg": "5ac1cfaf11ab40e2678f3151eb2b2b50fe753b8221cce20c21f7751bddeee07a",
+    "checks.json": "60855a2c85d011b035a4204ea93584cb0b0348744ba931c606c74a4d6b3b7dd0",
+    "one-level.cfg": "dfa7d889b14b962156c92b6958e8df721387a826e72539a12d66975afa080424",
+    "MC_Witness_Retry.cfg": "aaaeb6be0e7ea86ca8005b8f208aa89aabcb9a6c72205e1353cb5db094c28fad",
+    "MC_Witness_Release.cfg": "d178edfd6b22c13c1c9fc2351d024be1017c916eef88e8edb58d015e73877429",
+    "MC_Buggy_Header.cfg": "375d878f1f352df56862793b7269688272f0750f21e179e6eae6c50a372bd6ab",
+    "MC_Witness_Pending.cfg": "3baf3b1619dfe76f61c0ad560ebe53143cdeb20daeace734c1963eee5c9f3762",
+    "source-map.json": "334acb7e93e1ddcd98504d65794a78805a07784fb52e6faaa284c02bb4112151",
+    "BudgetData.lean": "46edcd2e1e8856c6589ee1413b125033f7055e5e258f519442eba5dc0e3d1237"
+  },
+  "checks": [
+    {
+      "name": "Lean",
+      "theorems": 7,
+      "finite_table_axioms": [],
+      "general_arithmetic_axioms": [
+        "propext",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "Lean missing row",
+      "rejected": true
+    },
+    {
+      "name": "one-level",
+      "expected": "ok",
+      "seconds": 1.0914653334766626,
+      "distinct_states": 659
+    },
+    {
+      "name": "nested",
+      "expected": "ok",
+      "seconds": 0.9640638343989849,
+      "distinct_states": 1056
+    },
+    {
+      "name": "three-actors",
+      "expected": "ok",
+      "seconds": 1.3191514164209366,
+      "distinct_states": 5315
+    },
+    {
+      "name": "MC_Buggy_CAS",
+      "expected": "Accounting",
+      "seconds": 0.8447742499411106,
+      "distinct_states": 41
+    },
+    {
+      "name": "MC_Buggy_Header",
+      "expected": "Accounting",
+      "seconds": 0.7604791251942515,
+      "distinct_states": 5
+    },
+    {
+      "name": "MC_Buggy_Rollback",
+      "expected": "Accounting",
+      "seconds": 0.761112917214632,
+      "distinct_states": 31
+    },
+    {
+      "name": "MC_Buggy_Early",
+      "expected": "PhysicalCovered",
+      "seconds": 0.7575942073017359,
+      "distinct_states": 75
+    },
+    {
+      "name": "MC_Witness_Pending",
+      "expected": "SeenPending",
+      "seconds": 0.7372653745114803,
+      "distinct_states": 5
+    },
+    {
+      "name": "MC_Witness_Retry",
+      "expected": "SeenRetry",
+      "seconds": 0.773944666609168,
+      "distinct_states": 40
+    },
+    {
+      "name": "MC_Witness_Nested",
+      "expected": "SeenRollback",
+      "seconds": 0.7859645402058959,
+      "distinct_states": 118
+    },
+    {
+      "name": "MC_Witness_Release",
+      "expected": "SeenRelease",
+      "seconds": 0.7528194999322295,
+      "distinct_states": 75
+    }
+  ],
+  "evidence_root": "/Users/mark/artalis.io/data/ifn-formal-budget-2026-12-02/proof-final",
+  "scope": "Host allocator accounting only; no runtime changes",
+  "c_guard_cases": 140,
+  "c_success_cases": 2,
+  "compiled_negative_variants": 5,
+  "review": "Five-question self-review; see docs/formal-budget.md",
+  "clang_header_bytes": 8,
+  "gcc_header_bytes": 32
+}
