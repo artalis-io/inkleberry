@@ -30,3 +30,6 @@ Bulk responses, weights, credentials and machine-local outputs stay outside Git.
 
 [Formal cancellation/seal verification](formal-cancellation.md) covers the first
 public inference lifecycle with TLC, Lean and real-ABI regressions.
+
+[Serving retirement and slot-reuse verification](formal-retirement.md) covers the
+second lifecycle independently, with cleanup-failure and stale-ID regressions.

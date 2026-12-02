@@ -186,6 +186,66 @@ static void ifn_serving_test_backpressure(void) {
     ifn_serving_test_end(&t);
 }
 
+/* A worker paused in provider close still owns the job's borrowed inputs. */
+static void ifn_serving_test_retire_during_close(void) {
+    ifn_serving_test t;
+    ifn_serving_test_init(&t);
+    t.pause = IFN_TEST_CLOSE;
+    ifn_serving_test_start(&t);
+    ifn_serving_id id = ifn_serving_test_submit(&t, "alice");
+    ifn_serving_test_dispatch(&t, id);
+    pthread_t worker = ifn_serving_test_thread(&t);
+    ifn_serving_test_wait(&t, IFN_TEST_CLOSE);
+    size_t live = t.live, bytes = t.bytes;
+    assert(ifn_serving_retire(t.server, id) == IFN_SERVING_OK);
+    assert(ifn_serving_retire(t.server, id) == IFN_SERVING_OK);
+    ifn_serving_poll(t.server);
+    assert(t.owners == 1 && t.live == live && t.bytes == bytes);
+    ifn_serving_test_release(&t, IFN_TEST_CLOSE);
+    assert(!pthread_join(worker, NULL));
+    ifn_serving_poll(t.server);
+    assert(!t.owners && t.live + 1 == live);
+    assert(ifn_serving_retire(t.server, id) == IFN_SERVING_STALE);
+    ifn_serving_id next = ifn_serving_test_submit(&t, "alice");
+    assert(next.slot == id.slot && next.generation != id.generation);
+    ifn_serving_result result;
+    assert(ifn_serving_result_get(t.server, id, &result) == IFN_SERVING_STALE);
+    assert(ifn_serving_retire(t.server, id) == IFN_SERVING_STALE);
+    assert(ifn_serving_cancel(t.server, id, IFN_SERVING_REASON_CANCEL, NULL, NULL) ==
+           IFN_SERVING_STALE);
+    assert(ifn_serving_result_get(t.server, next, &result) == IFN_SERVING_NOT_READY);
+    assert(ifn_serving_retire(t.server, next) == IFN_SERVING_OK);
+    ifn_serving_test_end(&t);
+}
+
+/* Retirement must survive repeated cleanup failure without freeing live input. */
+static void ifn_serving_test_detached_cleanup(void) {
+    ifn_serving_test t;
+    ifn_serving_test_init(&t);
+    t.close_fail = 2;
+    ifn_serving_test_start(&t);
+    ifn_serving_id id = ifn_serving_test_submit(&t, "alice");
+    ifn_serving_test_dispatch(&t, id);
+    assert(ifn_serving_worker_step(t.server) == IFN_SERVING_PROVIDER_ERROR);
+    assert(!ifn_serving_test_get(&t, id).cleanup_complete);
+    size_t live = t.live, bytes = t.bytes;
+    for (unsigned i = 0; i < 3; i++) {
+        assert(ifn_serving_retire(t.server, id) == IFN_SERVING_OK);
+        ifn_serving_poll(t.server);
+        assert(t.owners == 1 && t.live == live && t.bytes == bytes);
+    }
+    assert(ifn_serving_worker_step(t.server) == IFN_SERVING_PROVIDER_ERROR);
+    ifn_serving_poll(t.server);
+    assert(t.owners == 1 && t.live == live && t.bytes == bytes);
+    assert(ifn_serving_worker_step(t.server) == IFN_SERVING_OK);
+    ifn_serving_poll(t.server);
+    assert(!t.owners && t.live + 1 == live);
+    assert(ifn_serving_retire(t.server, id) == IFN_SERVING_STALE);
+    ifn_serving_poll(t.server);
+    assert(!t.owners && atomic_load(&t.runs) == 1 && atomic_load(&t.closes) == 3);
+    ifn_serving_test_end(&t);
+}
+
 static void ifn_serving_test_cleanup_retry(void) {
     ifn_serving_test t;
     ifn_serving_test_init(&t);
@@ -754,6 +814,8 @@ int main(int argc, char **argv) {
         return 1;
     }
     assert(argc == 1);
+    ifn_serving_test_retire_during_close();
+    ifn_serving_test_detached_cleanup();
     ifn_serving_test_retirement();
     ifn_serving_test_cancel_prepare();
     ifn_serving_test_metrics();
