@@ -921,7 +921,9 @@
     "test/selective_qualification.py",
     "tools/selective_cases.py",
     "tools/qualify_selective_http.py",
-    "docs/selective-heldout.md"
+    "docs/selective-heldout.md",
+    "docs/validation/selective-heldout-pi-2026-12-02.json",
+    "docs/validation/selective-heldout-pi-2026-12-02.md"
   ],
   "public_headers": [
     "include/ifn.h",

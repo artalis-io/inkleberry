@@ -102,3 +102,9 @@ Use the approved second RTX while the first finishes endurance; record overlap.
 This is correctness evidence, not isolated performance. Keep the same-device
 confirmation queued after endurance. Do not change defaults based only on the
 original two cases or silently retry/relax failing new cases.
+
+## Executed comparison
+
+The [2 December code and real Pi comparison](validation/selective-heldout-pi-2026-12-02.md)
+recorded 10/12, 10/12 and 11/12 code cells for native, replay and selective BF16.
+All three passed Pi smoke and 2/4 reliability cases. Defaults remain unchanged.
