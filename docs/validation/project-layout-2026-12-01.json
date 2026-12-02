@@ -1,0 +1,416 @@
+{
+  "format_version": 1,
+  "date": "2026-12-01",
+  "before_revision": "d82ae078f7b76981103b898babc4531e04465f5d",
+  "compiled_revision": "e14ee0cde308478a833be5b295b52dfb23700ce7",
+  "layout_scope": "Physical runtime modules and production application; public paths/commands preserved",
+  "moves": [
+    {
+      "before": "src/allocation_alignment.h",
+      "after": "src/core/allocation_alignment.h",
+      "sha256": "fec04d9804d5865d4016673e835074271c91b983cc9045f78887e4497b2f74be",
+      "payload_identical": true
+    },
+    {
+      "before": "src/foundation.c",
+      "after": "src/core/foundation.c",
+      "sha256": "efb2790e2a9df19e1afd794710a5fb7c18a974f9262f468c25b3c8f716063a60",
+      "payload_identical": true
+    },
+    {
+      "before": "src/internal.h",
+      "after": "src/core/internal.h",
+      "sha256": "b0fab1119449f526e2ddfcd343fd800d8bca68c42f0d89d8d6c26fed3ebde3bd",
+      "payload_identical": true
+    },
+    {
+      "before": "src/sha256.c",
+      "after": "src/core/sha256.c",
+      "sha256": "1dffa5ff840ce87180548a540d241f4b1d58343d375151861a919bc354101d51",
+      "payload_identical": true
+    },
+    {
+      "before": "src/sha256.h",
+      "after": "src/core/sha256.h",
+      "sha256": "031ccade19c6b65c2c59997b50756b879155a6acb4e1935d50fc7dd199425eb5",
+      "payload_identical": true
+    },
+    {
+      "before": "src/json.c",
+      "after": "src/core/json.c",
+      "sha256": "f477562b751b322543f6bbc32b54546c4f254925805738b6e236748dafb7bd24",
+      "payload_identical": true
+    },
+    {
+      "before": "src/json.h",
+      "after": "src/core/json.h",
+      "sha256": "e1a8bf71dfbb9d200b3636f17af0f37dd4aafd8741020246be92f5ec47f7ac3e",
+      "payload_identical": true
+    },
+    {
+      "before": "src/host_clock.c",
+      "after": "src/platform/host_clock.c",
+      "sha256": "22f6299beca13c599d44b11c457c6e1dbd253c176631fe098146f5ffb4563127",
+      "payload_identical": true
+    },
+    {
+      "before": "src/host_clock.h",
+      "after": "src/platform/host_clock.h",
+      "sha256": "117317dffed07ba99989a9d261def896698b4c027c2e51c8b80157eb96826b87",
+      "payload_identical": true
+    },
+    {
+      "before": "src/host_posix.c",
+      "after": "src/platform/host_posix.c",
+      "sha256": "047397b6fa79db262a3d3beaa078a810d178cd9a55e1943d844bffdd31591a6e",
+      "payload_identical": true
+    },
+    {
+      "before": "src/host_win.c",
+      "after": "src/platform/host_win.c",
+      "sha256": "501f59771213b6939f119da91a63f08487236da2519a12a57d289dda3ab4a4f5",
+      "payload_identical": true
+    },
+    {
+      "before": "src/file_map.h",
+      "after": "src/platform/file_map.h",
+      "sha256": "63b1441fe1cd39e0ad41125d68e02fe1f90d679f876373c040676bc27122b0f1",
+      "payload_identical": true
+    },
+    {
+      "before": "src/chat.c",
+      "after": "src/model/chat.c",
+      "sha256": "168fe8c78584dce3f5bbdd08f97e1d53149fd3fefa580e18927f4e2e58d3b624",
+      "payload_identical": true
+    },
+    {
+      "before": "src/stream.c",
+      "after": "src/model/stream.c",
+      "sha256": "f08b4f16b66febe06cd95948b460d7951a86f8f5ff51c78418fc7912aae4cb7f",
+      "payload_identical": true
+    },
+    {
+      "before": "src/safetensors.c",
+      "after": "src/model/safetensors.c",
+      "sha256": "7954bfd1409b3738c96a718557466d5f7a80daee0f1872aae3a84cc666ed7c85",
+      "payload_identical": true
+    },
+    {
+      "before": "src/tokenizer.c",
+      "after": "src/model/tokenizer.c",
+      "sha256": "867532a271b143603f98c06cbbbc1f23b6dce176318d7fddc02409d7f6fa3b40",
+      "payload_identical": true
+    },
+    {
+      "before": "src/tokenizer.h",
+      "after": "src/model/tokenizer.h",
+      "sha256": "59cdde97c33c89c5635eba155a163cbb6511453ee4e0458e5db4c1c08ca147c4",
+      "payload_identical": true
+    },
+    {
+      "before": "src/tokenizer_load.c",
+      "after": "src/model/tokenizer_load.c",
+      "sha256": "3fbe2834041024e9b9ea6e5df5ea2e2d1dac6dfe5231a8a6b8580b4fdc4c3d13",
+      "payload_identical": true
+    },
+    {
+      "before": "src/tokenizer_profile.h",
+      "after": "src/model/tokenizer_profile.h",
+      "sha256": "e386612be2e5012f278b545dd17c2e88830b1ee50f707d900afb0cac4da2c6c0",
+      "payload_identical": true
+    },
+    {
+      "before": "src/inkling.c",
+      "after": "src/model/inkling.c",
+      "sha256": "a6bf543d8d07d5ba33e858f0446ebb857484a8efc98130785234febe713250ea",
+      "payload_identical": true
+    },
+    {
+      "before": "src/inkling.h",
+      "after": "src/model/inkling.h",
+      "sha256": "2e543c41f0a11f10d9e09f3400e887e11e5e5c811bd411c0998c97d59f8f8a52",
+      "payload_identical": true
+    },
+    {
+      "before": "src/inkling_geometry.h",
+      "after": "src/model/inkling_geometry.h",
+      "sha256": "956a67c1ca0285a5e599df4988f132b011fb97b3d5bf8ed333e9783bff9a4eb4",
+      "payload_identical": true
+    },
+    {
+      "before": "src/inkling_quant.h",
+      "after": "src/model/inkling_quant.h",
+      "sha256": "0ceb734105cc54b46c7a3f5e2dde21b5f884936ad064546fcbac8b2e9d6a3ad3",
+      "payload_identical": true
+    },
+    {
+      "before": "src/weights_internal.h",
+      "after": "src/model/weights_internal.h",
+      "sha256": "ded90900871dca349aa1d66c3212c37c32a81e90768b613b60ca6b1a0afea1e9",
+      "payload_identical": true
+    },
+    {
+      "before": "src/weights_recipe.c",
+      "after": "src/model/weights_recipe.c",
+      "sha256": "a061ae827819dd172251cc32727b8cc9525b9a58af3ab7ff953294494c91877a",
+      "payload_identical": true
+    },
+    {
+      "before": "src/weights_runtime.c",
+      "after": "src/model/weights_runtime.c",
+      "sha256": "eff87142a252e0d5a061f74acbece7f2f37f7d31f5a61bd8d6ff34e7c1b6b0ce",
+      "payload_identical": true
+    },
+    {
+      "before": "src/engine_adaptive.c",
+      "after": "src/engine/engine_adaptive.c",
+      "sha256": "cb22af9dc0f6c95db525be2583cf1bd575222cf400f2d30c92e3c9791bb9130d",
+      "payload_identical": true
+    },
+    {
+      "before": "src/engine_bind.c",
+      "after": "src/engine/engine_bind.c",
+      "sha256": "5b992abd3481c9a7bd04e35869f686136e078818377a41318aa00c515bee1184",
+      "payload_identical": true
+    },
+    {
+      "before": "src/engine_control.h",
+      "after": "src/engine/engine_control.h",
+      "sha256": "a936c6c20cae995e20e8b467087440e96df2f2fd50140c01e6ff3f8fcf4ffd09",
+      "payload_identical": true
+    },
+    {
+      "before": "src/engine_forward.c",
+      "after": "src/engine/engine_forward.c",
+      "sha256": "6783e9eef00c9dcbd5fa89b34bc8880e020eb91f5cc0ccfa79c2ea2b10783aca",
+      "payload_identical": true
+    },
+    {
+      "before": "src/engine_internal.h",
+      "after": "src/engine/engine_internal.h",
+      "sha256": "726e57e9fd0158ecbd2b39857405b21cf8b23d2795970931ad575809703d16f6",
+      "payload_identical": true
+    },
+    {
+      "before": "src/engine_layout.c",
+      "after": "src/engine/engine_layout.c",
+      "sha256": "b2109e1228d286e7d93f70f2a50bc9e62cd0ebe2aa54477898bf6d97ec67104a",
+      "payload_identical": true
+    },
+    {
+      "before": "src/engine_prefill.c",
+      "after": "src/engine/engine_prefill.c",
+      "sha256": "09433b56e12112abd772906d2221ce0fe79352658efa7ca2cab94fdda43bc3ea",
+      "payload_identical": true
+    },
+    {
+      "before": "src/engine_prefix.c",
+      "after": "src/engine/engine_prefix.c",
+      "sha256": "1be0a15a42f91c7617ef30805c59c9851578004abc87f1aabed27e305a6e6bb8",
+      "payload_identical": true
+    },
+    {
+      "before": "src/engine_runtime.c",
+      "after": "src/engine/engine_runtime.c",
+      "sha256": "9e4b253b3165da6b78d77e2e45b41740853cdb0eb5a64e409327fb9ed76b3171",
+      "payload_identical": true
+    },
+    {
+      "before": "src/engine_spec.c",
+      "after": "src/engine/engine_spec.c",
+      "sha256": "71aa666496e8957074c1e9220f3cba75ed449c07e16bc97a7ee1748b4d1f3f18",
+      "payload_identical": true
+    },
+    {
+      "before": "src/gpu_cuda.c",
+      "after": "src/engine/gpu_cuda.c",
+      "sha256": "381088c5c3ca8837195f2eef14fd3b4fa7294a6276facaee5200d4c86cc951a5",
+      "payload_identical": true
+    },
+    {
+      "before": "src/checked_cuda.h",
+      "after": "src/engine/checked_cuda.h",
+      "sha256": "858a36df0a0980709ca0c60c8135d8d43e8b1f25ac2d4cad4c89fef8f3140dbb",
+      "payload_identical": true
+    },
+    {
+      "before": "src/checked_prefill.h",
+      "after": "src/engine/checked_prefill.h",
+      "sha256": "27d0c665cb2501d5ca08cf1788f65195d6d2b88365b0e5b956353aafd3248b04",
+      "payload_identical": true
+    },
+    {
+      "before": "src/prefix.h",
+      "after": "src/engine/prefix.h",
+      "sha256": "903e69f613627ec2246f7873e51223a359aaeb2e445dddd32c3ec00315a7fc3f",
+      "payload_identical": true
+    },
+    {
+      "before": "src/lookup.c",
+      "after": "src/engine/lookup.c",
+      "sha256": "8b11e681fee1af92837f679461eaca9e22cd659a250a37e7f59e98dc91d4b001",
+      "payload_identical": true
+    },
+    {
+      "before": "src/lookup.h",
+      "after": "src/engine/lookup.h",
+      "sha256": "9731b9badbe7b26b3de41a57669da10ebe31329c448a701ce0f05af07b4ce66b",
+      "payload_identical": true
+    },
+    {
+      "before": "src/sampling.c",
+      "after": "src/engine/sampling.c",
+      "sha256": "fbec4dca5361d841a33fd9b1cf3153a6bd1b3ab4dd1ff205866735df8a249862",
+      "payload_identical": true
+    },
+    {
+      "before": "src/infer.c",
+      "after": "src/infer/infer.c",
+      "sha256": "2e30ee588de9549bb15d6a6ae02fa5c1ac1e2904123b27102858406ee6f6e4f1",
+      "payload_identical": true
+    },
+    {
+      "before": "src/infer_model.c",
+      "after": "src/infer/infer_model.c",
+      "sha256": "b676273c807e3e3f1379e80f9e644ca3a78931fd6ff5736285ec44c25db709c6",
+      "payload_identical": true
+    },
+    {
+      "before": "src/infer_request.c",
+      "after": "src/infer/infer_request.c",
+      "sha256": "c8be84992a89c4d08856927837e5a7a233e94ab019a94ce97a3f5b15c2769cde",
+      "payload_identical": true
+    },
+    {
+      "before": "src/infer_session.c",
+      "after": "src/infer/infer_session.c",
+      "sha256": "f4575ee375c96acfeb91e977a431b67f555b82eb8498d62bf4b20d38b830d0f2",
+      "payload_identical": true
+    },
+    {
+      "before": "src/infer_internal.h",
+      "after": "src/infer/infer_internal.h",
+      "sha256": "d156c4274cb3a9a7367f8a7a2afb380ea54ee886df38e06dcd78d87798e1aceb",
+      "payload_identical": true
+    },
+    {
+      "before": "src/infer.def",
+      "after": "src/infer/infer.def",
+      "sha256": "370974f3cbd78bd5733814f81ace35cc0837b8e7f9d004a7100f4900802528ad",
+      "payload_identical": true
+    },
+    {
+      "before": "src/infer.exports",
+      "after": "src/infer/infer.exports",
+      "sha256": "de7de84737090d8adf1af9cbda205e04608d162a1a3e749dfdd8b5920c6f21e2",
+      "payload_identical": true
+    },
+    {
+      "before": "examples/serve.c",
+      "after": "apps/serve/serve.c",
+      "sha256": "0b11727cc8b27ca5976748bb29074df9d7ab25022a141b15c8cea6d06a36504c",
+      "payload_identical": true
+    },
+    {
+      "before": "examples/serve_options.c",
+      "after": "apps/serve/serve_options.c",
+      "sha256": "ddea9b957794ed68031d1e381f600408d901200ff502d1b0ed4f51cb1443d612",
+      "payload_identical": true
+    },
+    {
+      "before": "examples/serve_options.h",
+      "after": "apps/serve/serve_options.h",
+      "sha256": "7d70644465ad53f05aaa42d86ab76a0861f164e9694b6eb1e95d7f04a480d363",
+      "payload_identical": true
+    },
+    {
+      "before": "examples/serve_log.c",
+      "after": "apps/serve/serve_log.c",
+      "sha256": "9df2ec19cdeb259c8cbad219f6cd4e2ab5cf560014c796166a1c3dd8e437389c",
+      "payload_identical": true
+    },
+    {
+      "before": "examples/serve_log.h",
+      "after": "apps/serve/serve_log.h",
+      "sha256": "a2f8836e71023cd05296670afc50c6b0deddff0c39fae49d625214ef52ca9736",
+      "payload_identical": true
+    }
+  ],
+  "amalgamation": {
+    "public_header_identical": true,
+    "c_source_identical_after_normalizing_recorded_path_comments": true,
+    "object_equivalence": [
+      {
+        "mode": "host",
+        "sha256": "9f0365988d7cdf68e8b0de10734265efaf2624aeb3fa37ba6ff3038375813fa1",
+        "identical": true
+      },
+      {
+        "mode": "cuda-host",
+        "sha256": "0b96d11c5ca498d4c80d69129ed54c44691c739cb785d39ec68040367553bad1",
+        "identical": true
+      }
+    ]
+  },
+  "checks": {
+    "host_install_abi": "passed",
+    "lint": "passed",
+    "reference_free_extracted_releases": "passed",
+    "asan_ubsan": "passed in extracted source archive",
+    "fuzz": "passed, 3000 iterations per modular/amalgamated target",
+    "windows_msvc_host_install_sdk": "passed",
+    "windows_clang_cl_host_install_sdk": "passed",
+    "windows_msvc_cuda_compile_link_abi": "passed, sm120a; no GPU inference",
+    "windows_clang_cl_cuda_compile_link_abi": "passed, sm120a; NVCC used MSVC; no GPU inference",
+    "supplemental_regressions": "6 amalgamation/build tests, 10 audit-boundary tests passed"
+  },
+  "windows_source_archive_sha256": "64e9f68bf114f59113c91b1ca3530d3897a8f9bf3b99602fba461a0e892ba45e",
+  "windows_source_hash_matches_controller": true,
+  "windows_toolchain": "Python 3.14.7\nMicrosoft (R) C/C++ Optimizing Compiler Version 19.44.35229 for x64\nCopyright (C) Microsoft Corporation.  All rights reserved.\n\nclang version 23.1.1 (https://github.com/llvm/llvm-project 6dfe1677ab8dffbc6ec13d53a1e0215d75147689)\nTarget: x86_64-pc-windows-msvc\nThread model: posix\nInstalledDir: C:\\Program Files\\LLVM\\bin\nBuild config: +alloc:rpmalloc\n",
+  "windows_nvcc": "nvcc: NVIDIA (R) Cuda compiler driver\nCopyright (c) 2005-2026 NVIDIA Corporation\nBuilt on Tue_Jun__9_14:30:19_Pacific_Daylight_Time_2026\nCuda compilation tools, release 13.3, V13.3.73\nBuild cuda_13.3.r13.3/compiler.38244171_0\n",
+  "object_compiler": "Apple clang version 17.0.0 (clang-1700.6.4.2)\nTarget: arm64-apple-darwin25.6.0\nThread model: posix\nInstalledDir: /Library/Developer/CommandLineTools/usr/bin\n",
+  "object_flags": [
+    "-O2",
+    "-std=c11",
+    "-Idist",
+    "-x",
+    "c",
+    "-c",
+    "-"
+  ],
+  "raw_artifacts": "/Users/mark/artalis.io/data/ifn-project-layout-20261201",
+  "windows_workspace": "C:/Users/Mark/inkleberry-layout-20261201",
+  "receipts": {
+    "cl-cuda.result": "2700165975f68815c97d605c56eca8e90d497ade1264b6282401d13fee99ac27",
+    "ifn-layout-release.log": "ba85be68c8e1976f24da93a5c9644d5840f3b2c7bfa8bd13fd32cf308f6520bf",
+    "clang-cl.log": "648d2ec1a13a8e30a21a4e36122798bf3c5d7fa84f842bc08ce314a9e881567a",
+    "nvcc-version.txt": "c9a2d15f807013db977d10dd509b539cdd30059caa01fbc42c23f19d4bfd4c59",
+    "ifn-layout-sanitize.log": "2d59c344b9a3061c99a8ad7f137a312ce5a7e8fa1c31190fa0cbd946077c1611",
+    "toolchain.txt": "d281f9c566d9b7c3265798b3b3c91e09721bbcd20d21a3b28c317643c924e2b7",
+    "ifn-layout-lint.log": "76c1fc7dd38671f61f727ef595ed293501da5ea172e9778ea780075e56321d07",
+    "clang-cl.result": "2700165975f68815c97d605c56eca8e90d497ade1264b6282401d13fee99ac27",
+    "ifn-layout-fuzz.log": "48d6e1eb52a1f7da31d1c873b700c9393c2e6a366ed9df34bd6c3fb70e7f689b",
+    "ifn-layout-host.log": "85b64cca2b97f4b6811bf93276c41fd0b391da92ae6673c4e3708484ee11b814",
+    "cl.result": "2700165975f68815c97d605c56eca8e90d497ade1264b6282401d13fee99ac27",
+    "cl-cuda.log": "0b6c358d49e586e63b62fb3b15d5ef9aca5abb8613f0492f0cc921530921692f",
+    "clang-cl-cuda.log": "5836e02a282f6f321525270cd15b47de279ac330a18138c716cf5d1619178fb5",
+    "cl.log": "9b90928fd844df2bf1f49264cc35f2045544929687d8689098f281a96fc4f16b",
+    "clang-cl-cuda.result": "2700165975f68815c97d605c56eca8e90d497ade1264b6282401d13fee99ac27"
+  },
+  "unchanged": [
+    "Public headers and ABI",
+    "All 55 moved file payloads",
+    "CUDA kernel files",
+    "Vendor files and dependency pins",
+    "Model policy and numerical defaults",
+    "Golden fixtures",
+    "Existing deployment paths and executable names"
+  ],
+  "limitations": [
+    "CUDA builds/ABI checks on edge do not qualify actual GPU inference or Ampere correctness.",
+    "No new throughput or task-quality measurements were run for this relocation.",
+    "The RTX endurance campaign remains on its original pinned source; it was not restarted or relabelled.",
+    "One initial build encountered stale pre-move .d prerequisites; preserved old build outputs, then validated clean builds.",
+    "Duplicate-basename supplemental regression added after compiled source snapshot; runtime code unchanged."
+  ]
+}

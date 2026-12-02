@@ -1,0 +1,193 @@
+{
+  "date": "2026-12-02",
+  "source_revision": "9afae3bb9f582faad0e10abac3cb46f934f657c2",
+  "gpu_uuid": "GPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a",
+  "cohort_seed": 20261202,
+  "cohort_sha256": "56cf8a5b894437821ccacfa502f1de7bcc0bee4d379c78e32db8fdcc5c36eda6",
+  "default_changed": false,
+  "modes": {
+    "none": {
+      "code_responses_passed": 20,
+      "code_responses_total": 24,
+      "code_cells_passed": 10,
+      "code_cells_total": 12,
+      "repeat_content_usage_equal": true,
+      "failed_cells": [
+        {
+          "task": "rotate",
+          "target": 8192
+        },
+        {
+          "task": "rotate",
+          "target": 0
+        }
+      ],
+      "pi_smoke_passed": true,
+      "pi_cases": [
+        {
+          "id": "multi-file-repair",
+          "passed": true,
+          "classification": "passed"
+        },
+        {
+          "id": "feature-preservation",
+          "passed": true,
+          "classification": "passed"
+        },
+        {
+          "id": "failure-recovery",
+          "passed": false,
+          "classification": "tool-loop"
+        },
+        {
+          "id": "cancel-resume",
+          "passed": false,
+          "classification": "task-or-coverage-failure"
+        }
+      ],
+      "pi_request_count": 37,
+      "provider_close": {
+        "kind": "projection-provider",
+        "mode": 0,
+        "source_sha256": "",
+        "prefill_hook_calls": 0,
+        "forward_hook_calls": 0,
+        "device_release_ok": true
+      },
+      "provider_exit": 0,
+      "http_errors": [],
+      "output_budget_terminations": 1,
+      "native_receipt_sha256": "3f906b4de337b955db5adf6ab1cb738165564b383a84ca583a0614a654ca3cc7",
+      "code_receipt_sha256": "798d767bd8f2c2fa329e6d3834c1b2cd3e0cfda15eece5baa071e343c77f8bfe",
+      "pi_report_hashes": {
+        "smoke": "e93a36b3fe956a3a6e1f052f0bb4003bdbdcda698413dd82807ee2c2cfe9cc38",
+        "reliability": "6f09c87978868c18cdde8e7fecb820fcecc1a0d9af40d03d76042518988f337d"
+      },
+      "code_collection_completed": true
+    },
+    "nvfp4-replay": {
+      "code_responses_passed": 20,
+      "code_responses_total": 24,
+      "code_cells_passed": 10,
+      "code_cells_total": 12,
+      "repeat_content_usage_equal": true,
+      "failed_cells": [
+        {
+          "task": "rotate",
+          "target": 8192
+        },
+        {
+          "task": "rotate",
+          "target": 0
+        }
+      ],
+      "pi_smoke_passed": true,
+      "pi_cases": [
+        {
+          "id": "multi-file-repair",
+          "passed": true,
+          "classification": "passed"
+        },
+        {
+          "id": "feature-preservation",
+          "passed": true,
+          "classification": "passed"
+        },
+        {
+          "id": "failure-recovery",
+          "passed": false,
+          "classification": "tool-loop"
+        },
+        {
+          "id": "cancel-resume",
+          "passed": false,
+          "classification": "task-or-coverage-failure"
+        }
+      ],
+      "pi_request_count": 39,
+      "provider_close": {
+        "kind": "projection-provider",
+        "mode": 1,
+        "source_sha256": "81ad20afae0d028a9dacb0a6d2bba347b21b4e5c274cf8396bdee65888f612a9",
+        "prefill_hook_calls": 61,
+        "forward_hook_calls": 39,
+        "device_release_ok": true
+      },
+      "provider_exit": 0,
+      "http_errors": [],
+      "output_budget_terminations": 1,
+      "native_receipt_sha256": "3f906b4de337b955db5adf6ab1cb738165564b383a84ca583a0614a654ca3cc7",
+      "code_receipt_sha256": "f4ba3bfdbb05b5f6b6ebefde64a518af350010b3fe79da8baca4d7d4e3669d4a",
+      "pi_report_hashes": {
+        "smoke": "bdb2ae9f50f9a095fb8bac272f799c02f4d4ecbe1ab4837d32cb5f7115f22ae0",
+        "reliability": "e8b132629270c05f761ed6e9a3def6d4381785e8c539ede0ed2fd7034b957bbe"
+      },
+      "code_collection_completed": true
+    },
+    "bf16": {
+      "code_responses_passed": 22,
+      "code_responses_total": 24,
+      "code_cells_passed": 11,
+      "code_cells_total": 12,
+      "repeat_content_usage_equal": true,
+      "failed_cells": [
+        {
+          "task": "rotate",
+          "target": 0
+        }
+      ],
+      "pi_smoke_passed": true,
+      "pi_cases": [
+        {
+          "id": "multi-file-repair",
+          "passed": true,
+          "classification": "passed"
+        },
+        {
+          "id": "feature-preservation",
+          "passed": true,
+          "classification": "passed"
+        },
+        {
+          "id": "failure-recovery",
+          "passed": false,
+          "classification": "tool-loop"
+        },
+        {
+          "id": "cancel-resume",
+          "passed": false,
+          "classification": "task-or-coverage-failure"
+        }
+      ],
+      "pi_request_count": 36,
+      "provider_close": {
+        "kind": "projection-provider",
+        "mode": 2,
+        "source_sha256": "81ad20afae0d028a9dacb0a6d2bba347b21b4e5c274cf8396bdee65888f612a9",
+        "prefill_hook_calls": 55,
+        "forward_hook_calls": 37,
+        "device_release_ok": true
+      },
+      "provider_exit": 0,
+      "http_errors": [],
+      "output_budget_terminations": 1,
+      "native_receipt_sha256": "3f906b4de337b955db5adf6ab1cb738165564b383a84ca583a0614a654ca3cc7",
+      "code_receipt_sha256": "e30bc8682fd4e47c008f9cc8c031133f8cd0547ba699503e3b365a75c67696d8",
+      "pi_report_hashes": {
+        "smoke": "60c30068a2c3ab9d51d0a24731e7549832aae4bede252f31cba31178aef3bc01",
+        "reliability": "b07c45553d893bfa95c3aa61f4e29eb9fe9e7a8905a141ac53e5cb199d6a41b0"
+      },
+      "code_collection_completed": false
+    }
+  },
+  "post_run_artifact_recheck": {
+    "checked": 38,
+    "mismatches": []
+  },
+  "bf16_code_provider_close": {
+    "mode": 2,
+    "prefill_hook_calls": 60,
+    "forward_hook_calls": 31,
+    "device_release_ok": true
+  }
+}

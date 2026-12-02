@@ -92,12 +92,12 @@ QPC-conversion edge cases there; Inkleberry needs its own authoritative coverage
 
 | Priority | Current source | Finding / required treatment |
 | --- | --- | --- |
-| P0 | src/safetensors.c; src/tokenizer_load.c | Duplicated direct open/fstat/mmap/munmap, O_CLOEXEC/O_NONBLOCK and POSIX headers block native Windows. Extract a private mapped-file seam; do not change parsers. |
+| P0 | src/model/safetensors.c; src/model/tokenizer_load.c | Duplicated direct open/fstat/mmap/munmap, O_CLOEXEC/O_NONBLOCK and POSIX headers block native Windows. Extract a private mapped-file seam; do not change parsers. |
 | P0 | Makefile | GNU driver/output/archive flags, POSIX shell tools, ELF SONAME/version-script flags, symlinks and Linux CUDA library paths are built in. Normalize toolchain intent once and retain the source graph. |
-| P0 | src/infer.exports; include/ifn_core.h | Linux restricts provider exports with an ELF version script. A Windows .def file does not hide functions already marked dllexport. Provider and host-DLL compilation profiles must differ. |
+| P0 | src/infer/infer.exports; include/ifn_core.h | Linux restricts provider exports with an ELF version script. A Windows .def file does not hide functions already marked dllexport. Provider and host-DLL compilation profiles must differ. |
 | P0 | src/cuda/capability.h | Only 12.0/12.1 are admitted. edge's 8.6 is correctly rejected today. Do not widen this as part of an OS port. |
-| P1 | src/infer.c | CLOCK_MONOTONIC needs a private Windows QPC implementation with checked conversion. |
-| P1 | src/foundation.c; weights/infer internals | _Thread_local and C11 atomics need real cl/clang-cl probes. Atomics are private already; preserve memory ordering and nonblocking cancellation. |
+| P1 | src/infer/infer.c | CLOCK_MONOTONIC needs a private Windows QPC implementation with checked conversion. |
+| P1 | src/core/foundation.c; weights/infer internals | _Thread_local and C11 atomics need real cl/clang-cl probes. Atomics are private already; preserve memory ordering and nonblocking cancellation. |
 | P1 | test/mock_gpu.h; test/mmap.c; pthread-based tests | Sparse no-access reservations, real read-only mapping checks, temporary files, threads and yielding are POSIX-specific. Port the harness semantics rather than omit the tests. |
 | P1 | tools/release.py; test/native_release.py; export/install checks | GPU packaging explicitly rejects non-Linux. .so/.dylib, ELF tools and GNU consumer commands need Windows artifact handling. |
 | P1 | diagnostics; source paths | OS family currently means errno; raw Win32 error codes need a distinct domain. File paths have no explicit cross-platform UTF-8 contract. Clarify both without changing record layouts. |
@@ -109,7 +109,7 @@ QPC-conversion edge cases there; Inkleberry needs its own authoritative coverage
 
 Use the narrow mapping pattern already implemented by OTTO's
 `shared/include/sh_pal.h` and `shared/src/sh_pal_{posix,windows}.c`. Introduce a
-private `src/file_map.h` contract, implemented in the two OS translation units
+private `src/platform/file_map.h` contract, implemented in the two OS translation units
 described below. Both parsers use the same small service:
 
 - Open a nonempty regular disk file, with caller-specified minimum/maximum size.
@@ -148,7 +148,7 @@ limit. Test Hungarian accents, supplementary Unicode, spaces and invalid UTF-8.
 
 ### 2. Private monotonic clock
 
-Introduce a private `src/host_clock.h` contract, implemented beside the file
+Introduce a private `src/platform/host_clock.h` contract, implemented beside the file
 mapping functions in the appropriate OS translation unit. Use it from the facade
 and benchmark/test timing sites. Use CLOCK_MONOTONIC on POSIX and QPC on Windows.
 Follow OTTO's `sh_monotonic_ns` quotient/remainder conversion to avoid multiplying
@@ -166,7 +166,7 @@ needed for this port.
 ### Implementation layout after OTTO/Keel review
 
 Keep file mapping and timing as **separate private function contracts**, without
-a platform vtable. Define them in `src/host_posix.c` and `src/host_win.c`, following
+a platform vtable. Define them in `src/platform/host_posix.c` and `src/platform/host_win.c`, following
 the siblings' one-OS-per-translation-unit separation. OS headers and branches
 stay outside parsers and inference algorithms. Grouping their small definitions
 by OS does not introduce shared mutable state or couple the two contracts.

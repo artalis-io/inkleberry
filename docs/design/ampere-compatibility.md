@@ -135,7 +135,7 @@ Existing CPU-only `weight-plan` results, in GiB:
 
 These are weight plans, not total inference memory. Session KV, prefill scratch,
 CUDA graphs, cuBLAS/driver allocations and existing desktop allocations are
-additional. `src/engine_layout.c` allocates global KV by requested context and
+additional. `src/engine/engine_layout.c` allocates global KV by requested context and
 local KV separately; DSpark adds its own cache. Do not claim a maximum context
 from the weight table. Start future execution with a small explicit context and
 budget, then grow using the real planners and measured peaks.

@@ -26,7 +26,7 @@ class FormatScope(unittest.TestCase):
             subprocess.run(['sh', str(script), '--check'], env=env, check=True)
             calls = [json.loads(line) for line in log.read_text().splitlines()]
             self.assertFalse(any(p.startswith('eval/') for call in calls for p in call))
-            self.assertIn('src/engine_runtime.c', calls[0])
+            self.assertIn('src/engine/engine_runtime.c', calls[0])
             paths = ['eval/client.c', 'eval/tool_use/worker.c', 'eval/diagnostics/prompt tokens.c',
                      'eval/build/generated.c', 'eval/tool_use/build/generated.c', 'eval/__pycache__/generated.c']
             for name in paths:

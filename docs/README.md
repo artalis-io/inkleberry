@@ -1,0 +1,29 @@
+# Documentation index
+
+Start with [release readiness](release-readiness.md) for what has actually been
+qualified, and [project structure](project-structure.md) for ownership and code paths.
+The root [README](../README.md) remains the product/build entry point.
+
+| Task | Maintained guide |
+| --- | --- |
+| Build, platform and install | [Build](build.md), [library integration](library-integration.md), [Windows design](design/windows-portability.md), [experimental Ampere](experimental-ampere.md) |
+| Embed or use the provider | [Embedding](embedding.md), [inference ABI](inference-abi.md), [storage](storage.md), [conversation streaming](conversation-streaming.md) |
+| Understand architecture | [Project map](project-structure.md), [consistency design](design/architecture-and-numerical-consistency.md), [engineering guide](../AGENTS.md) |
+| Serve requests | [Serving contract](serving-contract.md), [lifecycle](serving-lifecycle.md), [transport](serving-transport.md), [tools](long-context-tools.md), [context](serving-context.md), [prefix reuse](http-prefix-cache.md) |
+| Package and operate | [Releases](releases.md), [runtime package](runtime-package.md), [serving package](serving-package.md), [metrics/qualification](serving-qualification.md) |
+| Qualify native execution | [Semantic acceptance](semantic-acceptance.md), [worker lifetime](worker-lifetime-qualification.md), [prefill cancellation](prefill-cancellation.md) |
+| Qualify serving and clients | [Mixed HTTP](mixed-http-qualification.md), [frozen-task HTTP](heldout-http-qualification.md), [Pi](pi-qualification.md), [Pi reliability](pi-reliability.md) |
+| Measure performance | [Profile benchmarks](serving-profile-benchmarks.md), [synchronized phases](phase-benchmarks.md), [precision trade-off](precision-tradeoff.md) |
+| Investigate numerics | [HF phase reference](phase-hf-reference.md), [precision controls](precision-controls.md), [head replay](head-cross-replay.md), [layer traces](layer-traces.md), [projection reference](projection-reference.md), [selective held-out/client qualification](selective-heldout.md), [quantization diagnosis](quantization-diagnosis.md), [targeted intervention](projection-intervention.md) |
+| Run audits | [Audit index](audits/README.md), [maturity comparison](audits/maturity-comparison.md) |
+
+Current contracts and reproduction guides live directly under `docs/`. Proposed
+architecture lives in `docs/design/`; it is not proof of implementation. Dated
+receipts live in `docs/validation/`; a historical pass applies to its recorded
+configuration. [Readiness](release-readiness.md) reconciles later findings without
+rewriting earlier measurements. Audits have their own scope under `docs/audits/`.
+
+The optional repository-only `eval/` stack owns independent task cohorts and its
+own evidence, separate from runtime and ordinary host CI. See its
+[README](https://github.com/artalis-io/inkleberry/blob/main/eval/README.md).
+Bulk responses, weights, credentials and machine-local outputs stay outside Git.

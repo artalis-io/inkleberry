@@ -1,0 +1,123 @@
+{
+  "kind": "first-projection-quantization-audit",
+  "inputs": {
+    "bf16": {
+      "bytes": 30191616,
+      "sha256": "81ad20afae0d028a9dacb0a6d2bba347b21b4e5c274cf8396bdee65888f612a9"
+    },
+    "packed": {
+      "bytes": 7547904,
+      "sha256": "1067812a4ff62c99fb42ed6d14f5ca4851c7765e778a5c9ab35375cdc16f3c26"
+    },
+    "scales": {
+      "bytes": 943488,
+      "sha256": "39b006a47760d901898eeb1ff909c728f997f60700620228ae0ab5153ff9b4da"
+    },
+    "x": {
+      "bytes": 4608,
+      "sha256": "4b6e4f91b7303fdb7d3ad10a0079f9f84728fe6c83d19ed61528706155c15932"
+    },
+    "bf16_x": {
+      "bytes": 4608,
+      "sha256": "4b6e4f91b7303fdb7d3ad10a0079f9f84728fe6c83d19ed61528706155c15932"
+    },
+    "meta": {
+      "bytes": 94,
+      "sha256": "91f9ff18de74ebb650a14e4f978fddcc758b1915164475001235244901f68c67"
+    },
+    "bf16_meta": {
+      "bytes": 95,
+      "sha256": "0175e81a2f5b3e29cd53d703d1e544b1e42e55091fb3d2d2361e79595ed4b59e"
+    }
+  },
+  "result": {
+    "elements": 15095808,
+    "blocks": 943488,
+    "global_scale": 0.0001264299644390121,
+    "components": [
+      {
+        "name": "query",
+        "rows": 3072,
+        "relative_l2_weight_error": 0.0949917548974303,
+        "first_token_delta_rms": 0.08123209650300854
+      },
+      {
+        "name": "relation",
+        "rows": 384,
+        "relative_l2_weight_error": 0.09473916664394698,
+        "first_token_delta_rms": 0.09247041562214994
+      },
+      {
+        "name": "gate",
+        "rows": 3072,
+        "relative_l2_weight_error": 0.09492078647555091,
+        "first_token_delta_rms": 0.08810214108729383
+      },
+      {
+        "name": "sink",
+        "rows": 24,
+        "relative_l2_weight_error": 0.09387054838318316,
+        "first_token_delta_rms": 0.12990646715257786
+      }
+    ],
+    "scale_policy_mismatches": 0,
+    "fp4_policy_mismatches": 0,
+    "midpoint_ties": 25435,
+    "values_above_represented_block_range": 518207,
+    "nonzero_source_quantized_to_zero": 1043708,
+    "max_abs_weight_error": 0.02287946082651615,
+    "rms_weight_error": 0.001977902110324342,
+    "relative_l2_weight_error": 0.09493961151718434,
+    "first_token_delta_rms": 0.08541752984588753,
+    "first_token_max_abs_delta": 0.466373908313214
+  },
+  "date": "2026-12-01",
+  "base_revision": "997c9a1c41edc7d28b78257813c9ae087688cecf",
+  "capture_revision": "33d774f443aa9766ed2c1ab9ad884caa286eb591",
+  "execution": "Local CPU Python standard library; frozen RTX operands; no new GPU execution",
+  "original_checkpoint": {
+    "path": "/data/models/safetensors/inkling-2-mini-c9d028302cd0/model-00001-of-00001.safetensors",
+    "sha256_from_predecessor": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+    "concatenation_order": [
+      "model.llm.layers.0.attn.wq_du.weight",
+      "model.llm.layers.0.attn.wr_du.weight",
+      "model.llm.layers.0.attn.gate_attn.weight",
+      "model.llm.layers.0.attn.attn_sink_proj.weight"
+    ],
+    "shapes": [
+      [
+        3072,
+        2304
+      ],
+      [
+        384,
+        2304
+      ],
+      [
+        3072,
+        2304
+      ],
+      [
+        24,
+        2304
+      ]
+    ],
+    "dtype": "BF16",
+    "tensor_sha256": [
+      "429ac03103fe7c46ba2027aa4e4fd650431beecb9f2473c9f14ed092af60a5a4",
+      "045ca8a488127a282aaec4b1d92213a8d3e2b2f9a9699896c39dfb453fc4622e",
+      "4719052597d05514f14ba5ba92c3b6c237eab6d61e337f39de44713cf0f2afe0",
+      "57f796b1a9158a18e7f791993e15da0cf84dc5497c82cfdd357715b8e8e6170b"
+    ],
+    "concat_sha256": "81ad20afae0d028a9dacb0a6d2bba347b21b4e5c274cf8396bdee65888f612a9",
+    "capture_matches": true,
+    "verification": "Read-only CPU extraction on core, exactly four tensors; full checkpoint hash inherited, not recomputed this run"
+  },
+  "scope": "First physical layer Q/R/G/S, first prompt token; not whole-model or task-quality qualification",
+  "predecessor_input_hashes_match": true,
+  "analysis_files_sha256": {
+    "tools/quantization_diagnosis.py": "befed31434f722d8d7fbec810414a58dc9861b95ffedbb69b29cd8ed566bd90a",
+    "test/quantization_diagnosis.py": "f91e5428ad104a7b076b94dff9f345ee4d67f10ead6dabc9d62c976fc41daab7",
+    "tools/projection_reference.py": "4b51af0a4655dabf815c4e495e88d86fae27bce0b7a93101b7d0d19fcecd436b"
+  }
+}

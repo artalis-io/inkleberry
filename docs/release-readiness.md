@@ -1,0 +1,110 @@
+# Release readiness and qualification matrix
+
+Evidence index reviewed **1 December 2026**. This describes recorded runs, not a
+blanket qualification of every commit, context or profile. Follow each receipt
+for exact source, model/tokenizer, compiler, driver, KV precision, graph policy,
+sampling parameters and artifact hashes. A current release candidate must match
+those inputs or receive appropriate requalification. `VERSION` is `0.2.0-dev`;
+this table does not create a supported release or a production certification.
+
+**Current position:** controlled single-model RTX deployment is the strongest
+candidate. GB10 has substantial native/HTTP evidence, with separate numerical and
+operational limits. Windows/Ampere remains experimental. Keep AR as the default.
+General autonomous coding, broad arithmetic accuracy and universal long-context
+quality are not established by passing serving lifecycle tests.
+
+## Status meanings
+
+| Status | Meaning |
+| --- | --- |
+| Build-tested | Compilation/link/install/ABI checks ran; no model quality follows. |
+| Runtime-tested | Real model execution completed for the linked configuration. |
+| Passed (scoped) | All required checks in that particular suite passed. |
+| Failed / mixed | Execution may complete, but at least one required acceptance check fails. |
+| Pending | No passing completed receipt; running jobs are pending too. |
+| Experimental | Explicit opt-in; additional platform/numerical limits remain. |
+
+## Device and profile coverage
+
+All rows concern Inkling-2-Mini. Model weights remain external. Profiles called
+`fixed` have different draft counts in historical experiments: seven in the
+original golden sweep, four in later serving runs. Use receipt settings rather
+than treating a profile name as a complete reproducibility contract.
+
+| Platform / profile | Build and native execution | HTTP / lifecycle evidence | Boundary |
+| --- | --- | --- | --- |
+| Linux AMD64, RTX PRO 6000 Blackwell Max-Q, `sm_120a`, NVFP4 AR | Runtime-tested; engine/provider parity and deterministic repetitions | Scoped passes: text/context, tools, mixed traffic, prefix caching | Preferred controlled target; eight-hour HTTP qualification remains pending in [PR #47](https://github.com/artalis-io/inkleberry/pull/47). |
+| Same RTX, fixed/adaptive MTP | Runtime-tested | Scoped persistent, mixed, 8K/16K/32K tool and Pi history passes | Speculation is workload-dependent; no universal speedup or distribution-equivalence claim. |
+| Linux ARM64, DGX Spark GB10, `sm_121a`, NVFP4 AR | Runtime-tested; engine/provider agree on all original cases | Scoped tools, two mixed seeds and Pi history passes | Unified-memory telemetry; numerical differences remain. No equivalent eight-hour HTTP/cache/service-recovery qualification. |
+| Same GB10, fixed/adaptive MTP | Runtime-tested | Scoped persistent, mixed, long-tool and Pi history passes | Device/profile-specific quality and timings; do not inherit RTX qualification. |
+| Windows x64, RTX 3090 Ti, `sm_86`, NVFP4 | Runtime-tested with experimental opt-in; MSVC/clang-cl C builds | POSIX HTTP server not qualified on Windows | Keep experimental; NVCC used MSVC as its CUDA host compiler in both C toolchains. |
+| Linux `sm_86` configuration | Build/policy checks exist | No Linux/Ampere HTTP qualification indexed here | Windows hardware results do not qualify Linux serving. |
+| RTX, FP8-dense or BF16-dense (`exact`), AR | Real native precision study | These profiles not qualified through the HTTP production composition | `exact` retains mixed experts; it is not an all-BF16 or mathematically exact model. |
+| Native sampled decoding | Original native/ABI and semantic smoke evidence | No separate broad sampled-HTTP qualification | Native seeded sampling passes do not prove speculative distribution preservation. |
+| macOS ARM64 | CPU host/library/build consumers | No native GPU backend qualified | Host portability is separate from CUDA inference. |
+
+Sources: [original RTX/GB10 sweep](validation/blackwell-gb10-2026-11-26.md),
+[Windows/Ampere](validation/ampere-windows-2026-11-27.md),
+[GB10 AR serving](validation/gb10-serving-2026-11-30.md),
+[speculative serving](validation/speculative-serving-2026-11-30.md),
+[precision trade-off](validation/rtx-precision-tradeoff-2026-12-01.md),
+[build contracts](build.md), [experimental Ampere](experimental-ampere.md).
+
+## Context and execution contracts
+
+| Contract | Recorded evidence | What it does not establish |
+| --- | --- | --- |
+| Real RTX text prefills | 517, 2,041, 8,191, 16,387 and 32,761 input tokens; 15 retrieval checks per size | Arbitrary task quality at those lengths. [Receipt](validation/serving-context-2026-11-30.md) |
+| Tool history | Real approximately 8K/16K/32K inputs on RTX and GB10; AR/fixed/adaptive | All tool schemas, unbounded histories or contexts above those tested. [Receipt](validation/speculative-serving-2026-11-30.md) |
+| Context admission | 65,536-token session reservations and over-limit rejection tested on RTX | Actual 65K prefill or 65K completion. Capacity is not exercised context length. [Receipt](validation/serving-context-2026-11-30.md) |
+| 64K+, 128K, 1M real prompts | No passing completed qualification indexed here | Do not advertise from a model setting, successful allocation or build. |
+| Native cache lifetime | RTX installed-ABI overnight run: 190,835 stress requests; scope switches and cancellations | Cache-enabled overnight HTTP, multiple native sessions or all devices/profiles. [Receipt](validation/worker-lifetime-2026-11-28.json) |
+| HTTP prefix reuse | RTX AR: 72 baseline-matching tasks, 12 cancellation recoveries, real long-prefix hits | Multi-credential native HTTP, distributed cache or long-term stability. [Receipt](validation/http-prefix-cache-2026-12-01.md) |
+| Partial-prefill cancellation | RTX AR/fixed/adaptive: 3/3 per profile, verified partial progress and exact recovery | Kernel preemption, device-loss recovery or corresponding GB10/Ampere result. [Receipt](validation/prefill-cancellation-2026-11-30.md) |
+| Concurrent HTTP clients | Bounded FIFO queue, saturation, disconnect and recovery checks | Parallel GPU generations, continuous batching or tenant fairness. [Receipt](validation/mixed-http-2026-11-30.md) |
+
+## Quality and numerical gates
+
+These cohorts differ. Their scores must not be added, compared as one benchmark,
+or silently replaced with a later, easier suite. Once outputs are inspected, a
+frozen cohort is regression evidence rather than a fresh held-out claim.
+
+| Gate | Recorded result | Release implication / follow-up |
+| --- | --- | --- |
+| Seven semantic smoke tasks, four profiles | 28/28 on each of RTX, GB10 and Windows/Ampere | Useful narrow acceptance; not general quality equivalence. [Receipt](validation/semantic-acceptance-2026-11-27.md) |
+| Frozen 100-task RTX assessment, adaptive | **81/100; arithmetic 1/20**, other four families 20/20 each | Failed all-task gate; disclose poor arithmetic. [Repository-only assessment](https://github.com/artalis-io/inkleberry/blob/main/eval/records/rtx-assessment-2026-11-28.json) |
+| Arithmetic diagnosis | Same one pass / 19 failures in original production, production AR, source-BF16 AR and independent BF16 reference | Supports a model/task failure for this cohort, not universal engine correctness. [Repository-only diagnosis](https://github.com/artalis-io/inkleberry/blob/main/eval/records/arithmetic-diagnostic-2026-11-28.json) |
+| Twelve-task RTX precision cohort | NVFP4 10/12, FP8-dense 10/12, BF16-dense 11/12 | Prose bounds fail; retain NVFP4 default on this evidence. [Receipt](validation/rtx-precision-tradeoff-2026-12-01.md) |
+| Same frozen tasks through HTTP/SSE | 144 task responses match native content/usage; quality remains 10/12 | Handler parity passes; native quality failures remain. [Receipt](validation/heldout-http-2026-12-01.md) |
+| Longer output phase cohort | Full matrix fails: long C tasks and some prose unqualified | No broad sustained coding/prose throughput claim from copy rates. [Receipt](validation/sustained-phases-2026-12-01.md) |
+| Frozen 8K native/HF differences | HF succeeds on C/prose where default native fails; BF16-dense control recovers exact HF C tokens | Weight/execution-profile sensitivity established; kernel/packing cause unproven. [Reference](validation/phase-hf-reference-2026-12-01.md), [controls](validation/rtx-precision-controls-2026-12-01.md), [operator analysis](validation/rtx-projection-reference-2026-12-01.md) |
+| Original cross-device goldens | RTX 28/28, GB10 17/28, Ampere 11/28 | Do not refresh goldens or equate divergence with garbage. Distribution/quality equivalence is unproven. [RTX/GB10](validation/blackwell-gb10-2026-11-26.md), [Ampere](validation/ampere-windows-2026-11-27.md), [logits](validation/gb10-boundary-logits-2026-11-28.md) |
+| Pi multi-turn reliability | Original preserve-policy suite **2/4** | Unrestricted autonomous coding remains unqualified. [Receipt](validation/pi-reliability-2026-11-30.md) |
+| Pi explicit interrupted-turn abandonment | Cancellation case passes twice; full alternative-policy runs **3/4**, with different remaining failures | Client-policy improvement, not replacement of the 2/4 score or general read-loop fix. [Receipt](validation/pi-cancel-resume-2026-11-30.md) |
+
+## Operational release gates
+
+| Gate | Current evidence / requirement |
+| --- | --- |
+| Source/artifact identity | Allowlisted, checksummed, extracted packages and installed consumers exist; manifests are not signatures. Match exact candidate/model/toolchain identity. [Contract](releases.md) |
+| Package recovery | Earlier real RTX crash/activation/rollback drill passed; renewal with caching and observed readiness outage is in [PR #47](https://github.com/artalis-io/inkleberry/pull/47). [Merged receipt](validation/serving-package-2026-11-29.md) |
+| Eight-hour mixed HTTP/cache test | **Pending, PR #47.** Require full duration, ordinary successes, correct cache/answers, bounded resources, reconciled jobs, unchanged inputs and clean shutdown. Do not infer success from partial progress. |
+| Boot operation | Host user manager/lingering is an external prerequisite; a service restart drill is not a host reboot test. [Contract](serving-package.md) |
+| Public access | Current transport binds loopback; deploy external TLS/access policy separately. One configured key is one trust domain, not tenant administration. [Contract](http-prefix-cache.md) |
+| Hardware failure | Unkillable driver, GPU reset/device loss and host failure recovery not established by these runs. Fail closed; do not advertise automatic recovery. |
+| Release decision | Record required device/profile/workload gates, review open failures, and attach exact passing receipts. No numerical readiness score or green CI badge replaces that decision. |
+
+## Updating this index
+
+Add evidence under the existing [documentation structure](project-structure.md).
+Keep older failures and source identities intact; link a later resolution and its
+actual policy/profile instead of overwriting history. A newly merged feature does
+not inherit every older hardware result automatically. Update running gates only
+after their final independent grader passes, and distinguish pending work from
+failures that reproduce in a trusted reference.
+
+The [CPU quantization audit](validation/rtx-quantization-diagnosis-2026-12-01.md)
+checks all first-projection weights against original BF16: zero scale/code policy
+mismatches, with 9.49% relative L2 represented-weight error. This supports the
+existing first-operator attribution to weight precision; it does not resolve
+whole-model 8K quality or change the default precision policy.

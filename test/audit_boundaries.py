@@ -50,7 +50,8 @@ class Boundaries(unittest.TestCase):
             root=Path(tmp);self.fixture(root)
             (root/'src/wrong.c').write_text('int ifn_x(void){return open("x",0);}')
             self.assertTrue(any('OS primitive' in s for s in a.audit(root)[0]))
-            (root/'src/wrong.c').rename(root/'src/host_posix.c')
+            (root/'src/platform').mkdir()
+            (root/'src/wrong.c').rename(root/'src/platform/host_posix.c')
             self.assertEqual(a.audit(root)[0],[])
     def test_public_sdk_leak(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -67,6 +68,15 @@ class Boundaries(unittest.TestCase):
                 (root/'src'/name).write_text('int ifn_helper(void){'+body+'}')
             p=root/'src/control.c';p.write_text(p.read_text().replace('ifn_session_cancel(void){return 0;}','ifn_session_cancel(void){return ifn_helper();}'))
             self.assertTrue(any('ifn_helper -> malloc' in s for s in a.audit(root)[0]))
+    def test_nested_sources_remain_audited(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);self.fixture(root);(root/'src/engine').mkdir()
+            p=root/'src/engine/control.c';(root/'src/control.c').rename(p)
+            self.assertEqual(a.audit(root)[0],[])
+            p.write_text(p.read_text().replace('ifn_session_cancel(void){return 0;}',
+                'ifn_session_cancel(void){return malloc(4)!=0;}'))
+            self.assertTrue(any('ifn_session_cancel -> malloc' in s for s in a.audit(root)[0]))
+
     def test_unbalanced_input_rejected(self):
         with self.assertRaises(ValueError):a.functions('int ifn_bad(void){')
         with self.assertRaises(ValueError):a.strip('/* unclosed')

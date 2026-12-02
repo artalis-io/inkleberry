@@ -5,7 +5,7 @@
 #endif
 #include "ifn.h"
 
-/* src/allocation_alignment.h */
+/* src/core/allocation_alignment.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_ALLOCATION_ALIGNMENT_H
 #define IFN_ALLOCATION_ALIGNMENT_H
@@ -25,7 +25,7 @@ typedef max_align_t ifn_allocation_alignment;
 #endif
 
 
-/* src/checked_cuda.h */
+/* src/engine/checked_cuda.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_CHECKED_CUDA_H
 #define IFN_CHECKED_CUDA_H
@@ -64,7 +64,7 @@ int ifn_adaptive_live(const void *);
 #endif
 
 
-/* src/checked_prefill.h */
+/* src/engine/checked_prefill.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_CHECKED_PREFILL_H
 #define IFN_CHECKED_PREFILL_H
@@ -264,7 +264,7 @@ int ifn_prefill_global_sconv_prep_store(void *handle, float *qrgs, float *k_proj
 #endif
 
 
-/* src/engine_control.h */
+/* src/engine/engine_control.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_ENGINE_CONTROL_H
 #define IFN_ENGINE_CONTROL_H
@@ -289,27 +289,27 @@ ifn_status ifn_session_owned_plan(ifn_gpu_weights *, const ifn_session_config *,
 #endif
 
 
-/* src/engine_internal.h */
+/* src/engine/engine_internal.h */
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 tensorfish; Copyright (c) 2026 Artalis
  * Fixed Inkling target/DSpark structures translated from pinned engine.zig/weights.zig. */
 #ifndef IFN_ENGINE_INTERNAL_H
 #define IFN_ENGINE_INTERNAL_H
 
-/* src/weights_internal.h */
+/* src/model/weights_internal.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_WEIGHTS_INTERNAL_H
 #define IFN_WEIGHTS_INTERNAL_H
 
 
-/* src/internal.h */
+/* src/core/internal.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_INTERNAL_H
 #define IFN_INTERNAL_H
 
 #include <stdbool.h>
 
-/* src/sha256.h */
+/* src/core/sha256.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_SHA256_H
 #define IFN_SHA256_H
@@ -416,7 +416,7 @@ ifn_status ifn_inkling_lookup(const ifn_inkling_checkpoint *, uint32_t, const ch
 
 
 
-/* src/inkling_geometry.h */
+/* src/model/inkling_geometry.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_INKLING_GEOMETRY_H
 #define IFN_INKLING_GEOMETRY_H
@@ -446,7 +446,7 @@ ifn_status ifn_inkling_lookup(const ifn_inkling_checkpoint *, uint32_t, const ch
 
 
 
-/* src/lookup.h */
+/* src/engine/lookup.h */
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 tensorfish; Copyright (c) 2026 Artalis */
 #ifndef IFN_LOOKUP_H
@@ -470,7 +470,7 @@ bool ifn_lookup_match(const ifn_lookup *, int32_t[7]);
 
 
 
-/* src/prefix.h */
+/* src/engine/prefix.h */
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 tensorfish; Copyright (c) 2026 Artalis */
 #ifndef IFN_PREFIX_H
@@ -645,7 +645,7 @@ void ifn_ar_check(ifn_session *, int, const char *);
 #endif
 
 
-/* src/file_map.h */
+/* src/platform/file_map.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_FILE_MAP_H
 #define IFN_FILE_MAP_H
@@ -662,7 +662,7 @@ void ifn_file_map_close(ifn_file_map *);
 #endif
 
 
-/* src/host_clock.h */
+/* src/platform/host_clock.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_HOST_CLOCK_H
 #define IFN_HOST_CLOCK_H
@@ -675,7 +675,7 @@ bool ifn_clock_from_ticks(uint64_t, uint64_t, uint64_t *);
 #endif
 
 
-/* src/infer_internal.h */
+/* src/infer/infer_internal.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_INFER_INTERNAL_H
 #define IFN_INFER_INTERNAL_H
@@ -807,7 +807,7 @@ ifn_status ifn_infer_request_close(ifn_infer_request **, ifn_infer_error_v1 *);
 #endif
 
 
-/* src/inkling.h */
+/* src/model/inkling.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_INKLING_H
 #define IFN_INKLING_H
@@ -827,7 +827,7 @@ ifn_status ifn_inkling_check_descriptor(const ifn_tensor_info *tensor,
 #endif
 
 
-/* src/inkling_quant.h */
+/* src/model/inkling_quant.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_INKLING_QUANT_H
 #define IFN_INKLING_QUANT_H
@@ -846,7 +846,7 @@ static inline unsigned ifn_inkling_mtp_precision(ifn_weight_mode mode, uint32_t 
 #endif
 
 
-/* src/json.h */
+/* src/core/json.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_JSON_H
 #define IFN_JSON_H
@@ -875,7 +875,7 @@ bool ifn_json_equal(ifn_json a, ifn_json b, unsigned depth);
 #endif
 
 
-/* src/tokenizer.h */
+/* src/model/tokenizer.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_TOKENIZER_H
 #define IFN_TOKENIZER_H
@@ -923,7 +923,7 @@ bool ifn_utf8_next(const unsigned char *text, size_t bytes, size_t *pos, uint32_
 #endif
 
 
-/* src/tokenizer_profile.h */
+/* src/model/tokenizer_profile.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * Supported public Inkling ByteLevel profile; model/tokenizer data stay external. */
 #ifndef IFN_TOKENIZER_PROFILE_H
@@ -941,7 +941,7 @@ bool ifn_utf8_next(const unsigned char *text, size_t bytes, size_t *pos, uint32_
 #endif
 
 
-/* Module: src/host_clock.c */
+/* Module: src/platform/host_clock.c */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 
 bool ifn_clock_from_ticks(uint64_t ticks, uint64_t frequency, uint64_t *out) {
@@ -984,7 +984,7 @@ bool ifn_clock_from_ticks(uint64_t ticks, uint64_t frequency, uint64_t *out) {
 }
 
 
-/* Module: src/host_posix.c */
+/* Module: src/platform/host_posix.c */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * OS-local services follow OTTO's narrow read-only mapping/clock pattern. */
 #define _POSIX_C_SOURCE 200809L
@@ -1046,7 +1046,7 @@ typedef int ifn_host_posix_inactive;
 #endif
 
 
-/* Module: src/host_win.c */
+/* Module: src/platform/host_win.c */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * Mapping lifetime/clock shape adapted from OTTO; strict UTF-8, bounded files,
  * injected temporary allocation and native error preservation are IFN policy. */
@@ -1140,7 +1140,7 @@ typedef int ifn_host_win_inactive;
 #endif
 
 
-/* Module: src/foundation.c */
+/* Module: src/core/foundation.c */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * Explicit ownership/error contracts follow Jev Bush's C library practices. */
 
@@ -1254,7 +1254,7 @@ ifn_status ifn_options_resolve(const ifn_options *input, ifn_options *out) {
 }
 
 
-/* Module: src/sha256.c */
+/* Module: src/core/sha256.c */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 
 #include <string.h>
@@ -1395,7 +1395,7 @@ bool ifn_sha256_unhex(const char *in, size_t n, unsigned char out[32]) {
 }
 
 
-/* Module: src/json.c */
+/* Module: src/core/json.c */
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 tensorfish; Copyright (c) 2026 Artalis
  * Shared JSON primitives extracted from the C translation of pinned
@@ -1742,7 +1742,7 @@ bool ifn_json_equal(ifn_json a, ifn_json b, unsigned depth) {
 }
 
 
-/* Module: src/safetensors.c */
+/* Module: src/model/safetensors.c */
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 tensorfish; Copyright (c) 2026 Artalis
  * C translation/rework of src/safetensors.zig at d10c0abb2c8990be81c08ba84c66a8333a691b33.
@@ -2075,7 +2075,7 @@ ifn_status ifn_safetensors_sha256(const ifn_safetensors *file, unsigned char out
 }
 
 
-/* Module: src/tokenizer_load.c */
+/* Module: src/model/tokenizer_load.c */
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 tensorfish; Copyright (c) 2026 Artalis
  * Rework of pinned src/tokenizer.zig: bounded, recoverable loader and ownership.
@@ -2500,7 +2500,7 @@ ifn_status ifn_tokenizer_open(const char *path, const ifn_options *options, ifn_
 }
 
 
-/* Module: src/tokenizer.c */
+/* Module: src/model/tokenizer.c */
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 tensorfish; Copyright (c) 2026 Artalis
  * Translation/rework of pinned src/tokenizer.zig BPE and Unicode lexer.
@@ -2969,7 +2969,7 @@ ifn_status ifn_render_user_prompt(const char *text, size_t bytes, ifn_thinking_e
 
 #undef IFN_TOKENIZER_LOCAL_APPEND
 
-/* Module: src/inkling.c */
+/* Module: src/model/inkling.c */
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 tensorfish; Copyright (c) 2026 Artalis
  * Host binding barrier derived from pinned src/weights.zig and constants.zig.
@@ -3307,7 +3307,7 @@ ifn_status ifn_inkling_sha256(const ifn_inkling_checkpoint *checkpoint, uint32_t
 
 #undef IFN_INKLING_LOCAL_S
 
-/* Module: src/weights_runtime.c */
+/* Module: src/model/weights_runtime.c */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * Owned GPU-image lifecycle. Backend injection is private and used by fault
  * tests; public GPU entrypoints bind only the actual CUDA backend. */
@@ -3638,7 +3638,7 @@ ifn_status ifn_weights_read(ifn_gpu_weights *w, size_t index, uint64_t offset, v
 
 #undef IFN_WEIGHTS_RUNTIME_LOCAL_ALLOC
 
-/* Module: src/weights_recipe.c */
+/* Module: src/model/weights_recipe.c */
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 tensorfish; Copyright (c) 2026 Artalis
  * Two-pass translation of pinned src/weights.zig: identical allocation order,
@@ -4216,7 +4216,7 @@ void ifn_weights_recipe(ifn_gpu_weights *w) {
 #undef IFN_WEIGHTS_RECIPE_LOCAL_CONCAT
 #undef IFN_WEIGHTS_RECIPE_LOCAL_LINEAR
 
-/* Module: src/sampling.c */
+/* Module: src/engine/sampling.c */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 
 #include <math.h>
@@ -4250,7 +4250,7 @@ ifn_status ifn_decode_resolve(const ifn_decode_options *input, ifn_decode_option
 }
 
 
-/* Module: src/lookup.c */
+/* Module: src/engine/lookup.c */
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 tensorfish; Copyright (c) 2026 Artalis
  * Pinned PromptLookupIndex translation: wrapping unsigned hash, 16-token
@@ -4327,7 +4327,7 @@ bool ifn_lookup_match(const ifn_lookup *s, int32_t out[7]) {
 }
 
 
-/* Module: src/chat.c */
+/* Module: src/model/chat.c */
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 tensorfish; Copyright (c) 2026 Artalis
  * Text subset of pinned server.zig's segmented chat encoder. */
@@ -4490,7 +4490,7 @@ ifn_status ifn_chat_encode(const ifn_tokenizer *t, const ifn_chat_message *m, si
 }
 
 
-/* Module: src/stream.c */
+/* Module: src/model/stream.c */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * Transport-independent Unicode decoder and leftmost stop filter. Protocol
  * section classification follows the pinned Inkling server; buffers never grow. */
@@ -4897,7 +4897,7 @@ ifn_status ifn_stream_destroy(ifn_stream **out) {
 
 #ifdef IFN_ENABLE_CUDA
 
-/* Module: src/engine_bind.c */
+/* Module: src/engine/engine_bind.c */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 
 #include <stdio.h>
@@ -5123,7 +5123,7 @@ void ifn_ar_schedule(ifn_visit out[IFN_INKLING_VISITS]) {
 
 #undef IFN_ENGINE_BIND_LOCAL_B
 
-/* Module: src/engine_layout.c */
+/* Module: src/engine/engine_layout.c */
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 tensorfish; Copyright (c) 2026 Artalis
  * Two-pass target and optional DSpark workspace layout. B<=8 matches
@@ -5284,7 +5284,7 @@ void ifn_ar_layout(ifn_session *s, size_t groups) {
 #undef IFN_ENGINE_LAYOUT_LOCAL_F
 #undef IFN_ENGINE_LAYOUT_LOCAL_H
 
-/* Module: src/engine_forward.c */
+/* Module: src/engine/engine_forward.c */
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 tensorfish; Copyright (c) 2026 Artalis
  * Target-forward translation of pinned Engine.record_target_forward. Optional
@@ -5495,7 +5495,7 @@ void ifn_ar_forward(ifn_session *s, int32_t batch, bool lm) {
 #undef IFN_NUMERIC_TAP
 #undef IFN_NUMERIC_TAP
 
-/* Module: src/engine_spec.c */
+/* Module: src/engine/engine_spec.c */
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 tensorfish; Copyright (c) 2026 Artalis
  * Fixed-width DSpark: same draft/assemble/target/verify order as pinned Zig.
@@ -5560,7 +5560,7 @@ void ifn_spec_step(ifn_session *s, uint32_t drafts) {
 }
 
 
-/* Module: src/engine_adaptive.c */
+/* Module: src/engine/engine_adaptive.c */
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 tensorfish; Copyright (c) 2026 Artalis
  * Pinned adaptive graph scheduling: width switch, lookup verification and
@@ -5681,7 +5681,7 @@ void ifn_adaptive_drain(ifn_session *s) {
 }
 
 
-/* Module: src/engine_prefix.c */
+/* Module: src/engine/engine_prefix.c */
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 tensorfish; Copyright (c) 2026 Artalis
  * Pinned four-checkpoint local/recurrent cache and bounded global-KV shield.
@@ -5943,7 +5943,7 @@ void ifn_prefix_finish(ifn_session *s, bool cancelled) {
 }
 
 
-/* Module: src/engine_prefill.c */
+/* Module: src/engine/engine_prefill.c */
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 tensorfish; Copyright (c) 2026 Artalis
  * Pinned Engine.prefill_chunk_batched with optional DSpark tap commits. */
@@ -6179,7 +6179,7 @@ void ifn_ar_prefill(ifn_session *s, const int32_t *tokens, int32_t n) {
 #undef IFN_PREFILL_NUMERIC_TAP
 #undef IFN_ENGINE_PREFILL_LOCAL_CHECK
 
-/* Module: src/engine_runtime.c */
+/* Module: src/engine/engine_runtime.c */
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 tensorfish; Copyright (c) 2026 Artalis
  * Synchronous AR/fixed/adaptive DSpark session with opt-in prefix reuse. */
@@ -6983,7 +6983,7 @@ ifn_status ifn_session_destroy(ifn_session **handle) {
 }
 
 
-/* Module: src/gpu_cuda.c */
+/* Module: src/engine/gpu_cuda.c */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 
 
@@ -7109,7 +7109,7 @@ ifn_status ifn_gpu_weights_read(ifn_gpu_weights *w, size_t i, uint64_t o, void *
 }
 
 
-/* Module: src/infer.c */
+/* Module: src/infer/infer.c */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #define _POSIX_C_SOURCE 200809L
 
@@ -7367,7 +7367,7 @@ ifn_status ifn_infer_get_api(uint32_t major, uint32_t minor, const void **out) {
 }
 
 
-/* Module: src/infer_model.c */
+/* Module: src/infer/infer_model.c */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 
 #include <stdio.h>
@@ -7683,7 +7683,7 @@ ifn_status ifn_infer_model_close(ifn_infer_model **ptr, ifn_infer_error_v1 *e) {
 }
 
 
-/* Module: src/infer_session.c */
+/* Module: src/infer/infer_session.c */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 
 static ifn_status ifn_am_infer_session_ifn_infer_session_local_plan_locked(ifn_infer_session *s,
@@ -7861,7 +7861,7 @@ ifn_status ifn_infer_session_close(ifn_infer_session **ptr, ifn_infer_error_v1 *
 }
 
 
-/* Module: src/infer_request.c */
+/* Module: src/infer/infer_request.c */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 
 #include <math.h>

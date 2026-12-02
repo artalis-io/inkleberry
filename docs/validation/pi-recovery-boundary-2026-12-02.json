@@ -1,0 +1,532 @@
+{
+  "date": "2026-12-02",
+  "kind": "pi-recovery-boundary-comparison",
+  "native_source_revision": "9afae3bb9f582faad0e10abac3cb46f934f657c2",
+  "gpu_uuid": "GPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a",
+  "generated_tools_executed": false,
+  "original_trace_audit": {
+    "none": {
+      "requests": 6,
+      "history_prefix_preserved": true,
+      "all_observation_ids_paired": true,
+      "delivered_results_match_execution_bytes": true,
+      "unique_delivered_results": 5,
+      "executed_tools": 6,
+      "edited": false,
+      "injection_reached": false,
+      "requests_sha256": "d18e1ffe5d0ac59c4f95b0b4101c01670a764a3631c5dd91eb4b1e22de3e86d8",
+      "events_sha256": "1f9aaa19dd101a1cf51373e5a5d44540e31b2c5303ea19a4f869069764f3d60f"
+    },
+    "nvfp4-replay": {
+      "requests": 6,
+      "history_prefix_preserved": true,
+      "all_observation_ids_paired": true,
+      "delivered_results_match_execution_bytes": true,
+      "unique_delivered_results": 5,
+      "executed_tools": 6,
+      "edited": false,
+      "injection_reached": false,
+      "requests_sha256": "9cb3d06c7b6ac3ea174ae32627e7c841906c8713e85e91cc84af3cd922119d9d",
+      "events_sha256": "e5c6a32cfa5cbd61f729cd17742f2b4c4c481b540aac13a36be5907cbc9acb90"
+    },
+    "bf16": {
+      "requests": 6,
+      "history_prefix_preserved": true,
+      "all_observation_ids_paired": true,
+      "delivered_results_match_execution_bytes": true,
+      "unique_delivered_results": 5,
+      "executed_tools": 6,
+      "edited": false,
+      "injection_reached": false,
+      "requests_sha256": "2d54189db475de5d755f9c83636bfb059fb104f6084128f8c4ee98db7839cf93",
+      "events_sha256": "e0e54040ce959c4f68014c9b05917a5789f2cbaeed94334ed35bfc0c00a1d719"
+    }
+  },
+  "native_completed": true,
+  "native_rows": [
+    {
+      "mode": "none",
+      "turn": 3,
+      "repetition": 0,
+      "request_sha256": "29b895a77ca0be65a1b9eeff5565c3967235cda0c7f83716493f0133eef2088f",
+      "result": {
+        "http_status": 200,
+        "text": "",
+        "calls": [
+          {
+            "name": "bash",
+            "args": {
+              "command": "cat src/math.js"
+            }
+          }
+        ],
+        "finish": "tool_calls",
+        "done": true,
+        "usage": {
+          "prompt_tokens": 2297,
+          "completion_tokens": 39,
+          "total_tokens": 2336
+        }
+      }
+    },
+    {
+      "mode": "none",
+      "turn": 3,
+      "repetition": 1,
+      "request_sha256": "29b895a77ca0be65a1b9eeff5565c3967235cda0c7f83716493f0133eef2088f",
+      "result": {
+        "http_status": 200,
+        "text": "",
+        "calls": [
+          {
+            "name": "bash",
+            "args": {
+              "command": "cat src/math.js"
+            }
+          }
+        ],
+        "finish": "tool_calls",
+        "done": true,
+        "usage": {
+          "prompt_tokens": 2297,
+          "completion_tokens": 39,
+          "total_tokens": 2336
+        }
+      }
+    },
+    {
+      "mode": "none",
+      "turn": 5,
+      "repetition": 0,
+      "request_sha256": "74c7adeef6004afb0abd2ac0205f2cec2abd49005fd2763f0749c888aba202db",
+      "result": {
+        "http_status": 200,
+        "text": "",
+        "calls": [
+          {
+            "name": "bash",
+            "args": {
+              "command": "cat src/math.js"
+            }
+          }
+        ],
+        "finish": "tool_calls",
+        "done": true,
+        "usage": {
+          "prompt_tokens": 2403,
+          "completion_tokens": 41,
+          "total_tokens": 2444
+        }
+      }
+    },
+    {
+      "mode": "none",
+      "turn": 5,
+      "repetition": 1,
+      "request_sha256": "74c7adeef6004afb0abd2ac0205f2cec2abd49005fd2763f0749c888aba202db",
+      "result": {
+        "http_status": 200,
+        "text": "",
+        "calls": [
+          {
+            "name": "bash",
+            "args": {
+              "command": "cat src/math.js"
+            }
+          }
+        ],
+        "finish": "tool_calls",
+        "done": true,
+        "usage": {
+          "prompt_tokens": 2403,
+          "completion_tokens": 41,
+          "total_tokens": 2444
+        }
+      }
+    },
+    {
+      "mode": "nvfp4-replay",
+      "turn": 3,
+      "repetition": 0,
+      "request_sha256": "29b895a77ca0be65a1b9eeff5565c3967235cda0c7f83716493f0133eef2088f",
+      "result": {
+        "http_status": 200,
+        "text": "",
+        "calls": [
+          {
+            "name": "bash",
+            "args": {
+              "command": "cat src/math.js"
+            }
+          }
+        ],
+        "finish": "tool_calls",
+        "done": true,
+        "usage": {
+          "prompt_tokens": 2297,
+          "completion_tokens": 39,
+          "total_tokens": 2336
+        }
+      }
+    },
+    {
+      "mode": "nvfp4-replay",
+      "turn": 3,
+      "repetition": 1,
+      "request_sha256": "29b895a77ca0be65a1b9eeff5565c3967235cda0c7f83716493f0133eef2088f",
+      "result": {
+        "http_status": 200,
+        "text": "",
+        "calls": [
+          {
+            "name": "bash",
+            "args": {
+              "command": "cat src/math.js"
+            }
+          }
+        ],
+        "finish": "tool_calls",
+        "done": true,
+        "usage": {
+          "prompt_tokens": 2297,
+          "completion_tokens": 39,
+          "total_tokens": 2336
+        }
+      }
+    },
+    {
+      "mode": "nvfp4-replay",
+      "turn": 5,
+      "repetition": 0,
+      "request_sha256": "74c7adeef6004afb0abd2ac0205f2cec2abd49005fd2763f0749c888aba202db",
+      "result": {
+        "http_status": 200,
+        "text": "",
+        "calls": [
+          {
+            "name": "bash",
+            "args": {
+              "command": "cat src/math.js"
+            }
+          }
+        ],
+        "finish": "tool_calls",
+        "done": true,
+        "usage": {
+          "prompt_tokens": 2403,
+          "completion_tokens": 41,
+          "total_tokens": 2444
+        }
+      }
+    },
+    {
+      "mode": "nvfp4-replay",
+      "turn": 5,
+      "repetition": 1,
+      "request_sha256": "74c7adeef6004afb0abd2ac0205f2cec2abd49005fd2763f0749c888aba202db",
+      "result": {
+        "http_status": 200,
+        "text": "",
+        "calls": [
+          {
+            "name": "bash",
+            "args": {
+              "command": "cat src/math.js"
+            }
+          }
+        ],
+        "finish": "tool_calls",
+        "done": true,
+        "usage": {
+          "prompt_tokens": 2403,
+          "completion_tokens": 41,
+          "total_tokens": 2444
+        }
+      }
+    },
+    {
+      "mode": "bf16",
+      "turn": 3,
+      "repetition": 0,
+      "request_sha256": "29b895a77ca0be65a1b9eeff5565c3967235cda0c7f83716493f0133eef2088f",
+      "result": {
+        "http_status": 200,
+        "text": "",
+        "calls": [
+          {
+            "name": "bash",
+            "args": {
+              "command": "cat src/math.js"
+            }
+          }
+        ],
+        "finish": "tool_calls",
+        "done": true,
+        "usage": {
+          "prompt_tokens": 2297,
+          "completion_tokens": 39,
+          "total_tokens": 2336
+        }
+      }
+    },
+    {
+      "mode": "bf16",
+      "turn": 3,
+      "repetition": 1,
+      "request_sha256": "29b895a77ca0be65a1b9eeff5565c3967235cda0c7f83716493f0133eef2088f",
+      "result": {
+        "http_status": 200,
+        "text": "",
+        "calls": [
+          {
+            "name": "bash",
+            "args": {
+              "command": "cat src/math.js"
+            }
+          }
+        ],
+        "finish": "tool_calls",
+        "done": true,
+        "usage": {
+          "prompt_tokens": 2297,
+          "completion_tokens": 39,
+          "total_tokens": 2336
+        }
+      }
+    },
+    {
+      "mode": "bf16",
+      "turn": 5,
+      "repetition": 0,
+      "request_sha256": "74c7adeef6004afb0abd2ac0205f2cec2abd49005fd2763f0749c888aba202db",
+      "result": {
+        "http_status": 200,
+        "text": "",
+        "calls": [
+          {
+            "name": "bash",
+            "args": {
+              "command": "cat src/math.js"
+            }
+          }
+        ],
+        "finish": "tool_calls",
+        "done": true,
+        "usage": {
+          "prompt_tokens": 2403,
+          "completion_tokens": 41,
+          "total_tokens": 2444
+        }
+      }
+    },
+    {
+      "mode": "bf16",
+      "turn": 5,
+      "repetition": 1,
+      "request_sha256": "74c7adeef6004afb0abd2ac0205f2cec2abd49005fd2763f0749c888aba202db",
+      "result": {
+        "http_status": 200,
+        "text": "",
+        "calls": [
+          {
+            "name": "bash",
+            "args": {
+              "command": "cat src/math.js"
+            }
+          }
+        ],
+        "finish": "tool_calls",
+        "done": true,
+        "usage": {
+          "prompt_tokens": 2403,
+          "completion_tokens": 41,
+          "total_tokens": 2444
+        }
+      }
+    }
+  ],
+  "native_report_sha256": "95535adde36161a353a4b2a471b9b1142772b7dd2eaed936ad5dccc3ce622503",
+  "reference": {
+    "completed": true,
+    "transformers_revision": "b62646bbda836d467060b7e3d64028202079b77d",
+    "torch": "2.13.0+cu130",
+    "transformers": "5.25.0.dev0",
+    "representation": "Original quantized checkpoint expanded to BF16 by official conversion, BF16 KV, eager attention/experts. Not quantization-matched to native NVFP4/FP8 KV.",
+    "repetitions_identical": true
+  },
+  "reference_report_sha256": "31ce31ea22c4d0ed265e23ed4f7d2200eda86e82a112950f332d94e9fbc13b27",
+  "reference_exit": {
+    "exit": 0
+  },
+  "reference_loading": {
+    "missing_keys": "set()",
+    "unexpected_keys": "set()",
+    "mismatched_keys": "set()",
+    "error_msgs": []
+  },
+  "reference_rows": [
+    {
+      "turn": 3,
+      "repetition": 0,
+      "seconds": 23.259216899983585,
+      "finished": true,
+      "parsed": {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "",
+        "tool_calls": [
+          {
+            "id": "call_42_0",
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "arguments": "{\"command\":\"cat src/math.js\"}"
+            }
+          }
+        ]
+      },
+      "text": "<|message_model|><|content_thinking|>Fix multiply.<|end_message|><|message_model|>bash<|content_invoke_tool_json|>{\"name\":\"bash\",\"args\":{\"command\":\"cat src/math.js\"}}<|end_message|><|content_model_end_sampling|>",
+      "max_allocated_bytes": 55122731008,
+      "generated_tokens": 39,
+      "output_ids_sha256": "abd2e746d5fc0d2b2f30e03630b43c7563e5d7dae92d8fd34c0b8328460eeac2"
+    },
+    {
+      "turn": 3,
+      "repetition": 1,
+      "seconds": 6.897250034962781,
+      "finished": true,
+      "parsed": {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "",
+        "tool_calls": [
+          {
+            "id": "call_42_0",
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "arguments": "{\"command\":\"cat src/math.js\"}"
+            }
+          }
+        ]
+      },
+      "text": "<|message_model|><|content_thinking|>Fix multiply.<|end_message|><|message_model|>bash<|content_invoke_tool_json|>{\"name\":\"bash\",\"args\":{\"command\":\"cat src/math.js\"}}<|end_message|><|content_model_end_sampling|>",
+      "max_allocated_bytes": 55123532288,
+      "generated_tokens": 39,
+      "output_ids_sha256": "abd2e746d5fc0d2b2f30e03630b43c7563e5d7dae92d8fd34c0b8328460eeac2"
+    },
+    {
+      "turn": 5,
+      "repetition": 0,
+      "seconds": 7.364897718012799,
+      "finished": true,
+      "parsed": {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "",
+        "tool_calls": [
+          {
+            "id": "call_42_0",
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "arguments": "{\"command\":\"cat src/math.js\"}"
+            }
+          }
+        ]
+      },
+      "text": "<|message_model|><|content_thinking|>The file is stable. Apply the fix.<|end_message|><|message_model|>bash<|content_invoke_tool_json|>{\"name\":\"bash\",\"args\":{\"command\":\"cat src/math.js\"}}<|end_message|><|content_model_end_sampling|>",
+      "max_allocated_bytes": 55123532288,
+      "generated_tokens": 45,
+      "output_ids_sha256": "16c1f6c5958f69bf8d1b155938ec3c91cff8ba4387eab7c7a67c04eb4d5b8a95"
+    },
+    {
+      "turn": 5,
+      "repetition": 1,
+      "seconds": 7.321433741017245,
+      "finished": true,
+      "parsed": {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "",
+        "tool_calls": [
+          {
+            "id": "call_42_0",
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "arguments": "{\"command\":\"cat src/math.js\"}"
+            }
+          }
+        ]
+      },
+      "text": "<|message_model|><|content_thinking|>The file is stable. Apply the fix.<|end_message|><|message_model|>bash<|content_invoke_tool_json|>{\"name\":\"bash\",\"args\":{\"command\":\"cat src/math.js\"}}<|end_message|><|content_model_end_sampling|>",
+      "max_allocated_bytes": 55123532288,
+      "generated_tokens": 45,
+      "output_ids_sha256": "16c1f6c5958f69bf8d1b155938ec3c91cff8ba4387eab7c7a67c04eb4d5b8a95"
+    }
+  ],
+  "artifacts": {
+    "/data/scratch/ifn-selective-heldout-20261202-r2/source/.build/inkleberry-serve": "7145f4d8cd284c016990136e6c989b1aaaff262ae559d2201b85c3c36b192ae9",
+    "/data/scratch/ifn-selective-heldout-20261202-r2/source/.build/libinkleberry-projection.so.1": "64adc0162e007f9e7ccf102cc068d98977805f3b9db2d80ef5b0268afc6e93c2",
+    "/data/scratch/ifn-selective-heldout-20261202-r2/source/.build/tools-driver": "2c8cf60eab454eaacbfb8fa2a6cc0bff437cb3c381bdc460febb8e01fea0e37a",
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0/tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0/model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+    "/data/scratch/ifn-rtx-projection-reference-20261201/matrix/state-2/projection-1.source.bin": "81ad20afae0d028a9dacb0a6d2bba347b21b4e5c274cf8396bdee65888f612a9"
+  },
+  "postcheck": {
+    "checked": 6,
+    "mismatches": [],
+    "reference_revision": "b62646bbda836d467060b7e3d64028202079b77d",
+    "reference_dirty": false
+  },
+  "inputs": {
+    "3": {
+      "request_sha256": "29b895a77ca0be65a1b9eeff5565c3967235cda0c7f83716493f0133eef2088f",
+      "prompt_tokens": 2297,
+      "prompt_ids_sha256": "d9b249baa28616ceb3e8ecd70f93ba510eece6c7b80661e4e85c128876689f16",
+      "native_official_template_ids_equal": true,
+      "max_tokens": 1024
+    },
+    "5": {
+      "request_sha256": "74c7adeef6004afb0abd2ac0205f2cec2abd49005fd2763f0749c888aba202db",
+      "prompt_tokens": 2403,
+      "prompt_ids_sha256": "9b2de7f8fb22a9d72583db1f84a69b3eef70ef799a9691e05470a9554a25dce0",
+      "native_official_template_ids_equal": true,
+      "max_tokens": 1024
+    }
+  },
+  "collectors": {
+    "audit.py": "d93adae25fbb2bde5dbc8a2487c99633d92cd6fee079458d0309703ec059d513",
+    "run-hf.py": "8e889756f0eb249961ac01aa62633ad84b86e7b9b566381675651374f333e488",
+    "native.py": "33d8a0171a95464b7f6436e16deee4ac85a5e253f83aac56df77b40a1ba10f46",
+    "hf.py": "70ce6cf23a993fb0806e353c92b6db9c7f0aa7e5dc98165eea8bf6a8592c4af0"
+  },
+  "native_close": {
+    "none": {
+      "kind": "projection-provider",
+      "mode": 0,
+      "source_sha256": "",
+      "prefill_hook_calls": 0,
+      "forward_hook_calls": 0,
+      "device_release_ok": true
+    },
+    "nvfp4-replay": {
+      "kind": "projection-provider",
+      "mode": 1,
+      "source_sha256": "81ad20afae0d028a9dacb0a6d2bba347b21b4e5c274cf8396bdee65888f612a9",
+      "prefill_hook_calls": 8,
+      "forward_hook_calls": 5,
+      "device_release_ok": true
+    },
+    "bf16": {
+      "kind": "projection-provider",
+      "mode": 2,
+      "source_sha256": "81ad20afae0d028a9dacb0a6d2bba347b21b4e5c274cf8396bdee65888f612a9",
+      "prefill_hook_calls": 8,
+      "forward_hook_calls": 5,
+      "device_release_ok": true
+    }
+  },
+  "conclusion": "All three native profiles and the independent BF16 HF reference reproduce the redundant read at both frozen boundaries. No native-only failure demonstrated; preserve the bounded harness guard."
+}

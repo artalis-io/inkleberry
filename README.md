@@ -9,9 +9,15 @@ and a versioned C interface for embedding in applications and serving layers.
 See [library integration and qualification](docs/library-integration.md) for ABI,
 diagnostics, artifact verification and model-backed release checks.
 
-Current model support is Inkling-2-Mini. Native execution is qualified on Linux
-AMD64 with an RTX PRO 6000 Blackwell; host tooling is tested on Linux AMD64 and
-macOS ARM64. GPU kernels use CUDA C++20. The C runtime needs neither Python nor Zig.
+Current model support is Inkling-2-Mini. Native CUDA execution is tested on Linux
+AMD64/RTX PRO 6000 Blackwell, Linux ARM64/GB10 and experimental Windows/Ampere.
+Qualification remains device-, profile- and workload-specific. Host/SDK checks
+cover Linux, macOS and native MSVC/clang-cl Windows. GPU kernels use CUDA C++20;
+the C runtime needs neither Python nor Zig.
+
+See the [documentation index](docs/README.md), [project structure](docs/project-structure.md)
+and [release-readiness matrix](docs/release-readiness.md) for ownership, tested
+configurations and remaining qualification gaps.
 
 ## Build
 
@@ -49,6 +55,73 @@ cc -O2 -std=c11 -Idist dist/ifn.c examples/inspect.c -lm -o inspect
 APIs work with a C compiler alone; GPU inference additionally links the separately
 compiled CUDA implementation. See [embedding](docs/embedding.md) and the
 [versioned inference interface](docs/inference-abi.md).
+
+## Project structure
+
+The layout separates the inference library, production application and developer
+qualification tooling. The remaining directories have distinct roles; generated,
+optional and historical content is identified below. Build outputs are omitted.
+
+```text
+inkleberry/
+├── include/                 Public C headers and versioned provider ABI
+│   └── serving/             Optional lifecycle, HTTP and transport interfaces
+├── src/                     Canonical library implementation
+│   ├── core/                Allocation/errors, JSON and SHA-256
+│   ├── platform/            POSIX/Windows clocks and file mapping
+│   ├── model/               Checkpoints, tokenizer/chat, geometry and weight policy
+│   ├── engine/              Execution, sampling, lookup and prefix state
+│   ├── infer/               Provider implementation and export maps
+│   ├── cuda/                Checked native adapters and host execution policy
+│   ├── serving/             Lifecycle, protocol, model-tool and transport adapters
+│   └── cuda_abi.h           Generated internal C/CUDA bridge declarations
+├── cuda/                    Pinned CUDA C++ kernels and implementation bridge
+├── abi/                     Internal bridge schema and generation contract
+├── apps/
+│   └── serve/               Production server entry point, options and log sink
+├── cli/                     Inspection and native generation commands
+├── examples/                Small public-library embedding examples
+├── deploy/                  Opt-in service, configuration and activation/rollback
+├── dist/                    Generated two-file embedding SDK: ifn.h and ifn.c
+├── config/                  Source/package inventories and dependency policies
+├── mk/                      Shared compiler, CUDA-profile and qualification rules
+├── scripts/                 Toolchain environment entry points (MSVC)
+├── tools/                   Build, audit, benchmark and qualification automation
+│   └── pi/                  Optional real-client integration and isolated harness
+├── test/                    Contract/fault tests, native clients and receipt graders
+├── fuzz/                    Malformed-input fuzzing entry points
+├── eval/                    Optional independent installed-ABI task assessment
+│   ├── diagnostics/         Task/reference investigation
+│   ├── sandbox/             Bounded generated-code execution
+│   ├── tool_use/            Separate fixed tool-use regression harness
+│   └── records/             Versioned assessment evidence; bulk data stays external
+├── docs/                    Current contracts, guides and evidence indexes
+│   ├── design/              Architecture proposals and design decisions
+│   ├── audits/              Engineering audits and their scope
+│   └── validation/          Dated, source-specific qualification receipts
+├── reference/               Historical designs, benchmarks and reports
+├── vendor/                  Reviewed, pinned third-party dependencies
+├── .github/                 CI workflows and branch-protection policy
+├── .claude/skills/          Repository-local engineering audit instructions
+├── Makefile                 Main build/install/check entry point
+└── VERSION                  Library/package version source
+```
+
+`cuda/` owns retained kernel mathematics; `src/cuda/` owns checked adapters around
+it. Likewise, developer `tools/`, the model-tool adapter in `src/serving/tools/`
+and the optional `eval/tool_use/` harness serve different purposes.
+
+`dist/` is generated from canonical modules and checked in for embedding; edit
+`src/` and regenerate with `make amalgamation`. `eval/` and `reference/` are excluded
+from production source/runtime packages. Historical receipts remain useful for
+provenance, but are not current API or operational instructions. Obsolete demo
+media has been removed; previous versions remain available in Git history.
+
+`tools/` and `test/` retain their existing command paths and named test families;
+another broad relocation is unnecessary. See the [tool index](tools/README.md)
+and [ownership map](docs/project-structure.md). `.build/`, root binaries/libraries,
+compiler caches and optional client dependencies are ignored generated outputs.
+Models, credentials and bulk experiment/customer data stay outside the source tree.
 
 ## Capabilities
 

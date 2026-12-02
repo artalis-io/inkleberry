@@ -113,7 +113,7 @@ static int ifn_probe_unsigned(FILE *input, unsigned maximum, unsigned *out) {
     return 0;
 }
 
-int main(int argc, char **argv) {
+static int ifn_precision_probe_main(int argc, char **argv) {
     if (argc != 6 || strlen(argv[1]) > 1700 || strlen(argv[3]) > 1700)
         return 2;
     ifn_weight_config wc = IFN_WEIGHT_CONFIG_INIT;
@@ -235,3 +235,9 @@ done:
     ifn_inkling_checkpoint_close(checkpoint);
     return failed;
 }
+
+#ifndef IFN_TEST_PRECISION_EMBEDDED
+int main(int argc, char **argv) {
+    return ifn_precision_probe_main(argc, argv);
+}
+#endif

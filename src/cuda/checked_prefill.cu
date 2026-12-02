@@ -5,7 +5,7 @@
  * entrypoints preserve source compatibility; the C session uses checked adapters. */
 #include "../../cuda/kernels_prefill.cu"
 #include "geometry_contract.hpp"
-#include "../checked_prefill.h"
+#include "../engine/checked_prefill.h"
 using namespace ifn_cuda;
 #include "prefill_resources.hpp"
 
