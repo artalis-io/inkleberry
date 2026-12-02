@@ -1,0 +1,62 @@
+[
+  {
+    "name": "outcome-0",
+    "expect": "ok"
+  },
+  {
+    "name": "outcome-1",
+    "expect": "ok"
+  },
+  {
+    "name": "outcome-2",
+    "expect": "ok"
+  },
+  {
+    "name": "outcome-3",
+    "expect": "ok"
+  },
+  {
+    "name": "prepare-failed",
+    "expect": "ok"
+  },
+  {
+    "name": "retry-good",
+    "expect": "ok"
+  },
+  {
+    "name": "retry-partial",
+    "expect": "ok"
+  },
+  {
+    "name": "MC_Buggy_Prepare",
+    "expect": "PreparedCreate"
+  },
+  {
+    "name": "MC_Buggy_Stop",
+    "expect": "StoppedCreate"
+  },
+  {
+    "name": "MC_Buggy_Publish",
+    "expect": "ValidPublication"
+  },
+  {
+    "name": "MC_Buggy_Release",
+    "expect": "NativeOwner"
+  },
+  {
+    "name": "MC_Witness_Run",
+    "expect": "SeenRun"
+  },
+  {
+    "name": "MC_Witness_Partial",
+    "expect": "SeenPartial"
+  },
+  {
+    "name": "MC_Witness_Retention",
+    "expect": "SeenRetention"
+  },
+  {
+    "name": "MC_Witness_Release",
+    "expect": "SeenRelease"
+  }
+]

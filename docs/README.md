@@ -54,3 +54,6 @@ isolation, cancellation/error invalidation and failed-reset fencing.
 
 [Provider handle ownership](formal-handles.md) verifies the ninth lifecycle:
 parent charges, publication, preparation failures and retained close retries.
+
+[Preparation and publication](formal-preparation.md) verifies the tenth lifecycle:
+owned materialization, provider handoff and cleanup-gated retirement.

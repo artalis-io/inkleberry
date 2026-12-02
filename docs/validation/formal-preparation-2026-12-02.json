@@ -1,0 +1,188 @@
+{
+  "date": "2026-12-02",
+  "scope": "Tenth lifecycle: owned deferred preparation, actual provider handoff and cleanup-gated retirement",
+  "base_revision": "7b5042f82c61f78931e89d62633b95a5d12e7583",
+  "production_changed": false,
+  "keel_changed": false,
+  "numerical_changes": false,
+  "proofs": {
+    "passed": true,
+    "lean_version": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+    "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "driver_sha256": "fe0968d4c0be39f3f18bd6299a0911315d4ffc9d14c933f51752f087bfd963e3",
+    "runner_sha256": "27453d0e6acd8c7ea92437c955b18959ee8c8d88ad6c923a8d3a027107dfc248",
+    "source_mapping": {
+      "scope": "Owned deferred preparation, guarded real-provider request creation/publication, malformed results, cleanup and input copying. Existing lifecycle protocols supply cancellation/handle/native assumptions.",
+      "files": {
+        "src/serving/core.c": "6e66000cddac87e468074e2956cb442ae6dd3107ca4bb269fee6757e1f905392",
+        "src/infer/infer_request.c": "c8be84992a89c4d08856927837e5a7a233e94ab019a94ce97a3f5b15c2769cde",
+        "src/infer/infer_internal.h": "d156c4274cb3a9a7367f8a7a2afb380ea54ee886df38e06dcd78d87798e1aceb",
+        "include/serving/ifn_serving.h": "050a442b930c9ed7cb959004a03d0a8173b18c6eef741c19722380c5561b3fd9",
+        "include/ifn_infer.h": "850fdcf643b761b404feca6159d64062f8319b2bcf9ec6717da2b6a6b221096a",
+        "docs/serving-lifecycle.md": "2b0004878edb27bc505d2b331f1058523d2f1b3bb9e2cb5df140bedc47e7f5ce",
+        "docs/inference-abi.md": "c2570b5a661a8a726c167a3f751299045c64110ac4e9b111f338ffc9a1aa4f7e"
+      }
+    },
+    "inputs": {
+      "PreparationData.lean": "5e1dc6b680a0235b93fc8928de8004041e0e55f5ca44f11e626eea430538ee43",
+      "MC_Buggy_Release.cfg": "f1cbfaf0c707a07d9e706e55c1352f7e9ee961aa2a3e956d335180e576e7fd51",
+      "retry-good.cfg": "8850b4c356c308b6b4565f58f9203bfb19116d03d87e43ba9906a10ab8be7a68",
+      "MC_Buggy_Publish.cfg": "757e6b184793a799dd14f0a463cb8b3d8cfecca7b459f6bbcd7956f8706ced5a",
+      "MC_Witness_Partial.cfg": "9ed7d63407eadcafda6cfe84cc138c71133c209df2b6f17d4707ff80b3ddb761",
+      "Preparation.tla": "b02c95bd1dfa845420c1b91d72944a010797ba75bfcbaf8a9b36e0ef4bc2ad90",
+      "outcome-0.cfg": "9baec4de28c902b84298469443443d6727776f0c2297c97daeaa4cc8648ca1cf",
+      "Preparation.lean": "b2c7f6660db38df5b5a98de6fd333f0805c57a881a5af3ce3babe626e74efd4c",
+      "prepare-failed.cfg": "f4641d2becd01ead3e1ca480ad71293acbd4b4011d97a1fe717b0581340f6e7f",
+      "checks.json": "c1fe41a53641ad83698c1f3872018b646827205bfe951864357bff0ba2f3c5f9",
+      "outcome-1.cfg": "bfd2b912111cca1a8e383ba37753832ccdadb302f7dbc5a7cc236e4c0d4aed5e",
+      "outcome-3.cfg": "d79098a0f4b9fbd43db50111dbbcda4adbe2fe149d4c5b4d9c945bbff065885e",
+      "MC_Witness_Run.cfg": "fa0a8c2777f5ad167031df19863349114a9b34296baa8f0ca04ff0c5569ce7d4",
+      "outcome-2.cfg": "cfcec1289f09d477cb19dfc890ea2c25b82024ca6d7c74f5abd49a53064acd96",
+      "MC_Witness_Release.cfg": "9f0f51583830311b7081cd717b7424dcaa1ce118270d5e21976fc893333c7ed4",
+      "retry-partial.cfg": "90e64b8d6e9ce8f52e7b5f977567c76c66fb0e8fd5ba6f74cdf437546b8f79c1",
+      "MC_Buggy_Prepare.cfg": "e390db315fd15981d5d4dbbdf1becbb818bf6f6c947713fc62c3b4b511f90545",
+      "MC_Buggy_Stop.cfg": "63c208e5abf7286ca9fce81fc053adcccc3ea4cf1ec276d444a104f7b04dc02c",
+      "source-map.json": "045f9f2214ee830b9565ef883370d85aaf022b45d333e48fb251c9940bf3aff8",
+      "MC_Witness_Retention.cfg": "f24825d8281e851157eb70c7bc28e9eec766bdb95bb17cd941eb381384968f6f"
+    },
+    "checks": [
+      {
+        "name": "Lean",
+        "theorems": 7,
+        "axioms": []
+      },
+      {
+        "name": "Lean missing row",
+        "rejected": true
+      },
+      {
+        "name": "outcome-0",
+        "expected": "ok",
+        "seconds": 1.5573784168809652,
+        "distinct_states": 315
+      },
+      {
+        "name": "outcome-1",
+        "expected": "ok",
+        "seconds": 1.1436330825090408,
+        "distinct_states": 271
+      },
+      {
+        "name": "outcome-2",
+        "expected": "ok",
+        "seconds": 1.293568916618824,
+        "distinct_states": 271
+      },
+      {
+        "name": "outcome-3",
+        "expected": "ok",
+        "seconds": 1.2554697077721357,
+        "distinct_states": 271
+      },
+      {
+        "name": "prepare-failed",
+        "expected": "ok",
+        "seconds": 1.1469637919217348,
+        "distinct_states": 219
+      },
+      {
+        "name": "retry-good",
+        "expected": "ok",
+        "seconds": 0.9465962499380112,
+        "distinct_states": 357
+      },
+      {
+        "name": "retry-partial",
+        "expected": "ok",
+        "seconds": 0.9115149583667517,
+        "distinct_states": 295
+      },
+      {
+        "name": "MC_Buggy_Prepare",
+        "expected": "PreparedCreate",
+        "seconds": 0.7663890421390533,
+        "distinct_states": 61
+      },
+      {
+        "name": "MC_Buggy_Stop",
+        "expected": "StoppedCreate",
+        "seconds": 0.8510604593902826,
+        "distinct_states": 74
+      },
+      {
+        "name": "MC_Buggy_Publish",
+        "expected": "ValidPublication",
+        "seconds": 0.8529775822535157,
+        "distinct_states": 115
+      },
+      {
+        "name": "MC_Buggy_Release",
+        "expected": "NativeOwner",
+        "seconds": 1.0616652080789208,
+        "distinct_states": 253
+      },
+      {
+        "name": "MC_Witness_Run",
+        "expected": "SeenRun",
+        "seconds": 0.945331709459424,
+        "distinct_states": 174
+      },
+      {
+        "name": "MC_Witness_Partial",
+        "expected": "SeenPartial",
+        "seconds": 0.902575165964663,
+        "distinct_states": 84
+      },
+      {
+        "name": "MC_Witness_Retention",
+        "expected": "SeenRetention",
+        "seconds": 0.9450938748195767,
+        "distinct_states": 259
+      },
+      {
+        "name": "MC_Witness_Release",
+        "expected": "SeenRelease",
+        "seconds": 0.7984300414100289,
+        "distinct_states": 196
+      }
+    ]
+  },
+  "implementation": {
+    "guard_cases": 32,
+    "public_scenario_groups": 4,
+    "interruption_cases": 3,
+    "same_core_recovery_cases": 4,
+    "allocation_failure_positions": 2,
+    "compiled_mutants": [
+      "PreparationGate",
+      "StopGate",
+      "PublicationGate"
+    ],
+    "real_components": [
+      "serving core",
+      "public inference facade"
+    ],
+    "mocked_components": [
+      "native execution",
+      "explicit malformed adapter outcomes"
+    ]
+  },
+  "limits": [
+    "One admitted/dispatch work item in the model; earlier queue and ownership models supply their protocols.",
+    "Stop reads authorize later calls; no immediate preemption claim.",
+    "Returning callbacks/provider calls and bounded failed closes for progress.",
+    "Self-review, not independent review.",
+    "Three Linux-only package tests skipped locally on macOS; CI runs on Linux.",
+    "No GPU rerun: native algorithms unchanged."
+  ],
+  "raw_evidence_directory": "/Users/mark/artalis.io/data/ifn-formal-preparation-2026-12-02",
+  "commands": [
+    "make -j4 check install-check install-contract-check",
+    "make lint CLANG_FORMAT=<clang-format-18>",
+    "make -j4 serving-http-sanitize SAN_CC=<clang>",
+    "make -j4 serving-http-thread-sanitize SAN_CC=<clang>",
+    "IFN_LEAN=<pinned-lean> IFN_JAVA=<java> IFN_TLA_JAR=<pinned-jar> IFN_FORMAL_OUTPUT=<new-directory> make formal-preparation-check",
+    "make release-check",
+    "make reference-free-check"
+  ]
+}
