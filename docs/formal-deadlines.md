@@ -99,6 +99,10 @@ not the invalid absolute clock value 0. Gate acquisition, prior observation,
 first-cause CAS and native disposition are separate actions. Worker check/call and
 native seal/return remain separate where another actor can intervene.
 
+Native run results in this model are success or cancellation; other provider-run
+errors retain their existing failure/cleanup tests. Provider health is assumed
+until the modeled close failure.
+
 Detach is modeled after the explicit stop completes; repeated cancellation and
 slot reuse rely on earlier models plus the new C schedules. Progress assumes
 returning provider calls, continued polling/retry and weak fairness of enabled
