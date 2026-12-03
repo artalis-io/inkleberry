@@ -15,7 +15,7 @@ explicit ownership, bounded resources and recoverable errors.
 
 [Build](#quickstart) · [Serve](#run-the-http-server) ·
 [C API](#embed-in-your-application) · [Performance](#measured-performance) ·
-[Verification](#verification) · [Documentation](docs/README.md)
+[Verification](#verification) · [Roadmap](#roadmap) · [Documentation](docs/README.md)
 
 ## What you get
 
@@ -40,7 +40,9 @@ Current model support is **Inkling-2-Mini**. This is a model-specific engine, wi
 one prepared GPU session and **one active generation per provider process**.
 Independent request streams and queued HTTP clients do not imply parallel GPU
 execution or continuous batching. CPU model generation and multimodal inference
-are not implemented.
+are not implemented. Independent-request batching has separately qualified native
+prototypes; it is not exposed by the provider or HTTP server yet. See the
+[batching results](#native-batching-evidence) and [roadmap](#roadmap).
 
 ## Architecture
 
@@ -184,8 +186,11 @@ The **single-user, single-stream RTX milestone** has a
 [source-pinned release candidate](docs/validation/rtx-release-candidate-2026-12-02.md).
 Its installed artifact, HTTP/SSE behavior, recovery and version-to-version rollback
 are qualified together. See [candidate reproduction](docs/release-candidates.md).
-Batch decode is the next separate development milestone; the current execution
-limit remains one active generation per provider process.
+Native fixed-cohort batching now has separate RTX qualification, including grouped
+matrix/expert execution and forward CUDA graphs. Promotion into the public provider
+and HTTP scheduler remains future work; the current execution limit is still one
+active generation per provider process. These developments are on `main`; they do
+not change the scope of the published v0.1.0 artifacts.
 
 ## Measured performance
 
@@ -205,6 +210,53 @@ quality matrix does not pass, so failed cases are not advertised as qualified
 throughput. See [methods](docs/phase-benchmarks.md) and the
 [full measurements](docs/validation/sustained-phases-2026-12-01.md) for 32K inputs,
 fixed speculation, variability, quality results and exact source/model identities.
+
+### Native batching evidence
+
+Independent sequence histories and activations now share one loaded model and one
+GPU executor in private qualification clients. Dense projections, controllers,
+LM head and MoE expert work are grouped; stateful attention and recurrent histories
+remain lane-owned. The legacy singleton path, CUDA kernel mathematics, public ABI
+and production defaults remain unchanged.
+
+On RTX PRO 6000 Blackwell Max-Q, the latest **forward-graph** qualification measured:
+
+| Fixed cohort | Aggregate native decode | Median per-request steady p95 | Gain over matched eager grouped execution |
+| --- | ---: | ---: | ---: |
+| B=2 | 291.0–291.4 tokens/s | ~6.68 ms | 1.0–1.1% |
+| B=4 | ~339.3 tokens/s | ~10.82 ms | ~1.0% |
+
+Two monitored campaigns per width used the same eight-request queue, NVFP4 weights,
+FP8 KV, greedy autoregressive decoding and teacher-forced continuations. Each warm
+summary includes seven or nine measured queue samples and bracketed eager controls.
+Cold capture costs are retained separately. These are aggregate native decode
+measurements, not HTTP throughput, prefill rates or per-request tokens/s. Short-run
+p95/p99 measurements are estimates, not serving SLOs.
+
+Earlier expert grouping added approximately **5.5% at B=2 and 6.8% at B=4** over the
+matched dense/controller/head MMA path. An earlier B=8 study reached ~346 tokens/s
+with ~22.9 ms per-request p95, but did not include grouped experts or cohort graphs.
+The newer expert/graph path is qualified at B=2/B=4 only; B=4 is a provisional
+interactive research target, not a hard-coded scheduling policy.
+
+The grouped MMA profile has a distinct numerical contract from legacy singleton
+arithmetic. Independent higher-precision comparisons found lower projection error
+on the captured operators; that is not a claim of universal model-quality superiority.
+Once selected, a request's arithmetic must remain stable as peers join or leave.
+Qualification includes scored arithmetic/JSON/code/retrieval tasks and exact
+profile-local token agreement across widths, physical rows and occupancy changes.
+
+The graph milestone passed **147 native short/long trials plus 114 reviewed-build
+rechecks**, including cancellations, survivor lanes and legacy replays. Complete
+natural outputs reached **3,411 / 5,247 / 2,720 / 3,733 tokens**, with frozen sequences
+preserved. These counts describe the graph milestone, not an HTTP batching soak or
+full reserved-context qualification.
+
+See [numerical references](docs/validation/batch2-dense-reference-2026-12-03.md),
+[scaling and tasks](docs/validation/mma-scaling-2026-12-03.md),
+[long-output qualification](docs/validation/mma-long-output-2026-12-03.md),
+[grouped experts](docs/validation/grouped-moe-2026-12-03.md) and
+[cohort graphs and machine-readable receipts](docs/validation/cohort-graphs-2026-12-03.md).
 
 ### Persistent serving evidence
 
@@ -242,6 +294,92 @@ contract, rather than adding models indefinitely.
 See [verification coverage](docs/formal-verification.md),
 [the closeout](docs/formal-closeout.md) and
 [resolved maintenance findings](docs/formal-maintenance.md).
+
+## Roadmap
+
+The goal is a production-grade, bounded multi-request inference engine: qualified
+model execution, predictable admission and latency, safe cancellation and resource
+retirement, and reproducible deployment. Work below is planned unless explicitly
+marked as native evidence above. There are no promised throughput figures or dates.
+**Batched speculative decoding awaits a separate command; this roadmap does not
+start its implementation.**
+
+### 1. Bring qualified Mini batching into the serving stack
+
+The [batching design](docs/design/batched-decode.md) owns the detailed contracts.
+The proposed delivery sequence is:
+
+| Stage | Deliverable | Gate before promotion |
+| --- | --- | --- |
+| Batched speculative decoding | Private per-sequence draft, verification, acceptance and commit state; independent EOS/cancellation; compatible graph execution. | Teacher-forced numerical checks and task correctness; greedy agreement within the selected profile, sampled-distribution checks where supported, accepted tokens per verification, matched AR/speculative throughput and p95/p99 latency. Keep AR independently usable if speculation has no benefit. |
+| Public fixed-cohort provider | Additive, discoverable C batch interface with explicit plan/prepare/run/close, per-lane outputs and charged resource budgets. | Installed C/C++ consumers, capability/version checks, partial-preparation failures, allocation faults, cancellation and CUDA-completion-before-retirement tests. Preserve the existing singleton fast path and ABI. |
+| Bounded HTTP cohort dispatch | Connect the provider to the existing serving lifecycle; independent streams, deadlines, backpressure and usage accounting. | Real concurrent HTTP clients, disconnect/cancel races, slow consumers, queue saturation, overload responses and cross-request/prefix-scope isolation. Measure admission delay, TTFT and end-to-end latency as well as native decode. |
+| Continuous batching | Admit new work and retire completed lanes independently, with safe slot generations and reuse. | Mixed lengths, cancellations, stale handles/completions, starvation checks and prolonged churn. Select cohort width/dwell from latency budgets and memory, not a fixed preference for wider batches. |
+| Chunked/concurrent prefill | Bounded prefill chunks interleaved with decode; independent sequence state under one GPU execution owner. | Cold/warm and short/long mixtures, decode-latency non-regression, fairness and actual full-context retrieval. Overlap must be measured; several streams alone do not prove useful concurrency. |
+| Production batching release | Pinned artifacts, supported profiles, operator limits, metrics and recovery runbooks. | Repeatable mixed-workload HTTP soak; stable settled memory, bounded queue/output/KV/graph usage, shutdown/drain/restart and compatible-version rollback drills. Requalify supported devices separately. |
+
+Track aggregate and per-request throughput, TTFT, p50/p95/p99 token intervals,
+queue time, errors/cancellations, memory high-water marks and energy per output
+token. Preserve replayable workload seeds and request histories when a gate fails.
+Update existing TLA+/Lean models and C regressions when lifecycle contracts change;
+formal checks supplement native numerical and serving qualification.
+
+### 2. Add Inkling-2-Small with explicit memory tiers
+
+**Inkling-2-Small is not supported today.** Start with text inference and treat
+vision as a separate model-adapter milestone. The official
+[Small checkpoint](https://huggingface.co/thinkingmachines/Inkling-2-Small) and
+[MXFP8 variant](https://huggingface.co/thinkingmachines/Inkling-2-Small-MXFP8)
+are separate inputs to audit and pin, not interchangeable with Mini's NVFP4 assets.
+
+| Stage | Deliverable | Evidence required |
+| --- | --- | --- |
+| Architecture and capacity audit | Pin checkpoint/config/tokenizer revisions and licenses; inventory attention/recurrent state, routing, tensor layouts, quantization and sharded safetensors. Reuse kernels only where their contracts match. | Independent reference outputs/logits and format-decoder tests; a byte budget for weights, scales, KV, workspace, cache and staging. Check CPU ISA, host RAM, PCIe/NUMA topology and SSD capacity/bandwidth on each target. Do not select hardware from parameter count alone. |
+| Correct Small execution | Narrow Small model adapter and validated shard/tensor lookup, with an explicit numerical profile and reference path. | Compare represented weights, operator results and end-to-end tasks against a trusted implementation before optimizing residency. Establish a resident GPU reference where it fits, or a separately validated slower reference; never call an unqualified offload path its own oracle. |
+| GPU MoE expert cache | Keep hot immutable experts in bounded VRAM slots, initially using a simple measured replacement policy; keep suitable dense/shared tensors resident. | Exact all-selected-expert execution on hits and misses; model/layer/expert/format/device cache identity, concurrent readers, cold start, eviction pressure and cancellation tests. Pin in-flight entries until CUDA completion; protect graph pointers from slot eviction/reuse. Report hit rate and bytes transferred, not just tokens/s. |
+| Host-RAM backing and transfers | Bounded host weight cache, pinned staging buffers and asynchronous host-to-device expert loading, with measured prefetch/compute overlap. | Budget page cache, pageable/pinned RAM and VRAM separately; test low-locality routing, cache thrash, copy failures and slow transfers. Measure demand bytes/token, achieved PCIe bandwidth, miss latency and host RSS. An mmap alone does not establish residency or a transfer-speed improvement. |
+| CPU expert execution | Optional CPU compute for selected misses or deliberately assigned experts, separate from RAM-to-GPU loading. | Validate packing/quantization and CPU arithmetic independently; account for activation/result transfers and combine outputs in the specified expert order. Bound CPU threads and queues, qualify NUMA placement, and compare against GPU loading before choosing a policy. Report any distinct numerical profile explicitly. |
+| SSD-backed streaming | Read immutable shard ranges into the bounded RAM/staging tier; prefetch only when useful and retain a demand-load correctness path. | Cold/warm storage runs, random versus sequential reads, page faults and read amplification, truncated/corrupt files, I/O errors, cancellation and bounded outstanding reads. Track SSD bytes/token, bandwidth and tail latency; keep model files immutable while referenced. |
+| Joint serving qualification | Exercise Small batching and its residency policy under real mixed requests and memory pressure. | Long-context/task correctness, tenant/cache-scope isolation, CPU/I/O/GPU backpressure, graph safety and sustained HTTP soak. Publish separate capacity, quality and latency envelopes for each hardware/format/residency profile. |
+
+The intended data path is **immutable SSD checkpoint → bounded host RAM/staging →
+GPU expert cache**, with **CPU expert execution as a separate optional compute
+path**. Weight-cache sharing is safe only for identical immutable model assets;
+KV, recurrent state, drafts and output ownership remain request-local.
+
+CPU execution remains opt-in. Before mixed execution, qualify CPU/GPU arithmetic
+and placement invariance. If they cannot satisfy the selected numerical contract,
+pin execution placement for the request instead of switching it under cache
+pressure from other requests.
+
+A cache miss must load every selected expert or use an explicitly qualified CPU
+path. It must never silently drop an expert, change routing/top-k, substitute
+weights or lower precision to meet a latency target. Cancellation stops new work
+and publication; buffers still retire only after their CPU/I/O/CUDA users finish.
+
+For each target, measure expert working-set locality and storage/transfer/compute
+ceilings before committing to a placement policy. Demand bytes per emitted token
+and measured bandwidth set an optimistic transfer-time floor; routing dependencies,
+I/O latency and contention add cost, and overlap must be demonstrated. More RAM or
+SSD capacity can make the model runnable without making it interactive. Do not
+promise that Small fits, or performs acceptably, on one GPU or Spark before those
+budgets and measurements pass.
+
+### Architectural boundaries
+
+- **Model adapter:** geometry, tensor roles, routing and supported numerical formats.
+- **Residency/transfer layer:** immutable weight references, cache leases, budgets,
+  storage reads and transfer completion; no HTTP or scheduling policy.
+- **GPU/CPU executor:** numerical operations and completion fences; one explicit
+  execution owner, with no implicit switch of arithmetic profile due to occupancy.
+- **Provider/serving:** capabilities, request lifecycle, admission, fairness and
+  backpressure. Keel remains a replaceable transport adapter; its types stay out of
+  model, cache, execution and provider contracts.
+
+Keep these interfaces narrow and driven by measured needs. Do not introduce a
+second runtime, general distributed scheduler or new storage platform merely to
+support expert caching. Begin with a correct demand-loaded reference, then retain
+only optimizations that survive correctness, latency and resource-pressure gates.
 
 ## Project layout
 
