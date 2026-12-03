@@ -8,6 +8,7 @@ The root [README](../README.md) remains the product/build entry point.
 | --- | --- |
 | Build, platform and install | [Build](build.md), [library integration](library-integration.md), [Windows design](design/windows-portability.md), [experimental Ampere](experimental-ampere.md) |
 | Embed or use the provider | [Embedding](embedding.md), [inference ABI](inference-abi.md), [storage](storage.md), [conversation streaming](conversation-streaming.md) |
+| Review the next inference milestone | [Bounded batched-decode design and kernel audit](design/batched-decode.md) |
 | Understand architecture | [Project map](project-structure.md), [consistency design](design/architecture-and-numerical-consistency.md), [engineering guide](../AGENTS.md) |
 | Serve requests | [Serving contract](serving-contract.md), [lifecycle](serving-lifecycle.md), [transport](serving-transport.md), [tools](long-context-tools.md), [context](serving-context.md), [prefix reuse](http-prefix-cache.md) |
 | Qualify a release candidate | [Reproduction and acceptance](release-candidates.md) · [RTX single-stream candidate](validation/rtx-release-candidate-2026-12-02.md) |
