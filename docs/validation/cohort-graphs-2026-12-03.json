@@ -1,0 +1,865 @@
+{
+  "format_version": 1,
+  "scope": "Private fixed-cohort forward graphs; no public ABI/serving/default changes",
+  "promotion_ready": false,
+  "base_revision": "aab6bd0ea848a9ff2fe8005cd3fbc73f13422b9b",
+  "timing_native_revisions": {
+    "2": "254aa9d",
+    "4": "40d1787"
+  },
+  "natural_native_revision": "40d1787",
+  "reviewed_native_revision": "2660905",
+  "configuration": "NVFP4 mode 2, FP8 KV, greedy AR, no MTP, 32768 reserved context, fixed B2/B4 grouped MMA/MoE, forward-only graphs",
+  "external_artifact_root": "/Users/mark/artalis.io/data/ifn-batch-design-2026-12-03/cohort-graphs",
+  "environment": {
+    "host": "core-1 (rtx-85b4)",
+    "gpu": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+    "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+    "driver": "620.70.10",
+    "cuda": "13.5.37 (/usr/local/cuda/bin/nvcc)",
+    "cuda_arch": "120a",
+    "power_limit_w": 300,
+    "resident_vllm_pids": [
+      2985662,
+      2986011
+    ],
+    "resident_processes_stopped": false
+  },
+  "widths": {
+    "2": {
+      "timing": [
+        {
+          "raw_sha256": "c297b093187ae057184ca43be61981f2ddaf6f498ebb213d3843e9e4a0ed89a2",
+          "run_report": {
+            "exit_code": 0,
+            "seconds": 118.86272698291577,
+            "owner_pid": 4069663,
+            "resident_pids": [
+              2985662,
+              2986011
+            ],
+            "owner_samples_observed": true,
+            "foreign_activity": [],
+            "max_poll_gap_seconds": 0.10852585698012263,
+            "monitor_errors": [],
+            "process_snapshot_unchanged": true,
+            "raw_sha256": "c297b093187ae057184ca43be61981f2ddaf6f498ebb213d3843e9e4a0ed89a2",
+            "monitor_valid": true
+          },
+          "manifest": {
+            "binary_sha256": "cc9a4500a7b2769753616e745ad3292f082a933f289a12b6879e8915ffa92034",
+            "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+            "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+            "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+            "source_sha256": {
+              "test/batch2_native.c": "7c9fe10d7785e44ccc36b43be2a08618467ef2ad64e63ae6f69c9c935254e03e",
+              "test/batch2_activation.h": "3ea571d5d6224ecd7ba8690374a62c13ba6f2862d7dcc2377d66bc352bcdf42d",
+              "src/engine/engine_forward_phases.h": "1344636015f665bf6f5796f99915f45b06ad15d653d37fb203f24dca7508c31b",
+              "cuda/kernels_gemv.cu": "9ec66121ee758117c0941e1ec483c1689ace634ab4b461f569ac8b1edd6b97d1",
+              "cuda/kernels_inkling.cu": "ed05694bcb3f6a7060038843af5e51b93a1715abf7750710baa1fb37219a1e7c",
+              "tools/nvml_batch_monitor.py": "1307e43381e1b7e6dc1cc7c0f2bace24dd925a56f655b8c292118dbb77e6637b",
+              "tools/run_mma_throughput.py": "b2b2b7f4ef08333af2b4ed6bf699fa8c08c0558494bc9c00966e5cee0dad14e3",
+              "tools/qualify_mma_throughput.py": "aba498d61775e84af6e1aa839626279669f8d7525e8db1b218d15d5ff2a06e9b",
+              "test/batch2_token_clock.h": "6b1ac2a307a0de78a7209d09605ba40fc26daaeb7fb457edfb02fc41f0fb3b7b",
+              "tools/request_latency.py": "90927e1ce4d2f5e18138c7ea05d1d8de64fd4f7f231377017b83ef0e0724b311",
+              "test/moe_grouped.h": "087fd4652722884d3645cb1abacd246e66f9ed537d7cb61e1f63a0fa81fac0f2",
+              "test/cohort_graph.h": "7a34398a9126ad1dc05479ffe908d1f22998f4fc2e286c2cd8746f39d80ed764"
+            },
+            "predeclared": {
+              "representative_cases": "whole eight-request queue",
+              "max_timing_cv": 0.03,
+              "median_gain_min_exclusive": 0,
+              "bootstrap_samples": 10000,
+              "repetitions_per_pair": 10,
+              "campaigns": 2,
+              "control": "Identical eager grouped MMA/MoE",
+              "candidate": "Same forward captured by mask/order/lane mapping",
+              "tokens": "Identical teacher-forced targets",
+              "queue": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                0
+              ],
+              "gate_scope": "Incremental repeatable gain, not the original overall >10% gate",
+              "warm_policy": "Exclude blocks with graph creation; require >=6 warm samples; retain all cold records"
+            },
+            "queue_width": 2,
+            "moe_comparison": false,
+            "frozen_binary_sha256": "7c5405de646e374a04ab4e5e527f97109cc9bf849e59dd9cada4ee4b215ea0a1",
+            "frozen_prediction_sha256": [
+              "873aa35eaf1fc59883e16757191ed6318c0d824f289bdea9fa72456ada84595a",
+              "cc415a1df5d0cd7ebb7ce5c9267ba023ea1c7f5d6c5c28ec409075f747255f61",
+              "ddce4b0bf8602304466a5e890af6ec28eb5204510b8c5661f822f42e1edc508e",
+              "9acf2498913827fe494e2c92551a1ad029d32d33743212f5aab4cc1dafef51fd",
+              "699dfb14a90d1c96cc99f210745319688489fcff800e80eed8f490423409affd",
+              "f4d84f99ce66616844c2ebdb2b92034bfa4b427b772a09a913c9b7791b1f682b",
+              "19fe650f0af426c32a8d39c1e5403808e90400c348d5f29c793e459fcceccbd9",
+              "873aa35eaf1fc59883e16757191ed6318c0d824f289bdea9fa72456ada84595a"
+            ],
+            "graph_comparison": true
+          },
+          "warm_samples": 9,
+          "control_tokens_s": {
+            "median": 288.1271607311228,
+            "min": 287.992087322596,
+            "max": 288.29573496825174
+          },
+          "graph_tokens_s": {
+            "median": 291.01109037842866,
+            "min": 290.9304836797264,
+            "max": 291.39548133597214
+          },
+          "paired_gain": {
+            "median": 0.01013879509027138,
+            "min": 0.009886523840351602,
+            "max": 0.01119144707059827
+          },
+          "gain_bootstrap_95ci": [
+            0.009899120752076884,
+            0.010585602242777936
+          ],
+          "stable": true,
+          "control_latency_ms": {
+            "steady_p50_ms": 6.620035,
+            "steady_p95_ms": 6.754832,
+            "steady_p99_ms": 6.790175
+          },
+          "graph_latency_ms": {
+            "steady_p50_ms": 6.547485,
+            "steady_p95_ms": 6.685275000000001,
+            "steady_p99_ms": 6.7179495
+          },
+          "cold_repetitions_excluded": [
+            1
+          ],
+          "captures": 6,
+          "prepare_ms": 17.975948,
+          "sampled_gpu_peak_bytes": 77637943296,
+          "sampled_gpu_increment_bytes": 19051905024
+        },
+        {
+          "raw_sha256": "fc2f4a23387704edb520a30b63f3a22c08e0731f7ef58099ca35ccfc577d0e2e",
+          "run_report": {
+            "exit_code": 0,
+            "seconds": 119.47962724301033,
+            "owner_pid": 4111937,
+            "resident_pids": [
+              2985662,
+              2986011
+            ],
+            "owner_samples_observed": true,
+            "foreign_activity": [],
+            "max_poll_gap_seconds": 0.1062356170732528,
+            "monitor_errors": [],
+            "process_snapshot_unchanged": true,
+            "raw_sha256": "fc2f4a23387704edb520a30b63f3a22c08e0731f7ef58099ca35ccfc577d0e2e",
+            "monitor_valid": true
+          },
+          "manifest": {
+            "binary_sha256": "cc9a4500a7b2769753616e745ad3292f082a933f289a12b6879e8915ffa92034",
+            "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+            "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+            "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+            "source_sha256": {
+              "test/batch2_native.c": "7c9fe10d7785e44ccc36b43be2a08618467ef2ad64e63ae6f69c9c935254e03e",
+              "test/batch2_activation.h": "3ea571d5d6224ecd7ba8690374a62c13ba6f2862d7dcc2377d66bc352bcdf42d",
+              "src/engine/engine_forward_phases.h": "1344636015f665bf6f5796f99915f45b06ad15d653d37fb203f24dca7508c31b",
+              "cuda/kernels_gemv.cu": "9ec66121ee758117c0941e1ec483c1689ace634ab4b461f569ac8b1edd6b97d1",
+              "cuda/kernels_inkling.cu": "ed05694bcb3f6a7060038843af5e51b93a1715abf7750710baa1fb37219a1e7c",
+              "tools/nvml_batch_monitor.py": "1307e43381e1b7e6dc1cc7c0f2bace24dd925a56f655b8c292118dbb77e6637b",
+              "tools/run_mma_throughput.py": "b2b2b7f4ef08333af2b4ed6bf699fa8c08c0558494bc9c00966e5cee0dad14e3",
+              "tools/qualify_mma_throughput.py": "aba498d61775e84af6e1aa839626279669f8d7525e8db1b218d15d5ff2a06e9b",
+              "test/batch2_token_clock.h": "6b1ac2a307a0de78a7209d09605ba40fc26daaeb7fb457edfb02fc41f0fb3b7b",
+              "tools/request_latency.py": "90927e1ce4d2f5e18138c7ea05d1d8de64fd4f7f231377017b83ef0e0724b311",
+              "test/moe_grouped.h": "087fd4652722884d3645cb1abacd246e66f9ed537d7cb61e1f63a0fa81fac0f2",
+              "test/cohort_graph.h": "7a34398a9126ad1dc05479ffe908d1f22998f4fc2e286c2cd8746f39d80ed764"
+            },
+            "predeclared": {
+              "representative_cases": "whole eight-request queue",
+              "max_timing_cv": 0.03,
+              "median_gain_min_exclusive": 0,
+              "bootstrap_samples": 10000,
+              "repetitions_per_pair": 10,
+              "campaigns": 2,
+              "control": "Identical eager grouped MMA/MoE",
+              "candidate": "Same forward captured by mask/order/lane mapping",
+              "tokens": "Identical teacher-forced targets",
+              "queue": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                0
+              ],
+              "gate_scope": "Incremental repeatable gain, not the original overall >10% gate",
+              "warm_policy": "Exclude blocks with graph creation; require >=6 warm samples; retain all cold records"
+            },
+            "queue_width": 2,
+            "moe_comparison": false,
+            "frozen_binary_sha256": "7c5405de646e374a04ab4e5e527f97109cc9bf849e59dd9cada4ee4b215ea0a1",
+            "frozen_prediction_sha256": [
+              "873aa35eaf1fc59883e16757191ed6318c0d824f289bdea9fa72456ada84595a",
+              "cc415a1df5d0cd7ebb7ce5c9267ba023ea1c7f5d6c5c28ec409075f747255f61",
+              "ddce4b0bf8602304466a5e890af6ec28eb5204510b8c5661f822f42e1edc508e",
+              "9acf2498913827fe494e2c92551a1ad029d32d33743212f5aab4cc1dafef51fd",
+              "699dfb14a90d1c96cc99f210745319688489fcff800e80eed8f490423409affd",
+              "f4d84f99ce66616844c2ebdb2b92034bfa4b427b772a09a913c9b7791b1f682b",
+              "19fe650f0af426c32a8d39c1e5403808e90400c348d5f29c793e459fcceccbd9",
+              "873aa35eaf1fc59883e16757191ed6318c0d824f289bdea9fa72456ada84595a"
+            ],
+            "graph_comparison": true
+          },
+          "warm_samples": 9,
+          "control_tokens_s": {
+            "median": 288.3484904060587,
+            "min": 288.23813514309217,
+            "max": 288.40290322663424
+          },
+          "graph_tokens_s": {
+            "median": 291.3757713749944,
+            "min": 291.26465983256685,
+            "max": 291.4974345833577
+          },
+          "paired_gain": {
+            "median": 0.0106299894416233,
+            "min": 0.009983036063277106,
+            "max": 0.010855725667227034
+          },
+          "gain_bootstrap_95ci": [
+            0.010156530118731633,
+            0.01071211388321891
+          ],
+          "stable": true,
+          "control_latency_ms": {
+            "steady_p50_ms": 6.608803,
+            "steady_p95_ms": 6.7501695,
+            "steady_p99_ms": 6.777385499999999
+          },
+          "graph_latency_ms": {
+            "steady_p50_ms": 6.534139,
+            "steady_p95_ms": 6.6804425,
+            "steady_p99_ms": 6.717334
+          },
+          "cold_repetitions_excluded": [
+            1
+          ],
+          "captures": 6,
+          "prepare_ms": 13.857324,
+          "sampled_gpu_peak_bytes": 77637943296,
+          "sampled_gpu_increment_bytes": 19051905024
+        }
+      ],
+      "natural": {
+        "natural": {
+          "assessment": {
+            "format_version": 1,
+            "passed": true,
+            "profile": "grouped-mma-v1-experimental",
+            "scope": "Exact cohort graph tokens, occupancy/cancellation, legacy replay; not serving promotion",
+            "pair_trials": 68,
+            "solo_baselines": 8,
+            "legacy_replays": 8,
+            "promotion_ready": false,
+            "pending": [
+              "Public batching ABI and HTTP qualification",
+              "Full reserved-context retrieval/soak",
+              "Other devices and widths beyond B4"
+            ],
+            "frozen_tokens_match": true,
+            "graph_receipts": 68,
+            "cached_graphs": 10
+          },
+          "manifest": {
+            "width": 2,
+            "binary_sha256": "083695e4c7576297698ba0bf596d3347b69ea09b567020f64358147238db4ef0",
+            "source_sha256": {
+              "test/batch2_native.c": "6870b790175f5dbecc6a755dd07a4ef503eba3a49e1e543cfcd50b233b9f9ccc",
+              "test/moe_grouped.h": "087fd4652722884d3645cb1abacd246e66f9ed537d7cb61e1f63a0fa81fac0f2",
+              "test/batch2_activation.h": "3ea571d5d6224ecd7ba8690374a62c13ba6f2862d7dcc2377d66bc352bcdf42d",
+              "src/engine/engine_forward_phases.h": "1344636015f665bf6f5796f99915f45b06ad15d653d37fb203f24dca7508c31b",
+              "cuda/kernels_gemv.cu": "9ec66121ee758117c0941e1ec483c1689ace634ab4b461f569ac8b1edd6b97d1",
+              "cuda/kernels_inkling.cu": "ed05694bcb3f6a7060038843af5e51b93a1715abf7750710baa1fb37219a1e7c",
+              "tools/run_grouped_moe.py": "c3be31ea6b13ad07d0347362415d71e3fa1ffba497e6381de82923700f11db1e",
+              "tools/qualify_grouped_moe.py": "39019e507840bcce9734bb5286cc7ebd60d94c94957139612e55c54e0d5e6e9d",
+              "test/cohort_graph.h": "7a34398a9126ad1dc05479ffe908d1f22998f4fc2e286c2cd8746f39d80ed764"
+            },
+            "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+            "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+            "baseline_raw_sha256": "f2ef41b6004f9b56e84465b5d2c747d6f1cdfe070e8f64e37f3c314d27b6fbad",
+            "baseline_report_sha256": "773423dd35708427cf49ed5708baa0e59906d751187643b2c6e97d1c9d33958e",
+            "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+            "long_output": false,
+            "scope": "Natural exact probes/isolation; no performance claim",
+            "cohort_graphs": true
+          },
+          "run_report": {
+            "exit_code": 0,
+            "seconds": 60.710321111022495,
+            "resident_pids": [
+              2985662,
+              2986011
+            ],
+            "source_unchanged": true,
+            "raw_sha256": "ee15bd57699b66edb6798fc24369a0e461e66e8a9293d980e133c5d2cf12044b"
+          },
+          "raw_sha256": "ee15bd57699b66edb6798fc24369a0e461e66e8a9293d980e133c5d2cf12044b"
+        },
+        "long": {
+          "assessment": {
+            "format_version": 1,
+            "passed": true,
+            "profile": "grouped-mma-v1-experimental",
+            "scope": "Exact cohort graph tokens, occupancy/cancellation, legacy replay; not serving promotion",
+            "pair_trials": 18,
+            "solo_baselines": 4,
+            "legacy_replays": 4,
+            "promotion_ready": false,
+            "pending": [
+              "Public batching ABI and HTTP qualification",
+              "Full reserved-context retrieval/soak",
+              "Other devices and widths beyond B4"
+            ],
+            "frozen_tokens_match": true,
+            "graph_receipts": 18,
+            "cached_graphs": 6
+          },
+          "manifest": {
+            "width": 2,
+            "binary_sha256": "a0c607bef6f7e8c08611dadf92a8c6ff92c47a12241ad448a8552270fa9055d7",
+            "source_sha256": {
+              "test/batch2_native.c": "6870b790175f5dbecc6a755dd07a4ef503eba3a49e1e543cfcd50b233b9f9ccc",
+              "test/moe_grouped.h": "087fd4652722884d3645cb1abacd246e66f9ed537d7cb61e1f63a0fa81fac0f2",
+              "test/batch2_activation.h": "3ea571d5d6224ecd7ba8690374a62c13ba6f2862d7dcc2377d66bc352bcdf42d",
+              "src/engine/engine_forward_phases.h": "1344636015f665bf6f5796f99915f45b06ad15d653d37fb203f24dca7508c31b",
+              "cuda/kernels_gemv.cu": "9ec66121ee758117c0941e1ec483c1689ace634ab4b461f569ac8b1edd6b97d1",
+              "cuda/kernels_inkling.cu": "ed05694bcb3f6a7060038843af5e51b93a1715abf7750710baa1fb37219a1e7c",
+              "tools/run_grouped_moe.py": "c3be31ea6b13ad07d0347362415d71e3fa1ffba497e6381de82923700f11db1e",
+              "tools/qualify_grouped_moe.py": "39019e507840bcce9734bb5286cc7ebd60d94c94957139612e55c54e0d5e6e9d",
+              "test/cohort_graph.h": "7a34398a9126ad1dc05479ffe908d1f22998f4fc2e286c2cd8746f39d80ed764"
+            },
+            "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+            "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+            "baseline_raw_sha256": "a481cd3b438b36dc68c693abbf4bd36c17463d47b604e3290b20452db07b72a8",
+            "baseline_report_sha256": "b7623b92699ae1e8e61f58bf042ec9b11e07ac7b07554c14c482938547dea372",
+            "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+            "long_output": true,
+            "scope": "Natural exact probes/isolation; no performance claim",
+            "cohort_graphs": true,
+            "prompt_sha256": {
+              "json": "dd04e0d619dced56637c3f83a2d3ea40f36f87732693c135b784c82eb0494dc6",
+              "copy": "d03d39e0c6f4895a05ba6130d4b79a09e6768e767ed3f24b1ed70c1ce4089045",
+              "code": "0487857b939d7598d3a5318812a7fdd0dfc24e0efadd9dc2afc7fce89248ff6a",
+              "extraction": "7650401fbc0fb27e4146dcc74a2c3c1d7f8e44c9708e5912a5c31fc9affd6d02"
+            }
+          },
+          "run_report": {
+            "exit_code": 0,
+            "seconds": 513.4200411390048,
+            "resident_pids": [
+              2985662,
+              2986011
+            ],
+            "source_unchanged": true,
+            "raw_sha256": "69393eb221799fd3e4d42614bea4ec9bdbb4109d635d0f28e501ec5ad39eeb2c"
+          },
+          "raw_sha256": "69393eb221799fd3e4d42614bea4ec9bdbb4109d635d0f28e501ec5ad39eeb2c"
+        }
+      },
+      "reviewed_native": {
+        "assessment": {
+          "format_version": 1,
+          "passed": true,
+          "profile": "grouped-mma-v1-experimental",
+          "scope": "Exact cohort graph tokens, occupancy/cancellation, legacy replay; not serving promotion",
+          "pair_trials": 68,
+          "solo_baselines": 8,
+          "legacy_replays": 8,
+          "promotion_ready": false,
+          "pending": [
+            "Public batching ABI and HTTP qualification",
+            "Full reserved-context retrieval/soak",
+            "Other devices and widths beyond B4"
+          ],
+          "frozen_tokens_match": true,
+          "graph_receipts": 68,
+          "cached_graphs": 10
+        },
+        "manifest": {
+          "width": 2,
+          "binary_sha256": "8607b4021fe6e47d16a9fe983e5f07e1d76239ebd826a30fbe3e439f7acda0dc",
+          "source_sha256": {
+            "test/batch2_native.c": "65a8716930bfbc993c8cf331396e65fd822ffd4ceef75f999ae549e53aa9d9f8",
+            "test/moe_grouped.h": "087fd4652722884d3645cb1abacd246e66f9ed537d7cb61e1f63a0fa81fac0f2",
+            "test/batch2_activation.h": "3ea571d5d6224ecd7ba8690374a62c13ba6f2862d7dcc2377d66bc352bcdf42d",
+            "src/engine/engine_forward_phases.h": "1344636015f665bf6f5796f99915f45b06ad15d653d37fb203f24dca7508c31b",
+            "cuda/kernels_gemv.cu": "9ec66121ee758117c0941e1ec483c1689ace634ab4b461f569ac8b1edd6b97d1",
+            "cuda/kernels_inkling.cu": "ed05694bcb3f6a7060038843af5e51b93a1715abf7750710baa1fb37219a1e7c",
+            "tools/run_grouped_moe.py": "c3be31ea6b13ad07d0347362415d71e3fa1ffba497e6381de82923700f11db1e",
+            "tools/qualify_grouped_moe.py": "39019e507840bcce9734bb5286cc7ebd60d94c94957139612e55c54e0d5e6e9d",
+            "test/cohort_graph.h": "d67fb466573820fdd366ef61b34c84d687ef6e92a14d28cf4c7727b64913b44b"
+          },
+          "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+          "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+          "baseline_raw_sha256": "f2ef41b6004f9b56e84465b5d2c747d6f1cdfe070e8f64e37f3c314d27b6fbad",
+          "baseline_report_sha256": "773423dd35708427cf49ed5708baa0e59906d751187643b2c6e97d1c9d33958e",
+          "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+          "long_output": false,
+          "scope": "Natural exact probes/isolation; no performance claim",
+          "cohort_graphs": true
+        },
+        "run_report": {
+          "exit_code": 0,
+          "seconds": 60.74754042096902,
+          "resident_pids": [
+            2985662,
+            2986011
+          ],
+          "source_unchanged": true,
+          "raw_sha256": "e7aa91f8777d0d7cffcb29e89510442955b214121c36464379d442ee5eb866d1"
+        },
+        "raw_sha256": "e7aa91f8777d0d7cffcb29e89510442955b214121c36464379d442ee5eb866d1"
+      }
+    },
+    "4": {
+      "timing": [
+        {
+          "raw_sha256": "9fcfdb9187b533851c5fe6dd0b67c25ba467b9a25b253a389fa9e17fef3c914c",
+          "run_report": {
+            "exit_code": 0,
+            "seconds": 107.4071373110637,
+            "owner_pid": 4119034,
+            "resident_pids": [
+              2985662,
+              2986011
+            ],
+            "owner_samples_observed": true,
+            "foreign_activity": [],
+            "max_poll_gap_seconds": 0.1101935850456357,
+            "monitor_errors": [],
+            "process_snapshot_unchanged": true,
+            "raw_sha256": "9fcfdb9187b533851c5fe6dd0b67c25ba467b9a25b253a389fa9e17fef3c914c",
+            "monitor_valid": true
+          },
+          "manifest": {
+            "binary_sha256": "d753c4efd136b0114cfc8b87f7c5995cbc796516d12a74028f28cdb64446afee",
+            "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+            "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+            "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+            "source_sha256": {
+              "test/batch2_native.c": "6870b790175f5dbecc6a755dd07a4ef503eba3a49e1e543cfcd50b233b9f9ccc",
+              "test/batch2_activation.h": "3ea571d5d6224ecd7ba8690374a62c13ba6f2862d7dcc2377d66bc352bcdf42d",
+              "src/engine/engine_forward_phases.h": "1344636015f665bf6f5796f99915f45b06ad15d653d37fb203f24dca7508c31b",
+              "cuda/kernels_gemv.cu": "9ec66121ee758117c0941e1ec483c1689ace634ab4b461f569ac8b1edd6b97d1",
+              "cuda/kernels_inkling.cu": "ed05694bcb3f6a7060038843af5e51b93a1715abf7750710baa1fb37219a1e7c",
+              "tools/nvml_batch_monitor.py": "1307e43381e1b7e6dc1cc7c0f2bace24dd925a56f655b8c292118dbb77e6637b",
+              "tools/run_mma_throughput.py": "eb550eaad548915d5a85e5a055496cb9b4613572fecff0809f3aaf367c9c2a8a",
+              "tools/qualify_mma_throughput.py": "e3717a3e86d0ba253780e6ca3d149bbe0df5b597ca6346ccbb86db78447ef71a",
+              "test/batch2_token_clock.h": "6b1ac2a307a0de78a7209d09605ba40fc26daaeb7fb457edfb02fc41f0fb3b7b",
+              "tools/request_latency.py": "90927e1ce4d2f5e18138c7ea05d1d8de64fd4f7f231377017b83ef0e0724b311",
+              "test/moe_grouped.h": "087fd4652722884d3645cb1abacd246e66f9ed537d7cb61e1f63a0fa81fac0f2",
+              "test/cohort_graph.h": "7a34398a9126ad1dc05479ffe908d1f22998f4fc2e286c2cd8746f39d80ed764"
+            },
+            "predeclared": {
+              "representative_cases": "whole eight-request queue",
+              "max_timing_cv": 0.03,
+              "median_gain_min_exclusive": 0,
+              "bootstrap_samples": 10000,
+              "repetitions_per_pair": 10,
+              "campaigns": 2,
+              "control": "Identical eager grouped MMA/MoE",
+              "candidate": "Same forward captured by mask/order/lane mapping",
+              "tokens": "Identical teacher-forced targets",
+              "queue": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                0
+              ],
+              "gate_scope": "Incremental repeatable gain, not the original overall >10% gate",
+              "warm_policy": "Exclude blocks with graph creation; require >=6 warm samples; retain all cold records"
+            },
+            "queue_width": 4,
+            "moe_comparison": false,
+            "frozen_binary_sha256": "e703d766d1116a8c4b6b7ef7c869a0fcb5b41ef746bbaf3ea04ec4a3dfaa3f71",
+            "frozen_prediction_sha256": [
+              "873aa35eaf1fc59883e16757191ed6318c0d824f289bdea9fa72456ada84595a",
+              "cc415a1df5d0cd7ebb7ce5c9267ba023ea1c7f5d6c5c28ec409075f747255f61",
+              "ddce4b0bf8602304466a5e890af6ec28eb5204510b8c5661f822f42e1edc508e",
+              "9acf2498913827fe494e2c92551a1ad029d32d33743212f5aab4cc1dafef51fd",
+              "699dfb14a90d1c96cc99f210745319688489fcff800e80eed8f490423409affd",
+              "f4d84f99ce66616844c2ebdb2b92034bfa4b427b772a09a913c9b7791b1f682b",
+              "19fe650f0af426c32a8d39c1e5403808e90400c348d5f29c793e459fcceccbd9",
+              "873aa35eaf1fc59883e16757191ed6318c0d824f289bdea9fa72456ada84595a"
+            ],
+            "graph_comparison": true
+          },
+          "warm_samples": 7,
+          "control_tokens_s": {
+            "median": 335.88146748853745,
+            "min": 335.8096522847744,
+            "max": 336.16392808869574
+          },
+          "graph_tokens_s": {
+            "median": 339.259550238125,
+            "min": 339.1275102771894,
+            "max": 339.51405973666476
+          },
+          "paired_gain": {
+            "median": 0.009793151128656197,
+            "min": 0.009208668422664656,
+            "max": 0.010871126965012134
+          },
+          "gain_bootstrap_95ci": [
+            0.009664250942224895,
+            0.010249685371819917
+          ],
+          "stable": true,
+          "control_latency_ms": {
+            "steady_p50_ms": 10.091529999999999,
+            "steady_p95_ms": 10.9426255,
+            "steady_p99_ms": 11.119741
+          },
+          "graph_latency_ms": {
+            "steady_p50_ms": 10.015563499999999,
+            "steady_p95_ms": 10.8220515,
+            "steady_p99_ms": 11.0091815
+          },
+          "cold_repetitions_excluded": [
+            1,
+            2,
+            3
+          ],
+          "captures": 12,
+          "prepare_ms": 49.734243,
+          "sampled_gpu_peak_bytes": 79254847488,
+          "sampled_gpu_increment_bytes": 20668809216
+        },
+        {
+          "raw_sha256": "1d49528b6fcc11b542d7e9f2094412edce6bdfad05b708eeedbaf95faf06edea",
+          "run_report": {
+            "exit_code": 0,
+            "seconds": 107.61929869197775,
+            "owner_pid": 4162692,
+            "resident_pids": [
+              2985662,
+              2986011
+            ],
+            "owner_samples_observed": true,
+            "foreign_activity": [],
+            "max_poll_gap_seconds": 0.11724691290874034,
+            "monitor_errors": [],
+            "process_snapshot_unchanged": true,
+            "raw_sha256": "1d49528b6fcc11b542d7e9f2094412edce6bdfad05b708eeedbaf95faf06edea",
+            "monitor_valid": true
+          },
+          "manifest": {
+            "binary_sha256": "d753c4efd136b0114cfc8b87f7c5995cbc796516d12a74028f28cdb64446afee",
+            "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+            "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+            "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+            "source_sha256": {
+              "test/batch2_native.c": "6870b790175f5dbecc6a755dd07a4ef503eba3a49e1e543cfcd50b233b9f9ccc",
+              "test/batch2_activation.h": "3ea571d5d6224ecd7ba8690374a62c13ba6f2862d7dcc2377d66bc352bcdf42d",
+              "src/engine/engine_forward_phases.h": "1344636015f665bf6f5796f99915f45b06ad15d653d37fb203f24dca7508c31b",
+              "cuda/kernels_gemv.cu": "9ec66121ee758117c0941e1ec483c1689ace634ab4b461f569ac8b1edd6b97d1",
+              "cuda/kernels_inkling.cu": "ed05694bcb3f6a7060038843af5e51b93a1715abf7750710baa1fb37219a1e7c",
+              "tools/nvml_batch_monitor.py": "1307e43381e1b7e6dc1cc7c0f2bace24dd925a56f655b8c292118dbb77e6637b",
+              "tools/run_mma_throughput.py": "eb550eaad548915d5a85e5a055496cb9b4613572fecff0809f3aaf367c9c2a8a",
+              "tools/qualify_mma_throughput.py": "e3717a3e86d0ba253780e6ca3d149bbe0df5b597ca6346ccbb86db78447ef71a",
+              "test/batch2_token_clock.h": "6b1ac2a307a0de78a7209d09605ba40fc26daaeb7fb457edfb02fc41f0fb3b7b",
+              "tools/request_latency.py": "90927e1ce4d2f5e18138c7ea05d1d8de64fd4f7f231377017b83ef0e0724b311",
+              "test/moe_grouped.h": "087fd4652722884d3645cb1abacd246e66f9ed537d7cb61e1f63a0fa81fac0f2",
+              "test/cohort_graph.h": "7a34398a9126ad1dc05479ffe908d1f22998f4fc2e286c2cd8746f39d80ed764"
+            },
+            "predeclared": {
+              "representative_cases": "whole eight-request queue",
+              "max_timing_cv": 0.03,
+              "median_gain_min_exclusive": 0,
+              "bootstrap_samples": 10000,
+              "repetitions_per_pair": 10,
+              "campaigns": 2,
+              "control": "Identical eager grouped MMA/MoE",
+              "candidate": "Same forward captured by mask/order/lane mapping",
+              "tokens": "Identical teacher-forced targets",
+              "queue": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                0
+              ],
+              "gate_scope": "Incremental repeatable gain, not the original overall >10% gate",
+              "warm_policy": "Exclude blocks with graph creation; require >=6 warm samples; retain all cold records"
+            },
+            "queue_width": 4,
+            "moe_comparison": false,
+            "frozen_binary_sha256": "e703d766d1116a8c4b6b7ef7c869a0fcb5b41ef746bbaf3ea04ec4a3dfaa3f71",
+            "frozen_prediction_sha256": [
+              "873aa35eaf1fc59883e16757191ed6318c0d824f289bdea9fa72456ada84595a",
+              "cc415a1df5d0cd7ebb7ce5c9267ba023ea1c7f5d6c5c28ec409075f747255f61",
+              "ddce4b0bf8602304466a5e890af6ec28eb5204510b8c5661f822f42e1edc508e",
+              "9acf2498913827fe494e2c92551a1ad029d32d33743212f5aab4cc1dafef51fd",
+              "699dfb14a90d1c96cc99f210745319688489fcff800e80eed8f490423409affd",
+              "f4d84f99ce66616844c2ebdb2b92034bfa4b427b772a09a913c9b7791b1f682b",
+              "19fe650f0af426c32a8d39c1e5403808e90400c348d5f29c793e459fcceccbd9",
+              "873aa35eaf1fc59883e16757191ed6318c0d824f289bdea9fa72456ada84595a"
+            ],
+            "graph_comparison": true
+          },
+          "warm_samples": 7,
+          "control_tokens_s": {
+            "median": 335.7662388437874,
+            "min": 335.4695387626603,
+            "max": 335.83159132037474
+          },
+          "graph_tokens_s": {
+            "median": 339.2650866034453,
+            "min": 338.84398640744394,
+            "max": 339.41055539642815
+          },
+          "paired_gain": {
+            "median": 0.010359423771554077,
+            "min": 0.010034496085955524,
+            "max": 0.011034707271179167
+          },
+          "gain_bootstrap_95ci": [
+            0.010058879435760115,
+            0.010826637205636258
+          ],
+          "stable": true,
+          "control_latency_ms": {
+            "steady_p50_ms": 10.1043845,
+            "steady_p95_ms": 10.9507025,
+            "steady_p99_ms": 11.140047
+          },
+          "graph_latency_ms": {
+            "steady_p50_ms": 9.991101,
+            "steady_p95_ms": 10.815406,
+            "steady_p99_ms": 11.0199785
+          },
+          "cold_repetitions_excluded": [
+            1,
+            2,
+            3
+          ],
+          "captures": 12,
+          "prepare_ms": 49.255742,
+          "sampled_gpu_peak_bytes": 79254847488,
+          "sampled_gpu_increment_bytes": 20668809216
+        }
+      ],
+      "natural": {
+        "natural": {
+          "assessment": {
+            "format_version": 1,
+            "passed": true,
+            "profile": "grouped-mma-width4-v1-experimental",
+            "scope": "Exact cohort graph tokens, occupancy/cancellation, legacy replay; not serving promotion",
+            "pair_trials": 46,
+            "solo_baselines": 8,
+            "legacy_replays": 8,
+            "promotion_ready": false,
+            "pending": [
+              "Public batching ABI and HTTP qualification",
+              "Full reserved-context retrieval/soak",
+              "Other devices and widths beyond B4"
+            ],
+            "frozen_tokens_match": true,
+            "graph_receipts": 46,
+            "cached_graphs": 30
+          },
+          "manifest": {
+            "width": 4,
+            "binary_sha256": "d753c4efd136b0114cfc8b87f7c5995cbc796516d12a74028f28cdb64446afee",
+            "source_sha256": {
+              "test/batch2_native.c": "6870b790175f5dbecc6a755dd07a4ef503eba3a49e1e543cfcd50b233b9f9ccc",
+              "test/moe_grouped.h": "087fd4652722884d3645cb1abacd246e66f9ed537d7cb61e1f63a0fa81fac0f2",
+              "test/batch2_activation.h": "3ea571d5d6224ecd7ba8690374a62c13ba6f2862d7dcc2377d66bc352bcdf42d",
+              "src/engine/engine_forward_phases.h": "1344636015f665bf6f5796f99915f45b06ad15d653d37fb203f24dca7508c31b",
+              "cuda/kernels_gemv.cu": "9ec66121ee758117c0941e1ec483c1689ace634ab4b461f569ac8b1edd6b97d1",
+              "cuda/kernels_inkling.cu": "ed05694bcb3f6a7060038843af5e51b93a1715abf7750710baa1fb37219a1e7c",
+              "tools/run_grouped_moe.py": "c3be31ea6b13ad07d0347362415d71e3fa1ffba497e6381de82923700f11db1e",
+              "tools/qualify_grouped_moe.py": "39019e507840bcce9734bb5286cc7ebd60d94c94957139612e55c54e0d5e6e9d",
+              "test/cohort_graph.h": "7a34398a9126ad1dc05479ffe908d1f22998f4fc2e286c2cd8746f39d80ed764"
+            },
+            "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+            "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+            "baseline_raw_sha256": "7cf35a20817743ce6b9cc0ed167b923fbff3abde916a53fa8f6f453d0e96adea",
+            "baseline_report_sha256": "b379ded4ccca3b00229d49b760d9c510d809c1b83af1f2602b66dee93084ab6f",
+            "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+            "long_output": false,
+            "scope": "Natural exact probes/isolation; no performance claim",
+            "cohort_graphs": true
+          },
+          "run_report": {
+            "exit_code": 0,
+            "seconds": 67.92048889701255,
+            "resident_pids": [
+              2985662,
+              2986011
+            ],
+            "source_unchanged": true,
+            "raw_sha256": "5ba4377d4aa5dd8e0457956928e1f71919be14ee793c22adfc92ed6267a73f1a"
+          },
+          "raw_sha256": "5ba4377d4aa5dd8e0457956928e1f71919be14ee793c22adfc92ed6267a73f1a"
+        },
+        "long": {
+          "assessment": {
+            "format_version": 1,
+            "passed": true,
+            "profile": "grouped-mma-width4-v1-experimental",
+            "scope": "Exact cohort graph tokens, occupancy/cancellation, legacy replay; not serving promotion",
+            "pair_trials": 15,
+            "solo_baselines": 4,
+            "legacy_replays": 4,
+            "promotion_ready": false,
+            "pending": [
+              "Public batching ABI and HTTP qualification",
+              "Full reserved-context retrieval/soak",
+              "Other devices and widths beyond B4"
+            ],
+            "frozen_tokens_match": true,
+            "graph_receipts": 15,
+            "cached_graphs": 19
+          },
+          "manifest": {
+            "width": 4,
+            "binary_sha256": "f06db06c0fd4e87faed1f9d689fecac2f37c4b4fca62bd3ff7b26fac139a96e3",
+            "source_sha256": {
+              "test/batch2_native.c": "6870b790175f5dbecc6a755dd07a4ef503eba3a49e1e543cfcd50b233b9f9ccc",
+              "test/moe_grouped.h": "087fd4652722884d3645cb1abacd246e66f9ed537d7cb61e1f63a0fa81fac0f2",
+              "test/batch2_activation.h": "3ea571d5d6224ecd7ba8690374a62c13ba6f2862d7dcc2377d66bc352bcdf42d",
+              "src/engine/engine_forward_phases.h": "1344636015f665bf6f5796f99915f45b06ad15d653d37fb203f24dca7508c31b",
+              "cuda/kernels_gemv.cu": "9ec66121ee758117c0941e1ec483c1689ace634ab4b461f569ac8b1edd6b97d1",
+              "cuda/kernels_inkling.cu": "ed05694bcb3f6a7060038843af5e51b93a1715abf7750710baa1fb37219a1e7c",
+              "tools/run_grouped_moe.py": "c3be31ea6b13ad07d0347362415d71e3fa1ffba497e6381de82923700f11db1e",
+              "tools/qualify_grouped_moe.py": "39019e507840bcce9734bb5286cc7ebd60d94c94957139612e55c54e0d5e6e9d",
+              "test/cohort_graph.h": "7a34398a9126ad1dc05479ffe908d1f22998f4fc2e286c2cd8746f39d80ed764"
+            },
+            "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+            "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+            "baseline_raw_sha256": "2e8d9569f7734fcac7ca98c78f134c588e4195bebf501b27afd84ed96dd2d019",
+            "baseline_report_sha256": "186bdcab3aac7cf8b416aee4be1a4d097b592c230053ab3febf97110bd131047",
+            "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+            "long_output": true,
+            "scope": "Natural exact probes/isolation; no performance claim",
+            "cohort_graphs": true,
+            "prompt_sha256": {
+              "json": "dd04e0d619dced56637c3f83a2d3ea40f36f87732693c135b784c82eb0494dc6",
+              "copy": "d03d39e0c6f4895a05ba6130d4b79a09e6768e767ed3f24b1ed70c1ce4089045",
+              "code": "0487857b939d7598d3a5318812a7fdd0dfc24e0efadd9dc2afc7fce89248ff6a",
+              "extraction": "7650401fbc0fb27e4146dcc74a2c3c1d7f8e44c9708e5912a5c31fc9affd6d02"
+            }
+          },
+          "run_report": {
+            "exit_code": 0,
+            "seconds": 583.7000312890159,
+            "resident_pids": [
+              2985662,
+              2986011
+            ],
+            "source_unchanged": true,
+            "raw_sha256": "b4bbbcfe2ac9ed8b2517f8340ac60dd98efda1720ea18f68fa7c1bdc9c3d2d5c"
+          },
+          "raw_sha256": "b4bbbcfe2ac9ed8b2517f8340ac60dd98efda1720ea18f68fa7c1bdc9c3d2d5c"
+        }
+      },
+      "reviewed_native": {
+        "assessment": {
+          "format_version": 1,
+          "passed": true,
+          "profile": "grouped-mma-width4-v1-experimental",
+          "scope": "Exact cohort graph tokens, occupancy/cancellation, legacy replay; not serving promotion",
+          "pair_trials": 46,
+          "solo_baselines": 8,
+          "legacy_replays": 8,
+          "promotion_ready": false,
+          "pending": [
+            "Public batching ABI and HTTP qualification",
+            "Full reserved-context retrieval/soak",
+            "Other devices and widths beyond B4"
+          ],
+          "frozen_tokens_match": true,
+          "graph_receipts": 46,
+          "cached_graphs": 30
+        },
+        "manifest": {
+          "width": 4,
+          "binary_sha256": "1b8de1ef9935bfe17b39e4fb65f02de61cbeb7d6d0bc78818def4fbab69e7529",
+          "source_sha256": {
+            "test/batch2_native.c": "65a8716930bfbc993c8cf331396e65fd822ffd4ceef75f999ae549e53aa9d9f8",
+            "test/moe_grouped.h": "087fd4652722884d3645cb1abacd246e66f9ed537d7cb61e1f63a0fa81fac0f2",
+            "test/batch2_activation.h": "3ea571d5d6224ecd7ba8690374a62c13ba6f2862d7dcc2377d66bc352bcdf42d",
+            "src/engine/engine_forward_phases.h": "1344636015f665bf6f5796f99915f45b06ad15d653d37fb203f24dca7508c31b",
+            "cuda/kernels_gemv.cu": "9ec66121ee758117c0941e1ec483c1689ace634ab4b461f569ac8b1edd6b97d1",
+            "cuda/kernels_inkling.cu": "ed05694bcb3f6a7060038843af5e51b93a1715abf7750710baa1fb37219a1e7c",
+            "tools/run_grouped_moe.py": "c3be31ea6b13ad07d0347362415d71e3fa1ffba497e6381de82923700f11db1e",
+            "tools/qualify_grouped_moe.py": "39019e507840bcce9734bb5286cc7ebd60d94c94957139612e55c54e0d5e6e9d",
+            "test/cohort_graph.h": "d67fb466573820fdd366ef61b34c84d687ef6e92a14d28cf4c7727b64913b44b"
+          },
+          "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+          "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+          "baseline_raw_sha256": "7cf35a20817743ce6b9cc0ed167b923fbff3abde916a53fa8f6f453d0e96adea",
+          "baseline_report_sha256": "b379ded4ccca3b00229d49b760d9c510d809c1b83af1f2602b66dee93084ab6f",
+          "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+          "long_output": false,
+          "scope": "Natural exact probes/isolation; no performance claim",
+          "cohort_graphs": true
+        },
+        "run_report": {
+          "exit_code": 0,
+          "seconds": 67.85847127297893,
+          "resident_pids": [
+            2985662,
+            2986011
+          ],
+          "source_unchanged": true,
+          "raw_sha256": "627e147104540d4ce12b7cbea18b86e40ff02c14a03c42f4e36a234604ff79c2"
+        },
+        "raw_sha256": "627e147104540d4ce12b7cbea18b86e40ff02c14a03c42f4e36a234604ff79c2"
+      }
+    }
+  },
+  "analysis_source_sha256": {
+    "tools/qualify_mma_throughput.py": "46f5f9369d8e3053dda00f57ac7011a4abe1e5943268b253ba867241623fdd3d",
+    "tools/qualify_grouped_moe.py": "607570afb5828950280cb07b23074bb998cd489fce41b35375c607038afcd329",
+    "test/cohort_graph.py": "8e3d2f2c6d895fbedbee6018df23b390d0ee1ddedce16fbf395a9ce446ea20fd"
+  },
+  "methodology_skill_sha256": "6932c1dc8b2c588f0303333b0772d5d0c062d86180a46e26a040eb0899cb548c",
+  "limits": [
+    "No serving/continuous batching qualification",
+    "No full 32K retrieval or full-capacity soak",
+    "No other-device or B8 graph qualification",
+    "Short-output latency tail estimates are not serving SLOs",
+    "GPU memory values are sampled whole-device usage including resident vLLM; increment includes model/arenas/graphs"
+  ],
+  "device_after": {
+    "gpus": [
+      "0, GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05, 55295 MiB, 42015 MiB, 0 %",
+      "1, GPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a, 55299 MiB, 42003 MiB, 0 %"
+    ],
+    "compute_processes": [
+      "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05, 2985662, VLLM::Worker_TP0",
+      "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05, 2986011, VLLM::Worker_TP1",
+      "GPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a, 2985662, VLLM::Worker_TP0",
+      "GPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a, 2986011, VLLM::Worker_TP1"
+    ],
+    "only_original_resident_processes": true,
+    "idle": true
+  }
+}

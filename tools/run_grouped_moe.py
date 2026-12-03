@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 import time
 from run_batch2 import digest,gpu_admission
-from qualify_grouped_moe import assess
+from qualify_grouped_moe import assess, assess_graph
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -36,10 +36,10 @@ def execution_env(gpu,baseline,out,long_output):
     return env
 
 
-def campaign(model,gpu,pids,baseline,out,width,long_output=False):
+def campaign(model,gpu,pids,baseline,out,width,long_output=False,graphs=False):
     out.mkdir(parents=True,exist_ok=False)
     base_records,prior=read_baseline(baseline,width,long_output)
-    target=f'.build/moe-long-{width}' if long_output else f'.build/moe-group-{width}'
+    target=(f'.build/cohort-graph-long-{width}' if long_output else f'.build/cohort-graph-{width}') if graphs else (f'.build/moe-long-{width}' if long_output else f'.build/moe-group-{width}')
     with (out/'build.log').open('x') as log:
         subprocess.run(['make','-j8','CUDA_ARCH=120a',target],cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,check=True)
     binary=ROOT/target
@@ -51,6 +51,8 @@ def campaign(model,gpu,pids,baseline,out,width,long_output=False):
               'tokenizer_sha256':digest(model/'tokenizer.json'),
               'baseline_raw_sha256':digest(baseline/'run.jsonl'),'baseline_report_sha256':digest(baseline/'run-report.json'),
               'gpu_uuid':gpu,'long_output':long_output,'scope':'Natural exact probes/isolation; no performance claim'}
+    if graphs:manifest['source_sha256']['test/cohort_graph.h']=digest(ROOT/'test/cohort_graph.h')
+    manifest['cohort_graphs']=graphs
     frozen_path=ROOT/('docs/validation/mma-long-output-2026-12-03.json' if long_output else 'docs/validation/mma-scaling-2026-12-03.json')
     frozen=json.loads(frozen_path.read_text())['widths'][str(width)]
     expected_raw=frozen['run_report']['raw_sha256'] if long_output else frozen['isolation']['receipt']['raw_sha256']
@@ -73,7 +75,7 @@ def campaign(model,gpu,pids,baseline,out,width,long_output=False):
         started=time.monotonic()
         with (out/'run.jsonl').open('x') as stdout,(out/'run.stderr').open('x') as stderr:
             try:
-                process=subprocess.run([str(binary),str(model),'--mma-profile'],cwd=ROOT,timeout=1800 if long_output else 600,
+                process=subprocess.run([str(binary),str(model),'--mma-profile'],cwd=ROOT,timeout=None if graphs else 1800 if long_output else 600,
                     env=execution_env(gpu,baseline,out,long_output),stdout=stdout,stderr=stderr)
                 exit_code=process.returncode
             except subprocess.TimeoutExpired:exit_code=-1
@@ -83,7 +85,7 @@ def campaign(model,gpu,pids,baseline,out,width,long_output=False):
                 'raw_sha256':digest(out/'run.jsonl')}
         (out/'run-report.json').write_text(json.dumps(report,indent=2)+'\n')
     try:
-        summary=assess(records(out/'run.jsonl'),report,base_records,prior,width,long_output=long_output)
+        summary=(assess_graph if graphs else assess)(records(out/'run.jsonl'),report,base_records,prior,width,long_output=long_output)
     except (ValueError,KeyError,TypeError) as exc:
         (out/'validation-error.txt').write_text(str(exc)+'\n');raise
     (out/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
@@ -93,8 +95,8 @@ def campaign(model,gpu,pids,baseline,out,width,long_output=False):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('model',type=Path);p.add_argument('--gpu',required=True)
     p.add_argument('--resident-pids',type=int,nargs='+',required=True);p.add_argument('--baseline',type=Path,required=True)
-    p.add_argument('--long-output',action='store_true');p.add_argument('--out',type=Path,required=True);p.add_argument('--width',type=int,choices=[2,4],required=True);a=p.parse_args()
-    r=campaign(a.model.resolve(),a.gpu,a.resident_pids,a.baseline.resolve(),a.out.resolve(),a.width,a.long_output)
+    p.add_argument('--long-output',action='store_true');p.add_argument('--out',type=Path,required=True);p.add_argument('--width',type=int,choices=[2,4],required=True);p.add_argument('--cohort-graphs',action='store_true');a=p.parse_args()
+    r=campaign(a.model.resolve(),a.gpu,a.resident_pids,a.baseline.resolve(),a.out.resolve(),a.width,a.long_output,a.cohort_graphs)
     print(json.dumps(r,indent=2))
 
 

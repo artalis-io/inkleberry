@@ -535,3 +535,35 @@ independent-reference-check:
 	$(PYTHON) test/reference_logits.py
 	$(PYTHON) test/reference_comparison.py
 check: independent-reference-check
+
+# Opt-in cohort capture; released singleton kernels/graphs remain unchanged.
+define IFN_COHORT_GRAPH_RULE
+$(BUILD_DIR)/cohort-graph-$(1).o: test/batch2_native.c test/cohort_graph.h test/moe_grouped.h test/batch2_activation.h test/batch2_token_clock.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$$(call ifn_compile,$$(CC),$$(CPPFLAGS) $$(CFLAGS) $$(WARNFLAGS) -DIFN_BATCH_LANES=$(1) -DIFN_BATCH_QUEUE -DIFN_BATCH_MOE -DIFN_BATCH_MOE_BENCH -DIFN_BATCH_GRAPH,$$<,$$@)
+$(BUILD_DIR)/cohort-graph-$(1)$(EXE): $(BUILD_DIR)/cohort-graph-$(1).o $(GPU_STATIC) $(HOST_STATIC)
+	$$(call ifn_program,$$(CXX),,$$^,$$(CUDA_LIBS) $$(LDFLAGS),$$@)
+endef
+$(foreach width,2 4,$(eval $(call IFN_COHORT_GRAPH_RULE,$(width))))
+$(BUILD_DIR)/cohort-graph-test$(EXE): test/cohort_graph.c test/cohort_graph.h $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS),$<,$(LDFLAGS),$@)
+.PHONY: cohort-graph-check
+cohort-graph-check: $(BUILD_DIR)/cohort-graph-test$(EXE) $(BUILD_DIR)/cohort-graph-2.o $(BUILD_DIR)/cohort-graph-4.o
+	$(BUILD_DIR)/cohort-graph-test$(EXE)
+	$(PYTHON) test/cohort_graph.py
+check: cohort-graph-check
+
+# Complete natural EOS/cancellation qualification with the frozen long corpus.
+define IFN_COHORT_GRAPH_LONG_RULE
+$(BUILD_DIR)/cohort-graph-long-$(1).o: test/batch2_native.c test/cohort_graph.h test/moe_grouped.h test/batch2_tasks.h test/batch2_activation.h test/batch2_token_clock.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$$(call ifn_compile,$$(CC),$$(CPPFLAGS) $$(CFLAGS) $$(WARNFLAGS) -DIFN_BATCH_LANES=$(1) -DIFN_BATCH2_TASKS -DIFN_BATCH_LONG -DIFN_BATCH_MOE -DIFN_BATCH_MOE_BENCH -DIFN_BATCH_GRAPH,$$<,$$@)
+$(BUILD_DIR)/cohort-graph-long-$(1)$(EXE): $(BUILD_DIR)/cohort-graph-long-$(1).o $(GPU_STATIC) $(HOST_STATIC)
+	$$(call ifn_program,$$(CXX),,$$^,$$(CUDA_LIBS) $$(LDFLAGS),$$@)
+endef
+$(foreach width,2 4,$(eval $(call IFN_COHORT_GRAPH_LONG_RULE,$(width))))
+check: $(BUILD_DIR)/cohort-graph-long-2.o $(BUILD_DIR)/cohort-graph-long-4.o
+
+.PHONY: cohort-graph-sanitize
+cohort-graph-sanitize: $(BUILD_DIR)/config
+	$(SAN_CC) -O1 -g -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all test/cohort_graph.c -o $(BUILD_DIR)/cohort-graph-sanitize$(EXE)
+	$(BUILD_DIR)/cohort-graph-sanitize$(EXE)
+sanitize: cohort-graph-sanitize

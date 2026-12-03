@@ -63,3 +63,42 @@ def assess(records,run,baseline,baseline_run,width,*,long_output=False):
     result.update(operator_comparisons=probe_total,frozen_tokens_match=True,
                   scope='Existing-kernel grouped MoE exact operator/occupancy feasibility; not performance or serving promotion')
     return result
+
+
+def assess_graph(records,run,baseline,baseline_run,width,*,long_output=False):
+    require(run.get('source_unchanged')is True, 'source changed during graph qualification')
+    clean=[];pending=None;dispatch=False;receipts=0;last_cached=0
+    for row in records:
+        kind=row.get('kind')
+        if kind=='pair':
+            require(pending is None, 'incomplete graph pair')
+            pending=row;dispatch=False
+        elif kind=='moe_dispatch':
+            require(pending is not None and not dispatch and row.get('expert_grouped')is True and
+                    row.get('physical_width')==width, 'wrong graph expert dispatch')
+            validate_dispatch(row,pending['counts'],True);dispatch=True
+            continue
+        elif kind=='cohort_graph':
+            require(pending is not None and dispatch and row.get('enabled')is True and
+                    all(type(row.get(k))is int and row[k]>=0 for k in ('captures','launches','cached','prepare_ns')) and
+                    row['launches']==max(pending['counts'])-1 and
+                    last_cached+row['captures']==row['cached']<=2*width*(1<<width), 'invalid graph cache receipt')
+            last_cached=row['cached'];pending=None;receipts+=1
+            continue
+        elif kind=='profile_trial':
+            require(pending is None and dispatch, 'missing graph execution')
+            dispatch=False
+        clean.append(row)
+    require(pending is None and receipts>0, 'missing graph campaign')
+    options={'long_width':width} if long_output else {'queue_width':width}
+    result=analyze_mma_profile(clean,run,**options)
+    analyze_mma_profile(baseline,baseline_run,**options)
+    def baseline_tokens(rows):
+        return [r['tokens'][r['solo_lane']] for r in rows
+                if r.get('kind')=='profile_trial' and r.get('capture')is True]
+    require(baseline_tokens(clean)==baseline_tokens(baseline), 'graph natural tokens differ from frozen MMA')
+    result.update(frozen_tokens_match=True,graph_receipts=receipts,cached_graphs=last_cached,
+                  scope='Exact cohort graph tokens, occupancy/cancellation, legacy replay; not serving promotion',
+                  pending=['Public batching ABI and HTTP qualification', 'Full reserved-context retrieval/soak',
+                           'Other devices and widths beyond B4'])
+    return result
