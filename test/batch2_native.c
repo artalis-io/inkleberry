@@ -12,7 +12,8 @@ enum {
     IFN_BATCH2_GROUP_ALL,
     IFN_BATCH2_GROUP_CONTROLLERS,
     IFN_BATCH2_GROUP_OUTPUT,
-    IFN_BATCH2_GROUP_OUTPUT_CONTROLLERS
+    IFN_BATCH2_GROUP_OUTPUT_CONTROLLERS,
+    IFN_BATCH2_GROUP_EXACT
 };
 
 static unsigned ifn_batch2_group_level;
@@ -244,14 +245,19 @@ static void ifn_batch2_group_bind(ifn_session *s, ifn_batch2_trial *t) {
 }
 
 /* One executor, explicit phase calls, no callback/interpreter in singleton code. */
+#ifdef IFN_BATCH2_EXACT_DENSE
+int ifn_batch2_exact_linear(const ifn_cuda_c_linear_weight *, const void *, float *, void *);
+#endif
+
 static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool lm, unsigned reverse,
                                      unsigned group_level) {
-    bool qkv = group_level == IFN_BATCH2_GROUP_QKV || group_level == IFN_BATCH2_GROUP_DENSE ||
-               group_level == IFN_BATCH2_GROUP_ALL;
-    bool output = group_level == IFN_BATCH2_GROUP_DENSE || group_level == IFN_BATCH2_GROUP_ALL ||
-                  group_level == IFN_BATCH2_GROUP_OUTPUT ||
+    bool qkv = group_level == IFN_BATCH2_GROUP_EXACT || group_level == IFN_BATCH2_GROUP_QKV ||
+               group_level == IFN_BATCH2_GROUP_DENSE || group_level == IFN_BATCH2_GROUP_ALL;
+    bool output = group_level == IFN_BATCH2_GROUP_EXACT || group_level == IFN_BATCH2_GROUP_DENSE ||
+                  group_level == IFN_BATCH2_GROUP_ALL || group_level == IFN_BATCH2_GROUP_OUTPUT ||
                   group_level == IFN_BATCH2_GROUP_OUTPUT_CONTROLLERS;
-    bool controllers = group_level == IFN_BATCH2_GROUP_ALL ||
+    bool controllers = group_level == IFN_BATCH2_GROUP_EXACT ||
+                       group_level == IFN_BATCH2_GROUP_ALL ||
                        group_level == IFN_BATCH2_GROUP_CONTROLLERS ||
                        group_level == IFN_BATCH2_GROUP_OUTPUT_CONTROLLERS;
     ifn_forward_state states[2];
@@ -288,7 +294,20 @@ static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool l
             }
             if (qkv) {
                 ifn_batch2_group_bind(s, t);
-                ifn_forward_qkv(s, 2, vi, &states[anchor]);
+#ifdef IFN_BATCH2_EXACT_DENSE
+                if (group_level == IFN_BATCH2_GROUP_EXACT) {
+                    const ifn_layer *lw = &s->model.layers[s->schedule[vi].layer];
+                    bool distinct =
+                        s->schedule[vi].global || (s->schedule[vi].loop && states[anchor].prior);
+                    if (ifn_batch2_exact_linear(&lw->w_qrgs, s->attn_in_h[0], s->qrgs, s->stream) ||
+                        ifn_batch2_exact_linear(&lw->w_k, s->attn_in_h[distinct ? 1 : 0], s->k_proj,
+                                                s->stream) ||
+                        ifn_batch2_exact_linear(&lw->w_v, s->attn_in_h[distinct ? 2 : 0], s->v_proj,
+                                                s->stream))
+                        return 1;
+                } else
+#endif
+                    ifn_forward_qkv(s, 2, vi, &states[anchor]);
                 if (ifn_batch2_diagnostics && !ifn_batch2_projection_captured && vi == 0) {
                     if (ifn_batch2_projection_diagnose(s, t, vi, &states[anchor]))
                         return 1;
@@ -300,7 +319,14 @@ static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool l
             IFN_BATCH2_PHASE(attention)
             if (output) {
                 ifn_batch2_group_bind(s, t);
-                ifn_forward_output(s, 2, vi, &states[anchor]);
+#ifdef IFN_BATCH2_EXACT_DENSE
+                if (group_level == IFN_BATCH2_GROUP_EXACT) {
+                    if (ifn_batch2_exact_linear(&s->model.layers[s->schedule[vi].layer].w_o,
+                                                s->attn_gated_h, s->o_proj, s->stream))
+                        return 1;
+                } else
+#endif
+                    ifn_forward_output(s, 2, vi, &states[anchor]);
                 if (ifn_batch2_output_diagnostics && !ifn_batch2_projection_captured && vi == 0) {
                     if (ifn_batch2_output_projection_diagnose(s, t, vi, &states[anchor]))
                         return 1;
@@ -604,6 +630,12 @@ int main(int argc, char **argv) {
         if (ifn_batch2_diagnostics)
             ifn_batch2_group_level =
                 ifn_batch2_output_diagnostics ? IFN_BATCH2_GROUP_OUTPUT : IFN_BATCH2_GROUP_QKV;
+#ifdef IFN_BATCH2_EXACT_DENSE
+        if (!strcmp(argv[2], "--grouped-exact")) {
+            ifn_batch2_cohort_layout = true;
+            ifn_batch2_group_level = IFN_BATCH2_GROUP_EXACT;
+        }
+#endif
         ifn_batch2_phase_reference =
             !strcmp(argv[2], "--phase-reference") || ifn_batch2_cohort_layout;
     }

@@ -18,6 +18,45 @@ static int ifn_batch2_diagnostic_file(const char *name, const void *data, size_t
     return fclose(f) || failed;
 }
 
+/* Read-only operand evidence; independent CPU analysis never calls CUDA decode. */
+static int ifn_batch2_operand_file(const char *prefix, const char *suffix, const void *device,
+                                   size_t bytes) {
+    char name[96];
+    int n = snprintf(name, sizeof name, "projection-%s.%s", prefix, suffix);
+    if (n < 0 || (size_t)n >= sizeof name || !bytes || bytes > 128 * 1024 * 1024)
+        return 1;
+    void *host = malloc(bytes);
+    if (!host)
+        return 1;
+    int failed =
+        ifn_cuda_memcpy_d2h(host, device, bytes) || ifn_batch2_diagnostic_file(name, host, bytes);
+    free(host);
+    return failed;
+}
+
+static int ifn_batch2_operand_capture(const char *name, const ifn_cuda_c_linear_weight *w,
+                                      const void *input) {
+    if (w->kind != 2 || w->rows <= 0 || w->rows > 6552 || w->cols <= 0 || w->cols > 9216 ||
+        w->cols % 16 || !isfinite(w->global_scale) || w->global_scale <= 0)
+        return 1;
+    size_t count = (size_t)w->rows * (size_t)w->cols;
+    if (ifn_batch2_operand_file(name, "source.bin", w->data, count / 2) ||
+        ifn_batch2_operand_file(name, "scales.bin", w->scales, count / 16) ||
+        ifn_batch2_operand_file(name, "x.f16", input, 2 * (size_t)w->cols * 2))
+        return 1;
+    uint32_t bits;
+    memcpy(&bits, &w->global_scale, sizeof bits);
+    char path[96], metadata[256];
+    int n = snprintf(metadata, sizeof metadata,
+                     "{\"rows\":%d,\"cols\":%d,\"batch\":2,\"visit\":0,\"kind\":2,"
+                     "\"alpha_bits\":%u}\n",
+                     w->rows, w->cols, bits);
+    if (n < 0 || (size_t)n >= sizeof metadata)
+        return 1;
+    snprintf(path, sizeof path, "projection-%s.json", name);
+    return ifn_batch2_diagnostic_file(path, metadata, (size_t)n);
+}
+
 /* Same f16 inputs and weight views: compare existing B1 and B2 QKV kernels at
  * the first visit. This diagnostic is outside throughput qualification. */
 static int ifn_batch2_projection_diagnose(ifn_session *s, ifn_batch2_trial *t, unsigned vi,
@@ -46,6 +85,13 @@ static int ifn_batch2_projection_diagnose(ifn_session *s, ifn_batch2_trial *t, u
     if (ifn_cuda_launch_status() || ifn_cuda_stream_sync(s->stream))
         return 1;
     const char *names[] = {"qrgs", "key", "value"};
+    const ifn_layer *layer = &s->model.layers[s->schedule[vi].layer];
+    const ifn_cuda_c_linear_weight *weights[] = {&layer->w_qrgs, &layer->w_k, &layer->w_v};
+    bool distinct = s->schedule[vi].global || (s->schedule[vi].loop && state->prior);
+    for (unsigned j = 0; j < 3; j++)
+        /* Local first visits use Q's normalized input for all three projections. */
+        if (ifn_batch2_operand_capture(names[j], weights[j], inputs[distinct ? j : 0]))
+            return 1;
     float data[2 * 6552];
     char name[80];
     for (unsigned j = 0; j < 3; j++) {
@@ -77,6 +123,8 @@ static int ifn_batch2_output_projection_diagnose(ifn_session *s, ifn_batch2_tria
     s->attn_gated_h = input;
     s->o_proj = actual;
     if (ifn_cuda_launch_status() || ifn_cuda_stream_sync(s->stream))
+        return 1;
+    if (ifn_batch2_operand_capture("output", &s->model.layers[s->schedule[vi].layer].w_o, input))
         return 1;
     float data[2 * IFN_INKLING_HIDDEN];
     if (ifn_cuda_memcpy_d2h(data, expected, sizeof data) ||

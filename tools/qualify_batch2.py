@@ -58,7 +58,7 @@ def analyze(records, run_report):
                 require(sum(record["counts"]) == record["decode_tokens"] + 2, "token accounting mismatch")
                 if "group_level" in record:
                     level = record["group_level"]
-                    require(type(level) is int and 0 <= level <= 6, "invalid group level")
+                    require(type(level) is int and 0 <= level <= 7, "invalid group level")
                     require(variant(record) == 1 or level == 0, "grouped control")
                     if variant(record) == 1:
                         group_levels.add(level)
@@ -116,7 +116,8 @@ def analyze(records, run_report):
     level = next(iter(group_levels), None)
     modes = {0: "row-contiguous reference", 1: "QKV projections", 2: "dense projections",
              3: "dense projections and controllers", 4: "controller launch coalescing",
-             5: "output projection", 6: "output projection and controllers"}
+             5: "output projection", 6: "output projection and controllers",
+             7: "singleton-arithmetic dense projections and controllers"}
     scope = modes[level] if level is not None else "private histories and grouped LM head"
     return {"format_version": 1, "passed": True, "candidate_group_level": level,
             "scope": "B2 " + scope + "; not a serving or release qualification",
