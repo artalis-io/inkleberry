@@ -4,8 +4,9 @@ Evidence index reviewed **3 December 2026**. This describes recorded runs, not a
 blanket qualification of every commit, context or profile. Follow each receipt
 for exact source, model/tokenizer, compiler, driver, KV precision, graph policy,
 sampling parameters and artifact hashes. A current release candidate must match
-those inputs or receive appropriate requalification. `VERSION` is `0.2.0-dev`;
-this table does not create a supported release or a production certification.
+those inputs or receive appropriate requalification. `VERSION` is `0.1.0`; the
+[v0.1.0 release](https://github.com/artalis-io/inkleberry/releases/tag/v0.1.0)
+records its exact artifacts, checksums and qualification scope.
 
 **Current position:** controlled single-model RTX deployment is the strongest
 candidate. GB10 has substantial native/HTTP evidence, with separate numerical and
