@@ -407,6 +407,7 @@ batch2-state-check: $(BUILD_DIR)/batch2-state$(EXE) $(BUILD_DIR)/batch2-native.o
 	$(PYTHON) test/mma_throughput.py
 	$(PYTHON) test/batch_widths.py
 	$(PYTHON) test/mma_long.py
+	$(PYTHON) test/moe_profile.py
 	$(PYTHON) test/batch2_profile.py
 	$(PYTHON) test/forward_phases.py
 check: batch2-state-check
@@ -477,3 +478,13 @@ $(BUILD_DIR)/batch-long-$(1)$(EXE): $(BUILD_DIR)/batch-long-$(1).o $(GPU_STATIC)
 endef
 $(foreach width,2 4,$(eval $(call IFN_BATCH_LONG_RULE,$(width))))
 check: $(BUILD_DIR)/batch-long-2.o $(BUILD_DIR)/batch-long-4.o
+
+# Optional toolkit-only observers of the frozen long-output B4 path.
+define IFN_MOE_OBSERVER_RULE
+$(BUILD_DIR)/moe-$(1).o: test/batch2_native.c test/moe_observer.h test/batch2_tasks.h test/batch2_activation.h test/batch2_token_clock.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$$(call ifn_compile,$$(CC),$$(CPPFLAGS) $$(CFLAGS) $$(WARNFLAGS) -I$$(CUDA_ROOT)/include -DIFN_BATCH_LANES=4 -DIFN_BATCH2_TASKS -DIFN_BATCH_LONG -DIFN_MOE_OBSERVER $(2),$$<,$$@)
+$(BUILD_DIR)/moe-$(1)$(EXE): $(BUILD_DIR)/moe-$(1).o $(3) $(GPU_STATIC) $(HOST_STATIC)
+	$$(call ifn_program,$$(CXX),,$$^,$$(CUDA_LIBS) $$(LDFLAGS),$$@)
+endef
+$(eval $(call IFN_MOE_OBSERVER_RULE,timing,,))
+$(eval $(call IFN_MOE_OBSERVER_RULE,routing,-DIFN_MOE_ROUTING -DIFN_TEST_NUMERICS,$(BUILD_DIR)/numerical-forward.o))

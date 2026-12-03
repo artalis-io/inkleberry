@@ -26,6 +26,13 @@ static bool ifn_batch2_diagnostics, ifn_batch2_output_diagnostics, ifn_batch2_pr
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef IFN_MOE_OBSERVER
+#include "moe_observer.h"
+#define IFN_MOE_LANE(i) (ifn_moe_lane = (i))
+#else
+#define IFN_MOE_LANE(i) ((void)0)
+#endif
+
 #ifdef IFN_BATCH2_PROFILE
 #include <cuda_profiler_api.h>
 static bool ifn_batch2_profile_capture;
@@ -318,6 +325,7 @@ static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool l
         if (!t->lane[i].active)                                                                    \
             continue;                                                                              \
         ifn_batch2_lane_bind(s, t, t->lane[i].history);                                            \
+        IFN_MOE_LANE(i);                                                                           \
         ifn_forward_##name(s, 1, vi, &states[i]);                                                  \
     }
         if (ifn_batch2_cohort_layout) {
@@ -517,6 +525,19 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
         }
         if (!ifn_batch2_any_active(t))
             break;
+#ifdef IFN_MOE_OBSERVER
+        unsigned active_mask = 0;
+        for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
+            if (t->lane[i].active)
+                active_mask |= 1u << i;
+        if (ifn_moe_begin(steps,
+                          grouped && !t->capture_profile && t->solo_lane == -1 &&
+                              cancel_lane == -1 && repetition == 0,
+                          active_mask)) {
+            failed = 1;
+            break;
+        }
+#endif
         if (shared_head && ifn_cuda_memset_async(
                                t->norm, 0, IFN_BATCH_LANES * IFN_INKLING_HIDDEN * 4, s->stream)) {
             failed = 1;
@@ -636,6 +657,10 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
 #ifdef IFN_BATCH2_ROUTE_TRACE
         if (ifn_batch2_route_collecting && !failed)
             failed = ifn_batch2_route_report(steps - IFN_BATCH2_PROFILE_SKIP);
+#endif
+#ifdef IFN_MOE_OBSERVER
+        if (ifn_moe_end(steps))
+            failed = 1;
 #endif
         steps++;
 #ifdef IFN_BATCH2_PROFILE
@@ -789,9 +814,13 @@ static int ifn_batch2_mma_qualify(ifn_session *s, ifn_batch2_trial *t, ifn_token
 #ifdef IFN_BATCH2_TASKS
     repeats = 3;
 #endif
+#ifdef IFN_MOE_OBSERVER
+    repeats = 1;
+#endif
     for (unsigned rep = 0; rep < repeats; rep++)
         if (ifn_batch2_pair(s, t, 1, rep % 2, -1, rep))
             return 1;
+#ifndef IFN_MOE_OBSERVER
     for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
         if (ifn_batch2_pair(s, t, 1, i, (int)i, 11))
             return 1;
@@ -801,6 +830,7 @@ static int ifn_batch2_mma_qualify(ifn_session *s, ifn_batch2_trial *t, ifn_token
             return 1;
     }
     t->solo_lane = -1;
+#endif
     for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
         int32_t output[IFN_BATCH2_OUTPUT];
         ifn_generate_stats stats = {0};

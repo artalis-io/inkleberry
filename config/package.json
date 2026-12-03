@@ -1365,7 +1365,13 @@
     "tools/run_mma_long.py",
     "test/mma_long.py",
     "docs/validation/mma-long-output-2026-12-03.md",
-    "docs/validation/mma-long-output-2026-12-03.json"
+    "docs/validation/mma-long-output-2026-12-03.json",
+    "test/moe_observer.h",
+    "test/moe_profile.py",
+    "tools/run_moe_profile.py",
+    "tools/analyze_moe_profile.py",
+    "docs/validation/moe-profile-2026-12-03.md",
+    "docs/validation/moe-profile-2026-12-03.json"
   ],
   "public_headers": [
     "include/ifn.h",
