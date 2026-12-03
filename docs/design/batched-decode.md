@@ -3,7 +3,9 @@
 Status: **approved design; internal B=2 feasibility in progress**. Reviewed 3 December 2026.
 Provider/serving batching is not implemented. See the [phase foundation](../validation/batch2-forward-phases-2026-12-03.md)
 and [grouped projection evidence](../validation/batch2-grouped-projections-2026-12-03.md)
-for executed results and the dense numerical gate.
+for executed results. The [numerical profile contract](numerical-execution-profiles.md)
+supersedes cross-profile exact-token gating: legacy keeps its goldens; experimental
+grouped MMA requires independent numerical/task/isolation qualification.
 Baseline: [`v0.1.0`](https://github.com/artalis-io/inkleberry/releases/tag/v0.1.0),
 commit `2c79ad335af83dd68e7a3fd365bdadfa65e8a531`.
 This change adds documentation only. No runtime, ABI, kernels, goldens, dependency,
@@ -184,7 +186,9 @@ Prototype N>1 eagerly first, selected by an explicit batch execution profile. Do
 not inherit a singleton `fp8-graph` label while executing an eager cohort: report
 the actual batch profile in discovery, preparation and each request result. A
 caller requiring unsupported cohort graphs gets UNSUPPORTED, not a downgrade.
-A singleton delegation still reports and uses the existing singleton profile.
+A legacy singleton delegation still reports and uses the existing singleton profile.
+An explicitly selected grouped-MMA profile must instead retain its pinned arithmetic
+with a padded row when alone; occupancy never selects the numerical profile.
 
 Qualify fixed-width graph capture separately: stable
 owned pointer tables, per-lane positions/masks, bounded graph storage and cleanup.
@@ -425,11 +429,11 @@ when qualifying a persistent worker.
 | Singleton performance | Paired interleaved baseline/candidate runs after warmup: propose <=3% median TTFT increase or decode-rate loss, and <=5% p95 ITL increase with enough intervals. At least ten measured ordinary repetitions; disclose fewer expensive long-context runs. Review gates before collecting results. |
 | Measurement validity | Hold prompt/output workload, cache state, source/model/profile and device load constant. Record variability/confidence intervals; inconclusive/noisy comparisons do not pass by rerunning only favorable samples. Separate cold preparation, steady state and end-to-end HTTP. |
 | Batch correctness | Widths 2/4/8; identical and mixed prompt/output lengths; distinct sentinel content; no cross-sequence attention/ring writes. Exercise positions 0–4, 15/16/17, 1023/1024, 1279/1280 and context-cap boundaries independently per lane. Compare every lane with independent AR baseline and teacher-forced logits at the same preceding tokens. |
-| Numerical agreement | Require exact frozen AR token agreement initially. Exercise lane permutations, peer EOS/cancellation and inactive slots. Trace a mismatch before changing anything; no golden refresh, precision switch or widened tolerance to make it green. Near-tie exceptions require explicit review. |
+| Numerical agreement | Legacy retains exact frozen tokens. Grouped MMA follows the [separate contract](numerical-execution-profiles.md): independent teacher-forced references, profile-local lane/occupancy consistency and external task tests. Cross-profile differences are investigated, not automatically rejected. No legacy golden refresh or silent arithmetic fallback. |
 | Resource ownership | Checked sum/stride arithmetic; actual per-lane KV/scales/ring sentinels, OOM at each acquisition, retained failed cleanup, stale IDs, mixed legacy/cohort transitions and no leaked parent charges. |
 | Lifecycle | Cancel first/middle/last member during prefill and decode; simultaneous completion, one slow reader, disconnect, output saturation, deadlines, shutdown and subsequent recovery. Cancellation of one member must not cancel another. |
 | Actual batching | Profile shared multi-row matrix operations and weight traffic/launches; a serial loop of N singleton forwards is only a reference. Measure aggregate/per-member tokens/s, TTFT, p50/p95/p99 ITL, memory, occupancy, power and end-to-end duration. |
-| Product benefit | Publish gains only with a matched comparison and a confidence interval excluding no gain. Propose at least one agreed representative B=2 or B=4 workload with >=10% aggregate improvement before promoting beyond experimental; do not promise linear speedup or improvement for every context. |
+| Product benefit | Publish gains only with a matched comparison and a confidence interval excluding no gain. Propose at least one agreed representative B=2 or B=4 workload with >10% aggregate improvement before promoting beyond experimental; do not promise linear speedup or improvement for every context. |
 | Installed serving | Public-extension C/C++ consumers, real JSON/SSE and replacement-transport tests; per-member usage/accounting and rejection behavior; bounded repeated mixed traffic on one loaded worker. |
 
 The singleton performance gate applies to one-member submissions. One survivor

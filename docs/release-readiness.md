@@ -122,3 +122,9 @@ checks all first-projection weights against original BF16: zero scale/code polic
 mismatches, with 9.49% relative L2 represented-weight error. This supports the
 existing first-operator attribution to weight precision; it does not resolve
 whole-model 8K quality or change the default precision policy.
+
+The [second-RTX intervention](validation/rtx-second-gpu-projection-2026-12-02.md)
+recovered all 625 HF code tokens and passed the prose checks by replacing only
+first-layer Q/R/G/S outputs with original-BF16 weights. Its NVFP4 replay control
+still fails both tasks. This is two-task diagnostic evidence, not held-out or
+production qualification; defaults and kernels remain unchanged.

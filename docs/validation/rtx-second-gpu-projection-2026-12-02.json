@@ -1,0 +1,354 @@
+{
+  "kind": "second-rtx-first-projection-intervention",
+  "date": "2026-12-02",
+  "date_timezone": "Europe/Budapest",
+  "completed_utc": "2026-12-01T23:02:39.394375+00:00",
+  "measurement_revision": "510e29835800afffc6eb805f8ddd9709bac58181",
+  "source_manifest_sha256": "b8bd4ce69e5ee240b1834895a39debd44bcea9f8667acba27e9535157f1215b5",
+  "raw_report_sha256": "e38dfd8d4737f853cc442b0d7826d14f26f195e53900debfbede1b2133d0a8ad",
+  "gpu_uuid": "GPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a",
+  "reference_gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+  "cross_gpu_reference": true,
+  "hardware": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition; 300 W configured limit",
+  "concurrent_workload": "GPU0 continuous endurance; shared host; record overlap, do not stop either worker.",
+  "completed": true,
+  "graphs": true,
+  "mtp": false,
+  "context_tokens": 65536,
+  "maximum_new_tokens": 1536,
+  "artifacts": {
+    "/data/scratch/ifn-rtx-projection-gpu1-20261201/source/.build/projection-intervention": "326d8099852310a5a9b88a5453c8c95e8c907fd48d0b509283e93a5efb342686",
+    "/data/scratch/ifn-rtx-projection-reference-20261201/matrix/state-2/projection-1.source.bin": "81ad20afae0d028a9dacb0a6d2bba347b21b4e5c274cf8396bdee65888f612a9",
+    "/data/scratch/ifn-rtx-precision-controls-20261201/matrix/report.json": "0efefab79aa153b695afb7ba95102e377d38ccad65307b0141abe13c7eeca17f",
+    "/data/scratch/ifn-phase-hf-reference-20261201/reference/report.json": "2d15c58d94eabfc4e1109d1b9b3ae39fcbe19f17e9225bf94514d83b140b8211",
+    "/data/scratch/ifn-phase-hf-reference-20261201/device-release.json": "6827592a7dfca413052ede6f060291ec169046e73395838344ff6968bc1dca75",
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0/tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0/model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+    "/data/scratch/ifn-rtx-projection-gpu1-20261201/source/docs/validation/rtx-quantization-diagnosis-2026-12-01.json": "1d35f4c10b1da9bdcf15e02f27e06b5fc4f9544c892549a314ce23aa7beafc96",
+    "/data/scratch/ifn-rtx-projection-gpu1-20261201/source/docs/validation/rtx-precision-controls-2026-12-01.json": "078eac46b94b78ebc03518fe2befd3913cb8848d8823232ef7bca0aec68e83b6",
+    "/data/scratch/ifn-rtx-projection-gpu1-20261201/matrix/input.txt": "aa75e5e25eaf934259623de9fe063bc67c3eacdc34cf27a492a384181c010117"
+  },
+  "rows": [
+    {
+      "mode": "baseline",
+      "case": "code",
+      "prompt_tokens": 8197,
+      "prompt_sha256": "d6bb6604119434c47c4718756727cba2abe030cad0a09da511474625853f21b9",
+      "reference_sha256": "0b5da16ab4f0616f5a5d1423b1381eaf58bceac10591cac3d7995468090585e0",
+      "generated_tokens": 769,
+      "output_sha256": "b2255e80ee14e274fca4d6c4ae9c81ccb9d162864b28c2a5eb3fc73bf9ba28cc",
+      "weight_mode": 2,
+      "kv_format": 1,
+      "runs": 2,
+      "capture_preserved_output": true,
+      "first_hf_divergence": 0,
+      "checks": {
+        "functions": false,
+        "eos": true,
+        "utf8": true,
+        "no_unexpected_channels": true,
+        "grammar": false,
+        "compiled": false,
+        "executed": false
+      },
+      "hook": {
+        "kind": "projection-intervention",
+        "mode": "none",
+        "source_sha256": "",
+        "prefill_hook_calls": 0,
+        "forward_hook_calls": 0,
+        "model_descriptors_unchanged": true,
+        "input": "existing-fp16"
+      },
+      "comparisons": {}
+    },
+    {
+      "mode": "baseline",
+      "case": "prose",
+      "prompt_tokens": 8197,
+      "prompt_sha256": "74cae0bc9c95f0eb57a21c7627b8bd7b451b17886f38f9d74336e940ecf3a3b5",
+      "reference_sha256": "5713937ac5b813dc0bbd2bc6b74f3be6c645615d487db93d61f36f3510fc873f",
+      "generated_tokens": 542,
+      "output_sha256": "3236e6d6926c36401420c6aa6b4c87da4ee81b8641341eee4403f38463c5c96a",
+      "weight_mode": 2,
+      "kv_format": 1,
+      "runs": 2,
+      "capture_preserved_output": true,
+      "first_hf_divergence": 14,
+      "checks": {
+        "words": false,
+        "paragraphs": true,
+        "repetition": true,
+        "complete": true,
+        "eos": true,
+        "utf8": true,
+        "no_unexpected_channels": true
+      },
+      "hook": {
+        "kind": "projection-intervention",
+        "mode": "none",
+        "source_sha256": "",
+        "prefill_hook_calls": 0,
+        "forward_hook_calls": 0,
+        "model_descriptors_unchanged": true,
+        "input": "existing-fp16"
+      },
+      "comparisons": {}
+    },
+    {
+      "mode": "exact",
+      "case": "code",
+      "prompt_tokens": 8197,
+      "prompt_sha256": "d6bb6604119434c47c4718756727cba2abe030cad0a09da511474625853f21b9",
+      "reference_sha256": "0b5da16ab4f0616f5a5d1423b1381eaf58bceac10591cac3d7995468090585e0",
+      "generated_tokens": 625,
+      "output_sha256": "0b5da16ab4f0616f5a5d1423b1381eaf58bceac10591cac3d7995468090585e0",
+      "weight_mode": 0,
+      "kv_format": 1,
+      "runs": 2,
+      "capture_preserved_output": true,
+      "first_hf_divergence": null,
+      "checks": {
+        "functions": true,
+        "eos": true,
+        "utf8": true,
+        "no_unexpected_channels": true,
+        "grammar": true,
+        "compiled": true,
+        "executed": true
+      },
+      "hook": {
+        "kind": "projection-intervention",
+        "mode": "none",
+        "source_sha256": "",
+        "prefill_hook_calls": 0,
+        "forward_hook_calls": 0,
+        "model_descriptors_unchanged": true,
+        "input": "existing-fp16"
+      },
+      "comparisons": {
+        "baseline": {
+          "identical": false,
+          "shared_prefix_tokens": 0
+        }
+      }
+    },
+    {
+      "mode": "exact",
+      "case": "prose",
+      "prompt_tokens": 8197,
+      "prompt_sha256": "74cae0bc9c95f0eb57a21c7627b8bd7b451b17886f38f9d74336e940ecf3a3b5",
+      "reference_sha256": "5713937ac5b813dc0bbd2bc6b74f3be6c645615d487db93d61f36f3510fc873f",
+      "generated_tokens": 696,
+      "output_sha256": "07af2ad3fc40f57a31c7686b4db030e35542c448443c3c5956e2baf71b5e356a",
+      "weight_mode": 0,
+      "kv_format": 1,
+      "runs": 2,
+      "capture_preserved_output": true,
+      "first_hf_divergence": 26,
+      "checks": {
+        "words": true,
+        "paragraphs": true,
+        "repetition": true,
+        "complete": true,
+        "eos": true,
+        "utf8": true,
+        "no_unexpected_channels": true
+      },
+      "hook": {
+        "kind": "projection-intervention",
+        "mode": "none",
+        "source_sha256": "",
+        "prefill_hook_calls": 0,
+        "forward_hook_calls": 0,
+        "model_descriptors_unchanged": true,
+        "input": "existing-fp16"
+      },
+      "comparisons": {
+        "baseline": {
+          "identical": false,
+          "shared_prefix_tokens": 14
+        }
+      }
+    },
+    {
+      "mode": "nvfp4-replay",
+      "case": "code",
+      "prompt_tokens": 8197,
+      "prompt_sha256": "d6bb6604119434c47c4718756727cba2abe030cad0a09da511474625853f21b9",
+      "reference_sha256": "0b5da16ab4f0616f5a5d1423b1381eaf58bceac10591cac3d7995468090585e0",
+      "generated_tokens": 769,
+      "output_sha256": "b2255e80ee14e274fca4d6c4ae9c81ccb9d162864b28c2a5eb3fc73bf9ba28cc",
+      "weight_mode": 2,
+      "kv_format": 1,
+      "runs": 2,
+      "capture_preserved_output": true,
+      "first_hf_divergence": 0,
+      "checks": {
+        "functions": false,
+        "eos": true,
+        "utf8": true,
+        "no_unexpected_channels": true,
+        "grammar": false,
+        "compiled": false,
+        "executed": false
+      },
+      "hook": {
+        "kind": "projection-intervention",
+        "mode": "nvfp4-replay",
+        "source_sha256": "81ad20afae0d028a9dacb0a6d2bba347b21b4e5c274cf8396bdee65888f612a9",
+        "prefill_hook_calls": 16,
+        "forward_hook_calls": 5,
+        "model_descriptors_unchanged": true,
+        "input": "existing-fp16"
+      },
+      "comparisons": {
+        "baseline": {
+          "identical": true,
+          "shared_prefix_tokens": 769
+        },
+        "exact": {
+          "identical": false,
+          "shared_prefix_tokens": 0
+        }
+      }
+    },
+    {
+      "mode": "nvfp4-replay",
+      "case": "prose",
+      "prompt_tokens": 8197,
+      "prompt_sha256": "74cae0bc9c95f0eb57a21c7627b8bd7b451b17886f38f9d74336e940ecf3a3b5",
+      "reference_sha256": "5713937ac5b813dc0bbd2bc6b74f3be6c645615d487db93d61f36f3510fc873f",
+      "generated_tokens": 541,
+      "output_sha256": "5f632657a924dd148c1dc693fab562e49da2dc2a046e7b3475532dd20025fbaa",
+      "weight_mode": 2,
+      "kv_format": 1,
+      "runs": 2,
+      "capture_preserved_output": true,
+      "first_hf_divergence": 12,
+      "checks": {
+        "words": false,
+        "paragraphs": true,
+        "repetition": true,
+        "complete": true,
+        "eos": true,
+        "utf8": true,
+        "no_unexpected_channels": true
+      },
+      "hook": {
+        "kind": "projection-intervention",
+        "mode": "nvfp4-replay",
+        "source_sha256": "81ad20afae0d028a9dacb0a6d2bba347b21b4e5c274cf8396bdee65888f612a9",
+        "prefill_hook_calls": 16,
+        "forward_hook_calls": 5,
+        "model_descriptors_unchanged": true,
+        "input": "existing-fp16"
+      },
+      "comparisons": {
+        "baseline": {
+          "identical": false,
+          "shared_prefix_tokens": 12
+        },
+        "exact": {
+          "identical": false,
+          "shared_prefix_tokens": 12
+        }
+      }
+    },
+    {
+      "mode": "qrgs-bf16",
+      "case": "code",
+      "prompt_tokens": 8197,
+      "prompt_sha256": "d6bb6604119434c47c4718756727cba2abe030cad0a09da511474625853f21b9",
+      "reference_sha256": "0b5da16ab4f0616f5a5d1423b1381eaf58bceac10591cac3d7995468090585e0",
+      "generated_tokens": 625,
+      "output_sha256": "0b5da16ab4f0616f5a5d1423b1381eaf58bceac10591cac3d7995468090585e0",
+      "weight_mode": 2,
+      "kv_format": 1,
+      "runs": 2,
+      "capture_preserved_output": true,
+      "first_hf_divergence": null,
+      "checks": {
+        "functions": true,
+        "eos": true,
+        "utf8": true,
+        "no_unexpected_channels": true,
+        "grammar": true,
+        "compiled": true,
+        "executed": true
+      },
+      "hook": {
+        "kind": "projection-intervention",
+        "mode": "bf16",
+        "source_sha256": "81ad20afae0d028a9dacb0a6d2bba347b21b4e5c274cf8396bdee65888f612a9",
+        "prefill_hook_calls": 16,
+        "forward_hook_calls": 5,
+        "model_descriptors_unchanged": true,
+        "input": "existing-fp16"
+      },
+      "comparisons": {
+        "baseline": {
+          "identical": false,
+          "shared_prefix_tokens": 0
+        },
+        "exact": {
+          "identical": true,
+          "shared_prefix_tokens": 625
+        },
+        "nvfp4-replay": {
+          "identical": false,
+          "shared_prefix_tokens": 0
+        }
+      }
+    },
+    {
+      "mode": "qrgs-bf16",
+      "case": "prose",
+      "prompt_tokens": 8197,
+      "prompt_sha256": "74cae0bc9c95f0eb57a21c7627b8bd7b451b17886f38f9d74336e940ecf3a3b5",
+      "reference_sha256": "5713937ac5b813dc0bbd2bc6b74f3be6c645615d487db93d61f36f3510fc873f",
+      "generated_tokens": 664,
+      "output_sha256": "fb50f05670fd6cb54ec6c3e8084ddce5b22503480eb06d306a4612cb2814b387",
+      "weight_mode": 2,
+      "kv_format": 1,
+      "runs": 2,
+      "capture_preserved_output": true,
+      "first_hf_divergence": 26,
+      "checks": {
+        "words": true,
+        "paragraphs": true,
+        "repetition": true,
+        "complete": true,
+        "eos": true,
+        "utf8": true,
+        "no_unexpected_channels": true
+      },
+      "hook": {
+        "kind": "projection-intervention",
+        "mode": "bf16",
+        "source_sha256": "81ad20afae0d028a9dacb0a6d2bba347b21b4e5c274cf8396bdee65888f612a9",
+        "prefill_hook_calls": 16,
+        "forward_hook_calls": 5,
+        "model_descriptors_unchanged": true,
+        "input": "existing-fp16"
+      },
+      "comparisons": {
+        "baseline": {
+          "identical": false,
+          "shared_prefix_tokens": 14
+        },
+        "exact": {
+          "identical": false,
+          "shared_prefix_tokens": 26
+        },
+        "nvfp4-replay": {
+          "identical": false,
+          "shared_prefix_tokens": 12
+        }
+      }
+    }
+  ],
+  "scope": "Two frozen 8K tasks; correctness diagnosis, not isolated performance or general quality qualification",
+  "raw_directory": "/data/scratch/ifn-rtx-projection-gpu1-20261201",
+  "cleanup": "GPU1 returned to 26 MiB/0% and no compute processes; original GPU0 endurance PID 399349 remains active"
+}

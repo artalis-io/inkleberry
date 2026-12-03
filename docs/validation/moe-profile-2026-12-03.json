@@ -1,0 +1,2128 @@
+{
+  "format_version": 1,
+  "summary": {
+    "passed": true,
+    "promotion_ready": false,
+    "windows": [
+      {
+        "start_step": 16,
+        "steps": 8,
+        "active_mask": 15,
+        "visits": 384,
+        "expert_occupancy_histogram": [
+          40443,
+          6279,
+          1549,
+          613,
+          268
+        ],
+        "per_visit_histograms": [
+          [
+            842,
+            135,
+            27,
+            13,
+            7
+          ],
+          [
+            829,
+            145,
+            40,
+            9,
+            1
+          ],
+          [
+            801,
+            193,
+            27,
+            3,
+            0
+          ],
+          [
+            799,
+            196,
+            27,
+            2,
+            0
+          ],
+          [
+            813,
+            170,
+            37,
+            4,
+            0
+          ],
+          [
+            813,
+            175,
+            29,
+            5,
+            2
+          ],
+          [
+            849,
+            124,
+            28,
+            16,
+            7
+          ],
+          [
+            836,
+            134,
+            42,
+            10,
+            2
+          ],
+          [
+            844,
+            125,
+            38,
+            13,
+            4
+          ],
+          [
+            844,
+            131,
+            28,
+            15,
+            6
+          ],
+          [
+            821,
+            163,
+            27,
+            13,
+            0
+          ],
+          [
+            841,
+            129,
+            36,
+            17,
+            1
+          ],
+          [
+            841,
+            133,
+            33,
+            11,
+            6
+          ],
+          [
+            843,
+            130,
+            29,
+            20,
+            2
+          ],
+          [
+            856,
+            116,
+            24,
+            20,
+            8
+          ],
+          [
+            850,
+            130,
+            18,
+            14,
+            12
+          ],
+          [
+            855,
+            118,
+            29,
+            8,
+            14
+          ],
+          [
+            911,
+            47,
+            19,
+            17,
+            30
+          ],
+          [
+            825,
+            153,
+            35,
+            11,
+            0
+          ],
+          [
+            827,
+            149,
+            39,
+            7,
+            2
+          ],
+          [
+            844,
+            123,
+            39,
+            17,
+            1
+          ],
+          [
+            842,
+            131,
+            34,
+            11,
+            6
+          ],
+          [
+            833,
+            142,
+            35,
+            12,
+            2
+          ],
+          [
+            843,
+            126,
+            36,
+            18,
+            1
+          ],
+          [
+            858,
+            109,
+            31,
+            19,
+            7
+          ],
+          [
+            840,
+            134,
+            32,
+            14,
+            4
+          ],
+          [
+            860,
+            107,
+            31,
+            17,
+            9
+          ],
+          [
+            850,
+            122,
+            32,
+            10,
+            10
+          ],
+          [
+            847,
+            122,
+            37,
+            12,
+            6
+          ],
+          [
+            898,
+            64,
+            19,
+            18,
+            25
+          ],
+          [
+            847,
+            123,
+            33,
+            17,
+            4
+          ],
+          [
+            838,
+            133,
+            39,
+            11,
+            3
+          ],
+          [
+            839,
+            129,
+            42,
+            13,
+            1
+          ],
+          [
+            844,
+            133,
+            26,
+            13,
+            8
+          ],
+          [
+            848,
+            116,
+            43,
+            14,
+            3
+          ],
+          [
+            854,
+            105,
+            46,
+            17,
+            2
+          ],
+          [
+            863,
+            109,
+            24,
+            13,
+            15
+          ],
+          [
+            850,
+            115,
+            42,
+            11,
+            6
+          ],
+          [
+            855,
+            108,
+            41,
+            14,
+            6
+          ],
+          [
+            849,
+            120,
+            34,
+            16,
+            5
+          ],
+          [
+            833,
+            139,
+            41,
+            9,
+            2
+          ],
+          [
+            845,
+            125,
+            35,
+            15,
+            4
+          ],
+          [
+            855,
+            116,
+            26,
+            20,
+            7
+          ],
+          [
+            817,
+            166,
+            33,
+            8,
+            0
+          ],
+          [
+            838,
+            141,
+            27,
+            11,
+            7
+          ],
+          [
+            830,
+            153,
+            26,
+            9,
+            6
+          ],
+          [
+            838,
+            145,
+            22,
+            9,
+            10
+          ],
+          [
+            845,
+            127,
+            31,
+            17,
+            4
+          ]
+        ],
+        "selections": 12288,
+        "distinct_expert_visits": 8709,
+        "redundant_selections": 3579,
+        "selection_redundancy_percent": 29.1259765625,
+        "selected_expert_occupancy_percent": {
+          "1": 72.0978298312091,
+          "2": 17.78619818578482,
+          "3": 7.038695602250545,
+          "4": 3.0772763807555403
+        },
+        "timing": {
+          "capture": "capture.1.sqlite",
+          "kernels": 15504,
+          "sum_kernel_ns": 132464525,
+          "kernel_union_ns": 100789074,
+          "kernel_window_ns": 102003172,
+          "overlap_ns": 31675451,
+          "family_share_percent": {
+            "MoE up": 22.05993944416439,
+            "Stateful post/norm": 20.415051501524655,
+            "Attention": 18.034525847580703,
+            "MoE down": 13.416016099404727,
+            "Other": 8.543839190152987,
+            "KV/sconv": 5.599314231489525,
+            "Controllers": 4.5677625764332,
+            "QKV/RG dense": 3.3170111016515555,
+            "Other dense": 2.5498660867881418,
+            "LM head": 1.4966739208101187
+          },
+          "top_kernels": [
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_moe_up_tc_kernel<(int)0>(const __half *, const int *, const unsigned char *, const unsigned char *, const float *, int, __half *)",
+              "ns": 29221594
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_moe_down_tc_kernel<(int)0>(const __half *, const int *, const float *, const unsigned char *, const unsigned char *, const float *, int, float *)",
+              "ns": 17771462
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_local_tail_attn_tc_kernel<(int)0, (int)1>(const float *, const __nv_bfloat16 *, const void *, const void *, const __half *, const __half *, int, int, const int *, float *)",
+              "ns": 14930926
+            },
+            {
+              "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_mlp_post_next_depth_norm_kernel(const float *, bool, const __nv_bfloat16 *, float *, const float *, float *, float *, float *, float *, const float *, int, const float *, ifn_cuda::<unnamed>::ifn_cuda_bf16_ptr3, ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, ifn_cuda::<unnamed>::ifn_cuda_half_ptr3, const int *, const float *, const float *, const float *, const float *, const float *, const ifn_cuda::ifn_cuda_loop_cd_config *)",
+              "ns": 13759141
+            },
+            {
+              "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_attn_post_mlp_in_kernel(const float *, const __nv_bfloat16 *, float *, const float *, const float *, float *, int, bool, float *, const float *, const __nv_bfloat16 *, float *, __half *, const int *, const float *, const float *, const float *)",
+              "ns": 13060616
+            },
+            {
+              "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_controller_nvfp4_kernel(ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, const float *, const float *, ifn_cuda::<unnamed>::ifn_cuda_ptr3, ifn_cuda::<unnamed>::ifn_cuda_ctrl_nvfp4_ptr3, ifn_cuda::<unnamed>::ifn_cuda_bf16_ptr3, ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, ifn_cuda::<unnamed>::ifn_cuda_half_ptr3)",
+              "ns": 6050665
+            },
+            {
+              "name": "ifn_cuda::<unnamed>::ifn_cuda_attn_merge_sink_gate_kernel(const float *, const float *, float *, __half *, int, const int *)",
+              "ns": 6036204
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_route_select_and_group_kernel<(int)1>(const float *, const float *, int *, float *, ifn_cuda::ifn_cuda_expert_groups *, unsigned int)",
+              "ns": 5635726
+            },
+            {
+              "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_local_sconv_prep_store_kernel(float *, const float *, const float *, const __nv_bfloat16 *, const __nv_bfloat16 *, float *, float *, const __nv_bfloat16 *, const __nv_bfloat16 *, __nv_bfloat16 *, __nv_bfloat16 *, int, const int *)",
+              "ns": 5435246
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_qkvrg_fused_nvfp4_mma_kernel<(int)4>(const unsigned char *, const unsigned char *, float, const unsigned char *, const unsigned char *, float, const unsigned char *, const unsigned char *, float, const __half *, const __half *, const __half *, float *, float *, float *, unsigned int)",
+              "ns": 4393863
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_route_logits_nvfp4_parallel_kernel<(int)1>(const __half *, const unsigned char *, const unsigned char *, float, float *, float *, unsigned int)",
+              "ns": 3433347
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_linear_nvfp4_mma_kernel<(int)4, (bool)0, (int)3072, (int)8>(const unsigned char *, const unsigned char *, float, const __half *, float *, int, unsigned int)",
+              "ns": 3377668
+            }
+          ],
+          "runtime_api_calls": 18120,
+          "sum_runtime_api_ns": 98109344,
+          "moe_projection_union_ns": 42063605,
+          "moe_projection_union_wall_percent": 41.23754602454912,
+          "moe_projection_exclusive_ns": 38182893,
+          "moe_projection_sum_ns": 46993056,
+          "moe_projection_kernels": 3072,
+          "router_union_ns": 7498638,
+          "router_sum_ns": 9069073,
+          "router_kernels": 3072,
+          "copies_by_kind": {
+            "Host-to-Device": {
+              "calls": 64,
+              "bytes": 256,
+              "sum_ns": 23840
+            },
+            "Device-to-Device": {
+              "calls": 96,
+              "bytes": 884736,
+              "sum_ns": 90206
+            },
+            "Device-to-Host": {
+              "calls": 8,
+              "bytes": 128,
+              "sum_ns": 5472
+            }
+          },
+          "cpu_api_groups": {
+            "other": {
+              "calls": 2440,
+              "sum_ns": 362514,
+              "union_ns": 362514
+            },
+            "copy": {
+              "calls": 168,
+              "sum_ns": 55805147,
+              "union_ns": 55805147
+            },
+            "launch": {
+              "calls": 15504,
+              "sum_ns": 41923946,
+              "union_ns": 41923946
+            },
+            "synchronization": {
+              "calls": 8,
+              "sum_ns": 17737,
+              "union_ns": 17737
+            }
+          },
+          "candidate_expert_packing_scatter_ns": null,
+          "cost_scope": "Projection union overlaps other kernels under PDL; CPU API/copy sums are not additive wall time. Grouped-expert packing/scatter is not implemented."
+        }
+      },
+      {
+        "start_step": 1024,
+        "steps": 8,
+        "active_mask": 15,
+        "visits": 384,
+        "expert_occupancy_histogram": [
+          40168,
+          6502,
+          1799,
+          544,
+          139
+        ],
+        "per_visit_histograms": [
+          [
+            806,
+            185,
+            29,
+            3,
+            1
+          ],
+          [
+            832,
+            142,
+            38,
+            10,
+            2
+          ],
+          [
+            811,
+            173,
+            37,
+            3,
+            0
+          ],
+          [
+            810,
+            177,
+            32,
+            5,
+            0
+          ],
+          [
+            810,
+            174,
+            38,
+            2,
+            0
+          ],
+          [
+            810,
+            174,
+            38,
+            2,
+            0
+          ],
+          [
+            841,
+            129,
+            37,
+            15,
+            2
+          ],
+          [
+            831,
+            142,
+            39,
+            12,
+            0
+          ],
+          [
+            852,
+            114,
+            35,
+            20,
+            3
+          ],
+          [
+            850,
+            113,
+            43,
+            15,
+            3
+          ],
+          [
+            843,
+            123,
+            43,
+            13,
+            2
+          ],
+          [
+            838,
+            132,
+            40,
+            12,
+            2
+          ],
+          [
+            844,
+            126,
+            33,
+            20,
+            1
+          ],
+          [
+            861,
+            99,
+            39,
+            21,
+            4
+          ],
+          [
+            849,
+            117,
+            39,
+            15,
+            4
+          ],
+          [
+            840,
+            125,
+            46,
+            13,
+            0
+          ],
+          [
+            853,
+            113,
+            40,
+            9,
+            9
+          ],
+          [
+            894,
+            70,
+            22,
+            10,
+            28
+          ],
+          [
+            835,
+            139,
+            35,
+            13,
+            2
+          ],
+          [
+            829,
+            143,
+            43,
+            9,
+            0
+          ],
+          [
+            839,
+            135,
+            29,
+            21,
+            0
+          ],
+          [
+            828,
+            146,
+            41,
+            8,
+            1
+          ],
+          [
+            818,
+            162,
+            38,
+            6,
+            0
+          ],
+          [
+            826,
+            153,
+            33,
+            11,
+            1
+          ],
+          [
+            820,
+            159,
+            38,
+            7,
+            0
+          ],
+          [
+            848,
+            119,
+            34,
+            23,
+            0
+          ],
+          [
+            841,
+            131,
+            36,
+            11,
+            5
+          ],
+          [
+            826,
+            153,
+            35,
+            7,
+            3
+          ],
+          [
+            849,
+            124,
+            30,
+            12,
+            9
+          ],
+          [
+            886,
+            80,
+            21,
+            14,
+            23
+          ],
+          [
+            831,
+            140,
+            44,
+            8,
+            1
+          ],
+          [
+            824,
+            150,
+            44,
+            6,
+            0
+          ],
+          [
+            834,
+            141,
+            32,
+            17,
+            0
+          ],
+          [
+            829,
+            146,
+            39,
+            8,
+            2
+          ],
+          [
+            817,
+            167,
+            31,
+            9,
+            0
+          ],
+          [
+            833,
+            136,
+            45,
+            10,
+            0
+          ],
+          [
+            821,
+            157,
+            39,
+            7,
+            0
+          ],
+          [
+            834,
+            136,
+            42,
+            12,
+            0
+          ],
+          [
+            847,
+            118,
+            41,
+            16,
+            2
+          ],
+          [
+            841,
+            128,
+            39,
+            14,
+            2
+          ],
+          [
+            833,
+            138,
+            42,
+            10,
+            1
+          ],
+          [
+            836,
+            138,
+            34,
+            14,
+            2
+          ],
+          [
+            853,
+            109,
+            42,
+            17,
+            3
+          ],
+          [
+            841,
+            131,
+            35,
+            13,
+            4
+          ],
+          [
+            843,
+            124,
+            43,
+            10,
+            4
+          ],
+          [
+            863,
+            104,
+            30,
+            16,
+            11
+          ],
+          [
+            849,
+            106,
+            58,
+            10,
+            1
+          ],
+          [
+            819,
+            161,
+            38,
+            5,
+            1
+          ]
+        ],
+        "selections": 12288,
+        "distinct_expert_visits": 8984,
+        "redundant_selections": 3304,
+        "selection_redundancy_percent": 26.888020833333332,
+        "selected_expert_occupancy_percent": {
+          "1": 72.37310774710596,
+          "2": 20.024487978628674,
+          "3": 6.055209260908281,
+          "4": 1.5471950133570793
+        },
+        "timing": {
+          "capture": "capture.2.sqlite",
+          "kernels": 15504,
+          "sum_kernel_ns": 135979236,
+          "kernel_union_ns": 102981240,
+          "kernel_window_ns": 104059333,
+          "overlap_ns": 32997996,
+          "family_share_percent": {
+            "MoE up": 21.560949937974353,
+            "Stateful post/norm": 19.88925573901592,
+            "Attention": 18.501411494913825,
+            "MoE down": 13.128160243524238,
+            "Other": 8.885371293011236,
+            "KV/sconv": 6.413058534907491,
+            "Controllers": 4.451015594763306,
+            "QKV/RG dense": 3.2275795401586165,
+            "Other dense": 2.4899617762229522,
+            "LM head": 1.4532358455080598
+          },
+          "top_kernels": [
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_moe_up_tc_kernel<(int)0>(const __half *, const int *, const unsigned char *, const unsigned char *, const float *, int, __half *)",
+              "ns": 29318415
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_moe_down_tc_kernel<(int)0>(const __half *, const int *, const float *, const unsigned char *, const unsigned char *, const float *, int, float *)",
+              "ns": 17851572
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_local_tail_attn_tc_kernel<(int)0, (int)1>(const float *, const __nv_bfloat16 *, const void *, const void *, const __half *, const __half *, int, int, const int *, float *)",
+              "ns": 14918923
+            },
+            {
+              "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_mlp_post_next_depth_norm_kernel(const float *, bool, const __nv_bfloat16 *, float *, const float *, float *, float *, float *, float *, const float *, int, const float *, ifn_cuda::<unnamed>::ifn_cuda_bf16_ptr3, ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, ifn_cuda::<unnamed>::ifn_cuda_half_ptr3, const int *, const float *, const float *, const float *, const float *, const float *, const ifn_cuda::ifn_cuda_loop_cd_config *)",
+              "ns": 13763824
+            },
+            {
+              "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_attn_post_mlp_in_kernel(const float *, const __nv_bfloat16 *, float *, const float *, const float *, float *, int, bool, float *, const float *, const __nv_bfloat16 *, float *, __half *, const int *, const float *, const float *, const float *)",
+              "ns": 13057848
+            },
+            {
+              "name": "ifn_cuda::<unnamed>::ifn_cuda_attn_merge_sink_gate_kernel(const float *, const float *, float *, __half *, int, const int *)",
+              "ns": 7322633
+            },
+            {
+              "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_controller_nvfp4_kernel(ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, const float *, const float *, ifn_cuda::<unnamed>::ifn_cuda_ptr3, ifn_cuda::<unnamed>::ifn_cuda_ctrl_nvfp4_ptr3, ifn_cuda::<unnamed>::ifn_cuda_bf16_ptr3, ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, ifn_cuda::<unnamed>::ifn_cuda_half_ptr3)",
+              "ns": 6052457
+            },
+            {
+              "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_local_sconv_prep_store_kernel(float *, const float *, const float *, const __nv_bfloat16 *, const __nv_bfloat16 *, float *, float *, const __nv_bfloat16 *, const __nv_bfloat16 *, __nv_bfloat16 *, __nv_bfloat16 *, int, const int *)",
+              "ns": 5836456
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_route_select_and_group_kernel<(int)1>(const float *, const float *, int *, float *, ifn_cuda::ifn_cuda_expert_groups *, unsigned int)",
+              "ns": 5632458
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_qkvrg_fused_nvfp4_mma_kernel<(int)4>(const unsigned char *, const unsigned char *, float, const unsigned char *, const unsigned char *, float, const unsigned char *, const unsigned char *, float, const __half *, const __half *, const __half *, float *, float *, float *, unsigned int)",
+              "ns": 4388838
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_route_logits_nvfp4_parallel_kernel<(int)1>(const __half *, const unsigned char *, const unsigned char *, float, float *, float *, unsigned int)",
+              "ns": 3433415
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_linear_nvfp4_mma_kernel<(int)4, (bool)0, (int)3072, (int)8>(const unsigned char *, const unsigned char *, float, const __half *, float *, int, unsigned int)",
+              "ns": 3385831
+            }
+          ],
+          "runtime_api_calls": 18120,
+          "sum_runtime_api_ns": 101567532,
+          "moe_projection_union_ns": 42215491,
+          "moe_projection_union_wall_percent": 40.568673450943606,
+          "moe_projection_exclusive_ns": 38329628,
+          "moe_projection_sum_ns": 47169987,
+          "moe_projection_kernels": 3072,
+          "router_union_ns": 7498671,
+          "router_sum_ns": 9065873,
+          "router_kernels": 3072,
+          "copies_by_kind": {
+            "Host-to-Device": {
+              "calls": 64,
+              "bytes": 256,
+              "sum_ns": 23936
+            },
+            "Device-to-Device": {
+              "calls": 96,
+              "bytes": 884736,
+              "sum_ns": 90235
+            },
+            "Device-to-Host": {
+              "calls": 8,
+              "bytes": 128,
+              "sum_ns": 4800
+            }
+          },
+          "cpu_api_groups": {
+            "other": {
+              "calls": 2440,
+              "sum_ns": 700199,
+              "union_ns": 700199
+            },
+            "copy": {
+              "calls": 168,
+              "sum_ns": 57064681,
+              "union_ns": 57064681
+            },
+            "launch": {
+              "calls": 15504,
+              "sum_ns": 43793489,
+              "union_ns": 43793489
+            },
+            "synchronization": {
+              "calls": 8,
+              "sum_ns": 9163,
+              "union_ns": 9163
+            }
+          },
+          "candidate_expert_packing_scatter_ns": null,
+          "cost_scope": "Projection union overlaps other kernels under PDL; CPU API/copy sums are not additive wall time. Grouped-expert packing/scatter is not implemented."
+        }
+      },
+      {
+        "start_step": 2048,
+        "steps": 8,
+        "active_mask": 15,
+        "visits": 384,
+        "expert_occupancy_histogram": [
+          40547,
+          5936,
+          1850,
+          624,
+          195
+        ],
+        "per_visit_histograms": [
+          [
+            803,
+            187,
+            33,
+            1,
+            0
+          ],
+          [
+            807,
+            181,
+            34,
+            1,
+            1
+          ],
+          [
+            809,
+            180,
+            29,
+            6,
+            0
+          ],
+          [
+            819,
+            162,
+            35,
+            8,
+            0
+          ],
+          [
+            821,
+            154,
+            46,
+            2,
+            1
+          ],
+          [
+            812,
+            169,
+            42,
+            1,
+            0
+          ],
+          [
+            843,
+            122,
+            43,
+            16,
+            0
+          ],
+          [
+            847,
+            121,
+            37,
+            15,
+            4
+          ],
+          [
+            873,
+            85,
+            36,
+            21,
+            9
+          ],
+          [
+            861,
+            95,
+            47,
+            17,
+            4
+          ],
+          [
+            865,
+            90,
+            45,
+            20,
+            4
+          ],
+          [
+            851,
+            113,
+            41,
+            15,
+            4
+          ],
+          [
+            864,
+            95,
+            41,
+            17,
+            7
+          ],
+          [
+            866,
+            94,
+            35,
+            24,
+            5
+          ],
+          [
+            856,
+            107,
+            39,
+            17,
+            5
+          ],
+          [
+            853,
+            110,
+            41,
+            16,
+            4
+          ],
+          [
+            855,
+            113,
+            36,
+            9,
+            11
+          ],
+          [
+            898,
+            60,
+            29,
+            10,
+            27
+          ],
+          [
+            846,
+            117,
+            48,
+            9,
+            4
+          ],
+          [
+            838,
+            133,
+            39,
+            11,
+            3
+          ],
+          [
+            853,
+            109,
+            39,
+            23,
+            0
+          ],
+          [
+            852,
+            111,
+            42,
+            15,
+            4
+          ],
+          [
+            843,
+            120,
+            50,
+            8,
+            3
+          ],
+          [
+            845,
+            120,
+            44,
+            12,
+            3
+          ],
+          [
+            843,
+            123,
+            45,
+            9,
+            4
+          ],
+          [
+            848,
+            117,
+            40,
+            17,
+            2
+          ],
+          [
+            849,
+            113,
+            46,
+            13,
+            3
+          ],
+          [
+            837,
+            137,
+            36,
+            9,
+            5
+          ],
+          [
+            852,
+            112,
+            41,
+            14,
+            5
+          ],
+          [
+            891,
+            69,
+            29,
+            11,
+            24
+          ],
+          [
+            841,
+            128,
+            38,
+            16,
+            1
+          ],
+          [
+            829,
+            154,
+            24,
+            14,
+            3
+          ],
+          [
+            843,
+            123,
+            42,
+            15,
+            1
+          ],
+          [
+            838,
+            133,
+            37,
+            15,
+            1
+          ],
+          [
+            850,
+            113,
+            44,
+            13,
+            4
+          ],
+          [
+            836,
+            138,
+            34,
+            14,
+            2
+          ],
+          [
+            838,
+            133,
+            37,
+            15,
+            1
+          ],
+          [
+            839,
+            131,
+            40,
+            11,
+            3
+          ],
+          [
+            837,
+            134,
+            39,
+            12,
+            2
+          ],
+          [
+            848,
+            119,
+            36,
+            19,
+            2
+          ],
+          [
+            834,
+            132,
+            50,
+            8,
+            0
+          ],
+          [
+            832,
+            143,
+            35,
+            13,
+            1
+          ],
+          [
+            859,
+            107,
+            33,
+            17,
+            8
+          ],
+          [
+            848,
+            122,
+            31,
+            20,
+            3
+          ],
+          [
+            850,
+            119,
+            33,
+            17,
+            5
+          ],
+          [
+            861,
+            105,
+            31,
+            19,
+            8
+          ],
+          [
+            839,
+            132,
+            39,
+            10,
+            4
+          ],
+          [
+            825,
+            151,
+            39,
+            9,
+            0
+          ]
+        ],
+        "selections": 12288,
+        "distinct_expert_visits": 8605,
+        "redundant_selections": 3683,
+        "selection_redundancy_percent": 29.972330729166668,
+        "selected_expert_occupancy_percent": {
+          "1": 68.98314933178385,
+          "2": 21.499128413712956,
+          "3": 7.251597908192911,
+          "4": 2.266124346310285
+        },
+        "timing": {
+          "capture": "capture.3.sqlite",
+          "kernels": 15504,
+          "sum_kernel_ns": 136551683,
+          "kernel_union_ns": 103496828,
+          "kernel_window_ns": 104587700,
+          "overlap_ns": 33054855,
+          "family_share_percent": {
+            "MoE up": 21.403091750981933,
+            "Stateful post/norm": 19.795529726279536,
+            "Attention": 18.478059329374943,
+            "MoE down": 13.040109509305719,
+            "Other": 9.283342190663443,
+            "KV/sconv": 6.430513199899558,
+            "Controllers": 4.433420275017775,
+            "QKV/RG dense": 3.2115634927765777,
+            "Other dense": 2.4815637021478527,
+            "LM head": 1.4428068235526617
+          },
+          "top_kernels": [
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_moe_up_tc_kernel<(int)0>(const __half *, const int *, const unsigned char *, const unsigned char *, const float *, int, __half *)",
+              "ns": 29226282
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_moe_down_tc_kernel<(int)0>(const __half *, const int *, const float *, const unsigned char *, const unsigned char *, const float *, int, float *)",
+              "ns": 17806489
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_local_tail_attn_tc_kernel<(int)0, (int)1>(const float *, const __nv_bfloat16 *, const void *, const void *, const __half *, const __half *, int, int, const int *, float *)",
+              "ns": 14923765
+            },
+            {
+              "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_mlp_post_next_depth_norm_kernel(const float *, bool, const __nv_bfloat16 *, float *, const float *, float *, float *, float *, float *, const float *, int, const float *, ifn_cuda::<unnamed>::ifn_cuda_bf16_ptr3, ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, ifn_cuda::<unnamed>::ifn_cuda_half_ptr3, const int *, const float *, const float *, const float *, const float *, const float *, const ifn_cuda::ifn_cuda_loop_cd_config *)",
+              "ns": 13758187
+            },
+            {
+              "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_attn_post_mlp_in_kernel(const float *, const __nv_bfloat16 *, float *, const float *, const float *, float *, int, bool, float *, const float *, const __nv_bfloat16 *, float *, __half *, const int *, const float *, const float *, const float *)",
+              "ns": 13049294
+            },
+            {
+              "name": "ifn_cuda::<unnamed>::ifn_cuda_attn_merge_sink_gate_kernel(const float *, const float *, float *, __half *, int, const int *)",
+              "ns": 7389358
+            },
+            {
+              "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_controller_nvfp4_kernel(ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, const float *, const float *, ifn_cuda::<unnamed>::ifn_cuda_ptr3, ifn_cuda::<unnamed>::ifn_cuda_ctrl_nvfp4_ptr3, ifn_cuda::<unnamed>::ifn_cuda_bf16_ptr3, ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, ifn_cuda::<unnamed>::ifn_cuda_half_ptr3)",
+              "ns": 6053910
+            },
+            {
+              "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_local_sconv_prep_store_kernel(float *, const float *, const float *, const __nv_bfloat16 *, const __nv_bfloat16 *, float *, float *, const __nv_bfloat16 *, const __nv_bfloat16 *, __nv_bfloat16 *, __nv_bfloat16 *, int, const int *)",
+              "ns": 5829833
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_route_select_and_group_kernel<(int)1>(const float *, const float *, int *, float *, ifn_cuda::ifn_cuda_expert_groups *, unsigned int)",
+              "ns": 5626662
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_qkvrg_fused_nvfp4_mma_kernel<(int)4>(const unsigned char *, const unsigned char *, float, const unsigned char *, const unsigned char *, float, const unsigned char *, const unsigned char *, float, const __half *, const __half *, const __half *, float *, float *, float *, unsigned int)",
+              "ns": 4385444
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_route_logits_nvfp4_parallel_kernel<(int)1>(const __half *, const unsigned char *, const unsigned char *, float, float *, float *, unsigned int)",
+              "ns": 3422632
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_linear_nvfp4_mma_kernel<(int)4, (bool)0, (int)3072, (int)8>(const unsigned char *, const unsigned char *, float, const __half *, float *, int, unsigned int)",
+              "ns": 3388617
+            }
+          ],
+          "runtime_api_calls": 18120,
+          "sum_runtime_api_ns": 101928495,
+          "moe_projection_union_ns": 42071009,
+          "moe_projection_union_wall_percent": 40.22558006343002,
+          "moe_projection_exclusive_ns": 38184440,
+          "moe_projection_sum_ns": 47032771,
+          "moe_projection_kernels": 3072,
+          "router_union_ns": 7488910,
+          "router_sum_ns": 9049294,
+          "router_kernels": 3072,
+          "copies_by_kind": {
+            "Host-to-Device": {
+              "calls": 64,
+              "bytes": 256,
+              "sum_ns": 25536
+            },
+            "Device-to-Device": {
+              "calls": 96,
+              "bytes": 884736,
+              "sum_ns": 90651
+            },
+            "Device-to-Host": {
+              "calls": 8,
+              "bytes": 128,
+              "sum_ns": 4800
+            }
+          },
+          "cpu_api_groups": {
+            "other": {
+              "calls": 2440,
+              "sum_ns": 720757,
+              "union_ns": 720757
+            },
+            "copy": {
+              "calls": 168,
+              "sum_ns": 57459810,
+              "union_ns": 57459810
+            },
+            "launch": {
+              "calls": 15504,
+              "sum_ns": 43739246,
+              "union_ns": 43739246
+            },
+            "synchronization": {
+              "calls": 8,
+              "sum_ns": 8682,
+              "union_ns": 8682
+            }
+          },
+          "candidate_expert_packing_scatter_ns": null,
+          "cost_scope": "Projection union overlaps other kernels under PDL; CPU API/copy sums are not additive wall time. Grouped-expert packing/scatter is not implemented."
+        }
+      },
+      {
+        "start_step": 4096,
+        "steps": 8,
+        "active_mask": 2,
+        "visits": 384,
+        "expert_occupancy_histogram": [
+          46080,
+          3072,
+          0,
+          0,
+          0
+        ],
+        "per_visit_histograms": [
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ],
+          [
+            960,
+            64,
+            0,
+            0,
+            0
+          ]
+        ],
+        "selections": 3072,
+        "distinct_expert_visits": 3072,
+        "redundant_selections": 0,
+        "selection_redundancy_percent": 0.0,
+        "selected_expert_occupancy_percent": {
+          "1": 100.0,
+          "2": 0.0,
+          "3": 0.0,
+          "4": 0.0
+        },
+        "timing": {
+          "capture": "capture.4.sqlite",
+          "kernels": 4752,
+          "sum_kernel_ns": 47853016,
+          "kernel_union_ns": 37119951,
+          "kernel_window_ns": 37620161,
+          "overlap_ns": 10733065,
+          "family_share_percent": {
+            "MoE up": 16.003363298982034,
+            "Attention": 14.474943439301715,
+            "Stateful post/norm": 12.808764237556103,
+            "Controllers": 12.677650244657515,
+            "QKV/RG dense": 9.558680690053057,
+            "MoE down": 9.548445180550376,
+            "Other": 9.074792694362253,
+            "Other dense": 7.050525300223501,
+            "KV/sconv": 4.637005533778686,
+            "LM head": 4.165829380534761
+          },
+          "top_kernels": [
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_moe_up_tc_kernel<(int)0>(const __half *, const int *, const unsigned char *, const unsigned char *, const float *, int, __half *)",
+              "ns": 7658092
+            },
+            {
+              "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_controller_nvfp4_kernel(ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, const float *, const float *, ifn_cuda::<unnamed>::ifn_cuda_ptr3, ifn_cuda::<unnamed>::ifn_cuda_ctrl_nvfp4_ptr3, ifn_cuda::<unnamed>::ifn_cuda_bf16_ptr3, ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, ifn_cuda::<unnamed>::ifn_cuda_half_ptr3)",
+              "ns": 6066638
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_qkvrg_fused_nvfp4_mma_kernel<(int)4>(const unsigned char *, const unsigned char *, float, const unsigned char *, const unsigned char *, float, const unsigned char *, const unsigned char *, float, const __half *, const __half *, const __half *, float *, float *, float *, unsigned int)",
+              "ns": 4574117
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_moe_down_tc_kernel<(int)0>(const __half *, const int *, const float *, const unsigned char *, const unsigned char *, const float *, int, float *)",
+              "ns": 4569219
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_local_tail_attn_tc_kernel<(int)0, (int)1>(const float *, const __nv_bfloat16 *, const void *, const void *, const __half *, const __half *, int, int, const int *, float *)",
+              "ns": 3871425
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_linear_nvfp4_mma_kernel<(int)4, (bool)0, (int)3072, (int)8>(const unsigned char *, const unsigned char *, float, const __half *, float *, int, unsigned int)",
+              "ns": 3373889
+            },
+            {
+              "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_mlp_post_next_depth_norm_kernel(const float *, bool, const __nv_bfloat16 *, float *, const float *, float *, float *, float *, float *, const float *, int, const float *, ifn_cuda::<unnamed>::ifn_cuda_bf16_ptr3, ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, ifn_cuda::<unnamed>::ifn_cuda_half_ptr3, const int *, const float *, const float *, const float *, const float *, const float *, const ifn_cuda::ifn_cuda_loop_cd_config *)",
+              "ns": 3126340
+            },
+            {
+              "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_attn_post_mlp_in_kernel(const float *, const __nv_bfloat16 *, float *, const float *, const float *, float *, int, bool, float *, const float *, const __nv_bfloat16 *, float *, __half *, const int *, const float *, const float *, const float *)",
+              "ns": 2964832
+            },
+            {
+              "name": "ifn_cuda::<unnamed>::ifn_cuda_attn_merge_sink_gate_kernel(const float *, const float *, float *, __half *, int, const int *)",
+              "ns": 2294465
+            },
+            {
+              "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_local_sconv_prep_store_kernel(float *, const float *, const float *, const __nv_bfloat16 *, const __nv_bfloat16 *, float *, float *, const __nv_bfloat16 *, const __nv_bfloat16 *, __nv_bfloat16 *, __nv_bfloat16 *, int, const int *)",
+              "ns": 1744738
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_route_logits_nvfp4_parallel_kernel<(int)1>(const __half *, const unsigned char *, const unsigned char *, float, float *, float *, unsigned int)",
+              "ns": 1514048
+            },
+            {
+              "name": "void ifn_cuda::<unnamed>::ifn_cuda_route_select_and_group_kernel<(int)1>(const float *, const float *, int *, float *, ifn_cuda::ifn_cuda_expert_groups *, unsigned int)",
+              "ns": 1425761
+            }
+          ],
+          "runtime_api_calls": 5712,
+          "sum_runtime_api_ns": 37203621,
+          "moe_projection_union_ns": 10996589,
+          "moe_projection_union_wall_percent": 29.23057399993583,
+          "moe_projection_exclusive_ns": 10007372,
+          "moe_projection_sum_ns": 12227311,
+          "moe_projection_kernels": 768,
+          "router_union_ns": 2552225,
+          "router_sum_ns": 2939809,
+          "router_kernels": 768,
+          "copies_by_kind": {
+            "Host-to-Device": {
+              "calls": 16,
+              "bytes": 64,
+              "sum_ns": 5344
+            },
+            "Device-to-Device": {
+              "calls": 24,
+              "bytes": 221184,
+              "sum_ns": 25947
+            },
+            "Device-to-Host": {
+              "calls": 8,
+              "bytes": 128,
+              "sum_ns": 4768
+            }
+          },
+          "cpu_api_groups": {
+            "other": {
+              "calls": 904,
+              "sum_ns": 663888,
+              "union_ns": 663888
+            },
+            "copy": {
+              "calls": 48,
+              "sum_ns": 26569952,
+              "union_ns": 26569952
+            },
+            "launch": {
+              "calls": 4752,
+              "sum_ns": 9954729,
+              "union_ns": 9954729
+            },
+            "synchronization": {
+              "calls": 8,
+              "sum_ns": 15052,
+              "union_ns": 15052
+            }
+          },
+          "candidate_expert_packing_scatter_ns": null,
+          "cost_scope": "Projection union overlaps other kernels under PDL; CPU API/copy sums are not additive wall time. Grouped-expert packing/scatter is not implemented."
+        }
+      }
+    ],
+    "frozen_token_sequences_match": true,
+    "frozen_baseline_raw_sha256": "2e8d9569f7734fcac7ca98c78f134c588e4195bebf501b27afd84ed96dd2d019",
+    "scope": "One bounded instrumented capture per window, frozen synthetic long-output corpus. Not a throughput or grouped-expert promotion."
+  },
+  "external_artifact_root": "/Users/mark/artalis.io/data/ifn-batch-design-2026-12-03/moe-profile",
+  "frozen_baselines": {
+    "batch-queue-2": "7c5405de646e374a04ab4e5e527f97109cc9bf849e59dd9cada4ee4b215ea0a1",
+    "batch-queue-4": "e703d766d1116a8c4b6b7ef7c869a0fcb5b41ef746bbaf3ea04ec4a3dfaa3f71",
+    "batch-long-2": "f791d6076913c3d621adda5760cfb275e1212858ffcd5a182fedddca569628f4",
+    "batch-long-4": "7dd1d450e2332c5a3453fccfc954b573a9251626e628f640eefc22707d1b233f"
+  },
+  "final_rebuild_proof": {
+    "timing": "bfd2d12722a886c11e300f8470f1c1622b2e9875a983894b311fbbf1c48353a1",
+    "routing": "f25b2504fd30dd0bb9698fb3d04a05b38ed9131f0ddf05831804488bda95f987"
+  },
+  "runs": {
+    "timing": {
+      "manifest": {
+        "mode": "timing",
+        "binary_sha256": "bfd2d12722a886c11e300f8470f1c1622b2e9875a983894b311fbbf1c48353a1",
+        "source_sha256": {
+          "test/batch2_native.c": "a570a7b9da90bf1fe1dbd4c37ed4ce5c5d4f085a0e234b5bbea5b1c8cab2c9f6",
+          "test/moe_observer.h": "95319084107256241d21d3fe5a6f048f6a3baadc81b6fc8fe288e0901335b2b0",
+          "test/batch2_activation.h": "3ea571d5d6224ecd7ba8690374a62c13ba6f2862d7dcc2377d66bc352bcdf42d",
+          "test/batch2_tasks.h": "bfaac4de52e4fbd29c078de77e0fc79dc08c8ada7f0c5c3d5dd0c9ffd9acc52c",
+          "src/engine/engine_forward_phases.h": "1344636015f665bf6f5796f99915f45b06ad15d653d37fb203f24dca7508c31b",
+          "cuda/kernels_gemv.cu": "9ec66121ee758117c0941e1ec483c1689ace634ab4b461f569ac8b1edd6b97d1",
+          "cuda/kernels_inkling.cu": "ed05694bcb3f6a7060038843af5e51b93a1715abf7750710baa1fb37219a1e7c",
+          "tools/run_moe_profile.py": "53e04ec6afdd01310671ac84ce064a23f2aaa7d3ae9930be41a3f791f641a582",
+          "tools/analyze_moe_profile.py": "aba16cad99a9c35902dc5b65edc5606928d508945779371a7c15050bc81809b0"
+        },
+        "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+        "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+        "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+        "baseline_manifest_sha256": "038fae2248c86f6e040041c6f3fbb09c7bbb89e693b4a28e730904d04416d8e3",
+        "baseline_path": "/data/scratch/ifn-mma-long-width4-20261203-01",
+        "frozen_binary_sha256": "7dd1d450e2332c5a3453fccfc954b573a9251626e628f640eefc22707d1b233f",
+        "windows": [
+          16,
+          1024,
+          2048,
+          4096
+        ],
+        "steps_per_window": 8,
+        "prompt_sha256": {
+          "json": "dd04e0d619dced56637c3f83a2d3ea40f36f87732693c135b784c82eb0494dc6",
+          "copy": "d03d39e0c6f4895a05ba6130d4b79a09e6768e767ed3f24b1ed70c1ce4089045",
+          "code": "0487857b939d7598d3a5318812a7fdd0dfc24e0efadd9dc2afc7fce89248ff6a",
+          "extraction": "7650401fbc0fb27e4146dcc74a2c3c1d7f8e44c9708e5912a5c31fc9affd6d02"
+        },
+        "started_at": 1796322931.7617626
+      },
+      "report": {
+        "exit_code": 0,
+        "seconds": 265.5895644099801,
+        "owner_pids": [
+          3417942,
+          3417950,
+          3417951,
+          3417952,
+          3417967,
+          3417968,
+          3417969
+        ],
+        "resident_pids": [
+          2985662,
+          2986011
+        ],
+        "foreign_activity": [],
+        "own_activity_seen": true,
+        "max_poll_gap_seconds": 0.15434323798399419,
+        "errors": [],
+        "process_snapshot_unchanged": true,
+        "monitor_valid": true,
+        "frozen_output_sha256": {
+          "legacy-0-0.txt": "636e142ec0dc5ef343fcd3237495811f5ef2b190c8b5e57c67a3c0744427fd17",
+          "legacy-0-1.txt": "d273d995cd627aea1857a67d91fd9dcb4dafef3d54281dfa3b997a82cd9b5ba0",
+          "legacy-0-2.txt": "8b9aa90766e6cd623c27aa42fb71fd7cf9cbe5f4bb8bd826963bb6ba81361c4e",
+          "legacy-0-3.txt": "90d8a65e0740c41cda10467d5ba7b46c957fb91246f10df6fad57a57b522602c",
+          "mma-0-0.txt": "ce4c1a1c67191de0831cd6eeee781e354abe7e1b2a95507a9cd3927c379a11ce",
+          "mma-0-1.txt": "ec897a2320ef79d53fe1ea25436c5a26c050be6a35fd609ca605da91a08b39b0",
+          "mma-0-2.txt": "e6418dd15b772b40274872a02bbdc85e1198ec4829f5977db88816f8d9aa0901",
+          "mma-0-3.txt": "90d8a65e0740c41cda10467d5ba7b46c957fb91246f10df6fad57a57b522602c"
+        },
+        "frozen_outputs_match": true,
+        "source_unchanged": true,
+        "raw_sha256": "5a96b1eb8bee53481f274fe8bf45c32ddd57f3c72c14bde2cb7ff010cda374bb"
+      },
+      "raw_sha256": {
+        "run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "process-samples.json": "d249c92a2f049188071d7304d3bc841b7564b00bf376019dfd251386bd06ceab",
+        "capture.4.nsys-rep": "59037e69f666bf15816b40d05c56f48ea1372fedb657462a297e355bb5ea565e",
+        "capture.2.sqlite": "92d66f76aec95694c50d34ba3f5eb5d608cfc620cdf1e89af0a185b51c104745",
+        "capture.2.nsys-rep": "a8954a46bc20ab1a0c03450db28febd6be59739d812e59e94a6beb2c8fc2b990",
+        "capture.3.nsys-rep": "dc64db9ac8b447a5e6e0ccd6774f7a6d9971069970ea617d9e44035df9f76769",
+        "capture.4.sqlite": "4c1c9cf12c2dceb4d8f6d1c1d7b54eb168bbeadbc7d8ac5df578833e8fb08d76",
+        "capture.1.sqlite": "2661e205702b6cbc390f7d3b53b29094d31ccf8cd8b939b6b343263987789454",
+        "telemetry.json": "85cd01860cf76ef69acbe606ee4c62356e471bc3b7ab3712c1f5b8395efa314e",
+        "capture.3.sqlite": "d9a65aef4ae5d487bffb4d31390a2b108b012749beb3e1d27d7b6d19e0282cb5",
+        "capture.1.nsys-rep": "c2578127d87d4a723cae752b139a0588c00a3f8bcb7a64d1989582d23fb1ce68",
+        "run.jsonl": "5a96b1eb8bee53481f274fe8bf45c32ddd57f3c72c14bde2cb7ff010cda374bb"
+      }
+    },
+    "routing": {
+      "manifest": {
+        "mode": "routing",
+        "binary_sha256": "f25b2504fd30dd0bb9698fb3d04a05b38ed9131f0ddf05831804488bda95f987",
+        "source_sha256": {
+          "test/batch2_native.c": "a570a7b9da90bf1fe1dbd4c37ed4ce5c5d4f085a0e234b5bbea5b1c8cab2c9f6",
+          "test/moe_observer.h": "95319084107256241d21d3fe5a6f048f6a3baadc81b6fc8fe288e0901335b2b0",
+          "test/batch2_activation.h": "3ea571d5d6224ecd7ba8690374a62c13ba6f2862d7dcc2377d66bc352bcdf42d",
+          "test/batch2_tasks.h": "bfaac4de52e4fbd29c078de77e0fc79dc08c8ada7f0c5c3d5dd0c9ffd9acc52c",
+          "src/engine/engine_forward_phases.h": "1344636015f665bf6f5796f99915f45b06ad15d653d37fb203f24dca7508c31b",
+          "cuda/kernels_gemv.cu": "9ec66121ee758117c0941e1ec483c1689ace634ab4b461f569ac8b1edd6b97d1",
+          "cuda/kernels_inkling.cu": "ed05694bcb3f6a7060038843af5e51b93a1715abf7750710baa1fb37219a1e7c",
+          "tools/run_moe_profile.py": "53e04ec6afdd01310671ac84ce064a23f2aaa7d3ae9930be41a3f791f641a582",
+          "tools/analyze_moe_profile.py": "87e10a1d98ee68a61e75b06f7526790e69f006f30f2e3e81215b3a0b71d901ae"
+        },
+        "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+        "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+        "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+        "baseline_manifest_sha256": "038fae2248c86f6e040041c6f3fbb09c7bbb89e693b4a28e730904d04416d8e3",
+        "baseline_path": "/data/scratch/ifn-mma-long-width4-20261203-01",
+        "frozen_binary_sha256": "7dd1d450e2332c5a3453fccfc954b573a9251626e628f640eefc22707d1b233f",
+        "windows": [
+          16,
+          1024,
+          2048,
+          4096
+        ],
+        "steps_per_window": 8,
+        "prompt_sha256": {
+          "json": "dd04e0d619dced56637c3f83a2d3ea40f36f87732693c135b784c82eb0494dc6",
+          "copy": "d03d39e0c6f4895a05ba6130d4b79a09e6768e767ed3f24b1ed70c1ce4089045",
+          "code": "0487857b939d7598d3a5318812a7fdd0dfc24e0efadd9dc2afc7fce89248ff6a",
+          "extraction": "7650401fbc0fb27e4146dcc74a2c3c1d7f8e44c9708e5912a5c31fc9affd6d02"
+        },
+        "started_at": 1796323260.4429522
+      },
+      "report": {
+        "exit_code": 0,
+        "seconds": 258.1524973370251,
+        "owner_pids": [
+          3460824
+        ],
+        "resident_pids": [
+          2985662,
+          2986011
+        ],
+        "foreign_activity": [],
+        "own_activity_seen": true,
+        "max_poll_gap_seconds": 0.11209049198077992,
+        "errors": [],
+        "process_snapshot_unchanged": true,
+        "monitor_valid": true,
+        "frozen_output_sha256": {
+          "legacy-0-0.txt": "636e142ec0dc5ef343fcd3237495811f5ef2b190c8b5e57c67a3c0744427fd17",
+          "legacy-0-1.txt": "d273d995cd627aea1857a67d91fd9dcb4dafef3d54281dfa3b997a82cd9b5ba0",
+          "legacy-0-2.txt": "8b9aa90766e6cd623c27aa42fb71fd7cf9cbe5f4bb8bd826963bb6ba81361c4e",
+          "legacy-0-3.txt": "90d8a65e0740c41cda10467d5ba7b46c957fb91246f10df6fad57a57b522602c",
+          "mma-0-0.txt": "ce4c1a1c67191de0831cd6eeee781e354abe7e1b2a95507a9cd3927c379a11ce",
+          "mma-0-1.txt": "ec897a2320ef79d53fe1ea25436c5a26c050be6a35fd609ca605da91a08b39b0",
+          "mma-0-2.txt": "e6418dd15b772b40274872a02bbdc85e1198ec4829f5977db88816f8d9aa0901",
+          "mma-0-3.txt": "90d8a65e0740c41cda10467d5ba7b46c957fb91246f10df6fad57a57b522602c"
+        },
+        "frozen_outputs_match": true,
+        "source_unchanged": true,
+        "raw_sha256": "36e6ad20f8110498c1a5af8565b0732a7fe88ef390d86346010259629404e464"
+      },
+      "raw_sha256": {
+        "run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "process-samples.json": "fedb26edd7e02bd7c5ff3734f9be8d4c86f9b95ea1d985427250b37fdebcd1b5",
+        "telemetry.json": "4eacb5400ee0d578073341d5bc37f88dfb765f9c48c56da1db94726e1a9bf225",
+        "run.jsonl": "36e6ad20f8110498c1a5af8565b0732a7fe88ef390d86346010259629404e464"
+      }
+    }
+  },
+  "analysis_source_sha256": {
+    "tools/analyze_moe_profile.py": "aef3292074fd67fbaa2b5e35fb900023a3a92964ed0f776524ac7b0cef3c7df9",
+    "test/moe_observer.h": "f2b33beea176083dcfeb7f275fcb66608649164c60d883d1dec1b2b9d71a5f36",
+    "tools/run_moe_profile.py": "53e04ec6afdd01310671ac84ce064a23f2aaa7d3ae9930be41a3f791f641a582"
+  },
+  "device_after": {
+    "gpu0_memory_used_mib": 55295,
+    "gpu1_memory_used_mib": 55299,
+    "gpu0_utilization_percent": 0,
+    "gpu1_utilization_percent": 0,
+    "resident_pids": [
+      2985662,
+      2986011
+    ]
+  }
+}

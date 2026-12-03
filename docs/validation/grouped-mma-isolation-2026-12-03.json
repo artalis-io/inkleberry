@@ -1,0 +1,73 @@
+{
+  "format_version": 1,
+  "runner": {
+    "mode": "mma-profile",
+    "expected_group_level": 3,
+    "passed": true,
+    "binary_sha256": "cb64379d92046afac854d5e691790eff916f82a4d55e088f7a253d37751ef269",
+    "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+    "execution_scope": "shared_correctness_only",
+    "admitted_peer_pids": [
+      2985662,
+      2986011
+    ],
+    "free_mib_before": 42015,
+    "throughput_qualification_eligible": false,
+    "source_sha256": {
+      "src/engine/engine_forward_phases.h": "1344636015f665bf6f5796f99915f45b06ad15d653d37fb203f24dca7508c31b",
+      "test/batch2_native.c": "452ae424c06b35eef1649f39874dcbf660ebdd73a427707207f6ab587bdc2055",
+      "test/batch2_activation.h": "409872e0fb8da400579bfdbbc45c07e4b62bb97ba4db134cd3f8b1515e8d8553",
+      "test/batch2_diagnostics.h": "39c4eb3d2a6c243345ce273a8b69d575eec732045121530f24933f843c7a32df"
+    },
+    "exit_code": 0,
+    "elapsed_seconds": 55.08494512701873,
+    "configuration_valid": true,
+    "raw_sha256": "93b3789658aef0d29553539a9f77ad40cf8f5e5445d33b7e3dbd50d14bc2226b"
+  },
+  "summary": {
+    "format_version": 1,
+    "passed": true,
+    "profile": "grouped-mma-v1-experimental",
+    "scope": "Fixed-width B2 profile-local isolation only; NOT numerical/task/performance promotion",
+    "pair_trials": 51,
+    "solo_baselines": 6,
+    "legacy_replays": 6,
+    "promotion_ready": false,
+    "pending": [
+      "later teacher-forced reference frontiers",
+      "independent held-out tasks",
+      "matched combined-path >10% throughput",
+      "wider-width qualification"
+    ],
+    "execution_scope": "shared_correctness_only",
+    "throughput_qualification_eligible": false
+  },
+  "observed_mid_run_memory_mib": {
+    "gpu0_used": 73452,
+    "gpu0_free": 23858,
+    "gpu1_used": 55299,
+    "gpu1_free": 42003,
+    "note": "One observed sample, not a sampled peak-memory guarantee"
+  },
+  "device_after": [
+    "0, 55295 MiB, 42015 MiB, 0 %",
+    "1, 55299 MiB, 42003 MiB, 0 %",
+    "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05, 2985662, VLLM::Worker_TP0",
+    "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05, 2986011, VLLM::Worker_TP1",
+    "GPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a, 2985662, VLLM::Worker_TP0",
+    "GPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a, 2986011, VLLM::Worker_TP1"
+  ],
+  "files_sha256": {
+    "run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "summary.json": "5cf776f7e2249aa1e4002c28b39e3af5290690261553e0c35a2acaf4b244abb2",
+    "device-after.txt": "17a84a2fe7426e63d8887fcaf43892e724922a8379a1da7f9a28719f4d613fdf",
+    "run.jsonl": "93b3789658aef0d29553539a9f77ad40cf8f5e5445d33b7e3dbd50d14bc2226b",
+    "run-report.json": "0150ef880e25241219f1cc07ae35834c52a13a3aa2f64a05904cbb9b138323f7",
+    "build.log": "769434f5a20473eb5abc9e4b43e645a84901d03905c80c9ca43e94829fd53000"
+  },
+  "tool_source_sha256": {
+    "tools/run_batch2.py": "8ba7c910cb557dd56c0012abc1073f82386024f67865c972421ffa3344981aca",
+    "tools/qualify_batch2.py": "32d3c79a3261cbcf06205e2cd40792f1a2aadb15dc28c6e5041ef5719b6d9868",
+    "test/batch2_runner.py": "fb0f2057c2a56f90c698daa44dcf876692176cc477c08cbcff70cd14b7279a58"
+  }
+}

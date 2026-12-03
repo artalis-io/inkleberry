@@ -402,6 +402,13 @@ batch2-state-check: $(BUILD_DIR)/batch2-state$(EXE) $(BUILD_DIR)/batch2-native.o
 	$(PYTHON) test/batch2_report.py
 	$(PYTHON) test/batch2_runner.py
 	$(PYTHON) test/batch2_projection_reference.py
+	$(PYTHON) test/batch2_mma_profile.py
+	$(PYTHON) test/batch2_tasks.py
+	$(PYTHON) test/mma_throughput.py
+	$(PYTHON) test/batch_widths.py
+	$(PYTHON) test/mma_long.py
+	$(PYTHON) test/moe_profile.py
+	$(PYTHON) test/grouped_moe.py
 	$(PYTHON) test/batch2_profile.py
 	$(PYTHON) test/forward_phases.py
 check: batch2-state-check
@@ -439,3 +446,92 @@ $(BUILD_DIR)/batch2-exact-kernels.o: test/batch2_exact_dense.cu cuda/kernels_gem
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) -Isrc -c $< -o $@
 $(BUILD_DIR)/batch2-exact-native$(EXE): $(BUILD_DIR)/batch2-exact-native.o $(BUILD_DIR)/batch2-exact-kernels.o $(GPU_STATIC) $(HOST_STATIC)
 	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+
+# Long-budget task qualification only; production and 96-token benchmark unchanged.
+$(BUILD_DIR)/batch2-tasks.o: test/batch2_native.c test/batch2_tasks.h test/batch2_activation.h test/batch2_state.h test/batch2_diagnostics.h test/benchmark_prompts.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -DIFN_BATCH2_TASKS,$<,$@)
+$(BUILD_DIR)/batch2-tasks$(EXE): $(BUILD_DIR)/batch2-tasks.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+
+# Fixed-width research clients; same eight requests at B2/B4/B8, no runtime changes.
+define IFN_BATCH_QUEUE_RULE
+$(BUILD_DIR)/batch-queue-$(1).o: test/batch2_native.c test/batch2_activation.h test/batch2_token_clock.h test/batch2_state.h test/batch2_diagnostics.h test/benchmark_prompts.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$$(call ifn_compile,$$(CC),$$(CPPFLAGS) $$(CFLAGS) $$(WARNFLAGS) -DIFN_BATCH_LANES=$(1) -DIFN_BATCH_QUEUE,$$<,$$@)
+$(BUILD_DIR)/batch-queue-$(1)$(EXE): $(BUILD_DIR)/batch-queue-$(1).o $(GPU_STATIC) $(HOST_STATIC)
+	$$(call ifn_program,$$(CXX),,$$^,$$(CUDA_LIBS) $$(LDFLAGS),$$@)
+$(BUILD_DIR)/batch-state-$(1)$(EXE): test/batch2_state.c test/batch2_state.h test/batch2_activation.h $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_bind.o $(HOST_STATIC)
+	$$(call ifn_program,$$(CC),$$(CPPFLAGS) $$(CFLAGS) $$(WARNFLAGS) -DIFN_BATCH_LANES=$(1),test/batch2_state.c $$(BUILD_DIR)/engine_layout.o $$(BUILD_DIR)/engine_bind.o $$(HOST_STATIC),$$(LDFLAGS) $$(LDLIBS),$$@)
+endef
+$(foreach width,2 4 8,$(eval $(call IFN_BATCH_QUEUE_RULE,$(width))))
+.PHONY: batch-width-check
+batch-width-check: $(foreach width,2 4 8,$(BUILD_DIR)/batch-state-$(width)$(EXE) $(BUILD_DIR)/batch-queue-$(width).o)
+	$(foreach width,2 4 8,$(BUILD_DIR)/batch-state-$(width)$(EXE) &&) true
+check: batch-width-check
+
+$(BUILD_DIR)/batch2-tasks.o: test/batch2_token_clock.h
+
+# Long-output state/task research; separate binary, no serving policy changes.
+define IFN_BATCH_LONG_RULE
+$(BUILD_DIR)/batch-long-$(1).o: test/batch2_native.c test/batch2_tasks.h test/batch2_token_clock.h test/batch2_activation.h test/batch2_state.h test/batch2_diagnostics.h test/benchmark_prompts.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$$(call ifn_compile,$$(CC),$$(CPPFLAGS) $$(CFLAGS) $$(WARNFLAGS) -DIFN_BATCH_LANES=$(1) -DIFN_BATCH2_TASKS -DIFN_BATCH_LONG,$$<,$$@)
+$(BUILD_DIR)/batch-long-$(1)$(EXE): $(BUILD_DIR)/batch-long-$(1).o $(GPU_STATIC) $(HOST_STATIC)
+	$$(call ifn_program,$$(CXX),,$$^,$$(CUDA_LIBS) $$(LDFLAGS),$$@)
+endef
+$(foreach width,2 4,$(eval $(call IFN_BATCH_LONG_RULE,$(width))))
+check: $(BUILD_DIR)/batch-long-2.o $(BUILD_DIR)/batch-long-4.o
+
+# Optional toolkit-only observers of the frozen long-output B4 path.
+define IFN_MOE_OBSERVER_RULE
+$(BUILD_DIR)/moe-$(1).o: test/batch2_native.c test/moe_observer.h test/batch2_tasks.h test/batch2_activation.h test/batch2_token_clock.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$$(call ifn_compile,$$(CC),$$(CPPFLAGS) $$(CFLAGS) $$(WARNFLAGS) -I$$(CUDA_ROOT)/include -DIFN_BATCH_LANES=4 -DIFN_BATCH2_TASKS -DIFN_BATCH_LONG -DIFN_MOE_OBSERVER $(2),$$<,$$@)
+$(BUILD_DIR)/moe-$(1)$(EXE): $(BUILD_DIR)/moe-$(1).o $(3) $(GPU_STATIC) $(HOST_STATIC)
+	$$(call ifn_program,$$(CXX),,$$^,$$(CUDA_LIBS) $$(LDFLAGS),$$@)
+endef
+$(eval $(call IFN_MOE_OBSERVER_RULE,timing,,))
+$(eval $(call IFN_MOE_OBSERVER_RULE,routing,-DIFN_MOE_ROUTING -DIFN_TEST_NUMERICS,$(BUILD_DIR)/numerical-forward.o))
+
+# Existing-kernel MoE feasibility, kept separate from frozen benchmark targets.
+define IFN_MOE_GROUP_RULE
+$(BUILD_DIR)/moe-group-$(1).o: test/batch2_native.c test/moe_grouped.h test/batch2_activation.h test/batch2_token_clock.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$$(call ifn_compile,$$(CC),$$(CPPFLAGS) $$(CFLAGS) $$(WARNFLAGS) -DIFN_BATCH_LANES=$(1) -DIFN_BATCH_QUEUE -DIFN_BATCH_MOE -DIFN_BATCH_MOE_PROBE,$$<,$$@)
+$(BUILD_DIR)/moe-group-$(1)$(EXE): $(BUILD_DIR)/moe-group-$(1).o $(GPU_STATIC) $(HOST_STATIC)
+	$$(call ifn_program,$$(CXX),,$$^,$$(CUDA_LIBS) $$(LDFLAGS),$$@)
+endef
+$(foreach width,2 4,$(eval $(call IFN_MOE_GROUP_RULE,$(width))))
+check: $(BUILD_DIR)/moe-group-2.o $(BUILD_DIR)/moe-group-4.o
+
+# Matched old-MMA / grouped-expert / old-MMA timing, probes excluded.
+define IFN_MOE_BENCH_RULE
+$(BUILD_DIR)/moe-bench-$(1).o: test/batch2_native.c test/moe_grouped.h test/batch2_activation.h test/batch2_token_clock.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$$(call ifn_compile,$$(CC),$$(CPPFLAGS) $$(CFLAGS) $$(WARNFLAGS) -DIFN_BATCH_LANES=$(1) -DIFN_BATCH_QUEUE -DIFN_BATCH_MOE -DIFN_BATCH_MOE_BENCH,$$<,$$@)
+$(BUILD_DIR)/moe-bench-$(1)$(EXE): $(BUILD_DIR)/moe-bench-$(1).o $(GPU_STATIC) $(HOST_STATIC)
+	$$(call ifn_program,$$(CXX),,$$^,$$(CUDA_LIBS) $$(LDFLAGS),$$@)
+endef
+$(foreach width,2 4,$(eval $(call IFN_MOE_BENCH_RULE,$(width))))
+check: $(BUILD_DIR)/moe-bench-2.o $(BUILD_DIR)/moe-bench-4.o
+
+define IFN_MOE_LONG_RULE
+$(BUILD_DIR)/moe-long-$(1).o: test/batch2_native.c test/moe_grouped.h test/batch2_tasks.h test/batch2_activation.h test/batch2_token_clock.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$$(call ifn_compile,$$(CC),$$(CPPFLAGS) $$(CFLAGS) $$(WARNFLAGS) -DIFN_BATCH_LANES=$(1) -DIFN_BATCH2_TASKS -DIFN_BATCH_LONG -DIFN_BATCH_MOE -DIFN_BATCH_MOE_PROBE,$$<,$$@)
+$(BUILD_DIR)/moe-long-$(1)$(EXE): $(BUILD_DIR)/moe-long-$(1).o $(GPU_STATIC) $(HOST_STATIC)
+	$$(call ifn_program,$$(CXX),,$$^,$$(CUDA_LIBS) $$(LDFLAGS),$$@)
+endef
+$(foreach width,2 4,$(eval $(call IFN_MOE_LONG_RULE,$(width))))
+check: $(BUILD_DIR)/moe-long-2.o $(BUILD_DIR)/moe-long-4.o
+
+# Same bounded observer, now exercising existing grouped experts (no probes).
+$(eval $(call IFN_MOE_OBSERVER_RULE,group-timing,-DIFN_BATCH_MOE,))
+$(BUILD_DIR)/moe-group-timing.o: test/moe_grouped.h
+
+# Explicit precision control, separate from the qualified production configuration.
+$(BUILD_DIR)/reference-control.o: test/reference_control.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
+$(BUILD_DIR)/reference-control$(EXE): $(BUILD_DIR)/reference-control.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+check: $(BUILD_DIR)/reference-control.o
+
+.PHONY: independent-reference-check
+independent-reference-check:
+	$(PYTHON) test/reference_logits.py
+	$(PYTHON) test/reference_comparison.py
+check: independent-reference-check

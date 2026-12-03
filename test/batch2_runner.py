@@ -30,6 +30,16 @@ class ExperimentRunner(unittest.TestCase):
             with self.subTest(records=records), self.assertRaises(ValueError):
                 run_batch2.verify_mode(records, 4)
 
+    def test_shared_admission_cannot_qualify_performance(self):
+        snapshot = 'GPU-test, 100\nGPU-test, 101\nGPU-other, 999\n'
+        self.assertEqual(run_batch2.gpu_admission(snapshot, 'GPU-test', 'mma-profile', [100,101], 42000), [100,101])
+        for mode,pids,free in [('mma-profile',[],42000), ('grouped-all',[100,101],42000),
+                               ('mma-profile',[100],42000), ('mma-profile',[100,101],32000),
+                               ('mma-profile',[100,101],None)]:
+            with self.subTest(mode=mode,pids=pids,free=free), self.assertRaises(ValueError):
+                run_batch2.gpu_admission(snapshot,'GPU-test',mode,pids,free)
+        self.assertEqual(run_batch2.gpu_admission('', 'GPU-test', 'grouped-all'), [])
+
     def test_existing_evidence_is_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / 'out'; out.mkdir()
