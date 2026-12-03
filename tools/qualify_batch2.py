@@ -21,6 +21,10 @@ def positive(value):
     return type(value) is int and value > 0
 
 
+def variant(record):
+    return record.get("variant", record["grouped_head"])
+
+
 def distribution(values):
     return {"median": statistics.median(values), "min": min(values), "max": max(values)}
 
@@ -30,6 +34,7 @@ def analyze(records, run_report):
             "missing/failed process completion (including singleton replay and cleanup)")
     panels = []
     panel = None
+    group_levels = set()
     for record in records:
         require(isinstance(record, dict), "invalid record")
         kind = record.get("kind")
@@ -51,6 +56,12 @@ def analyze(records, run_report):
                 require(len(record.get("counts", [])) == 2 and all(positive(x) and x <= 96 for x in record["counts"]),
                         "invalid lane counts")
                 require(sum(record["counts"]) == record["decode_tokens"] + 2, "token accounting mismatch")
+                if "group_level" in record:
+                    level = record["group_level"]
+                    require(type(level) is int and 0 <= level <= 6, "invalid group level")
+                    require(variant(record) == 1 or level == 0, "grouped control")
+                    if variant(record) == 1:
+                        group_levels.add(level)
                 panel["pairs"].append(record)
             elif kind == "head_logits":
                 require(record.get("pass") is True and record.get("argmax_equal") is True, "failed head logits")
@@ -74,7 +85,7 @@ def analyze(records, run_report):
         gains, rates, wall_gains = [], [], []
         for rep in range(11):
             block = pairs[rep * 3:rep * 3 + 3]
-            require([r["grouped_head"] for r in block] == [0, 1, 0], "invalid control order")
+            require([variant(r) for r in block] == [0, 1, 0], "invalid control order")
             require(all(r["repetition"] == rep and r["reverse"] == rep % 2 and r["cancel_lane"] == -1
                         for r in block), "invalid repetition or lane order")
             require(all(r["counts"] == block[0]["counts"] for r in block), "unmatched workload")
@@ -83,7 +94,7 @@ def analyze(records, run_report):
                 gains.append(min(a["decode_ns"], c["decode_ns"]) / b["decode_ns"] - 1)
                 wall_gains.append(min(a["wall_ns"], c["wall_ns"]) / b["wall_ns"] - 1)
                 rates.append(b["decode_tokens"] * 1e9 / b["decode_ns"])
-        require([(r["grouped_head"], r["cancel_lane"], r["reverse"], r["repetition"])
+        require([(variant(r), r["cancel_lane"], r["reverse"], r["repetition"])
                  for r in pairs[-2:]] == [(1, 0, 0, 11), (1, 1, 1, 11)], "missing lane-mask probes")
         for r in pairs[-2:]:
             expected = list(pairs[0]["counts"])
@@ -101,8 +112,14 @@ def analyze(records, run_report):
                           "candidate_aggregate_decode_tokens_s": distribution(rates),
                           "head_gain": distribution(head_gains), "head_logits": panel["logits"],
                           "history_bytes_per_lane": pairs[0]["history_bytes_per_lane"]})
-    return {"format_version": 1, "passed": True,
-            "scope": "B2 private histories and grouped LM head only; not a serving or release qualification",
+    require(len(group_levels) <= 1, "mixed candidate group levels")
+    level = next(iter(group_levels), None)
+    modes = {0: "row-contiguous reference", 1: "QKV projections", 2: "dense projections",
+             3: "dense projections and controllers", 4: "controller launch coalescing",
+             5: "output projection", 6: "output projection and controllers"}
+    scope = modes[level] if level is not None else "private histories and grouped LM head"
+    return {"format_version": 1, "passed": True, "candidate_group_level": level,
+            "scope": "B2 " + scope + "; not a serving or release qualification",
             "panels": summaries}
 
 

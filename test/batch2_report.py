@@ -49,6 +49,33 @@ class BatchReceipt(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.analyze(source[:-1], {"exit_code": 0})
 
+    def test_explicit_variant_keeps_shared_head_constant(self):
+        rows = fixture()
+        for row in rows:
+            if row['kind'] == 'pair':
+                row['variant'] = row['grouped_head']
+                row['grouped_head'] = 1
+        self.assertTrue(module.analyze(rows, {'exit_code': 0})['passed'])
+        rows[1]['variant'] = 1
+        with self.assertRaises(ValueError):
+            module.analyze(rows, {'exit_code': 0})
+
+    def test_group_level_provenance(self):
+        rows = fixture()
+        for row in rows:
+            if row['kind'] == 'pair':
+                row['group_level'] = 4 if row['grouped_head'] else 0
+        result = module.analyze(rows, {'exit_code': 0})
+        self.assertEqual(result['candidate_group_level'], 4)
+        self.assertIn('controller launch coalescing', result['scope'])
+        rows[2]['group_level'] = 5
+        with self.assertRaises(ValueError):
+            module.analyze(rows, {'exit_code': 0})
+        rows[2]['group_level'] = 4
+        rows[1]['group_level'] = 4
+        with self.assertRaises(ValueError):
+            module.analyze(rows, {'exit_code': 0})
+
     def test_requires_successful_process_completion(self):
         for report in [{}, {'exit_code': 1}, {'exit_code': False}, None]:
             with self.subTest(report=report), self.assertRaises(ValueError):
