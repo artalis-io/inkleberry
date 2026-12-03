@@ -561,3 +561,9 @@ $(BUILD_DIR)/cohort-graph-long-$(1)$(EXE): $(BUILD_DIR)/cohort-graph-long-$(1).o
 endef
 $(foreach width,2 4,$(eval $(call IFN_COHORT_GRAPH_LONG_RULE,$(width))))
 check: $(BUILD_DIR)/cohort-graph-long-2.o $(BUILD_DIR)/cohort-graph-long-4.o
+
+.PHONY: cohort-graph-sanitize
+cohort-graph-sanitize: $(BUILD_DIR)/config
+	$(SAN_CC) -O1 -g -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all test/cohort_graph.c -o $(BUILD_DIR)/cohort-graph-sanitize$(EXE)
+	$(BUILD_DIR)/cohort-graph-sanitize$(EXE)
+sanitize: cohort-graph-sanitize

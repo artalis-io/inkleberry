@@ -5,6 +5,7 @@
 #define IFN_BATCH_LANES 4
 static int ifn_fail_begin, ifn_fail_body, ifn_fail_end, ifn_fail_launch, ifn_fail_sync,
     ifn_fail_free;
+static int ifn_null_exec;
 static unsigned ifn_begins, ifn_ends, ifn_launches, ifn_frees, ifn_bodies;
 
 static int ifn_cuda_graph_begin(void *s) {
@@ -16,7 +17,7 @@ static int ifn_cuda_graph_begin(void *s) {
 static int ifn_cuda_graph_end_instantiate(void *s, void **out) {
     assert(s);
     ifn_ends++;
-    *out = (void *)(uintptr_t)ifn_ends;
+    *out = ifn_null_exec ? NULL : (void *)(uintptr_t)ifn_ends;
     return ifn_fail_end;
 }
 
@@ -75,8 +76,9 @@ int main(void) {
     assert(!ifn_cohort_graph_close(&cache, stream));
     assert(cache.count == 0);
     key = (ifn_cohort_graph_key){15, 0, {0, 1, 2, 3}};
-    int *faults[] = {&ifn_fail_begin, &ifn_fail_body, &ifn_fail_end, &ifn_fail_launch};
-    for (unsigned i = 0; i < 4; i++) {
+    int *faults[] = {&ifn_fail_begin, &ifn_fail_body, &ifn_fail_end, &ifn_fail_launch,
+                     &ifn_null_exec};
+    for (unsigned i = 0; i < sizeof faults / sizeof faults[0]; i++) {
         unsigned before = ifn_ends;
         *faults[i] = 1;
         assert(ifn_cohort_graph_run(&cache, stream, &key, ifn_capture, stream));
