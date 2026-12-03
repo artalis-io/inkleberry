@@ -124,6 +124,69 @@ def analyze(records, run_report):
             "panels": summaries}
 
 
+def analyze_mma_profile(records, run_report):
+    """Fixed-width profile-local isolation evidence, never a promotion receipt."""
+    require(isinstance(run_report, dict) and type(run_report.get('exit_code')) is int and
+            run_report['exit_code'] == 0, 'failed/incomplete MMA process or legacy replay')
+    panels, current, pending = [], None, None
+    for record in records:
+        require(isinstance(record, dict), 'invalid MMA record')
+        kind = record.get('kind')
+        if kind == 'workload':
+            require(pending is None and len(panels) < 3, 'incomplete/redundant workload')
+            require(record.get('pair') == len(panels) and
+                    record.get('cases') == [[0, 2], [3, 5], [4, 6]][len(panels)], 'wrong workload')
+            current = []; panels.append(current)
+        elif kind == 'pair':
+            require(current is not None and pending is None and record.get('pass') is True and
+                    record.get('group_level') == 3 and record.get('variant') == 1 and
+                    record.get('grouped_head') == 1, 'profile dispatch/pair failure')
+            pending = record
+        elif kind == 'profile_trial':
+            require(pending is not None and record.get('pass') is True and
+                    record.get('profile') == 'grouped-mma-v1-experimental' and
+                    record.get('physical_width') == 2 and record.get('group_level') == 3,
+                    'missing/mismatched numerical profile')
+            for field in ['reverse', 'cancel_lane', 'repetition']:
+                require(record.get(field) == pending.get(field), 'trial/pair mismatch')
+            tokens = record.get('tokens')
+            require(isinstance(tokens, list) and len(tokens) == 2 and
+                    all(isinstance(row, list) and 1 <= len(row) <= 96 and
+                        all(type(t) is int and 0 <= t < 200058 for t in row) for row in tokens) and
+                    [len(row) for row in tokens] == pending.get('counts'), 'bad profile tokens')
+            current.append(record); pending = None
+        else:
+            raise ValueError('unexpected MMA record kind')
+    require(len(panels) == 3 and pending is None, 'incomplete MMA campaign')
+    for trials in panels:
+        require(len(trials) == 17, 'incomplete occupancy/permutation/mask campaign')
+        for lane in range(2):
+            r = trials[lane]
+            require(r.get('capture') is True and r.get('solo_lane') == lane and
+                    r['reverse'] == 0 and r['cancel_lane'] == -1 and r['repetition'] == 0 and
+                    len(r['tokens'][1-lane]) == 1, 'not an independent padded-solo baseline')
+        baseline = [trials[i]['tokens'][i] for i in range(2)]
+        for index, r in enumerate(trials[2:]):
+            require(r.get('capture') is False, 'unexpected baseline recapture')
+            if index < 11:
+                solo, cancel, reverse, rep = -1, -1, index % 2, index
+            elif index < 13:
+                solo, cancel, reverse, rep = -1, index-11, index-11, 11
+            else:
+                solo, cancel, reverse, rep = index-13, -1, 1, 12
+            require((r.get('solo_lane'), r['cancel_lane'], r['reverse'], r['repetition']) ==
+                    (solo, cancel, reverse, rep), 'wrong isolation schedule')
+            for lane in range(2):
+                limit = 1 if solo >= 0 and solo != lane else 4 if cancel == lane else len(baseline[lane])
+                require(r['tokens'][lane] == baseline[lane][:limit], 'occupancy changed MMA tokens')
+    return {'format_version': 1, 'passed': True, 'profile': 'grouped-mma-v1-experimental',
+            'scope': 'Fixed-width B2 profile-local isolation only; NOT numerical/task/performance promotion',
+            'pair_trials': 51, 'solo_baselines': 6, 'legacy_replays': 6,
+            'promotion_ready': False,
+            'pending': ['later teacher-forced reference frontiers', 'independent held-out tasks',
+                        'matched combined-path >10% throughput', 'wider-width qualification']}
+
+
 def main():
     if len(sys.argv) != 3:
         raise SystemExit(__doc__)

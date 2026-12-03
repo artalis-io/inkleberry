@@ -402,6 +402,7 @@ batch2-state-check: $(BUILD_DIR)/batch2-state$(EXE) $(BUILD_DIR)/batch2-native.o
 	$(PYTHON) test/batch2_report.py
 	$(PYTHON) test/batch2_runner.py
 	$(PYTHON) test/batch2_projection_reference.py
+	$(PYTHON) test/batch2_mma_profile.py
 	$(PYTHON) test/batch2_profile.py
 	$(PYTHON) test/forward_phases.py
 check: batch2-state-check

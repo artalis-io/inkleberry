@@ -11,12 +11,12 @@ from pathlib import Path
 import re
 import subprocess
 import time
-from qualify_batch2 import analyze
+from qualify_batch2 import analyze, analyze_mma_profile
 
 ROOT = Path(__file__).resolve().parents[1]
 MODES = {'cohort-reference': 0, 'grouped-qkv': 1, 'grouped-dense': 2,
          'grouped-all': 3, 'grouped-controllers': 4, 'grouped-output': 5,
-         'grouped-output-controllers': 6, 'grouped-exact': 7}
+         'grouped-output-controllers': 6, 'grouped-exact': 7, 'mma-profile': 3}
 
 
 def digest(path):
@@ -69,7 +69,7 @@ def run_campaign(model, gpu, mode, out):
             verify_mode(records, MODES[mode])
             report['configuration_valid'] = True
             if not result.returncode:
-                summary = analyze(records, report)
+                summary = (analyze_mma_profile if mode == 'mma-profile' else analyze)(records, report)
                 (out / 'summary.json').write_text(json.dumps(summary, indent=2, allow_nan=False) + '\n')
                 report['passed'] = True
         except (ValueError, KeyError, TypeError) as exc:

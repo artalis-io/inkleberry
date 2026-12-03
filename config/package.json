@@ -1341,7 +1341,10 @@
     "test/batch2_exact_dense.cu",
     "tools/batch2_rounding.py",
     "docs/validation/batch2-dense-reference-2026-12-03.md",
-    "docs/validation/batch2-dense-reference-2026-12-03.json"
+    "docs/validation/batch2-dense-reference-2026-12-03.json",
+    "docs/design/numerical-execution-profiles.md",
+    "test/batch2_mma_profile.py",
+    "docs/validation/grouped-mma-contract-2026-12-03.md"
   ],
   "public_headers": [
     "include/ifn.h",
