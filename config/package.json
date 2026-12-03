@@ -1310,7 +1310,14 @@
     "docs/release-candidates.md",
     "docs/validation/rtx-release-candidate-2026-12-02.md",
     "docs/validation/rtx-release-candidate-2026-12-02.json",
-    "docs/design/batched-decode.md"
+    "docs/design/batched-decode.md",
+    "test/batch2_state.h",
+    "test/batch2_state.c",
+    "test/batch2_native.c",
+    "tools/qualify_batch2.py",
+    "test/batch2_report.py",
+    "docs/validation/batch2-feasibility-2026-12-03.md",
+    "docs/validation/batch2-feasibility-2026-12-03.json"
   ],
   "public_headers": [
     "include/ifn.h",

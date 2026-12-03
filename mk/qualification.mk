@@ -388,3 +388,16 @@ formal-tooling-check:
 check: formal-tooling-check
 serving-http-check: formal-tooling-check
 endif
+
+# B=2 feasibility only: no runtime/provider/serving source membership.
+$(BUILD_DIR)/batch2-state$(EXE): test/batch2_state.c test/batch2_state.h $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_bind.o $(HOST_STATIC)
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/batch2_state.c $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_bind.o $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+$(BUILD_DIR)/batch2-native.o: test/batch2_native.c test/batch2_state.h test/benchmark_prompts.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
+$(BUILD_DIR)/batch2-native$(EXE): $(BUILD_DIR)/batch2-native.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+.PHONY: batch2-state-check
+batch2-state-check: $(BUILD_DIR)/batch2-state$(EXE) $(BUILD_DIR)/batch2-native.o
+	$(BUILD_DIR)/batch2-state$(EXE)
+	$(PYTHON) test/batch2_report.py
+check: batch2-state-check

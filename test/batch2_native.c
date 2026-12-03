@@ -1,0 +1,393 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
+ * Experimental B=2 AR feasibility. One loaded model, one executor, private
+ * histories, unchanged forward driver. Only the LM head is grouped initially.
+ * This is not a provider extension or a general batching implementation. */
+#include "batch2_state.h"
+#include "benchmark_prompts.h"
+#include "host_clock.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { IFN_BATCH2_OUTPUT = 96, IFN_BATCH2_CONTEXT = 32768 };
+
+typedef struct {
+    int32_t prompt[IFN_BATCH2_CONTEXT], expected[IFN_BATCH2_OUTPUT], output[IFN_BATCH2_OUTPUT];
+    size_t tokens, expected_count, count;
+    int32_t position, token;
+    void *history;
+    bool active;
+} ifn_batch2_lane;
+
+typedef struct {
+    ifn_batch2_inventory inventory;
+    ifn_batch2_lane lane[2];
+    float *norm;
+} ifn_batch2_trial;
+
+static int ifn_batch2_generate(ifn_session *s, ifn_batch2_lane *lane, bool baseline) {
+    ifn_generate_stats stats = {0};
+    int32_t first = -1;
+    ifn_status rc = ifn_session_generate(
+        s, lane->prompt, lane->tokens, baseline ? IFN_BATCH2_OUTPUT : 1,
+        baseline ? lane->expected : &first, baseline ? IFN_BATCH2_OUTPUT : 1, NULL, NULL, &stats);
+    if (rc != IFN_OK || !stats.generated_tokens)
+        return 1;
+    if (baseline)
+        lane->expected_count = stats.generated_tokens;
+    else {
+        lane->count = 1;
+        lane->output[0] = lane->token = first;
+        lane->position = s->position;
+        lane->active = first != 200006;
+    }
+    return 0;
+}
+
+/* CUDA events bracket real grouped/serial head execution, outside the
+ * end-to-end measured blocks. Both controls see the same resident inputs. */
+static int ifn_batch2_head_timings(ifn_session *s, const float *norm) {
+    void *begin = NULL, *end = NULL;
+    int failed = ifn_cuda_event_create(&begin, 0) != 0;
+    if (!failed && ifn_cuda_event_create(&end, 0))
+        failed = 1;
+    for (unsigned rep = 0; rep < 11 && !failed; rep++) {
+        float ms[3] = {0};
+        for (unsigned block = 0; block < 3 && !failed; block++) {
+            if (ifn_cuda_event_record(begin, s->stream)) {
+                failed = 1;
+                break;
+            }
+            unsigned width = block == 1 ? 2 : 1;
+            for (unsigned row = 0; row < 2; row += width)
+                ifn_launch_lm_head_argmax(&s->model.unembed, norm + row * IFN_INKLING_HIDDEN,
+                                          s->d_next_tokens, s->lm_logits, s->lm_blk_val,
+                                          s->lm_blk_idx, s->d_sample_cfg, s->d_pos, NULL, NULL,
+                                          NULL, NULL, NULL, 0, (int32_t)width, s->stream);
+            if (ifn_cuda_launch_status() || ifn_cuda_event_record(end, s->stream) ||
+                ifn_cuda_event_sync(end) || ifn_cuda_event_elapsed_ms(&ms[block], begin, end))
+                failed = 1;
+        }
+        if (!failed)
+            printf("{\"kind\":\"head_timing\",\"repetition\":%u,\"control_before_ms\":%.9g,"
+                   "\"candidate_ms\":%.9g,\"control_after_ms\":%.9g}\n",
+                   rep, (double)ms[0], (double)ms[1], (double)ms[2]);
+    }
+    if (end && ifn_cuda_event_destroy(end))
+        failed = 1;
+    if (begin && ifn_cuda_event_destroy(begin))
+        failed = 1;
+    return failed;
+}
+
+/* Untimed diagnostic blocks only: identical final-normalized rows through
+ * B=1 and B=2 heads, with full post-softcap logits. No tolerance or golden edits. */
+static int ifn_batch2_head_probe(ifn_session *s, const float *norm) {
+    size_t bytes = (size_t)IFN_INKLING_VOCAB * sizeof(float);
+    float *logits = malloc(4 * bytes);
+    if (!logits)
+        return 1;
+    int failed = ifn_cuda_stream_sync(s->stream) != 0;
+    ifn_cuda_c_sample_config sample = {0};
+    sample.inv_temp = -1;
+    sample.top_p = 1;
+    if (!failed && ifn_cuda_memcpy_h2d(s->d_sample_cfg, &sample, sizeof sample))
+        failed = 1;
+    int32_t serial[2] = {-1, -1}, grouped[2] = {-1, -1};
+    for (unsigned i = 0; i < 2 && !failed; i++) {
+        ifn_launch_lm_head_argmax(&s->model.unembed, norm + i * IFN_INKLING_HIDDEN,
+                                  s->d_next_tokens, s->lm_logits, s->lm_blk_val, s->lm_blk_idx,
+                                  s->d_sample_cfg, s->d_pos, NULL, NULL, NULL, NULL, NULL, 0, 1,
+                                  s->stream);
+        if (ifn_cuda_launch_status() || ifn_cuda_stream_sync(s->stream) ||
+            ifn_cuda_memcpy_d2h(logits + i * IFN_INKLING_VOCAB, s->lm_logits, bytes) ||
+            ifn_cuda_memcpy_d2h(&serial[i], s->d_next_tokens, 4))
+            failed = 1;
+    }
+    if (!failed) {
+        ifn_launch_lm_head_argmax(&s->model.unembed, norm, s->d_next_tokens, s->lm_logits,
+                                  s->lm_blk_val, s->lm_blk_idx, s->d_sample_cfg, s->d_pos, NULL,
+                                  NULL, NULL, NULL, NULL, 0, 2, s->stream);
+        if (ifn_cuda_launch_status() || ifn_cuda_stream_sync(s->stream) ||
+            ifn_cuda_memcpy_d2h(logits + 2 * IFN_INKLING_VOCAB, s->lm_logits, 2 * bytes) ||
+            ifn_cuda_memcpy_d2h(grouped, s->d_next_tokens, sizeof grouped))
+            failed = 1;
+    }
+    float maximum = 0;
+    size_t differing = 0;
+    if (!failed) {
+        for (size_t i = 0; i < 2 * IFN_INKLING_VOCAB; i++) {
+            float a = logits[i], b = logits[2 * IFN_INKLING_VOCAB + i];
+            if (!isfinite(a) || !isfinite(b)) {
+                failed = 1;
+                break;
+            }
+            float delta = fabsf(a - b);
+            if (delta > maximum)
+                maximum = delta;
+            differing += delta != 0;
+        }
+        if (memcmp(serial, grouped, sizeof serial))
+            failed = 1;
+    }
+    sample.inv_temp = 0;
+    if (ifn_cuda_memcpy_h2d(s->d_sample_cfg, &sample, sizeof sample))
+        failed = 1;
+    printf("{\"kind\":\"head_logits\",\"differing\":%zu,\"max_abs\":%.9g,\"argmax_equal\":%s,"
+           "\"pass\":%s}\n",
+           differing, (double)maximum, memcmp(serial, grouped, sizeof serial) ? "false" : "true",
+           failed ? "false" : "true");
+    free(logits);
+    return failed;
+}
+
+static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped, unsigned reverse,
+                           int cancel_lane, unsigned repetition) {
+    int failed = 0;
+    uint64_t start = ifn_host_now_ns(), handoff = 0;
+    ifn_cuda_c_sample_config sample = {0};
+    sample.top_p = 1;
+    for (unsigned j = 0; j < 2; j++) {
+        unsigned i = reverse ? 1 - j : j;
+        ifn_batch2_bind(s, &t->inventory, s->arena);
+        if (ifn_batch2_generate(s, &t->lane[i], false)) {
+            failed = 1;
+            goto restore;
+        }
+        uint64_t before = ifn_host_now_ns();
+        if (ifn_cuda_memcpy_d2d_async(t->lane[i].history, s->arena, t->inventory.bytes,
+                                      s->stream) ||
+            ifn_cuda_stream_sync(s->stream)) {
+            failed = 1;
+            goto restore;
+        }
+        handoff += ifn_host_now_ns() - before;
+    }
+    if (atomic_flag_test_and_set_explicit(&s->busy, memory_order_acquire)) {
+        failed = 1;
+        goto restore;
+    }
+    uint64_t decode_start = ifn_host_now_ns();
+    if (ifn_cuda_memcpy_h2d(s->d_sample_cfg, &sample, sizeof sample))
+        failed = 1;
+    unsigned steps = 0;
+    size_t generated = 0;
+    while (!failed && (t->lane[0].active || t->lane[1].active)) {
+        if (steps == 3 && cancel_lane >= 0)
+            t->lane[cancel_lane].active = false;
+        if (!t->lane[0].active && !t->lane[1].active)
+            break;
+        if (grouped && ifn_cuda_memset_async(t->norm, 0, 2 * IFN_INKLING_HIDDEN * 4, s->stream)) {
+            failed = 1;
+            break;
+        }
+        for (unsigned j = 0; j < 2 && !failed; j++) {
+            unsigned i = reverse ? 1 - j : j;
+            ifn_batch2_lane *lane = &t->lane[i];
+            if (!lane->active)
+                continue;
+            if (lane->count >= IFN_BATCH2_OUTPUT || lane->position >= IFN_BATCH2_CONTEXT) {
+                failed = 1;
+                break;
+            }
+            ifn_batch2_bind(s, &t->inventory, lane->history);
+            s->position = lane->position;
+            if (ifn_cuda_memcpy_h2d_async(s->d_tokens, &lane->token, 4, s->stream) ||
+                ifn_cuda_memcpy_h2d_async(s->d_pos, &lane->position, 4, s->stream)) {
+                failed = 1;
+                break;
+            }
+            ifn_ar_forward(s, 1, !grouped);
+            if (s->status != IFN_OK || ifn_cuda_launch_status()) {
+                failed = 1;
+                break;
+            }
+            if (grouped) {
+                if (ifn_cuda_memcpy_d2d_async(t->norm + i * IFN_INKLING_HIDDEN, s->mlp_normed,
+                                              IFN_INKLING_HIDDEN * 4, s->stream))
+                    failed = 1;
+            } else if (ifn_cuda_memcpy_d2h_async(&lane->token, s->d_next_tokens, 4, s->stream))
+                failed = 1;
+            lane->position++;
+        }
+        int32_t next[2] = {-1, -1};
+        if (grouped && !failed) {
+            /* Greedy only: the stage-2 kernel does not consult d_pos for RNG.
+             * Separate rows have private inputs and no KV/ring side effects. */
+            ifn_launch_lm_head_argmax(&s->model.unembed, t->norm, s->d_next_tokens, s->lm_logits,
+                                      s->lm_blk_val, s->lm_blk_idx, s->d_sample_cfg, s->d_pos, NULL,
+                                      NULL, NULL, NULL, NULL, 0, 2, s->stream);
+            if (ifn_cuda_launch_status() ||
+                ifn_cuda_memcpy_d2h_async(next, s->d_next_tokens, sizeof next, s->stream))
+                failed = 1;
+        }
+        /* Retire all work before touching async host destinations or rebinding
+         * at a public API boundary. No full-history copy in this decode loop. */
+        if (ifn_cuda_stream_sync(s->stream))
+            failed = 1;
+        if (failed)
+            break;
+        for (unsigned i = 0; i < 2; i++) {
+            ifn_batch2_lane *lane = &t->lane[i];
+            if (!lane->active)
+                continue;
+            if (grouped)
+                lane->token = next[i];
+            if (lane->token < 0 || lane->token >= IFN_INKLING_VOCAB) {
+                failed = 1;
+                break;
+            }
+            lane->output[lane->count++] = lane->token;
+            generated++;
+            if (lane->token == 200006 || lane->count == IFN_BATCH2_OUTPUT)
+                lane->active = false;
+        }
+        if (grouped && repetition == 11 && steps == 0 && !failed)
+            failed = ifn_batch2_head_probe(s, t->norm) || ifn_batch2_head_timings(s, t->norm);
+        steps++;
+    }
+    uint64_t end = ifn_host_now_ns();
+    atomic_flag_clear_explicit(&s->busy, memory_order_release);
+    for (unsigned i = 0; i < 2; i++) {
+        ifn_batch2_lane *lane = &t->lane[i];
+        size_t expected = lane->expected_count;
+        if ((int)i == cancel_lane && expected > 4)
+            expected = 4;
+        if (lane->count != expected ||
+            memcmp(lane->output, lane->expected, lane->count * sizeof(int32_t))) {
+            fprintf(stderr, "B2 mismatch grouped=%u reverse=%u cancel=%d lane=%u count=%zu/%zu\n",
+                    grouped, reverse, cancel_lane, i, lane->count, expected);
+            for (size_t j = 0; j < lane->count && j < expected; j++)
+                if (lane->output[j] != lane->expected[j]) {
+                    fprintf(stderr, "first differing output %zu: %d != %d\n", j, lane->output[j],
+                            lane->expected[j]);
+                    break;
+                }
+            failed = 1;
+        }
+    }
+    printf("{\"kind\":\"pair\",\"grouped_head\":%u,\"reverse\":%u,\"cancel_lane\":%d,"
+           "\"repetition\":%u,\"counts\":[%zu,%zu],\"decode_tokens\":%zu,\"decode_ns\":%llu,"
+           "\"wall_ns\":%llu,\"handoff_ns\":%llu,\"history_bytes_per_lane\":%zu,\"pass\":%s}\n",
+           grouped, reverse, cancel_lane, repetition, t->lane[0].count, t->lane[1].count, generated,
+           (unsigned long long)(end - decode_start), (unsigned long long)(end - start),
+           (unsigned long long)handoff, t->inventory.bytes, failed ? "false" : "true");
+    fflush(stdout);
+restore:
+    /* Original arena remains the owner's allocation even while lane pointers
+     * are rebound. Never destroy the session while it addresses a child. */
+    ifn_batch2_bind(s, &t->inventory, s->arena);
+    return failed;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 2 || strlen(argv[1]) > 1500)
+        return 2;
+    int failed = 0;
+    ifn_batch2_trial *trial = calloc(1, sizeof *trial);
+    ifn_inkling_checkpoint *checkpoint = NULL;
+    ifn_gpu_weights *weights = NULL;
+    ifn_session *s = NULL;
+    ifn_tokenizer *tokenizer = NULL;
+    ifn_tokenizer_scratch *scratch = NULL;
+    ifn_device_scope scope = {-1, NULL};
+    char path[1800], text[100000], rendered[110000];
+#define IFN_BATCH2_TRY(call)                                                                       \
+    do {                                                                                           \
+        if ((call)) {                                                                              \
+            fprintf(stderr, "B2 failure at line %d: %s\n", __LINE__, ifn_last_error());            \
+            failed = 1;                                                                            \
+            goto done;                                                                             \
+        }                                                                                          \
+    } while (0)
+    IFN_BATCH2_TRY(!trial);
+    snprintf(path, sizeof path, "%s/tokenizer.json", argv[1]);
+    IFN_BATCH2_TRY(ifn_tokenizer_open(path, NULL, &tokenizer));
+    IFN_BATCH2_TRY(ifn_tokenizer_scratch_create(NULL, &scratch));
+    snprintf(path, sizeof path, "%s/model-00001-of-00001.safetensors", argv[1]);
+    IFN_BATCH2_TRY(ifn_inkling_checkpoint_open(path, NULL, NULL, &checkpoint));
+    ifn_weight_config wc = IFN_WEIGHT_CONFIG_INIT;
+    wc.mode = 2;
+    wc.with_mtp = 0;
+    IFN_BATCH2_TRY(ifn_gpu_weights_create(&wc, NULL, &weights));
+    IFN_BATCH2_TRY(ifn_gpu_weights_load(weights, checkpoint));
+    ifn_session_config sc = IFN_SESSION_CONFIG_INIT;
+    sc.context_tokens = IFN_BATCH2_CONTEXT;
+    sc.use_graphs = 0;
+    IFN_BATCH2_TRY(ifn_session_create(weights, &sc, NULL, &s));
+    IFN_BATCH2_TRY(!ifn_batch2_inventory_init(s, &trial->inventory));
+    IFN_BATCH2_TRY(
+        weights->backend.enter(weights->backend.context, weights->config.device, &scope));
+    size_t available = 0, extra = 0;
+    IFN_BATCH2_TRY(!ifn_size_mul(trial->inventory.bytes, 2, &extra));
+    IFN_BATCH2_TRY(weights->backend.available(weights->backend.context, &available));
+    /* Explicit experiment cap: 64 GiB owned arenas, >=8 GiB free headroom.
+     * Allocation/preparation failure is a failed trial, never a partial cohort. */
+    IFN_BATCH2_TRY(extra > available || available - extra < (size_t)8 * 1024 * 1024 * 1024);
+    IFN_BATCH2_TRY((uint64_t)weights->capacity + s->capacity + extra >
+                   UINT64_C(64) * 1024 * 1024 * 1024);
+    for (unsigned i = 0; i < 2; i++)
+        IFN_BATCH2_TRY(ifn_cuda_malloc(&trial->lane[i].history, trial->inventory.bytes));
+    IFN_BATCH2_TRY(ifn_cuda_malloc((void **)&trial->norm, 2 * IFN_INKLING_HIDDEN * 4));
+    const unsigned pairs[][2] = {{0, 2}, {3, 5}, {4, 6}};
+    for (unsigned pair = 0; pair < 3; pair++) {
+        for (unsigned i = 0; i < 2; i++) {
+            size_t bytes = 0;
+            IFN_BATCH2_TRY(ifn_benchmark_prompt(pairs[pair][i], text, sizeof text));
+            IFN_BATCH2_TRY(ifn_render_user_prompt(text, strlen(text), IFN_THINK_NONE, rendered,
+                                                  sizeof rendered, &bytes));
+            IFN_BATCH2_TRY(ifn_tokenizer_encode(tokenizer, rendered, bytes, 1, scratch,
+                                                trial->lane[i].prompt, IFN_BATCH2_CONTEXT,
+                                                &trial->lane[i].tokens));
+            IFN_BATCH2_TRY(ifn_batch2_generate(s, &trial->lane[i], true));
+        }
+        printf(
+            "{\"kind\":\"workload\",\"pair\":%u,\"cases\":[%u,%u],\"prompt_tokens\":[%zu,%zu]}\n",
+            pair, pairs[pair][0], pairs[pair][1], trial->lane[0].tokens, trial->lane[1].tokens);
+        /* One unmeasured warmup block followed by ten C -> candidate -> C blocks. */
+        for (unsigned rep = 0; rep < 11; rep++) {
+            IFN_BATCH2_TRY(ifn_batch2_pair(s, trial, 0, rep % 2, -1, rep));
+            IFN_BATCH2_TRY(ifn_batch2_pair(s, trial, 1, rep % 2, -1, rep));
+            IFN_BATCH2_TRY(ifn_batch2_pair(s, trial, 0, rep % 2, -1, rep));
+        }
+        IFN_BATCH2_TRY(ifn_batch2_pair(s, trial, 1, 0, 0, 11));
+        IFN_BATCH2_TRY(ifn_batch2_pair(s, trial, 1, 1, 1, 11));
+        /* Probe the released singleton again after pointer restoration. */
+        int32_t probe[IFN_BATCH2_OUTPUT];
+        ifn_generate_stats stats;
+        IFN_BATCH2_TRY(ifn_session_generate(s, trial->lane[0].prompt, trial->lane[0].tokens,
+                                            IFN_BATCH2_OUTPUT, probe, IFN_BATCH2_OUTPUT, NULL, NULL,
+                                            &stats));
+        IFN_BATCH2_TRY(stats.generated_tokens != trial->lane[0].expected_count ||
+                       memcmp(probe, trial->lane[0].expected, stats.generated_tokens * 4));
+    }
+done:
+    if (s && scope.device >= 0) {
+        /* A failed sync/free retains the process-owned allocation until exit;
+         * never retry inference after a CUDA error. This executable owns no service. */
+        if (ifn_cuda_stream_sync(s->stream))
+            failed = 1;
+        if (trial) {
+            for (unsigned i = 0; i < 2; i++)
+                if (trial->lane[i].history && ifn_cuda_free(trial->lane[i].history))
+                    failed = 1;
+            if (trial->norm && ifn_cuda_free(trial->norm))
+                failed = 1;
+        }
+        if (weights->backend.leave(weights->backend.context, &scope))
+            failed = 1;
+    }
+    if (s && ifn_session_destroy(&s))
+        failed = 1;
+    if (weights && ifn_gpu_weights_destroy(&weights))
+        failed = 1;
+    if (checkpoint)
+        ifn_inkling_checkpoint_close(checkpoint);
+    if (scratch)
+        ifn_tokenizer_scratch_destroy(scratch);
+    if (tokenizer)
+        ifn_tokenizer_close(tokenizer);
+    free(trial);
+    return failed;
+}
