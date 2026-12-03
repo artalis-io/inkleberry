@@ -56,3 +56,38 @@ Use a new evidence directory: failed/refused attempts remain untouched. Existing
 reference, quality and serving tools must retain their own scopes; a profile-local
 96-token smoke campaign does not establish sufficient output budget for reasoning
 or coding evaluations. Those longer held-out tests are a separate required gate.
+
+## Subsequent shared-GPU isolation result
+
+The operator authorized using remaining VRAM without stopping vLLM. The runner
+now has an explicit `--shared-with-pids PID...` admission limited to `mma-profile`
+correctness checks. It requires the exact observed peer PID set and at least
+32 GiB free before loading; native preparation still checks at least 8 GiB free
+headroom. The default idle-GPU guard remains unchanged. Shared admission is
+rejected for every performance experiment mode, and its receipt explicitly sets
+`throughput_qualification_eligible: false`.
+
+The actual RTX GPU 0 run **passed** all 51 profile trials, six independent MMA
+solo baselines and six restored legacy replays, in 55.08 seconds wall time. It
+covered collocation, physical lane permutations including the head, each peer's
+logical masking and padded-solo recovery. During one observed sample the test
+added about 17.7 GiB of device use and left about 23.3 GiB free; this is an observed
+sample, not a continuous peak-memory measurement. Both pre-existing vLLM worker
+PIDs remained running and test allocations were released after completion.
+
+This completes this narrow profile-local isolation smoke, not the independent
+long-budget semantic/coding, later teacher-forced numerical or >10% combined
+throughput gates. Shared timings are ineligible for performance promotion.
+Four runner regressions now cover stale builds, wrong experiment modes, evidence
+preservation and restricted shared admission/PID/headroom failures.
+
+[Machine-readable shared-GPU isolation evidence](grouped-mma-isolation-2026-12-03.json).
+
+```sh
+python3 tools/run_batch2.py "$MODEL" --gpu "$INKLEBERRY_TEST_GPU_UUID" \
+  --mode mma-profile --shared-with-pids "$PID_A" "$PID_B" \
+  --out "$EVIDENCE/mma-profile-shared"
+```
+
+The PIDs must come from an explicitly approved live snapshot; this is not an
+automatic exception for arbitrary active workloads.

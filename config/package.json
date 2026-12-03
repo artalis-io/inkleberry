@@ -1344,7 +1344,8 @@
     "docs/validation/batch2-dense-reference-2026-12-03.json",
     "docs/design/numerical-execution-profiles.md",
     "test/batch2_mma_profile.py",
-    "docs/validation/grouped-mma-contract-2026-12-03.md"
+    "docs/validation/grouped-mma-contract-2026-12-03.md",
+    "docs/validation/grouped-mma-isolation-2026-12-03.json"
   ],
   "public_headers": [
     "include/ifn.h",

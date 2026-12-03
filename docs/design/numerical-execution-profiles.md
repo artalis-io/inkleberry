@@ -112,7 +112,8 @@ and independently reviewable provenance remain required.
    occupancy-driven fallback. Future MMA B=1 is a separate numerical/performance
    experiment, not permission to change the legacy default.
 
-The internal `--mma-profile` qualification mode implements the fixed-two-row
-experiment and profile-local solo baselines. Its GPU run is pending: the idle-device
-guard refused execution while vLLM occupied both RTX cards. It has not qualified
-the MMA profile. No provider/serving profile is implemented or enabled.
+The internal `--mma-profile` mode implements the fixed-two-row experiment and
+profile-local solo baselines. The [shared-GPU isolation campaign](../validation/grouped-mma-contract-2026-12-03.md#subsequent-shared-gpu-isolation-result)
+passes its narrow occupancy/token checks. Independent task/numerical and matched
+throughput gates remain pending; the MMA profile is not promoted. No provider/serving
+profile is implemented or enabled.
