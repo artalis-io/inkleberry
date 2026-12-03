@@ -167,7 +167,10 @@ inventory and generated bridge machinery, not wildcard compilation or another bu
 
 ### Cohort shape and graphs
 
-Initial supported member counts are 1, 2, 4 and 8. Three queued jobs select two,
+Qualify B=2 first, before allocating or implementing B=4/B=8 infrastructure.
+Counts 1, 2, 4 and 8 are initial qualification buckets, not a permanent ABI or
+scheduler restriction. Other widths require their own layout/numerical evidence
+rather than an API redesign. Three queued jobs initially select two,
 leaving one queued; do not invent an unqualified padded width. Once a cohort has
 started, its width/slot identities stay fixed. Completed/cancelled lanes remain
 allocated and masked until the cohort drains. Stateless work on inactive rows
@@ -437,6 +440,27 @@ multi-member ownership assumptions require a focused source-map/composition revi
 and actual-C race/fault tests. Add a bounded cohort ownership model only for a
 newly identified boundary; do not claim the old single-slot proof covers it or
 restart the entire formal campaign as a substitute for native qualification.
+
+## Approved B=2-first milestone order
+
+| Milestone | Evidence before proceeding |
+| --- | --- |
+| M0 — State inventory | Checked device-state accounting and complete prefill handoff; identify scratch versus continuation state. |
+| M1 — B=2 serial reference | Two private histories, one loaded model/executor, exact singleton equivalence and restoration. Not a throughput claim. |
+| M2 — B=2 grouped decode | Actual shared matrix execution, measured packing/stateful-launch overhead and memory, exact tokens/logit diagnostics. |
+| M3 — Wider cohorts | B=4/B=8 scaling, occupancy, mixed lengths and cancellation only after the B=2 gate. |
+| M4 — Cohort graphs | Separately qualified fixed-width graphs; existing singleton graphs unchanged. |
+| M5 — Provider/serving | Freeze additive ABI after feasibility; bounded handoff and independent streaming. |
+| M6 — Continuous batching | Independently safe retirement, dynamic admission and slot reuse. |
+| M7 — Concurrent/chunked prefill | Mixed-load fairness and the concurrent-prefill qualification above. |
+| M8 — Speculative batching | Private drafts and per-sequence verification/commit semantics. |
+
+The 10% aggregate promotion gate is a minimum experimental admission criterion,
+not a long-term optimization target. Set subsequent targets from measured weight
+traffic, expert overlap and packing/launch overhead; no illustrative speedup model
+is an Inkleberry measurement. Native B=2 feasibility is authorized; public ABI,
+serving integration, speculation and changes to the released singleton path are
+outside that authorization. CRust integration is not a prerequisite.
 
 ## Implementation sequence and review gates
 
