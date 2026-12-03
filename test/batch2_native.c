@@ -828,15 +828,15 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
            generated, (unsigned long long)(end - decode_start), (unsigned long long)(end - start),
            (unsigned long long)handoff, t->inventory.bytes, failed ? "false" : "true");
 #ifdef IFN_BATCH_MOE
+    bool expert_enabled = grouped != 0;
+#ifdef IFN_BATCH_GRAPH
+    expert_enabled = true;
+#endif
     printf("{\"kind\":\"moe_dispatch\",\"physical_width\":%u,\"expert_grouped\":%s,"
            "\"row_policy\":\"%s\",\"single_lane_steps\":%zu,\"grouped_steps\":%zu}\n",
-           (unsigned)IFN_BATCH_LANES,
-#ifdef IFN_BATCH_GRAPH
-           "true", "multiple-active",
-#else
-           grouped ? "true" : "false", grouped ? "multiple-active" : "per-lane",
-#endif
-           t->moe_single_steps, t->moe_group_steps);
+           (unsigned)IFN_BATCH_LANES, expert_enabled ? "true" : "false",
+           expert_enabled ? "multiple-active" : "per-lane", t->moe_single_steps,
+           t->moe_group_steps);
 #endif
 #ifdef IFN_BATCH_GRAPH
     printf("{\"kind\":\"cohort_graph\",\"enabled\":%s,\"captures\":%zu,"
