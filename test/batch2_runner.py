@@ -12,13 +12,16 @@ import run_batch2
 
 class ExperimentRunner(unittest.TestCase):
     def test_build_failure_never_runs_stale_binary(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            with patch.object(run_batch2.subprocess, 'run', side_effect=subprocess.CalledProcessError(2, ['make'])) as run:
-                with self.assertRaises(subprocess.CalledProcessError):
-                    run_batch2.run_campaign(Path('unused'), 'GPU-unused', 'grouped-qkv', Path(tmp) / 'out')
-                self.assertEqual(run.call_count, 1)
-                self.assertEqual(run.call_args.args[0][0], 'make')
-                self.assertTrue(run.call_args.kwargs['check'])
+        for mode, target in [('grouped-qkv', '.build/batch2-native'),
+                             ('grouped-exact', '.build/batch2-exact-native')]:
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                with patch.object(run_batch2.subprocess, 'run', side_effect=subprocess.CalledProcessError(2, ['make'])) as run:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        run_batch2.run_campaign(Path('unused'), 'GPU-unused', mode, Path(tmp) / 'out')
+                    self.assertEqual(run.call_count, 1)
+                    self.assertEqual(run.call_args.args[0][0], 'make')
+                    self.assertIn(target, run.call_args.args[0])
+                    self.assertTrue(run.call_args.kwargs['check'])
 
     def test_mode_mismatch_is_not_qualification(self):
         run_batch2.verify_mode([{'kind': 'pair', 'variant': 1, 'group_level': 4}], 4)
