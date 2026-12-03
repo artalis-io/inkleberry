@@ -406,6 +406,7 @@ batch2-state-check: $(BUILD_DIR)/batch2-state$(EXE) $(BUILD_DIR)/batch2-native.o
 	$(PYTHON) test/batch2_tasks.py
 	$(PYTHON) test/mma_throughput.py
 	$(PYTHON) test/batch_widths.py
+	$(PYTHON) test/mma_long.py
 	$(PYTHON) test/batch2_profile.py
 	$(PYTHON) test/forward_phases.py
 check: batch2-state-check
@@ -466,3 +467,13 @@ batch-width-check: $(foreach width,2 4 8,$(BUILD_DIR)/batch-state-$(width)$(EXE)
 check: batch-width-check
 
 $(BUILD_DIR)/batch2-tasks.o: test/batch2_token_clock.h
+
+# Long-output state/task research; separate binary, no serving policy changes.
+define IFN_BATCH_LONG_RULE
+$(BUILD_DIR)/batch-long-$(1).o: test/batch2_native.c test/batch2_tasks.h test/batch2_token_clock.h test/batch2_activation.h test/batch2_state.h test/batch2_diagnostics.h test/benchmark_prompts.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$$(call ifn_compile,$$(CC),$$(CPPFLAGS) $$(CFLAGS) $$(WARNFLAGS) -DIFN_BATCH_LANES=$(1) -DIFN_BATCH2_TASKS -DIFN_BATCH_LONG,$$<,$$@)
+$(BUILD_DIR)/batch-long-$(1)$(EXE): $(BUILD_DIR)/batch-long-$(1).o $(GPU_STATIC) $(HOST_STATIC)
+	$$(call ifn_program,$$(CXX),,$$^,$$(CUDA_LIBS) $$(LDFLAGS),$$@)
+endef
+$(foreach width,2 4,$(eval $(call IFN_BATCH_LONG_RULE,$(width))))
+check: $(BUILD_DIR)/batch-long-2.o $(BUILD_DIR)/batch-long-4.o

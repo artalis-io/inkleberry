@@ -124,20 +124,22 @@ def analyze(records, run_report):
             "panels": summaries}
 
 
-def analyze_mma_profile(records, run_report, *, tasks=False, queue_width=None):
+def analyze_mma_profile(records, run_report, *, tasks=False, queue_width=None, long_width=None):
     """Fixed-width profile-local isolation evidence, never a promotion receipt."""
     require(isinstance(run_report, dict) and type(run_report.get('exit_code')) is int and
             run_report['exit_code'] == 0, 'failed/incomplete MMA process or legacy replay')
     panels, current, pending = [], None, None
-    require(not (tasks and queue_width), 'separate task and queue campaigns')
-    width = queue_width or 2
+    require(sum(bool(x) for x in (tasks, queue_width, long_width)) <= 1, 'separate task and queue campaigns')
+    width = long_width or queue_width or 2
+    require(not long_width or long_width in (2,4), 'unsupported long-output width')
     require(width in (2,4,8), 'unsupported cohort width')
     queue = [0,1,2,3,4,5,6,0]
-    cases = ([queue[i:i+width] for i in range(0,8,width)] if queue_width else
+    cases = ([list(range(i,i+width)) for i in range(0,4,width)] if long_width else
+             [queue[i:i+width] for i in range(0,8,width)] if queue_width else
              [[0,1],[2,3],[4,5],[6,0]] if tasks else [[0,2],[3,5],[4,6]])
     profile = 'grouped-mma-v1-experimental' if width == 2 else f'grouped-mma-width{width}-v1-experimental'
-    repeats = 3 if tasks else 11
-    limit = 2048 if tasks else 96
+    repeats = 3 if tasks or long_width else 11
+    limit = 8192 if long_width else 2048 if tasks else 96
     for record in records:
         require(isinstance(record, dict), 'invalid MMA record')
         kind = record.get('kind')
@@ -145,7 +147,7 @@ def analyze_mma_profile(records, run_report, *, tasks=False, queue_width=None):
             require(pending is None and len(panels) < len(cases), 'incomplete/redundant workload')
             require(record.get('pair') == len(panels) and
                     record.get('cases') == cases[len(panels)], 'wrong workload')
-            require(not queue_width or record.get('physical_width')==width, 'wrong physical width')
+            require(not (queue_width or long_width) or record.get('physical_width')==width, 'wrong physical width')
             current = []; panels.append(current)
         elif kind == 'pair':
             require(current is not None and pending is None and record.get('pass') is True and
@@ -165,7 +167,7 @@ def analyze_mma_profile(records, run_report, *, tasks=False, queue_width=None):
                         all(type(t) is int and 0 <= t < 200058 for t in row) for row in tokens) and
                     [len(row) for row in tokens] == pending.get('counts'), 'bad profile tokens')
             current.append(record); pending = None
-        elif kind == 'task_timing' and (tasks or queue_width):
+        elif kind == 'task_timing' and (tasks or queue_width or long_width):
             require(current and pending is None and '_times' not in current[-1], 'unpaired task timing')
             previous = current[-1]
             require(record.get('solo_lane') == previous['solo_lane'] and
@@ -181,13 +183,15 @@ def analyze_mma_profile(records, run_report, *, tasks=False, queue_width=None):
     require(len(panels) == len(cases) and pending is None, 'incomplete MMA campaign')
     for trials in panels:
         require(len(trials) == repeats+3*width, 'incomplete occupancy/permutation/mask campaign')
-        require(not (tasks or queue_width) or all('_times' in r for r in trials), 'missing task timelines')
+        require(not (tasks or queue_width or long_width) or all('_times' in r for r in trials), 'missing task timelines')
         for lane in range(width):
             r = trials[lane]
             require(r.get('capture') is True and r.get('solo_lane') == lane and
                     r['reverse'] == 0 and r['cancel_lane'] == -1 and r['repetition'] == 0 and
                     all(len(t)==1 for i,t in enumerate(r['tokens']) if i!=lane), 'not an independent padded-solo baseline')
         baseline = [trials[i]['tokens'][i] for i in range(width)]
+        require(not long_width or all(len(t) >= 2048 and t[-1] == 200006 for t in baseline),
+                'long-output baseline is short or did not reach EOS')
         for index, r in enumerate(trials[width:]):
             require(r.get('capture') is False, 'unexpected baseline recapture')
             if index < repeats:
@@ -199,7 +203,7 @@ def analyze_mma_profile(records, run_report, *, tasks=False, queue_width=None):
             require((r.get('solo_lane'), r['cancel_lane'], r['reverse'], r['repetition']) ==
                     (solo, cancel, reverse, rep), 'wrong isolation schedule')
             for lane in range(width):
-                limit = 1 if solo >= 0 and solo != lane else 4 if cancel == lane else len(baseline[lane])
+                limit = 1 if solo >= 0 and solo != lane else (1024 if long_width else 4) if cancel == lane else len(baseline[lane])
                 require(r['tokens'][lane] == baseline[lane][:limit], 'occupancy changed MMA tokens')
     return {'format_version': 1, 'passed': True, 'profile': profile,
             'scope': f'Fixed-width B{width} profile-local isolation only; NOT numerical/task/performance promotion',

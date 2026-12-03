@@ -1361,7 +1361,11 @@
     "tools/request_latency.py",
     "test/batch_widths.py",
     "docs/validation/mma-scaling-2026-12-03.md",
-    "docs/validation/mma-scaling-2026-12-03.json"
+    "docs/validation/mma-scaling-2026-12-03.json",
+    "tools/run_mma_long.py",
+    "test/mma_long.py",
+    "docs/validation/mma-long-output-2026-12-03.md",
+    "docs/validation/mma-long-output-2026-12-03.json"
   ],
   "public_headers": [
     "include/ifn.h",

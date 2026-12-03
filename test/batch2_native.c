@@ -92,10 +92,16 @@ static int ifn_batch2_route_report(unsigned step) {
 }
 #endif
 
-#ifdef IFN_BATCH2_TASKS
+#ifdef IFN_BATCH_LONG
+#define IFN_BATCH2_OUTPUT 8192
+#define IFN_BATCH2_CANCEL_AT 1024
+#elif defined(IFN_BATCH2_TASKS)
 #define IFN_BATCH2_OUTPUT 2048
 #else
 #define IFN_BATCH2_OUTPUT 96
+#endif
+#ifndef IFN_BATCH2_CANCEL_AT
+#define IFN_BATCH2_CANCEL_AT 4
 #endif
 enum { IFN_BATCH2_CONTEXT = 32768 };
 
@@ -501,7 +507,7 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
 #endif
         }
 #endif
-        if (steps == 3 && cancel_lane >= 0) {
+        if (steps == IFN_BATCH2_CANCEL_AT - 1 && cancel_lane >= 0) {
             if (ifn_batch2_cohort_layout &&
                 ifn_batch2_cohort_clear(s, &t->cohort, t->cohort_arena, t->row_map[cancel_lane])) {
                 failed = 1;
@@ -668,8 +674,8 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
             (ifn_batch2_mma_profile && t->solo_lane >= 0 && (int)i != t->solo_lane))
             continue;
         size_t expected = lane->expected_count;
-        if ((int)i == cancel_lane && expected > 4)
-            expected = 4;
+        if ((int)i == cancel_lane && expected > IFN_BATCH2_CANCEL_AT)
+            expected = IFN_BATCH2_CANCEL_AT;
         if (lane->count != expected ||
             memcmp(lane->output, lane->expected, lane->count * sizeof(int32_t))) {
             fprintf(stderr, "B2 mismatch grouped=%u reverse=%u cancel=%d lane=%u count=%zu/%zu\n",
@@ -915,7 +921,12 @@ int main(int argc, char **argv) {
             IFN_BATCH2_TRY(ifn_batch2_cohort_clear(s, &trial->cohort, trial->cohort_arena, i));
         IFN_BATCH2_TRY(ifn_cuda_stream_sync(s->stream));
     }
-#ifdef IFN_BATCH_QUEUE
+#ifdef IFN_BATCH_LONG
+    IFN_BATCH2_TRY(!ifn_batch2_mma_profile);
+    unsigned pairs[4 / IFN_BATCH_LANES][IFN_BATCH_LANES];
+    for (unsigned i = 0; i < 4; i++)
+        pairs[i / IFN_BATCH_LANES][i % IFN_BATCH_LANES] = i;
+#elif defined(IFN_BATCH_QUEUE)
     const unsigned queue[] = {0, 1, 2, 3, 4, 5, 6, 0};
     unsigned pairs[8 / IFN_BATCH_LANES][IFN_BATCH_LANES];
     for (unsigned i = 0; i < 8; i++)
@@ -1027,9 +1038,14 @@ done:
     return failed;
 }
 
-#if IFN_BATCH_LANES != 2 && !defined(IFN_BATCH_QUEUE)
+#if IFN_BATCH_LANES != 2 && !defined(IFN_BATCH_QUEUE) && !defined(IFN_BATCH_LONG)
 #error "Wider native qualification requires an explicit fixed-queue target"
 #endif
-#if IFN_BATCH_LANES != 2 && defined(IFN_BATCH2_TASKS)
+#if IFN_BATCH_LANES != 2 && defined(IFN_BATCH2_TASKS) && !defined(IFN_BATCH_LONG)
 #error "Long-budget task qualification is currently B2 only"
+#endif
+
+#if defined(IFN_BATCH_LONG) &&                                                                     \
+    (!defined(IFN_BATCH2_TASKS) || (IFN_BATCH_LANES != 2 && IFN_BATCH_LANES != 4))
+#error "Long-output qualification requires task I/O and width two or four"
 #endif

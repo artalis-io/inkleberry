@@ -38,9 +38,10 @@ static int ifn_batch2_task_write(const char *role, unsigned pair, unsigned lane,
     if (!f)
         return 1;
     failed = fprintf(f,
-                     "{\"semantic_version\":1,\"finish_reason\":%d,\"max_output_tokens\":2048,"
+                     "{\"semantic_version\":1,\"finish_reason\":%d,\"max_output_tokens\":%u,"
                      "\"generated_tokens\":%zu,\"times\":[",
-                     tokens[count - 1] == 200006 ? IFN_FINISH_EOS : IFN_FINISH_LENGTH, count) < 0;
+                     tokens[count - 1] == 200006 ? IFN_FINISH_EOS : IFN_FINISH_LENGTH,
+                     (unsigned)IFN_BATCH2_OUTPUT, count) < 0;
     for (size_t i = 0; i < count && !failed; i++)
         failed = fprintf(f, "%s%llu", i ? "," : "", (unsigned long long)times[i]) < 0;
     if (fprintf(f, "]}\n") < 0)
