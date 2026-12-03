@@ -2,7 +2,9 @@
  * Experimental B=2 AR feasibility. One loaded model, one executor, private
  * histories, unchanged forward driver. Only the LM head is grouped initially.
  * This is not a provider extension or a general batching implementation. */
-#include "batch2_state.h"
+#include "batch2_activation.h"
+#include "engine_forward_phases.h"
+static bool ifn_batch2_phase_reference;
 #include "benchmark_prompts.h"
 #include "host_clock.h"
 #include <math.h>
@@ -88,6 +90,7 @@ typedef struct {
 
 typedef struct {
     ifn_batch2_inventory inventory;
+    ifn_batch2_activation activation;
     ifn_batch2_lane lane[2];
     float *norm;
 } ifn_batch2_trial;
@@ -208,6 +211,57 @@ static int ifn_batch2_head_probe(ifn_session *s, const float *norm) {
     return failed;
 }
 
+static void ifn_batch2_lane_bind(ifn_session *s, ifn_batch2_trial *t, void *base) {
+    ifn_batch2_bind(s, &t->inventory, base);
+    if (ifn_batch2_phase_reference)
+        ifn_batch2_activation_bind(s, &t->activation, base);
+}
+
+/* One executor, explicit phase calls, no callback/interpreter in singleton code. */
+static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool lm,
+                                     unsigned reverse) {
+    ifn_forward_state states[2];
+    for (unsigned j = 0; j < 2; j++) {
+        unsigned i = reverse ? 1 - j : j;
+        ifn_batch2_lane *lane = &t->lane[i];
+        if (!lane->active)
+            continue;
+        ifn_batch2_lane_bind(s, t, lane->history);
+        if (ifn_cuda_memcpy_h2d_async(s->d_tokens, &lane->token, 4, s->stream) ||
+            ifn_cuda_memcpy_h2d_async(s->d_pos, &lane->position, 4, s->stream))
+            return 1;
+        ifn_forward_begin(s, 1, &states[i]);
+    }
+    for (unsigned vi = 0; vi < IFN_INKLING_VISITS; vi++) {
+#define IFN_BATCH2_PHASE(name)                                                                     \
+    for (unsigned j = 0; j < 2; j++) {                                                             \
+        unsigned i = reverse ? 1 - j : j;                                                          \
+        if (!t->lane[i].active)                                                                    \
+            continue;                                                                              \
+        ifn_batch2_lane_bind(s, t, t->lane[i].history);                                            \
+        ifn_forward_##name(s, 1, vi, &states[i]);                                                  \
+    }
+        IFN_BATCH2_PHASE(input)
+        IFN_BATCH2_PHASE(qkv)
+        IFN_BATCH2_PHASE(attention)
+        IFN_BATCH2_PHASE(output)
+        IFN_BATCH2_PHASE(mlp_input)
+        IFN_BATCH2_PHASE(experts)
+        IFN_BATCH2_PHASE(post)
+#undef IFN_BATCH2_PHASE
+        if (s->status != IFN_OK)
+            return 1;
+    }
+    for (unsigned j = 0; j < 2; j++) {
+        unsigned i = reverse ? 1 - j : j;
+        if (!t->lane[i].active)
+            continue;
+        ifn_batch2_lane_bind(s, t, t->lane[i].history);
+        ifn_forward_finish(s, 1, lm, &states[i]);
+    }
+    return s->status != IFN_OK || ifn_cuda_launch_status();
+}
+
 static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped, unsigned reverse,
                            int cancel_lane, unsigned repetition) {
     int failed = 0;
@@ -216,14 +270,16 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
     sample.top_p = 1;
     for (unsigned j = 0; j < 2; j++) {
         unsigned i = reverse ? 1 - j : j;
-        ifn_batch2_bind(s, &t->inventory, s->arena);
+        ifn_batch2_lane_bind(s, t, s->arena);
         if (ifn_batch2_generate(s, &t->lane[i], false)) {
             failed = 1;
             goto restore;
         }
         uint64_t before = ifn_host_now_ns();
-        if (ifn_cuda_memcpy_d2d_async(t->lane[i].history, s->arena, t->inventory.bytes,
-                                      s->stream) ||
+        if (ifn_cuda_memcpy_d2d_async(
+                t->lane[i].history, s->arena,
+                (ifn_batch2_phase_reference ? t->activation.bytes : t->inventory.bytes),
+                s->stream) ||
             ifn_cuda_stream_sync(s->stream)) {
             failed = 1;
             goto restore;
@@ -268,6 +324,10 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
 #ifdef IFN_BATCH2_ROUTE_TRACE
         ifn_batch2_route_seen[0] = ifn_batch2_route_seen[1] = 0;
 #endif
+        if (ifn_batch2_phase_reference && ifn_batch2_phased_forward(s, t, !grouped, reverse)) {
+            failed = 1;
+            break;
+        }
         for (unsigned j = 0; j < 2 && !failed; j++) {
             unsigned i = reverse ? 1 - j : j;
             ifn_batch2_lane *lane = &t->lane[i];
@@ -277,17 +337,19 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
                 failed = 1;
                 break;
             }
-            ifn_batch2_bind(s, &t->inventory, lane->history);
+            ifn_batch2_lane_bind(s, t, lane->history);
             s->position = lane->position;
-            if (ifn_cuda_memcpy_h2d_async(s->d_tokens, &lane->token, 4, s->stream) ||
-                ifn_cuda_memcpy_h2d_async(s->d_pos, &lane->position, 4, s->stream)) {
+            if (!ifn_batch2_phase_reference &&
+                (ifn_cuda_memcpy_h2d_async(s->d_tokens, &lane->token, 4, s->stream) ||
+                 ifn_cuda_memcpy_h2d_async(s->d_pos, &lane->position, 4, s->stream))) {
                 failed = 1;
                 break;
             }
 #ifdef IFN_BATCH2_ROUTE_TRACE
             ifn_batch2_route_lane = i;
 #endif
-            ifn_ar_forward(s, 1, !grouped);
+            if (!ifn_batch2_phase_reference)
+                ifn_ar_forward(s, 1, !grouped);
             if (s->status != IFN_OK || ifn_cuda_launch_status()) {
                 failed = 1;
                 break;
@@ -383,28 +445,31 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
             failed = 1;
         }
     }
-    printf("{\"kind\":\"pair\",\"grouped_head\":%u,\"reverse\":%u,\"cancel_lane\":%d,"
+    printf("{\"kind\":\"pair\",\"execution\":\"%s\",\"grouped_head\":%u,\"reverse\":%u,\"cancel_"
+           "lane\":%d,"
            "\"repetition\":%u,\"counts\":[%zu,%zu],\"decode_tokens\":%zu,\"decode_ns\":%llu,"
            "\"wall_ns\":%llu,\"handoff_ns\":%llu,\"history_bytes_per_lane\":%zu,\"pass\":%s}\n",
-           grouped, reverse, cancel_lane, repetition, t->lane[0].count, t->lane[1].count, generated,
+           ifn_batch2_phase_reference ? "phase-reference" : "lane-forward", grouped, reverse,
+           cancel_lane, repetition, t->lane[0].count, t->lane[1].count, generated,
            (unsigned long long)(end - decode_start), (unsigned long long)(end - start),
            (unsigned long long)handoff, t->inventory.bytes, failed ? "false" : "true");
     fflush(stdout);
 restore:
     /* Original arena remains the owner's allocation even while lane pointers
      * are rebound. Never destroy the session while it addresses a child. */
-    ifn_batch2_bind(s, &t->inventory, s->arena);
+    ifn_batch2_lane_bind(s, t, s->arena);
     return failed;
 }
 
 int main(int argc, char **argv) {
+    ifn_batch2_phase_reference = argc == 3 && !strcmp(argv[2], "--phase-reference");
 #ifdef IFN_BATCH2_PROFILE
     int profile = argc == 3 &&
                   (!strcmp(argv[2], "--profile-serial") || !strcmp(argv[2], "--profile-grouped"));
     unsigned profile_grouped = profile && !strcmp(argv[2], "--profile-grouped");
-    if ((argc != 2 && !profile) || strlen(argv[1]) > 1500)
+    if ((argc != 2 && !profile && !ifn_batch2_phase_reference) || strlen(argv[1]) > 1500)
 #else
-    if (argc != 2 || strlen(argv[1]) > 1500)
+    if ((argc != 2 && !ifn_batch2_phase_reference) || strlen(argv[1]) > 1500)
 #endif
         return 2;
     int failed = 0;
@@ -443,7 +508,10 @@ int main(int argc, char **argv) {
     IFN_BATCH2_TRY(
         weights->backend.enter(weights->backend.context, weights->config.device, &scope));
     size_t available = 0, extra = 0;
-    IFN_BATCH2_TRY(!ifn_size_mul(trial->inventory.bytes, 2, &extra));
+    IFN_BATCH2_TRY(!ifn_batch2_activation_init(s, &trial->activation, ifn_sizeof_expert_groups()));
+    size_t lane_bytes =
+        ifn_batch2_phase_reference ? trial->activation.bytes : trial->inventory.bytes;
+    IFN_BATCH2_TRY(!ifn_size_mul(lane_bytes, 2, &extra));
     IFN_BATCH2_TRY(weights->backend.available(weights->backend.context, &available));
     /* Explicit experiment cap: 64 GiB owned arenas, >=8 GiB free headroom.
      * Allocation/preparation failure is a failed trial, never a partial cohort. */
@@ -451,7 +519,7 @@ int main(int argc, char **argv) {
     IFN_BATCH2_TRY((uint64_t)weights->capacity + s->capacity + extra >
                    UINT64_C(64) * 1024 * 1024 * 1024);
     for (unsigned i = 0; i < 2; i++)
-        IFN_BATCH2_TRY(ifn_cuda_malloc(&trial->lane[i].history, trial->inventory.bytes));
+        IFN_BATCH2_TRY(ifn_cuda_malloc(&trial->lane[i].history, lane_bytes));
     IFN_BATCH2_TRY(ifn_cuda_malloc((void **)&trial->norm, 2 * IFN_INKLING_HIDDEN * 4));
     const unsigned pairs[][2] = {{0, 2}, {3, 5}, {4, 6}};
     for (unsigned pair = 0; pair < 3; pair++) {

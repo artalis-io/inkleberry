@@ -79,7 +79,7 @@ def generated(root=ROOT):
 
     header = BANNER + ''.join(expand(Path(p).name) for p in groups['PUBLIC_HEADERS'])
     # Public declarations are provided by the single adjacent header.
-    source = BANNER + '#ifndef _POSIX_C_SOURCE\n#define _POSIX_C_SOURCE 200809L\n#endif\n#include "ifn.h"\n'
+    source = BANNER + '#ifndef _POSIX_C_SOURCE\n#define _POSIX_C_SOURCE 200809L\n#endif\n#include "ifn.h"\n#define IFN_AMALGAMATION_INTERNAL 1\n'
     for name in private:
         source += expand(name)
     for group in ['HOST', 'GPU_HOST', 'INFER']:
@@ -94,7 +94,7 @@ def generated(root=ROOT):
             source += ''.join('#undef ' + m + '\n' for m in macros if m != '_POSIX_C_SOURCE')
         if group == 'INFER':
             source += '#endif /* IFN_ENABLE_CUDA */\n'
-    return {'dist/ifn.h': header.rstrip() + '\n', 'dist/ifn.c': source.rstrip() + '\n'}
+    return {'dist/ifn.h': header.rstrip() + '\n', 'dist/ifn.c': source.rstrip() + '\n#undef IFN_AMALGAMATION_INTERNAL\n'}
 
 
 def main():

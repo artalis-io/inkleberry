@@ -1321,7 +1321,16 @@
     "tools/analyze_batch2_profile.py",
     "test/batch2_profile.py",
     "docs/validation/batch2-decode-profile-2026-12-03.md",
-    "docs/validation/batch2-decode-profile-2026-12-03.json"
+    "docs/validation/batch2-decode-profile-2026-12-03.json",
+    "src/engine/engine_forward_phases.h",
+    "test/batch2_activation.h",
+    "test/forward_trace.c",
+    "test/forward_trace.py",
+    "test/fixtures/forward/v010.c",
+    "tools/qualify_forward_phases.py",
+    "test/forward_phases.py",
+    "docs/validation/batch2-forward-phases-2026-12-03.md",
+    "docs/validation/batch2-forward-phases-2026-12-03.json"
   ],
   "public_headers": [
     "include/ifn.h",

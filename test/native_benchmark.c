@@ -28,14 +28,26 @@ typedef struct {
     uint64_t first;
     int32_t *tokens;
     size_t count;
+#ifdef IFN_BENCH_TIMESTAMPS
+    uint64_t times[1024];
+#endif
 } ifn_benchmark_clock;
 
 #ifndef IFN_BENCH_FACADE
 static int ifn_benchmark_token(void *p, int32_t token) {
     (void)token;
     ifn_benchmark_clock *c = p;
+#ifdef IFN_BENCH_TIMESTAMPS
+    if (c->count >= 1024)
+        return 0;
+    uint64_t now = ifn_benchmark_now();
+    c->times[c->count++] = now;
+    if (!c->first)
+        c->first = now;
+#else
     if (!c->first)
         c->first = ifn_benchmark_now();
+#endif
     return 1;
 }
 
@@ -91,6 +103,10 @@ int main(int argc, char **argv) {
 #endif
     } else if (argc != 2)
         return 2;
+#ifdef IFN_BENCH_TIMESTAMPS
+    if (!serving || selected)
+        return 2; /* This observer qualifies singleton AR only. */
+#endif
     size_t maximum = serving ? 1024 : 96;
     ifn_tokenizer *t = NULL;
     ifn_tokenizer_scratch *scratch = NULL;
@@ -298,8 +314,20 @@ int main(int argc, char **argv) {
 #ifndef IFN_BENCH_FACADE
                     IFN_BENCH_TRY(ifn_session_decode_info(session, &info));
 #endif
+                    printf("]");
+#ifdef IFN_BENCH_TIMESTAMPS
+                    if (clock.count != stats.generation.generated_tokens) {
+                        rc = IFN_LIMIT;
+                        goto done;
+                    }
+                    printf(",\"token_times_ns\":[");
+                    for (size_t i = 0; i < clock.count; i++)
+                        printf("%s%llu", i ? "," : "",
+                               (unsigned long long)(clock.times[i] - start));
+                    printf("]");
+#endif
                     printf(
-                        "],\"steps\":%u,\"lookup_steps\":%u,\"draft_launches\":%u,\"finish\":%u}\n",
+                        ",\"steps\":%u,\"lookup_steps\":%u,\"draft_launches\":%u,\"finish\":%u}\n",
                         stats.speculative_steps, info.lookup_steps, info.draft_launches,
                         stats.generation.finish_reason);
                 } else
