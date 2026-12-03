@@ -21,9 +21,10 @@ def peers(gpu):
     return sorted({int(line.split(',')[1].strip()) for line in text.splitlines() if line.split(',')[0].strip()==gpu})
 
 
-def campaign(model,gpu,expected,out,queue_width=None):
+def campaign(model,gpu,expected,out,queue_width=None,moe=False):
     out.mkdir(parents=True,exist_ok=False)
-    target=f'.build/batch-queue-{queue_width}' if queue_width else '.build/batch2-native'
+    if moe and queue_width not in (2,4):raise ValueError('MoE comparison requires B2 or B4')
+    target=f'.build/moe-bench-{queue_width}' if moe else f'.build/batch-queue-{queue_width}' if queue_width else '.build/batch2-native'
     with (out/'build.log').open('x') as log:
         subprocess.run(['make','-j8','CUDA_ARCH=120a',target],cwd=ROOT,
                        stdout=log,stderr=subprocess.STDOUT,check=True)
@@ -43,6 +44,20 @@ def campaign(model,gpu,expected,out,queue_width=None):
         manifest['predeclared']['representative_cases']='whole eight-request queue'
         manifest['source_sha256']['test/batch2_token_clock.h']=digest(ROOT/'test/batch2_token_clock.h')
         manifest['source_sha256']['tools/request_latency.py']=digest(ROOT/'tools/request_latency.py')
+    manifest['moe_comparison']=moe
+    frozen=None
+    if moe:
+        frozen=json.loads((ROOT/'docs/validation/mma-scaling-2026-12-03.json').read_text())['widths'][str(queue_width)]
+        manifest['source_sha256']['test/moe_grouped.h']=digest(ROOT/'test/moe_grouped.h')
+        manifest['frozen_binary_sha256']=frozen['manifest']['binary_sha256']
+        manifest['frozen_prediction_sha256']=frozen['prediction_sha256']
+        manifest['predeclared'].update(control='Frozen MMA mathematics, per-lane experts',
+            candidate='Same with existing grouped expert kernels',median_gain_min_exclusive=0,
+            gate_scope='Incremental repeatable gain, not the original overall >10% gate')
+        for key in ('checkpoint_sha256','tokenizer_sha256'):
+            if manifest[key]!=frozen['manifest'][key]:raise ValueError('model differs from frozen baseline')
+        for name in ('src/engine/engine_forward_phases.h','cuda/kernels_gemv.cu','cuda/kernels_inkling.cu'):
+            if manifest['source_sha256'][name]!=frozen['manifest']['source_sha256'][name]:raise ValueError('frozen model/kernel source changed')
     (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     results=[]
     import fcntl  # Linux operator tool; validators remain importable elsewhere.
@@ -92,7 +107,13 @@ def campaign(model,gpu,expected,out,queue_width=None):
                 (root/'run-report.json').write_text(json.dumps(report,indent=2)+'\n')
                 records=[json.loads(line) for line in (root/'run.jsonl').read_text().splitlines() if line.startswith('{')]
                 try:
-                    summary=analyze(records,report,queue_width=queue_width)
+                    summary=analyze(records,report,queue_width=queue_width,moe=moe)
+                    if moe:
+                        import hashlib
+                        for rows in summary['control_prediction_traces']:
+                            if [hashlib.sha256(json.dumps(row).encode()).hexdigest() for row in rows]!=frozen['prediction_sha256']:
+                                raise ValueError('MMA control differs from frozen prediction traces')
+                        summary['frozen_controls_match']=True
                     (root/'summary.json').write_text(json.dumps(summary,indent=2,allow_nan=False)+'\n')
                     results.append(summary)
                 except ValueError as exc:
@@ -113,11 +134,12 @@ def main():
     p.add_argument('model',type=Path);p.add_argument('--gpu',required=True)
     p.add_argument('--resident-pids',type=int,nargs='+',required=True);p.add_argument('--out',type=Path,required=True)
     p.add_argument('--queue-width',type=int,choices=[2,4,8])
+    p.add_argument('--moe',action='store_true',help='Incremental existing-kernel expert grouping vs frozen MMA')
     args=p.parse_args()
     if any(n<=0 for n in args.resident_pids):
         p.error('positive, explicitly admitted resident PIDs required')
     try:
-        report=campaign(args.model,args.gpu,args.resident_pids,args.out.resolve(),args.queue_width)
+        report=campaign(args.model,args.gpu,args.resident_pids,args.out.resolve(),args.queue_width,args.moe)
     except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
         raise SystemExit('MMA throughput campaign invalid: '+str(exc)) from exc
     print(json.dumps({'completed':report['completed'],'performance_gate_passed':report['performance_gate_passed']}))

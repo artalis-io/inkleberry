@@ -290,13 +290,18 @@ static void ifn_batch2_group_bind(ifn_session *s, ifn_batch2_trial *t) {
     ifn_batch2_activation_bind(s, &t->cohort.lane[0], t->cohort_arena);
 }
 
+#ifdef IFN_BATCH_MOE
+#include "moe_grouped.h"
+#endif
+
 /* One executor, explicit phase calls, no callback/interpreter in singleton code. */
 #ifdef IFN_BATCH2_EXACT_DENSE
 int ifn_batch2_exact_linear(const ifn_cuda_c_linear_weight *, const void *, float *, void *);
 #endif
 
 static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool lm, unsigned reverse,
-                                     unsigned group_level) {
+                                     unsigned group_level, bool grouped_experts) {
+    (void)grouped_experts;
     bool qkv = group_level == IFN_BATCH2_GROUP_EXACT || group_level == IFN_BATCH2_GROUP_QKV ||
                group_level == IFN_BATCH2_GROUP_DENSE || group_level == IFN_BATCH2_GROUP_ALL;
     bool output = group_level == IFN_BATCH2_GROUP_EXACT || group_level == IFN_BATCH2_GROUP_DENSE ||
@@ -401,7 +406,15 @@ static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool l
             IFN_BATCH2_PHASE(output)
             IFN_BATCH2_PHASE(mlp_input)
         }
-        IFN_BATCH2_PHASE(experts)
+#ifdef IFN_BATCH_MOE
+        if (grouped_experts) {
+            if (ifn_batch2_grouped_experts(s, t, vi))
+                return 1;
+        } else
+#endif
+        {
+            IFN_BATCH2_PHASE(experts)
+        }
         IFN_BATCH2_PHASE(post)
 #undef IFN_BATCH2_PHASE
         if (s->status != IFN_OK)
@@ -429,6 +442,12 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
     int failed = 0;
     bool shared_head = grouped || (ifn_batch2_cohort_layout && !ifn_batch2_teacher_forced);
     bool phased = ifn_batch2_phase_reference && !(ifn_batch2_teacher_forced && !grouped);
+    unsigned effective_group_level = grouped ? ifn_batch2_group_level : 0;
+#ifdef IFN_BATCH_MOE_BENCH
+    shared_head = true;
+    phased = true;
+    effective_group_level = IFN_BATCH2_GROUP_ALL;
+#endif
     size_t disagreements[IFN_BATCH_LANES] = {0};
 #ifdef IFN_BATCH_QUEUE
     int32_t predictions[IFN_BATCH_LANES][IFN_BATCH2_OUTPUT] = {{0}};
@@ -546,8 +565,12 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
 #ifdef IFN_BATCH2_ROUTE_TRACE
         ifn_batch2_route_seen[0] = ifn_batch2_route_seen[1] = 0;
 #endif
-        if (phased && ifn_batch2_phased_forward(s, t, !shared_head, reverse,
-                                                grouped ? ifn_batch2_group_level : 0)) {
+        bool grouped_experts = false;
+#ifdef IFN_BATCH_MOE
+        grouped_experts = grouped != 0;
+#endif
+        if (phased && ifn_batch2_phased_forward(s, t, !shared_head, reverse, effective_group_level,
+                                                grouped_experts)) {
             failed = 1;
             break;
         }
@@ -716,23 +739,28 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
     }
     printf("{\"kind\":\"pair\",\"execution\":\"%s\",\"variant\":%u,\"group_level\":%u,"
            "\"grouped_head\":%u,\"reverse\":%u,\"cancel_lane\":%d,\"repetition\":%u,\"counts\":[",
-           phased ? "phase-reference" : "lane-forward", grouped,
-           grouped ? ifn_batch2_group_level : 0, (unsigned)shared_head, reverse, cancel_lane,
-           repetition);
+           phased ? "phase-reference" : "lane-forward", grouped, effective_group_level,
+           (unsigned)shared_head, reverse, cancel_lane, repetition);
     for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
         printf("%s%zu", i ? "," : "", t->lane[i].count);
     printf("],\"decode_tokens\":%zu,\"decode_ns\":%llu,\"wall_ns\":%llu,\"handoff_ns\":%llu,"
            "\"history_bytes_per_lane\":%zu,\"pass\":%s}\n",
            generated, (unsigned long long)(end - decode_start), (unsigned long long)(end - start),
            (unsigned long long)handoff, t->inventory.bytes, failed ? "false" : "true");
+#ifdef IFN_BATCH_MOE
+    printf("{\"kind\":\"moe_dispatch\",\"physical_width\":%u,\"expert_grouped\":%s}\n",
+           (unsigned)IFN_BATCH_LANES, grouped ? "true" : "false");
+#endif
     if (ifn_batch2_teacher_forced) {
         printf("{\"kind\":\"teacher_forced\",\"variant\":%u,\"repetition\":%u,\"reverse\":%u,"
                "\"disagreements\":[",
                grouped, repetition, reverse);
         for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
             printf("%s%zu", i ? "," : "", disagreements[i]);
+#ifndef IFN_BATCH_MOE_BENCH
             if (!grouped && disagreements[i])
                 failed = 1;
+#endif
         }
         printf("],\"start_ns\":%llu,\"end_ns\":%llu}\n", (unsigned long long)decode_start,
                (unsigned long long)end);

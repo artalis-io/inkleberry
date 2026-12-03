@@ -1371,7 +1371,11 @@
     "tools/run_moe_profile.py",
     "tools/analyze_moe_profile.py",
     "docs/validation/moe-profile-2026-12-03.md",
-    "docs/validation/moe-profile-2026-12-03.json"
+    "docs/validation/moe-profile-2026-12-03.json",
+    "test/moe_grouped.h",
+    "test/grouped_moe.py",
+    "tools/run_grouped_moe.py",
+    "tools/qualify_grouped_moe.py"
   ],
   "public_headers": [
     "include/ifn.h",

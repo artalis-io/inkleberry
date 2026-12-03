@@ -61,6 +61,36 @@ int main(void) {
             assert(cohort.lane[lane].hidden - cohort.lane[lane - 1].hidden ==
                    IFN_INKLING_HIDDEN * 4);
     }
+    /* Independent sequence rows must flatten as [lane][top-k][feature],
+     * never as the original eight-token temporal scratch reservation. */
+    void *history_before = s->k_cache[0];
+    for (unsigned lane = 0; lane < IFN_BATCH_LANES; lane++) {
+        ifn_batch2_activation_bind(s, &cohort.lane[lane], cohort_memory);
+        for (unsigned k = 0; k < 8; k++) {
+            s->route_ids[k] = (int32_t)(lane * 8 + k);
+            s->route_w[k] = (float)(lane * 8 + k) / 64.0f;
+            ((uint16_t *)s->moe_act_h)[k * IFN_INKLING_INTERMEDIATE] =
+                (uint16_t)(100 + lane * 8 + k);
+            ((uint16_t *)s->moe_act_h)[(k + 1) * IFN_INKLING_INTERMEDIATE - 1] =
+                (uint16_t)(200 + lane * 8 + k);
+        }
+        s->moe_down[0] = (float)(300 + lane);
+        s->moe_down[IFN_INKLING_HIDDEN - 1] = (float)(400 + lane);
+    }
+    ifn_batch2_activation_bind(s, &cohort.lane[0], cohort_memory);
+    for (unsigned lane = 0; lane < IFN_BATCH_LANES; lane++) {
+        for (unsigned k = 0; k < 8; k++) {
+            assert(s->route_ids[lane * 8 + k] == (int32_t)(lane * 8 + k));
+            assert(s->route_w[lane * 8 + k] == (float)(lane * 8 + k) / 64.0f);
+            assert(((uint16_t *)s->moe_act_h)[(lane * 8 + k) * IFN_INKLING_INTERMEDIATE] ==
+                   (uint16_t)(100 + lane * 8 + k));
+            assert(((uint16_t *)s->moe_act_h)[(lane * 8 + k + 1) * IFN_INKLING_INTERMEDIATE - 1] ==
+                   (uint16_t)(200 + lane * 8 + k));
+        }
+        assert(s->moe_down[lane * IFN_INKLING_HIDDEN] == (float)(300 + lane));
+        assert(s->moe_down[(lane + 1) * IFN_INKLING_HIDDEN - 1] == (float)(400 + lane));
+    }
+    assert(s->k_cache[0] == history_before);
     ifn_batch2_activation_bind(s, &activation, s->arena);
     assert(s->hidden == original_hidden && s->hidden[0] == 7);
     free(cohort_memory);
