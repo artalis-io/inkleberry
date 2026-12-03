@@ -455,8 +455,11 @@ restart the entire formal campaign as a substitute for native qualification.
 | M7 — Concurrent/chunked prefill | Mixed-load fairness and the concurrent-prefill qualification above. |
 | M8 — Speculative batching | Private drafts and per-sequence verification/commit semantics. |
 
-The 10% aggregate promotion gate is a minimum experimental admission criterion,
-not a long-term optimization target. Set subsequent targets from measured weight
+The 10% aggregate promotion gate applies to the **combined meaningful grouped
+execution path**, never to each individual operator. Retain individually useful
+operators when they pass their own correctness and matched non-regression checks;
+a small end-to-end contribution is not a reason to reject them. This is a minimum
+experimental admission criterion, not a long-term optimization target. Set subsequent targets from measured weight
 traffic, expert overlap and packing/launch overhead; no illustrative speedup model
 is an Inkleberry measurement. Native B=2 feasibility is authorized; public ABI,
 serving integration, speculation and changes to the released singleton path are
