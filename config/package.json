@@ -1317,7 +1317,11 @@
     "tools/qualify_batch2.py",
     "test/batch2_report.py",
     "docs/validation/batch2-feasibility-2026-12-03.md",
-    "docs/validation/batch2-feasibility-2026-12-03.json"
+    "docs/validation/batch2-feasibility-2026-12-03.json",
+    "tools/analyze_batch2_profile.py",
+    "test/batch2_profile.py",
+    "docs/validation/batch2-decode-profile-2026-12-03.md",
+    "docs/validation/batch2-decode-profile-2026-12-03.json"
   ],
   "public_headers": [
     "include/ifn.h",

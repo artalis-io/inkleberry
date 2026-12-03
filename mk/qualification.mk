@@ -400,4 +400,17 @@ $(BUILD_DIR)/batch2-native$(EXE): $(BUILD_DIR)/batch2-native.o $(GPU_STATIC) $(H
 batch2-state-check: $(BUILD_DIR)/batch2-state$(EXE) $(BUILD_DIR)/batch2-native.o
 	$(BUILD_DIR)/batch2-state$(EXE)
 	$(PYTHON) test/batch2_report.py
+	$(PYTHON) test/batch2_profile.py
 check: batch2-state-check
+
+# Toolkit-only profiling variant. No instrumentation enters normal builds.
+$(BUILD_DIR)/batch2-profile.o: test/batch2_native.c test/batch2_state.h test/benchmark_prompts.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -DIFN_BATCH2_PROFILE -I$(CUDA_ROOT)/include,$<,$@)
+$(BUILD_DIR)/batch2-profile$(EXE): $(BUILD_DIR)/batch2-profile.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+
+# Route diagnostics use the existing numeric taps, separately from timing traces.
+$(BUILD_DIR)/batch2-route.o: test/batch2_native.c test/batch2_state.h test/benchmark_prompts.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -DIFN_BATCH2_PROFILE -DIFN_BATCH2_ROUTE_TRACE -I$(CUDA_ROOT)/include,$<,$@)
+$(BUILD_DIR)/batch2-route$(EXE): $(BUILD_DIR)/batch2-route.o $(BUILD_DIR)/numerical-forward.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)

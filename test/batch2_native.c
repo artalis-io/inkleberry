@@ -10,6 +10,72 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef IFN_BATCH2_PROFILE
+#include <cuda_profiler_api.h>
+static bool ifn_batch2_profile_capture;
+
+enum { IFN_BATCH2_PROFILE_SKIP = 16, IFN_BATCH2_PROFILE_STEPS = 8 };
+#endif
+
+#ifdef IFN_BATCH2_ROUTE_TRACE
+static unsigned ifn_batch2_route_lane;
+static uint64_t ifn_batch2_route_seen[2];
+static int32_t ifn_batch2_route_ids[2][IFN_INKLING_VISITS][8];
+static bool ifn_batch2_route_failed, ifn_batch2_route_collecting;
+
+/* Routing-only diagnostic: synchronization perturbs timing deliberately.
+ * Never link this callback into the performance/profiling variant. */
+void ifn_test_numeric_trace(ifn_session *s, int32_t batch, unsigned visit, const char *stage,
+                            const float *data, size_t width) {
+    (void)data;
+    (void)width;
+    if (!ifn_batch2_route_collecting || strcmp(stage, "router_weights"))
+        return;
+    if (batch != 1 || visit >= IFN_INKLING_VISITS || ifn_batch2_route_lane >= 2 ||
+        (ifn_batch2_route_seen[ifn_batch2_route_lane] & (UINT64_C(1) << visit))) {
+        ifn_batch2_route_failed = true;
+        return;
+    }
+    if (ifn_cuda_stream_sync(s->stream) ||
+        ifn_cuda_memcpy_d2h(ifn_batch2_route_ids[ifn_batch2_route_lane][visit], s->route_ids,
+                            8 * 4)) {
+        ifn_batch2_route_failed = true;
+        return;
+    }
+    ifn_batch2_route_seen[ifn_batch2_route_lane] |= UINT64_C(1) << visit;
+}
+
+static int ifn_batch2_route_report(unsigned step) {
+    const uint64_t all = (UINT64_C(1) << IFN_INKLING_VISITS) - 1;
+    if (ifn_batch2_route_failed || ifn_batch2_route_seen[0] != all ||
+        ifn_batch2_route_seen[1] != all)
+        return 1;
+    unsigned histogram[9] = {0}, shared = 0;
+    for (unsigned v = 0; v < IFN_INKLING_VISITS; v++) {
+        unsigned intersection = 0;
+        for (unsigned lane = 0; lane < 2; lane++)
+            for (unsigned j = 0; j < 8; j++) {
+                int32_t id = ifn_batch2_route_ids[lane][v][j];
+                if (id < 0 || id >= IFN_INKLING_EXPERTS)
+                    return 1;
+                for (unsigned k = 0; k < j; k++)
+                    if (id == ifn_batch2_route_ids[lane][v][k])
+                        return 1;
+            }
+        for (unsigned j = 0; j < 8; j++)
+            for (unsigned k = 0; k < 8; k++)
+                intersection += ifn_batch2_route_ids[0][v][j] == ifn_batch2_route_ids[1][v][k];
+        histogram[intersection]++;
+        shared += intersection;
+    }
+    printf("{\"kind\":\"routing_overlap\",\"step\":%u,\"visits\":48,\"shared_experts\":%u,"
+           "\"expert_union\":%u,\"histogram\":[%u,%u,%u,%u,%u,%u,%u,%u,%u]}\n",
+           step, shared, 48 * 16 - shared, histogram[0], histogram[1], histogram[2], histogram[3],
+           histogram[4], histogram[5], histogram[6], histogram[7], histogram[8]);
+    return 0;
+}
+#endif
+
 enum { IFN_BATCH2_OUTPUT = 96, IFN_BATCH2_CONTEXT = 32768 };
 
 typedef struct {
@@ -171,9 +237,26 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
     uint64_t decode_start = ifn_host_now_ns();
     if (ifn_cuda_memcpy_h2d(s->d_sample_cfg, &sample, sizeof sample))
         failed = 1;
+#ifdef IFN_BATCH2_ROUTE_TRACE
+    /* Arming precedes prefill; collecting starts only at the decode boundary. */
+    ifn_batch2_route_failed = false;
+    ifn_batch2_route_collecting = false;
+#endif
     unsigned steps = 0;
     size_t generated = 0;
     while (!failed && (t->lane[0].active || t->lane[1].active)) {
+#ifdef IFN_BATCH2_PROFILE
+        /* Skip the shared generation preamble before measuring divergent work. */
+        if (ifn_batch2_profile_capture && steps == IFN_BATCH2_PROFILE_SKIP) {
+            if (cudaProfilerStart() != cudaSuccess) {
+                failed = 1;
+                break;
+            }
+#ifdef IFN_BATCH2_ROUTE_TRACE
+            ifn_batch2_route_collecting = true;
+#endif
+        }
+#endif
         if (steps == 3 && cancel_lane >= 0)
             t->lane[cancel_lane].active = false;
         if (!t->lane[0].active && !t->lane[1].active)
@@ -182,6 +265,9 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
             failed = 1;
             break;
         }
+#ifdef IFN_BATCH2_ROUTE_TRACE
+        ifn_batch2_route_seen[0] = ifn_batch2_route_seen[1] = 0;
+#endif
         for (unsigned j = 0; j < 2 && !failed; j++) {
             unsigned i = reverse ? 1 - j : j;
             ifn_batch2_lane *lane = &t->lane[i];
@@ -198,6 +284,9 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
                 failed = 1;
                 break;
             }
+#ifdef IFN_BATCH2_ROUTE_TRACE
+            ifn_batch2_route_lane = i;
+#endif
             ifn_ar_forward(s, 1, !grouped);
             if (s->status != IFN_OK || ifn_cuda_launch_status()) {
                 failed = 1;
@@ -245,8 +334,35 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
         }
         if (grouped && repetition == 11 && steps == 0 && !failed)
             failed = ifn_batch2_head_probe(s, t->norm) || ifn_batch2_head_timings(s, t->norm);
+#ifdef IFN_BATCH2_ROUTE_TRACE
+        if (ifn_batch2_route_collecting && !failed)
+            failed = ifn_batch2_route_report(steps - IFN_BATCH2_PROFILE_SKIP);
+#endif
         steps++;
+#ifdef IFN_BATCH2_PROFILE
+        /* Capture eight steady decode iterations, excluding prefill/handoff.
+         * Complete the request and compare all outputs even after capture stops. */
+        if (ifn_batch2_profile_capture &&
+            steps == IFN_BATCH2_PROFILE_SKIP + IFN_BATCH2_PROFILE_STEPS) {
+            if (cudaProfilerStop() != cudaSuccess)
+                failed = 1;
+            ifn_batch2_profile_capture = false;
+#ifdef IFN_BATCH2_ROUTE_TRACE
+            ifn_batch2_route_collecting = false;
+#endif
+        }
+#endif
     }
+#ifdef IFN_BATCH2_PROFILE
+    if (ifn_batch2_profile_capture) {
+        if (cudaProfilerStop() != cudaSuccess)
+            failed = 1;
+        ifn_batch2_profile_capture = false;
+    }
+#endif
+#ifdef IFN_BATCH2_ROUTE_TRACE
+    ifn_batch2_route_collecting = false;
+#endif
     uint64_t end = ifn_host_now_ns();
     atomic_flag_clear_explicit(&s->busy, memory_order_release);
     for (unsigned i = 0; i < 2; i++) {
@@ -282,7 +398,14 @@ restore:
 }
 
 int main(int argc, char **argv) {
+#ifdef IFN_BATCH2_PROFILE
+    int profile = argc == 3 &&
+                  (!strcmp(argv[2], "--profile-serial") || !strcmp(argv[2], "--profile-grouped"));
+    unsigned profile_grouped = profile && !strcmp(argv[2], "--profile-grouped");
+    if ((argc != 2 && !profile) || strlen(argv[1]) > 1500)
+#else
     if (argc != 2 || strlen(argv[1]) > 1500)
+#endif
         return 2;
     int failed = 0;
     ifn_batch2_trial *trial = calloc(1, sizeof *trial);
@@ -345,6 +468,14 @@ int main(int argc, char **argv) {
         printf(
             "{\"kind\":\"workload\",\"pair\":%u,\"cases\":[%u,%u],\"prompt_tokens\":[%zu,%zu]}\n",
             pair, pairs[pair][0], pairs[pair][1], trial->lane[0].tokens, trial->lane[1].tokens);
+#ifdef IFN_BATCH2_PROFILE
+        if (profile) {
+            IFN_BATCH2_TRY(ifn_batch2_pair(s, trial, profile_grouped, 0, -1, 0));
+            ifn_batch2_profile_capture = true;
+            IFN_BATCH2_TRY(ifn_batch2_pair(s, trial, profile_grouped, 0, -1, 1));
+            continue;
+        }
+#endif
         /* One unmeasured warmup block followed by ten C -> candidate -> C blocks. */
         for (unsigned rep = 0; rep < 11; rep++) {
             IFN_BATCH2_TRY(ifn_batch2_pair(s, trial, 0, rep % 2, -1, rep));
