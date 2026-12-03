@@ -124,12 +124,18 @@ def analyze(records, run_report):
             "panels": summaries}
 
 
-def analyze_mma_profile(records, run_report, *, tasks=False):
+def analyze_mma_profile(records, run_report, *, tasks=False, queue_width=None):
     """Fixed-width profile-local isolation evidence, never a promotion receipt."""
     require(isinstance(run_report, dict) and type(run_report.get('exit_code')) is int and
             run_report['exit_code'] == 0, 'failed/incomplete MMA process or legacy replay')
     panels, current, pending = [], None, None
-    cases = [[0,1],[2,3],[4,5],[6,0]] if tasks else [[0,2],[3,5],[4,6]]
+    require(not (tasks and queue_width), 'separate task and queue campaigns')
+    width = queue_width or 2
+    require(width in (2,4,8), 'unsupported cohort width')
+    queue = [0,1,2,3,4,5,6,0]
+    cases = ([queue[i:i+width] for i in range(0,8,width)] if queue_width else
+             [[0,1],[2,3],[4,5],[6,0]] if tasks else [[0,2],[3,5],[4,6]])
+    profile = 'grouped-mma-v1-experimental' if width == 2 else f'grouped-mma-width{width}-v1-experimental'
     repeats = 3 if tasks else 11
     limit = 2048 if tasks else 96
     for record in records:
@@ -139,6 +145,7 @@ def analyze_mma_profile(records, run_report, *, tasks=False):
             require(pending is None and len(panels) < len(cases), 'incomplete/redundant workload')
             require(record.get('pair') == len(panels) and
                     record.get('cases') == cases[len(panels)], 'wrong workload')
+            require(not queue_width or record.get('physical_width')==width, 'wrong physical width')
             current = []; panels.append(current)
         elif kind == 'pair':
             require(current is not None and pending is None and record.get('pass') is True and
@@ -147,24 +154,24 @@ def analyze_mma_profile(records, run_report, *, tasks=False):
             pending = record
         elif kind == 'profile_trial':
             require(pending is not None and record.get('pass') is True and
-                    record.get('profile') == 'grouped-mma-v1-experimental' and
-                    record.get('physical_width') == 2 and record.get('group_level') == 3,
+                    record.get('profile') == profile and
+                    record.get('physical_width') == width and record.get('group_level') == 3,
                     'missing/mismatched numerical profile')
             for field in ['reverse', 'cancel_lane', 'repetition']:
                 require(record.get(field) == pending.get(field), 'trial/pair mismatch')
             tokens = record.get('tokens')
-            require(isinstance(tokens, list) and len(tokens) == 2 and
+            require(isinstance(tokens, list) and len(tokens) == width and
                     all(isinstance(row, list) and 1 <= len(row) <= limit and
                         all(type(t) is int and 0 <= t < 200058 for t in row) for row in tokens) and
                     [len(row) for row in tokens] == pending.get('counts'), 'bad profile tokens')
             current.append(record); pending = None
-        elif kind == 'task_timing' and tasks:
+        elif kind == 'task_timing' and (tasks or queue_width):
             require(current and pending is None and '_times' not in current[-1], 'unpaired task timing')
             previous = current[-1]
             require(record.get('solo_lane') == previous['solo_lane'] and
                     record.get('repetition') == previous['repetition'], 'wrong timing owner')
             times = record.get('times')
-            require(isinstance(times,list) and len(times)==2 and all(isinstance(t,list) and
+            require(isinstance(times,list) and len(times)==width and all(isinstance(t,list) and
                     len(t)==len(tokens) and all(type(x)is int and x>0 for x in t) and
                     all(a<b for a,b in zip(t,t[1:])) for t,tokens in zip(times,previous['tokens'])),
                     'invalid per-request token timeline')
@@ -173,30 +180,30 @@ def analyze_mma_profile(records, run_report, *, tasks=False):
             raise ValueError('unexpected MMA record kind')
     require(len(panels) == len(cases) and pending is None, 'incomplete MMA campaign')
     for trials in panels:
-        require(len(trials) == repeats+6, 'incomplete occupancy/permutation/mask campaign')
-        require(not tasks or all('_times' in r for r in trials), 'missing task timelines')
-        for lane in range(2):
+        require(len(trials) == repeats+3*width, 'incomplete occupancy/permutation/mask campaign')
+        require(not (tasks or queue_width) or all('_times' in r for r in trials), 'missing task timelines')
+        for lane in range(width):
             r = trials[lane]
             require(r.get('capture') is True and r.get('solo_lane') == lane and
                     r['reverse'] == 0 and r['cancel_lane'] == -1 and r['repetition'] == 0 and
-                    len(r['tokens'][1-lane]) == 1, 'not an independent padded-solo baseline')
-        baseline = [trials[i]['tokens'][i] for i in range(2)]
-        for index, r in enumerate(trials[2:]):
+                    all(len(t)==1 for i,t in enumerate(r['tokens']) if i!=lane), 'not an independent padded-solo baseline')
+        baseline = [trials[i]['tokens'][i] for i in range(width)]
+        for index, r in enumerate(trials[width:]):
             require(r.get('capture') is False, 'unexpected baseline recapture')
             if index < repeats:
                 solo, cancel, reverse, rep = -1, -1, index % 2, index
-            elif index < repeats+2:
+            elif index < repeats+width:
                 solo, cancel, reverse, rep = -1, index-repeats, index-repeats, 11
             else:
-                solo, cancel, reverse, rep = index-repeats-2, -1, 1, 12
+                solo, cancel, reverse, rep = index-repeats-width, -1, 1, 12
             require((r.get('solo_lane'), r['cancel_lane'], r['reverse'], r['repetition']) ==
                     (solo, cancel, reverse, rep), 'wrong isolation schedule')
-            for lane in range(2):
+            for lane in range(width):
                 limit = 1 if solo >= 0 and solo != lane else 4 if cancel == lane else len(baseline[lane])
                 require(r['tokens'][lane] == baseline[lane][:limit], 'occupancy changed MMA tokens')
-    return {'format_version': 1, 'passed': True, 'profile': 'grouped-mma-v1-experimental',
-            'scope': 'Fixed-width B2 profile-local isolation only; NOT numerical/task/performance promotion',
-            'pair_trials': len(cases)*(repeats+6), 'solo_baselines': 2*len(cases), 'legacy_replays': 2*len(cases),
+    return {'format_version': 1, 'passed': True, 'profile': profile,
+            'scope': f'Fixed-width B{width} profile-local isolation only; NOT numerical/task/performance promotion',
+            'pair_trials': len(cases)*(repeats+3*width), 'solo_baselines': width*len(cases), 'legacy_replays': width*len(cases),
             'promotion_ready': False,
             'pending': ['later teacher-forced reference frontiers', 'independent held-out tasks',
                         'matched combined-path >10% throughput', 'wider-width qualification']}

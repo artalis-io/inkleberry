@@ -405,6 +405,7 @@ batch2-state-check: $(BUILD_DIR)/batch2-state$(EXE) $(BUILD_DIR)/batch2-native.o
 	$(PYTHON) test/batch2_mma_profile.py
 	$(PYTHON) test/batch2_tasks.py
 	$(PYTHON) test/mma_throughput.py
+	$(PYTHON) test/batch_widths.py
 	$(PYTHON) test/batch2_profile.py
 	$(PYTHON) test/forward_phases.py
 check: batch2-state-check
@@ -448,3 +449,20 @@ $(BUILD_DIR)/batch2-tasks.o: test/batch2_native.c test/batch2_tasks.h test/batch
 	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -DIFN_BATCH2_TASKS,$<,$@)
 $(BUILD_DIR)/batch2-tasks$(EXE): $(BUILD_DIR)/batch2-tasks.o $(GPU_STATIC) $(HOST_STATIC)
 	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+
+# Fixed-width research clients; same eight requests at B2/B4/B8, no runtime changes.
+define IFN_BATCH_QUEUE_RULE
+$(BUILD_DIR)/batch-queue-$(1).o: test/batch2_native.c test/batch2_activation.h test/batch2_token_clock.h test/batch2_state.h test/batch2_diagnostics.h test/benchmark_prompts.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$$(call ifn_compile,$$(CC),$$(CPPFLAGS) $$(CFLAGS) $$(WARNFLAGS) -DIFN_BATCH_LANES=$(1) -DIFN_BATCH_QUEUE,$$<,$$@)
+$(BUILD_DIR)/batch-queue-$(1)$(EXE): $(BUILD_DIR)/batch-queue-$(1).o $(GPU_STATIC) $(HOST_STATIC)
+	$$(call ifn_program,$$(CXX),,$$^,$$(CUDA_LIBS) $$(LDFLAGS),$$@)
+$(BUILD_DIR)/batch-state-$(1)$(EXE): test/batch2_state.c test/batch2_state.h test/batch2_activation.h $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_bind.o $(HOST_STATIC)
+	$$(call ifn_program,$$(CC),$$(CPPFLAGS) $$(CFLAGS) $$(WARNFLAGS) -DIFN_BATCH_LANES=$(1),test/batch2_state.c $$(BUILD_DIR)/engine_layout.o $$(BUILD_DIR)/engine_bind.o $$(HOST_STATIC),$$(LDFLAGS) $$(LDLIBS),$$@)
+endef
+$(foreach width,2 4 8,$(eval $(call IFN_BATCH_QUEUE_RULE,$(width))))
+.PHONY: batch-width-check
+batch-width-check: $(foreach width,2 4 8,$(BUILD_DIR)/batch-state-$(width)$(EXE) $(BUILD_DIR)/batch-queue-$(width).o)
+	$(foreach width,2 4 8,$(BUILD_DIR)/batch-state-$(width)$(EXE) &&) true
+check: batch-width-check
+
+$(BUILD_DIR)/batch2-tasks.o: test/batch2_token_clock.h

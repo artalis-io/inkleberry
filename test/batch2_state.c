@@ -50,13 +50,17 @@ int main(void) {
     assert(cohort.lane[1].d_next_tokens - cohort.lane[0].d_next_tokens == 4);
     unsigned char *cohort_memory = calloc(1, cohort.bytes);
     assert(cohort_memory);
-    for (unsigned lane = 0; lane < 2; lane++) {
+    for (unsigned lane = 0; lane < IFN_BATCH_LANES; lane++) {
         ifn_batch2_activation_bind(s, &cohort.lane[lane], cohort_memory);
         assert((unsigned char *)s->hidden == cohort_memory + cohort.lane[lane].hidden);
         s->hidden[0] = 100.0f + (float)lane;
     }
-    assert(*(float *)(cohort_memory + cohort.lane[0].hidden) == 100);
-    assert(*(float *)(cohort_memory + cohort.lane[1].hidden) == 101);
+    for (unsigned lane = 0; lane < IFN_BATCH_LANES; lane++) {
+        assert(*(float *)(cohort_memory + cohort.lane[lane].hidden) == 100.0f + (float)lane);
+        if (lane)
+            assert(cohort.lane[lane].hidden - cohort.lane[lane - 1].hidden ==
+                   IFN_INKLING_HIDDEN * 4);
+    }
     ifn_batch2_activation_bind(s, &activation, s->arena);
     assert(s->hidden == original_hidden && s->hidden[0] == 7);
     free(cohort_memory);

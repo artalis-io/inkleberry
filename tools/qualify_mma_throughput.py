@@ -13,20 +13,25 @@ def bootstrap(values):
     return [medians[249],medians[9749]]
 
 
-def analyze(records, run):
+def analyze(records, run, *, queue_width=None):
     require(type(run.get('exit_code')) is int and run['exit_code']==0, 'failed/incomplete process')
     require(run.get('monitor_valid') is True, 'invalid/contended monitoring')
+    width=queue_width or 2
+    require(width in (2,4,8), 'unsupported cohort width')
+    queue=[0,1,2,3,4,5,6,0]
+    cases=[queue[i:i+width] for i in range(0,8,width)] if queue_width else [[0,2],[3,5],[4,6]]
     panels=[];pending=None;last_end=0
     for r in records:
         kind=r.get('kind')
         if kind=='workload':
-            require(pending is None and len(panels)<3 and r.get('pair')==len(panels) and
-                    r.get('cases')==[[0,2],[3,5],[4,6]][len(panels)],'wrong workload')
+            require(pending is None and len(panels)<len(cases) and r.get('pair')==len(panels) and
+                    r.get('cases')==cases[len(panels)],'wrong workload')
+            require(not queue_width or r.get('physical_width')==width, 'wrong physical width')
             panels.append({'workload':r,'pairs':[],'forced':None})
         elif kind=='forced_tokens':
             require(bool(panels) and panels[-1]['forced'] is None,'unexpected forced sequence')
             targets=r.get('tokens')
-            require(isinstance(targets,list) and len(targets)==2 and all(isinstance(t,list) and
+            require(isinstance(targets,list) and len(targets)==width and all(isinstance(t,list) and
                     2<=len(t)<=96 and all(type(x)is int and 0<=x<200058 for x in t) for t in targets),'invalid forced targets')
             panels[-1]['forced']=targets
         elif kind=='pair':
@@ -43,13 +48,33 @@ def analyze(records, run):
                     r['start_ns']>=last_end and r['end_ns']>r['start_ns'],'bad timing boundaries')
             last_end=r['end_ns']
             disagreements=r.get('disagreements')
-            require(isinstance(disagreements,list) and len(disagreements)==2 and
+            require(isinstance(disagreements,list) and len(disagreements)==width and
                     all(type(x)is int and x>=0 for x in disagreements),'bad disagreement counts')
-            require(r['variant']==1 or disagreements==[0,0],'B1 control differs from legacy targets')
+            require(r['variant']==1 or disagreements==[0]*width,'B1 control differs from legacy targets')
             panels[-1]['pairs'].append((pending,r));pending=None
+        elif kind=='queue_predictions' and queue_width:
+            require(panels and panels[-1]['pairs'] and 'predictions' not in panels[-1]['pairs'][-1][1], 'unpaired predictions')
+            previous,timing=panels[-1]['pairs'][-1]
+            predictions=r.get('tokens')
+            require(isinstance(predictions,list) and len(predictions)==width and all(isinstance(t,list) and
+                    len(t)==n and all(type(x)is int and 0<=x<200058 for x in t)
+                    for t,n in zip(predictions,previous['counts'])), 'invalid predicted tokens')
+            require(previous['variant']==1 or predictions==panels[-1]['forced'], 'control predictions changed')
+            require([sum(a!=b for a,b in zip(row,target)) for row,target in zip(predictions,panels[-1]['forced'])]==timing['disagreements'], 'prediction/disagreement mismatch')
+            timing['predictions']=predictions
+        elif kind=='task_timing' and queue_width:
+            require(panels and panels[-1]['pairs'] and 'times' not in panels[-1]['pairs'][-1][1], 'unpaired timeline')
+            previous,timing=panels[-1]['pairs'][-1]
+            times=r.get('times')
+            require(r.get('solo_lane')==-1 and r.get('repetition')==previous['repetition'] and
+                    isinstance(times,list) and len(times)==width and all(isinstance(t,list) and len(t)==n and
+                    all(type(x)is int and x>0 for x in t) and all(a<b for a,b in zip(t,t[1:])) and
+                    t[0]<=timing['start_ns'] and all(timing['start_ns']<=x<=timing['end_ns'] for x in t[1:])
+                    for t,n in zip(times,previous['counts'])), 'invalid per-request timeline')
+            timing['times']=times
         else:
             raise ValueError('unexpected throughput record')
-    require(len(panels)==3 and pending is None,'incomplete panels')
+    require(len(panels)==len(cases) and pending is None,'incomplete panels')
     summaries=[]
     for p in panels:
         pairs=p['pairs']; require(len(pairs)==33,'incomplete bracketed blocks')
@@ -60,10 +85,11 @@ def analyze(records, run):
             require([r['variant'] for r,t in block]==[0,1,0],'bad control order')
             for r,t in block:
                 require(r['repetition']==rep and r['reverse']==rep%2 and r['cancel_lane']==-1 and
-                        r['counts']==counts and r['decode_tokens']==sum(counts)-2 and
+                        r['counts']==counts and r['decode_tokens']==sum(counts)-width and
                         type(r['decode_ns'])is int and r['decode_ns']>0 and
                         r['group_level']==(3 if r['variant'] else 0) and r['grouped_head']==r['variant'] and
                         r['execution']==('phase-reference' if r['variant'] else 'lane-forward'),'unmatched work or dispatch')
+                require(not queue_width or ('times' in t and 'predictions' in t), 'missing queue observations')
                 require(all(x<=n-1 for x,n in zip(t['disagreements'],counts)),'invalid disagreements')
             if rep:
                 a,b,c=[r for r,t in block]
@@ -71,11 +97,31 @@ def analyze(records, run):
                 rates.append(b['decode_tokens']*1e9/b['decode_ns']);times.append(b['decode_ns'])
                 controls.extend([a['decode_ns'],c['decode_ns']]);disagreements+=sum(block[1][1]['disagreements'])
         cv=max(st.pstdev(times)/st.mean(times),st.pstdev(controls)/st.mean(controls))
-        summaries.append({'workload':p['workload'],'decode_steps_per_pair':sum(counts)-2,
+        summaries.append({'workload':p['workload'],'decode_steps_per_pair':sum(counts)-width,
                           'candidate_tokens_s':distribution(rates),'paired_gain':distribution(gains),
                           'gain_bootstrap_95ci':bootstrap(gains),'max_timing_cv':cv,
                           'candidate_argmax_disagreements':disagreements})
     stable=all(p['max_timing_cv']<=.03 for p in summaries)
+    if queue_width:
+        steps=sum(p['decode_steps_per_pair'] for p in summaries)
+        rates=[];gains=[];latencies=[];predictions=[];targets=[]
+        from request_latency import latency
+        for p in panels: targets.extend(p['forced'])
+        for rep in range(1,11):
+            candidate_ns=0;control_ns=0;prediction_rows=[]
+            for panel,p in enumerate(panels):
+                a,b,c=p['pairs'][rep*3:rep*3+3]
+                candidate_ns+=b[0]['decode_ns'];control_ns+=min(a[0]['decode_ns'],c[0]['decode_ns'])
+                prediction_rows.extend(b[1]['predictions'])
+                for lane,times in enumerate(b[1]['times']):
+                    latencies.append({'request':panel*width+lane,'repetition':rep,'latency':latency(times)})
+            rates.append(steps*1e9/candidate_ns);gains.append(control_ns/candidate_ns-1);predictions.append(prediction_rows)
+        return {'format_version':1,'scope':'Same eight requests, fixed-cohort teacher-forced native scaling',
+                'physical_width':width,'monitor_valid':True,'stable':stable,'decode_steps':steps,'targets':targets,
+                'queue_tokens_s':distribution(rates),'queue_gain':distribution(gains),'gain_bootstrap_95ci':bootstrap(gains),
+                'per_request_latency':latencies,'candidate_predictions':predictions,'panels':summaries,
+                'performance_gate_passed':stable and st.median(gains)>.10 and bootstrap(gains)[0]>0,
+                'promotion_ready':False,'limits':['No serving/graph comparison','Teacher-forced predictions are not generated-task quality']}
     representative=summaries[1]  # Predeclared C/JSON, not selected after observing gains.
     return {'format_version':1,'scope':'Teacher-forced native eager B1 versus grouped dense/controller/head MMA',
             'monitor_valid':True,'stable':stable,'panels':summaries,

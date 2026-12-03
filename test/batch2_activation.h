@@ -2,6 +2,19 @@
 #ifndef IFN_TEST_BATCH2_ACTIVATION_H
 #define IFN_TEST_BATCH2_ACTIVATION_H
 #include "batch2_state.h"
+#ifndef IFN_BATCH_LANES
+#define IFN_BATCH_LANES 2
+#endif
+#if IFN_BATCH_LANES == 2
+#define IFN_BATCH_PROFILE "grouped-mma-v1-experimental"
+#elif IFN_BATCH_LANES == 4
+#define IFN_BATCH_PROFILE "grouped-mma-width4-v1-experimental"
+#else
+#define IFN_BATCH_PROFILE "grouped-mma-width8-v1-experimental"
+#endif
+#if IFN_BATCH_LANES != 2 && IFN_BATCH_LANES != 4 && IFN_BATCH_LANES != 8
+#error "Qualification supports fixed widths 2, 4 and 8 only"
+#endif
 
 /* Conservative first prototype: private existing decode workspace, including
  * all scratch, rather than guessing which values survive a phase boundary.
@@ -95,19 +108,20 @@ static inline void ifn_batch2_activation_bind(ifn_session *s, const ifn_batch2_a
 /* Row-contiguous placement is exclusive per lane, not shared writable state.
  * Only qualification uses this fixed B=2 layout; legacy arena geometry is intact. */
 typedef struct {
-    ifn_batch2_activation lane[2];
+    ifn_batch2_activation lane[IFN_BATCH_LANES];
     size_t bytes, guards[64], guard_count, groups_bytes;
 } ifn_batch2_cohort;
 
-static inline bool ifn_batch2_cohort_take(ifn_batch2_cohort *c, size_t stride, size_t offsets[2]) {
+static inline bool ifn_batch2_cohort_take(ifn_batch2_cohort *c, size_t stride,
+                                          size_t offsets[IFN_BATCH_LANES]) {
     size_t begin, extent, end;
-    if (!stride || !ifn_size_align(c->bytes, 256, &begin) || !ifn_size_mul(stride, 2, &extent) ||
-        !ifn_size_add(begin, extent, &end))
+    if (!stride || !ifn_size_align(c->bytes, 256, &begin) ||
+        !ifn_size_mul(stride, IFN_BATCH_LANES, &extent) || !ifn_size_add(begin, extent, &end))
         return false;
     if (c->guard_count >= 64 || !ifn_size_add(end, 256, &c->bytes))
         return false;
-    offsets[0] = begin;
-    offsets[1] = begin + stride;
+    for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
+        offsets[i] = begin + i * stride;
     c->guards[c->guard_count++] = end;
     return true;
 }
@@ -124,38 +138,38 @@ static inline bool ifn_batch2_cohort_plan(ifn_batch2_cohort *c, size_t groups) {
         return false;
     *c = (ifn_batch2_cohort){0};
     c->groups_bytes = groups;
-    size_t offsets[2], stride;
+    size_t offsets[IFN_BATCH_LANES], stride;
 #define IFN_BATCH2_COHORT_FIELD(name, extent, rows)                                                \
     if (!ifn_batch2_cohort_stride((extent), (rows), &stride))                                      \
         return false;                                                                              \
     if (!ifn_batch2_cohort_take(c, stride, offsets))                                               \
         return false;                                                                              \
-    c->lane[0].name = offsets[0];                                                                  \
-    c->lane[1].name = offsets[1];
+    for (unsigned i = 0; i < IFN_BATCH_LANES; i++)                                                 \
+        c->lane[i].name = offsets[i];
     IFN_BATCH2_ACTIVATIONS(IFN_BATCH2_COHORT_FIELD)
 #undef IFN_BATCH2_COHORT_FIELD
     if (!ifn_size_align(groups, 256, &stride) || !ifn_batch2_cohort_take(c, stride, offsets))
         return false;
-    for (unsigned i = 0; i < 2; i++)
+    for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
         c->lane[i].exp_groups = offsets[i];
     for (unsigned j = 0; j < 3; j++) {
         if (!ifn_batch2_cohort_take(c, IFN_INKLING_HIDDEN * 4, offsets))
             return false;
-        for (unsigned i = 0; i < 2; i++)
+        for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
             c->lane[i].attn_in[j] = offsets[i];
         if (!ifn_batch2_cohort_take(c, IFN_INKLING_HIDDEN * 2, offsets))
             return false;
-        for (unsigned i = 0; i < 2; i++)
+        for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
             c->lane[i].attn_in_h[j] = offsets[i];
     }
-    for (unsigned i = 0; i < 2; i++)
+    for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
         c->lane[i].bytes = c->bytes;
     return true;
 }
 
 static inline int ifn_batch2_cohort_clear(ifn_session *s, const ifn_batch2_cohort *c, void *base,
                                           unsigned lane) {
-    if (lane >= 2)
+    if (lane >= IFN_BATCH_LANES)
         return 1;
 #define IFN_BATCH2_COHORT_CLEAR(name, extent, rows)                                                \
     if (ifn_cuda_memset_async((unsigned char *)base + c->lane[lane].name, 0, (extent) / (rows),    \

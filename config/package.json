@@ -1356,7 +1356,12 @@
     "test/batch2_tasks.py",
     "tools/run_batch2_tasks.py",
     "docs/validation/mma-task-quality-2026-12-03.md",
-    "docs/validation/mma-task-quality-2026-12-03.json"
+    "docs/validation/mma-task-quality-2026-12-03.json",
+    "test/batch2_token_clock.h",
+    "tools/request_latency.py",
+    "test/batch_widths.py",
+    "docs/validation/mma-scaling-2026-12-03.md",
+    "docs/validation/mma-scaling-2026-12-03.json"
   ],
   "public_headers": [
     "include/ifn.h",

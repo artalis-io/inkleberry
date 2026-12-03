@@ -49,10 +49,13 @@ def gpu_admission(active, gpu, mode, shared_pids=(), free_mib=None):
     return sorted(seen)
 
 
-def run_campaign(model, gpu, mode, out, shared_pids=()):
+def run_campaign(model, gpu, mode, out, shared_pids=(), queue_width=None):
+    if queue_width is not None and (queue_width not in (2,4,8) or mode != 'mma-profile'):
+        raise ValueError('queue-width is a fixed-width MMA isolation mode only')
     out.mkdir(parents=True, exist_ok=False)
     # check=True is intentional: no preflight/inference can follow a failed build.
-    target = '.build/batch2-exact-native' if mode == 'grouped-exact' else '.build/batch2-native'
+    target = (f'.build/batch-queue-{queue_width}' if queue_width else
+              '.build/batch2-exact-native' if mode == 'grouped-exact' else '.build/batch2-native')
     with (out / 'build.log').open('x') as log:
         subprocess.run(['make', '-j8', 'CUDA_ARCH=120a', target], cwd=ROOT,
                        stdout=log, stderr=subprocess.STDOUT, check=True)
@@ -71,9 +74,11 @@ def run_campaign(model, gpu, mode, out, shared_pids=()):
         binary = ROOT / target
         source = ['src/engine/engine_forward_phases.h', 'test/batch2_native.c',
                   'test/batch2_activation.h', 'test/batch2_diagnostics.h']
+        if queue_width:
+            source.append('test/batch2_token_clock.h')
         if mode == 'grouped-exact':
             source.append('test/batch2_exact_dense.cu')
-        report = {'mode': mode, 'expected_group_level': MODES[mode], 'passed': False,
+        report = {'mode': mode, 'queue_width':queue_width, 'expected_group_level': MODES[mode], 'passed': False,
                   'binary_sha256': digest(binary), 'gpu_uuid': gpu,
                   'execution_scope': 'shared_correctness_only' if shared_pids else 'idle_gpu_experiment',
                   'admitted_peer_pids': admitted, 'free_mib_before': free_mib,
@@ -90,7 +95,8 @@ def run_campaign(model, gpu, mode, out, shared_pids=()):
             verify_mode(records, MODES[mode])
             report['configuration_valid'] = True
             if not result.returncode:
-                summary = (analyze_mma_profile if mode == 'mma-profile' else analyze)(records, report)
+                summary = (analyze_mma_profile(records, report, queue_width=queue_width)
+                           if mode == 'mma-profile' else analyze(records, report))
                 summary['execution_scope'] = report['execution_scope']
                 summary['throughput_qualification_eligible'] = report['throughput_qualification_eligible']
                 (out / 'summary.json').write_text(json.dumps(summary, indent=2, allow_nan=False) + '\n')
@@ -110,11 +116,12 @@ def main():
     p.add_argument('--gpu', required=True)
     p.add_argument('--mode', choices=MODES, required=True)
     p.add_argument('--out', type=Path, required=True)
+    p.add_argument('--queue-width',type=int,choices=[2,4,8])
     p.add_argument('--shared-with-pids', type=int, nargs='+', default=[],
                    help='Explicitly admit these existing PIDs for mma-profile correctness ONLY; >=32 GiB free')
     args = p.parse_args()
     try:
-        report = run_campaign(args.model, args.gpu, args.mode, args.out.resolve(), args.shared_with_pids)
+        report = run_campaign(args.model, args.gpu, args.mode, args.out.resolve(), args.shared_with_pids, args.queue_width)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise SystemExit(f'B2 experiment refused/failed: {exc}') from exc
     print(json.dumps({'passed': report['passed'], 'exit_code': report['exit_code']}))

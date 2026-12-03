@@ -105,7 +105,7 @@ typedef struct {
     int32_t position, token;
     void *history;
     bool active;
-#ifdef IFN_BATCH2_TASKS
+#if defined(IFN_BATCH2_TASKS) || defined(IFN_BATCH_QUEUE)
     uint64_t token_times[IFN_BATCH2_OUTPUT];
     size_t time_count;
 #endif
@@ -116,13 +116,16 @@ typedef struct {
     ifn_batch2_activation activation;
     ifn_batch2_cohort cohort;
     void *cohort_arena;
-    unsigned row_map[2], mismatch_lane, mismatch_index;
+    unsigned row_map[IFN_BATCH_LANES], mismatch_lane, mismatch_index;
     int solo_lane;
     bool capture_profile;
-    ifn_batch2_lane lane[2];
+    ifn_batch2_lane lane[IFN_BATCH_LANES];
     float *norm;
 } ifn_batch2_trial;
 
+#if defined(IFN_BATCH2_TASKS) || defined(IFN_BATCH_QUEUE)
+#include "batch2_token_clock.h"
+#endif
 #ifdef IFN_BATCH2_TASKS
 #include "batch2_tasks.h"
 #endif
@@ -132,7 +135,7 @@ static int ifn_batch2_generate(ifn_session *s, ifn_batch2_lane *lane, bool basel
     int32_t first = -1;
     ifn_token_callback callback = NULL;
     void *context = NULL;
-#ifdef IFN_BATCH2_TASKS
+#if defined(IFN_BATCH2_TASKS) || defined(IFN_BATCH_QUEUE)
     lane->time_count = 0;
     callback = ifn_batch2_task_clock;
     context = lane;
@@ -256,7 +259,13 @@ static int ifn_batch2_head_probe(ifn_session *s, const float *norm) {
 static void ifn_batch2_lane_bind(ifn_session *s, ifn_batch2_trial *t, void *base) {
     ifn_batch2_bind(s, &t->inventory, base);
     if (ifn_batch2_cohort_layout && base != s->arena) {
-        unsigned lane = base == t->lane[0].history ? 0 : 1;
+        unsigned lane = 0;
+        while (lane < IFN_BATCH_LANES && base != t->lane[lane].history)
+            lane++;
+        if (lane == IFN_BATCH_LANES) {
+            s->status = IFN_INVALID_ARGUMENT;
+            return;
+        }
         ifn_batch2_activation_bind(s, &t->cohort.lane[t->row_map[lane]], t->cohort_arena);
     } else if (ifn_batch2_phase_reference)
         ifn_batch2_activation_bind(s, &t->activation, base);
@@ -284,9 +293,9 @@ static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool l
                        group_level == IFN_BATCH2_GROUP_ALL ||
                        group_level == IFN_BATCH2_GROUP_CONTROLLERS ||
                        group_level == IFN_BATCH2_GROUP_OUTPUT_CONTROLLERS;
-    ifn_forward_state states[2];
-    for (unsigned j = 0; j < 2; j++) {
-        unsigned i = reverse ? 1 - j : j;
+    ifn_forward_state states[IFN_BATCH_LANES];
+    for (unsigned j = 0; j < IFN_BATCH_LANES; j++) {
+        unsigned i = reverse ? IFN_BATCH_LANES - 1 - j : j;
         ifn_batch2_lane *lane = &t->lane[i];
         if (!lane->active)
             continue;
@@ -298,21 +307,26 @@ static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool l
     }
     for (unsigned vi = 0; vi < IFN_INKLING_VISITS; vi++) {
 #define IFN_BATCH2_PHASE(name)                                                                     \
-    for (unsigned j = 0; j < 2; j++) {                                                             \
-        unsigned i = reverse ? 1 - j : j;                                                          \
+    for (unsigned j = 0; j < IFN_BATCH_LANES; j++) {                                               \
+        unsigned i = reverse ? IFN_BATCH_LANES - 1 - j : j;                                        \
         if (!t->lane[i].active)                                                                    \
             continue;                                                                              \
         ifn_batch2_lane_bind(s, t, t->lane[i].history);                                            \
         ifn_forward_##name(s, 1, vi, &states[i]);                                                  \
     }
         if (ifn_batch2_cohort_layout) {
-            unsigned anchor = t->lane[0].active ? 0 : 1;
-            if (t->lane[0].active && t->lane[1].active && states[0].prior != states[1].prior)
+            unsigned anchor = 0;
+            while (anchor < IFN_BATCH_LANES && !t->lane[anchor].active)
+                anchor++;
+            if (anchor == IFN_BATCH_LANES)
                 return 1;
+            for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
+                if (t->lane[i].active && states[i].prior != states[anchor].prior)
+                    return 1;
             IFN_BATCH2_PHASE(input_norm)
             if (controllers) {
                 ifn_batch2_group_bind(s, t);
-                ifn_forward_input_controller(s, 2, vi, &states[anchor]);
+                ifn_forward_input_controller(s, IFN_BATCH_LANES, vi, &states[anchor]);
             } else {
                 IFN_BATCH2_PHASE(input_controller)
             }
@@ -331,7 +345,7 @@ static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool l
                         return 1;
                 } else
 #endif
-                    ifn_forward_qkv(s, 2, vi, &states[anchor]);
+                    ifn_forward_qkv(s, IFN_BATCH_LANES, vi, &states[anchor]);
                 if (ifn_batch2_diagnostics && !ifn_batch2_projection_captured && vi == 0) {
                     if (ifn_batch2_projection_diagnose(s, t, vi, &states[anchor]))
                         return 1;
@@ -350,7 +364,7 @@ static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool l
                         return 1;
                 } else
 #endif
-                    ifn_forward_output(s, 2, vi, &states[anchor]);
+                    ifn_forward_output(s, IFN_BATCH_LANES, vi, &states[anchor]);
                 if (ifn_batch2_output_diagnostics && !ifn_batch2_projection_captured && vi == 0) {
                     if (ifn_batch2_output_projection_diagnose(s, t, vi, &states[anchor]))
                         return 1;
@@ -362,7 +376,7 @@ static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool l
             IFN_BATCH2_PHASE(mlp_norm)
             if (controllers) {
                 ifn_batch2_group_bind(s, t);
-                ifn_forward_mlp_controller(s, 2, vi, &states[anchor]);
+                ifn_forward_mlp_controller(s, IFN_BATCH_LANES, vi, &states[anchor]);
             } else {
                 IFN_BATCH2_PHASE(mlp_controller)
             }
@@ -379,8 +393,8 @@ static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool l
         if (s->status != IFN_OK)
             return 1;
     }
-    for (unsigned j = 0; j < 2; j++) {
-        unsigned i = reverse ? 1 - j : j;
+    for (unsigned j = 0; j < IFN_BATCH_LANES; j++) {
+        unsigned i = reverse ? IFN_BATCH_LANES - 1 - j : j;
         if (!t->lane[i].active)
             continue;
         ifn_batch2_lane_bind(s, t, t->lane[i].history);
@@ -389,20 +403,34 @@ static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool l
     return s->status != IFN_OK || ifn_cuda_launch_status();
 }
 
+static bool ifn_batch2_any_active(const ifn_batch2_trial *t) {
+    for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
+        if (t->lane[i].active)
+            return true;
+    return false;
+}
+
 static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped, unsigned reverse,
                            int cancel_lane, unsigned repetition) {
     int failed = 0;
     bool shared_head = grouped || (ifn_batch2_cohort_layout && !ifn_batch2_teacher_forced);
     bool phased = ifn_batch2_phase_reference && !(ifn_batch2_teacher_forced && !grouped);
-    size_t disagreements[2] = {0, 0};
+    size_t disagreements[IFN_BATCH_LANES] = {0};
+#ifdef IFN_BATCH_QUEUE
+    int32_t predictions[IFN_BATCH_LANES][IFN_BATCH2_OUTPUT] = {{0}};
+#endif
     t->mismatch_lane = t->mismatch_index = UINT32_MAX;
-    t->row_map[0] = reverse ? 1 : 0;
-    t->row_map[1] = reverse ? 0 : 1;
+    for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
+#ifdef IFN_BATCH_QUEUE
+        t->row_map[i] = (i + repetition) % IFN_BATCH_LANES;
+#else
+        t->row_map[i] = reverse ? IFN_BATCH_LANES - 1 - i : i;
+#endif
     uint64_t start = ifn_host_now_ns(), handoff = 0;
     ifn_cuda_c_sample_config sample = {0};
     sample.top_p = 1;
-    for (unsigned j = 0; j < 2; j++) {
-        unsigned i = reverse ? 1 - j : j;
+    for (unsigned j = 0; j < IFN_BATCH_LANES; j++) {
+        unsigned i = reverse ? IFN_BATCH_LANES - 1 - j : j;
         ifn_batch2_lane_bind(s, t, s->arena);
         if (ifn_batch2_generate(s, &t->lane[i], false)) {
             failed = 1;
@@ -431,12 +459,19 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
         }
         handoff += ifn_host_now_ns() - before;
     }
+#ifdef IFN_BATCH_QUEUE
+    for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
+        predictions[i][0] = t->lane[i].output[0];
+#endif
     if (ifn_batch2_mma_profile && t->solo_lane >= 0) {
-        unsigned peer = 1u - (unsigned)t->solo_lane;
-        t->lane[peer].active = false;
-        if (ifn_batch2_cohort_clear(s, &t->cohort, t->cohort_arena, t->row_map[peer])) {
-            failed = 1;
-            goto restore;
+        for (unsigned peer = 0; peer < IFN_BATCH_LANES; peer++) {
+            if ((int)peer == t->solo_lane)
+                continue;
+            t->lane[peer].active = false;
+            if (ifn_batch2_cohort_clear(s, &t->cohort, t->cohort_arena, t->row_map[peer])) {
+                failed = 1;
+                goto restore;
+            }
         }
     }
     if (atomic_flag_test_and_set_explicit(&s->busy, memory_order_acquire)) {
@@ -453,7 +488,7 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
 #endif
     unsigned steps = 0;
     size_t generated = 0;
-    while (!failed && (t->lane[0].active || t->lane[1].active)) {
+    while (!failed && ifn_batch2_any_active(t)) {
 #ifdef IFN_BATCH2_PROFILE
         /* Skip the shared generation preamble before measuring divergent work. */
         if (ifn_batch2_profile_capture && steps == IFN_BATCH2_PROFILE_SKIP) {
@@ -474,10 +509,10 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
             }
             t->lane[cancel_lane].active = false;
         }
-        if (!t->lane[0].active && !t->lane[1].active)
+        if (!ifn_batch2_any_active(t))
             break;
-        if (shared_head &&
-            ifn_cuda_memset_async(t->norm, 0, 2 * IFN_INKLING_HIDDEN * 4, s->stream)) {
+        if (shared_head && ifn_cuda_memset_async(
+                               t->norm, 0, IFN_BATCH_LANES * IFN_INKLING_HIDDEN * 4, s->stream)) {
             failed = 1;
             break;
         }
@@ -489,8 +524,8 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
             failed = 1;
             break;
         }
-        for (unsigned j = 0; j < 2 && !failed; j++) {
-            unsigned i = reverse ? 1 - j : j;
+        for (unsigned j = 0; j < IFN_BATCH_LANES && !failed; j++) {
+            unsigned i = reverse ? IFN_BATCH_LANES - 1 - j : j;
             ifn_batch2_lane *lane = &t->lane[i];
             if (!lane->active)
                 continue;
@@ -523,7 +558,9 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
                 failed = 1;
             lane->position++;
         }
-        int32_t next[2] = {-1, -1};
+        int32_t next[IFN_BATCH_LANES];
+        for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
+            next[i] = -1;
         if (shared_head && !failed) {
             if (ifn_batch2_cohort_layout)
                 ifn_batch2_group_bind(s, t);
@@ -531,7 +568,7 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
              * Separate rows have private inputs and no KV/ring side effects. */
             ifn_launch_lm_head_argmax(&s->model.unembed, t->norm, s->d_next_tokens, s->lm_logits,
                                       s->lm_blk_val, s->lm_blk_idx, s->d_sample_cfg, s->d_pos, NULL,
-                                      NULL, NULL, NULL, NULL, 0, 2, s->stream);
+                                      NULL, NULL, NULL, NULL, 0, IFN_BATCH_LANES, s->stream);
             if (ifn_cuda_launch_status() ||
                 ifn_cuda_memcpy_d2h_async(next, s->d_next_tokens, sizeof next, s->stream))
                 failed = 1;
@@ -542,7 +579,7 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
             failed = 1;
         if (failed)
             break;
-        for (unsigned i = 0; i < 2; i++) {
+        for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
             ifn_batch2_lane *lane = &t->lane[i];
             if (!lane->active)
                 continue;
@@ -552,6 +589,9 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
                 failed = 1;
                 break;
             }
+#ifdef IFN_BATCH_QUEUE
+            predictions[i][lane->count] = lane->token;
+#endif
             if (ifn_batch2_teacher_forced) {
                 if (lane->count >= lane->expected_count) {
                     failed = 1;
@@ -561,7 +601,7 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
                 lane->token = lane->expected[lane->count];
             }
             lane->output[lane->count++] = lane->token;
-#ifdef IFN_BATCH2_TASKS
+#if defined(IFN_BATCH2_TASKS) || defined(IFN_BATCH_QUEUE)
             lane->token_times[lane->count - 1] = ifn_host_now_ns();
             lane->time_count = lane->count;
 #endif
@@ -622,7 +662,7 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
         failed = 1;
     }
     atomic_flag_clear_explicit(&s->busy, memory_order_release);
-    for (unsigned i = 0; i < 2; i++) {
+    for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
         ifn_batch2_lane *lane = &t->lane[i];
         if (t->capture_profile ||
             (ifn_batch2_mma_profile && t->solo_lane >= 0 && (int)i != t->solo_lane))
@@ -643,31 +683,47 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
             failed = 1;
         }
     }
-    printf("{\"kind\":\"pair\",\"execution\":\"%s\",\"variant\":%u,\"group_level\":%u,\"grouped_"
-           "head\":%u,\"reverse\":%u,\"cancel_"
-           "lane\":%d,"
-           "\"repetition\":%u,\"counts\":[%zu,%zu],\"decode_tokens\":%zu,\"decode_ns\":%llu,"
-           "\"wall_ns\":%llu,\"handoff_ns\":%llu,\"history_bytes_per_lane\":%zu,\"pass\":%s}\n",
+    printf("{\"kind\":\"pair\",\"execution\":\"%s\",\"variant\":%u,\"group_level\":%u,"
+           "\"grouped_head\":%u,\"reverse\":%u,\"cancel_lane\":%d,\"repetition\":%u,\"counts\":[",
            phased ? "phase-reference" : "lane-forward", grouped,
            grouped ? ifn_batch2_group_level : 0, (unsigned)shared_head, reverse, cancel_lane,
-           repetition, t->lane[0].count, t->lane[1].count, generated,
-           (unsigned long long)(end - decode_start), (unsigned long long)(end - start),
+           repetition);
+    for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
+        printf("%s%zu", i ? "," : "", t->lane[i].count);
+    printf("],\"decode_tokens\":%zu,\"decode_ns\":%llu,\"wall_ns\":%llu,\"handoff_ns\":%llu,"
+           "\"history_bytes_per_lane\":%zu,\"pass\":%s}\n",
+           generated, (unsigned long long)(end - decode_start), (unsigned long long)(end - start),
            (unsigned long long)handoff, t->inventory.bytes, failed ? "false" : "true");
     if (ifn_batch2_teacher_forced) {
-        printf("{\"kind\":\"teacher_forced\",\"variant\":%u,\"repetition\":%u,"
-               "\"reverse\":%u,\"disagreements\":[%zu,%zu],\"start_ns\":%llu,\"end_ns\":%llu}\n",
-               grouped, repetition, reverse, disagreements[0], disagreements[1],
-               (unsigned long long)decode_start, (unsigned long long)end);
-        if (!grouped && (disagreements[0] || disagreements[1]))
-            failed = 1;
+        printf("{\"kind\":\"teacher_forced\",\"variant\":%u,\"repetition\":%u,\"reverse\":%u,"
+               "\"disagreements\":[",
+               grouped, repetition, reverse);
+        for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
+            printf("%s%zu", i ? "," : "", disagreements[i]);
+            if (!grouped && disagreements[i])
+                failed = 1;
+        }
+        printf("],\"start_ns\":%llu,\"end_ns\":%llu}\n", (unsigned long long)decode_start,
+               (unsigned long long)end);
+#ifdef IFN_BATCH_QUEUE
+        printf("{\"kind\":\"queue_predictions\",\"tokens\":[");
+        for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
+            printf("%s[", i ? "," : "");
+            for (size_t j = 0; j < t->lane[i].count; j++)
+                printf("%s%d", j ? "," : "", predictions[i][j]);
+            printf("]");
+        }
+        printf("]}\n");
+#endif
     }
     if (ifn_batch2_mma_profile) {
-        printf("{\"kind\":\"profile_trial\",\"profile\":\"grouped-mma-v1-experimental\","
-               "\"physical_width\":2,\"group_level\":%u,\"solo_lane\":%d,\"capture\":%s,"
+        printf("{\"kind\":\"profile_trial\",\"profile\":\"%s\","
+               "\"physical_width\":%u,\"group_level\":%u,\"solo_lane\":%d,\"capture\":%s,"
                "\"reverse\":%u,\"cancel_lane\":%d,\"repetition\":%u,\"pass\":%s,\"tokens\":[",
-               ifn_batch2_group_level, t->solo_lane, t->capture_profile ? "true" : "false", reverse,
-               cancel_lane, repetition, failed ? "false" : "true");
-        for (unsigned i = 0; i < 2; i++) {
+               IFN_BATCH_PROFILE, (unsigned)IFN_BATCH_LANES, ifn_batch2_group_level, t->solo_lane,
+               t->capture_profile ? "true" : "false", reverse, cancel_lane, repetition,
+               failed ? "false" : "true");
+        for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
             printf("%s[", i ? "," : "");
             for (size_t j = 0; j < t->lane[i].count; j++)
                 printf("%s%d", j ? "," : "", t->lane[i].output[j]);
@@ -675,10 +731,10 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
         }
         printf("]}\n");
     }
-#ifdef IFN_BATCH2_TASKS
+#if defined(IFN_BATCH2_TASKS) || defined(IFN_BATCH_QUEUE)
     printf("{\"kind\":\"task_timing\",\"solo_lane\":%d,\"repetition\":%u,\"times\":[", t->solo_lane,
            repetition);
-    for (unsigned i = 0; i < 2; i++) {
+    for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
         printf("%s[", i ? "," : "");
         for (size_t j = 0; j < t->lane[i].time_count; j++)
             printf("%s%llu", j ? "," : "", (unsigned long long)t->lane[i].token_times[j]);
@@ -702,14 +758,14 @@ static int ifn_batch2_mma_qualify(ifn_session *s, ifn_batch2_trial *t, ifn_token
                                   unsigned pair) {
     (void)tokenizer;
     (void)pair;
-    int32_t legacy[2][IFN_BATCH2_OUTPUT];
-    size_t counts[2];
-    for (unsigned i = 0; i < 2; i++) {
+    int32_t legacy[IFN_BATCH_LANES][IFN_BATCH2_OUTPUT];
+    size_t counts[IFN_BATCH_LANES];
+    for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
         counts[i] = t->lane[i].expected_count;
         memcpy(legacy[i], t->lane[i].expected, counts[i] * sizeof(int32_t));
     }
     t->capture_profile = true;
-    for (unsigned i = 0; i < 2; i++) {
+    for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
         t->solo_lane = (int)i;
         if (ifn_batch2_pair(s, t, 1, 0, -1, 0))
             return 1;
@@ -730,16 +786,16 @@ static int ifn_batch2_mma_qualify(ifn_session *s, ifn_batch2_trial *t, ifn_token
     for (unsigned rep = 0; rep < repeats; rep++)
         if (ifn_batch2_pair(s, t, 1, rep % 2, -1, rep))
             return 1;
-    for (unsigned i = 0; i < 2; i++)
+    for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
         if (ifn_batch2_pair(s, t, 1, i, (int)i, 11))
             return 1;
-    for (unsigned i = 0; i < 2; i++) {
+    for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
         t->solo_lane = (int)i;
         if (ifn_batch2_pair(s, t, 1, 1, -1, 12))
             return 1;
     }
     t->solo_lane = -1;
-    for (unsigned i = 0; i < 2; i++) {
+    for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
         int32_t output[IFN_BATCH2_OUTPUT];
         ifn_generate_stats stats = {0};
         if (ifn_session_generate(s, t->lane[i].prompt, t->lane[i].tokens, IFN_BATCH2_OUTPUT, output,
@@ -792,6 +848,10 @@ int main(int argc, char **argv) {
     if ((argc != 2 && !ifn_batch2_phase_reference) || strlen(argv[1]) > 1500)
 #endif
         return 2;
+#if IFN_BATCH_LANES != 2
+    if (!ifn_batch2_mma_profile && !ifn_batch2_teacher_forced)
+        return 2;
+#endif
     int failed = 0;
     ifn_batch2_trial *trial = calloc(1, sizeof *trial);
     ifn_inkling_checkpoint *checkpoint = NULL;
@@ -834,7 +894,7 @@ int main(int argc, char **argv) {
                             ? trial->activation.bytes
                             : trial->inventory.bytes;
     IFN_BATCH2_TRY(!ifn_batch2_cohort_plan(&trial->cohort, ifn_sizeof_expert_groups()));
-    IFN_BATCH2_TRY(!ifn_size_mul(lane_bytes, 2, &extra));
+    IFN_BATCH2_TRY(!ifn_size_mul(lane_bytes, IFN_BATCH_LANES, &extra));
     if (ifn_batch2_cohort_layout)
         IFN_BATCH2_TRY(!ifn_size_add(extra, trial->cohort.bytes, &extra));
     IFN_BATCH2_TRY(weights->backend.available(weights->backend.context, &available));
@@ -843,25 +903,31 @@ int main(int argc, char **argv) {
     IFN_BATCH2_TRY(extra > available || available - extra < (size_t)8 * 1024 * 1024 * 1024);
     IFN_BATCH2_TRY((uint64_t)weights->capacity + s->capacity + extra >
                    UINT64_C(64) * 1024 * 1024 * 1024);
-    for (unsigned i = 0; i < 2; i++)
+    for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
         IFN_BATCH2_TRY(ifn_cuda_malloc(&trial->lane[i].history, lane_bytes));
-    IFN_BATCH2_TRY(ifn_cuda_malloc((void **)&trial->norm, 2 * IFN_INKLING_HIDDEN * 4));
+    IFN_BATCH2_TRY(
+        ifn_cuda_malloc((void **)&trial->norm, IFN_BATCH_LANES * IFN_INKLING_HIDDEN * 4));
     if (ifn_batch2_cohort_layout) {
         IFN_BATCH2_TRY(ifn_cuda_malloc(&trial->cohort_arena, trial->cohort.bytes));
         IFN_BATCH2_TRY(
             ifn_cuda_memset_async(trial->cohort_arena, 0xa5, trial->cohort.bytes, s->stream));
-        for (unsigned i = 0; i < 2; i++)
+        for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
             IFN_BATCH2_TRY(ifn_batch2_cohort_clear(s, &trial->cohort, trial->cohort_arena, i));
         IFN_BATCH2_TRY(ifn_cuda_stream_sync(s->stream));
     }
-#ifdef IFN_BATCH2_TASKS
+#ifdef IFN_BATCH_QUEUE
+    const unsigned queue[] = {0, 1, 2, 3, 4, 5, 6, 0};
+    unsigned pairs[8 / IFN_BATCH_LANES][IFN_BATCH_LANES];
+    for (unsigned i = 0; i < 8; i++)
+        pairs[i / IFN_BATCH_LANES][i % IFN_BATCH_LANES] = queue[i];
+#elif defined(IFN_BATCH2_TASKS)
     IFN_BATCH2_TRY(!ifn_batch2_mma_profile);
     const unsigned pairs[][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 0}};
 #else
     const unsigned pairs[][2] = {{0, 2}, {3, 5}, {4, 6}};
 #endif
     for (unsigned pair = 0; pair < sizeof pairs / sizeof pairs[0]; pair++) {
-        for (unsigned i = 0; i < 2; i++) {
+        for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
             size_t bytes = 0;
 #ifdef IFN_BATCH2_TASKS
             IFN_BATCH2_TRY(ifn_batch2_task_prompt(pairs[pair][i], text, sizeof text));
@@ -880,9 +946,14 @@ int main(int argc, char **argv) {
                                       trial->lane[i].expected_count, trial->lane[i].token_times));
 #endif
         }
-        printf(
-            "{\"kind\":\"workload\",\"pair\":%u,\"cases\":[%u,%u],\"prompt_tokens\":[%zu,%zu]}\n",
-            pair, pairs[pair][0], pairs[pair][1], trial->lane[0].tokens, trial->lane[1].tokens);
+        printf("{\"kind\":\"workload\",\"pair\":%u,\"physical_width\":%u,\"cases\":[", pair,
+               (unsigned)IFN_BATCH_LANES);
+        for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
+            printf("%s%u", i ? "," : "", pairs[pair][i]);
+        printf("],\"prompt_tokens\":[");
+        for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
+            printf("%s%zu", i ? "," : "", trial->lane[i].tokens);
+        printf("]}\n");
 #ifdef IFN_BATCH2_PROFILE
         if (profile) {
             IFN_BATCH2_TRY(ifn_batch2_pair(s, trial, profile_grouped, 0, -1, 0));
@@ -893,7 +964,7 @@ int main(int argc, char **argv) {
 #endif
         if (ifn_batch2_teacher_forced) {
             printf("{\"kind\":\"forced_tokens\",\"tokens\":[");
-            for (unsigned i = 0; i < 2; i++) {
+            for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
                 printf("%s[", i ? "," : "");
                 for (size_t j = 0; j < trial->lane[i].expected_count; j++)
                     printf("%s%d", j ? "," : "", trial->lane[i].expected[j]);
@@ -931,7 +1002,7 @@ done:
         if (ifn_cuda_stream_sync(s->stream))
             failed = 1;
         if (trial) {
-            for (unsigned i = 0; i < 2; i++)
+            for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
                 if (trial->lane[i].history && ifn_cuda_free(trial->lane[i].history))
                     failed = 1;
             if (trial->cohort_arena && ifn_cuda_free(trial->cohort_arena))
@@ -955,3 +1026,10 @@ done:
     free(trial);
     return failed;
 }
+
+#if IFN_BATCH_LANES != 2 && !defined(IFN_BATCH_QUEUE)
+#error "Wider native qualification requires an explicit fixed-queue target"
+#endif
+#if IFN_BATCH_LANES != 2 && defined(IFN_BATCH2_TASKS)
+#error "Long-budget task qualification is currently B2 only"
+#endif
