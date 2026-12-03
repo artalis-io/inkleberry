@@ -966,6 +966,12 @@ static int ifn_batch2_mma_qualify(ifn_session *s, ifn_batch2_trial *t, ifn_token
 }
 
 int main(int argc, char **argv) {
+#ifdef IFN_BATCH_GRAPH
+    /* Graph keys assume one fixed grouped profile and greedy sampling. Reject
+     * other diagnostic modes before loading a model or acquiring the GPU. */
+    if (argc != 3 || (strcmp(argv[2], "--mma-profile") && strcmp(argv[2], "--mma-throughput")))
+        return 2;
+#endif
     if (argc == 3) {
         ifn_batch2_output_diagnostics = !strcmp(argv[2], "--diagnose-output");
         ifn_batch2_diagnostics =
