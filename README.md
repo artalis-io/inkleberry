@@ -178,6 +178,13 @@ Cross-device token sequences can differ. The
 known differences, model/task diagnostics and remaining gaps. Historical results
 apply to their pinned inputs, not automatically to every later commit.
 
+The **single-user, single-stream RTX milestone** has a
+[source-pinned release candidate](docs/validation/rtx-release-candidate-2026-12-02.md).
+Its installed artifact, HTTP/SSE behavior, recovery and version-to-version rollback
+are qualified together. See [candidate reproduction](docs/release-candidates.md).
+Batch decode is the next separate development milestone; the current execution
+limit remains one active generation per provider process.
+
 ## Measured performance
 
 Inkling-2-Mini, NVFP4 weights, FP8 KV, CUDA graphs; **8,199 actual prompt tokens**

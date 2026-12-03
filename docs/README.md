@@ -10,6 +10,7 @@ The root [README](../README.md) remains the product/build entry point.
 | Embed or use the provider | [Embedding](embedding.md), [inference ABI](inference-abi.md), [storage](storage.md), [conversation streaming](conversation-streaming.md) |
 | Understand architecture | [Project map](project-structure.md), [consistency design](design/architecture-and-numerical-consistency.md), [engineering guide](../AGENTS.md) |
 | Serve requests | [Serving contract](serving-contract.md), [lifecycle](serving-lifecycle.md), [transport](serving-transport.md), [tools](long-context-tools.md), [context](serving-context.md), [prefix reuse](http-prefix-cache.md) |
+| Qualify a release candidate | [Reproduction and acceptance](release-candidates.md) · [RTX single-stream candidate](validation/rtx-release-candidate-2026-12-02.md) |
 | Package and operate | [Releases](releases.md), [runtime package](runtime-package.md), [serving package](serving-package.md), [metrics/qualification](serving-qualification.md), [eight-hour endurance and recovery](serving-endurance.md) |
 | Qualify native execution | [Semantic acceptance](semantic-acceptance.md), [worker lifetime](worker-lifetime-qualification.md), [prefill cancellation](prefill-cancellation.md) |
 | Qualify serving and clients | [Mixed HTTP](mixed-http-qualification.md), [frozen-task HTTP](heldout-http-qualification.md), [Pi](pi-qualification.md), [Pi reliability](pi-reliability.md) |

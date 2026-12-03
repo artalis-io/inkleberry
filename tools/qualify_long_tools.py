@@ -155,14 +155,18 @@ def server_launch(a,key):
     shutil.copy2(a.provider,bundle/'lib/libinkleberry_backend.so.1')
     key_file=a.output/'api-key'
     fd=os.open(key_file,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
-    with os.fdopen(fd,'w') as output:output.write(key+'\n')
-    with socket.socket() as reservation:
-        reservation.bind(('127.0.0.1',0));port=reservation.getsockname()[1]
-    env=dict(os.environ,INKLEBERRY_SERVE_MODEL=str(a.model),INKLEBERRY_SERVE_PROFILE=a.profile,
-             INKLEBERRY_API_KEY_FILE=str(key_file),INKLEBERRY_SERVE_TOOLS='1',INKLEBERRY_SERVE_PREFIX_CACHE='0',
-             INKLEBERRY_SERVE_CONTEXT_TOKENS='65536',INKLEBERRY_SERVE_PORT=str(port))
-    env.pop('INKLEBERRY_API_KEY',None)
-    return [str(server),'--serve'],env
+    try:
+        with os.fdopen(fd,'w') as output:output.write(key+'\n')
+        with socket.socket() as reservation:
+            reservation.bind(('127.0.0.1',0));port=reservation.getsockname()[1]
+        env=dict(os.environ,INKLEBERRY_SERVE_MODEL=str(a.model),INKLEBERRY_SERVE_PROFILE=a.profile,
+                 INKLEBERRY_API_KEY_FILE=str(key_file),INKLEBERRY_SERVE_TOOLS='1',INKLEBERRY_SERVE_PREFIX_CACHE='0',
+                 INKLEBERRY_SERVE_CONTEXT_TOKENS='65536',INKLEBERRY_SERVE_PORT=str(port))
+        env.pop('INKLEBERRY_API_KEY',None)
+        return [str(server),'--serve'],env
+    except BaseException:
+        key_file.unlink(missing_ok=True)
+        raise
 
 
 def campaign(a):
@@ -170,12 +174,12 @@ def campaign(a):
     source=verify(ROOT,a.source_revision,a.source_manifest)
     identities=artifact_identities(a)
     key=secrets.token_hex(32)
-    command,env=server_launch(a,key)
-    identities.update({str(p):digest(p) for p in [Path(command[0]),a.output/'bundle/lib/libinkleberry_backend.so.1']})
-    (a.output/'manifest.json').write_text(json.dumps(dict(source=source,artifacts=identities,command=command,
-        gpu=a.gpu,profile=a.profile,context_tokens=65536,targets=a.targets,seed=935,max_tokens=1024,temperature=0),indent=2)+'\n')
-    report=dict(passed=False,cases=[]);process=None;drain=None
+    report=dict(passed=False,cases=[]);process=None;drain=None;env=None
     try:
+        command,env=server_launch(a,key)
+        identities.update({str(p):digest(p) for p in [Path(command[0]),a.output/'bundle/lib/libinkleberry_backend.so.1']})
+        (a.output/'manifest.json').write_text(json.dumps(dict(source=source,artifacts=identities,command=command,
+            gpu=a.gpu,profile=a.profile,context_tokens=65536,targets=a.targets,seed=935,max_tokens=1024,temperature=0),indent=2)+'\n')
         with (a.output/'server.stderr.log').open('x') as log:
             process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=log,text=True,
                 env=env)
@@ -223,6 +227,7 @@ def campaign(a):
             except subprocess.TimeoutExpired:process.kill();process.wait()
         if drain:drain.join(timeout=5)
         if process and process.stdout:process.stdout.close()
+        if env is not None:Path(env['INKLEBERRY_API_KEY_FILE']).unlink(missing_ok=True)
         report['exit_status']=None if process is None else process.returncode
         (a.output/'summary.json').write_text(json.dumps(report,indent=2)+'\n')
     if not report['passed']:raise ValueError('Long-context tools did not qualify; evidence retained')

@@ -164,6 +164,17 @@ INKLEBERRY_TEST_GPU_UUID=GPU-... INKLEBERRY_TEST_TIMEOUT_SECONDS=1200 \
   --output /external/evidence/service-recovery.json
 ```
 
+To exercise an actual version-to-version upgrade, additionally provide
+`--previous-release /external/verified-previous-release` and
+`--previous-sums-sha256 PREVIOUS_EXPECTED_SUMS_SHA256`. Both releases are verified
+before any service operation. The drill starts with the previous release, upgrades
+to the candidate, crashes/restarts that candidate, then rolls back to the previous
+release. It checks the running
+executable's resolved release path and records each selected checksum inventory.
+Both must accept the same external configuration, model and deterministic probe;
+a changed service template or incompatible configuration fails closed. Without
+these options, the original same-payload release-switch drill remains available.
+
 It exercises generation, a killed worker and automatic restart, rejection of an
 untrusted candidate without downtime, failed candidate startup with automatic
 rollback, a valid release switch, explicit rollback and clean stop/start. Only

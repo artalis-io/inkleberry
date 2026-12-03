@@ -1306,7 +1306,10 @@
     "docs/validation/formal-closeout-2026-12-02.json",
     "test/formal_tooling.py",
     "docs/formal-maintenance.md",
-    "docs/validation/formal-maintenance-2026-12-02.json"
+    "docs/validation/formal-maintenance-2026-12-02.json",
+    "docs/release-candidates.md",
+    "docs/validation/rtx-release-candidate-2026-12-02.md",
+    "docs/validation/rtx-release-candidate-2026-12-02.json"
   ],
   "public_headers": [
     "include/ifn.h",

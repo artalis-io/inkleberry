@@ -1,6 +1,6 @@
 # Release readiness and qualification matrix
 
-Evidence index reviewed **2 December 2026**. This describes recorded runs, not a
+Evidence index reviewed **3 December 2026**. This describes recorded runs, not a
 blanket qualification of every commit, context or profile. Follow each receipt
 for exact source, model/tokenizer, compiler, driver, KV precision, graph policy,
 sampling parameters and artifact hashes. A current release candidate must match
@@ -93,6 +93,7 @@ frozen cohort is regression evidence rather than a fresh held-out claim.
 | Host protocol verification | Sixteen source-pinned TLA+/Lean scopes with actual-C regressions and negative variants. Bounds and assumptions remain explicit; this is separate from native GPU qualification. [Coverage](formal-verification.md); [closeout](formal-closeout.md) and [resolved maintenance](formal-maintenance.md). |
 | Source/artifact identity | Allowlisted, checksummed, extracted packages and installed consumers exist; manifests are not signatures. Match exact candidate/model/toolchain identity. [Contract](releases.md) |
 | Package recovery | RTX cache-enabled packaged SIGKILL/restart, readiness outage, activation and rollback passed (53.95 s crash recovery). [Receipt](validation/serving-endurance-2026-12-01.md) |
+| Single-stream RTX release candidate | Installed package at `6c49a8149499`, mixed HTTP/cache, long tools, persistent HTTP, native ABI/goldens and cross-revision recovery. [Candidate evidence](validation/rtx-release-candidate-2026-12-02.md); exact artifact/tool identities and scope recorded there. |
 | Eight-hour mixed HTTP/cache test | **Passed (scoped):** 28,806.74 s, 34,940 ordinary checks, 8,735 intentional cancellations; fresh independent regrade passed. RSS growth 0.527 MiB; GPU memory flat. Temporary latency drift recovered; pinned source only. [Receipt](validation/serving-endurance-2026-12-01.md) |
 | Boot operation | Host user manager/lingering is an external prerequisite; a service restart drill is not a host reboot test. [Contract](serving-package.md) |
 | Public access | Current transport binds loopback; deploy external TLS/access policy separately. One configured key is one trust domain, not tenant administration. [Contract](http-prefix-cache.md) |
