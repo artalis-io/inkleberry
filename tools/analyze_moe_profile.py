@@ -45,6 +45,7 @@ def capture(path):
         copies=db.execute('select start,end,bytes,copyKind from CUPTI_ACTIVITY_KIND_MEMCPY').fetchall()
         kinds=dict(db.execute('select id,label from ENUM_CUDA_MEMCPY_OPER').fetchall())
         api=db.execute('select r.start,r.end,s.value from CUPTI_ACTIVITY_KIND_RUNTIME r join StringIds s on s.id=r.nameId').fetchall()
+        shapes=db.execute('select s.value,k.gridX,k.gridY,k.gridZ,k.blockX,k.blockY,k.blockZ,count(*) from CUPTI_ACTIVITY_KIND_KERNEL k join StringIds s on s.id=k.demangledName group by s.value,k.gridX,k.gridY,k.gridZ,k.blockX,k.blockY,k.blockZ').fetchall()
     moe=[(a,b) for a,b,n in rows if family(n) in ('MoE up','MoE down')]
     other=[(a,b) for a,b,n in rows if family(n) not in ('MoE up','MoE down')]
     window=result['kernel_window_ns'];moe_union=union_ns(moe)
@@ -59,6 +60,7 @@ def capture(path):
     for a,b,size,kind in copies:
         row=by_kind.setdefault(kinds.get(kind,str(kind)),{'calls':0,'bytes':0,'sum_ns':0})
         row['calls']+=1;row['bytes']+=size;row['sum_ns']+=b-a
+    result['expert_launch_shapes']=[{'family':family(n),'name':n,'grid':[x,y,z],'block':[bx,by,bz],'calls':count} for n,x,y,z,bx,by,bz,count in shapes if family(n) in ('MoE up','MoE down')]
     result['copies_by_kind']=by_kind
     api_groups={}
     for a,b,n in api:
@@ -106,10 +108,20 @@ def validate_native(records,report):
 
 
 
-def validate_counts(result, mask):
-    expected=mask.bit_count()*48*8*2
+def validate_counts(result, mask, grouped=False):
+    expected=(1 if grouped else mask.bit_count())*48*8*2
     require(result['moe_projection_kernels']==expected and result['router_kernels']==expected,
             'incomplete or mismatched projection/router capture')
+
+
+
+def validate_shapes(result,mask,grouped=False):
+    ups=[s for s in result.get('expert_launch_shapes',[]) if s['family']=='MoE up']
+    expected_rows=4 if grouped and mask.bit_count()>1 else 1
+    expected_calls=(1 if grouped else mask.bit_count())*48*8
+    require(ups and sum(s['calls'] for s in ups)==expected_calls and
+            all(s['grid'][1:]==[8*expected_rows,1] for s in ups),
+            'expert launch rows do not match sequence occupancy policy')
 
 
 def frozen_tokens(records, baseline):
@@ -133,14 +145,25 @@ def main():
         validate_native(records[mode],reports[mode])
         frozen_tokens(records[mode],baseline)
     require(reports['timing'].get('monitor_valid')is True,'unqualified timing monitor')
+    grouped=json.loads((root/'timing'/'manifest.json').read_text()).get('grouped_experts',False)
+    if grouped:
+        from qualify_grouped_moe import validate_dispatch
+        dispatches=[r for r in records['timing'] if r.get('kind')=='moe_dispatch']
+        pairs=[r for r in records['timing'] if r.get('kind')=='pair']
+        require(len(dispatches)==len(pairs)==5,'missing grouped expert dispatch')
+        for dispatch,pair in zip(dispatches,pairs):
+            require(dispatch.get('expert_grouped')is True and dispatch.get('physical_width')==4,'wrong grouped observer')
+            validate_dispatch(dispatch,pair['counts'],True)
     windows=occupancy(records['routing'])
     captures=[r for r in records['timing'] if r.get('kind')=='moe_capture']
     require(captures==[dict(kind='moe_capture',start_step=s,steps=8,active_mask=15 if i<3 else 2) for i,s in enumerate(STARTS)],'incomplete timing windows')
     for i,w in enumerate(windows):
         w['timing']=capture(root/'timing'/f'capture.{i+1}.sqlite')
-        validate_counts(w['timing'],w['active_mask'])
+        validate_counts(w['timing'],w['active_mask'],grouped)
+        validate_shapes(w['timing'],w['active_mask'],grouped)
     print(json.dumps({'passed':True,'promotion_ready':False,'windows':windows,
-                      'frozen_token_sequences_match':True,
+                      'frozen_token_sequences_match':True,'grouped_experts':grouped,
+                      'routing_source':'Frozen baseline diagnostic; grouped route IDs qualified separately' if grouped else 'Independent routing observer',
                       'frozen_baseline_raw_sha256':hashlib.sha256(baseline_path.read_bytes()).hexdigest(),
                       'scope':'One bounded instrumented capture per window, frozen synthetic long-output corpus. Not a throughput or grouped-expert promotion.'},indent=2))
 

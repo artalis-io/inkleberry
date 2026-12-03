@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from analyze_moe_profile import occupancy,capture,validate_native,frozen_tokens,validate_counts,STARTS
+from analyze_moe_profile import occupancy,capture,validate_native,frozen_tokens,validate_counts,validate_shapes,STARTS
 from mma_long import fixture
 
 
@@ -49,9 +49,18 @@ class MoEProfile(unittest.TestCase):
     def test_truncated_sqlite_window_rejected(self):
         validate_counts({'moe_projection_kernels':3072,'router_kernels':3072},15)
         validate_counts({'moe_projection_kernels':768,'router_kernels':768},2)
+        validate_counts({'moe_projection_kernels':768,'router_kernels':768},15,grouped=True)
+        with self.assertRaises(ValueError):validate_counts({'moe_projection_kernels':3072,'router_kernels':3072},15,grouped=True)
         for field in ('moe_projection_kernels','router_kernels'):
             record={'moe_projection_kernels':3072,'router_kernels':3072};record[field]-=1
             with self.assertRaises(ValueError):validate_counts(record,15)
+
+    def test_actual_launch_rows_enforce_single_lane_tail(self):
+        def result(rows):return {'expert_launch_shapes':[{'family':'MoE up','grid':[144,8*rows,1],'calls':384}]}
+        validate_shapes(result(4),15,True)
+        validate_shapes(result(1),2,True)
+        with self.assertRaises(ValueError):validate_shapes(result(4),2,True)
+        with self.assertRaises(ValueError):validate_shapes(result(1),15,True)
 
     def test_projection_union_and_exclusive_wall_not_sum(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -60,8 +69,8 @@ class MoEProfile(unittest.TestCase):
             db.executescript('''
 CREATE TABLE StringIds(id INTEGER,value TEXT);
 INSERT INTO StringIds VALUES(1,'ifn_cuda_moe_up'),(2,'other'),(3,'ifn_cuda_moe_down'),(4,'cudaLaunchKernelExC_v11060');
-CREATE TABLE CUPTI_ACTIVITY_KIND_KERNEL(start INTEGER,end INTEGER,demangledName INTEGER);
-INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL VALUES(0,10,1),(5,15,2),(15,20,3);
+CREATE TABLE CUPTI_ACTIVITY_KIND_KERNEL(start INTEGER,end INTEGER,demangledName INTEGER,gridX INTEGER,gridY INTEGER,gridZ INTEGER,blockX INTEGER,blockY INTEGER,blockZ INTEGER);
+INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL VALUES(0,10,1,144,8,1,128,1,1),(5,15,2,1,1,1,32,1,1),(15,20,3,144,1,1,576,1,1);
 CREATE TABLE CUPTI_ACTIVITY_KIND_RUNTIME(start INTEGER,end INTEGER,nameId INTEGER);
 INSERT INTO CUPTI_ACTIVITY_KIND_RUNTIME VALUES(0,2,4);
 CREATE TABLE CUPTI_ACTIVITY_KIND_MEMCPY(start INTEGER,end INTEGER,bytes INTEGER,copyKind INTEGER);

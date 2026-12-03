@@ -518,3 +518,7 @@ $(BUILD_DIR)/moe-long-$(1)$(EXE): $(BUILD_DIR)/moe-long-$(1).o $(GPU_STATIC) $(H
 endef
 $(foreach width,2 4,$(eval $(call IFN_MOE_LONG_RULE,$(width))))
 check: $(BUILD_DIR)/moe-long-2.o $(BUILD_DIR)/moe-long-4.o
+
+# Same bounded observer, now exercising existing grouped experts (no probes).
+$(eval $(call IFN_MOE_OBSERVER_RULE,group-timing,-DIFN_BATCH_MOE,))
+$(BUILD_DIR)/moe-group-timing.o: test/moe_grouped.h

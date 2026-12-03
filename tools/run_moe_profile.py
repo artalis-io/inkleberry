@@ -31,7 +31,7 @@ def descendants(pid):
     return found
 
 
-def campaign(model,gpu,pids,baseline,out,mode):
+def campaign(model,gpu,pids,baseline,out,mode,grouped_experts=False):
     out.mkdir(parents=True,exist_ok=False)
     original=json.loads((baseline/'manifest.json').read_text())
     expected_prompts={k:__import__('hashlib').sha256(v.encode()).hexdigest() for k,v in CASES}
@@ -39,14 +39,16 @@ def campaign(model,gpu,pids,baseline,out,mode):
         raise ValueError('baseline is not the frozen B4 long corpus')
     result=json.loads((baseline/'assessment.json').read_text())
     if result.get('passed')is not True:raise ValueError('baseline qualification did not pass')
-    target=f'.build/moe-{mode}'
+    if grouped_experts and mode!='timing':raise ValueError('grouped routing is checked by exact operator probes, not the B1 route observer')
+    target='.build/moe-group-timing' if grouped_experts else f'.build/moe-{mode}'
     with (out/'build.log').open('x') as log:
         subprocess.run(['make','-j8','CUDA_ARCH=120a',target],cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,check=True)
     binary=ROOT/target
     files=['test/batch2_native.c','test/moe_observer.h','test/batch2_activation.h','test/batch2_tasks.h',
            'src/engine/engine_forward_phases.h','cuda/kernels_gemv.cu','cuda/kernels_inkling.cu',
            'tools/run_moe_profile.py','tools/analyze_moe_profile.py']
-    manifest={'mode':mode,'binary_sha256':digest(binary),'source_sha256':{f:digest(ROOT/f) for f in files},
+    if grouped_experts:files.extend(['test/moe_grouped.h','tools/qualify_grouped_moe.py'])
+    manifest={'grouped_experts':grouped_experts,'mode':mode,'binary_sha256':digest(binary),'source_sha256':{f:digest(ROOT/f) for f in files},
               'checkpoint_sha256':digest(model/'model-00001-of-00001.safetensors'),
               'tokenizer_sha256':digest(model/'tokenizer.json'),'gpu_uuid':gpu,
               'baseline_manifest_sha256':digest(baseline/'manifest.json'),'baseline_path':str(baseline),
@@ -126,8 +128,8 @@ def campaign(model,gpu,pids,baseline,out,mode):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('model',type=Path);p.add_argument('--gpu',required=True)
     p.add_argument('--resident-pids',type=int,nargs='+',required=True);p.add_argument('--baseline',type=Path,required=True)
-    p.add_argument('--out',type=Path,required=True);p.add_argument('--mode',choices=['timing','routing'],required=True);a=p.parse_args()
-    r=campaign(a.model.resolve(),a.gpu,a.resident_pids,a.baseline.resolve(),a.out.resolve(),a.mode)
+    p.add_argument('--out',type=Path,required=True);p.add_argument('--mode',choices=['timing','routing'],required=True);p.add_argument('--grouped-experts',action='store_true');a=p.parse_args()
+    r=campaign(a.model.resolve(),a.gpu,a.resident_pids,a.baseline.resolve(),a.out.resolve(),a.mode,a.grouped_experts)
     print(json.dumps({'mode':a.mode,'frozen_outputs_match':r['frozen_outputs_match'],'monitor_valid':r['monitor_valid']}))
 
 
