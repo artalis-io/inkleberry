@@ -6,6 +6,9 @@
 #include "engine_forward_phases.h"
 static bool ifn_batch2_phase_reference, ifn_batch2_cohort_layout, ifn_batch2_mma_profile;
 static bool ifn_batch2_teacher_forced;
+#ifdef IFN_BATCH_GRAPH
+#include "cohort_graph.h"
+#endif
 
 enum {
     IFN_BATCH2_GROUP_QKV = 1,
@@ -137,6 +140,11 @@ typedef struct {
 #endif
     ifn_batch2_lane lane[IFN_BATCH_LANES];
     float *norm;
+#ifdef IFN_BATCH_GRAPH
+    ifn_cohort_graph_cache graphs;
+    bool graph_inputs_ready;
+    uint64_t graph_prepare_ns;
+#endif
 } ifn_batch2_trial;
 
 #if defined(IFN_BATCH2_TASKS) || defined(IFN_BATCH_QUEUE)
@@ -321,9 +329,12 @@ static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool l
         if (!lane->active)
             continue;
         ifn_batch2_lane_bind(s, t, lane->history);
-        if (ifn_cuda_memcpy_h2d_async(s->d_tokens, &lane->token, 4, s->stream) ||
-            ifn_cuda_memcpy_h2d_async(s->d_pos, &lane->position, 4, s->stream))
-            return 1;
+#ifdef IFN_BATCH_GRAPH
+        if (!t->graph_inputs_ready)
+#endif
+            if (ifn_cuda_memcpy_h2d_async(s->d_tokens, &lane->token, 4, s->stream) ||
+                ifn_cuda_memcpy_h2d_async(s->d_pos, &lane->position, 4, s->stream))
+                return 1;
         ifn_forward_begin(s, 1, &states[i]);
     }
     for (unsigned vi = 0; vi < IFN_INKLING_VISITS; vi++) {
@@ -433,6 +444,56 @@ static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool l
     return s->status != IFN_OK || ifn_cuda_launch_status();
 }
 
+#ifdef IFN_BATCH_GRAPH
+typedef struct {
+    ifn_session *session;
+    ifn_batch2_trial *trial;
+    unsigned reverse, level;
+    bool lm;
+} ifn_cohort_capture;
+
+static int ifn_batch2_capture(void *ctx) {
+    ifn_cohort_capture *c = ctx;
+    size_t single = c->trial->moe_single_steps, group = c->trial->moe_group_steps;
+    int failed = ifn_batch2_phased_forward(c->session, c->trial, c->lm, c->reverse, c->level, true);
+    /* Capture enqueues a description, not a forward execution. */
+    c->trial->moe_single_steps = single;
+    c->trial->moe_group_steps = group;
+    return failed;
+}
+
+static int ifn_batch2_graph_forward(ifn_session *s, ifn_batch2_trial *t, bool lm, unsigned reverse,
+                                    unsigned level) {
+    ifn_cohort_graph_key key = {0};
+    key.reverse = reverse;
+    unsigned active = 0;
+    for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
+        key.rows[i] = t->row_map[i];
+        if (!t->lane[i].active)
+            continue;
+        active++;
+        key.mask |= 1u << i;
+        ifn_batch2_lane_bind(s, t, t->lane[i].history);
+        /* Host token/position storage changes between launches. Keep all H2D
+         * outside capture: captured graphs contain device pointers only. */
+        if (ifn_cuda_memcpy_h2d_async(s->d_tokens, &t->lane[i].token, 4, s->stream) ||
+            ifn_cuda_memcpy_h2d_async(s->d_pos, &t->lane[i].position, 4, s->stream))
+            return 1;
+    }
+    t->graph_inputs_ready = true;
+    ifn_cohort_capture capture = {s, t, reverse, level, lm};
+    size_t captures = t->graphs.captures;
+    uint64_t before = ifn_host_now_ns();
+    int failed = ifn_cohort_graph_run(&t->graphs, s->stream, &key, ifn_batch2_capture, &capture);
+    if (t->graphs.captures != captures)
+        t->graph_prepare_ns += ifn_host_now_ns() - before;
+    t->graph_inputs_ready = false;
+    t->moe_single_steps += active == 1;
+    t->moe_group_steps += active > 1;
+    return failed;
+}
+#endif
+
 static bool ifn_batch2_any_active(const ifn_batch2_trial *t) {
     for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
         if (t->lane[i].active)
@@ -443,6 +504,10 @@ static bool ifn_batch2_any_active(const ifn_batch2_trial *t) {
 static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped, unsigned reverse,
                            int cancel_lane, unsigned repetition) {
     int failed = 0;
+#ifdef IFN_BATCH_GRAPH
+    size_t captures_before = t->graphs.captures, launches_before = t->graphs.launches;
+    uint64_t prepare_before = t->graph_prepare_ns;
+#endif
 #ifdef IFN_BATCH_MOE
     t->moe_single_steps = t->moe_group_steps = 0;
 #endif
@@ -575,8 +640,17 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
 #ifdef IFN_BATCH_MOE
         grouped_experts = grouped != 0;
 #endif
-        if (phased && ifn_batch2_phased_forward(s, t, !shared_head, reverse, effective_group_level,
-                                                grouped_experts)) {
+#ifdef IFN_BATCH_GRAPH
+        grouped_experts = true;
+        if (phased && grouped) {
+            if (ifn_batch2_graph_forward(s, t, !shared_head, reverse, effective_group_level)) {
+                failed = 1;
+                break;
+            }
+        } else
+#endif
+            if (phased && ifn_batch2_phased_forward(s, t, !shared_head, reverse,
+                                                    effective_group_level, grouped_experts)) {
             failed = 1;
             break;
         }
@@ -756,8 +830,19 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
 #ifdef IFN_BATCH_MOE
     printf("{\"kind\":\"moe_dispatch\",\"physical_width\":%u,\"expert_grouped\":%s,"
            "\"row_policy\":\"%s\",\"single_lane_steps\":%zu,\"grouped_steps\":%zu}\n",
-           (unsigned)IFN_BATCH_LANES, grouped ? "true" : "false",
-           grouped ? "multiple-active" : "per-lane", t->moe_single_steps, t->moe_group_steps);
+           (unsigned)IFN_BATCH_LANES,
+#ifdef IFN_BATCH_GRAPH
+           "true", "multiple-active",
+#else
+           grouped ? "true" : "false", grouped ? "multiple-active" : "per-lane",
+#endif
+           t->moe_single_steps, t->moe_group_steps);
+#endif
+#ifdef IFN_BATCH_GRAPH
+    printf("{\"kind\":\"cohort_graph\",\"enabled\":%s,\"captures\":%zu,"
+           "\"launches\":%zu,\"cached\":%zu,\"prepare_ns\":%llu}\n",
+           grouped ? "true" : "false", t->graphs.captures - captures_before,
+           t->graphs.launches - launches_before, t->graphs.count);
 #endif
     if (ifn_batch2_teacher_forced) {
         printf("{\"kind\":\"teacher_forced\",\"variant\":%u,\"repetition\":%u,\"reverse\":%u,"
@@ -1078,6 +1163,14 @@ done:
          * never retry inference after a CUDA error. This executable owns no service. */
         if (ifn_cuda_stream_sync(s->stream))
             failed = 1;
+#ifdef IFN_BATCH_GRAPH
+        if (trial && ifn_cohort_graph_close(&trial->graphs, s->stream)) {
+            /* Poisoned native process: retain arenas rather than free memory
+             * still referenced by an unretired graph. Process exit reclaims it. */
+            fprintf(stderr, "cohort graph retirement failed; retaining GPU owner\n");
+            return 1;
+        }
+#endif
         if (trial) {
             for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
                 if (trial->lane[i].history && ifn_cuda_free(trial->lane[i].history))
