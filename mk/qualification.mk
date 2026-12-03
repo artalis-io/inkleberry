@@ -522,3 +522,16 @@ check: $(BUILD_DIR)/moe-long-2.o $(BUILD_DIR)/moe-long-4.o
 # Same bounded observer, now exercising existing grouped experts (no probes).
 $(eval $(call IFN_MOE_OBSERVER_RULE,group-timing,-DIFN_BATCH_MOE,))
 $(BUILD_DIR)/moe-group-timing.o: test/moe_grouped.h
+
+# Explicit precision control, separate from the qualified production configuration.
+$(BUILD_DIR)/reference-control.o: test/reference_control.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
+$(BUILD_DIR)/reference-control$(EXE): $(BUILD_DIR)/reference-control.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+check: $(BUILD_DIR)/reference-control.o
+
+.PHONY: independent-reference-check
+independent-reference-check:
+	$(PYTHON) test/reference_logits.py
+	$(PYTHON) test/reference_comparison.py
+check: independent-reference-check
