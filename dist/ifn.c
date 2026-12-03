@@ -677,8 +677,8 @@ static inline void ifn_forward_begin(ifn_session *s, int32_t batch, ifn_forward_
     IFN_NUMERIC_TAP(0, "embedding", s->hidden, 2304);
 }
 
-static inline void ifn_forward_input(ifn_session *s, int32_t batch, unsigned vi,
-                                     ifn_forward_state *state) {
+static inline void ifn_forward_input_norm(ifn_session *s, int32_t batch, unsigned vi,
+                                          ifn_forward_state *state) {
     (void)state;
     const ifn_ar_model *w = &s->model;
     void *stream = s->stream;
@@ -742,6 +742,16 @@ static inline void ifn_forward_input(ifn_session *s, int32_t batch, unsigned vi,
         ifn_launch_fused_depth_norm(s->hidden, partial, s->blocks, state->blocks,
                                     l ? w->attn_queries[l - 1] : NULL, n[0], n[1], n[2], o[0], o[1],
                                     o[2], oh[0], oh[1], oh[2], count, batch, stream);
+}
+
+static inline void ifn_forward_input_controller(ifn_session *s, int32_t batch, unsigned vi,
+                                                const ifn_forward_state *state) {
+    const ifn_ar_model *w = &s->model;
+    void *stream = s->stream;
+    ifn_visit v = s->schedule[vi];
+    unsigned l = v.layer;
+    const ifn_layer *lw = &w->layers[l];
+    bool use_prior = v.loop && state->prior, half = lw->w_qrgs.kind != 0;
     if (use_prior) {
         unsigned loc = l - 6;
         float *xs[3] = {v.global ? s->attn_in[0] : s->mlp_in, v.global ? s->attn_in[1] : s->mlp_in,
@@ -764,6 +774,12 @@ static inline void ifn_forward_input(ifn_session *s, int32_t batch, unsigned vi,
                                                 s->ctrl_cat, s->ctrl_d, batch, stream);
     }
     IFN_NUMERIC_TAP(vi, "attention_input", s->attn_in[0], 2304);
+}
+
+static inline void ifn_forward_input(ifn_session *s, int32_t batch, unsigned vi,
+                                     ifn_forward_state *state) {
+    ifn_forward_input_norm(s, batch, vi, state);
+    ifn_forward_input_controller(s, batch, vi, state);
 }
 
 static inline void ifn_forward_qkv(ifn_session *s, int32_t batch, unsigned vi,
@@ -829,8 +845,8 @@ static inline void ifn_forward_output(ifn_session *s, int32_t batch, unsigned vi
     IFN_NUMERIC_TAP(vi, "attention_output_projection", s->o_proj, 2304);
 }
 
-static inline void ifn_forward_mlp_input(ifn_session *s, int32_t batch, unsigned vi,
-                                         ifn_forward_state *state) {
+static inline void ifn_forward_mlp_norm(ifn_session *s, int32_t batch, unsigned vi,
+                                        ifn_forward_state *state) {
     (void)state;
     const ifn_ar_model *w = &s->model;
     void *stream = s->stream;
@@ -846,6 +862,15 @@ static inline void ifn_forward_mlp_input(ifn_session *s, int32_t batch, unsigned
         use_prior ? NULL : s->mlp_normed_h, batch, s->d_pos, NULL, NULL, NULL, stream);
     if (boundary)
         state->blocks++;
+}
+
+static inline void ifn_forward_mlp_controller(ifn_session *s, int32_t batch, unsigned vi,
+                                              const ifn_forward_state *state) {
+    const ifn_ar_model *w = &s->model;
+    void *stream = s->stream;
+    unsigned l = s->schedule[vi].layer;
+    const ifn_layer *lw = &w->layers[l];
+    bool use_prior = s->schedule[vi].loop && state->prior;
     if (use_prior) {
         float *xs[1] = {s->mlp_in}, *outs[1] = {s->mlp_normed};
         void *outs_h[1] = {s->mlp_normed_h};
@@ -860,6 +885,12 @@ static inline void ifn_forward_mlp_input(ifn_session *s, int32_t batch, unsigned
                                                 outs_h, 1, s->ctrl_msg, s->ctrl_cat, s->ctrl_d,
                                                 batch, stream);
     }
+}
+
+static inline void ifn_forward_mlp_input(ifn_session *s, int32_t batch, unsigned vi,
+                                         ifn_forward_state *state) {
+    ifn_forward_mlp_norm(s, batch, vi, state);
+    ifn_forward_mlp_controller(s, batch, vi, state);
 }
 
 static inline void ifn_forward_experts(ifn_session *s, int32_t batch, unsigned vi,

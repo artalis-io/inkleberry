@@ -1330,7 +1330,12 @@
     "tools/qualify_forward_phases.py",
     "test/forward_phases.py",
     "docs/validation/batch2-forward-phases-2026-12-03.md",
-    "docs/validation/batch2-forward-phases-2026-12-03.json"
+    "docs/validation/batch2-forward-phases-2026-12-03.json",
+    "test/batch2_diagnostics.h",
+    "tools/run_batch2.py",
+    "test/batch2_runner.py",
+    "docs/validation/batch2-grouped-projections-2026-12-03.md",
+    "docs/validation/batch2-grouped-projections-2026-12-03.json"
   ],
   "public_headers": [
     "include/ifn.h",

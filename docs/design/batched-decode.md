@@ -1,6 +1,9 @@
 # Bounded batched decode
 
-Status: **design for review; not implemented**. Reviewed 3 December 2026.
+Status: **approved design; internal B=2 feasibility in progress**. Reviewed 3 December 2026.
+Provider/serving batching is not implemented. See the [phase foundation](../validation/batch2-forward-phases-2026-12-03.md)
+and [grouped projection evidence](../validation/batch2-grouped-projections-2026-12-03.md)
+for executed results and the dense numerical gate.
 Baseline: [`v0.1.0`](https://github.com/artalis-io/inkleberry/releases/tag/v0.1.0),
 commit `2c79ad335af83dd68e7a3fd365bdadfa65e8a531`.
 This change adds documentation only. No runtime, ABI, kernels, goldens, dependency,
