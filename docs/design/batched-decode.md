@@ -310,6 +310,100 @@ throughput: summing overlapping per-request durations is the wrong denominator.
 Report real TTFT/ITL/queue time per member, not cohort latency divided by N.
 Do not change the transport interface or put CUDA allocation policy in HTTP.
 
+## Optimization methodology and concurrent prefill
+
+Use the user-selected [inference optimisation skill](https://github.com/sybil-solutions/inference-optimisation-skill/blob/fda968e7fc1996aa23c67139c755fe541c9d4be0/skills/inference-optimisation/SKILL.md),
+pinned at `fda968e7fc1996aa23c67139c755fe541c9d4be0`, as experimental
+methodology. Its recommendations are hypotheses to validate for Inkling, not
+permission to change precision, sampling, kernels or host configuration. The
+skill and its four helper scripts were inspected before use; none were executed
+for this design. Reuse Inkleberry's qualification tooling rather than introduce
+a second benchmark or deployment system.
+
+### Measurement contract
+
+- Establish measured device bandwidth and representative matrix throughput before
+  estimating ceilings. Record GPU UUID, clocks under load, driver, toolchain,
+  model/tokenizer/checkpoint hashes, cache state and the actual execution profile.
+  Nominal bandwidth is not a measured roofline.
+- Account for Inkling's actual repeated visits, active-expert union, LM head,
+  local/global KV precision and recurrent state. Dense weight traffic can be
+  amortized across independent rows; KV and recurrent state remain per sequence.
+  The generic helper's concurrency ceiling formula contains an additional factor
+  of N; do not use its printed ceiling as evidence. Validate units and a simple
+  dense-model case before using any adapted formula.
+- Change one variable at a time. Use control → candidate → control blocks,
+  identical seeded prompt panels and at least ten measured ordinary repetitions
+  after warmup. A candidate must satisfy the agreed gates against both controls.
+  Keep failed and rejected trials in an append-only experiment ledger with their
+  commands, configuration and source identities; do not cherry-pick repeats.
+- Reserve one otherwise idle GPU using an ownership-aware experiment lock. Agree
+  the memory cap, required context and headroom before execution. Track host and
+  device memory independently, including persistent state and scratch outside
+  the allocator; a missing telemetry probe invalidates memory qualification.
+  Cancel and drain owned work before bounded shutdown on a cap breach. Never
+  stop unrelated processes or change global power/driver settings.
+- Count actual tokenizer/provider tokens, never SSE chunks. Report **both**
+  shared decode-phase aggregate throughput and end-to-end aggregate throughput:
+  total completion tokens divided by first submission to last completion wall
+  time. Report per-member TTFT, queue time and ITL separately. HTTP prompt tokens
+  divided by TTFT is a labelled proxy, not a direct prefill-kernel measurement.
+- Keep output budgets and natural EOS behavior explicit. Repeated filler or
+  allocated KV alone does not establish usable long context. Require retrieval
+  at multiple positions and concurrent full-length contexts before claiming
+  N-user context support. Recheck a clean packaged build with the same workload
+  after a measured optimization wins.
+
+The inspected generic runner lacks Inkleberry's authentication, token-event,
+terminal-result and owned-process cleanup contracts. Its concurrent case runs
+only once, its prefill loop is sequential, and it does not enforce the required
+control/candidate sequencing. Its queue helper does not fail closed on a failed
+benchmark; its memory helper assumes a container/cgroup layout. These scripts
+are reference material, not accepted qualification evidence without adaptation
+and tests. Do not copy launch/stop commands or publish secrets or credential
+paths in reports.
+
+### Concurrent prefill is a separate qualification target
+
+Distinguish simultaneous HTTP arrivals, multiple independent prefill contexts,
+and actual overlapping or grouped GPU execution. Serially staging the first
+cohort remains the correctness reference and makes **no concurrent-prefill
+speedup claim**. The existing 2,048-token workspace is a temporal chunk of one
+sequence, not a multi-user context or a scheduling policy.
+
+Before promoting a concurrent-prefill implementation:
+
+1. Measure c1/c2/c4/c8 at real prompt lengths 512, 2K, 8K, 16K and 32K where the
+   agreed memory/context budget permits. Use distinct deterministic prompts,
+   disable prefix reuse for the cold panel, record actual token counts and
+   synchronize client arrivals. Include equal-length and mixed-length cohorts.
+   Report cache-enabled warm workloads separately with verified hit counters.
+2. Compare decode-only, prefill-only and mixed arrivals: introduce a long prefill
+   while other users decode. Record actual prefill phase durations, total prompt
+   tokens per shared prefill window, request queue time, TTFT and p95/p99 decode
+   stalls. End-to-end throughput alone must not hide a starved short request.
+3. Evaluate bounded prefill chunks against the serial reference with the same
+   weights, precision, context, output budget and total memory cap. Chunk size
+   trades throughput against existing users' stalls; tune it only after tracing
+   where time goes. Do not silently enlarge buffers or rely on parallel CUDA
+   streams as a substitute for scheduling and isolation.
+4. Prove per-sequence positions, KV/scales and recurrent state remain independent
+   across chunks. Grouped attention needs explicit segment ownership and causal
+   masks; no attention or ring dependency may cross sequence boundaries. Test
+   chunk tails, different lengths, cancelled lanes, context exhaustion and MoE
+   routing/padding boundaries against independently prefilling each sequence.
+5. Verify cancellation, deadlines, output backpressure and bounded fairness under
+   mixed load, then run the full N-context retrieval/soak within the measured
+   memory cap. Profile actual overlap/grouped operations before describing them
+   as concurrent GPU execution. Keep graphs, speculation and precision changes
+   separate so the source of a gain or regression remains attributable.
+
+This qualification belongs to the batching roadmap, but concurrent-prefill
+implementation follows the independent-state feasibility gate and a separate
+review of chunk scheduling. It does not expand this design PR into kernel work.
+No device ceiling, memory limit or performance result is asserted here; those
+remain measured inputs and review gates for the experimental implementation.
+
 ## Qualification and regression gates
 
 Use the actual v0.1.0 release package as baseline on the same reserved RTX,
@@ -362,7 +456,8 @@ restart the entire formal campaign as a substitute for native qualification.
    the optimization gate before any promotion.
 5. **Optimization, then continuous batching.** Profile before adding narrow new
    stateful kernels or fixed-width graphs. Dynamic joins, compaction, paged KV,
-   chunked prefill fairness, sampled batching and speculative batching each need
+   concurrent/chunked prefill (with the qualification above), sampled batching
+   and speculative batching each need
    their own ownership/numerical review; they are not implicit in this milestone.
 
 Do not implement the next gate, change existing CUDA bodies, weaken golden checks
