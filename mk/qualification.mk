@@ -403,6 +403,7 @@ batch2-state-check: $(BUILD_DIR)/batch2-state$(EXE) $(BUILD_DIR)/batch2-native.o
 	$(PYTHON) test/batch2_runner.py
 	$(PYTHON) test/batch2_projection_reference.py
 	$(PYTHON) test/batch2_mma_profile.py
+	$(PYTHON) test/batch2_tasks.py
 	$(PYTHON) test/mma_throughput.py
 	$(PYTHON) test/batch2_profile.py
 	$(PYTHON) test/forward_phases.py
@@ -440,4 +441,10 @@ $(BUILD_DIR)/batch2-exact-native.o: test/batch2_native.c test/batch2_state.h tes
 $(BUILD_DIR)/batch2-exact-kernels.o: test/batch2_exact_dense.cu cuda/kernels_gemv.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) -Isrc -c $< -o $@
 $(BUILD_DIR)/batch2-exact-native$(EXE): $(BUILD_DIR)/batch2-exact-native.o $(BUILD_DIR)/batch2-exact-kernels.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+
+# Long-budget task qualification only; production and 96-token benchmark unchanged.
+$(BUILD_DIR)/batch2-tasks.o: test/batch2_native.c test/batch2_tasks.h test/batch2_activation.h test/batch2_state.h test/batch2_diagnostics.h test/benchmark_prompts.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -DIFN_BATCH2_TASKS,$<,$@)
+$(BUILD_DIR)/batch2-tasks$(EXE): $(BUILD_DIR)/batch2-tasks.o $(GPU_STATIC) $(HOST_STATIC)
 	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)

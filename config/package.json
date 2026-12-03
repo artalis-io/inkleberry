@@ -1351,7 +1351,12 @@
     "tools/qualify_mma_throughput.py",
     "test/mma_throughput.py",
     "docs/validation/mma-throughput-resident-2026-12-03.md",
-    "docs/validation/mma-throughput-resident-2026-12-03.json"
+    "docs/validation/mma-throughput-resident-2026-12-03.json",
+    "test/batch2_tasks.h",
+    "test/batch2_tasks.py",
+    "tools/run_batch2_tasks.py",
+    "docs/validation/mma-task-quality-2026-12-03.md",
+    "docs/validation/mma-task-quality-2026-12-03.json"
   ],
   "public_headers": [
     "include/ifn.h",

@@ -92,7 +92,12 @@ static int ifn_batch2_route_report(unsigned step) {
 }
 #endif
 
-enum { IFN_BATCH2_OUTPUT = 96, IFN_BATCH2_CONTEXT = 32768 };
+#ifdef IFN_BATCH2_TASKS
+#define IFN_BATCH2_OUTPUT 2048
+#else
+#define IFN_BATCH2_OUTPUT 96
+#endif
+enum { IFN_BATCH2_CONTEXT = 32768 };
 
 typedef struct {
     int32_t prompt[IFN_BATCH2_CONTEXT], expected[IFN_BATCH2_OUTPUT], output[IFN_BATCH2_OUTPUT];
@@ -100,6 +105,10 @@ typedef struct {
     int32_t position, token;
     void *history;
     bool active;
+#ifdef IFN_BATCH2_TASKS
+    uint64_t token_times[IFN_BATCH2_OUTPUT];
+    size_t time_count;
+#endif
 } ifn_batch2_lane;
 
 typedef struct {
@@ -114,12 +123,24 @@ typedef struct {
     float *norm;
 } ifn_batch2_trial;
 
+#ifdef IFN_BATCH2_TASKS
+#include "batch2_tasks.h"
+#endif
+
 static int ifn_batch2_generate(ifn_session *s, ifn_batch2_lane *lane, bool baseline) {
     ifn_generate_stats stats = {0};
     int32_t first = -1;
-    ifn_status rc = ifn_session_generate(
-        s, lane->prompt, lane->tokens, baseline ? IFN_BATCH2_OUTPUT : 1,
-        baseline ? lane->expected : &first, baseline ? IFN_BATCH2_OUTPUT : 1, NULL, NULL, &stats);
+    ifn_token_callback callback = NULL;
+    void *context = NULL;
+#ifdef IFN_BATCH2_TASKS
+    lane->time_count = 0;
+    callback = ifn_batch2_task_clock;
+    context = lane;
+#endif
+    ifn_status rc =
+        ifn_session_generate(s, lane->prompt, lane->tokens, baseline ? IFN_BATCH2_OUTPUT : 1,
+                             baseline ? lane->expected : &first, baseline ? IFN_BATCH2_OUTPUT : 1,
+                             callback, context, &stats);
     if (rc != IFN_OK || !stats.generated_tokens)
         return 1;
     if (baseline)
@@ -540,6 +561,10 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
                 lane->token = lane->expected[lane->count];
             }
             lane->output[lane->count++] = lane->token;
+#ifdef IFN_BATCH2_TASKS
+            lane->token_times[lane->count - 1] = ifn_host_now_ns();
+            lane->time_count = lane->count;
+#endif
             generated++;
             if (grouped && ifn_batch2_group_level && !t->capture_profile &&
                 (lane->count > lane->expected_count ||
@@ -650,6 +675,17 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
         }
         printf("]}\n");
     }
+#ifdef IFN_BATCH2_TASKS
+    printf("{\"kind\":\"task_timing\",\"solo_lane\":%d,\"repetition\":%u,\"times\":[", t->solo_lane,
+           repetition);
+    for (unsigned i = 0; i < 2; i++) {
+        printf("%s[", i ? "," : "");
+        for (size_t j = 0; j < t->lane[i].time_count; j++)
+            printf("%s%llu", j ? "," : "", (unsigned long long)t->lane[i].token_times[j]);
+        printf("]");
+    }
+    printf("]}\n");
+#endif
     fflush(stdout);
 restore:
     /* Original arena remains the owner's allocation even while lane pointers
@@ -662,7 +698,10 @@ restore:
 
 /* Profile-local solo baselines, then occupancy/permutation/masking comparisons.
  * Legacy expectations are retained separately and checked after cohort teardown. */
-static int ifn_batch2_mma_qualify(ifn_session *s, ifn_batch2_trial *t) {
+static int ifn_batch2_mma_qualify(ifn_session *s, ifn_batch2_trial *t, ifn_tokenizer *tokenizer,
+                                  unsigned pair) {
+    (void)tokenizer;
+    (void)pair;
     int32_t legacy[2][IFN_BATCH2_OUTPUT];
     size_t counts[2];
     for (unsigned i = 0; i < 2; i++) {
@@ -676,10 +715,19 @@ static int ifn_batch2_mma_qualify(ifn_session *s, ifn_batch2_trial *t) {
             return 1;
         t->lane[i].expected_count = t->lane[i].count;
         memcpy(t->lane[i].expected, t->lane[i].output, t->lane[i].count * sizeof(int32_t));
+#ifdef IFN_BATCH2_TASKS
+        if (ifn_batch2_task_write("mma", pair, i, tokenizer, t->lane[i].output, t->lane[i].count,
+                                  t->lane[i].token_times))
+            return 1;
+#endif
     }
     t->capture_profile = false;
     t->solo_lane = -1;
-    for (unsigned rep = 0; rep < 11; rep++)
+    unsigned repeats = 11;
+#ifdef IFN_BATCH2_TASKS
+    repeats = 3;
+#endif
+    for (unsigned rep = 0; rep < repeats; rep++)
         if (ifn_batch2_pair(s, t, 1, rep % 2, -1, rep))
             return 1;
     for (unsigned i = 0; i < 2; i++)
@@ -806,17 +854,31 @@ int main(int argc, char **argv) {
             IFN_BATCH2_TRY(ifn_batch2_cohort_clear(s, &trial->cohort, trial->cohort_arena, i));
         IFN_BATCH2_TRY(ifn_cuda_stream_sync(s->stream));
     }
+#ifdef IFN_BATCH2_TASKS
+    IFN_BATCH2_TRY(!ifn_batch2_mma_profile);
+    const unsigned pairs[][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 0}};
+#else
     const unsigned pairs[][2] = {{0, 2}, {3, 5}, {4, 6}};
-    for (unsigned pair = 0; pair < 3; pair++) {
+#endif
+    for (unsigned pair = 0; pair < sizeof pairs / sizeof pairs[0]; pair++) {
         for (unsigned i = 0; i < 2; i++) {
             size_t bytes = 0;
+#ifdef IFN_BATCH2_TASKS
+            IFN_BATCH2_TRY(ifn_batch2_task_prompt(pairs[pair][i], text, sizeof text));
+#else
             IFN_BATCH2_TRY(ifn_benchmark_prompt(pairs[pair][i], text, sizeof text));
+#endif
             IFN_BATCH2_TRY(ifn_render_user_prompt(text, strlen(text), IFN_THINK_NONE, rendered,
                                                   sizeof rendered, &bytes));
             IFN_BATCH2_TRY(ifn_tokenizer_encode(tokenizer, rendered, bytes, 1, scratch,
                                                 trial->lane[i].prompt, IFN_BATCH2_CONTEXT,
                                                 &trial->lane[i].tokens));
             IFN_BATCH2_TRY(ifn_batch2_generate(s, &trial->lane[i], true));
+#ifdef IFN_BATCH2_TASKS
+            IFN_BATCH2_TRY(
+                ifn_batch2_task_write("legacy", pair, i, tokenizer, trial->lane[i].expected,
+                                      trial->lane[i].expected_count, trial->lane[i].token_times));
+#endif
         }
         printf(
             "{\"kind\":\"workload\",\"pair\":%u,\"cases\":[%u,%u],\"prompt_tokens\":[%zu,%zu]}\n",
@@ -840,7 +902,7 @@ int main(int argc, char **argv) {
             printf("]}\n");
         }
         if (ifn_batch2_mma_profile) {
-            IFN_BATCH2_TRY(ifn_batch2_mma_qualify(s, trial));
+            IFN_BATCH2_TRY(ifn_batch2_mma_qualify(s, trial, tokenizer, pair));
             continue;
         }
         /* One unmeasured warmup block followed by ten C -> candidate -> C blocks. */
