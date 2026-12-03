@@ -155,7 +155,8 @@ def analyze(records, run, *, queue_width=None, moe=False, graphs=False):
                 'queue_tokens_s':distribution(rates),'queue_gain':distribution(gains),'gain_bootstrap_95ci':bootstrap(gains),
                 'control_per_request_latency':control_latencies,'per_request_latency':latencies,'candidate_predictions':predictions,'panels':summaries,
                 'performance_gate_passed':stable and st.median(gains)>(0 if moe or graphs else .10) and bootstrap(gains)[0]>0,
-                'promotion_ready':False,'limits':['No serving/graph comparison','Teacher-forced predictions are not generated-task quality']}
+                'promotion_ready':False,'limits':['Native forward graphs only; no HTTP comparison' if graphs else 'No serving/graph comparison',
+                'Teacher-forced predictions are not generated-task quality']}
     representative=summaries[1]  # Predeclared C/JSON, not selected after observing gains.
     return {'format_version':1,'scope':'Teacher-forced native eager B1 versus grouped dense/controller/head MMA',
             'monitor_valid':True,'stable':stable,'panels':summaries,

@@ -98,5 +98,7 @@ def assess_graph(records,run,baseline,baseline_run,width,*,long_output=False):
                 if r.get('kind')=='profile_trial' and r.get('capture')is True]
     require(baseline_tokens(clean)==baseline_tokens(baseline), 'graph natural tokens differ from frozen MMA')
     result.update(frozen_tokens_match=True,graph_receipts=receipts,cached_graphs=last_cached,
-                  scope='Exact cohort graph tokens, occupancy/cancellation, legacy replay; not serving promotion')
+                  scope='Exact cohort graph tokens, occupancy/cancellation, legacy replay; not serving promotion',
+                  pending=['Public batching ABI and HTTP qualification', 'Full reserved-context retrieval/soak',
+                           'Other devices and widths beyond B4'])
     return result
