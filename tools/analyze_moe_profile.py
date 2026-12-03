@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
 """Bounded MoE occupancy and overlap-aware Nsight attribution; never a speed gate."""
 import json
+from contextlib import closing
 import hashlib
 from pathlib import Path
 import sqlite3
@@ -39,7 +40,7 @@ def occupancy(records):
 
 def capture(path):
     result=trace(path)
-    with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True) as db:
+    with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)) as db:
         rows=db.execute('select k.start,k.end,s.value from CUPTI_ACTIVITY_KIND_KERNEL k join StringIds s on s.id=k.demangledName').fetchall()
         copies=db.execute('select start,end,bytes,copyKind from CUPTI_ACTIVITY_KIND_MEMCPY').fetchall()
         kinds=dict(db.execute('select id,label from ENUM_CUDA_MEMCPY_OPER').fetchall())

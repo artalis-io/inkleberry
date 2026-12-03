@@ -6,6 +6,7 @@ Kernel span shares include PDL overlap; they are not exclusive wall-time fractio
 """
 import collections
 import json
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 import sys
@@ -39,7 +40,7 @@ def family(name):
 
 def trace(path):
     require(path.is_file(), f'missing trace {path.name}')
-    with sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True) as db:
+    with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
         rows = db.execute('select k.start,k.end,s.value from CUPTI_ACTIVITY_KIND_KERNEL k '
                           'join StringIds s on s.id=k.demangledName order by k.start').fetchall()
         require(bool(rows), 'empty kernel capture')

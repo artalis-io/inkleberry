@@ -5,6 +5,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
 from analyze_moe_profile import occupancy,capture,validate_native,frozen_tokens,validate_counts,STARTS
 from mma_long import fixture
@@ -68,7 +69,16 @@ INSERT INTO CUPTI_ACTIVITY_KIND_MEMCPY VALUES(1,3,640,8);
 CREATE TABLE ENUM_CUDA_MEMCPY_OPER(id INTEGER,label TEXT);
 INSERT INTO ENUM_CUDA_MEMCPY_OPER VALUES(8,'Device-to-Device');
 ''');db.commit();db.close()
-            r=capture(path)
+            connections=[];original_connect=sqlite3.connect
+            def tracked_connect(*args,**kwargs):
+                connection=original_connect(*args,**kwargs);connections.append(connection);return connection
+            try:
+                with patch('sqlite3.connect',side_effect=tracked_connect):r=capture(path)
+                self.assertEqual(len(connections),2)
+                for connection in connections:
+                    with self.assertRaises(sqlite3.ProgrammingError):connection.execute('select 1')
+            finally:
+                for connection in connections:connection.close()
             self.assertEqual(r['moe_projection_union_ns'],15)
             self.assertEqual(r['moe_projection_union_wall_percent'],75)
             self.assertEqual(r['moe_projection_exclusive_ns'],10)
