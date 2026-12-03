@@ -50,7 +50,7 @@ def analyze(records, run, *, queue_width=None, moe=False, graphs=False):
         elif kind=='cohort_graph' and graphs:
             require(pending is not None and '_graph' not in pending and
                     r.get('enabled') is bool(pending['variant']) and
-                    all(type(r.get(k))is int and r[k]>=0 for k in ('captures','launches','cached')) and
+                    all(type(r.get(k))is int and r[k]>=0 for k in ('captures','launches','cached','prepare_ns')) and
                     r['cached']<=2*width*(1<<width), 'invalid graph receipt')
             steps=max(pending['counts'])-1
             require(r['launches']==(steps if pending['variant'] else 0) and
@@ -127,7 +127,7 @@ def analyze(records, run, *, queue_width=None, moe=False, graphs=False):
     stable=all(p['max_timing_cv']<=.03 for p in summaries)
     if queue_width:
         steps=sum(p['decode_steps_per_pair'] for p in summaries)
-        rates=[];gains=[];latencies=[];predictions=[];targets=[];control_rates=[];control_predictions=[]
+        rates=[];gains=[];latencies=[];control_latencies=[];predictions=[];targets=[];control_rates=[];control_predictions=[]
         from request_latency import latency
         for p in panels: targets.extend(p['forced'])
         cold_blocks=[]
@@ -142,14 +142,18 @@ def analyze(records, run, *, queue_width=None, moe=False, graphs=False):
                 prediction_rows.extend(b[1]['predictions']);control_rows.extend(a[1]['predictions'])
                 for lane,times in enumerate(b[1]['times']):
                     latencies.append({'request':panel*width+lane,'repetition':rep,'latency':latency(times)})
+                    control=a if a[0]['decode_ns']<=c[0]['decode_ns'] else c
+                    control_latencies.append({'request':panel*width+lane,'repetition':rep,
+                                              'latency':latency(control[1]['times'][lane])})
             rates.append(steps*1e9/candidate_ns);gains.append(control_ns/candidate_ns-1);predictions.append(prediction_rows)
             control_rates.append(steps*1e9/control_ns);control_predictions.append(control_rows)
         require(len(rates)>=6, 'fewer than six fully warm queue blocks')
         return {'format_version':1,'scope':'Cohort CUDA graphs vs identical eager grouped MMA/MoE' if graphs else 'Incremental existing-kernel MoE vs frozen MMA semantics' if moe else 'Same eight requests, fixed-cohort teacher-forced native scaling',
-                'graph_comparison':graphs,'cold_repetitions_excluded':cold_blocks,'moe_comparison':moe,'control_tokens_s':distribution(control_rates),'control_prediction_traces':control_predictions,
+                'graph_comparison':graphs,'cold_repetitions_excluded':cold_blocks,
+                'graph_creation_records':[r for p in panels for r,t in p['pairs'] if graphs and r['_graph']['captures']],'moe_comparison':moe,'control_tokens_s':distribution(control_rates),'control_prediction_traces':control_predictions,
                 'physical_width':width,'monitor_valid':True,'stable':stable,'decode_steps':steps,'targets':targets,
                 'queue_tokens_s':distribution(rates),'queue_gain':distribution(gains),'gain_bootstrap_95ci':bootstrap(gains),
-                'per_request_latency':latencies,'candidate_predictions':predictions,'panels':summaries,
+                'control_per_request_latency':control_latencies,'per_request_latency':latencies,'candidate_predictions':predictions,'panels':summaries,
                 'performance_gate_passed':stable and st.median(gains)>(0 if moe or graphs else .10) and bootstrap(gains)[0]>0,
                 'promotion_ready':False,'limits':['No serving/graph comparison','Teacher-forced predictions are not generated-task quality']}
     representative=summaries[1]  # Predeclared C/JSON, not selected after observing gains.

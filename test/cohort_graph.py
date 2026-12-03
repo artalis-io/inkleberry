@@ -24,7 +24,7 @@ def fixture(width):
         if row['kind']=='moe_dispatch':
             enabled=bool(pair['variant'])
             out.append(dict(kind='cohort_graph',enabled=enabled,captures=int(enabled and pair['repetition']<4),
-                            launches=max(pair['counts'])-1 if enabled else 0,cached=4))
+                            launches=max(pair['counts'])-1 if enabled else 0,cached=4,prepare_ns=100 if enabled else 0))
     return out
 
 
