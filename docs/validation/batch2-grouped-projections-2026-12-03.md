@@ -157,3 +157,10 @@ with semantic and held-out acceptance. No such waiver is assumed. Wider cohorts,
 expert grouping, graphs, concurrent prefill and serving remain deferred.
 
 [Machine-readable evidence](batch2-grouped-projections-2026-12-03.json).
+
+## MSVC portability follow-up
+
+MSVC rejected a constant macro condition (C4127). A checked stride helper
+removes that compiler warning without changing the layout contract. The rebuilt
+RTX binary passed a fresh 105-pair/three-replay controller campaign; the original
+and follow-up source/binary identities are retained separately in the JSON receipt.

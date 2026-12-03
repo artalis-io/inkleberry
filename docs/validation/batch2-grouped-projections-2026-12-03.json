@@ -1000,5 +1000,190 @@
     "Logical lane masking is not public cancellation qualification.",
     "No kernels, goldens, precision policy or public ABI changed.",
     "Failed/stale exploratory receipts are excluded; see markdown harness correction."
-  ]
+  ],
+  "portable_followup": {
+    "revision": "96172ea",
+    "reason": "MSVC C4127: move constant macro branch into checked stride helper; no CUDA or production changes",
+    "runner": {
+      "mode": "grouped-controllers",
+      "expected_group_level": 4,
+      "passed": true,
+      "binary_sha256": "53ef7544d8fae5ccc4f6361e56f60849d76e028a2e1adfa2a17868b85f04db72",
+      "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+      "source_sha256": {
+        "src/engine/engine_forward_phases.h": "1344636015f665bf6f5796f99915f45b06ad15d653d37fb203f24dca7508c31b",
+        "test/batch2_native.c": "483676de44200f1871997f7ba4398788b8f4904d7a668efc96beafd731b13bc4",
+        "test/batch2_activation.h": "409872e0fb8da400579bfdbbc45c07e4b62bb97ba4db134cd3f8b1515e8d8553",
+        "test/batch2_diagnostics.h": "6712f21011947dcd1474a85c6adaeb1d1b766e2a71f4483ba5183530991e70b4"
+      },
+      "exit_code": 0,
+      "elapsed_seconds": 111.29826793598477,
+      "configuration_valid": true,
+      "raw_sha256": "a0ec18b8cc93bfc0e288bb59796ec8962261843a9b45b2f197e72fd290eedded"
+    },
+    "summary": {
+      "format_version": 1,
+      "passed": true,
+      "candidate_group_level": 4,
+      "scope": "B2 controller launch coalescing; not a serving or release qualification",
+      "panels": [
+        {
+          "workload": {
+            "kind": "workload",
+            "pair": 0,
+            "cases": [
+              0,
+              2
+            ],
+            "prompt_tokens": [
+              27,
+              24
+            ]
+          },
+          "measured_blocks": 10,
+          "paired_decode_gain": {
+            "median": 0.03955225791686745,
+            "min": 0.03886137242623611,
+            "max": 0.03986193039821573
+          },
+          "paired_wall_gain": {
+            "median": 0.035962851571910925,
+            "min": 0.03532900539538342,
+            "max": 0.03626886261950846
+          },
+          "candidate_aggregate_decode_tokens_s": {
+            "median": 256.08158277760964,
+            "min": 255.92471085873368,
+            "max": 256.4004212526836
+          },
+          "head_gain": {
+            "median": 1.6715546524117606,
+            "min": 1.6586251486817027,
+            "max": 1.6916841984832636
+          },
+          "head_logits": [
+            {
+              "kind": "head_logits",
+              "differing": 398681,
+              "max_abs": 0.0116081238,
+              "argmax_equal": true,
+              "pass": true
+            },
+            {
+              "kind": "head_logits",
+              "differing": 398681,
+              "max_abs": 0.0116081238,
+              "argmax_equal": true,
+              "pass": true
+            }
+          ],
+          "history_bytes_per_lane": 775421952
+        },
+        {
+          "workload": {
+            "kind": "workload",
+            "pair": 1,
+            "cases": [
+              3,
+              5
+            ],
+            "prompt_tokens": [
+              31,
+              36
+            ]
+          },
+          "measured_blocks": 10,
+          "paired_decode_gain": {
+            "median": 0.08344626687577406,
+            "min": 0.08260612649896104,
+            "max": 0.08372738553164871
+          },
+          "paired_wall_gain": {
+            "median": 0.07693121437523398,
+            "min": 0.07615514438841053,
+            "max": 0.07726149272794647
+          },
+          "candidate_aggregate_decode_tokens_s": {
+            "median": 271.10186531798274,
+            "min": 270.8122665442367,
+            "max": 271.21359590901415
+          },
+          "head_gain": {
+            "median": 1.6727248429974215,
+            "min": 1.6539453862650322,
+            "max": 1.6932739875032716
+          },
+          "head_logits": [
+            {
+              "kind": "head_logits",
+              "differing": 398525,
+              "max_abs": 0.0108528137,
+              "argmax_equal": true,
+              "pass": true
+            },
+            {
+              "kind": "head_logits",
+              "differing": 398525,
+              "max_abs": 0.0108528137,
+              "argmax_equal": true,
+              "pass": true
+            }
+          ],
+          "history_bytes_per_lane": 775421952
+        },
+        {
+          "workload": {
+            "kind": "workload",
+            "pair": 2,
+            "cases": [
+              4,
+              6
+            ],
+            "prompt_tokens": [
+              47,
+              8844
+            ]
+          },
+          "measured_blocks": 10,
+          "paired_decode_gain": {
+            "median": 0.07910412325426341,
+            "min": 0.07858617991691386,
+            "max": 0.07989013932463407
+          },
+          "paired_wall_gain": {
+            "median": 0.035354215910974984,
+            "min": 0.034833912161991165,
+            "max": 0.03575180191468097
+          },
+          "candidate_aggregate_decode_tokens_s": {
+            "median": 257.15304471207276,
+            "min": 256.98046832529013,
+            "max": 257.569032374379
+          },
+          "head_gain": {
+            "median": 1.6707318046185784,
+            "min": 1.6333250414642628,
+            "max": 1.6961827203972994
+          },
+          "head_logits": [
+            {
+              "kind": "head_logits",
+              "differing": 398590,
+              "max_abs": 0.0117311478,
+              "argmax_equal": true,
+              "pass": true
+            },
+            {
+              "kind": "head_logits",
+              "differing": 398590,
+              "max_abs": 0.0117311478,
+              "argmax_equal": true,
+              "pass": true
+            }
+          ],
+          "history_bytes_per_lane": 775421952
+        }
+      ]
+    }
+  }
 }
