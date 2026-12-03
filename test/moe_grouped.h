@@ -20,18 +20,31 @@ static int ifn_moe_read(ifn_session *s, ifn_moe_snapshot *out) {
 }
 #endif
 static int ifn_batch2_grouped_experts(ifn_session *s, ifn_batch2_trial *t, unsigned visit) {
+    unsigned active = 0, sole = 0;
+    bool compare = false;
 #ifdef IFN_BATCH_MOE_PROBE
     ifn_moe_snapshot reference[IFN_BATCH_LANES], actual;
-    bool compare = false;
     unsigned mask = 0;
     size_t count = 0;
+#endif
     for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
         if (t->lane[i].active) {
+            active++;
+            sole = i;
+#ifdef IFN_BATCH_MOE_PROBE
             mask |= 1u << i;
             count = t->lane[i].count;
             compare |= count == 1 || count == 17 || count == 65 || count == 1025 || count == 2049 ||
                        count == 4097;
+#endif
         }
+    if (!active)
+        return 1;
+    if (visit == 0) {
+        t->moe_single_steps += active == 1;
+        t->moe_group_steps += active > 1;
+    }
+#ifdef IFN_BATCH_MOE_PROBE
     if (compare)
         for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
             if (!t->lane[i].active)
@@ -42,6 +55,13 @@ static int ifn_batch2_grouped_experts(ifn_session *s, ifn_batch2_trial *t, unsig
                 return 1;
         }
 #endif
+    /* One active lane has no cross-request weight reuse. Use its original
+     * expert path. Probes still force the full-width path to check equivalence. */
+    if (active == 1 && !compare) {
+        ifn_batch2_lane_bind(s, t, t->lane[sole].history);
+        ifn_forward_experts(s, 1, visit, NULL);
+        return s->status != IFN_OK || ifn_cuda_launch_status();
+    }
     /* These fields are cohort rows, not the original temporal prefill arena.
      * History/position/rings remain lane-bound in attention and post phases.
      * Always retain the physical width, including inactive rows. */
@@ -78,6 +98,10 @@ static int ifn_batch2_grouped_experts(ifn_session *s, ifn_batch2_trial *t, unsig
             return 1;
     }
 #endif
+    if (active == 1) {
+        ifn_batch2_lane_bind(s, t, t->lane[sole].history);
+        ifn_forward_experts(s, 1, visit, NULL);
+    }
     return s->status != IFN_OK || ifn_cuda_launch_status();
 }
 #endif

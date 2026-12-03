@@ -6,6 +6,20 @@ from qualify_batch2 import require, analyze_mma_profile
 COUNTS=(1,17,65,1025,2049,4097)
 
 
+def expert_steps(counts):
+    require(isinstance(counts,list) and 2<=len(counts)<=8 and
+            all(type(n)is int and n>=1 for n in counts),'invalid expert step counts')
+    ordered=sorted(counts)
+    return ordered[-1]-ordered[-2],ordered[-2]-1
+
+
+def validate_dispatch(row,counts,enabled):
+    require(row.get('row_policy')==('multiple-active' if enabled else 'per-lane'), 'wrong expert row policy')
+    expected=expert_steps(counts) if enabled else (0,0)
+    actual=(row.get('single_lane_steps'),row.get('grouped_steps'))
+    require(all(type(n)is int for n in actual) and actual==expected,'expert dispatch counts do not match occupancy')
+
+
 def assess(records,run,baseline,baseline_run,width,*,long_output=False):
     require(type(run.get('exit_code'))is int and run['exit_code']==0,'native process failed or incomplete')
     require(width in (2,4),'only B2/B4 are frozen qualification targets')
@@ -21,6 +35,7 @@ def assess(records,run,baseline,baseline_run,width,*,long_output=False):
         elif kind=='moe_dispatch':
             require(previous=='pair' and row.get('expert_grouped')is True and
                     row.get('physical_width')==width,'missing/wrong grouped expert dispatch')
+            validate_dispatch(row,clean[-1]['counts'],True)
             dispatches+=1
         else:
             if kind=='profile_trial':

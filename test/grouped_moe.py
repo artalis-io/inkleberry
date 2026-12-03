@@ -7,7 +7,7 @@ import tempfile
 import json
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from qualify_grouped_moe import assess
+from qualify_grouped_moe import assess,expert_steps
 from batch_widths import isolation_fixture,fixture as throughput_fixture
 from qualify_mma_throughput import analyze as timing_assess
 from run_grouped_moe import read_baseline,execution_env
@@ -21,7 +21,10 @@ def fixture(width):
             mask=sum(1<<i for i,t in enumerate(tokens) if len(t)>1)
             candidate.extend(dict(kind='moe_probe',count=1,visit=v,active_mask=mask,**{'pass':True}) for v in range(48))
         candidate.append(copy.deepcopy(row))
-        if row['kind']=='pair':candidate.append(dict(kind='moe_dispatch',physical_width=width,expert_grouped=True))
+        if row['kind']=='pair':
+            single,grouped=expert_steps(row['counts'])
+            candidate.append(dict(kind='moe_dispatch',physical_width=width,expert_grouped=True,
+                                  row_policy='multiple-active',single_lane_steps=single,grouped_steps=grouped))
     return candidate,baseline
 
 
@@ -39,11 +42,21 @@ def timing_fixture(width):
             row['times']=[[clock-10000]+[clock+i*pending['decode_ns']//6 for i in range(1,7)] for _ in range(width)]
             clock+=pending['decode_ns']+100000
         rows.append(row)
-        if row['kind']=='pair':rows.append(dict(kind='moe_dispatch',expert_grouped=bool(row['variant']),physical_width=width))
+        if row['kind']=='pair':
+            single,grouped=expert_steps(row['counts']) if row['variant'] else (0,0)
+            rows.append(dict(kind='moe_dispatch',expert_grouped=bool(row['variant']),physical_width=width,
+                             row_policy='multiple-active' if row['variant'] else 'per-lane',
+                             single_lane_steps=single,grouped_steps=grouped))
     return rows
 
 
 class GroupedMoE(unittest.TestCase):
+    def test_exact_dispatch_policy_for_full_partial_and_solo(self):
+        self.assertEqual(expert_steps([96,96,96,38]),(0,95))
+        self.assertEqual(expert_steps([96,38]),(58,37))
+        self.assertEqual(expert_steps([1,3411,1,1]),(3410,0))
+        self.assertEqual(expert_steps([3411,5247,1024,3733]),(1514,3732))
+
     def test_complete_comparisons_and_frozen_tokens_required(self):
         for width in [2,4]:
             rows,baseline=fixture(width)
@@ -52,13 +65,14 @@ class GroupedMoE(unittest.TestCase):
             self.assertEqual(result['operator_comparisons'],result['pair_trials']*48)
 
     def test_bit_mismatch_missing_visit_and_wrong_dispatch_fail(self):
-        for corrupt in ['mismatch','missing','dispatch','mask','source']:
+        for corrupt in ['mismatch','missing','dispatch','mask','source','occupancy']:
             rows,baseline=fixture(4);run={'exit_code':0,'source_unchanged':True}
             if corrupt=='mismatch':rows[1]['pass']=False
             if corrupt=='missing':rows.pop(1)
             if corrupt=='dispatch':next(r for r in rows if r['kind']=='moe_dispatch')['expert_grouped']=False
             if corrupt=='mask':rows[1]['active_mask']=15
             if corrupt=='source':run['source_unchanged']=False
+            if corrupt=='occupancy':next(r for r in rows if r['kind']=='moe_dispatch')['single_lane_steps']+=1
             with self.assertRaises(ValueError):assess(rows,run,baseline,{'exit_code':0},4)
 
     def test_incremental_moe_timing_is_explicit_and_exact(self):

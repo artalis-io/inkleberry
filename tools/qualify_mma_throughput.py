@@ -44,6 +44,8 @@ def analyze(records, run, *, queue_width=None, moe=False):
             require(pending is not None and '_expert_grouped' not in pending and
                     type(r.get('expert_grouped'))is bool and r['expert_grouped']==bool(pending['variant']) and
                     r.get('physical_width')==width,'wrong expert dispatch')
+            from qualify_grouped_moe import validate_dispatch
+            validate_dispatch(r,pending['counts'],bool(pending['variant']))
             pending['_expert_grouped']=r['expert_grouped']
         elif kind=='teacher_forced':
             require(pending is not None,'missing pair')

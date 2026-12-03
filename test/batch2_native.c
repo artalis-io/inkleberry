@@ -132,6 +132,9 @@ typedef struct {
     unsigned row_map[IFN_BATCH_LANES], mismatch_lane, mismatch_index;
     int solo_lane;
     bool capture_profile;
+#ifdef IFN_BATCH_MOE
+    size_t moe_single_steps, moe_group_steps;
+#endif
     ifn_batch2_lane lane[IFN_BATCH_LANES];
     float *norm;
 } ifn_batch2_trial;
@@ -440,6 +443,9 @@ static bool ifn_batch2_any_active(const ifn_batch2_trial *t) {
 static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped, unsigned reverse,
                            int cancel_lane, unsigned repetition) {
     int failed = 0;
+#ifdef IFN_BATCH_MOE
+    t->moe_single_steps = t->moe_group_steps = 0;
+#endif
     bool shared_head = grouped || (ifn_batch2_cohort_layout && !ifn_batch2_teacher_forced);
     bool phased = ifn_batch2_phase_reference && !(ifn_batch2_teacher_forced && !grouped);
     unsigned effective_group_level = grouped ? ifn_batch2_group_level : 0;
@@ -748,8 +754,10 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
            generated, (unsigned long long)(end - decode_start), (unsigned long long)(end - start),
            (unsigned long long)handoff, t->inventory.bytes, failed ? "false" : "true");
 #ifdef IFN_BATCH_MOE
-    printf("{\"kind\":\"moe_dispatch\",\"physical_width\":%u,\"expert_grouped\":%s}\n",
-           (unsigned)IFN_BATCH_LANES, grouped ? "true" : "false");
+    printf("{\"kind\":\"moe_dispatch\",\"physical_width\":%u,\"expert_grouped\":%s,"
+           "\"row_policy\":\"%s\",\"single_lane_steps\":%zu,\"grouped_steps\":%zu}\n",
+           (unsigned)IFN_BATCH_LANES, grouped ? "true" : "false",
+           grouped ? "multiple-active" : "per-lane", t->moe_single_steps, t->moe_group_steps);
 #endif
     if (ifn_batch2_teacher_forced) {
         printf("{\"kind\":\"teacher_forced\",\"variant\":%u,\"repetition\":%u,\"reverse\":%u,"
