@@ -465,7 +465,7 @@ static int ifn_batch2_capture(void *ctx) {
 static int ifn_batch2_graph_forward(ifn_session *s, ifn_batch2_trial *t, bool lm, unsigned reverse,
                                     unsigned level) {
     ifn_cohort_graph_key key = {0};
-    key.reverse = reverse;
+    key.reverse = reverse != 0;
     unsigned active = 0;
     for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
         key.rows[i] = t->row_map[i];

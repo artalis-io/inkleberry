@@ -23,6 +23,7 @@ def peers(gpu):
 
 def campaign(model,gpu,expected,out,queue_width=None,moe=False,graphs=False):
     out.mkdir(parents=True,exist_ok=False)
+    if moe and graphs:raise ValueError('separate MoE and graph comparisons')
     if (moe or graphs) and queue_width not in (2,4):raise ValueError('MoE comparison requires B2 or B4')
     target=f'.build/cohort-graph-{queue_width}' if graphs else f'.build/moe-bench-{queue_width}' if moe else f'.build/batch-queue-{queue_width}' if queue_width else '.build/batch2-native'
     with (out/'build.log').open('x') as log:

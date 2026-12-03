@@ -144,6 +144,7 @@ def analyze(records, run, *, queue_width=None, moe=False, graphs=False):
                     latencies.append({'request':panel*width+lane,'repetition':rep,'latency':latency(times)})
             rates.append(steps*1e9/candidate_ns);gains.append(control_ns/candidate_ns-1);predictions.append(prediction_rows)
             control_rates.append(steps*1e9/control_ns);control_predictions.append(control_rows)
+        require(len(rates)>=6, 'fewer than six fully warm queue blocks')
         return {'format_version':1,'scope':'Cohort CUDA graphs vs identical eager grouped MMA/MoE' if graphs else 'Incremental existing-kernel MoE vs frozen MMA semantics' if moe else 'Same eight requests, fixed-cohort teacher-forced native scaling',
                 'graph_comparison':graphs,'cold_repetitions_excluded':cold_blocks,'moe_comparison':moe,'control_tokens_s':distribution(control_rates),'control_prediction_traces':control_predictions,
                 'physical_width':width,'monitor_valid':True,'stable':stable,'decode_steps':steps,'targets':targets,

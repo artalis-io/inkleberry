@@ -6,6 +6,8 @@ import sys
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
 from grouped_moe import timing_fixture
+from batch_widths import isolation_fixture
+from qualify_grouped_moe import assess_graph
 from qualify_mma_throughput import analyze
 from qualify_grouped_moe import expert_steps
 
@@ -33,6 +35,31 @@ class CohortGraphs(unittest.TestCase):
             self.assertTrue(report['performance_gate_passed'])
             self.assertEqual(report['cold_repetitions_excluded'],[1,2,3])
             self.assertEqual(len(report['candidate_predictions']),7)
+
+    def test_natural_tokens_and_occupancy_against_frozen_reference(self):
+        baseline=isolation_fixture(4);rows=[];cached=0
+        for original in baseline:
+            row=copy.deepcopy(original);rows.append(row)
+            if row['kind']=='pair':
+                single,group=expert_steps(row['counts'])
+                rows.append(dict(kind='moe_dispatch',expert_grouped=True,physical_width=4,
+                                 row_policy='multiple-active',single_lane_steps=single,grouped_steps=group))
+                cached=min(cached+1,8)
+                rows.append(dict(kind='cohort_graph',enabled=True,captures=int(cached<=8 and cached==1),
+                                 cached=1,prepare_ns=0,launches=max(row['counts'])-1))
+        # One reusable graph is sufficient in this mocked lifecycle fixture.
+        first=True
+        for row in rows:
+            if row['kind']=='cohort_graph':
+                row['captures']=int(first);first=False
+        run={'exit_code':0,'source_unchanged':True}
+        self.assertTrue(assess_graph(rows,run,baseline,{'exit_code':0},4)['frozen_tokens_match'])
+        broken=copy.deepcopy(rows)
+        next(r for r in broken if r['kind']=='cohort_graph')['launches']=0
+        with self.assertRaises(ValueError):assess_graph(broken,run,baseline,{'exit_code':0},4)
+        broken=copy.deepcopy(rows)
+        next(r for r in broken if r['kind']=='cohort_graph')['cached']=2
+        with self.assertRaises(ValueError):assess_graph(broken,run,baseline,{'exit_code':0},4)
 
     def test_missing_launch_wrong_experts_and_cold_only_fail(self):
         for field,value in [('launches',0),('enabled',False),('captures',True)]:
