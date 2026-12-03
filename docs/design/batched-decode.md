@@ -39,6 +39,7 @@ sequence. It is not evidence that independent-request batching already works.
 | Draft verification | [engine_spec.c](../../src/engine/engine_spec.c) calls the target with `drafts + 1` rows and shared draft/commit state. Leave speculative verification and adaptive graphs unchanged. |
 | Prefix checkpoints | [engine_prefix.c](../../src/engine/engine_prefix.c) saves recurrent/local state and a bounded global-KV shield. These host checkpoints are not complete independent device contexts. Do not reuse a checkpoint as a sequence without a complete state inventory. |
 | Facade requests | [infer_request.c](../../src/infer/infer_request.c) already owns copied tokens, stream filtering, scope, cancellation and result state per request; the session busy lease serializes execution. Reuse these contracts rather than inventing HTTP-owned inference requests. |
+| Terminal publication | [ifn_infer.h](../../include/ifn_infer.h) exposes content/reasoning/token events, not a terminal callback. [infer_request.c](../../src/infer/infer_request.c) publishes immutable results before a release-store terminal phase. Do not invent a finish event or treat the last token as safe resource retirement. |
 | Public discovery | [ifn_infer.h](../../include/ifn_infer.h) already provides `query_extension` and bounded capability records. Independent request streams do not advertise simultaneous execution. |
 | Serving | [core.c](../../src/serving/core.c) and the [lifecycle contract](../serving-lifecycle.md) have a single dispatch lease. Cohorts require an explicit additive handoff contract, not concurrent calls into the old worker. |
 
@@ -216,8 +217,14 @@ before its final device operation and output callback have completed.
 Preparation failure retains the batch handle for cleanup, following existing
 prepare/close contracts. Cleanup-pending attachments/resources remain owned until
 close succeeds. The parent session/model cannot close while a child remains.
-An executor-healthy `run` return is not proof every member succeeded: callers must
-read every request result, including cancellation or request-local failures.
+Member result publication follows the existing release/acquire phase contract:
+finish filter/seal/result writes before making that member terminal, and never
+mutate its published result afterward. Progress/result queries must document their
+concurrent-read guarantee explicitly; a terminal phase does not release attachments.
+There is no new terminal callback in the first extension. The caller collects all
+final results after `run` returns and cleanup completes. An executor-healthy return
+is not proof every member succeeded: inspect each result, including cancellation
+or request-local failures.
 
 Initial N>1 compatibility rejects sampling, speculation, nonempty cross-request
 cache scopes and unsupported weight/KV profiles **before execution**. Never silently
@@ -247,7 +254,7 @@ the old eight-row scratch size or assume eight 64K histories fit on a 96 GB GPU.
 | EOS/stop/output cap | Seal that member once; retain its slot storage until safe cohort cleanup. |
 | Callback stops / output ring fills | Stop the affected request without blocking the GPU worker on its client. |
 | Late cancellation after success | Preserve existing TOO_LATE/seal semantics; no rewritten result. |
-| Shared CUDA/stream/graph failure | Fail/fence the entire executor/session; settle every attached member with explicit disposition, never replay outputs or pretend peers succeeded. |
+| Shared CUDA/stream/graph failure | Fail/fence the entire executor/session and fail unsealed members. Preserve already sealed results; record cohort/cleanup failure separately, abort affected unfinished HTTP streams, and never replay output or send a false successful terminal. |
 | Cleanup failure or unresponsive provider | Retain handles, reservations and lane generations; retry cleanup only or let the external supervisor fence the process. |
 
 Per-request sequence numbers, UTF-8/stop filters, usage and exactly-once terminal
@@ -276,9 +283,17 @@ principal/global limits unchanged; the built-in per-principal default of two doe
 not become eight just to improve benchmarks. Wider single-principal tests require
 an explicit isolated test configuration or direct ABI callers.
 
-Return/stream a member's completed response while peers continue, but keep the
-cohort execution lease until every member's native cleanup is safe. Request
-retirement and batch resource release are distinct. Original per-job output/drain
+Stream each member's chunks while peers continue, but retain its final HTTP
+finish/`[DONE]` until the worker has safely completed the cohort and native cleanup.
+The current token callback does not mean a member can close its request or release
+its ring. Keep the cohort lease and per-job retention charges until cleanup is
+established. Early native completion, final wire completion and resource retirement
+are distinct; do not add an unreviewed completion callback to hide that difference.
+
+This first fixed-cohort mode has a response-completion barrier: a short member can
+wait for a longer peer even after its own EOS. Measure that tail latency and keep
+the feature opt-in. Safe independent member retirement belongs to the later
+continuous-batching contract. Original per-job output/drain
 and absolute deadlines stay in force. No member joins an in-flight cohort yet.
 Initial server batching configuration must reject incompatible prefix/speculation
 combinations or explicitly select legacy before dispatch; no silent feature loss.
