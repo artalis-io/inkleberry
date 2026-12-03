@@ -1,0 +1,78 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#include "batch2_activation.h"
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+
+int main(void) {
+    ifn_gpu_weights *w = calloc(1, sizeof *w);
+    ifn_session *s = calloc(1, sizeof *s);
+    assert(w && s);
+    w->config.mode = 2;
+    s->weights = w;
+    s->config = (ifn_session_config)IFN_SESSION_CONFIG_INIT;
+    s->config.context_tokens = 64;
+    s->config.use_graphs = 0;
+    size_t groups = 1024;
+    ifn_ar_layout(s, groups);
+    assert(s->status == IFN_OK);
+    s->capacity = s->offset;
+    s->arena = malloc(s->capacity);
+    void *other = malloc(s->capacity);
+    assert(s->arena && other);
+    ifn_ar_layout(s, groups);
+    ifn_batch2_inventory v;
+    assert(ifn_batch2_inventory_init(s, &v));
+    assert(v.bytes < s->capacity);
+    void *cache = s->k_cache[0], *scratch = s->hidden;
+    ifn_batch2_bind(s, &v, other);
+    assert(s->k_cache[0] != cache && s->hidden == scratch);
+    assert((unsigned char *)s->k_cache[0] - (unsigned char *)other == (ptrdiff_t)v.k_cache[0]);
+    ifn_batch2_bind(s, &v, s->arena);
+    assert(s->k_cache[0] == cache);
+    ifn_batch2_activation activation;
+    assert(ifn_batch2_activation_init(s, &activation, groups));
+    assert(activation.begin == v.bytes && activation.bytes < s->capacity);
+    float *original_hidden = s->hidden;
+    original_hidden[0] = 7;
+    void *prefill = s->p_tokens;
+    ifn_batch2_activation_bind(s, &activation, other);
+    assert(s->hidden != original_hidden && s->p_tokens == prefill && s->arena != other);
+    assert((unsigned char *)s->hidden - (unsigned char *)other == (ptrdiff_t)activation.hidden);
+    s->hidden[0] = 13;
+    ifn_batch2_activation_bind(s, &activation, s->arena);
+    assert(s->hidden == original_hidden && s->hidden[0] == 7);
+    assert(*(float *)((unsigned char *)other + activation.hidden) == 13);
+    s->hidden = (void *)s->p_tokens;
+    assert(!ifn_batch2_activation_init(s, &activation, groups));
+    s->hidden = original_hidden;
+    assert(!ifn_batch2_activation_init(s, &activation, SIZE_MAX));
+    s->v_cache[0] = cache;
+    assert(!ifn_batch2_inventory_init(s, &v)); /* overlap */
+    ifn_ar_layout(s, groups);
+    s->k_cache[0] = (unsigned char *)s->arena + s->capacity;
+    assert(!ifn_batch2_inventory_init(s, &v)); /* outside history extent */
+    ifn_ar_layout(s, groups);
+    s->kv_cap[0] = 0;
+    assert(!ifn_batch2_inventory_init(s, &v));
+    ifn_ar_layout(s, groups);
+    s->k_ring[0] += 64;
+    assert(!ifn_batch2_inventory_init(s, &v)); /* unexpected gap/layout drift */
+    ifn_ar_layout(s, groups);
+    s->prefix.enabled = true;
+    assert(!ifn_batch2_inventory_init(s, &v));
+    s->prefix.enabled = false;
+    s->config.kv_format = IFN_KV_Q4;
+    assert(!ifn_batch2_inventory_init(s, &v));
+    s->config.kv_format = IFN_KV_FP8;
+    s->config.use_graphs = 1;
+    assert(!ifn_batch2_inventory_init(s, &v));
+    s->config.use_graphs = 0;
+    w->config.with_mtp = 1;
+    assert(!ifn_batch2_inventory_init(s, &v));
+    free(other);
+    free(s->arena);
+    free(s);
+    free(w);
+    return 0;
+}

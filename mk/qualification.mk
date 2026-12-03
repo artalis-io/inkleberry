@@ -388,3 +388,44 @@ formal-tooling-check:
 check: formal-tooling-check
 serving-http-check: formal-tooling-check
 endif
+
+# B=2 feasibility only: no runtime/provider/serving source membership.
+$(BUILD_DIR)/batch2-state$(EXE): test/batch2_state.c test/batch2_state.h test/batch2_activation.h $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_bind.o $(HOST_STATIC)
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/batch2_state.c $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_bind.o $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+$(BUILD_DIR)/batch2-native.o: test/batch2_native.c test/batch2_state.h test/batch2_activation.h test/benchmark_prompts.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
+$(BUILD_DIR)/batch2-native$(EXE): $(BUILD_DIR)/batch2-native.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+.PHONY: batch2-state-check
+batch2-state-check: $(BUILD_DIR)/batch2-state$(EXE) $(BUILD_DIR)/batch2-native.o
+	$(BUILD_DIR)/batch2-state$(EXE)
+	$(PYTHON) test/batch2_report.py
+	$(PYTHON) test/batch2_profile.py
+	$(PYTHON) test/forward_phases.py
+check: batch2-state-check
+
+# Toolkit-only profiling variant. No instrumentation enters normal builds.
+$(BUILD_DIR)/batch2-profile.o: test/batch2_native.c test/batch2_state.h test/batch2_activation.h test/benchmark_prompts.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -DIFN_BATCH2_PROFILE -I$(CUDA_ROOT)/include,$<,$@)
+$(BUILD_DIR)/batch2-profile$(EXE): $(BUILD_DIR)/batch2-profile.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+
+# Route diagnostics use the existing numeric taps, separately from timing traces.
+$(BUILD_DIR)/batch2-route.o: test/batch2_native.c test/batch2_state.h test/batch2_activation.h test/benchmark_prompts.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -DIFN_BATCH2_PROFILE -DIFN_BATCH2_ROUTE_TRACE -I$(CUDA_ROOT)/include,$<,$@)
+$(BUILD_DIR)/batch2-route$(EXE): $(BUILD_DIR)/batch2-route.o $(BUILD_DIR)/numerical-forward.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+
+ifneq ($(IFN_WINDOWS),1)
+.PHONY: forward-trace-check
+forward-trace-check: $(HOST_STATIC)
+	$(PYTHON) test/forward_trace.py --cc "$(CC)" --flags="$(CFLAGS)" --ldflags="$(LDFLAGS)" --host "$(HOST_STATIC)"
+check: forward-trace-check
+endif
+
+# Test-only per-token observer; normal benchmark and runtime behavior are unchanged.
+$(BUILD_DIR)/singleton-observer.o: test/native_benchmark.c test/benchmark_prompts.h $(PUBLIC_HEADERS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -DIFN_BENCH_TIMESTAMPS,$<,$@)
+$(BUILD_DIR)/singleton-observer$(EXE): $(BUILD_DIR)/singleton-observer.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+check: $(BUILD_DIR)/singleton-observer.o

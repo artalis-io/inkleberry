@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
+"""Validate complete B=2 feasibility receipts and summarize paired measurements.
+
+Usage: python3 tools/qualify_batch2.py run.jsonl run-report.json > summary.json
+Serial controls are private-lane eager runs, NOT production graph/spec throughput.
+"""
+import json
+import math
+from pathlib import Path
+import statistics
+import sys
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def positive(value):
+    return type(value) is int and value > 0
+
+
+def distribution(values):
+    return {"median": statistics.median(values), "min": min(values), "max": max(values)}
+
+
+def analyze(records, run_report):
+    require(isinstance(run_report, dict) and type(run_report.get("exit_code")) is int and run_report["exit_code"] == 0,
+            "missing/failed process completion (including singleton replay and cleanup)")
+    panels = []
+    panel = None
+    for record in records:
+        require(isinstance(record, dict), "invalid record")
+        kind = record.get("kind")
+        if kind == "workload":
+            require(record.get("pair") == len(panels), "missing/reordered workload")
+            require(record.get("cases") == [[0, 2], [3, 5], [4, 6]][len(panels)], "wrong workload cases")
+            require(len(record.get("prompt_tokens", [])) == 2 and
+                    all(positive(n) and n <= 32768 - 96 for n in record["prompt_tokens"]), "invalid prompt sizes")
+            panel = {"workload": record, "pairs": [], "logits": [], "head": []}
+            panels.append(panel)
+        else:
+            require(panel is not None, "result before workload")
+            if kind == "pair":
+                require(record.get("pass") is True, "failed pair")
+                require(all(positive(record.get(k)) for k in
+                            ["decode_tokens", "decode_ns", "wall_ns", "handoff_ns", "history_bytes_per_lane"]),
+                        "invalid timing/count")
+                require(record["wall_ns"] >= record["decode_ns"] + record["handoff_ns"], "invalid phase accounting")
+                require(len(record.get("counts", [])) == 2 and all(positive(x) and x <= 96 for x in record["counts"]),
+                        "invalid lane counts")
+                require(sum(record["counts"]) == record["decode_tokens"] + 2, "token accounting mismatch")
+                panel["pairs"].append(record)
+            elif kind == "head_logits":
+                require(record.get("pass") is True and record.get("argmax_equal") is True, "failed head logits")
+                require(type(record.get("max_abs")) in (int, float) and
+                        math.isfinite(record["max_abs"]) and record["max_abs"] >= 0 and
+                        type(record.get("differing")) is int and 0 <= record["differing"] <= 400116,
+                        "invalid logit diagnostics")
+                panel["logits"].append(record)
+            elif kind == "head_timing":
+                require(all(type(record.get(k)) in (int, float) and 0 < record[k] < float("inf")
+                            for k in ["control_before_ms", "candidate_ms", "control_after_ms"]),
+                        "invalid head timing")
+                panel["head"].append(record)
+            else:
+                raise ValueError("unexpected record kind")
+    require(len(panels) == 3, "incomplete workload panel")
+    summaries = []
+    for panel in panels:
+        pairs = panel["pairs"]
+        require(len(pairs) == 35, "incomplete control/candidate blocks or mask probes")
+        gains, rates, wall_gains = [], [], []
+        for rep in range(11):
+            block = pairs[rep * 3:rep * 3 + 3]
+            require([r["grouped_head"] for r in block] == [0, 1, 0], "invalid control order")
+            require(all(r["repetition"] == rep and r["reverse"] == rep % 2 and r["cancel_lane"] == -1
+                        for r in block), "invalid repetition or lane order")
+            require(all(r["counts"] == block[0]["counts"] for r in block), "unmatched workload")
+            if rep:
+                a, b, c = block
+                gains.append(min(a["decode_ns"], c["decode_ns"]) / b["decode_ns"] - 1)
+                wall_gains.append(min(a["wall_ns"], c["wall_ns"]) / b["wall_ns"] - 1)
+                rates.append(b["decode_tokens"] * 1e9 / b["decode_ns"])
+        require([(r["grouped_head"], r["cancel_lane"], r["reverse"], r["repetition"])
+                 for r in pairs[-2:]] == [(1, 0, 0, 11), (1, 1, 1, 11)], "missing lane-mask probes")
+        for r in pairs[-2:]:
+            expected = list(pairs[0]["counts"])
+            expected[r["cancel_lane"]] = min(4, expected[r["cancel_lane"]])
+            require(r["counts"] == expected, "mask damaged peer or wrong retirement count")
+        require(len(panel["logits"]) == 2, "missing full-logit probes")
+        require(len(panel["head"]) == 22, "incomplete head repetitions")
+        require([r["repetition"] for r in panel["head"]] == list(range(11)) * 2,
+                "invalid head repetition order")
+        head_gains = [min(r["control_before_ms"], r["control_after_ms"]) / r["candidate_ms"] - 1
+                      for r in panel["head"] if r["repetition"]]
+        summaries.append({"workload": panel["workload"], "measured_blocks": 10,
+                          "paired_decode_gain": distribution(gains),
+                          "paired_wall_gain": distribution(wall_gains),
+                          "candidate_aggregate_decode_tokens_s": distribution(rates),
+                          "head_gain": distribution(head_gains), "head_logits": panel["logits"],
+                          "history_bytes_per_lane": pairs[0]["history_bytes_per_lane"]})
+    return {"format_version": 1, "passed": True,
+            "scope": "B2 private histories and grouped LM head only; not a serving or release qualification",
+            "panels": summaries}
+
+
+def main():
+    if len(sys.argv) != 3:
+        raise SystemExit(__doc__)
+    try:
+        records = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines() if line.strip()]
+        print(json.dumps(analyze(records, json.loads(Path(sys.argv[2]).read_text())), indent=2, allow_nan=False))
+    except (ValueError, KeyError, TypeError, OSError) as exc:
+        raise SystemExit(f"invalid B2 receipt: {exc}") from exc
+
+
+if __name__ == "__main__":
+    main()

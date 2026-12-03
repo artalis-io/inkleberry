@@ -1,0 +1,576 @@
+{
+  "format_version": 1,
+  "passed": true,
+  "captures": [
+    {
+      "capture": "serial.1.sqlite",
+      "kernels": 9504,
+      "sum_kernel_ns": 85489205,
+      "kernel_union_ns": 65476099,
+      "kernel_window_ns": 66356822,
+      "overlap_ns": 20013106,
+      "family_share_percent": {
+        "MoE up": 17.193866757797082,
+        "Stateful post/norm": 14.188376181530757,
+        "Controllers": 12.922367215837369,
+        "Attention": 11.640155034778953,
+        "MoE down": 10.362676784747267,
+        "QKV/RG dense": 10.313977068800675,
+        "Other": 7.614299372651787,
+        "KV/sconv": 5.974906422395669,
+        "Other dense": 5.178361408320501,
+        "LM head": 4.611013753139943
+      },
+      "top_kernels": [
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_moe_up_tc_kernel<(int)0>(const __half *, const int *, const unsigned char *, const unsigned char *, const float *, int, __half *)",
+          "ns": 14698900
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_controller_nvfp4_kernel(ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, const float *, const float *, ifn_cuda::<unnamed>::ifn_cuda_ptr3, ifn_cuda::<unnamed>::ifn_cuda_ctrl_nvfp4_ptr3, ifn_cuda::<unnamed>::ifn_cuda_bf16_ptr3, ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, ifn_cuda::<unnamed>::ifn_cuda_half_ptr3)",
+          "ns": 11047229
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_moe_down_tc_kernel<(int)0>(const __half *, const int *, const float *, const unsigned char *, const unsigned char *, const float *, int, float *)",
+          "ns": 8858970
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_qkvrg_fused_nvfp4_b1_pdl_kernel(const unsigned char *, const unsigned char *, float, const unsigned char *, const unsigned char *, float, const unsigned char *, const unsigned char *, float, const __half *, const __half *, const __half *, float *, float *, float *, unsigned int)",
+          "ns": 8817337
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_mlp_post_next_depth_norm_kernel(const float *, bool, const __nv_bfloat16 *, float *, const float *, float *, float *, float *, float *, const float *, int, const float *, ifn_cuda::<unnamed>::ifn_cuda_bf16_ptr3, ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, ifn_cuda::<unnamed>::ifn_cuda_half_ptr3, const int *, const float *, const float *, const float *, const float *, const float *, const ifn_cuda::ifn_cuda_loop_cd_config *)",
+          "ns": 6523803
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_local_tail_attn_tc_kernel<(int)0, (int)1>(const float *, const __nv_bfloat16 *, const void *, const void *, const __half *, const __half *, int, int, const int *, float *)",
+          "ns": 6137428
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_attn_post_mlp_in_kernel(const float *, const __nv_bfloat16 *, float *, const float *, const float *, float *, int, bool, float *, const float *, const __nv_bfloat16 *, float *, __half *, const int *, const float *, const float *, const float *)",
+          "ns": 5529535
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_linear_nvfp4_b1_pdl_kernel<(bool)0, (int)12>(const unsigned char *, const unsigned char *, float, const __half *, float *, int, int, unsigned int)",
+          "ns": 4426940
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_local_sconv_prep_store_kernel(float *, const float *, const float *, const __nv_bfloat16 *, const __nv_bfloat16 *, float *, float *, const __nv_bfloat16 *, const __nv_bfloat16 *, __nv_bfloat16 *, __nv_bfloat16 *, int, const int *)",
+          "ns": 4076477
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_route_logits_nvfp4_parallel_kernel<(int)1>(const __half *, const unsigned char *, const unsigned char *, float, float *, float *, unsigned int)",
+          "ns": 3041471
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_route_select_and_group_kernel<(int)1>(const float *, const float *, int *, float *, ifn_cuda::ifn_cuda_expert_groups *, unsigned int)",
+          "ns": 2804157
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_lm_head_stage1_kernel<(int)1, (int)2>(const void *, const unsigned char *, const float *, float, const float *, float *, float *, int *, const ifn_cuda::ifn_cuda_sample_config *, int)",
+          "ns": 2764255
+        }
+      ],
+      "runtime_api_calls": 11384,
+      "sum_runtime_api_ns": 64452854
+    },
+    {
+      "capture": "serial.2.sqlite",
+      "kernels": 9504,
+      "sum_kernel_ns": 86359342,
+      "kernel_union_ns": 66286895,
+      "kernel_window_ns": 67198603,
+      "overlap_ns": 20072447,
+      "family_share_percent": {
+        "MoE up": 17.065212238416546,
+        "Stateful post/norm": 14.041755899437028,
+        "Controllers": 12.781655978805397,
+        "Attention": 12.428424940986698,
+        "MoE down": 10.336228592385524,
+        "QKV/RG dense": 10.22662493190372,
+        "Other": 7.537137093981101,
+        "KV/sconv": 5.890695647032604,
+        "Other dense": 5.129228520523003,
+        "LM head": 4.563036156528381
+      },
+      "top_kernels": [
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_moe_up_tc_kernel<(int)0>(const __half *, const int *, const unsigned char *, const unsigned char *, const float *, int, __half *)",
+          "ns": 14737405
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_controller_nvfp4_kernel(ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, const float *, const float *, ifn_cuda::<unnamed>::ifn_cuda_ptr3, ifn_cuda::<unnamed>::ifn_cuda_ctrl_nvfp4_ptr3, ifn_cuda::<unnamed>::ifn_cuda_bf16_ptr3, ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, ifn_cuda::<unnamed>::ifn_cuda_half_ptr3)",
+          "ns": 11038154
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_moe_down_tc_kernel<(int)0>(const __half *, const int *, const float *, const unsigned char *, const unsigned char *, const float *, int, float *)",
+          "ns": 8926299
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_qkvrg_fused_nvfp4_b1_pdl_kernel(const unsigned char *, const unsigned char *, float, const unsigned char *, const unsigned char *, float, const unsigned char *, const unsigned char *, float, const __half *, const __half *, const __half *, float *, float *, float *, unsigned int)",
+          "ns": 8831646
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_local_tail_attn_tc_kernel<(int)0, (int)1>(const float *, const __nv_bfloat16 *, const void *, const void *, const __half *, const __half *, int, int, const int *, float *)",
+          "ns": 6781787
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_mlp_post_next_depth_norm_kernel(const float *, bool, const __nv_bfloat16 *, float *, const float *, float *, float *, float *, float *, const float *, int, const float *, ifn_cuda::<unnamed>::ifn_cuda_bf16_ptr3, ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, ifn_cuda::<unnamed>::ifn_cuda_half_ptr3, const int *, const float *, const float *, const float *, const float *, const float *, const ifn_cuda::ifn_cuda_loop_cd_config *)",
+          "ns": 6528096
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_attn_post_mlp_in_kernel(const float *, const __nv_bfloat16 *, float *, const float *, const float *, float *, int, bool, float *, const float *, const __nv_bfloat16 *, float *, __half *, const int *, const float *, const float *, const float *)",
+          "ns": 5522016
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_linear_nvfp4_b1_pdl_kernel<(bool)0, (int)12>(const unsigned char *, const unsigned char *, float, const __half *, float *, int, int, unsigned int)",
+          "ns": 4429568
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_local_sconv_prep_store_kernel(float *, const float *, const float *, const __nv_bfloat16 *, const __nv_bfloat16 *, float *, float *, const __nv_bfloat16 *, const __nv_bfloat16 *, __nv_bfloat16 *, __nv_bfloat16 *, int, const int *)",
+          "ns": 4065310
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_route_logits_nvfp4_parallel_kernel<(int)1>(const __half *, const unsigned char *, const unsigned char *, float, float *, float *, unsigned int)",
+          "ns": 3037376
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_route_select_and_group_kernel<(int)1>(const float *, const float *, int *, float *, ifn_cuda::ifn_cuda_expert_groups *, unsigned int)",
+          "ns": 2806047
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_lm_head_stage1_kernel<(int)1, (int)2>(const void *, const unsigned char *, const float *, float, const float *, float *, float *, int *, const ifn_cuda::ifn_cuda_sample_config *, int)",
+          "ns": 2763104
+        }
+      ],
+      "runtime_api_calls": 11384,
+      "sum_runtime_api_ns": 65407525
+    },
+    {
+      "capture": "serial.3.sqlite",
+      "kernels": 9504,
+      "sum_kernel_ns": 91258670,
+      "kernel_union_ns": 70356872,
+      "kernel_window_ns": 71198970,
+      "overlap_ns": 20901798,
+      "family_share_percent": {
+        "MoE up": 16.530178447702557,
+        "Attention": 13.756694021510505,
+        "Stateful post/norm": 13.271642025902853,
+        "Controllers": 12.367435335185139,
+        "MoE down": 9.901847134086,
+        "QKV/RG dense": 9.851279883872952,
+        "Other": 8.683223194026386,
+        "Other dense": 5.736485092320543,
+        "KV/sconv": 5.577397742044674,
+        "LM head": 4.32381712334839
+      },
+      "top_kernels": [
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_moe_up_tc_kernel<(int)0>(const __half *, const int *, const unsigned char *, const unsigned char *, const float *, int, __half *)",
+          "ns": 15085221
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_controller_nvfp4_kernel(ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, const float *, const float *, ifn_cuda::<unnamed>::ifn_cuda_ptr3, ifn_cuda::<unnamed>::ifn_cuda_ctrl_nvfp4_ptr3, ifn_cuda::<unnamed>::ifn_cuda_bf16_ptr3, ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, ifn_cuda::<unnamed>::ifn_cuda_half_ptr3)",
+          "ns": 11286357
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_moe_down_tc_kernel<(int)0>(const __half *, const int *, const float *, const unsigned char *, const unsigned char *, const float *, int, float *)",
+          "ns": 9036294
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_qkvrg_fused_nvfp4_b1_pdl_kernel(const unsigned char *, const unsigned char *, float, const unsigned char *, const unsigned char *, float, const unsigned char *, const unsigned char *, float, const __half *, const __half *, const __half *, float *, float *, float *, unsigned int)",
+          "ns": 8990147
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_local_tail_attn_tc_kernel<(int)0, (int)1>(const float *, const __nv_bfloat16 *, const void *, const void *, const __half *, const __half *, int, int, const int *, float *)",
+          "ns": 7606122
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_mlp_post_next_depth_norm_kernel(const float *, bool, const __nv_bfloat16 *, float *, const float *, float *, float *, float *, float *, const float *, int, const float *, ifn_cuda::<unnamed>::ifn_cuda_bf16_ptr3, ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, ifn_cuda::<unnamed>::ifn_cuda_half_ptr3, const int *, const float *, const float *, const float *, const float *, const float *, const ifn_cuda::ifn_cuda_loop_cd_config *)",
+          "ns": 6534467
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_attn_post_mlp_in_kernel(const float *, const __nv_bfloat16 *, float *, const float *, const float *, float *, int, bool, float *, const float *, const __nv_bfloat16 *, float *, __half *, const int *, const float *, const float *, const float *)",
+          "ns": 5500065
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_linear_nvfp4_b1_pdl_kernel<(bool)0, (int)12>(const unsigned char *, const unsigned char *, float, const __half *, float *, int, int, unsigned int)",
+          "ns": 5235040
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_local_sconv_prep_store_kernel(float *, const float *, const float *, const __nv_bfloat16 *, const __nv_bfloat16 *, float *, float *, const __nv_bfloat16 *, const __nv_bfloat16 *, __nv_bfloat16 *, __nv_bfloat16 *, int, const int *)",
+          "ns": 4055746
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_attn_merge_sink_gate_kernel(const float *, const float *, float *, __half *, int, const int *)",
+          "ns": 3460385
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_route_logits_nvfp4_parallel_kernel<(int)1>(const __half *, const unsigned char *, const unsigned char *, float, float *, float *, unsigned int)",
+          "ns": 3041216
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_route_select_and_group_kernel<(int)1>(const float *, const float *, int *, float *, ifn_cuda::ifn_cuda_expert_groups *, unsigned int)",
+          "ns": 2839041
+        }
+      ],
+      "runtime_api_calls": 11384,
+      "sum_runtime_api_ns": 69779328
+    },
+    {
+      "capture": "grouped.1.sqlite",
+      "kernels": 9488,
+      "sum_kernel_ns": 83306560,
+      "kernel_union_ns": 63989650,
+      "kernel_window_ns": 64981170,
+      "overlap_ns": 19316910,
+      "family_share_percent": {
+        "MoE up": 17.64502939504404,
+        "Stateful post/norm": 14.557633876611877,
+        "Controllers": 13.230345845513247,
+        "Attention": 11.8565848835914,
+        "MoE down": 10.674218212827418,
+        "QKV/RG dense": 10.561404768123904,
+        "Other": 7.814612678761432,
+        "KV/sconv": 6.112100895775795,
+        "Other dense": 5.272673604575678,
+        "LM head": 2.2753958391752103
+      },
+      "top_kernels": [
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_moe_up_tc_kernel<(int)0>(const __half *, const int *, const unsigned char *, const unsigned char *, const float *, int, __half *)",
+          "ns": 14699467
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_controller_nvfp4_kernel(ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, const float *, const float *, ifn_cuda::<unnamed>::ifn_cuda_ptr3, ifn_cuda::<unnamed>::ifn_cuda_ctrl_nvfp4_ptr3, ifn_cuda::<unnamed>::ifn_cuda_bf16_ptr3, ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, ifn_cuda::<unnamed>::ifn_cuda_half_ptr3)",
+          "ns": 11021746
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_moe_down_tc_kernel<(int)0>(const __half *, const int *, const float *, const unsigned char *, const unsigned char *, const float *, int, float *)",
+          "ns": 8892324
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_qkvrg_fused_nvfp4_b1_pdl_kernel(const unsigned char *, const unsigned char *, float, const unsigned char *, const unsigned char *, float, const unsigned char *, const unsigned char *, float, const __half *, const __half *, const __half *, float *, float *, float *, unsigned int)",
+          "ns": 8798343
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_mlp_post_next_depth_norm_kernel(const float *, bool, const __nv_bfloat16 *, float *, const float *, float *, float *, float *, float *, const float *, int, const float *, ifn_cuda::<unnamed>::ifn_cuda_bf16_ptr3, ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, ifn_cuda::<unnamed>::ifn_cuda_half_ptr3, const int *, const float *, const float *, const float *, const float *, const float *, const ifn_cuda::ifn_cuda_loop_cd_config *)",
+          "ns": 6503302
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_local_tail_attn_tc_kernel<(int)0, (int)1>(const float *, const __nv_bfloat16 *, const void *, const void *, const __half *, const __half *, int, int, const int *, float *)",
+          "ns": 6104937
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_attn_post_mlp_in_kernel(const float *, const __nv_bfloat16 *, float *, const float *, const float *, float *, int, bool, float *, const float *, const __nv_bfloat16 *, float *, __half *, const int *, const float *, const float *, const float *)",
+          "ns": 5548578
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_linear_nvfp4_b1_pdl_kernel<(bool)0, (int)12>(const unsigned char *, const unsigned char *, float, const __half *, float *, int, int, unsigned int)",
+          "ns": 4392483
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_local_sconv_prep_store_kernel(float *, const float *, const float *, const __nv_bfloat16 *, const __nv_bfloat16 *, float *, float *, const __nv_bfloat16 *, const __nv_bfloat16 *, __nv_bfloat16 *, __nv_bfloat16 *, int, const int *)",
+          "ns": 4060004
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_route_logits_nvfp4_parallel_kernel<(int)1>(const __half *, const unsigned char *, const unsigned char *, float, float *, float *, unsigned int)",
+          "ns": 3042947
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_route_select_and_group_kernel<(int)1>(const float *, const float *, int *, float *, ifn_cuda::ifn_cuda_expert_groups *, unsigned int)",
+          "ns": 2799298
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_attn_merge_sink_gate_kernel(const float *, const float *, float *, __half *, int, const int *)",
+          "ns": 2569955
+        }
+      ],
+      "runtime_api_calls": 11384,
+      "sum_runtime_api_ns": 63029331
+    },
+    {
+      "capture": "grouped.2.sqlite",
+      "kernels": 9488,
+      "sum_kernel_ns": 84200325,
+      "kernel_union_ns": 64842419,
+      "kernel_window_ns": 65643013,
+      "overlap_ns": 19357906,
+      "family_share_percent": {
+        "MoE up": 17.481829197215095,
+        "Stateful post/norm": 14.40805365062427,
+        "Controllers": 13.105331838089699,
+        "Attention": 12.66503306252084,
+        "MoE down": 10.592617071252397,
+        "QKV/RG dense": 10.47689186472855,
+        "Other": 7.740324042692234,
+        "KV/sconv": 6.0495775996114025,
+        "Other dense": 5.225524960859712,
+        "LM head": 2.2548167124058014
+      },
+      "top_kernels": [
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_moe_up_tc_kernel<(int)0>(const __half *, const int *, const unsigned char *, const unsigned char *, const float *, int, __half *)",
+          "ns": 14719757
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_controller_nvfp4_kernel(ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, const float *, const float *, ifn_cuda::<unnamed>::ifn_cuda_ptr3, ifn_cuda::<unnamed>::ifn_cuda_ctrl_nvfp4_ptr3, ifn_cuda::<unnamed>::ifn_cuda_bf16_ptr3, ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, ifn_cuda::<unnamed>::ifn_cuda_half_ptr3)",
+          "ns": 11034732
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_moe_down_tc_kernel<(int)0>(const __half *, const int *, const float *, const unsigned char *, const unsigned char *, const float *, int, float *)",
+          "ns": 8919018
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_qkvrg_fused_nvfp4_b1_pdl_kernel(const unsigned char *, const unsigned char *, float, const unsigned char *, const unsigned char *, float, const unsigned char *, const unsigned char *, float, const __half *, const __half *, const __half *, float *, float *, float *, unsigned int)",
+          "ns": 8821577
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_local_tail_attn_tc_kernel<(int)0, (int)1>(const float *, const __nv_bfloat16 *, const void *, const void *, const __half *, const __half *, int, int, const int *, float *)",
+          "ns": 6758020
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_mlp_post_next_depth_norm_kernel(const float *, bool, const __nv_bfloat16 *, float *, const float *, float *, float *, float *, float *, const float *, int, const float *, ifn_cuda::<unnamed>::ifn_cuda_bf16_ptr3, ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, ifn_cuda::<unnamed>::ifn_cuda_half_ptr3, const int *, const float *, const float *, const float *, const float *, const float *, const ifn_cuda::ifn_cuda_loop_cd_config *)",
+          "ns": 6506246
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_attn_post_mlp_in_kernel(const float *, const __nv_bfloat16 *, float *, const float *, const float *, float *, int, bool, float *, const float *, const __nv_bfloat16 *, float *, __half *, const int *, const float *, const float *, const float *)",
+          "ns": 5549574
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_linear_nvfp4_b1_pdl_kernel<(bool)0, (int)12>(const unsigned char *, const unsigned char *, float, const __half *, float *, int, int, unsigned int)",
+          "ns": 4399909
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_local_sconv_prep_store_kernel(float *, const float *, const float *, const __nv_bfloat16 *, const __nv_bfloat16 *, float *, float *, const __nv_bfloat16 *, const __nv_bfloat16 *, __nv_bfloat16 *, __nv_bfloat16 *, int, const int *)",
+          "ns": 4071202
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_route_logits_nvfp4_parallel_kernel<(int)1>(const __half *, const unsigned char *, const unsigned char *, float, float *, float *, unsigned int)",
+          "ns": 3048482
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_route_select_and_group_kernel<(int)1>(const float *, const float *, int *, float *, ifn_cuda::ifn_cuda_expert_groups *, unsigned int)",
+          "ns": 2799329
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_attn_merge_sink_gate_kernel(const float *, const float *, float *, __half *, int, const int *)",
+          "ns": 2576708
+        }
+      ],
+      "runtime_api_calls": 11384,
+      "sum_runtime_api_ns": 64215379
+    },
+    {
+      "capture": "grouped.3.sqlite",
+      "kernels": 9488,
+      "sum_kernel_ns": 89111360,
+      "kernel_union_ns": 68940191,
+      "kernel_window_ns": 69810619,
+      "overlap_ns": 20171169,
+      "family_share_percent": {
+        "MoE up": 16.925296617625406,
+        "Attention": 14.023350109346328,
+        "Stateful post/norm": 13.615270825178742,
+        "Controllers": 12.651742718324577,
+        "MoE down": 10.119423606597408,
+        "QKV/RG dense": 10.095864320777958,
+        "Other": 8.901886358821143,
+        "Other dense": 5.844374948379197,
+        "KV/sconv": 5.694322250272019,
+        "LM head": 2.128468244677222
+      },
+      "top_kernels": [
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_moe_up_tc_kernel<(int)0>(const __half *, const int *, const unsigned char *, const unsigned char *, const float *, int, __half *)",
+          "ns": 15082362
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_controller_nvfp4_kernel(ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, const float *, const float *, ifn_cuda::<unnamed>::ifn_cuda_ptr3, ifn_cuda::<unnamed>::ifn_cuda_ctrl_nvfp4_ptr3, ifn_cuda::<unnamed>::ifn_cuda_bf16_ptr3, ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, ifn_cuda::<unnamed>::ifn_cuda_half_ptr3)",
+          "ns": 11274140
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_moe_down_tc_kernel<(int)0>(const __half *, const int *, const float *, const unsigned char *, const unsigned char *, const float *, int, float *)",
+          "ns": 9017556
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_qkvrg_fused_nvfp4_b1_pdl_kernel(const unsigned char *, const unsigned char *, float, const unsigned char *, const unsigned char *, float, const unsigned char *, const unsigned char *, float, const __half *, const __half *, const __half *, float *, float *, float *, unsigned int)",
+          "ns": 8996562
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_local_tail_attn_tc_kernel<(int)0, (int)1>(const float *, const __nv_bfloat16 *, const void *, const void *, const __half *, const __half *, int, int, const int *, float *)",
+          "ns": 7580123
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_mlp_post_next_depth_norm_kernel(const float *, bool, const __nv_bfloat16 *, float *, const float *, float *, float *, float *, float *, const float *, int, const float *, ifn_cuda::<unnamed>::ifn_cuda_bf16_ptr3, ifn_cuda::<unnamed>::ifn_cuda_mut_ptr3, ifn_cuda::<unnamed>::ifn_cuda_half_ptr3, const int *, const float *, const float *, const float *, const float *, const float *, const ifn_cuda::ifn_cuda_loop_cd_config *)",
+          "ns": 6536714
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_attn_post_mlp_in_kernel(const float *, const __nv_bfloat16 *, float *, const float *, const float *, float *, int, bool, float *, const float *, const __nv_bfloat16 *, float *, __half *, const int *, const float *, const float *, const float *)",
+          "ns": 5518887
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_linear_nvfp4_b1_pdl_kernel<(bool)0, (int)12>(const unsigned char *, const unsigned char *, float, const __half *, float *, int, int, unsigned int)",
+          "ns": 5208002
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_mega_local_sconv_prep_store_kernel(float *, const float *, const float *, const __nv_bfloat16 *, const __nv_bfloat16 *, float *, float *, const __nv_bfloat16 *, const __nv_bfloat16 *, __nv_bfloat16 *, __nv_bfloat16 *, int, const int *)",
+          "ns": 4040942
+        },
+        {
+          "name": "ifn_cuda::<unnamed>::ifn_cuda_attn_merge_sink_gate_kernel(const float *, const float *, float *, __half *, int, const int *)",
+          "ns": 3433602
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_route_logits_nvfp4_parallel_kernel<(int)1>(const __half *, const unsigned char *, const unsigned char *, float, float *, float *, unsigned int)",
+          "ns": 3046371
+        },
+        {
+          "name": "void ifn_cuda::<unnamed>::ifn_cuda_route_select_and_group_kernel<(int)1>(const float *, const float *, int *, float *, ifn_cuda::ifn_cuda_expert_groups *, unsigned int)",
+          "ns": 2841671
+        }
+      ],
+      "runtime_api_calls": 11384,
+      "sum_runtime_api_ns": 68301671
+    }
+  ],
+  "routing": [
+    {
+      "workload": {
+        "kind": "workload",
+        "pair": 0,
+        "cases": [
+          0,
+          2
+        ],
+        "prompt_tokens": [
+          27,
+          24
+        ]
+      },
+      "paired_visits": 384,
+      "intersection_histogram": [
+        66,
+        83,
+        85,
+        64,
+        56,
+        24,
+        6,
+        0,
+        0
+      ],
+      "mean_shared_experts": 2.1484375,
+      "selection_redundancy_percent": 13.427734375
+    },
+    {
+      "workload": {
+        "kind": "workload",
+        "pair": 1,
+        "cases": [
+          3,
+          5
+        ],
+        "prompt_tokens": [
+          31,
+          36
+        ]
+      },
+      "paired_visits": 384,
+      "intersection_histogram": [
+        87,
+        96,
+        91,
+        54,
+        30,
+        12,
+        10,
+        4,
+        0
+      ],
+      "mean_shared_experts": 1.84375,
+      "selection_redundancy_percent": 11.5234375
+    },
+    {
+      "workload": {
+        "kind": "workload",
+        "pair": 2,
+        "cases": [
+          4,
+          6
+        ],
+        "prompt_tokens": [
+          47,
+          8844
+        ]
+      },
+      "paired_visits": 384,
+      "intersection_histogram": [
+        70,
+        104,
+        102,
+        68,
+        27,
+        8,
+        4,
+        1,
+        0
+      ],
+      "mean_shared_experts": 1.7994791666666667,
+      "selection_redundancy_percent": 11.246744791666666
+    }
+  ],
+  "timing_scope": "Eight instrumented iterations; kernel shares overlap under PDL. Not throughput qualification.",
+  "capture_window": {
+    "skip_decode_steps": 16,
+    "capture_decode_steps": 8,
+    "purpose": "divergent post-preamble decode, not throughput measurement"
+  },
+  "baseline_revision": "2c79ad335af83dd68e7a3fd365bdadfa65e8a531",
+  "skill_revision": "fda968e7fc1996aa23c67139c755fe541c9d4be0",
+  "native_client_sha256": "3e390ab13e181e6b634654349cd259030fd445f3028b2db89e944a064acf7d53",
+  "run_reports": {
+    "profiling": [
+      {
+        "mode": "serial",
+        "exit_code": 0,
+        "seconds": 17.160442018008325,
+        "binary_sha256": "878c88ae6715060e85c7e49cf174d9d022abea849e30656df29dd45771f863b0"
+      },
+      {
+        "mode": "grouped",
+        "exit_code": 0,
+        "seconds": 16.844543448009063,
+        "binary_sha256": "878c88ae6715060e85c7e49cf174d9d022abea849e30656df29dd45771f863b0"
+      }
+    ],
+    "routing": {
+      "mode": "routing",
+      "exit_code": 0,
+      "seconds": 11.149076830013655,
+      "binary_sha256": "3b9d465fca8b829a6969b3f0cbd94a02b13fc5e1e7025d7c151ec5deca4fde64"
+    }
+  },
+  "raw_sha256": {
+    "routing.stdout": "8b3de2325134d435ac58e11116b6317d7e674827b515010ca4ca90df971aa9f8",
+    "grouped.1.sqlite": "ea965c6ded20e3d9fd3306580bf57ba6a7cb9fff26b739be6542bb6589eae663",
+    "grouped.3.sqlite": "94e8a82a773941f11df6c1cf9926c0749f6298261a0262fb25a87eb26e2a2c76",
+    "serial.1.sqlite": "39ad86b64f784303e59b9ef3f809ec1daed002527af5ccf3c5581e67a55f6479",
+    "routing-command.json": "b66f3efab2409fe5cb7c3f56376d8afc6fc93e11fa607a2544e705f672d73717",
+    "serial.stdout": "dab2b4edc452a5798ae8e9c44914d63f6f570aa17fbf3eaa187457ce20c0bd3e",
+    "serial.3.sqlite": "9639c815b7b3b1a233efed76cd1f136a86307f35e44e50f5824b55a40bc0125d",
+    "commands.json": "ab66785768e149014b13889925e92a9adbeea8423d84ada264e77b10860f251d",
+    "grouped.2.sqlite": "f309be9b5696337fba7f1e2c0400bec9163227f9b3fca6f1444582ba89122e52",
+    "serial.2.sqlite": "4c27429cbfb502f4d9cbacd34f7757bbe795e5919fa8e2fd78514b59c4f27633",
+    "grouped.stdout": "d896a9f449fb1452bc471ad02445f9f2d274a291bf813e2a30d44d27c7fc4d1e"
+  },
+  "scope_limits": [
+    "Nsight Systems timing trace, not DRAM/SM hardware counters or an uninstrumented benchmark.",
+    "Kernel duration shares overlap under PDL; do not treat them as exclusive wall-time/Amdahl fractions.",
+    "Expert overlap is selection redundancy, not measured DRAM savings.",
+    "Three fixed prompt pairs and eight post-preamble steps do not establish corpus-wide routing behavior.",
+    "Early-window samples and an initial routing-capture guard failure were retained externally; corrected settled-window results are reported.",
+    "No runtime, ABI, CUDA body, numeric defaults, serving or singleton driver changes."
+  ]
+}

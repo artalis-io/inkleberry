@@ -63,6 +63,12 @@ float get(struct foreign x) { return 1E-4f + 0xEF + E + x.E + H + state; }
         self.assertNotEqual(result.returncode,0)
         self.assertIn('Canonical native C sources must have unique basenames',result.stderr)
 
+    def test_gpu_inline_phases_stay_out_of_cpu_amalgamation(self):
+        text = amalgamate.generated()['dist/ifn.c']
+        self.assertIn('#define IFN_AMALGAMATION_INTERNAL 1', text)
+        self.assertIn('#if !defined(IFN_AMALGAMATION_INTERNAL) || defined(IFN_ENABLE_CUDA)', text)
+        self.assertTrue(text.endswith('#undef IFN_AMALGAMATION_INTERNAL\n'))
+
     def test_outputs_are_hermetic(self):
         outputs=amalgamate.generated()
         for name,text in outputs.items():

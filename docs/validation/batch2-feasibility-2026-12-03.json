@@ -1,0 +1,201 @@
+{
+  "format_version": 1,
+  "passed": true,
+  "scope": "B2 private histories and grouped LM head only; not a serving or release qualification",
+  "panels": [
+    {
+      "workload": {
+        "kind": "workload",
+        "pair": 0,
+        "cases": [
+          0,
+          2
+        ],
+        "prompt_tokens": [
+          27,
+          24
+        ]
+      },
+      "measured_blocks": 10,
+      "paired_decode_gain": {
+        "median": 0.012778284977782217,
+        "min": 0.012292929869628821,
+        "max": 0.01333326503908161
+      },
+      "paired_wall_gain": {
+        "median": 0.01161908735995787,
+        "min": 0.010169750624125395,
+        "max": 0.012249455496122774
+      },
+      "candidate_aggregate_decode_tokens_s": {
+        "median": 242.40887594699234,
+        "min": 242.28789063092313,
+        "max": 242.49796403210308
+      },
+      "head_gain": {
+        "median": 1.6781117553636482,
+        "min": 1.6315924160201036,
+        "max": 1.7018047917211616
+      },
+      "head_logits": [
+        {
+          "kind": "head_logits",
+          "differing": 398681,
+          "max_abs": 0.0116081238,
+          "argmax_equal": true,
+          "pass": true
+        },
+        {
+          "kind": "head_logits",
+          "differing": 398681,
+          "max_abs": 0.0116081238,
+          "argmax_equal": true,
+          "pass": true
+        }
+      ],
+      "history_bytes_per_lane": 775421952
+    },
+    {
+      "workload": {
+        "kind": "workload",
+        "pair": 1,
+        "cases": [
+          3,
+          5
+        ],
+        "prompt_tokens": [
+          31,
+          36
+        ]
+      },
+      "measured_blocks": 10,
+      "paired_decode_gain": {
+        "median": 0.022390391250745934,
+        "min": 0.02169494007399453,
+        "max": 0.02341542119708606
+      },
+      "paired_wall_gain": {
+        "median": 0.020805890258583926,
+        "min": 0.020151107327337492,
+        "max": 0.021650599213488775
+      },
+      "candidate_aggregate_decode_tokens_s": {
+        "median": 242.92849832186897,
+        "min": 242.5714720883859,
+        "max": 243.0701235494095
+      },
+      "head_gain": {
+        "median": 1.6786919608097586,
+        "min": 1.6685683539567528,
+        "max": 1.721973127143234
+      },
+      "head_logits": [
+        {
+          "kind": "head_logits",
+          "differing": 398525,
+          "max_abs": 0.0108528137,
+          "argmax_equal": true,
+          "pass": true
+        },
+        {
+          "kind": "head_logits",
+          "differing": 398525,
+          "max_abs": 0.0108528137,
+          "argmax_equal": true,
+          "pass": true
+        }
+      ],
+      "history_bytes_per_lane": 775421952
+    },
+    {
+      "workload": {
+        "kind": "workload",
+        "pair": 2,
+        "cases": [
+          4,
+          6
+        ],
+        "prompt_tokens": [
+          47,
+          8844
+        ]
+      },
+      "measured_blocks": 10,
+      "paired_decode_gain": {
+        "median": 0.020346122931530264,
+        "min": 0.019758724370757097,
+        "max": 0.02053862094098502
+      },
+      "paired_wall_gain": {
+        "median": 0.00962673968649086,
+        "min": 0.009255266991031075,
+        "max": 0.010016596589661475
+      },
+      "candidate_aggregate_decode_tokens_s": {
+        "median": 230.05915017513144,
+        "min": 229.9939282208197,
+        "max": 230.2022260039117
+      },
+      "head_gain": {
+        "median": 1.6474644839029806,
+        "min": 1.6108039289352707,
+        "max": 1.6628355095773353
+      },
+      "head_logits": [
+        {
+          "kind": "head_logits",
+          "differing": 398590,
+          "max_abs": 0.0117311478,
+          "argmax_equal": true,
+          "pass": true
+        },
+        {
+          "kind": "head_logits",
+          "differing": 398590,
+          "max_abs": 0.0117311478,
+          "argmax_equal": true,
+          "pass": true
+        }
+      ],
+      "history_bytes_per_lane": 775421952
+    }
+  ],
+  "run": {
+    "exit_code": 0,
+    "elapsed_seconds": 117.35635331604863,
+    "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+    "source_tar_sha256": "a540339ede6405ab6a81bfb689603d927eb7d4884851dd26ee439f9ca63e8214",
+    "binary_sha256": "538d687ff9748cddb8e79ab719e0606c46310c7de18738f1b07af30f2339d9fb",
+    "driver_gpu": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 620.70.10, 300.00 W",
+    "sample_count": 217,
+    "memory_peak_mib": 18144.0,
+    "host_rss_peak_kib": 18889804
+  },
+  "baseline_revision": "2c79ad335af83dd68e7a3fd365bdadfa65e8a531",
+  "skill_revision": "fda968e7fc1996aa23c67139c755fe541c9d4be0",
+  "source_files_sha256": {
+    "test/batch2_native.c": "242898d9a98a2505f1deca3020fd02a08e172b8cde147e9dc9a514ac2e5fd602",
+    "test/batch2_state.h": "543f7702fa7ed2c426b2ec74d263efc3696042dd71874f84e1de9d3246efa13a",
+    "test/batch2_state.c": "18fd26fc17c496d34abda02672d2071127fd73ebb64debd0cd07de326b54c1ce"
+  },
+  "raw_sha256": {
+    "run-final.jsonl": "34a56168d69aa1bc0a477990c1625c1d7801de57348ad56c9fc4653a9de4f366",
+    "run-report-final.json": "d2e8d2b5f189d460be94b73632a2344ab695a048ce52bf1655dd05a83becfca9",
+    "telemetry-final.json": "cadd449f92f54c5446168c81df29784c3b71e0da8ff6979f6acd5885a5f9dd15"
+  },
+  "scope_limits": [
+    "Only the LM head is grouped; stateful and other matrix operations are serial.",
+    "Not a full 28-profile golden sweep or provider/serving qualification.",
+    "Logical lane masking is tested; public per-request cancellation is not implemented.",
+    "No graph, speculative, sampled, wider-cohort or concurrent-prefill implementation.",
+    "Observed head logits differ; no tolerances, weights, kernels or goldens were changed.",
+    "Performance remains below the 10% experimental promotion gate.",
+    "An earlier exploratory run passed native checks but its telemetry wrapper failed to finalize; it is not the reported measurement run."
+  ],
+  "model": {
+    "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+    "checkpoint_bytes": 19526019168,
+    "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "with_mtp": false
+  }
+}
