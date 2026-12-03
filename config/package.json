@@ -1377,7 +1377,9 @@
     "tools/run_grouped_moe.py",
     "tools/qualify_grouped_moe.py",
     "docs/validation/grouped-moe-2026-12-03.md",
-    "docs/validation/grouped-moe-2026-12-03.json"
+    "docs/validation/grouped-moe-2026-12-03.json",
+    "docs/validation/rtx-second-gpu-projection-2026-12-02.json",
+    "docs/validation/rtx-second-gpu-projection-2026-12-02.md"
   ],
   "public_headers": [
     "include/ifn.h",

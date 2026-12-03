@@ -5,10 +5,19 @@ from pathlib import Path
 import sys
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from qualify_projection_intervention import intervention,control
+from qualify_projection_intervention import intervention,control,reference_device
 
 
 class Intervention(unittest.TestCase):
+    def test_reference_device_requires_explicit_cross_gpu_opt_in(self):
+        release=dict(completed=True,gpu_uuid='original')
+        prior=dict(completed=True,gpu_uuid='original')
+        self.assertEqual(reference_device(release,prior,'original'),'original')
+        with self.assertRaises(ValueError):reference_device(release,prior,'second')
+        self.assertEqual(reference_device(release,prior,'second','original'),'original')
+        with self.assertRaises(ValueError):reference_device(release,dict(prior,gpu_uuid='third'),'second','original')
+        with self.assertRaises(ValueError):reference_device(dict(release,completed=False),prior,'second','original')
+
     def test_intervention_identity_and_coverage(self):
         row=dict(kind='projection-intervention',mode='bf16',source_sha256='a'*64,
                  prefill_hook_calls=16,forward_hook_calls=10,

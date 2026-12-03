@@ -36,6 +36,14 @@ def control(row,case,prior,weight):
         raise ValueError('Frozen precision control did not reproduce')
 
 
+def reference_device(release,prior,target,origin=None):
+    origin=origin or target
+    if (release.get('gpu_uuid')!=origin or release.get('completed') is not True
+        or prior.get('completed') is not True or prior.get('gpu_uuid')!=origin):
+        raise ValueError('Completed matching reference/controls required')
+    return origin
+
+
 def campaign(a):
     source=verify(ROOT,a.source_revision,a.source_manifest)
     files=[a.binary,a.operands,a.controls,a.reference_root/'report.json',
@@ -53,9 +61,8 @@ def campaign(a):
     reference=json.loads((a.reference_root/'report.json').read_text());cases=selected(reference)
     release=json.loads((a.reference_root.parent/'device-release.json').read_text())
     prior=json.loads(a.controls.read_text())
-    if (release.get('gpu_uuid')!=a.gpu or release.get('completed') is not True
-        or prior.get('completed') is not True or prior.get('gpu_uuid')!=a.gpu
-        or prior.get('reference_report_sha256')!=digest(a.reference_root/'report.json')):
+    origin=reference_device(release,prior,a.gpu,a.reference_gpu)
+    if prior.get('reference_report_sha256')!=digest(a.reference_root/'report.json'):
         raise ValueError('Completed matching reference/controls required')
     for name in ['model-00001-of-00001.safetensors','tokenizer.json']:
         if [h for p,h in reference['hashes'].items() if Path(p).name==name]!=[identities[str(a.model/name)]]:
@@ -64,7 +71,8 @@ def campaign(a):
     input_path.write_text(''.join(f"{c['which']} {len(c['prompt'])} {len(c['reference']['tokens'])}\n"+
                          ' '.join(map(str,c['prompt']))+'\n'+' '.join(map(str,c['reference']['tokens']))+'\n' for c in cases))
     identities[str(input_path)]=digest(input_path)
-    report=dict(completed=False,source=source,gpu_uuid=a.gpu,artifacts=identities,
+    report=dict(completed=False,source=source,gpu_uuid=a.gpu,reference_gpu_uuid=origin,
+                cross_gpu_reference=origin!=a.gpu,artifacts=identities,
                 graphs=True,mtp=False,context_tokens=65536,maximum_new_tokens=1536,rows=[])
     os.environ['CUDA_VISIBLE_DEVICES']=''
     from transformers import PreTrainedTokenizerFast
@@ -111,7 +119,8 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ['binary','operands','controls','model','reference-root','output']:
         p.add_argument('--'+name,required=True,type=Path)
-    p.add_argument('--gpu',required=True);p.add_argument('--source-revision',required=True)
+    p.add_argument('--gpu',required=True);p.add_argument('--reference-gpu',help='Explicit original reference GPU; frozen control outputs must still reproduce')
+    p.add_argument('--source-revision',required=True)
     p.add_argument('--source-manifest',type=Path);a=p.parse_args()
     if sys.platform!='linux':p.error('Native Linux required')
     for name in ['binary','operands','controls','model','reference_root']:
