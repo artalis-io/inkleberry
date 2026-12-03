@@ -1335,7 +1335,13 @@
     "tools/run_batch2.py",
     "test/batch2_runner.py",
     "docs/validation/batch2-grouped-projections-2026-12-03.md",
-    "docs/validation/batch2-grouped-projections-2026-12-03.json"
+    "docs/validation/batch2-grouped-projections-2026-12-03.json",
+    "tools/batch2_projection_reference.py",
+    "test/batch2_projection_reference.py",
+    "test/batch2_exact_dense.cu",
+    "tools/batch2_rounding.py",
+    "docs/validation/batch2-dense-reference-2026-12-03.md",
+    "docs/validation/batch2-dense-reference-2026-12-03.json"
   ],
   "public_headers": [
     "include/ifn.h",

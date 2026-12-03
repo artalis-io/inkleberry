@@ -1,0 +1,1477 @@
+{
+  "format_version": 1,
+  "scope": "B2 dense numerical diagnosis and rejected performance candidate; no production promotion",
+  "gate": "exact greedy agreement initially; combined path requires 10% performance improvement",
+  "references": {
+    "key": {
+      "operator": "key",
+      "meta": {
+        "rows": 1024,
+        "cols": 2304,
+        "batch": 2,
+        "visit": 0,
+        "kind": 2,
+        "alpha_bits": 950609042
+      },
+      "lanes": [
+        {
+          "lane": 0,
+          "b1": {
+            "max_abs": 0.0016882061996668085,
+            "rmse": 0.00037088117773370383,
+            "relative_l2": 0.0002786944018850114
+          },
+          "b2": {
+            "max_abs": 2.1815261632696092e-06,
+            "rmse": 3.80724660406813e-07,
+            "relative_l2": 2.860911738991937e-07
+          },
+          "b2_closer_rows": 1024,
+          "b1_closer_rows": 0,
+          "equal_error_rows": 0,
+          "singleton_software_samples": [
+            {
+              "row": 0,
+              "native_b1": 0.926268458366394,
+              "software_b1": 0.926268458366394,
+              "bits_match": true,
+              "half_block_only": 0.9262684430067907,
+              "reference": 0.9272150547013649
+            },
+            {
+              "row": 68,
+              "native_b1": -0.41952723264694214,
+              "software_b1": -0.41952723264694214,
+              "bits_match": true,
+              "half_block_only": -0.41952724737848257,
+              "reference": -0.4193707998936505
+            },
+            {
+              "row": 136,
+              "native_b1": 0.18461214005947113,
+              "software_b1": 0.18461214005947113,
+              "bits_match": true,
+              "half_block_only": 0.18461214594478292,
+              "reference": 0.18465365265424188
+            },
+            {
+              "row": 204,
+              "native_b1": 0.38331520557403564,
+              "software_b1": 0.38331520557403564,
+              "bits_match": true,
+              "half_block_only": 0.3833151999515678,
+              "reference": 0.38306723799794123
+            },
+            {
+              "row": 272,
+              "native_b1": 0.42285892367362976,
+              "software_b1": 0.42285892367362976,
+              "bits_match": true,
+              "half_block_only": 0.4228589340618214,
+              "reference": 0.4226360550588102
+            },
+            {
+              "row": 341,
+              "native_b1": -0.02770010009407997,
+              "software_b1": -0.02770010009407997,
+              "bits_match": true,
+              "half_block_only": -0.027700099912294718,
+              "reference": -0.02810335897614963
+            },
+            {
+              "row": 409,
+              "native_b1": 1.210707664489746,
+              "software_b1": 1.210707664489746,
+              "bits_match": true,
+              "half_block_only": 1.2107076886309471,
+              "reference": 1.2109141067625349
+            },
+            {
+              "row": 477,
+              "native_b1": -0.617972731590271,
+              "software_b1": -0.617972731590271,
+              "bits_match": true,
+              "half_block_only": -0.6179727454643569,
+              "reference": -0.6179959638635703
+            },
+            {
+              "row": 545,
+              "native_b1": 0.5845342874526978,
+              "software_b1": 0.5845342874526978,
+              "bits_match": true,
+              "half_block_only": 0.5845342681288628,
+              "reference": 0.5848370384021198
+            },
+            {
+              "row": 613,
+              "native_b1": -0.5432863831520081,
+              "software_b1": -0.5432863831520081,
+              "bits_match": true,
+              "half_block_only": -0.5432864117235567,
+              "reference": -0.5431018659775171
+            },
+            {
+              "row": 682,
+              "native_b1": 1.8880242109298706,
+              "software_b1": 1.8880242109298706,
+              "bits_match": true,
+              "half_block_only": 1.8880241537511324,
+              "reference": 1.8875926513985684
+            },
+            {
+              "row": 750,
+              "native_b1": 1.3616009950637817,
+              "software_b1": 1.3616009950637817,
+              "bits_match": true,
+              "half_block_only": 1.3616010387318198,
+              "reference": 1.3620565975356498
+            },
+            {
+              "row": 818,
+              "native_b1": 0.6933481097221375,
+              "software_b1": 0.6933481097221375,
+              "bits_match": true,
+              "half_block_only": 0.6933481003660518,
+              "reference": 0.6934752320663009
+            },
+            {
+              "row": 886,
+              "native_b1": -0.19524416327476501,
+              "software_b1": -0.19524416327476501,
+              "bits_match": true,
+              "half_block_only": -0.1952441646285621,
+              "reference": -0.1948670401666177
+            },
+            {
+              "row": 954,
+              "native_b1": 2.203470230102539,
+              "software_b1": 2.203470230102539,
+              "bits_match": true,
+              "half_block_only": 2.203470218011617,
+              "reference": 2.203999271107579
+            },
+            {
+              "row": 1023,
+              "native_b1": 1.7287707328796387,
+              "software_b1": 1.7287707328796387,
+              "bits_match": true,
+              "half_block_only": 1.7287707904999934,
+              "reference": 1.7285526999428078
+            }
+          ]
+        },
+        {
+          "lane": 1,
+          "b1": {
+            "max_abs": 0.0016882061996668085,
+            "rmse": 0.00037088117773370383,
+            "relative_l2": 0.0002786944018850114
+          },
+          "b2": {
+            "max_abs": 2.1815261632696092e-06,
+            "rmse": 3.80724660406813e-07,
+            "relative_l2": 2.860911738991937e-07
+          },
+          "b2_closer_rows": 1024,
+          "b1_closer_rows": 0,
+          "equal_error_rows": 0,
+          "singleton_software_samples": [
+            {
+              "row": 0,
+              "native_b1": 0.926268458366394,
+              "software_b1": 0.926268458366394,
+              "bits_match": true,
+              "half_block_only": 0.9262684430067907,
+              "reference": 0.9272150547013649
+            },
+            {
+              "row": 68,
+              "native_b1": -0.41952723264694214,
+              "software_b1": -0.41952723264694214,
+              "bits_match": true,
+              "half_block_only": -0.41952724737848257,
+              "reference": -0.4193707998936505
+            },
+            {
+              "row": 136,
+              "native_b1": 0.18461214005947113,
+              "software_b1": 0.18461214005947113,
+              "bits_match": true,
+              "half_block_only": 0.18461214594478292,
+              "reference": 0.18465365265424188
+            },
+            {
+              "row": 204,
+              "native_b1": 0.38331520557403564,
+              "software_b1": 0.38331520557403564,
+              "bits_match": true,
+              "half_block_only": 0.3833151999515678,
+              "reference": 0.38306723799794123
+            },
+            {
+              "row": 272,
+              "native_b1": 0.42285892367362976,
+              "software_b1": 0.42285892367362976,
+              "bits_match": true,
+              "half_block_only": 0.4228589340618214,
+              "reference": 0.4226360550588102
+            },
+            {
+              "row": 341,
+              "native_b1": -0.02770010009407997,
+              "software_b1": -0.02770010009407997,
+              "bits_match": true,
+              "half_block_only": -0.027700099912294718,
+              "reference": -0.02810335897614963
+            },
+            {
+              "row": 409,
+              "native_b1": 1.210707664489746,
+              "software_b1": 1.210707664489746,
+              "bits_match": true,
+              "half_block_only": 1.2107076886309471,
+              "reference": 1.2109141067625349
+            },
+            {
+              "row": 477,
+              "native_b1": -0.617972731590271,
+              "software_b1": -0.617972731590271,
+              "bits_match": true,
+              "half_block_only": -0.6179727454643569,
+              "reference": -0.6179959638635703
+            },
+            {
+              "row": 545,
+              "native_b1": 0.5845342874526978,
+              "software_b1": 0.5845342874526978,
+              "bits_match": true,
+              "half_block_only": 0.5845342681288628,
+              "reference": 0.5848370384021198
+            },
+            {
+              "row": 613,
+              "native_b1": -0.5432863831520081,
+              "software_b1": -0.5432863831520081,
+              "bits_match": true,
+              "half_block_only": -0.5432864117235567,
+              "reference": -0.5431018659775171
+            },
+            {
+              "row": 682,
+              "native_b1": 1.8880242109298706,
+              "software_b1": 1.8880242109298706,
+              "bits_match": true,
+              "half_block_only": 1.8880241537511324,
+              "reference": 1.8875926513985684
+            },
+            {
+              "row": 750,
+              "native_b1": 1.3616009950637817,
+              "software_b1": 1.3616009950637817,
+              "bits_match": true,
+              "half_block_only": 1.3616010387318198,
+              "reference": 1.3620565975356498
+            },
+            {
+              "row": 818,
+              "native_b1": 0.6933481097221375,
+              "software_b1": 0.6933481097221375,
+              "bits_match": true,
+              "half_block_only": 0.6933481003660518,
+              "reference": 0.6934752320663009
+            },
+            {
+              "row": 886,
+              "native_b1": -0.19524416327476501,
+              "software_b1": -0.19524416327476501,
+              "bits_match": true,
+              "half_block_only": -0.1952441646285621,
+              "reference": -0.1948670401666177
+            },
+            {
+              "row": 954,
+              "native_b1": 2.203470230102539,
+              "software_b1": 2.203470230102539,
+              "bits_match": true,
+              "half_block_only": 2.203470218011617,
+              "reference": 2.203999271107579
+            },
+            {
+              "row": 1023,
+              "native_b1": 1.7287707328796387,
+              "software_b1": 1.7287707328796387,
+              "bits_match": true,
+              "half_block_only": 1.7287707904999934,
+              "reference": 1.7285526999428078
+            }
+          ]
+        }
+      ],
+      "sha256": {
+        "projection-key.json": "ef01ecc285447431fa9a4a3ee4258010f2aff86d4582319f035d68a7f669fb68",
+        "projection-key.source.bin": "e889da0fab9725d714ac09f500c1e540083ded4ae2da8874b55e498c520b141b",
+        "projection-key.scales.bin": "08d0205a2c66509df967152888a042c21e40d4700bb02c0198d6a1d48b354885",
+        "projection-key.x.f16": "db194076f615da9cc45ddc02a1b8ce265140ecdc3737da950553e52a61696898",
+        "projection-key-b1.f32": "4961b855171747e4b122e7b595dbc5f61d84d3df26d40d9a8f472bcc9d951c0d",
+        "projection-key-b2.f32": "3e4e2d7ac5d9e524b2146c11c01b93d89737804dfe44cf8c14f60d218e6a9d23"
+      },
+      "reference": "Independent NVFP4/E4M3 decode, exact FP16 products, FP64 fsum, global scale last",
+      "scope": "First-visit identical operands; not full-model quality or a token-gate waiver"
+    },
+    "value": {
+      "operator": "value",
+      "meta": {
+        "rows": 1024,
+        "cols": 2304,
+        "batch": 2,
+        "visit": 0,
+        "kind": 2,
+        "alpha_bits": 950609042
+      },
+      "lanes": [
+        {
+          "lane": 0,
+          "b1": {
+            "max_abs": 0.0012412516917885696,
+            "rmse": 0.00037879747896600835,
+            "relative_l2": 0.00024176373635383848
+          },
+          "b2": {
+            "max_abs": 3.3201416798078753e-06,
+            "rmse": 4.5084574214910184e-07,
+            "relative_l2": 2.8774782619650727e-07
+          },
+          "b2_closer_rows": 1024,
+          "b1_closer_rows": 0,
+          "equal_error_rows": 0,
+          "singleton_software_samples": [
+            {
+              "row": 0,
+              "native_b1": -0.34442993998527527,
+              "software_b1": -0.34442993998527527,
+              "bits_match": true,
+              "half_block_only": -0.3444299268501254,
+              "reference": -0.34418877315122437
+            },
+            {
+              "row": 68,
+              "native_b1": 0.08342055231332779,
+              "software_b1": 0.08342055231332779,
+              "bits_match": true,
+              "half_block_only": 0.08342055122753322,
+              "reference": 0.08407757896004284
+            },
+            {
+              "row": 136,
+              "native_b1": 1.2391269207000732,
+              "software_b1": 1.2391269207000732,
+              "bits_match": true,
+              "half_block_only": 1.2391268972765488,
+              "reference": 1.2394698145158678
+            },
+            {
+              "row": 204,
+              "native_b1": 0.46412891149520874,
+              "software_b1": 0.46412891149520874,
+              "bits_match": true,
+              "half_block_only": 0.46412892294840447,
+              "reference": 0.463884947578124
+            },
+            {
+              "row": 272,
+              "native_b1": -0.4369684159755707,
+              "software_b1": -0.4369684159755707,
+              "bits_match": true,
+              "half_block_only": -0.43696843025756493,
+              "reference": -0.43669297618923153
+            },
+            {
+              "row": 341,
+              "native_b1": 0.21999622881412506,
+              "software_b1": 0.21999622881412506,
+              "bits_match": true,
+              "half_block_only": 0.21999623378741262,
+              "reference": 0.21990851318575869
+            },
+            {
+              "row": 409,
+              "native_b1": -2.7856409549713135,
+              "software_b1": -2.7856409549713135,
+              "bits_match": true,
+              "half_block_only": -2.785640878913995,
+              "reference": -2.7862990114860877
+            },
+            {
+              "row": 477,
+              "native_b1": -0.08360036462545395,
+              "software_b1": -0.08360036462545395,
+              "bits_match": true,
+              "half_block_only": -0.08360036779249924,
+              "reference": -0.08367161779269572
+            },
+            {
+              "row": 545,
+              "native_b1": -2.1855602264404297,
+              "software_b1": -2.1855602264404297,
+              "bits_match": true,
+              "half_block_only": -2.1855603936250674,
+              "reference": -2.185245866624891
+            },
+            {
+              "row": 613,
+              "native_b1": -2.3921451568603516,
+              "software_b1": -2.3921451568603516,
+              "bits_match": true,
+              "half_block_only": -2.3921449738648306,
+              "reference": -2.3914775382650055
+            },
+            {
+              "row": 682,
+              "native_b1": 2.647430658340454,
+              "software_b1": 2.647430658340454,
+              "bits_match": true,
+              "half_block_only": 2.6474307007973152,
+              "reference": 2.647377980319905
+            },
+            {
+              "row": 750,
+              "native_b1": -0.5562894940376282,
+              "software_b1": -0.5562894940376282,
+              "bits_match": true,
+              "half_block_only": -0.5562895201452847,
+              "reference": -0.5559470479492565
+            },
+            {
+              "row": 818,
+              "native_b1": -1.1441338062286377,
+              "software_b1": -1.1441338062286377,
+              "bits_match": true,
+              "half_block_only": -1.1441338150558806,
+              "reference": -1.1444949249203684
+            },
+            {
+              "row": 886,
+              "native_b1": -0.20685473084449768,
+              "software_b1": -0.20685473084449768,
+              "bits_match": true,
+              "half_block_only": -0.20685473828524437,
+              "reference": -0.20685450895642107
+            },
+            {
+              "row": 954,
+              "native_b1": 0.4776916801929474,
+              "software_b1": 0.4776916801929474,
+              "bits_match": true,
+              "half_block_only": 0.4776916838459826,
+              "reference": 0.47764673435823557
+            },
+            {
+              "row": 1023,
+              "native_b1": 0.48107823729515076,
+              "software_b1": 0.48107823729515076,
+              "bits_match": true,
+              "half_block_only": 0.48107830791612116,
+              "reference": 0.4808593338103215
+            }
+          ]
+        },
+        {
+          "lane": 1,
+          "b1": {
+            "max_abs": 0.0012412516917885696,
+            "rmse": 0.00037879747896600835,
+            "relative_l2": 0.00024176373635383848
+          },
+          "b2": {
+            "max_abs": 3.3201416798078753e-06,
+            "rmse": 4.5084574214910184e-07,
+            "relative_l2": 2.8774782619650727e-07
+          },
+          "b2_closer_rows": 1024,
+          "b1_closer_rows": 0,
+          "equal_error_rows": 0,
+          "singleton_software_samples": [
+            {
+              "row": 0,
+              "native_b1": -0.34442993998527527,
+              "software_b1": -0.34442993998527527,
+              "bits_match": true,
+              "half_block_only": -0.3444299268501254,
+              "reference": -0.34418877315122437
+            },
+            {
+              "row": 68,
+              "native_b1": 0.08342055231332779,
+              "software_b1": 0.08342055231332779,
+              "bits_match": true,
+              "half_block_only": 0.08342055122753322,
+              "reference": 0.08407757896004284
+            },
+            {
+              "row": 136,
+              "native_b1": 1.2391269207000732,
+              "software_b1": 1.2391269207000732,
+              "bits_match": true,
+              "half_block_only": 1.2391268972765488,
+              "reference": 1.2394698145158678
+            },
+            {
+              "row": 204,
+              "native_b1": 0.46412891149520874,
+              "software_b1": 0.46412891149520874,
+              "bits_match": true,
+              "half_block_only": 0.46412892294840447,
+              "reference": 0.463884947578124
+            },
+            {
+              "row": 272,
+              "native_b1": -0.4369684159755707,
+              "software_b1": -0.4369684159755707,
+              "bits_match": true,
+              "half_block_only": -0.43696843025756493,
+              "reference": -0.43669297618923153
+            },
+            {
+              "row": 341,
+              "native_b1": 0.21999622881412506,
+              "software_b1": 0.21999622881412506,
+              "bits_match": true,
+              "half_block_only": 0.21999623378741262,
+              "reference": 0.21990851318575869
+            },
+            {
+              "row": 409,
+              "native_b1": -2.7856409549713135,
+              "software_b1": -2.7856409549713135,
+              "bits_match": true,
+              "half_block_only": -2.785640878913995,
+              "reference": -2.7862990114860877
+            },
+            {
+              "row": 477,
+              "native_b1": -0.08360036462545395,
+              "software_b1": -0.08360036462545395,
+              "bits_match": true,
+              "half_block_only": -0.08360036779249924,
+              "reference": -0.08367161779269572
+            },
+            {
+              "row": 545,
+              "native_b1": -2.1855602264404297,
+              "software_b1": -2.1855602264404297,
+              "bits_match": true,
+              "half_block_only": -2.1855603936250674,
+              "reference": -2.185245866624891
+            },
+            {
+              "row": 613,
+              "native_b1": -2.3921451568603516,
+              "software_b1": -2.3921451568603516,
+              "bits_match": true,
+              "half_block_only": -2.3921449738648306,
+              "reference": -2.3914775382650055
+            },
+            {
+              "row": 682,
+              "native_b1": 2.647430658340454,
+              "software_b1": 2.647430658340454,
+              "bits_match": true,
+              "half_block_only": 2.6474307007973152,
+              "reference": 2.647377980319905
+            },
+            {
+              "row": 750,
+              "native_b1": -0.5562894940376282,
+              "software_b1": -0.5562894940376282,
+              "bits_match": true,
+              "half_block_only": -0.5562895201452847,
+              "reference": -0.5559470479492565
+            },
+            {
+              "row": 818,
+              "native_b1": -1.1441338062286377,
+              "software_b1": -1.1441338062286377,
+              "bits_match": true,
+              "half_block_only": -1.1441338150558806,
+              "reference": -1.1444949249203684
+            },
+            {
+              "row": 886,
+              "native_b1": -0.20685473084449768,
+              "software_b1": -0.20685473084449768,
+              "bits_match": true,
+              "half_block_only": -0.20685473828524437,
+              "reference": -0.20685450895642107
+            },
+            {
+              "row": 954,
+              "native_b1": 0.4776916801929474,
+              "software_b1": 0.4776916801929474,
+              "bits_match": true,
+              "half_block_only": 0.4776916838459826,
+              "reference": 0.47764673435823557
+            },
+            {
+              "row": 1023,
+              "native_b1": 0.48107823729515076,
+              "software_b1": 0.48107823729515076,
+              "bits_match": true,
+              "half_block_only": 0.48107830791612116,
+              "reference": 0.4808593338103215
+            }
+          ]
+        }
+      ],
+      "sha256": {
+        "projection-value.json": "ef01ecc285447431fa9a4a3ee4258010f2aff86d4582319f035d68a7f669fb68",
+        "projection-value.source.bin": "99c16b661064772f730278d1b0cf4a3d29aecb385a91864ca9c6121e58d719d1",
+        "projection-value.scales.bin": "415ac57033db203f5609605bc1e6de1af91377f0784608b23123dc6bf6c28598",
+        "projection-value.x.f16": "db194076f615da9cc45ddc02a1b8ce265140ecdc3737da950553e52a61696898",
+        "projection-value-b1.f32": "091581d2b63e3476c8e4c24775340e86723951d63553de46f72205b1203e4cff",
+        "projection-value-b2.f32": "d82d2d650412f3ebf5d79861ae767745a2e36a8c8d0e76e77ff310aaa594fb71"
+      },
+      "reference": "Independent NVFP4/E4M3 decode, exact FP16 products, FP64 fsum, global scale last",
+      "scope": "First-visit identical operands; not full-model quality or a token-gate waiver"
+    },
+    "output": {
+      "operator": "output",
+      "meta": {
+        "rows": 2304,
+        "cols": 3072,
+        "batch": 2,
+        "visit": 0,
+        "kind": 2,
+        "alpha_bits": 960994938
+      },
+      "lanes": [
+        {
+          "lane": 0,
+          "b1": {
+            "max_abs": 0.00016315703958021122,
+            "rmse": 4.178376839880891e-05,
+            "relative_l2": 0.0003631095565932786
+          },
+          "b2": {
+            "max_abs": 2.1407349115598606e-07,
+            "rmse": 4.288393988577509e-08,
+            "relative_l2": 3.7267027349645395e-07
+          },
+          "b2_closer_rows": 2303,
+          "b1_closer_rows": 1,
+          "equal_error_rows": 0,
+          "singleton_software_samples": [
+            {
+              "row": 0,
+              "native_b1": 0.08922487497329712,
+              "software_b1": 0.08922487497329712,
+              "bits_match": true,
+              "half_block_only": 0.08922487953662261,
+              "reference": 0.08925780423546291
+            },
+            {
+              "row": 153,
+              "native_b1": 0.17057910561561584,
+              "software_b1": 0.17057910561561584,
+              "bits_match": true,
+              "half_block_only": 0.1705791132048312,
+              "reference": 0.17048751265479448
+            },
+            {
+              "row": 307,
+              "native_b1": 0.029610266909003258,
+              "software_b1": 0.029610266909003258,
+              "bits_match": true,
+              "half_block_only": 0.029610261924680303,
+              "reference": 0.02960493725179008
+            },
+            {
+              "row": 460,
+              "native_b1": 0.03894907608628273,
+              "software_b1": 0.03894907608628273,
+              "bits_match": true,
+              "half_block_only": 0.03894907430484423,
+              "reference": 0.038886782677399034
+            },
+            {
+              "row": 614,
+              "native_b1": 0.0075716618448495865,
+              "software_b1": 0.0075716618448495865,
+              "bits_match": true,
+              "half_block_only": 0.00757166163387879,
+              "reference": 0.007604487715688139
+            },
+            {
+              "row": 767,
+              "native_b1": 0.24664467573165894,
+              "software_b1": 0.24664467573165894,
+              "bits_match": true,
+              "half_block_only": 0.24664467120753253,
+              "reference": 0.2466719447567579
+            },
+            {
+              "row": 921,
+              "native_b1": -0.18923962116241455,
+              "software_b1": -0.18923962116241455,
+              "bits_match": true,
+              "half_block_only": -0.18923962010920797,
+              "reference": -0.189146998508094
+            },
+            {
+              "row": 1074,
+              "native_b1": -0.01906980387866497,
+              "software_b1": -0.01906980387866497,
+              "bits_match": true,
+              "half_block_only": -0.01906980495990207,
+              "reference": -0.01907567630996601
+            },
+            {
+              "row": 1228,
+              "native_b1": 0.03613554686307907,
+              "software_b1": 0.03613554686307907,
+              "bits_match": true,
+              "half_block_only": 0.03613555099556787,
+              "reference": 0.03614290961209857
+            },
+            {
+              "row": 1381,
+              "native_b1": 0.009326782077550888,
+              "software_b1": 0.009326782077550888,
+              "bits_match": true,
+              "half_block_only": 0.009326781624352298,
+              "reference": 0.00930449373282517
+            },
+            {
+              "row": 1535,
+              "native_b1": 0.025394827127456665,
+              "software_b1": 0.025394827127456665,
+              "bits_match": true,
+              "half_block_only": 0.025394830039774607,
+              "reference": 0.025388841327387456
+            },
+            {
+              "row": 1688,
+              "native_b1": 0.026586784049868584,
+              "software_b1": 0.026586784049868584,
+              "bits_match": true,
+              "half_block_only": 0.026586785169198213,
+              "reference": 0.026661871684096707
+            },
+            {
+              "row": 1842,
+              "native_b1": -0.06671959161758423,
+              "software_b1": -0.06671959161758423,
+              "bits_match": true,
+              "half_block_only": -0.06671959790189175,
+              "reference": -0.06674374196315258
+            },
+            {
+              "row": 1995,
+              "native_b1": -0.024973029270768166,
+              "software_b1": -0.024973029270768166,
+              "bits_match": true,
+              "half_block_only": -0.024973028465812286,
+              "reference": -0.025032511158868374
+            },
+            {
+              "row": 2149,
+              "native_b1": -0.022329140454530716,
+              "software_b1": -0.022329140454530716,
+              "bits_match": true,
+              "half_block_only": -0.022329151776326106,
+              "reference": -0.0223471691907126
+            },
+            {
+              "row": 2303,
+              "native_b1": 0.1808438003063202,
+              "software_b1": 0.1808438003063202,
+              "bits_match": true,
+              "half_block_only": 0.18084381521018644,
+              "reference": 0.18082321100220186
+            }
+          ]
+        },
+        {
+          "lane": 1,
+          "b1": {
+            "max_abs": 0.00015060154395585973,
+            "rmse": 4.439304185472119e-05,
+            "relative_l2": 0.000362223467476785
+          },
+          "b2": {
+            "max_abs": 2.3857665570892195e-07,
+            "rmse": 4.466895162360531e-08,
+            "relative_l2": 3.6447474355565756e-07
+          },
+          "b2_closer_rows": 2301,
+          "b1_closer_rows": 2,
+          "equal_error_rows": 1,
+          "singleton_software_samples": [
+            {
+              "row": 0,
+              "native_b1": 0.12200641632080078,
+              "software_b1": 0.12200641632080078,
+              "bits_match": true,
+              "half_block_only": 0.12200641136606172,
+              "reference": 0.12207692294033157
+            },
+            {
+              "row": 153,
+              "native_b1": 0.2217717170715332,
+              "software_b1": 0.2217717170715332,
+              "bits_match": true,
+              "half_block_only": 0.22177171736664802,
+              "reference": 0.22176337901357346
+            },
+            {
+              "row": 307,
+              "native_b1": 0.006877155043184757,
+              "software_b1": 0.006877155043184757,
+              "bits_match": true,
+              "half_block_only": 0.006877147919848836,
+              "reference": 0.006774123804881011
+            },
+            {
+              "row": 460,
+              "native_b1": -0.013220299035310745,
+              "software_b1": -0.013220299035310745,
+              "bits_match": true,
+              "half_block_only": -0.01322029701944738,
+              "reference": -0.013251628311709592
+            },
+            {
+              "row": 614,
+              "native_b1": -0.07173953205347061,
+              "software_b1": -0.07173953205347061,
+              "bits_match": true,
+              "half_block_only": -0.07173953089048091,
+              "reference": -0.0717757203565681
+            },
+            {
+              "row": 767,
+              "native_b1": 0.21415947377681732,
+              "software_b1": 0.21415947377681732,
+              "bits_match": true,
+              "half_block_only": 0.21415948674459062,
+              "reference": 0.21417367098499557
+            },
+            {
+              "row": 921,
+              "native_b1": -0.13511508703231812,
+              "software_b1": -0.13511508703231812,
+              "bits_match": true,
+              "half_block_only": -0.13511509138090727,
+              "reference": -0.13519791587756436
+            },
+            {
+              "row": 1074,
+              "native_b1": 0.0809033140540123,
+              "software_b1": 0.0809033140540123,
+              "bits_match": true,
+              "half_block_only": 0.08090331688813757,
+              "reference": 0.08100500792007165
+            },
+            {
+              "row": 1228,
+              "native_b1": -0.05360141769051552,
+              "software_b1": -0.05360141769051552,
+              "bits_match": true,
+              "half_block_only": -0.053601416883316766,
+              "reference": -0.05359532636538346
+            },
+            {
+              "row": 1381,
+              "native_b1": 0.06868036836385727,
+              "software_b1": 0.06868036836385727,
+              "bits_match": true,
+              "half_block_only": 0.06868036745577633,
+              "reference": 0.06865437900299812
+            },
+            {
+              "row": 1535,
+              "native_b1": -0.08508626371622086,
+              "software_b1": -0.08508626371622086,
+              "bits_match": true,
+              "half_block_only": -0.08508627194144625,
+              "reference": -0.08505862047941273
+            },
+            {
+              "row": 1688,
+              "native_b1": 0.0016080464702099562,
+              "software_b1": 0.0016080464702099562,
+              "bits_match": true,
+              "half_block_only": 0.0016080465151779855,
+              "reference": 0.001637668933492785
+            },
+            {
+              "row": 1842,
+              "native_b1": -0.07662340998649597,
+              "software_b1": -0.07662340998649597,
+              "bits_match": true,
+              "half_block_only": -0.07662340991234218,
+              "reference": -0.07667304319113667
+            },
+            {
+              "row": 1995,
+              "native_b1": -0.03228496015071869,
+              "software_b1": -0.03228496015071869,
+              "bits_match": true,
+              "half_block_only": -0.03228495678242038,
+              "reference": -0.03225680384977756
+            },
+            {
+              "row": 2149,
+              "native_b1": 0.08325061947107315,
+              "software_b1": 0.08325061947107315,
+              "bits_match": true,
+              "half_block_only": 0.08325061818122736,
+              "reference": 0.08325924117452989
+            },
+            {
+              "row": 2303,
+              "native_b1": 0.12662255764007568,
+              "software_b1": 0.12662255764007568,
+              "bits_match": true,
+              "half_block_only": 0.1266225542378847,
+              "reference": 0.12664878053574238
+            }
+          ]
+        }
+      ],
+      "sha256": {
+        "projection-output.json": "131410ebd5ca0dcb86e2ad943c7657fcd28bcda7f9cdd1fbb8c8854050f4f4b3",
+        "projection-output.source.bin": "63cf5e6231e87d682cabc19b086846e1720baf5be68ef74f25ce65d02f088f94",
+        "projection-output.scales.bin": "181b092fa2124195e07e6b9069a8988a49bd51056acffa6221199a9c04819141",
+        "projection-output.x.f16": "29f179542b020d06c04571d71ab2960040d7f8c88f8f687dff420f698719c9c4",
+        "projection-output-b1.f32": "d374f3e215f4aee979fd8c0badc152653d614864154b37bfc395b79cde464940",
+        "projection-output-b2.f32": "9c492f77c4e6d293708f50979846d9a5aea12ffb26f1e14fe527998ebc9b76ec"
+      },
+      "reference": "Independent NVFP4/E4M3 decode, exact FP16 products, FP64 fsum, global scale last",
+      "scope": "First-visit identical operands; not full-model quality or a token-gate waiver"
+    },
+    "qrgs": {
+      "operator": "qrgs",
+      "meta": {
+        "rows": 6552,
+        "cols": 2304,
+        "batch": 2,
+        "visit": 0,
+        "kind": 2,
+        "alpha_bits": 956600905
+      },
+      "lanes": [
+        {
+          "lane": 0,
+          "b1": {
+            "max_abs": 0.002856915785175218,
+            "rmse": 0.00038795758142190473,
+            "relative_l2": 0.0002310886900710556
+          },
+          "b2": {
+            "max_abs": 3.821947859528052e-06,
+            "rmse": 5.137689393703649e-07,
+            "relative_l2": 3.060287951150469e-07
+          },
+          "b2_closer_rows": 6548,
+          "b1_closer_rows": 4,
+          "equal_error_rows": 0,
+          "singleton_software_samples": [
+            {
+              "row": 0,
+              "native_b1": 0.028538847342133522,
+              "software_b1": 0.028538847342133522,
+              "bits_match": true,
+              "half_block_only": 0.02853884820333974,
+              "reference": 0.028407653736127643
+            },
+            {
+              "row": 436,
+              "native_b1": -0.6216040253639221,
+              "software_b1": -0.6216040253639221,
+              "bits_match": true,
+              "half_block_only": -0.6216040321729963,
+              "reference": -0.6224667629255903
+            },
+            {
+              "row": 873,
+              "native_b1": -0.10412495583295822,
+              "software_b1": -0.10412495583295822,
+              "bits_match": true,
+              "half_block_only": -0.10412495305649827,
+              "reference": -0.1045609812322345
+            },
+            {
+              "row": 1310,
+              "native_b1": 0.8334681987762451,
+              "software_b1": 0.8334681987762451,
+              "bits_match": true,
+              "half_block_only": 0.8334681808143358,
+              "reference": 0.8334103933658709
+            },
+            {
+              "row": 1746,
+              "native_b1": 0.20083646476268768,
+              "software_b1": 0.20083646476268768,
+              "bits_match": true,
+              "half_block_only": 0.2008364678466137,
+              "reference": 0.20062751771419252
+            },
+            {
+              "row": 2183,
+              "native_b1": -0.08823811262845993,
+              "software_b1": -0.08823811262845993,
+              "bits_match": true,
+              "half_block_only": -0.08823811437069651,
+              "reference": -0.08828993809723179
+            },
+            {
+              "row": 2620,
+              "native_b1": -0.5927137732505798,
+              "software_b1": -0.5927137732505798,
+              "bits_match": true,
+              "half_block_only": -0.5927137975645849,
+              "reference": -0.5924900441411586
+            },
+            {
+              "row": 3057,
+              "native_b1": 0.803957998752594,
+              "software_b1": 0.803957998752594,
+              "bits_match": true,
+              "half_block_only": 0.8039580195931819,
+              "reference": 0.8039434973880061
+            },
+            {
+              "row": 3493,
+              "native_b1": -1.1662567853927612,
+              "software_b1": -1.1662567853927612,
+              "bits_match": true,
+              "half_block_only": -1.1662567875037695,
+              "reference": -1.1672821494230168
+            },
+            {
+              "row": 3930,
+              "native_b1": -0.15371093153953552,
+              "software_b1": -0.15371093153953552,
+              "bits_match": true,
+              "half_block_only": -0.1537109332695934,
+              "reference": -0.1536599033656121
+            },
+            {
+              "row": 4367,
+              "native_b1": 0.9960771203041077,
+              "software_b1": 0.9960771203041077,
+              "bits_match": true,
+              "half_block_only": 0.9960771166983733,
+              "reference": 0.9961793789333478
+            },
+            {
+              "row": 4804,
+              "native_b1": -0.7895386815071106,
+              "software_b1": -0.7895386815071106,
+              "bits_match": true,
+              "half_block_only": -0.789538706842265,
+              "reference": -0.789357792466681
+            },
+            {
+              "row": 5240,
+              "native_b1": 1.0685269832611084,
+              "software_b1": 1.0685269832611084,
+              "bits_match": true,
+              "half_block_only": 1.0685270423262239,
+              "reference": 1.0684405024349508
+            },
+            {
+              "row": 5677,
+              "native_b1": -2.1418702602386475,
+              "software_b1": -2.1418702602386475,
+              "bits_match": true,
+              "half_block_only": -2.141870152643534,
+              "reference": -2.1418096954373405
+            },
+            {
+              "row": 6114,
+              "native_b1": -0.7307146787643433,
+              "software_b1": -0.7307146787643433,
+              "bits_match": true,
+              "half_block_only": -0.7307146965517717,
+              "reference": -0.730734448581109
+            },
+            {
+              "row": 6551,
+              "native_b1": 5.279633045196533,
+              "software_b1": 5.279633045196533,
+              "bits_match": true,
+              "half_block_only": 5.279632962642793,
+              "reference": 5.279704789913965
+            }
+          ]
+        },
+        {
+          "lane": 1,
+          "b1": {
+            "max_abs": 0.002856915785175218,
+            "rmse": 0.00038795758142190473,
+            "relative_l2": 0.0002310886900710556
+          },
+          "b2": {
+            "max_abs": 3.821947859528052e-06,
+            "rmse": 5.137689393703649e-07,
+            "relative_l2": 3.060287951150469e-07
+          },
+          "b2_closer_rows": 6548,
+          "b1_closer_rows": 4,
+          "equal_error_rows": 0,
+          "singleton_software_samples": [
+            {
+              "row": 0,
+              "native_b1": 0.028538847342133522,
+              "software_b1": 0.028538847342133522,
+              "bits_match": true,
+              "half_block_only": 0.02853884820333974,
+              "reference": 0.028407653736127643
+            },
+            {
+              "row": 436,
+              "native_b1": -0.6216040253639221,
+              "software_b1": -0.6216040253639221,
+              "bits_match": true,
+              "half_block_only": -0.6216040321729963,
+              "reference": -0.6224667629255903
+            },
+            {
+              "row": 873,
+              "native_b1": -0.10412495583295822,
+              "software_b1": -0.10412495583295822,
+              "bits_match": true,
+              "half_block_only": -0.10412495305649827,
+              "reference": -0.1045609812322345
+            },
+            {
+              "row": 1310,
+              "native_b1": 0.8334681987762451,
+              "software_b1": 0.8334681987762451,
+              "bits_match": true,
+              "half_block_only": 0.8334681808143358,
+              "reference": 0.8334103933658709
+            },
+            {
+              "row": 1746,
+              "native_b1": 0.20083646476268768,
+              "software_b1": 0.20083646476268768,
+              "bits_match": true,
+              "half_block_only": 0.2008364678466137,
+              "reference": 0.20062751771419252
+            },
+            {
+              "row": 2183,
+              "native_b1": -0.08823811262845993,
+              "software_b1": -0.08823811262845993,
+              "bits_match": true,
+              "half_block_only": -0.08823811437069651,
+              "reference": -0.08828993809723179
+            },
+            {
+              "row": 2620,
+              "native_b1": -0.5927137732505798,
+              "software_b1": -0.5927137732505798,
+              "bits_match": true,
+              "half_block_only": -0.5927137975645849,
+              "reference": -0.5924900441411586
+            },
+            {
+              "row": 3057,
+              "native_b1": 0.803957998752594,
+              "software_b1": 0.803957998752594,
+              "bits_match": true,
+              "half_block_only": 0.8039580195931819,
+              "reference": 0.8039434973880061
+            },
+            {
+              "row": 3493,
+              "native_b1": -1.1662567853927612,
+              "software_b1": -1.1662567853927612,
+              "bits_match": true,
+              "half_block_only": -1.1662567875037695,
+              "reference": -1.1672821494230168
+            },
+            {
+              "row": 3930,
+              "native_b1": -0.15371093153953552,
+              "software_b1": -0.15371093153953552,
+              "bits_match": true,
+              "half_block_only": -0.1537109332695934,
+              "reference": -0.1536599033656121
+            },
+            {
+              "row": 4367,
+              "native_b1": 0.9960771203041077,
+              "software_b1": 0.9960771203041077,
+              "bits_match": true,
+              "half_block_only": 0.9960771166983733,
+              "reference": 0.9961793789333478
+            },
+            {
+              "row": 4804,
+              "native_b1": -0.7895386815071106,
+              "software_b1": -0.7895386815071106,
+              "bits_match": true,
+              "half_block_only": -0.789538706842265,
+              "reference": -0.789357792466681
+            },
+            {
+              "row": 5240,
+              "native_b1": 1.0685269832611084,
+              "software_b1": 1.0685269832611084,
+              "bits_match": true,
+              "half_block_only": 1.0685270423262239,
+              "reference": 1.0684405024349508
+            },
+            {
+              "row": 5677,
+              "native_b1": -2.1418702602386475,
+              "software_b1": -2.1418702602386475,
+              "bits_match": true,
+              "half_block_only": -2.141870152643534,
+              "reference": -2.1418096954373405
+            },
+            {
+              "row": 6114,
+              "native_b1": -0.7307146787643433,
+              "software_b1": -0.7307146787643433,
+              "bits_match": true,
+              "half_block_only": -0.7307146965517717,
+              "reference": -0.730734448581109
+            },
+            {
+              "row": 6551,
+              "native_b1": 5.279633045196533,
+              "software_b1": 5.279633045196533,
+              "bits_match": true,
+              "half_block_only": 5.279632962642793,
+              "reference": 5.279704789913965
+            }
+          ]
+        }
+      ],
+      "sha256": {
+        "projection-qrgs.json": "a53340694d0f65df3a873af114d0b71856e3e55a6f3564c3de98bda40166ffeb",
+        "projection-qrgs.source.bin": "1067812a4ff62c99fb42ed6d14f5ca4851c7765e778a5c9ab35375cdc16f3c26",
+        "projection-qrgs.scales.bin": "39b006a47760d901898eeb1ff909c728f997f60700620228ae0ab5153ff9b4da",
+        "projection-qrgs.x.f16": "db194076f615da9cc45ddc02a1b8ce265140ecdc3737da950553e52a61696898",
+        "projection-qrgs-b1.f32": "1dce21298089f9a68c69963cc9bdb5bef54e4af3d32716fe8a89e2bb4918c6ec",
+        "projection-qrgs-b2.f32": "577e8a9d4d8c1f78db633608d77789099a79cb11991ac1852085a5502c035362"
+      },
+      "reference": "Independent NVFP4/E4M3 decode, exact FP16 products, FP64 fsum, global scale last",
+      "scope": "First-visit identical operands; not full-model quality or a token-gate waiver"
+    }
+  },
+  "captures": {
+    "completed": true,
+    "runs": [
+      {
+        "mode": "qkv",
+        "exit_code": 1,
+        "seconds": 2.9547852140385658,
+        "binary_sha256": "3b98efe16b98dcb046ece68cf4cbea69368200b00881404aaeda8519040782f9"
+      },
+      {
+        "mode": "output",
+        "exit_code": 1,
+        "seconds": 25.072290060983505,
+        "binary_sha256": "3b98efe16b98dcb046ece68cf4cbea69368200b00881404aaeda8519040782f9"
+      }
+    ]
+  },
+  "exact_candidate": {
+    "runner": {
+      "mode": "grouped-exact",
+      "expected_group_level": 7,
+      "passed": true,
+      "binary_sha256": "fb9684ee5956a3e822832749119d3c44ce4d91a268a7997c5348d0d981527eb4",
+      "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+      "source_sha256": {
+        "src/engine/engine_forward_phases.h": "1344636015f665bf6f5796f99915f45b06ad15d653d37fb203f24dca7508c31b",
+        "test/batch2_native.c": "d538d2fed3691b2e194c542a7732f2ee4a6ed5ed2171905efdbc45741a367835",
+        "test/batch2_activation.h": "409872e0fb8da400579bfdbbc45c07e4b62bb97ba4db134cd3f8b1515e8d8553",
+        "test/batch2_diagnostics.h": "39c4eb3d2a6c243345ce273a8b69d575eec732045121530f24933f843c7a32df",
+        "test/batch2_exact_dense.cu": "24374c1e10d9eb60d56678222e5b54ff4d9d98ce5f14a482aaece06005db3b94"
+      },
+      "exit_code": 0,
+      "elapsed_seconds": 113.28855221200502,
+      "configuration_valid": true,
+      "raw_sha256": "1951d11d7a0f297ce422774606c8e0c80398a88c344b7df3213238da603815c4"
+    },
+    "summary": {
+      "format_version": 1,
+      "passed": true,
+      "candidate_group_level": 7,
+      "scope": "B2 singleton-arithmetic dense projections and controllers; not a serving or release qualification",
+      "panels": [
+        {
+          "workload": {
+            "kind": "workload",
+            "pair": 0,
+            "cases": [
+              0,
+              2
+            ],
+            "prompt_tokens": [
+              27,
+              24
+            ]
+          },
+          "measured_blocks": 10,
+          "paired_decode_gain": {
+            "median": -0.06504804266288455,
+            "min": -0.06545845016183283,
+            "max": -0.06464734637213443
+          },
+          "paired_wall_gain": {
+            "median": -0.059666167473468756,
+            "min": -0.06003540159700638,
+            "max": -0.05932097397808744
+          },
+          "candidate_aggregate_decode_tokens_s": {
+            "median": 230.78065267413533,
+            "min": 230.52972851738124,
+            "max": 230.83747472084823
+          },
+          "head_gain": {
+            "median": 1.6713377087857626,
+            "min": 1.6562823695482867,
+            "max": 1.714775816292876
+          },
+          "head_logits": [
+            {
+              "kind": "head_logits",
+              "differing": 398681,
+              "max_abs": 0.0116081238,
+              "argmax_equal": true,
+              "pass": true
+            },
+            {
+              "kind": "head_logits",
+              "differing": 398681,
+              "max_abs": 0.0116081238,
+              "argmax_equal": true,
+              "pass": true
+            }
+          ],
+          "history_bytes_per_lane": 775421952
+        },
+        {
+          "workload": {
+            "kind": "workload",
+            "pair": 1,
+            "cases": [
+              3,
+              5
+            ],
+            "prompt_tokens": [
+              31,
+              36
+            ]
+          },
+          "measured_blocks": 10,
+          "paired_decode_gain": {
+            "median": 0.03825792636156378,
+            "min": 0.03724600109012988,
+            "max": 0.038478801309968835
+          },
+          "paired_wall_gain": {
+            "median": 0.03536139930807358,
+            "min": 0.03442176964701171,
+            "max": 0.03561934164101466
+          },
+          "candidate_aggregate_decode_tokens_s": {
+            "median": 260.4077335856991,
+            "min": 259.9654818927734,
+            "max": 260.4425195847566
+          },
+          "head_gain": {
+            "median": 1.6721609978883225,
+            "min": 1.6690871477155156,
+            "max": 1.7148509957794777
+          },
+          "head_logits": [
+            {
+              "kind": "head_logits",
+              "differing": 398525,
+              "max_abs": 0.0108528137,
+              "argmax_equal": true,
+              "pass": true
+            },
+            {
+              "kind": "head_logits",
+              "differing": 398525,
+              "max_abs": 0.0108528137,
+              "argmax_equal": true,
+              "pass": true
+            }
+          ],
+          "history_bytes_per_lane": 775421952
+        },
+        {
+          "workload": {
+            "kind": "workload",
+            "pair": 2,
+            "cases": [
+              4,
+              6
+            ],
+            "prompt_tokens": [
+              47,
+              8844
+            ]
+          },
+          "measured_blocks": 10,
+          "paired_decode_gain": {
+            "median": 0.044965300139197084,
+            "min": 0.0437326834864169,
+            "max": 0.04712661275394625
+          },
+          "paired_wall_gain": {
+            "median": 0.02034965216614948,
+            "min": 0.019075069246730747,
+            "max": 0.02114930589465147
+          },
+          "candidate_aggregate_decode_tokens_s": {
+            "median": 249.0194786580522,
+            "min": 248.70390902986955,
+            "max": 249.59008900140864
+          },
+          "head_gain": {
+            "median": 1.6436781550738246,
+            "min": 1.6017588677625714,
+            "max": 1.673312883435583
+          },
+          "head_logits": [
+            {
+              "kind": "head_logits",
+              "differing": 398590,
+              "max_abs": 0.0117311478,
+              "argmax_equal": true,
+              "pass": true
+            },
+            {
+              "kind": "head_logits",
+              "differing": 398590,
+              "max_abs": 0.0117311478,
+              "argmax_equal": true,
+              "pass": true
+            }
+          ],
+          "history_bytes_per_lane": 775421952
+        }
+      ]
+    },
+    "performance_promoted": false
+  },
+  "source_sha256": {
+    "tools/batch2_rounding.py": "10f96f27f89d65610aa4733c8e1be5f0df55261555b3d7792640d18149dc93b8",
+    "tools/batch2_projection_reference.py": "3eb4438f9ae41309646c401403f961283e78168c3f7056792910d500e21bd5c1",
+    "test/batch2_diagnostics.h": "39c4eb3d2a6c243345ce273a8b69d575eec732045121530f24933f843c7a32df",
+    "test/batch2_native.c": "d538d2fed3691b2e194c542a7732f2ee4a6ed5ed2171905efdbc45741a367835",
+    "test/batch2_exact_dense.cu": "24374c1e10d9eb60d56678222e5b54ff4d9d98ce5f14a482aaece06005db3b94"
+  },
+  "excluded": "Initial K/V operand slots were inactive; corrected captures rerun, only *-fixed data used."
+}

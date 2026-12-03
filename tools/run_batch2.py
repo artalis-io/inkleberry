@@ -16,7 +16,7 @@ from qualify_batch2 import analyze
 ROOT = Path(__file__).resolve().parents[1]
 MODES = {'cohort-reference': 0, 'grouped-qkv': 1, 'grouped-dense': 2,
          'grouped-all': 3, 'grouped-controllers': 4, 'grouped-output': 5,
-         'grouped-output-controllers': 6}
+         'grouped-output-controllers': 6, 'grouped-exact': 7}
 
 
 def digest(path):
@@ -37,8 +37,9 @@ def verify_mode(records, expected):
 def run_campaign(model, gpu, mode, out):
     out.mkdir(parents=True, exist_ok=False)
     # check=True is intentional: no preflight/inference can follow a failed build.
+    target = '.build/batch2-exact-native' if mode == 'grouped-exact' else '.build/batch2-native'
     with (out / 'build.log').open('x') as log:
-        subprocess.run(['make', '-j8', 'CUDA_ARCH=120a', '.build/batch2-native'], cwd=ROOT,
+        subprocess.run(['make', '-j8', 'CUDA_ARCH=120a', target], cwd=ROOT,
                        stdout=log, stderr=subprocess.STDOUT, check=True)
     if not re.fullmatch(r'GPU-[0-9a-fA-F-]+', gpu):
         raise ValueError('explicit GPU UUID required')
@@ -49,9 +50,11 @@ def run_campaign(model, gpu, mode, out):
                                           '--format=csv,noheader'], text=True)
         if any(line.split(',')[0].strip() == gpu for line in active.splitlines()):
             raise ValueError('selected GPU has active compute users')
-        binary = ROOT / '.build/batch2-native'
+        binary = ROOT / target
         source = ['src/engine/engine_forward_phases.h', 'test/batch2_native.c',
                   'test/batch2_activation.h', 'test/batch2_diagnostics.h']
+        if mode == 'grouped-exact':
+            source.append('test/batch2_exact_dense.cu')
         report = {'mode': mode, 'expected_group_level': MODES[mode], 'passed': False,
                   'binary_sha256': digest(binary), 'gpu_uuid': gpu,
                   'source_sha256': {name: digest(ROOT / name) for name in source}}
