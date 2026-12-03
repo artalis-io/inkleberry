@@ -6,6 +6,8 @@
 
 **A C11 inference runtime and HTTP serving stack for Inkling-2-Mini.**
 
+Current release: [v0.1.0](https://github.com/artalis-io/inkleberry/releases/tag/v0.1.0).
+
 Embed a versioned C provider in your application, or run the optional
 OpenAI-compatible HTTP/SSE server. Inkleberry owns checkpoint loading,
 tokenization, native CUDA execution and request lifecycle management, with
