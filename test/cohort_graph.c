@@ -65,11 +65,12 @@ int main(void) {
     assert(cache.count == 4);
     ifn_fail_sync = 1;
     assert(ifn_cohort_graph_close(&cache, stream));
-    assert(ifn_frees == 0 && cache.count == 4);
+    assert(ifn_frees == 0 && cache.count == 4 && cache.failed);
+    assert(ifn_cohort_graph_run(&cache, stream, &key, ifn_capture, stream));
     ifn_fail_sync = 0;
     ifn_fail_free = 1;
     assert(ifn_cohort_graph_close(&cache, stream));
-    assert(cache.count == 4 && cache.entries[0].exec);
+    assert(cache.count == 4 && cache.entries[0].exec && cache.failed);
     ifn_fail_free = 0;
     assert(!ifn_cohort_graph_close(&cache, stream));
     assert(cache.count == 0);

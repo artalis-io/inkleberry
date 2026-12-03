@@ -72,8 +72,10 @@ static int ifn_cohort_graph_run(ifn_cohort_graph_cache *c, void *stream,
 
 static int ifn_cohort_graph_close(ifn_cohort_graph_cache *c, void *stream) {
     /* Preserve handles and buffers if physical retirement cannot be proved. */
-    if (ifn_cuda_stream_sync(stream))
+    if (ifn_cuda_stream_sync(stream)) {
+        c->failed = 1;
         return 1;
+    }
     int failed = 0;
     for (size_t i = 0; i < c->count; i++)
         if (c->entries[i].exec) {
@@ -84,6 +86,8 @@ static int ifn_cohort_graph_close(ifn_cohort_graph_cache *c, void *stream) {
         }
     if (!failed)
         *c = (ifn_cohort_graph_cache){0};
+    else
+        c->failed = 1;
     return failed;
 }
 #endif
