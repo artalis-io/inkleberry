@@ -26,11 +26,12 @@ def distribution(values):
 
 
 def analyze(records, run_report):
-    require(type(run_report.get("exit_code")) is int and run_report["exit_code"] == 0,
+    require(isinstance(run_report, dict) and type(run_report.get("exit_code")) is int and run_report["exit_code"] == 0,
             "missing/failed process completion (including singleton replay and cleanup)")
     panels = []
     panel = None
     for record in records:
+        require(isinstance(record, dict), "invalid record")
         kind = record.get("kind")
         if kind == "workload":
             require(record.get("pair") == len(panels), "missing/reordered workload")
@@ -47,7 +48,7 @@ def analyze(records, run_report):
                             ["decode_tokens", "decode_ns", "wall_ns", "handoff_ns", "history_bytes_per_lane"]),
                         "invalid timing/count")
                 require(record["wall_ns"] >= record["decode_ns"] + record["handoff_ns"], "invalid phase accounting")
-                require(len(record.get("counts", [])) == 2 and all(positive(x) for x in record["counts"]),
+                require(len(record.get("counts", [])) == 2 and all(positive(x) and x <= 96 for x in record["counts"]),
                         "invalid lane counts")
                 require(sum(record["counts"]) == record["decode_tokens"] + 2, "token accounting mismatch")
                 panel["pairs"].append(record)

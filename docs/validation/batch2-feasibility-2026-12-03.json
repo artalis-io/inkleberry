@@ -191,5 +191,11 @@
     "Observed head logits differ; no tolerances, weights, kernels or goldens were changed.",
     "Performance remains below the 10% experimental promotion gate.",
     "An earlier exploratory run passed native checks but its telemetry wrapper failed to finalize; it is not the reported measurement run."
-  ]
+  ],
+  "model": {
+    "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+    "checkpoint_bytes": 19526019168,
+    "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "with_mtp": false
+  }
 }

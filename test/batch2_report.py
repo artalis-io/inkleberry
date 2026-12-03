@@ -50,7 +50,7 @@ class BatchReceipt(unittest.TestCase):
             module.analyze(source[:-1], {"exit_code": 0})
 
     def test_requires_successful_process_completion(self):
-        for report in [{}, {'exit_code': 1}, {'exit_code': False}]:
+        for report in [{}, {'exit_code': 1}, {'exit_code': False}, None]:
             with self.subTest(report=report), self.assertRaises(ValueError):
                 module.analyze(fixture(), report)
 
