@@ -1309,7 +1309,8 @@
     "docs/validation/formal-maintenance-2026-12-02.json",
     "docs/release-candidates.md",
     "docs/validation/rtx-release-candidate-2026-12-02.md",
-    "docs/validation/rtx-release-candidate-2026-12-02.json"
+    "docs/validation/rtx-release-candidate-2026-12-02.json",
+    "docs/design/batched-decode.md"
   ],
   "public_headers": [
     "include/ifn.h",
