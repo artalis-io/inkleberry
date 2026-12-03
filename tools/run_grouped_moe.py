@@ -18,7 +18,7 @@ def records(path):
 
 
 
-def read_baseline(path,width,long_output=False,graphs=False):
+def read_baseline(path,width,long_output=False):
     from qualify_batch2 import analyze_mma_profile
     prior=json.loads((path/'run-report.json').read_text())
     # The validator annotates its working records with decoded timelines.
@@ -75,7 +75,7 @@ def campaign(model,gpu,pids,baseline,out,width,long_output=False,graphs=False):
         started=time.monotonic()
         with (out/'run.jsonl').open('x') as stdout,(out/'run.stderr').open('x') as stderr:
             try:
-                process=subprocess.run([str(binary),str(model),'--mma-profile'],cwd=ROOT,timeout=1800 if long_output else 600,
+                process=subprocess.run([str(binary),str(model),'--mma-profile'],cwd=ROOT,timeout=None if graphs else 1800 if long_output else 600,
                     env=execution_env(gpu,baseline,out,long_output),stdout=stdout,stderr=stderr)
                 exit_code=process.returncode
             except subprocess.TimeoutExpired:exit_code=-1

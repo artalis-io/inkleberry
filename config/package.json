@@ -1390,7 +1390,8 @@
     "test/cohort_graph.h",
     "test/cohort_graph.c",
     "test/cohort_graph.py",
-    "docs/validation/cohort-graphs-2026-12-03.md"
+    "docs/validation/cohort-graphs-2026-12-03.md",
+    "docs/validation/cohort-graphs-2026-12-03.json"
   ],
   "public_headers": [
     "include/ifn.h",
