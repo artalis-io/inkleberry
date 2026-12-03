@@ -842,7 +842,8 @@ static int ifn_batch2_pair(ifn_session *s, ifn_batch2_trial *t, unsigned grouped
     printf("{\"kind\":\"cohort_graph\",\"enabled\":%s,\"captures\":%zu,"
            "\"launches\":%zu,\"cached\":%zu,\"prepare_ns\":%llu}\n",
            grouped ? "true" : "false", t->graphs.captures - captures_before,
-           t->graphs.launches - launches_before, t->graphs.count);
+           t->graphs.launches - launches_before, t->graphs.count,
+           (unsigned long long)(t->graph_prepare_ns - prepare_before));
 #endif
     if (ifn_batch2_teacher_forced) {
         printf("{\"kind\":\"teacher_forced\",\"variant\":%u,\"repetition\":%u,\"reverse\":%u,"
