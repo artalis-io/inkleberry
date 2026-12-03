@@ -112,6 +112,13 @@ static inline bool ifn_batch2_cohort_take(ifn_batch2_cohort *c, size_t stride, s
     return true;
 }
 
+static inline bool ifn_batch2_cohort_stride(size_t extent, unsigned rows, size_t *stride) {
+    if (!rows || extent % rows)
+        return false;
+    *stride = extent / rows;
+    return rows != 1 || ifn_size_align(*stride, 256, stride);
+}
+
 static inline bool ifn_batch2_cohort_plan(ifn_batch2_cohort *c, size_t groups) {
     if (!c || !groups)
         return false;
@@ -119,8 +126,7 @@ static inline bool ifn_batch2_cohort_plan(ifn_batch2_cohort *c, size_t groups) {
     c->groups_bytes = groups;
     size_t offsets[2], stride;
 #define IFN_BATCH2_COHORT_FIELD(name, extent, rows)                                                \
-    stride = (extent) / (rows);                                                                    \
-    if ((rows) == 1 && !ifn_size_align(stride, 256, &stride))                                      \
+    if (!ifn_batch2_cohort_stride((extent), (rows), &stride))                                      \
         return false;                                                                              \
     if (!ifn_batch2_cohort_take(c, stride, offsets))                                               \
         return false;                                                                              \
