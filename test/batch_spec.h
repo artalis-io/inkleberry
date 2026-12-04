@@ -162,8 +162,8 @@ static int ifn_spec_trial(ifn_session *s, ifn_batch2_trial *t, unsigned pair, un
                 remaining = 4 - lane->count;
             ifn_spec_result result;
             int32_t *pred = predictions + t->row_map[i] * temporal;
-            if (!ifn_spec_result_plan(pred, lane->verify_tokens[1], temporal, remaining, false,
-                                      &result) ||
+            if (!ifn_spec_result_plan(IFN_INKLING_VOCAB, 200006, pred, lane->verify_tokens[1],
+                                      temporal, remaining, false, &result) ||
                 actual[i].count != (int32_t)result.verified ||
                 actual[i].position != lane->position + (int32_t)result.verified ||
                 actual[i].anchor != pred[result.verified - 1] ||
