@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
+"""Pinned native verification frontier; no services stopped and no forced GPU timeout."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+from run_batch2 import digest,gpu_admission
+from run_grouped_moe import read_baseline
+from qualify_batch_spec import assess
+ROOT=Path(__file__).resolve().parents[1]
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('model',type=Path);p.add_argument('--gpu',required=True)
+    p.add_argument('--baseline',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--resident-pids',type=int,nargs='*',default=[])
+    a=p.parse_args();out=a.out.resolve();out.mkdir(parents=True,exist_ok=False)
+    baseline,prior=read_baseline(a.baseline.resolve(),2)
+    frozen=json.loads((ROOT/'docs/validation/mma-scaling-2026-12-03.json').read_text())['widths']['2']
+    if digest(a.baseline/'run.jsonl')!=frozen['isolation']['receipt']['raw_sha256']:
+        raise ValueError('baseline is not the frozen short MMA reference')
+    target='.build/batch-spec'
+    with (out/'build.log').open('x') as log:
+        subprocess.run(['make','-j8','CUDA_ARCH=120a',target],cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,check=True)
+    files=['test/batch2_native.c','test/batch2_activation.h','test/batch2_state.h','test/moe_grouped.h',
+           'test/batch_spec.h','test/batch_spec_policy.h','src/engine/engine_forward_phases.h',
+           'cuda/kernels_dspark.cu','cuda/kernels_gemv.cu','cuda/kernels_inkling.cu',
+           'tools/run_batch_spec.py','tools/qualify_batch_spec.py']
+    manifest={'binary_sha256':digest(ROOT/target),'source_sha256':{f:digest(ROOT/f) for f in files},
+              'checkpoint_sha256':digest(a.model/'model-00001-of-00001.safetensors'),
+              'tokenizer_sha256':digest(a.model/'tokenizer.json'),'gpu_uuid':a.gpu,
+              'scope':'Greedy B2 one-proposal correctness; oracle proposals are not performance evidence'}
+    for k in ('checkpoint_sha256','tokenizer_sha256'):
+        if manifest[k]!=frozen['manifest'][k]:raise ValueError('model differs from frozen reference')
+    (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
+    import fcntl
+    with open('/tmp/inference-hillclimb.lock','a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        active=subprocess.check_output(['nvidia-smi','--query-compute-apps=gpu_uuid,pid','--format=csv,noheader'],text=True)
+        free=int(subprocess.check_output(['nvidia-smi','--id='+a.gpu,'--query-gpu=memory.free','--format=csv,noheader,nounits'],text=True).strip())
+        gpu_admission(active,a.gpu,'mma-profile',a.resident_pids,free)
+        started=time.monotonic()
+        with (out/'run.jsonl').open('x') as stdout,(out/'run.stderr').open('x') as stderr:
+            result=subprocess.run([str(ROOT/target),str(a.model.resolve()),'--spec-frontier'],cwd=ROOT,
+                                  env=dict(os.environ,CUDA_VISIBLE_DEVICES=a.gpu),stdout=stdout,stderr=stderr)
+        run={'exit_code':result.returncode,'seconds':time.monotonic()-started,
+             'source_unchanged':manifest['binary_sha256']==digest(ROOT/target) and
+                all(digest(ROOT/f)==v for f,v in manifest['source_sha256'].items()),
+             'raw_sha256':digest(out/'run.jsonl')}
+        (out/'run-report.json').write_text(json.dumps(run,indent=2)+'\n')
+    records=[json.loads(s) for s in (out/'run.jsonl').read_text().splitlines() if s.startswith('{')]
+    summary=assess(records,run,baseline,prior)
+    (out/'summary.json').write_text(json.dumps(summary,indent=2)+'\n');print(json.dumps(summary))
+
+
+if __name__=='__main__':main()

@@ -95,6 +95,37 @@ int main(void) {
     assert(s->hidden == original_hidden && s->hidden[0] == 7);
     free(cohort_memory);
     assert(!ifn_batch2_cohort_plan(&cohort, SIZE_MAX));
+    assert(!ifn_batch2_cohort_plan_rows(&cohort, groups, 0));
+    assert(!ifn_batch2_cohort_plan_rows(&cohort, groups, 3));
+#if IFN_BATCH_LANES <= 4
+    assert(ifn_batch2_cohort_plan_rows(&cohort, groups, 2));
+    assert(cohort.temporal == 2);
+    assert(cohort.lane[1].hidden - cohort.lane[0].hidden == 2 * IFN_INKLING_HIDDEN * 4);
+    assert(cohort.lane[1].d_tokens - cohort.lane[0].d_tokens == 8);
+    assert(cohort.lane[1].d_next_tokens - cohort.lane[0].d_next_tokens == 8);
+    assert(cohort.lane[1].d_pos - cohort.lane[0].d_pos == 256);
+    unsigned char *verify_memory = calloc(1, cohort.bytes);
+    assert(verify_memory);
+    void *history = s->k_cache[0];
+    for (unsigned lane = 0; lane < IFN_BATCH_LANES; lane++) {
+        ifn_batch2_activation_bind(s, &cohort.lane[lane], verify_memory);
+        for (unsigned token = 0; token < 2; token++) {
+            s->hidden[token * IFN_INKLING_HIDDEN] = (float)(lane * 2 + token + 1);
+            s->d_tokens[token] = (int32_t)(100 + lane * 2 + token);
+        }
+        assert(s->k_cache[0] == history);
+    }
+    float *flat = (void *)(verify_memory + cohort.lane[0].hidden);
+    int32_t *ids = (void *)(verify_memory + cohort.lane[0].d_tokens);
+    for (unsigned row = 0; row < 2 * IFN_BATCH_LANES; row++) {
+        assert(flat[row * IFN_INKLING_HIDDEN] == (float)(row + 1));
+        assert(ids[row] == (int32_t)(100 + row));
+    }
+    ifn_batch2_activation_bind(s, &activation, s->arena);
+    free(verify_memory);
+#else
+    assert(!ifn_batch2_cohort_plan_rows(&cohort, groups, 2));
+#endif
     s->hidden = (void *)s->p_tokens;
     assert(!ifn_batch2_activation_init(s, &activation, groups));
     s->hidden = original_hidden;

@@ -567,3 +567,22 @@ cohort-graph-sanitize: $(BUILD_DIR)/config
 	$(SAN_CC) -O1 -g -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all test/cohort_graph.c -o $(BUILD_DIR)/cohort-graph-sanitize$(EXE)
 	$(BUILD_DIR)/cohort-graph-sanitize$(EXE)
 sanitize: cohort-graph-sanitize
+
+# First B2 one-proposal frontier: private temporal verification, no learned draft claim.
+$(BUILD_DIR)/batch-spec.o: test/batch2_native.c test/batch_spec.h test/batch_spec_policy.h test/batch2_activation.h test/moe_grouped.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -DIFN_BATCH_LANES=2 -DIFN_BATCH_QUEUE -DIFN_BATCH_MOE -DIFN_BATCH_SPEC,$<,$@)
+$(BUILD_DIR)/batch-spec$(EXE): $(BUILD_DIR)/batch-spec.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+$(BUILD_DIR)/batch-spec-policy$(EXE): test/batch_spec_policy.c test/batch_spec_policy.h $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS),$<,$(LDFLAGS),$@)
+.PHONY: batch-spec-check
+batch-spec-check: $(BUILD_DIR)/batch-spec.o $(BUILD_DIR)/batch-spec-policy$(EXE)
+	$(BUILD_DIR)/batch-spec-policy$(EXE)
+	$(PYTHON) test/batch_spec.py
+check: batch-spec-check
+
+.PHONY: batch-spec-policy-sanitize
+batch-spec-policy-sanitize: $(BUILD_DIR)/config
+	$(SAN_CC) -O1 -g -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all test/batch_spec_policy.c -o $(BUILD_DIR)/batch-spec-policy-sanitize$(EXE)
+	$(BUILD_DIR)/batch-spec-policy-sanitize$(EXE)
+sanitize: batch-spec-policy-sanitize

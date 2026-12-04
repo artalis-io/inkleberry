@@ -1,0 +1,107 @@
+# Batched speculative decoding: greedy verification frontier
+
+Status: private B=2 one-proposal prototype. CPU tests/builds are not native
+qualification. No public/provider/serving feature or production default changes.
+Learned DSpark drafts, sampled speculation and speculative graphs are subsequent
+gates, not implemented by this first frontier.
+
+## Why a separate temporal dimension
+
+Existing singleton speculative rows are consecutive tokens from one history.
+The qualified cohort rows are independent histories. For B=2 and one proposal,
+use four projection rows ordered `[lane0-anchor, lane0-draft, lane1-anchor,
+lane1-draft]`. Dense/controller/expert/head operations can share those rows;
+attention, convolution/recurrent history, position and publication remain lane-owned.
+The initial proposal budget is two temporal rows per lane, not two users sharing
+one temporal attention call.
+
+The private cohort planner now accepts a checked temporal extent. Per-token
+activation slices grow by that extent. Scalar positions/configuration and bounded
+expert-group scratch retain their distinct layouts. Default AR/graph qualification
+still plans one temporal row. CPU sentinels verify flattened token boundaries,
+scalar position stride and unchanged history bindings. Production kernels and
+model geometry are untouched.
+
+## Native correctness gate before learned drafts
+
+`make CUDA_ARCH=120a .build/batch-spec` builds the isolated client. Its only mode is
+`--spec-frontier`. For the frozen eight-request short corpus it performs:
+
+1. Capture the ordinary grouped-MMA autoregressive reference and check those
+   tokens against the previously published frozen MMA sequences.
+2. Verify one proposal per lane using existing grouped projections and the
+   existing per-lane temporal attention/state kernels.
+3. Exercise matching, deliberately wrong and alternating oracle proposals,
+   plus actual prompt-lookup proposals from the existing lookup implementation.
+   Oracle proposals establish controlled acceptance/rejection only; they cannot
+   be used to advertise a speedup. Lookup misses use a valid deterministic Dirac
+   proposal, which remains subject to ordinary verification.
+4. Check the existing GPU acceptance kernel against an independent CPU acceptance
+   oracle. Emit only the verified prefix, truncated by EOS, output budget or the
+   lane cancellation boundary. Positions/anchors and outputs remain per lane.
+5. Reverse execution and swap physical lanes; stop either lane after four output
+   tokens while the other completes; replay the released singleton afterward.
+
+Four panels each contain one AR reference and 24 proposal/order/cancellation
+trials: 100 native trials and eight final legacy replays when fully executed.
+The validator requires the complete schedule, frozen reference identity, exact
+committed tokens and consistent work counters. No tolerance or golden change is
+used to conceal a divergent verification frontier.
+
+Rejected temporal rows may occupy future KV/ring slots, as in the existing
+singleton verifier. They are never published; a continuation must overwrite them
+before they can become visible at its committed position. Exact continuation after
+forced rejection is a required native gate, not established by CPU policy tests.
+After terminal EOS/budget truncation the lane is retired and its activation rows
+cleared; this prototype exposes no resumable speculative session API.
+
+Capture-free target execution is intentional for the first gate. The target stays
+in the existing grouped-MMA arithmetic family; temporal verification must first
+match the one-row-per-lane reference. Any divergent token stops qualification for
+operator/state diagnosis. Do not silently adopt a different numerical profile.
+
+## Next implementation gates
+
+- **Learned DSpark drafts:** extend the lane inventory to include all three draft
+  KV/scales/capacities, convolution history, taps, workspace, anchor, proposals,
+  acceptance outputs and probability/correction buffers. Immutable draft weights
+  remain shared. The current AR inventory explicitly rejects MTP; do not bypass
+  that guard or bind only the target history and assume draft state is isolated.
+  Reuse existing draft/commit executables after complete state accounting.
+- **Fixed one-draft learned execution:** independent per-lane acceptance/position,
+  asymmetric rejection, EOS/cancel boundaries, and overwritten speculative future
+  state. Preserve the grouped AR baseline and qualify full natural outputs/tasks.
+- **Measurement:** matched monitored AR/candidate/AR runs, at least six samples,
+  separate prefill and preparation, aggregate decode and per-request TTFT/ITL,
+  accepted proposals per verification and transferred/resident bytes. Measure real
+  lookup/learned drafts separately; never use oracle acceptance as throughput data.
+- **Depth and graphs:** widen temporal verification only within checked row and
+  workspace capacities; independently qualify speculative graph keys, mask/slot
+  retirement and mixed accepted lengths. Preserve the existing singleton graphs.
+- **Sampling:** proposal probabilities, target residual correction, lane-local RNG
+  and independent distribution tests before exposing non-greedy execution. The CPU
+  greedy oracle in this milestone does not validate sampled acceptance.
+- **Provider/serving:** additive ABI, output ownership, backpressure and real HTTP
+  concurrency remain governed by the [batching design](batched-decode.md).
+
+## Reproduction and safety
+
+```sh
+make batch-spec-check batch-width-check cohort-graph-check
+python3 tools/run_batch_spec.py "$MODEL" --gpu "$GPU_UUID" \
+  --baseline "$FROZEN_B2_ISOLATION" --out "$NEW_OUTPUT"
+# An explicitly reviewed idle-resident process snapshot can additionally use:
+# --resident-pids PID_A PID_B
+```
+
+The runner pins model/source/binary and raw-output hashes, validates the frozen
+reference and serializes GPU jobs. It retains the existing shared-residency
+admission guard: at least 32 GiB free before loading, with exact reviewed PIDs.
+It never stops workloads or force-kills live CUDA execution on a timeout. Failed
+synchronization/retirement retains the private owner until process exit, rather
+than proceeding through another inference or freeing referenced memory.
+
+During implementation, both core-1 cards had a new vLLM deployment holding about
+72.7 GiB per card and only about 24 GiB free. Native execution was not admitted;
+those processes and the 32 GiB guard were left unchanged. This is a prerequisite
+for qualification, not evidence that the new verifier passes or fails.
