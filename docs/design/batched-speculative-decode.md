@@ -123,3 +123,11 @@ and receipt regressions passed, as did installed consumers, reference-free and
 extracted release checks. These establish build/host behavior only. GPU acceptance,
 state continuation, token equivalence, learned drafts and performance remain
 unqualified until the native gate is actually executed.
+
+## Correctness checkpoint and performance hold
+
+The initial frontier passed 100 native trials and the learned extension passed
+124, including independent per-prefix draft proposal checks. Exact frozen target
+outputs were preserved. See the [recorded evidence](../validation/batch-speculative-frontier-2026-12-04.md).
+No valid performance run has been collected. Further measurement explicitly awaits
+the user's command; no GPU benchmark or inference job from this task is running.
