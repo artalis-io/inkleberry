@@ -1398,7 +1398,9 @@
     "test/batch_spec.py",
     "tools/run_batch_spec.py",
     "tools/qualify_batch_spec.py",
-    "docs/design/batched-speculative-decode.md"
+    "docs/design/batched-speculative-decode.md",
+    "test/batch_mtp_state.h",
+    "test/batch_mtp_state.c"
   ],
   "public_headers": [
     "include/ifn.h",

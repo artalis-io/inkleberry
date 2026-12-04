@@ -586,3 +586,16 @@ batch-spec-policy-sanitize: $(BUILD_DIR)/config
 	$(SAN_CC) -O1 -g -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all test/batch_spec_policy.c -o $(BUILD_DIR)/batch-spec-policy-sanitize$(EXE)
 	$(BUILD_DIR)/batch-spec-policy-sanitize$(EXE)
 sanitize: batch-spec-policy-sanitize
+
+$(BUILD_DIR)/batch-spec-mtp.o: test/batch2_native.c test/batch_spec.h test/batch_spec_policy.h test/batch_mtp_state.h test/batch2_activation.h test/moe_grouped.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -DIFN_BATCH_LANES=2 -DIFN_BATCH_QUEUE -DIFN_BATCH_MOE -DIFN_BATCH_SPEC -DIFN_BATCH_MTP,$<,$@)
+$(BUILD_DIR)/batch-spec-mtp$(EXE): $(BUILD_DIR)/batch-spec-mtp.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+check: $(BUILD_DIR)/batch-spec-mtp.o
+
+$(BUILD_DIR)/batch-mtp-state$(EXE): test/batch_mtp_state.c test/batch_mtp_state.h test/batch2_state.h $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_bind.o $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/batch_mtp_state.c $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_bind.o $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+.PHONY: batch-mtp-state-check
+batch-mtp-state-check: $(BUILD_DIR)/batch-mtp-state$(EXE)
+	$(BUILD_DIR)/batch-mtp-state$(EXE)
+check: batch-mtp-state-check

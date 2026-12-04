@@ -9,14 +9,14 @@ from batch_widths import isolation_fixture
 from qualify_batch_spec import assess
 
 
-def fixture():
+def fixture(learned=False):
     baseline=isolation_fixture(2)
     expected=[r['tokens'][r['solo_lane']] for r in baseline if r.get('kind')=='profile_trial' and r['capture']]
     rows=[]
     for p,cases in enumerate([[0,1],[2,3],[4,5],[6,0]]):
         rows.append(dict(kind='workload',pair=p,cases=cases,physical_width=2))
         schedule=[(1,0,0,-1,True)]+[(2,policy,order,cancel,False)
-            for order in range(2) for policy in range(4) for cancel in (-1,0,1)]
+            for order in range(2) for policy in range(5 if learned else 4) for cancel in (-1,0,1)]
         for temporal,policy,order,cancel,capture in schedule:
             tokens=[t[:4] if i==cancel else t[:] for i,t in enumerate(expected[p*2:p*2+2])]
             emitted=sum(map(len,tokens))-2
@@ -25,7 +25,7 @@ def fixture():
             accepted=offered if policy==0 else 0
             rows.append(dict(kind='spec_trial',pair=p,temporal=temporal,proposal=policy,reverse=order,
                              cancel_lane=cancel,capture=capture,steps=steps,offered=offered,accepted=accepted,
-                             lookup_hits=0,emitted=emitted,decode_ns=1000000,counts=list(map(len,tokens)),
+                             lookup_hits=0,emitted=emitted,draft_checks=(emitted if capture else offered if policy==4 else 0) if learned else 0,decode_ns=1000000,counts=list(map(len,tokens)),
                              tokens=tokens,**{'pass':True}))
     return rows,baseline
 
@@ -48,6 +48,15 @@ class SpecFrontier(unittest.TestCase):
             else:rows[2][field][0]+=1
             with self.subTest(field=field),self.assertRaises(ValueError):
                 assess(rows,{'exit_code':0,'source_unchanged':True},baseline,{'exit_code':0})
+
+    def test_learned_state_observation_is_mandatory(self):
+        rows,baseline=fixture(True)
+        report=assess(rows,{'exit_code':0,'source_unchanged':True},baseline,{'exit_code':0},True)
+        self.assertEqual(report['native_trials'],124)
+        rows,baseline=fixture(True)
+        next(r for r in rows if r.get('proposal')==4)['draft_checks']=0
+        with self.assertRaises(ValueError):
+            assess(rows,{'exit_code':0,'source_unchanged':True},baseline,{'exit_code':0},True)
 
     def test_missing_schedule_and_process_failure_fail(self):
         for run in ({'exit_code':1,'source_unchanged':True},{'exit_code':0,'source_unchanged':False}):

@@ -1,9 +1,10 @@
 # Batched speculative decoding: greedy verification frontier
 
-Status: private B=2 one-proposal prototype. CPU tests/builds are not native
-qualification. No public/provider/serving feature or production default changes.
-Learned DSpark drafts, sampled speculation and speculative graphs are subsequent
-gates, not implemented by this first frontier.
+Status: private B=2 one-proposal prototype. The initial greedy frontier passed
+100 native trials; learned DSpark ownership/execution is a separate qualification
+mode. CPU tests/builds alone are not native qualification. No public/provider/
+serving feature or production default changes. Sampled speculation and speculative
+graphs are not implemented.
 
 ## Why a separate temporal dimension
 
@@ -62,13 +63,17 @@ operator/state diagnosis. Do not silently adopt a different numerical profile.
 
 ## Next implementation gates
 
-- **Learned DSpark drafts:** extend the lane inventory to include all three draft
+- **Learned DSpark drafts (adapter implemented):** the separate checked lane inventory includes all three draft
   KV/scales/capacities, convolution history, taps, workspace, anchor, proposals,
   acceptance outputs and probability/correction buffers. Immutable draft weights
   remain shared. The current AR inventory explicitly rejects MTP; do not bypass
   that guard or bind only the target history and assume draft state is isolated.
-  Reuse existing draft/commit executables after complete state accounting.
-- **Fixed one-draft learned execution:** independent per-lane acceptance/position,
+  The adapter reuses the canonical arena planner to validate every binding,
+  then the existing draft/commit launches. `--learned` additionally compares every
+  observed learned proposal with the proposal from an independent one-token AR
+  continuation at the same own-lane prefix. This tests draft isolation and rejected
+  future state, not just target outputs that could hide poor/corrupted drafts.
+- **Fixed one-draft learned execution (qualification gate):** independent per-lane acceptance/position,
   asymmetric rejection, EOS/cancel boundaries, and overwritten speculative future
   state. Preserve the grouped AR baseline and qualify full natural outputs/tasks.
 - **Measurement:** matched monitored AR/candidate/AR runs, at least six samples,
@@ -92,6 +97,7 @@ python3 tools/run_batch_spec.py "$MODEL" --gpu "$GPU_UUID" \
   --baseline "$FROZEN_B2_ISOLATION" --out "$NEW_OUTPUT"
 # An explicitly reviewed idle-resident process snapshot can additionally use:
 # --resident-pids PID_A PID_B
+# Add --learned to include mtp.safetensors and learned proposal-state comparisons.
 ```
 
 The runner pins model/source/binary and raw-output hashes, validates the frozen
@@ -103,8 +109,11 @@ than proceeding through another inference or freeing referenced memory.
 
 During implementation, both core-1 cards had a new vLLM deployment holding about
 72.7 GiB per card and only about 24 GiB free. Native execution was not admitted;
-those processes and the 32 GiB guard were left unchanged. This is a prerequisite
-for qualification, not evidence that the new verifier passes or fails.
+those processes and the 32 GiB guard were left unchanged. The reservation later
+became empty/idle with about 95 GiB free, so qualification used the normal idle-GPU
+guard without admitting or stopping resident processes. The initial 100 native
+frontier trials passed; the short corpus produced zero prompt-lookup hits, so
+those results do not establish useful speculative throughput.
 
 ## Executed implementation checks
 

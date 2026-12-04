@@ -4,7 +4,7 @@
 from qualify_batch2 import require,analyze_mma_profile
 
 
-def assess(records,run,baseline,baseline_run):
+def assess(records,run,baseline,baseline_run,learned=False):
     require(run.get('exit_code')==0 and type(run.get('exit_code'))is int and
             run.get('source_unchanged')is True,'failed native process or changed source')
     analyze_mma_profile(baseline,baseline_run,queue_width=2)
@@ -23,14 +23,15 @@ def assess(records,run,baseline,baseline_run):
             require(panels and r.get('kind')=='spec_trial','unexpected frontier record')
             panels[-1].append(r)
     require(len(panels)==4,'missing workloads')
-    lookups=0
+    lookups=0;learned_offered=0;learned_accepted=0
+    policies=5 if learned else 4
     for p,trials in enumerate(panels):
-        require(len(trials)==25,'incomplete accept/reject/order/cancellation schedule')
+        require(len(trials)==1+6*policies,'incomplete accept/reject/order/cancellation schedule')
         reference=trials[0]
         require(reference.get('temporal')==1 and reference.get('capture')is True and
                 reference.get('tokens')==expected[p*2:p*2+2],'AR reference differs from frozen MMA')
         schedule=[(1,0,0,-1,True)]+[(2,policy,order,cancel,False)
-            for order in range(2) for policy in range(4) for cancel in (-1,0,1)]
+            for order in range(2) for policy in range(policies) for cancel in (-1,0,1)]
         for r,(temporal,policy,order,cancel,capture) in zip(trials,schedule):
             require(all(type(r.get(k))is int for k in ('pair','temporal','proposal','reverse','cancel_lane')) and
                     r.get('capture')is capture and r.get('pair')==p and r.get('pass')is True and
@@ -47,13 +48,17 @@ def assess(records,run,baseline,baseline_run):
                     r['accepted']<=r['offered'] and r['lookup_hits']<=r['offered'] and
                     (max(map(len,tokens))-1+temporal-1)//temporal <= r['steps'] <= max(map(len,tokens))-1,
                     'invalid work counters')
+            if learned:
+                require(type(r.get('draft_checks'))is int and r['draft_checks']==(r['emitted'] if capture else r['offered'] if policy==4 else 0), 'missing independent draft-state checks')
+            if policy==4:
+                learned_offered+=r['offered'];learned_accepted+=r['accepted']
             if temporal==1:require(r['offered']==r['accepted']==r['lookup_hits']==0,'AR proposed drafts')
             elif policy==0:require(r['accepted']==r['offered']>0,'forced matching proposals rejected')
             elif policy==1:require(r['accepted']==0 and r['offered']>0,'forced wrong proposals accepted')
             elif policy==3:lookups+=r['lookup_hits']
             if temporal==2:
                 require((r['emitted']+1)//2 <= r['offered'] <= r['emitted'], 'impossible proposal count')
-    return {'passed':True,'native_trials':100,'frozen_ar_references':8,'lookup_hits':lookups,
+    return {'passed':True,'native_trials':4*(1+6*policies),'frozen_ar_references':8,'lookup_hits':lookups,'learned_offered':learned_offered,'learned_accepted':learned_accepted,
             'promotion_ready':False,'scope':'B2 greedy one-proposal temporal verification only',
-            'pending':['Learned DSpark drafts','Sampled decoding','Matched monitored performance',
+            'pending':([] if learned else ['Learned DSpark drafts'])+['Sampled decoding','Matched monitored performance',
                        'Long-output and reserved-context qualification','Speculative graphs and serving']}

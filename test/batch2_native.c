@@ -4,6 +4,9 @@
  * This is not a provider extension or a general batching implementation. */
 #include "batch2_activation.h"
 #include "engine_forward_phases.h"
+#ifdef IFN_BATCH_MTP
+#include "batch_mtp_state.h"
+#endif
 static bool ifn_batch2_phase_reference, ifn_batch2_cohort_layout, ifn_batch2_mma_profile;
 static bool ifn_batch2_teacher_forced;
 #ifdef IFN_BATCH_GRAPH
@@ -121,6 +124,9 @@ typedef struct {
     int32_t position, token;
 #ifdef IFN_BATCH_SPEC
     int32_t verify_tokens[2];
+#ifdef IFN_BATCH_MTP
+    int32_t draft_expected[IFN_BATCH2_OUTPUT];
+#endif
 #endif
     void *history;
     bool active;
@@ -132,6 +138,9 @@ typedef struct {
 
 typedef struct {
     ifn_batch2_inventory inventory;
+#ifdef IFN_BATCH_MTP
+    ifn_batch_mtp_inventory mtp;
+#endif
     ifn_batch2_activation activation;
     ifn_batch2_cohort cohort;
     void *cohort_arena;
@@ -167,10 +176,20 @@ static int ifn_batch2_generate(ifn_session *s, ifn_batch2_lane *lane, bool basel
     callback = ifn_batch2_task_clock;
     context = lane;
 #endif
-    ifn_status rc =
-        ifn_session_generate(s, lane->prompt, lane->tokens, baseline ? IFN_BATCH2_OUTPUT : 1,
-                             baseline ? lane->expected : &first, baseline ? IFN_BATCH2_OUTPUT : 1,
-                             callback, context, &stats);
+    ifn_status rc;
+#ifdef IFN_BATCH_MTP
+    if (!baseline) {
+        ifn_decode_options options = IFN_DECODE_OPTIONS_INIT;
+        options.draft_tokens = 1;
+        ifn_decode_stats detail = {0};
+        rc = ifn_session_generate_ex(s, lane->prompt, lane->tokens, 1, &options, &first, 1,
+                                     callback, context, &detail);
+        stats = detail.generation;
+    } else
+#endif
+        rc = ifn_session_generate(s, lane->prompt, lane->tokens, baseline ? IFN_BATCH2_OUTPUT : 1,
+                                  baseline ? lane->expected : &first,
+                                  baseline ? IFN_BATCH2_OUTPUT : 1, callback, context, &stats);
     if (rc != IFN_OK || !stats.generated_tokens)
         return 1;
     if (baseline)
@@ -285,6 +304,9 @@ static int ifn_batch2_head_probe(ifn_session *s, const float *norm) {
 
 static void ifn_batch2_lane_bind(ifn_session *s, ifn_batch2_trial *t, void *base) {
     ifn_batch2_bind(s, &t->inventory, base);
+#ifdef IFN_BATCH_MTP
+    ifn_batch_mtp_bind(s, &t->mtp, base);
+#endif
     if (ifn_batch2_cohort_layout && base != s->arena) {
         unsigned lane = 0;
         while (lane < IFN_BATCH_LANES && base != t->lane[lane].history)
@@ -1064,17 +1086,32 @@ int main(int argc, char **argv) {
     IFN_BATCH2_TRY(ifn_tokenizer_open(path, NULL, &tokenizer));
     IFN_BATCH2_TRY(ifn_tokenizer_scratch_create(NULL, &scratch));
     snprintf(path, sizeof path, "%s/model-00001-of-00001.safetensors", argv[1]);
+#ifdef IFN_BATCH_MTP
+    char mtp_path[1800];
+    snprintf(mtp_path, sizeof mtp_path, "%s/mtp.safetensors", argv[1]);
+    IFN_BATCH2_TRY(ifn_inkling_checkpoint_open(path, mtp_path, NULL, &checkpoint));
+#else
     IFN_BATCH2_TRY(ifn_inkling_checkpoint_open(path, NULL, NULL, &checkpoint));
+#endif
     ifn_weight_config wc = IFN_WEIGHT_CONFIG_INIT;
     wc.mode = 2;
+#ifdef IFN_BATCH_MTP
+    wc.with_mtp = 1;
+#else
     wc.with_mtp = 0;
+#endif
     IFN_BATCH2_TRY(ifn_gpu_weights_create(&wc, NULL, &weights));
     IFN_BATCH2_TRY(ifn_gpu_weights_load(weights, checkpoint));
     ifn_session_config sc = IFN_SESSION_CONFIG_INIT;
     sc.context_tokens = IFN_BATCH2_CONTEXT;
     sc.use_graphs = 0;
     IFN_BATCH2_TRY(ifn_session_create(weights, &sc, NULL, &s));
+#ifdef IFN_BATCH_MTP
+    IFN_BATCH2_TRY(!ifn_batch_mtp_inventory_init(s, &trial->inventory, &trial->mtp,
+                                                 ifn_sizeof_expert_groups()));
+#else
     IFN_BATCH2_TRY(!ifn_batch2_inventory_init(s, &trial->inventory));
+#endif
     IFN_BATCH2_TRY(
         weights->backend.enter(weights->backend.context, weights->config.device, &scope));
     size_t available = 0, extra = 0;

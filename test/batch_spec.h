@@ -65,7 +65,7 @@ static int ifn_spec_trial(ifn_session *s, ifn_batch2_trial *t, unsigned pair, un
             owned = true;
     }
     unsigned steps = 0;
-    size_t offered = 0, accepted = 0, hits = 0, emitted = 0;
+    size_t offered = 0, accepted = 0, hits = 0, emitted = 0, draft_checks = 0;
     uint64_t before = ifn_host_now_ns();
     while (!failed && ifn_batch2_any_active(t)) {
         for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
@@ -84,9 +84,42 @@ static int ifn_spec_trial(ifn_session *s, ifn_batch2_trial *t, unsigned pair, un
                 break;
             }
             int32_t draft = 0, proposals[7];
+#ifdef IFN_BATCH_MTP
+            if (capture || proposal == 4) {
+                ifn_batch2_lane_bind(s, t, lane->history);
+                if (ifn_cuda_memcpy_h2d_async(s->d_anchor, &lane->token, 4, s->stream) ||
+                    ifn_cuda_memcpy_h2d_async(s->d_pos, &lane->position, 4, s->stream)) {
+                    failed = 1;
+                    break;
+                }
+                ifn_spec_draft(s, 1, NULL);
+                if (s->status != IFN_OK ||
+                    ifn_cuda_memcpy_d2h_async(&lane->verify_tokens[1], s->d_drafts, 4, s->stream) ||
+                    ifn_cuda_stream_sync(s->stream)) {
+                    free(lookup);
+                    return -1;
+                }
+                draft = lane->verify_tokens[1];
+                draft_checks++;
+                if (capture)
+                    lane->draft_expected[lane->count] = draft;
+                else if (lane->count >= lane->expected_count ||
+                         draft != lane->draft_expected[lane->count]) {
+                    fprintf(stderr, "draft-state mismatch pair=%u lane=%u count=%zu\n", pair, i,
+                            lane->count);
+                    failed = 1;
+                    break;
+                }
+            }
+#endif
             if (temporal == 2) {
                 offered++;
-                if (proposal == 3) {
+#ifdef IFN_BATCH_MTP
+                if (proposal == 4) {
+                    /* Already proposed and checked against independent AR prefix state. */
+                } else
+#endif
+                    if (proposal == 3) {
                     if (ifn_lookup_match(&lookup[i], proposals)) {
                         draft = proposals[0];
                         hits++;
@@ -218,9 +251,10 @@ static int ifn_spec_trial(ifn_session *s, ifn_batch2_trial *t, unsigned pair, un
         atomic_flag_clear_explicit(&s->busy, memory_order_release);
     printf("{\"kind\":\"spec_trial\",\"pair\":%u,\"temporal\":%u,\"proposal\":%u,"
            "\"reverse\":%u,\"cancel_lane\":%d,\"capture\":%s,\"steps\":%u,\"offered\":%zu,"
-           "\"accepted\":%zu,\"lookup_hits\":%zu,\"emitted\":%zu,\"decode_ns\":%llu,\"counts\":[",
+           "\"accepted\":%zu,\"lookup_hits\":%zu,\"emitted\":%zu,\"draft_checks\":%zu,"
+           "\"decode_ns\":%llu,\"counts\":[",
            pair, temporal, proposal, reverse, cancel, capture ? "true" : "false", steps, offered,
-           accepted, hits, emitted, (unsigned long long)elapsed);
+           accepted, hits, emitted, draft_checks, (unsigned long long)elapsed);
     for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
         printf("%s%zu", i ? "," : "", t->lane[i].count);
     printf("],\"pass\":%s,\"tokens\":[", failed ? "false" : "true");
@@ -246,8 +280,12 @@ static int ifn_spec_pair(ifn_session *s, ifn_batch2_trial *t, unsigned pair) {
     int rc = ifn_spec_trial(s, t, pair, 1, 0, 0, -1, true);
     if (rc)
         return rc;
+    unsigned policies = 4;
+#ifdef IFN_BATCH_MTP
+    policies = 5;
+#endif
     for (unsigned order = 0; order < 2; order++)
-        for (unsigned policy = 0; policy < 4; policy++)
+        for (unsigned policy = 0; policy < policies; policy++)
             for (int cancel = -1; cancel < IFN_BATCH_LANES; cancel++) {
                 rc = ifn_spec_trial(s, t, pair, 2, policy, order, cancel, false);
                 if (rc)

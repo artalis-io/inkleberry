@@ -18,12 +18,13 @@ def main():
     p.add_argument('model',type=Path);p.add_argument('--gpu',required=True)
     p.add_argument('--baseline',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
     p.add_argument('--resident-pids',type=int,nargs='*',default=[])
+    p.add_argument('--learned',action='store_true',help='Include isolated DSpark proposals and AR-prefix proposal checks')
     a=p.parse_args();out=a.out.resolve();out.mkdir(parents=True,exist_ok=False)
     baseline,prior=read_baseline(a.baseline.resolve(),2)
     frozen=json.loads((ROOT/'docs/validation/mma-scaling-2026-12-03.json').read_text())['widths']['2']
     if digest(a.baseline/'run.jsonl')!=frozen['isolation']['receipt']['raw_sha256']:
         raise ValueError('baseline is not the frozen short MMA reference')
-    target='.build/batch-spec'
+    target='.build/batch-spec-mtp' if a.learned else '.build/batch-spec'
     with (out/'build.log').open('x') as log:
         subprocess.run(['make','-j8','CUDA_ARCH=120a',target],cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,check=True)
     files=['test/batch2_native.c','test/batch2_activation.h','test/batch2_state.h','test/moe_grouped.h',
@@ -34,6 +35,10 @@ def main():
               'checkpoint_sha256':digest(a.model/'model-00001-of-00001.safetensors'),
               'tokenizer_sha256':digest(a.model/'tokenizer.json'),'gpu_uuid':a.gpu,
               'scope':'Greedy B2 one-proposal correctness; oracle proposals are not performance evidence'}
+    manifest['learned']=a.learned
+    if a.learned:
+        manifest['mtp_sha256']=digest(a.model/'mtp.safetensors')
+        manifest['source_sha256']['test/batch_mtp_state.h']=digest(ROOT/'test/batch_mtp_state.h')
     for k in ('checkpoint_sha256','tokenizer_sha256'):
         if manifest[k]!=frozen['manifest'][k]:raise ValueError('model differs from frozen reference')
     (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
@@ -53,7 +58,7 @@ def main():
              'raw_sha256':digest(out/'run.jsonl')}
         (out/'run-report.json').write_text(json.dumps(run,indent=2)+'\n')
     records=[json.loads(s) for s in (out/'run.jsonl').read_text().splitlines() if s.startswith('{')]
-    summary=assess(records,run,baseline,prior)
+    summary=assess(records,run,baseline,prior,a.learned)
     (out/'summary.json').write_text(json.dumps(summary,indent=2)+'\n');print(json.dumps(summary))
 
 
