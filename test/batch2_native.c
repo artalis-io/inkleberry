@@ -9,6 +9,10 @@
 #endif
 static bool ifn_batch2_phase_reference, ifn_batch2_cohort_layout, ifn_batch2_mma_profile;
 static bool ifn_batch2_teacher_forced;
+#ifdef IFN_BATCH_SPEC
+static bool ifn_spec_timing;
+static int ifn_spec_round = -1, ifn_spec_slot = -1;
+#endif
 #ifdef IFN_BATCH_GRAPH
 #include "cohort_graph.h"
 #endif
@@ -1006,7 +1010,12 @@ static int ifn_batch2_mma_qualify(ifn_session *s, ifn_batch2_trial *t, ifn_token
 
 int main(int argc, char **argv) {
 #ifdef IFN_BATCH_SPEC
-    if (argc != 3 || strcmp(argv[2], "--spec-frontier"))
+    if (argc != 3)
+        return 2;
+#ifdef IFN_BATCH_MTP
+    ifn_spec_timing = !strcmp(argv[2], "--spec-timing");
+#endif
+    if (strcmp(argv[2], "--spec-frontier") && !ifn_spec_timing)
         return 2;
 #endif
 #ifdef IFN_BATCH_GRAPH

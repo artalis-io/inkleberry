@@ -579,6 +579,7 @@ $(BUILD_DIR)/batch-spec-policy$(EXE): test/batch_spec_policy.c test/batch_spec_p
 batch-spec-check: $(BUILD_DIR)/batch-spec.o $(BUILD_DIR)/batch-spec-policy$(EXE)
 	$(BUILD_DIR)/batch-spec-policy$(EXE)
 	$(PYTHON) test/batch_spec.py
+	$(PYTHON) test/batch_spec_timing.py
 check: batch-spec-check
 
 .PHONY: batch-spec-policy-sanitize

@@ -1400,7 +1400,9 @@
     "tools/qualify_batch_spec.py",
     "docs/design/batched-speculative-decode.md",
     "test/batch_mtp_state.h",
-    "test/batch_mtp_state.c"
+    "test/batch_mtp_state.c",
+    "tools/qualify_batch_spec_timing.py",
+    "test/batch_spec_timing.py"
   ],
   "public_headers": [
     "include/ifn.h",

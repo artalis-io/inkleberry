@@ -58,6 +58,10 @@ static int ifn_spec_trial(ifn_session *s, ifn_batch2_trial *t, unsigned pair, un
         free(lookup);
         return -1;
     }
+#ifdef IFN_BATCH_MTP
+    if (ifn_spec_timing && temporal == 1 && !capture)
+        s->use_mtp = false;
+#endif
     if (!failed) {
         if (atomic_flag_test_and_set_explicit(&s->busy, memory_order_acquire))
             failed = 1;
@@ -215,6 +219,8 @@ static int ifn_spec_trial(ifn_session *s, ifn_batch2_trial *t, unsigned pair, un
                     break;
                 }
                 lane->output[lane->count++] = lane->token = token;
+                lane->token_times[lane->count - 1] = ifn_host_now_ns();
+                lane->time_count = lane->count;
                 ifn_lookup_push(&lookup[i], token);
                 emitted++;
             }
@@ -252,9 +258,10 @@ static int ifn_spec_trial(ifn_session *s, ifn_batch2_trial *t, unsigned pair, un
     printf("{\"kind\":\"spec_trial\",\"pair\":%u,\"temporal\":%u,\"proposal\":%u,"
            "\"reverse\":%u,\"cancel_lane\":%d,\"capture\":%s,\"steps\":%u,\"offered\":%zu,"
            "\"accepted\":%zu,\"lookup_hits\":%zu,\"emitted\":%zu,\"draft_checks\":%zu,"
-           "\"decode_ns\":%llu,\"counts\":[",
+           "\"decode_ns\":%llu,\"round\":%d,\"slot\":%d,\"counts\":[",
            pair, temporal, proposal, reverse, cancel, capture ? "true" : "false", steps, offered,
-           accepted, hits, emitted, draft_checks, (unsigned long long)elapsed);
+           accepted, hits, emitted, draft_checks, (unsigned long long)elapsed, ifn_spec_round,
+           ifn_spec_slot);
     for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
         printf("%s%zu", i ? "," : "", t->lane[i].count);
     printf("],\"pass\":%s,\"tokens\":[", failed ? "false" : "true");
@@ -262,6 +269,13 @@ static int ifn_spec_trial(ifn_session *s, ifn_batch2_trial *t, unsigned pair, un
         printf("%s[", i ? "," : "");
         for (size_t j = 0; j < t->lane[i].count; j++)
             printf("%s%d", j ? "," : "", t->lane[i].output[j]);
+        printf("]");
+    }
+    printf("],\"times\":[");
+    for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
+        printf("%s[", i ? "," : "");
+        for (size_t j = 0; j < t->lane[i].count; j++)
+            printf("%s%llu", j ? "," : "", (unsigned long long)t->lane[i].token_times[j]);
         printf("]");
     }
     printf("]}\n");
@@ -284,13 +298,25 @@ static int ifn_spec_pair(ifn_session *s, ifn_batch2_trial *t, unsigned pair) {
 #ifdef IFN_BATCH_MTP
     policies = 5;
 #endif
-    for (unsigned order = 0; order < 2; order++)
-        for (unsigned policy = 0; policy < policies; policy++)
-            for (int cancel = -1; cancel < IFN_BATCH_LANES; cancel++) {
-                rc = ifn_spec_trial(s, t, pair, 2, policy, order, cancel, false);
+    if (ifn_spec_timing) {
+        for (int rep = 0; rep < 7; rep++)
+            for (int slot = 0; slot < 3; slot++) {
+                ifn_spec_round = rep;
+                ifn_spec_slot = slot;
+                rc = ifn_spec_trial(s, t, pair, slot == 1 ? 2 : 1, slot == 1 ? 4 : 0,
+                                    (unsigned)rep % 2, -1, false);
                 if (rc)
                     return rc;
             }
+        ifn_spec_round = ifn_spec_slot = -1;
+    } else
+        for (unsigned order = 0; order < 2; order++)
+            for (unsigned policy = 0; policy < policies; policy++)
+                for (int cancel = -1; cancel < IFN_BATCH_LANES; cancel++) {
+                    rc = ifn_spec_trial(s, t, pair, 2, policy, order, cancel, false);
+                    if (rc)
+                        return rc;
+                }
     for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
         int32_t output[IFN_BATCH2_OUTPUT];
         ifn_generate_stats stats = {0};
