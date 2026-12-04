@@ -105,3 +105,12 @@ During implementation, both core-1 cards had a new vLLM deployment holding about
 72.7 GiB per card and only about 24 GiB free. Native execution was not admitted;
 those processes and the 32 GiB guard were left unchanged. This is a prerequisite
 for qualification, not evidence that the new verifier passes or fails.
+
+## Executed implementation checks
+
+The private native target compiles and links on core-1 with CUDA 13.5 / sm_120a,
+without loading weights or launching inference. Host state/layout, greedy policy
+and receipt regressions passed, as did installed consumers, reference-free and
+extracted release checks. These establish build/host behavior only. GPU acceptance,
+state continuation, token equivalence, learned drafts and performance remain
+unqualified until the native gate is actually executed.

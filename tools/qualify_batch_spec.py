@@ -38,7 +38,8 @@ def assess(records,run,baseline,baseline_run):
                     (temporal,policy,order,cancel,capture),'wrong trial')
             tokens=[t[:4] if i==cancel else t for i,t in enumerate(reference['tokens'])]
             require(isinstance(r.get('tokens'),list) and all(isinstance(t,list) and
-                    all(type(x)is int for x in t) for t in r['tokens']) and r['tokens']==tokens and r.get('counts')==list(map(len,tokens)),
+                    all(type(x)is int for x in t) for t in r['tokens']) and r['tokens']==tokens and isinstance(r.get('counts'),list) and
+                    all(type(n)is int for n in r['counts']) and r['counts']==list(map(len,tokens)),
                     'speculation changed committed tokens')
             require(all(type(r.get(k))is int and r[k]>=0 for k in
                         ('steps','offered','accepted','lookup_hits','emitted','decode_ns')) and
