@@ -44,7 +44,7 @@ def campaign(model,gpu,pids,baseline,out,mode,grouped_experts=False):
     with (out/'build.log').open('x') as log:
         subprocess.run(['make','-j8','CUDA_ARCH=120a',target],cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,check=True)
     binary=ROOT/target
-    files=['test/batch2_native.c','test/moe_observer.h','test/batch2_activation.h','test/batch2_tasks.h',
+    files=['test/batch2_native.c','test/moe_observer.h','test/batch2_activation.h', 'src/engine/batch_history.h', 'src/engine/batch_activation.h','test/batch2_tasks.h',
            'src/engine/engine_forward_phases.h','cuda/kernels_gemv.cu','cuda/kernels_inkling.cu',
            'tools/run_moe_profile.py','tools/analyze_moe_profile.py']
     if grouped_experts:files.extend(['test/moe_grouped.h','tools/qualify_grouped_moe.py'])

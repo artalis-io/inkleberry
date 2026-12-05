@@ -34,6 +34,7 @@ jobs:
         run: |
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-cancellation" make formal-cancel-check infer-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-retirement" make formal-retirement-check
+          IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-cohort" make formal-cohort-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-notification" make formal-notify-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-http-flow" make formal-http-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-shutdown" make formal-shutdown-check

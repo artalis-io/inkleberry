@@ -375,7 +375,7 @@ static bool ifn_engine_runtime_local_emit(ifn_session *s, int32_t token, int32_t
 static ifn_status ifn_engine_runtime_local_generate_impl(
     ifn_session *s, const int32_t *tokens, size_t n, size_t max_new,
     const ifn_decode_options *input, int32_t *out, size_t capacity, ifn_token_callback callback,
-    void *context, ifn_decode_stats *detail, const ifn_run_control *control) {
+    void *context, ifn_decode_stats *detail, const ifn_run_control *control, bool owned) {
     if (detail)
         memset(detail, 0, sizeof *detail);
     ifn_decode_options options;
@@ -391,7 +391,13 @@ static ifn_status ifn_engine_runtime_local_generate_impl(
     if (options.draft_tokens && !s->model.dspark.loaded)
         return ifn_error(IFN_UNSUPPORTED, "DSpark requires MTP weights; load them explicitly");
     ifn_device_scope scope;
-    rc = ifn_engine_runtime_local_begin(s, &scope);
+    if (owned) {
+        /* Internal batch owner already holds busy and the parent lifetime. */
+        if (!s->ready || s->poisoned)
+            return ifn_error(IFN_GPU_ERROR, "batch parent is not ready");
+        scope = ifn_engine_runtime_local_enter(s);
+    } else
+        rc = ifn_engine_runtime_local_begin(s, &scope);
     if (rc != IFN_OK)
         return rc;
     s->request_control = control;
@@ -402,7 +408,8 @@ static ifn_status ifn_engine_runtime_local_generate_impl(
             (void)snprintf(s->failure, sizeof s->failure, "request cancelled before generation");
         }
         s->request_control = NULL;
-        return ifn_engine_runtime_local_end(s, &scope);
+        return owned ? ifn_engine_runtime_local_leave(s, &scope)
+                     : ifn_engine_runtime_local_end(s, &scope);
     }
     uint32_t start_pos =
         ifn_prefix_begin(s, tokens, (uint32_t)n, (uint32_t)max_new, options.draft_tokens != 0);
@@ -588,7 +595,8 @@ static ifn_status ifn_engine_runtime_local_generate_impl(
         ifn_engine_runtime_local_cancel_result(s);
     }
     s->request_control = NULL;
-    return ifn_engine_runtime_local_end(s, &scope);
+    return owned ? ifn_engine_runtime_local_leave(s, &scope)
+                 : ifn_engine_runtime_local_end(s, &scope);
 }
 
 ifn_status ifn_session_generate_ex(ifn_session *s, const int32_t *tokens, size_t n, size_t max_new,
@@ -596,7 +604,7 @@ ifn_status ifn_session_generate_ex(ifn_session *s, const int32_t *tokens, size_t
                                    ifn_token_callback callback, void *context,
                                    ifn_decode_stats *detail) {
     return ifn_engine_runtime_local_generate_impl(s, tokens, n, max_new, input, out, capacity,
-                                                  callback, context, detail, NULL);
+                                                  callback, context, detail, NULL, false);
 }
 
 ifn_status ifn_session_generate_controlled(ifn_session *s, const int32_t *tokens, size_t n,
@@ -607,7 +615,16 @@ ifn_status ifn_session_generate_controlled(ifn_session *s, const int32_t *tokens
     if (!control || !control->cancelled)
         return ifn_error(IFN_INVALID_ARGUMENT, "missing request cancellation control");
     return ifn_engine_runtime_local_generate_impl(s, tokens, n, max_new, input, NULL, 0, callback,
-                                                  context, detail, control);
+                                                  context, detail, control, false);
+}
+
+/* One-token prefill handoff for a caller already owning the session lease.
+ * Reuses the exact released prompt/chunk/head path; never unlocks the parent. */
+ifn_status ifn_session_generate_owned(ifn_session *s, const int32_t *tokens, size_t count,
+                                      int32_t *first, const ifn_run_control *control) {
+    ifn_decode_stats detail = {0};
+    return ifn_engine_runtime_local_generate_impl(s, tokens, count, 1, NULL, first, 1, NULL, NULL,
+                                                  &detail, control, true);
 }
 
 ifn_status ifn_session_owned_plan(ifn_gpu_weights *weights, const ifn_session_config *config,

@@ -37,7 +37,7 @@ def main():
     target=('.build/batch-spec-graph-long' if a.long_output else '.build/batch-spec-graph') if a.spec_graphs else ('.build/batch-spec-row-long' if a.long_output else '.build/batch-spec-row') if a.row_attention else '.build/batch-spec-trace' if a.trace else '.build/batch-spec-long' if a.long_output else '.build/batch-spec-mtp' if a.learned else '.build/batch-spec'
     with (out/'build.log').open('x') as log:
         subprocess.run(['make','-j8','CUDA_ARCH=120a',target],cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,check=True)
-    files=['test/batch2_native.c','test/batch2_activation.h','test/batch2_state.h','test/moe_grouped.h',
+    files=['test/batch2_native.c','test/batch2_activation.h', 'src/engine/batch_history.h', 'src/engine/batch_activation.h','test/batch2_state.h','test/moe_grouped.h',
            'test/batch_spec.h','test/batch2_tasks.h','test/batch_spec_policy.h','src/engine/engine_forward_phases.h',
            'cuda/kernels_dspark.cu','cuda/kernels_gemv.cu','cuda/kernels_inkling.cu',
            'tools/run_batch_spec.py','tools/qualify_batch_spec.py']

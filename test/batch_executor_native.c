@@ -1,0 +1,166 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
+ * Consumer of the internal M1 contract; expected tokens enter only the offline
+ * validator. No benchmark controls or expected answers enter the executor. */
+#include "engine_batch.h"
+#include "ifn.h"
+#include "ifn_gpu.h"
+#include "benchmark_prompts.h"
+#include <stdlib.h>
+
+enum { IFN_BATCH_TEST_CONTEXT = 32768, IFN_BATCH_TEST_OUTPUT = 8192 };
+
+typedef struct {
+    int32_t output[IFN_BATCH_TEST_OUTPUT];
+    size_t count, cancel_at;
+} ifn_batch_capture;
+
+static int ifn_batch_capture_token(void *context, int32_t token) {
+    ifn_batch_capture *c = context;
+    if (c->count == IFN_BATCH_TEST_OUTPUT)
+        return 0;
+    c->output[c->count++] = token;
+    return 1;
+}
+
+static bool ifn_batch_capture_cancelled(void *context) {
+    ifn_batch_capture *c = context;
+    return c->cancel_at && c->count >= c->cancel_at;
+}
+
+static int ifn_batch_prompt(bool long_output, const char *root, unsigned case_id, char *text) {
+    if (!long_output)
+        return ifn_benchmark_prompt(case_id, text, 100000);
+    char path[2048];
+    int n = snprintf(path, sizeof path, "%s/%u.txt", root, case_id);
+    if (n < 0 || (size_t)n >= sizeof path)
+        return 1;
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return 1;
+    size_t bytes = fread(text, 1, 99999, f);
+    int failed = ferror(f) || !bytes || bytes == 99999 || memchr(text, 0, bytes);
+    if (fclose(f))
+        failed = 1;
+    text[bytes] = 0;
+    return failed;
+}
+
+static void ifn_batch_receipt(unsigned pair, int scenario, unsigned member,
+                              const ifn_batch_input *in, const ifn_batch_capture *capture,
+                              const ifn_batch_result *result) {
+    printf("{\"pair\":%u,\"scenario\":%d,\"member\":%u,\"slot\":%u,\"profile\":%u,"
+           "\"status\":%u,\"finish\":%u,\"tokens\":[",
+           pair, scenario, member, in->slot, result->profile, result->status,
+           result->generation.finish_reason);
+    for (size_t i = 0; i < capture->count; i++)
+        printf("%s%d", i ? "," : "", capture->output[i]);
+    printf("]}\n");
+    fflush(stdout);
+}
+
+int main(int argc, char **argv) {
+    if (argc != 2 && argc != 3)
+        return 2;
+    bool long_output = argc == 3;
+    const unsigned queue[] = {0, 1, 2, 3, 4, 5, 6, 0};
+    unsigned pairs = long_output ? 2 : 4;
+    size_t limit = long_output ? IFN_BATCH_TEST_OUTPUT : 96;
+    ifn_tokenizer *tokenizer = NULL;
+    ifn_tokenizer_scratch *scratch = NULL;
+    ifn_inkling_checkpoint *checkpoint = NULL;
+    ifn_gpu_weights *weights = NULL;
+    ifn_session *session = NULL;
+    ifn_batch_executor *executor = NULL;
+    char path[2048], text[100000], rendered[110000];
+    int32_t prompts[2][IFN_BATCH_TEST_CONTEXT], legacy[IFN_BATCH_TEST_OUTPUT];
+    size_t counts[2];
+    int failed = 0;
+#define IFN_BATCH_NATIVE_TRY(call)                                                                 \
+    do {                                                                                           \
+        if ((call)) {                                                                              \
+            fprintf(stderr, "M1 failure line %d: %s\n", __LINE__, ifn_last_error());               \
+            failed = 1;                                                                            \
+            goto done;                                                                             \
+        }                                                                                          \
+    } while (0)
+    IFN_BATCH_NATIVE_TRY(strlen(argv[1]) > 1500);
+    snprintf(path, sizeof path, "%s/tokenizer.json", argv[1]);
+    IFN_BATCH_NATIVE_TRY(ifn_tokenizer_open(path, NULL, &tokenizer));
+    IFN_BATCH_NATIVE_TRY(ifn_tokenizer_scratch_create(NULL, &scratch));
+    snprintf(path, sizeof path, "%s/model-00001-of-00001.safetensors", argv[1]);
+    IFN_BATCH_NATIVE_TRY(ifn_inkling_checkpoint_open(path, NULL, NULL, &checkpoint));
+    ifn_weight_config wc = IFN_WEIGHT_CONFIG_INIT;
+    wc.mode = 2;
+    wc.with_mtp = 0;
+    IFN_BATCH_NATIVE_TRY(ifn_gpu_weights_create(&wc, NULL, &weights));
+    IFN_BATCH_NATIVE_TRY(ifn_gpu_weights_load(weights, checkpoint));
+    ifn_session_config sc = IFN_SESSION_CONFIG_INIT;
+    sc.context_tokens = IFN_BATCH_TEST_CONTEXT;
+    sc.use_graphs = 0;
+    IFN_BATCH_NATIVE_TRY(ifn_session_create(weights, &sc, NULL, &session));
+    for (unsigned pair = 0; pair < pairs; pair++) {
+        for (unsigned i = 0; i < 2; i++) {
+            size_t bytes = 0;
+            IFN_BATCH_NATIVE_TRY(ifn_batch_prompt(long_output, long_output ? argv[2] : NULL,
+                                                  queue[pair * 2 + i], text));
+            IFN_BATCH_NATIVE_TRY(ifn_render_user_prompt(text, strlen(text), IFN_THINK_NONE,
+                                                        rendered, sizeof rendered, &bytes));
+            IFN_BATCH_NATIVE_TRY(ifn_tokenizer_encode(tokenizer, rendered, bytes, 1, scratch,
+                                                      prompts[i], IFN_BATCH_TEST_CONTEXT,
+                                                      &counts[i]));
+        }
+        ifn_generate_stats before, after;
+        IFN_BATCH_NATIVE_TRY(ifn_session_generate(session, prompts[0], counts[0], limit, legacy,
+                                                  IFN_BATCH_TEST_OUTPUT, NULL, NULL, &before));
+        for (int scenario = 0; scenario < 6; scenario++) {
+            ifn_batch_config config = {IFN_BATCH_PROFILE_MMA_V1, (size_t)8 * 1024 * 1024 * 1024,
+                                       (size_t)8 * 1024 * 1024 * 1024};
+            IFN_BATCH_NATIVE_TRY(ifn_batch_executor_create(session, &config, &executor));
+            ifn_batch_plan plan;
+            IFN_BATCH_NATIVE_TRY(ifn_batch_executor_plan(executor, &plan));
+            IFN_BATCH_NATIVE_TRY(plan.additional_device_bytes > config.additional_device_limit);
+            IFN_BATCH_NATIVE_TRY(ifn_batch_executor_prepare(executor));
+            ifn_batch_capture captures[2] = {0};
+            ifn_run_control controls[2];
+            ifn_batch_input inputs[2];
+            ifn_batch_result results[2];
+            size_t members = scenario == 2 || scenario == 3 ? 1 : 2;
+            for (unsigned i = 0; i < members; i++) {
+                captures[i].cancel_at = scenario == (int)(4 + i) ? (long_output ? 1024 : 4) : 0;
+                controls[i] = (ifn_run_control){ifn_batch_capture_cancelled, &captures[i], NULL};
+                unsigned slot = scenario == 1 ? 1 - i : scenario == 3 ? 1 : i;
+                inputs[i] = (ifn_batch_input){
+                    IFN_BATCH_PROFILE_MMA_V1, slot,         prompts[i],  counts[i], limit,
+                    ifn_batch_capture_token,  &captures[i], &controls[i]};
+            }
+            IFN_BATCH_NATIVE_TRY(ifn_batch_executor_run(executor, inputs, members, results));
+            for (unsigned i = 0; i < members; i++) {
+                IFN_BATCH_NATIVE_TRY(results[i].generation.generated_tokens != captures[i].count);
+                ifn_batch_receipt(pair, scenario, i, &inputs[i], &captures[i], &results[i]);
+            }
+            IFN_BATCH_NATIVE_TRY(ifn_batch_executor_close(&executor));
+        }
+        int32_t replay[IFN_BATCH_TEST_OUTPUT];
+        IFN_BATCH_NATIVE_TRY(ifn_session_generate(session, prompts[0], counts[0], limit, replay,
+                                                  IFN_BATCH_TEST_OUTPUT, NULL, NULL, &after));
+        IFN_BATCH_NATIVE_TRY(before.generated_tokens != after.generated_tokens ||
+                             memcmp(legacy, replay, before.generated_tokens * 4));
+        printf("{\"pair\":%u,\"singleton_replay\":true,\"tokens\":%u}\n", pair,
+               before.generated_tokens);
+        fflush(stdout);
+    }
+done:
+    if (executor && ifn_batch_executor_close(&executor) != IFN_OK)
+        return 1; /* Retain parent/device ownership until this test process exits. */
+    if (session && ifn_session_destroy(&session) != IFN_OK)
+        return 1;
+    if (weights && ifn_gpu_weights_destroy(&weights) != IFN_OK)
+        return 1;
+    if (checkpoint)
+        ifn_inkling_checkpoint_close(checkpoint);
+    if (scratch)
+        ifn_tokenizer_scratch_destroy(scratch);
+    if (tokenizer)
+        ifn_tokenizer_close(tokenizer);
+    return failed;
+}

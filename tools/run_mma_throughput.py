@@ -33,7 +33,7 @@ def campaign(model,gpu,expected,out,queue_width=None,moe=False,graphs=False,spec
     binary=ROOT/target
     manifest={'binary_sha256':digest(binary),'checkpoint_sha256':digest(model/'model-00001-of-00001.safetensors'),
               'tokenizer_sha256':digest(model/'tokenizer.json'),'gpu_uuid':gpu,
-              'source_sha256':{name:digest(ROOT/name) for name in ['test/batch2_native.c','test/batch2_activation.h',
+              'source_sha256':{name:digest(ROOT/name) for name in ['test/batch2_native.c','test/batch2_activation.h', 'src/engine/batch_history.h', 'src/engine/batch_activation.h',
                'src/engine/engine_forward_phases.h','cuda/kernels_gemv.cu','cuda/kernels_inkling.cu',
                'tools/nvml_batch_monitor.py','tools/run_mma_throughput.py','tools/qualify_mma_throughput.py']},
               'predeclared':{'representative_cases':[3,5],'max_timing_cv':.03,'median_gain_min_exclusive':.10,

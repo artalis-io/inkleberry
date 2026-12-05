@@ -1,0 +1,55 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_ENGINE_BATCH_H
+#define IFN_ENGINE_BATCH_H
+#include "engine_control.h"
+
+/* Private executor contract, not an installed ABI or scheduling interface.
+ * One-shot, fixed physical B2, greedy AR only. Profile selection is mandatory;
+ * a lone MMA request keeps physical B2. Legacy requests use the released runner.
+ * No graphs, MTP, prefix reuse, admission policy, HTTP or implicit fallback. */
+enum { IFN_BATCH_PROFILE_MMA_V1 = 1, IFN_BATCH_WIDTH = 2 };
+typedef struct ifn_batch_executor ifn_batch_executor;
+
+typedef struct {
+    uint32_t profile;
+    size_t additional_device_limit, free_headroom;
+} ifn_batch_config;
+
+typedef struct {
+    size_t host_bytes, history_bytes, activation_bytes, head_bytes;
+    size_t additional_device_bytes, combined_device_bytes;
+} ifn_batch_plan;
+
+typedef struct {
+    uint32_t profile, slot;
+    const int32_t *tokens;
+    size_t token_count, max_new;
+    ifn_token_callback emit;
+    void *context;
+    const ifn_run_control *control;
+} ifn_batch_input;
+
+typedef struct {
+    uint32_t profile;
+    ifn_status status;
+    ifn_generate_stats generation;
+} ifn_batch_result;
+
+/* create borrows and exclusively leases an already prepared parent until close.
+ * Parent destruction/generation returns BUSY. Inputs and callback records remain
+ * immutable and borrowed until successful close, including after a run error.
+ * No callbacks occur after run returns. Accepted-run results are then readable;
+ * validation/BUSY rejection leaves result storage untouched. All methods require
+ * exclusive caller access; cancellation is through each borrowed request control.
+ * Mutable callback reentry returns BUSY. No child/parent may be freed concurrently.
+ * Failed prepare/run retains the handle and lease for explicit close/retry. */
+ifn_status ifn_batch_executor_create(ifn_session *, const ifn_batch_config *,
+                                     ifn_batch_executor **);
+ifn_status ifn_batch_executor_plan(const ifn_batch_executor *, ifn_batch_plan *);
+ifn_status ifn_batch_executor_prepare(ifn_batch_executor *);
+ifn_status ifn_batch_executor_run(ifn_batch_executor *, const ifn_batch_input *, size_t,
+                                  ifn_batch_result *);
+/* NULL handle is idempotent. Failed physical retirement retains resources and
+ * the parent lease; retry close. Never retry inference on a poisoned executor. */
+ifn_status ifn_batch_executor_close(ifn_batch_executor **);
+#endif

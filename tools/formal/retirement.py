@@ -140,13 +140,52 @@ def proofs(args):
     print(json.dumps(report, indent=2))
 
 
+def cohort_proofs(args):
+    pins=json.loads((ROOT/'formal/cancellation/tools.json').read_text())
+    jar=Path(os.environ['IFN_TLA_JAR']).resolve()
+    if hashlib.sha256(jar.read_bytes()).hexdigest()!=pins['tlc']['sha256']:
+        raise ValueError('Wrong pinned TLC artifact')
+    mapping=json.loads((MODEL/'cohort-source-map.json').read_text())
+    for file,wanted in mapping['files'].items():
+        if hashlib.sha256((ROOT/file).read_bytes()).hexdigest()!=wanted:
+            raise ValueError('Review cohort source/model mapping: '+file)
+    output=Path(args.output).resolve();output.mkdir(parents=True,exist_ok=False)
+    report={'passed':False,'scope':'Bounded two-lane M1 retirement extension; no CUDA arithmetic, ABI attachment or slot-reuse proof',
+            'source_mapping':mapping,'tlc_sha256':pins['tlc']['sha256'],
+            'runner_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+            'inputs':{name:hashlib.sha256((MODEL/name).read_bytes()).hexdigest() for name in
+                      ('Cohort.tla','RetireData.tla','cohort.cfg','cohort-buggy.cfg','cohort-witness.cfg','cohort-source-map.json')},
+            'checks':[]}
+    for name,wanted in [('cohort',None),('cohort-buggy','NoEarlyFree'),('cohort-witness','NoFailureRecoveryWitness')]:
+        result=run([os.environ.get('IFN_JAVA','java'),'-Xmx1g','-cp',jar,'tlc2.TLC',
+                    '-workers','1','-seed','20261205','-fp','0','-metadir',output/name,
+                    '-config',MODEL/(name+'.cfg'),MODEL/'Cohort.tla'])
+        log=result.stdout+result.stderr;(output/(name+'.log')).write_text(log)
+        if wanted is None:
+            if result.returncode or 'Model checking completed. No error has been found.' not in log:
+                raise ValueError('Cohort TLC incomplete: '+log[-5000:])
+        elif result.returncode!=12 or 'Invariant '+wanted+' is violated' not in log:
+            raise ValueError('Wrong cohort mutation/witness disposition: '+log[-5000:])
+        match=re.search(r'([\d,]+) states generated, ([\d,]+) distinct states found',log)
+        report['checks'].append({'name':name,'expected':wanted or 'ok',
+                                'distinct_states':int(match[2].replace(',','')) if match else None})
+    report['passed']=True
+    (output/'summary.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--driver', type=Path, required=True)
+    parser.add_argument('--driver', type=Path)
+    parser.add_argument('--cohort', action='store_true', help='M1 bounded native cohort retirement extension (TLC only)')
     parser.add_argument('--generate', action='store_true')
     parser.add_argument('--proofs', action='store_true')
     parser.add_argument('--output', default=os.environ.get('IFN_FORMAL_OUTPUT', '.build/formal-retirement-proof'))
     args = parser.parse_args()
+    if args.cohort:
+        cohort_proofs(args)
+        return
+    if not args.driver:
+        parser.error('--driver is required unless --cohort is selected')
     source_check()
     for name, text in generated(args.driver.resolve()).items():
         path = MODEL / name

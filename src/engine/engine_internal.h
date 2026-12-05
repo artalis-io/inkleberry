@@ -155,5 +155,7 @@ void ifn_ar_schedule(ifn_visit[IFN_INKLING_VISITS]);
 void ifn_ar_layout(ifn_session *, size_t);
 void ifn_ar_prefill(ifn_session *, const int32_t *, int32_t);
 void ifn_ar_forward(ifn_session *, int32_t, bool);
+ifn_status ifn_session_generate_owned(ifn_session *, const int32_t *, size_t, int32_t *,
+                                      const ifn_run_control *);
 void ifn_ar_check(ifn_session *, int, const char *);
 #endif
