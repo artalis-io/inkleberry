@@ -145,22 +145,30 @@ def cohort_proofs(args):
     jar=Path(os.environ['IFN_TLA_JAR']).resolve()
     if hashlib.sha256(jar.read_bytes()).hexdigest()!=pins['tlc']['sha256']:
         raise ValueError('Wrong pinned TLC artifact')
-    mapping=json.loads((MODEL/('provider-source-map.json' if args.provider else 'cohort-source-map.json')).read_text())
+    prefix = 'serving-cohort' if args.serving else 'provider' if args.provider else 'cohort'
+    model = 'ServingCohort.tla' if args.serving else 'ProviderCohort.tla' if args.provider else 'Cohort.tla'
+    mapping=json.loads((MODEL/(prefix+'-source-map.json')).read_text())
     for file,wanted in mapping['files'].items():
         if hashlib.sha256((ROOT/file).read_bytes()).hexdigest()!=wanted:
             raise ValueError('Review cohort source/model mapping: '+file)
     output=Path(args.output).resolve();output.mkdir(parents=True,exist_ok=False)
+    if args.serving:
+        cases=[('serving-cohort',None),('serving-cohort-buggy','ReleasedSafe'),('serving-cohort-peer','NoPeerProgressWitness'),('serving-cohort-recovery','NoServingRecoveryWitness')]
+    elif args.provider:
+        cases=[('provider',None),('provider-reject',None),('provider-buggy-detach','AttachmentsRetained'),('provider-buggy-profile','ProfileExplicit'),('provider-witness','NoDetachedRecoveryWitness')]
+    else:
+        cases=[('cohort',None),('cohort-buggy','NoEarlyFree'),('cohort-witness','NoFailureRecoveryWitness')]
+    inputs={model,'Cohort.tla','RetireData.tla',prefix+'-source-map.json',*(name+'.cfg' for name,_ in cases)}
+    if args.serving: inputs.add('ProviderCohort.tla')
     report={'passed':False,'scope':mapping['scope'],
             'source_mapping':mapping,'tlc_sha256':pins['tlc']['sha256'],
             'runner_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-            'inputs':{name:hashlib.sha256((MODEL/name).read_bytes()).hexdigest() for name in
-                      (('ProviderCohort.tla','provider.cfg','provider-reject.cfg','provider-buggy-detach.cfg','provider-buggy-profile.cfg','provider-witness.cfg','provider-source-map.json','Cohort.tla','RetireData.tla') if args.provider else ('Cohort.tla','RetireData.tla','cohort.cfg','cohort-buggy.cfg','cohort-witness.cfg','cohort-source-map.json'))},
+            'inputs':{name:hashlib.sha256((MODEL/name).read_bytes()).hexdigest() for name in sorted(inputs)},
             'checks':[]}
-    cases = [('provider',None),('provider-reject',None),('provider-buggy-detach','AttachmentsRetained'),('provider-buggy-profile','ProfileExplicit'),('provider-witness','NoDetachedRecoveryWitness')] if args.provider else [('cohort',None),('cohort-buggy','NoEarlyFree'),('cohort-witness','NoFailureRecoveryWitness')]
     for name,wanted in cases:
         result=run([os.environ.get('IFN_JAVA','java'),'-Xmx1g','-cp',jar,'tlc2.TLC',
                     '-workers','1','-seed','20261205','-fp','0','-metadir',output/name,
-                    '-config',MODEL/(name+'.cfg'),MODEL/('ProviderCohort.tla' if args.provider else 'Cohort.tla')])
+                    '-config',MODEL/(name+'.cfg'),MODEL/model])
         log=result.stdout+result.stderr;(output/(name+'.log')).write_text(log)
         if wanted is None:
             if result.returncode or 'Model checking completed. No error has been found.' not in log:
@@ -177,13 +185,14 @@ def cohort_proofs(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--driver', type=Path)
+    parser.add_argument('--serving', action='store_true', help='M3 envelope retirement over provider cohorts (TLC only)')
     parser.add_argument('--provider', action='store_true', help='M2 provider attachment extension (TLC only)')
     parser.add_argument('--cohort', action='store_true', help='M1 bounded native cohort retirement extension (TLC only)')
     parser.add_argument('--generate', action='store_true')
     parser.add_argument('--proofs', action='store_true')
     parser.add_argument('--output', default=os.environ.get('IFN_FORMAL_OUTPUT', '.build/formal-retirement-proof'))
     args = parser.parse_args()
-    if args.cohort or args.provider:
+    if args.cohort or args.provider or args.serving:
         cohort_proofs(args)
         return
     if not args.driver:

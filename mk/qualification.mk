@@ -704,3 +704,31 @@ check: $(BUILD_DIR)/infer-batch-native.o
 
 $(BUILD_DIR)/infer-batch-native-shared$(EXE): $(BUILD_DIR)/infer-batch-native.o $(PROVIDER) $(HOST_STATIC)
 	$(call ifn_program,$(CXX),,$^ $(RPATH_ROOT),$(CUDA_LIBS) $(LDFLAGS),$@)
+
+ifneq ($(IFN_WINDOWS),1)
+
+$(BUILD_DIR)/serving-batch$(EXE): test/serving_batch.c test/serving_batch_provider.h test/serving_provider.h $(SERVING_HEADERS) $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serving_batch.c $(BUILD_DIR)/libinkleberry-serving.a,$(THREAD_LIBS) $(LDFLAGS),$@)
+.PHONY: serving-batch-check
+serving-batch-check: $(BUILD_DIR)/serving-batch$(EXE)
+	$(BUILD_DIR)/serving-batch$(EXE)
+serving-check: serving-batch-check
+
+.PHONY: formal-serving-cohort-check
+formal-serving-cohort-check:
+	$(PYTHON) tools/formal/retirement.py --serving --output $(if $(IFN_FORMAL_OUTPUT),$(IFN_FORMAL_OUTPUT),$(BUILD_DIR)/formal-serving-cohort)
+serving-http-check: serving-batch-http-check
+.PHONY: serving-batch-http-check
+serving-batch-http-check: $(BUILD_DIR)/serving-http-host$(EXE)
+	$(PYTHON) test/serving_batch_http.py $(BUILD_DIR)/serving-http-host$(EXE)
+serving-sanitize: serving-batch-sanitize
+serving-thread-sanitize: serving-batch-thread-sanitize
+.PHONY: serving-batch-sanitize serving-batch-thread-sanitize
+serving-batch-sanitize:
+	$(SAN_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Iinclude -fsanitize=address,undefined -fno-sanitize-recover=all $(SERVING) test/serving_batch.c -pthread -o $(BUILD_DIR)/serving-batch-asan
+	$(BUILD_DIR)/serving-batch-asan
+serving-batch-thread-sanitize:
+	$(SAN_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Iinclude -fsanitize=thread $(SERVING) test/serving_batch.c -pthread -o $(BUILD_DIR)/serving-batch-tsan
+	$(BUILD_DIR)/serving-batch-tsan
+
+endif

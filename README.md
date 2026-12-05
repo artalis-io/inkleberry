@@ -39,9 +39,10 @@ explicit ownership, bounded resources and recoverable errors.
 Current model support is **Inkling-2-Mini**. This is a model-specific engine, with
 one prepared GPU session and **one GPU execution owner per provider process**.
 Default HTTP serving remains singleton. The optional [provider cohort](docs/provider-batching.md)
-can advance two independent requests under that owner; queued HTTP clients do not
-yet use it. Continuous batching, CPU model generation and multimodal inference
-are not implemented.
+can advance two independent requests under that owner. Opt-in
+[throughput HTTP serving](docs/fixed-cohort-serving.md) dispatches fixed B=2 cohorts;
+default latency serving keeps the singleton fast path. Continuous batching, CPU
+model generation and multimodal inference are not implemented.
 
 ## Architecture
 
@@ -186,8 +187,9 @@ The **single-user, single-stream RTX milestone** has a
 Its installed artifact, HTTP/SSE behavior, recovery and version-to-version rollback
 are qualified together. See [candidate reproduction](docs/release-candidates.md).
 Fixed-cohort native execution and its optional provider extension are now
-[qualified](docs/validation/provider-batch-2026-12-05.md). HTTP integration is the
-next milestone; default serving still runs one generation at a time.
+[qualified](docs/validation/provider-batch-2026-12-05.md). The opt-in HTTP path has
+[RTX lifecycle and long-output evidence](docs/validation/fixed-cohort-http-2026-12-05.md);
+default latency serving still runs one generation at a time.
 
 ## Measured performance
 
@@ -310,4 +312,5 @@ The additive [provider batch extension](docs/provider-batching.md) exposes a
 fixed B=2 cohort with independent requests, streams and cancellation, explicit
 `grouped-mma-v1` arithmetic and retained cleanup ownership. A solo member keeps
 the same MMA profile. The base ABI and legacy singleton fast path are unchanged.
-This extension does not yet enable HTTP batching or continuous admission.
+[Opt-in throughput serving](docs/fixed-cohort-serving.md) uses this extension for
+fixed HTTP cohorts. Continuous admission and batched HTTP speculation are deferred.

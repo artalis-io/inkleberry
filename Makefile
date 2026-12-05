@@ -733,7 +733,7 @@ $(BUILD_DIR)/libinkleberry-transport-keel.a: $(BUILD_DIR)/serving-keel.o
 $(BUILD_DIR)/libkeel.a: config/serving-dependencies.json $(BUILD_DIR)/config
 	env -u MAKEFLAGS -u MFLAGS -u MAKEOVERRIDES -u CFLAGS -u CPPFLAGS -u LDFLAGS $(MAKE) -B -C vendor/keel CC='$(CC)' KEEL_LIB='$(abspath $@)' OBJDIR='$(abspath $(BUILD_DIR)/keel)' KEEL_EXTRA_CFLAGS='$(filter -fsanitize% -fno-sanitize% -fno-omit-frame-pointer -g,$(CFLAGS))' $(abspath $@)
 serving-http: $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a serving
-$(BUILD_DIR)/serving-http-host$(EXE): test/serving_http_host.c test/serving_provider.h test/tools_codec.h apps/serve/serve_log.c apps/serve/serve_log.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a
+$(BUILD_DIR)/serving-http-host$(EXE): test/serving_http_host.c test/serving_provider.h test/serving_batch_provider.h test/tools_codec.h apps/serve/serve_log.c apps/serve/serve_log.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a
 	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serving_http_host.c apps/serve/serve_log.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 serving-http-check: $(BUILD_DIR)/serving-http-host$(EXE)
 	$(PYTHON) test/serving_http.py $(BUILD_DIR)/serving-http-host$(EXE)

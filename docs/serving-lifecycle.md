@@ -129,3 +129,9 @@ and a compatible external harness are the next two stages in
 
 The [machine-readable validation record](validation/serving-lifecycle-2026-11-29.json)
 identifies tested source inputs and separates executed checks from pending stages.
+
+## Optional fixed cohorts
+
+[Fixed-cohort serving](fixed-cohort-serving.md) adds explicit throughput-policy
+admission and a shared physical-retirement barrier. Existing latency behavior is
+unchanged. Per-request cancellation and per-ring ownership stay independent.

@@ -47,6 +47,14 @@ class Service(unittest.TestCase):
         self.assertEqual(self.check(INKLEBERRY_SERVE_PREFIX_CACHE='1',INKLEBERRY_SERVE_HOST_BUDGET_MIB='2048').returncode,0)
         self.assertNotEqual(self.check(INKLEBERRY_SERVE_PREFIX_CACHE='1',INKLEBERRY_SERVE_HOST_BUDGET_MIB='1048577').returncode,0)
 
+    def test_throughput_policy_is_explicit_and_compatible(self):
+        self.assertEqual(self.check(INKLEBERRY_SERVE_POLICY='throughput').returncode,0)
+        self.assertEqual(self.check(INKLEBERRY_SERVE_POLICY='latency').returncode,0)
+        for values in [dict(INKLEBERRY_SERVE_POLICY='auto'),dict(INKLEBERRY_SERVE_COHORT_WAIT_MS='101'),
+                       dict(INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_PROFILE='fixed',INKLEBERRY_MTP_SHA256='2'*64),
+                       dict(INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_PREFIX_CACHE='1',INKLEBERRY_SERVE_HOST_BUDGET_MIB='2048')]:
+            self.assertNotEqual(self.check(**values).returncode,0)
+
     def test_configuration_and_private_credential(self):
         result=self.check();self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(self.check(INKLEBERRY_SERVE_CONTEXT_TOKENS="32768").returncode,0)

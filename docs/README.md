@@ -80,3 +80,6 @@ owned materialization, provider handoff and cleanup-gated retirement.
 
 [Optional provider batching](provider-batching.md) documents M2 ownership,
 explicit arithmetic, cancellation and safe retirement.
+
+[Fixed-cohort HTTP serving](fixed-cohort-serving.md) documents M3 policy,
+retirement and qualification gates.

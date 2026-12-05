@@ -55,8 +55,9 @@ def summary(values):
 
 
 class Client:
-    def __init__(self, port, key, history=None):
+    def __init__(self, port, key, history=None, execution_profile=None):
         self.port, self.key, self.history = port, key, history
+        self.execution_profile = execution_profile
         self.lock = threading.Lock()
         self.requests = 0
 
@@ -120,6 +121,8 @@ class Client:
         try:
             r = c.getresponse()
             if r.status != 200: raise ValueError('Uninjected probe failed: HTTP '+str(r.status))
+            if self.execution_profile and r.getheader('X-Inkleberry-Execution-Profile') != self.execution_profile:
+                raise ValueError('Unexpected numerical execution profile')
             if stream:
                 chunks, done = [], 0
                 while True:

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * CPU socket fixture, reuses the authoritative lifecycle provider double. */
-#include "serving_provider.h"
+#include "serving_batch_provider.h"
 #include "tools_codec.h"
 #include "../apps/serve/serve_log.h"
 #include <serving/ifn_http.h>
@@ -341,6 +341,31 @@ static ifn_transport *ifn_http_test_network;
 static ifn_transport_callbacks ifn_http_test_callbacks;
 static ifn_serving_test *ifn_http_test_allocator;
 
+/* Deterministically stalled transport connection; no socket buffer-size assumptions. */
+static ifn_transport_id ifn_http_test_blocked;
+static bool ifn_http_test_block_write;
+
+static void ifn_http_test_request(void *context, ifn_transport_id id,
+                                  const ifn_transport_request *req) {
+    if (getenv("IFN_HTTP_TEST_BATCH")) {
+        const char *body = req->body.data;
+        for (size_t i = 0; i + 6 <= req->body.bytes; i++)
+            if (!memcmp(body + i, "\"slow\"", 6)) {
+                ifn_http_test_blocked = id;
+                ifn_http_test_block_write = true;
+            }
+    }
+    ifn_http_test_callbacks.request(context, id, req);
+}
+
+static ifn_transport_status ifn_http_test_write(ifn_transport *n, ifn_transport_id id,
+                                                const void *p, size_t bytes) {
+    if (ifn_http_test_block_write && (id.slot == ifn_http_test_blocked.slot &&
+                                      id.generation == ifn_http_test_blocked.generation))
+        return IFN_TRANSPORT_BLOCKED;
+    return ifn_http_test_base->write(n, id, p, bytes);
+}
+
 static void ifn_http_test_closed(void *context, ifn_transport_id id, int completed) {
     (void)context;
     ifn_http_test_allocator->fail_at = 0;
@@ -357,6 +382,7 @@ static ifn_transport_status ifn_http_test_network_create(const ifn_transport_con
     ifn_http_test_callbacks = c.callbacks;
     ifn_http_test_allocator = c.allocator.context;
     c.callbacks.closed = ifn_http_test_closed;
+    c.callbacks.request = ifn_http_test_request;
     ifn_transport_status status = ifn_http_test_base->create(&c, out);
     if (status == IFN_TRANSPORT_OK)
         ifn_http_test_network = *out;
@@ -398,6 +424,15 @@ int main(int argc, char **argv) {
     c.request_defaults.max_event_bytes = 4096;
     c.request_defaults.max_output_tokens = 128;
     c.request_defaults.top_p = 0.95f;
+    bool throughput = getenv("IFN_HTTP_TEST_BATCH") != NULL;
+    if (throughput) {
+        ifn_serving_batch_setup();
+        ifn_serving_batch_http = true;
+        c.serving.policy = IFN_SERVING_THROUGHPUT;
+        c.serving.cohort_wait_ns = UINT64_C(20000000);
+        c.request_defaults.extensions = (ifn_infer_array){&ifn_serving_batch_extension, 1,
+                                                          sizeof ifn_serving_batch_extension, 0};
+    }
     c.transport.struct_size = sizeof c.transport;
     c.transport.bind_address = "127.0.0.1";
     c.transport.connections = 16;
@@ -409,6 +444,7 @@ int main(int argc, char **argv) {
     ifn_http_test_base = ifn_transport_keel_api();
     ifn_transport_api_v1 network = *ifn_http_test_base;
     network.create = ifn_http_test_network_create;
+    network.write = ifn_http_test_write;
     c.network = &network;
     c.model_alias = "inkling-mini";
     char namespace_label[] = "test-process", build_label[] = "test-build",
@@ -434,8 +470,12 @@ int main(int argc, char **argv) {
     memset(model_label, 'x', strlen(model_label));
     t.server = ifn_http_core(ifn_http_test_server);
     ifn_infer_api_v1 provider = ifn_serving_test_api;
-    provider.request_create = ifn_http_test_create_request;
-    provider.request_run = ifn_http_test_generate;
+    if (throughput)
+        provider = ifn_serving_batch_provider;
+    else {
+        provider.request_create = ifn_http_test_create_request;
+        provider.request_run = ifn_http_test_generate;
+    }
     assert(ifn_serving_worker_bind(t.server, &provider, &t.model, &t.session) == IFN_SERVING_OK);
     pthread_t worker, signal_thread;
     assert(!pthread_create(&worker, NULL, ifn_http_test_worker, &t));

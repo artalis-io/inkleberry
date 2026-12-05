@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Fixed-cohort socket regressions; real HTTP adapter, public-provider CPU double."""
+import concurrent.futures
+import http.client
+import json
+import signal
+import socket
+import time
+import unittest
+import serving_http as fixture
+chat=fixture.chat
+
+class BatchHttp(unittest.TestCase):
+    start=fixture.Http.start
+    stop=fixture.Http.stop
+    tearDown=fixture.Http.tearDown
+    request=fixture.Http.request
+    metrics=fixture.Http.metrics
+    idle_metrics=fixture.Http.idle_metrics
+    def setUp(self):self.start(IFN_HTTP_TEST_BATCH='1')
+    def test_two_independent_responses_and_usage(self):
+        def run(text):return self.request(chat(text))
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            replies=list(pool.map(run,['ALPHA','BETA']))
+        for text,(status,headers,body) in zip(['ALPHA','BETA'],replies):
+            self.assertEqual(status,200,body)
+            self.assertEqual(headers['X-Inkleberry-Execution-Profile'],'grouped-mma-v1')
+            data=json.loads(body)
+            self.assertEqual(data['choices'][0]['message']['content'],text*3)
+            self.assertEqual(data['usage']['completion_tokens'],3)
+            self.assertEqual(data['usage']['prompt_tokens'],12)
+        m=self.idle_metrics(2)
+        self.assertEqual(m['ifn_serving_generated_tokens_total'],6)
+        self.assertEqual(m['ifn_serving_throughput_enabled'],1)
+    def test_rejection_does_not_poison_peer(self):
+        self.assertEqual(self.request(chat('no',temperature=.5))[0],400)
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            a=pool.submit(self.request,chat('reject-native'))
+            b=pool.submit(self.request,chat('BETA'))
+            self.assertEqual(a.result()[0],400)
+            self.assertEqual(b.result()[0],200)
+        self.assertEqual(self.request(path='/health/ready')[0],200)
+        self.idle_metrics(2)
+    def test_disconnect_and_solo_recovery(self):
+        c=http.client.HTTPConnection('127.0.0.1',self.port,timeout=5)
+        c.request('POST','/v1/chat/completions',json.dumps(chat('paced',stream=True)),{'Content-Type':'application/json'})
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            peer=pool.submit(self.request,chat('BETA'))
+            response=c.getresponse();self.assertEqual(response.status,200)
+            response.readline();response.close();c.close()
+            self.assertEqual(peer.result()[0],200)
+        self.idle_metrics(2)
+        status,_,body=self.request(chat('ALPHA'))
+        self.assertEqual(status,200,body);self.idle_metrics(3)
+    def test_sse_exactly_one_terminal_and_usage(self):
+        status,headers,body=self.request(chat('ALPHA',stream=True,stream_options={'include_usage':True}))
+        self.assertEqual(status,200,body)
+        lines=[s[6:] for s in body.decode().splitlines() if s.startswith('data: ')]
+        self.assertEqual(lines.count('[DONE]'),1)
+        events=[json.loads(s) for s in lines if s!='[DONE]']
+        chunks=[c for e in events for c in e['choices']]
+        self.assertEqual(''.join(c.get('delta',{}).get('content','') for c in chunks),'ALPHA'*3)
+        self.assertEqual(sum(c.get('finish_reason') is not None for c in chunks),1)
+        self.assertEqual([e['usage']['completion_tokens'] for e in events if e.get('usage')],[3])
+    def test_stalled_connection_does_not_block_healthy_peer(self):
+        slow=http.client.HTTPConnection('127.0.0.1',self.port,timeout=5)
+        slow.request('POST','/v1/chat/completions',json.dumps(chat('slow',stream=True)),{'Content-Type':'application/json'})
+        before=time.monotonic()
+        status,_,body=self.request(chat('BETA'))
+        self.assertEqual(status,200,body)
+        self.assertLess(time.monotonic()-before,1.0)
+        slow.close()
+        self.idle_metrics(2)
+        self.assertEqual(self.request(path='/health/ready')[0],200)
+    def test_shutdown_cancels_both_members(self):
+        clients=[]
+        for _ in range(2):
+            c=http.client.HTTPConnection('127.0.0.1',self.port,timeout=5)
+            c.request('POST','/v1/chat/completions',json.dumps(chat('paced',stream=True)),{'Content-Type':'application/json'})
+            clients.append(c)
+        time.sleep(.04)
+        summary=self.stop()
+        self.assertEqual(summary['retire_notifications'],2)
+        for c in clients:c.close()
+
+if __name__=='__main__':unittest.main()

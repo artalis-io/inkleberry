@@ -219,6 +219,8 @@ static void ifn_http_metrics_reply(ifn_http_server *s, ifn_transport_id id) {
     } gauges[] = {{"ifn_http_retained_responses", responses},
                   {"ifn_serving_ready", m.ready},
                   {"ifn_serving_prefix_cache_enabled", m.prefix_cache_enabled},
+                  {"ifn_serving_throughput_enabled",
+                   s->config.serving.policy == IFN_SERVING_THROUGHPUT},
                   {"ifn_serving_active_jobs", m.active},
                   {"ifn_serving_queued_jobs", m.queued},
                   {"ifn_serving_retained_jobs", m.retained},
@@ -610,6 +612,10 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
         double d = yyjson_get_num(v);
         if (!yyjson_is_num(v) || !isfinite(d) || d < 0 || d > 2)
             goto invalid;
+        if (s->config.serving.policy == IFN_SERVING_THROUGHPUT && d != 0) {
+            *error = "Throughput policy requires greedy sampling (temperature=0)";
+            goto invalid;
+        }
         o->request.temperature = (float)d;
     }
     v = yyjson_obj_get(root, "top_p");
@@ -875,12 +881,22 @@ static bool ifn_http_headers(ifn_http_server *s, ifn_http_job *j) {
      * second response on this connection, regardless of the backend. */
     j->begun = true;
     j->observation.http_status = 200;
-    const ifn_transport_header headers[] = {{"Cache-Control", "no-store"},
-                                            {"X-Request-ID", j->observation.request_id},
-                                            {"X-Accel-Buffering", "no"}};
+    const ifn_transport_header headers[] = {
+        {"Cache-Control", "no-store"},
+        {"X-Request-ID", j->observation.request_id},
+        {"X-Inkleberry-Execution-Profile", IFN_INFER_BATCH_PROFILE_MMA_V1},
+        {"X-Accel-Buffering", "no"}};
+    ifn_transport_header selected[4];
+    size_t count = 0;
+    selected[count++] = headers[0];
+    selected[count++] = headers[1];
+    if (s->config.serving.policy == IFN_SERVING_THROUGHPUT)
+        selected[count++] = headers[2];
+    if (j->streaming)
+        selected[count++] = headers[3];
     return s->config.network->begin(s->transport, j->connection, 200,
                                     j->streaming ? "text/event-stream" : "application/json",
-                                    headers, j->streaming ? 3 : 2) == IFN_TRANSPORT_OK;
+                                    selected, count) == IFN_TRANSPORT_OK;
 }
 
 static bool ifn_http_chunk(ifn_http_server *s, ifn_http_job *j, uint32_t kind, const char *text,
@@ -1324,7 +1340,8 @@ ifn_serving_status ifn_http_create(const ifn_http_config *c, ifn_http_server **o
         !c->serving.retained || c->serving.retained > 1024 ||
         c->request_defaults.hdr.struct_size != sizeof c->request_defaults ||
         c->request_defaults.cache_scope.bytes || (c->serving.prefix_cache && !c->authorize) ||
-        c->request_defaults.output_kind != IFN_OUTPUT_TEXT)
+        c->request_defaults.output_kind != IFN_OUTPUT_TEXT ||
+        (c->serving.policy == IFN_SERVING_THROUGHPUT && c->request_defaults.temperature != 0))
         return IFN_SERVING_INVALID;
     if (!ifn_http_identity(c->request_namespace, 33) || !ifn_http_identity(c->build_id, 65) ||
         !ifn_http_identity(c->model_id, 65))
