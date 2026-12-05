@@ -197,13 +197,13 @@ def cohort_proofs(args):
         lane_guards(args)
         cases=[('lanes',None),('lanes-buggy-release','SafeRelease'),('lanes-buggy-ticket','StaleRejected'),('lanes-independent','NoIndependentWitness'),('lanes-reuse','NoReuseWitness'),('lanes-recovery','NoRecoveryWitness')]
     elif args.serving:
-        cases=[('serving-cohort',None),('serving-cohort-buggy','ReleasedSafe'),('serving-cohort-peer','NoPeerProgressWitness'),('serving-cohort-recovery','NoServingRecoveryWitness')]
+        cases=[('serving-cohort',None),('serving-cohort-buggy','ReleasedSafe'),('serving-cohort-buggy-reuse','NoStaleWorker'),('serving-cohort-buggy-dispatch','NoOverlap'),('serving-cohort-peer','NoPeerProgressWitness'),('serving-cohort-recovery','NoServingRecoveryWitness'),('serving-cohort-lease','NoOwnerLeaseWitness')]
     elif args.provider:
         cases=[('provider',None),('provider-reject',None),('provider-buggy-detach','AttachmentsRetained'),('provider-buggy-profile','ProfileExplicit'),('provider-witness','NoDetachedRecoveryWitness')]
     else:
         cases=[('cohort',None),('cohort-buggy','NoEarlyFree'),('cohort-witness','NoFailureRecoveryWitness')]
     inputs={model,'Cohort.tla','RetireData.tla',prefix+'-source-map.json',*(name+'.cfg' for name,_ in cases)}
-    if args.serving: inputs.add('ProviderCohort.tla')
+    if args.serving: inputs.update({'ProviderLanes.tla','LaneRetirement.tla'})
     if args.lanes: inputs.update({'LaneGuards.lean','LaneRetirement.lean'})
     if args.provider_lanes: inputs.add('LaneRetirement.tla')
     report={'passed':False,'scope':mapping['scope'],
@@ -234,7 +234,7 @@ def main():
     parser.add_argument('--driver', type=Path)
     parser.add_argument('--provider-lanes',action='store_true',help='Incremental provider attachment refinement (TLC only)')
     parser.add_argument('--lanes', action='store_true', help='M4 incremental lane retirement and generation reuse')
-    parser.add_argument('--serving', action='store_true', help='M3 envelope retirement over provider cohorts (TLC only)')
+    parser.add_argument('--serving', action='store_true', help='Independent HTTP input retirement and job-slot reuse (TLC only)')
     parser.add_argument('--provider', action='store_true', help='M2 provider attachment extension (TLC only)')
     parser.add_argument('--cohort', action='store_true', help='M1 bounded native cohort retirement extension (TLC only)')
     parser.add_argument('--generate', action='store_true')

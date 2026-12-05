@@ -32,6 +32,37 @@ class BatchHttp(unittest.TestCase):
         m=self.idle_metrics(2)
         self.assertEqual(m['ifn_serving_generated_tokens_total'],6)
         self.assertEqual(m['ifn_serving_throughput_enabled'],1)
+    def test_short_response_retires_while_peer_runs_and_reuses_slot(self):
+        for stream in (False,True):
+            with self.subTest(stream=stream), concurrent.futures.ThreadPoolExecutor(3) as pool:
+                before=self.metrics()['ifn_serving_jobs_retired_total']
+                long=pool.submit(self.request,chat('paced',stream=True,max_tokens=256))
+                short=pool.submit(self.request,chat('BETA',stream=stream,**({'stream_options':{'include_usage':True}} if stream else {})))
+                status,_,body=short.result(timeout=3)
+                self.assertEqual(status,200,body)
+                if stream:
+                    self.assertEqual(body.count(b'data: [DONE]'),1)
+                    self.assertIn(b'"completion_tokens":3',body)
+                else:self.assertEqual(json.loads(body)['usage']['completion_tokens'],3)
+                self.assertFalse(long.done(),'Short response waited for the cohort barrier')
+                m=self.metrics()
+                self.assertEqual(m['ifn_serving_active_jobs'],1)
+                # A new queued request can reuse HTTP/native-input job storage;
+                # it must wait for the fixed cohort's shared owner to retire.
+                queued=pool.submit(self.request,chat('ALPHA'))
+                deadline=time.monotonic()+1
+                while time.monotonic()<deadline:
+                    m=self.metrics()
+                    if m['ifn_serving_queued_jobs']==1:break
+                    time.sleep(.001)
+                self.assertEqual(m['ifn_serving_queued_jobs'],1)
+                self.assertFalse(queued.done())
+                self.assertEqual(long.result(timeout=3)[0],200)
+                status,_,reply=queued.result(timeout=3)
+                self.assertEqual(status,200,reply)
+                self.assertEqual(json.loads(reply)['choices'][0]['message']['content'],'ALPHA'*3)
+                self.idle_metrics(before+3)
+
     def test_rejection_does_not_poison_peer(self):
         self.assertEqual(self.request(chat('no',temperature=.5))[0],400)
         with concurrent.futures.ThreadPoolExecutor(2) as pool:

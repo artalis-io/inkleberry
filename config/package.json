@@ -1465,6 +1465,8 @@
     "test/serving_batch_provider.h",
     "tools/qualify_cohort_http.py",
     "docs/validation/fixed-cohort-http-2026-12-05.md",
+    "docs/validation/http-independent-completion-2026-12-05.json",
+    "docs/validation/http-independent-completion-2026-12-05.md",
     "docs/validation/fixed-cohort-http-2026-12-05.json",
     "formal/retirement/LaneGuards.lean",
     "formal/retirement/LaneRetirement.lean",
@@ -1488,7 +1490,10 @@
     "formal/retirement/provider-lanes.cfg",
     "docs/provider-incremental-lifecycle.md",
     "docs/validation/provider-lifecycle-2026-12-05.md",
-    "docs/validation/provider-lifecycle-2026-12-05.json"
+    "docs/validation/provider-lifecycle-2026-12-05.json",
+    "formal/retirement/serving-cohort-buggy-dispatch.cfg",
+    "formal/retirement/serving-cohort-buggy-reuse.cfg",
+    "formal/retirement/serving-cohort-lease.cfg"
   ],
   "public_headers": [
     "include/ifn.h",

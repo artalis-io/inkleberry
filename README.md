@@ -188,7 +188,8 @@ Its installed artifact, HTTP/SSE behavior, recovery and version-to-version rollb
 are qualified together. See [candidate reproduction](docs/release-candidates.md).
 Fixed-cohort native execution and its optional provider extension are now
 [qualified](docs/validation/provider-batch-2026-12-05.md). The opt-in HTTP path has
-[RTX lifecycle and long-output evidence](docs/validation/fixed-cohort-http-2026-12-05.md);
+[RTX lifecycle and long-output evidence](docs/validation/fixed-cohort-http-2026-12-05.md)
+and [independent HTTP completion with safe job-slot reuse](docs/validation/http-independent-completion-2026-12-05.md);
 default latency serving still runs one generation at a time.
 
 ## Measured performance

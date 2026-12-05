@@ -114,6 +114,19 @@ Continuous admission, slot reuse and mixed prefill/decode remain M4 work.
 [Incremental retirement](incremental-lane-retirement.md) introduces synchronized
 bounded advancement, independent terminal/borrow retirement and generation-checked
 reuse between empty cohorts. [Qualification](../validation/incremental-lanes-2026-12-05.md)
-records lifecycle and frozen native-corpus results. Provider/HTTP still use the
-M3 completion barrier. Next: an additive provider lifecycle extension and serving
-integration, then dynamic admission while another lane runs.
+records lifecycle and frozen native-corpus results.
+
+## M4.2 provider checkpoint
+
+The [incremental provider lifecycle](../provider-incremental-lifecycle.md) is
+implemented and [qualified](../validation/provider-lifecycle-2026-12-05.md).
+Published members can detach and close while peers continue, with no change to
+the original synchronous table.
+
+## M4.3 HTTP integration
+
+The throughput coordinator drives begin/step and retires members independently.
+It masks released cohort entries before done; HTTP input slots can be reused
+without the worker visiting a new generation during peer execution or cleanup.
+A separate shared-owner guard still blocks new dispatch. Dynamic GPU admission,
+slot refill and mixed prefill/decode scheduling remain next.
