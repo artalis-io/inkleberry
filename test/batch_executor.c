@@ -381,7 +381,7 @@ static void ifn_batch_test_sliced(ifn_session *s, ifn_gpu_weights *w) {
         tokens[i] = 7;
     ifn_batch_config config = {IFN_BATCH_PROFILE_MMA_V1, SIZE_MAX, 0};
     for (unsigned slot = 0; slot < IFN_BATCH_WIDTH; slot++) {
-        for (unsigned mode = 0; mode < 4; mode++) {
+        for (unsigned mode = 0; mode < 6; mode++) {
             ifn_mock_gpu_local_mock m;
             ifn_batch_executor *e = NULL;
             ifn_batch_test_fixture(s, w, &m);
@@ -405,7 +405,13 @@ static void ifn_batch_test_sliced(ifn_session *s, ifn_gpu_weights *w) {
             assert(ifn_batch_executor_result(e, ticket, &out) == IFN_BUSY);
             assert(ifn_batch_executor_retire(e, ticket) == IFN_BUSY);
             assert(ifn_batch_executor_prefill_step(e, previous) == IFN_INVALID_ARGUMENT);
-            if (mode == 3) { /* close pending input without ever executing it */
+            if (mode == 3 || mode == 5) { /* close pending input without executing it */
+                if (mode == 5) {
+                    m.fail_op = SYNC;
+                    m.fail_nth = m.calls[SYNC] + 1;
+                    assert(ifn_batch_executor_close(&e) == IFN_GPU_ERROR && e);
+                    m.fail_op = -1;
+                }
                 assert(ifn_batch_executor_close(&e) == IFN_OK);
                 ifn_batch_test_release(s);
                 continue;
@@ -417,9 +423,9 @@ static void ifn_batch_test_sliced(ifn_session *s, ifn_gpu_weights *w) {
             assert(ifn_batch_executor_result(e, ticket, &out) == IFN_BUSY);
             if (mode == 1)
                 ifn_batch_test_cancel_prefill = true;
-            if (mode == 2) {
-                m.fail_op = SYNC;
-                m.fail_nth = m.calls[SYNC] + 1;
+            if (mode == 2 || mode == 4) {
+                m.fail_op = mode == 2 ? SYNC : LEAVE;
+                m.fail_nth = m.calls[m.fail_op] + 1;
                 assert(ifn_batch_executor_prefill_step(e, ticket) == IFN_GPU_ERROR);
                 assert(e->poisoned && ifn_batch_executor_retire(e, ticket) == IFN_BUSY);
                 m.fail_op = -1;
