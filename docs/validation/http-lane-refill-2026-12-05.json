@@ -1,0 +1,102 @@
+{
+  "passed": true,
+  "source_revision": "af27503b2011faad842d45e2ec9b557a8e126434",
+  "scope": "M4.6 opt-in FIFO HTTP lane refill; RTX only; no native throughput promotion claim",
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+  "profile": "grouped-mma-v1",
+  "context_tokens": 32768,
+  "repetitions": 5,
+  "warmup_repetitions": 1,
+  "server_loads": 1,
+  "artifacts": {
+    "/data/scratch/ifn-http-refill-20261205/source/.build/inkleberry-serve": "13eff57a4818e89f736767812461cdd54c32415c4898d978a724aa6290a54527",
+    "/data/scratch/ifn-http-refill-20261205/source/libinkleberry_backend.so.1": "af6f9ce98715f4d04713ab378db9c3b48dc71c7a6af3adc351c2945253a7b743",
+    "/data/scratch/ifn-http-refill-20261205/source/.build/context-tokens": "6813fbc025cdaa802cd282205ef8415b6f77b99b8d80e495057b162be85c01d5",
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0/tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0/model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+    "/data/scratch/ifn-http-refill-20261205/native-verified/bundle/bin/inkleberry-serve": "13eff57a4818e89f736767812461cdd54c32415c4898d978a724aa6290a54527",
+    "/data/scratch/ifn-http-refill-20261205/native-verified/bundle/lib/libinkleberry_backend.so.1": "af6f9ce98715f4d04713ab378db9c3b48dc71c7a6af3adc351c2945253a7b743"
+  },
+  "summary_sha256": "50b75a7f8776fac5d4b10282fce43d2863054c2d14797c0cfd49f8a942c49afd",
+  "http_requests": 79,
+  "native_jobs": 78.0,
+  "expected_sampling_rejections": 1,
+  "normal_jobs": 73.0,
+  "injected_disconnect_cancellations": 5,
+  "refill_admissions": [
+    6.0,
+    9.0
+  ],
+  "tool_roundtrips": 6,
+  "long_signatures_match_solo": true,
+  "long_outputs": "copy 2561 / extraction 1537 generated tokens; strict content scorer and exact usage/signatures",
+  "short_pair_seconds": {
+    "count": 10,
+    "minimum": 0.07290178805124015,
+    "maximum": 0.07680419599637389,
+    "p50": 0.07581138797104359,
+    "p95": 0.07680419599637389,
+    "p99": 0.07680419599637389
+  },
+  "short_first_output_seconds": {
+    "count": 10,
+    "minimum": 0.03149114898405969,
+    "maximum": 0.06209991895593703,
+    "p50": 0.03193815296981484,
+    "p95": 0.06209991895593703,
+    "p99": 0.06209991895593703
+  },
+  "long_pair_median_seconds": {
+    "copy": 15.464617482968606,
+    "extraction": 11.12387613998726
+  },
+  "resources": {
+    "warm_rss_mib": 592.69921875,
+    "final_rss_mib": 595.2734375,
+    "vram_mib": 16664,
+    "descriptors": 45,
+    "threads": 8
+  },
+  "clean_exit": 0,
+  "formal": [
+    {
+      "name": "serving-refill",
+      "expected": "ok",
+      "distinct_states": 168796
+    },
+    {
+      "name": "serving-refill-buggy-drop",
+      "expected": "NoLostHandoff",
+      "distinct_states": 6081
+    },
+    {
+      "name": "serving-refill-buggy-visit",
+      "expected": "NoStaleInput",
+      "distinct_states": 133
+    },
+    {
+      "name": "serving-refill-witness",
+      "expected": "NoServingRefillWitness",
+      "distinct_states": 6081
+    },
+    {
+      "name": "serving-refill-close",
+      "expected": "NoServingCloseWitness",
+      "distinct_states": 40421
+    }
+  ],
+  "sanitizers": [
+    "Linux ASan/UBSan",
+    "Linux TSan"
+  ],
+  "not_run": [
+    "GB10 refill qualification",
+    "Ampere refill qualification",
+    "multi-hour HTTP refill endurance"
+  ],
+  "limitations": [
+    "Sequential prefill can pause active peers",
+    "No chunked prefill, adaptive fairness, batched HTTP speculation or profile mixing"
+  ],
+  "corrections": "GCC notification harness type interception and exact namespace seam were fixed; Prometheus counter-family declaration was corrected and socket-tested. One final-run command had a mistyped revision and was rejected before model load; corrected invocation passed."
+}

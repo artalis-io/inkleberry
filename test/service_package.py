@@ -50,6 +50,9 @@ class Service(unittest.TestCase):
     def test_throughput_policy_is_explicit_and_compatible(self):
         self.assertEqual(self.check(INKLEBERRY_SERVE_POLICY='throughput').returncode,0)
         self.assertEqual(self.check(INKLEBERRY_SERVE_POLICY='latency').returncode,0)
+        self.assertEqual(self.check(INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_REFILL='1').returncode,0)
+        for value in ('1','2','yes'):
+            self.assertNotEqual(self.check(INKLEBERRY_SERVE_REFILL=value).returncode,0)
         for values in [dict(INKLEBERRY_SERVE_POLICY='auto'),dict(INKLEBERRY_SERVE_COHORT_WAIT_MS='101'),
                        dict(INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_PROFILE='fixed',INKLEBERRY_MTP_SHA256='2'*64),
                        dict(INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_PREFIX_CACHE='1',INKLEBERRY_SERVE_HOST_BUDGET_MIB='2048')]:

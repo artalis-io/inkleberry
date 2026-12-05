@@ -219,6 +219,7 @@ static void ifn_http_metrics_reply(ifn_http_server *s, ifn_transport_id id) {
     } gauges[] = {{"ifn_http_retained_responses", responses},
                   {"ifn_serving_ready", m.ready},
                   {"ifn_serving_prefix_cache_enabled", m.prefix_cache_enabled},
+                  {"ifn_serving_refill_enabled", m.refill_enabled},
                   {"ifn_serving_throughput_enabled",
                    s->config.serving.policy == IFN_SERVING_THROUGHPUT},
                   {"ifn_serving_active_jobs", m.active},
@@ -249,6 +250,12 @@ static void ifn_http_metrics_reply(ifn_http_server *s, ifn_transport_id id) {
         if (!ifn_http_metric_text(text, sizeof text, &used, "# TYPE %s counter\n%s %" PRIu64 "\n",
                                   counters[i].name, counters[i].name, counters[i].value))
             goto failed;
+    if (!ifn_http_metric_text(text, sizeof text, &used,
+                              "# TYPE ifn_serving_refill_admissions_total counter\n"
+                              "ifn_serving_refill_admissions_total{slot=\"0\"} %" PRIu64 "\n"
+                              "ifn_serving_refill_admissions_total{slot=\"1\"} %" PRIu64 "\n",
+                              m.refill_admissions[0], m.refill_admissions[1]))
+        goto failed;
     static const char *const outcomes[] = {"ok",       "cancelled", "deadline",     "backpressure",
                                            "shutdown", "provider",  "notification", "rejected"};
     _Static_assert(sizeof outcomes / sizeof *outcomes == IFN_SERVING_REASON_REJECTED + 1,

@@ -18,10 +18,21 @@ static bool ifn_notify_exchange(atomic_bool *object, bool value, memory_order or
     return previous;
 }
 
+/* GCC defines atomic_exchange through atomic_exchange_explicit, whereas Clang
+ * uses a builtin. Preserve non-pending unsigned handoffs without bool narrowing. */
+static unsigned ifn_notify_uint_exchange(atomic_uint *object, unsigned value, memory_order order) {
+    return atomic_exchange_explicit(object, value, order);
+}
+
 #undef atomic_exchange_explicit
-#define atomic_exchange_explicit(object, value, order) ifn_notify_exchange(object, value, order)
+#define IFN_NOTIFY_EXCHANGE(object, value, order)                                                  \
+    _Generic((object),                                                                             \
+        atomic_bool *: ifn_notify_exchange,                                                        \
+        atomic_uint *: ifn_notify_uint_exchange)(object, value, order)
+#define atomic_exchange_explicit IFN_NOTIFY_EXCHANGE
 #include "../src/serving/core.c"
 #undef atomic_exchange_explicit
+#undef IFN_NOTIFY_EXCHANGE
 #define IFN_NOTIFY_CHECK(x)                                                                        \
     do {                                                                                           \
         if (!(x)) {                                                                                \

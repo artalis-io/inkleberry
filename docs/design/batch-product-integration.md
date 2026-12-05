@@ -148,3 +148,12 @@ table ID 6 without changing old ABI tables. Accepted failures retain requests;
 retirement checks the current public generation before releasing native borrows.
 Provider and native capability are now available; HTTP scheduling remains fixed
 membership until its separate integration. Sequential prefill still pauses peers.
+
+## M4.6 HTTP scheduler refill
+
+[Opt-in lane refill](http-lane-refill.md) transfers FIFO requests through two bounded
+atomic handoffs into retired provider slots while peers continue. The serialized
+loop retains queue/admission ownership; the worker retains all provider execution
+and safe retirement. Default fixed throughput and singleton latency stay unchanged.
+Sequential prefill can pause peers; chunking, fairness and batched HTTP speculation
+remain separate milestones.

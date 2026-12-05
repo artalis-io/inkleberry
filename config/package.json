@@ -1517,7 +1517,19 @@
     "docs/validation/provider-lifecycle-2026-12-05.json",
     "formal/retirement/serving-cohort-buggy-dispatch.cfg",
     "formal/retirement/serving-cohort-buggy-reuse.cfg",
-    "formal/retirement/serving-cohort-lease.cfg"
+    "formal/retirement/serving-cohort-lease.cfg",
+    "docs/design/http-lane-refill.md",
+    "formal/retirement/ServingRefill.tla",
+    "formal/retirement/serving-refill-buggy-drop.cfg",
+    "formal/retirement/serving-refill-buggy-visit.cfg",
+    "formal/retirement/serving-refill-close.cfg",
+    "formal/retirement/serving-refill-source-map.json",
+    "formal/retirement/serving-refill-witness.cfg",
+    "formal/retirement/serving-refill.cfg",
+    "test/serving_refill.c",
+    "test/serving_refill_http.py",
+    "docs/validation/http-lane-refill-2026-12-05.md",
+    "docs/validation/http-lane-refill-2026-12-05.json"
   ],
   "public_headers": [
     "include/ifn.h",

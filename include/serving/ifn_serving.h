@@ -68,9 +68,12 @@ typedef struct {
     /* Process policy is fixed before admission. Throughput requires the optional
      * explicit grouped-mma-v1 provider. It never falls back to singleton maths.
      * Wait for a second FIFO request at most this long (0..100ms); no wait in
-     * latency mode. Physical retirement remains a cohort barrier. */
+     * latency mode. Each member retires independently of the shared owner. */
     uint32_t policy;
     uint64_t cohort_wait_ns;
+    /* Opt-in throughput refill through optional provider ID6. Sequential prefill
+     * pauses peers; queue selection remains on the serialized caller loop. */
+    uint32_t refill;
 } ifn_serving_config;
 
 typedef struct {
@@ -122,7 +125,8 @@ typedef struct {
     uint64_t input_tokens, generated_tokens, decode_tokens, decode_ns;
     ifn_serving_histogram queue_wait, first_output, run;
     uint64_t prefix_reused_tokens, prefix_reuse_requests;
-    uint32_t prefix_cache_enabled;
+    uint32_t prefix_cache_enabled, refill_enabled;
+    uint64_t refill_admissions[2]; /* successful ID6 admissions, fixed-cardinality slots */
 } ifn_serving_metrics;
 
 /* Bucket upper bound; UINT64_MAX is +Inf. Invalid index also returns +Inf. */
@@ -162,9 +166,10 @@ int ifn_serving_ack(ifn_serving *);
 ifn_serving_status ifn_serving_worker_bind(ifn_serving *, const ifn_infer_api_v1 *,
                                            ifn_infer_model *, ifn_infer_session *);
 /* OK reports completed lifecycle work; inspect each job result for success.
- * Throughput drives a fixed cohort through the public incremental lifecycle.
+ * Throughput drives a cohort through the public incremental lifecycle.
  * Individual members can complete/retire while the sole worker advances peers.
- * No new cohort is dispatched until shared provider cleanup succeeds. */
+ * Opt-in refill accepts loop-dispatched jobs at synchronized provider boundaries.
+ * A new shared owner waits until previous provider cleanup succeeds. */
 ifn_serving_status ifn_serving_worker_step(ifn_serving *);
 /* Failed close retains slot/handle; another step retries close only. Poisoned
  * workers never dispatch new jobs. Caller supplies bounded recovery/supervision. */

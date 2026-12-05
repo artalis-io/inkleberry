@@ -210,14 +210,16 @@ def cohort_proofs(args):
     jar=Path(os.environ['IFN_TLA_JAR']).resolve()
     if hashlib.sha256(jar.read_bytes()).hexdigest()!=pins['tlc']['sha256']:
         raise ValueError('Wrong pinned TLC artifact')
-    prefix = 'provider-refill' if args.provider_refill else 'refill' if args.refill else 'provider-lanes' if args.provider_lanes else 'lanes' if args.lanes else 'serving-cohort' if args.serving else 'provider' if args.provider else 'cohort'
-    model = 'ProviderRefill.tla' if args.provider_refill else 'LaneRefill.tla' if args.refill else 'ProviderLanes.tla' if args.provider_lanes else 'LaneRetirement.tla' if args.lanes else 'ServingCohort.tla' if args.serving else 'ProviderCohort.tla' if args.provider else 'Cohort.tla'
+    prefix = 'serving-refill' if args.serving_refill else 'provider-refill' if args.provider_refill else 'refill' if args.refill else 'provider-lanes' if args.provider_lanes else 'lanes' if args.lanes else 'serving-cohort' if args.serving else 'provider' if args.provider else 'cohort'
+    model = 'ServingRefill.tla' if args.serving_refill else 'ProviderRefill.tla' if args.provider_refill else 'LaneRefill.tla' if args.refill else 'ProviderLanes.tla' if args.provider_lanes else 'LaneRetirement.tla' if args.lanes else 'ServingCohort.tla' if args.serving else 'ProviderCohort.tla' if args.provider else 'Cohort.tla'
     mapping=json.loads((MODEL/(prefix+'-source-map.json')).read_text())
     for file,wanted in mapping['files'].items():
         if hashlib.sha256((ROOT/file).read_bytes()).hexdigest()!=wanted:
             raise ValueError('Review cohort source/model mapping: '+file)
     output=Path(args.output).resolve();output.mkdir(parents=True,exist_ok=False)
-    if args.provider_refill:
+    if args.serving_refill:
+        cases=[('serving-refill',None),('serving-refill-buggy-drop','NoLostHandoff'),('serving-refill-buggy-visit','NoStaleInput'),('serving-refill-witness','NoServingRefillWitness'),('serving-refill-close','NoServingCloseWitness')]
+    elif args.provider_refill:
         cases=[('provider-refill',None),('provider-refill-buggy-detach','NativeBorrowsRetained'),('provider-refill-buggy-ticket','StalePublicRejected'),('provider-refill-witness','NoPublicRefillWitness'),('provider-refill-accepted-failure','NoAcceptedFailureWitness'),('provider-refill-recovery','NoProviderRefillRecoveryWitness')]
     elif args.refill:
         lane_guards(args)
@@ -234,6 +236,7 @@ def cohort_proofs(args):
     else:
         cases=[('cohort',None),('cohort-buggy','NoEarlyFree'),('cohort-witness','NoFailureRecoveryWitness')]
     inputs={model,'Cohort.tla','RetireData.tla',prefix+'-source-map.json',*(name+'.cfg' for name,_ in cases)}
+    if args.serving_refill: inputs.update({'ProviderRefill.tla','LaneRefill.tla','LaneRetirement.tla'})
     if args.provider_refill: inputs.update({'LaneRefill.tla','LaneRetirement.tla','ProviderRefill.lean','ProviderRefillGuards.lean'})
     if args.serving: inputs.update({'ProviderLanes.tla','LaneRetirement.tla'})
     if args.lanes or args.refill: inputs.update({'LaneGuards.lean','LaneRetirement.lean'})
@@ -267,6 +270,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--driver', type=Path)
     parser.add_argument('--provider-lanes',action='store_true',help='Incremental provider attachment refinement (TLC only)')
+    parser.add_argument('--serving-refill', action='store_true', help='HTTP FIFO handoff, input reuse and closed-owner refinement (TLC only)')
     parser.add_argument('--provider-refill', action='store_true', help='Provider generation-scoped refill and retained admission failures')
     parser.add_argument('--refill', action='store_true', help='Native partial-cohort lane admission')
     parser.add_argument('--lanes', action='store_true', help='M4 incremental lane retirement and generation reuse')
@@ -277,7 +281,7 @@ def main():
     parser.add_argument('--proofs', action='store_true')
     parser.add_argument('--output', default=os.environ.get('IFN_FORMAL_OUTPUT', '.build/formal-retirement-proof'))
     args = parser.parse_args()
-    if args.cohort or args.provider or args.serving or args.lanes or args.provider_lanes or args.refill or args.provider_refill:
+    if args.cohort or args.provider or args.serving or args.lanes or args.provider_lanes or args.refill or args.provider_refill or args.serving_refill:
         cohort_proofs(args)
         return
     if not args.driver:

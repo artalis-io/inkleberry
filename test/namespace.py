@@ -55,7 +55,7 @@ for directory in ['src', 'cuda', 'include', 'cli', 'examples', 'test', 'fuzz']:
                 assert binding.strip() == ('IFN_RING_LOAD' if name == 'atomic_load_explicit' else 'IFN_RING_STORE'), (path, binding)
                 continue
             if path == root/'test/formal_notify.c' and name == 'atomic_exchange_explicit':
-                assert binding.strip() == '(object, value, order) ifn_notify_exchange(object, value, order)', (path, binding)
+                assert binding.strip() == 'IFN_NOTIFY_EXCHANGE', (path, binding)
                 continue
             if path == root/'test/formal_cancel.c' and name == 'atomic_compare_exchange_weak_explicit':
                 assert binding.strip() == 'ifn_test_cas', (path, name, binding)

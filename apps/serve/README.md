@@ -19,3 +19,9 @@ cache. `latency` preserves existing singleton profiles. See
 Throughput requires the optional provider incremental lifecycle. A finished HTTP
 member completes and retires before peers; newly admitted requests remain queued
 until the fixed cohort's shared owner closes. Singleton latency serving is unchanged.
+
+Opt-in `INKLEBERRY_SERVE_REFILL=1` allows FIFO queued work to enter a retired
+physical lane while a peer keeps decoding. It requires throughput policy and the
+provider refill extension; the default is `0`. Prefill is sequential and can pause
+a peer. Request arithmetic remains `grouped-mma-v1`; no model, quantization or
+kernel policy changes with lane membership. See the [refill contract](../../docs/design/http-lane-refill.md).
