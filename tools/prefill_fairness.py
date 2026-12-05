@@ -8,7 +8,7 @@ from pathlib import Path
 import threading
 import time
 from qualify_long_tools import decode_response
-from qualify_mixed_http import count_request, response_identity
+from qualify_mixed_http import count_request, response_identity, check_resources
 from run_mma_long import CASES, score
 from qualify_http import PREFIX, summary
 
@@ -78,7 +78,7 @@ def incoming(counter, model, target, path):
     return best
 
 
-def run(client, counter, model, output, repetitions, snapshot):
+def run(client, counter, model, output, repetitions, snapshot, sample):
     output = Path(output)
     output.mkdir()
     prompt = next(prompt for name, prompt in CASES if name == 'copy')
@@ -97,6 +97,8 @@ def run(client, counter, model, output, repetitions, snapshot):
             raise ValueError('Incoming task/usage failed before timing')
         prepared.append((target, actual, body, solo['signature']))
     client.idle()
+    warm_base = sample()  # every measured prompt geometry has run once
+    resource_samples = [warm_base]
     records, controls = [], []
     # Interleave a solo anchor on both sides of each measured panel. Cold panel
     # is retained but excluded from measured summaries; no cache resets/hits.
@@ -129,6 +131,9 @@ def run(client, counter, model, output, repetitions, snapshot):
                 pre_admission_gaps=gaps([t for t in original['times'] if t <= entered], original['first'], entered),
                 active_after_newcomer=active['ifn_serving_active_jobs']))
             client.idle()
+            observed = sample()
+            check_resources(observed, warm_base)
+            resource_samples.append(observed)
     control = exchange(client, anchor, output/'control-final.sse')
     if control['signature'] != anchor_solo['signature']:
         raise ValueError('Final control changed')
@@ -137,6 +142,7 @@ def run(client, counter, model, output, repetitions, snapshot):
     report = dict(passed=True, timestamp_unit='monotonic seconds',
         interval_kind='visible SSE content-frame gaps, not per-token inter-token latency',
         repetitions=repetitions, warmup_repetitions=1, records=records, controls=controls,
+        resource_samples=resource_samples,
         summary={str(target):dict(
             admission_max_gap_seconds=summary([r['admission_gaps']['maximum'] for r in records
                 if not r['warmup'] and r['target_prompt_tokens'] == target]),

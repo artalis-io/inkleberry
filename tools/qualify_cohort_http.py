@@ -118,6 +118,11 @@ def campaign(a):
                     if peer.result(timeout=120)['signature']!=long_baselines[name]['signature']:
                         raise ValueError('Slot1 peer diverged')
                 check_idle(client.idle())
+            if a.prefill_fairness:
+                from prefill_fairness import run as fairness
+                report['before_fairness_warmup']=resource_sample(process.pid,a.gpu)
+                report['prefill_fairness']=fairness(client,a.counter,a.model,a.output/'prefill-fairness',a.repetitions,client.snapshot,
+                                                   lambda:resource_sample(process.pid,a.gpu))
             client.idle();base=resource_sample(process.pid,a.gpu);report['samples'].append(base)
             for repetition in range(a.repetitions+1):
                 barrier=threading.Barrier(3)
@@ -185,9 +190,6 @@ def campaign(a):
                 for slot in (0,1):
                     if metrics[f'ifn_serving_refill_admissions_total{{slot="{slot}"}}']<a.repetitions:
                         raise ValueError('Both physical slots were not refilled repeatedly')
-            if a.prefill_fairness:
-                from prefill_fairness import run as fairness
-                report['prefill_fairness']=fairness(client,a.counter,a.model,a.output/'prefill-fairness',a.repetitions,client.snapshot)
             report['long_pairs']=report_long
             report['tool_roundtrips']=[]
             if a.tools:
