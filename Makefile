@@ -131,8 +131,9 @@ sanitize:
 	$(MAKE) CC='$(SAN_CC)' CXX='$(SAN_CXX)' CFLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all' LDFLAGS='-fsanitize=address,undefined' check
 thread-sanitize:
 	$(MAKE) clean
-	$(MAKE) CC='$(SAN_CC)' CXX='$(SAN_CXX)' CFLAGS='-O1 -g -fsanitize=thread' LDFLAGS='-fsanitize=thread' $(BUILD_DIR)/infer-test$(EXE) $(BUILD_DIR)/concurrency$(EXE) $(BUILD_DIR)/tokenizer-test$(EXE) $(BUILD_DIR)/tokenizer-fixture.json $(BUILD_DIR)/weights-test$(EXE) $(BUILD_DIR)/inkling-test$(EXE) $(BUILD_DIR)/engine-test$(EXE) $(BUILD_DIR)/sampling-test$(EXE) $(BUILD_DIR)/lookup-test$(EXE) $(BUILD_DIR)/chat-test$(EXE) $(BUILD_DIR)/chat-fixture.json $(CLI)
+	$(MAKE) CC='$(SAN_CC)' CXX='$(SAN_CXX)' CFLAGS='-O1 -g -fsanitize=thread' LDFLAGS='-fsanitize=thread' $(BUILD_DIR)/infer-batch-test$(EXE) $(BUILD_DIR)/infer-test$(EXE) $(BUILD_DIR)/concurrency$(EXE) $(BUILD_DIR)/tokenizer-test$(EXE) $(BUILD_DIR)/tokenizer-fixture.json $(BUILD_DIR)/weights-test$(EXE) $(BUILD_DIR)/inkling-test$(EXE) $(BUILD_DIR)/engine-test$(EXE) $(BUILD_DIR)/sampling-test$(EXE) $(BUILD_DIR)/lookup-test$(EXE) $(BUILD_DIR)/chat-test$(EXE) $(BUILD_DIR)/chat-fixture.json $(CLI)
 	$(BUILD_DIR)/infer-test$(EXE) $(BUILD_DIR)/chat-fixture.json
+	$(BUILD_DIR)/infer-batch-test$(EXE) $(BUILD_DIR)/chat-fixture.json
 	$(BUILD_DIR)/concurrency$(EXE)
 	$(BUILD_DIR)/tokenizer-test$(EXE) $(BUILD_DIR)/tokenizer-fixture.json
 	$(PYTHON) test/inkling_cases.py $(BUILD_DIR)/inkling-test$(EXE) ./$(CLI) $(BUILD_DIR)/weights-test$(EXE) $(BUILD_DIR)/infer-test$(EXE) $(BUILD_DIR)/chat-fixture.json
