@@ -195,7 +195,8 @@ default latency serving still runs one generation at a time.
 behind the private executor. The optional
 [provider refill table](docs/validation/provider-lane-refill-2026-12-05.md) now
 exposes it with generation-scoped ownership. HTTP scheduler refill is explicit
-(`INKLEBERRY_SERVE_REFILL=1`); fixed membership remains the default.
+(`INKLEBERRY_SERVE_REFILL=1`); [RTX HTTP qualification](docs/validation/http-lane-refill-2026-12-05.md)
+covers live-peer admission, long outputs and recovery. Fixed membership remains the default.
 
 ## Measured performance
 

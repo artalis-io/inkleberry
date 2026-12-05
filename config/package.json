@@ -1527,7 +1527,9 @@
     "formal/retirement/serving-refill-witness.cfg",
     "formal/retirement/serving-refill.cfg",
     "test/serving_refill.c",
-    "test/serving_refill_http.py"
+    "test/serving_refill_http.py",
+    "docs/validation/http-lane-refill-2026-12-05.md",
+    "docs/validation/http-lane-refill-2026-12-05.json"
   ],
   "public_headers": [
     "include/ifn.h",

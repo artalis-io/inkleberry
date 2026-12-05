@@ -85,7 +85,7 @@ NoLostHandoff == arrived \subseteq queued \cup claimed \cup {handoff[i]-2: i \in
 NoStaleInput == ~staleVisit
 NoLiveInputFree == \A i \in Lanes: i \notin released => job[i] \notin freed
 NativeInputRetained == \A i \in Lanes: Current(i) \in attached => i \notin released
-NoServingRefillWitness == ~(refillCount > 0 /\ 3 \in claimed /\ 1 \in freed
-                            /\ 1 \in occupied /\ 1 \notin terminal)
+NoServingRefillWitness == ~(refillCount > 0 /\ ticket[3] = Current(0) /\ 1 \in freed
+                            /\ 0 \in occupied /\ 1 \in occupied /\ 1 \notin terminal)
 NoServingCloseWitness == ~(~owner /\ 3 \in done /\ 1 \in freed)
 =======================================================================
