@@ -9,16 +9,21 @@ from batch_widths import isolation_fixture
 from qualify_batch_spec import assess
 
 
-def fixture(learned=False):
-    baseline=isolation_fixture(2)
+def fixture(learned=False,long_output=False):
+    if long_output:
+        from mma_long import fixture as long_fixture
+        baseline=long_fixture(2)
+    else:baseline=isolation_fixture(2)
+    cases=[[0,1],[2,3]] if long_output else [[0,1],[2,3],[4,5],[6,0]]
+    cancel_at=1024 if long_output else 4
     expected=[r['tokens'][r['solo_lane']] for r in baseline if r.get('kind')=='profile_trial' and r['capture']]
     rows=[]
-    for p,cases in enumerate([[0,1],[2,3],[4,5],[6,0]]):
+    for p,cases in enumerate(cases):
         rows.append(dict(kind='workload',pair=p,cases=cases,physical_width=2))
         schedule=[(1,0,0,-1,True)]+[(2,policy,order,cancel,False)
             for order in range(2) for policy in range(5 if learned else 4) for cancel in (-1,0,1)]
         for temporal,policy,order,cancel,capture in schedule:
-            tokens=[t[:4] if i==cancel else t[:] for i,t in enumerate(expected[p*2:p*2+2])]
+            tokens=[t[:cancel_at] if i==cancel else t[:] for i,t in enumerate(expected[p*2:p*2+2])]
             emitted=sum(map(len,tokens))-2
             steps=max(map(len,tokens))-1
             offered=0 if temporal==1 else emitted
@@ -57,6 +62,20 @@ class SpecFrontier(unittest.TestCase):
         next(r for r in rows if r.get('proposal')==4)['draft_checks']=0
         with self.assertRaises(ValueError):
             assess(rows,{'exit_code':0,'source_unchanged':True},baseline,{'exit_code':0},True)
+
+    def test_long_outputs_late_cancellation_and_draft_checks(self):
+        rows,baseline=fixture(True,True)
+        report=assess(rows,{'exit_code':0,'source_unchanged':True},baseline,{'exit_code':0},True,True)
+        self.assertEqual(report['native_trials'],62)
+        self.assertTrue(report['long_output'])
+        for change in ('late-token','cancel','draft'):
+            broken=copy.deepcopy(rows)
+            row=next(r for r in broken if r.get('proposal')==4 and r.get('cancel_lane')==0)
+            if change=='late-token':row['tokens'][1][1500]+=1
+            elif change=='cancel':row['tokens'][0]=row['tokens'][0][:4];row['counts'][0]=4
+            else:row['draft_checks']=0
+            with self.subTest(change=change),self.assertRaises(ValueError):
+                assess(broken,{'exit_code':0,'source_unchanged':True},baseline,{'exit_code':0},True,True)
 
     def test_missing_schedule_and_process_failure_fail(self):
         for run in ({'exit_code':1,'source_unchanged':True},{'exit_code':0,'source_unchanged':False}):

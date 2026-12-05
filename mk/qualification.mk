@@ -600,3 +600,10 @@ $(BUILD_DIR)/batch-mtp-state$(EXE): test/batch_mtp_state.c test/batch_mtp_state.
 batch-mtp-state-check: $(BUILD_DIR)/batch-mtp-state$(EXE)
 	$(BUILD_DIR)/batch-mtp-state$(EXE)
 check: batch-mtp-state-check
+
+# Frozen long-output corpus; same private speculative executor and kernel mathematics.
+$(BUILD_DIR)/batch-spec-long.o: test/batch2_native.c test/batch_spec.h test/batch_spec_policy.h test/batch_mtp_state.h test/batch2_tasks.h test/batch2_activation.h test/moe_grouped.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -DIFN_BATCH_LANES=2 -DIFN_BATCH_QUEUE -DIFN_BATCH_MOE -DIFN_BATCH_SPEC -DIFN_BATCH_MTP -DIFN_BATCH_LONG -DIFN_BATCH2_TASKS,$<,$@)
+$(BUILD_DIR)/batch-spec-long$(EXE): $(BUILD_DIR)/batch-spec-long.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+check: $(BUILD_DIR)/batch-spec-long.o

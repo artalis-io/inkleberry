@@ -4,10 +4,12 @@
 from qualify_batch2 import require,analyze_mma_profile
 
 
-def assess(records,run,baseline,baseline_run,learned=False):
+def assess(records,run,baseline,baseline_run,learned=False,long_output=False):
     require(run.get('exit_code')==0 and type(run.get('exit_code'))is int and
             run.get('source_unchanged')is True,'failed native process or changed source')
-    analyze_mma_profile(baseline,baseline_run,queue_width=2)
+    analyze_mma_profile(baseline,baseline_run,**({"long_width":2} if long_output else {"queue_width":2}))
+    cases=[[0,1],[2,3]] if long_output else [[0,1],[2,3],[4,5],[6,0]]
+    cancel_at=1024 if long_output else 4
     expected=[]
     for r in baseline:
         if r.get('kind')=='profile_trial' and r.get('capture')is True:
@@ -15,14 +17,14 @@ def assess(records,run,baseline,baseline_run,learned=False):
     panels=[]
     for r in records:
         if r.get('kind')=='workload':
-            require(len(panels)<4 and r.get('pair')==len(panels) and
-                    r.get('cases')==[[0,1],[2,3],[4,5],[6,0]][len(panels)] and
+            require(len(panels)<len(cases) and r.get('pair')==len(panels) and
+                    r.get('cases')==cases[len(panels)] and
                     r.get('physical_width')==2,'wrong workload')
             panels.append([])
         else:
             require(panels and r.get('kind')=='spec_trial','unexpected frontier record')
             panels[-1].append(r)
-    require(len(panels)==4,'missing workloads')
+    require(len(panels)==len(cases),'missing workloads')
     lookups=0;learned_offered=0;learned_accepted=0
     policies=5 if learned else 4
     for p,trials in enumerate(panels):
@@ -37,7 +39,7 @@ def assess(records,run,baseline,baseline_run,learned=False):
                     r.get('capture')is capture and r.get('pair')==p and r.get('pass')is True and
                     (r.get('temporal'),r.get('proposal'),r.get('reverse'),r.get('cancel_lane'),r.get('capture'))==
                     (temporal,policy,order,cancel,capture),'wrong trial')
-            tokens=[t[:4] if i==cancel else t for i,t in enumerate(reference['tokens'])]
+            tokens=[t[:cancel_at] if i==cancel else t for i,t in enumerate(reference['tokens'])]
             require(isinstance(r.get('tokens'),list) and all(isinstance(t,list) and
                     all(type(x)is int for x in t) for t in r['tokens']) and r['tokens']==tokens and isinstance(r.get('counts'),list) and
                     all(type(n)is int for n in r['counts']) and r['counts']==list(map(len,tokens)),
@@ -58,7 +60,7 @@ def assess(records,run,baseline,baseline_run,learned=False):
             elif policy==3:lookups+=r['lookup_hits']
             if temporal==2:
                 require((r['emitted']+1)//2 <= r['offered'] <= r['emitted'], 'impossible proposal count')
-    return {'passed':True,'native_trials':4*(1+6*policies),'frozen_ar_references':8,'lookup_hits':lookups,'learned_offered':learned_offered,'learned_accepted':learned_accepted,
+    return {'passed':True,'native_trials':len(cases)*(1+6*policies),'frozen_ar_references':2*len(cases),'long_output':long_output,'lookup_hits':lookups,'learned_offered':learned_offered,'learned_accepted':learned_accepted,
             'promotion_ready':False,'scope':'B2 greedy one-proposal temporal verification only',
             'pending':([] if learned else ['Learned DSpark drafts'])+['Sampled decoding','Matched monitored performance',
                        'Long-output and reserved-context qualification','Speculative graphs and serving']}

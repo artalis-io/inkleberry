@@ -28,6 +28,16 @@ def fixture():
 
 
 class Timing(unittest.TestCase):
+    def test_long_corpus_hashes_and_missing_panel_fail_closed(self):
+        rows,frozen=fixture()
+        rows=rows[:46]
+        long_frozen={'natural_mma_tokens_sha256':{str(i):v for i,v in enumerate(frozen['natural_output_sha256'][:4])}}
+        result=analyze(rows,{'exit_code':0,'monitor_valid':True},long_frozen,True)
+        self.assertTrue(result['long_output'])
+        long_frozen['natural_mma_tokens_sha256']['3']='wrong'
+        with self.assertRaises(ValueError):analyze(rows,{'exit_code':0,'monitor_valid':True},long_frozen,True)
+        with self.assertRaises(ValueError):analyze(rows[:-1],{'exit_code':0,'monitor_valid':True},frozen,True)
+
     def test_matched_benefit_is_not_serving_promotion(self):
         rows,frozen=fixture();x=analyze(rows,{'exit_code':0,'monitor_valid':True},frozen)
         self.assertTrue(x['performance_gate_passed']);self.assertFalse(x['promotion_ready'])

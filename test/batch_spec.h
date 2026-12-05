@@ -74,7 +74,7 @@ static int ifn_spec_trial(ifn_session *s, ifn_batch2_trial *t, unsigned pair, un
     while (!failed && ifn_batch2_any_active(t)) {
         for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
             ifn_batch2_lane *lane = &t->lane[i];
-            if ((int)i == cancel && lane->count >= 4 && lane->active) {
+            if ((int)i == cancel && lane->count >= IFN_BATCH2_CANCEL_AT && lane->active) {
                 if (ifn_batch2_cohort_clear(s, &t->cohort, t->cohort_arena, t->row_map[i])) {
                     failed = 1;
                     break;
@@ -195,6 +195,8 @@ static int ifn_spec_trial(ifn_session *s, ifn_batch2_trial *t, unsigned pair, un
             if (!lane->active)
                 continue;
             size_t remaining = IFN_BATCH2_OUTPUT - lane->count;
+            if ((int)i == cancel && remaining > IFN_BATCH2_CANCEL_AT - lane->count)
+                remaining = IFN_BATCH2_CANCEL_AT - lane->count;
             if ((int)i == cancel && remaining > 4 - lane->count)
                 remaining = 4 - lane->count;
             ifn_spec_result result;
@@ -241,8 +243,8 @@ static int ifn_spec_trial(ifn_session *s, ifn_batch2_trial *t, unsigned pair, un
             memcpy(lane->expected, lane->output, lane->count * 4);
         } else {
             size_t expected = lane->expected_count;
-            if ((int)i == cancel && expected > 4)
-                expected = 4;
+            if ((int)i == cancel && expected > IFN_BATCH2_CANCEL_AT)
+                expected = IFN_BATCH2_CANCEL_AT;
             failed |= lane->count != expected;
         }
     }

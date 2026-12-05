@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 import time
 from run_batch2 import digest,gpu_admission
-from run_grouped_moe import read_baseline
+from run_grouped_moe import read_baseline,execution_env
 from qualify_batch_spec import assess
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -19,16 +19,20 @@ def main():
     p.add_argument('--baseline',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
     p.add_argument('--resident-pids',type=int,nargs='*',default=[])
     p.add_argument('--learned',action='store_true',help='Include isolated DSpark proposals and AR-prefix proposal checks')
-    a=p.parse_args();out=a.out.resolve();out.mkdir(parents=True,exist_ok=False)
-    baseline,prior=read_baseline(a.baseline.resolve(),2)
-    frozen=json.loads((ROOT/'docs/validation/mma-scaling-2026-12-03.json').read_text())['widths']['2']
-    if digest(a.baseline/'run.jsonl')!=frozen['isolation']['receipt']['raw_sha256']:
+    p.add_argument('--long-output',action='store_true',help='Use the frozen 8192-budget corpus and late cancellation')
+    a=p.parse_args()
+    if a.long_output and not a.learned:p.error('--long-output requires --learned')
+    out=a.out.resolve();out.mkdir(parents=True,exist_ok=False)
+    baseline,prior=read_baseline(a.baseline.resolve(),2,a.long_output)
+    frozen=json.loads((ROOT/('docs/validation/mma-long-output-2026-12-03.json' if a.long_output else 'docs/validation/mma-scaling-2026-12-03.json')).read_text())['widths']['2']
+    expected_raw=frozen['run_report']['raw_sha256'] if a.long_output else frozen['isolation']['receipt']['raw_sha256']
+    if digest(a.baseline/'run.jsonl')!=expected_raw:
         raise ValueError('baseline is not the frozen short MMA reference')
-    target='.build/batch-spec-mtp' if a.learned else '.build/batch-spec'
+    target='.build/batch-spec-long' if a.long_output else '.build/batch-spec-mtp' if a.learned else '.build/batch-spec'
     with (out/'build.log').open('x') as log:
         subprocess.run(['make','-j8','CUDA_ARCH=120a',target],cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,check=True)
     files=['test/batch2_native.c','test/batch2_activation.h','test/batch2_state.h','test/moe_grouped.h',
-           'test/batch_spec.h','test/batch_spec_policy.h','src/engine/engine_forward_phases.h',
+           'test/batch_spec.h','test/batch2_tasks.h','test/batch_spec_policy.h','src/engine/engine_forward_phases.h',
            'cuda/kernels_dspark.cu','cuda/kernels_gemv.cu','cuda/kernels_inkling.cu',
            'tools/run_batch_spec.py','tools/qualify_batch_spec.py']
     manifest={'binary_sha256':digest(ROOT/target),'source_sha256':{f:digest(ROOT/f) for f in files},
@@ -36,6 +40,11 @@ def main():
               'tokenizer_sha256':digest(a.model/'tokenizer.json'),'gpu_uuid':a.gpu,
               'scope':'Greedy B2 one-proposal correctness; oracle proposals are not performance evidence'}
     manifest['learned']=a.learned
+    manifest['long_output']=a.long_output
+    if a.long_output:
+        names=('json','copy','code','extraction')
+        manifest['prompt_sha256']={name:digest(a.baseline/'prompts'/f'{i}.txt') for i,name in enumerate(names)}
+        if manifest['prompt_sha256']!=frozen['manifest']['prompt_sha256']:raise ValueError('long prompts changed')
     if a.learned:
         manifest['mtp_sha256']=digest(a.model/'mtp.safetensors')
         manifest['source_sha256']['test/batch_mtp_state.h']=digest(ROOT/'test/batch_mtp_state.h')
@@ -51,14 +60,14 @@ def main():
         started=time.monotonic()
         with (out/'run.jsonl').open('x') as stdout,(out/'run.stderr').open('x') as stderr:
             result=subprocess.run([str(ROOT/target),str(a.model.resolve()),'--spec-frontier'],cwd=ROOT,
-                                  env=dict(os.environ,CUDA_VISIBLE_DEVICES=a.gpu),stdout=stdout,stderr=stderr)
+                                  env=execution_env(a.gpu,a.baseline.resolve(),out,a.long_output),stdout=stdout,stderr=stderr)
         run={'exit_code':result.returncode,'seconds':time.monotonic()-started,
              'source_unchanged':manifest['binary_sha256']==digest(ROOT/target) and
                 all(digest(ROOT/f)==v for f,v in manifest['source_sha256'].items()),
              'raw_sha256':digest(out/'run.jsonl')}
         (out/'run-report.json').write_text(json.dumps(run,indent=2)+'\n')
     records=[json.loads(s) for s in (out/'run.jsonl').read_text().splitlines() if s.startswith('{')]
-    summary=assess(records,run,baseline,prior,a.learned)
+    summary=assess(records,run,baseline,prior,a.learned,a.long_output)
     (out/'summary.json').write_text(json.dumps(summary,indent=2)+'\n');print(json.dumps(summary))
 
 
