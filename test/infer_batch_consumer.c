@@ -20,6 +20,11 @@ IFN_BATCH_ASSERT(sizeof(ifn_infer_batch_api_v1) == 80, "batch table ABI");
 
 IFN_BATCH_ASSERT(sizeof(ifn_infer_batch_lifecycle_api_v1) == 40, "batch lifecycle table ABI");
 
+IFN_BATCH_ASSERT(sizeof(ifn_infer_batch_ticket_v1) == 16, "batch ticket ABI");
+IFN_BATCH_ASSERT(offsetof(ifn_infer_batch_ticket_v1, slot) == 8, "batch ticket slot ABI");
+IFN_BATCH_ASSERT(offsetof(ifn_infer_batch_ticket_v1, reserved) == 12, "batch ticket reserved ABI");
+IFN_BATCH_ASSERT(sizeof(ifn_infer_batch_refill_api_v1) == 48, "batch refill table ABI");
+
 typedef struct {
     unsigned count, cancel_at;
 } ifn_batch_public_observer;
@@ -76,6 +81,43 @@ static int ifn_batch_public_incremental(const ifn_infer_api_v1 *api,
     return remaining || !early ? 34 : 0;
 }
 
+static int ifn_batch_public_refill(const ifn_infer_api_v1 *api,
+                                   const ifn_infer_batch_lifecycle_api_v1 *life,
+                                   const ifn_infer_batch_refill_api_v1 *refill,
+                                   ifn_infer_batch *child, ifn_infer_request **requests,
+                                   const ifn_infer_batch_member_v1 *replacement) {
+    ifn_infer_batch_ticket_v1 tickets[2];
+    if (refill->begin(child, tickets, 2, NULL) ||
+        life->step(child, NULL) != IFN_INFER_INVALID_STATE || refill->step(child, NULL))
+        return 40;
+    ifn_infer_batch_ticket_v1 old = tickets[0];
+    if (refill->retire(child, old, NULL) || api->request_close(&requests[0], NULL) ||
+        refill->admit(child, 0, replacement, &tickets[0], NULL) ||
+        tickets[0].generation != old.generation + 1 || tickets[0].slot != 0 ||
+        refill->retire(child, old, NULL) != IFN_INFER_INVALID_STATE)
+        return 41;
+    unsigned remaining = 2;
+    for (unsigned tick = 0; remaining && tick < 16; tick++) {
+        for (unsigned i = 1; i < 3; i++) {
+            if (!requests[i])
+                continue;
+            ifn_infer_result_v1 result;
+            IFN_INFER_INIT(result);
+            ifn_status rc = api->request_result(requests[i], &result, NULL);
+            if (rc == IFN_INFER_NOT_READY)
+                continue;
+            if (rc || result.status != IFN_OK || result.generated_tokens != 4 ||
+                refill->retire(child, tickets[i == 1 ? 1 : 0], NULL) ||
+                api->request_close(&requests[i], NULL))
+                return 42;
+            remaining--;
+        }
+        if (remaining && refill->step(child, NULL))
+            return 43;
+    }
+    return remaining ? 44 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 2)
         return 2;
@@ -94,6 +136,15 @@ int main(int argc, char **argv) {
     if (life->version != 1 || life->struct_size < sizeof *life || !life->begin || !life->step ||
         !life->retire)
         return 24;
+    if (api->query_extension(IFN_INFER_EXT_BATCH_REFILL_API, 1, &raw, NULL))
+        return 35;
+    const ifn_infer_batch_refill_api_v1 *refill = (const ifn_infer_batch_refill_api_v1 *)raw;
+    if (refill->struct_size < sizeof *refill || refill->version != 1 || !refill->begin ||
+        !refill->step || !refill->admit || !refill->retire)
+        return 36;
+    if (api->query_extension(IFN_INFER_EXT_BATCH_REFILL_API, 2, &raw, NULL) != IFN_UNSUPPORTED ||
+        raw)
+        return 37;
     ifn_infer_model_config_v1 mc;
     IFN_INFER_INIT(mc);
     if (api->defaults(IFN_DEFAULT_MODEL, &mc, NULL))
@@ -120,11 +171,11 @@ int main(int argc, char **argv) {
     if (batch->capabilities(session, &caps, NULL) || caps.physical_width != 2 ||
         caps.max_active_runs != 1)
         return 11;
-    for (unsigned mode = 0; mode < 2; mode++) {
-        ifn_infer_request *requests[2] = {NULL, NULL};
-        ifn_batch_public_observer observers[2] = {{0, 2}, {0, 0}};
-        ifn_infer_batch_member_v1 members[2];
-        for (unsigned i = 0; i < 2; i++) {
+    for (unsigned mode = 0; mode < 3; mode++) {
+        ifn_infer_request *requests[3] = {NULL, NULL, NULL};
+        ifn_batch_public_observer observers[3] = {{0, 2}, {0, 0}, {0, 0}};
+        ifn_infer_batch_member_v1 members[3];
+        for (unsigned i = 0; i < (mode == 2 ? 3u : 2u); i++) {
             ifn_infer_request_config_v1 c;
             IFN_INFER_INIT(c);
             if (api->defaults(IFN_DEFAULT_REQUEST, &c, NULL))
@@ -175,7 +226,11 @@ int main(int argc, char **argv) {
             return 16;
         if (batch->prepare(child, NULL))
             return 17;
-        if (mode) {
+        if (mode == 2) {
+            int rc = ifn_batch_public_refill(api, life, refill, child, requests, &members[2]);
+            if (rc)
+                return rc;
+        } else if (mode) {
             int rc = ifn_batch_public_incremental(api, life, child, requests);
             if (rc)
                 return rc;
@@ -195,7 +250,7 @@ int main(int argc, char **argv) {
         }
         if (batch->close(&child, NULL) || child)
             return 20;
-        for (unsigned i = 0; i < 2; i++)
+        for (unsigned i = 0; i < 3; i++)
             if (api->request_close(&requests[i], NULL))
                 return 21;
     }

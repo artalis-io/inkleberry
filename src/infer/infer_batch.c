@@ -14,7 +14,8 @@ struct ifn_infer_batch {
     uint64_t host_charge, native_host_charge;
     uint32_t count, state;
     ifn_batch_ticket tickets[IFN_BATCH_WIDTH];
-    bool incremental, completed[IFN_BATCH_WIDTH];
+    uint64_t generation[IFN_BATCH_WIDTH]; /* public identity, independent of native tickets */
+    bool incremental, refill, completed[IFN_BATCH_WIDTH];
 };
 
 bool ifn_infer_batch_compatible(const ifn_infer_session *s) {
@@ -63,6 +64,22 @@ static ifn_status ifn_infer_batch_defaults(ifn_infer_batch_config_v1 *out, ifn_i
     return ifn_infer_error(e, IFN_OK, 0, NULL);
 }
 
+/* Same prepared-request admission contract for fixed creation and later refill. */
+static ifn_status ifn_infer_batch_member_check(ifn_infer_session *s,
+                                               const ifn_infer_batch_member_v1 *member) {
+    ifn_infer_request *r = member->request;
+    if (!r || r->session != s || member->reserved ||
+        (!member->emit && r->config.output_kind != IFN_OUTPUT_DISCARD))
+        return IFN_INVALID_ARGUMENT;
+    if (r->batch || atomic_load_explicit(&r->phase, memory_order_acquire) != IFN_REQUEST_PREPARED ||
+        atomic_load_explicit(&r->running, memory_order_acquire))
+        return IFN_BUSY;
+    if (!r->mma || r->decode.temperature != 0 || r->decode.draft_tokens || r->decode.adaptive ||
+        r->decode.prompt_lookup || r->scope_bytes)
+        return IFN_UNSUPPORTED;
+    return IFN_OK;
+}
+
 static ifn_status ifn_infer_batch_create(ifn_infer_session *s,
                                          const ifn_infer_batch_config_v1 *config,
                                          ifn_infer_array members, ifn_infer_batch **out,
@@ -93,20 +110,12 @@ static ifn_status ifn_infer_batch_create(ifn_infer_session *s,
         rc = ifn_infer_input(p, sizeof copied[i]);
         if (rc)
             return ifn_infer_batch_return(s, rc, IFN_STAGE_VALIDATE, e);
-        ifn_infer_request *r = copied[i].request;
-        if (!r || r->session != s || copied[i].reserved ||
-            (!copied[i].emit && r->config.output_kind != IFN_OUTPUT_DISCARD))
-            return ifn_infer_batch_return(s, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, e);
+        rc = ifn_infer_batch_member_check(s, &copied[i]);
+        if (rc)
+            return ifn_infer_batch_return(s, rc, IFN_STAGE_VALIDATE, e);
         for (size_t j = 0; j < i; j++)
-            if (copied[j].request == r)
+            if (copied[j].request == copied[i].request)
                 return ifn_infer_batch_return(s, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, e);
-        if (r->batch ||
-            atomic_load_explicit(&r->phase, memory_order_acquire) != IFN_REQUEST_PREPARED ||
-            atomic_load_explicit(&r->running, memory_order_acquire))
-            return ifn_infer_batch_return(s, IFN_BUSY, IFN_STAGE_VALIDATE, e);
-        if (!r->mma || r->decode.temperature != 0 || r->decode.draft_tokens || r->decode.adaptive ||
-            r->decode.prompt_lookup || r->scope_bytes)
-            return ifn_infer_batch_return(s, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE, e);
     }
     ifn_batch_plan plan;
     rc = ifn_batch_executor_describe(s->native, &plan);
@@ -177,6 +186,11 @@ static ifn_status ifn_infer_batch_info(ifn_infer_batch *b, ifn_infer_batch_info_
     ifn_infer_batch_info_v1 v = {0};
     v.state = b->state;
     v.member_count = b->count;
+    if (b->refill) {
+        v.member_count = 0;
+        for (unsigned i = 0; i < b->count; i++)
+            v.member_count += b->members[i].request != NULL;
+    }
     v.physical_width = IFN_BATCH_WIDTH;
     v.cleanup_pending = b->native != NULL;
     v.execution_profile = ifn_infer_text(IFN_INFER_BATCH_PROFILE_MMA_V1);
@@ -206,21 +220,23 @@ static ifn_status ifn_infer_batch_prepare(ifn_infer_batch *b, ifn_infer_error_v1
     return ifn_infer_batch_return(s, rc, IFN_STAGE_PREPARE, e);
 }
 
+static void ifn_infer_batch_start_member(ifn_infer_batch *b, unsigned i) {
+    ifn_infer_request *r = b->members[i].request;
+    ifn_infer_request_start(r, b->members[i].emit, b->members[i].context);
+    b->controls[i] = (ifn_run_control){ifn_infer_request_cancelled, r, ifn_infer_request_prefilled};
+    b->inputs[i] = (ifn_batch_input){IFN_BATCH_PROFILE_MMA_V1,
+                                     i,
+                                     r->tokens,
+                                     r->token_count,
+                                     (size_t)r->config.max_output_tokens,
+                                     ifn_infer_request_token_event,
+                                     r,
+                                     &b->controls[i]};
+}
+
 static void ifn_infer_batch_start(ifn_infer_batch *b) {
-    for (unsigned i = 0; i < b->count; i++) {
-        ifn_infer_request *r = b->members[i].request;
-        ifn_infer_request_start(r, b->members[i].emit, b->members[i].context);
-        b->controls[i] =
-            (ifn_run_control){ifn_infer_request_cancelled, r, ifn_infer_request_prefilled};
-        b->inputs[i] = (ifn_batch_input){IFN_BATCH_PROFILE_MMA_V1,
-                                         i,
-                                         r->tokens,
-                                         r->token_count,
-                                         (size_t)r->config.max_output_tokens,
-                                         ifn_infer_request_token_event,
-                                         r,
-                                         &b->controls[i]};
-    }
+    for (unsigned i = 0; i < b->count; i++)
+        ifn_infer_batch_start_member(b, i);
 }
 
 static ifn_status ifn_infer_batch_run(ifn_infer_batch *b, ifn_infer_error_v1 *e) {
@@ -252,7 +268,7 @@ static ifn_status ifn_infer_batch_publish(ifn_infer_batch *b, ifn_status rc) {
     bool ready[IFN_BATCH_WIDTH] = {false};
     if (!rc) {
         for (unsigned i = 0; i < b->count; i++) {
-            if (b->completed[i])
+            if (!b->members[i].request || b->completed[i])
                 continue;
             ifn_status got = ifn_batch_executor_result(b->native, b->tickets[i], &b->results[i]);
             if (got == IFN_BUSY)
@@ -270,7 +286,7 @@ static ifn_status ifn_infer_batch_publish(ifn_infer_batch *b, ifn_status rc) {
     }
     bool complete = true;
     for (unsigned i = 0; i < b->count; i++) {
-        if (b->completed[i])
+        if (!b->members[i].request || b->completed[i])
             continue;
         if (!rc && !ready[i]) {
             complete = false;
@@ -287,44 +303,84 @@ static ifn_status ifn_infer_batch_publish(ifn_infer_batch *b, ifn_status rc) {
     return rc;
 }
 
-static ifn_status ifn_infer_batch_begin(ifn_infer_batch *b, ifn_infer_error_v1 *e) {
+static ifn_status ifn_infer_batch_begin_impl(ifn_infer_batch *b, ifn_infer_batch_ticket_v1 *tickets,
+                                             uint32_t capacity, bool refill,
+                                             ifn_infer_error_v1 *e) {
     if (!b)
         return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_DECODE, "missing batch");
     ifn_infer_session *s = b->session;
     if (!ifn_infer_lock(&s->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_DECODE, "batch busy");
+    if (refill && (!tickets || capacity < b->count))
+        return ifn_infer_batch_return(s, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, e);
+    unsigned initial = b->count;
+    if (refill)
+        memset(tickets, 0, initial * sizeof *tickets);
     if (b->state != IFN_BATCH_READY || s->state != IFN_HANDLE_READY)
         return ifn_infer_batch_return(s, IFN_INFER_INVALID_STATE, IFN_STAGE_DECODE, e);
+    b->refill = refill;
     b->incremental = true;
     b->state = IFN_BATCH_RUNNING;
     ifn_infer_batch_start(b);
     ifn_status rc = ifn_batch_executor_begin(b->native, b->inputs, b->count, b->tickets);
+    if (refill) {
+        for (unsigned i = 0; i < initial; i++) {
+            b->generation[i] = 1;
+            tickets[i] = (ifn_infer_batch_ticket_v1){1, i, 0};
+        }
+        b->count = IFN_BATCH_WIDTH;
+    }
     rc = ifn_infer_batch_publish(b, rc);
     return ifn_infer_batch_return(s, rc, IFN_STAGE_DECODE, e);
 }
 
-static ifn_status ifn_infer_batch_step(ifn_infer_batch *b, ifn_infer_error_v1 *e) {
+static ifn_status ifn_infer_batch_begin(ifn_infer_batch *b, ifn_infer_error_v1 *e) {
+    return ifn_infer_batch_begin_impl(b, NULL, 0, false, e);
+}
+
+static ifn_status ifn_infer_batch_refill_begin(ifn_infer_batch *b,
+                                               ifn_infer_batch_ticket_v1 *tickets,
+                                               uint32_t capacity, ifn_infer_error_v1 *e) {
+    return ifn_infer_batch_begin_impl(b, tickets, capacity, true, e);
+}
+
+static ifn_status ifn_infer_batch_step_impl(ifn_infer_batch *b, bool refill,
+                                            ifn_infer_error_v1 *e) {
     if (!b)
         return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_DECODE, "missing batch");
     ifn_infer_session *s = b->session;
     if (!ifn_infer_lock(&s->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_DECODE, "batch busy");
-    if (!b->incremental || b->state != IFN_BATCH_RUNNING || s->state != IFN_HANDLE_READY)
+    if (!b->incremental || b->refill != refill || b->state != IFN_BATCH_RUNNING ||
+        s->state != IFN_HANDLE_READY)
         return ifn_infer_batch_return(s, IFN_INFER_INVALID_STATE, IFN_STAGE_DECODE, e);
     ifn_status rc = ifn_batch_executor_step(b->native);
     rc = ifn_infer_batch_publish(b, rc);
     return ifn_infer_batch_return(s, rc, IFN_STAGE_DECODE, e);
 }
 
-static ifn_status ifn_infer_batch_retire(ifn_infer_batch *b, uint32_t index,
-                                         ifn_infer_error_v1 *e) {
-    if (!b)
+static ifn_status ifn_infer_batch_step(ifn_infer_batch *b, ifn_infer_error_v1 *e) {
+    return ifn_infer_batch_step_impl(b, false, e);
+}
+
+static ifn_status ifn_infer_batch_refill_step(ifn_infer_batch *b, ifn_infer_error_v1 *e) {
+    return ifn_infer_batch_step_impl(b, true, e);
+}
+
+static ifn_status ifn_infer_batch_retire_impl(ifn_infer_batch *b, uint32_t index,
+                                              const ifn_infer_batch_ticket_v1 *ticket,
+                                              ifn_infer_error_v1 *e) {
+    if (!b || (ticket && (ticket->reserved || !ticket->generation)))
         return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_CLOSE, "missing batch");
     ifn_infer_session *s = b->session;
     if (!ifn_infer_lock(&s->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_CLOSE, "batch busy");
     if (index >= b->count)
         return ifn_infer_batch_return(s, IFN_INVALID_ARGUMENT, IFN_STAGE_CLOSE, e);
+    if (b->refill != (ticket != NULL) ||
+        (ticket && !ifn_infer_batch_ticket_matches(b->members[index].request != NULL,
+                                                   b->generation[index], ticket->generation)))
+        return ifn_infer_batch_return(s, IFN_INFER_INVALID_STATE, IFN_STAGE_CLOSE, e);
     if (!b->incremental || !b->members[index].request || s->state != IFN_HANDLE_READY ||
         (b->state != IFN_BATCH_RUNNING && b->state != IFN_BATCH_TERMINAL))
         return ifn_infer_batch_return(s, IFN_INFER_INVALID_STATE, IFN_STAGE_CLOSE, e);
@@ -341,6 +397,55 @@ static ifn_status ifn_infer_batch_retire(ifn_infer_batch *b, uint32_t index,
         s->state = IFN_HANDLE_POISONED;
     }
     return ifn_infer_batch_return(s, rc, IFN_STAGE_CLOSE, e);
+}
+
+static ifn_status ifn_infer_batch_retire(ifn_infer_batch *b, uint32_t index,
+                                         ifn_infer_error_v1 *e) {
+    return ifn_infer_batch_retire_impl(b, index, NULL, e);
+}
+
+static ifn_status ifn_infer_batch_refill_retire(ifn_infer_batch *b,
+                                                ifn_infer_batch_ticket_v1 ticket,
+                                                ifn_infer_error_v1 *e) {
+    return ifn_infer_batch_retire_impl(b, ticket.slot, &ticket, e);
+}
+
+static ifn_status ifn_infer_batch_admit(ifn_infer_batch *b, uint32_t slot,
+                                        const ifn_infer_batch_member_v1 *member,
+                                        ifn_infer_batch_ticket_v1 *out, ifn_infer_error_v1 *e) {
+    if (out)
+        memset(out, 0, sizeof *out);
+    ifn_status rc = ifn_infer_input(member, sizeof *member);
+    if (!b || !out || slot >= IFN_BATCH_WIDTH || rc)
+        return ifn_infer_error(e, rc ? rc : IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE,
+                               "invalid refill admission");
+    ifn_infer_session *s = b->session;
+    if (!ifn_infer_lock(&s->busy))
+        return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "batch busy");
+    if (!b->refill || !b->incremental || s->state != IFN_HANDLE_READY ||
+        (b->state != IFN_BATCH_RUNNING && b->state != IFN_BATCH_TERMINAL))
+        return ifn_infer_batch_return(s, IFN_INFER_INVALID_STATE, IFN_STAGE_VALIDATE, e);
+    if (b->members[slot].request)
+        return ifn_infer_batch_return(s, IFN_BUSY, IFN_STAGE_VALIDATE, e);
+    rc = ifn_infer_batch_member_check(s, member);
+    if (rc)
+        return ifn_infer_batch_return(s, rc, IFN_STAGE_VALIDATE, e);
+    if (b->generation[slot] == UINT64_MAX)
+        return ifn_infer_batch_return(s, IFN_LIMIT, IFN_STAGE_VALIDATE, e);
+    /* Acceptance precedes native work. Never roll back a running request or its
+     * concurrent cancellation state after an unexpected native rejection/error. */
+    b->generation[slot]++;
+    b->members[slot] = *member;
+    b->members[slot].request->batch = b;
+    b->completed[slot] = false;
+    memset(&b->results[slot], 0, sizeof b->results[slot]);
+    memset(&b->tickets[slot], 0, sizeof b->tickets[slot]);
+    b->state = IFN_BATCH_RUNNING;
+    *out = (ifn_infer_batch_ticket_v1){b->generation[slot], slot, 0};
+    ifn_infer_batch_start_member(b, slot);
+    rc = ifn_batch_executor_admit(b->native, &b->inputs[slot], &b->tickets[slot]);
+    rc = ifn_infer_batch_publish(b, rc);
+    return ifn_infer_batch_return(s, rc, IFN_STAGE_PREFILL, e);
 }
 
 static ifn_status ifn_infer_batch_close(ifn_infer_batch **ptr, ifn_infer_error_v1 *e) {
@@ -396,3 +501,12 @@ const ifn_infer_batch_lifecycle_api_v1 ifn_infer_batch_lifecycle_api = {
     ifn_infer_batch_begin,
     ifn_infer_batch_step,
     ifn_infer_batch_retire};
+
+const ifn_infer_batch_refill_api_v1 ifn_infer_batch_refill_api = {
+    sizeof(ifn_infer_batch_refill_api_v1),
+    1,
+    {0, 0},
+    ifn_infer_batch_refill_begin,
+    ifn_infer_batch_refill_step,
+    ifn_infer_batch_admit,
+    ifn_infer_batch_refill_retire};

@@ -745,3 +745,7 @@ formal-provider-lanes-check:
 .PHONY: formal-refill-check
 formal-refill-check: $(BUILD_DIR)/batch-executor$(EXE)
 	$(PYTHON) tools/formal/retirement.py --refill --driver $(BUILD_DIR)/batch-executor$(EXE) --output $(if $(IFN_FORMAL_OUTPUT),$(IFN_FORMAL_OUTPUT),$(BUILD_DIR)/formal-refill)
+
+.PHONY: formal-provider-refill-check
+formal-provider-refill-check: $(BUILD_DIR)/infer-batch-test$(EXE)
+	$(PYTHON) tools/formal/retirement.py --provider-refill --driver $(BUILD_DIR)/infer-batch-test$(EXE) --output $(if $(IFN_FORMAL_OUTPUT),$(IFN_FORMAL_OUTPUT),$(BUILD_DIR)/formal-provider-refill)

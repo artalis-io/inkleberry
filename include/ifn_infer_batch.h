@@ -9,6 +9,7 @@ extern "C" {
 #define IFN_INFER_EXT_BATCH_API UINT64_C(3)
 #define IFN_INFER_EXT_BATCH_REQUEST UINT64_C(4)
 #define IFN_INFER_EXT_BATCH_LIFECYCLE_API UINT64_C(5)
+#define IFN_INFER_EXT_BATCH_REFILL_API UINT64_C(6)
 #define IFN_INFER_BATCH_PROFILE_MMA_V1 "grouped-mma-v1"
 typedef struct ifn_infer_batch ifn_infer_batch;
 
@@ -112,6 +113,36 @@ typedef struct {
     ifn_status(IFN_INFER_CALL *retire)(ifn_infer_batch *, uint32_t member_index,
                                        ifn_infer_error_v1 *);
 } ifn_infer_batch_lifecycle_api_v1;
+
+/* Frozen primitive, never append fields. Scoped to one live child; reserved = 0. */
+typedef struct {
+    uint64_t generation;
+    uint32_t slot, reserved;
+} ifn_infer_batch_ticket_v1;
+
+/* Optional refill mode; do not mix with the immutable-index lifecycle table.
+ * Create/prepare/plan/info/close still use batch_api_v1. begin outputs tickets in
+ * original member order; capacity must cover that count. admit selects one vacant
+ * slot. Outputs clear on validation rejection (begin after capacity validation).
+ * A nonzero admit ticket means the request was accepted and remains attached,
+ * even if native admission fails: close/retry is then required, never rollback.
+ * Published results remain immutable. retire requires the current generation and
+ * native retirement before detaching; stale/retired tickets return INVALID_STATE.
+ * All mutations serialize; cancel/progress use existing request lifetime rules.
+ * An idle TERMINAL child can admit again; info.member_count counts attachments.
+ * No callbacks between operations; contexts survive retire or shared close.
+ * No scheduler, numerical-policy change, HTTP behavior or implicit fallback. */
+typedef struct {
+    uint32_t struct_size, version, reserved[2];
+    ifn_status(IFN_INFER_CALL *begin)(ifn_infer_batch *, ifn_infer_batch_ticket_v1 *,
+                                      uint32_t capacity, ifn_infer_error_v1 *);
+    ifn_status(IFN_INFER_CALL *step)(ifn_infer_batch *, ifn_infer_error_v1 *);
+    ifn_status(IFN_INFER_CALL *admit)(ifn_infer_batch *, uint32_t slot,
+                                      const ifn_infer_batch_member_v1 *,
+                                      ifn_infer_batch_ticket_v1 *, ifn_infer_error_v1 *);
+    ifn_status(IFN_INFER_CALL *retire)(ifn_infer_batch *, ifn_infer_batch_ticket_v1,
+                                       ifn_infer_error_v1 *);
+} ifn_infer_batch_refill_api_v1;
 #ifdef __cplusplus
 }
 #endif
