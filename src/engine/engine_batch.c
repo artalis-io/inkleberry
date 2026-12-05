@@ -42,6 +42,41 @@ static int ifn_batch_leave(ifn_batch_executor *e, const ifn_device_scope *scope)
     return code;
 }
 
+static ifn_status ifn_batch_layout(ifn_session *s, ifn_batch_executor *e) {
+    size_t groups = ifn_sizeof_expert_groups(), histories, extra, combined;
+    if (!s->ready || s->poisoned || !ifn_batch2_inventory_init(s, &e->inventory) ||
+        !ifn_batch2_activation_init(s, &e->original, groups) ||
+        !ifn_batch2_cohort_plan(&e->cohort, groups))
+        return IFN_UNSUPPORTED;
+    else if (!ifn_size_mul(e->inventory.bytes, IFN_BATCH_WIDTH, &histories) ||
+             !ifn_size_add(histories, e->cohort.bytes, &extra) ||
+             !ifn_size_add(extra, IFN_BATCH_WIDTH * IFN_INKLING_HIDDEN * 4, &extra) ||
+             !ifn_size_add(s->weights->capacity, s->capacity, &combined) ||
+             !ifn_size_add(combined, extra, &combined))
+        return IFN_LIMIT;
+    else {
+        e->plan = (ifn_batch_plan){
+            sizeof *e, histories, e->cohort.bytes, IFN_BATCH_WIDTH * IFN_INKLING_HIDDEN * 4,
+            extra,     combined,  s->capacity};
+    }
+    return IFN_OK;
+}
+
+ifn_status ifn_batch_executor_describe(ifn_session *s, ifn_batch_plan *out) {
+    if (out)
+        memset(out, 0, sizeof *out);
+    if (!s || !out)
+        return IFN_INVALID_ARGUMENT;
+    if (atomic_flag_test_and_set_explicit(&s->busy, memory_order_acquire))
+        return IFN_BUSY;
+    ifn_batch_executor e = {0};
+    ifn_status rc = ifn_batch_layout(s, &e);
+    if (!rc)
+        *out = e.plan;
+    atomic_flag_clear_explicit(&s->busy, memory_order_release);
+    return rc;
+}
+
 ifn_status ifn_batch_executor_create(ifn_session *s, const ifn_batch_config *config,
                                      ifn_batch_executor **out) {
     if (out)
@@ -62,24 +97,9 @@ ifn_status ifn_batch_executor_create(ifn_session *s, const ifn_batch_config *con
         e->session = s;
         e->config = *config;
         e->sample.top_p = 1;
-        size_t groups = ifn_sizeof_expert_groups(), histories, extra, combined;
-        if (!s->ready || s->poisoned || !ifn_batch2_inventory_init(s, &e->inventory) ||
-            !ifn_batch2_activation_init(s, &e->original, groups) ||
-            !ifn_batch2_cohort_plan(&e->cohort, groups))
-            rc = IFN_UNSUPPORTED;
-        else if (!ifn_size_mul(e->inventory.bytes, IFN_BATCH_WIDTH, &histories) ||
-                 !ifn_size_add(histories, e->cohort.bytes, &extra) ||
-                 !ifn_size_add(extra, IFN_BATCH_WIDTH * IFN_INKLING_HIDDEN * 4, &extra) ||
-                 !ifn_size_add(s->weights->capacity, s->capacity, &combined) ||
-                 !ifn_size_add(combined, extra, &combined))
+        rc = ifn_batch_layout(s, e);
+        if (!rc && e->plan.additional_device_bytes > config->additional_device_limit)
             rc = IFN_LIMIT;
-        else {
-            e->plan = (ifn_batch_plan){sizeof *e,       histories,
-                                       e->cohort.bytes, IFN_BATCH_WIDTH * IFN_INKLING_HIDDEN * 4,
-                                       extra,           combined};
-            if (extra > config->additional_device_limit)
-                rc = IFN_LIMIT;
-        }
     }
     if (rc != IFN_OK) {
         if (e)

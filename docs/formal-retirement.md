@@ -110,3 +110,11 @@ reenter retirement (contract forbids it); can an old ID alias a fresh slot (gene
 check, mutant and regression); can the tests pass without reaching failure/reuse
 (no, named mutation traces and witnesses required). No independent reviewer was
 used. Keep notification acknowledgement as a separate future lifecycle.
+
+## Fixed-cohort provider attachment
+
+`ProviderCohort.tla` extends the native `Cohort.tla` model: all members remain
+attached across terminal publication and cleanup failures until physical close.
+`formal-provider-cohort-check` also rejects early detach and profile bypass
+mutations. See [the provider contract](provider-batching.md). No dynamic reuse,
+GPU arithmetic or liveness claim is added.

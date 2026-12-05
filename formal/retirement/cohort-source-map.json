@@ -1,11 +1,11 @@
 {
   "scope": "M1 fixed-two-lane resource/parent-lease retirement only; abstract bounded model, not machine-checked C or CUDA arithmetic",
   "files": {
-    "src/engine/engine_batch.c": "fc65c2ece41144be271fc36669ea410559441f225075929d413c6c0c899058bd",
-    "src/engine/engine_batch.h": "7e9af8130960e3458709cd22b33a408482caeada44791ccf7880dece97c72893",
+    "src/engine/engine_batch.c": "9c48476b5808736a9d8fe8d1994bd2b3f1a7daf69d756c37c9eebb6eef2b7a38",
+    "src/engine/engine_batch.h": "6cd54de09c45608ebcaf244d91321e422e1ee6f6fc1f216d83630e0f7e6e7d0a",
     "src/engine/engine_batch_internal.h": "2d6d4cdad9b38847c5fd5dfef7ed218367e972756ba37fda7818edfe07d15156",
     "src/engine/engine_runtime.c": "c4f47b14aa395e4c83efa5fc60f354a06a85211e83ece77fc19475b4068e33b9",
     "test/batch_executor.c": "62f435d82f5254658073086269a157861d0028271d820ebdcdfe1119b2b390dd"
   },
-  "review": "Parent busy is held from create through successful close. Terminal member results do not release allocations; close synchronizes before free and retains failed frees/lease for retry. Real-owner fault tests exercise allocation, synchronization and release failures. No dynamic slot reuse in M1. Failure-path follow-up: retain the original caller scope after a failed leave; retry restoration before further cleanup. Failed device selection cannot synchronize or prefill on the caller GPU. Focused real-owner tests cover both cases; numerical phases are unchanged. A post-run assertion explicitly checks that early member termination retains all four device allocations, with no decode-time allocation/free."
+  "review": "Parent busy is held from create through successful close. Terminal member results do not release allocations; close synchronizes before free and retains failed frees/lease for retry. Real-owner fault tests exercise allocation, synchronization and release failures. No dynamic slot reuse in M1. Failure-path follow-up: retain the original caller scope after a failed leave; retry restoration before further cleanup. Failed device selection cannot synchronize or prefill on the caller GPU. Focused real-owner tests cover both cases; numerical phases are unchanged. A post-run assertion explicitly checks that early member termination retains all four device allocations, with no decode-time allocation/free. M2 review: shared request start/finish retains the singleton cancellation seal and publication order. Explicit MMA children add attachment guards and skip singleton reset while the native cohort owns the parent. Native describe is allocation-free and reuses the checked layout; no numerical phase changed. Documentation adds the optional extension without changing the base ABI. ProviderCohort and real-provider fault/cancellation tests cover new attachment behavior."
 }

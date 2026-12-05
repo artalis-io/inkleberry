@@ -8,6 +8,7 @@
     "include/serving/ifn_serving.h": "050a442b930c9ed7cb959004a03d0a8173b18c6eef741c19722380c5561b3fd9",
     "include/serving/ifn_http.h": "0715b6b44702e9889fc5de1c062f5c1ecd6dd01f658f265874a6af9038eee76c",
     "docs/serving-lifecycle.md": "2b0004878edb27bc505d2b331f1058523d2f1b3bb9e2cb5df140bedc47e7f5ce",
-    "docs/inference-abi.md": "c2570b5a661a8a726c167a3f751299045c64110ac4e9b111f338ffc9a1aa4f7e"
-  }
+    "docs/inference-abi.md": "f06d8bd7042cbc9ceaed5014d68af0a1cbe751e2ba346fbd19ff882c508ba66e"
+  },
+  "review": " M2 review: shared request start/finish retains the singleton cancellation seal and publication order. Explicit MMA children add attachment guards and skip singleton reset while the native cohort owns the parent. Native describe is allocation-free and reuses the checked layout; no numerical phase changed. Documentation adds the optional extension without changing the base ABI. ProviderCohort and real-provider fault/cancellation tests cover new attachment behavior."
 }

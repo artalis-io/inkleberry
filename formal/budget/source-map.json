@@ -1,11 +1,12 @@
 {
   "scope": "Header-inclusive scalar allocator reservation/CAS, upstream failure rollback, release ordering and nested budgets. Valid pointers released once; allocator owners remain alive.",
   "files": {
-    "src/infer/infer.c": "2e30ee588de9549bb15d6a6ae02fa5c1ac1e2904123b27102858406ee6f6e4f1",
-    "src/infer/infer_internal.h": "d156c4274cb3a9a7367f8a7a2afb380ea54ee886df38e06dcd78d87798e1aceb",
+    "src/infer/infer.c": "c3fc663eae01cc79e10b4217c0d9488a0903991044834f601f914e87ab1802ae",
+    "src/infer/infer_internal.h": "f72ea9439605153a29f29fb686c97bb7a7ca6be0d6ecc801dc7bdb41a3e1827f",
     "src/core/allocation_alignment.h": "fec04d9804d5865d4016673e835074271c91b983cc9045f78887e4497b2f74be",
     "src/core/foundation.c": "efb2790e2a9df19e1afd794710a5fb7c18a974f9262f468c25b3c8f716063a60",
     "include/ifn_infer.h": "850fdcf643b761b404feca6159d64062f8319b2bcf9ec6717da2b6a6b221096a",
-    "docs/inference-abi.md": "c2570b5a661a8a726c167a3f751299045c64110ac4e9b111f338ffc9a1aa4f7e"
-  }
+    "docs/inference-abi.md": "f06d8bd7042cbc9ceaed5014d68af0a1cbe751e2ba346fbd19ff882c508ba66e"
+  },
+  "review": " M2 review: shared request start/finish retains the singleton cancellation seal and publication order. Explicit MMA children add attachment guards and skip singleton reset while the native cohort owns the parent. Native describe is allocation-free and reuses the checked layout; no numerical phase changed. Documentation adds the optional extension without changing the base ABI. ProviderCohort and real-provider fault/cancellation tests cover new attachment behavior."
 }

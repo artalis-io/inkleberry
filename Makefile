@@ -107,7 +107,7 @@ $(BUILD_DIR)/inkling-test$(EXE): test/inkling.c $(HOST_STATIC) $(BUILD_DIR)/conf
 	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$< $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
 $(BUILD_DIR)/weights-test$(EXE): test/weights_runtime.c test/mock_gpu.h $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$< $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
-check: $(BUILD_DIR)/chat-native.o $(BUILD_DIR)/chat-test$(EXE) $(BUILD_DIR)/stream-driver$(EXE) $(BUILD_DIR)/chat-fixture.json $(BUILD_DIR)/prefix-recovery.o $(BUILD_DIR)/prefix-compare.o $(BUILD_DIR)/adaptive-compare.o $(BUILD_DIR)/adaptive-recovery.o $(BUILD_DIR)/lookup-test$(EXE) $(BUILD_DIR)/sampling-test$(EXE) $(BUILD_DIR)/decode-compare.o $(BUILD_DIR)/engine_forward.o $(BUILD_DIR)/engine_spec.o $(BUILD_DIR)/engine_adaptive.o $(BUILD_DIR)/engine_prefix.o $(BUILD_DIR)/engine_prefill.o $(BUILD_DIR)/generate.o $(BUILD_DIR)/check-ar-cpp.o $(BUILD_DIR)/engine-test$(EXE) $(BUILD_DIR)/weights-test$(EXE) all generated-check $(BUILD_DIR)/unit$(EXE) $(BUILD_DIR)/concurrency$(EXE) $(BUILD_DIR)/tokenizer-test$(EXE) $(BUILD_DIR)/tokenizer-fixture.json $(BUILD_DIR)/inkling-test$(EXE)
+check: $(BUILD_DIR)/infer-batch-consumer$(EXE) $(BUILD_DIR)/infer-batch-consumer-cpp$(EXE) $(BUILD_DIR)/chat-native.o $(BUILD_DIR)/chat-test$(EXE) $(BUILD_DIR)/stream-driver$(EXE) $(BUILD_DIR)/chat-fixture.json $(BUILD_DIR)/prefix-recovery.o $(BUILD_DIR)/prefix-compare.o $(BUILD_DIR)/adaptive-compare.o $(BUILD_DIR)/adaptive-recovery.o $(BUILD_DIR)/lookup-test$(EXE) $(BUILD_DIR)/sampling-test$(EXE) $(BUILD_DIR)/decode-compare.o $(BUILD_DIR)/engine_forward.o $(BUILD_DIR)/engine_spec.o $(BUILD_DIR)/engine_adaptive.o $(BUILD_DIR)/engine_prefix.o $(BUILD_DIR)/engine_prefill.o $(BUILD_DIR)/generate.o $(BUILD_DIR)/check-ar-cpp.o $(BUILD_DIR)/engine-test$(EXE) $(BUILD_DIR)/weights-test$(EXE) all generated-check $(BUILD_DIR)/unit$(EXE) $(BUILD_DIR)/concurrency$(EXE) $(BUILD_DIR)/tokenizer-test$(EXE) $(BUILD_DIR)/tokenizer-fixture.json $(BUILD_DIR)/inkling-test$(EXE)
 	$(BUILD_DIR)/chat-test$(EXE) $(BUILD_DIR)/chat-fixture.json
 	$(PYTHON) test/stream_cases.py $(BUILD_DIR)/stream-driver$(EXE)
 	$(BUILD_DIR)/unit$(EXE)
@@ -117,7 +117,7 @@ check: $(BUILD_DIR)/chat-native.o $(BUILD_DIR)/chat-test$(EXE) $(BUILD_DIR)/stre
 	$(BUILD_DIR)/lookup-test$(EXE)
 	$(PYTHON) test/weights_plan.py ./$(CLI)
 	$(BUILD_DIR)/inkling-test$(EXE)
-	$(PYTHON) test/inkling_cases.py $(BUILD_DIR)/inkling-test$(EXE) ./$(CLI) $(BUILD_DIR)/weights-test$(EXE) $(BUILD_DIR)/infer-test$(EXE) $(BUILD_DIR)/chat-fixture.json
+	$(PYTHON) test/inkling_cases.py $(BUILD_DIR)/inkling-test$(EXE) ./$(CLI) $(BUILD_DIR)/weights-test$(EXE) $(BUILD_DIR)/infer-test$(EXE) $(BUILD_DIR)/chat-fixture.json $(BUILD_DIR)/infer-batch-consumer$(EXE) $(BUILD_DIR)/infer-batch-consumer-cpp$(EXE)
 	$(BUILD_DIR)/tokenizer-test$(EXE) $(BUILD_DIR)/tokenizer-fixture.json
 	$(PYTHON) test/tokenizer_cases.py $(BUILD_DIR)/tokenizer-test$(EXE) ./$(CLI)
 	$(BUILD_DIR)/concurrency$(EXE)
@@ -131,8 +131,9 @@ sanitize:
 	$(MAKE) CC='$(SAN_CC)' CXX='$(SAN_CXX)' CFLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all' LDFLAGS='-fsanitize=address,undefined' check
 thread-sanitize:
 	$(MAKE) clean
-	$(MAKE) CC='$(SAN_CC)' CXX='$(SAN_CXX)' CFLAGS='-O1 -g -fsanitize=thread' LDFLAGS='-fsanitize=thread' $(BUILD_DIR)/infer-test$(EXE) $(BUILD_DIR)/concurrency$(EXE) $(BUILD_DIR)/tokenizer-test$(EXE) $(BUILD_DIR)/tokenizer-fixture.json $(BUILD_DIR)/weights-test$(EXE) $(BUILD_DIR)/inkling-test$(EXE) $(BUILD_DIR)/engine-test$(EXE) $(BUILD_DIR)/sampling-test$(EXE) $(BUILD_DIR)/lookup-test$(EXE) $(BUILD_DIR)/chat-test$(EXE) $(BUILD_DIR)/chat-fixture.json $(CLI)
+	$(MAKE) CC='$(SAN_CC)' CXX='$(SAN_CXX)' CFLAGS='-O1 -g -fsanitize=thread' LDFLAGS='-fsanitize=thread' $(BUILD_DIR)/infer-batch-test$(EXE) $(BUILD_DIR)/infer-test$(EXE) $(BUILD_DIR)/concurrency$(EXE) $(BUILD_DIR)/tokenizer-test$(EXE) $(BUILD_DIR)/tokenizer-fixture.json $(BUILD_DIR)/weights-test$(EXE) $(BUILD_DIR)/inkling-test$(EXE) $(BUILD_DIR)/engine-test$(EXE) $(BUILD_DIR)/sampling-test$(EXE) $(BUILD_DIR)/lookup-test$(EXE) $(BUILD_DIR)/chat-test$(EXE) $(BUILD_DIR)/chat-fixture.json $(CLI)
 	$(BUILD_DIR)/infer-test$(EXE) $(BUILD_DIR)/chat-fixture.json
+	$(BUILD_DIR)/infer-batch-test$(EXE) $(BUILD_DIR)/chat-fixture.json
 	$(BUILD_DIR)/concurrency$(EXE)
 	$(BUILD_DIR)/tokenizer-test$(EXE) $(BUILD_DIR)/tokenizer-fixture.json
 	$(PYTHON) test/inkling_cases.py $(BUILD_DIR)/inkling-test$(EXE) ./$(CLI) $(BUILD_DIR)/weights-test$(EXE) $(BUILD_DIR)/infer-test$(EXE) $(BUILD_DIR)/chat-fixture.json

@@ -220,3 +220,8 @@ validation-stage, recoverable input rejection: no request handle or native run,
 no implicit truncation. The additive status leaves v1 table/record layouts intact.
 Older providers may instead report generic input/buffer errors; use matched
 server/provider artifacts for typed HTTP errors.
+
+## Optional fixed-cohort batching
+
+See [provider batching](provider-batching.md) for the separately versioned
+`ifn_infer_batch.h` extension. Base ABI 1.x and singleton profiles are unchanged.

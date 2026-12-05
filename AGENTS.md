@@ -64,7 +64,9 @@ and libFuzzer retain their external conventions.
   Callbacks borrow spans and must return promptly. Do not silently change sampling,
   KV precision, graph semantics, speculative acceptance or prefix-cache isolation.
 - Multiple request streams do not imply parallel GPU execution. The current
-  provider permits one prepared GPU session and one active generation per process.
+  provider permits one prepared GPU session and one GPU execution owner per process.
+  Default serving is singleton; the optional explicit-profile batch extension can
+  attach two requests to one fixed cohort. HTTP scheduling remains separate.
 - Keep CLI policy, scheduling and future HTTP transport out of model mathematics.
   Do not add frameworks or dependencies for routine library changes.
 

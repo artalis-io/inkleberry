@@ -57,6 +57,7 @@ with tempfile.TemporaryDirectory(prefix='ifn-schema-') as folder:
         fixture_alias(paths[1], Path(folder)/'mtp.safetensors')
         (Path(folder)/'tokenizer.json').write_bytes(Path(sys.argv[5]).read_bytes())
         run([sys.argv[4],'--load-fixture',folder])
+        for consumer in sys.argv[6:]:run([consumer,folder])
     if len(sys.argv)>2:
         for mtp,expected in [(True,876),(False,822)]:
             args=[sys.argv[2],'validate-model',str(paths[0])]+([str(paths[1])] if mtp else [])

@@ -17,7 +17,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('model',type=Path);p.add_argument('--gpu',required=True)
     p.add_argument('--baseline',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
-    p.add_argument('--long-output',action='store_true');a=p.parse_args()
+    p.add_argument('--provider',action='store_true');p.add_argument('--long-output',action='store_true');a=p.parse_args()
     out=a.out.resolve();out.mkdir(parents=True,exist_ok=False)
     baseline,prior=read_baseline(a.baseline,2,a.long_output)
     frozen=json.loads((ROOT/('docs/validation/mma-long-output-2026-12-03.json' if a.long_output else
@@ -26,19 +26,19 @@ def main():
     if digest(a.baseline/'run.jsonl') != wanted:raise ValueError('not the frozen B2 corpus')
     expected=[r['tokens'][r['solo_lane']] for r in baseline
               if r.get('kind')=='profile_trial' and r.get('capture')is True]
-    binary=ROOT/'.build/batch-executor-native'
+    binary=ROOT/('.build/infer-batch-native-shared' if a.provider else '.build/batch-executor-native')
     with (out/'build.log').open('x') as log:
         subprocess.run(['make','-j8','CUDA_ARCH=120a',str(binary.relative_to(ROOT))],cwd=ROOT,
                        stdout=log,stderr=subprocess.STDOUT,check=True)
     files=sorted({*ROOT.glob('src/**/*.c'),*ROOT.glob('src/**/*.h'),*ROOT.glob('cuda/*.cu'),
                   *ROOT.glob('cuda/*.hpp'),*ROOT.glob('cuda/*.cuh'),
-                  ROOT/'test/batch_executor_native.c',ROOT/'test/benchmark_prompts.h',
+                  *ROOT.glob('include/*.h'),ROOT/'test/infer_batch_native.c',ROOT/'test/batch_executor_native.c',ROOT/'test/benchmark_prompts.h',
                   ROOT/'tools/run_batch_executor.py',ROOT/'tools/qualify_batch_executor.py',
                   ROOT/'config/sources.mk',ROOT/'Makefile',ROOT/'mk/qualification.mk'})
     manifest={'binary_sha256':digest(binary),'source_sha256':{str(f.relative_to(ROOT)):digest(f) for f in files},
               'gpu_uuid':a.gpu,'checkpoint_sha256':digest(a.model/'model-00001-of-00001.safetensors'),
               'tokenizer_sha256':digest(a.model/'tokenizer.json'),'long_output':a.long_output,
-              'baseline_raw_sha256':wanted,'native_scope':'M1 fixed B2 greedy MMA AR correctness only'}
+              'baseline_raw_sha256':wanted,'native_scope':'M2 provider fixed B2 greedy MMA AR correctness' if a.provider else 'M1 fixed B2 greedy MMA AR correctness only'}
     for key in ('checkpoint_sha256','tokenizer_sha256'):
         if manifest[key]!=frozen['manifest'][key]:raise ValueError('model differs from frozen corpus')
     command=[str(binary),str(a.model.resolve())]
@@ -63,7 +63,11 @@ def main():
              'raw_sha256':digest(out/'run.jsonl')}
         (out/'run-report.json').write_text(json.dumps(run,indent=2)+'\n')
     rows=[json.loads(s) for s in (out/'run.jsonl').read_text().splitlines()]
-    summary=assess(rows,run,expected,a.long_output)
+    if a.provider:
+        from qualify_batch_executor import assess_provider
+        summary=assess_provider(rows,run,expected,a.long_output)
+    else:
+        summary=assess(rows,run,expected,a.long_output)
     (out/'summary.json').write_text(json.dumps(summary,indent=2)+'\n');print(json.dumps(summary))
 
 if __name__=='__main__':main()

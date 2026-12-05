@@ -667,3 +667,40 @@ check: $(BUILD_DIR)/batch-executor-native.o
 .PHONY: formal-cohort-check
 formal-cohort-check:
 	$(PYTHON) tools/formal/retirement.py --cohort --output $(if $(IFN_FORMAL_OUTPUT),$(IFN_FORMAL_OUTPUT),$(BUILD_DIR)/formal-cohort-proof)
+
+$(BUILD_DIR)/infer-batch-test$(EXE): test/infer_batch.c test/formal_infer_fixture.h test/infer_mock.c $(INFER_STATIC) $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/infer_batch.c test/infer_mock.c $(INFER_STATIC) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: infer-batch-check
+infer-batch-check: $(BUILD_DIR)/infer-batch-test$(EXE) $(BUILD_DIR)/chat-fixture.json
+	$(BUILD_DIR)/infer-batch-test$(EXE) $(BUILD_DIR)/chat-fixture.json
+check: infer-batch-check
+
+$(BUILD_DIR)/infer-batch-consumer$(EXE): test/infer_batch_consumer.c test/infer_mock.c $(INFER_STATIC) $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/infer_batch_consumer.c test/infer_mock.c $(INFER_STATIC) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+$(BUILD_DIR)/infer-batch-consumer-cpp.o: test/infer_batch_consumer.c $(PUBLIC_HEADERS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CXX),$(CXX_WARNFLAGS) -Iinclude $(CXX_LANGUAGE),test/infer_batch_consumer.c,$@)
+$(BUILD_DIR)/infer-batch-consumer-cpp$(EXE): $(BUILD_DIR)/infer-batch-consumer-cpp.o $(BUILD_DIR)/infer-mock.pic.o $(INFER_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CC),,$^,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: infer-batch-consumer-check
+infer-batch-consumer-check: DESTDIR = $(CURDIR)/$(BUILD_DIR)/stage
+infer-batch-consumer-check: PREFIX = /usr/local
+infer-batch-consumer-check: install $(BUILD_DIR)/infer-mock.pic.o $(BUILD_DIR)/inkling-test$(EXE) $(BUILD_DIR)/weights-test$(EXE) $(BUILD_DIR)/infer-test$(EXE) $(BUILD_DIR)/chat-fixture.json
+	$(call ifn_compile,$(CC),$(CFLAGS) $(WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include,test/infer_batch_consumer.c,$(BUILD_DIR)/infer-batch-installed.o)
+	$(call ifn_program,$(CC),,$(BUILD_DIR)/infer-batch-installed.o $(BUILD_DIR)/infer-mock.pic.o $(BUILD_DIR)/stage/usr/local/lib/$(notdir $(INFER_STATIC)) $(BUILD_DIR)/stage/usr/local/lib/$(notdir $(HOST_STATIC)),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$(BUILD_DIR)/infer-batch-installed$(EXE))
+	$(call ifn_compile,$(CXX),$(CXX_WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include $(CXX_LANGUAGE),test/infer_batch_consumer.c,$(BUILD_DIR)/infer-batch-installed-cpp.o)
+	$(call ifn_program,$(CC),,$(BUILD_DIR)/infer-batch-installed-cpp.o $(BUILD_DIR)/infer-mock.pic.o $(BUILD_DIR)/stage/usr/local/lib/$(notdir $(INFER_STATIC)) $(BUILD_DIR)/stage/usr/local/lib/$(notdir $(HOST_STATIC)),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$(BUILD_DIR)/infer-batch-installed-cpp$(EXE))
+	$(PYTHON) test/inkling_cases.py $(BUILD_DIR)/inkling-test$(EXE) ./$(CLI) $(BUILD_DIR)/weights-test$(EXE) $(BUILD_DIR)/infer-test$(EXE) $(BUILD_DIR)/chat-fixture.json $(BUILD_DIR)/infer-batch-installed$(EXE) $(BUILD_DIR)/infer-batch-installed-cpp$(EXE)
+install-check: infer-batch-consumer-check
+
+.PHONY: formal-provider-cohort-check
+formal-provider-cohort-check:
+	$(PYTHON) tools/formal/retirement.py --provider --output $(if $(IFN_FORMAL_OUTPUT),$(IFN_FORMAL_OUTPUT),$(BUILD_DIR)/formal-provider-cohort-proof)
+
+$(BUILD_DIR)/infer-batch-native.o: test/infer_batch_native.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/infer_batch_native.c,$@)
+$(BUILD_DIR)/infer-batch-native$(EXE): $(BUILD_DIR)/infer-batch-native.o $(INFER_STATIC) $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+check: $(BUILD_DIR)/infer-batch-native.o
+
+$(BUILD_DIR)/infer-batch-native-shared$(EXE): $(BUILD_DIR)/infer-batch-native.o $(PROVIDER) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^ $(RPATH_ROOT),$(CUDA_LIBS) $(LDFLAGS),$@)

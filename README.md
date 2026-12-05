@@ -37,9 +37,10 @@ explicit ownership, bounded resources and recoverable errors.
   with activation, readiness checks and rollback.
 
 Current model support is **Inkling-2-Mini**. This is a model-specific engine, with
-one prepared GPU session and **one active generation per provider process**.
-Independent request streams and queued HTTP clients do not imply parallel GPU
-execution or continuous batching. CPU model generation and multimodal inference
+one prepared GPU session and **one GPU execution owner per provider process**.
+Default HTTP serving remains singleton. The optional [provider cohort](docs/provider-batching.md)
+can advance two independent requests under that owner; queued HTTP clients do not
+yet use it. Continuous batching, CPU model generation and multimodal inference
 are not implemented.
 
 ## Architecture
@@ -184,8 +185,9 @@ The **single-user, single-stream RTX milestone** has a
 [source-pinned release candidate](docs/validation/rtx-release-candidate-2026-12-02.md).
 Its installed artifact, HTTP/SSE behavior, recovery and version-to-version rollback
 are qualified together. See [candidate reproduction](docs/release-candidates.md).
-Batch decode is the next separate development milestone; the current execution
-limit remains one active generation per provider process.
+Fixed-cohort native execution and its optional provider extension are now
+[qualified](docs/validation/provider-batch-2026-12-05.md). HTTP integration is the
+next milestone; default serving still runs one generation at a time.
 
 ## Measured performance
 
@@ -301,3 +303,11 @@ Code is licensed under [Apache-2.0](LICENSE). Retain [NOTICE](NOTICE) and the
 applicable [third-party notices](THIRD_PARTY.md); dependency provenance is recorded
 in [UPSTREAM.json](UPSTREAM.json). Model weights and tokenizer assets are external
 and remain subject to their own licenses.
+
+## Optional native provider batching
+
+The additive [provider batch extension](docs/provider-batching.md) exposes a
+fixed B=2 cohort with independent requests, streams and cancellation, explicit
+`grouped-mma-v1` arithmetic and retained cleanup ownership. A solo member keeps
+the same MMA profile. The base ABI and legacy singleton fast path are unchanged.
+This extension does not yet enable HTTP batching or continuous admission.

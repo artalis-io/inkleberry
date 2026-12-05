@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from qualify_batch_executor import assess
+from qualify_batch_executor import assess, assess_provider
 
 def fixture(long=False):
     pairs=2 if long else 4;expected=[[i+1]* (1100 if long else 7)+[200006] for i in range(pairs*2)]
@@ -42,5 +42,30 @@ class ExecutorReceipt(unittest.TestCase):
         for run in ({'exit_code':1,'source_unchanged':True},{'exit_code':0,'source_unchanged':False},
                     {'exit_code':False,'source_unchanged':True}):
             with self.assertRaises(ValueError):assess(rows,run,expected)
+
+
+class ProviderReceipt(unittest.TestCase):
+    def test_provider_schedule(self):
+        for long in (False,True):
+            native, expected = fixture(long)
+            rows=[]
+            for row in native:
+                if 'scenario' not in row: continue
+                row=dict(row)
+                if row['scenario']==1:
+                    row['member'],row['slot']=1-row['member'],row['member']
+                    row['tokens']=expected[row['pair']*2+row['member']][:]
+                elif row['scenario']==3:
+                    row['member']=1;row['slot']=0
+                    row['tokens']=expected[row['pair']*2+1][:]
+                row['finish']=5 if row['status']==11 else 1
+                rows.append(row)
+            run={'exit_code':0,'source_unchanged':True}
+            self.assertTrue(assess_provider(rows,run,expected,long)['passed'])
+            for field,value in [('member',1),('slot',True),('profile',0),('finish',2),('tokens',[0])]:
+                bad=copy.deepcopy(rows);bad[0][field]=value
+                with self.assertRaises(ValueError):assess_provider(bad,run,expected,long)
+            with self.assertRaises(ValueError):assess_provider(rows[:-1],run,expected,long)
+            with self.assertRaises(ValueError):assess_provider(rows,dict(run,exit_code=1),expected,long)
 
 if __name__=='__main__':unittest.main()
