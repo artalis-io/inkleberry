@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from qualify_batch_executor import assess, assess_provider
+from qualify_batch_executor import assess, assess_provider, assess_incremental
 
 def fixture(long=False):
     pairs=2 if long else 4;expected=[[i+1]* (1100 if long else 7)+[200006] for i in range(pairs*2)]
@@ -27,6 +27,16 @@ class ExecutorReceipt(unittest.TestCase):
             rows,expected=fixture(long)
             result=assess(rows,{'exit_code':0,'source_unchanged':True},expected,long)
             self.assertTrue(result['passed']);self.assertFalse(result['promotion_ready'])
+    def test_incremental_retirement(self):
+        rows,expected=fixture()
+        run={'exit_code':0,'source_unchanged':True}
+        witness={'incremental':True,'early_retirements':4}
+        self.assertTrue(assess_incremental(rows+[witness],run,expected)['passed'])
+        for invalid in ({},{'incremental':True,'early_retirements':0},
+                        {'incremental':True,'early_retirements':True},
+                        {'incremental':False,'early_retirements':4}):
+            with self.assertRaises(ValueError):assess_incremental(rows+[invalid],run,expected)
+        with self.assertRaises(ValueError):assess_incremental(rows,run,expected)
     def test_substitution_and_incomplete_schedule(self):
         rows,expected=fixture()
         for key,value in [('profile',0),('slot',1),('status',11),('finish',3),('tokens',[0]),('pair',True)]:
@@ -42,6 +52,51 @@ class ExecutorReceipt(unittest.TestCase):
         for run in ({'exit_code':1,'source_unchanged':True},{'exit_code':0,'source_unchanged':False},
                     {'exit_code':False,'source_unchanged':True}):
             with self.assertRaises(ValueError):assess(rows,run,expected)
+
+
+@unittest.skipIf(sys.platform == "win32", "Native qualification runner is POSIX-only")
+class RunnerDispatch(unittest.TestCase):
+    def test_native_and_incremental_entrypoints(self):
+        # Exercise main and its actual receipt selector without a GPU. Native
+        # execution is explicitly doubled; this cannot qualify device behavior.
+        import contextlib
+        import io
+        import json
+        import os
+        import tempfile
+        from types import SimpleNamespace
+        from unittest import mock
+        import run_batch_executor as runner
+        for incremental in (False,True):
+            with tempfile.TemporaryDirectory() as folder:
+                root=Path(folder);(root/'docs/validation').mkdir(parents=True)
+                frozen={'widths':{'2':{'isolation':{'receipt':{'raw_sha256':'same'}},
+                    'manifest':{'checkpoint_sha256':'same','tokenizer_sha256':'same'}}}}
+                (root/'docs/validation/mma-scaling-2026-12-03.json').write_text(json.dumps(frozen))
+                rows,expected=fixture()
+                if incremental:rows.append({'incremental':True,'early_retirements':4})
+                baseline=[{'kind':'profile_trial','capture':True,'solo_lane':0,'tokens':[v]}
+                          for v in expected]
+                executions=[]
+                def execute(command,**kwargs):
+                    if command[0]!='make':
+                        executions.append(kwargs['env'])
+                        kwargs['stdout'].write(''.join(json.dumps(row)+'\n' for row in rows))
+                    return SimpleNamespace(returncode=0)
+                argv=['runner',str(root/'model'),'--gpu','fake','--baseline',str(root/'baseline'),
+                      '--out',str(root/'output')]+(['--incremental'] if incremental else [])
+                with mock.patch.multiple(runner,ROOT=root,digest=lambda _: 'same',
+                        read_baseline=lambda *_:(baseline,None),gpu_admission=lambda *_:None), \
+                     mock.patch.object(sys,'argv',argv), \
+                     mock.patch.object(runner.subprocess,'run',side_effect=execute), \
+                     mock.patch.object(runner.subprocess,'check_output',return_value='999999'), \
+                     mock.patch.dict(os.environ,INKLEBERRY_BATCH_INCREMENTAL='inherited'), \
+                     mock.patch('fcntl.flock'), \
+                     contextlib.redirect_stdout(io.StringIO()):
+                    runner.main()
+                self.assertEqual(len(executions),1)
+                self.assertEqual(executions[0].get('INKLEBERRY_BATCH_INCREMENTAL'),'1' if incremental else None)
+                self.assertTrue(json.loads((root/'output/summary.json').read_text())['passed'])
 
 
 class ProviderReceipt(unittest.TestCase):

@@ -67,3 +67,13 @@ def assess_provider(rows, run, expected, long_output=False):
                         row['tokens'] == tokens, 'provider differs from frozen MMA output')
     return {'passed':True,'cohorts':pairs*6,'member_results':pairs*10,'long_output':long_output,
             'scope':'Optional public provider fixed B2 greedy MMA AR; no HTTP promotion'}
+
+
+def assess_incremental(rows, run, expected, long_output=False):
+    require(rows and type(rows[-1].get('early_retirements')) is int and
+            rows[-1]['early_retirements'] > 0 and rows[-1].get('incremental') is True,
+            'missing independent retirement witness')
+    result=assess(rows[:-1],run,expected,long_output)
+    result.update(scope='Internal incremental fixed B2 MMA lifecycle; reuse between empty cohorts, no dynamic admission/provider/HTTP',
+                  early_retirements=rows[-1]['early_retirements'],persistent_owners=2 if long_output else 4)
+    return result

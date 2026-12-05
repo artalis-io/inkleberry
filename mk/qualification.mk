@@ -732,3 +732,8 @@ serving-batch-thread-sanitize:
 	$(BUILD_DIR)/serving-batch-tsan
 
 endif
+
+# M4 internal incremental lane lifecycle, using existing pinned TLC/Lean tooling.
+.PHONY: formal-lanes-check
+formal-lanes-check: $(BUILD_DIR)/batch-executor$(EXE)
+	$(PYTHON) tools/formal/retirement.py --lanes --driver $(BUILD_DIR)/batch-executor$(EXE) --output $(if $(IFN_FORMAL_OUTPUT),$(IFN_FORMAL_OUTPUT),$(BUILD_DIR)/formal-lanes-proof)

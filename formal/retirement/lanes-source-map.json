@@ -1,0 +1,11 @@
+{
+  "scope": "M4.1 bounded independent retirement and generation-checked reuse between empty cohorts, plus C guard/Lean checks. No dynamic admission, CUDA arithmetic or HTTP proof.",
+  "files": {
+    "src/engine/engine_batch.c": "ddf3fd4a138ff1086d171a03b79249e1fa423eebcb65e376f5bf4ec0a606eba5",
+    "src/engine/engine_batch.h": "cdfad8c810581c2f88504392c6f58ed5e8118ac142833ea2df5da0358dcd2bd4",
+    "src/engine/engine_batch_internal.h": "81c538d0d65727cb49b4090ecb5ad7a2d960c94fb5bae48bd98a423afefb87df",
+    "test/batch_executor.c": "486048787fe6536a6ba96b1ce88eaeafb4cb8b19829be4b75bc8a2acf07779ea",
+    "test/batch_executor_native.c": "862911d4c02fcdeabb8b325c471ab4a177fa4fb042c4a02c25619bdda0abf4d1"
+  },
+  "review": "begin accepts only an empty prepared owner; step restores device/parent bindings and synchronizes before terminal publication. Retire requires terminal/quiescent/healthy and clears borrows while shared arenas and parent lease stay retained. Lookup checks occupied/nonzero/matching generation. No generation wrap. Failed boundaries retain borrows and require close. No provider/HTTP change."
+}
