@@ -19,7 +19,7 @@ from process_tree import run
 from qualification_source import verify
 from qualify_context import listening_port
 from qualify_http import Client, reset, resource_sample, summary
-from qualify_long_tools import server_launch, artifact_identities, decode_response
+from qualify_long_tools import server_launch, artifact_identities, decode_response, SPEC, validate_turn
 from run_mma_long import CASES as LONG_CASES, score as score_long
 from qualify_mixed_http import response_identity
 from qualify_mixed_http import count_request, observations, check_resources
@@ -55,6 +55,16 @@ def long_exchange(client, name, prompt, output):
                     seconds=time.monotonic()-start,wire_sha256=digest(output))
     finally:connection.close()
 
+def tool_exchange(client, request, output):
+    start=time.monotonic();connection=client.open(request)
+    try:
+        response=connection.getresponse();headers={k.lower():v for k,v in response.getheaders()}
+        if headers.get('x-inkleberry-execution-profile')!=PROFILE:raise ValueError('Tool profile changed')
+        wire=response.read().decode();output.write_text(wire);response_identity(wire,True)
+        message,finish,usage=decode_response(response.status,headers,wire,True)
+        return message,finish,usage,time.monotonic()-start
+    finally:connection.close()
+
 def campaign(a):
     source=verify(ROOT,a.source_revision,a.source_manifest)
     identities=artifact_identities(a)
@@ -62,7 +72,7 @@ def campaign(a):
     key=secrets.token_hex(32)
     command,env=server_launch(a,key)
     env.update(INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_COHORT_WAIT_MS='10',
-               INKLEBERRY_SERVE_CONTEXT_TOKENS='32768',INKLEBERRY_SERVE_TOOLS='0',
+               INKLEBERRY_SERVE_CONTEXT_TOKENS='32768',INKLEBERRY_SERVE_TOOLS='1' if a.tools else '0',
                INKLEBERRY_SERVE_PREFIX_CACHE='0',INKLEBERRY_SERVE_PER_PRINCIPAL='4',
                INKLEBERRY_SERVE_RETAINED='16',INKLEBERRY_SERVE_QUEUED='8',
                INKLEBERRY_SERVE_QUEUE_MS='30000',INKLEBERRY_SERVE_DEADLINE_MS='120000',
@@ -71,7 +81,7 @@ def campaign(a):
     for path in (Path(command[0]),a.output/'bundle/lib/libinkleberry_backend.so.1'):
         identities[str(path)]=digest(path)
     manifest=dict(source=source,artifacts=identities,gpu=a.gpu,policy='throughput',profile=PROFILE,
-                  cohort_wait_ms=10,context_tokens=32768,repetitions=a.repetitions,warmup_repetitions=1,long_output=a.long_output,long_cases=a.long_cases)
+                  cohort_wait_ms=10,context_tokens=32768,repetitions=a.repetitions,warmup_repetitions=1,long_output=a.long_output,long_cases=a.long_cases,tools=a.tools)
     (a.output/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     try:
         with (a.output/'server.stderr.log').open('x') as log:
@@ -126,6 +136,35 @@ def campaign(a):
                 check_idle(client.idle())
                 sample=resource_sample(process.pid,a.gpu);check_resources(sample,base);report['samples'].append(sample)
             report['long_pairs']=report_long
+            report['tool_roundtrips']=[]
+            if a.tools:
+                for repetition in range(a.repetitions+1):
+                    record='ORDER-A-935';value='cobalt-river-4371'
+                    messages=[dict(role='user',content='Call lookup_record with id '+record+'.')]
+                    turns=[]
+                    for turn in range(2):
+                        request=dict(model='inkling-mini',messages=messages,tools=[SPEC],max_tokens=1024,
+                                     temperature=0,stream=True,stream_options=dict(include_usage=True))
+                        expected=count_request(a.counter,a.model,request,a.output/f'tool-{repetition}-{turn}-input.json')
+                        barrier=threading.Barrier(3)
+                        def raw():
+                            barrier.wait(timeout=10)
+                            return tool_exchange(client,request,a.output/f'tool-{repetition}-{turn}.sse')
+                        def peer():
+                            barrier.wait(timeout=10);return client.probe('BETA',True)
+                        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+                            first=pool.submit(raw);second=pool.submit(peer);barrier.wait(timeout=10)
+                            client.wait(lambda m:m['ifn_serving_active_jobs']==2)
+                            message,finish,usage,elapsed=first.result(timeout=60)
+                            if second.result(timeout=30)[0]!=baseline['BETA']:raise ValueError('Raw-token tool stream changed text peer')
+                        if turn==0:
+                            call=validate_turn(message,finish,usage,expected,record_id=record)
+                            messages=messages+[message,dict(role='tool',tool_call_id=call['id'],content=json.dumps(dict(value=value))),
+                                               dict(role='user',content='Return only the value just returned by the tool.')]
+                        else:validate_turn(message,finish,usage,expected,answer=value)
+                        turns.append(dict(finish=finish,usage=usage,seconds=elapsed))
+                        check_idle(client.idle())
+                    report['tool_roundtrips'].append(dict(repetition=repetition,warmup=repetition==0,turns=turns))
             # Accepted active disconnect. Exact native phase is not inferred from HTTP.
             long_body=dict(model='inkling-mini',messages=[dict(role='user',content='Count from 1 to 10000, one number per line. Continue counting.')],
                            max_tokens=8192,temperature=0,stream=True)
@@ -155,13 +194,13 @@ def campaign(a):
             report['metrics']=client.idle();check_idle(report['metrics'])
             last=resource_sample(process.pid,a.gpu);check_resources(last,base);report['samples'].append(last)
             if client.probe('ALPHA')[0]!=baseline['ALPHA']:raise ValueError('Final probe diverged')
-            client.idle()
+            report['metrics']=client.idle();check_idle(report['metrics'])
             process.send_signal(signal.SIGTERM)
             if process.wait(timeout=45):raise ValueError('Unclean shutdown')
             drain.join(timeout=5)
         terminals=observations(a.output/'server.stderr.log')
         completed=[v for v in terminals.values() if v['event']=='finished']
-        if len(completed)!=report['metrics']['ifn_serving_jobs_retired_total']+1:
+        if len(completed)!=report['metrics']['ifn_serving_jobs_retired_total']:
             raise ValueError('Missing terminal observation/accounting')
         report['terminal_observations']=len(terminals)
         report['exit_status']=process.returncode
@@ -188,10 +227,12 @@ def main():
     for name in ('server','provider','counter','model','output'):p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--gpu',required=True);p.add_argument('--source-revision',required=True)
     p.add_argument('--source-manifest',type=Path);p.add_argument('--repetitions',type=int,default=5)
+    p.add_argument('--tools',action='store_true')
     p.add_argument('--long-output',action='store_true')
     p.add_argument('--long-cases',nargs=2,choices=['json','copy','extraction'],default=['json','copy'])
     p.add_argument('--child',action='store_true',help=argparse.SUPPRESS);a=p.parse_args();a.profile='ar'
     if not 1<=a.repetitions<=100:p.error('Repetitions must be 1..100')
+    if len(set(a.long_cases))!=2:p.error('Long cases must be distinct')
     for name in ('server','provider','counter','model'):setattr(a,name,getattr(a,name).resolve(strict=True))
     a.output=a.output.resolve()
     if a.child:campaign(a);return
