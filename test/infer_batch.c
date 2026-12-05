@@ -279,7 +279,7 @@ static void ifn_batch_profile_admission(void) {
     ext[0].payload_bytes = sizeof profile;
     c.extensions = (ifn_infer_array){ext, 1, sizeof ext[0], 0};
     for (unsigned mode = 0; mode < 6; mode++) {
-        c.temperature = mode == 0 ? 0.1 : 0;
+        c.temperature = mode == 0 ? 0.1f : 0.0f;
         c.cache_scope = mode == 1 ? ifn_infer_text("tenant") : (ifn_infer_bytes){0};
         c.required_features = mode == 2 ? IFN_INFER_CAP_PREFIX_CACHE : 0;
         ext[0].version = mode == 3 ? 2 : 1;
