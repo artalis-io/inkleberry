@@ -1220,13 +1220,15 @@ int main(int argc, char **argv) {
             printf("]}\n");
         }
 #ifdef IFN_BATCH_SPEC
-        int spec_status = ifn_spec_pair(s, trial, pair);
-        if (spec_status < 0) {
-            fprintf(stderr, "speculative retirement failed; retaining GPU owner\n");
-            return 1;
+        if (ifn_batch2_mma_profile) {
+            int spec_status = ifn_spec_pair(s, trial, pair);
+            if (spec_status < 0) {
+                fprintf(stderr, "speculative retirement failed; retaining GPU owner\n");
+                return 1;
+            }
+            IFN_BATCH2_TRY(spec_status);
+            continue;
         }
-        IFN_BATCH2_TRY(spec_status);
-        continue;
 #endif
         if (ifn_batch2_mma_profile) {
             IFN_BATCH2_TRY(ifn_batch2_mma_qualify(s, trial, tokenizer, pair));
