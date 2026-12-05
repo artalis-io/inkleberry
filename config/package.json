@@ -1489,6 +1489,8 @@
     "docs/design/incremental-lane-retirement.md",
     "docs/design/native-lane-refill.md",
     "docs/validation/incremental-lanes-2026-12-05.md",
+    "docs/validation/native-lane-refill-2026-12-05.json",
+    "docs/validation/native-lane-refill-2026-12-05.md",
     "docs/validation/incremental-lanes-2026-12-05.json",
     "formal/retirement/ProviderLanes.tla",
     "formal/retirement/provider-lanes-abort.cfg",

@@ -191,6 +191,8 @@ Fixed-cohort native execution and its optional provider extension are now
 [RTX lifecycle and long-output evidence](docs/validation/fixed-cohort-http-2026-12-05.md)
 and [independent HTTP completion with safe job-slot reuse](docs/validation/http-independent-completion-2026-12-05.md);
 default latency serving still runs one generation at a time.
+[Native lane refill](docs/validation/native-lane-refill-2026-12-05.md) is qualified
+behind the private executor; provider/HTTP cohorts still have fixed membership.
 
 ## Measured performance
 
