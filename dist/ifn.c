@@ -8271,7 +8271,10 @@ ifn_status ifn_session_prefill_slice_owned(ifn_session *s, ifn_prefill_cursor *c
     s->position = (int32_t)cursor->offset;
     s->use_mtp = s->verifying = false;
     ifn_prefill_slice slice;
-    (void)ifn_prefill_next(count - cursor->offset, &slice);
+    if (!ifn_prefill_next(count - cursor->offset, &slice)) {
+        s->request_control = NULL;
+        return ifn_error(IFN_INVALID_ARGUMENT, "empty prefill slice");
+    }
     if (slice.wide)
         ifn_ar_prefill(s, tokens + cursor->offset, slice.tokens);
     else
