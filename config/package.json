@@ -1465,6 +1465,8 @@
     "test/serving_batch_provider.h",
     "tools/qualify_cohort_http.py",
     "docs/validation/fixed-cohort-http-2026-12-05.md",
+    "docs/validation/http-independent-completion-2026-12-05.json",
+    "docs/validation/http-independent-completion-2026-12-05.md",
     "docs/validation/fixed-cohort-http-2026-12-05.json",
     "formal/retirement/LaneGuards.lean",
     "formal/retirement/LaneRetirement.lean",
