@@ -1529,7 +1529,10 @@
     "test/serving_refill.c",
     "test/serving_refill_http.py",
     "docs/validation/http-lane-refill-2026-12-05.md",
-    "docs/validation/http-lane-refill-2026-12-05.json"
+    "docs/validation/http-lane-refill-2026-12-05.json",
+    "tools/prefill_fairness.py",
+    "test/prefill_fairness.py",
+    "docs/design/chunked-prefill-fairness.md"
   ],
   "public_headers": [
     "include/ifn.h",

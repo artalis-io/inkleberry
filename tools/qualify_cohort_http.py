@@ -185,6 +185,9 @@ def campaign(a):
                 for slot in (0,1):
                     if metrics[f'ifn_serving_refill_admissions_total{{slot="{slot}"}}']<a.repetitions:
                         raise ValueError('Both physical slots were not refilled repeatedly')
+            if a.prefill_fairness:
+                from prefill_fairness import run as fairness
+                report['prefill_fairness']=fairness(client,a.counter,a.model,a.output/'prefill-fairness',a.repetitions,client.snapshot)
             report['long_pairs']=report_long
             report['tool_roundtrips']=[]
             if a.tools:
@@ -277,11 +280,13 @@ def main():
     for name in ('server','provider','counter','model','output'):p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--gpu',required=True);p.add_argument('--source-revision',required=True)
     p.add_argument('--source-manifest',type=Path);p.add_argument('--repetitions',type=int,default=5)
+    p.add_argument('--prefill-fairness',action='store_true',help='Measure long-prompt admission stalls against solo controls')
     p.add_argument('--refill',action='store_true',help='Qualify opt-in HTTP lane refill')
     p.add_argument('--tools',action='store_true')
     p.add_argument('--long-output',action='store_true')
     p.add_argument('--long-cases',nargs=2,choices=['json','copy','extraction'],default=['json','copy'])
     p.add_argument('--child',action='store_true',help=argparse.SUPPRESS);a=p.parse_args();a.profile='ar'
+    if a.prefill_fairness and not a.refill:p.error('Fairness qualification requires --refill')
     if not 1<=a.repetitions<=100:p.error('Repetitions must be 1..100')
     if a.refill and a.long_output and set(a.long_cases)!={'copy','extraction'}:p.error('Refill long cases must be copy/extraction')
     if len(set(a.long_cases))!=2:p.error('Long cases must be distinct')

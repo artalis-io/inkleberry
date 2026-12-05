@@ -1,0 +1,97 @@
+# M4.7 — Bounded prefill and decode fairness
+
+## Objective and frozen behavior
+
+A late prompt must not monopolize the GPU for its complete prefill while a peer
+is already streaming. Keep the singleton runner, kernels, quantization, numerical
+profile and Keel untouched. Preserve the existing prefill call geometry first:
+2,048-token aligned chunks, followed by the existing small temporal tail/head.
+Yield between existing calls before considering smaller numerical tiles.
+
+Baseline: `tools/qualify_cohort_http.py --refill --prefill-fairness`. Actual chat
+adapter token counts calibrate 128/2,048/8,192/16,384-token newcomers. After 128
+visible content frames of a strict exact-copy anchor, inject a newcomer. Compare
+both complete output signatures and usage to solo executions. Record visible SSE
+frame gaps spanning admission, newcomer TTFT, ordinary pre-arrival gaps and
+interleaved solo controls; these frame gaps are not necessarily token intervals.
+One warm-up and five measured panels are required. No prefix reuse or forced
+cache/session reset. Report failures and incomplete outputs, never a fast error.
+
+## Ownership and interfaces
+
+The HTTP loop still owns FIFO admission and bounded handoffs. The single worker
+owns all provider/native mutations. Scheduling chooses a bounded work operation;
+execution owns the numerical step. Never put timers, HTTP, queue policy, threads
+or Keel concepts into the engine.
+
+The existing ID6 contract and synchronous admission remain available unchanged.
+A separate discovered bounded-prefill extension will eventually expose accepted
+but not yet prefilled members. Do not silently reinterpret ID6 admission or
+publish a terminal result merely because a lane is not decoding yet.
+
+Start with a private native cursor and a late-admission feasibility consumer,
+then negotiate the provider extension and connect the existing serving worker.
+No experimental switch reaches production until native and serving qualification
+pass. Each stage has separate evidence and retains the old path as a control.
+
+## Native cursor
+
+Represent a lane as vacant, prefilling, decoding or terminal. Keep its immutable
+input borrow, ticket generation, cumulative prompt offset, private history,
+position and request cancellation control until physical retirement. A pending
+prefill owns its lane and is not terminal or eligible for reuse.
+
+One bounded slice processes one existing prefill invocation, at most 2,048 prompt
+tokens (or the existing at-most-eight-token tail). At a synchronized return, the
+cursor contains the committed offset and position. Only the final head emits the
+first token and enables decode. No first token or full-prefill progress can be
+reported from a partial prompt. Reject overflow, stale tickets and incompatible
+state before changing ownership. Accepted failures retain the lane and poison
+further work until close/retry.
+
+Use the existing inventory to bind the lane's history, with shared scratch only
+within a GPU operation. Inventory and prefill scratch lifetimes must be audited:
+recurrent rings, KV/scales and controllers survive a yield; transient prefill
+intermediates must not be needed after the invocation returns. Restore session
+bindings/control/position at every boundary. No full-history copy per decode token.
+No allocation, recapture or precision-policy change per slice.
+
+Cancellation before/during a slice is request-local. After synchronization mark
+that lane terminal and inert; an unrelated decoding peer must remain usable.
+GPU/scope restore failure poisons the owner and forbids retirement until physical
+cleanup. Close handles pending prefills, partially committed prompts and retry.
+
+## Scheduling contract
+
+While a peer is decoding, schedule a decode tick between prompt slices. At most
+one bounded prefill invocation runs before reconsidering peer decode and pending
+cancellation/deadlines. Caller policy selects operations; the executor does not
+select request membership. This bounds interference by an operation's measured
+duration, not a hard wall-clock guarantee. Tokenization and input preparation are
+also measured; chunking GPU work does not bound those CPU phases automatically.
+
+When no peer decodes, process prompt slices without artificial sleeps. Deferred
+prompt completion must not count as an idle owner: shutdown and cleanup retain
+all pending inputs. Request numerical profiles stay immutable through admission,
+prefill, decode and refill. Prefix caching, speculation and mixed profiles remain
+unsupported for this initial throughput path.
+
+## Promotion gates
+
+- Exact chunk-call trace and greedy output/usage agreement against unchanged
+  synchronous admission; heterogeneous prompt lengths, lane positions and tails.
+- Private-history/activation isolation, cancellation at every boundary, pending
+  result NOT_READY, stale ticket rejection, close/restore failure and retry.
+- CPU failure injection and ASan/UBSan/TSan; installed provider consumers once the
+  public extension exists; existing singleton/native throughput controls.
+- Extend the existing lane/provider protocol models: partial prefill is live,
+  terminal publication follows synchronization, no early slot reuse, and shutdown
+  drains pending work. Do not build a parallel proof framework.
+- RTX control/candidate/control latency trials: lower maximum/p95 visible peer
+  stalls for large newcomers, complete identical outputs, no more than 3% steady
+  singleton regression, and explicit prefill-throughput/TTFT trade-offs.
+- Real HTTP/SSE streaming, disconnect, deadlines and bounded backpressure before
+  enabling the provider extension in the serving stack.
+
+Smaller chunks, chunk-size tuning, concurrent GPU streams, adaptive scheduling,
+wider cohorts and batched HTTP speculation are separate changes.

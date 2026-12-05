@@ -777,3 +777,8 @@ endif
 .PHONY: formal-serving-refill-check
 formal-serving-refill-check:
 	$(PYTHON) tools/formal/retirement.py --serving-refill --output $(if $(IFN_FORMAL_OUTPUT),$(IFN_FORMAL_OUTPUT),$(BUILD_DIR)/formal-serving-refill)
+
+.PHONY: prefill-fairness-check
+prefill-fairness-check:
+	$(PYTHON) test/prefill_fairness.py
+check: prefill-fairness-check
