@@ -139,3 +139,12 @@ vacant-lane refill while a peer remains attached, with synchronized sequential
 prefill, fresh generations and retained failure ownership. Numerical execution
 and singleton paths are unchanged. This is private native capability; provider
 and HTTP membership still stay fixed. Chunked prefill/fairness follow later.
+
+## M4.5 provider refill
+
+[Generation-scoped provider admission](provider-lane-refill.md) and its
+[RTX qualification](../validation/provider-lane-refill-2026-12-05.md) add optional
+table ID 6 without changing old ABI tables. Accepted failures retain requests;
+retirement checks the current public generation before releasing native borrows.
+Provider and native capability are now available; HTTP scheduling remains fixed
+membership until its separate integration. Sequential prefill still pauses peers.

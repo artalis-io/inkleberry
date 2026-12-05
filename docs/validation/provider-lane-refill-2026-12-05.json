@@ -1,0 +1,131 @@
+{
+  "date": "2026-12-05",
+  "scope": "M4.5 public provider generation-scoped B2 grouped-mma-v1 greedy AR refill; no HTTP admission/fairness/performance promotion.",
+  "implementation_revision": "2081f6bcc1785bfaadf649cec7e5826f7e0bf020",
+  "proof_runner_revision": "84e8fc4be8ff6bd054443a47f39e63c114d0848d",
+  "source_archive_manifest_sha256": "a413b962b3e7d6fc7d1487e0811fe7b65f299573867f4b984697c5949c10f5fd",
+  "source_archive_files_verified": 1515,
+  "hardware": {
+    "gpu": "RTX PRO 6000 Blackwell Max-Q",
+    "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+    "architecture": "sm_120a",
+    "power_limit_w": 300,
+    "driver": "620.70.10",
+    "cuda": "13.5.37"
+  },
+  "runs": [
+    {
+      "name": "short-01",
+      "summary": {
+        "passed": true,
+        "cohorts": 24,
+        "member_results": 40,
+        "long_output": false,
+        "scope": "Public provider generation-scoped refill, fixed B2 MMA; no HTTP/fairness promotion",
+        "early_retirements": 12,
+        "refill_member_results": 32,
+        "active_refills": 16
+      },
+      "run": {
+        "exit_code": 0,
+        "seconds": 27.890029198955745,
+        "source_unchanged": true,
+        "raw_sha256": "69c9dc123896df1fe3f72f9c42b99d79aa15b4c9046f775ed41088e0c7d76888"
+      },
+      "summary_sha256": "e8ae4ae709184f0143e4933539f0fab134dcb9703ddf132417dfdeb1a382f4a3",
+      "manifest_sha256": "d3ae02c4cc2b3999d6ea3ba140e75c1e04a3255ebbf29e6dbb870403280af480",
+      "binary_sha256": "c4b4bf2287a42b72dc80df904d9a5d64e906c85dc56d8af3547723d756519897",
+      "provider_sha256": "42cf0c457182c87a2e846135f44041ec5c9aa9eec57a8efd1b7f9cceada2c8c0",
+      "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+      "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+      "baseline_raw_sha256": "f2ef41b6004f9b56e84465b5d2c747d6f1cdfe070e8f64e37f3c314d27b6fbad",
+      "prompt_sha256": null,
+      "token_events": 3996
+    },
+    {
+      "name": "long-01",
+      "summary": {
+        "passed": true,
+        "cohorts": 12,
+        "member_results": 20,
+        "long_output": true,
+        "scope": "Public provider generation-scoped refill, fixed B2 MMA; no HTTP/fairness promotion",
+        "early_retirements": 8,
+        "refill_member_results": 16,
+        "active_refills": 8
+      },
+      "run": {
+        "exit_code": 0,
+        "seconds": 374.207652668003,
+        "source_unchanged": true,
+        "raw_sha256": "0c7de6fb6863d5939519e6f1babd7ee2e0b3e09d973e5d64e400d527dcdfba16"
+      },
+      "summary_sha256": "575ad758768d5a104f3e715f09f10d07c55ba1a7037f633af5cfc67fa1bbddd8",
+      "manifest_sha256": "9f883df1cca9d228f4c705cc1b0a74c941afc0d43f6f21e6b84a76d9d87a2498",
+      "binary_sha256": "c4b4bf2287a42b72dc80df904d9a5d64e906c85dc56d8af3547723d756519897",
+      "provider_sha256": "42cf0c457182c87a2e846135f44041ec5c9aa9eec57a8efd1b7f9cceada2c8c0",
+      "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+      "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+      "baseline_raw_sha256": "a481cd3b438b36dc68c693abbf4bd36c17463d47b604e3290b20452db07b72a8",
+      "prompt_sha256": {
+        "json": "dd04e0d619dced56637c3f83a2d3ea40f36f87732693c135b784c82eb0494dc6",
+        "copy": "d03d39e0c6f4895a05ba6130d4b79a09e6768e767ed3f24b1ed70c1ce4089045",
+        "code": "0487857b939d7598d3a5318812a7fdd0dfc24e0efadd9dc2afc7fce89248ff6a",
+        "extraction": "7650401fbc0fb27e4146dcc74a2c3c1d7f8e44c9708e5912a5c31fc9affd6d02"
+      },
+      "token_events": 94770
+    }
+  ],
+  "formal": {
+    "passed": true,
+    "checks": [
+      {
+        "name": "provider-refill",
+        "expected": "ok",
+        "distinct_states": 24708
+      },
+      {
+        "name": "provider-refill-buggy-detach",
+        "expected": "NativeBorrowsRetained",
+        "distinct_states": 135
+      },
+      {
+        "name": "provider-refill-buggy-ticket",
+        "expected": "StalePublicRejected",
+        "distinct_states": 1151
+      },
+      {
+        "name": "provider-refill-witness",
+        "expected": "NoPublicRefillWitness",
+        "distinct_states": 497
+      },
+      {
+        "name": "provider-refill-accepted-failure",
+        "expected": "NoAcceptedFailureWitness",
+        "distinct_states": 319
+      },
+      {
+        "name": "provider-refill-recovery",
+        "expected": "NoProviderRefillRecoveryWitness",
+        "distinct_states": 4473
+      },
+      {
+        "name": "Lean provider ticket guard",
+        "theorems": 2,
+        "axioms": [],
+        "missing_row_rejected": true
+      }
+    ],
+    "summary_sha256": "5aa928123b35be0b03de613b286ac0879a6528a441b09153dada27232e442c97"
+  },
+  "unchanged_implementation_paths": [
+    "cuda/",
+    "src/engine/",
+    "src/model/",
+    "src/serving/",
+    "vendor/",
+    "include/ifn_infer.h"
+  ],
+  "external_evidence_directory": "/Users/mark/artalis.io/data/ifn-provider-refill-2026-12-05",
+  "remote_evidence_directory": "/data/scratch/ifn-provider-refill-20261205"
+}
