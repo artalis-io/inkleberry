@@ -96,5 +96,8 @@ CUDA, TCP scheduling or future dynamic slot reuse.
 `tools/qualify_cohort_http.py` provides the separate, guarded native gate: one
 loaded server, solo-versus-cohort signatures, five measured repetitions after
 warmup, independent SSE disconnects, recovery, usage, lifecycle observations,
-resource stability and clean termination. Native results must be recorded before
-calling this HTTP path qualified; earlier native M1/M2 results do not qualify it.
+resource stability and clean termination. `--long-output --long-cases copy extraction`
+adds strict sustained-output checks; `--tools` pairs tool-call streams with ordinary
+text and checks tool-result continuation. The
+[RTX evidence](validation/fixed-cohort-http-2026-12-05.md) records executed cases and
+a separate strict JSON baseline failure. Earlier M1/M2 results do not qualify HTTP.

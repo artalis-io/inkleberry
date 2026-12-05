@@ -1463,7 +1463,9 @@
     "test/serving_batch.c",
     "test/serving_batch_http.py",
     "test/serving_batch_provider.h",
-    "tools/qualify_cohort_http.py"
+    "tools/qualify_cohort_http.py",
+    "docs/validation/fixed-cohort-http-2026-12-05.md",
+    "docs/validation/fixed-cohort-http-2026-12-05.json"
   ],
   "public_headers": [
     "include/ifn.h",

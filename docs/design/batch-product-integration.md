@@ -97,5 +97,14 @@ The [native executor report](../validation/native-batch-executor-2026-12-05.md) 
 36 final cohorts, 60 exact member results and six singleton replays on core-1, plus
 CPU ownership/failure tests and the bounded retirement-model extension. The optional
 [M2 provider extension](../provider-batching.md) is now implemented and
-[qualified](../validation/provider-batch-2026-12-05.md). HTTP batching remains the
-next boundary (M3).
+[qualified](../validation/provider-batch-2026-12-05.md).
+
+## M3 integration checkpoint
+
+[Fixed-cohort serving](../fixed-cohort-serving.md) connects bounded FIFO dispatch
+to the public provider extension, with independent HTTP/SSE lifecycles and a
+shared physical-retirement barrier. The default latency policy stays singleton;
+throughput explicitly selects grouped MMA even when only one request is active.
+[RTX evidence](../validation/fixed-cohort-http-2026-12-05.md) records persistent
+HTTP, long-output and failure-path results, including unsuccessful campaigns.
+Continuous admission, slot reuse and mixed prefill/decode remain M4 work.

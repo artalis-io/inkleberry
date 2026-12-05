@@ -1,0 +1,401 @@
+{
+  "date": "2026-12-05",
+  "scope": "Opt-in fixed B2 HTTP throughput, grouped-mma-v1 greedy AR, 32768 context reservation, 10ms cohort wait; latency default unchanged.",
+  "implementation_revision": "2255aa24ac166a0e911aca005cd8fd6f7373f6f4",
+  "hardware": {
+    "gpu": "RTX PRO 6000 Blackwell Max-Q",
+    "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+    "power_limit_w": 300,
+    "driver": "620.70.10",
+    "cuda": "13.5.37",
+    "architecture": "sm_120a"
+  },
+  "runs": [
+    {
+      "name": "http-01",
+      "passed": true,
+      "failure": null,
+      "harness_revision": "2255aa24ac166a0e911aca005cd8fd6f7373f6f4",
+      "summary_sha256": "3f1855fb2ea1a2556cd4e0426d91e43061389f287f82035a51feb073cda36ddb",
+      "manifest_sha256": "027d57fd8efcdf44dd390ad62f124fe762b0f75d4a94101b2b5d14d297552d58",
+      "receipt_hashes": {},
+      "server_loads": 1,
+      "pairs": 12,
+      "long_pairs": 0,
+      "tool_roundtrips": 0,
+      "accepted_disconnects": 5,
+      "terminal_observations": 31,
+      "exit_status": 0,
+      "long_signatures": {},
+      "long_measured_seconds": {},
+      "samples": {
+        "rss_mib": {
+          "min": 434.3203125,
+          "max": 434.4609375
+        },
+        "vram_mib": {
+          "min": 16594,
+          "max": 16594
+        },
+        "descriptors": {
+          "min": 45,
+          "max": 45
+        },
+        "threads": {
+          "min": 8,
+          "max": 8
+        }
+      },
+      "artifacts": {
+        "/data/scratch/ifn-m3-serving-20261205/source-native/.build/inkleberry-serve": "3774be325e5a94e0131bcc31dba5da31a7826b64bc7ee8e4bafb0cdd5a0f091f",
+        "/data/scratch/ifn-m3-serving-20261205/source-native/libinkleberry_backend.so.1": "30b8d1d10165184155cf7b8e1fcb6290a1bfecfaf47605f62ad65b278e58b125",
+        "/data/scratch/ifn-m3-serving-20261205/source-native/.build/context-tokens": "6813fbc025cdaa802cd282205ef8415b6f77b99b8d80e495057b162be85c01d5",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0/tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0/model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+        "/data/scratch/ifn-m3-serving-20261205/http-01/bundle/bin/inkleberry-serve": "3774be325e5a94e0131bcc31dba5da31a7826b64bc7ee8e4bafb0cdd5a0f091f",
+        "/data/scratch/ifn-m3-serving-20261205/http-01/bundle/lib/libinkleberry_backend.so.1": "30b8d1d10165184155cf7b8e1fcb6290a1bfecfaf47605f62ad65b278e58b125"
+      }
+    },
+    {
+      "name": "http-long-01",
+      "passed": false,
+      "failure": "Extra data: line 1 column 3073 (char 3072)",
+      "harness_revision": "381624838332e8f3f4592c2bf6049190feb94cec",
+      "summary_sha256": "be102325e89c61af5cda38bed749e9a2ad0f247a3c7b7fc2c152ccdfc2137a83",
+      "manifest_sha256": "fb33b68d15535b235b7744708d74c3b01ee7c791a40409ec6b787af93a1f212c",
+      "receipt_hashes": {
+        "json-solo.sse": "1a85f42c70da0578ec17c0d0811014886e51c7542cc17f7bb552cb1524337185"
+      },
+      "server_loads": 1,
+      "pairs": 0,
+      "long_pairs": 0,
+      "tool_roundtrips": 0,
+      "accepted_disconnects": 0,
+      "terminal_observations": null,
+      "exit_status": null,
+      "long_signatures": {},
+      "long_measured_seconds": {},
+      "samples": {},
+      "artifacts": {
+        "/data/scratch/ifn-m3-serving-20261205/source-native/.build/inkleberry-serve": "3774be325e5a94e0131bcc31dba5da31a7826b64bc7ee8e4bafb0cdd5a0f091f",
+        "/data/scratch/ifn-m3-serving-20261205/source-native/libinkleberry_backend.so.1": "30b8d1d10165184155cf7b8e1fcb6290a1bfecfaf47605f62ad65b278e58b125",
+        "/data/scratch/ifn-m3-serving-20261205/source-native/.build/context-tokens": "6813fbc025cdaa802cd282205ef8415b6f77b99b8d80e495057b162be85c01d5",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0/tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0/model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+        "/data/scratch/ifn-m3-serving-20261205/http-long-01/bundle/bin/inkleberry-serve": "3774be325e5a94e0131bcc31dba5da31a7826b64bc7ee8e4bafb0cdd5a0f091f",
+        "/data/scratch/ifn-m3-serving-20261205/http-long-01/bundle/lib/libinkleberry_backend.so.1": "30b8d1d10165184155cf7b8e1fcb6290a1bfecfaf47605f62ad65b278e58b125"
+      }
+    },
+    {
+      "name": "http-long-02",
+      "passed": true,
+      "failure": null,
+      "harness_revision": "59eab047f370f9dc7b34d1b274440cdeebe4edd2",
+      "summary_sha256": "1ac6a16019dd3c0ce379ddbb5e23eabb21d936f1ff833770c168c2a001f7c2ca",
+      "manifest_sha256": "cca1a28efc8551e002ec08f8092f0aaa3807d037fca0975abb2074cd639bf151",
+      "receipt_hashes": {
+        "copy-pair-0.sse": "f7564f2f80410cea7717031e55c737ce422adcf913c8c1d955fdd7bf60bff29a",
+        "copy-pair-1.sse": "88293cd6e6070ddde0bf2cb4687d9261b8051b591c196d577464d970d9072ad5",
+        "copy-pair-2.sse": "1181a58c972f161b77ec830ef4372d207311f82751239ecf9baf9afcfc040d05",
+        "copy-pair-3.sse": "c109dadfe61067343fbbd3eb2bae8cbd7e9d8f1c2a6019bbe6e2019b05ede0f6",
+        "copy-pair-4.sse": "ed74ee4ebf4cdd3e55181af288dece9e2f2d0a97eab408b4ea7f5617f4417ce7",
+        "copy-pair-5.sse": "81bb6a5957cb9bca34737d2ffe82325945f43e81221184b12ef204e37d2fef8d",
+        "copy-solo.sse": "2622d87ebe1dff6a792df5fe3afaae1446b3e5bf9ec9f77d57b259a8801cedce",
+        "extraction-pair-0.sse": "fadeddbb4a7d6c06b9171439f7808a66ae1d0ecfb1cb2be29353a0135b327102",
+        "extraction-pair-1.sse": "288315c9c96d0b4bc2e92722381546f9c302a70129d7cc75bcaba56edfb44649",
+        "extraction-pair-2.sse": "0bde667a8bfcce0cc16f8545bde22e08833bf9a8814fdb65f5067d058fa35344",
+        "extraction-pair-3.sse": "e0ea0bc14cbe24cab48beb9e3c40964b8bb4607cf886c93f305d7fbecf033b96",
+        "extraction-pair-4.sse": "db33189783b9e05f8b4c637fd521c96a2619c1c2ce85ea858975e661c9612a4f",
+        "extraction-pair-5.sse": "0910d4eb854a4636997eb724f0659b9c22fdd384b04eea94139508474bd57c1b",
+        "extraction-solo.sse": "15f035407a54acb10daac397c10364fb5047358707af6579ac48fdb52c6d2344"
+      },
+      "server_loads": 1,
+      "pairs": 12,
+      "long_pairs": 12,
+      "tool_roundtrips": 0,
+      "accepted_disconnects": 5,
+      "terminal_observations": 45,
+      "exit_status": 0,
+      "long_signatures": {
+        "copy": {
+          "sha256": "429ed9ab8953d3a26b626246a88d158b57097bca7bdd38d059a22882d88cb261",
+          "usage": {
+            "prompt_tokens": 2607,
+            "completion_tokens": 2561,
+            "total_tokens": 5168
+          },
+          "finish": "stop"
+        },
+        "extraction": {
+          "sha256": "0e3c2f8df8d01466917c0d66c580dc8463de9b894bd3dc4316b37ae6a54bf74a",
+          "usage": {
+            "prompt_tokens": 3635,
+            "completion_tokens": 1537,
+            "total_tokens": 5172
+          },
+          "finish": "stop"
+        }
+      },
+      "long_measured_seconds": {
+        "copy": {
+          "min": 15.72532271698583,
+          "median": 15.72798041102942,
+          "max": 15.742605615989305
+        },
+        "extraction": {
+          "min": 15.715018681017682,
+          "median": 15.72056941804476,
+          "max": 15.746947174076922
+        }
+      },
+      "samples": {
+        "rss_mib": {
+          "min": 570.65625,
+          "max": 571.0
+        },
+        "vram_mib": {
+          "min": 16664,
+          "max": 16664
+        },
+        "descriptors": {
+          "min": 45,
+          "max": 45
+        },
+        "threads": {
+          "min": 8,
+          "max": 8
+        }
+      },
+      "artifacts": {
+        "/data/scratch/ifn-m3-serving-20261205/source-native/.build/inkleberry-serve": "3774be325e5a94e0131bcc31dba5da31a7826b64bc7ee8e4bafb0cdd5a0f091f",
+        "/data/scratch/ifn-m3-serving-20261205/source-native/libinkleberry_backend.so.1": "30b8d1d10165184155cf7b8e1fcb6290a1bfecfaf47605f62ad65b278e58b125",
+        "/data/scratch/ifn-m3-serving-20261205/source-native/.build/context-tokens": "6813fbc025cdaa802cd282205ef8415b6f77b99b8d80e495057b162be85c01d5",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0/tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0/model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+        "/data/scratch/ifn-m3-serving-20261205/http-long-02/bundle/bin/inkleberry-serve": "3774be325e5a94e0131bcc31dba5da31a7826b64bc7ee8e4bafb0cdd5a0f091f",
+        "/data/scratch/ifn-m3-serving-20261205/http-long-02/bundle/lib/libinkleberry_backend.so.1": "30b8d1d10165184155cf7b8e1fcb6290a1bfecfaf47605f62ad65b278e58b125"
+      }
+    },
+    {
+      "name": "http-tools-01",
+      "passed": false,
+      "failure": "Steady-state memory growth",
+      "harness_revision": "461243cb8a1ff5c156a5ae3c8aeb74a080d09a4e",
+      "summary_sha256": "22135fe15123bd6dc605335576b11a99d3ee5f782e852ee98f85e77716977643",
+      "manifest_sha256": "c6e5b528da5073dd517791e18f9a9c109cb7e8eeec279e202e0b493b9b892c6a",
+      "receipt_hashes": {
+        "tool-0-0.sse": "93adab01b2f68ddcd77a542277d279df63c653d68b76a8f6232c9e7df1e8f088",
+        "tool-0-1.sse": "6499dc9314b285333185a2d7b208b8b927f44338e25340bfc3afc3a4584542dc",
+        "tool-1-0.sse": "b2c9bed6e4510ce76398183ad4341a5661a57333a7f1d6e43b887ab89ff01558",
+        "tool-1-1.sse": "eb8e63cb1ae9c7d02f633eeb6aad226d95fc8e1115d34aac611b43fc3fcd577a",
+        "tool-2-0.sse": "45d16b2557d605cd55e819aab5b0b2243ad326ba259d1301fd566cca54053cda",
+        "tool-2-1.sse": "a428c310e17d1b7293ede9948af175ddea874743c990ab0b1eab72365355671b",
+        "tool-3-0.sse": "24b94d9c626f684321255891bf4942903b28a2f1643cd5f101ab91fe33ede861",
+        "tool-3-1.sse": "567f5a0f03f5e908c58cf7c906038ff7c4792623f2001e2a60c1bccdc3aa7387",
+        "tool-4-0.sse": "674bd8a50716ec46b7ba5053a32d1fbddf222340088ce9a0cbbc9526e93eb7d6",
+        "tool-4-1.sse": "9cb690885ad945ac92709d9c81a6bf8c746fa4d8e3f58b686bc63e3cb178d065",
+        "tool-5-0.sse": "a6d59dce842e26aba9d1c5735c68b2fdb9c31524a250a7f56ff94edb80650034",
+        "tool-5-1.sse": "f5f4da870cf222b478680c6e3679a702d85275c22663b84b9cfe600619bc4411"
+      },
+      "server_loads": 1,
+      "pairs": 12,
+      "long_pairs": 0,
+      "tool_roundtrips": 6,
+      "accepted_disconnects": 5,
+      "terminal_observations": null,
+      "exit_status": null,
+      "long_signatures": {},
+      "long_measured_seconds": {},
+      "samples": {
+        "rss_mib": {
+          "min": 456.39453125,
+          "max": 456.484375
+        },
+        "vram_mib": {
+          "min": 16594,
+          "max": 16594
+        },
+        "descriptors": {
+          "min": 45,
+          "max": 45
+        },
+        "threads": {
+          "min": 8,
+          "max": 8
+        }
+      },
+      "artifacts": {
+        "/data/scratch/ifn-m3-serving-20261205/source-native/.build/inkleberry-serve": "3774be325e5a94e0131bcc31dba5da31a7826b64bc7ee8e4bafb0cdd5a0f091f",
+        "/data/scratch/ifn-m3-serving-20261205/source-native/libinkleberry_backend.so.1": "30b8d1d10165184155cf7b8e1fcb6290a1bfecfaf47605f62ad65b278e58b125",
+        "/data/scratch/ifn-m3-serving-20261205/source-native/.build/context-tokens": "6813fbc025cdaa802cd282205ef8415b6f77b99b8d80e495057b162be85c01d5",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0/tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0/model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+        "/data/scratch/ifn-m3-serving-20261205/http-tools-01/bundle/bin/inkleberry-serve": "3774be325e5a94e0131bcc31dba5da31a7826b64bc7ee8e4bafb0cdd5a0f091f",
+        "/data/scratch/ifn-m3-serving-20261205/http-tools-01/bundle/lib/libinkleberry_backend.so.1": "30b8d1d10165184155cf7b8e1fcb6290a1bfecfaf47605f62ad65b278e58b125"
+      }
+    },
+    {
+      "name": "http-tools-long-01",
+      "passed": true,
+      "failure": null,
+      "harness_revision": "461243cb8a1ff5c156a5ae3c8aeb74a080d09a4e",
+      "summary_sha256": "21ffa7c3f2ca9bcf6dc847736c607e23be0b5d0cb82ee2ba624aeb3e96d5ac21",
+      "manifest_sha256": "60a7b35a119cdd005bf6eb30bb648bb9033c64ee2f064d165894a12f20bfef76",
+      "receipt_hashes": {
+        "copy-pair-0.sse": "a0d9ae7dbe2d792c2170a5e1f583e6ea0ad2824204a72622add1e47dcf23885a",
+        "copy-pair-1.sse": "70bf991f13d5fee70067b22994c8260419b832916d14d0e8dc7f89e7786c8291",
+        "copy-pair-2.sse": "7560ca3b5ebb6814f9c977223e5fc91c05618c6d7f8a34c5db9e0fece1d62dca",
+        "copy-pair-3.sse": "d9771c26fa1864a52eb73a7ecb4a56713a78e92fbebb5a912b30ee07cc47ee4f",
+        "copy-pair-4.sse": "cf3c43a0b4aadad058c746a21981f2c37fe266d9b11b3645e638e9bc446d7cd3",
+        "copy-pair-5.sse": "1bf81cd488141c50d31caeddaf990285b06e49489fc6e377da0566ae6e4c6892",
+        "copy-solo.sse": "c19dcf8cdec96ae3ff3fdf31a15df2153bc6121519f52105868b8b130c1a6c85",
+        "extraction-pair-0.sse": "6d8530826fd8306fe980166b314936c2b12128d7eff2b5bc349effa0a04b836b",
+        "extraction-pair-1.sse": "24fb3ea702f6ad5311bab9a5f6c566b83813dc7471fa6c8c00540a9fd481ee2a",
+        "extraction-pair-2.sse": "79d4687d986c1d68012ada2694a7bcbb2ae8ada8807c15ebc3fe33c772fdef6e",
+        "extraction-pair-3.sse": "0a0c75eabfed8d3f607059e950c75e28bf8cf201cfb4a18769106af160f5dce4",
+        "extraction-pair-4.sse": "18ee5219eb37b06ab15b96b885bf06348ca815d9e33d49a511a0ab13bf74140a",
+        "extraction-pair-5.sse": "99967d50c70ed373126c5ec83c5228fd1199df6bd72de004a4ce8178c6c7919b",
+        "extraction-solo.sse": "c758507e0c17d1becaf87e356dce94e079aca628d19c48f725b277a5a722e14e",
+        "tool-0-0.sse": "94f993c5dae35db15c33cc0e99c25c339a3a582b53f69eace8c861007e93c604",
+        "tool-0-1.sse": "a914af37ac680735e4c9c20ff0538c76e0a373ac35b249f183610c5660804a3c",
+        "tool-1-0.sse": "230ae0cce5fbff67dd9c32204b3bd2fde42397d9d4297a5992aa7649575a75da",
+        "tool-1-1.sse": "7d015a66aa654061a1d6742ab4bf13d112f1885dc006dd752a6c4b11472b0276",
+        "tool-2-0.sse": "66549b09bf0c78ddaf182de550eaff8572a2ba28325fbbdbd4b0772484eaa78a",
+        "tool-2-1.sse": "f9fbe82166498c6b16b8081e8ecac9e14333087637b70131766e5e4e408eac2c",
+        "tool-3-0.sse": "9050266e604cffc4359c3f2f346b5038f60acb5bbe1dd897a41f06d5e8be91df",
+        "tool-3-1.sse": "7d669e98a17f261a4dd8e4a69e755a07df5c0e79d1c3ecd3b5b6995390350632",
+        "tool-4-0.sse": "2d6157745c5ab72a3fa619f282442192e7b01d2915011457744031bd5d09d790",
+        "tool-4-1.sse": "dde09e4afa9b9ec88a704607a89352138c8035f2fdd6c61ec01d85c984f2b215",
+        "tool-5-0.sse": "82344bc36830c3e2a60d0c76ce56c17cd97edbc55c957a306ac84392a38f95ca",
+        "tool-5-1.sse": "6d18be11de43dac6316e9f5a561cf3cdd76cc9a095d5470e203969b8881415b1"
+      },
+      "server_loads": 1,
+      "pairs": 12,
+      "long_pairs": 12,
+      "tool_roundtrips": 6,
+      "accepted_disconnects": 5,
+      "terminal_observations": 69,
+      "exit_status": 0,
+      "long_signatures": {
+        "copy": {
+          "sha256": "429ed9ab8953d3a26b626246a88d158b57097bca7bdd38d059a22882d88cb261",
+          "usage": {
+            "prompt_tokens": 2607,
+            "completion_tokens": 2561,
+            "total_tokens": 5168
+          },
+          "finish": "stop"
+        },
+        "extraction": {
+          "sha256": "0e3c2f8df8d01466917c0d66c580dc8463de9b894bd3dc4316b37ae6a54bf74a",
+          "usage": {
+            "prompt_tokens": 3635,
+            "completion_tokens": 1537,
+            "total_tokens": 5172
+          },
+          "finish": "stop"
+        }
+      },
+      "long_measured_seconds": {
+        "copy": {
+          "min": 15.71478156792,
+          "median": 15.719225893961266,
+          "max": 15.738012342015281
+        },
+        "extraction": {
+          "min": 15.707360419095494,
+          "median": 15.71286979794968,
+          "max": 15.729643865022808
+        }
+      },
+      "samples": {
+        "rss_mib": {
+          "min": 592.8515625,
+          "max": 595.5390625
+        },
+        "vram_mib": {
+          "min": 16664,
+          "max": 16664
+        },
+        "descriptors": {
+          "min": 45,
+          "max": 45
+        },
+        "threads": {
+          "min": 8,
+          "max": 8
+        }
+      },
+      "artifacts": {
+        "/data/scratch/ifn-m3-serving-20261205/source-native/.build/inkleberry-serve": "3774be325e5a94e0131bcc31dba5da31a7826b64bc7ee8e4bafb0cdd5a0f091f",
+        "/data/scratch/ifn-m3-serving-20261205/source-native/libinkleberry_backend.so.1": "30b8d1d10165184155cf7b8e1fcb6290a1bfecfaf47605f62ad65b278e58b125",
+        "/data/scratch/ifn-m3-serving-20261205/source-native/.build/context-tokens": "6813fbc025cdaa802cd282205ef8415b6f77b99b8d80e495057b162be85c01d5",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0/tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0/model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+        "/data/scratch/ifn-m3-serving-20261205/http-tools-long-01/bundle/bin/inkleberry-serve": "3774be325e5a94e0131bcc31dba5da31a7826b64bc7ee8e4bafb0cdd5a0f091f",
+        "/data/scratch/ifn-m3-serving-20261205/http-tools-long-01/bundle/lib/libinkleberry_backend.so.1": "30b8d1d10165184155cf7b8e1fcb6290a1bfecfaf47605f62ad65b278e58b125"
+      }
+    }
+  ],
+  "formal": {
+    "passed": true,
+    "scope": "M3 fixed two-member envelope retention over the existing provider/native retirement models. Bounded protocol model, not machine-checked C, HTTP/parser arithmetic or CUDA. No dynamic admission/reuse proof.",
+    "source_mapping": {
+      "scope": "M3 fixed two-member envelope retention over the existing provider/native retirement models. Bounded protocol model, not machine-checked C, HTTP/parser arithmetic or CUDA. No dynamic admission/reuse proof.",
+      "files": {
+        "src/serving/core.c": "1f487cbb9e07225f8bda3c09c075c8eed3de27fa007f1c40f2b0099687ede557",
+        "include/serving/ifn_serving.h": "1f458047e98b8b46c1aaece28b62201277578dbc0e8cf154f268caa5f7117c4d",
+        "src/serving/http/server.c": "d23302ff40da08ed4bb96560558f0b5242eacf3219d4441b231d7e10f4929be6",
+        "apps/serve/serve.c": "7a2575a183fcff39f3ac0ed3d58cb764149f3084043a5e92c024a42d76e02b87",
+        "apps/serve/serve_options.c": "e123e7baba9c2023af5d1e5f4b5c6050c1f81e7d7b2f366fdb1d44b9b064878e",
+        "apps/serve/serve_options.h": "b750856da046825ee3d4faa1cce672174048be51420ee32dceb6090f25125d83",
+        "test/serving_batch.c": "3aa4010eba3cb44af3d59f29fd1aa4eabf33cb88fc52042ec566ec81255e0f09",
+        "test/serving_batch_provider.h": "32d6daabba8313616089352e63d77eeabd88ad5ab9d078c6ba5fc25ca00a9ab0",
+        "test/serving_batch_http.py": "6743ddc0f5ce7722d8c99652430a2b25681353a708d45b0d3a3ad8abd8a2172e"
+      },
+      "review": "Selected requests retain independent cancellation, transport/ring ownership and terminal records. Physical close precedes done and input release for every member; failed close retains all attachments. Cancellation addresses one lane; peer continuation and recovery are witnessed. Queue limits/FIFO, exact output isolation and slow-client behavior are exercised by real C/socket tests; existing singleton proofs stay scoped to latency mode."
+    },
+    "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "runner_sha256": "d437221ed6abe8402d8fc2fe39d8bd229c304941b78ac79d2f19f7576e474537",
+    "inputs": {
+      "Cohort.tla": "1f9bf3dc659951ff5489d5e5ce1633a2efb81b19587b7a1cb08bfd78d4cfe0eb",
+      "ProviderCohort.tla": "519bb7ebf92371056ad252bcc7e034109bd98e290934a1ec0faf6e7b5b7640d5",
+      "RetireData.tla": "db5f7e123d1a1bbc63193d1e0a94df994b72001f3c0a76687bc313e6e753c597",
+      "ServingCohort.tla": "40cd212bcfaed87fdd2ae8e77f4e73ddd8b7ef9326638758d5a99d14a2d01b04",
+      "serving-cohort-buggy.cfg": "e98609a1742c28cbff754e7764fdd0fe2a4655b43674dceb8046a32753ac2379",
+      "serving-cohort-peer.cfg": "e42f73b442c01e69d3a9b70c49f3ebc6583b2690c62d57dd8dd4d32808958b8b",
+      "serving-cohort-recovery.cfg": "0ed242c84e3fa294df1ff930d8854591d30917f1ab3e641a109d4d743b9f0e9e",
+      "serving-cohort-source-map.json": "aa8691213f6545073180a14ee5f4601cf6fa80858346592df563b859d682597a",
+      "serving-cohort.cfg": "b1cf48f13101e60a21a90fecf9cd5b4b31d3da0aae83932dc7d3fcc48ada90bf"
+    },
+    "checks": [
+      {
+        "name": "serving-cohort",
+        "expected": "ok",
+        "distinct_states": 1245
+      },
+      {
+        "name": "serving-cohort-buggy",
+        "expected": "ReleasedSafe",
+        "distinct_states": 520
+      },
+      {
+        "name": "serving-cohort-peer",
+        "expected": "NoPeerProgressWitness",
+        "distinct_states": 392
+      },
+      {
+        "name": "serving-cohort-recovery",
+        "expected": "NoServingRecoveryWitness",
+        "distinct_states": 796
+      }
+    ]
+  },
+  "evidence_directory": "/Users/mark/artalis.io/data/ifn-m3-serving-2026-12-05",
+  "remote_directory": "/data/scratch/ifn-m3-serving-20261205",
+  "limitations": [
+    "Strict JSON solo baseline emitted trailing text and failed without changing the validator; cause not established.",
+    "Short tool campaign completed calls but failed final resource growth check; retained as failure.",
+    "No new native throughput claim, serving speculation, continuous admission, GB10/Ampere HTTP qualification or endurance qualification."
+  ]
+}
