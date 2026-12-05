@@ -22,7 +22,8 @@ static inline bool ifn_batch_lane_can_admit(bool occupied, bool quiescent, bool 
 typedef struct {
     void *history;
     int32_t token, position;
-    bool active, occupied, terminal;
+    bool active, occupied, terminal, prefilling;
+    ifn_prefill_cursor prefill;
     uint64_t generation;
     ifn_batch_input input;
     ifn_batch_result result;

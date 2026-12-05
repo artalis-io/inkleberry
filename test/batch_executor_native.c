@@ -155,12 +155,65 @@ static ifn_status ifn_batch_incremental_run(ifn_batch_executor *executor,
     return IFN_OK;
 }
 
+/* Private feasibility consumer: caller selects one unchanged prefill invocation,
+ * then one decode tick. No scheduling policy enters the production executor. */
+static ifn_status ifn_batch_sliced_run(ifn_batch_executor *executor, const ifn_batch_input *inputs,
+                                       size_t count, ifn_batch_result *results, unsigned *early) {
+    if (count != 2)
+        return ifn_batch_incremental_run(executor, inputs, count, results, early);
+    unsigned initial = inputs[0].token_count > inputs[1].token_count ? 1 : 0;
+    unsigned late = 1 - initial;
+    ifn_batch_ticket tickets[2];
+    ifn_status rc = ifn_batch_executor_begin(executor, inputs + initial, 1, tickets + initial);
+    if (rc)
+        return rc;
+    rc = ifn_batch_executor_enqueue(executor, inputs + late, tickets + late);
+    if (rc)
+        return rc;
+    bool retired[2] = {false}, prefilling = true;
+    unsigned slices = 0;
+    for (unsigned pending = 2; pending;) {
+        if (prefilling) {
+            rc = ifn_batch_executor_prefill_step(executor, tickets[late]);
+            if (rc == IFN_BUSY)
+                prefilling = false;
+            else if (rc)
+                return rc;
+            else
+                slices++;
+        }
+        for (unsigned i = 0; i < 2; i++) {
+            if (retired[i])
+                continue;
+            rc = ifn_batch_executor_result(executor, tickets[i], results + i);
+            if (rc == IFN_BUSY)
+                continue;
+            if (rc)
+                return rc;
+            if (!retired[1 - i])
+                (*early)++;
+            rc = ifn_batch_executor_retire(executor, tickets[i]);
+            if (rc)
+                return rc;
+            retired[i] = true;
+            if (i == late)
+                prefilling = false;
+            pending--;
+        }
+        if (pending && (rc = ifn_batch_executor_step(executor)))
+            return rc;
+    }
+    printf("{\"prefill_slices\":%u,\"prompt_tokens\":%zu}\n", slices, inputs[late].token_count);
+    return IFN_OK;
+}
+
 int main(int argc, char **argv) {
     if (argc != 2 && argc != 3)
         return 2;
     bool long_output = argc == 3;
     bool refill = getenv("INKLEBERRY_BATCH_REFILL") != NULL;
-    bool incremental = refill || getenv("INKLEBERRY_BATCH_INCREMENTAL") != NULL;
+    bool sliced = getenv("INKLEBERRY_BATCH_PREFILL_SLICES") != NULL;
+    bool incremental = sliced || refill || getenv("INKLEBERRY_BATCH_INCREMENTAL") != NULL;
     unsigned active_refills = 0;
     unsigned early = 0;
     const unsigned queue[] = {0, 1, 2, 3, 4, 5, 6, 0};
@@ -236,7 +289,10 @@ int main(int argc, char **argv) {
                     IFN_BATCH_PROFILE_MMA_V1, slot,         prompts[i],  counts[i], limit,
                     ifn_batch_capture_token,  &captures[i], &controls[i]};
             }
-            if (incremental)
+            if (sliced)
+                IFN_BATCH_NATIVE_TRY(
+                    ifn_batch_sliced_run(executor, inputs, members, results, &early));
+            else if (incremental)
                 IFN_BATCH_NATIVE_TRY(
                     ifn_batch_incremental_run(executor, inputs, members, results, &early));
             else

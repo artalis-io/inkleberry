@@ -1,11 +1,11 @@
 {
   "scope": "M4.4 bounded native partial-cohort refill: vacant/quiescent/healthy admission, peer-generation preservation, stale identity and failure cleanup; finite C admission guards in Lean. No model math, GPU arithmetic, scheduler fairness or HTTP proof.",
   "files": {
-    "src/engine/engine_batch.c": "1946b024ca4e8fcc51bfc7fa7f471c37737c6d8bdd5feea6cbedcbf015e17488",
-    "src/engine/engine_batch.h": "d3be12befc69a564da633cb3ca54741c5ac92e8134e54c979c5e87d48cc2f379",
-    "src/engine/engine_batch_internal.h": "2b27b688bcd938585a48aff12a3a20451c1403c51a95d021898e29568dfb5972",
-    "test/batch_executor.c": "5cfe8a089499ee362c316bc21615738dffef1f39c29732e4d2084a284fc237f8",
-    "test/batch_executor_native.c": "ec1bd07a6ac530018481e1158264e54fbb27086351d6fb465158319cf5609f4d"
+    "src/engine/engine_batch.c": "47a50228609eb0ad5c95ca87ddbf735a12cd40ac514304b6e7f7e2859a4b4180",
+    "src/engine/engine_batch.h": "6f448c9b0edab1a8fa95649096b92348ae9398369469815c9e5b1a053a04dd68",
+    "src/engine/engine_batch_internal.h": "63366eb0cac2765dbe2d43872feb98a3aec605476b4dff807800894a2d3825f5",
+    "test/batch_executor.c": "a5beaef229bfbb8019ebf863cdd7455f06e6ce4fa55c3fcb00820abd01135c23",
+    "test/batch_executor_native.c": "c657c4a59e6e3699bf2047b345f052b3ef5d9936b41c2352615544a48e0e37bd"
   },
-  "review": "admit validates input and guard before accepting; advances only destination generation; does not reset global cancellation; clears only target activation slices and prefills using restored parent scratch then private target history. Existing synchronization/restoration boundary gates terminal publication. Device failure retains accepted borrows and poisons owner until close. Native refill tests qualify peer histories separately from this protocol model. Test allocation counters now preserve size_t on MSVC; production lifecycle guards are unchanged."
+  "review": "admit validates input and guard before accepting; advances only destination generation; does not reset global cancellation; clears only target activation slices and prefills using restored parent scratch then private target history. Existing synchronization/restoration boundary gates terminal publication. Device failure retains accepted borrows and poisons owner until close. Native refill tests qualify peer histories separately from this protocol model. Test allocation counters now preserve size_t on MSVC; production lifecycle guards are unchanged. M4.7 review: the new cursor/enqueue/slice APIs are private and opt-in. Singleton generation and provider ID6 retain synchronous paths; public provider code and kernels are unchanged. Existing decode/result/retire guards retain their prior scope; native boundary excludes prefilling from terminal publication. PrefillSlices extends the native lane model for pending input ownership, sync-before-activation and cleanup. New lane metadata is allocator-accounted by sizeof and does not change device reservations. CPU/native consumers distinguish lifecycle evidence from numerical qualification."
 }

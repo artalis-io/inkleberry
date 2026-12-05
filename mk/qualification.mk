@@ -782,3 +782,7 @@ formal-serving-refill-check:
 prefill-fairness-check:
 	$(PYTHON) test/prefill_fairness.py
 check: prefill-fairness-check
+
+.PHONY: formal-prefill-slices-check
+formal-prefill-slices-check:
+	$(PYTHON) tools/formal/retirement.py --prefill-slices --output $(if $(IFN_FORMAL_OUTPUT),$(IFN_FORMAL_OUTPUT),$(BUILD_DIR)/formal-prefill-slices)

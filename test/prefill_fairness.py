@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 """CPU checks for interval accounting and actual-token prompt calibration."""
-import importlib.util
-import math
 from pathlib import Path
 import sys
 import tempfile

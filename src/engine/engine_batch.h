@@ -77,6 +77,13 @@ ifn_status ifn_batch_executor_begin(ifn_batch_executor *, const ifn_batch_input 
  * device failure; then close is required. No allocation or global-cancel reset. */
 ifn_status ifn_batch_executor_admit(ifn_batch_executor *, const ifn_batch_input *,
                                     ifn_batch_ticket *);
+/* Private bounded-prefill experiment. enqueue retains a vacant lane without
+ * running its prompt. prefill_step runs one existing <=2048-token invocation.
+ * Caller chooses interleaving with decode step; no queue/scheduling policy here.
+ * A pending prefill is BUSY to result/retire. Neither method changes ID6. */
+ifn_status ifn_batch_executor_enqueue(ifn_batch_executor *, const ifn_batch_input *,
+                                      ifn_batch_ticket *);
+ifn_status ifn_batch_executor_prefill_step(ifn_batch_executor *, ifn_batch_ticket);
 ifn_status ifn_batch_executor_step(ifn_batch_executor *);
 ifn_status ifn_batch_executor_result(ifn_batch_executor *, ifn_batch_ticket, ifn_batch_result *);
 ifn_status ifn_batch_executor_retire(ifn_batch_executor *, ifn_batch_ticket);

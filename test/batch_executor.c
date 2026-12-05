@@ -45,6 +45,22 @@ ifn_status ifn_session_generate_owned(ifn_session *s, const int32_t *tokens, siz
     return IFN_OK;
 }
 
+ifn_status ifn_session_prefill_slice_owned(ifn_session *s, ifn_prefill_cursor *cursor,
+                                           const int32_t *tokens, size_t count, int32_t *first,
+                                           const ifn_run_control *control) {
+    ifn_batch_test_prefills++;
+    if (ifn_batch_test_cancel_prefill || (control && control->cancelled(control->context)))
+        return IFN_CANCELLED;
+    ifn_prefill_slice slice;
+    assert(ifn_prefill_next(count - cursor->offset, &slice));
+    cursor->total = count;
+    cursor->offset += (size_t)slice.tokens;
+    cursor->complete = slice.head;
+    s->position = (int32_t)cursor->offset;
+    *first = slice.head ? tokens[0] : -1;
+    return IFN_OK;
+}
+
 int ifn_batch_forward(ifn_batch_executor *e) {
     ifn_batch_test_steps++;
     for (unsigned i = 0; i < IFN_BATCH_WIDTH; i++)
@@ -359,6 +375,69 @@ static void ifn_batch_test_refill(ifn_session *s, ifn_gpu_weights *w) {
     }
 }
 
+static void ifn_batch_test_sliced(ifn_session *s, ifn_gpu_weights *w) {
+    int32_t tokens[64];
+    for (unsigned i = 0; i < 64; i++)
+        tokens[i] = 7;
+    ifn_batch_config config = {IFN_BATCH_PROFILE_MMA_V1, SIZE_MAX, 0};
+    for (unsigned slot = 0; slot < IFN_BATCH_WIDTH; slot++) {
+        for (unsigned mode = 0; mode < 4; mode++) {
+            ifn_mock_gpu_local_mock m;
+            ifn_batch_executor *e = NULL;
+            ifn_batch_test_fixture(s, w, &m);
+            assert(ifn_batch_executor_create(s, &config, &e) == IFN_OK);
+            assert(ifn_batch_executor_prepare(e) == IFN_OK);
+            unsigned emitted[2] = {0};
+            ifn_batch_input peer = {IFN_BATCH_PROFILE_MMA_V1,  1 - slot,    tokens, 1, 20,
+                                    ifn_batch_test_plain_emit, emitted + 1, NULL};
+            ifn_batch_input input = {IFN_BATCH_PROFILE_MMA_V1,  slot,    tokens, 64, 1,
+                                     ifn_batch_test_plain_emit, emitted, NULL};
+            ifn_batch_ticket live, ticket, previous = {0};
+            assert(ifn_batch_executor_begin(e, &peer, 1, &live) == IFN_OK);
+            ifn_batch_lane saved = e->lane[peer.slot];
+            size_t allocations = m.calls[ALLOC];
+            unsigned prefills = ifn_batch_test_prefills;
+            assert(ifn_batch_executor_enqueue(e, &input, &ticket) == IFN_OK);
+            assert(ifn_batch_test_prefills == prefills &&
+                   !memcmp(&saved, &e->lane[peer.slot], sizeof saved));
+            ifn_batch_result out;
+            assert(ifn_batch_executor_result(e, ticket, &out) == IFN_BUSY);
+            assert(ifn_batch_executor_retire(e, ticket) == IFN_BUSY);
+            assert(ifn_batch_executor_prefill_step(e, previous) == IFN_INVALID_ARGUMENT);
+            if (mode == 3) { /* close pending input without ever executing it */
+                assert(ifn_batch_executor_close(&e) == IFN_OK);
+                ifn_batch_test_release(s);
+                continue;
+            }
+            assert(ifn_batch_executor_prefill_step(e, ticket) == IFN_OK);
+            assert(e->lane[slot].prefilling && e->lane[slot].prefill.offset == 56);
+            assert(!emitted[0] && !memcmp(&saved, &e->lane[peer.slot], sizeof saved));
+            assert(ifn_batch_executor_step(e) == IFN_OK && emitted[1] == 2);
+            assert(ifn_batch_executor_result(e, ticket, &out) == IFN_BUSY);
+            if (mode == 1)
+                ifn_batch_test_cancel_prefill = true;
+            if (mode == 2) {
+                m.fail_op = SYNC;
+                m.fail_nth = m.calls[SYNC] + 1;
+                assert(ifn_batch_executor_prefill_step(e, ticket) == IFN_GPU_ERROR);
+                assert(e->poisoned && ifn_batch_executor_retire(e, ticket) == IFN_BUSY);
+                m.fail_op = -1;
+            } else {
+                assert(ifn_batch_executor_prefill_step(e, ticket) == IFN_OK);
+                assert(ifn_batch_executor_result(e, ticket, &out) == IFN_OK);
+                assert(out.status == (mode == 1 ? IFN_CANCELLED : IFN_OK));
+                assert(emitted[0] == (mode == 1 ? 0u : 1u));
+                assert(ifn_batch_executor_retire(e, ticket) == IFN_OK);
+                assert(ifn_batch_executor_prefill_step(e, ticket) == IFN_INVALID_ARGUMENT);
+                assert(ifn_batch_executor_step(e) == IFN_OK && emitted[1] == 3);
+            }
+            assert(m.calls[ALLOC] == allocations);
+            assert(ifn_batch_executor_close(&e) == IFN_OK);
+            ifn_batch_test_release(s);
+        }
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--guards")) {
         printf("{\"retire\":[");
@@ -529,6 +608,7 @@ int main(int argc, char **argv) {
     ifn_batch_test_release(s);
     ifn_batch_test_incremental(s, w);
     ifn_batch_test_refill(s, w);
+    ifn_batch_test_sliced(s, w);
     free(w);
     free(s);
     puts("batch owner: explicit profiles, bounded plan, cancellation, reentry, allocation rollback "

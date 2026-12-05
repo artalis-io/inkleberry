@@ -138,3 +138,20 @@ def assess_provider_refill(rows, run, expected, long_output=False):
     result.update(scope='Public provider generation-scoped refill, fixed B2 MMA; no HTTP/fairness promotion',
                   refill_member_results=len(extra),active_refills=witnesses[0]['active_refills'])
     return result
+
+
+def assess_sliced(rows, run, expected, long_output=False):
+    slices=[r for r in rows if 'prefill_slices' in r]
+    pairs=2 if long_output else 4
+    require(len(slices)==pairs*4, 'missing bounded-prefill schedules')
+    require(all(type(r.get('prefill_slices')) is int and r['prefill_slices']>0 and
+                type(r.get('prompt_tokens')) is int and r['prompt_tokens']>0 for r in slices),
+            'invalid prefill slice witness')
+    if not long_output:
+        require(any(r['prompt_tokens']>2048 and r['prefill_slices']>1 for r in slices),
+                'no multi-slice prompt tested')
+    result=assess_incremental([r for r in rows if 'prefill_slices' not in r],run,expected,long_output)
+    result.update(scope='Private bounded prefill cursor, unchanged chunk geometry; no provider/HTTP promotion',
+                  sliced_schedules=len(slices),slice_calls=sum(r['prefill_slices'] for r in slices),
+                  longest_prompt=max(r['prompt_tokens'] for r in slices))
+    return result

@@ -1,0 +1,14 @@
+{
+  "scope": "M4.7 private bounded prefill refinement of LaneRefill: pending lane ownership, two abstract prompt slices, synchronized first-token enablement, cancellation/close, peer interleaving and no early retirement. No numerical, arbitrary C11, scheduler fairness or HTTP proof.",
+  "files": {
+    "src/engine/prefill_cursor.h": "a3d1ddb6647b5b2704221ab38bafc407e82208b288d4d29165e3a60869916ba5",
+    "src/engine/engine_batch.c": "47a50228609eb0ad5c95ca87ddbf735a12cd40ac514304b6e7f7e2859a4b4180",
+    "src/engine/engine_batch.h": "6f448c9b0edab1a8fa95649096b92348ae9398369469815c9e5b1a053a04dd68",
+    "src/engine/engine_batch_internal.h": "63366eb0cac2765dbe2d43872feb98a3aec605476b4dff807800894a2d3825f5",
+    "src/engine/engine_runtime.c": "83f0b5797094966e0642d100b3f5093223f42cf55eba213361d9995d8eba2cd8",
+    "src/engine/engine_internal.h": "cd6ff113b12b4d6b19fbc9615d541ed671850e0e2783c0d65ab7a78d2160d113",
+    "test/batch_executor.c": "a5beaef229bfbb8019ebf863cdd7455f06e6ce4fa55c3fcb00820abd01135c23",
+    "test/batch_executor_native.c": "c657c4a59e6e3699bf2047b345f052b3ef5d9936b41c2352615544a48e0e37bd"
+  },
+  "review": "New enqueue/prefill_step entry points are private and explicit; existing begin/admit/step, provider ID6 and singleton execution stay available. Native boundary excludes pending-prefill lanes from terminal marking. Cursor calls unchanged wide/scalar kernels at existing geometry, binds private history per slice and restores shared bindings at synchronized return. No pending result or first token is published before final head or cancellation. CPU mocks cover lifecycle failures; native qualification is separately required. The model abstracts two slices and does not prove wall-clock fairness or arithmetic. Cursor planner is omitted from CPU-only amalgamation; its type remains available to private declarations. CPU tests exhaust prompt lengths 1..65536 for bounded positive progress and exactly one final head. No singleton or kernel change."
+}
