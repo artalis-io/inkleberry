@@ -1,0 +1,11 @@
+{
+  "scope": "M4.4 bounded native partial-cohort refill: vacant/quiescent/healthy admission, peer-generation preservation, stale identity and failure cleanup; finite C admission guards in Lean. No model math, GPU arithmetic, scheduler fairness or HTTP proof.",
+  "files": {
+    "src/engine/engine_batch.c": "1946b024ca4e8fcc51bfc7fa7f471c37737c6d8bdd5feea6cbedcbf015e17488",
+    "src/engine/engine_batch.h": "d3be12befc69a564da633cb3ca54741c5ac92e8134e54c979c5e87d48cc2f379",
+    "src/engine/engine_batch_internal.h": "2b27b688bcd938585a48aff12a3a20451c1403c51a95d021898e29568dfb5972",
+    "test/batch_executor.c": "e944c053115da715266c958e1fb593ef097f4eaca87ecef20c035ca847fa99cb",
+    "test/batch_executor_native.c": "ec1bd07a6ac530018481e1158264e54fbb27086351d6fb465158319cf5609f4d"
+  },
+  "review": "admit validates input and guard before accepting; advances only destination generation; does not reset global cancellation; clears only target activation slices and prefills using restored parent scratch then private target history. Existing synchronization/restoration boundary gates terminal publication. Device failure retains accepted borrows and poisons owner until close. Native refill tests qualify peer histories separately from this protocol model."
+}

@@ -58,6 +58,64 @@ static void ifn_batch_receipt(unsigned pair, int scenario, unsigned member,
     fflush(stdout);
 }
 
+/* Refill a lane three times without closing its shared owner or advancing its
+ * peer during prefill. Expected outputs remain exclusively in the validator. */
+static ifn_status ifn_batch_refill_run(ifn_batch_executor *executor, unsigned pair, unsigned slot,
+                                       ifn_batch_input *inputs, unsigned *active_refills) {
+    ifn_batch_capture captures[2] = {0};
+    ifn_run_control control = {ifn_batch_capture_cancelled, &captures[0], NULL};
+    ifn_batch_input peer = inputs[1], input = inputs[0];
+    peer.slot = 1 - slot;
+    peer.context = &captures[1];
+    peer.control = NULL;
+    input.slot = slot;
+    input.context = &captures[0];
+    input.control = &control;
+    ifn_batch_ticket live, ticket, previous = {0, 0};
+    ifn_batch_result result, peer_result;
+    ifn_status rc = ifn_batch_executor_begin(executor, &peer, 1, &live);
+    if (rc)
+        return rc;
+    for (unsigned stage = 0; stage < 3; stage++) {
+        size_t peer_count = captures[1].count;
+        if (ifn_batch_executor_result(executor, live, &peer_result) == IFN_BUSY)
+            (*active_refills)++;
+        captures[0] = (ifn_batch_capture){0};
+        captures[0].cancel_at = stage == 1 ? 1 : 0;
+        input.max_new = stage == 0 ? 1 : inputs[0].max_new;
+        rc = ifn_batch_executor_admit(executor, &input, &ticket);
+        if (rc)
+            return rc;
+        if (captures[1].count != peer_count || ticket.generation != stage + 1)
+            return IFN_INVALID_ARGUMENT;
+        if (stage &&
+            (ifn_batch_executor_result(executor, previous, &result) != IFN_INVALID_ARGUMENT ||
+             ifn_batch_executor_retire(executor, previous) != IFN_INVALID_ARGUMENT))
+            return IFN_INVALID_ARGUMENT;
+        while ((rc = ifn_batch_executor_result(executor, ticket, &result)) == IFN_BUSY) {
+            rc = ifn_batch_executor_step(executor);
+            if (rc)
+                return rc;
+        }
+        if (rc || result.generation.generated_tokens != captures[0].count)
+            return rc ? rc : IFN_INVALID_ARGUMENT;
+        ifn_batch_receipt(pair, (int)(6 + slot), stage, &input, &captures[0], &result);
+        rc = ifn_batch_executor_retire(executor, ticket);
+        if (rc)
+            return rc;
+        previous = ticket;
+    }
+    while ((rc = ifn_batch_executor_result(executor, live, &peer_result)) == IFN_BUSY) {
+        rc = ifn_batch_executor_step(executor);
+        if (rc)
+            return rc;
+    }
+    if (rc || peer_result.generation.generated_tokens != captures[1].count)
+        return rc ? rc : IFN_INVALID_ARGUMENT;
+    ifn_batch_receipt(pair, (int)(6 + slot), 3, &peer, &captures[1], &peer_result);
+    return ifn_batch_executor_retire(executor, live);
+}
+
 static ifn_status ifn_batch_incremental_run(ifn_batch_executor *executor,
                                             const ifn_batch_input *inputs, size_t count,
                                             ifn_batch_result *results, unsigned *early) {
@@ -101,7 +159,9 @@ int main(int argc, char **argv) {
     if (argc != 2 && argc != 3)
         return 2;
     bool long_output = argc == 3;
-    bool incremental = getenv("INKLEBERRY_BATCH_INCREMENTAL") != NULL;
+    bool refill = getenv("INKLEBERRY_BATCH_REFILL") != NULL;
+    bool incremental = refill || getenv("INKLEBERRY_BATCH_INCREMENTAL") != NULL;
+    unsigned active_refills = 0;
     unsigned early = 0;
     const unsigned queue[] = {0, 1, 2, 3, 4, 5, 6, 0};
     unsigned pairs = long_output ? 2 : 4;
@@ -189,6 +249,22 @@ int main(int argc, char **argv) {
                 IFN_BATCH_NATIVE_TRY(ifn_batch_executor_close(&executor));
         }
         IFN_BATCH_NATIVE_TRY(ifn_batch_executor_close(&executor));
+        if (refill) {
+            for (unsigned slot = 0; slot < IFN_BATCH_WIDTH; slot++) {
+                ifn_batch_config config = {IFN_BATCH_PROFILE_MMA_V1, (size_t)8 * 1024 * 1024 * 1024,
+                                           (size_t)8 * 1024 * 1024 * 1024};
+                IFN_BATCH_NATIVE_TRY(ifn_batch_executor_create(session, &config, &executor));
+                IFN_BATCH_NATIVE_TRY(ifn_batch_executor_prepare(executor));
+                ifn_batch_input inputs[2];
+                for (unsigned i = 0; i < 2; i++)
+                    inputs[i] = (ifn_batch_input){
+                        IFN_BATCH_PROFILE_MMA_V1, i,    prompts[i], counts[i], limit,
+                        ifn_batch_capture_token,  NULL, NULL};
+                IFN_BATCH_NATIVE_TRY(
+                    ifn_batch_refill_run(executor, pair, slot, inputs, &active_refills));
+                IFN_BATCH_NATIVE_TRY(ifn_batch_executor_close(&executor));
+            }
+        }
         int32_t replay[IFN_BATCH_TEST_OUTPUT];
         IFN_BATCH_NATIVE_TRY(ifn_session_generate(session, prompts[0], counts[0], limit, replay,
                                                   IFN_BATCH_TEST_OUTPUT, NULL, NULL, &after));
@@ -197,6 +273,10 @@ int main(int argc, char **argv) {
         printf("{\"pair\":%u,\"singleton_replay\":true,\"tokens\":%u}\n", pair,
                before.generated_tokens);
         fflush(stdout);
+    }
+    if (refill) {
+        IFN_BATCH_NATIVE_TRY(active_refills == 0);
+        printf("{\"refill\":true,\"active_refills\":%u}\n", active_refills);
     }
     if (incremental) {
         IFN_BATCH_NATIVE_TRY(early == 0);

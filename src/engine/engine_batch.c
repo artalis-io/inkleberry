@@ -385,6 +385,48 @@ ifn_status ifn_batch_executor_begin(ifn_batch_executor *e, const ifn_batch_input
     return ifn_batch_unlock(e, rc);
 }
 
+ifn_status ifn_batch_executor_admit(ifn_batch_executor *e, const ifn_batch_input *input,
+                                    ifn_batch_ticket *ticket) {
+    if (!e || !input || !ticket)
+        return IFN_INVALID_ARGUMENT;
+    if (!ifn_batch_lock(e))
+        return IFN_BUSY;
+    if (!e->prepared || !e->incremental || e->used || e->poisoned || !e->quiescent)
+        return ifn_batch_unlock(e, IFN_BUSY);
+    ifn_status rc = ifn_batch_inputs(e, input, 1);
+    if (rc)
+        return ifn_batch_unlock(e, rc);
+    ifn_batch_lane *lane = &e->lane[input->slot];
+    if (!ifn_batch_lane_can_admit(lane->occupied, e->quiescent, e->poisoned))
+        return ifn_batch_unlock(e, IFN_BUSY);
+    if (lane->generation == UINT64_MAX)
+        return ifn_batch_unlock(e, IFN_LIMIT);
+    lane->generation++;
+    lane->occupied = true;
+    lane->terminal = lane->active = false;
+    lane->input = *input;
+    memset(&lane->result, 0, sizeof lane->result);
+    lane->result.profile = e->config.profile;
+    lane->result.generation.prompt_tokens = (uint32_t)input->token_count;
+    lane->result.generation.last_token = -1;
+    *ticket = (ifn_batch_ticket){lane->generation, input->slot};
+    e->quiescent = false;
+    ifn_session *s = e->session;
+    const ifn_weight_backend *b = &s->weights->backend;
+    ifn_device_scope scope = {-1, NULL};
+    int code = b->enter(b->context, s->weights->config.device, &scope);
+    bool entered = code == 0;
+    if (!code)
+        code = ifn_batch2_cohort_clear(s, &e->cohort, e->arena, input->slot);
+    if (!code)
+        code = ifn_batch_prefill(e, input, 1, &rc);
+    /* A first-token terminal/cancelled admission must leave an inert padded row. */
+    if (!code && !rc && !lane->active)
+        code = ifn_batch2_cohort_clear(s, &e->cohort, e->arena, input->slot);
+    rc = ifn_batch_boundary(e, &scope, entered, code, rc);
+    return ifn_batch_unlock(e, rc);
+}
+
 ifn_status ifn_batch_executor_step(ifn_batch_executor *e) {
     if (!e)
         return IFN_INVALID_ARGUMENT;

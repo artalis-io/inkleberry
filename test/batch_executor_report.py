@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from qualify_batch_executor import assess, assess_provider, assess_incremental, assess_provider_lifecycle
+from qualify_batch_executor import assess, assess_provider, assess_incremental, assess_provider_lifecycle, assess_refill
 
 def fixture(long=False):
     pairs=2 if long else 4;expected=[[i+1]* (1100 if long else 7)+[200006] for i in range(pairs*2)]
@@ -19,6 +19,21 @@ def fixture(long=False):
                                  profile=1,status=11 if cancel else 0,finish=3 if cancel else 1,
                                  tokens=expected[pair*2+member][:1024 if long else 4] if cancel else expected[pair*2+member][:]))
         rows.append(dict(pair=pair,singleton_replay=True,tokens=20))
+    return rows,expected
+
+def refill_fixture(long=False):
+    rows,expected=fixture(long)
+    for pair in range(2 if long else 4):
+        for slot in range(2):
+            for stage in range(4):
+                tokens=expected[pair*2+(1 if stage==3 else 0)][:]
+                if stage in (0,1):tokens=tokens[:1]
+                rows.append(dict(pair=pair,scenario=6+slot,member=stage,
+                    slot=1-slot if stage==3 else slot,profile=1,
+                    status=11 if stage==1 else 0,
+                    finish=3 if stage==1 else 1 if tokens[-1]==200006 else 2,tokens=tokens))
+    rows.extend([dict(refill=True,active_refills=8 if long else 16),
+                 dict(incremental=True,early_retirements=4)])
     return rows,expected
 
 class ExecutorReceipt(unittest.TestCase):
@@ -37,6 +52,21 @@ class ExecutorReceipt(unittest.TestCase):
                         {'incremental':False,'early_retirements':4}):
             with self.assertRaises(ValueError):assess_incremental(rows+[invalid],run,expected)
         with self.assertRaises(ValueError):assess_incremental(rows,run,expected)
+    def test_refill_isolation_and_complete_schedule(self):
+        run=dict(exit_code=0,source_unchanged=True)
+        for long in (False,True):
+            rows,expected=refill_fixture(long)
+            self.assertTrue(assess_refill(rows,run,expected,long)['passed'])
+            index=next(i for i,r in enumerate(rows) if r.get('scenario')==6)
+            for key,value in [('slot',1),('profile',0),('tokens',[999]),('status',11),('member',True)]:
+                bad=copy.deepcopy(rows);bad[index][key]=value
+                with self.assertRaises(ValueError):assess_refill(bad,run,expected,long)
+            for bad in (rows[:-1],rows[:index]+rows[index+1:]):
+                with self.assertRaises(ValueError):assess_refill(bad,run,expected,long)
+            for count in (0,True,1):
+                bad=copy.deepcopy(rows);bad[-2]['active_refills']=count
+                with self.assertRaises(ValueError):assess_refill(bad,run,expected,long)
+
     def test_substitution_and_incomplete_schedule(self):
         rows,expected=fixture()
         for key,value in [('profile',0),('slot',1),('status',11),('finish',3),('tokens',[0]),('pair',True)]:
@@ -84,7 +114,8 @@ class RunnerDispatch(unittest.TestCase):
         from types import SimpleNamespace
         from unittest import mock
         import run_batch_executor as runner
-        for mode in ('native','incremental','provider','lifecycle'):
+        for mode in ('native','incremental','provider','lifecycle','refill'):
+            refill = mode == 'refill'
             incremental = mode == 'incremental'
             provider = mode in ('provider','lifecycle')
             lifecycle = mode == 'lifecycle' 
@@ -93,7 +124,7 @@ class RunnerDispatch(unittest.TestCase):
                 frozen={'widths':{'2':{'isolation':{'receipt':{'raw_sha256':'same'}},
                     'manifest':{'checkpoint_sha256':'same','tokenizer_sha256':'same'}}}}
                 (root/'docs/validation/mma-scaling-2026-12-03.json').write_text(json.dumps(frozen))
-                rows,expected=provider_fixture() if provider else fixture()
+                rows,expected=provider_fixture() if provider else refill_fixture() if refill else fixture()
                 if lifecycle:rows.append({'lifecycle':True,'early_retirements':4})
                 if incremental:rows.append({'incremental':True,'early_retirements':4})
                 baseline=[{'kind':'profile_trial','capture':True,'solo_lane':0,'tokens':[v]}
@@ -105,17 +136,18 @@ class RunnerDispatch(unittest.TestCase):
                         kwargs['stdout'].write(''.join(json.dumps(row)+'\n' for row in rows))
                     return SimpleNamespace(returncode=0)
                 argv=['runner',str(root/'model'),'--gpu','fake','--baseline',str(root/'baseline'),
-                      '--out',str(root/'output')]+(['--incremental'] if incremental else [])+(['--provider'] if provider else [])+(['--lifecycle'] if lifecycle else [])
+                      '--out',str(root/'output')]+(['--incremental'] if incremental else [])+(['--provider'] if provider else [])+(['--lifecycle'] if lifecycle else [])+(['--refill'] if refill else [])
                 with mock.patch.multiple(runner,ROOT=root,digest=lambda _: 'same',
                         read_baseline=lambda *_:(baseline,None),gpu_admission=lambda *_:None), \
                      mock.patch.object(sys,'argv',argv), \
                      mock.patch.object(runner.subprocess,'run',side_effect=execute), \
                      mock.patch.object(runner.subprocess,'check_output',return_value='999999'), \
-                     mock.patch.dict(os.environ,INKLEBERRY_BATCH_INCREMENTAL='inherited',INKLEBERRY_PROVIDER_LIFECYCLE='inherited'), \
+                     mock.patch.dict(os.environ,INKLEBERRY_BATCH_REFILL='inherited',INKLEBERRY_BATCH_INCREMENTAL='inherited',INKLEBERRY_PROVIDER_LIFECYCLE='inherited'), \
                      mock.patch('fcntl.flock'), \
                      contextlib.redirect_stdout(io.StringIO()):
                     runner.main()
                 self.assertEqual(len(executions),1)
+                self.assertEqual(executions[0].get('INKLEBERRY_BATCH_REFILL'),'1' if refill else None)
                 self.assertEqual(executions[0].get('INKLEBERRY_BATCH_INCREMENTAL'),'1' if incremental else None)
                 self.assertEqual(executions[0].get('INKLEBERRY_PROVIDER_LIFECYCLE'),'1' if lifecycle else None)
                 self.assertTrue(json.loads((root/'output/summary.json').read_text())['passed'])

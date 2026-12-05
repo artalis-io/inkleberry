@@ -7,6 +7,9 @@
 static unsigned ifn_batch_test_steps, ifn_batch_test_prefills;
 static bool ifn_batch_test_cancel;
 static int ifn_batch_test_forward_error;
+static bool ifn_batch_test_cancel_prefill;
+static unsigned ifn_batch_test_memsets;
+static int ifn_batch_test_memset_fail;
 static ifn_batch_executor *ifn_batch_test_owner;
 
 size_t ifn_sizeof_expert_groups(void) {
@@ -14,6 +17,10 @@ size_t ifn_sizeof_expert_groups(void) {
 }
 
 int32_t ifn_cuda_memset_async(void *p, int32_t value, size_t bytes, void *stream) {
+    ifn_batch_test_memsets++;
+    if (ifn_batch_test_memset_fail &&
+        ifn_batch_test_memsets == (unsigned)ifn_batch_test_memset_fail)
+        return 1;
     (void)stream;
     (void)p;
     (void)value;
@@ -28,6 +35,8 @@ void ifn_prefix_invalidate(ifn_session *s) {
 ifn_status ifn_session_generate_owned(ifn_session *s, const int32_t *tokens, size_t n,
                                       int32_t *first, const ifn_run_control *control) {
     ifn_batch_test_prefills++;
+    if (ifn_batch_test_cancel_prefill)
+        return IFN_CANCELLED;
     if (control && control->cancelled(control->context))
         return IFN_CANCELLED;
     *first = tokens[0];
@@ -87,6 +96,9 @@ static void ifn_batch_test_fixture(ifn_session *s, ifn_gpu_weights *w, ifn_mock_
     ifn_batch_test_steps = ifn_batch_test_prefills = 0;
     ifn_batch_test_cancel = false;
     ifn_batch_test_forward_error = 0;
+    ifn_batch_test_cancel_prefill = false;
+    ifn_batch_test_memsets = 0;
+    ifn_batch_test_memset_fail = 0;
 }
 
 static void ifn_batch_test_release(ifn_session *s) {
@@ -108,6 +120,8 @@ static int ifn_batch_test_plain_emit(void *context, int32_t token) {
     ifn_batch_result out;
     ifn_batch_ticket ticket = {1, 0};
     assert(ifn_batch_executor_step(ifn_batch_test_owner) == IFN_BUSY);
+    ifn_batch_input input = {IFN_BATCH_PROFILE_MMA_V1, 0, &token, 1, 1, NULL, NULL, NULL};
+    assert(ifn_batch_executor_admit(ifn_batch_test_owner, &input, &ticket) == IFN_BUSY);
     assert(ifn_batch_executor_result(ifn_batch_test_owner, ticket, &out) == IFN_BUSY);
     assert(ifn_batch_executor_retire(ifn_batch_test_owner, ticket) == IFN_BUSY);
     return 1;
@@ -234,6 +248,117 @@ static void ifn_batch_test_incremental(ifn_session *s, ifn_gpu_weights *w) {
     ifn_batch_test_release(s);
 }
 
+static void ifn_batch_test_refill(ifn_session *s, ifn_gpu_weights *w) {
+    ifn_batch_config config = {IFN_BATCH_PROFILE_MMA_V1, SIZE_MAX, 0};
+    int32_t tokens[] = {7, 31};
+    for (unsigned slot = 0; slot < IFN_BATCH_WIDTH; slot++) {
+        ifn_mock_gpu_local_mock m;
+        ifn_batch_executor *e = NULL;
+        ifn_batch_test_fixture(s, w, &m);
+        assert(ifn_batch_executor_create(s, &config, &e) == IFN_OK);
+        assert(ifn_batch_executor_prepare(e) == IFN_OK);
+        ifn_batch_test_owner = e;
+        unsigned emitted[2] = {0};
+        ifn_batch_input peer = {IFN_BATCH_PROFILE_MMA_V1,  1 - slot,    tokens + 1, 1, 8,
+                                ifn_batch_test_plain_emit, emitted + 1, NULL};
+        ifn_batch_input input = {IFN_BATCH_PROFILE_MMA_V1,  slot,    tokens, 1, 1,
+                                 ifn_batch_test_plain_emit, emitted, NULL};
+        ifn_batch_ticket live, ticket = {99, 99}, old = {0, 0};
+        assert(ifn_batch_executor_admit(e, &input, &ticket) == IFN_BUSY);
+        assert(ticket.generation == 99 && ticket.slot == 99);
+        assert(ifn_batch_executor_begin(e, &peer, 1, &live) == IFN_OK);
+        ifn_batch_lane saved = e->lane[peer.slot];
+        unsigned allocs = m.calls[ALLOC];
+        for (unsigned round = 0; round < 100; round++) {
+            assert(ifn_batch_executor_admit(e, &input, &ticket) == IFN_OK);
+            assert(!memcmp(&saved, &e->lane[peer.slot], sizeof saved));
+            assert(ticket.generation == round + 1 && ticket.slot == slot);
+            ifn_batch_result result;
+            if (round) {
+                assert(ifn_batch_executor_result(e, old, &result) == IFN_INVALID_ARGUMENT);
+                assert(ifn_batch_executor_retire(e, old) == IFN_INVALID_ARGUMENT);
+            }
+            assert(ifn_batch_executor_result(e, ticket, &result) == IFN_OK);
+            assert(result.generation.generated_tokens == 1 && result.generation.last_token == 7);
+            ifn_batch_ticket rejected = {99, 99};
+            assert(ifn_batch_executor_admit(e, &input, &rejected) == IFN_BUSY);
+            assert(rejected.generation == 99 && rejected.slot == 99);
+            old = ticket;
+            assert(ifn_batch_executor_retire(e, ticket) == IFN_OK);
+            assert(m.calls[ALLOC] == allocs && !m.calls[IFN_MOCK_GPU_LOCAL_FREE]);
+        }
+        /* Validation and exhaustion precede acceptance or any GPU activity. */
+        unsigned prefills = ifn_batch_test_prefills, clears = ifn_batch_test_memsets;
+        ifn_batch_input invalid = input;
+        invalid.profile = 0;
+        assert(ifn_batch_executor_admit(e, &invalid, &ticket) == IFN_UNSUPPORTED);
+        invalid = input;
+        invalid.slot = IFN_BATCH_WIDTH;
+        assert(ifn_batch_executor_admit(e, &invalid, &ticket) == IFN_INVALID_ARGUMENT);
+        invalid = input;
+        invalid.max_new = s->config.context_tokens;
+        assert(ifn_batch_executor_admit(e, &invalid, &ticket) == IFN_INVALID_ARGUMENT);
+        e->lane[slot].generation = UINT64_MAX;
+        assert(ifn_batch_executor_admit(e, &input, &ticket) == IFN_LIMIT);
+        assert(prefills == ifn_batch_test_prefills && clears == ifn_batch_test_memsets);
+        e->lane[slot].generation = 100;
+        /* Cancellation during prefill is a terminal occupant, not rollback. */
+        ifn_batch_test_cancel_prefill = true;
+        assert(ifn_batch_executor_admit(e, &input, &ticket) == IFN_OK);
+        ifn_batch_result result;
+        assert(ifn_batch_executor_result(e, ticket, &result) == IFN_OK);
+        assert(result.status == IFN_CANCELLED && result.generation.generated_tokens == 0);
+        assert(ifn_batch_executor_retire(e, ticket) == IFN_OK);
+        assert(!memcmp(&saved, &e->lane[peer.slot], sizeof saved));
+        ifn_batch_test_cancel_prefill = false;
+        /* Refill must not clear session-wide cancellation and revive the peer. */
+        atomic_store(&s->cancelled, true);
+        assert(ifn_batch_executor_admit(e, &input, &ticket) == IFN_OK);
+        assert(atomic_load(&s->cancelled));
+        assert(ifn_batch_executor_step(e) == IFN_OK);
+        assert(ifn_batch_executor_result(e, live, &result) == IFN_OK);
+        assert(result.status == IFN_CANCELLED && result.generation.generated_tokens == 1);
+        assert(ifn_batch_executor_retire(e, live) == IFN_OK);
+        assert(ifn_batch_executor_retire(e, ticket) == IFN_OK);
+        assert(ifn_batch_executor_close(&e) == IFN_OK && m.live == 0);
+        ifn_batch_test_release(s);
+    }
+    /* Once accepted, device failures retain the ticket/borrows and poison reuse.
+     * A terminal peer's snapshot survives; close remains the recovery path. */
+    for (unsigned fault = 0; fault < 4; fault++) {
+        ifn_mock_gpu_local_mock m;
+        ifn_batch_executor *e = NULL;
+        ifn_batch_test_fixture(s, w, &m);
+        assert(ifn_batch_executor_create(s, &config, &e) == IFN_OK);
+        assert(ifn_batch_executor_prepare(e) == IFN_OK);
+        ifn_batch_input peer = {IFN_BATCH_PROFILE_MMA_V1, 1, tokens + 1, 1, 1, NULL, NULL, NULL};
+        ifn_batch_input input = {IFN_BATCH_PROFILE_MMA_V1, 0, tokens, 1, 3, NULL, NULL, NULL};
+        ifn_batch_ticket live, ticket;
+        assert(ifn_batch_executor_begin(e, &peer, 1, &live) == IFN_OK);
+        ifn_batch_result snapshot, result;
+        assert(ifn_batch_executor_result(e, live, &snapshot) == IFN_OK);
+        if (fault == 0)
+            ifn_batch_test_memset_fail = (int)ifn_batch_test_memsets + 1;
+        else {
+            m.fail_op = fault == 1 ? IFN_MOCK_GPU_LOCAL_COPY : fault == 2 ? SYNC : LEAVE;
+            m.fail_nth = m.calls[m.fail_op] + 1;
+        }
+        assert(ifn_batch_executor_admit(e, &input, &ticket) == IFN_GPU_ERROR);
+        assert(ticket.generation == 1 && ticket.slot == 0);
+        assert(e->poisoned && !e->quiescent && e->lane[0].occupied);
+        assert(e->lane[0].input.tokens == input.tokens);
+        assert(ifn_batch_executor_retire(e, ticket) == IFN_BUSY);
+        assert(ifn_batch_executor_admit(e, &input, &ticket) == IFN_BUSY);
+        assert(ifn_batch_executor_step(e) == IFN_BUSY);
+        assert(ifn_batch_executor_result(e, live, &result) == IFN_OK);
+        assert(!memcmp(&result, &snapshot, sizeof result));
+        m.fail_op = -1;
+        ifn_batch_test_memset_fail = 0;
+        assert(ifn_batch_executor_close(&e) == IFN_OK && m.live == 0);
+        ifn_batch_test_release(s);
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--guards")) {
         printf("{\"retire\":[");
@@ -244,6 +369,10 @@ int main(int argc, char **argv) {
         for (unsigned i = 0; i < 8; i++)
             printf("%s[%u,%u]", i ? "," : "", i,
                    ifn_batch_lane_matches((i & 1) != 0, (i & 2) ? 1 : 2, (i & 4) ? 1 : 0));
+        printf("],\"admit\":[");
+        for (unsigned i = 0; i < 8; i++)
+            printf("%s[%u,%u]", i ? "," : "", i,
+                   ifn_batch_lane_can_admit((i & 1) != 0, (i & 2) != 0, (i & 4) != 0));
         puts("]}");
         return 0;
     }
@@ -399,6 +528,7 @@ int main(int argc, char **argv) {
     assert(ifn_batch_executor_create(s, &config, &e) == IFN_LIMIT && !e && !m.live);
     ifn_batch_test_release(s);
     ifn_batch_test_incremental(s, w);
+    ifn_batch_test_refill(s, w);
     free(w);
     free(s);
     puts("batch owner: explicit profiles, bounded plan, cancellation, reentry, allocation rollback "

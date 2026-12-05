@@ -741,3 +741,7 @@ formal-lanes-check: $(BUILD_DIR)/batch-executor$(EXE)
 .PHONY: formal-provider-lanes-check
 formal-provider-lanes-check:
 	$(PYTHON) tools/formal/retirement.py --provider-lanes --output $(if $(IFN_FORMAL_OUTPUT),$(IFN_FORMAL_OUTPUT),$(BUILD_DIR)/formal-provider-lanes-proof)
+
+.PHONY: formal-refill-check
+formal-refill-check: $(BUILD_DIR)/batch-executor$(EXE)
+	$(PYTHON) tools/formal/retirement.py --refill --driver $(BUILD_DIR)/batch-executor$(EXE) --output $(if $(IFN_FORMAL_OUTPUT),$(IFN_FORMAL_OUTPUT),$(BUILD_DIR)/formal-refill)
