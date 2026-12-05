@@ -650,3 +650,20 @@ spec-graph-owner-sanitize: $(BUILD_DIR)/config
 	$(SAN_CC) -O1 -g -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all -DIFN_BATCH_LANES=2 test/cohort_graph.c -o $(BUILD_DIR)/spec-graph-owner-sanitize$(EXE)
 	$(BUILD_DIR)/spec-graph-owner-sanitize$(EXE)
 sanitize: spec-graph-owner-sanitize
+
+# M1 internal executor ownership; a CPU double does not qualify GPU numerics.
+$(BUILD_DIR)/batch-executor$(EXE): test/batch_executor.c test/mock_gpu.h $(BUILD_DIR)/engine_batch.o $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_bind.o $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/batch_executor.c $(BUILD_DIR)/engine_batch.o $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_bind.o $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: batch-executor-check
+batch-executor-check: $(BUILD_DIR)/batch-executor$(EXE) $(BUILD_DIR)/engine_batch_forward.o
+	$(BUILD_DIR)/batch-executor$(EXE)
+	$(PYTHON) test/batch_executor_report.py
+check: batch-executor-check
+$(BUILD_DIR)/batch-executor-native.o: test/batch_executor_native.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
+$(BUILD_DIR)/batch-executor-native$(EXE): $(BUILD_DIR)/batch-executor-native.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+check: $(BUILD_DIR)/batch-executor-native.o
+.PHONY: formal-cohort-check
+formal-cohort-check:
+	$(PYTHON) tools/formal/retirement.py --cohort --output $(if $(IFN_FORMAL_OUTPUT),$(IFN_FORMAL_OUTPUT),$(BUILD_DIR)/formal-cohort-proof)

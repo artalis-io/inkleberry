@@ -1,0 +1,37 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_ENGINE_BATCH_INTERNAL_H
+#define IFN_ENGINE_BATCH_INTERNAL_H
+#include "engine_batch.h"
+#include "batch_activation.h"
+#if !defined(IFN_AMALGAMATION_INTERNAL) || defined(IFN_ENABLE_CUDA)
+
+typedef struct {
+    void *history;
+    int32_t token, position;
+    bool active;
+    ifn_batch_input input;
+    ifn_batch_result result;
+} ifn_batch_lane;
+
+struct ifn_batch_executor {
+    ifn_session *session;
+    ifn_batch_config config;
+    ifn_batch_plan plan;
+    ifn_batch2_inventory inventory;
+    ifn_batch2_activation original;
+    ifn_batch2_cohort cohort;
+    ifn_batch_lane lane[IFN_BATCH_WIDTH];
+    void *arena;
+    float *norm;
+    int32_t next[IFN_BATCH_WIDTH];
+    ifn_cuda_c_sample_config sample;
+    atomic_flag busy;
+    bool prepared, used, poisoned;
+};
+
+/* Called only under the executor/parent lease and selected device scope.
+ * Reads active lanes and writes private history/activations and next tokens.
+ * Never decides membership, emits output or chooses a numerical profile. */
+int ifn_batch_forward(ifn_batch_executor *);
+#endif /* modular or CUDA-enabled amalgamation */
+#endif

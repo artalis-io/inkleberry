@@ -43,7 +43,7 @@ def campaign(model,gpu,pids,baseline,out,width,long_output=False,graphs=False):
     with (out/'build.log').open('x') as log:
         subprocess.run(['make','-j8','CUDA_ARCH=120a',target],cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,check=True)
     binary=ROOT/target
-    files=['test/batch2_native.c','test/moe_grouped.h','test/batch2_activation.h',
+    files=['test/batch2_native.c','test/moe_grouped.h','test/batch2_activation.h', 'src/engine/batch_history.h', 'src/engine/batch_activation.h',
            'src/engine/engine_forward_phases.h','cuda/kernels_gemv.cu','cuda/kernels_inkling.cu',
            'tools/run_grouped_moe.py','tools/qualify_grouped_moe.py']
     manifest={'width':width,'binary_sha256':digest(binary),'source_sha256':{f:digest(ROOT/f) for f in files},

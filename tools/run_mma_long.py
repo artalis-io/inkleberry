@@ -112,7 +112,7 @@ def campaign(model,gpu,pids,out,image,width):
     with (out/'build.log').open('x') as log:
         subprocess.run(['make','-j8','CUDA_ARCH=120a',f'.build/batch-long-{width}'],cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,check=True)
     binary=ROOT/f'.build/batch-long-{width}'
-    files=['test/batch2_native.c','test/batch2_activation.h','test/batch2_tasks.h','test/batch2_token_clock.h',
+    files=['test/batch2_native.c','test/batch2_activation.h', 'src/engine/batch_history.h', 'src/engine/batch_activation.h','test/batch2_tasks.h','test/batch2_token_clock.h',
            'src/engine/engine_forward_phases.h','cuda/kernels_gemv.cu','cuda/kernels_inkling.cu',
            'tools/run_mma_long.py','tools/qualify_batch2.py','tools/request_latency.py','tools/semantic_acceptance.py']
     manifest.update(binary_sha256=digest(binary),checkpoint_sha256=digest(model/'model-00001-of-00001.safetensors'),

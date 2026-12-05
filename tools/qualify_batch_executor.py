@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
+"""M1 native consumer: exact frozen profile outputs and full isolation schedule."""
+from qualify_batch2 import require
+
+def assess(rows, run, expected, long_output=False):
+    require(run.get('exit_code') == 0 and run.get('source_unchanged') is True,
+            'failed native run or changed source')
+    pairs = 2 if long_output else 4
+    require(len(expected) == pairs * 2 and len(rows) == pairs * 11,
+            'incomplete corpus or isolation schedule')
+    offset = 0
+    for pair in range(pairs):
+        for scenario in range(6):
+            members = 1 if scenario in (2, 3) else 2
+            for member in range(members):
+                row = rows[offset]; offset += 1
+                slot = 1 - member if scenario == 1 else 1 if scenario == 3 else member
+                tokens = expected[pair * 2 + member]
+                cutoff = 1024 if long_output else 4
+                cancelled = scenario == 4 + member and len(tokens) > cutoff
+                if cancelled: tokens = tokens[:cutoff]
+                require(all(type(row.get(k)) is int for k in
+                            ('pair','scenario','member','slot','profile','status','finish')) and
+                        (row['pair'],row['scenario'],row['member'],row['slot'],row['profile']) ==
+                        (pair,scenario,member,slot,1), 'wrong membership, slot or profile')
+                require(row['status'] == (11 if cancelled else 0) and
+                        row['finish'] == (3 if cancelled else 1 if tokens[-1] == 200006 else 0),
+                        'wrong cancellation or terminal result')
+                require(row.get('tokens') == tokens, 'executor differs from frozen MMA output')
+        row = rows[offset]; offset += 1
+        require(row.get('pair') == pair and row.get('singleton_replay') is True and
+                type(row.get('tokens')) is int and row['tokens'] > 0,
+                'missing singleton restoration probe')
+    return {'passed':True,'cohorts':pairs*6,'member_results':pairs*10,
+            'singleton_replays':pairs,'long_output':long_output,
+            'scope':'Internal fixed B2 greedy MMA AR executor; no provider/HTTP promotion',
+            'promotion_ready':False}

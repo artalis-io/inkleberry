@@ -73,7 +73,7 @@ def run_campaign(model, gpu, mode, out, shared_pids=(), queue_width=None):
         admitted = gpu_admission(active, gpu, mode, shared_pids, free_mib)
         binary = ROOT / target
         source = ['src/engine/engine_forward_phases.h', 'test/batch2_native.c',
-                  'test/batch2_activation.h', 'test/batch2_diagnostics.h']
+                  'test/batch2_activation.h', 'src/engine/batch_history.h', 'src/engine/batch_activation.h', 'test/batch2_diagnostics.h']
         if queue_width:
             source.append('test/batch2_token_clock.h')
         if mode == 'grouped-exact':

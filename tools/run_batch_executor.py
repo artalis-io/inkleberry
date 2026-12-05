@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
+"""Pinned M1 correctness qualification; no optimization, service control or forced timeout."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+from run_batch2 import digest, gpu_admission
+from run_grouped_moe import read_baseline
+from qualify_batch_executor import assess
+
+ROOT=Path(__file__).resolve().parents[1]
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('model',type=Path);p.add_argument('--gpu',required=True)
+    p.add_argument('--baseline',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--long-output',action='store_true');a=p.parse_args()
+    out=a.out.resolve();out.mkdir(parents=True,exist_ok=False)
+    baseline,prior=read_baseline(a.baseline,2,a.long_output)
+    frozen=json.loads((ROOT/('docs/validation/mma-long-output-2026-12-03.json' if a.long_output else
+                            'docs/validation/mma-scaling-2026-12-03.json')).read_text())['widths']['2']
+    wanted=frozen['run_report']['raw_sha256'] if a.long_output else frozen['isolation']['receipt']['raw_sha256']
+    if digest(a.baseline/'run.jsonl') != wanted:raise ValueError('not the frozen B2 corpus')
+    expected=[r['tokens'][r['solo_lane']] for r in baseline
+              if r.get('kind')=='profile_trial' and r.get('capture')is True]
+    binary=ROOT/'.build/batch-executor-native'
+    with (out/'build.log').open('x') as log:
+        subprocess.run(['make','-j8','CUDA_ARCH=120a',str(binary.relative_to(ROOT))],cwd=ROOT,
+                       stdout=log,stderr=subprocess.STDOUT,check=True)
+    files=sorted({*ROOT.glob('src/**/*.c'),*ROOT.glob('src/**/*.h'),*ROOT.glob('cuda/*.cu'),
+                  *ROOT.glob('cuda/*.hpp'),*ROOT.glob('cuda/*.cuh'),
+                  ROOT/'test/batch_executor_native.c',ROOT/'test/benchmark_prompts.h',
+                  ROOT/'tools/run_batch_executor.py',ROOT/'tools/qualify_batch_executor.py',
+                  ROOT/'config/sources.mk',ROOT/'Makefile',ROOT/'mk/qualification.mk'})
+    manifest={'binary_sha256':digest(binary),'source_sha256':{str(f.relative_to(ROOT)):digest(f) for f in files},
+              'gpu_uuid':a.gpu,'checkpoint_sha256':digest(a.model/'model-00001-of-00001.safetensors'),
+              'tokenizer_sha256':digest(a.model/'tokenizer.json'),'long_output':a.long_output,
+              'baseline_raw_sha256':wanted,'native_scope':'M1 fixed B2 greedy MMA AR correctness only'}
+    for key in ('checkpoint_sha256','tokenizer_sha256'):
+        if manifest[key]!=frozen['manifest'][key]:raise ValueError('model differs from frozen corpus')
+    command=[str(binary),str(a.model.resolve())]
+    if a.long_output:
+        prompts=a.baseline.resolve()/'prompts'
+        manifest['prompt_sha256']={name:digest(prompts/f'{i}.txt') for i,name in enumerate(('json','copy','code','extraction'))}
+        if manifest['prompt_sha256']!=frozen['manifest']['prompt_sha256']:raise ValueError('changed prompts')
+        command.append(str(prompts))
+    (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
+    import fcntl
+    with open('/tmp/inference-hillclimb.lock','a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        processes=subprocess.check_output(['nvidia-smi','--query-compute-apps=gpu_uuid,pid','--format=csv,noheader'],text=True)
+        free=int(subprocess.check_output(['nvidia-smi','--id='+a.gpu,'--query-gpu=memory.free','--format=csv,noheader,nounits'],text=True).strip())
+        gpu_admission(processes,a.gpu,'mma-profile',[],free)
+        start=time.monotonic()
+        with (out/'run.jsonl').open('x') as stdout,(out/'run.stderr').open('x') as stderr:
+            result=subprocess.run(command,cwd=ROOT,env=dict(os.environ,CUDA_VISIBLE_DEVICES=a.gpu),stdout=stdout,stderr=stderr)
+        run={'exit_code':result.returncode,'seconds':time.monotonic()-start,
+             'source_unchanged':digest(binary)==manifest['binary_sha256'] and
+                 all(digest(ROOT/f)==v for f,v in manifest['source_sha256'].items()),
+             'raw_sha256':digest(out/'run.jsonl')}
+        (out/'run-report.json').write_text(json.dumps(run,indent=2)+'\n')
+    rows=[json.loads(s) for s in (out/'run.jsonl').read_text().splitlines()]
+    summary=assess(rows,run,expected,a.long_output)
+    (out/'summary.json').write_text(json.dumps(summary,indent=2)+'\n');print(json.dumps(summary))
+
+if __name__=='__main__':main()

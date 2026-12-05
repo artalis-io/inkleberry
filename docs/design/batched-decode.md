@@ -1,6 +1,9 @@
 # Bounded batched decode
 
-Status: **approved design; internal B=2 feasibility in progress**. Reviewed 3 December 2026.
+Status: **native feasibility qualified; product integration in progress**.
+The [M1–M4 product integration plan](batch-product-integration.md) freezes native
+optimization and separates internal execution, provider, serving and continuous batching.
+Original design reviewed 3 December 2026.
 Provider/serving batching is not implemented. See the [phase foundation](../validation/batch2-forward-phases-2026-12-03.md)
 and [grouped projection evidence](../validation/batch2-grouped-projections-2026-12-03.md)
 for executed results. The [numerical profile contract](numerical-execution-profiles.md)
