@@ -21,6 +21,11 @@ static int ifn_moe_read(ifn_session *s, ifn_moe_snapshot *out) {
 #endif
 static int ifn_batch2_grouped_experts(ifn_session *s, ifn_batch2_trial *t, unsigned visit) {
     unsigned active = 0, sole = 0;
+#ifdef IFN_BATCH_SPEC
+    int32_t temporal = (int32_t)t->cohort.temporal;
+#else
+    enum { temporal = 1 };
+#endif
     bool compare = false;
 #ifdef IFN_BATCH_MOE_PROBE
     ifn_moe_snapshot reference[IFN_BATCH_LANES], actual;
@@ -50,7 +55,7 @@ static int ifn_batch2_grouped_experts(ifn_session *s, ifn_batch2_trial *t, unsig
             if (!t->lane[i].active)
                 continue;
             ifn_batch2_lane_bind(s, t, t->lane[i].history);
-            ifn_forward_experts(s, 1, visit, NULL);
+            ifn_forward_experts(s, temporal, visit, NULL);
             if (s->status != IFN_OK || ifn_moe_read(s, &reference[i]))
                 return 1;
         }
@@ -59,14 +64,14 @@ static int ifn_batch2_grouped_experts(ifn_session *s, ifn_batch2_trial *t, unsig
      * expert path. Probes still force the full-width path to check equivalence. */
     if (active == 1 && !compare) {
         ifn_batch2_lane_bind(s, t, t->lane[sole].history);
-        ifn_forward_experts(s, 1, visit, NULL);
+        ifn_forward_experts(s, temporal, visit, NULL);
         return s->status != IFN_OK || ifn_cuda_launch_status();
     }
     /* These fields are cohort rows, not the original temporal prefill arena.
      * History/position/rings remain lane-bound in attention and post phases.
      * Always retain the physical width, including inactive rows. */
     ifn_batch2_group_bind(s, t);
-    ifn_forward_experts(s, IFN_BATCH_LANES, visit, NULL);
+    ifn_forward_experts(s, IFN_BATCH_LANES * temporal, visit, NULL);
 #ifdef IFN_BATCH_MOE_PROBE
     if (compare) {
         bool pass = true;
@@ -100,7 +105,7 @@ static int ifn_batch2_grouped_experts(ifn_session *s, ifn_batch2_trial *t, unsig
 #endif
     if (active == 1) {
         ifn_batch2_lane_bind(s, t, t->lane[sole].history);
-        ifn_forward_experts(s, 1, visit, NULL);
+        ifn_forward_experts(s, temporal, visit, NULL);
     }
     return s->status != IFN_OK || ifn_cuda_launch_status();
 }

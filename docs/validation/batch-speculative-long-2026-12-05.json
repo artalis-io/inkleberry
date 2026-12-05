@@ -1,0 +1,69 @@
+{
+  "native_revision": "3218d60",
+  "passed": false,
+  "promotion_ready": false,
+  "timing_started": false,
+  "run_report": {
+    "exit_code": 1,
+    "seconds": 73.61740578501485,
+    "source_unchanged": true,
+    "raw_sha256": "cd4a1ba2cfa5b125b49a213f0ebb051f5748c5a48ab5c363e36302a99c342c62"
+  },
+  "manifest": {
+    "binary_sha256": "801b752c4efa7c341d59b432f6279b4e91c2a6633d214a328ad29ae8375ddba3",
+    "source_sha256": {
+      "test/batch2_native.c": "0e33f8e216abbae2db08e072a5aef3703b65150f8f4756b324a8c46ed79eca89",
+      "test/batch2_activation.h": "a29f70d0d799e645db2d7c077f0d387698145adc908abeaf3e12495a69483a9d",
+      "test/batch2_state.h": "543f7702fa7ed2c426b2ec74d263efc3696042dd71874f84e1de9d3246efa13a",
+      "test/moe_grouped.h": "d24a61141309433c6480ee55ebdd1d825465a3ea94ae715055d8d0f1a333c08d",
+      "test/batch_spec.h": "a5a20513b7c6143666b4fbf70feb0877331550037fddf0b4864a8a58124323ba",
+      "test/batch2_tasks.h": "bfaac4de52e4fbd29c078de77e0fc79dc08c8ada7f0c5c3d5dd0c9ffd9acc52c",
+      "test/batch_spec_policy.h": "979adc49796c64d3de2a4c5ffc1cc523e087c3a48dfc646df422d988f9defdc3",
+      "src/engine/engine_forward_phases.h": "1344636015f665bf6f5796f99915f45b06ad15d653d37fb203f24dca7508c31b",
+      "cuda/kernels_dspark.cu": "8d8054f3f8409fb8244df25d581674cbdb3a5240420214e36da31e06c8037552",
+      "cuda/kernels_gemv.cu": "9ec66121ee758117c0941e1ec483c1689ace634ab4b461f569ac8b1edd6b97d1",
+      "cuda/kernels_inkling.cu": "ed05694bcb3f6a7060038843af5e51b93a1715abf7750710baa1fb37219a1e7c",
+      "tools/run_batch_spec.py": "5ec0b06bfc3b1affa66521a48944db4fe23f6c4372ee7eaad4b542fe84cc5a3d",
+      "tools/qualify_batch_spec.py": "e207289e6522fcd030f880d888597e36f8add8235cd69263890955a17ad4710b",
+      "test/batch_mtp_state.h": "5221a2697687403351e17b50e8769f8dad19821ae5bdcf44390bcb232e7a5061"
+    },
+    "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+    "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+    "scope": "Greedy B2 one-proposal correctness; oracle proposals are not performance evidence",
+    "learned": true,
+    "long_output": true,
+    "prompt_sha256": {
+      "json": "dd04e0d619dced56637c3f83a2d3ea40f36f87732693c135b784c82eb0494dc6",
+      "copy": "d03d39e0c6f4895a05ba6130d4b79a09e6768e767ed3f24b1ed70c1ce4089045",
+      "code": "0487857b939d7598d3a5318812a7fdd0dfc24e0efadd9dc2afc7fce89248ff6a",
+      "extraction": "7650401fbc0fb27e4146dcc74a2c3c1d7f8e44c9708e5912a5c31fc9affd6d02"
+    },
+    "mtp_sha256": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2"
+  },
+  "observations": {
+    "captured_reference_tokens": [
+      3411,
+      5247
+    ],
+    "reference_matches_frozen_baseline": [
+      true,
+      true
+    ],
+    "successful_reference_trials": 1,
+    "failed_verifier_trials": 1,
+    "failed_pair": 0,
+    "failed_lane": 1,
+    "failed_output_index": 30,
+    "temporal_rows": 2,
+    "proposal_policy": "forced matching",
+    "failure_stderr": "spec mismatch pair=0 lane=1 token=30 width=2 policy=0\nB2 failure at line 1229: \n"
+  },
+  "remaining": [
+    "Actual/expected token diagnostic rerun",
+    "First divergent operator and logit-margin analysis",
+    "Remaining long correctness schedule",
+    "Long-output timing campaigns",
+    "Reserved-context and HTTP qualification"
+  ]
+}

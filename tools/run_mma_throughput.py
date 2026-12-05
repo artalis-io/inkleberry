@@ -21,11 +21,12 @@ def peers(gpu):
     return sorted({int(line.split(',')[1].strip()) for line in text.splitlines() if line.split(',')[0].strip()==gpu})
 
 
-def campaign(model,gpu,expected,out,queue_width=None,moe=False,graphs=False):
+def campaign(model,gpu,expected,out,queue_width=None,moe=False,graphs=False,spec=False,long_baseline=None,row_attention=False):
     out.mkdir(parents=True,exist_ok=False)
+    if spec and (moe or graphs or queue_width!=2):raise ValueError('speculation requires a separate B2 campaign')
     if moe and graphs:raise ValueError('separate MoE and graph comparisons')
     if (moe or graphs) and queue_width not in (2,4):raise ValueError('MoE comparison requires B2 or B4')
-    target=f'.build/cohort-graph-{queue_width}' if graphs else f'.build/moe-bench-{queue_width}' if moe else f'.build/batch-queue-{queue_width}' if queue_width else '.build/batch2-native'
+    target=('.build/batch-spec-row-long' if long_baseline else '.build/batch-spec-row') if row_attention else '.build/batch-spec-long' if long_baseline else '.build/batch-spec-mtp' if spec else f'.build/cohort-graph-{queue_width}' if graphs else f'.build/moe-bench-{queue_width}' if moe else f'.build/batch-queue-{queue_width}' if queue_width else '.build/batch2-native'
     with (out/'build.log').open('x') as log:
         subprocess.run(['make','-j8','CUDA_ARCH=120a',target],cwd=ROOT,
                        stdout=log,stderr=subprocess.STDOUT,check=True)
@@ -47,11 +48,11 @@ def campaign(model,gpu,expected,out,queue_width=None,moe=False,graphs=False):
         manifest['source_sha256']['tools/request_latency.py']=digest(ROOT/'tools/request_latency.py')
     manifest['moe_comparison']=moe
     frozen=None
-    if moe or graphs:
-        frozen=json.loads((ROOT/'docs/validation/mma-scaling-2026-12-03.json').read_text())['widths'][str(queue_width)]
+    if moe or graphs or spec:
+        frozen=json.loads((ROOT/('docs/validation/mma-long-output-2026-12-03.json' if long_baseline else 'docs/validation/mma-scaling-2026-12-03.json')).read_text())['widths'][str(queue_width)]
         manifest['source_sha256']['test/moe_grouped.h']=digest(ROOT/'test/moe_grouped.h')
         manifest['frozen_binary_sha256']=frozen['manifest']['binary_sha256']
-        manifest['frozen_prediction_sha256']=frozen['prediction_sha256']
+        manifest['frozen_prediction_sha256']=frozen['natural_mma_tokens_sha256'] if long_baseline else frozen['prediction_sha256']
         manifest['predeclared'].update(control='Frozen MMA mathematics, per-lane experts',
             candidate='Same with existing grouped expert kernels',median_gain_min_exclusive=0,
             gate_scope='Incremental repeatable gain, not the original overall >10% gate')
@@ -65,6 +66,26 @@ def campaign(model,gpu,expected,out,queue_width=None,moe=False,graphs=False):
         manifest['predeclared'].update(control='Identical eager grouped MMA/MoE',
             candidate='Same forward captured by mask/order/lane mapping',
             warm_policy='Exclude blocks with graph creation; require >=6 warm samples; retain all cold records')
+    manifest['speculation']=spec
+    manifest['row_attention']=row_attention
+    if row_attention:manifest['source_sha256']['test/batch_spec_attention.h']=digest(ROOT/'test/batch_spec_attention.h')
+    if long_baseline:
+        from run_grouped_moe import read_baseline
+        read_baseline(long_baseline,2,True)
+        if digest(long_baseline/'run.jsonl')!=frozen['run_report']['raw_sha256']:raise ValueError('long baseline changed')
+        names=('json','copy','code','extraction')
+        manifest['prompt_sha256']={name:digest(long_baseline/'prompts'/f'{i}.txt') for i,name in enumerate(names)}
+        if manifest['prompt_sha256']!=frozen['manifest']['prompt_sha256']:raise ValueError('long prompts changed')
+        manifest['long_output']=True
+        manifest['predeclared'].update(queue=[0,1,2,3],representative_cases='four frozen long-output tasks')
+        manifest['source_sha256']['test/batch2_tasks.h']=digest(ROOT/'test/batch2_tasks.h')
+    if spec:
+        for name in ('test/batch_spec.h','test/batch_spec_policy.h','test/batch_mtp_state.h','tools/qualify_batch_spec_timing.py'):
+            manifest['source_sha256'][name]=digest(ROOT/name)
+        manifest['mtp_sha256']=digest(model/'mtp.safetensors')
+        manifest['predeclared'].update(control='Grouped greedy AR, draft computation/commit disabled',
+            candidate='One learned DSpark proposal per lane, greedy temporal verification',repetitions_per_pair=6,
+            tokens='Identical complete capped natural outputs; correctness instrumentation included')
     (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     results=[]
     import fcntl  # Linux operator tool; validators remain importable elsewhere.
@@ -94,8 +115,8 @@ def campaign(model,gpu,expected,out,queue_width=None,moe=False,graphs=False):
                     raise ValueError('less than 32 GiB free before loading')
                 begin=time.monotonic()
                 with (root/'run.jsonl').open('x') as stdout,(root/'run.stderr').open('x') as stderr:
-                    process=subprocess.Popen([str(binary),str(model),'--mma-throughput'],cwd=ROOT,
-                                             env=dict(os.environ,CUDA_VISIBLE_DEVICES=gpu),stdout=stdout,stderr=stderr)
+                    process=subprocess.Popen([str(binary),str(model),'--spec-timing' if spec else '--mma-throughput'],cwd=ROOT,
+                                             env=(dict(os.environ,CUDA_VISIBLE_DEVICES=gpu,INKLEBERRY_TEST_BATCH2_TASK_PROMPTS=str(long_baseline/'prompts'),INKLEBERRY_TEST_BATCH2_TASK_OUT=str(root)) if long_baseline else dict(os.environ,CUDA_VISIBLE_DEVICES=gpu)),stdout=stdout,stderr=stderr)
                     try:
                         while process.poll() is None:
                             poll(process.pid);time.sleep(.1)
@@ -114,7 +135,11 @@ def campaign(model,gpu,expected,out,queue_width=None,moe=False,graphs=False):
                 (root/'run-report.json').write_text(json.dumps(report,indent=2)+'\n')
                 records=[json.loads(line) for line in (root/'run.jsonl').read_text().splitlines() if line.startswith('{')]
                 try:
-                    summary=analyze(records,report,queue_width=queue_width,moe=moe,graphs=graphs)
+                    if spec:
+                        from qualify_batch_spec_timing import analyze as spec_analyze
+                        summary=spec_analyze(records,report,frozen,bool(long_baseline),row_attention)
+                    else:
+                        summary=analyze(records,report,queue_width=queue_width,moe=moe,graphs=graphs)
                     if moe or graphs:
                         import hashlib
                         for rows in summary['control_prediction_traces']:
@@ -139,15 +164,20 @@ def campaign(model,gpu,expected,out,queue_width=None,moe=False,graphs=False):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('model',type=Path);p.add_argument('--gpu',required=True)
-    p.add_argument('--resident-pids',type=int,nargs='+',required=True);p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--resident-pids',type=int,nargs='*',default=[]);p.add_argument('--out',type=Path,required=True)
     p.add_argument('--queue-width',type=int,choices=[2,4,8])
     p.add_argument('--moe',action='store_true',help='Incremental existing-kernel expert grouping vs frozen MMA')
     p.add_argument('--cohort-graphs',action='store_true',help='Identical grouped MoE with cohort capture')
+    p.add_argument('--row-attention',action='store_true',help='Use existing attention per temporal row')
+    p.add_argument('--long-baseline',type=Path,help='Frozen long-output corpus; speculative B2 only')
+    p.add_argument('--speculation',action='store_true',help='B2 learned one-proposal native timing')
     args=p.parse_args()
+    if args.row_attention and not args.speculation:p.error('--row-attention requires --speculation')
+    if args.long_baseline and (not args.speculation or args.queue_width!=2):p.error('--long-baseline requires B2 --speculation')
     if any(n<=0 for n in args.resident_pids):
         p.error('positive, explicitly admitted resident PIDs required')
     try:
-        report=campaign(args.model,args.gpu,args.resident_pids,args.out.resolve(),args.queue_width,args.moe,args.cohort_graphs)
+        report=campaign(args.model,args.gpu,args.resident_pids,args.out.resolve(),args.queue_width,args.moe,args.cohort_graphs,args.speculation,args.long_baseline.resolve() if args.long_baseline else None,args.row_attention)
     except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
         raise SystemExit('MMA throughput campaign invalid: '+str(exc)) from exc
     print(json.dumps({'completed':report['completed'],'performance_gate_passed':report['performance_gate_passed']}))

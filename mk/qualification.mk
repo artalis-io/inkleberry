@@ -567,3 +567,64 @@ cohort-graph-sanitize: $(BUILD_DIR)/config
 	$(SAN_CC) -O1 -g -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all test/cohort_graph.c -o $(BUILD_DIR)/cohort-graph-sanitize$(EXE)
 	$(BUILD_DIR)/cohort-graph-sanitize$(EXE)
 sanitize: cohort-graph-sanitize
+
+# First B2 one-proposal frontier: private temporal verification, no learned draft claim.
+$(BUILD_DIR)/batch-spec.o: test/batch2_native.c test/batch_spec.h test/batch_spec_policy.h test/batch2_activation.h test/moe_grouped.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -DIFN_BATCH_LANES=2 -DIFN_BATCH_QUEUE -DIFN_BATCH_MOE -DIFN_BATCH_SPEC,$<,$@)
+$(BUILD_DIR)/batch-spec$(EXE): $(BUILD_DIR)/batch-spec.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+$(BUILD_DIR)/batch-spec-policy$(EXE): test/batch_spec_policy.c test/batch_spec_policy.h $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS),$<,$(LDFLAGS),$@)
+.PHONY: batch-spec-check
+batch-spec-check: $(BUILD_DIR)/batch-spec.o $(BUILD_DIR)/batch-spec-policy$(EXE)
+	$(BUILD_DIR)/batch-spec-policy$(EXE)
+	$(PYTHON) test/batch_spec.py
+	$(PYTHON) test/batch_spec_timing.py
+check: batch-spec-check
+
+.PHONY: batch-spec-policy-sanitize
+batch-spec-policy-sanitize: $(BUILD_DIR)/config
+	$(SAN_CC) -O1 -g -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all test/batch_spec_policy.c -o $(BUILD_DIR)/batch-spec-policy-sanitize$(EXE)
+	$(BUILD_DIR)/batch-spec-policy-sanitize$(EXE)
+sanitize: batch-spec-policy-sanitize
+
+$(BUILD_DIR)/batch-spec-mtp.o: test/batch2_native.c test/batch_spec.h test/batch_spec_policy.h test/batch_mtp_state.h test/batch2_activation.h test/moe_grouped.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -DIFN_BATCH_LANES=2 -DIFN_BATCH_QUEUE -DIFN_BATCH_MOE -DIFN_BATCH_SPEC -DIFN_BATCH_MTP,$<,$@)
+$(BUILD_DIR)/batch-spec-mtp$(EXE): $(BUILD_DIR)/batch-spec-mtp.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+check: $(BUILD_DIR)/batch-spec-mtp.o
+
+$(BUILD_DIR)/batch-mtp-state$(EXE): test/batch_mtp_state.c test/batch_mtp_state.h test/batch2_state.h $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_bind.o $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/batch_mtp_state.c $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_bind.o $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+.PHONY: batch-mtp-state-check
+batch-mtp-state-check: $(BUILD_DIR)/batch-mtp-state$(EXE)
+	$(BUILD_DIR)/batch-mtp-state$(EXE)
+check: batch-mtp-state-check
+
+# Frozen long-output corpus; same private speculative executor and kernel mathematics.
+$(BUILD_DIR)/batch-spec-long.o: test/batch2_native.c test/batch_spec.h test/batch_spec_policy.h test/batch_mtp_state.h test/batch2_tasks.h test/batch2_activation.h test/moe_grouped.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -DIFN_BATCH_LANES=2 -DIFN_BATCH_QUEUE -DIFN_BATCH_MOE -DIFN_BATCH_SPEC -DIFN_BATCH_MTP -DIFN_BATCH_LONG -DIFN_BATCH2_TASKS,$<,$@)
+$(BUILD_DIR)/batch-spec-long$(EXE): $(BUILD_DIR)/batch-spec-long.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+check: $(BUILD_DIR)/batch-spec-long.o
+
+# Read-only diagnostic of the blocked long speculative gate; never a timing target.
+$(BUILD_DIR)/batch-spec-trace.o: test/batch2_native.c test/batch_spec_trace.h test/batch_spec.h test/batch_mtp_state.h test/batch2_activation.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -DIFN_BATCH_LANES=2 -DIFN_BATCH_QUEUE -DIFN_BATCH_MOE -DIFN_BATCH_SPEC -DIFN_BATCH_MTP -DIFN_BATCH_LONG -DIFN_BATCH2_TASKS -DIFN_BATCH_SPEC_TRACE -DIFN_TEST_NUMERICS,$<,$@)
+$(BUILD_DIR)/batch-spec-trace$(EXE): $(BUILD_DIR)/batch-spec-trace.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+check: spec-trace-check
+.PHONY: spec-trace-check
+spec-trace-check: $(BUILD_DIR)/batch-spec-trace.o
+	$(PYTHON) test/spec_trace.py
+
+# AR-compatible per-temporal-row attention experiment, existing CUDA kernels.
+define IFN_SPEC_ROW_RULE
+$(BUILD_DIR)/batch-spec-row$(1).o: test/batch2_native.c test/batch_spec.h test/batch_spec_attention.h test/batch_mtp_state.h test/batch2_tasks.h test/batch2_activation.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$$(call ifn_compile,$$(CC),$$(CPPFLAGS) $$(CFLAGS) $$(WARNFLAGS) -DIFN_BATCH_LANES=2 -DIFN_BATCH_QUEUE -DIFN_BATCH_MOE -DIFN_BATCH_SPEC -DIFN_BATCH_MTP -DIFN_BATCH_SPEC_ROW_ATTN $(2),$$<,$$@)
+$(BUILD_DIR)/batch-spec-row$(1)$(EXE): $(BUILD_DIR)/batch-spec-row$(1).o $(GPU_STATIC) $(HOST_STATIC)
+	$$(call ifn_program,$$(CXX),,$$^,$$(CUDA_LIBS) $$(LDFLAGS),$$@)
+check: $(BUILD_DIR)/batch-spec-row$(1).o
+endef
+$(eval $(call IFN_SPEC_ROW_RULE,,))
+$(eval $(call IFN_SPEC_ROW_RULE,-long,-DIFN_BATCH_LONG -DIFN_BATCH2_TASKS))

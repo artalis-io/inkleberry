@@ -110,6 +110,7 @@ static inline void ifn_batch2_activation_bind(ifn_session *s, const ifn_batch2_a
 typedef struct {
     ifn_batch2_activation lane[IFN_BATCH_LANES];
     size_t bytes, guards[64], guard_count, groups_bytes;
+    unsigned temporal;
 } ifn_batch2_cohort;
 
 static inline bool ifn_batch2_cohort_take(ifn_batch2_cohort *c, size_t stride,
@@ -133,14 +134,18 @@ static inline bool ifn_batch2_cohort_stride(size_t extent, unsigned rows, size_t
     return rows != 1 || ifn_size_align(*stride, 256, stride);
 }
 
-static inline bool ifn_batch2_cohort_plan(ifn_batch2_cohort *c, size_t groups) {
-    if (!c || !groups)
+static inline bool ifn_batch2_cohort_plan_rows(ifn_batch2_cohort *c, size_t groups,
+                                               unsigned temporal) {
+    if (!c || !groups || (temporal != 1 && temporal != 2 && temporal != 4) ||
+        temporal > 8 / IFN_BATCH_LANES)
         return false;
     *c = (ifn_batch2_cohort){0};
     c->groups_bytes = groups;
+    c->temporal = temporal;
     size_t offsets[IFN_BATCH_LANES], stride;
 #define IFN_BATCH2_COHORT_FIELD(name, extent, rows)                                                \
-    if (!ifn_batch2_cohort_stride((extent), (rows), &stride))                                      \
+    if (!ifn_batch2_cohort_stride((extent), (rows), &stride) ||                                    \
+        ((rows) > 1 && !ifn_size_mul(stride, temporal, &stride)))                                  \
         return false;                                                                              \
     if (!ifn_batch2_cohort_take(c, stride, offsets))                                               \
         return false;                                                                              \
@@ -153,11 +158,11 @@ static inline bool ifn_batch2_cohort_plan(ifn_batch2_cohort *c, size_t groups) {
     for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
         c->lane[i].exp_groups = offsets[i];
     for (unsigned j = 0; j < 3; j++) {
-        if (!ifn_batch2_cohort_take(c, IFN_INKLING_HIDDEN * 4, offsets))
+        if (!ifn_batch2_cohort_take(c, temporal * IFN_INKLING_HIDDEN * 4, offsets))
             return false;
         for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
             c->lane[i].attn_in[j] = offsets[i];
-        if (!ifn_batch2_cohort_take(c, IFN_INKLING_HIDDEN * 2, offsets))
+        if (!ifn_batch2_cohort_take(c, temporal * IFN_INKLING_HIDDEN * 2, offsets))
             return false;
         for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
             c->lane[i].attn_in_h[j] = offsets[i];
@@ -167,13 +172,17 @@ static inline bool ifn_batch2_cohort_plan(ifn_batch2_cohort *c, size_t groups) {
     return true;
 }
 
+static inline bool ifn_batch2_cohort_plan(ifn_batch2_cohort *c, size_t groups) {
+    return ifn_batch2_cohort_plan_rows(c, groups, 1);
+}
+
 static inline int ifn_batch2_cohort_clear(ifn_session *s, const ifn_batch2_cohort *c, void *base,
                                           unsigned lane) {
     if (lane >= IFN_BATCH_LANES)
         return 1;
 #define IFN_BATCH2_COHORT_CLEAR(name, extent, rows)                                                \
-    if (ifn_cuda_memset_async((unsigned char *)base + c->lane[lane].name, 0, (extent) / (rows),    \
-                              s->stream))                                                          \
+    if (ifn_cuda_memset_async((unsigned char *)base + c->lane[lane].name, 0,                       \
+                              ((extent) / (rows)) * ((rows) > 1 ? c->temporal : 1), s->stream))    \
         return 1;
     IFN_BATCH2_ACTIVATIONS(IFN_BATCH2_COHORT_CLEAR)
 #undef IFN_BATCH2_COHORT_CLEAR
@@ -182,9 +191,9 @@ static inline int ifn_batch2_cohort_clear(ifn_session *s, const ifn_batch2_cohor
         return 1;
     for (unsigned j = 0; j < 3; j++)
         if (ifn_cuda_memset_async((unsigned char *)base + c->lane[lane].attn_in[j], 0,
-                                  IFN_INKLING_HIDDEN * 4, s->stream) ||
+                                  c->temporal * IFN_INKLING_HIDDEN * 4, s->stream) ||
             ifn_cuda_memset_async((unsigned char *)base + c->lane[lane].attn_in_h[j], 0,
-                                  IFN_INKLING_HIDDEN * 2, s->stream))
+                                  c->temporal * IFN_INKLING_HIDDEN * 2, s->stream))
             return 1;
     return 0;
 }
