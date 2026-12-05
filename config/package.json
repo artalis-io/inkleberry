@@ -1488,7 +1488,10 @@
     "formal/retirement/provider-lanes.cfg",
     "docs/provider-incremental-lifecycle.md",
     "docs/validation/provider-lifecycle-2026-12-05.md",
-    "docs/validation/provider-lifecycle-2026-12-05.json"
+    "docs/validation/provider-lifecycle-2026-12-05.json",
+    "formal/retirement/serving-cohort-buggy-dispatch.cfg",
+    "formal/retirement/serving-cohort-buggy-reuse.cfg",
+    "formal/retirement/serving-cohort-lease.cfg"
   ],
   "public_headers": [
     "include/ifn.h",

@@ -7,6 +7,7 @@
 struct ifn_infer_batch {
     ifn_infer_batch_member_v1 members[2];
     unsigned count;
+    bool started;
 };
 
 static ifn_infer_batch *ifn_serving_batch_owned;
@@ -98,56 +99,108 @@ static ifn_status ifn_serving_batch_request_create(ifn_infer_session *session,
 }
 
 static ifn_status ifn_serving_batch_run(ifn_infer_batch *b, ifn_infer_error_v1 *e) {
+    (void)b;
     (void)e;
-    ifn_serving_test *t = ifn_serving_test_current;
-    ifn_serving_batch_runs++;
-    assert(atomic_fetch_add(&t->active, 1) == 0);
-    ifn_serving_test_pause(t, IFN_TEST_RUN);
+    assert(!"HTTP throughput must use the incremental lifecycle");
+    return IFN_UNSUPPORTED;
+}
+
+enum { IFN_TEST_BATCH_CONTINUE = 128, IFN_TEST_BATCH_CLOSE = 256 };
+
+static unsigned ifn_serving_batch_retire_fail;
+static bool ifn_serving_batch_no_lifecycle;
+
+static void ifn_serving_batch_advance(ifn_infer_batch *b) {
     for (unsigned i = 0; i < b->count; i++) {
-        IFN_INFER_INIT(b->members[i].request->result);
-        b->members[i].request->result.input_tokens = 12;
-    }
-    for (unsigned tick = 0; tick < 256; tick++) {
-        bool work = false;
-        for (unsigned i = 0; i < b->count; i++) {
-            ifn_infer_request *r = b->members[i].request;
-            if (atomic_load(&r->cancelled) ||
-                tick >= (ifn_serving_batch_http ? r->batch_events : ifn_serving_batch_events[i]))
-                continue;
-            work = true;
+        ifn_infer_batch_member_v1 *member = &b->members[i];
+        ifn_infer_request *r = member->request;
+        if (!r || atomic_load(&r->sealed))
+            continue;
+        unsigned limit = ifn_serving_batch_http ? r->batch_events : ifn_serving_batch_events[i];
+        if (!atomic_load(&r->cancelled) && r->result.generated_tokens < limit) {
             char text[] = "ok";
             ifn_infer_event_v1 v;
             IFN_INFER_INIT(v);
             v.kind = IFN_EVENT_CONTENT;
-            v.sequence = tick;
+            v.sequence = r->result.generated_tokens++;
             v.text = ifn_serving_batch_http
                          ? (ifn_infer_bytes){r->batch_text, strlen(r->batch_text)}
                          : (ifn_infer_bytes){text, 2};
-            r->result.generated_tokens++;
-            if (b->members[i].emit(b->members[i].context, &v) != IFN_CALLBACK_CONTINUE)
+            if (member->emit(member->context, &v) != IFN_CALLBACK_CONTINUE)
                 atomic_store(&r->cancelled, true);
         }
-        if (!work)
-            break;
-        if (ifn_serving_batch_http) {
-            struct timespec delay = {0, 1000000};
-            nanosleep(&delay, NULL);
+        if (atomic_load(&r->cancelled) || r->result.generated_tokens >= limit) {
+            r->result.status = atomic_load(&r->cancelled) ? IFN_CANCELLED : IFN_OK;
+            r->result.finish_reason =
+                atomic_load(&r->cancelled) ? IFN_FINISH_CANCELLED_V1 : IFN_FINISH_EOS_V1;
+            atomic_store(&r->sealed, true);
         }
     }
-    for (unsigned i = 0; i < b->count; i++) {
-        ifn_infer_request *r = b->members[i].request;
-        r->result.status = atomic_load(&r->cancelled) ? IFN_CANCELLED : IFN_OK;
-        r->result.finish_reason =
-            atomic_load(&r->cancelled) ? IFN_FINISH_CANCELLED_V1 : IFN_FINISH_EOS_V1;
-        atomic_store(&r->sealed, true);
+    if (ifn_serving_batch_http) {
+        struct timespec delay = {0, 1000000};
+        nanosleep(&delay, NULL);
     }
+}
+
+static ifn_status ifn_serving_batch_begin(ifn_infer_batch *b, ifn_infer_error_v1 *error) {
+    (void)error;
+    ifn_serving_test *t = ifn_serving_test_current;
+    ifn_serving_batch_runs++;
+    assert(atomic_fetch_add(&t->active, 1) == 0);
+    ifn_serving_test_pause(t, IFN_TEST_RUN);
+    b->started = true;
+    for (unsigned i = 0; i < b->count; i++) {
+        IFN_INFER_INIT(b->members[i].request->result);
+        b->members[i].request->result.input_tokens = 12;
+    }
+    ifn_serving_batch_advance(b);
     assert(atomic_fetch_sub(&t->active, 1) == 1);
     return IFN_OK;
 }
 
+static ifn_status ifn_serving_batch_step(ifn_infer_batch *b, ifn_infer_error_v1 *error) {
+    (void)error;
+    ifn_serving_test *t = ifn_serving_test_current;
+    assert(b->started && atomic_fetch_add(&t->active, 1) == 0);
+    ifn_serving_test_pause(t, IFN_TEST_BATCH_CONTINUE);
+    ifn_serving_batch_advance(b);
+    assert(atomic_fetch_sub(&t->active, 1) == 1);
+    return IFN_OK;
+}
+
+static ifn_status ifn_serving_batch_retire_member(ifn_infer_batch *b, uint32_t i,
+                                                  ifn_infer_error_v1 *error) {
+    assert(i < b->count && b->members[i].request);
+    assert(atomic_load(&b->members[i].request->sealed));
+    if (ifn_serving_batch_retire_fail) {
+        ifn_serving_batch_retire_fail--;
+        if (error)
+            error->status = IFN_GPU_ERROR;
+        return IFN_GPU_ERROR;
+    }
+    memset(&b->members[i], 0, sizeof b->members[i]);
+    return IFN_OK;
+}
+
+static ifn_status ifn_serving_batch_result(const ifn_infer_request *r, ifn_infer_result_v1 *out,
+                                           ifn_infer_error_v1 *error) {
+    if (!atomic_load(&r->sealed))
+        return IFN_INFER_NOT_READY;
+    return ifn_serving_test_result(r, out, error);
+}
+
+static const ifn_infer_batch_lifecycle_api_v1 ifn_serving_batch_lifecycle = {
+    sizeof(ifn_infer_batch_lifecycle_api_v1),
+    1,
+    {0, 0},
+    ifn_serving_batch_begin,
+    ifn_serving_batch_step,
+    ifn_serving_batch_retire_member};
+
 static ifn_status ifn_serving_batch_close(ifn_infer_batch **b, ifn_infer_error_v1 *e) {
     if (!*b)
         return IFN_OK;
+    ifn_serving_test_pause(ifn_serving_test_current, IFN_TEST_BATCH_CLOSE);
     if (ifn_serving_batch_close_fail) {
         ifn_serving_batch_close_fail--;
         if (e)
@@ -155,6 +208,14 @@ static ifn_status ifn_serving_batch_close(ifn_infer_batch **b, ifn_infer_error_v
         return IFN_GPU_ERROR;
     }
     assert(*b == ifn_serving_batch_owned);
+    for (unsigned i = 0; i < (*b)->count; i++) {
+        ifn_infer_request *r = (*b)->members[i].request;
+        if (r && !atomic_load(&r->sealed)) {
+            r->result.status = IFN_CANCELLED;
+            r->result.finish_reason = IFN_FINISH_CANCELLED_V1;
+            atomic_store(&r->sealed, true);
+        }
+    }
     free(*b);
     *b = ifn_serving_batch_owned = NULL;
     return IFN_OK;
@@ -181,10 +242,11 @@ static ifn_status ifn_serving_batch_query(uint64_t id, uint32_t version, const v
                                           ifn_infer_error_v1 *e) {
     (void)e;
     *out = NULL;
-    if (id != IFN_INFER_EXT_BATCH_API || version > 1)
-        return IFN_UNSUPPORTED;
-    *out = &ifn_serving_batch_api;
-    return IFN_OK;
+    if (version <= 1 && id == IFN_INFER_EXT_BATCH_API)
+        *out = &ifn_serving_batch_api;
+    if (version <= 1 && id == IFN_INFER_EXT_BATCH_LIFECYCLE_API && !ifn_serving_batch_no_lifecycle)
+        *out = &ifn_serving_batch_lifecycle;
+    return *out ? IFN_OK : IFN_UNSUPPORTED;
 }
 
 static ifn_status ifn_serving_batch_no_singleton(ifn_infer_request *r, ifn_infer_emit_fn f, void *c,
@@ -205,7 +267,9 @@ static void ifn_serving_batch_setup(void) {
     ifn_serving_batch_provider.request_create = ifn_serving_batch_request_create;
     ifn_serving_batch_provider.request_run = ifn_serving_batch_no_singleton;
     ifn_serving_batch_provider.request_close = ifn_serving_batch_request_close;
-    ifn_serving_batch_http = false;
+    ifn_serving_batch_provider.request_result = ifn_serving_batch_result;
+    ifn_serving_batch_http = ifn_serving_batch_no_lifecycle = false;
+    ifn_serving_batch_retire_fail = 0;
     ifn_serving_batch_close_fail = ifn_serving_batch_prepare_fail = ifn_serving_batch_runs = 0;
     ifn_serving_batch_events[0] = ifn_serving_batch_events[1] = 3;
     assert(!ifn_serving_batch_owned);

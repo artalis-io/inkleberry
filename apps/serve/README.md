@@ -15,3 +15,7 @@ Optional `INKLEBERRY_SERVE_POLICY=throughput` selects fixed B2 greedy MMA, with
 `INKLEBERRY_SERVE_COHORT_WAIT_MS=1..100` (default 2). It requires `ar` and no prefix
 cache. `latency` preserves existing singleton profiles. See
 [the complete policy and ownership contract](../../docs/fixed-cohort-serving.md).
+
+Throughput requires the optional provider incremental lifecycle. A finished HTTP
+member completes and retires before peers; newly admitted requests remain queued
+until the fixed cohort's shared owner closes. Singleton latency serving is unchanged.

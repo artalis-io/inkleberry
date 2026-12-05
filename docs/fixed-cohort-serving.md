@@ -1,10 +1,10 @@
-# Fixed-cohort HTTP serving (M3)
+# Fixed-cohort HTTP serving
 
 The optional throughput policy connects the existing HTTP coordinator and bounded
-FIFO scheduler to the discovered provider batch v-table. Keel remains behind the
+FIFO scheduler to the discovered provider batch and incremental lifecycle tables. Keel remains behind the
 transport interface. No kernels, numerical profiles or singleton goldens change.
-Continuous admission, slot reuse during execution and concurrent/chunked prefill
-remain M4 work.
+HTTP jobs can retire independently; cohort membership stays fixed. Dynamic GPU
+admission and concurrent/chunked prefill remain later M4 work.
 
 ## Policy and numerical contract
 
@@ -15,8 +15,8 @@ configured speculation and prefix caching. It adds no cohort wait.
 `INKLEBERRY_SERVE_POLICY=throughput` opts into physical B2 `grouped-mma-v1`.
 It requires the `ar` weight profile, greedy sampling (`temperature=0`) and disabled
 prefix caching. Incompatible configuration fails before startup; incompatible
-HTTP sampling returns 400. The provider extension must negotiate successfully
-before readiness. Unsupported providers cannot silently fall back to singleton.
+HTTP sampling returns 400. Both provider tables must negotiate successfully before readiness; a provider
+without the incremental lifecycle cannot serve this throughput policy. Unsupported providers cannot silently fall back to singleton.
 
 The composition root gives every admitted request an explicit immutable MMA
 extension. Cohort membership never chooses arithmetic. A solo throughput request
@@ -56,14 +56,23 @@ member cancellation does not make the worker unready. Provider/notification
 failure does. Admission accounting includes active and completed-but-retained
 members, preserving total and per-principal limits.
 
-M3 intentionally has a completion barrier. A short member can stream its output
-but its terminal result waits for the cohort run to return. Native close happens
-before either request may close; all cleanup must succeed before envelope release
-or new dispatch. Failed cleanup preserves both members and retries cleanup only,
-never generation. Published terminal records remain immutable. A provider that
-loses a handle while reporting failed close cannot establish retirement and
-remains fail-closed. Existing bounded process supervision handles unrecoverable
-provider failures; no unsafe resource release is introduced.
+A finished member now publishes its result, retires through the provider lifecycle
+and closes its request independently. Its HTTP response can finish and its input
+job slot can be reused while a peer still runs. This is not GPU-lane refill: the
+new request remains queued until the existing cohort owner is physically closed.
+
+The worker masks a released cohort entry before publishing `done` and never visits
+that job slot again, including error cleanup and retry. The loop may then reclaim
+its ring/envelope and admit another generation into that slot. The existing active
+owner/worker guards block dispatch until shared cleanup succeeds. `active_jobs`
+counts members whose individual cleanup is incomplete; it can reach zero while
+the shared owner is still closing. That count is not dispatch authority.
+
+Failed member retirement or request close retains its envelope until cleanup is
+proved. Failed shared close retains the owner and blocks new cohorts; it does not
+rewrite results or revisit storage belonging to already-retired members. Cleanup
+retry never reruns inference. Unknown handle loss remains fail-closed. Existing
+bounded process supervision handles unrecoverable provider failures.
 
 Per-request queue/run/first-output timings remain wall-clock observations. A
 cohort's wall time must not be summed and advertised as singleton decode time:
@@ -86,10 +95,10 @@ shutdown, exact usage/SSE terminals, and retained failed close. The double canno
 qualify GPU arithmetic or performance.
 
 `ServingCohort.tla` extends the existing provider/native retirement models. It
-checks that transport detachment or one member's terminal state cannot authorize
-input release before shared physical retirement. A negative early-release model
-must fail; peer progress during cancellation and cleanup-failure recovery must be
-reachable. Existing per-request cancellation/seal and per-ring SPSC proofs retain
+checks per-member close/done before input release, stale-worker exclusion after
+slot reuse, and separate owner-release authority before dispatch. Negative early-release, stale-visit and premature-dispatch models must fail;
+early HTTP retirement/reuse, a retained owner with zero live jobs, and failed
+cleanup recovery must be reachable. Existing per-request cancellation/seal and per-ring SPSC proofs retain
 their scope. This is bounded protocol verification, not a proof of arbitrary C,
 CUDA, TCP scheduling or future dynamic slot reuse.
 

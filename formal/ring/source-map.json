@@ -1,9 +1,9 @@
 {
   "scope": "SPSC payload publication, reclamation, capacity, counter exhaustion and quiescent generation reuse. Not a complete C11 memory-model/compiler proof.",
   "files": {
-    "src/serving/core.c": "1f487cbb9e07225f8bda3c09c075c8eed3de27fa007f1c40f2b0099687ede557",
-    "include/serving/ifn_serving.h": "1f458047e98b8b46c1aaece28b62201277578dbc0e8cf154f268caa5f7117c4d",
-    "docs/serving-lifecycle.md": "10e75cc34208bc17770dee2416f9a3ea71091635fc85654a0a7e7065f5141738"
+    "src/serving/core.c": "bbe5cc0f064e2c5c1acfd9491ee0a8c7af35c1ceb8b9bf8713abeb8fda554ada",
+    "include/serving/ifn_serving.h": "83d3792a912cf44d47b448c4fcdfcc7a3ed1f8fc3c96735a66d394f32375ca4d",
+    "docs/serving-lifecycle.md": "acdb5ed13581c7dc71dc291fb2bf10b85bf6727fa5d05eabf83a0f4f0c784fee"
   },
-  "review": " M3 review: latency policy preserves the existing singleton branches and guards. Throughput adds an explicit fixed two-member FIFO dispatch, independent rings and cancellation gates, and a shared retirement barrier. Envelope release still requires done, which follows batch close and all request closes. Existing models cover their prior per-request/latency scope; ServingCohort extends resource-retirement composition. Per-ring producer/consumer and per-request cancellation/seal roles remain unchanged. HTTP changes reject unsupported sampling and advertise the admitted profile; transport and numerical code are untouched."
+  "review": " M3 review: latency policy preserves the existing singleton branches and guards. Throughput adds an explicit fixed two-member FIFO dispatch, independent rings and cancellation gates, and a shared retirement barrier. Envelope release still requires done, which follows batch close and all request closes. Existing models cover their prior per-request/latency scope; ServingCohort extends resource-retirement composition. Per-ring producer/consumer and per-request cancellation/seal roles remain unchanged. HTTP changes reject unsupported sampling and advertise the admitted profile; transport and numerical code are untouched. M4.3 review: latency execution and the loop release/lookup/SPSC/cancellation guards are unchanged. Throughput now closes/detaches each native member through the public lifecycle before done; every later worker loop masks a released entry before job access. The shared active/worker lease remains held until provider close, independently of live-job metrics. Existing per-request/latency proofs retain their scope; the updated ServingCohort refinement covers early completion, slot reuse and shared-owner exclusion. Documentation now distinguishes individual member retirement from the shared owner-close dispatch barrier; modeled base release/lookup guards are unchanged."
 }

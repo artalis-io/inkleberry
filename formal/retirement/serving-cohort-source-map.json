@@ -1,15 +1,13 @@
 {
-  "scope": "M3 fixed two-member envelope retention over the existing provider/native retirement models. Bounded protocol model, not machine-checked C, HTTP/parser arithmetic or CUDA. No dynamic admission/reuse proof.",
+  "scope": "M4.3 bounded serving/input retirement over ProviderLanes: per-member close/done, loop reclamation, generation reuse and separate shared-owner exclusion. No dynamic GPU admission, arbitrary C/CUDA or TCP liveness proof.",
   "files": {
-    "src/serving/core.c": "1f487cbb9e07225f8bda3c09c075c8eed3de27fa007f1c40f2b0099687ede557",
-    "include/serving/ifn_serving.h": "1f458047e98b8b46c1aaece28b62201277578dbc0e8cf154f268caa5f7117c4d",
+    "src/serving/core.c": "bbe5cc0f064e2c5c1acfd9491ee0a8c7af35c1ceb8b9bf8713abeb8fda554ada",
+    "include/serving/ifn_serving.h": "83d3792a912cf44d47b448c4fcdfcc7a3ed1f8fc3c96735a66d394f32375ca4d",
     "src/serving/http/server.c": "d23302ff40da08ed4bb96560558f0b5242eacf3219d4441b231d7e10f4929be6",
     "apps/serve/serve.c": "7a2575a183fcff39f3ac0ed3d58cb764149f3084043a5e92c024a42d76e02b87",
-    "apps/serve/serve_options.c": "e123e7baba9c2023af5d1e5f4b5c6050c1f81e7d7b2f366fdb1d44b9b064878e",
-    "apps/serve/serve_options.h": "b750856da046825ee3d4faa1cce672174048be51420ee32dceb6090f25125d83",
-    "test/serving_batch.c": "3aa4010eba3cb44af3d59f29fd1aa4eabf33cb88fc52042ec566ec81255e0f09",
-    "test/serving_batch_provider.h": "32d6daabba8313616089352e63d77eeabd88ad5ab9d078c6ba5fc25ca00a9ab0",
-    "test/serving_batch_http.py": "6743ddc0f5ce7722d8c99652430a2b25681353a708d45b0d3a3ad8abd8a2172e"
+    "test/serving_batch.c": "1f992e4825be6cff6e2ac445f6f250aa46269a68273368c92b8b07ac31c4513c",
+    "test/serving_batch_provider.h": "6808ad898ac5ba59ddb4f71b16ec5146c651a1550c6d104aa848506d96c1b453",
+    "test/serving_batch_http.py": "53a9544e63ebdc85089fd1372d2ebd8e45824f313d6513733bb06fe6dc4a173a"
   },
-  "review": "Selected requests retain independent cancellation, transport/ring ownership and terminal records. Physical close precedes done and input release for every member; failed close retains all attachments. Cancellation addresses one lane; peer continuation and recovery are witnessed. Queue limits/FIFO, exact output isolation and slow-client behavior are exercised by real C/socket tests; existing singleton proofs stay scoped to latency mode."
+  "review": "Lifecycle retirement and request close precede each done publication. The worker marks the cohort entry released before done and never dereferences its job slot again, including failed cleanup retries. The loop can retire/reuse that slot, but active/worker_busy prevents dispatch until the shared owner closes. Negative variants cover early envelope free, stale worker visits and dispatch from live-job count alone. CPU/socket tests exercise both lanes and retained cleanup after reuse."
 }

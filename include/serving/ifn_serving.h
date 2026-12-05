@@ -147,8 +147,9 @@ void ifn_serving_shutdown(ifn_serving *);
 ifn_serving_status ifn_serving_read(ifn_serving *, ifn_serving_id, void *, size_t, size_t *,
                                     uint32_t *kind, uint64_t *sequence);
 ifn_serving_status ifn_serving_result_get(ifn_serving *, ifn_serving_id, ifn_serving_result *);
-/* Detach transport, discard output. Reclaim only after native cleanup; poll
- * performs later reclamation. IDs, not job pointers, may survive slot reuse. */
+/* Detach transport, discard output. Reclaim after this member's native retirement
+ * and request close; the shared cohort owner can outlive it. Poll performs later
+ * reclamation. IDs, not job pointers, may survive slot reuse. */
 ifn_serving_status ifn_serving_retire(ifn_serving *, ifn_serving_id);
 void ifn_serving_poll(ifn_serving *);
 /* Clear-and-recheck: nonzero means loop must continue pumping immediately. */
@@ -160,7 +161,10 @@ int ifn_serving_ack(ifn_serving *);
  * Provider/table stay loaded through destruction. No implicit GPU bootstrap. */
 ifn_serving_status ifn_serving_worker_bind(ifn_serving *, const ifn_infer_api_v1 *,
                                            ifn_infer_model *, ifn_infer_session *);
-/* OK reports completed lifecycle work; inspect the job result for native success. */
+/* OK reports completed lifecycle work; inspect each job result for success.
+ * Throughput drives a fixed cohort through the public incremental lifecycle.
+ * Individual members can complete/retire while the sole worker advances peers.
+ * No new cohort is dispatched until shared provider cleanup succeeds. */
 ifn_serving_status ifn_serving_worker_step(ifn_serving *);
 /* Failed close retains slot/handle; another step retries close only. Poisoned
  * workers never dispatch new jobs. Caller supplies bounded recovery/supervision. */

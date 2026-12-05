@@ -77,7 +77,7 @@ def campaign(a):
                INKLEBERRY_SERVE_RETAINED='16',INKLEBERRY_SERVE_QUEUED='8',
                INKLEBERRY_SERVE_QUEUE_MS='30000',INKLEBERRY_SERVE_DEADLINE_MS='120000',
                INKLEBERRY_SERVE_STALL_MS='1000')
-    process=None;drain=None;report=dict(passed=False,server_loads=1,pairs=[],cancellations=[],samples=[])
+    process=None;drain=None;report=dict(passed=False,server_loads=1,pairs=[],cancellations=[],samples=[],early_completions=[])
     for path in (Path(command[0]),a.output/'bundle/lib/libinkleberry_backend.so.1'):
         identities[str(path)]=digest(path)
     manifest=dict(source=source,artifacts=identities,gpu=a.gpu,policy='throughput',profile=PROFILE,
@@ -119,22 +119,38 @@ def campaign(a):
                     report['pairs'].append(dict(repetition=repetition,warmup=repetition==0,
                         name=name,signature=signature,seconds=elapsed,first_output_seconds=first))
                 idle=client.idle();check_idle(idle)
-                sample=resource_sample(process.pid,a.gpu);check_resources(sample,base);report['samples'].append(sample)
+                sample=resource_sample(process.pid,a.gpu);report['samples'].append(sample);check_resources(sample,base)
             for repetition in range(a.repetitions+1 if a.long_output else 0):
                 barrier=threading.Barrier(3)
                 def request_long(case):
                     name,prompt=case;barrier.wait(timeout=10)
                     return name,long_exchange(client,name,prompt,a.output/(name+'-pair-'+str(repetition)+'.sse'))
+                before=client.snapshot()['ifn_serving_jobs_retired_total']
                 with concurrent.futures.ThreadPoolExecutor(2) as pool:
                     futures=[pool.submit(request_long,case) for case in long_cases]
                     barrier.wait(timeout=10)
                     client.wait(lambda m:m['ifn_serving_active_jobs']==2)
+                    first=next(concurrent.futures.as_completed(futures,timeout=120))
+                    name,early=first.result()
+                    peer=next(f for f in futures if f is not first)
+                    if peer.done():raise ValueError('Long pair did not demonstrate independent completion')
+                    observed=client.wait(lambda m:m['ifn_serving_active_jobs']==1 and
+                                        m['ifn_serving_jobs_retired_total']>=before+1)
+                    # Admit a fresh request while the original peer still runs.
+                    # It can reuse the retired job slot, but not the GPU lane.
+                    queued=pool.submit(client.probe,'ALPHA',True)
+                    waiting=client.wait(lambda m:m['ifn_serving_active_jobs']==1 and m['ifn_serving_queued_jobs']==1)
+                    if queued.done():raise ValueError('New request bypassed the fixed-cohort owner lease')
                     replies=[f.result(timeout=120) for f in futures]
+                    if queued.result(timeout=30)[0]!=baseline['ALPHA']:
+                        raise ValueError('Reused HTTP job slot changed the queued probe')
+                    report['early_completions'].append(dict(repetition=repetition,warmup=repetition==0,
+                        first=name,seconds=early['seconds'],observed=observed,queued=waiting))
                 for name,result in replies:
                     if result['signature']!=long_baselines[name]['signature']:raise ValueError('Long solo/cohort divergence')
                     report_long.append(dict(name=name,repetition=repetition,warmup=repetition==0,**result))
                 check_idle(client.idle())
-                sample=resource_sample(process.pid,a.gpu);check_resources(sample,base);report['samples'].append(sample)
+                sample=resource_sample(process.pid,a.gpu);report['samples'].append(sample);check_resources(sample,base)
             report['long_pairs']=report_long
             report['tool_roundtrips']=[]
             if a.tools:
@@ -192,7 +208,7 @@ def campaign(a):
             bad=Client.body('ALPHA');bad['temperature']=.5
             if client.read(bad)[0]!=400:raise ValueError('Unsupported sampling accepted')
             report['metrics']=client.idle();check_idle(report['metrics'])
-            last=resource_sample(process.pid,a.gpu);check_resources(last,base);report['samples'].append(last)
+            last=resource_sample(process.pid,a.gpu);report['samples'].append(last);check_resources(last,base)
             if client.probe('ALPHA')[0]!=baseline['ALPHA']:raise ValueError('Final probe diverged')
             report['metrics']=client.idle();check_idle(report['metrics'])
             process.send_signal(signal.SIGTERM)

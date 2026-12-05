@@ -133,5 +133,7 @@ identifies tested source inputs and separates executed checks from pending stage
 ## Optional fixed cohorts
 
 [Fixed-cohort serving](fixed-cohort-serving.md) adds explicit throughput-policy
-admission and a shared physical-retirement barrier. Existing latency behavior is
+admission, independent member retirement and a shared owner-close barrier before
+dispatch. Released job slots may be reused by the loop; the worker masks them
+before done and never visits their new generation. Existing latency behavior is
 unchanged. Per-request cancellation and per-ring ownership stay independent.
