@@ -26,7 +26,8 @@ struct ifn_batch_executor {
     int32_t next[IFN_BATCH_WIDTH];
     ifn_cuda_c_sample_config sample;
     atomic_flag busy;
-    bool prepared, used, poisoned;
+    ifn_device_scope restore_scope;
+    bool prepared, used, poisoned, restore_pending;
 };
 
 /* Called only under the executor/parent lease and selected device scope.

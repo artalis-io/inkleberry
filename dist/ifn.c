@@ -1001,8 +1001,8 @@ typedef struct {
 } ifn_batch_result;
 
 /* create borrows and exclusively leases an already prepared parent until close.
- * Parent destruction/generation returns BUSY. Inputs and callbacks are borrowed
- * only during run; results become readable after run returns. All methods require
+ * Parent destruction/generation returns BUSY. Inputs and callback records remain immutable and are
+ * borrowed only during run; results become readable after run returns. All methods require
  * exclusive caller access; cancellation is through each borrowed request control.
  * Callback reentry returns BUSY. No child/parent may be freed concurrently.
  * Failed prepare/run retains the handle and lease for explicit close/retry. */
@@ -1047,7 +1047,8 @@ struct ifn_batch_executor {
     int32_t next[IFN_BATCH_WIDTH];
     ifn_cuda_c_sample_config sample;
     atomic_flag busy;
-    bool prepared, used, poisoned;
+    ifn_device_scope restore_scope;
+    bool prepared, used, poisoned, restore_pending;
 };
 
 /* Called only under the executor/parent lease and selected device scope.
@@ -5654,6 +5655,18 @@ static ifn_status ifn_am_engine_batch_ifn_batch_unlock(ifn_batch_executor *e, if
     return status;
 }
 
+static int ifn_am_engine_batch_ifn_batch_leave(ifn_batch_executor *e, const ifn_device_scope *scope) {
+    if (scope->device < 0)
+        return 0;
+    const ifn_weight_backend *b = &e->session->weights->backend;
+    int code = b->leave(b->context, scope);
+    if (code) {
+        e->restore_scope = *scope;
+        e->restore_pending = true;
+    }
+    return code;
+}
+
 ifn_status ifn_batch_executor_create(ifn_session *s, const ifn_batch_config *config,
                                      ifn_batch_executor **out) {
     if (out)
@@ -5728,7 +5741,7 @@ ifn_status ifn_batch_executor_prepare(ifn_batch_executor *e) {
         code = b->available(b->context, &available);
     if (!code && (available < e->plan.additional_device_bytes ||
                   available - e->plan.additional_device_bytes < e->config.free_headroom)) {
-        int leave = b->leave(b->context, &scope);
+        int leave = ifn_am_engine_batch_ifn_batch_leave(e, &scope);
         if (leave)
             return ifn_am_engine_batch_ifn_batch_unlock(e, ifn_am_engine_batch_ifn_batch_gpu(e, leave));
         return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_OUT_OF_MEMORY);
@@ -5744,7 +5757,7 @@ ifn_status ifn_batch_executor_prepare(ifn_batch_executor *e) {
     if (!code)
         code = b->sync(b->context, s->stream);
     if (scope.device >= 0) {
-        int leave = b->leave(b->context, &scope);
+        int leave = ifn_am_engine_batch_ifn_batch_leave(e, &scope);
         if (!code)
             code = leave;
     }
@@ -5819,6 +5832,7 @@ ifn_status ifn_batch_executor_run(ifn_batch_executor *e, const ifn_batch_input *
     const ifn_weight_backend *b = &s->weights->backend;
     ifn_device_scope scope = {-1, NULL};
     int code = b->enter(b->context, s->weights->config.device, &scope);
+    bool entered = code == 0;
     for (size_t i = 0; i < count && !code; i++) {
         ifn_batch_lane *lane = &e->lane[input[i].slot];
         if (ifn_am_engine_batch_ifn_batch_cancelled(lane)) {
@@ -5889,11 +5903,11 @@ ifn_status ifn_batch_executor_run(ifn_batch_executor *e, const ifn_batch_input *
         }
     }
     /* No callbacks or host destinations survive an unproved stream retirement. */
-    int sync = scope.device >= 0 ? b->sync(b->context, s->stream) : 0;
+    int sync = entered ? b->sync(b->context, s->stream) : 0;
     if (!code)
         code = sync;
     if (scope.device >= 0) {
-        int leave = b->leave(b->context, &scope);
+        int leave = ifn_am_engine_batch_ifn_batch_leave(e, &scope);
         if (!code)
             code = leave;
     }
@@ -5923,6 +5937,12 @@ ifn_status ifn_batch_executor_close(ifn_batch_executor **handle) {
         return IFN_BUSY;
     ifn_session *s = e->session;
     const ifn_weight_backend *b = &s->weights->backend;
+    if (e->restore_pending) {
+        int restore = b->leave(b->context, &e->restore_scope);
+        if (restore)
+            return ifn_am_engine_batch_ifn_batch_unlock(e, ifn_am_engine_batch_ifn_batch_gpu(e, restore));
+        e->restore_pending = false;
+    }
     ifn_device_scope scope = {-1, NULL};
     int code = b->enter(b->context, s->weights->config.device, &scope);
     if (!code)
@@ -5941,7 +5961,7 @@ ifn_status ifn_batch_executor_close(ifn_batch_executor **handle) {
             }
     }
     if (scope.device >= 0) {
-        int leave = b->leave(b->context, &scope);
+        int leave = ifn_am_engine_batch_ifn_batch_leave(e, &scope);
         if (!code)
             code = leave;
     }

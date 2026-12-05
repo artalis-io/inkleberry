@@ -206,6 +206,46 @@ int main(void) {
         assert(ifn_batch_executor_close(&e) == IFN_OK && !e && m.live == 0);
         ifn_batch_test_release(s);
     }
+    /* A failed context restoration must remember the original caller scope;
+     * retrying close must not adopt the executor's selected device as caller. */
+    for (unsigned during_prepare = 0; during_prepare < 2; during_prepare++) {
+        ifn_batch_test_fixture(s, w, &m);
+        assert(ifn_batch_executor_create(s, &config, &e) == IFN_OK);
+        if (!during_prepare)
+            assert(ifn_batch_executor_prepare(e) == IFN_OK);
+        m.fail_op = LEAVE;
+        m.fail_nth = m.calls[LEAVE] + 1;
+        if (during_prepare)
+            assert(ifn_batch_executor_prepare(e) == IFN_GPU_ERROR);
+        else
+            assert(ifn_batch_executor_close(&e) == IFN_GPU_ERROR);
+        assert(e && e->restore_pending && m.device == 0);
+        m.fail_op = -1;
+        assert(ifn_batch_executor_close(&e) == IFN_OK && m.live == 0);
+        assert(m.device == 42 && m.context == &m.context_marker);
+        ifn_batch_test_release(s);
+    }
+    /* Device-selection failure cannot trigger work on the caller's device. */
+    ifn_batch_test_fixture(s, w, &m);
+    assert(ifn_batch_executor_create(s, &config, &e) == IFN_OK);
+    assert(ifn_batch_executor_prepare(e) == IFN_OK);
+    size_t syncs = m.calls[SYNC];
+    m.fail_op = IFN_MOCK_GPU_LOCAL_ENTER;
+    m.fail_nth = m.calls[m.fail_op] + 1;
+    assert(ifn_batch_executor_run(e, inputs, 2, results) == IFN_GPU_ERROR);
+    assert(m.calls[SYNC] == syncs && ifn_batch_test_prefills == 0);
+    m.fail_op = -1;
+    assert(ifn_batch_executor_close(&e) == IFN_OK);
+    ifn_batch_test_release(s);
+
+    ifn_batch_test_fixture(s, w, &m);
+    ifn_batch_config headroom = config;
+    headroom.free_headroom = SIZE_MAX;
+    assert(ifn_batch_executor_create(s, &headroom, &e) == IFN_OK);
+    assert(ifn_batch_executor_prepare(e) == IFN_OUT_OF_MEMORY && !e->poisoned);
+    assert(m.calls[ALLOC] == 0);
+    assert(ifn_batch_executor_close(&e) == IFN_OK);
+    ifn_batch_test_release(s);
     /* Combined reservation overflow must fail before any GPU allocation. */
     ifn_batch_test_fixture(s, w, &m);
     w->capacity = SIZE_MAX;

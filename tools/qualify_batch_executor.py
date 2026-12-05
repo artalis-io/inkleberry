@@ -4,7 +4,7 @@
 from qualify_batch2 import require
 
 def assess(rows, run, expected, long_output=False):
-    require(run.get('exit_code') == 0 and run.get('source_unchanged') is True,
+    require(type(run.get('exit_code')) is int and run['exit_code'] == 0 and run.get('source_unchanged') is True,
             'failed native run or changed source')
     pairs = 2 if long_output else 4
     require(len(expected) == pairs * 2 and len(rows) == pairs * 11,
@@ -27,9 +27,11 @@ def assess(rows, run, expected, long_output=False):
                 require(row['status'] == (11 if cancelled else 0) and
                         row['finish'] == (3 if cancelled else 1 if tokens[-1] == 200006 else 0),
                         'wrong cancellation or terminal result')
-                require(row.get('tokens') == tokens, 'executor differs from frozen MMA output')
+                require(isinstance(row.get('tokens'),list) and
+                        all(type(t) is int for t in row['tokens']) and row['tokens'] == tokens,
+                        'executor differs from frozen MMA output')
         row = rows[offset]; offset += 1
-        require(row.get('pair') == pair and row.get('singleton_replay') is True and
+        require(type(row.get('pair')) is int and row['pair'] == pair and row.get('singleton_replay') is True and
                 type(row.get('tokens')) is int and row['tokens'] > 0,
                 'missing singleton restoration probe')
     return {'passed':True,'cohorts':pairs*6,'member_results':pairs*10,

@@ -1,11 +1,11 @@
 {
   "scope": "M1 fixed-two-lane resource/parent-lease retirement only; abstract bounded model, not machine-checked C or CUDA arithmetic",
   "files": {
-    "src/engine/engine_batch.c": "db98f3bab8f423488973709b2dfa18ca9adacf3a45dcdbba21ddf9b8dbc0ff6e",
-    "src/engine/engine_batch.h": "c78aab1345dc2b1339ffd3421a621fca239faf06889a07362d155817b6ea8927",
-    "src/engine/engine_batch_internal.h": "cb9f20ae01340374a788ad5c638cf9d3bc5ada7ff00039676ada186a6ad4e81c",
+    "src/engine/engine_batch.c": "fc65c2ece41144be271fc36669ea410559441f225075929d413c6c0c899058bd",
+    "src/engine/engine_batch.h": "86d9c14f454e015db77dfa3fe68f306392ec2f56271f13d77194de689b13da8e",
+    "src/engine/engine_batch_internal.h": "2d6d4cdad9b38847c5fd5dfef7ed218367e972756ba37fda7818edfe07d15156",
     "src/engine/engine_runtime.c": "c4f47b14aa395e4c83efa5fc60f354a06a85211e83ece77fc19475b4068e33b9",
-    "test/batch_executor.c": "377dd7255e0011de919f9459ade689afa127199371f3ae87ed1d1576d971c04f"
+    "test/batch_executor.c": "7f9631c330b27df7caa4c7105950459bc6296b6a0bf08cd9856d1b8b0bcffcb6"
   },
-  "review": "Parent busy is held from create through successful close. Terminal member results do not release allocations; close synchronizes before free and retains failed frees/lease for retry. Real-owner fault tests exercise allocation, synchronization and release failures. No dynamic slot reuse in M1."
+  "review": "Parent busy is held from create through successful close. Terminal member results do not release allocations; close synchronizes before free and retains failed frees/lease for retry. Real-owner fault tests exercise allocation, synchronization and release failures. No dynamic slot reuse in M1. Failure-path follow-up: retain the original caller scope after a failed leave; retry restoration before further cleanup. Failed device selection cannot synchronize or prefill on the caller GPU. Focused real-owner tests cover both cases; numerical phases are unchanged."
 }

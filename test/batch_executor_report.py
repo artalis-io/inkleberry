@@ -35,9 +35,12 @@ class ExecutorReceipt(unittest.TestCase):
                 assess(bad,{'exit_code':0,'source_unchanged':True},expected)
         for bad in (rows[:-1],rows[1:]):
             with self.assertRaises(ValueError):assess(bad,{'exit_code':0,'source_unchanged':True},expected)
+        bad=copy.deepcopy(rows);bad[0]['tokens'][0]=True
+        with self.assertRaises(ValueError):assess(bad,{'exit_code':0,'source_unchanged':True},expected)
     def test_failed_or_changed_native_run(self):
         rows,expected=fixture()
-        for run in ({'exit_code':1,'source_unchanged':True},{'exit_code':0,'source_unchanged':False}):
+        for run in ({'exit_code':1,'source_unchanged':True},{'exit_code':0,'source_unchanged':False},
+                    {'exit_code':False,'source_unchanged':True}):
             with self.assertRaises(ValueError):assess(rows,run,expected)
 
 if __name__=='__main__':unittest.main()
