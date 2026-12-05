@@ -135,9 +135,11 @@ extern const ifn_infer_batch_api_v1 ifn_infer_batch_api;
 extern const ifn_infer_batch_lifecycle_api_v1 ifn_infer_batch_lifecycle_api;
 extern const ifn_infer_batch_refill_api_v1 ifn_infer_batch_refill_api;
 
+#if !defined(IFN_AMALGAMATION_INTERNAL) || defined(IFN_ENABLE_CUDA)
 static inline bool ifn_infer_batch_ticket_matches(bool attached, uint64_t live, uint64_t wanted) {
     return attached && wanted != 0 && live == wanted;
 }
+#endif
 
 bool ifn_infer_batch_compatible(const ifn_infer_session *);
 ifn_status ifn_infer_nested_charge(size_t, uint64_t *);
