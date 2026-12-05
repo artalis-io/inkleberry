@@ -146,6 +146,7 @@ int main(void) {
     assert(results[0].status == IFN_CANCELLED && results[0].generation.generated_tokens == 2);
     assert(results[1].status == IFN_OK && results[1].generation.generated_tokens == 4);
     assert(results[1].generation.last_token == 34 && ifn_batch_test_steps == 3);
+    assert(m.live == 4 && m.calls[ALLOC] == 4 && m.calls[IFN_MOCK_GPU_LOCAL_FREE] == 0);
     assert(ifn_batch_executor_run(e, inputs, 2, results) == IFN_BUSY);
     assert(ifn_batch_executor_close(&e) == IFN_OK && !e && m.live == 0);
     assert(ifn_batch_executor_close(&e) == IFN_OK);

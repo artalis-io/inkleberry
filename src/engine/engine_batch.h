@@ -36,10 +36,12 @@ typedef struct {
 } ifn_batch_result;
 
 /* create borrows and exclusively leases an already prepared parent until close.
- * Parent destruction/generation returns BUSY. Inputs and callback records remain immutable and are
- * borrowed only during run; results become readable after run returns. All methods require
+ * Parent destruction/generation returns BUSY. Inputs and callback records remain
+ * immutable and borrowed until successful close, including after a run error.
+ * No callbacks occur after run returns. Accepted-run results are then readable;
+ * validation/BUSY rejection leaves result storage untouched. All methods require
  * exclusive caller access; cancellation is through each borrowed request control.
- * Callback reentry returns BUSY. No child/parent may be freed concurrently.
+ * Mutable callback reentry returns BUSY. No child/parent may be freed concurrently.
  * Failed prepare/run retains the handle and lease for explicit close/retry. */
 ifn_status ifn_batch_executor_create(ifn_session *, const ifn_batch_config *,
                                      ifn_batch_executor **);

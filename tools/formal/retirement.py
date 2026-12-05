@@ -151,7 +151,11 @@ def cohort_proofs(args):
             raise ValueError('Review cohort source/model mapping: '+file)
     output=Path(args.output).resolve();output.mkdir(parents=True,exist_ok=False)
     report={'passed':False,'scope':'Bounded two-lane M1 retirement extension; no CUDA arithmetic, ABI attachment or slot-reuse proof',
-            'source_mapping':mapping,'tlc_sha256':pins['tlc']['sha256'],'checks':[]}
+            'source_mapping':mapping,'tlc_sha256':pins['tlc']['sha256'],
+            'runner_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+            'inputs':{name:hashlib.sha256((MODEL/name).read_bytes()).hexdigest() for name in
+                      ('Cohort.tla','RetireData.tla','cohort.cfg','cohort-buggy.cfg','cohort-witness.cfg','cohort-source-map.json')},
+            'checks':[]}
     for name,wanted in [('cohort',None),('cohort-buggy','NoEarlyFree'),('cohort-witness','NoFailureRecoveryWitness')]:
         result=run([os.environ.get('IFN_JAVA','java'),'-Xmx1g','-cp',jar,'tlc2.TLC',
                     '-workers','1','-seed','20261205','-fp','0','-metadir',output/name,

@@ -1435,7 +1435,9 @@
     "formal/retirement/cohort.cfg",
     "formal/retirement/cohort-buggy.cfg",
     "formal/retirement/cohort-witness.cfg",
-    "formal/retirement/cohort-source-map.json"
+    "formal/retirement/cohort-source-map.json",
+    "docs/validation/native-batch-executor-2026-12-05.md",
+    "docs/validation/native-batch-executor-2026-12-05.json"
   ],
   "public_headers": [
     "include/ifn.h",

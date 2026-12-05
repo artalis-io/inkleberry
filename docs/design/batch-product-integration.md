@@ -34,11 +34,13 @@ prefix-enabled and graphed parents; no released feature is silently disabled.
 ## M1 internal boundary
 
 `src/engine/engine_batch.h` is private, not an installed ABI. Its one-shot owner
-leases an already prepared parent until explicit close. Existing session methods,
-including destruction, return BUSY during that lease. Inputs, controls and callback
-contexts are borrowed during run. Terminal results are readable after run returns;
-they do not authorize freeing device resources. Callbacks cannot reenter an active
-executor. Cross-thread cancellation uses each request's borrowed cancellation
+leases an already prepared parent until explicit close. Conflicting session
+generation/reset/prefix/destruction operations return BUSY during that lease;
+thread-safe cancellation remains available. Inputs, controls and callback contexts
+remain borrowed until successful close, including after a failed run. No callbacks
+occur after run returns. Accepted-run results are then readable; rejected calls
+leave result storage untouched. Results do not authorize freeing device resources.
+Callbacks cannot reenter mutable executor operations. Cross-thread cancellation uses each request's borrowed cancellation
 control; the later provider supplies lifetime guards for those controls.
 
 Planning includes the existing resident weights and parent session once, two
@@ -49,6 +51,10 @@ retains its handle for explicit close. A failed synchronization cannot release
 referenced allocations or the parent lease; successful frees are recorded so a
 retry cannot double-free. Device errors poison the owner/parent rather than
 falling back to another numerical path.
+
+Plan totals cover owned arenas, not total VRAM. CUDA/cuBLAS/driver workspace is
+not claimed as exactly known; headroom must account for it. M2 must preserve the
+provider's unknown/vendor-allocation flags when exposing combined reservations.
 
 The canonical layout helpers move from test headers into the engine; historical
 qualification includes remain thin compatibility wrappers. All maintained runners
@@ -84,3 +90,10 @@ reduces the number of simultaneous lifecycle changes.
 M1 adds no public batch endpoint, new scheduler, network dependency or automatic
 deployment. Qualification results belong in versioned validation receipts; the
 existing native performance reports do not qualify a new provider or HTTP path.
+
+## M1 qualification checkpoint
+
+The [native executor report](../validation/native-batch-executor-2026-12-05.md) records
+36 final cohorts, 60 exact member results and six singleton replays on core-1, plus
+CPU ownership/failure tests and the bounded retirement-model extension. M2 is the
+next product integration boundary; provider/HTTP batching is not yet enabled.
