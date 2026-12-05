@@ -184,14 +184,16 @@ def cohort_proofs(args):
     jar=Path(os.environ['IFN_TLA_JAR']).resolve()
     if hashlib.sha256(jar.read_bytes()).hexdigest()!=pins['tlc']['sha256']:
         raise ValueError('Wrong pinned TLC artifact')
-    prefix = 'lanes' if args.lanes else 'serving-cohort' if args.serving else 'provider' if args.provider else 'cohort'
-    model = 'LaneRetirement.tla' if args.lanes else 'ServingCohort.tla' if args.serving else 'ProviderCohort.tla' if args.provider else 'Cohort.tla'
+    prefix = 'provider-lanes' if args.provider_lanes else 'lanes' if args.lanes else 'serving-cohort' if args.serving else 'provider' if args.provider else 'cohort'
+    model = 'ProviderLanes.tla' if args.provider_lanes else 'LaneRetirement.tla' if args.lanes else 'ServingCohort.tla' if args.serving else 'ProviderCohort.tla' if args.provider else 'Cohort.tla'
     mapping=json.loads((MODEL/(prefix+'-source-map.json')).read_text())
     for file,wanted in mapping['files'].items():
         if hashlib.sha256((ROOT/file).read_bytes()).hexdigest()!=wanted:
             raise ValueError('Review cohort source/model mapping: '+file)
     output=Path(args.output).resolve();output.mkdir(parents=True,exist_ok=False)
-    if args.lanes:
+    if args.provider_lanes:
+        cases=[('provider-lanes',None),('provider-lanes-buggy','NativeBorrowsRetained'),('provider-lanes-independent','NoPublicIndependentWitness'),('provider-lanes-abort','NoPublicAbortWitness'),('provider-lanes-recovery','NoPublicRecoveryWitness')]
+    elif args.lanes:
         lane_guards(args)
         cases=[('lanes',None),('lanes-buggy-release','SafeRelease'),('lanes-buggy-ticket','StaleRejected'),('lanes-independent','NoIndependentWitness'),('lanes-reuse','NoReuseWitness'),('lanes-recovery','NoRecoveryWitness')]
     elif args.serving:
@@ -203,6 +205,7 @@ def cohort_proofs(args):
     inputs={model,'Cohort.tla','RetireData.tla',prefix+'-source-map.json',*(name+'.cfg' for name,_ in cases)}
     if args.serving: inputs.add('ProviderCohort.tla')
     if args.lanes: inputs.update({'LaneGuards.lean','LaneRetirement.lean'})
+    if args.provider_lanes: inputs.add('LaneRetirement.tla')
     report={'passed':False,'scope':mapping['scope'],
             'source_mapping':mapping,'tlc_sha256':pins['tlc']['sha256'],
             'runner_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
@@ -229,6 +232,7 @@ def cohort_proofs(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--driver', type=Path)
+    parser.add_argument('--provider-lanes',action='store_true',help='Incremental provider attachment refinement (TLC only)')
     parser.add_argument('--lanes', action='store_true', help='M4 incremental lane retirement and generation reuse')
     parser.add_argument('--serving', action='store_true', help='M3 envelope retirement over provider cohorts (TLC only)')
     parser.add_argument('--provider', action='store_true', help='M2 provider attachment extension (TLC only)')
@@ -237,7 +241,7 @@ def main():
     parser.add_argument('--proofs', action='store_true')
     parser.add_argument('--output', default=os.environ.get('IFN_FORMAL_OUTPUT', '.build/formal-retirement-proof'))
     args = parser.parse_args()
-    if args.cohort or args.provider or args.serving or args.lanes:
+    if args.cohort or args.provider or args.serving or args.lanes or args.provider_lanes:
         cohort_proofs(args)
         return
     if not args.driver:

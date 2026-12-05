@@ -83,3 +83,7 @@ explicit arithmetic, cancellation and safe retirement.
 
 [Fixed-cohort HTTP serving](fixed-cohort-serving.md) documents M3 policy,
 retirement and qualification gates.
+
+[Incremental provider lifecycle](provider-incremental-lifecycle.md) documents the
+additive M4.2 begin/step/retire table, independent member ownership and close/abort
+behavior. HTTP integration and dynamic admission remain separate.

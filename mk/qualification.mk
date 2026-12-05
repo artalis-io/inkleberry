@@ -737,3 +737,7 @@ endif
 .PHONY: formal-lanes-check
 formal-lanes-check: $(BUILD_DIR)/batch-executor$(EXE)
 	$(PYTHON) tools/formal/retirement.py --lanes --driver $(BUILD_DIR)/batch-executor$(EXE) --output $(if $(IFN_FORMAL_OUTPUT),$(IFN_FORMAL_OUTPUT),$(BUILD_DIR)/formal-lanes-proof)
+
+.PHONY: formal-provider-lanes-check
+formal-provider-lanes-check:
+	$(PYTHON) tools/formal/retirement.py --provider-lanes --output $(if $(IFN_FORMAL_OUTPUT),$(IFN_FORMAL_OUTPUT),$(BUILD_DIR)/formal-provider-lanes-proof)

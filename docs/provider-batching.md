@@ -88,3 +88,10 @@ shares their C implementation. These bounded protocol checks do not prove CUDA
 arithmetic, C memory safety, liveness or dynamic slot reuse.
 
 See [the executed RTX qualification](validation/provider-batch-2026-12-05.md).
+
+## Opt-in incremental lifecycle
+
+The separately discovered [incremental lifecycle table](provider-incremental-lifecycle.md)
+allows per-member terminal publication and safe detachment before peers finish.
+The original table and synchronous ownership contract above remain unchanged.
+There is no dynamic admission or refill within a child.

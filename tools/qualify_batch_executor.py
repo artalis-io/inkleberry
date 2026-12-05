@@ -77,3 +77,13 @@ def assess_incremental(rows, run, expected, long_output=False):
     result.update(scope='Internal incremental fixed B2 MMA lifecycle; reuse between empty cohorts, no dynamic admission/provider/HTTP',
                   early_retirements=rows[-1]['early_retirements'],persistent_owners=2 if long_output else 4)
     return result
+
+
+def assess_provider_lifecycle(rows, run, expected, long_output=False):
+    require(rows and rows[-1].get('lifecycle') is True and
+            type(rows[-1].get('early_retirements')) is int and rows[-1]['early_retirements']>0,
+            'missing provider independent retirement witness')
+    result=assess_provider(rows[:-1],run,expected,long_output)
+    result.update(scope='Optional public provider incremental lifecycle, fixed B2 MMA, no dynamic admission/HTTP',
+                  early_retirements=rows[-1]['early_retirements'])
+    return result
