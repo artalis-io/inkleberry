@@ -89,6 +89,20 @@ class SpecFrontier(unittest.TestCase):
         with self.assertRaises(ValueError):
             assess(rows,{'exit_code':0,'source_unchanged':True},baseline,{'exit_code':0},True,True,True)
 
+    def test_graph_dispatch_and_launches_are_authoritative(self):
+        rows,baseline=fixture(True,True)
+        for r in rows:
+            if r.get('kind')!='spec_trial':continue
+            graph=not r['capture']
+            r.update(row_attention=True,graphs=graph,graph_captures=0,graph_launches=r['steps'] if graph else 0)
+        rows[2]['graph_captures']=1
+        report=assess(rows,{'exit_code':0,'source_unchanged':True},baseline,{'exit_code':0},True,True,True,True)
+        self.assertTrue(report['speculative_graphs'])
+        for key,value in [('graphs',False),('graph_launches',0),('graph_captures',100000)]:
+            bad=copy.deepcopy(rows);bad[2][key]=value
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                assess(bad,{'exit_code':0,'source_unchanged':True},baseline,{'exit_code':0},True,True,True,True)
+
     def test_missing_schedule_and_process_failure_fail(self):
         for run in ({'exit_code':1,'source_unchanged':True},{'exit_code':0,'source_unchanged':False}):
             rows,baseline=fixture()

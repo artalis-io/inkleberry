@@ -8,10 +8,88 @@ typedef struct {
     int32_t draft, accepted[2], count, anchor, position;
 } ifn_spec_device_result;
 
+static int ifn_batch_spec_target(ifn_session *s, ifn_batch2_trial *t, unsigned reverse) {
+    const int32_t temporal = (int32_t)t->cohort.temporal;
+    if (ifn_cuda_memset_async(t->norm, 0, IFN_BATCH_LANES * 2 * IFN_INKLING_HIDDEN * 4, s->stream))
+        return 1;
+    if (ifn_batch2_phased_forward(s, t, false, reverse, IFN_BATCH2_GROUP_ALL, true))
+        return 1;
+    for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
+        if (!t->lane[i].active)
+            continue;
+        ifn_batch2_lane_bind(s, t, t->lane[i].history);
+        if (ifn_cuda_memcpy_d2d_async(t->norm + t->row_map[i] * temporal * IFN_INKLING_HIDDEN,
+                                      s->mlp_normed, temporal * IFN_INKLING_HIDDEN * 4, s->stream))
+            return 1;
+    }
+    ifn_batch2_group_bind(s, t);
+    ifn_launch_lm_head_argmax(&s->model.unembed, t->norm, s->d_next_tokens, s->lm_logits,
+                              s->lm_blk_val, s->lm_blk_idx, s->d_sample_cfg, s->d_pos, NULL, NULL,
+                              NULL, NULL, NULL, 0, (int32_t)(IFN_BATCH_LANES * temporal),
+                              s->stream);
+    return ifn_cuda_launch_status();
+}
+
+#ifdef IFN_BATCH_SPEC_GRAPH
+typedef struct {
+    ifn_session *session;
+    ifn_batch2_trial *trial;
+    unsigned reverse;
+} ifn_batch_spec_capture;
+
+static int ifn_batch_spec_capture_target(void *context) {
+    ifn_batch_spec_capture *c = context;
+    size_t single = c->trial->moe_single_steps, group = c->trial->moe_group_steps;
+    int failed = ifn_batch_spec_target(c->session, c->trial, c->reverse);
+    c->trial->moe_single_steps = single;
+    c->trial->moe_group_steps = group;
+    return failed;
+}
+
+static int ifn_batch_spec_graph(ifn_session *s, ifn_batch2_trial *t, unsigned reverse) {
+    if (t->cohort.temporal != 2 || !s->use_mtp || ifn_batch2_attention_inputs(s, t))
+        return 1;
+    ifn_cohort_graph_key key = {0};
+    key.reverse = reverse != 0;
+    unsigned active = 0;
+    for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
+        key.rows[i] = t->row_map[i];
+        if (!t->lane[i].active)
+            continue;
+        key.mask |= 1u << i;
+        active++;
+        ifn_batch2_lane_bind(s, t, t->lane[i].history);
+        if (ifn_cuda_memcpy_h2d_async(s->d_tokens, t->lane[i].verify_tokens, 8, s->stream) ||
+            ifn_cuda_memcpy_h2d_async(s->d_pos, &t->lane[i].position, 4, s->stream))
+            return 1;
+    }
+    /* This owner always captures temporal=2, fixed grouped profile, MTP commit
+     * enabled, greedy head. Mutable inputs remain device data, never graph keys. */
+    t->graph_inputs_ready = true;
+    ifn_batch_spec_capture context = {s, t, reverse};
+    int failed =
+        ifn_cohort_graph_run(&t->graphs, s->stream, &key, ifn_batch_spec_capture_target, &context);
+    t->graph_inputs_ready = false;
+    /* Graph hits have no host binding side effects. Restore the eager return
+     * invariant explicitly before reading the grouped head's output. */
+    ifn_batch2_group_bind(s, t);
+    t->moe_single_steps += active == 1;
+    t->moe_group_steps += active > 1;
+    return failed;
+}
+#endif
+
 /* Negative means synchronization/retirement is unproved: retain the GPU owner
  * until this diagnostic process exits. Never continue through another trial. */
 static int ifn_spec_trial(ifn_session *s, ifn_batch2_trial *t, unsigned pair, unsigned temporal,
                           unsigned proposal, unsigned reverse, int cancel, bool capture) {
+    bool graph_trial = false;
+    size_t graph_captures = 0, graph_launches = 0;
+#ifdef IFN_BATCH_SPEC_GRAPH
+    graph_trial = !capture && temporal == 2 && (!ifn_spec_timing || ifn_spec_slot == 1);
+    graph_captures = t->graphs.captures;
+    graph_launches = t->graphs.launches;
+#endif
     ifn_batch2_cohort layout;
     if (!ifn_batch2_cohort_plan_rows(&layout, ifn_sizeof_expert_groups(), temporal))
         return 1;
@@ -145,33 +223,20 @@ static int ifn_spec_trial(ifn_session *s, ifn_batch2_trial *t, unsigned pair, un
         }
         if (failed || !ifn_batch2_any_active(t))
             break;
-        if (ifn_cuda_memset_async(t->norm, 0, IFN_BATCH_LANES * 2 * IFN_INKLING_HIDDEN * 4,
-                                  s->stream)) {
-            failed = 1;
-            break;
-        }
 #ifdef IFN_BATCH_SPEC_TRACE
         for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
             ifn_spec_trace_count[i] = t->lane[i].count;
 #endif
-        if (ifn_batch2_phased_forward(s, t, false, reverse, IFN_BATCH2_GROUP_ALL, true)) {
+#ifdef IFN_BATCH_SPEC_GRAPH
+        int target_status = graph_trial ? ifn_batch_spec_graph(s, t, reverse)
+                                        : ifn_batch_spec_target(s, t, reverse);
+#else
+        int target_status = ifn_batch_spec_target(s, t, reverse);
+#endif
+        if (target_status) {
             failed = 1;
             break;
         }
-        for (unsigned i = 0; i < IFN_BATCH_LANES; i++) {
-            if (!t->lane[i].active)
-                continue;
-            ifn_batch2_lane_bind(s, t, t->lane[i].history);
-            if (ifn_cuda_memcpy_d2d_async(t->norm + t->row_map[i] * temporal * IFN_INKLING_HIDDEN,
-                                          s->mlp_normed, temporal * IFN_INKLING_HIDDEN * 4,
-                                          s->stream))
-                failed = 1;
-        }
-        ifn_batch2_group_bind(s, t);
-        ifn_launch_lm_head_argmax(&s->model.unembed, t->norm, s->d_next_tokens, s->lm_logits,
-                                  s->lm_blk_val, s->lm_blk_idx, s->d_sample_cfg, s->d_pos, NULL,
-                                  NULL, NULL, NULL, NULL, 0, (int32_t)(IFN_BATCH_LANES * temporal),
-                                  s->stream);
 #ifdef IFN_BATCH_SPEC_TRACE
         ifn_spec_trace_write(s, IFN_BATCH_LANES * temporal, 48, "logits", s->lm_logits,
                              IFN_INKLING_VOCAB, 4, "f32");
@@ -252,6 +317,10 @@ static int ifn_spec_trial(ifn_session *s, ifn_batch2_trial *t, unsigned pair, un
         steps++;
     }
     uint64_t elapsed = ifn_host_now_ns() - before;
+#ifdef IFN_BATCH_SPEC_GRAPH
+    graph_captures = t->graphs.captures - graph_captures;
+    graph_launches = t->graphs.launches - graph_launches;
+#endif
     for (unsigned i = 0; i < IFN_BATCH_LANES && !failed; i++) {
         ifn_batch2_lane *lane = &t->lane[i];
         if (capture) {
@@ -278,14 +347,15 @@ static int ifn_spec_trial(ifn_session *s, ifn_batch2_trial *t, unsigned pair, un
 #else
     const char *row_attention = "false";
 #endif
-    printf(
-        "{\"row_attention\":%s,\"kind\":\"spec_trial\",\"pair\":%u,\"temporal\":%u,\"proposal\":%u,"
-        "\"reverse\":%u,\"cancel_lane\":%d,\"capture\":%s,\"steps\":%u,\"offered\":%zu,"
-        "\"accepted\":%zu,\"lookup_hits\":%zu,\"emitted\":%zu,\"draft_checks\":%zu,"
-        "\"decode_ns\":%llu,\"round\":%d,\"slot\":%d,\"counts\":[",
-        row_attention, pair, temporal, proposal, reverse, cancel, capture ? "true" : "false", steps,
-        offered, accepted, hits, emitted, draft_checks, (unsigned long long)elapsed, ifn_spec_round,
-        ifn_spec_slot);
+    printf("{\"graphs\":%s,\"graph_captures\":%zu,\"graph_launches\":%zu,\"row_attention\":%s,"
+           "\"kind\":\"spec_trial\",\"pair\":%u,\"temporal\":%u,\"proposal\":%u,"
+           "\"reverse\":%u,\"cancel_lane\":%d,\"capture\":%s,\"steps\":%u,\"offered\":%zu,"
+           "\"accepted\":%zu,\"lookup_hits\":%zu,\"emitted\":%zu,\"draft_checks\":%zu,"
+           "\"decode_ns\":%llu,\"round\":%d,\"slot\":%d,\"counts\":[",
+           graph_trial ? "true" : "false", graph_captures, graph_launches, row_attention, pair,
+           temporal, proposal, reverse, cancel, capture ? "true" : "false", steps, offered,
+           accepted, hits, emitted, draft_checks, (unsigned long long)elapsed, ifn_spec_round,
+           ifn_spec_slot);
     for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
         printf("%s%zu", i ? "," : "", t->lane[i].count);
     printf("],\"pass\":%s,\"tokens\":[", failed ? "false" : "true");
@@ -326,11 +396,20 @@ static int ifn_spec_pair(ifn_session *s, ifn_batch2_trial *t, unsigned pair) {
     policies = 5;
 #endif
     if (ifn_spec_timing) {
-        for (int rep = 0; rep < 7; rep++)
+#ifdef IFN_BATCH_SPEC_GRAPH
+        const int rounds = 8; /* Warm both lane orders before six measured blocks. */
+#else
+        const int rounds = 7;
+#endif
+        for (int rep = 0; rep < rounds; rep++)
             for (int slot = 0; slot < 3; slot++) {
                 ifn_spec_round = rep;
                 ifn_spec_slot = slot;
+#ifdef IFN_BATCH_SPEC_GRAPH
+                rc = ifn_spec_trial(s, t, pair, 2, 4,
+#else
                 rc = ifn_spec_trial(s, t, pair, slot == 1 ? 2 : 1, slot == 1 ? 4 : 0,
+#endif
                                     (unsigned)rep % 2, -1, false);
                 if (rc)
                     return rc;

@@ -4,7 +4,7 @@
 from qualify_batch2 import require,analyze_mma_profile
 
 
-def assess(records,run,baseline,baseline_run,learned=False,long_output=False,row_attention=False):
+def assess(records,run,baseline,baseline_run,learned=False,long_output=False,row_attention=False,spec_graphs=False):
     require(run.get('exit_code')==0 and type(run.get('exit_code'))is int and
             run.get('source_unchanged')is True,'failed native process or changed source')
     analyze_mma_profile(baseline,baseline_run,**({"long_width":2} if long_output else {"queue_width":2}))
@@ -25,7 +25,7 @@ def assess(records,run,baseline,baseline_run,learned=False,long_output=False,row
             require(panels and r.get('kind')=='spec_trial','unexpected frontier record')
             panels[-1].append(r)
     require(len(panels)==len(cases),'missing workloads')
-    lookups=0;learned_offered=0;learned_accepted=0
+    lookups=0;learned_offered=0;learned_accepted=0;graph_captures=0;graph_launches=0
     policies=5 if learned else 4
     for p,trials in enumerate(panels):
         require(len(trials)==1+6*policies,'incomplete accept/reject/order/cancellation schedule')
@@ -39,6 +39,13 @@ def assess(records,run,baseline,baseline_run,learned=False,long_output=False,row
                     r.get('capture')is capture and r.get('row_attention',False)is row_attention and r.get('pair')==p and r.get('pass')is True and
                     (r.get('temporal'),r.get('proposal'),r.get('reverse'),r.get('cancel_lane'),r.get('capture'))==
                     (temporal,policy,order,cancel,capture),'wrong trial')
+            graph=spec_graphs and not capture
+            require(r.get('graphs',False)is graph,'wrong graph dispatch')
+            if spec_graphs:
+                require(type(r.get('graph_launches'))is int and type(r.get('graph_captures'))is int and
+                        r['graph_launches']==(r['steps'] if graph else 0) and
+                        0<=r['graph_captures']<=r['graph_launches'],'missing graph execution')
+                graph_captures+=r['graph_captures'];graph_launches+=r['graph_launches']
             tokens=[t[:cancel_at] if i==cancel else t for i,t in enumerate(reference['tokens'])]
             require(isinstance(r.get('tokens'),list) and all(isinstance(t,list) and
                     all(type(x)is int for x in t) for t in r['tokens']) and r['tokens']==tokens and isinstance(r.get('counts'),list) and
@@ -60,7 +67,8 @@ def assess(records,run,baseline,baseline_run,learned=False,long_output=False,row
             elif policy==3:lookups+=r['lookup_hits']
             if temporal==2:
                 require((r['emitted']+1)//2 <= r['offered'] <= r['emitted'], 'impossible proposal count')
-    return {'passed':True,'native_trials':len(cases)*(1+6*policies),'frozen_ar_references':2*len(cases),'long_output':long_output,'row_attention':row_attention,'lookup_hits':lookups,'learned_offered':learned_offered,'learned_accepted':learned_accepted,
+    if spec_graphs:require(0<graph_captures<=16 and graph_launches>graph_captures,'missing bounded graph reuse')
+    return {'passed':True,'native_trials':len(cases)*(1+6*policies),'frozen_ar_references':2*len(cases),'long_output':long_output,'row_attention':row_attention,'speculative_graphs':spec_graphs,'graph_captures':graph_captures,'graph_launches':graph_launches,'lookup_hits':lookups,'learned_offered':learned_offered,'learned_accepted':learned_accepted,
             'promotion_ready':False,'scope':'B2 greedy one-proposal temporal verification only',
             'pending':([] if learned else ['Learned DSpark drafts'])+['Sampled decoding','Matched monitored performance']+
                        ([] if long_output else ['Long-output qualification'])+

@@ -21,12 +21,12 @@ def peers(gpu):
     return sorted({int(line.split(',')[1].strip()) for line in text.splitlines() if line.split(',')[0].strip()==gpu})
 
 
-def campaign(model,gpu,expected,out,queue_width=None,moe=False,graphs=False,spec=False,long_baseline=None,row_attention=False):
+def campaign(model,gpu,expected,out,queue_width=None,moe=False,graphs=False,spec=False,long_baseline=None,row_attention=False,spec_graphs=False):
     out.mkdir(parents=True,exist_ok=False)
     if spec and (moe or graphs or queue_width!=2):raise ValueError('speculation requires a separate B2 campaign')
     if moe and graphs:raise ValueError('separate MoE and graph comparisons')
     if (moe or graphs) and queue_width not in (2,4):raise ValueError('MoE comparison requires B2 or B4')
-    target=('.build/batch-spec-row-long' if long_baseline else '.build/batch-spec-row') if row_attention else '.build/batch-spec-long' if long_baseline else '.build/batch-spec-mtp' if spec else f'.build/cohort-graph-{queue_width}' if graphs else f'.build/moe-bench-{queue_width}' if moe else f'.build/batch-queue-{queue_width}' if queue_width else '.build/batch2-native'
+    target=('.build/batch-spec-graph-long' if long_baseline else '.build/batch-spec-graph') if spec_graphs else ('.build/batch-spec-row-long' if long_baseline else '.build/batch-spec-row') if row_attention else '.build/batch-spec-long' if long_baseline else '.build/batch-spec-mtp' if spec else f'.build/cohort-graph-{queue_width}' if graphs else f'.build/moe-bench-{queue_width}' if moe else f'.build/batch-queue-{queue_width}' if queue_width else '.build/batch2-native'
     with (out/'build.log').open('x') as log:
         subprocess.run(['make','-j8','CUDA_ARCH=120a',target],cwd=ROOT,
                        stdout=log,stderr=subprocess.STDOUT,check=True)
@@ -68,6 +68,8 @@ def campaign(model,gpu,expected,out,queue_width=None,moe=False,graphs=False,spec
             warm_policy='Exclude blocks with graph creation; require >=6 warm samples; retain all cold records')
     manifest['speculation']=spec
     manifest['row_attention']=row_attention
+    manifest['speculative_graphs']=spec_graphs
+    if spec_graphs:manifest['source_sha256']['test/cohort_graph.h']=digest(ROOT/'test/cohort_graph.h')
     if row_attention:manifest['source_sha256']['test/batch_spec_attention.h']=digest(ROOT/'test/batch_spec_attention.h')
     if long_baseline:
         from run_grouped_moe import read_baseline
@@ -86,6 +88,8 @@ def campaign(model,gpu,expected,out,queue_width=None,moe=False,graphs=False,spec
         manifest['predeclared'].update(control='Grouped greedy AR, draft computation/commit disabled',
             candidate='One learned DSpark proposal per lane, greedy temporal verification',repetitions_per_pair=6,
             tokens='Identical complete capped natural outputs; correctness instrumentation included')
+    if spec_graphs:
+        manifest['predeclared'].update(control='Identical learned eager speculation with per-row attention',candidate='Same target and LM head captured; draft/verify/publication eager',warmup_rounds=2,repetitions_per_pair=6)
     (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     results=[]
     import fcntl  # Linux operator tool; validators remain importable elsewhere.
@@ -137,7 +141,7 @@ def campaign(model,gpu,expected,out,queue_width=None,moe=False,graphs=False,spec
                 try:
                     if spec:
                         from qualify_batch_spec_timing import analyze as spec_analyze
-                        summary=spec_analyze(records,report,frozen,bool(long_baseline),row_attention)
+                        summary=spec_analyze(records,report,frozen,bool(long_baseline),row_attention,spec_graphs)
                     else:
                         summary=analyze(records,report,queue_width=queue_width,moe=moe,graphs=graphs)
                     if moe or graphs:
@@ -168,16 +172,18 @@ def main():
     p.add_argument('--queue-width',type=int,choices=[2,4,8])
     p.add_argument('--moe',action='store_true',help='Incremental existing-kernel expert grouping vs frozen MMA')
     p.add_argument('--cohort-graphs',action='store_true',help='Identical grouped MoE with cohort capture')
+    p.add_argument('--spec-graphs',action='store_true',help='Compare eager speculation with target/head graphs')
     p.add_argument('--row-attention',action='store_true',help='Use existing attention per temporal row')
     p.add_argument('--long-baseline',type=Path,help='Frozen long-output corpus; speculative B2 only')
     p.add_argument('--speculation',action='store_true',help='B2 learned one-proposal native timing')
     args=p.parse_args()
+    if args.spec_graphs and (not args.row_attention or not args.speculation):p.error('--spec-graphs requires --row-attention --speculation')
     if args.row_attention and not args.speculation:p.error('--row-attention requires --speculation')
     if args.long_baseline and (not args.speculation or args.queue_width!=2):p.error('--long-baseline requires B2 --speculation')
     if any(n<=0 for n in args.resident_pids):
         p.error('positive, explicitly admitted resident PIDs required')
     try:
-        report=campaign(args.model,args.gpu,args.resident_pids,args.out.resolve(),args.queue_width,args.moe,args.cohort_graphs,args.speculation,args.long_baseline.resolve() if args.long_baseline else None,args.row_attention)
+        report=campaign(args.model,args.gpu,args.resident_pids,args.out.resolve(),args.queue_width,args.moe,args.cohort_graphs,args.speculation,args.long_baseline.resolve() if args.long_baseline else None,args.row_attention,args.spec_graphs)
     except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
         raise SystemExit('MMA throughput campaign invalid: '+str(exc)) from exc
     print(json.dumps({'completed':report['completed'],'performance_gate_passed':report['performance_gate_passed']}))

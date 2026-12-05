@@ -13,7 +13,7 @@ static bool ifn_batch2_teacher_forced;
 static bool ifn_spec_timing;
 static int ifn_spec_round = -1, ifn_spec_slot = -1;
 #endif
-#ifdef IFN_BATCH_GRAPH
+#if defined(IFN_BATCH_GRAPH) || defined(IFN_BATCH_SPEC_GRAPH)
 #include "cohort_graph.h"
 #endif
 
@@ -164,7 +164,7 @@ typedef struct {
     int32_t *attention_positions;
     int32_t host_attention_positions[IFN_BATCH_LANES][2];
 #endif
-#ifdef IFN_BATCH_GRAPH
+#if defined(IFN_BATCH_GRAPH) || defined(IFN_BATCH_SPEC_GRAPH)
     ifn_cohort_graph_cache graphs;
     bool graph_inputs_ready;
     uint64_t graph_prepare_ns;
@@ -379,12 +379,11 @@ static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool l
                        group_level == IFN_BATCH2_GROUP_CONTROLLERS ||
                        group_level == IFN_BATCH2_GROUP_OUTPUT_CONTROLLERS;
 #ifdef IFN_BATCH_SPEC_ROW_ATTN
-    for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
-        for (unsigned row = 0; row < 2; row++)
-            t->host_attention_positions[i][row] = t->lane[i].position + (int32_t)row;
-    if (ifn_cuda_memcpy_h2d_async(t->attention_positions, t->host_attention_positions,
-                                  sizeof t->host_attention_positions, s->stream))
-        return 1;
+#if defined(IFN_BATCH_GRAPH) || defined(IFN_BATCH_SPEC_GRAPH)
+    if (!t->graph_inputs_ready)
+#endif
+        if (ifn_batch2_attention_inputs(s, t))
+            return 1;
 #endif
     ifn_forward_state states[IFN_BATCH_LANES];
     for (unsigned j = 0; j < IFN_BATCH_LANES; j++) {
@@ -397,7 +396,7 @@ static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool l
 #ifdef IFN_BATCH_SPEC
         tokens = lane->verify_tokens;
 #endif
-#ifdef IFN_BATCH_GRAPH
+#if defined(IFN_BATCH_GRAPH) || defined(IFN_BATCH_SPEC_GRAPH)
         if (!t->graph_inputs_ready)
 #endif
             if (ifn_cuda_memcpy_h2d_async(s->d_tokens, tokens, (size_t)temporal * 4, s->stream) ||
@@ -1338,7 +1337,7 @@ done:
          * never retry inference after a CUDA error. This executable owns no service. */
         if (ifn_cuda_stream_sync(s->stream))
             failed = 1;
-#ifdef IFN_BATCH_GRAPH
+#if defined(IFN_BATCH_GRAPH) || defined(IFN_BATCH_SPEC_GRAPH)
         if (trial && ifn_cohort_graph_close(&trial->graphs, s->stream)) {
             /* Poisoned native process: retain arenas rather than free memory
              * still referenced by an unretired graph. Process exit reclaims it. */

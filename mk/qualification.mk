@@ -628,3 +628,25 @@ check: $(BUILD_DIR)/batch-spec-row$(1).o
 endef
 $(eval $(call IFN_SPEC_ROW_RULE,,))
 $(eval $(call IFN_SPEC_ROW_RULE,-long,-DIFN_BATCH_LONG -DIFN_BATCH2_TASKS))
+
+# Fixed B2 speculative target/head graphs; draft and verification remain eager.
+define IFN_SPEC_GRAPH_RULE
+$(BUILD_DIR)/batch-spec-graph$(1).o: test/batch2_native.c test/batch_spec.h test/batch_spec_attention.h test/cohort_graph.h test/batch_mtp_state.h test/batch2_tasks.h test/batch2_activation.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$$(call ifn_compile,$$(CC),$$(CPPFLAGS) $$(CFLAGS) $$(WARNFLAGS) -DIFN_BATCH_LANES=2 -DIFN_BATCH_QUEUE -DIFN_BATCH_MOE -DIFN_BATCH_SPEC -DIFN_BATCH_MTP -DIFN_BATCH_SPEC_ROW_ATTN -DIFN_BATCH_SPEC_GRAPH $(2),$$<,$$@)
+$(BUILD_DIR)/batch-spec-graph$(1)$(EXE): $(BUILD_DIR)/batch-spec-graph$(1).o $(GPU_STATIC) $(HOST_STATIC)
+	$$(call ifn_program,$$(CXX),,$$^,$$(CUDA_LIBS) $$(LDFLAGS),$$@)
+check: $(BUILD_DIR)/batch-spec-graph$(1).o
+endef
+$(eval $(call IFN_SPEC_GRAPH_RULE,,))
+$(eval $(call IFN_SPEC_GRAPH_RULE,-long,-DIFN_BATCH_LONG -DIFN_BATCH2_TASKS))
+$(BUILD_DIR)/spec-graph-owner$(EXE): test/cohort_graph.c test/cohort_graph.h $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -DIFN_BATCH_LANES=2,$<,$(LDFLAGS) $(LDLIBS),$@)
+.PHONY: spec-graph-owner-check
+spec-graph-owner-check: $(BUILD_DIR)/spec-graph-owner$(EXE)
+	$(BUILD_DIR)/spec-graph-owner$(EXE)
+check: spec-graph-owner-check
+.PHONY: spec-graph-owner-sanitize
+spec-graph-owner-sanitize: $(BUILD_DIR)/config
+	$(SAN_CC) -O1 -g -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all -DIFN_BATCH_LANES=2 test/cohort_graph.c -o $(BUILD_DIR)/spec-graph-owner-sanitize$(EXE)
+	$(BUILD_DIR)/spec-graph-owner-sanitize$(EXE)
+sanitize: spec-graph-owner-sanitize
