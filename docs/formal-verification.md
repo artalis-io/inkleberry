@@ -61,3 +61,14 @@ No new model is scheduled automatically. Further work should start with a concre
 risk or a changed owning boundary. Preserve fuzz, sanitizer, real-device and
 installed-consumer evidence alongside these bounded models; they are not a
 whole-program C/compiler or CUDA numerical proof.
+
+### HTTP scheduler lane refill (M4.6)
+
+`make formal-serving-refill-check` extends `ProviderRefill` with FIFO loop-to-worker
+mailboxes, independent HTTP input generations, released-lane masks and shared-owner
+closure. TLC checks 168,796 reachable states; deliberate dropped-handoff and stale-visit
+mutants violate their safety invariants. Witnesses exercise active-peer admission
+and final owner retirement. Existing native/provider Lean guard proofs remain in
+their original scope; this new scheduler refinement is TLC-only. The bounded model
+does not prove arbitrary C11 execution, fairness, transport behavior or numerics.
+C/socket and sanitizer tests provide the implementation connection.

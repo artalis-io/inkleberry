@@ -40,8 +40,8 @@ Current model support is **Inkling-2-Mini**. This is a model-specific engine, wi
 one prepared GPU session and **one GPU execution owner per provider process**.
 Default HTTP serving remains singleton. The optional [provider cohort](docs/provider-batching.md)
 can advance two independent requests under that owner. Opt-in
-[throughput HTTP serving](docs/fixed-cohort-serving.md) dispatches fixed B=2 cohorts;
-default latency serving keeps the singleton fast path. Continuous batching, CPU
+[throughput HTTP serving](docs/fixed-cohort-serving.md) dispatches B=2 cohorts, with optional [FIFO lane refill](docs/design/http-lane-refill.md);
+default latency serving keeps the singleton fast path. Chunked prefill, CPU
 model generation and multimodal inference are not implemented.
 
 ## Architecture
@@ -194,7 +194,8 @@ default latency serving still runs one generation at a time.
 [Native lane refill](docs/validation/native-lane-refill-2026-12-05.md) is qualified
 behind the private executor. The optional
 [provider refill table](docs/validation/provider-lane-refill-2026-12-05.md) now
-exposes it with generation-scoped ownership; HTTP cohorts still have fixed membership.
+exposes it with generation-scoped ownership. HTTP scheduler refill is explicit
+(`INKLEBERRY_SERVE_REFILL=1`); fixed membership remains the default.
 
 ## Measured performance
 
@@ -318,4 +319,5 @@ fixed B=2 cohort with independent requests, streams and cancellation, explicit
 `grouped-mma-v1` arithmetic and retained cleanup ownership. A solo member keeps
 the same MMA profile. The base ABI and legacy singleton fast path are unchanged.
 [Opt-in throughput serving](docs/fixed-cohort-serving.md) uses this extension for
-fixed HTTP cohorts. Continuous admission and batched HTTP speculation are deferred.
+fixed HTTP cohorts by default, or bounded FIFO lane refill when explicitly enabled.
+Concurrent/chunked prefill and batched HTTP speculation are deferred.

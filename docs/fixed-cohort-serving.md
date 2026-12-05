@@ -3,8 +3,9 @@
 The optional throughput policy connects the existing HTTP coordinator and bounded
 FIFO scheduler to the discovered provider batch and incremental lifecycle tables. Keel remains behind the
 transport interface. No kernels, numerical profiles or singleton goldens change.
-HTTP jobs can retire independently; cohort membership stays fixed. Dynamic GPU
-admission and concurrent/chunked prefill remain later M4 work.
+HTTP jobs can retire independently; cohort membership stays fixed by default.
+Explicit `INKLEBERRY_SERVE_REFILL=1` enables [bounded lane refill](design/http-lane-refill.md)
+through the same FIFO scheduler. Concurrent/chunked prefill remains later M4 work.
 
 ## Policy and numerical contract
 

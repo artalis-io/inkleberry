@@ -71,6 +71,9 @@ typedef struct {
      * latency mode. Physical retirement remains a cohort barrier. */
     uint32_t policy;
     uint64_t cohort_wait_ns;
+    /* Opt-in throughput refill through optional provider ID6. Sequential prefill
+     * pauses peers; queue selection remains on the serialized caller loop. */
+    uint32_t refill;
 } ifn_serving_config;
 
 typedef struct {
@@ -122,7 +125,8 @@ typedef struct {
     uint64_t input_tokens, generated_tokens, decode_tokens, decode_ns;
     ifn_serving_histogram queue_wait, first_output, run;
     uint64_t prefix_reused_tokens, prefix_reuse_requests;
-    uint32_t prefix_cache_enabled;
+    uint32_t prefix_cache_enabled, refill_enabled;
+    uint64_t refill_admissions[2]; /* successful ID6 admissions, fixed-cardinality slots */
 } ifn_serving_metrics;
 
 /* Bucket upper bound; UINT64_MAX is +Inf. Invalid index also returns +Inf. */

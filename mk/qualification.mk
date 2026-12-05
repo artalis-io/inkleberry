@@ -749,3 +749,31 @@ formal-refill-check: $(BUILD_DIR)/batch-executor$(EXE)
 .PHONY: formal-provider-refill-check
 formal-provider-refill-check: $(BUILD_DIR)/infer-batch-test$(EXE)
 	$(PYTHON) tools/formal/retirement.py --provider-refill --driver $(BUILD_DIR)/infer-batch-test$(EXE) --output $(if $(IFN_FORMAL_OUTPUT),$(IFN_FORMAL_OUTPUT),$(BUILD_DIR)/formal-provider-refill)
+
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/serving-refill$(EXE): test/serving_refill.c test/serving_batch_provider.h test/serving_provider.h $(SERVING_HEADERS) $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serving_refill.c $(BUILD_DIR)/libinkleberry-serving.a,$(THREAD_LIBS) $(LDFLAGS),$@)
+.PHONY: serving-refill-check
+serving-refill-check: $(BUILD_DIR)/serving-refill$(EXE)
+	$(BUILD_DIR)/serving-refill$(EXE)
+serving-check: serving-refill-check
+endif
+
+ifneq ($(IFN_WINDOWS),1)
+.PHONY: serving-refill-http-check serving-refill-sanitize serving-refill-thread-sanitize
+serving-refill-http-check: $(BUILD_DIR)/serving-http-host$(EXE)
+	$(PYTHON) test/serving_refill_http.py $(BUILD_DIR)/serving-http-host$(EXE)
+serving-http-check: serving-refill-http-check
+serving-refill-sanitize:
+	$(SAN_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Iinclude -fsanitize=address,undefined -fno-sanitize-recover=all $(SERVING) test/serving_refill.c -pthread -o $(BUILD_DIR)/serving-refill-asan
+	$(BUILD_DIR)/serving-refill-asan
+serving-sanitize: serving-refill-sanitize
+serving-refill-thread-sanitize:
+	$(SAN_CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Iinclude -fsanitize=thread $(SERVING) test/serving_refill.c -pthread -o $(BUILD_DIR)/serving-refill-tsan
+	$(BUILD_DIR)/serving-refill-tsan
+serving-thread-sanitize: serving-refill-thread-sanitize
+endif
+
+.PHONY: formal-serving-refill-check
+formal-serving-refill-check:
+	$(PYTHON) tools/formal/retirement.py --serving-refill --output $(if $(IFN_FORMAL_OUTPUT),$(IFN_FORMAL_OUTPUT),$(BUILD_DIR)/formal-serving-refill)

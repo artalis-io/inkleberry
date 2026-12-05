@@ -1,0 +1,12 @@
+{
+  "scope": "M4.6 bounded HTTP scheduler handoff refinement of ProviderRefill: two provider lanes, four input generations, FIFO admission, atomic close/publication, safe input reuse and owner retirement. No numerical, fairness, transport or arbitrary C/CUDA proof.",
+  "files": {
+    "include/serving/ifn_serving.h": "140994ac6891e4f58ae3082015ce67ae50cde2acf5b2d17597164e9bec99130d",
+    "src/serving/core.c": "010a713aa129279ea8960830fad976f2a3cb940fd9b1eca827dae642d426dc2a",
+    "src/serving/http/server.c": "ebcd392c79f3267e46c89069925a84dce01c7fd0e34da923d4a8b59094484a6b",
+    "test/serving_refill.c": "2912123a443dda0bca095117f4d642b74e945a8d08424bdb106ddb0fd6f89a31",
+    "test/serving_refill_http.py": "05c0217a6a063bf47d31dda00620ce726b9f285cac80bd3ed2bdf225f6c256d9",
+    "test/serving_batch_provider.h": "1dfac98498485207e853abddbf4885a90c1aeaaea4784681b0420f21daa59dba"
+  },
+  "review": "Loop publishes DISPATCHED accounting before release CAS; worker owns acquired jobs only. Closed vacancies reject producers; posted jobs are claimed before cleanup. Released masks prevent visiting already freed HTTP input generations. This extends provider/native models; initial single-member compaction, shutdown/deadlines, retained failures and wire behavior are exercised by C/socket tests. The model abstracts queue as ordered job IDs and does not model C11 atomics or prove liveness. M4.6 review: refill is explicit/default-off and throughput-only. Existing fixed cohort member preparation/end paths are extracted unchanged; latency execution and cancellation gates retain behavior. New dynamic lane admission uses ID6 and separate atomic handoffs, covered by ServingRefill and C/socket regressions. Config/metrics gain additive refill fields; no model, numerical, provider, kernel or Keel source changes. Final M4.6 review: ticket generation must advance on refill; unused tickets reset on each new owner. Formatting uses pinned clang-format 18. Retained-close retry and initial member compaction are covered by regressions. Refill slot counters saturate; no lifecycle guard change."
+}

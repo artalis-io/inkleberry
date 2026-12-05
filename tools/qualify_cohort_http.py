@@ -38,14 +38,16 @@ def check_idle(m):
         if m[f'ifn_serving_jobs_total{{outcome="{reason}"}}']:
             raise ValueError('Unexpected worker failure: '+reason)
 
-def long_exchange(client, name, prompt, output):
+def long_exchange(client, name, prompt, output, started=None):
     body=dict(model='inkling-mini',messages=[dict(role='user',content=prompt)],max_tokens=8192,
               temperature=0,stream=True,stream_options=dict(include_usage=True))
     start=time.monotonic();connection=client.open(body)
     try:
         response=connection.getresponse();headers={k.lower():v for k,v in response.getheaders()}
         if headers.get('x-inkleberry-execution-profile')!=PROFILE:raise ValueError('Long profile changed')
-        wire=response.read().decode();output.write_text(wire)
+        first=response.readline().decode() if started is not None else ''
+        if started is not None:started.set()
+        wire=first+response.read().decode();output.write_text(wire)
         response_identity(wire,True)
         message,finish,usage=decode_response(response.status,headers,wire,True)
         if finish!='stop' or usage['completion_tokens']<1024:raise ValueError('Incomplete/short long output')
@@ -71,7 +73,7 @@ def campaign(a):
     report_long=[]
     key=secrets.token_hex(32)
     command,env=server_launch(a,key)
-    env.update(INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_COHORT_WAIT_MS='10',
+    env.update(INKLEBERRY_SERVE_REFILL='1' if a.refill else '0',INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_COHORT_WAIT_MS='10',
                INKLEBERRY_SERVE_CONTEXT_TOKENS='32768',INKLEBERRY_SERVE_TOOLS='1' if a.tools else '0',
                INKLEBERRY_SERVE_PREFIX_CACHE='0',INKLEBERRY_SERVE_PER_PRINCIPAL='4',
                INKLEBERRY_SERVE_RETAINED='16',INKLEBERRY_SERVE_QUEUED='8',
@@ -81,7 +83,7 @@ def campaign(a):
     for path in (Path(command[0]),a.output/'bundle/lib/libinkleberry_backend.so.1'):
         identities[str(path)]=digest(path)
     manifest=dict(source=source,artifacts=identities,gpu=a.gpu,policy='throughput',profile=PROFILE,
-                  cohort_wait_ms=10,context_tokens=32768,repetitions=a.repetitions,warmup_repetitions=1,long_output=a.long_output,long_cases=a.long_cases,tools=a.tools)
+                  refill=a.refill,cohort_wait_ms=10,context_tokens=32768,repetitions=a.repetitions,warmup_repetitions=1,long_output=a.long_output,long_cases=a.long_cases,tools=a.tools)
     (a.output/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     try:
         with (a.output/'server.stderr.log').open('x') as log:
@@ -103,6 +105,19 @@ def campaign(a):
                 expected=count_request(a.counter,a.model,value,a.output/(name+'-input.json'))
                 if long_baselines[name]['signature']['usage']['prompt_tokens']!=expected:
                     raise ValueError('Long input usage mismatch')
+            if a.refill and a.long_output:
+                # Solo long request owns physical slot 0; probes must refill 1.
+                name,prompt=next(c for c in long_cases if c[0]=='copy')
+                started=threading.Event()
+                with concurrent.futures.ThreadPoolExecutor(2) as pool:
+                    peer=pool.submit(long_exchange,client,name,prompt,a.output/'refill-slot1.sse',started)
+                    if not started.wait(timeout=60):raise ValueError('Long solo produced no output')
+                    for _ in range(3):
+                        if client.probe('ALPHA',True)[0]!=baseline['ALPHA']:raise ValueError('Slot1 probe diverged')
+                        if peer.done():raise ValueError('Slot1 probe waited for peer completion')
+                    if peer.result(timeout=120)['signature']!=long_baselines[name]['signature']:
+                        raise ValueError('Slot1 peer diverged')
+                check_idle(client.idle())
             client.idle();base=resource_sample(process.pid,a.gpu);report['samples'].append(base)
             for repetition in range(a.repetitions+1):
                 barrier=threading.Barrier(3)
@@ -122,13 +137,22 @@ def campaign(a):
                 sample=resource_sample(process.pid,a.gpu);report['samples'].append(sample);check_resources(sample,base)
             for repetition in range(a.repetitions+1 if a.long_output else 0):
                 barrier=threading.Barrier(3)
-                def request_long(case):
-                    name,prompt=case;barrier.wait(timeout=10)
-                    return name,long_exchange(client,name,prompt,a.output/(name+'-pair-'+str(repetition)+'.sse'))
+                def request_long(case, started=None):
+                    name,prompt=case
+                    if not a.refill:barrier.wait(timeout=10)
+                    return name,long_exchange(client,name,prompt,a.output/(name+'-pair-'+str(repetition)+'.sse'),started)
                 before=client.snapshot()['ifn_serving_jobs_retired_total']
                 with concurrent.futures.ThreadPoolExecutor(2) as pool:
-                    futures=[pool.submit(request_long,case) for case in long_cases]
-                    barrier.wait(timeout=10)
+                    if a.refill:
+                        # Shorter extraction starts alone in slot0; copy refills slot1.
+                        ordered=sorted(long_cases,key=lambda c:c[0]!='extraction')
+                        started=threading.Event()
+                        futures=[pool.submit(request_long,ordered[0],started)]
+                        if not started.wait(timeout=60):raise ValueError('Staggered request produced no output')
+                        futures.append(pool.submit(request_long,ordered[1]))
+                    else:
+                        futures=[pool.submit(request_long,case) for case in long_cases]
+                        barrier.wait(timeout=10)
                     client.wait(lambda m:m['ifn_serving_active_jobs']==2)
                     first=next(concurrent.futures.as_completed(futures,timeout=120))
                     name,early=first.result()
@@ -139,8 +163,13 @@ def campaign(a):
                     # Admit a fresh request while the original peer still runs.
                     # It can reuse the retired job slot, but not the GPU lane.
                     queued=pool.submit(client.probe,'ALPHA',True)
-                    waiting=client.wait(lambda m:m['ifn_serving_active_jobs']==1 and m['ifn_serving_queued_jobs']==1)
-                    if queued.done():raise ValueError('New request bypassed the fixed-cohort owner lease')
+                    if a.refill:
+                        if queued.result(timeout=30)[0]!=baseline['ALPHA']:raise ValueError('Refill probe diverged')
+                        if peer.done():raise ValueError('Refill waited for original peer')
+                        waiting=client.snapshot()
+                    else:
+                        waiting=client.wait(lambda m:m['ifn_serving_active_jobs']==1 and m['ifn_serving_queued_jobs']==1)
+                        if queued.done():raise ValueError('New request bypassed the fixed-cohort owner lease')
                     replies=[f.result(timeout=120) for f in futures]
                     if queued.result(timeout=30)[0]!=baseline['ALPHA']:
                         raise ValueError('Reused HTTP job slot changed the queued probe')
@@ -151,6 +180,11 @@ def campaign(a):
                     report_long.append(dict(name=name,repetition=repetition,warmup=repetition==0,**result))
                 check_idle(client.idle())
                 sample=resource_sample(process.pid,a.gpu);report['samples'].append(sample);check_resources(sample,base)
+            if a.refill and a.long_output:
+                metrics=client.snapshot()
+                for slot in (0,1):
+                    if metrics[f'ifn_serving_refill_admissions_total{{slot="{slot}"}}']<a.repetitions:
+                        raise ValueError('Both physical slots were not refilled repeatedly')
             report['long_pairs']=report_long
             report['tool_roundtrips']=[]
             if a.tools:
@@ -243,11 +277,13 @@ def main():
     for name in ('server','provider','counter','model','output'):p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--gpu',required=True);p.add_argument('--source-revision',required=True)
     p.add_argument('--source-manifest',type=Path);p.add_argument('--repetitions',type=int,default=5)
+    p.add_argument('--refill',action='store_true',help='Qualify opt-in HTTP lane refill')
     p.add_argument('--tools',action='store_true')
     p.add_argument('--long-output',action='store_true')
     p.add_argument('--long-cases',nargs=2,choices=['json','copy','extraction'],default=['json','copy'])
     p.add_argument('--child',action='store_true',help=argparse.SUPPRESS);a=p.parse_args();a.profile='ar'
     if not 1<=a.repetitions<=100:p.error('Repetitions must be 1..100')
+    if a.refill and a.long_output and set(a.long_cases)!={'copy','extraction'}:p.error('Refill long cases must be copy/extraction')
     if len(set(a.long_cases))!=2:p.error('Long cases must be distinct')
     for name in ('server','provider','counter','model'):setattr(a,name,getattr(a,name).resolve(strict=True))
     a.output=a.output.resolve()

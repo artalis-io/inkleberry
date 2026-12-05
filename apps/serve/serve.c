@@ -405,6 +405,7 @@ int main(int argc, char **argv) {
     config.serving.queued = options.queued;
     config.serving.per_principal = options.per_principal;
     config.serving.prefix_cache = options.prefix_cache;
+    config.serving.refill = options.refill;
     config.serving.policy = options.throughput ? IFN_SERVING_THROUGHPUT : IFN_SERVING_LATENCY;
     config.serving.cohort_wait_ns =
         options.throughput ? (uint64_t)options.cohort_wait_ms * 1000000 : 0;
