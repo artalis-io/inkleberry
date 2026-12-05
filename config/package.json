@@ -1452,7 +1452,18 @@
     "test/infer_batch_consumer.c",
     "test/infer_batch_native.c",
     "docs/validation/provider-batch-2026-12-05.md",
-    "docs/validation/provider-batch-2026-12-05.json"
+    "docs/validation/provider-batch-2026-12-05.json",
+    "docs/fixed-cohort-serving.md",
+    "formal/retirement/ServingCohort.tla",
+    "formal/retirement/serving-cohort-buggy.cfg",
+    "formal/retirement/serving-cohort-peer.cfg",
+    "formal/retirement/serving-cohort-recovery.cfg",
+    "formal/retirement/serving-cohort-source-map.json",
+    "formal/retirement/serving-cohort.cfg",
+    "test/serving_batch.c",
+    "test/serving_batch_http.py",
+    "test/serving_batch_provider.h",
+    "tools/qualify_cohort_http.py"
   ],
   "public_headers": [
     "include/ifn.h",

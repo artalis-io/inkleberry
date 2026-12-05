@@ -1,7 +1,7 @@
 # Serving lifecycle core
 
 This component is separate from inference and evaluation. Consume public
-`ifn_infer.h` only; never include model/private engine/CUDA headers or link eval
+`ifn_infer.h` and its optional `ifn_infer_batch.h` extension only; never include model/private engine/CUDA headers or link eval
 code. Use the negotiated provider table. Keep HTTP, JSON, Keel and thread creation
 outside this core. Initial implementation is POSIX C11 with a private pthread
 handle-lifetime mutex; do not advertise Windows serving support.

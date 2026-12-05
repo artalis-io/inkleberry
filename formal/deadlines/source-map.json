@@ -1,10 +1,11 @@
 {
   "scope": "Deadline/completion stop settlement and cleanup ownership composition; checked absolute deadline admission. Prior cancellation/admission/retirement models supply their contracts. HTTP source is caller context, not transport internals.",
   "files": {
-    "src/serving/core.c": "6e66000cddac87e468074e2956cb442ae6dd3107ca4bb269fee6757e1f905392",
-    "include/serving/ifn_serving.h": "050a442b930c9ed7cb959004a03d0a8173b18c6eef741c19722380c5561b3fd9",
+    "src/serving/core.c": "1f487cbb9e07225f8bda3c09c075c8eed3de27fa007f1c40f2b0099687ede557",
+    "include/serving/ifn_serving.h": "1f458047e98b8b46c1aaece28b62201277578dbc0e8cf154f268caa5f7117c4d",
     "include/ifn_infer.h": "850fdcf643b761b404feca6159d64062f8319b2bcf9ec6717da2b6a6b221096a",
-    "docs/serving-lifecycle.md": "2b0004878edb27bc505d2b331f1058523d2f1b3bb9e2cb5df140bedc47e7f5ce",
-    "src/serving/http/server.c": "5b076420a2b8e35832c858cb908525f2be2491835c00748687c792976bbc6524"
-  }
+    "docs/serving-lifecycle.md": "10e75cc34208bc17770dee2416f9a3ea71091635fc85654a0a7e7065f5141738",
+    "src/serving/http/server.c": "d23302ff40da08ed4bb96560558f0b5242eacf3219d4441b231d7e10f4929be6"
+  },
+  "review": " M3 review: latency policy preserves the existing singleton branches and guards. Throughput adds an explicit fixed two-member FIFO dispatch, independent rings and cancellation gates, and a shared retirement barrier. Envelope release still requires done, which follows batch close and all request closes. Existing models cover their prior per-request/latency scope; ServingCohort extends resource-retirement composition. Per-ring producer/consumer and per-request cancellation/seal roles remain unchanged. HTTP changes reject unsupported sampling and advertise the admitted profile; transport and numerical code are untouched."
 }

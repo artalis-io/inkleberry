@@ -37,6 +37,8 @@ struct ifn_infer_request {
     ifn_infer_result_v1 result;
     unsigned char scope[64];
     size_t scope_bytes;
+    char batch_text[128];
+    unsigned batch_events;
 };
 
 typedef struct {

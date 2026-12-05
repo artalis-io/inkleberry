@@ -35,6 +35,7 @@ typedef struct {
     ifn_infer_request_config_v1 defaults;
     ifn_infer_inkling_request_v1 tuning;
     ifn_infer_extension_v1 extension;
+    ifn_infer_batch_request_v1 batch_profile;
     ifn_http_server *http;
 } ifn_serve_host;
 
@@ -175,6 +176,17 @@ static void *ifn_serve_worker(void *context) {
         h->extension.payload_bytes = sizeof h->tuning;
         h->defaults.extensions = (ifn_infer_array){&h->extension, 1, sizeof h->extension, 0};
     }
+    if (h->options->throughput) {
+        sc.execution_profile = ifn_serve_bytes(IFN_INFER_BATCH_PROFILE_MMA_V1);
+        IFN_INFER_INIT(h->batch_profile);
+        h->batch_profile.execution_profile = sc.execution_profile;
+        IFN_INFER_INIT(h->extension);
+        h->extension.id = IFN_INFER_EXT_BATCH_REQUEST;
+        h->extension.version = 1;
+        h->extension.payload = &h->batch_profile;
+        h->extension.payload_bytes = sizeof h->batch_profile;
+        h->defaults.extensions = (ifn_infer_array){&h->extension, 1, sizeof h->extension, 0};
+    }
     sc.context_tokens = h->options->context_tokens;
     if (h->options->host_budget_mib)
         mc.max_owned_host_bytes = sc.max_owned_host_bytes =
@@ -313,7 +325,7 @@ int main(int argc, char **argv) {
         if (options.key && (!*options.key || strlen(options.key) > 256))
             return 2;
     }
-    if (ifn_serve_options_context(&options))
+    if (ifn_serve_options_context(&options) || ifn_serve_options_policy(&options))
         return 2;
     sigset_t signals;
     sigemptyset(&signals);
@@ -393,6 +405,9 @@ int main(int argc, char **argv) {
     config.serving.queued = options.queued;
     config.serving.per_principal = options.per_principal;
     config.serving.prefix_cache = options.prefix_cache;
+    config.serving.policy = options.throughput ? IFN_SERVING_THROUGHPUT : IFN_SERVING_LATENCY;
+    config.serving.cohort_wait_ns =
+        options.throughput ? (uint64_t)options.cohort_wait_ms * 1000000 : 0;
     config.serving.ring_slots = 64;
     config.serving.event_bytes = 4096;
     config.serving.max_envelope_bytes = (options.tools ? 4u : 2u) * 1024 * 1024;

@@ -46,6 +46,10 @@ struct ifn_serving {
     atomic_bool bound, healthy, draining, pending, worker_busy;
     const ifn_infer_api_v1 *api;
     ifn_infer_session *session;
+    const ifn_infer_batch_api_v1 *batch_api;
+    ifn_infer_batch *batch;                 /* worker only, retained through failed close */
+    unsigned cohort_slots[2], cohort_count; /* immutable while active is published */
+    bool cohort_terminal, cohort_uncertain; /* worker only */
 };
 
 static uint64_t ifn_serving_sum(uint64_t a, uint64_t b) {
@@ -96,7 +100,7 @@ ifn_serving_status ifn_serving_metrics_get(const ifn_serving *s, ifn_serving_met
     *out = s->metrics;
     out->prefix_cache_enabled = s->config.prefix_cache;
     out->ready = (uint32_t)ifn_serving_ready(s);
-    out->active = atomic_load(&s->active) ? 1 : 0;
+    out->active = atomic_load(&s->active) ? (s->config.policy ? s->cohort_count : 1) : 0;
     out->queued = s->queued;
     out->retained = s->retained;
     out->queue_capacity = s->config.queued;
@@ -143,7 +147,9 @@ ifn_serving_status ifn_serving_create(const ifn_serving_config *c, ifn_serving *
         !c->queued || c->queued > c->retained || !c->per_principal ||
         c->per_principal > c->retained || c->ring_slots < 2 || c->ring_slots > 1024 ||
         (c->ring_slots & (c->ring_slots - 1)) || !c->event_bytes || c->event_bytes > 65536 ||
-        !c->max_envelope_bytes || !c->queue_wait_ns || c->prefix_cache > 1)
+        !c->max_envelope_bytes || !c->queue_wait_ns || c->prefix_cache > 1 ||
+        c->policy > IFN_SERVING_THROUGHPUT || c->cohort_wait_ns > UINT64_C(100000000) ||
+        (!c->policy && c->cohort_wait_ns) || (c->policy && c->prefix_cache))
         return IFN_SERVING_INVALID;
     size_t stride = sizeof(ifn_serving_chunk) + c->event_bytes;
     stride = (stride + alignof(max_align_t) - 1) & ~(alignof(max_align_t) - 1);
@@ -202,7 +208,7 @@ int ifn_serving_ready(const ifn_serving *s) {
     if (!s || !atomic_load(&s->bound) || !atomic_load(&s->healthy) || atomic_load(&s->draining))
         return 0;
     unsigned active = atomic_load(&s->active);
-    return !active || !atomic_load(&s->jobs[active - 1].reason);
+    return s->config.policy || !active || !atomic_load(&s->jobs[active - 1].reason);
 }
 
 ifn_serving_status ifn_serving_submit(ifn_serving *s, const ifn_serving_envelope *e,
@@ -385,6 +391,39 @@ ifn_serving_status ifn_serving_dispatch(ifn_serving *s, ifn_serving_id *out) {
     }
     if (!next)
         return IFN_SERVING_EMPTY;
+    if (s->config.policy) {
+        ifn_serving_job *second = NULL;
+        unsigned second_slot = 0;
+        for (unsigned i = 0; i < s->config.retained; i++) {
+            ifn_serving_job *candidate = &s->jobs[i];
+            if (candidate != next && candidate->used && candidate->phase == IFN_SERVING_QUEUED &&
+                (!second || candidate->generation < second->generation)) {
+                second = candidate;
+                second_slot = i;
+            }
+        }
+        uint64_t now = s->config.now_ns(s->config.context);
+        if (now >= next->queue_deadline) {
+            ifn_serving_queued_end(s, next, IFN_SERVING_REASON_DEADLINE);
+            return IFN_SERVING_EMPTY;
+        }
+        if (second && now >= second->queue_deadline) {
+            ifn_serving_queued_end(s, second, IFN_SERVING_REASON_DEADLINE);
+            second = NULL;
+        }
+        if (!second && now >= next->admitted_at &&
+            now - next->admitted_at < s->config.cohort_wait_ns &&
+            next->queue_deadline - now > s->config.cohort_wait_ns - (now - next->admitted_at))
+            return IFN_SERVING_EMPTY;
+        s->cohort_slots[0] = slot;
+        s->cohort_count = second ? 2 : 1;
+        s->cohort_terminal = s->cohort_uncertain = false;
+        if (second) {
+            s->cohort_slots[1] = second_slot;
+            second->phase = IFN_SERVING_DISPATCHED;
+            s->queued--;
+        }
+    }
     next->phase = IFN_SERVING_DISPATCHED;
     s->queued--;
     *out = (ifn_serving_id){slot, next->generation};
@@ -472,6 +511,26 @@ ifn_serving_status ifn_serving_worker_bind(ifn_serving *s, const ifn_infer_api_v
     if (s->config.prefix_cache && (!(b.compiled_features & IFN_INFER_CAP_PREFIX_CACHE) ||
                                    !(m.supported_features & IFN_INFER_CAP_PREFIX_CACHE)))
         return IFN_SERVING_PROVIDER_ERROR;
+    if (s->config.policy) {
+        const void *raw = NULL;
+        ifn_infer_batch_capabilities_v1 caps;
+        IFN_INFER_INIT(caps);
+        if (!api->query_extension || api->query_extension(IFN_INFER_EXT_BATCH_API, 1, &raw, NULL) ||
+            !raw)
+            return IFN_SERVING_PROVIDER_ERROR;
+        const ifn_infer_batch_api_v1 *batch = raw;
+        if (batch->version != 1 || batch->struct_size < sizeof *batch || !batch->capabilities ||
+            !batch->defaults || !batch->create || !batch->prepare || !batch->run || !batch->close ||
+            batch->capabilities(session, &caps, NULL) || caps.min_members != 1 ||
+            caps.max_members != 2 || caps.physical_width != 2 || !caps.max_active_runs ||
+            !caps.context_tokens ||
+            caps.execution_profile.bytes != sizeof(IFN_INFER_BATCH_PROFILE_MMA_V1) - 1 ||
+            !caps.execution_profile.data ||
+            memcmp(caps.execution_profile.data, IFN_INFER_BATCH_PROFILE_MMA_V1,
+                   sizeof(IFN_INFER_BATCH_PROFILE_MMA_V1) - 1))
+            return IFN_SERVING_PROVIDER_ERROR;
+        s->batch_api = batch;
+    }
     s->api = api;
     s->session = session;
     atomic_store(&s->healthy, true);
@@ -486,6 +545,211 @@ static void ifn_serving_worker_finish(ifn_serving *s, ifn_serving_job *j) {
     ifn_serving_wake(s);
 }
 
+/* Called by the sole worker with worker_busy set. Membership belongs to dispatch,
+ * never to provider callbacks. No loop-owned job storage is reclaimed until done. */
+static ifn_serving_status ifn_serving_cohort_cleanup(ifn_serving *s, ifn_infer_error_v1 *error) {
+    if (s->cohort_uncertain)
+        return IFN_SERVING_PROVIDER_ERROR;
+    if (s->batch) {
+        ifn_status rc = s->batch_api->close(&s->batch, error);
+        if (rc || s->batch) {
+            if (rc && !s->batch)
+                s->cohort_uncertain = true; /* provider violated retained-close contract */
+            return IFN_SERVING_PROVIDER_ERROR;
+        }
+    }
+    bool failed = false;
+    for (unsigned i = 0; i < s->cohort_count; i++) {
+        ifn_serving_job *j = &s->jobs[s->cohort_slots[i]];
+        if (j->closing) {
+            ifn_status rc = s->api->request_close(&j->closing, error);
+            if (rc || j->closing) {
+                failed = true;
+                if (rc && !j->closing)
+                    s->cohort_uncertain = true;
+            }
+        }
+    }
+    return failed ? IFN_SERVING_PROVIDER_ERROR : IFN_SERVING_OK;
+}
+
+static void ifn_serving_cohort_finish(ifn_serving *s) {
+    for (unsigned i = 0; i < s->cohort_count; i++) {
+        ifn_serving_job *j = &s->jobs[s->cohort_slots[i]];
+        atomic_store_explicit(&j->done, true, memory_order_release); /* last job access */
+    }
+    atomic_store(&s->active, 0);
+    atomic_store(&s->worker_busy, false);
+    ifn_serving_wake(s);
+}
+
+static ifn_serving_status ifn_serving_cohort_step(ifn_serving *s) {
+    ifn_infer_error_v1 error;
+    IFN_INFER_INIT(error);
+    if (s->cohort_terminal) {
+        if (ifn_serving_cohort_cleanup(s, &error) != IFN_SERVING_OK) {
+            atomic_store(&s->worker_busy, false);
+            return IFN_SERVING_PROVIDER_ERROR;
+        }
+        ifn_serving_cohort_finish(s);
+        return IFN_SERVING_OK;
+    }
+    ifn_infer_batch_member_v1 members[2];
+    unsigned count = 0;
+    bool fatal = false;
+    for (unsigned i = 0; i < s->cohort_count; i++) {
+        ifn_serving_job *j = &s->jobs[s->cohort_slots[i]];
+        ifn_serving_result *r = &j->result;
+        uint64_t now = s->config.now_ns(s->config.context);
+        r->queue_ns = now >= j->admitted_at ? now - j->admitted_at : 0;
+        IFN_INFER_INIT(r->error);
+        IFN_INFER_INIT(r->cleanup_error);
+        if (now >= j->envelope.deadline_ns)
+            ifn_serving_stop(j, IFN_SERVING_REASON_DEADLINE);
+        if (!atomic_load(&j->reason) && j->envelope.prepare)
+            r->native_status = j->envelope.prepare(j->envelope.owner, &r->error);
+        if (s->config.now_ns(s->config.context) >= j->envelope.deadline_ns)
+            ifn_serving_stop(j, IFN_SERVING_REASON_DEADLINE);
+        if (!atomic_load(&j->reason) && !r->native_status)
+            r->native_status = s->api->request_create(s->session, j->envelope.input,
+                                                      j->envelope.request, &j->closing, &r->error);
+        if (r->native_status || (!atomic_load(&j->reason) && !j->closing)) {
+            bool rejected =
+                !j->closing && !r->error.flags &&
+                (r->native_status == IFN_INVALID_ARGUMENT || r->native_status == IFN_UNSUPPORTED ||
+                 r->native_status == IFN_LIMIT || r->native_status == IFN_OUT_OF_MEMORY ||
+                 r->native_status == IFN_INFER_CONTEXT_LIMIT);
+            ifn_serving_stop(j,
+                             rejected ? IFN_SERVING_REASON_REJECTED : IFN_SERVING_REASON_PROVIDER);
+            if (!rejected) {
+                fatal = true;
+                if (!r->native_status)
+                    r->native_status = IFN_INVALID_ARGUMENT;
+            }
+            continue;
+        }
+        if (s->config.now_ns(s->config.context) >= j->envelope.deadline_ns)
+            ifn_serving_stop(j, IFN_SERVING_REASON_DEADLINE);
+        if (j->closing) {
+            pthread_mutex_lock(&j->gate);
+            j->published = j->closing;
+            /* Cancellation may have arrived between create and publication. */
+            if (atomic_load(&j->reason)) {
+                uint32_t disposition = 0;
+                j->cancel_status =
+                    s->api->request_cancel(j->published, &disposition, &j->cancel_error);
+                if (j->cancel_status) {
+                    fatal = true;
+                    atomic_store(&s->healthy, false);
+                }
+            }
+            pthread_mutex_unlock(&j->gate);
+            IFN_INFER_INIT(members[count]);
+            members[count].request = j->closing;
+            members[count].emit = ifn_serving_emit;
+            members[count].context = j;
+            count++;
+        }
+    }
+    ifn_status cohort_status = IFN_OK;
+    uint64_t started = s->config.now_ns(s->config.context);
+    bool ran = false;
+    if (count && !fatal) {
+        ifn_infer_batch_config_v1 config;
+        IFN_INFER_INIT(config);
+        cohort_status = s->batch_api->defaults(&config, &error);
+        if (!cohort_status)
+            cohort_status = s->batch_api->create(
+                s->session, &config, (ifn_infer_array){members, count, sizeof members[0], 0},
+                &s->batch, &error);
+        if (!cohort_status && !s->batch)
+            cohort_status = IFN_INVALID_ARGUMENT;
+        if (!cohort_status)
+            cohort_status = s->batch_api->prepare(s->batch, &error);
+        if (!cohort_status) {
+            ran = true;
+            cohort_status = s->batch_api->run(s->batch, &error);
+        }
+        fatal = cohort_status != IFN_OK;
+    }
+    uint64_t ended = s->config.now_ns(s->config.context);
+    for (unsigned i = 0; i < s->cohort_count; i++) {
+        ifn_serving_job *j = &s->jobs[s->cohort_slots[i]];
+        ifn_serving_result *r = &j->result;
+        if (j->closing && ran) {
+            r->native_called = 1;
+            r->run_ns = ended >= started ? ended - started : 0;
+            ifn_infer_result_v1 native;
+            IFN_INFER_INIT(native);
+            ifn_status got = s->api->request_result(j->closing, &native, &r->error);
+            r->native_status = cohort_status ? cohort_status : got ? got : native.status;
+            if (cohort_status)
+                r->error = error;
+            if (!got) {
+                r->native_finish = native.finish_reason;
+                r->input_tokens = native.input_tokens;
+                r->generated_tokens = native.generated_tokens;
+                r->usage_valid =
+                    !cohort_status && !native.prefix_reused_tokens &&
+                    native.generated_tokens <= j->envelope.request->max_output_tokens &&
+                    ((native.status == IFN_CANCELLED &&
+                      native.finish_reason == IFN_FINISH_CANCELLED_V1) ||
+                     (native.status == IFN_OK && native.finish_reason >= IFN_FINISH_EOS_V1 &&
+                      native.finish_reason <= IFN_FINISH_CALLBACK_V1));
+                /* Cohort wall time cannot be summed as singleton decode time. */
+            }
+            if (!r->usage_valid && r->native_status != IFN_CANCELLED) {
+                ifn_serving_stop(j, IFN_SERVING_REASON_PROVIDER);
+                fatal = true;
+            }
+        } else if (j->closing && fatal) {
+            r->native_status = cohort_status ? cohort_status : IFN_INVALID_ARGUMENT;
+            r->error = error;
+        }
+        if (j->first_output_at) {
+            r->first_output = 1;
+            r->first_output_ns =
+                j->first_output_at >= j->admitted_at ? j->first_output_at - j->admitted_at : 0;
+        }
+        pthread_mutex_lock(&j->gate);
+        j->published = NULL;
+        j->sealed = true;
+        if (j->late_reason && r->native_status == IFN_OK && atomic_load(&s->healthy)) {
+            unsigned expected = j->late_reason;
+            atomic_compare_exchange_strong(&j->reason, &expected, IFN_SERVING_REASON_NONE);
+        }
+        r->cancel_status = j->cancel_status;
+        r->cancel_error = j->cancel_error;
+        pthread_mutex_unlock(&j->gate);
+        if (r->native_status == IFN_CANCELLED && !atomic_load(&j->reason)) {
+            ifn_serving_stop(j, IFN_SERVING_REASON_PROVIDER);
+            fatal = true;
+        }
+    }
+    bool pending = ifn_serving_cohort_cleanup(s, &error) != IFN_SERVING_OK;
+    if (fatal || pending)
+        atomic_store(&s->healthy, false);
+    for (unsigned i = 0; i < s->cohort_count; i++) {
+        ifn_serving_job *j = &s->jobs[s->cohort_slots[i]];
+        if (pending) {
+            j->result.close_status = error.status ? error.status : IFN_GPU_ERROR;
+            j->result.cleanup_error = error;
+        }
+        if (fatal || pending)
+            ifn_serving_stop(j, IFN_SERVING_REASON_PROVIDER);
+        j->result.reason = atomic_load(&j->reason);
+        atomic_store_explicit(&j->terminal, true, memory_order_release);
+    }
+    s->cohort_terminal = true;
+    if (pending) {
+        atomic_store(&s->worker_busy, false);
+        ifn_serving_wake(s);
+        return IFN_SERVING_PROVIDER_ERROR;
+    }
+    ifn_serving_cohort_finish(s);
+    return fatal ? IFN_SERVING_PROVIDER_ERROR : IFN_SERVING_OK;
+}
+
 ifn_serving_status ifn_serving_worker_step(ifn_serving *s) {
     if (!s || !atomic_load_explicit(&s->bound, memory_order_acquire))
         return IFN_SERVING_NOT_READY;
@@ -496,6 +760,8 @@ ifn_serving_status ifn_serving_worker_step(ifn_serving *s) {
         atomic_store(&s->worker_busy, false);
         return IFN_SERVING_EMPTY;
     }
+    if (s->config.policy)
+        return ifn_serving_cohort_step(s);
     ifn_serving_job *j = &s->jobs[active - 1];
     const ifn_infer_api_v1 *api = s->api;
     if (atomic_load_explicit(&j->terminal, memory_order_acquire)) {

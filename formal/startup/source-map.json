@@ -1,14 +1,14 @@
 {
   "scope": "Provider startup worker, boot/publication handshake, close ordering and caller module-retention branches. No native CUDA semantics; module unload and join are explicit caller obligations.",
   "files": {
-    "apps/serve/serve.c": "0b11727cc8b27ca5976748bb29074df9d7ab25022a141b15c8cea6d06a36504c",
-    "src/serving/core.c": "6e66000cddac87e468074e2956cb442ae6dd3107ca4bb269fee6757e1f905392",
-    "src/serving/http/server.c": "5b076420a2b8e35832c858cb908525f2be2491835c00748687c792976bbc6524",
+    "apps/serve/serve.c": "7a2575a183fcff39f3ac0ed3d58cb764149f3084043a5e92c024a42d76e02b87",
+    "src/serving/core.c": "1f487cbb9e07225f8bda3c09c075c8eed3de27fa007f1c40f2b0099687ede557",
+    "src/serving/http/server.c": "d23302ff40da08ed4bb96560558f0b5242eacf3219d4441b231d7e10f4929be6",
     "include/ifn_infer.h": "850fdcf643b761b404feca6159d64062f8319b2bcf9ec6717da2b6a6b221096a",
-    "include/serving/ifn_serving.h": "050a442b930c9ed7cb959004a03d0a8173b18c6eef741c19722380c5561b3fd9",
+    "include/serving/ifn_serving.h": "1f458047e98b8b46c1aaece28b62201277578dbc0e8cf154f268caa5f7117c4d",
     "include/serving/ifn_http.h": "0715b6b44702e9889fc5de1c062f5c1ecd6dd01f658f265874a6af9038eee76c",
-    "docs/serving-lifecycle.md": "2b0004878edb27bc505d2b331f1058523d2f1b3bb9e2cb5df140bedc47e7f5ce",
+    "docs/serving-lifecycle.md": "10e75cc34208bc17770dee2416f9a3ea71091635fc85654a0a7e7065f5141738",
     "docs/inference-abi.md": "f06d8bd7042cbc9ceaed5014d68af0a1cbe751e2ba346fbd19ff882c508ba66e"
   },
-  "review": " M2 review: shared request start/finish retains the singleton cancellation seal and publication order. Explicit MMA children add attachment guards and skip singleton reset while the native cohort owns the parent. Native describe is allocation-free and reuses the checked layout; no numerical phase changed. Documentation adds the optional extension without changing the base ABI. ProviderCohort and real-provider fault/cancellation tests cover new attachment behavior."
+  "review": " M2 review: shared request start/finish retains the singleton cancellation seal and publication order. Explicit MMA children add attachment guards and skip singleton reset while the native cohort owns the parent. Native describe is allocation-free and reuses the checked layout; no numerical phase changed. Documentation adds the optional extension without changing the base ABI. ProviderCohort and real-provider fault/cancellation tests cover new attachment behavior. M3 review: latency policy preserves the existing singleton branches and guards. Throughput adds an explicit fixed two-member FIFO dispatch, independent rings and cancellation gates, and a shared retirement barrier. Envelope release still requires done, which follows batch close and all request closes. Existing models cover their prior per-request/latency scope; ServingCohort extends resource-retirement composition. Per-ring producer/consumer and per-request cancellation/seal roles remain unchanged. HTTP changes reject unsupported sampling and advertise the admitted profile; transport and numerical code are untouched."
 }

@@ -10,3 +10,8 @@ Build with `make serving-native`; configure and package using the existing
 [serving guide](../../docs/serving-package.md). Executable names, environment
 variables and deployment paths are unchanged. This directory contains no model,
 credential or geographic/customer data. Embedding examples remain in `examples/`.
+
+Optional `INKLEBERRY_SERVE_POLICY=throughput` selects fixed B2 greedy MMA, with
+`INKLEBERRY_SERVE_COHORT_WAIT_MS=1..100` (default 2). It requires `ar` and no prefix
+cache. `latency` preserves existing singleton profiles. See
+[the complete policy and ownership contract](../../docs/fixed-cohort-serving.md).

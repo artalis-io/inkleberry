@@ -2,6 +2,7 @@
 #ifndef IFN_SERVING_H
 #define IFN_SERVING_H
 #include <ifn_infer.h>
+#include <ifn_infer_batch.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -44,6 +45,8 @@ typedef struct {
     uint64_t generation;
 } ifn_serving_id;
 
+enum { IFN_SERVING_LATENCY = 0, IFN_SERVING_THROUGHPUT = 1 };
+
 typedef struct {
     size_t struct_size;
     uint32_t retained, queued, per_principal, ring_slots, event_bytes;
@@ -62,6 +65,12 @@ typedef struct {
     void (*retired)(void *, ifn_serving_id, const ifn_serving_result *);
     /* Opt-in: worker derives scope only from the copied trusted principal. */
     uint32_t prefix_cache;
+    /* Process policy is fixed before admission. Throughput requires the optional
+     * explicit grouped-mma-v1 provider. It never falls back to singleton maths.
+     * Wait for a second FIFO request at most this long (0..100ms); no wait in
+     * latency mode. Physical retirement remains a cohort barrier. */
+    uint32_t policy;
+    uint64_t cohort_wait_ns;
 } ifn_serving_config;
 
 typedef struct {
