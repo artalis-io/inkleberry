@@ -95,5 +95,7 @@ existing native performance reports do not qualify a new provider or HTTP path.
 
 The [native executor report](../validation/native-batch-executor-2026-12-05.md) records
 36 final cohorts, 60 exact member results and six singleton replays on core-1, plus
-CPU ownership/failure tests and the bounded retirement-model extension. M2 is the
-next product integration boundary; provider/HTTP batching is not yet enabled.
+CPU ownership/failure tests and the bounded retirement-model extension. The optional
+[M2 provider extension](../provider-batching.md) is now implemented and
+[qualified](../validation/provider-batch-2026-12-05.md). HTTP batching remains the
+next boundary (M3).

@@ -133,7 +133,7 @@ int main(int argc, char **argv) {
         ifn_infer_result_v1 result;
         IFN_INFER_INIT(result);
         if (api->request_result(requests[i], &result, NULL) ||
-            result.status != (i ? IFN_OK : IFN_CANCELLED) ||
+            result.status != (uint32_t)(i ? IFN_OK : IFN_CANCELLED) ||
             result.generated_tokens != (i ? 4u : 2u))
             return 18;
         if (api->request_close(&requests[i], NULL) != IFN_BUSY)

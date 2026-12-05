@@ -1450,7 +1450,9 @@
     "src/infer/infer_batch.c",
     "test/infer_batch.c",
     "test/infer_batch_consumer.c",
-    "test/infer_batch_native.c"
+    "test/infer_batch_native.c",
+    "docs/validation/provider-batch-2026-12-05.md",
+    "docs/validation/provider-batch-2026-12-05.json"
   ],
   "public_headers": [
     "include/ifn.h",

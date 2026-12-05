@@ -309,4 +309,3 @@ fixed B=2 cohort with independent requests, streams and cancellation, explicit
 `grouped-mma-v1` arithmetic and retained cleanup ownership. A solo member keeps
 the same MMA profile. The base ABI and legacy singleton fast path are unchanged.
 This extension does not yet enable HTTP batching or continuous admission.
-

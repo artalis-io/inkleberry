@@ -86,3 +86,5 @@ including negative variants for early detachment and bypassed profile validation
 Existing cancellation/seal Lean/TLA+ checks remain applicable because the provider
 shares their C implementation. These bounded protocol checks do not prove CUDA
 arithmetic, C memory safety, liveness or dynamic slot reuse.
+
+See [the executed RTX qualification](validation/provider-batch-2026-12-05.md).
