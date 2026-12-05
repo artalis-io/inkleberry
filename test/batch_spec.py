@@ -68,6 +68,8 @@ class SpecFrontier(unittest.TestCase):
         report=assess(rows,{'exit_code':0,'source_unchanged':True},baseline,{'exit_code':0},True,True)
         self.assertEqual(report['native_trials'],62)
         self.assertTrue(report['long_output'])
+        self.assertNotIn('Long-output qualification',report['pending'])
+        self.assertIn('Reserved-context qualification',report['pending'])
         for change in ('late-token','cancel','draft'):
             broken=copy.deepcopy(rows)
             row=next(r for r in broken if r.get('proposal')==4 and r.get('cancel_lane')==0)

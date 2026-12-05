@@ -62,5 +62,6 @@ def assess(records,run,baseline,baseline_run,learned=False,long_output=False,row
                 require((r['emitted']+1)//2 <= r['offered'] <= r['emitted'], 'impossible proposal count')
     return {'passed':True,'native_trials':len(cases)*(1+6*policies),'frozen_ar_references':2*len(cases),'long_output':long_output,'row_attention':row_attention,'lookup_hits':lookups,'learned_offered':learned_offered,'learned_accepted':learned_accepted,
             'promotion_ready':False,'scope':'B2 greedy one-proposal temporal verification only',
-            'pending':([] if learned else ['Learned DSpark drafts'])+['Sampled decoding','Matched monitored performance',
-                       'Long-output and reserved-context qualification','Speculative graphs and serving']}
+            'pending':([] if learned else ['Learned DSpark drafts'])+['Sampled decoding','Matched monitored performance']+
+                       ([] if long_output else ['Long-output qualification'])+
+                       ['Reserved-context qualification','Speculative graphs and serving']}
