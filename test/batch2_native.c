@@ -446,6 +446,30 @@ static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool l
                     ifn_batch2_lane_bind(s, t, t->lane[i].history);
                     ifn_spec_trace_write(s, temporal, vi, "attention_gated_half", s->attn_gated_h,
                                          IFN_INKLING_QUERY, 2, "f16");
+                    if (i == 1 && vi == 0 && ifn_spec_trace_data &&
+                        ((temporal == 1 && t->lane[i].count == 2) ||
+                         (temporal == 2 && t->lane[i].count == 1))) {
+                        char name[96];
+                        /* First visit is BF16 local KV. Capture its entire ring, in
+                         * bounded chunks; compare through the same causal position. */
+                        for (unsigned kind = 0; kind < 2; kind++) {
+                            const unsigned char *cache = kind ? s->v_cache[0] : s->k_cache[0];
+                            for (int32_t part = 0; part < s->kv_cap[0]; part += 256) {
+                                size_t count = (size_t)(s->kv_cap[0] - part);
+                                if (count > 256)
+                                    count = 256;
+                                snprintf(name, sizeof name, "kv-%d-%c-%d.bin", temporal,
+                                         kind ? 'v' : 'k', part);
+                                if (ifn_spec_trace_file(name,
+                                                        cache + (size_t)part * IFN_INKLING_KV * 2,
+                                                        count * IFN_INKLING_KV * 2))
+                                    return 1;
+                            }
+                        }
+                        if (temporal == 2 &&
+                            ifn_spec_trace_attention_replay(s, t->lane[i].position))
+                            return 1;
+                    }
                 }
 #endif
             if (output) {

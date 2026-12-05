@@ -70,9 +70,45 @@ static void ifn_spec_trace_write(ifn_session *s, int32_t batch, unsigned visit, 
     }
 }
 
+/* Isolated causal-row replay: immutable projections/KV, existing B1 attention.
+ * Only scratch and a temporarily restored position are written. */
+static int ifn_spec_trace_file(const char *name, const void *device, size_t bytes) {
+    const char *root = getenv("INKLEBERRY_TEST_BATCH2_OUT");
+    char path[2048];
+    if (!root || bytes > sizeof ifn_spec_trace_host)
+        return 1;
+    int n = snprintf(path, sizeof path, "%s/%s", root, name);
+    if (n < 0 || (size_t)n >= sizeof path ||
+        ifn_cuda_memcpy_d2h(ifn_spec_trace_host, device, bytes))
+        return 1;
+    FILE *f = fopen(path, "wbx");
+    if (!f)
+        return 1;
+    int failed = fwrite(ifn_spec_trace_host, 1, bytes, f) != bytes;
+    return fclose(f) || failed;
+}
+
+static int ifn_spec_trace_attention_replay(ifn_session *s, int32_t original) {
+    int32_t position = original + 1;
+    const ifn_layer *lw = &s->model.layers[0];
+    if (s->schedule[0].global || ifn_cuda_memcpy_h2d(s->d_pos, &position, 4))
+        return 1;
+    ifn_launch_relative_attention_gated(s->qrgs + 6552, lw->rel_logits_proj, s->k_cache[0],
+                                        s->v_cache[0], NULL, NULL, 0, s->split_buf, s->attn_gated,
+                                        NULL, s->kv_cap[0], 1024, 1, s->d_pos, s->stream);
+    int failed = ifn_cuda_launch_status() || ifn_cuda_stream_sync(s->stream) ||
+                 ifn_spec_trace_file("attention-replay.f32", s->attn_gated, IFN_INKLING_QUERY * 4);
+    /* Restore even when capture fails; caller still treats any failure as fatal. */
+    failed |= ifn_cuda_memcpy_h2d(s->d_pos, &original, 4) != 0;
+    return failed;
+}
+
 void ifn_test_numeric_trace(ifn_session *s, int32_t batch, unsigned visit, const char *stage,
                             const float *data, size_t width) {
     ifn_spec_trace_write(s, batch, visit, stage, data, width, 4, "f32");
+    if (!strcmp(stage, "key_projection"))
+        ifn_spec_trace_write(s, batch, visit, "value_projection", s->v_proj, IFN_INKLING_KV, 4,
+                             "f32");
     if (!strcmp(stage, "router_weights"))
         ifn_spec_trace_write(s, batch, visit, "router_ids", s->route_ids, 8, 4, "i32");
 }

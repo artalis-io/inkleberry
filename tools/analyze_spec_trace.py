@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 import struct
 
-STAGES=['embedding','attention_input','qrgs','key_projection','attention_gated_half',
+STAGES=['embedding','attention_input','qrgs','key_projection','value_projection','attention_gated_half',
         'attention_output_projection','router_logits','router_weights','router_ids',
         'moe_output','final_norm','logits']
 
