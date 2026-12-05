@@ -72,4 +72,5 @@ def assess(records,run,baseline,baseline_run,learned=False,long_output=False,row
             'promotion_ready':False,'scope':'B2 greedy one-proposal temporal verification only',
             'pending':([] if learned else ['Learned DSpark drafts'])+['Sampled decoding','Matched monitored performance']+
                        ([] if long_output else ['Long-output qualification'])+
-                       ['Reserved-context qualification','Speculative graphs and serving']}
+                       ['Reserved-context qualification']+
+                       (['Serving integration'] if spec_graphs else ['Speculative graphs and serving'])}

@@ -98,6 +98,8 @@ class SpecFrontier(unittest.TestCase):
         rows[2]['graph_captures']=1
         report=assess(rows,{'exit_code':0,'source_unchanged':True},baseline,{'exit_code':0},True,True,True,True)
         self.assertTrue(report['speculative_graphs'])
+        self.assertNotIn('Speculative graphs and serving',report['pending'])
+        self.assertIn('Serving integration',report['pending'])
         for key,value in [('graphs',False),('graph_launches',0),('graph_captures',100000)]:
             bad=copy.deepcopy(rows);bad[2][key]=value
             with self.subTest(key=key),self.assertRaises(ValueError):

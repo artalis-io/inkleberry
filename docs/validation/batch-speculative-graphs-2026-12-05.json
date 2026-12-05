@@ -1,0 +1,745 @@
+{
+  "native_revision": "74391aaa1eb4c3a6edd1012ace98be156448ea01",
+  "promotion_ready": false,
+  "external_root": "/Users/mark/artalis.io/data/ifn-spec-graphs-2026-12-05",
+  "scope": "Private fixed B2 greedy one-proposal per-row target/head graphs; draft, verifier and publication eager",
+  "correctness": {
+    "short": {
+      "manifest": {
+        "binary_sha256": "6097d0769f1d31b7e8cbad24218d2884db70de1fd5518a7147fbff2be66c9d6c",
+        "source_sha256": {
+          "test/batch2_native.c": "48f161014c9b83e511a514680a2a6d3fc5dcb4bde640288bcc73c35548f87bd0",
+          "test/batch2_activation.h": "a29f70d0d799e645db2d7c077f0d387698145adc908abeaf3e12495a69483a9d",
+          "test/batch2_state.h": "543f7702fa7ed2c426b2ec74d263efc3696042dd71874f84e1de9d3246efa13a",
+          "test/moe_grouped.h": "d24a61141309433c6480ee55ebdd1d825465a3ea94ae715055d8d0f1a333c08d",
+          "test/batch_spec.h": "1b365ad35c1792342c4413dd65e3cb6bb716ab296fcbf145f3e85a4bfc88d5b6",
+          "test/batch2_tasks.h": "bfaac4de52e4fbd29c078de77e0fc79dc08c8ada7f0c5c3d5dd0c9ffd9acc52c",
+          "test/batch_spec_policy.h": "979adc49796c64d3de2a4c5ffc1cc523e087c3a48dfc646df422d988f9defdc3",
+          "src/engine/engine_forward_phases.h": "1344636015f665bf6f5796f99915f45b06ad15d653d37fb203f24dca7508c31b",
+          "cuda/kernels_dspark.cu": "8d8054f3f8409fb8244df25d581674cbdb3a5240420214e36da31e06c8037552",
+          "cuda/kernels_gemv.cu": "9ec66121ee758117c0941e1ec483c1689ace634ab4b461f569ac8b1edd6b97d1",
+          "cuda/kernels_inkling.cu": "ed05694bcb3f6a7060038843af5e51b93a1715abf7750710baa1fb37219a1e7c",
+          "tools/run_batch_spec.py": "5f64d6eb28774311fe183ba52f44b2290abaed303a5ac120e2f8cca6fe21f9ae",
+          "tools/qualify_batch_spec.py": "5572915ac30e655227e5601aadb1430eca8734273a86c4fa414ae2cf2fe06f8e",
+          "test/cohort_graph.h": "d67fb466573820fdd366ef61b34c84d687ef6e92a14d28cf4c7727b64913b44b",
+          "test/batch_spec_attention.h": "d336a99aadf9ce5b3d0413ffb5f283a080720fcfb5ac3ae60470dd4ade57e4a0",
+          "test/batch_mtp_state.h": "5221a2697687403351e17b50e8769f8dad19821ae5bdcf44390bcb232e7a5061"
+        },
+        "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+        "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+        "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+        "scope": "Greedy B2 one-proposal correctness; oracle proposals are not performance evidence",
+        "learned": true,
+        "long_output": false,
+        "trace": false,
+        "row_attention": true,
+        "speculative_graphs": true,
+        "mtp_sha256": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2"
+      },
+      "run_report": {
+        "exit_code": 0,
+        "seconds": 100.22722937597428,
+        "source_unchanged": true,
+        "raw_sha256": "56999c5451b03cbe0e9a6d5fdcbefd4152a388525f49e422c87d0520428b348e"
+      },
+      "reassessment": {
+        "passed": true,
+        "native_trials": 124,
+        "frozen_ar_references": 8,
+        "long_output": false,
+        "row_attention": true,
+        "speculative_graphs": true,
+        "graph_captures": 6,
+        "graph_launches": 7754,
+        "lookup_hits": 0,
+        "learned_offered": 1560,
+        "learned_accepted": 1116,
+        "promotion_ready": false,
+        "scope": "B2 greedy one-proposal temporal verification only",
+        "pending": [
+          "Sampled decoding",
+          "Matched monitored performance",
+          "Long-output qualification",
+          "Reserved-context qualification",
+          "Serving integration"
+        ]
+      }
+    },
+    "long": {
+      "manifest": {
+        "binary_sha256": "30bd7044944dbbe6feee0ac9dc7818d5ad298531a4164ec1dd6b354ce7e952c8",
+        "source_sha256": {
+          "test/batch2_native.c": "48f161014c9b83e511a514680a2a6d3fc5dcb4bde640288bcc73c35548f87bd0",
+          "test/batch2_activation.h": "a29f70d0d799e645db2d7c077f0d387698145adc908abeaf3e12495a69483a9d",
+          "test/batch2_state.h": "543f7702fa7ed2c426b2ec74d263efc3696042dd71874f84e1de9d3246efa13a",
+          "test/moe_grouped.h": "d24a61141309433c6480ee55ebdd1d825465a3ea94ae715055d8d0f1a333c08d",
+          "test/batch_spec.h": "1b365ad35c1792342c4413dd65e3cb6bb716ab296fcbf145f3e85a4bfc88d5b6",
+          "test/batch2_tasks.h": "bfaac4de52e4fbd29c078de77e0fc79dc08c8ada7f0c5c3d5dd0c9ffd9acc52c",
+          "test/batch_spec_policy.h": "979adc49796c64d3de2a4c5ffc1cc523e087c3a48dfc646df422d988f9defdc3",
+          "src/engine/engine_forward_phases.h": "1344636015f665bf6f5796f99915f45b06ad15d653d37fb203f24dca7508c31b",
+          "cuda/kernels_dspark.cu": "8d8054f3f8409fb8244df25d581674cbdb3a5240420214e36da31e06c8037552",
+          "cuda/kernels_gemv.cu": "9ec66121ee758117c0941e1ec483c1689ace634ab4b461f569ac8b1edd6b97d1",
+          "cuda/kernels_inkling.cu": "ed05694bcb3f6a7060038843af5e51b93a1715abf7750710baa1fb37219a1e7c",
+          "tools/run_batch_spec.py": "5f64d6eb28774311fe183ba52f44b2290abaed303a5ac120e2f8cca6fe21f9ae",
+          "tools/qualify_batch_spec.py": "5572915ac30e655227e5601aadb1430eca8734273a86c4fa414ae2cf2fe06f8e",
+          "test/cohort_graph.h": "d67fb466573820fdd366ef61b34c84d687ef6e92a14d28cf4c7727b64913b44b",
+          "test/batch_spec_attention.h": "d336a99aadf9ce5b3d0413ffb5f283a080720fcfb5ac3ae60470dd4ade57e4a0",
+          "test/batch_mtp_state.h": "5221a2697687403351e17b50e8769f8dad19821ae5bdcf44390bcb232e7a5061"
+        },
+        "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+        "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+        "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+        "scope": "Greedy B2 one-proposal correctness; oracle proposals are not performance evidence",
+        "learned": true,
+        "long_output": true,
+        "trace": false,
+        "row_attention": true,
+        "speculative_graphs": true,
+        "prompt_sha256": {
+          "json": "dd04e0d619dced56637c3f83a2d3ea40f36f87732693c135b784c82eb0494dc6",
+          "copy": "d03d39e0c6f4895a05ba6130d4b79a09e6768e767ed3f24b1ed70c1ce4089045",
+          "code": "0487857b939d7598d3a5318812a7fdd0dfc24e0efadd9dc2afc7fce89248ff6a",
+          "extraction": "7650401fbc0fb27e4146dcc74a2c3c1d7f8e44c9708e5912a5c31fc9affd6d02"
+        },
+        "mtp_sha256": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2"
+      },
+      "run_report": {
+        "exit_code": 0,
+        "seconds": 1542.1211239290424,
+        "source_unchanged": true,
+        "raw_sha256": "1ec3573623d4d3a6a1f21edbc793cf2a96bd76b470635a5ae02ff192cfb79754"
+      },
+      "reassessment": {
+        "passed": true,
+        "native_trials": 62,
+        "frozen_ar_references": 4,
+        "long_output": true,
+        "row_attention": true,
+        "speculative_graphs": true,
+        "graph_captures": 6,
+        "graph_launches": 168516,
+        "lookup_hits": 9996,
+        "learned_offered": 34750,
+        "learned_accepted": 33874,
+        "promotion_ready": false,
+        "scope": "B2 greedy one-proposal temporal verification only",
+        "pending": [
+          "Sampled decoding",
+          "Matched monitored performance",
+          "Reserved-context qualification",
+          "Serving integration"
+        ]
+      }
+    }
+  },
+  "timing": {
+    "short": {
+      "manifest": {
+        "binary_sha256": "6097d0769f1d31b7e8cbad24218d2884db70de1fd5518a7147fbff2be66c9d6c",
+        "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+        "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+        "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+        "source_sha256": {
+          "test/batch2_native.c": "48f161014c9b83e511a514680a2a6d3fc5dcb4bde640288bcc73c35548f87bd0",
+          "test/batch2_activation.h": "a29f70d0d799e645db2d7c077f0d387698145adc908abeaf3e12495a69483a9d",
+          "src/engine/engine_forward_phases.h": "1344636015f665bf6f5796f99915f45b06ad15d653d37fb203f24dca7508c31b",
+          "cuda/kernels_gemv.cu": "9ec66121ee758117c0941e1ec483c1689ace634ab4b461f569ac8b1edd6b97d1",
+          "cuda/kernels_inkling.cu": "ed05694bcb3f6a7060038843af5e51b93a1715abf7750710baa1fb37219a1e7c",
+          "tools/nvml_batch_monitor.py": "1307e43381e1b7e6dc1cc7c0f2bace24dd925a56f655b8c292118dbb77e6637b",
+          "tools/run_mma_throughput.py": "f5de0403e7ce3e64d0a25a23bdac84a365863dfd8bef3f1a01cc7f19a69fbfa2",
+          "tools/qualify_mma_throughput.py": "46f5f9369d8e3053dda00f57ac7011a4abe1e5943268b253ba867241623fdd3d",
+          "test/batch2_token_clock.h": "6b1ac2a307a0de78a7209d09605ba40fc26daaeb7fb457edfb02fc41f0fb3b7b",
+          "tools/request_latency.py": "90927e1ce4d2f5e18138c7ea05d1d8de64fd4f7f231377017b83ef0e0724b311",
+          "test/moe_grouped.h": "d24a61141309433c6480ee55ebdd1d825465a3ea94ae715055d8d0f1a333c08d",
+          "test/cohort_graph.h": "d67fb466573820fdd366ef61b34c84d687ef6e92a14d28cf4c7727b64913b44b",
+          "test/batch_spec_attention.h": "d336a99aadf9ce5b3d0413ffb5f283a080720fcfb5ac3ae60470dd4ade57e4a0",
+          "test/batch_spec.h": "1b365ad35c1792342c4413dd65e3cb6bb716ab296fcbf145f3e85a4bfc88d5b6",
+          "test/batch_spec_policy.h": "979adc49796c64d3de2a4c5ffc1cc523e087c3a48dfc646df422d988f9defdc3",
+          "test/batch_mtp_state.h": "5221a2697687403351e17b50e8769f8dad19821ae5bdcf44390bcb232e7a5061",
+          "tools/qualify_batch_spec_timing.py": "426a54c77a096465049ad4d25b05d272f0824d2d794032e38bafd04043c6ecc1"
+        },
+        "predeclared": {
+          "representative_cases": "whole eight-request queue",
+          "max_timing_cv": 0.03,
+          "median_gain_min_exclusive": 0,
+          "bootstrap_samples": 10000,
+          "repetitions_per_pair": 6,
+          "campaigns": 2,
+          "control": "Identical learned eager speculation with per-row attention",
+          "candidate": "Same target and LM head captured; draft/verify/publication eager",
+          "tokens": "Identical complete capped natural outputs; correctness instrumentation included",
+          "queue": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            0
+          ],
+          "gate_scope": "Incremental repeatable gain, not the original overall >10% gate",
+          "warmup_rounds": 2
+        },
+        "queue_width": 2,
+        "moe_comparison": false,
+        "frozen_binary_sha256": "7c5405de646e374a04ab4e5e527f97109cc9bf849e59dd9cada4ee4b215ea0a1",
+        "frozen_prediction_sha256": [
+          "873aa35eaf1fc59883e16757191ed6318c0d824f289bdea9fa72456ada84595a",
+          "cc415a1df5d0cd7ebb7ce5c9267ba023ea1c7f5d6c5c28ec409075f747255f61",
+          "ddce4b0bf8602304466a5e890af6ec28eb5204510b8c5661f822f42e1edc508e",
+          "9acf2498913827fe494e2c92551a1ad029d32d33743212f5aab4cc1dafef51fd",
+          "699dfb14a90d1c96cc99f210745319688489fcff800e80eed8f490423409affd",
+          "f4d84f99ce66616844c2ebdb2b92034bfa4b427b772a09a913c9b7791b1f682b",
+          "19fe650f0af426c32a8d39c1e5403808e90400c348d5f29c793e459fcceccbd9",
+          "873aa35eaf1fc59883e16757191ed6318c0d824f289bdea9fa72456ada84595a"
+        ],
+        "graph_comparison": false,
+        "speculation": true,
+        "row_attention": true,
+        "speculative_graphs": true,
+        "mtp_sha256": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2"
+      },
+      "campaigns": [
+        {
+          "run_report": {
+            "exit_code": 0,
+            "seconds": 90.53664167504758,
+            "owner_pid": 3895453,
+            "resident_pids": [],
+            "owner_samples_observed": true,
+            "foreign_activity": [],
+            "max_poll_gap_seconds": 0.11380784690845758,
+            "monitor_errors": [],
+            "process_snapshot_unchanged": true,
+            "raw_sha256": "e423026e62740a73292bf3b4d88949ab7c487a8269b06f87584aae1c29be5952",
+            "monitor_valid": true
+          },
+          "metrics": {
+            "scope": "Natural B2 eager/graph speculative target-head timing; no HTTP",
+            "promotion_ready": false,
+            "long_output": false,
+            "row_attention": true,
+            "speculative_graphs": true,
+            "stable": true,
+            "queue_tokens_s": {
+              "median": 330.23253589168326,
+              "min": 330.0880221606879,
+              "max": 330.25123975858133
+            },
+            "control_tokens_s": {
+              "median": 329.376248768899,
+              "min": 329.25334959069534,
+              "max": 329.47540711773144
+            },
+            "queue_gain": {
+              "median": 0.0026199012786566334,
+              "min": 0.001859365007894409,
+              "max": 0.002912616259690415
+            },
+            "gain_bootstrap_95ci": [
+              0.002105975938562099,
+              0.00288304075572976
+            ],
+            "learned_offered": 2292,
+            "learned_accepted": 1626,
+            "acceptance_rate": 0.7094240837696335,
+            "performance_gate_passed": true,
+            "limits": [
+              "Correctness instrumentation included",
+              "Short capped natural outputs",
+              "Draft/verification/publication remain eager; no serving"
+            ],
+            "pooled_inter_token_gaps": {
+              "eager": {
+                "count": 3900,
+                "p50_ms": 6.840118,
+                "p95_ms": 10.295972,
+                "p99_ms": 10.662192,
+                "burst_fraction_below_0_1_ms": 0.4123076923076923
+              },
+              "graph": {
+                "count": 3900,
+                "p50_ms": 6.830294,
+                "p95_ms": 10.277934,
+                "p99_ms": 10.626948,
+                "burst_fraction_below_0_1_ms": 0.4123076923076923
+              }
+            },
+            "panel_median_gains": [
+              0.0023483363116926226,
+              0.002942999060940532,
+              0.0028237378418606296,
+              0.0022434610117734177
+            ],
+            "median_request_p95_ms": {
+              "eager": 10.166288999999999,
+              "graph": 10.1458175
+            }
+          },
+          "resource": {
+            "peak_gpu_gib": 18.9127197265625,
+            "max_temperature_c": 85,
+            "busy_sample_mean_board_w": 268.4322774566474,
+            "busy_sm_clock_mhz_range": [
+              1957,
+              2317
+            ]
+          },
+          "telemetry_sha256": "c6c8b450548ba05c20e7626b4496a38cff39b250c9bc9561936affdf29cfbad6",
+          "graph_captures_including_warmup": 6,
+          "graph_launches_including_warmup": 1800
+        },
+        {
+          "run_report": {
+            "exit_code": 0,
+            "seconds": 90.53044089593459,
+            "owner_pid": 3903466,
+            "resident_pids": [],
+            "owner_samples_observed": true,
+            "foreign_activity": [],
+            "max_poll_gap_seconds": 0.10991779994219542,
+            "monitor_errors": [],
+            "process_snapshot_unchanged": true,
+            "raw_sha256": "c175c0112858b2a60a984052a5b81641c2f5c81e0bf7b15176f853c93089eb1b",
+            "monitor_valid": true
+          },
+          "metrics": {
+            "scope": "Natural B2 eager/graph speculative target-head timing; no HTTP",
+            "promotion_ready": false,
+            "long_output": false,
+            "row_attention": true,
+            "speculative_graphs": true,
+            "stable": true,
+            "queue_tokens_s": {
+              "median": 330.61181868269625,
+              "min": 330.4746625932882,
+              "max": 330.69053277403685
+            },
+            "control_tokens_s": {
+              "median": 329.70315638553814,
+              "min": 329.670608845322,
+              "max": 329.759587813665
+            },
+            "queue_gain": {
+              "median": 0.002776598315036849,
+              "min": 0.0024360334730220146,
+              "max": 0.00289223038179931
+            },
+            "gain_bootstrap_95ci": [
+              0.0025380616177852477,
+              0.002887494085516251
+            ],
+            "learned_offered": 2292,
+            "learned_accepted": 1626,
+            "acceptance_rate": 0.7094240837696335,
+            "performance_gate_passed": true,
+            "limits": [
+              "Correctness instrumentation included",
+              "Short capped natural outputs",
+              "Draft/verification/publication remain eager; no serving"
+            ],
+            "pooled_inter_token_gaps": {
+              "eager": {
+                "count": 3900,
+                "p50_ms": 6.82814,
+                "p95_ms": 10.280768,
+                "p99_ms": 10.651576,
+                "burst_fraction_below_0_1_ms": 0.4123076923076923
+              },
+              "graph": {
+                "count": 3900,
+                "p50_ms": 6.822862,
+                "p95_ms": 10.257934,
+                "p99_ms": 10.622261,
+                "burst_fraction_below_0_1_ms": 0.4123076923076923
+              }
+            },
+            "panel_median_gains": [
+              0.0023584868100228196,
+              0.0033123713948454148,
+              0.0029694903447600174,
+              0.0021462494544952637
+            ],
+            "median_request_p95_ms": {
+              "eager": 10.144105,
+              "graph": 10.1134335
+            }
+          },
+          "resource": {
+            "peak_gpu_gib": 18.9127197265625,
+            "max_temperature_c": 86,
+            "busy_sample_mean_board_w": 271.9277167630058,
+            "busy_sm_clock_mhz_range": [
+              1957,
+              2325
+            ]
+          },
+          "telemetry_sha256": "408abd1215df724d883edb7654cc7f50c420ad68abeeab45df595e5b2fd7677d",
+          "graph_captures_including_warmup": 6,
+          "graph_launches_including_warmup": 1800
+        }
+      ]
+    },
+    "long": {
+      "manifest": {
+        "binary_sha256": "30bd7044944dbbe6feee0ac9dc7818d5ad298531a4164ec1dd6b354ce7e952c8",
+        "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+        "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+        "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+        "source_sha256": {
+          "test/batch2_native.c": "48f161014c9b83e511a514680a2a6d3fc5dcb4bde640288bcc73c35548f87bd0",
+          "test/batch2_activation.h": "a29f70d0d799e645db2d7c077f0d387698145adc908abeaf3e12495a69483a9d",
+          "src/engine/engine_forward_phases.h": "1344636015f665bf6f5796f99915f45b06ad15d653d37fb203f24dca7508c31b",
+          "cuda/kernels_gemv.cu": "9ec66121ee758117c0941e1ec483c1689ace634ab4b461f569ac8b1edd6b97d1",
+          "cuda/kernels_inkling.cu": "ed05694bcb3f6a7060038843af5e51b93a1715abf7750710baa1fb37219a1e7c",
+          "tools/nvml_batch_monitor.py": "1307e43381e1b7e6dc1cc7c0f2bace24dd925a56f655b8c292118dbb77e6637b",
+          "tools/run_mma_throughput.py": "f5de0403e7ce3e64d0a25a23bdac84a365863dfd8bef3f1a01cc7f19a69fbfa2",
+          "tools/qualify_mma_throughput.py": "46f5f9369d8e3053dda00f57ac7011a4abe1e5943268b253ba867241623fdd3d",
+          "test/batch2_token_clock.h": "6b1ac2a307a0de78a7209d09605ba40fc26daaeb7fb457edfb02fc41f0fb3b7b",
+          "tools/request_latency.py": "90927e1ce4d2f5e18138c7ea05d1d8de64fd4f7f231377017b83ef0e0724b311",
+          "test/moe_grouped.h": "d24a61141309433c6480ee55ebdd1d825465a3ea94ae715055d8d0f1a333c08d",
+          "test/cohort_graph.h": "d67fb466573820fdd366ef61b34c84d687ef6e92a14d28cf4c7727b64913b44b",
+          "test/batch_spec_attention.h": "d336a99aadf9ce5b3d0413ffb5f283a080720fcfb5ac3ae60470dd4ade57e4a0",
+          "test/batch2_tasks.h": "bfaac4de52e4fbd29c078de77e0fc79dc08c8ada7f0c5c3d5dd0c9ffd9acc52c",
+          "test/batch_spec.h": "1b365ad35c1792342c4413dd65e3cb6bb716ab296fcbf145f3e85a4bfc88d5b6",
+          "test/batch_spec_policy.h": "979adc49796c64d3de2a4c5ffc1cc523e087c3a48dfc646df422d988f9defdc3",
+          "test/batch_mtp_state.h": "5221a2697687403351e17b50e8769f8dad19821ae5bdcf44390bcb232e7a5061",
+          "tools/qualify_batch_spec_timing.py": "426a54c77a096465049ad4d25b05d272f0824d2d794032e38bafd04043c6ecc1"
+        },
+        "predeclared": {
+          "representative_cases": "four frozen long-output tasks",
+          "max_timing_cv": 0.03,
+          "median_gain_min_exclusive": 0,
+          "bootstrap_samples": 10000,
+          "repetitions_per_pair": 6,
+          "campaigns": 2,
+          "control": "Identical learned eager speculation with per-row attention",
+          "candidate": "Same target and LM head captured; draft/verify/publication eager",
+          "tokens": "Identical complete capped natural outputs; correctness instrumentation included",
+          "queue": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "gate_scope": "Incremental repeatable gain, not the original overall >10% gate",
+          "warmup_rounds": 2
+        },
+        "queue_width": 2,
+        "moe_comparison": false,
+        "frozen_binary_sha256": "f791d6076913c3d621adda5760cfb275e1212858ffcd5a182fedddca569628f4",
+        "frozen_prediction_sha256": {
+          "0": "3deea0b3a66f70e41075ffb2908dd39e57cae1540930988a6fb0b9ef0b25bf8a",
+          "1": "45566ef39bf736a0ebfaec8a1eddeffd57e7b48be16db62fbf9565f39892b570",
+          "2": "1a385abc2c071cb9ca647db1186721be49844af1e8d512f6059f3521ca84fdcf",
+          "3": "858fe88239e7194a0794ddfa60a2282eb7cb1dc2818ccff3bb1e06b49f6f2cc3"
+        },
+        "graph_comparison": false,
+        "speculation": true,
+        "row_attention": true,
+        "speculative_graphs": true,
+        "prompt_sha256": {
+          "json": "dd04e0d619dced56637c3f83a2d3ea40f36f87732693c135b784c82eb0494dc6",
+          "copy": "d03d39e0c6f4895a05ba6130d4b79a09e6768e767ed3f24b1ed70c1ce4089045",
+          "code": "0487857b939d7598d3a5318812a7fdd0dfc24e0efadd9dc2afc7fce89248ff6a",
+          "extraction": "7650401fbc0fb27e4146dcc74a2c3c1d7f8e44c9708e5912a5c31fc9affd6d02"
+        },
+        "long_output": true,
+        "mtp_sha256": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2"
+      },
+      "campaigns": [
+        {
+          "run_report": {
+            "exit_code": 0,
+            "seconds": 1251.1761423989665,
+            "owner_pid": 3906105,
+            "resident_pids": [],
+            "owner_samples_observed": true,
+            "foreign_activity": [],
+            "max_poll_gap_seconds": 0.11378557397983968,
+            "monitor_errors": [],
+            "process_snapshot_unchanged": true,
+            "raw_sha256": "a950e9920f5bf69838e20e1bb922cc13b95a25e5ad9e8603e5270aa81cc6b441",
+            "monitor_valid": true
+          },
+          "metrics": {
+            "scope": "Natural B2 eager/graph speculative target-head timing; no HTTP",
+            "promotion_ready": false,
+            "long_output": true,
+            "row_attention": true,
+            "speculative_graphs": true,
+            "stable": true,
+            "queue_tokens_s": {
+              "median": 351.31987425660134,
+              "min": 350.7543081473241,
+              "max": 351.49119591352047
+            },
+            "control_tokens_s": {
+              "median": 350.45642065178254,
+              "min": 350.3628290327973,
+              "max": 350.6453443908169
+            },
+            "queue_gain": {
+              "median": 0.0023602021466800904,
+              "min": 0.00031075204120134536,
+              "max": 0.002877690738496863
+            },
+            "gain_bootstrap_95ci": [
+              0.0010990249468079138,
+              0.002794006109802849
+            ],
+            "learned_offered": 45780,
+            "learned_accepted": 44874,
+            "acceptance_rate": 0.9802096985583224,
+            "performance_gate_passed": true,
+            "limits": [
+              "Correctness instrumentation included",
+              "Long natural outputs",
+              "Draft/verification/publication remain eager; no serving"
+            ],
+            "pooled_inter_token_gaps": {
+              "eager": {
+                "count": 90642,
+                "p50_ms": 6.584584,
+                "p95_ms": 11.138023,
+                "p99_ms": 11.321265,
+                "burst_fraction_below_0_1_ms": 0.4949361223273979
+              },
+              "graph": {
+                "count": 90642,
+                "p50_ms": 6.572807,
+                "p95_ms": 11.112374,
+                "p99_ms": 11.291359,
+                "burst_fraction_below_0_1_ms": 0.4949361223273979
+              }
+            },
+            "panel_median_gains": [
+              0.0022125037752572796,
+              0.0026073782371
+            ],
+            "median_request_p95_ms": {
+              "eager": 11.13847,
+              "graph": 11.117242999999998
+            }
+          },
+          "resource": {
+            "peak_gpu_gib": 18.9088134765625,
+            "max_temperature_c": 85,
+            "busy_sample_mean_board_w": 266.8155933306222,
+            "busy_sm_clock_mhz_range": [
+              1995,
+              2310
+            ]
+          },
+          "telemetry_sha256": "2145de4df88ee2d1f1f5c723c42bfabffd53ad2233cdaccac18f9c33e3fa17ee",
+          "graph_captures_including_warmup": 4,
+          "graph_launches_including_warmup": 36072
+        },
+        {
+          "run_report": {
+            "exit_code": 0,
+            "seconds": 1250.7937939999392,
+            "owner_pid": 4027159,
+            "resident_pids": [],
+            "owner_samples_observed": true,
+            "foreign_activity": [],
+            "max_poll_gap_seconds": 0.12124572694301605,
+            "monitor_errors": [],
+            "process_snapshot_unchanged": true,
+            "raw_sha256": "789be374d68262583c52acc0c3ca378ce360ccbd0b50a853901f389951209879",
+            "monitor_valid": true
+          },
+          "metrics": {
+            "scope": "Natural B2 eager/graph speculative target-head timing; no HTTP",
+            "promotion_ready": false,
+            "long_output": true,
+            "row_attention": true,
+            "speculative_graphs": true,
+            "stable": true,
+            "queue_tokens_s": {
+              "median": 351.3665368667805,
+              "min": 351.2210004580402,
+              "max": 351.4811549486819
+            },
+            "control_tokens_s": {
+              "median": 350.47532179210907,
+              "min": 350.41303701931076,
+              "max": 350.56166370991696
+            },
+            "queue_gain": {
+              "median": 0.002607355394279809,
+              "min": 0.0018808010583519774,
+              "max": 0.002781656550036926
+            },
+            "gain_bootstrap_95ci": [
+              0.0020981624126575893,
+              0.002740918004370818
+            ],
+            "learned_offered": 45780,
+            "learned_accepted": 44874,
+            "acceptance_rate": 0.9802096985583224,
+            "performance_gate_passed": true,
+            "limits": [
+              "Correctness instrumentation included",
+              "Long natural outputs",
+              "Draft/verification/publication remain eager; no serving"
+            ],
+            "pooled_inter_token_gaps": {
+              "eager": {
+                "count": 90642,
+                "p50_ms": 6.582782,
+                "p95_ms": 11.139878,
+                "p99_ms": 11.322562,
+                "burst_fraction_below_0_1_ms": 0.4949361223273979
+              },
+              "graph": {
+                "count": 90642,
+                "p50_ms": 6.569832,
+                "p95_ms": 11.113217,
+                "p99_ms": 11.303402,
+                "burst_fraction_below_0_1_ms": 0.4949361223273979
+              }
+            },
+            "panel_median_gains": [
+              0.002668586480917834,
+              0.0025409852320990023
+            ],
+            "median_request_p95_ms": {
+              "eager": 11.137554,
+              "graph": 11.111877499999999
+            }
+          },
+          "resource": {
+            "peak_gpu_gib": 18.9088134765625,
+            "max_temperature_c": 85,
+            "busy_sample_mean_board_w": 266.31740325203253,
+            "busy_sm_clock_mhz_range": [
+              1995,
+              2332
+            ]
+          },
+          "telemetry_sha256": "56c155878ee6f2a1888217f49577fdc598ca238413ed6fbd168854784873f66b",
+          "graph_captures_including_warmup": 4,
+          "graph_launches_including_warmup": 36072
+        }
+      ]
+    }
+  },
+  "post_run_integrity": {
+    "long-correctness-01": {
+      "test/batch2_native.c": true,
+      "test/batch2_activation.h": true,
+      "test/batch2_state.h": true,
+      "test/moe_grouped.h": true,
+      "test/batch_spec.h": true,
+      "test/batch2_tasks.h": true,
+      "test/batch_spec_policy.h": true,
+      "src/engine/engine_forward_phases.h": true,
+      "cuda/kernels_dspark.cu": true,
+      "cuda/kernels_gemv.cu": true,
+      "cuda/kernels_inkling.cu": true,
+      "tools/run_batch_spec.py": true,
+      "tools/qualify_batch_spec.py": true,
+      "test/cohort_graph.h": true,
+      "test/batch_spec_attention.h": true,
+      "test/batch_mtp_state.h": true,
+      "binary": true
+    },
+    "long-timing-01": {
+      "test/batch2_native.c": true,
+      "test/batch2_activation.h": true,
+      "src/engine/engine_forward_phases.h": true,
+      "cuda/kernels_gemv.cu": true,
+      "cuda/kernels_inkling.cu": true,
+      "tools/nvml_batch_monitor.py": true,
+      "tools/run_mma_throughput.py": true,
+      "tools/qualify_mma_throughput.py": true,
+      "test/batch2_token_clock.h": true,
+      "tools/request_latency.py": true,
+      "test/moe_grouped.h": true,
+      "test/cohort_graph.h": true,
+      "test/batch_spec_attention.h": true,
+      "test/batch2_tasks.h": true,
+      "test/batch_spec.h": true,
+      "test/batch_spec_policy.h": true,
+      "test/batch_mtp_state.h": true,
+      "tools/qualify_batch_spec_timing.py": true,
+      "binary": true
+    },
+    "short-correctness-01": {
+      "test/batch2_native.c": true,
+      "test/batch2_activation.h": true,
+      "test/batch2_state.h": true,
+      "test/moe_grouped.h": true,
+      "test/batch_spec.h": true,
+      "test/batch2_tasks.h": true,
+      "test/batch_spec_policy.h": true,
+      "src/engine/engine_forward_phases.h": true,
+      "cuda/kernels_dspark.cu": true,
+      "cuda/kernels_gemv.cu": true,
+      "cuda/kernels_inkling.cu": true,
+      "tools/run_batch_spec.py": true,
+      "tools/qualify_batch_spec.py": true,
+      "test/cohort_graph.h": true,
+      "test/batch_spec_attention.h": true,
+      "test/batch_mtp_state.h": true,
+      "binary": true
+    },
+    "short-timing-01": {
+      "test/batch2_native.c": true,
+      "test/batch2_activation.h": true,
+      "src/engine/engine_forward_phases.h": true,
+      "cuda/kernels_gemv.cu": true,
+      "cuda/kernels_inkling.cu": true,
+      "tools/nvml_batch_monitor.py": true,
+      "tools/run_mma_throughput.py": true,
+      "tools/qualify_mma_throughput.py": true,
+      "test/batch2_token_clock.h": true,
+      "tools/request_latency.py": true,
+      "test/moe_grouped.h": true,
+      "test/cohort_graph.h": true,
+      "test/batch_spec_attention.h": true,
+      "test/batch_spec.h": true,
+      "test/batch_spec_policy.h": true,
+      "test/batch_mtp_state.h": true,
+      "tools/qualify_batch_spec_timing.py": true,
+      "binary": true
+    },
+    "frozen_baselines": {
+      "frozen-short": "f2ef41b6004f9b56e84465b5d2c747d6f1cdfe070e8f64e37f3c314d27b6fbad",
+      "frozen-long": "a481cd3b438b36dc68c693abbf4bd36c17463d47b604e3290b20452db07b72a8"
+    }
+  },
+  "service_restoration": {
+    "verified_at": "2026-12-05T13:09:23.865709+00:00",
+    "controller": "hsctl",
+    "node": "rtx-85b4",
+    "service": "ds41-1017-rig",
+    "stop_job": "hs-job-service-stop-9d45533d",
+    "start_job": "hs-job-service-start-28542ba7",
+    "health_status": 200,
+    "active_state": "active",
+    "sub_state": "running",
+    "n_restarts": 0,
+    "gateway_changed": false,
+    "direct_systemd_mutations": false,
+    "kernels_changed": false,
+    "power_clock_changed": false
+  },
+  "archive_sha256": "ceb16d52def4cacbb2c9e1a0983c06446dabfa872e06ab6d2cc5610c15ebeea6",
+  "combined_qualification": {
+    "correctness_passed": true,
+    "short_timing_passed": true,
+    "long_timing_passed": true,
+    "promotion_ready": false,
+    "remaining": [
+      "Interactive scheduling/tail-latency policy",
+      "Reserved-context occupancy",
+      "Sampled decoding",
+      "B4",
+      "Draft/verifier graphs",
+      "Public provider and HTTP integration"
+    ]
+  }
+}

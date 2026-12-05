@@ -1408,6 +1408,8 @@
     "tools/qualify_batch_spec_timing.py",
     "test/batch_spec_timing.py",
     "docs/validation/batch-speculative-frontier-2026-12-04.md",
+    "docs/validation/batch-speculative-graphs-2026-12-05.json",
+    "docs/validation/batch-speculative-graphs-2026-12-05.md",
     "docs/validation/batch-speculative-frontier-2026-12-04.json",
     "docs/validation/batch-speculative-timing-2026-12-05.md",
     "docs/validation/batch-speculative-timing-2026-12-05.json",
