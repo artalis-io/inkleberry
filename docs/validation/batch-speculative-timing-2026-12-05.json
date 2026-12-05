@@ -1,0 +1,3069 @@
+{
+  "source_revision": "908c20d7e9031a0ae9bfe698b8da3d78dec77058",
+  "promotion_ready": false,
+  "manifest": {
+    "binary_sha256": "64ee1c31b6840f9db262d61d4c93ec106146f9106324d5efc9f867afd0423f79",
+    "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+    "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+    "source_sha256": {
+      "test/batch2_native.c": "0e33f8e216abbae2db08e072a5aef3703b65150f8f4756b324a8c46ed79eca89",
+      "test/batch2_activation.h": "a29f70d0d799e645db2d7c077f0d387698145adc908abeaf3e12495a69483a9d",
+      "src/engine/engine_forward_phases.h": "1344636015f665bf6f5796f99915f45b06ad15d653d37fb203f24dca7508c31b",
+      "cuda/kernels_gemv.cu": "9ec66121ee758117c0941e1ec483c1689ace634ab4b461f569ac8b1edd6b97d1",
+      "cuda/kernels_inkling.cu": "ed05694bcb3f6a7060038843af5e51b93a1715abf7750710baa1fb37219a1e7c",
+      "tools/nvml_batch_monitor.py": "1307e43381e1b7e6dc1cc7c0f2bace24dd925a56f655b8c292118dbb77e6637b",
+      "tools/run_mma_throughput.py": "e2b78ed71f04757c31854c98574a65f3eedd7d58739809b560c9d1d714f2d53d",
+      "tools/qualify_mma_throughput.py": "46f5f9369d8e3053dda00f57ac7011a4abe1e5943268b253ba867241623fdd3d",
+      "test/batch2_token_clock.h": "6b1ac2a307a0de78a7209d09605ba40fc26daaeb7fb457edfb02fc41f0fb3b7b",
+      "tools/request_latency.py": "90927e1ce4d2f5e18138c7ea05d1d8de64fd4f7f231377017b83ef0e0724b311",
+      "test/moe_grouped.h": "d24a61141309433c6480ee55ebdd1d825465a3ea94ae715055d8d0f1a333c08d",
+      "test/batch_spec.h": "a14ef35b447cdd8e7e134fb84a2d348d62145666f3d95eb7002bdd15e4cb2a8b",
+      "test/batch_spec_policy.h": "979adc49796c64d3de2a4c5ffc1cc523e087c3a48dfc646df422d988f9defdc3",
+      "test/batch_mtp_state.h": "5221a2697687403351e17b50e8769f8dad19821ae5bdcf44390bcb232e7a5061",
+      "tools/qualify_batch_spec_timing.py": "3edd570d8782919116d90cfe0753cbc9baa7b2bd768fd8bf3c0fb346e03acb9d"
+    },
+    "predeclared": {
+      "representative_cases": "whole eight-request queue",
+      "max_timing_cv": 0.03,
+      "median_gain_min_exclusive": 0,
+      "bootstrap_samples": 10000,
+      "repetitions_per_pair": 6,
+      "campaigns": 2,
+      "control": "Grouped greedy AR, draft computation/commit disabled",
+      "candidate": "One learned DSpark proposal per lane, greedy temporal verification",
+      "tokens": "Identical complete capped natural outputs; correctness instrumentation included",
+      "queue": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        0
+      ],
+      "gate_scope": "Incremental repeatable gain, not the original overall >10% gate"
+    },
+    "queue_width": 2,
+    "moe_comparison": false,
+    "frozen_binary_sha256": "7c5405de646e374a04ab4e5e527f97109cc9bf849e59dd9cada4ee4b215ea0a1",
+    "frozen_prediction_sha256": [
+      "873aa35eaf1fc59883e16757191ed6318c0d824f289bdea9fa72456ada84595a",
+      "cc415a1df5d0cd7ebb7ce5c9267ba023ea1c7f5d6c5c28ec409075f747255f61",
+      "ddce4b0bf8602304466a5e890af6ec28eb5204510b8c5661f822f42e1edc508e",
+      "9acf2498913827fe494e2c92551a1ad029d32d33743212f5aab4cc1dafef51fd",
+      "699dfb14a90d1c96cc99f210745319688489fcff800e80eed8f490423409affd",
+      "f4d84f99ce66616844c2ebdb2b92034bfa4b427b772a09a913c9b7791b1f682b",
+      "19fe650f0af426c32a8d39c1e5403808e90400c348d5f29c793e459fcceccbd9",
+      "873aa35eaf1fc59883e16757191ed6318c0d824f289bdea9fa72456ada84595a"
+    ],
+    "graph_comparison": false,
+    "speculation": true,
+    "mtp_sha256": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2"
+  },
+  "post_run_integrity": {
+    "test/batch2_native.c": true,
+    "test/batch2_activation.h": true,
+    "src/engine/engine_forward_phases.h": true,
+    "cuda/kernels_gemv.cu": true,
+    "cuda/kernels_inkling.cu": true,
+    "tools/nvml_batch_monitor.py": true,
+    "tools/run_mma_throughput.py": true,
+    "tools/qualify_mma_throughput.py": true,
+    "test/batch2_token_clock.h": true,
+    "tools/request_latency.py": true,
+    "test/moe_grouped.h": true,
+    "test/batch_spec.h": true,
+    "test/batch_spec_policy.h": true,
+    "test/batch_mtp_state.h": true,
+    "tools/qualify_batch_spec_timing.py": true,
+    "binary": true
+  },
+  "campaigns": [
+    {
+      "run_report": {
+        "exit_code": 0,
+        "seconds": 83.21487789298408,
+        "owner_pid": 2973471,
+        "resident_pids": [],
+        "owner_samples_observed": true,
+        "foreign_activity": [],
+        "max_poll_gap_seconds": 0.16200277104508132,
+        "monitor_errors": [],
+        "process_snapshot_unchanged": true,
+        "raw_sha256": "4b7aeca93031818fd2d5897026f9a886d1c24924f6cad48ccb3dd125e21e062e",
+        "monitor_valid": true
+      },
+      "assessment": {
+        "scope": "Natural B2 eager native qualification-client timing; no graphs or HTTP",
+        "promotion_ready": false,
+        "stable": true,
+        "queue_tokens_s": {
+          "median": 364.4548395334993,
+          "min": 364.33045769320904,
+          "max": 364.55932935077993
+        },
+        "control_tokens_s": {
+          "median": 288.180357352844,
+          "min": 287.96665124311374,
+          "max": 288.33859557628494
+        },
+        "queue_gain": {
+          "median": 0.264694180621163,
+          "min": 0.26421938208464635,
+          "max": 0.2651828123862361
+        },
+        "gain_bootstrap_95ci": [
+          0.26428196167116,
+          0.26509732087670745
+        ],
+        "per_request_latency": [
+          {
+            "request": 0,
+            "repetition": 1,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 39.137423,
+              "p50_ms": 8.086783,
+              "p95_ms": 9.155555,
+              "p99_ms": 39.137423,
+              "steady_p50_ms": 8.086783,
+              "steady_p95_ms": 9.155555,
+              "steady_p99_ms": 9.167684,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.131468,
+              "p50_ms": 5.626825,
+              "p95_ms": 9.0081,
+              "p99_ms": 9.212022,
+              "steady_p50_ms": 5.613535,
+              "steady_p95_ms": 8.930051,
+              "steady_p99_ms": 9.212022,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 40.624755,
+              "p50_ms": 8.350666,
+              "p95_ms": 9.110386,
+              "p99_ms": 40.624755,
+              "steady_p50_ms": 8.32747,
+              "steady_p95_ms": 9.102414,
+              "steady_p99_ms": 9.290872,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.352506,
+              "p50_ms": 8.350666,
+              "p95_ms": 9.110396,
+              "p99_ms": 9.352506,
+              "steady_p50_ms": 8.32747,
+              "steady_p95_ms": 9.102444,
+              "steady_p99_ms": 9.290822,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.411744,
+              "p50_ms": 8.645666,
+              "p95_ms": 9.258652,
+              "p99_ms": 38.411744,
+              "steady_p50_ms": 8.617864,
+              "steady_p95_ms": 9.225031,
+              "steady_p99_ms": 9.310271,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.419729,
+              "p50_ms": 8.645656,
+              "p95_ms": 9.258582,
+              "p99_ms": 9.419729,
+              "steady_p50_ms": 8.617914,
+              "steady_p95_ms": 9.225031,
+              "steady_p99_ms": 9.310311,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.680174,
+              "p50_ms": 5.948546,
+              "p95_ms": 9.412758,
+              "p99_ms": 38.680174,
+              "steady_p50_ms": 5.935507,
+              "steady_p95_ms": 9.394139,
+              "steady_p99_ms": 9.517769,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 1,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 9.696752,
+              "p50_ms": 8.724307,
+              "p95_ms": 9.478218,
+              "p99_ms": 9.696752,
+              "steady_p50_ms": 8.724307,
+              "steady_p95_ms": 9.478218,
+              "steady_p99_ms": 9.517789,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 0,
+            "repetition": 2,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 39.143502,
+              "p50_ms": 8.102927,
+              "p95_ms": 9.169746,
+              "p99_ms": 39.143502,
+              "steady_p50_ms": 8.102927,
+              "steady_p95_ms": 9.169746,
+              "steady_p99_ms": 9.213013,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.125479,
+              "p50_ms": 5.635939,
+              "p95_ms": 9.020199,
+              "p99_ms": 9.227264,
+              "steady_p50_ms": 5.62417,
+              "steady_p95_ms": 8.938304,
+              "steady_p99_ms": 9.227264,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 40.632847,
+              "p50_ms": 8.352969,
+              "p95_ms": 9.124798,
+              "p99_ms": 40.632847,
+              "steady_p50_ms": 8.305317,
+              "steady_p95_ms": 9.120842,
+              "steady_p99_ms": 9.326727,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.347469,
+              "p50_ms": 8.352969,
+              "p95_ms": 9.124828,
+              "p99_ms": 9.347469,
+              "steady_p50_ms": 8.305296,
+              "steady_p95_ms": 9.120852,
+              "steady_p99_ms": 9.326677,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.476313,
+              "p50_ms": 8.662402,
+              "p95_ms": 9.249729,
+              "p99_ms": 38.476313,
+              "steady_p50_ms": 8.639647,
+              "steady_p95_ms": 9.213053,
+              "steady_p99_ms": 9.308759,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.463806,
+              "p50_ms": 8.662422,
+              "p95_ms": 9.24966,
+              "p99_ms": 9.463806,
+              "steady_p50_ms": 8.639697,
+              "steady_p95_ms": 9.213063,
+              "steady_p99_ms": 9.308809,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.656017,
+              "p50_ms": 5.934094,
+              "p95_ms": 9.395111,
+              "p99_ms": 38.656017,
+              "steady_p50_ms": 5.922687,
+              "steady_p95_ms": 9.373668,
+              "steady_p99_ms": 9.512651,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 2,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 9.679385,
+              "p50_ms": 8.69374,
+              "p95_ms": 9.468253,
+              "p99_ms": 9.679385,
+              "steady_p50_ms": 8.69374,
+              "steady_p95_ms": 9.468253,
+              "steady_p99_ms": 9.512661,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 0,
+            "repetition": 3,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 39.153417,
+              "p50_ms": 8.101295,
+              "p95_ms": 9.134954,
+              "p99_ms": 39.153417,
+              "steady_p50_ms": 8.101295,
+              "steady_p95_ms": 9.134954,
+              "steady_p99_ms": 9.187444,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.137718,
+              "p50_ms": 5.638793,
+              "p95_ms": 8.990723,
+              "p99_ms": 9.191901,
+              "steady_p50_ms": 5.609319,
+              "steady_p95_ms": 8.957883,
+              "steady_p99_ms": 9.191901,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 40.614278,
+              "p50_ms": 8.360911,
+              "p95_ms": 9.118749,
+              "p99_ms": 40.614278,
+              "steady_p50_ms": 8.345108,
+              "steady_p95_ms": 9.108263,
+              "steady_p99_ms": 9.313517,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.331674,
+              "p50_ms": 8.360871,
+              "p95_ms": 9.118769,
+              "p99_ms": 9.331674,
+              "steady_p50_ms": 8.345077,
+              "steady_p95_ms": 9.108263,
+              "steady_p99_ms": 9.313466,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.453718,
+              "p50_ms": 8.662232,
+              "p95_ms": 9.248657,
+              "p99_ms": 38.453718,
+              "steady_p50_ms": 8.633928,
+              "steady_p95_ms": 9.216228,
+              "steady_p99_ms": 9.30925,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.437035,
+              "p50_ms": 8.662221,
+              "p95_ms": 9.248607,
+              "p99_ms": 9.437035,
+              "steady_p50_ms": 8.633978,
+              "steady_p95_ms": 9.216228,
+              "steady_p99_ms": 9.30929,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.663949,
+              "p50_ms": 5.941316,
+              "p95_ms": 9.396874,
+              "p99_ms": 38.663949,
+              "steady_p50_ms": 5.921876,
+              "steady_p95_ms": 9.390925,
+              "steady_p99_ms": 9.542726,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 3,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 9.685574,
+              "p50_ms": 8.707991,
+              "p95_ms": 9.478238,
+              "p99_ms": 9.685574,
+              "steady_p50_ms": 8.707991,
+              "steady_p95_ms": 9.478238,
+              "steady_p99_ms": 9.542727,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 0,
+            "repetition": 4,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 39.125294,
+              "p50_ms": 8.100013,
+              "p95_ms": 9.160883,
+              "p99_ms": 39.125294,
+              "steady_p50_ms": 8.100013,
+              "steady_p95_ms": 9.160883,
+              "steady_p99_ms": 9.193082,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.140692,
+              "p50_ms": 5.634987,
+              "p95_ms": 9.001701,
+              "p99_ms": 9.21793,
+              "steady_p50_ms": 5.600555,
+              "steady_p95_ms": 8.95591,
+              "steady_p99_ms": 9.21793,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 40.62219,
+              "p50_ms": 8.341261,
+              "p95_ms": 9.12558,
+              "p99_ms": 40.62219,
+              "steady_p50_ms": 8.301881,
+              "steady_p95_ms": 9.120121,
+              "steady_p99_ms": 9.301238,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.344204,
+              "p50_ms": 8.341231,
+              "p95_ms": 9.1256,
+              "p99_ms": 9.344204,
+              "steady_p50_ms": 8.301911,
+              "steady_p95_ms": 9.120122,
+              "steady_p99_ms": 9.301188,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.399876,
+              "p50_ms": 8.662092,
+              "p95_ms": 9.226924,
+              "p99_ms": 38.399876,
+              "steady_p50_ms": 8.6608,
+              "steady_p95_ms": 9.220334,
+              "steady_p99_ms": 9.302279,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.421411,
+              "p50_ms": 8.662102,
+              "p95_ms": 9.226854,
+              "p99_ms": 9.421411,
+              "steady_p50_ms": 8.66085,
+              "steady_p95_ms": 9.220344,
+              "steady_p99_ms": 9.302269,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.673864,
+              "p50_ms": 5.929607,
+              "p95_ms": 9.409433,
+              "p99_ms": 38.673864,
+              "steady_p50_ms": 5.923127,
+              "steady_p95_ms": 9.380709,
+              "steady_p99_ms": 9.51194,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 4,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 9.693928,
+              "p50_ms": 8.690965,
+              "p95_ms": 9.462274,
+              "p99_ms": 9.693928,
+              "steady_p50_ms": 8.690965,
+              "steady_p95_ms": 9.462274,
+              "steady_p99_ms": 9.51184,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 0,
+            "repetition": 5,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 39.155971,
+              "p50_ms": 8.088225,
+              "p95_ms": 9.140042,
+              "p99_ms": 39.155971,
+              "steady_p50_ms": 8.088225,
+              "steady_p95_ms": 9.140042,
+              "steady_p99_ms": 9.189306,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.136556,
+              "p50_ms": 5.633145,
+              "p95_ms": 8.996923,
+              "p99_ms": 9.196408,
+              "steady_p50_ms": 5.616268,
+              "steady_p95_ms": 8.935078,
+              "steady_p99_ms": 9.196408,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 40.630323,
+              "p50_ms": 8.345247,
+              "p95_ms": 9.101703,
+              "p99_ms": 40.630323,
+              "steady_p50_ms": 8.329343,
+              "steady_p95_ms": 9.098598,
+              "steady_p99_ms": 9.310852,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.349962,
+              "p50_ms": 8.345247,
+              "p95_ms": 9.101703,
+              "p99_ms": 9.349962,
+              "steady_p50_ms": 8.329303,
+              "steady_p95_ms": 9.098628,
+              "steady_p99_ms": 9.310802,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.464134,
+              "p50_ms": 8.658826,
+              "p95_ms": 9.277592,
+              "p99_ms": 38.464134,
+              "steady_p50_ms": 8.623112,
+              "steady_p95_ms": 9.20456,
+              "steady_p99_ms": 9.321579,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.454722,
+              "p50_ms": 8.658846,
+              "p95_ms": 9.277532,
+              "p99_ms": 9.454722,
+              "steady_p50_ms": 8.623162,
+              "steady_p95_ms": 9.20455,
+              "steady_p99_ms": 9.321629,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.665222,
+              "p50_ms": 5.941896,
+              "p95_ms": 9.393369,
+              "p99_ms": 38.665222,
+              "steady_p50_ms": 5.930799,
+              "steady_p95_ms": 9.391316,
+              "steady_p99_ms": 9.534484,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 5,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 9.684393,
+              "p50_ms": 8.71316,
+              "p95_ms": 9.489285,
+              "p99_ms": 9.684393,
+              "steady_p50_ms": 8.71316,
+              "steady_p95_ms": 9.489285,
+              "steady_p99_ms": 9.534494,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 0,
+            "repetition": 6,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 39.161329,
+              "p50_ms": 8.096928,
+              "p95_ms": 9.168165,
+              "p99_ms": 39.161329,
+              "steady_p50_ms": 8.096928,
+              "steady_p95_ms": 9.168165,
+              "steady_p99_ms": 9.224982,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.131929,
+              "p50_ms": 5.639815,
+              "p95_ms": 9.031245,
+              "p99_ms": 9.228597,
+              "steady_p50_ms": 5.61045,
+              "steady_p95_ms": 8.946806,
+              "steady_p99_ms": 9.228597,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 40.640689,
+              "p50_ms": 8.369094,
+              "p95_ms": 9.130938,
+              "p99_ms": 40.640689,
+              "steady_p50_ms": 8.318917,
+              "steady_p95_ms": 9.116906,
+              "steady_p99_ms": 9.320117,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.350723,
+              "p50_ms": 8.369083,
+              "p95_ms": 9.130928,
+              "p99_ms": 9.350723,
+              "steady_p50_ms": 8.318877,
+              "steady_p95_ms": 9.116946,
+              "steady_p99_ms": 9.320067,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.429461,
+              "p50_ms": 8.652136,
+              "p95_ms": 9.244732,
+              "p99_ms": 38.429461,
+              "steady_p50_ms": 8.64169,
+              "steady_p95_ms": 9.205972,
+              "steady_p99_ms": 9.287697,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.432728,
+              "p50_ms": 8.652146,
+              "p95_ms": 9.244662,
+              "p99_ms": 9.432728,
+              "steady_p50_ms": 8.641741,
+              "steady_p95_ms": 9.205982,
+              "steady_p99_ms": 9.287747,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.669628,
+              "p50_ms": 5.939432,
+              "p95_ms": 9.40763,
+              "p99_ms": 38.669628,
+              "steady_p50_ms": 5.925882,
+              "steady_p95_ms": 9.372586,
+              "steady_p99_ms": 9.519912,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 6,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 9.681238,
+              "p50_ms": 8.703134,
+              "p95_ms": 9.44635,
+              "p99_ms": 9.681238,
+              "steady_p50_ms": 8.703134,
+              "steady_p95_ms": 9.44635,
+              "steady_p99_ms": 9.519922,
+              "tail_estimate_only": true
+            }
+          }
+        ],
+        "control_per_request_latency": [
+          {
+            "request": 0,
+            "repetition": 1,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 37.167874,
+              "p50_ms": 6.431024,
+              "p95_ms": 6.786927,
+              "p99_ms": 37.167874,
+              "steady_p50_ms": 6.431024,
+              "steady_p95_ms": 6.786927,
+              "steady_p99_ms": 6.808931,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.13599,
+              "p50_ms": 4.282151,
+              "p95_ms": 6.774738,
+              "p99_ms": 7.13599,
+              "steady_p50_ms": 4.282111,
+              "steady_p95_ms": 6.736881,
+              "steady_p99_ms": 6.863965,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.442952,
+              "p50_ms": 6.634324,
+              "p95_ms": 6.771043,
+              "p99_ms": 38.442952,
+              "steady_p50_ms": 6.627604,
+              "steady_p95_ms": 6.769311,
+              "steady_p99_ms": 6.784704,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.169472,
+              "p50_ms": 6.634304,
+              "p95_ms": 6.772465,
+              "p99_ms": 7.169472,
+              "steady_p50_ms": 6.627594,
+              "steady_p95_ms": 6.771053,
+              "steady_p99_ms": 6.784714,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.255501,
+              "p50_ms": 6.661676,
+              "p95_ms": 6.802291,
+              "p99_ms": 36.255501,
+              "steady_p50_ms": 6.661355,
+              "steady_p95_ms": 6.79521,
+              "steady_p99_ms": 6.81532,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.256865,
+              "p50_ms": 6.66409,
+              "p95_ms": 6.802301,
+              "p99_ms": 7.256865,
+              "steady_p50_ms": 6.661666,
+              "steady_p95_ms": 6.79521,
+              "steady_p99_ms": 6.81531,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.603482,
+              "p50_ms": 4.664455,
+              "p95_ms": 6.974464,
+              "p99_ms": 36.603482,
+              "steady_p50_ms": 4.664365,
+              "steady_p95_ms": 6.936446,
+              "steady_p99_ms": 7.033654,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 1,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 7.628973,
+              "p50_ms": 6.841039,
+              "p95_ms": 7.009226,
+              "p99_ms": 7.628973,
+              "steady_p50_ms": 6.841039,
+              "steady_p95_ms": 7.009226,
+              "steady_p99_ms": 7.033653,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 0,
+            "repetition": 2,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 37.157268,
+              "p50_ms": 6.428249,
+              "p95_ms": 6.784604,
+              "p99_ms": 37.157268,
+              "steady_p50_ms": 6.428249,
+              "steady_p95_ms": 6.784604,
+              "steady_p99_ms": 6.793067,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.129731,
+              "p50_ms": 4.287419,
+              "p95_ms": 6.769751,
+              "p99_ms": 7.129731,
+              "steady_p50_ms": 4.286518,
+              "steady_p95_ms": 6.71039,
+              "steady_p99_ms": 6.848251,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.414408,
+              "p50_ms": 6.637609,
+              "p95_ms": 6.758954,
+              "p99_ms": 38.414408,
+              "steady_p50_ms": 6.63219,
+              "steady_p95_ms": 6.757602,
+              "steady_p99_ms": 6.770512,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.135029,
+              "p50_ms": 6.637629,
+              "p95_ms": 6.759025,
+              "p99_ms": 7.135029,
+              "steady_p50_ms": 6.6322,
+              "steady_p95_ms": 6.758944,
+              "steady_p99_ms": 6.787678,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.250763,
+              "p50_ms": 6.653934,
+              "p95_ms": 6.78255,
+              "p99_ms": 36.250763,
+              "steady_p50_ms": 6.649447,
+              "steady_p95_ms": 6.781288,
+              "steady_p99_ms": 6.814009,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.251987,
+              "p50_ms": 6.653924,
+              "p95_ms": 6.78248,
+              "p99_ms": 7.251987,
+              "steady_p50_ms": 6.649437,
+              "steady_p95_ms": 6.781288,
+              "steady_p99_ms": 6.814009,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.574207,
+              "p50_ms": 4.661671,
+              "p95_ms": 6.956095,
+              "p99_ms": 36.574207,
+              "steady_p50_ms": 4.660459,
+              "steady_p95_ms": 6.917206,
+              "steady_p99_ms": 7.01121,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 2,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 7.612949,
+              "p50_ms": 6.820127,
+              "p95_ms": 7.002827,
+              "p99_ms": 7.612949,
+              "steady_p50_ms": 6.820127,
+              "steady_p95_ms": 7.002827,
+              "steady_p99_ms": 7.01134,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 0,
+            "repetition": 3,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 37.194354,
+              "p50_ms": 6.42869,
+              "p95_ms": 6.783662,
+              "p99_ms": 37.194354,
+              "steady_p50_ms": 6.42869,
+              "steady_p95_ms": 6.783662,
+              "steady_p99_ms": 6.794829,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.14276,
+              "p50_ms": 4.282141,
+              "p95_ms": 6.760877,
+              "p99_ms": 7.14276,
+              "steady_p50_ms": 4.282081,
+              "steady_p95_ms": 6.732003,
+              "steady_p99_ms": 6.849864,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.42827,
+              "p50_ms": 6.63204,
+              "p95_ms": 6.758253,
+              "p99_ms": 38.42827,
+              "steady_p50_ms": 6.6255,
+              "steady_p95_ms": 6.754327,
+              "steady_p99_ms": 6.76891,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.152376,
+              "p50_ms": 6.632101,
+              "p95_ms": 6.758243,
+              "p99_ms": 7.152376,
+              "steady_p50_ms": 6.62557,
+              "steady_p95_ms": 6.757462,
+              "steady_p99_ms": 6.76892,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.230041,
+              "p50_ms": 6.667715,
+              "p95_ms": 6.793457,
+              "p99_ms": 36.230041,
+              "steady_p50_ms": 6.66458,
+              "steady_p95_ms": 6.789981,
+              "steady_p99_ms": 6.816682,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.251176,
+              "p50_ms": 6.669437,
+              "p95_ms": 6.793458,
+              "p99_ms": 7.251176,
+              "steady_p50_ms": 6.667715,
+              "steady_p95_ms": 6.789991,
+              "steady_p99_ms": 6.816672,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.580077,
+              "p50_ms": 4.660189,
+              "p95_ms": 6.972571,
+              "p99_ms": 36.580077,
+              "steady_p50_ms": 4.659287,
+              "steady_p95_ms": 6.922353,
+              "steady_p99_ms": 7.013864,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 3,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 7.617846,
+              "p50_ms": 6.839087,
+              "p95_ms": 7.00505,
+              "p99_ms": 7.617846,
+              "steady_p50_ms": 6.839087,
+              "steady_p95_ms": 7.00505,
+              "steady_p99_ms": 7.013854,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 0,
+            "repetition": 4,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 37.167804,
+              "p50_ms": 6.412675,
+              "p95_ms": 6.771453,
+              "p99_ms": 37.167804,
+              "steady_p50_ms": 6.412675,
+              "steady_p95_ms": 6.771453,
+              "steady_p99_ms": 6.799126,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.151314,
+              "p50_ms": 4.290334,
+              "p95_ms": 6.750341,
+              "p99_ms": 7.151314,
+              "steady_p50_ms": 4.288521,
+              "steady_p95_ms": 6.717381,
+              "steady_p99_ms": 6.853829,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.398955,
+              "p50_ms": 6.634454,
+              "p95_ms": 6.76236,
+              "p99_ms": 38.398955,
+              "steady_p50_ms": 6.625931,
+              "steady_p95_ms": 6.761248,
+              "steady_p99_ms": 6.771203,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.125104,
+              "p50_ms": 6.634444,
+              "p95_ms": 6.765555,
+              "p99_ms": 7.125104,
+              "steady_p50_ms": 6.625951,
+              "steady_p95_ms": 6.76237,
+              "steady_p99_ms": 6.778965,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.241449,
+              "p50_ms": 6.652702,
+              "p95_ms": 6.785925,
+              "p99_ms": 36.241449,
+              "steady_p50_ms": 6.6515,
+              "steady_p95_ms": 6.77542,
+              "steady_p99_ms": 6.813628,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.249143,
+              "p50_ms": 6.652692,
+              "p95_ms": 6.785925,
+              "p99_ms": 7.249143,
+              "steady_p50_ms": 6.651501,
+              "steady_p95_ms": 6.77543,
+              "steady_p99_ms": 6.813638,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.583051,
+              "p50_ms": 4.660349,
+              "p95_ms": 6.942715,
+              "p99_ms": 36.583051,
+              "steady_p50_ms": 4.660118,
+              "steady_p95_ms": 6.915453,
+              "steady_p99_ms": 7.006923,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 4,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 7.603765,
+              "p50_ms": 6.811465,
+              "p95_ms": 6.985691,
+              "p99_ms": 7.603765,
+              "steady_p50_ms": 6.811465,
+              "steady_p95_ms": 6.985691,
+              "steady_p99_ms": 7.006933,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 0,
+            "repetition": 5,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 37.175096,
+              "p50_ms": 6.429922,
+              "p95_ms": 6.789491,
+              "p99_ms": 37.175096,
+              "steady_p50_ms": 6.429922,
+              "steady_p95_ms": 6.789491,
+              "steady_p99_ms": 6.794038,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.150152,
+              "p50_ms": 4.285466,
+              "p95_ms": 6.765625,
+              "p99_ms": 7.150152,
+              "steady_p50_ms": 4.284564,
+              "steady_p95_ms": 6.736039,
+              "steady_p99_ms": 6.848321,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.437323,
+              "p50_ms": 6.634945,
+              "p95_ms": 6.766726,
+              "p99_ms": 38.437323,
+              "steady_p50_ms": 6.634044,
+              "steady_p95_ms": 6.765715,
+              "steady_p99_ms": 6.78267,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.158424,
+              "p50_ms": 6.634925,
+              "p95_ms": 6.771333,
+              "p99_ms": 7.158424,
+              "steady_p50_ms": 6.634124,
+              "steady_p95_ms": 6.766716,
+              "steady_p99_ms": 6.78267,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.22877,
+              "p50_ms": 6.649067,
+              "p95_ms": 6.780948,
+              "p99_ms": 36.22877,
+              "steady_p50_ms": 6.647874,
+              "steady_p95_ms": 6.779976,
+              "steady_p99_ms": 6.819708,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.244787,
+              "p50_ms": 6.649057,
+              "p95_ms": 6.780928,
+              "p99_ms": 7.244787,
+              "steady_p50_ms": 6.647874,
+              "steady_p95_ms": 6.779986,
+              "steady_p99_ms": 6.819708,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.625786,
+              "p50_ms": 4.660599,
+              "p95_ms": 6.970477,
+              "p99_ms": 36.625786,
+              "steady_p50_ms": 4.660299,
+              "steady_p95_ms": 6.920911,
+              "steady_p99_ms": 7.006282,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 5,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 7.624847,
+              "p50_ms": 6.826006,
+              "p95_ms": 7.003999,
+              "p99_ms": 7.624847,
+              "steady_p50_ms": 6.826006,
+              "steady_p95_ms": 7.003999,
+              "steady_p99_ms": 7.006292,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 0,
+            "repetition": 6,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 37.139971,
+              "p50_ms": 6.425856,
+              "p95_ms": 6.797353,
+              "p99_ms": 37.139971,
+              "steady_p50_ms": 6.425856,
+              "steady_p95_ms": 6.797353,
+              "steady_p99_ms": 6.810222,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.13614,
+              "p50_ms": 4.289623,
+              "p95_ms": 6.777984,
+              "p99_ms": 7.13614,
+              "steady_p50_ms": 4.28787,
+              "steady_p95_ms": 6.722229,
+              "steady_p99_ms": 6.865046,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.408679,
+              "p50_ms": 6.638871,
+              "p95_ms": 6.770883,
+              "p99_ms": 38.408679,
+              "steady_p50_ms": 6.638471,
+              "steady_p95_ms": 6.767667,
+              "steady_p99_ms": 6.787909,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.133116,
+              "p50_ms": 6.638871,
+              "p95_ms": 6.778154,
+              "p99_ms": 7.133116,
+              "steady_p50_ms": 6.638461,
+              "steady_p95_ms": 6.770883,
+              "steady_p99_ms": 6.787899,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.227719,
+              "p50_ms": 6.655266,
+              "p95_ms": 6.789831,
+              "p99_ms": 36.227719,
+              "steady_p50_ms": 6.653984,
+              "steady_p95_ms": 6.779145,
+              "steady_p99_ms": 6.802291,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.249634,
+              "p50_ms": 6.655266,
+              "p95_ms": 6.789831,
+              "p99_ms": 7.249634,
+              "steady_p50_ms": 6.653974,
+              "steady_p95_ms": 6.779145,
+              "steady_p99_ms": 6.802281,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.599456,
+              "p50_ms": 4.659187,
+              "p95_ms": 6.933912,
+              "p99_ms": 36.599456,
+              "steady_p50_ms": 4.659177,
+              "steady_p95_ms": 6.922163,
+              "steady_p99_ms": 7.027935,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 6,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 7.618217,
+              "p50_ms": 6.818565,
+              "p95_ms": 6.983457,
+              "p99_ms": 7.618217,
+              "steady_p50_ms": 6.818565,
+              "steady_p95_ms": 6.983457,
+              "steady_p99_ms": 7.027985,
+              "tail_estimate_only": true
+            }
+          }
+        ],
+        "learned_offered": 2292,
+        "learned_accepted": 1626,
+        "acceptance_rate": 0.7094240837696335,
+        "performance_gate_passed": true,
+        "limits": [
+          "Correctness instrumentation included",
+          "Short capped natural outputs",
+          "No speculative graphs or serving"
+        ]
+      }
+    },
+    {
+      "run_report": {
+        "exit_code": 0,
+        "seconds": 83.35615104506724,
+        "owner_pid": 2973954,
+        "resident_pids": [],
+        "owner_samples_observed": true,
+        "foreign_activity": [],
+        "max_poll_gap_seconds": 0.16144502791576087,
+        "monitor_errors": [],
+        "process_snapshot_unchanged": true,
+        "raw_sha256": "a56d5bbb30df42c37c6dee3f463e716fe24f0221a81bfae398c0fa94b9b4a2b0",
+        "monitor_valid": true
+      },
+      "assessment": {
+        "scope": "Natural B2 eager native qualification-client timing; no graphs or HTTP",
+        "promotion_ready": false,
+        "stable": true,
+        "queue_tokens_s": {
+          "median": 364.8762945958159,
+          "min": 364.8482869779066,
+          "max": 364.9414159853715
+        },
+        "control_tokens_s": {
+          "median": 288.50727032651196,
+          "min": 288.4030389768304,
+          "max": 288.5694999098824
+        },
+        "queue_gain": {
+          "median": 0.2647981720842151,
+          "min": 0.2644213997759499,
+          "max": 0.2651204744198865
+        },
+        "gain_bootstrap_95ci": [
+          0.26445591729257456,
+          0.2650073507039449
+        ],
+        "per_request_latency": [
+          {
+            "request": 0,
+            "repetition": 1,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 39.073284,
+              "p50_ms": 8.070067,
+              "p95_ms": 9.121252,
+              "p99_ms": 39.073284,
+              "steady_p50_ms": 8.070067,
+              "steady_p95_ms": 9.121252,
+              "steady_p99_ms": 9.170157,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.108543,
+              "p50_ms": 5.62308,
+              "p95_ms": 8.989712,
+              "p99_ms": 9.177709,
+              "steady_p50_ms": 5.589698,
+              "steady_p95_ms": 8.908978,
+              "steady_p99_ms": 9.177709,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 40.574668,
+              "p50_ms": 8.32733,
+              "p95_ms": 9.115944,
+              "p99_ms": 40.574668,
+              "steady_p50_ms": 8.303503,
+              "steady_p95_ms": 9.091086,
+              "steady_p99_ms": 9.303331,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.323511,
+              "p50_ms": 8.32733,
+              "p95_ms": 9.115945,
+              "p99_ms": 9.323511,
+              "steady_p50_ms": 8.303473,
+              "steady_p95_ms": 9.091067,
+              "steady_p99_ms": 9.303301,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.475451,
+              "p50_ms": 8.64163,
+              "p95_ms": 9.254045,
+              "p99_ms": 38.475451,
+              "steady_p50_ms": 8.626076,
+              "steady_p95_ms": 9.189878,
+              "steady_p99_ms": 9.312956,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.423044,
+              "p50_ms": 8.64161,
+              "p95_ms": 9.254005,
+              "p99_ms": 9.423044,
+              "steady_p50_ms": 8.626116,
+              "steady_p95_ms": 9.189878,
+              "steady_p99_ms": 9.312996,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.701096,
+              "p50_ms": 5.937529,
+              "p95_ms": 9.385476,
+              "p99_ms": 38.701096,
+              "steady_p50_ms": 5.919693,
+              "steady_p95_ms": 9.384885,
+              "steady_p99_ms": 9.526822,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 1,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 9.675249,
+              "p50_ms": 8.710245,
+              "p95_ms": 9.464737,
+              "p99_ms": 9.675249,
+              "steady_p50_ms": 8.710245,
+              "steady_p95_ms": 9.464737,
+              "steady_p99_ms": 9.526873,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 0,
+            "repetition": 2,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 39.057531,
+              "p50_ms": 8.059441,
+              "p95_ms": 9.13884,
+              "p99_ms": 39.057531,
+              "steady_p50_ms": 8.059441,
+              "steady_p95_ms": 9.13884,
+              "steady_p99_ms": 9.176688,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.1069,
+              "p50_ms": 5.622799,
+              "p95_ms": 8.984143,
+              "p99_ms": 9.195597,
+              "steady_p50_ms": 5.586864,
+              "steady_p95_ms": 8.937812,
+              "steady_p99_ms": 9.195597,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 40.603823,
+              "p50_ms": 8.341492,
+              "p95_ms": 9.121734,
+              "p99_ms": 40.603823,
+              "steady_p50_ms": 8.298907,
+              "steady_p95_ms": 9.107621,
+              "steady_p99_ms": 9.317272,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.320407,
+              "p50_ms": 8.341392,
+              "p95_ms": 9.121734,
+              "p99_ms": 9.320407,
+              "steady_p50_ms": 8.298866,
+              "steady_p95_ms": 9.107632,
+              "steady_p99_ms": 9.317233,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.459327,
+              "p50_ms": 8.640388,
+              "p95_ms": 9.246484,
+              "p99_ms": 38.459327,
+              "steady_p50_ms": 8.620969,
+              "steady_p95_ms": 9.20474,
+              "steady_p99_ms": 9.285554,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.423405,
+              "p50_ms": 8.640388,
+              "p95_ms": 9.246434,
+              "p99_ms": 9.423405,
+              "steady_p50_ms": 8.621029,
+              "steady_p95_ms": 9.20474,
+              "steady_p99_ms": 9.285624,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.725464,
+              "p50_ms": 5.942026,
+              "p95_ms": 9.39499,
+              "p99_ms": 38.725464,
+              "steady_p50_ms": 5.921295,
+              "steady_p95_ms": 9.390173,
+              "steady_p99_ms": 9.516957,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 2,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 9.689301,
+              "p50_ms": 8.70073,
+              "p95_ms": 9.443385,
+              "p99_ms": 9.689301,
+              "steady_p50_ms": 8.70073,
+              "steady_p95_ms": 9.443385,
+              "steady_p99_ms": 9.516947,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 0,
+            "repetition": 3,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 39.089439,
+              "p50_ms": 8.079512,
+              "p95_ms": 9.127673,
+              "p99_ms": 39.089439,
+              "steady_p50_ms": 8.079512,
+              "steady_p95_ms": 9.127673,
+              "steady_p99_ms": 9.164339,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.128534,
+              "p50_ms": 5.621477,
+              "p95_ms": 8.986527,
+              "p99_ms": 9.184559,
+              "steady_p50_ms": 5.593394,
+              "steady_p95_ms": 8.941418,
+              "steady_p99_ms": 9.184559,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 40.584814,
+              "p50_ms": 8.34043,
+              "p95_ms": 9.100912,
+              "p99_ms": 40.584814,
+              "steady_p50_ms": 8.335473,
+              "steady_p95_ms": 9.09317,
+              "steady_p99_ms": 9.303081,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.318804,
+              "p50_ms": 8.34041,
+              "p95_ms": 9.100932,
+              "p99_ms": 9.318804,
+              "steady_p50_ms": 8.335482,
+              "steady_p95_ms": 9.09317,
+              "steady_p99_ms": 9.303051,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.436973,
+              "p50_ms": 8.642482,
+              "p95_ms": 9.225452,
+              "p99_ms": 38.436973,
+              "steady_p50_ms": 8.60232,
+              "steady_p95_ms": 9.203849,
+              "steady_p99_ms": 9.332205,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.410424,
+              "p50_ms": 8.642462,
+              "p95_ms": 9.225402,
+              "p99_ms": 9.410424,
+              "steady_p50_ms": 8.60236,
+              "steady_p95_ms": 9.203849,
+              "steady_p99_ms": 9.332165,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.756951,
+              "p50_ms": 5.942988,
+              "p95_ms": 9.420489,
+              "p99_ms": 38.756951,
+              "steady_p50_ms": 5.922957,
+              "steady_p95_ms": 9.389964,
+              "steady_p99_ms": 9.529657,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 3,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 9.712826,
+              "p50_ms": 8.720521,
+              "p95_ms": 9.491779,
+              "p99_ms": 9.712826,
+              "steady_p50_ms": 8.720521,
+              "steady_p95_ms": 9.491779,
+              "steady_p99_ms": 9.529666,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 0,
+            "repetition": 4,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 39.057611,
+              "p50_ms": 8.075165,
+              "p95_ms": 9.156587,
+              "p99_ms": 39.057611,
+              "steady_p50_ms": 8.075165,
+              "steady_p95_ms": 9.156587,
+              "steady_p99_ms": 9.221576,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.104297,
+              "p50_ms": 5.61702,
+              "p95_ms": 8.98161,
+              "p99_ms": 9.221546,
+              "steady_p50_ms": 5.589929,
+              "steady_p95_ms": 8.935499,
+              "steady_p99_ms": 9.221546,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 40.60175,
+              "p50_ms": 8.332438,
+              "p95_ms": 9.121193,
+              "p99_ms": 40.60175,
+              "steady_p50_ms": 8.30116,
+              "steady_p95_ms": 9.117447,
+              "steady_p99_ms": 9.298022,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.327338,
+              "p50_ms": 8.332428,
+              "p95_ms": 9.121152,
+              "p99_ms": 9.327338,
+              "steady_p50_ms": 8.30115,
+              "steady_p95_ms": 9.117487,
+              "steady_p99_ms": 9.297992,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.430953,
+              "p50_ms": 8.631594,
+              "p95_ms": 9.232392,
+              "p99_ms": 38.430953,
+              "steady_p50_ms": 8.62824,
+              "steady_p95_ms": 9.205702,
+              "steady_p99_ms": 9.296831,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.392397,
+              "p50_ms": 8.631644,
+              "p95_ms": 9.232352,
+              "p99_ms": 9.392397,
+              "steady_p50_ms": 8.62822,
+              "steady_p95_ms": 9.205702,
+              "steady_p99_ms": 9.296781,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.750872,
+              "p50_ms": 5.943348,
+              "p95_ms": 9.405086,
+              "p99_ms": 38.750872,
+              "steady_p50_ms": 5.93107,
+              "steady_p95_ms": 9.385817,
+              "steady_p99_ms": 9.517087,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 4,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 9.697783,
+              "p50_ms": 8.720361,
+              "p95_ms": 9.453611,
+              "p99_ms": 9.697783,
+              "steady_p50_ms": 8.720361,
+              "steady_p95_ms": 9.453611,
+              "steady_p99_ms": 9.517097,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 0,
+            "repetition": 5,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 39.061587,
+              "p50_ms": 8.076377,
+              "p95_ms": 9.138269,
+              "p99_ms": 39.061587,
+              "steady_p50_ms": 8.076377,
+              "steady_p95_ms": 9.138269,
+              "steady_p99_ms": 9.172891,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.093851,
+              "p50_ms": 5.620075,
+              "p95_ms": 8.981309,
+              "p99_ms": 9.194715,
+              "steady_p50_ms": 5.596229,
+              "steady_p95_ms": 8.956812,
+              "steady_p99_ms": 9.194715,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 40.592856,
+              "p50_ms": 8.337505,
+              "p95_ms": 9.115595,
+              "p99_ms": 40.592856,
+              "steady_p50_ms": 8.314941,
+              "steady_p95_ms": 9.098528,
+              "steady_p99_ms": 9.304082,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.327177,
+              "p50_ms": 8.337495,
+              "p95_ms": 9.115624,
+              "p99_ms": 9.327177,
+              "steady_p50_ms": 8.314931,
+              "steady_p95_ms": 9.098539,
+              "steady_p99_ms": 9.304022,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.459186,
+              "p50_ms": 8.628371,
+              "p95_ms": 9.260465,
+              "p99_ms": 38.459186,
+              "steady_p50_ms": 8.613797,
+              "steady_p95_ms": 9.19148,
+              "steady_p99_ms": 9.313126,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.417064,
+              "p50_ms": 8.62836,
+              "p95_ms": 9.260425,
+              "p99_ms": 9.417064,
+              "steady_p50_ms": 8.613847,
+              "steady_p95_ms": 9.1915,
+              "steady_p99_ms": 9.313086,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.750611,
+              "p50_ms": 5.941946,
+              "p95_ms": 9.390314,
+              "p99_ms": 38.750611,
+              "steady_p50_ms": 5.920713,
+              "steady_p95_ms": 9.378867,
+              "steady_p99_ms": 9.515806,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 5,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 9.689391,
+              "p50_ms": 8.732579,
+              "p95_ms": 9.476085,
+              "p99_ms": 9.689391,
+              "steady_p50_ms": 8.732579,
+              "steady_p95_ms": 9.476085,
+              "steady_p99_ms": 9.515815,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 0,
+            "repetition": 6,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 39.078753,
+              "p50_ms": 8.083748,
+              "p95_ms": 9.15899,
+              "p99_ms": 39.078753,
+              "steady_p50_ms": 8.083748,
+              "steady_p95_ms": 9.15899,
+              "steady_p99_ms": 9.206763,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.125169,
+              "p50_ms": 5.612733,
+              "p95_ms": 8.989762,
+              "p99_ms": 9.215867,
+              "steady_p50_ms": 5.602347,
+              "steady_p95_ms": 8.926855,
+              "steady_p99_ms": 9.215867,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 40.61544,
+              "p50_ms": 8.337175,
+              "p95_ms": 9.117647,
+              "p99_ms": 40.61544,
+              "steady_p50_ms": 8.320119,
+              "steady_p95_ms": 9.105889,
+              "steady_p99_ms": 9.316231,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.331033,
+              "p50_ms": 8.337155,
+              "p95_ms": 9.117667,
+              "p99_ms": 9.331033,
+              "steady_p50_ms": 8.320109,
+              "steady_p95_ms": 9.105909,
+              "steady_p99_ms": 9.316201,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.468671,
+              "p50_ms": 8.642902,
+              "p95_ms": 9.237401,
+              "p99_ms": 38.468671,
+              "steady_p50_ms": 8.624283,
+              "steady_p95_ms": 9.196538,
+              "steady_p99_ms": 9.295879,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 9.408632,
+              "p50_ms": 8.642882,
+              "p95_ms": 9.237401,
+              "p99_ms": 9.408632,
+              "steady_p50_ms": 8.624254,
+              "steady_p95_ms": 9.196558,
+              "steady_p99_ms": 9.295949,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.763512,
+              "p50_ms": 5.952292,
+              "p95_ms": 9.391917,
+              "p99_ms": 38.763512,
+              "steady_p50_ms": 5.929999,
+              "steady_p95_ms": 9.384976,
+              "steady_p99_ms": 9.5127,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 6,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 9.685866,
+              "p50_ms": 8.719129,
+              "p95_ms": 9.455453,
+              "p99_ms": 9.685866,
+              "steady_p50_ms": 8.719129,
+              "steady_p95_ms": 9.455453,
+              "steady_p99_ms": 9.512711,
+              "tail_estimate_only": true
+            }
+          }
+        ],
+        "control_per_request_latency": [
+          {
+            "request": 0,
+            "repetition": 1,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 37.069384,
+              "p50_ms": 6.414669,
+              "p95_ms": 6.771153,
+              "p99_ms": 37.069384,
+              "steady_p50_ms": 6.414669,
+              "steady_p95_ms": 6.771153,
+              "steady_p99_ms": 6.806988,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.118794,
+              "p50_ms": 4.272436,
+              "p95_ms": 6.760236,
+              "p99_ms": 7.118794,
+              "steady_p50_ms": 4.272086,
+              "steady_p95_ms": 6.711832,
+              "steady_p99_ms": 6.862162,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.405244,
+              "p50_ms": 6.621384,
+              "p95_ms": 6.755499,
+              "p99_ms": 38.405244,
+              "steady_p50_ms": 6.621014,
+              "steady_p95_ms": 6.754978,
+              "steady_p99_ms": 6.774208,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.134187,
+              "p50_ms": 6.621384,
+              "p95_ms": 6.755509,
+              "p99_ms": 7.134187,
+              "steady_p50_ms": 6.621014,
+              "steady_p95_ms": 6.755499,
+              "steady_p99_ms": 6.778143,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.275451,
+              "p50_ms": 6.653053,
+              "p95_ms": 6.785845,
+              "p99_ms": 36.275451,
+              "steady_p50_ms": 6.650879,
+              "steady_p95_ms": 6.783862,
+              "steady_p99_ms": 6.811174,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.24663,
+              "p50_ms": 6.653063,
+              "p95_ms": 6.785855,
+              "p99_ms": 7.24663,
+              "steady_p50_ms": 6.650889,
+              "steady_p95_ms": 6.783862,
+              "steady_p99_ms": 6.811154,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 1,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.642302,
+              "p50_ms": 4.66126,
+              "p95_ms": 6.97223,
+              "p99_ms": 36.642302,
+              "steady_p50_ms": 4.66119,
+              "steady_p95_ms": 6.941634,
+              "steady_p99_ms": 7.021716,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 1,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 7.635033,
+              "p50_ms": 6.843283,
+              "p95_ms": 7.007434,
+              "p99_ms": 7.635033,
+              "steady_p50_ms": 6.843283,
+              "steady_p95_ms": 7.007434,
+              "steady_p99_ms": 7.021735,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 0,
+            "repetition": 2,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 37.083986,
+              "p50_ms": 6.392765,
+              "p95_ms": 6.768348,
+              "p99_ms": 37.083986,
+              "steady_p50_ms": 6.392765,
+              "steady_p95_ms": 6.768348,
+              "steady_p99_ms": 6.77583,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.111102,
+              "p50_ms": 4.279277,
+              "p95_ms": 6.764313,
+              "p99_ms": 7.111102,
+              "steady_p50_ms": 4.275511,
+              "steady_p95_ms": 6.703159,
+              "steady_p99_ms": 6.831125,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.401939,
+              "p50_ms": 6.63158,
+              "p95_ms": 6.759575,
+              "p99_ms": 38.401939,
+              "steady_p50_ms": 6.628105,
+              "steady_p95_ms": 6.758393,
+              "steady_p99_ms": 6.768669,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.117412,
+              "p50_ms": 6.631589,
+              "p95_ms": 6.762469,
+              "p99_ms": 7.117412,
+              "steady_p50_ms": 6.628085,
+              "steady_p95_ms": 6.759576,
+              "steady_p99_ms": 6.781018,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.274179,
+              "p50_ms": 6.65179,
+              "p95_ms": 6.774618,
+              "p99_ms": 36.274179,
+              "steady_p50_ms": 6.65094,
+              "steady_p95_ms": 6.773036,
+              "steady_p99_ms": 6.800518,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.2341,
+              "p50_ms": 6.654525,
+              "p95_ms": 6.774628,
+              "p99_ms": 7.2341,
+              "steady_p50_ms": 6.651781,
+              "steady_p95_ms": 6.773036,
+              "steady_p99_ms": 6.800508,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 2,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.652327,
+              "p50_ms": 4.665376,
+              "p95_ms": 6.969326,
+              "p99_ms": 36.652327,
+              "steady_p50_ms": 4.665267,
+              "steady_p95_ms": 6.930897,
+              "steady_p99_ms": 6.999261,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 2,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 7.619098,
+              "p50_ms": 6.829001,
+              "p95_ms": 6.987573,
+              "p99_ms": 7.619098,
+              "steady_p50_ms": 6.829001,
+              "steady_p95_ms": 6.987573,
+              "steady_p99_ms": 6.999261,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 0,
+            "repetition": 3,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 37.096305,
+              "p50_ms": 6.420597,
+              "p95_ms": 6.764332,
+              "p99_ms": 37.096305,
+              "steady_p50_ms": 6.420597,
+              "steady_p95_ms": 6.764332,
+              "steady_p99_ms": 6.776752,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.124113,
+              "p50_ms": 4.273207,
+              "p95_ms": 6.750401,
+              "p99_ms": 7.124113,
+              "steady_p50_ms": 4.272416,
+              "steady_p95_ms": 6.703289,
+              "steady_p99_ms": 6.831235,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.392705,
+              "p50_ms": 6.626241,
+              "p95_ms": 6.760627,
+              "p99_ms": 38.392705,
+              "steady_p50_ms": 6.620443,
+              "steady_p95_ms": 6.753266,
+              "steady_p99_ms": 6.776161,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.14241,
+              "p50_ms": 6.626241,
+              "p95_ms": 6.761478,
+              "p99_ms": 7.14241,
+              "steady_p50_ms": 6.620433,
+              "steady_p95_ms": 6.760627,
+              "steady_p99_ms": 6.77605,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.273749,
+              "p50_ms": 6.642026,
+              "p95_ms": 6.784232,
+              "p99_ms": 36.273749,
+              "steady_p50_ms": 6.640384,
+              "steady_p95_ms": 6.78195,
+              "steady_p99_ms": 6.803372,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.236104,
+              "p50_ms": 6.643709,
+              "p95_ms": 6.784232,
+              "p99_ms": 7.236104,
+              "steady_p50_ms": 6.642026,
+              "steady_p95_ms": 6.78194,
+              "steady_p99_ms": 6.803373,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 3,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.663303,
+              "p50_ms": 4.664305,
+              "p95_ms": 6.977718,
+              "p99_ms": 36.663303,
+              "steady_p50_ms": 4.661351,
+              "steady_p95_ms": 6.939501,
+              "steady_p99_ms": 7.015907,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 3,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 7.632989,
+              "p50_ms": 6.832987,
+              "p95_ms": 7.013433,
+              "p99_ms": 7.632989,
+              "steady_p50_ms": 6.832987,
+              "steady_p95_ms": 7.013433,
+              "steady_p99_ms": 7.015907,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 0,
+            "repetition": 4,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 37.083345,
+              "p50_ms": 6.412325,
+              "p95_ms": 6.764573,
+              "p99_ms": 37.083345,
+              "steady_p50_ms": 6.412325,
+              "steady_p95_ms": 6.764573,
+              "steady_p99_ms": 6.777022,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.12302,
+              "p50_ms": 4.274049,
+              "p95_ms": 6.749059,
+              "p99_ms": 7.12302,
+              "steady_p50_ms": 4.273978,
+              "steady_p95_ms": 6.71656,
+              "steady_p99_ms": 6.832426,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.399776,
+              "p50_ms": 6.632882,
+              "p95_ms": 6.757181,
+              "p99_ms": 38.399776,
+              "steady_p50_ms": 6.629417,
+              "steady_p95_ms": 6.753516,
+              "steady_p99_ms": 6.767818,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.131243,
+              "p50_ms": 6.632882,
+              "p95_ms": 6.763781,
+              "p99_ms": 7.131243,
+              "steady_p50_ms": 6.629407,
+              "steady_p95_ms": 6.757191,
+              "steady_p99_ms": 6.76928,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.241159,
+              "p50_ms": 6.648236,
+              "p95_ms": 6.769771,
+              "p99_ms": 36.241159,
+              "steady_p50_ms": 6.646963,
+              "steady_p95_ms": 6.768629,
+              "steady_p99_ms": 6.807599,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.234241,
+              "p50_ms": 6.648235,
+              "p95_ms": 6.769771,
+              "p99_ms": 7.234241,
+              "steady_p50_ms": 6.647204,
+              "steady_p95_ms": 6.768629,
+              "steady_p99_ms": 6.807579,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 4,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.659788,
+              "p50_ms": 4.661561,
+              "p95_ms": 6.957377,
+              "p99_ms": 36.659788,
+              "steady_p50_ms": 4.66133,
+              "steady_p95_ms": 6.925499,
+              "steady_p99_ms": 7.003057,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 4,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 7.62704,
+              "p50_ms": 6.822922,
+              "p95_ms": 6.989317,
+              "p99_ms": 7.62704,
+              "steady_p50_ms": 6.822922,
+              "steady_p95_ms": 6.989317,
+              "steady_p99_ms": 7.003077,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 0,
+            "repetition": 5,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 37.09363,
+              "p50_ms": 6.406917,
+              "p95_ms": 6.770412,
+              "p99_ms": 37.09363,
+              "steady_p50_ms": 6.406917,
+              "steady_p95_ms": 6.770412,
+              "steady_p99_ms": 6.785736,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.126166,
+              "p50_ms": 4.277314,
+              "p95_ms": 6.756601,
+              "p99_ms": 7.126166,
+              "steady_p50_ms": 4.276883,
+              "steady_p95_ms": 6.726095,
+              "steady_p99_ms": 6.840829,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.432276,
+              "p50_ms": 6.62539,
+              "p95_ms": 6.7623,
+              "p99_ms": 38.432276,
+              "steady_p50_ms": 6.622185,
+              "steady_p95_ms": 6.760447,
+              "steady_p99_ms": 6.770782,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.163753,
+              "p50_ms": 6.6254,
+              "p95_ms": 6.762299,
+              "p99_ms": 7.163753,
+              "steady_p50_ms": 6.622175,
+              "steady_p95_ms": 6.76229,
+              "steady_p99_ms": 6.770782,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.258936,
+              "p50_ms": 6.645491,
+              "p95_ms": 6.790823,
+              "p99_ms": 36.258936,
+              "steady_p50_ms": 6.643789,
+              "steady_p95_ms": 6.780968,
+              "steady_p99_ms": 6.804334,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.233589,
+              "p50_ms": 6.645481,
+              "p95_ms": 6.790823,
+              "p99_ms": 7.233589,
+              "steady_p50_ms": 6.643779,
+              "steady_p95_ms": 6.780968,
+              "steady_p99_ms": 6.804324,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 5,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.679839,
+              "p50_ms": 4.660278,
+              "p95_ms": 6.977528,
+              "p99_ms": 36.679839,
+              "steady_p50_ms": 4.660129,
+              "steady_p95_ms": 6.940511,
+              "steady_p99_ms": 7.0246,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 5,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 7.630595,
+              "p50_ms": 6.837233,
+              "p95_ms": 7.005661,
+              "p99_ms": 7.630595,
+              "steady_p50_ms": 6.837233,
+              "steady_p95_ms": 7.005661,
+              "steady_p99_ms": 7.02462,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 0,
+            "repetition": 6,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 37.065498,
+              "p50_ms": 6.41581,
+              "p95_ms": 6.764904,
+              "p99_ms": 37.065498,
+              "steady_p50_ms": 6.41581,
+              "steady_p95_ms": 6.764904,
+              "steady_p99_ms": 6.773717,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 1,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.10264,
+              "p50_ms": 4.277554,
+              "p95_ms": 6.747537,
+              "p99_ms": 7.10264,
+              "steady_p50_ms": 4.277314,
+              "steady_p95_ms": 6.704881,
+              "steady_p99_ms": 6.830754,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 2,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 38.396271,
+              "p50_ms": 6.630628,
+              "p95_ms": 6.763711,
+              "p99_ms": 38.396271,
+              "steady_p50_ms": 6.628065,
+              "steady_p95_ms": 6.762761,
+              "steady_p99_ms": 6.773086,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 3,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.126186,
+              "p50_ms": 6.630628,
+              "p95_ms": 6.768369,
+              "p99_ms": 7.126186,
+              "steady_p50_ms": 6.628055,
+              "steady_p95_ms": 6.763711,
+              "steady_p99_ms": 6.773096,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 4,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.270673,
+              "p50_ms": 6.649838,
+              "p95_ms": 6.770692,
+              "p99_ms": 36.270673,
+              "steady_p50_ms": 6.649547,
+              "steady_p95_ms": 6.765784,
+              "steady_p99_ms": 6.817234,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 5,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 7.236764,
+              "p50_ms": 6.649908,
+              "p95_ms": 6.770692,
+              "p99_ms": 7.236764,
+              "steady_p50_ms": 6.649848,
+              "steady_p95_ms": 6.765784,
+              "steady_p99_ms": 6.817234,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 6,
+            "repetition": 6,
+            "latency": {
+              "intervals": 95,
+              "first_gap_ms": 36.697586,
+              "p50_ms": 4.662872,
+              "p95_ms": 6.952109,
+              "p99_ms": 36.697586,
+              "steady_p50_ms": 4.660699,
+              "steady_p95_ms": 6.917967,
+              "steady_p99_ms": 7.010328,
+              "tail_estimate_only": true
+            }
+          },
+          {
+            "request": 7,
+            "repetition": 6,
+            "latency": {
+              "intervals": 40,
+              "first_gap_ms": 7.636875,
+              "p50_ms": 6.821309,
+              "p95_ms": 7.001254,
+              "p99_ms": 7.636875,
+              "steady_p50_ms": 6.821309,
+              "steady_p95_ms": 7.001254,
+              "steady_p99_ms": 7.010348,
+              "tail_estimate_only": true
+            }
+          }
+        ],
+        "learned_offered": 2292,
+        "learned_accepted": 1626,
+        "acceptance_rate": 0.7094240837696335,
+        "performance_gate_passed": true,
+        "limits": [
+          "Correctness instrumentation included",
+          "Short capped natural outputs",
+          "No speculative graphs or serving"
+        ]
+      }
+    }
+  ]
+}

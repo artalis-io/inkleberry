@@ -35,7 +35,11 @@ The greedy publication policy also passed Linux ASan/UBSan. Host/install,
 reference-free and extracted release checks passed on implementation checkpoints;
 final-head CI remains authoritative. Model-backed long-output tests have not run.
 
-## Performance hold
+## Performance hold (historical)
+
+Superseded by the authorized [2026-12-05 timing measurement](batch-speculative-timing-2026-12-05.md):
+two monitored campaigns passed the throughput gate, with a tail-latency trade-off.
+The paragraph below records the earlier checkpoint.
 
 **No valid performance measurement has been collected. Further performance work
 awaits the user's explicit command.** The attempted timing campaign stopped during
