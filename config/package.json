@@ -1478,7 +1478,15 @@
     "formal/retirement/lanes.cfg",
     "docs/design/incremental-lane-retirement.md",
     "docs/validation/incremental-lanes-2026-12-05.md",
-    "docs/validation/incremental-lanes-2026-12-05.json"
+    "docs/validation/incremental-lanes-2026-12-05.json",
+    "formal/retirement/ProviderLanes.tla",
+    "formal/retirement/provider-lanes-abort.cfg",
+    "formal/retirement/provider-lanes-buggy.cfg",
+    "formal/retirement/provider-lanes-independent.cfg",
+    "formal/retirement/provider-lanes-recovery.cfg",
+    "formal/retirement/provider-lanes-source-map.json",
+    "formal/retirement/provider-lanes.cfg",
+    "docs/provider-incremental-lifecycle.md"
   ],
   "public_headers": [
     "include/ifn.h",

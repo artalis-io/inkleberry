@@ -18,6 +18,8 @@ IFN_BATCH_ASSERT(sizeof(ifn_infer_batch_memory_plan_v1) == 48, "batch plan ABI")
 IFN_BATCH_ASSERT(sizeof(ifn_infer_batch_info_v1) == 40, "batch info ABI");
 IFN_BATCH_ASSERT(sizeof(ifn_infer_batch_api_v1) == 80, "batch table ABI");
 
+IFN_BATCH_ASSERT(sizeof(ifn_infer_batch_lifecycle_api_v1) == 40, "batch lifecycle table ABI");
+
 typedef struct {
     unsigned count, cancel_at;
 } ifn_batch_public_observer;
@@ -37,6 +39,43 @@ static ifn_infer_bytes ifn_batch_public_text(const char *text) {
     return value;
 }
 
+static int ifn_batch_public_incremental(const ifn_infer_api_v1 *api,
+                                        const ifn_infer_batch_lifecycle_api_v1 *life,
+                                        ifn_infer_batch *child, ifn_infer_request **requests) {
+    if (life->begin(child, NULL))
+        return 30;
+    unsigned remaining = 2, early = 0;
+    for (unsigned tick = 0; remaining && tick < 16; tick++) {
+        for (unsigned i = 0; i < 2; i++) {
+            if (!requests[i])
+                continue;
+            ifn_infer_result_v1 result;
+            IFN_INFER_INIT(result);
+            ifn_status rc = api->request_result(requests[i], &result, NULL);
+            if (rc == IFN_INFER_NOT_READY)
+                continue;
+            if (rc || result.status != (uint32_t)(i ? IFN_OK : IFN_CANCELLED) ||
+                result.generated_tokens != (i ? 4u : 2u))
+                return 31;
+            if (!i && requests[1]) {
+                ifn_infer_result_v1 peer;
+                IFN_INFER_INIT(peer);
+                if (api->request_result(requests[1], &peer, NULL) == IFN_INFER_NOT_READY)
+                    early++;
+            }
+            if (api->request_close(&requests[i], NULL) != IFN_BUSY ||
+                life->retire(child, i, NULL) ||
+                life->retire(child, i, NULL) != IFN_INFER_INVALID_STATE ||
+                api->request_close(&requests[i], NULL))
+                return 32;
+            remaining--;
+        }
+        if (remaining && life->step(child, NULL))
+            return 33;
+    }
+    return remaining || !early ? 34 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 2)
         return 2;
@@ -49,6 +88,12 @@ int main(int argc, char **argv) {
     const ifn_infer_batch_api_v1 *batch = (const ifn_infer_batch_api_v1 *)raw;
     if (batch->version != 1 || batch->struct_size < sizeof *batch)
         return 5;
+    if (api->query_extension(IFN_INFER_EXT_BATCH_LIFECYCLE_API, 1, &raw, NULL))
+        return 23;
+    const ifn_infer_batch_lifecycle_api_v1 *life = (const ifn_infer_batch_lifecycle_api_v1 *)raw;
+    if (life->version != 1 || life->struct_size < sizeof *life || !life->begin || !life->step ||
+        !life->retire)
+        return 24;
     ifn_infer_model_config_v1 mc;
     IFN_INFER_INIT(mc);
     if (api->defaults(IFN_DEFAULT_MODEL, &mc, NULL))
@@ -75,75 +120,85 @@ int main(int argc, char **argv) {
     if (batch->capabilities(session, &caps, NULL) || caps.physical_width != 2 ||
         caps.max_active_runs != 1)
         return 11;
-    ifn_infer_request *requests[2] = {NULL, NULL};
-    ifn_batch_public_observer observers[2] = {{0, 2}, {0, 0}};
-    ifn_infer_batch_member_v1 members[2];
-    for (unsigned i = 0; i < 2; i++) {
-        ifn_infer_request_config_v1 c;
+    for (unsigned mode = 0; mode < 2; mode++) {
+        ifn_infer_request *requests[2] = {NULL, NULL};
+        ifn_batch_public_observer observers[2] = {{0, 2}, {0, 0}};
+        ifn_infer_batch_member_v1 members[2];
+        for (unsigned i = 0; i < 2; i++) {
+            ifn_infer_request_config_v1 c;
+            IFN_INFER_INIT(c);
+            if (api->defaults(IFN_DEFAULT_REQUEST, &c, NULL))
+                return 12;
+            c.max_output_tokens = 4;
+            c.output_kind = IFN_OUTPUT_RAW_TOKENS;
+            ifn_infer_batch_request_v1 profile;
+            IFN_INFER_INIT(profile);
+            profile.execution_profile = ifn_batch_public_text(IFN_INFER_BATCH_PROFILE_MMA_V1);
+            ifn_infer_extension_v1 ext;
+            IFN_INFER_INIT(ext);
+            ext.id = IFN_INFER_EXT_BATCH_REQUEST;
+            ext.version = 1;
+            ext.payload_bytes = sizeof profile;
+            ext.payload = &profile;
+            c.extensions.data = &ext;
+            c.extensions.count = 1;
+            c.extensions.stride = sizeof ext;
+            ifn_infer_input_v1 in;
+            IFN_INFER_INIT(in);
+            int32_t tokens[] = {65, 66};
+            in.kind = IFN_INPUT_TOKENS;
+            in.tokens = tokens;
+            in.token_count = 2;
+            if (api->request_create(session, &in, &c, &requests[i], NULL))
+                return 13;
+            IFN_INFER_INIT(members[i]);
+            members[i].request = requests[i];
+            members[i].emit = ifn_batch_public_emit;
+            members[i].context = &observers[i];
+        }
+        ifn_infer_batch_config_v1 c;
         IFN_INFER_INIT(c);
-        if (api->defaults(IFN_DEFAULT_REQUEST, &c, NULL))
-            return 12;
-        c.max_output_tokens = 4;
-        c.output_kind = IFN_OUTPUT_RAW_TOKENS;
-        ifn_infer_batch_request_v1 profile;
-        IFN_INFER_INIT(profile);
-        profile.execution_profile = ifn_batch_public_text(IFN_INFER_BATCH_PROFILE_MMA_V1);
-        ifn_infer_extension_v1 ext;
-        IFN_INFER_INIT(ext);
-        ext.id = IFN_INFER_EXT_BATCH_REQUEST;
-        ext.version = 1;
-        ext.payload_bytes = sizeof profile;
-        ext.payload = &profile;
-        c.extensions.data = &ext;
-        c.extensions.count = 1;
-        c.extensions.stride = sizeof ext;
-        ifn_infer_input_v1 in;
-        IFN_INFER_INIT(in);
-        int32_t tokens[] = {65, 66};
-        in.kind = IFN_INPUT_TOKENS;
-        in.tokens = tokens;
-        in.token_count = 2;
-        if (api->request_create(session, &in, &c, &requests[i], NULL))
-            return 13;
-        IFN_INFER_INIT(members[i]);
-        members[i].request = requests[i];
-        members[i].emit = ifn_batch_public_emit;
-        members[i].context = &observers[i];
+        if (batch->defaults(&c, NULL))
+            return 14;
+        ifn_infer_array array;
+        memset(&array, 0, sizeof array);
+        array.data = members;
+        array.count = 2;
+        array.stride = sizeof members[0];
+        ifn_infer_batch *child = NULL;
+        if (batch->create(session, &c, array, &child, NULL))
+            return 15;
+        ifn_infer_batch_memory_plan_v1 plan;
+        IFN_INFER_INIT(plan);
+        if (batch->plan(child, &plan, NULL) || !plan.additional_owned_device_bytes ||
+            !(plan.unknown_fields & IFN_INFER_MEMORY_UNKNOWN_VENDOR))
+            return 16;
+        if (batch->prepare(child, NULL))
+            return 17;
+        if (mode) {
+            int rc = ifn_batch_public_incremental(api, life, child, requests);
+            if (rc)
+                return rc;
+        } else {
+            if (batch->run(child, NULL))
+                return 17;
+            for (unsigned i = 0; i < 2; i++) {
+                ifn_infer_result_v1 result;
+                IFN_INFER_INIT(result);
+                if (api->request_result(requests[i], &result, NULL) ||
+                    result.status != (uint32_t)(i ? IFN_OK : IFN_CANCELLED) ||
+                    result.generated_tokens != (i ? 4u : 2u))
+                    return 18;
+                if (api->request_close(&requests[i], NULL) != IFN_BUSY)
+                    return 19;
+            }
+        }
+        if (batch->close(&child, NULL) || child)
+            return 20;
+        for (unsigned i = 0; i < 2; i++)
+            if (api->request_close(&requests[i], NULL))
+                return 21;
     }
-    ifn_infer_batch_config_v1 c;
-    IFN_INFER_INIT(c);
-    if (batch->defaults(&c, NULL))
-        return 14;
-    ifn_infer_array array;
-    memset(&array, 0, sizeof array);
-    array.data = members;
-    array.count = 2;
-    array.stride = sizeof members[0];
-    ifn_infer_batch *child = NULL;
-    if (batch->create(session, &c, array, &child, NULL))
-        return 15;
-    ifn_infer_batch_memory_plan_v1 plan;
-    IFN_INFER_INIT(plan);
-    if (batch->plan(child, &plan, NULL) || !plan.additional_owned_device_bytes ||
-        !(plan.unknown_fields & IFN_INFER_MEMORY_UNKNOWN_VENDOR))
-        return 16;
-    if (batch->prepare(child, NULL) || batch->run(child, NULL))
-        return 17;
-    for (unsigned i = 0; i < 2; i++) {
-        ifn_infer_result_v1 result;
-        IFN_INFER_INIT(result);
-        if (api->request_result(requests[i], &result, NULL) ||
-            result.status != (uint32_t)(i ? IFN_OK : IFN_CANCELLED) ||
-            result.generated_tokens != (i ? 4u : 2u))
-            return 18;
-        if (api->request_close(&requests[i], NULL) != IFN_BUSY)
-            return 19;
-    }
-    if (batch->close(&child, NULL) || child)
-        return 20;
-    for (unsigned i = 0; i < 2; i++)
-        if (api->request_close(&requests[i], NULL))
-            return 21;
     if (api->session_close(&session, NULL) || api->model_close(&model, NULL))
         return 22;
     puts("installed batch consumer: ABI layout, discovery, retained members, independent "

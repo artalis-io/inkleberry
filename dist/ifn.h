@@ -964,6 +964,7 @@ extern "C" {
 /* Optional backend-qualified tables/records. Core ABI 1.x is unchanged. */
 #define IFN_INFER_EXT_BATCH_API UINT64_C(3)
 #define IFN_INFER_EXT_BATCH_REQUEST UINT64_C(4)
+#define IFN_INFER_EXT_BATCH_LIFECYCLE_API UINT64_C(5)
 #define IFN_INFER_BATCH_PROFILE_MMA_V1 "grouped-mma-v1"
 typedef struct ifn_infer_batch ifn_infer_batch;
 
@@ -1042,6 +1043,31 @@ typedef struct {
     ifn_status(IFN_INFER_CALL *run)(ifn_infer_batch *, ifn_infer_error_v1 *);
     ifn_status(IFN_INFER_CALL *close)(ifn_infer_batch **, ifn_infer_error_v1 *);
 } ifn_infer_batch_api_v1;
+
+/* Additive opt-in lifecycle for an existing create/prepare child. Discovery and
+ * table-extent checks are required; the base ABI and batch v1 table are unchanged.
+ * begin prefills once, step advances at most one synchronized decode tick. Each
+ * existing request_result becomes readable as soon as its member finishes.
+ * retire detaches a terminal member only after native retirement succeeds; that
+ * request may then close while peers continue. It clears all callback/input
+ * borrows for that member. Indices refer to the immutable original member array:
+ * retired indices cannot be refilled/rebound. No dynamic admission or slot reuse
+ * within a child, no additional scheduler, threads or terminal callbacks.
+ * begin and v1 run are mutually exclusive. Cancel/progress keep existing rules;
+ * all child mutations serialize. No callbacks occur between begin/step calls.
+ * v1 close drains an incremental child and cancels unfinished attached members;
+ * failed close retains its handle/attachments for retry. Already published results
+ * never change on later peer/cleanup failure. Successful retire can release a
+ * member's borrows while shared device allocations/parent lease remain owned.
+ * As with all handles, member indices are scoped to this live child, never a
+ * closed/recreated child. Borrowed callback contexts survive until retire or close. */
+typedef struct {
+    uint32_t struct_size, version, reserved[2];
+    ifn_status(IFN_INFER_CALL *begin)(ifn_infer_batch *, ifn_infer_error_v1 *);
+    ifn_status(IFN_INFER_CALL *step)(ifn_infer_batch *, ifn_infer_error_v1 *);
+    ifn_status(IFN_INFER_CALL *retire)(ifn_infer_batch *, uint32_t member_index,
+                                       ifn_infer_error_v1 *);
+} ifn_infer_batch_lifecycle_api_v1;
 #ifdef __cplusplus
 }
 #endif

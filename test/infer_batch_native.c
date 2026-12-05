@@ -42,6 +42,55 @@ static int ifn_provider_prompt(bool long_output, const char *root, unsigned id, 
     return bad;
 }
 
+static ifn_status ifn_provider_lifecycle_run(const ifn_infer_api_v1 *api,
+                                             const ifn_infer_batch_lifecycle_api_v1 *life,
+                                             ifn_infer_batch *child, ifn_infer_request **requests,
+                                             size_t count, ifn_infer_result_v1 *results,
+                                             unsigned *early, ifn_infer_error_v1 *error) {
+    ifn_status rc = life->begin(child, error);
+    if (rc)
+        return rc;
+    for (size_t pending = count; pending;) {
+        for (size_t i = 0; i < count; i++) {
+            if (!requests[i])
+                continue;
+            IFN_INFER_INIT(results[i]);
+            rc = api->request_result(requests[i], &results[i], error);
+            if (rc == IFN_INFER_NOT_READY)
+                continue;
+            if (rc)
+                return rc;
+            ifn_infer_bytes profile = ifn_provider_text(IFN_INFER_BATCH_PROFILE_MMA_V1);
+            if (results[i].resolved_execution_profile.bytes != profile.bytes ||
+                memcmp(results[i].resolved_execution_profile.data, profile.data,
+                       (size_t)profile.bytes))
+                return IFN_INVALID_ARGUMENT;
+            /* Do not retain a borrowed result span after request close. */
+            results[i].resolved_execution_profile = (ifn_infer_bytes){0};
+            for (size_t j = 0; j < count; j++) {
+                if (i != j && requests[j]) {
+                    ifn_infer_result_v1 peer;
+                    IFN_INFER_INIT(peer);
+                    if (api->request_result(requests[j], &peer, error) == IFN_INFER_NOT_READY)
+                        (*early)++;
+                }
+            }
+            rc = life->retire(child, (uint32_t)i, error);
+            if (rc)
+                return rc;
+            if (life->retire(child, (uint32_t)i, error) != IFN_INFER_INVALID_STATE)
+                return IFN_INVALID_ARGUMENT;
+            rc = api->request_close(&requests[i], error);
+            if (rc)
+                return rc;
+            pending--;
+        }
+        if (pending && (rc = life->step(child, error)))
+            return rc;
+    }
+    return IFN_OK;
+}
+
 int main(int argc, char **argv) {
     if (argc != 2 && argc != 3)
         return 2;
@@ -55,6 +104,9 @@ int main(int argc, char **argv) {
     ifn_infer_error_v1 error;
     IFN_INFER_INIT(error);
     int failed = 0;
+    bool lifecycle = getenv("INKLEBERRY_PROVIDER_LIFECYCLE") != NULL;
+    unsigned early = 0;
+    const ifn_infer_batch_lifecycle_api_v1 *life = NULL;
 #define IFN_PROVIDER_TRY(call)                                                                     \
     do {                                                                                           \
         if ((call)) {                                                                              \
@@ -68,6 +120,12 @@ int main(int argc, char **argv) {
     api = raw;
     IFN_PROVIDER_TRY(api->query_extension(IFN_INFER_EXT_BATCH_API, 1, &raw, &error));
     batch = raw;
+    if (lifecycle) {
+        IFN_PROVIDER_TRY(api->query_extension(IFN_INFER_EXT_BATCH_LIFECYCLE_API, 1, &raw, &error));
+        life = raw;
+        IFN_PROVIDER_TRY(life->version != 1 || life->struct_size < sizeof *life || !life->begin ||
+                         !life->step || !life->retire);
+    }
     ifn_infer_model_config_v1 mc;
     IFN_INFER_INIT(mc);
     IFN_PROVIDER_TRY(api->defaults(IFN_DEFAULT_MODEL, &mc, &error));
@@ -149,16 +207,25 @@ int main(int argc, char **argv) {
                                            (ifn_infer_array){members, count, sizeof members[0], 0},
                                            &child, &error));
             IFN_PROVIDER_TRY(batch->prepare(child, &error));
-            IFN_PROVIDER_TRY(batch->run(child, &error));
+            ifn_infer_result_v1 snapshots[2];
+            if (lifecycle)
+                IFN_PROVIDER_TRY(ifn_provider_lifecycle_run(api, life, child, requests, count,
+                                                            snapshots, &early, &error));
+            else
+                IFN_PROVIDER_TRY(batch->run(child, &error));
             for (unsigned i = 0; i < count; i++) {
                 ifn_infer_result_v1 result;
                 IFN_INFER_INIT(result);
-                IFN_PROVIDER_TRY(api->request_result(requests[i], &result, &error));
+                if (lifecycle)
+                    result = snapshots[i];
+                else
+                    IFN_PROVIDER_TRY(api->request_result(requests[i], &result, &error));
                 IFN_PROVIDER_TRY(
                     result.generated_tokens != captures[i].count ||
-                    result.resolved_execution_profile.bytes != sc.execution_profile.bytes ||
-                    memcmp(result.resolved_execution_profile.data, sc.execution_profile.data,
-                           (size_t)sc.execution_profile.bytes));
+                    (!lifecycle &&
+                     (result.resolved_execution_profile.bytes != sc.execution_profile.bytes ||
+                      memcmp(result.resolved_execution_profile.data, sc.execution_profile.data,
+                             (size_t)sc.execution_profile.bytes))));
                 printf("{\"pair\":%u,\"scenario\":%u,\"member\":%u,\"slot\":%u,"
                        "\"profile\":1,\"status\":%u,\"finish\":%u,\"tokens\":[",
                        pair, scenario, ids[i], i, result.status, result.finish_reason);
@@ -166,12 +233,17 @@ int main(int argc, char **argv) {
                     printf("%s%d", j ? "," : "", captures[i].tokens[j]);
                 puts("]}");
                 fflush(stdout);
-                IFN_PROVIDER_TRY(api->request_close(&requests[i], &error) != IFN_BUSY);
+                if (!lifecycle)
+                    IFN_PROVIDER_TRY(api->request_close(&requests[i], &error) != IFN_BUSY);
             }
             IFN_PROVIDER_TRY(batch->close(&child, &error));
             for (unsigned i = 0; i < count; i++)
                 IFN_PROVIDER_TRY(api->request_close(&requests[i], &error));
         }
+    }
+    if (lifecycle) {
+        IFN_PROVIDER_TRY(!early);
+        printf("{\"lifecycle\":true,\"early_retirements\":%u}\n", early);
     }
 done:
     if (batch && child && batch->close(&child, &error))

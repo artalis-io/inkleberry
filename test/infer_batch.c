@@ -348,6 +348,185 @@ static void ifn_batch_text_stop(const char *tokenizer) {
     ifn_batch_finish(&m, &s, r, &b);
 }
 
+static const ifn_infer_batch_lifecycle_api_v1 *ifn_batch_lifecycle;
+extern atomic_uint ifn_infer_mock_batch_retire_fail, ifn_infer_mock_batch_result_fail;
+
+static void ifn_batch_incremental_drain(ifn_infer_batch *b) {
+    for (unsigned tick = 0; tick < 16; tick++) {
+        ifn_infer_batch_info_v1 info;
+        IFN_INFER_INIT(info);
+        assert(!ifn_batch_api->info(b, &info, NULL));
+        if (info.state == IFN_BATCH_TERMINAL)
+            return;
+        assert(!ifn_batch_lifecycle->step(b, NULL));
+    }
+    assert(!"incremental batch failed to finish");
+}
+
+static void ifn_batch_incremental_isolation(void) {
+    for (unsigned iteration = 0; iteration < 16; iteration++) {
+        ifn_infer_model *m = ifn_handle_model();
+        ifn_infer_session *s = ifn_batch_session(m);
+        ifn_infer_request *r[2];
+        for (unsigned i = 0; i < 2; i++)
+            assert(!ifn_batch_request(s, &r[i], IFN_OUTPUT_RAW_TOKENS, (ifn_infer_bytes){0}));
+        ifn_batch_observer o[2] = {{0}};
+        o[0].action = IFN_CALLBACK_STOP;
+        ifn_infer_batch *b = ifn_batch_create_pair(s, r, o);
+        ifn_batch_current = b;
+        assert(ifn_batch_lifecycle->begin(b, NULL) == IFN_INFER_INVALID_STATE);
+        assert(ifn_batch_lifecycle->step(b, NULL) == IFN_INFER_INVALID_STATE);
+        assert(ifn_batch_lifecycle->retire(b, 0, NULL) == IFN_INFER_INVALID_STATE);
+        assert(!ifn_batch_api->prepare(b, NULL));
+        assert(!ifn_batch_lifecycle->begin(b, NULL));
+        assert(ifn_batch_api->run(b, NULL) == IFN_INFER_INVALID_STATE);
+        assert(ifn_batch_lifecycle->begin(b, NULL) == IFN_INFER_INVALID_STATE);
+        assert(ifn_batch_lifecycle->retire(b, UINT32_MAX, NULL) == IFN_INVALID_ARGUMENT);
+        assert(ifn_batch_lifecycle->retire(b, 0, NULL) == IFN_INFER_NOT_READY);
+        assert(!ifn_batch_lifecycle->step(b, NULL));
+        ifn_infer_result_v1 result, before;
+        IFN_INFER_INIT(result);
+        IFN_INFER_INIT(before);
+        assert(!ifn_handle_api->request_result(r[0], &before, NULL));
+        assert(before.status == IFN_OK && before.generated_tokens == 2 &&
+               before.finish_reason == IFN_FINISH_CALLBACK_V1);
+        assert(ifn_handle_api->request_result(r[1], &result, NULL) == IFN_INFER_NOT_READY);
+        assert(ifn_handle_api->request_close(&r[0], NULL) == IFN_BUSY);
+        assert(!ifn_batch_lifecycle->retire(b, 0, NULL));
+        assert(ifn_batch_lifecycle->retire(b, 0, NULL) == IFN_INFER_INVALID_STATE);
+        assert(!ifn_handle_api->request_result(r[0], &result, NULL));
+        assert(!memcmp(&before, &result, sizeof result));
+        uint32_t disposition;
+        assert(!ifn_handle_api->request_cancel(r[0], &disposition, NULL) &&
+               disposition == IFN_CANCEL_TOO_LATE);
+        /* Free the early member before continuing. ASan must catch any retained
+         * native controls, publication records or copied member binding use. */
+        assert(!ifn_handle_api->request_close(&r[0], NULL) && !r[0]);
+        memset(&o[0], 0xa5, sizeof o[0]);
+        ifn_batch_incremental_drain(b);
+        assert(!ifn_handle_api->request_result(r[1], &result, NULL));
+        assert(result.status == IFN_OK && result.generated_tokens == 8 && o[1].events == 8);
+        assert(!ifn_batch_lifecycle->retire(b, 1, NULL));
+        assert(!ifn_handle_api->request_close(&r[1], NULL));
+        assert(ifn_batch_lifecycle->step(b, NULL) == IFN_INFER_INVALID_STATE);
+        ifn_batch_finish(&m, &s, r, &b);
+    }
+}
+
+static void *ifn_batch_incremental_thread(void *context) {
+    ifn_batch_thread *t = context;
+    t->status = atomic_load(&ifn_infer_mock_pause) == 1 ? ifn_batch_lifecycle->begin(t->batch, NULL)
+                                                        : ifn_batch_lifecycle->step(t->batch, NULL);
+    return NULL;
+}
+
+static void ifn_batch_incremental_cancel_races(void) {
+    for (int pause = 1; pause <= 2; pause++) {
+        ifn_infer_model *m = ifn_handle_model();
+        ifn_infer_session *s = ifn_batch_session(m);
+        ifn_infer_request *r[2];
+        for (unsigned i = 0; i < 2; i++)
+            assert(!ifn_batch_request(s, &r[i], IFN_OUTPUT_DISCARD, (ifn_infer_bytes){0}));
+        ifn_infer_batch *b = ifn_batch_create_pair(s, r, NULL);
+        assert(!ifn_batch_api->prepare(b, NULL));
+        if (pause == 2)
+            assert(!ifn_batch_lifecycle->begin(b, NULL));
+        atomic_store(&ifn_infer_mock_pause, pause);
+        atomic_store(&ifn_infer_mock_arrived, 0);
+        atomic_store(&ifn_infer_mock_resume, 0);
+        ifn_batch_thread t = {b, IFN_BUSY};
+        ifn_test_thread thread;
+        assert(!ifn_test_thread_create(&thread, NULL, ifn_batch_incremental_thread, &t));
+        while (!atomic_load(&ifn_infer_mock_arrived))
+            ifn_test_yield();
+        uint32_t disposition;
+        assert(!ifn_handle_api->request_cancel(r[0], &disposition, NULL) &&
+               disposition == IFN_CANCEL_ACCEPTED);
+        assert(ifn_batch_api->close(&b, NULL) == IFN_BUSY);
+        assert(ifn_batch_lifecycle->retire(b, 0, NULL) == IFN_BUSY);
+        assert(ifn_handle_api->request_close(&r[0], NULL) == IFN_BUSY);
+        atomic_store(&ifn_infer_mock_resume, 1);
+        assert(!ifn_test_thread_join(thread, NULL) && t.status == IFN_OK);
+        atomic_store(&ifn_infer_mock_pause, 0);
+        ifn_infer_result_v1 result;
+        IFN_INFER_INIT(result);
+        assert(!ifn_handle_api->request_result(r[0], &result, NULL) &&
+               result.status == IFN_CANCELLED);
+        assert(!ifn_batch_lifecycle->retire(b, 0, NULL));
+        assert(!ifn_handle_api->request_close(&r[0], NULL));
+        ifn_batch_incremental_drain(b);
+        assert(!ifn_handle_api->request_result(r[1], &result, NULL) && result.status == IFN_OK);
+        ifn_batch_finish(&m, &s, r, &b);
+    }
+}
+
+static void ifn_batch_incremental_failures(void) {
+    /* Later peer failure, failed detach, and unexpected result lookup failure all
+     * retain every still-attached member; they never rewrite a published result. */
+    for (unsigned fault = 0; fault < 3; fault++) {
+        ifn_infer_model *m = ifn_handle_model();
+        ifn_infer_session *s = ifn_batch_session(m);
+        ifn_infer_request *r[2];
+        for (unsigned i = 0; i < 2; i++)
+            assert(!ifn_batch_request(s, &r[i], IFN_OUTPUT_RAW_TOKENS, (ifn_infer_bytes){0}));
+        ifn_batch_observer o[2] = {{0}};
+        o[0].action = IFN_CALLBACK_STOP;
+        ifn_infer_batch *b = ifn_batch_create_pair(s, r, o);
+        ifn_batch_current = b;
+        assert(!ifn_batch_api->prepare(b, NULL));
+        assert(!ifn_batch_lifecycle->begin(b, NULL));
+        assert(!ifn_batch_lifecycle->step(b, NULL));
+        ifn_infer_result_v1 before, after;
+        IFN_INFER_INIT(before);
+        IFN_INFER_INIT(after);
+        assert(!ifn_handle_api->request_result(r[0], &before, NULL));
+        if (fault == 1) {
+            atomic_store(&ifn_infer_mock_batch_retire_fail, 1);
+            assert(ifn_batch_lifecycle->retire(b, 0, NULL) == IFN_GPU_ERROR);
+            atomic_store(&ifn_infer_mock_batch_retire_fail, 0);
+        } else {
+            atomic_uint *flag =
+                fault ? &ifn_infer_mock_batch_result_fail : &ifn_infer_mock_batch_run_fail;
+            atomic_store(flag, 1);
+            assert(ifn_batch_lifecycle->step(b, NULL) == IFN_GPU_ERROR);
+            atomic_store(flag, 0);
+        }
+        assert(ifn_handle_api->request_close(&r[0], NULL) == IFN_BUSY);
+        assert(!ifn_handle_api->request_result(r[0], &after, NULL));
+        assert(!memcmp(&before, &after, sizeof before));
+        assert(ifn_batch_lifecycle->step(b, NULL) == IFN_INFER_INVALID_STATE);
+        assert(ifn_batch_lifecycle->retire(b, 0, NULL) == IFN_INFER_INVALID_STATE);
+        atomic_store(&ifn_infer_mock_batch_close_fail, 1);
+        assert(ifn_batch_api->close(&b, NULL) == IFN_GPU_ERROR && b);
+        assert(ifn_handle_api->request_close(&r[1], NULL) == IFN_BUSY);
+        atomic_store(&ifn_infer_mock_batch_close_fail, 0);
+        assert(!ifn_batch_api->close(&b, NULL));
+        assert(!ifn_handle_api->request_result(r[0], &after, NULL));
+        assert(!memcmp(&before, &after, sizeof before));
+        assert(!ifn_handle_api->request_result(r[1], &after, NULL));
+        assert(after.status == (fault == 1 ? IFN_CANCELLED : IFN_GPU_ERROR));
+        ifn_batch_finish(&m, &s, r, &b);
+    }
+    /* Closing a healthy partially executed child drains and cancels remaining
+     * members; callers can then close requests without driving more ticks. */
+    ifn_infer_model *m = ifn_handle_model();
+    ifn_infer_session *s = ifn_batch_session(m);
+    ifn_infer_request *r[2];
+    for (unsigned i = 0; i < 2; i++)
+        assert(!ifn_batch_request(s, &r[i], IFN_OUTPUT_DISCARD, (ifn_infer_bytes){0}));
+    ifn_infer_batch *b = ifn_batch_create_pair(s, r, NULL);
+    assert(!ifn_batch_api->prepare(b, NULL));
+    assert(!ifn_batch_lifecycle->begin(b, NULL));
+    assert(!ifn_batch_api->close(&b, NULL));
+    for (unsigned i = 0; i < 2; i++) {
+        ifn_infer_result_v1 result;
+        IFN_INFER_INIT(result);
+        assert(!ifn_handle_api->request_result(r[i], &result, NULL));
+        assert(result.status == IFN_CANCELLED && result.generated_tokens == 1);
+    }
+    ifn_batch_finish(&m, &s, r, &b);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     ifn_handle_init();
@@ -359,6 +538,19 @@ int main(int argc, char **argv) {
     assert(ifn_handle_api->query_extension(IFN_INFER_EXT_BATCH_API, 2, &raw, NULL) ==
                IFN_UNSUPPORTED &&
            !raw);
+    assert(!ifn_handle_api->query_extension(IFN_INFER_EXT_BATCH_LIFECYCLE_API, 1, &raw, NULL));
+    ifn_batch_lifecycle = raw;
+    assert(ifn_batch_lifecycle && ifn_batch_lifecycle->struct_size == sizeof *ifn_batch_lifecycle &&
+           ifn_batch_lifecycle->version == 1);
+    assert(ifn_handle_api->query_extension(IFN_INFER_EXT_BATCH_LIFECYCLE_API, 2, &raw, NULL) ==
+               IFN_UNSUPPORTED &&
+           !raw);
+    assert(ifn_batch_lifecycle->begin(NULL, NULL) == IFN_INVALID_ARGUMENT);
+    assert(ifn_batch_lifecycle->step(NULL, NULL) == IFN_INVALID_ARGUMENT);
+    assert(ifn_batch_lifecycle->retire(NULL, 0, NULL) == IFN_INVALID_ARGUMENT);
+    ifn_batch_incremental_isolation();
+    ifn_batch_incremental_cancel_races();
+    ifn_batch_incremental_failures();
     ifn_batch_isolation_and_cleanup();
     ifn_batch_cancel_races();
     ifn_batch_rejections_and_faults();

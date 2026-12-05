@@ -163,9 +163,13 @@ ifn_status ifn_session_generate_controlled(ifn_session *s, const int32_t *tokens
 struct ifn_batch_executor {
     ifn_session *session;
     bool prepared;
+    ifn_batch_input inputs[2];
+    ifn_batch_result results[2];
+    bool active[2], occupied[2];
 };
 
 atomic_uint ifn_infer_mock_batch_prepares, ifn_infer_mock_batch_runs;
+atomic_uint ifn_infer_mock_batch_retire_fail, ifn_infer_mock_batch_result_fail;
 atomic_uint ifn_infer_mock_batch_prepare_fail, ifn_infer_mock_batch_run_fail,
     ifn_infer_mock_batch_close_fail;
 
@@ -189,6 +193,7 @@ ifn_status ifn_batch_executor_create(ifn_session *s, const ifn_batch_config *c,
     ifn_batch_executor *b = ifn_infer_alloc(&s->allocator, sizeof *b);
     if (!b)
         return IFN_OUT_OF_MEMORY;
+    memset(b, 0, sizeof *b);
     b->session = s;
     b->prepared = false;
     s->batch_busy = true;
@@ -255,6 +260,89 @@ ifn_status ifn_batch_executor_run(ifn_batch_executor *b, const ifn_batch_input *
         while (!atomic_load(&ifn_infer_mock_resume))
             ifn_test_yield();
     }
+    return IFN_OK;
+}
+
+static void ifn_infer_mock_batch_pause_at(int stage) {
+    if (atomic_load(&ifn_infer_mock_pause) == stage) {
+        atomic_store(&ifn_infer_mock_arrived, 1);
+        while (!atomic_load(&ifn_infer_mock_resume))
+            ifn_test_yield();
+    }
+}
+
+static ifn_status ifn_infer_mock_batch_tick(ifn_batch_executor *b) {
+    if (atomic_load(&ifn_infer_mock_batch_run_fail))
+        return IFN_GPU_ERROR;
+    for (unsigned i = 0; i < 2; i++) {
+        if (!b->active[i])
+            continue;
+        ifn_batch_input *in = &b->inputs[i];
+        ifn_batch_result *out = &b->results[i];
+        ifn_generate_stats *g = &out->generation;
+        if (in->control->cancelled(in->control->context)) {
+            b->active[i] = false;
+            out->status = IFN_CANCELLED;
+            g->finish_reason = IFN_FINISH_CANCELLED;
+            continue;
+        }
+        int32_t token = g->generated_tokens % 2 ? 66 : 65;
+        g->generated_tokens++;
+        g->last_token = token;
+        if (!in->emit(in->context, token)) {
+            b->active[i] = false;
+            g->finish_reason = IFN_FINISH_CALLBACK;
+        } else if (g->generated_tokens >= in->max_new)
+            b->active[i] = false;
+    }
+    return IFN_OK;
+}
+
+ifn_status ifn_batch_executor_begin(ifn_batch_executor *b, const ifn_batch_input *inputs,
+                                    size_t count, ifn_batch_ticket *tickets) {
+    if (!b->prepared)
+        return IFN_BUSY;
+    ifn_infer_mock_batch_pause_at(1);
+    for (size_t i = 0; i < count; i++) {
+        unsigned slot = inputs[i].slot;
+        b->inputs[slot] = inputs[i];
+        b->occupied[slot] = b->active[slot] = true;
+        b->results[slot].profile = 1;
+        b->results[slot].generation.prompt_tokens = (uint32_t)inputs[i].token_count;
+        tickets[i] = (ifn_batch_ticket){1, slot};
+        if (inputs[i].control->prefilled &&
+            !inputs[i].control->cancelled(inputs[i].control->context))
+            inputs[i].control->prefilled(inputs[i].control->context, inputs[i].token_count);
+    }
+    return ifn_infer_mock_batch_tick(b);
+}
+
+ifn_status ifn_batch_executor_step(ifn_batch_executor *b) {
+    ifn_infer_mock_batch_pause_at(2);
+    return ifn_infer_mock_batch_tick(b);
+}
+
+ifn_status ifn_batch_executor_result(ifn_batch_executor *b, ifn_batch_ticket ticket,
+                                     ifn_batch_result *out) {
+    if (ticket.slot >= 2 || ticket.generation != 1 || !b->occupied[ticket.slot])
+        return IFN_INVALID_ARGUMENT;
+    if (atomic_load(&ifn_infer_mock_batch_result_fail))
+        return IFN_GPU_ERROR;
+    if (b->active[ticket.slot])
+        return IFN_BUSY;
+    *out = b->results[ticket.slot];
+    return IFN_OK;
+}
+
+ifn_status ifn_batch_executor_retire(ifn_batch_executor *b, ifn_batch_ticket ticket) {
+    if (ticket.slot >= 2 || ticket.generation != 1 || !b->occupied[ticket.slot])
+        return IFN_INVALID_ARGUMENT;
+    if (b->active[ticket.slot])
+        return IFN_BUSY;
+    if (atomic_load(&ifn_infer_mock_batch_retire_fail))
+        return IFN_GPU_ERROR;
+    memset(&b->inputs[ticket.slot], 0, sizeof b->inputs[ticket.slot]);
+    b->occupied[ticket.slot] = false;
     return IFN_OK;
 }
 

@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from qualify_batch_executor import assess, assess_provider, assess_incremental
+from qualify_batch_executor import assess, assess_provider, assess_incremental, assess_provider_lifecycle
 
 def fixture(long=False):
     pairs=2 if long else 4;expected=[[i+1]* (1100 if long else 7)+[200006] for i in range(pairs*2)]
@@ -54,6 +54,23 @@ class ExecutorReceipt(unittest.TestCase):
             with self.assertRaises(ValueError):assess(rows,run,expected)
 
 
+def provider_fixture(long=False):
+    native, expected = fixture(long)
+    rows=[]
+    for row in native:
+        if 'scenario' not in row: continue
+        row=dict(row)
+        if row['scenario']==1:
+            row['member'],row['slot']=1-row['member'],row['member']
+            row['tokens']=expected[row['pair']*2+row['member']][:]
+        elif row['scenario']==3:
+            row['member']=1;row['slot']=0
+            row['tokens']=expected[row['pair']*2+1][:]
+        row['finish']=5 if row['status']==11 else 1
+        rows.append(row)
+    return rows,expected
+
+
 @unittest.skipIf(sys.platform == "win32", "Native qualification runner is POSIX-only")
 class RunnerDispatch(unittest.TestCase):
     def test_native_and_incremental_entrypoints(self):
@@ -67,13 +84,17 @@ class RunnerDispatch(unittest.TestCase):
         from types import SimpleNamespace
         from unittest import mock
         import run_batch_executor as runner
-        for incremental in (False,True):
+        for mode in ('native','incremental','provider','lifecycle'):
+            incremental = mode == 'incremental'
+            provider = mode in ('provider','lifecycle')
+            lifecycle = mode == 'lifecycle' 
             with tempfile.TemporaryDirectory() as folder:
                 root=Path(folder);(root/'docs/validation').mkdir(parents=True)
                 frozen={'widths':{'2':{'isolation':{'receipt':{'raw_sha256':'same'}},
                     'manifest':{'checkpoint_sha256':'same','tokenizer_sha256':'same'}}}}
                 (root/'docs/validation/mma-scaling-2026-12-03.json').write_text(json.dumps(frozen))
-                rows,expected=fixture()
+                rows,expected=provider_fixture() if provider else fixture()
+                if lifecycle:rows.append({'lifecycle':True,'early_retirements':4})
                 if incremental:rows.append({'incremental':True,'early_retirements':4})
                 baseline=[{'kind':'profile_trial','capture':True,'solo_lane':0,'tokens':[v]}
                           for v in expected]
@@ -84,39 +105,33 @@ class RunnerDispatch(unittest.TestCase):
                         kwargs['stdout'].write(''.join(json.dumps(row)+'\n' for row in rows))
                     return SimpleNamespace(returncode=0)
                 argv=['runner',str(root/'model'),'--gpu','fake','--baseline',str(root/'baseline'),
-                      '--out',str(root/'output')]+(['--incremental'] if incremental else [])
+                      '--out',str(root/'output')]+(['--incremental'] if incremental else [])+(['--provider'] if provider else [])+(['--lifecycle'] if lifecycle else [])
                 with mock.patch.multiple(runner,ROOT=root,digest=lambda _: 'same',
                         read_baseline=lambda *_:(baseline,None),gpu_admission=lambda *_:None), \
                      mock.patch.object(sys,'argv',argv), \
                      mock.patch.object(runner.subprocess,'run',side_effect=execute), \
                      mock.patch.object(runner.subprocess,'check_output',return_value='999999'), \
-                     mock.patch.dict(os.environ,INKLEBERRY_BATCH_INCREMENTAL='inherited'), \
+                     mock.patch.dict(os.environ,INKLEBERRY_BATCH_INCREMENTAL='inherited',INKLEBERRY_PROVIDER_LIFECYCLE='inherited'), \
                      mock.patch('fcntl.flock'), \
                      contextlib.redirect_stdout(io.StringIO()):
                     runner.main()
                 self.assertEqual(len(executions),1)
                 self.assertEqual(executions[0].get('INKLEBERRY_BATCH_INCREMENTAL'),'1' if incremental else None)
+                self.assertEqual(executions[0].get('INKLEBERRY_PROVIDER_LIFECYCLE'),'1' if lifecycle else None)
                 self.assertTrue(json.loads((root/'output/summary.json').read_text())['passed'])
 
 
 class ProviderReceipt(unittest.TestCase):
     def test_provider_schedule(self):
         for long in (False,True):
-            native, expected = fixture(long)
-            rows=[]
-            for row in native:
-                if 'scenario' not in row: continue
-                row=dict(row)
-                if row['scenario']==1:
-                    row['member'],row['slot']=1-row['member'],row['member']
-                    row['tokens']=expected[row['pair']*2+row['member']][:]
-                elif row['scenario']==3:
-                    row['member']=1;row['slot']=0
-                    row['tokens']=expected[row['pair']*2+1][:]
-                row['finish']=5 if row['status']==11 else 1
-                rows.append(row)
+            rows,expected = provider_fixture(long)
             run={'exit_code':0,'source_unchanged':True}
             self.assertTrue(assess_provider(rows,run,expected,long)['passed'])
+            witness={'lifecycle':True,'early_retirements':4}
+            self.assertTrue(assess_provider_lifecycle(rows+[witness],run,expected,long)['passed'])
+            for invalid in ({},{'lifecycle':True,'early_retirements':0},
+                            {'lifecycle':True,'early_retirements':True}):
+                with self.assertRaises(ValueError):assess_provider_lifecycle(rows+[invalid],run,expected,long)
             for field,value in [('member',1),('slot',True),('profile',0),('finish',2),('tokens',[0])]:
                 bad=copy.deepcopy(rows);bad[0][field]=value
                 with self.assertRaises(ValueError):assess_provider(bad,run,expected,long)
