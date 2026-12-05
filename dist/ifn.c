@@ -1021,7 +1021,7 @@ ifn_status ifn_batch_executor_run(ifn_batch_executor *, const ifn_batch_input *,
 /* Incremental lifecycle, internal and opt-in. Unlike run, begin/step return at
  * synchronized host boundaries. begin admits only an empty executor, prefills
  * sequentially and emits first tokens. step advances at most one decode tick.
- * No new admission while any member remains attached (dynamic admission is later).
+ * admit refills one vacant lane at a boundary; its sequential prefill pauses peers.
  * Poll result for each ticket: BUSY until terminal, then immutable until retire.
  * retire forgets all input/control/callback borrows for that member. Shared device
  * storage and parent lease stay owned until close; no per-token allocation.
@@ -1036,6 +1036,11 @@ typedef struct {
 } ifn_batch_ticket;
 
 ifn_status ifn_batch_executor_begin(ifn_batch_executor *, const ifn_batch_input *, size_t,
+                                    ifn_batch_ticket *);
+/* Requires a preceding begin. Rejections leave ticket and live occupants untouched.
+ * Accepted admission retains borrows and returns a fresh ticket even on subsequent
+ * device failure; then close is required. No allocation or global-cancel reset. */
+ifn_status ifn_batch_executor_admit(ifn_batch_executor *, const ifn_batch_input *,
                                     ifn_batch_ticket *);
 ifn_status ifn_batch_executor_step(ifn_batch_executor *);
 ifn_status ifn_batch_executor_result(ifn_batch_executor *, ifn_batch_ticket, ifn_batch_result *);
@@ -1061,6 +1066,11 @@ static inline bool ifn_batch_lane_matches(bool occupied, uint64_t live, uint64_t
 
 static inline bool ifn_batch_lane_can_retire(bool terminal, bool quiescent, bool poisoned) {
     return terminal && quiescent && !poisoned;
+}
+
+/* Admission policy is independent of model/quantization/forward execution. */
+static inline bool ifn_batch_lane_can_admit(bool occupied, bool quiescent, bool poisoned) {
+    return !occupied && quiescent && !poisoned;
 }
 
 typedef struct {
@@ -6059,6 +6069,48 @@ ifn_status ifn_batch_executor_begin(ifn_batch_executor *e, const ifn_batch_input
     for (unsigned i = 0; i < IFN_BATCH_WIDTH && !code && !rc; i++)
         if (!e->lane[i].active)
             code = ifn_batch2_cohort_clear(s, &e->cohort, e->arena, i);
+    rc = ifn_am_engine_batch_ifn_batch_boundary(e, &scope, entered, code, rc);
+    return ifn_am_engine_batch_ifn_batch_unlock(e, rc);
+}
+
+ifn_status ifn_batch_executor_admit(ifn_batch_executor *e, const ifn_batch_input *input,
+                                    ifn_batch_ticket *ticket) {
+    if (!e || !input || !ticket)
+        return IFN_INVALID_ARGUMENT;
+    if (!ifn_am_engine_batch_ifn_batch_lock(e))
+        return IFN_BUSY;
+    if (!e->prepared || !e->incremental || e->used || e->poisoned || !e->quiescent)
+        return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_BUSY);
+    ifn_status rc = ifn_am_engine_batch_ifn_batch_inputs(e, input, 1);
+    if (rc)
+        return ifn_am_engine_batch_ifn_batch_unlock(e, rc);
+    ifn_batch_lane *lane = &e->lane[input->slot];
+    if (!ifn_batch_lane_can_admit(lane->occupied, e->quiescent, e->poisoned))
+        return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_BUSY);
+    if (lane->generation == UINT64_MAX)
+        return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_LIMIT);
+    lane->generation++;
+    lane->occupied = true;
+    lane->terminal = lane->active = false;
+    lane->input = *input;
+    memset(&lane->result, 0, sizeof lane->result);
+    lane->result.profile = e->config.profile;
+    lane->result.generation.prompt_tokens = (uint32_t)input->token_count;
+    lane->result.generation.last_token = -1;
+    *ticket = (ifn_batch_ticket){lane->generation, input->slot};
+    e->quiescent = false;
+    ifn_session *s = e->session;
+    const ifn_weight_backend *b = &s->weights->backend;
+    ifn_device_scope scope = {-1, NULL};
+    int code = b->enter(b->context, s->weights->config.device, &scope);
+    bool entered = code == 0;
+    if (!code)
+        code = ifn_batch2_cohort_clear(s, &e->cohort, e->arena, input->slot);
+    if (!code)
+        code = ifn_am_engine_batch_ifn_batch_prefill(e, input, 1, &rc);
+    /* A first-token terminal/cancelled admission must leave an inert padded row. */
+    if (!code && !rc && !lane->active)
+        code = ifn_batch2_cohort_clear(s, &e->cohort, e->arena, input->slot);
     rc = ifn_am_engine_batch_ifn_batch_boundary(e, &scope, entered, code, rc);
     return ifn_am_engine_batch_ifn_batch_unlock(e, rc);
 }

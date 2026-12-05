@@ -1,0 +1,143 @@
+{
+  "date": "2026-12-05",
+  "scope": "M4.4 native synchronized lane refill, fixed physical B2 grouped MMA greedy AR; no provider/HTTP admission or performance promotion.",
+  "implementation_revision": "c437ab59efb5a493ad07c0f252ae29d1be3c8bbf",
+  "hardware": {
+    "gpu": "RTX PRO 6000 Blackwell Max-Q",
+    "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+    "architecture": "sm_120a",
+    "power_limit_w": 300,
+    "driver": "620.70.10",
+    "cuda": "13.5.37"
+  },
+  "runs": [
+    {
+      "name": "short-02",
+      "summary": {
+        "passed": true,
+        "cohorts": 24,
+        "member_results": 40,
+        "singleton_replays": 4,
+        "long_output": false,
+        "scope": "Native boundary lane refill, fixed B2 MMA; no provider/HTTP/fairness promotion",
+        "promotion_ready": false,
+        "early_retirements": 12,
+        "persistent_owners": 4,
+        "refill_member_results": 32,
+        "active_refills": 24
+      },
+      "run": {
+        "exit_code": 0,
+        "seconds": 33.26050048600882,
+        "source_unchanged": true,
+        "raw_sha256": "34e1f379badd812b88ca94b590bde405e0bd922fc968384537379c36d86306d4"
+      },
+      "summary_sha256": "e9dbc69d4c3942e7676becd9043bd8f7d91467e0667943e9677a8d48be37790c",
+      "manifest_sha256": "05c9542e55a6dd94d0dbdf08ab33279006a9f70bbd4ff8f010fa33fcbb040095",
+      "binary_sha256": "9dc46cbf3374c4a1f42e052c72c2819cbb84ca56d613ee135fd113e801c217b7",
+      "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+      "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+      "baseline_raw_sha256": "f2ef41b6004f9b56e84465b5d2c747d6f1cdfe070e8f64e37f3c314d27b6fbad",
+      "prompt_sha256": null,
+      "token_events": 3996
+    },
+    {
+      "name": "long-01",
+      "summary": {
+        "passed": true,
+        "cohorts": 12,
+        "member_results": 20,
+        "singleton_replays": 2,
+        "long_output": true,
+        "scope": "Native boundary lane refill, fixed B2 MMA; no provider/HTTP/fairness promotion",
+        "promotion_ready": false,
+        "early_retirements": 8,
+        "persistent_owners": 2,
+        "refill_member_results": 16,
+        "active_refills": 12
+      },
+      "run": {
+        "exit_code": 0,
+        "seconds": 405.76055285101756,
+        "source_unchanged": true,
+        "raw_sha256": "a96e025680d80680e3ab02da1e501a29daf42446a38fa1ad093a74671b249785"
+      },
+      "summary_sha256": "b98aec23230908bb55bd413f0ffbf84425227081bb2db6b2cb4e58e18f31f99d",
+      "manifest_sha256": "f10ba10fb17c4794144843011b4230bd15c638eef4b733710e99b9d074a2ef62",
+      "binary_sha256": "9dc46cbf3374c4a1f42e052c72c2819cbb84ca56d613ee135fd113e801c217b7",
+      "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+      "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+      "baseline_raw_sha256": "a481cd3b438b36dc68c693abbf4bd36c17463d47b604e3290b20452db07b72a8",
+      "prompt_sha256": {
+        "json": "dd04e0d619dced56637c3f83a2d3ea40f36f87732693c135b784c82eb0494dc6",
+        "copy": "d03d39e0c6f4895a05ba6130d4b79a09e6768e767ed3f24b1ed70c1ce4089045",
+        "code": "0487857b939d7598d3a5318812a7fdd0dfc24e0efadd9dc2afc7fce89248ff6a",
+        "extraction": "7650401fbc0fb27e4146dcc74a2c3c1d7f8e44c9708e5912a5c31fc9affd6d02"
+      },
+      "token_events": 91921
+    }
+  ],
+  "retained_failure": {
+    "name": "short-01",
+    "phase": "offline validator",
+    "reason": "Validator used provider length enum 2 instead of internal native IFN_FINISH_LENGTH=0; corrected without runtime/golden changes.",
+    "engine_exit_code": 0,
+    "raw_sha256": "34e1f379badd812b88ca94b590bde405e0bd922fc968384537379c36d86306d4",
+    "log_sha256": "2b78eba580bed98a305f42eac3bac5da679c799c2e887c007753bdc5b1d0b4f0",
+    "identical_raw_output_to_short_02": true
+  },
+  "formal": {
+    "passed": true,
+    "checks": [
+      {
+        "name": "refill",
+        "expected": "ok",
+        "distinct_states": 1910
+      },
+      {
+        "name": "refill-buggy-occupied",
+        "expected": "AdmissionSafe",
+        "distinct_states": 40
+      },
+      {
+        "name": "refill-buggy-boundary",
+        "expected": "AdmissionSafe",
+        "distinct_states": 97
+      },
+      {
+        "name": "refill-buggy-peer",
+        "expected": "PeerPreserved",
+        "distinct_states": 68
+      },
+      {
+        "name": "refill-witness",
+        "expected": "NoRefillWitness",
+        "distinct_states": 101
+      },
+      {
+        "name": "refill-recovery",
+        "expected": "NoRefillRecoveryWitness",
+        "distinct_states": 804
+      },
+      {
+        "name": "Lean lane guards",
+        "theorems": 8,
+        "axioms": [],
+        "missing_row_rejected": true
+      }
+    ],
+    "summary_sha256": "6a3a3fd740cd01c263cf1e9e175bc6b8bdcf5af974f31d2572b9dc5c774313a6"
+  },
+  "unchanged_implementation_paths": [
+    "cuda/",
+    "src/model/",
+    "src/engine/engine_batch_forward.c",
+    "src/engine/engine_runtime.c",
+    "src/infer/",
+    "src/serving/",
+    "include/",
+    "vendor/"
+  ],
+  "external_evidence_directory": "/Users/mark/artalis.io/data/ifn-native-refill-2026-12-05",
+  "remote_evidence_directory": "/data/scratch/ifn-native-refill-20261205"
+}

@@ -14,6 +14,11 @@ static inline bool ifn_batch_lane_can_retire(bool terminal, bool quiescent, bool
     return terminal && quiescent && !poisoned;
 }
 
+/* Admission policy is independent of model/quantization/forward execution. */
+static inline bool ifn_batch_lane_can_admit(bool occupied, bool quiescent, bool poisoned) {
+    return !occupied && quiescent && !poisoned;
+}
+
 typedef struct {
     void *history;
     int32_t token, position;

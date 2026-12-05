@@ -56,7 +56,7 @@ ifn_status ifn_batch_executor_run(ifn_batch_executor *, const ifn_batch_input *,
 /* Incremental lifecycle, internal and opt-in. Unlike run, begin/step return at
  * synchronized host boundaries. begin admits only an empty executor, prefills
  * sequentially and emits first tokens. step advances at most one decode tick.
- * No new admission while any member remains attached (dynamic admission is later).
+ * admit refills one vacant lane at a boundary; its sequential prefill pauses peers.
  * Poll result for each ticket: BUSY until terminal, then immutable until retire.
  * retire forgets all input/control/callback borrows for that member. Shared device
  * storage and parent lease stay owned until close; no per-token allocation.
@@ -71,6 +71,11 @@ typedef struct {
 } ifn_batch_ticket;
 
 ifn_status ifn_batch_executor_begin(ifn_batch_executor *, const ifn_batch_input *, size_t,
+                                    ifn_batch_ticket *);
+/* Requires a preceding begin. Rejections leave ticket and live occupants untouched.
+ * Accepted admission retains borrows and returns a fresh ticket even on subsequent
+ * device failure; then close is required. No allocation or global-cancel reset. */
+ifn_status ifn_batch_executor_admit(ifn_batch_executor *, const ifn_batch_input *,
                                     ifn_batch_ticket *);
 ifn_status ifn_batch_executor_step(ifn_batch_executor *);
 ifn_status ifn_batch_executor_result(ifn_batch_executor *, ifn_batch_ticket, ifn_batch_result *);

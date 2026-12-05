@@ -9,7 +9,7 @@ import subprocess
 import time
 from run_batch2 import digest, gpu_admission
 from run_grouped_moe import read_baseline
-from qualify_batch_executor import assess, assess_incremental, assess_provider, assess_provider_lifecycle
+from qualify_batch_executor import assess, assess_incremental, assess_provider, assess_provider_lifecycle, assess_refill
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -17,7 +17,8 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('model',type=Path);p.add_argument('--gpu',required=True)
     p.add_argument('--baseline',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
-    p.add_argument('--lifecycle',action='store_true');p.add_argument('--incremental',action='store_true');p.add_argument('--provider',action='store_true');p.add_argument('--long-output',action='store_true');a=p.parse_args()
+    p.add_argument('--refill',action='store_true');p.add_argument('--lifecycle',action='store_true');p.add_argument('--incremental',action='store_true');p.add_argument('--provider',action='store_true');p.add_argument('--long-output',action='store_true');a=p.parse_args()
+    if a.refill and (a.provider or a.lifecycle):p.error('Refill is internal only')
     if a.incremental and a.provider:p.error('Incremental lifecycle is internal only')
     if a.lifecycle and not a.provider:p.error('Provider lifecycle requires --provider')
     out=a.out.resolve();out.mkdir(parents=True,exist_ok=False)
@@ -40,7 +41,7 @@ def main():
     manifest={'binary_sha256':digest(binary),'source_sha256':{str(f.relative_to(ROOT)):digest(f) for f in files},
               'gpu_uuid':a.gpu,'checkpoint_sha256':digest(a.model/'model-00001-of-00001.safetensors'),
               'tokenizer_sha256':digest(a.model/'tokenizer.json'),'long_output':a.long_output,
-              'baseline_raw_sha256':wanted,'incremental':a.incremental,'provider_lifecycle':a.lifecycle,'native_scope':'M2 provider fixed B2 greedy MMA AR correctness' if a.provider else 'M1 fixed B2 greedy MMA AR correctness only'}
+              'baseline_raw_sha256':wanted,'incremental':a.incremental,'refill':a.refill,'provider_lifecycle':a.lifecycle,'native_scope':'M2 provider fixed B2 greedy MMA AR correctness' if a.provider else 'M1 fixed B2 greedy MMA AR correctness only'}
     if a.provider:manifest['provider_sha256']=digest(ROOT/'libinkleberry_backend.so.1')
     for key in ('checkpoint_sha256','tokenizer_sha256'):
         if manifest[key]!=frozen['manifest'][key]:raise ValueError('model differs from frozen corpus')
@@ -60,9 +61,11 @@ def main():
         start=time.monotonic()
         with (out/'run.jsonl').open('x') as stdout,(out/'run.stderr').open('x') as stderr:
             env=dict(os.environ,CUDA_VISIBLE_DEVICES=a.gpu)
+            env.pop('INKLEBERRY_BATCH_REFILL',None)
             env.pop('INKLEBERRY_BATCH_INCREMENTAL',None)
             env.pop('INKLEBERRY_PROVIDER_LIFECYCLE',None)
             if a.lifecycle:env['INKLEBERRY_PROVIDER_LIFECYCLE']='1'
+            if a.refill:env['INKLEBERRY_BATCH_REFILL']='1'
             if a.incremental:env['INKLEBERRY_BATCH_INCREMENTAL']='1'
             result=subprocess.run(command,cwd=ROOT,env=env,stdout=stdout,stderr=stderr)
         run={'exit_code':result.returncode,'seconds':time.monotonic()-start,
@@ -75,7 +78,7 @@ def main():
     if a.provider:
         summary=(assess_provider_lifecycle if a.lifecycle else assess_provider)(rows,run,expected,a.long_output)
     else:
-        summary=(assess_incremental if a.incremental else assess)(rows,run,expected,a.long_output)
+        summary=(assess_refill if a.refill else assess_incremental if a.incremental else assess)(rows,run,expected,a.long_output)
     (out/'summary.json').write_text(json.dumps(summary,indent=2)+'\n');print(json.dumps(summary))
 
 if __name__=='__main__':main()

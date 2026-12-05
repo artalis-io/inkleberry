@@ -130,3 +130,12 @@ It masks released cohort entries before done; HTTP input slots can be reused
 without the worker visiting a new generation during peer execution or cleanup.
 A separate shared-owner guard still blocks new dispatch. Dynamic GPU admission,
 slot refill and mixed prefill/decode scheduling remain next.
+
+## M4.4 native lane refill
+
+[Native admission](native-lane-refill.md) and its
+[RTX qualification](../validation/native-lane-refill-2026-12-05.md) establish
+vacant-lane refill while a peer remains attached, with synchronized sequential
+prefill, fresh generations and retained failure ownership. Numerical execution
+and singleton paths are unchanged. This is private native capability; provider
+and HTTP membership still stay fixed. Chunked prefill/fairness follow later.

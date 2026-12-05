@@ -87,3 +87,34 @@ def assess_provider_lifecycle(rows, run, expected, long_output=False):
     result.update(scope='Optional public provider incremental lifecycle, fixed B2 MMA, no dynamic admission/HTTP',
                   early_retirements=rows[-1]['early_retirements'])
     return result
+
+
+def assess_refill(rows, run, expected, long_output=False):
+    # Keep the entire established incremental corpus as an independent gate.
+    extra=[r for r in rows if type(r.get('scenario')) is int and r['scenario'] in (6,7)]
+    witnesses=[r for r in rows if 'refill' in r]
+    core=[r for r in rows if r not in extra and r not in witnesses]
+    result=assess_incremental(core,run,expected,long_output)
+    pairs=2 if long_output else 4
+    require(len(witnesses)==1 and witnesses[0].get('refill') is True and
+            type(witnesses[0].get('active_refills')) is int and
+            witnesses[0]['active_refills']>=pairs*4, 'missing active-peer refill witnesses')
+    require(len(extra)==pairs*8,'incomplete refill schedule')
+    offset=0
+    for pair in range(pairs):
+        for slot in range(2):
+            for stage in range(4):
+                r=extra[offset];offset+=1
+                tokens=expected[pair*2+(1 if stage==3 else 0)]
+                if stage in (0,1):tokens=tokens[:1]
+                require(all(type(r.get(k)) is int for k in ('pair','scenario','member','slot','profile','status','finish')) and
+                        tuple(r[k] for k in ('pair','scenario','member','slot','profile'))==
+                        (pair,6+slot,stage,1-slot if stage==3 else slot,1),'wrong refill membership/profile')
+                require(r['status']==(11 if stage==1 else 0) and
+                        r['finish']==(3 if stage==1 else 1 if tokens[-1]==200006 else 0),
+                        'wrong refill terminal result')
+                require(isinstance(r.get('tokens'),list) and all(type(t) is int for t in r['tokens']) and
+                        r['tokens']==tokens,'refill changed frozen profile output')
+    result.update(scope='Native boundary lane refill, fixed B2 MMA; no provider/HTTP/fairness promotion',
+                  refill_member_results=len(extra),active_refills=witnesses[0]['active_refills'])
+    return result
