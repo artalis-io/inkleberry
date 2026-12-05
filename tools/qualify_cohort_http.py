@@ -3,6 +3,7 @@
 """Persistent opt-in B2 HTTP qualification. No kernel changes or native throughput claims."""
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,7 +19,9 @@ from process_tree import run
 from qualification_source import verify
 from qualify_context import listening_port
 from qualify_http import Client, reset, resource_sample, summary
-from qualify_long_tools import server_launch, artifact_identities
+from qualify_long_tools import server_launch, artifact_identities, decode_response
+from run_mma_long import CASES as LONG_CASES, score as score_long
+from qualify_mixed_http import response_identity
 from qualify_mixed_http import count_request, observations, check_resources
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -35,9 +38,27 @@ def check_idle(m):
         if m[f'ifn_serving_jobs_total{{outcome="{reason}"}}']:
             raise ValueError('Unexpected worker failure: '+reason)
 
+def long_exchange(client, name, prompt, output):
+    body=dict(model='inkling-mini',messages=[dict(role='user',content=prompt)],max_tokens=8192,
+              temperature=0,stream=True,stream_options=dict(include_usage=True))
+    start=time.monotonic();connection=client.open(body)
+    try:
+        response=connection.getresponse();headers={k.lower():v for k,v in response.getheaders()}
+        if headers.get('x-inkleberry-execution-profile')!=PROFILE:raise ValueError('Long profile changed')
+        wire=response.read().decode();output.write_text(wire)
+        response_identity(wire,True)
+        message,finish,usage=decode_response(response.status,headers,wire,True)
+        if finish!='stop' or usage['completion_tokens']<1024:raise ValueError('Incomplete/short long output')
+        text=message.get('content') or ''
+        score_long(name,text.strip(),None)
+        return dict(signature=dict(sha256=hashlib.sha256(text.encode()).hexdigest(),usage=usage,finish=finish),
+                    seconds=time.monotonic()-start,wire_sha256=digest(output))
+    finally:connection.close()
+
 def campaign(a):
     source=verify(ROOT,a.source_revision,a.source_manifest)
     identities=artifact_identities(a)
+    report_long=[]
     key=secrets.token_hex(32)
     command,env=server_launch(a,key)
     env.update(INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_COHORT_WAIT_MS='10',
@@ -50,7 +71,7 @@ def campaign(a):
     for path in (Path(command[0]),a.output/'bundle/lib/libinkleberry_backend.so.1'):
         identities[str(path)]=digest(path)
     manifest=dict(source=source,artifacts=identities,gpu=a.gpu,policy='throughput',profile=PROFILE,
-                  cohort_wait_ms=10,context_tokens=32768,repetitions=a.repetitions,warmup_repetitions=1)
+                  cohort_wait_ms=10,context_tokens=32768,repetitions=a.repetitions,warmup_repetitions=1,long_output=a.long_output)
     (a.output/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     try:
         with (a.output/'server.stderr.log').open('x') as log:
@@ -65,6 +86,8 @@ def campaign(a):
             for name in baseline:
                 expected=count_request(a.counter,a.model,Client.body(name),a.output/(name+'.json'))
                 if baseline[name]['usage']['prompt_tokens']!=expected:raise ValueError('Input usage mismatch')
+            long_cases=[LONG_CASES[0],LONG_CASES[1]] if a.long_output else []
+            long_baselines={name:long_exchange(client,name,prompt,a.output/(name+'-solo.sse')) for name,prompt in long_cases}
             client.idle();base=resource_sample(process.pid,a.gpu);report['samples'].append(base)
             for repetition in range(a.repetitions+1):
                 barrier=threading.Barrier(3)
@@ -82,6 +105,22 @@ def campaign(a):
                         name=name,signature=signature,seconds=elapsed,first_output_seconds=first))
                 idle=client.idle();check_idle(idle)
                 sample=resource_sample(process.pid,a.gpu);check_resources(sample,base);report['samples'].append(sample)
+            for repetition in range(a.repetitions+1 if a.long_output else 0):
+                barrier=threading.Barrier(3)
+                def request_long(case):
+                    name,prompt=case;barrier.wait(timeout=10)
+                    return name,long_exchange(client,name,prompt,a.output/(name+'-pair-'+str(repetition)+'.sse'))
+                with concurrent.futures.ThreadPoolExecutor(2) as pool:
+                    futures=[pool.submit(request_long,case) for case in long_cases]
+                    barrier.wait(timeout=10)
+                    client.wait(lambda m:m['ifn_serving_active_jobs']==2)
+                    replies=[f.result(timeout=120) for f in futures]
+                for name,result in replies:
+                    if result['signature']!=long_baselines[name]['signature']:raise ValueError('Long solo/cohort divergence')
+                    report_long.append(dict(name=name,repetition=repetition,warmup=repetition==0,**result))
+                check_idle(client.idle())
+                sample=resource_sample(process.pid,a.gpu);check_resources(sample,base);report['samples'].append(sample)
+            report['long_pairs']=report_long
             # Accepted active disconnect. Exact native phase is not inferred from HTTP.
             long_body=dict(model='inkling-mini',messages=[dict(role='user',content='Count from 1 to 10000, one number per line. Continue counting.')],
                            max_tokens=8192,temperature=0,stream=True)
@@ -144,6 +183,7 @@ def main():
     for name in ('server','provider','counter','model','output'):p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--gpu',required=True);p.add_argument('--source-revision',required=True)
     p.add_argument('--source-manifest',type=Path);p.add_argument('--repetitions',type=int,default=5)
+    p.add_argument('--long-output',action='store_true')
     p.add_argument('--child',action='store_true',help=argparse.SUPPRESS);a=p.parse_args();a.profile='ar'
     if not 1<=a.repetitions<=100:p.error('Repetitions must be 1..100')
     for name in ('server','provider','counter','model'):setattr(a,name,getattr(a,name).resolve(strict=True))
