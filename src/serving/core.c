@@ -524,11 +524,13 @@ ifn_serving_status ifn_serving_worker_bind(ifn_serving *s, const ifn_infer_api_v
         const void *raw = NULL;
         ifn_infer_batch_capabilities_v1 caps;
         IFN_INFER_INIT(caps);
-        if (!api->query_extension || api->query_extension(IFN_INFER_EXT_BATCH_API, 1, &raw, NULL) ||
+        if (api->struct_size <
+                offsetof(ifn_infer_api_v1, query_extension) + sizeof api->query_extension ||
+            !api->query_extension || api->query_extension(IFN_INFER_EXT_BATCH_API, 1, &raw, NULL) ||
             !raw)
             return IFN_SERVING_PROVIDER_ERROR;
         const ifn_infer_batch_api_v1 *batch = raw;
-        if (batch->version != 1 || batch->struct_size < sizeof *batch || !batch->capabilities ||
+        if (batch->struct_size < sizeof *batch || batch->version != 1 || !batch->capabilities ||
             !batch->defaults || !batch->create || !batch->prepare || !batch->run || !batch->close ||
             batch->capabilities(session, &caps, NULL) || caps.min_members != 1 ||
             caps.max_members != 2 || caps.physical_width != 2 || !caps.max_active_runs ||
@@ -542,7 +544,7 @@ ifn_serving_status ifn_serving_worker_bind(ifn_serving *s, const ifn_infer_api_v
         if (api->query_extension(IFN_INFER_EXT_BATCH_LIFECYCLE_API, 1, &raw, NULL) || !raw)
             return IFN_SERVING_PROVIDER_ERROR;
         const ifn_infer_batch_lifecycle_api_v1 *life = raw;
-        if (life->version != 1 || life->struct_size < sizeof *life || !life->begin || !life->step ||
+        if (life->struct_size < sizeof *life || life->version != 1 || !life->begin || !life->step ||
             !life->retire)
             return IFN_SERVING_PROVIDER_ERROR;
         s->batch_api = batch;

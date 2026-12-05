@@ -232,7 +232,7 @@ static ifn_status ifn_serving_batch_bad_query(uint64_t id, uint32_t version, con
 }
 
 static void ifn_serving_batch_negotiation(void) {
-    for (unsigned mode = 0; mode < 6; mode++) {
+    for (unsigned mode = 0; mode < 8; mode++) {
         ifn_serving_test t;
         ifn_serving_test_init(&t);
         ifn_serving_batch_setup();
@@ -250,6 +250,10 @@ static void ifn_serving_batch_negotiation(void) {
             bad.step = NULL;
         if (mode == 5)
             bad.retire = NULL;
+        if (mode == 6)
+            ifn_serving_batch_provider.struct_size = offsetof(ifn_infer_api_v1, query_extension);
+        if (mode == 7)
+            bad.struct_size = sizeof(uint32_t);
         ifn_serving_batch_bad_table = mode ? &bad : NULL;
         ifn_serving_batch_provider.query_extension = ifn_serving_batch_bad_query;
         assert(ifn_serving_worker_bind(t.server, &ifn_serving_batch_provider, &t.model,
