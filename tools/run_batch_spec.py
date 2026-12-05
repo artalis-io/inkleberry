@@ -19,16 +19,18 @@ def main():
     p.add_argument('--baseline',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
     p.add_argument('--resident-pids',type=int,nargs='*',default=[])
     p.add_argument('--learned',action='store_true',help='Include isolated DSpark proposals and AR-prefix proposal checks')
+    p.add_argument('--trace',action='store_true',help='Read-only first-32-position long diagnostic; not performance')
     p.add_argument('--long-output',action='store_true',help='Use the frozen 8192-budget corpus and late cancellation')
     a=p.parse_args()
     if a.long_output and not a.learned:p.error('--long-output requires --learned')
+    if a.trace and not a.long_output:p.error('--trace requires --long-output')
     out=a.out.resolve();out.mkdir(parents=True,exist_ok=False)
     baseline,prior=read_baseline(a.baseline.resolve(),2,a.long_output)
     frozen=json.loads((ROOT/('docs/validation/mma-long-output-2026-12-03.json' if a.long_output else 'docs/validation/mma-scaling-2026-12-03.json')).read_text())['widths']['2']
     expected_raw=frozen['run_report']['raw_sha256'] if a.long_output else frozen['isolation']['receipt']['raw_sha256']
     if digest(a.baseline/'run.jsonl')!=expected_raw:
         raise ValueError('baseline is not the frozen short MMA reference')
-    target='.build/batch-spec-long' if a.long_output else '.build/batch-spec-mtp' if a.learned else '.build/batch-spec'
+    target='.build/batch-spec-trace' if a.trace else '.build/batch-spec-long' if a.long_output else '.build/batch-spec-mtp' if a.learned else '.build/batch-spec'
     with (out/'build.log').open('x') as log:
         subprocess.run(['make','-j8','CUDA_ARCH=120a',target],cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,check=True)
     files=['test/batch2_native.c','test/batch2_activation.h','test/batch2_state.h','test/moe_grouped.h',
@@ -41,6 +43,8 @@ def main():
               'scope':'Greedy B2 one-proposal correctness; oracle proposals are not performance evidence'}
     manifest['learned']=a.learned
     manifest['long_output']=a.long_output
+    manifest['trace']=a.trace
+    if a.trace:manifest['source_sha256']['test/batch_spec_trace.h']=digest(ROOT/'test/batch_spec_trace.h')
     if a.long_output:
         names=('json','copy','code','extraction')
         manifest['prompt_sha256']={name:digest(a.baseline/'prompts'/f'{i}.txt') for i,name in enumerate(names)}
@@ -57,10 +61,12 @@ def main():
         active=subprocess.check_output(['nvidia-smi','--query-compute-apps=gpu_uuid,pid','--format=csv,noheader'],text=True)
         free=int(subprocess.check_output(['nvidia-smi','--id='+a.gpu,'--query-gpu=memory.free','--format=csv,noheader,nounits'],text=True).strip())
         gpu_admission(active,a.gpu,'mma-profile',a.resident_pids,free)
+        env=execution_env(a.gpu,a.baseline.resolve(),out,a.long_output)
+        if a.trace:env['INKLEBERRY_TEST_BATCH2_OUT']=str(out)
         started=time.monotonic()
         with (out/'run.jsonl').open('x') as stdout,(out/'run.stderr').open('x') as stderr:
             result=subprocess.run([str(ROOT/target),str(a.model.resolve()),'--spec-frontier'],cwd=ROOT,
-                                  env=execution_env(a.gpu,a.baseline.resolve(),out,a.long_output),stdout=stdout,stderr=stderr)
+                                  env=env,stdout=stdout,stderr=stderr)
         run={'exit_code':result.returncode,'seconds':time.monotonic()-started,
              'source_unchanged':manifest['binary_sha256']==digest(ROOT/target) and
                 all(digest(ROOT/f)==v for f,v in manifest['source_sha256'].items()),
