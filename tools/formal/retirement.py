@@ -171,7 +171,7 @@ def lane_lean(args,output,report):
     # A missing row must break completeness, not silently shrink the domain.
     mutant=output/'missing-row';mutant.mkdir()
     (mutant/'LaneGuards.lean').write_text((MODEL/'LaneGuards.lean').read_text().replace(',(7,1)',''))
-    result=run([lean,'-o',mutant/'LaneGuards.olean',mutant/'LaneGuards.lean']);require(result)
+    result=run([lean,'-o',mutant/'LaneGuards.olean',mutant/'LaneGuards.lean'],cwd=mutant);require(result)
     result=run([lean,MODEL/'LaneRetirement.lean'],env=dict(env,LEAN_PATH=str(mutant)))
     (output/'lean-mutant.log').write_text(result.stdout+result.stderr)
     if not result.returncode or "tactic 'decide' proved that the proposition" not in result.stdout:

@@ -9,7 +9,7 @@ import subprocess
 import time
 from run_batch2 import digest, gpu_admission
 from run_grouped_moe import read_baseline
-from qualify_batch_executor import assess, assess_incremental
+from qualify_batch_executor import assess, assess_incremental, assess_provider
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -68,7 +68,6 @@ def main():
         (out/'run-report.json').write_text(json.dumps(run,indent=2)+'\n')
     rows=[json.loads(s) for s in (out/'run.jsonl').read_text().splitlines()]
     if a.provider:
-        from qualify_batch_executor import assess, assess_incremental_provider
         summary=assess_provider(rows,run,expected,a.long_output)
     else:
         summary=(assess_incremental if a.incremental else assess)(rows,run,expected,a.long_output)
