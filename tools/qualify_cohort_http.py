@@ -71,7 +71,7 @@ def campaign(a):
     for path in (Path(command[0]),a.output/'bundle/lib/libinkleberry_backend.so.1'):
         identities[str(path)]=digest(path)
     manifest=dict(source=source,artifacts=identities,gpu=a.gpu,policy='throughput',profile=PROFILE,
-                  cohort_wait_ms=10,context_tokens=32768,repetitions=a.repetitions,warmup_repetitions=1,long_output=a.long_output)
+                  cohort_wait_ms=10,context_tokens=32768,repetitions=a.repetitions,warmup_repetitions=1,long_output=a.long_output,long_cases=a.long_cases)
     (a.output/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     try:
         with (a.output/'server.stderr.log').open('x') as log:
@@ -86,7 +86,7 @@ def campaign(a):
             for name in baseline:
                 expected=count_request(a.counter,a.model,Client.body(name),a.output/(name+'.json'))
                 if baseline[name]['usage']['prompt_tokens']!=expected:raise ValueError('Input usage mismatch')
-            long_cases=[LONG_CASES[0],LONG_CASES[1]] if a.long_output else []
+            long_cases=[case for name in a.long_cases for case in LONG_CASES if case[0]==name] if a.long_output else []
             long_baselines={name:long_exchange(client,name,prompt,a.output/(name+'-solo.sse')) for name,prompt in long_cases}
             for name,prompt in long_cases:
                 value=dict(model='inkling-mini',messages=[dict(role='user',content=prompt)])
@@ -189,6 +189,7 @@ def main():
     p.add_argument('--gpu',required=True);p.add_argument('--source-revision',required=True)
     p.add_argument('--source-manifest',type=Path);p.add_argument('--repetitions',type=int,default=5)
     p.add_argument('--long-output',action='store_true')
+    p.add_argument('--long-cases',nargs=2,choices=['json','copy','extraction'],default=['json','copy'])
     p.add_argument('--child',action='store_true',help=argparse.SUPPRESS);a=p.parse_args();a.profile='ar'
     if not 1<=a.repetitions<=100:p.error('Repetitions must be 1..100')
     for name in ('server','provider','counter','model'):setattr(a,name,getattr(a,name).resolve(strict=True))
