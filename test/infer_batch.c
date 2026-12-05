@@ -728,7 +728,7 @@ static void ifn_batch_refill_rejection_and_race(void) {
 }
 
 static void ifn_batch_refill_failures(void) {
-    for (unsigned fault = 1; fault <= 3; fault++) {
+    for (unsigned fault = 1; fault <= 4; fault++) {
         ifn_infer_model *m = ifn_handle_model();
         ifn_infer_session *s = ifn_batch_session(m);
         ifn_infer_request *r[2] = {NULL, NULL};
@@ -753,6 +753,12 @@ static void ifn_batch_refill_failures(void) {
         atomic_store(&ifn_infer_mock_batch_admit_fail, fault < 3 ? fault : 0);
         atomic_store(&ifn_infer_mock_batch_result_fail, fault == 3);
         ifn_status rc = ifn_batch_refill->admit(b, 1, &member, &tickets[1], NULL);
+        if (fault == 4) {
+            assert(rc == IFN_OK);
+            ifn_batch_refill_drain(b);
+            atomic_store(&ifn_infer_mock_batch_retire_fail, 1);
+            rc = ifn_batch_refill->retire(b, tickets[1], NULL);
+        }
         assert(rc == (uint32_t)(fault == 1 ? IFN_BUSY : IFN_GPU_ERROR));
         assert(tickets[1].generation == 1 && tickets[1].slot == 1);
         assert(ifn_handle_api->request_close(&r[1], NULL) == IFN_BUSY);
@@ -763,6 +769,7 @@ static void ifn_batch_refill_failures(void) {
         assert(ifn_batch_refill->retire(b, tickets[0], NULL) == IFN_INFER_INVALID_STATE);
         atomic_store(&ifn_infer_mock_batch_admit_fail, 0);
         atomic_store(&ifn_infer_mock_batch_result_fail, 0);
+        atomic_store(&ifn_infer_mock_batch_retire_fail, 0);
         atomic_store(&ifn_infer_mock_batch_close_fail, 1);
         assert(ifn_batch_api->close(&b, NULL) == IFN_GPU_ERROR && b);
         assert(ifn_handle_api->request_close(&r[1], NULL) == IFN_BUSY);
