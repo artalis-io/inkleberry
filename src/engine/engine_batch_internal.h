@@ -5,10 +5,20 @@
 #include "batch_activation.h"
 #if !defined(IFN_AMALGAMATION_INTERNAL) || defined(IFN_ENABLE_CUDA)
 
+/* Pure release/identity predicates shared with the finite guard export. */
+static inline bool ifn_batch_lane_matches(bool occupied, uint64_t live, uint64_t wanted) {
+    return occupied && wanted != 0 && live == wanted;
+}
+
+static inline bool ifn_batch_lane_can_retire(bool terminal, bool quiescent, bool poisoned) {
+    return terminal && quiescent && !poisoned;
+}
+
 typedef struct {
     void *history;
     int32_t token, position;
-    bool active;
+    bool active, occupied, terminal;
+    uint64_t generation;
     ifn_batch_input input;
     ifn_batch_result result;
 } ifn_batch_lane;
@@ -27,7 +37,7 @@ struct ifn_batch_executor {
     ifn_cuda_c_sample_config sample;
     atomic_flag busy;
     ifn_device_scope restore_scope;
-    bool prepared, used, poisoned, restore_pending;
+    bool prepared, used, poisoned, restore_pending, incremental, quiescent;
 };
 
 /* Called only under the executor/parent lease and selected device scope.

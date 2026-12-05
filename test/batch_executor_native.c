@@ -58,10 +58,51 @@ static void ifn_batch_receipt(unsigned pair, int scenario, unsigned member,
     fflush(stdout);
 }
 
+static ifn_status ifn_batch_incremental_run(ifn_batch_executor *executor,
+                                            const ifn_batch_input *inputs, size_t count,
+                                            ifn_batch_result *results, unsigned *early) {
+    ifn_batch_ticket tickets[IFN_BATCH_WIDTH];
+    bool retired[IFN_BATCH_WIDTH] = {false};
+    ifn_status rc = ifn_batch_executor_begin(executor, inputs, count, tickets);
+    if (rc)
+        return rc;
+    for (size_t pending = count; pending;) {
+        for (size_t i = 0; i < count; i++) {
+            if (retired[i])
+                continue;
+            rc = ifn_batch_executor_result(executor, tickets[i], &results[i]);
+            if (rc == IFN_BUSY)
+                continue;
+            if (rc)
+                return rc;
+            for (size_t j = 0; j < count; j++) {
+                ifn_batch_result peer;
+                if (j != i && !retired[j] &&
+                    ifn_batch_executor_result(executor, tickets[j], &peer) == IFN_BUSY)
+                    (*early)++;
+            }
+            rc = ifn_batch_executor_retire(executor, tickets[i]);
+            if (rc)
+                return rc;
+            if (ifn_batch_executor_result(executor, tickets[i], &results[i]) !=
+                    IFN_INVALID_ARGUMENT ||
+                ifn_batch_executor_retire(executor, tickets[i]) != IFN_INVALID_ARGUMENT)
+                return IFN_INVALID_ARGUMENT;
+            retired[i] = true;
+            pending--;
+        }
+        if (pending && (rc = ifn_batch_executor_step(executor)))
+            return rc;
+    }
+    return IFN_OK;
+}
+
 int main(int argc, char **argv) {
     if (argc != 2 && argc != 3)
         return 2;
     bool long_output = argc == 3;
+    bool incremental = getenv("INKLEBERRY_BATCH_INCREMENTAL") != NULL;
+    unsigned early = 0;
     const unsigned queue[] = {0, 1, 2, 3, 4, 5, 6, 0};
     unsigned pairs = long_output ? 2 : 4;
     size_t limit = long_output ? IFN_BATCH_TEST_OUTPUT : 96;
@@ -115,11 +156,13 @@ int main(int argc, char **argv) {
         for (int scenario = 0; scenario < 6; scenario++) {
             ifn_batch_config config = {IFN_BATCH_PROFILE_MMA_V1, (size_t)8 * 1024 * 1024 * 1024,
                                        (size_t)8 * 1024 * 1024 * 1024};
-            IFN_BATCH_NATIVE_TRY(ifn_batch_executor_create(session, &config, &executor));
+            if (!executor)
+                IFN_BATCH_NATIVE_TRY(ifn_batch_executor_create(session, &config, &executor));
             ifn_batch_plan plan;
             IFN_BATCH_NATIVE_TRY(ifn_batch_executor_plan(executor, &plan));
             IFN_BATCH_NATIVE_TRY(plan.additional_device_bytes > config.additional_device_limit);
-            IFN_BATCH_NATIVE_TRY(ifn_batch_executor_prepare(executor));
+            if (!incremental || scenario == 0)
+                IFN_BATCH_NATIVE_TRY(ifn_batch_executor_prepare(executor));
             ifn_batch_capture captures[2] = {0};
             ifn_run_control controls[2];
             ifn_batch_input inputs[2];
@@ -133,13 +176,19 @@ int main(int argc, char **argv) {
                     IFN_BATCH_PROFILE_MMA_V1, slot,         prompts[i],  counts[i], limit,
                     ifn_batch_capture_token,  &captures[i], &controls[i]};
             }
-            IFN_BATCH_NATIVE_TRY(ifn_batch_executor_run(executor, inputs, members, results));
+            if (incremental)
+                IFN_BATCH_NATIVE_TRY(
+                    ifn_batch_incremental_run(executor, inputs, members, results, &early));
+            else
+                IFN_BATCH_NATIVE_TRY(ifn_batch_executor_run(executor, inputs, members, results));
             for (unsigned i = 0; i < members; i++) {
                 IFN_BATCH_NATIVE_TRY(results[i].generation.generated_tokens != captures[i].count);
                 ifn_batch_receipt(pair, scenario, i, &inputs[i], &captures[i], &results[i]);
             }
-            IFN_BATCH_NATIVE_TRY(ifn_batch_executor_close(&executor));
+            if (!incremental)
+                IFN_BATCH_NATIVE_TRY(ifn_batch_executor_close(&executor));
         }
+        IFN_BATCH_NATIVE_TRY(ifn_batch_executor_close(&executor));
         int32_t replay[IFN_BATCH_TEST_OUTPUT];
         IFN_BATCH_NATIVE_TRY(ifn_session_generate(session, prompts[0], counts[0], limit, replay,
                                                   IFN_BATCH_TEST_OUTPUT, NULL, NULL, &after));
@@ -148,6 +197,10 @@ int main(int argc, char **argv) {
         printf("{\"pair\":%u,\"singleton_replay\":true,\"tokens\":%u}\n", pair,
                before.generated_tokens);
         fflush(stdout);
+    }
+    if (incremental) {
+        IFN_BATCH_NATIVE_TRY(early == 0);
+        printf("{\"incremental\":true,\"early_retirements\":%u}\n", early);
     }
 done:
     if (executor && ifn_batch_executor_close(&executor) != IFN_OK)
