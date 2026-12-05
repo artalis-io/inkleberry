@@ -268,7 +268,7 @@ static void ifn_batch_test_refill(ifn_session *s, ifn_gpu_weights *w) {
         assert(ticket.generation == 99 && ticket.slot == 99);
         assert(ifn_batch_executor_begin(e, &peer, 1, &live) == IFN_OK);
         ifn_batch_lane saved = e->lane[peer.slot];
-        unsigned allocs = m.calls[ALLOC];
+        size_t allocs = m.calls[ALLOC];
         for (unsigned round = 0; round < 100; round++) {
             assert(ifn_batch_executor_admit(e, &input, &ticket) == IFN_OK);
             assert(!memcmp(&saved, &e->lane[peer.slot], sizeof saved));

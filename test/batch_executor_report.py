@@ -31,7 +31,7 @@ def refill_fixture(long=False):
                 rows.append(dict(pair=pair,scenario=6+slot,member=stage,
                     slot=1-slot if stage==3 else slot,profile=1,
                     status=11 if stage==1 else 0,
-                    finish=3 if stage==1 else 1 if tokens[-1]==200006 else 2,tokens=tokens))
+                    finish=3 if stage==1 else 1 if tokens[-1]==200006 else 0,tokens=tokens))
     rows.extend([dict(refill=True,active_refills=8 if long else 16),
                  dict(incremental=True,early_retirements=4)])
     return rows,expected
@@ -58,7 +58,7 @@ class ExecutorReceipt(unittest.TestCase):
             rows,expected=refill_fixture(long)
             self.assertTrue(assess_refill(rows,run,expected,long)['passed'])
             index=next(i for i,r in enumerate(rows) if r.get('scenario')==6)
-            for key,value in [('slot',1),('profile',0),('tokens',[999]),('status',11),('member',True)]:
+            for key,value in [('slot',1),('profile',0),('tokens',[999]),('status',11),('finish',2),('member',True)]:
                 bad=copy.deepcopy(rows);bad[index][key]=value
                 with self.assertRaises(ValueError):assess_refill(bad,run,expected,long)
             for bad in (rows[:-1],rows[:index]+rows[index+1:]):

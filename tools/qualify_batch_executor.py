@@ -111,7 +111,7 @@ def assess_refill(rows, run, expected, long_output=False):
                         tuple(r[k] for k in ('pair','scenario','member','slot','profile'))==
                         (pair,6+slot,stage,1-slot if stage==3 else slot,1),'wrong refill membership/profile')
                 require(r['status']==(11 if stage==1 else 0) and
-                        r['finish']==(3 if stage==1 else 1 if tokens[-1]==200006 else 2),
+                        r['finish']==(3 if stage==1 else 1 if tokens[-1]==200006 else 0),
                         'wrong refill terminal result')
                 require(isinstance(r.get('tokens'),list) and all(type(t) is int for t in r['tokens']) and
                         r['tokens']==tokens,'refill changed frozen profile output')

@@ -4,8 +4,8 @@
     "src/engine/engine_batch.c": "1946b024ca4e8fcc51bfc7fa7f471c37737c6d8bdd5feea6cbedcbf015e17488",
     "src/engine/engine_batch.h": "d3be12befc69a564da633cb3ca54741c5ac92e8134e54c979c5e87d48cc2f379",
     "src/engine/engine_batch_internal.h": "2b27b688bcd938585a48aff12a3a20451c1403c51a95d021898e29568dfb5972",
-    "test/batch_executor.c": "e944c053115da715266c958e1fb593ef097f4eaca87ecef20c035ca847fa99cb",
+    "test/batch_executor.c": "5cfe8a089499ee362c316bc21615738dffef1f39c29732e4d2084a284fc237f8",
     "test/batch_executor_native.c": "ec1bd07a6ac530018481e1158264e54fbb27086351d6fb465158319cf5609f4d"
   },
-  "review": "begin accepts only an empty prepared owner; step restores device/parent bindings and synchronizes before terminal publication. Retire requires terminal/quiescent/healthy and clears borrows while shared arenas and parent lease stay retained. Lookup checks occupied/nonzero/matching generation. No generation wrap. Failed boundaries retain borrows and require close. No provider/HTTP change. M4.4 adds an opt-in admit operation sharing existing prefill/boundary paths; begin/run/step/retire guards remain unchanged. Admission is separately modeled by LaneRefill; the expanded Lean guard export checks vacancy/quiescence/poisoning. Existing model scope is preserved."
+  "review": "begin accepts only an empty prepared owner; step restores device/parent bindings and synchronizes before terminal publication. Retire requires terminal/quiescent/healthy and clears borrows while shared arenas and parent lease stay retained. Lookup checks occupied/nonzero/matching generation. No generation wrap. Failed boundaries retain borrows and require close. No provider/HTTP change. M4.4 adds an opt-in admit operation sharing existing prefill/boundary paths; begin/run/step/retire guards remain unchanged. Admission is separately modeled by LaneRefill; the expanded Lean guard export checks vacancy/quiescence/poisoning. Existing model scope is preserved. Test allocation counters now preserve size_t on MSVC; production lifecycle guards are unchanged."
 }
