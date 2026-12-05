@@ -27,6 +27,29 @@ def fixture():
     return rows,{'natural_output_sha256':[hashlib.sha256(json.dumps(t).encode()).hexdigest() for t in base]}
 
 
+def graph_fixture():
+    rows,frozen=fixture();panels=[]
+    for r in rows:
+        if r['kind']=='workload':panels.append([])
+        panels[-1].append(r)
+    out=[]
+    for panel in panels:
+        panel=copy.deepcopy(panel)
+        extra=copy.deepcopy(panel[-3:])
+        for r in extra:r.update(round=7,reverse=1)
+        panel.extend(extra)
+        for r in panel:
+            if r.get('kind')!='spec_trial':continue
+            r.update(row_attention=True,graphs=False,graph_captures=0,graph_launches=0)
+            if r.get('capture'):continue
+            graph=r['slot']==1
+            r.update(temporal=2,proposal=4,draft_checks=4,offered=4,accepted=2,steps=3,
+                     graphs=graph,graph_launches=3 if graph else 0,
+                     graph_captures=1 if graph and r['round']<2 else 0)
+        out.extend(panel)
+    return out,frozen
+
+
 class Timing(unittest.TestCase):
     def test_long_corpus_hashes_and_missing_panel_fail_closed(self):
         rows,frozen=fixture()
@@ -47,6 +70,18 @@ class Timing(unittest.TestCase):
         self.assertTrue(report['row_attention'])
         rows[1]['row_attention']=False
         with self.assertRaises(ValueError):analyze(rows,{'exit_code':0,'monitor_valid':True},frozen,row_attention=True)
+
+    def test_graph_timings_warm_both_orders_and_reject_cold_or_fake_runs(self):
+        rows,frozen=graph_fixture()
+        report=analyze(rows,{'exit_code':0,'monitor_valid':True},frozen,row_attention=True,spec_graphs=True)
+        self.assertTrue(report['speculative_graphs'])
+        self.assertTrue(report['performance_gate_passed'])
+        index=next(i for i,r in enumerate(rows) if r.get('round')==2 and r.get('slot')==1)
+        for key,value in [('graph_captures',1),('graph_launches',0),('graphs',False),('proposal',0),('temporal',1)]:
+            bad=copy.deepcopy(rows);bad[index][key]=value
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                analyze(bad,{'exit_code':0,'monitor_valid':True},frozen,row_attention=True,spec_graphs=True)
+        with self.assertRaises(ValueError):analyze(rows[:-1],{'exit_code':0,'monitor_valid':True},frozen,row_attention=True,spec_graphs=True)
 
     def test_matched_benefit_is_not_serving_promotion(self):
         rows,frozen=fixture();x=analyze(rows,{'exit_code':0,'monitor_valid':True},frozen)

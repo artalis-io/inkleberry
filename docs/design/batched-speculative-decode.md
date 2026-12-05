@@ -157,3 +157,45 @@ with exact frozen outputs and measured short/long gains of 14.2% / 28.2%.
 The original temporal-attention failure is retained as historical evidence.
 Provider/HTTP integration, graphs and broader context/sampling qualification remain
 separate gates; this is not production promotion.
+
+
+## Fixed B2 target/head graph ownership
+
+The private `--spec-graphs --learned --row-attention` qualification variant captures
+only the existing target forward, lane-norm gathering and grouped LM head. Draft
+execution, acceptance verification, committed-output publication and cancellation
+remain eager. No kernel mathematics, goldens, singleton graphs, public ABI or
+serving defaults change.
+
+One trial owns the graph cache, stream, fixed model/activation/history arenas and
+per-row attention positions. Every capture has temporal width two, MTP commit
+enabled and the same grouped greedy numerical profile. Keys distinguish active
+lane mask, execution order and physical row mapping. Tokens and positions are
+mutable device inputs uploaded before capture/replay; they are not graph keys.
+Temporal-one AR references always remain eager.
+
+Graph replay has no host pointer-binding side effects. The wrapper explicitly
+restores grouped-head bindings before D2H reads, preserving the eager return
+invariant on both capture and cache-hit paths. Capturing restores host-only MoE
+counters because a capture records work rather than executing the forward.
+
+The existing graph owner handles begin/body/end/launch errors and poisoning.
+There is no silent eager fallback. Synchronization and physical graph retirement
+precede freeing lane arenas, histories or the model. Unproved retirement retains
+the owner until diagnostic process exit. The B2 fault suite enumerates all twelve
+mask/order/mapping keys and verifies failures, poisoned-cache behavior and retained
+ownership, in addition to the native output/cancellation gate.
+
+Timing compares eager speculation / graphed speculation / eager speculation, with
+two warm-up rounds covering both lane orders and six measured repetitions in each
+of two campaigns. Measured candidates must create zero graphs, match frozen output
+tokens and perform the same proposals, acceptances and target steps as both
+neighboring controls. Graph creation records remain retained. Throughput and
+per-request token gaps are separate qualification dimensions.
+
+
+The [executed graph qualification](../validation/batch-speculative-graphs-2026-12-05.md)
+passes 124 short and 62 long trials, with exact outputs and repeated monitored
+short/long timing. Incremental throughput gain is only 0.24–0.28%; retain this as a
+qualified fixed-B2 prototype, not a major speedup or serving promotion. Draft,
+verification and publication remain eager.
