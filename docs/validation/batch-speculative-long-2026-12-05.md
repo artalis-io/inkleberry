@@ -75,3 +75,11 @@ Raw artifacts: `/data/scratch/ifn-batch-spec-long-20261205/correctness-01` on co
 mirrored at `/Users/mark/artalis.io/data/ifn-batch-spec-long-2026-12-05/correctness-01`.
 Preserve the negative result. Do not proceed to speculative graphs or wider
 cohorts until the mismatch is understood and the full qualification is rerun.
+
+
+## Subsequent diagnosis
+
+The [bounded trace and isolated replay](batch-speculative-trace-2026-12-05.md)
+identify the first difference in temporal attention partitioning, with identical
+KV bytes and a close reasoning-token decision. The original qualification remains
+failed; no golden refresh or full-answer correctness claim follows.

@@ -141,3 +141,10 @@ The following [long-output gate failed](../validation/batch-speculative-long-202
 at output index 30 on the copying task, despite exact full grouped-AR references.
 Learned drafts, long timing, graphs and serving promotion remain blocked pending
 first-divergence analysis. Kernels and goldens remain unchanged.
+
+
+The [first-divergence diagnosis](../validation/batch-speculative-trace-2026-12-05.md)
+attributes the observed first difference to temporal attention partitioning, not
+different KV contents. Exact-token qualification remains blocked. Test a narrowly
+scoped per-row attention policy with existing kernels before considering a
+separate numerical-profile contract.
