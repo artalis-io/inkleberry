@@ -504,7 +504,7 @@ static void ifn_batch_incremental_failures(void) {
         assert(!ifn_handle_api->request_result(r[0], &after, NULL));
         assert(!memcmp(&before, &after, sizeof before));
         assert(!ifn_handle_api->request_result(r[1], &after, NULL));
-        assert(after.status == (fault == 1 ? IFN_CANCELLED : IFN_GPU_ERROR));
+        assert(after.status == (ifn_status)(fault == 1 ? IFN_CANCELLED : IFN_GPU_ERROR));
         ifn_batch_finish(&m, &s, r, &b);
     }
     /* Closing a healthy partially executed child drains and cancels remaining

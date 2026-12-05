@@ -6,10 +6,10 @@
     "src/infer/infer.c": "7a81eb8c3dfc8c9b33e9fb76b7a557e7e31d31d3150a29c7bbd658d436dd0a4c",
     "src/infer/infer_request.c": "4ed734608a12bd165aa13e21677485b01d3bf2ca09ff9d02e5855f3927c90737",
     "src/infer/infer_internal.h": "5ac05509fbc417513168add30096069738834c685b127c200598577c639de30f",
-    "test/infer_batch.c": "e520a7f67bc71ea2e2488c2f824075cf6e4a4cd4e276f6c320e22ef3776cb046",
+    "test/infer_batch.c": "544a0d4b56237fe3bdc2a859181b137545151228a2d8a516fe8df678ceba88e0",
     "test/infer_batch_consumer.c": "0e96b63544ffeb8bfed043ba8503f3437fa1de6eb58928d7b43df4e4fb913a18",
     "test/infer_batch_native.c": "614db82dba48db94d3471f13bff248c824dd6242cfc1b08436772dc4617de13d",
     "test/infer_mock.c": "d7dd081310e385bd8a2b5953dae239a71040e671693d7193ba1d0c72f1f63ed9"
   },
-  "review": "Each complete native lane is published once using existing request completion/seal. Member detach requires published result and native retirement, and clears all copied request/callback/control references. Failed detach/close retains attachments. Close drains before aborting still-active members; completed results remain immutable. No refill within the child; indices cannot name a new occupant."
+  "review": "Each complete native lane is published once using existing request completion/seal. Member detach requires published result and native retirement, and clears all copied request/callback/control references. Failed detach/close retains attachments. Close drains before aborting still-active members; completed results remain immutable. No refill within the child; indices cannot name a new occupant. MSVC test-only signedness review: conditional expected status is explicitly cast to the ABI status type; runtime and modeled guards are unchanged."
 }
