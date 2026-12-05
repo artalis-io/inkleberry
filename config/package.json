@@ -1414,7 +1414,9 @@
     "docs/validation/batch-speculative-long-2026-12-05.md",
     "docs/validation/batch-speculative-long-2026-12-05.json",
     "docs/validation/batch-speculative-trace-2026-12-05.md",
-    "docs/validation/batch-speculative-trace-2026-12-05.json"
+    "docs/validation/batch-speculative-trace-2026-12-05.json",
+    "docs/validation/batch-speculative-row-attention-2026-12-05.md",
+    "docs/validation/batch-speculative-row-attention-2026-12-05.json"
   ],
   "public_headers": [
     "include/ifn.h",

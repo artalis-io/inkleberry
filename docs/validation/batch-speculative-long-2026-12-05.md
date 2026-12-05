@@ -83,3 +83,12 @@ The [bounded trace and isolated replay](batch-speculative-trace-2026-12-05.md)
 identify the first difference in temporal attention partitioning, with identical
 KV bytes and a close reasoning-token decision. The original qualification remains
 failed; no golden refresh or full-answer correctness claim follows.
+
+
+## Per-row attention follow-up
+
+The private [per-row variant](batch-speculative-row-attention-2026-12-05.md) now passes 62/62 long-output trials
+with exact frozen outputs and measured short/long gains of 14.2% / 28.2%.
+The original temporal-attention failure is retained as historical evidence.
+Provider/HTTP integration, graphs and broader context/sampling qualification remain
+separate gates; this is not production promotion.

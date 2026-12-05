@@ -113,3 +113,12 @@ Restoration was verified at port 8086: HTTP 200, active/running, zero restarts.
 
 Raw artifacts: `/data/scratch/ifn-spec-trace-20261205/trace-01` and `trace-02`
 on core-1, mirrored at `/Users/mark/artalis.io/data/ifn-spec-trace-2026-12-05`.
+
+
+## Per-row attention follow-up
+
+The private [per-row variant](batch-speculative-row-attention-2026-12-05.md) now passes 62/62 long-output trials
+with exact frozen outputs and measured short/long gains of 14.2% / 28.2%.
+The original temporal-attention failure is retained as historical evidence.
+Provider/HTTP integration, graphs and broader context/sampling qualification remain
+separate gates; this is not production promotion.

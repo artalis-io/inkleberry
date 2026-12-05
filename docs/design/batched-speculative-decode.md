@@ -148,3 +148,12 @@ attributes the observed first difference to temporal attention partitioning, not
 different KV contents. Exact-token qualification remains blocked. Test a narrowly
 scoped per-row attention policy with existing kernels before considering a
 separate numerical-profile contract.
+
+
+## Per-row attention follow-up
+
+The private [per-row variant](../validation/batch-speculative-row-attention-2026-12-05.md) now passes 62/62 long-output trials
+with exact frozen outputs and measured short/long gains of 14.2% / 28.2%.
+The original temporal-attention failure is retained as historical evidence.
+Provider/HTTP integration, graphs and broader context/sampling qualification remain
+separate gates; this is not production promotion.
