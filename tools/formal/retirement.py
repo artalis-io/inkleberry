@@ -140,19 +140,61 @@ def proofs(args):
     print(json.dumps(report, indent=2))
 
 
+def lane_guards(args):
+    if not args.driver:
+        raise ValueError('--driver is required for lane C guards')
+    result=run([args.driver.resolve(),'--guards']);require(result)
+    rows=json.loads(result.stdout)
+    text='import Std\nnamespace InkleberryLanes\n'
+    for key in ('retire','lookup'):
+        if [row[0] for row in rows[key]]!=list(range(8)):
+            raise ValueError('Missing lane guard domain')
+        text+='def '+key+'Rows : List (Nat × Nat) := ['+','.join('('+str(a)+','+str(b)+')' for a,b in rows[key])+']\n'
+    text+='end InkleberryLanes\n'
+    if text!=(MODEL/'LaneGuards.lean').read_text():
+        raise ValueError('Lane C/Lean decision drift')
+
+
+def lane_lean(args,output,report):
+    pins=json.loads((ROOT/'formal/cancellation/tools.json').read_text())
+    lean=os.environ['IFN_LEAN']
+    version=run([lean,'--version']);require(version)
+    if not version.stdout.startswith('Lean (version '+pins['lean']['version']+','):
+        raise ValueError('Wrong pinned Lean version')
+    report['lean_version']=version.stdout.strip()
+    result=run([lean,'-o',output/'LaneGuards.olean',MODEL/'LaneGuards.lean']);require(result)
+    env=dict(os.environ,LEAN_PATH=str(output))
+    result=run([lean,MODEL/'LaneRetirement.lean'],env=env)
+    (output/'lean.log').write_text(result.stdout+result.stderr);require(result)
+    if result.stdout.count('does not depend on any axioms')!=6:
+        raise ValueError('Unexpected lane proof dependencies')
+    # A missing row must break completeness, not silently shrink the domain.
+    mutant=output/'missing-row';mutant.mkdir()
+    (mutant/'LaneGuards.lean').write_text((MODEL/'LaneGuards.lean').read_text().replace(',(7,1)',''))
+    result=run([lean,'-o',mutant/'LaneGuards.olean',mutant/'LaneGuards.lean']);require(result)
+    result=run([lean,MODEL/'LaneRetirement.lean'],env=dict(env,LEAN_PATH=str(mutant)))
+    (output/'lean-mutant.log').write_text(result.stdout+result.stderr)
+    if not result.returncode or "tactic 'decide' proved that the proposition" not in result.stdout:
+        raise ValueError('Lane missing-row mutation was not rejected')
+    report['checks'].append({'name':'Lean lane guards','theorems':6,'axioms':[],'missing_row_rejected':True})
+
+
 def cohort_proofs(args):
     pins=json.loads((ROOT/'formal/cancellation/tools.json').read_text())
     jar=Path(os.environ['IFN_TLA_JAR']).resolve()
     if hashlib.sha256(jar.read_bytes()).hexdigest()!=pins['tlc']['sha256']:
         raise ValueError('Wrong pinned TLC artifact')
-    prefix = 'serving-cohort' if args.serving else 'provider' if args.provider else 'cohort'
-    model = 'ServingCohort.tla' if args.serving else 'ProviderCohort.tla' if args.provider else 'Cohort.tla'
+    prefix = 'lanes' if args.lanes else 'serving-cohort' if args.serving else 'provider' if args.provider else 'cohort'
+    model = 'LaneRetirement.tla' if args.lanes else 'ServingCohort.tla' if args.serving else 'ProviderCohort.tla' if args.provider else 'Cohort.tla'
     mapping=json.loads((MODEL/(prefix+'-source-map.json')).read_text())
     for file,wanted in mapping['files'].items():
         if hashlib.sha256((ROOT/file).read_bytes()).hexdigest()!=wanted:
             raise ValueError('Review cohort source/model mapping: '+file)
     output=Path(args.output).resolve();output.mkdir(parents=True,exist_ok=False)
-    if args.serving:
+    if args.lanes:
+        lane_guards(args)
+        cases=[('lanes',None),('lanes-buggy-release','SafeRelease'),('lanes-buggy-ticket','StaleRejected'),('lanes-independent','NoIndependentWitness'),('lanes-reuse','NoReuseWitness'),('lanes-recovery','NoRecoveryWitness')]
+    elif args.serving:
         cases=[('serving-cohort',None),('serving-cohort-buggy','ReleasedSafe'),('serving-cohort-peer','NoPeerProgressWitness'),('serving-cohort-recovery','NoServingRecoveryWitness')]
     elif args.provider:
         cases=[('provider',None),('provider-reject',None),('provider-buggy-detach','AttachmentsRetained'),('provider-buggy-profile','ProfileExplicit'),('provider-witness','NoDetachedRecoveryWitness')]
@@ -160,6 +202,7 @@ def cohort_proofs(args):
         cases=[('cohort',None),('cohort-buggy','NoEarlyFree'),('cohort-witness','NoFailureRecoveryWitness')]
     inputs={model,'Cohort.tla','RetireData.tla',prefix+'-source-map.json',*(name+'.cfg' for name,_ in cases)}
     if args.serving: inputs.add('ProviderCohort.tla')
+    if args.lanes: inputs.update({'LaneGuards.lean','LaneRetirement.lean'})
     report={'passed':False,'scope':mapping['scope'],
             'source_mapping':mapping,'tlc_sha256':pins['tlc']['sha256'],
             'runner_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
@@ -178,6 +221,7 @@ def cohort_proofs(args):
         match=re.search(r'([\d,]+) states generated, ([\d,]+) distinct states found',log)
         report['checks'].append({'name':name,'expected':wanted or 'ok',
                                 'distinct_states':int(match[2].replace(',','')) if match else None})
+    if args.lanes: lane_lean(args,output,report)
     report['passed']=True
     (output/'summary.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2))
 
@@ -185,6 +229,7 @@ def cohort_proofs(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--driver', type=Path)
+    parser.add_argument('--lanes', action='store_true', help='M4 incremental lane retirement and generation reuse')
     parser.add_argument('--serving', action='store_true', help='M3 envelope retirement over provider cohorts (TLC only)')
     parser.add_argument('--provider', action='store_true', help='M2 provider attachment extension (TLC only)')
     parser.add_argument('--cohort', action='store_true', help='M1 bounded native cohort retirement extension (TLC only)')
@@ -192,7 +237,7 @@ def main():
     parser.add_argument('--proofs', action='store_true')
     parser.add_argument('--output', default=os.environ.get('IFN_FORMAL_OUTPUT', '.build/formal-retirement-proof'))
     args = parser.parse_args()
-    if args.cohort or args.provider or args.serving:
+    if args.cohort or args.provider or args.serving or args.lanes:
         cohort_proofs(args)
         return
     if not args.driver:

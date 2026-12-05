@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from qualify_batch_executor import assess, assess_provider
+from qualify_batch_executor import assess, assess_provider, assess_incremental
 
 def fixture(long=False):
     pairs=2 if long else 4;expected=[[i+1]* (1100 if long else 7)+[200006] for i in range(pairs*2)]
@@ -27,6 +27,16 @@ class ExecutorReceipt(unittest.TestCase):
             rows,expected=fixture(long)
             result=assess(rows,{'exit_code':0,'source_unchanged':True},expected,long)
             self.assertTrue(result['passed']);self.assertFalse(result['promotion_ready'])
+    def test_incremental_retirement(self):
+        rows,expected=fixture()
+        run={'exit_code':0,'source_unchanged':True}
+        witness={'incremental':True,'early_retirements':4}
+        self.assertTrue(assess_incremental(rows+[witness],run,expected)['passed'])
+        for invalid in ({},{'incremental':True,'early_retirements':0},
+                        {'incremental':True,'early_retirements':True},
+                        {'incremental':False,'early_retirements':4}):
+            with self.assertRaises(ValueError):assess_incremental(rows+[invalid],run,expected)
+        with self.assertRaises(ValueError):assess_incremental(rows,run,expected)
     def test_substitution_and_incomplete_schedule(self):
         rows,expected=fixture()
         for key,value in [('profile',0),('slot',1),('status',11),('finish',3),('tokens',[0]),('pair',True)]:

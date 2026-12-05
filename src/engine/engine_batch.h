@@ -52,6 +52,29 @@ ifn_status ifn_batch_executor_plan(const ifn_batch_executor *, ifn_batch_plan *)
 ifn_status ifn_batch_executor_prepare(ifn_batch_executor *);
 ifn_status ifn_batch_executor_run(ifn_batch_executor *, const ifn_batch_input *, size_t,
                                   ifn_batch_result *);
+
+/* Incremental lifecycle, internal and opt-in. Unlike run, begin/step return at
+ * synchronized host boundaries. begin admits only an empty executor, prefills
+ * sequentially and emits first tokens. step advances at most one decode tick.
+ * No new admission while any member remains attached (dynamic admission is later).
+ * Poll result for each ticket: BUSY until terminal, then immutable until retire.
+ * retire forgets all input/control/callback borrows for that member. Shared device
+ * storage and parent lease stay owned until close; no per-token allocation.
+ * A new empty-cohort begin reuses storage with monotonically increasing tickets.
+ * Stale tickets never address a new occupant; generation exhaustion fails closed.
+ * Device/restore errors poison the owner and forbid further retirement/reuse;
+ * retry close, never inference. Methods serialize, callbacks may not reenter.
+ * Neither entry point changes the legacy one-shot runner or public provider ABI. */
+typedef struct {
+    uint64_t generation;
+    uint32_t slot;
+} ifn_batch_ticket;
+
+ifn_status ifn_batch_executor_begin(ifn_batch_executor *, const ifn_batch_input *, size_t,
+                                    ifn_batch_ticket *);
+ifn_status ifn_batch_executor_step(ifn_batch_executor *);
+ifn_status ifn_batch_executor_result(ifn_batch_executor *, ifn_batch_ticket, ifn_batch_result *);
+ifn_status ifn_batch_executor_retire(ifn_batch_executor *, ifn_batch_ticket);
 /* NULL handle is idempotent. Failed physical retirement retains resources and
  * the parent lease; retry close. Never retry inference on a poisoned executor. */
 ifn_status ifn_batch_executor_close(ifn_batch_executor **);

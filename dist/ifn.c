@@ -1017,6 +1017,29 @@ ifn_status ifn_batch_executor_plan(const ifn_batch_executor *, ifn_batch_plan *)
 ifn_status ifn_batch_executor_prepare(ifn_batch_executor *);
 ifn_status ifn_batch_executor_run(ifn_batch_executor *, const ifn_batch_input *, size_t,
                                   ifn_batch_result *);
+
+/* Incremental lifecycle, internal and opt-in. Unlike run, begin/step return at
+ * synchronized host boundaries. begin admits only an empty executor, prefills
+ * sequentially and emits first tokens. step advances at most one decode tick.
+ * No new admission while any member remains attached (dynamic admission is later).
+ * Poll result for each ticket: BUSY until terminal, then immutable until retire.
+ * retire forgets all input/control/callback borrows for that member. Shared device
+ * storage and parent lease stay owned until close; no per-token allocation.
+ * A new empty-cohort begin reuses storage with monotonically increasing tickets.
+ * Stale tickets never address a new occupant; generation exhaustion fails closed.
+ * Device/restore errors poison the owner and forbid further retirement/reuse;
+ * retry close, never inference. Methods serialize, callbacks may not reenter.
+ * Neither entry point changes the legacy one-shot runner or public provider ABI. */
+typedef struct {
+    uint64_t generation;
+    uint32_t slot;
+} ifn_batch_ticket;
+
+ifn_status ifn_batch_executor_begin(ifn_batch_executor *, const ifn_batch_input *, size_t,
+                                    ifn_batch_ticket *);
+ifn_status ifn_batch_executor_step(ifn_batch_executor *);
+ifn_status ifn_batch_executor_result(ifn_batch_executor *, ifn_batch_ticket, ifn_batch_result *);
+ifn_status ifn_batch_executor_retire(ifn_batch_executor *, ifn_batch_ticket);
 /* NULL handle is idempotent. Failed physical retirement retains resources and
  * the parent lease; retry close. Never retry inference on a poisoned executor. */
 ifn_status ifn_batch_executor_close(ifn_batch_executor **);
@@ -1031,10 +1054,20 @@ ifn_status ifn_batch_executor_close(ifn_batch_executor **);
 
 #if !defined(IFN_AMALGAMATION_INTERNAL) || defined(IFN_ENABLE_CUDA)
 
+/* Pure release/identity predicates shared with the finite guard export. */
+static inline bool ifn_batch_lane_matches(bool occupied, uint64_t live, uint64_t wanted) {
+    return occupied && wanted != 0 && live == wanted;
+}
+
+static inline bool ifn_batch_lane_can_retire(bool terminal, bool quiescent, bool poisoned) {
+    return terminal && quiescent && !poisoned;
+}
+
 typedef struct {
     void *history;
     int32_t token, position;
-    bool active;
+    bool active, occupied, terminal;
+    uint64_t generation;
     ifn_batch_input input;
     ifn_batch_result result;
 } ifn_batch_lane;
@@ -1053,7 +1086,7 @@ struct ifn_batch_executor {
     ifn_cuda_c_sample_config sample;
     atomic_flag busy;
     ifn_device_scope restore_scope;
-    bool prepared, used, poisoned, restore_pending;
+    bool prepared, used, poisoned, restore_pending, incremental, quiescent;
 };
 
 /* Called only under the executor/parent lease and selected device scope.
@@ -5832,46 +5865,12 @@ static void ifn_am_engine_batch_ifn_batch_emit(ifn_batch_executor *e, ifn_batch_
         ifn_am_engine_batch_ifn_batch_stop(lane, IFN_FINISH_LENGTH, IFN_OK);
 }
 
-ifn_status ifn_batch_executor_run(ifn_batch_executor *e, const ifn_batch_input *input, size_t count,
-                                  ifn_batch_result *out) {
-    if (!e || !input || !out || !count || count > IFN_BATCH_WIDTH)
-        return IFN_INVALID_ARGUMENT;
-    if (!ifn_am_engine_batch_ifn_batch_lock(e))
-        return IFN_BUSY;
-    if (!e->prepared || e->used || e->poisoned)
-        return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_BUSY);
-    unsigned mask = 0;
+static int ifn_am_engine_batch_ifn_batch_prefill(ifn_batch_executor *e, const ifn_batch_input *input, size_t count,
+                             ifn_status *status) {
     ifn_session *s = e->session;
-    for (size_t i = 0; i < count; i++) {
-        const ifn_batch_input *in = &input[i];
-        if (in->profile != e->config.profile)
-            return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_UNSUPPORTED);
-        if (in->slot >= IFN_BATCH_WIDTH || (mask & (1u << in->slot)) || !in->tokens ||
-            !in->token_count || !in->max_new || in->token_count > s->config.context_tokens ||
-            in->max_new > s->config.context_tokens - in->token_count ||
-            (in->control && !in->control->cancelled))
-            return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_INVALID_ARGUMENT);
-        for (size_t j = 0; j < in->token_count; j++)
-            if (in->tokens[j] < 0 || in->tokens[j] >= IFN_INKLING_VOCAB)
-                return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_INVALID_ARGUMENT);
-        mask |= 1u << in->slot;
-    }
-    e->used = true;
-    atomic_store_explicit(&s->cancelled, false, memory_order_release);
-    ifn_prefix_invalidate(s);
-    s->prefix_info = (ifn_prefix_info)IFN_PREFIX_INFO_INIT;
-    for (size_t i = 0; i < count; i++) {
-        ifn_batch_lane *lane = &e->lane[input[i].slot];
-        lane->input = input[i];
-        lane->result.profile = e->config.profile;
-        lane->result.generation.prompt_tokens = (uint32_t)input[i].token_count;
-        lane->result.generation.last_token = -1;
-    }
-    ifn_status rc = IFN_OK;
     const ifn_weight_backend *b = &s->weights->backend;
-    ifn_device_scope scope = {-1, NULL};
-    int code = b->enter(b->context, s->weights->config.device, &scope);
-    bool entered = code == 0;
+    int code = 0;
+    ifn_status rc = IFN_OK;
     for (size_t i = 0; i < count && !code; i++) {
         ifn_batch_lane *lane = &e->lane[input[i].slot];
         if (ifn_am_engine_batch_ifn_batch_cancelled(lane)) {
@@ -5902,45 +5901,259 @@ ifn_status ifn_batch_executor_run(ifn_batch_executor *e, const ifn_batch_input *
         lane->active = true;
         ifn_am_engine_batch_ifn_batch_emit(e, lane);
     }
-    while (!code && rc == IFN_OK) {
-        unsigned active = 0;
-        for (unsigned i = 0; i < IFN_BATCH_WIDTH; i++) {
-            ifn_batch_lane *lane = &e->lane[i];
-            if (lane->active && (ifn_am_engine_batch_ifn_batch_cancelled(lane) ||
-                                 atomic_load_explicit(&s->cancelled, memory_order_acquire))) {
-                ifn_am_engine_batch_ifn_batch_stop(lane, IFN_FINISH_CANCELLED, IFN_CANCELLED);
-                code = ifn_batch2_cohort_clear(s, &e->cohort, e->arena, i);
-                if (code)
-                    break;
-            }
-            active += lane->active;
-        }
-        if (code || !active)
-            break;
-        code = ifn_batch_forward(e);
-        if (!code)
-            code = b->sync(b->context, s->stream);
-        if (s->status != IFN_OK)
-            rc = s->status;
-        if (code || rc != IFN_OK)
-            break;
-        for (unsigned i = 0; i < IFN_BATCH_WIDTH; i++) {
-            ifn_batch_lane *lane = &e->lane[i];
-            if (!lane->active)
-                continue;
-            if (e->next[i] < 0 || e->next[i] >= IFN_INKLING_VOCAB) {
-                code = -1;
-                break;
-            }
-            lane->token = e->next[i];
-            lane->position++;
-            ifn_am_engine_batch_ifn_batch_emit(e, lane);
-            if (!lane->active)
-                code = ifn_batch2_cohort_clear(s, &e->cohort, e->arena, i);
+    *status = rc;
+    return code;
+}
+
+static bool ifn_am_engine_batch_ifn_batch_active(const ifn_batch_executor *e) {
+    for (unsigned i = 0; i < IFN_BATCH_WIDTH; i++)
+        if (e->lane[i].active)
+            return true;
+    return false;
+}
+
+static int ifn_am_engine_batch_ifn_batch_advance(ifn_batch_executor *e, ifn_status *status) {
+    ifn_session *s = e->session;
+    const ifn_weight_backend *b = &s->weights->backend;
+    int code = 0;
+    ifn_status rc = IFN_OK;
+    unsigned active = 0;
+    for (unsigned i = 0; i < IFN_BATCH_WIDTH; i++) {
+        ifn_batch_lane *lane = &e->lane[i];
+        if (lane->active && (ifn_am_engine_batch_ifn_batch_cancelled(lane) ||
+                             atomic_load_explicit(&s->cancelled, memory_order_acquire))) {
+            ifn_am_engine_batch_ifn_batch_stop(lane, IFN_FINISH_CANCELLED, IFN_CANCELLED);
+            code = ifn_batch2_cohort_clear(s, &e->cohort, e->arena, i);
             if (code)
                 break;
         }
+        active += lane->active;
     }
+    if (code || !active)
+        return code;
+    code = ifn_batch_forward(e);
+    if (!code)
+        code = b->sync(b->context, s->stream);
+    if (s->status != IFN_OK)
+        rc = s->status;
+    if (code || rc != IFN_OK) {
+        *status = rc;
+        return code;
+    }
+    for (unsigned i = 0; i < IFN_BATCH_WIDTH; i++) {
+        ifn_batch_lane *lane = &e->lane[i];
+        if (!lane->active)
+            continue;
+        if (e->next[i] < 0 || e->next[i] >= IFN_INKLING_VOCAB) {
+            code = -1;
+            break;
+        }
+        lane->token = e->next[i];
+        lane->position++;
+        ifn_am_engine_batch_ifn_batch_emit(e, lane);
+        if (!lane->active)
+            code = ifn_batch2_cohort_clear(s, &e->cohort, e->arena, i);
+        if (code)
+            break;
+    }
+    *status = rc;
+    return code;
+}
+
+/* End a bounded operation before making any newly terminal lane observable.
+ * A failed synchronization/restore cannot authorize release or another step. */
+static ifn_status ifn_am_engine_batch_ifn_batch_boundary(ifn_batch_executor *e, ifn_device_scope *scope, bool entered,
+                                     int code, ifn_status rc) {
+    ifn_session *s = e->session;
+    const ifn_weight_backend *b = &s->weights->backend;
+    int sync = entered ? b->sync(b->context, s->stream) : 0;
+    if (!code)
+        code = sync;
+    if (scope->device >= 0) {
+        int leave = ifn_am_engine_batch_ifn_batch_leave(e, scope);
+        if (!code)
+            code = leave;
+    }
+    if (!sync)
+        ifn_am_engine_batch_ifn_batch_restore(e);
+    s->request_control = NULL;
+    ifn_prefix_invalidate(s);
+    if (code)
+        rc = ifn_am_engine_batch_ifn_batch_gpu(e, code);
+    if (rc) {
+        e->poisoned = s->poisoned = true;
+        return rc;
+    }
+    e->quiescent = true;
+    for (unsigned i = 0; i < IFN_BATCH_WIDTH; i++)
+        if (e->lane[i].occupied && !e->lane[i].active)
+            e->lane[i].terminal = true;
+    return IFN_OK;
+}
+
+static ifn_status ifn_am_engine_batch_ifn_batch_inputs(const ifn_batch_executor *e, const ifn_batch_input *input,
+                                   size_t count) {
+    unsigned mask = 0;
+    const ifn_session *s = e->session;
+    for (size_t i = 0; i < count; i++) {
+        const ifn_batch_input *in = &input[i];
+        if (in->profile != e->config.profile)
+            return IFN_UNSUPPORTED;
+        if (in->slot >= IFN_BATCH_WIDTH || (mask & (1u << in->slot)) || !in->tokens ||
+            !in->token_count || !in->max_new || in->token_count > s->config.context_tokens ||
+            in->max_new > s->config.context_tokens - in->token_count ||
+            (in->control && !in->control->cancelled))
+            return IFN_INVALID_ARGUMENT;
+        for (size_t j = 0; j < in->token_count; j++)
+            if (in->tokens[j] < 0 || in->tokens[j] >= IFN_INKLING_VOCAB)
+                return IFN_INVALID_ARGUMENT;
+        mask |= 1u << in->slot;
+    }
+    return IFN_OK;
+}
+
+ifn_status ifn_batch_executor_begin(ifn_batch_executor *e, const ifn_batch_input *input,
+                                    size_t count, ifn_batch_ticket *tickets) {
+    if (!e || !input || !tickets || !count || count > IFN_BATCH_WIDTH)
+        return IFN_INVALID_ARGUMENT;
+    if (!ifn_am_engine_batch_ifn_batch_lock(e))
+        return IFN_BUSY;
+    if (!e->prepared || e->used || e->poisoned)
+        return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_BUSY);
+    for (unsigned i = 0; i < IFN_BATCH_WIDTH; i++)
+        if (e->lane[i].occupied)
+            return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_BUSY);
+    ifn_status rc = ifn_am_engine_batch_ifn_batch_inputs(e, input, count);
+    if (rc)
+        return ifn_am_engine_batch_ifn_batch_unlock(e, rc);
+    for (size_t i = 0; i < count; i++)
+        if (e->lane[input[i].slot].generation == UINT64_MAX)
+            return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_LIMIT);
+    e->incremental = true;
+    e->quiescent = false;
+    ifn_session *s = e->session;
+    atomic_store_explicit(&s->cancelled, false, memory_order_release);
+    ifn_prefix_invalidate(s);
+    s->prefix_info = (ifn_prefix_info)IFN_PREFIX_INFO_INIT;
+    for (size_t i = 0; i < count; i++) {
+        ifn_batch_lane *lane = &e->lane[input[i].slot];
+        lane->generation++;
+        lane->occupied = true;
+        lane->terminal = lane->active = false;
+        lane->input = input[i];
+        memset(&lane->result, 0, sizeof lane->result);
+        lane->result.profile = e->config.profile;
+        lane->result.generation.prompt_tokens = (uint32_t)input[i].token_count;
+        lane->result.generation.last_token = -1;
+        tickets[i] = (ifn_batch_ticket){lane->generation, input[i].slot};
+    }
+    const ifn_weight_backend *b = &s->weights->backend;
+    ifn_device_scope scope = {-1, NULL};
+    int code = b->enter(b->context, s->weights->config.device, &scope);
+    bool entered = code == 0;
+    if (!code)
+        code = ifn_cuda_memset_async(e->arena, 0, e->cohort.bytes, s->stream);
+    if (!code)
+        code = ifn_am_engine_batch_ifn_batch_prefill(e, input, count, &rc);
+    for (unsigned i = 0; i < IFN_BATCH_WIDTH && !code && !rc; i++)
+        if (!e->lane[i].active)
+            code = ifn_batch2_cohort_clear(s, &e->cohort, e->arena, i);
+    rc = ifn_am_engine_batch_ifn_batch_boundary(e, &scope, entered, code, rc);
+    return ifn_am_engine_batch_ifn_batch_unlock(e, rc);
+}
+
+ifn_status ifn_batch_executor_step(ifn_batch_executor *e) {
+    if (!e)
+        return IFN_INVALID_ARGUMENT;
+    if (!ifn_am_engine_batch_ifn_batch_lock(e))
+        return IFN_BUSY;
+    if (!e->incremental || e->poisoned || !e->quiescent)
+        return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_BUSY);
+    if (!ifn_am_engine_batch_ifn_batch_active(e))
+        return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_OK);
+    e->quiescent = false;
+    ifn_session *s = e->session;
+    const ifn_weight_backend *b = &s->weights->backend;
+    ifn_device_scope scope = {-1, NULL};
+    int code = b->enter(b->context, s->weights->config.device, &scope);
+    bool entered = code == 0;
+    ifn_status rc = IFN_OK;
+    if (!code)
+        code = ifn_am_engine_batch_ifn_batch_advance(e, &rc);
+    rc = ifn_am_engine_batch_ifn_batch_boundary(e, &scope, entered, code, rc);
+    return ifn_am_engine_batch_ifn_batch_unlock(e, rc);
+}
+
+static ifn_batch_lane *ifn_am_engine_batch_ifn_batch_lookup(ifn_batch_executor *e, ifn_batch_ticket ticket) {
+    if (!ticket.generation || ticket.slot >= IFN_BATCH_WIDTH)
+        return NULL;
+    ifn_batch_lane *lane = &e->lane[ticket.slot];
+    return ifn_batch_lane_matches(lane->occupied, lane->generation, ticket.generation) ? lane
+                                                                                       : NULL;
+}
+
+ifn_status ifn_batch_executor_result(ifn_batch_executor *e, ifn_batch_ticket ticket,
+                                     ifn_batch_result *out) {
+    if (!e || !out)
+        return IFN_INVALID_ARGUMENT;
+    if (!ifn_am_engine_batch_ifn_batch_lock(e))
+        return IFN_BUSY;
+    ifn_batch_lane *lane = ifn_am_engine_batch_ifn_batch_lookup(e, ticket);
+    ifn_status rc = !lane ? IFN_INVALID_ARGUMENT : !lane->terminal ? IFN_BUSY : IFN_OK;
+    if (!rc)
+        *out = lane->result;
+    return ifn_am_engine_batch_ifn_batch_unlock(e, rc);
+}
+
+ifn_status ifn_batch_executor_retire(ifn_batch_executor *e, ifn_batch_ticket ticket) {
+    if (!e)
+        return IFN_INVALID_ARGUMENT;
+    if (!ifn_am_engine_batch_ifn_batch_lock(e))
+        return IFN_BUSY;
+    ifn_batch_lane *lane = ifn_am_engine_batch_ifn_batch_lookup(e, ticket);
+    ifn_status rc = !lane ? IFN_INVALID_ARGUMENT
+                    : !ifn_batch_lane_can_retire(lane->terminal, e->quiescent, e->poisoned)
+                        ? IFN_BUSY
+                        : IFN_OK;
+    if (!rc) {
+        memset(&lane->input, 0, sizeof lane->input);
+        lane->occupied = lane->terminal = false;
+    }
+    return ifn_am_engine_batch_ifn_batch_unlock(e, rc);
+}
+
+ifn_status ifn_batch_executor_run(ifn_batch_executor *e, const ifn_batch_input *input, size_t count,
+                                  ifn_batch_result *out) {
+    if (!e || !input || !out || !count || count > IFN_BATCH_WIDTH)
+        return IFN_INVALID_ARGUMENT;
+    if (!ifn_am_engine_batch_ifn_batch_lock(e))
+        return IFN_BUSY;
+    if (!e->prepared || e->used || e->incremental || e->poisoned)
+        return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_BUSY);
+    ifn_status validation = ifn_am_engine_batch_ifn_batch_inputs(e, input, count);
+    if (validation)
+        return ifn_am_engine_batch_ifn_batch_unlock(e, validation);
+    ifn_session *s = e->session;
+    e->used = true;
+    atomic_store_explicit(&s->cancelled, false, memory_order_release);
+    ifn_prefix_invalidate(s);
+    s->prefix_info = (ifn_prefix_info)IFN_PREFIX_INFO_INIT;
+    for (size_t i = 0; i < count; i++) {
+        ifn_batch_lane *lane = &e->lane[input[i].slot];
+        lane->input = input[i];
+        lane->result.profile = e->config.profile;
+        lane->result.generation.prompt_tokens = (uint32_t)input[i].token_count;
+        lane->result.generation.last_token = -1;
+    }
+    ifn_status rc = IFN_OK;
+    const ifn_weight_backend *b = &s->weights->backend;
+    ifn_device_scope scope = {-1, NULL};
+    int code = b->enter(b->context, s->weights->config.device, &scope);
+    bool entered = code == 0;
+    if (!code)
+        code = ifn_am_engine_batch_ifn_batch_prefill(e, input, count, &rc);
+    while (!code && rc == IFN_OK && ifn_am_engine_batch_ifn_batch_active(e))
+        code = ifn_am_engine_batch_ifn_batch_advance(e, &rc);
     /* No callbacks or host destinations survive an unproved stream retirement. */
     int sync = entered ? b->sync(b->context, s->stream) : 0;
     if (!code)

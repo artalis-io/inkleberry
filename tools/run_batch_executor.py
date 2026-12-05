@@ -9,7 +9,7 @@ import subprocess
 import time
 from run_batch2 import digest, gpu_admission
 from run_grouped_moe import read_baseline
-from qualify_batch_executor import assess
+from qualify_batch_executor import assess, assess_incremental
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -17,7 +17,8 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('model',type=Path);p.add_argument('--gpu',required=True)
     p.add_argument('--baseline',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
-    p.add_argument('--provider',action='store_true');p.add_argument('--long-output',action='store_true');a=p.parse_args()
+    p.add_argument('--incremental',action='store_true');p.add_argument('--provider',action='store_true');p.add_argument('--long-output',action='store_true');a=p.parse_args()
+    if a.incremental and a.provider:p.error('Incremental lifecycle is internal only')
     out=a.out.resolve();out.mkdir(parents=True,exist_ok=False)
     baseline,prior=read_baseline(a.baseline,2,a.long_output)
     frozen=json.loads((ROOT/('docs/validation/mma-long-output-2026-12-03.json' if a.long_output else
@@ -38,7 +39,7 @@ def main():
     manifest={'binary_sha256':digest(binary),'source_sha256':{str(f.relative_to(ROOT)):digest(f) for f in files},
               'gpu_uuid':a.gpu,'checkpoint_sha256':digest(a.model/'model-00001-of-00001.safetensors'),
               'tokenizer_sha256':digest(a.model/'tokenizer.json'),'long_output':a.long_output,
-              'baseline_raw_sha256':wanted,'native_scope':'M2 provider fixed B2 greedy MMA AR correctness' if a.provider else 'M1 fixed B2 greedy MMA AR correctness only'}
+              'baseline_raw_sha256':wanted,'incremental':a.incremental,'native_scope':'M2 provider fixed B2 greedy MMA AR correctness' if a.provider else 'M1 fixed B2 greedy MMA AR correctness only'}
     for key in ('checkpoint_sha256','tokenizer_sha256'):
         if manifest[key]!=frozen['manifest'][key]:raise ValueError('model differs from frozen corpus')
     command=[str(binary),str(a.model.resolve())]
@@ -56,7 +57,10 @@ def main():
         gpu_admission(processes,a.gpu,'mma-profile',[],free)
         start=time.monotonic()
         with (out/'run.jsonl').open('x') as stdout,(out/'run.stderr').open('x') as stderr:
-            result=subprocess.run(command,cwd=ROOT,env=dict(os.environ,CUDA_VISIBLE_DEVICES=a.gpu),stdout=stdout,stderr=stderr)
+            env=dict(os.environ,CUDA_VISIBLE_DEVICES=a.gpu)
+            env.pop('INKLEBERRY_BATCH_INCREMENTAL',None)
+            if a.incremental:env['INKLEBERRY_BATCH_INCREMENTAL']='1'
+            result=subprocess.run(command,cwd=ROOT,env=env,stdout=stdout,stderr=stderr)
         run={'exit_code':result.returncode,'seconds':time.monotonic()-start,
              'source_unchanged':digest(binary)==manifest['binary_sha256'] and
                  all(digest(ROOT/f)==v for f,v in manifest['source_sha256'].items()),
@@ -64,10 +68,10 @@ def main():
         (out/'run-report.json').write_text(json.dumps(run,indent=2)+'\n')
     rows=[json.loads(s) for s in (out/'run.jsonl').read_text().splitlines()]
     if a.provider:
-        from qualify_batch_executor import assess_provider
+        from qualify_batch_executor import assess, assess_incremental_provider
         summary=assess_provider(rows,run,expected,a.long_output)
     else:
-        summary=assess(rows,run,expected,a.long_output)
+        summary=(assess_incremental if a.incremental else assess)(rows,run,expected,a.long_output)
     (out/'summary.json').write_text(json.dumps(summary,indent=2)+'\n');print(json.dumps(summary))
 
 if __name__=='__main__':main()
