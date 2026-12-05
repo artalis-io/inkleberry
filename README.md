@@ -301,3 +301,12 @@ Code is licensed under [Apache-2.0](LICENSE). Retain [NOTICE](NOTICE) and the
 applicable [third-party notices](THIRD_PARTY.md); dependency provenance is recorded
 in [UPSTREAM.json](UPSTREAM.json). Model weights and tokenizer assets are external
 and remain subject to their own licenses.
+
+## Optional native provider batching
+
+The additive [provider batch extension](docs/provider-batching.md) exposes a
+fixed B=2 cohort with independent requests, streams and cancellation, explicit
+`grouped-mma-v1` arithmetic and retained cleanup ownership. A solo member keeps
+the same MMA profile. The base ABI and legacy singleton fast path are unchanged.
+This extension does not yet enable HTTP batching or continuous admission.
+

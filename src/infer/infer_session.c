@@ -35,8 +35,13 @@ ifn_status ifn_infer_session_create(ifn_infer_model *m, const ifn_infer_session_
     const struct {
         const char *name;
         uint32_t kv_format, use_graphs;
-    } profiles[] = {{"bf16-eager", 0, 0}, {"fp8-eager", 1, 0}, {"q4-eager", 2, 0},
-                    {"bf16-graph", 0, 1}, {"fp8-graph", 1, 1}, {"q4-graph", 2, 1}};
+    } profiles[] = {{"bf16-eager", 0, 0},
+                    {"fp8-eager", 1, 0},
+                    {"q4-eager", 2, 0},
+                    {"bf16-graph", 0, 1},
+                    {"fp8-graph", 1, 1},
+                    {"q4-graph", 2, 1},
+                    {IFN_INFER_BATCH_PROFILE_MMA_V1, 1, 0}};
 
     const char *profile = NULL;
     for (size_t i = 0; i < sizeof profiles / sizeof profiles[0]; i++)
@@ -45,6 +50,10 @@ ifn_status ifn_infer_session_create(ifn_infer_model *m, const ifn_infer_session_
             sc.use_graphs = profiles[i].use_graphs;
             profile = profiles[i].name;
         }
+    if (profile && !strcmp(profile, IFN_INFER_BATCH_PROFILE_MMA_V1) &&
+        (m->weights_config.mode != 2 || m->weights_config.with_mtp))
+        return ifn_infer_error(e, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE,
+                               "MMA requires NVFP4 AR weights");
     if (!profile)
         return ifn_infer_error(e, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE, "unknown execution profile");
     if (!ifn_infer_lock(&m->busy))
@@ -136,8 +145,9 @@ ifn_status ifn_infer_session_clear(ifn_infer_session *s, ifn_infer_error_v1 *e) 
         return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, "missing session");
     if (!ifn_infer_lock(&s->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "session busy");
-    ifn_status rc =
-        s->state == IFN_HANDLE_READY ? ifn_session_prefix_cache(s->native, 0) : IFN_INFER_NOT_READY;
+    ifn_status rc = s->batch                       ? IFN_BUSY
+                    : s->state == IFN_HANDLE_READY ? ifn_session_prefix_cache(s->native, 0)
+                                                   : IFN_INFER_NOT_READY;
     if (!rc)
         s->cache_scope_bytes = 0;
     ifn_infer_unlock(&s->busy);

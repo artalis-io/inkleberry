@@ -1,0 +1,186 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
+ * Real provider-table consumer. Expected tokens stay in the offline validator. */
+#include "ifn.h"
+#include "benchmark_prompts.h"
+#include <stdlib.h>
+#include <stdbool.h>
+
+enum { IFN_PROVIDER_CONTEXT = 32768, IFN_PROVIDER_OUTPUT = 8192 };
+
+typedef struct {
+    int32_t tokens[IFN_PROVIDER_OUTPUT];
+    size_t count, cancel_at;
+} ifn_provider_capture;
+
+static uint32_t IFN_INFER_CALL ifn_provider_emit(void *ctx, const ifn_infer_event_v1 *e) {
+    ifn_provider_capture *c = ctx;
+    if (e->kind != IFN_EVENT_TOKENS || e->token_count != 1 || e->sequence != c->count ||
+        c->count == IFN_PROVIDER_OUTPUT)
+        return 999;
+    c->tokens[c->count++] = e->tokens[0];
+    return c->cancel_at && c->count >= c->cancel_at ? IFN_CALLBACK_CANCEL : IFN_CALLBACK_CONTINUE;
+}
+
+static ifn_infer_bytes ifn_provider_text(const char *s) {
+    return (ifn_infer_bytes){s, strlen(s)};
+}
+
+static int ifn_provider_prompt(bool long_output, const char *root, unsigned id, char *text) {
+    if (!long_output)
+        return ifn_benchmark_prompt(id, text, 100000);
+    char path[2048];
+    int n = snprintf(path, sizeof path, "%s/%u.txt", root, id);
+    if (n < 0 || (size_t)n >= sizeof path)
+        return 1;
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return 1;
+    size_t bytes = fread(text, 1, 99999, f);
+    int bad = ferror(f) || !bytes || bytes == 99999 || memchr(text, 0, bytes);
+    bad |= fclose(f) != 0;
+    text[bytes] = 0;
+    return bad;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 2 && argc != 3)
+        return 2;
+    const void *raw = NULL;
+    const ifn_infer_api_v1 *api = NULL;
+    const ifn_infer_batch_api_v1 *batch = NULL;
+    ifn_infer_model *model = NULL;
+    ifn_infer_session *session = NULL;
+    ifn_infer_batch *child = NULL;
+    ifn_infer_request *requests[2] = {0};
+    ifn_infer_error_v1 error;
+    IFN_INFER_INIT(error);
+    int failed = 0;
+#define IFN_PROVIDER_TRY(call)                                                                     \
+    do {                                                                                           \
+        if ((call)) {                                                                              \
+            fprintf(stderr, "M2 line %d: status %u: %.*s\n", __LINE__, error.status,               \
+                    (int)error.message_bytes, error.message);                                      \
+            failed = 1;                                                                            \
+            goto done;                                                                             \
+        }                                                                                          \
+    } while (0)
+    IFN_PROVIDER_TRY(ifn_infer_get_api(1, 0, &raw));
+    api = raw;
+    IFN_PROVIDER_TRY(api->query_extension(IFN_INFER_EXT_BATCH_API, 1, &raw, &error));
+    batch = raw;
+    ifn_infer_model_config_v1 mc;
+    IFN_INFER_INIT(mc);
+    IFN_PROVIDER_TRY(api->defaults(IFN_DEFAULT_MODEL, &mc, &error));
+    mc.weight_profile = ifn_provider_text("nvfp4-ar");
+    IFN_PROVIDER_TRY(api->model_create(&mc, &model, &error));
+    ifn_infer_source_v1 source;
+    IFN_INFER_INIT(source);
+    source.directory = ifn_provider_text(argv[1]);
+    source.format_id = ifn_provider_text("inkling-safetensors");
+    IFN_PROVIDER_TRY(api->model_load(model, &source, &error));
+    ifn_infer_session_config_v1 sc;
+    IFN_INFER_INIT(sc);
+    IFN_PROVIDER_TRY(api->defaults(IFN_DEFAULT_SESSION, &sc, &error));
+    sc.execution_profile = ifn_provider_text(IFN_INFER_BATCH_PROFILE_MMA_V1);
+    sc.context_tokens = IFN_PROVIDER_CONTEXT;
+    IFN_PROVIDER_TRY(api->session_create(model, &sc, &session, &error));
+    IFN_PROVIDER_TRY(api->session_prepare(session, &error));
+    bool long_output = argc == 3;
+    const unsigned queue[] = {0, 1, 2, 3, 4, 5, 6, 0};
+    for (unsigned pair = 0; pair < (long_output ? 2u : 4u); pair++) {
+        char prompts[2][100000];
+        for (unsigned i = 0; i < 2; i++)
+            IFN_PROVIDER_TRY(ifn_provider_prompt(long_output, long_output ? argv[2] : NULL,
+                                                 queue[pair * 2 + i], prompts[i]));
+        for (unsigned scenario = 0; scenario < 6; scenario++) {
+            size_t count = scenario == 2 || scenario == 3 ? 1 : 2;
+            ifn_provider_capture captures[2] = {0};
+            ifn_infer_batch_member_v1 members[2];
+            unsigned ids[2];
+            for (unsigned i = 0; i < count; i++) {
+                unsigned id = scenario == 1 ? 1 - i : scenario == 3 ? 1 : i;
+                ids[i] = id;
+                captures[i].cancel_at = scenario == 4 + id ? (long_output ? 1024 : 4) : 0;
+                ifn_infer_request_config_v1 c;
+                IFN_INFER_INIT(c);
+                IFN_PROVIDER_TRY(api->defaults(IFN_DEFAULT_REQUEST, &c, &error));
+                c.max_output_tokens = long_output ? IFN_PROVIDER_OUTPUT : 96;
+                c.output_kind = IFN_OUTPUT_RAW_TOKENS;
+                ifn_infer_batch_request_v1 profile;
+                IFN_INFER_INIT(profile);
+                profile.execution_profile = sc.execution_profile;
+                ifn_infer_extension_v1 ext[2];
+                IFN_INFER_INIT(ext[0]);
+                ext[0].id = IFN_INFER_EXT_BATCH_REQUEST;
+                ext[0].version = 1;
+                ext[0].payload = &profile;
+                ext[0].payload_bytes = sizeof profile;
+                /* Match the frozen corpus's unprefixed assistant generation,
+                 * rather than comparing different chat templates. */
+                ifn_infer_inkling_request_v1 thinking;
+                IFN_INFER_INIT(thinking);
+                thinking.enable_thinking = 1;
+                IFN_INFER_INIT(ext[1]);
+                ext[1].id = IFN_INFER_EXT_INKLING_REQUEST;
+                ext[1].version = 1;
+                ext[1].payload = &thinking;
+                ext[1].payload_bytes = sizeof thinking;
+                c.extensions = (ifn_infer_array){ext, 2, sizeof ext[0], 0};
+                ifn_infer_message_v1 message;
+                IFN_INFER_INIT(message);
+                message.role = IFN_ROLE_USER;
+                message.content_present = 1;
+                message.content = ifn_provider_text(prompts[id]);
+                ifn_infer_input_v1 input;
+                IFN_INFER_INIT(input);
+                input.kind = IFN_INPUT_CHAT;
+                input.messages = (ifn_infer_array){&message, 1, sizeof message, 0};
+                IFN_PROVIDER_TRY(api->request_create(session, &input, &c, &requests[i], &error));
+                IFN_INFER_INIT(members[i]);
+                members[i].request = requests[i];
+                members[i].emit = ifn_provider_emit;
+                members[i].context = &captures[i];
+            }
+            ifn_infer_batch_config_v1 config;
+            IFN_INFER_INIT(config);
+            IFN_PROVIDER_TRY(batch->defaults(&config, &error));
+            config.free_device_headroom = UINT64_C(8) * 1024 * 1024 * 1024;
+            IFN_PROVIDER_TRY(batch->create(session, &config,
+                                           (ifn_infer_array){members, count, sizeof members[0], 0},
+                                           &child, &error));
+            IFN_PROVIDER_TRY(batch->prepare(child, &error));
+            IFN_PROVIDER_TRY(batch->run(child, &error));
+            for (unsigned i = 0; i < count; i++) {
+                ifn_infer_result_v1 result;
+                IFN_INFER_INIT(result);
+                IFN_PROVIDER_TRY(api->request_result(requests[i], &result, &error));
+                IFN_PROVIDER_TRY(
+                    result.generated_tokens != captures[i].count ||
+                    result.resolved_execution_profile.bytes != sc.execution_profile.bytes ||
+                    memcmp(result.resolved_execution_profile.data, sc.execution_profile.data,
+                           (size_t)sc.execution_profile.bytes));
+                printf("{\"pair\":%u,\"scenario\":%u,\"member\":%u,\"slot\":%u,"
+                       "\"profile\":1,\"status\":%u,\"finish\":%u,\"tokens\":[",
+                       pair, scenario, ids[i], i, result.status, result.finish_reason);
+                for (size_t j = 0; j < captures[i].count; j++)
+                    printf("%s%d", j ? "," : "", captures[i].tokens[j]);
+                puts("]}");
+                fflush(stdout);
+                IFN_PROVIDER_TRY(api->request_close(&requests[i], &error) != IFN_BUSY);
+            }
+            IFN_PROVIDER_TRY(batch->close(&child, &error));
+            for (unsigned i = 0; i < count; i++)
+                IFN_PROVIDER_TRY(api->request_close(&requests[i], &error));
+        }
+    }
+done:
+    if (batch && child && batch->close(&child, &error))
+        return 3;
+    for (unsigned i = 0; api && i < 2; i++)
+        if (api->request_close(&requests[i], &error))
+            return 3;
+    if (api && (api->session_close(&session, &error) || api->model_close(&model, &error)))
+        return 3;
+    return failed;
+#undef IFN_PROVIDER_TRY
+}

@@ -1,0 +1,370 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
+ * Real provider ownership/streaming with CPU native doubles, not GPU numerics. */
+#include "formal_infer_fixture.h"
+extern atomic_uint ifn_infer_mock_batch_prepare_fail, ifn_infer_mock_batch_run_fail,
+    ifn_infer_mock_batch_close_fail, ifn_infer_mock_batch_prepares;
+extern atomic_int ifn_infer_mock_pause, ifn_infer_mock_arrived, ifn_infer_mock_resume;
+static const ifn_infer_batch_api_v1 *ifn_batch_api;
+static ifn_infer_batch *ifn_batch_current;
+
+static ifn_infer_session *ifn_batch_session(ifn_infer_model *m) {
+    ifn_infer_session_config_v1 c;
+    IFN_INFER_INIT(c);
+    assert(!ifn_handle_api->defaults(IFN_DEFAULT_SESSION, &c, NULL));
+    c.execution_profile = ifn_infer_text(IFN_INFER_BATCH_PROFILE_MMA_V1);
+    ifn_infer_session *s = NULL;
+    assert(!ifn_handle_api->session_create(m, &c, &s, NULL));
+    assert(!ifn_handle_api->session_prepare(s, NULL));
+    return s;
+}
+
+static ifn_status ifn_batch_request(ifn_infer_session *s, ifn_infer_request **out,
+                                    uint32_t output_kind, ifn_infer_bytes stop) {
+    ifn_infer_request_config_v1 c;
+    ifn_infer_input_v1 in;
+    ifn_infer_batch_request_v1 profile;
+    ifn_infer_extension_v1 ext;
+    IFN_INFER_INIT(c);
+    IFN_INFER_INIT(in);
+    IFN_INFER_INIT(profile);
+    IFN_INFER_INIT(ext);
+    assert(!ifn_handle_api->defaults(IFN_DEFAULT_REQUEST, &c, NULL));
+    profile.execution_profile = ifn_infer_text(IFN_INFER_BATCH_PROFILE_MMA_V1);
+    ext.id = IFN_INFER_EXT_BATCH_REQUEST;
+    ext.version = 1;
+    ext.payload = &profile;
+    ext.payload_bytes = sizeof profile;
+    c.extensions = (ifn_infer_array){&ext, 1, sizeof ext, 0};
+    c.output_kind = output_kind;
+    c.max_output_tokens = 8;
+    int32_t tokens[] = {65, 66};
+    if (output_kind == IFN_OUTPUT_TEXT) {
+        in.kind = IFN_INPUT_RAW_TEXT;
+        in.text = ifn_infer_text("A");
+        if (stop.bytes)
+            c.stops = (ifn_infer_array){&stop, 1, sizeof stop, 0};
+    } else {
+        in.kind = IFN_INPUT_TOKENS;
+        in.tokens = tokens;
+        in.token_count = 2;
+    }
+    return ifn_handle_api->request_create(s, &in, &c, out, NULL);
+}
+
+typedef struct {
+    ifn_infer_request *request;
+    unsigned events, action;
+    size_t bytes;
+} ifn_batch_observer;
+
+static uint32_t ifn_batch_event(void *context, const ifn_infer_event_v1 *event) {
+    ifn_batch_observer *o = context;
+    assert(event->sequence == o->events++);
+    o->bytes += (size_t)event->text.bytes;
+    ifn_infer_request *copy = o->request;
+    assert(ifn_handle_api->request_close(&copy, NULL) == IFN_BUSY && copy == o->request);
+    ifn_infer_batch *batch = ifn_batch_current;
+    assert(ifn_batch_api->close(&batch, NULL) == IFN_BUSY && batch == ifn_batch_current);
+    ifn_infer_progress_v1 progress;
+    IFN_INFER_INIT(progress);
+    assert(!ifn_handle_api->request_progress(o->request, &progress, NULL));
+    assert(progress.state == IFN_REQUEST_RUNNING);
+    return o->action && o->events == 2 ? o->action : IFN_CALLBACK_CONTINUE;
+}
+
+static ifn_infer_batch *ifn_batch_create_pair(ifn_infer_session *s, ifn_infer_request **r,
+                                              ifn_batch_observer *observers) {
+    ifn_infer_batch_config_v1 c;
+    IFN_INFER_INIT(c);
+    assert(!ifn_batch_api->defaults(&c, NULL));
+    ifn_infer_batch_member_v1 members[2];
+    for (unsigned i = 0; i < 2; i++) {
+        IFN_INFER_INIT(members[i]);
+        members[i].request = r[i];
+        if (observers) {
+            observers[i].request = r[i];
+            members[i].emit = ifn_batch_event;
+            members[i].context = &observers[i];
+        }
+    }
+    ifn_infer_batch *b = NULL;
+    assert(!ifn_batch_api->create(s, &c, (ifn_infer_array){members, 2, sizeof members[0], 0}, &b,
+                                  NULL));
+    memset(members, 0xa5, sizeof members); /* bindings must have been copied */
+    return b;
+}
+
+static void ifn_batch_finish(ifn_infer_model **m, ifn_infer_session **s, ifn_infer_request **r,
+                             ifn_infer_batch **b) {
+    assert(!ifn_batch_api->close(b, NULL) && !*b);
+    for (unsigned i = 0; i < 2; i++)
+        assert(!ifn_handle_api->request_close(&r[i], NULL));
+    assert(!ifn_handle_api->session_close(s, NULL));
+    assert(!ifn_handle_api->model_close(m, NULL));
+}
+
+static void ifn_batch_isolation_and_cleanup(void) {
+    ifn_infer_model *m = ifn_handle_model();
+    ifn_infer_session *s = ifn_batch_session(m);
+    ifn_infer_request *r[2];
+    for (unsigned i = 0; i < 2; i++)
+        assert(!ifn_batch_request(s, &r[i], IFN_OUTPUT_RAW_TOKENS, (ifn_infer_bytes){0}));
+    ifn_batch_observer o[2] = {{0}};
+    o[0].action = IFN_CALLBACK_CANCEL;
+    ifn_infer_batch *b = ifn_batch_create_pair(s, r, o);
+    ifn_batch_current = b;
+    ifn_infer_batch_memory_plan_v1 plan;
+    IFN_INFER_INIT(plan);
+    assert(!ifn_batch_api->plan(b, &plan, NULL));
+    assert(plan.additional_owned_device_bytes == 4096 && plan.combined_owned_device_bytes == 5120);
+    assert(plan.combined_owned_host_bytes >= plan.additional_owned_host_bytes);
+    assert(plan.unknown_fields & IFN_INFER_MEMORY_UNKNOWN_VENDOR);
+    assert(ifn_handle_api->request_run(r[0], ifn_batch_event, &o[0], NULL) == IFN_BUSY);
+    assert(ifn_handle_api->request_close(&r[0], NULL) == IFN_BUSY);
+    assert(ifn_handle_api->session_clear_cache(s, NULL) == IFN_BUSY);
+    assert(ifn_handle_api->session_close(&s, NULL) == IFN_BUSY);
+    assert(!ifn_batch_api->prepare(b, NULL));
+    assert(!ifn_batch_api->run(b, NULL));
+    ifn_infer_result_v1 before[2], after[2];
+    for (unsigned i = 0; i < 2; i++) {
+        IFN_INFER_INIT(before[i]);
+        assert(!ifn_handle_api->request_result(r[i], &before[i], NULL));
+        assert(
+            ifn_infer_equal(before[i].resolved_execution_profile, IFN_INFER_BATCH_PROFILE_MMA_V1));
+    }
+    assert(before[0].status == IFN_CANCELLED && before[0].generated_tokens == 2);
+    assert(before[1].status == IFN_OK && before[1].generated_tokens == 8);
+    assert(ifn_batch_api->run(b, NULL) == IFN_INFER_INVALID_STATE);
+    atomic_store(&ifn_infer_mock_batch_close_fail, 1);
+    ifn_infer_error_v1 error;
+    IFN_INFER_INIT(error);
+    assert(ifn_batch_api->close(&b, &error) == IFN_GPU_ERROR && b);
+    assert(error.flags & IFN_INFER_ERR_CLEANUP_PENDING);
+    for (unsigned i = 0; i < 2; i++) {
+        IFN_INFER_INIT(after[i]);
+        assert(!ifn_handle_api->request_result(r[i], &after[i], NULL));
+        assert(!memcmp(&before[i], &after[i], sizeof before[i]));
+        assert(ifn_handle_api->request_close(&r[i], NULL) == IFN_BUSY);
+    }
+    atomic_store(&ifn_infer_mock_batch_close_fail, 0);
+    ifn_batch_finish(&m, &s, r, &b);
+}
+
+typedef struct {
+    ifn_infer_batch *batch;
+    ifn_status status;
+} ifn_batch_thread;
+
+static void *ifn_batch_run_thread(void *context) {
+    ifn_batch_thread *t = context;
+    t->status = ifn_batch_api->run(t->batch, NULL);
+    return NULL;
+}
+
+static void ifn_batch_cancel_races(void) {
+    for (int pause = 1; pause <= 2; pause++) {
+        ifn_infer_model *m = ifn_handle_model();
+        ifn_infer_session *s = ifn_batch_session(m);
+        ifn_infer_request *r[2];
+        for (unsigned i = 0; i < 2; i++)
+            assert(!ifn_batch_request(s, &r[i], IFN_OUTPUT_DISCARD, (ifn_infer_bytes){0}));
+        ifn_infer_batch *b = ifn_batch_create_pair(s, r, NULL);
+        assert(!ifn_batch_api->prepare(b, NULL));
+        atomic_store(&ifn_infer_mock_pause, pause);
+        atomic_store(&ifn_infer_mock_arrived, 0);
+        atomic_store(&ifn_infer_mock_resume, 0);
+        ifn_batch_thread t = {b, IFN_BUSY};
+        ifn_test_thread thread;
+        assert(!ifn_test_thread_create(&thread, NULL, ifn_batch_run_thread, &t));
+        while (!atomic_load(&ifn_infer_mock_arrived))
+            ifn_test_yield();
+        ifn_infer_result_v1 result;
+        IFN_INFER_INIT(result);
+        assert(ifn_handle_api->request_result(r[0], &result, NULL) == IFN_INFER_NOT_READY);
+        uint32_t disposition;
+        assert(!ifn_handle_api->request_cancel(r[0], &disposition, NULL) &&
+               disposition == IFN_CANCEL_ACCEPTED);
+        assert(ifn_batch_api->close(&b, NULL) == IFN_BUSY && b);
+        atomic_store(&ifn_infer_mock_resume, 1);
+        assert(!ifn_test_thread_join(thread, NULL));
+        atomic_store(&ifn_infer_mock_pause, 0);
+        assert(t.status == IFN_OK);
+        assert(!ifn_handle_api->request_result(r[0], &result, NULL) &&
+               result.status == IFN_CANCELLED);
+        assert(!ifn_handle_api->request_result(r[1], &result, NULL) && result.status == IFN_OK);
+        assert(!ifn_handle_api->request_cancel(r[0], &disposition, NULL) &&
+               disposition == IFN_CANCEL_TOO_LATE);
+        ifn_batch_finish(&m, &s, r, &b);
+    }
+}
+
+static void ifn_batch_rejections_and_faults(void) {
+    ifn_infer_model *m = ifn_handle_model();
+    ifn_infer_session *s = ifn_batch_session(m);
+    ifn_infer_request *r[2];
+    for (unsigned i = 0; i < 2; i++)
+        assert(!ifn_batch_request(s, &r[i], IFN_OUTPUT_DISCARD, (ifn_infer_bytes){0}));
+    assert(ifn_handle_api->request_run(r[0], NULL, NULL, NULL) == IFN_UNSUPPORTED);
+    ifn_infer_batch_config_v1 c;
+    IFN_INFER_INIT(c);
+    assert(!ifn_batch_api->defaults(&c, NULL));
+    ifn_infer_batch_member_v1 members[2];
+    for (unsigned i = 0; i < 2; i++) {
+        IFN_INFER_INIT(members[i]);
+        members[i].request = r[i];
+    }
+    ifn_infer_array array = {members, 2, sizeof members[0], 0};
+    ifn_infer_batch *b = NULL;
+    uint64_t host_limit = c.max_additional_owned_host_bytes;
+    c.max_additional_owned_host_bytes = 1;
+    assert(ifn_batch_api->create(s, &c, array, &b, NULL) == IFN_LIMIT && !b && !r[0]->batch);
+    c.max_additional_owned_host_bytes = host_limit;
+    members[1].request = r[0];
+    assert(ifn_batch_api->create(s, &c, array, &b, NULL) == IFN_INVALID_ARGUMENT && !b);
+    members[1].request = r[1];
+    members[1].reserved = 1;
+    assert(ifn_batch_api->create(s, &c, array, &b, NULL) == IFN_INVALID_ARGUMENT && !b);
+    members[1].reserved = 0;
+    uint64_t limit = s->budget.limit;
+    s->budget.limit = atomic_load(&s->budget.live);
+    assert(ifn_batch_api->create(s, &c, array, &b, NULL) == IFN_OUT_OF_MEMORY && !b &&
+           !r[0]->batch);
+    s->budget.limit = limit;
+    b = ifn_batch_create_pair(s, r, NULL);
+    atomic_store(&ifn_infer_mock_batch_prepare_fail, 1);
+    assert(ifn_batch_api->prepare(b, NULL) == IFN_GPU_ERROR);
+    atomic_store(&ifn_infer_mock_batch_prepare_fail, 0);
+    ifn_batch_finish(&m, &s, r, &b);
+    m = ifn_handle_model();
+    s = ifn_batch_session(m);
+    for (unsigned i = 0; i < 2; i++)
+        assert(!ifn_batch_request(s, &r[i], IFN_OUTPUT_DISCARD, (ifn_infer_bytes){0}));
+    b = ifn_batch_create_pair(s, r, NULL);
+    assert(!ifn_batch_api->prepare(b, NULL));
+    atomic_store(&ifn_infer_mock_batch_run_fail, 1);
+    assert(ifn_batch_api->run(b, NULL) == IFN_GPU_ERROR);
+    atomic_store(&ifn_infer_mock_batch_run_fail, 0);
+    for (unsigned i = 0; i < 2; i++) {
+        ifn_infer_result_v1 result;
+        IFN_INFER_INIT(result);
+        assert(!ifn_handle_api->request_result(r[i], &result, NULL) &&
+               result.status == IFN_GPU_ERROR);
+    }
+    ifn_batch_finish(&m, &s, r, &b);
+}
+
+static void ifn_batch_profile_admission(void) {
+    ifn_infer_model *m = ifn_handle_model();
+    ifn_infer_session *s = ifn_batch_session(m);
+    ifn_infer_request_config_v1 c;
+    ifn_infer_input_v1 in;
+    ifn_infer_batch_request_v1 profile;
+    ifn_infer_extension_v1 ext[2];
+    IFN_INFER_INIT(c);
+    IFN_INFER_INIT(in);
+    IFN_INFER_INIT(profile);
+    assert(!ifn_handle_api->defaults(IFN_DEFAULT_REQUEST, &c, NULL));
+    c.output_kind = IFN_OUTPUT_DISCARD;
+    int32_t tokens[] = {65, 66};
+    in.kind = IFN_INPUT_TOKENS;
+    in.tokens = tokens;
+    in.token_count = 2;
+    ifn_infer_request *r = NULL;
+    assert(ifn_handle_api->request_create(s, &in, &c, &r, NULL) == IFN_UNSUPPORTED && !r);
+    profile.execution_profile = ifn_infer_text(IFN_INFER_BATCH_PROFILE_MMA_V1);
+    IFN_INFER_INIT(ext[0]);
+    ext[0].id = IFN_INFER_EXT_BATCH_REQUEST;
+    ext[0].version = 1;
+    ext[0].payload = &profile;
+    ext[0].payload_bytes = sizeof profile;
+    c.extensions = (ifn_infer_array){ext, 1, sizeof ext[0], 0};
+    for (unsigned mode = 0; mode < 6; mode++) {
+        c.temperature = mode == 0 ? 0.1 : 0;
+        c.cache_scope = mode == 1 ? ifn_infer_text("tenant") : (ifn_infer_bytes){0};
+        c.required_features = mode == 2 ? IFN_INFER_CAP_PREFIX_CACHE : 0;
+        ext[0].version = mode == 3 ? 2 : 1;
+        profile.execution_profile =
+            ifn_infer_text(mode == 4 ? "legacy" : IFN_INFER_BATCH_PROFILE_MMA_V1);
+        c.extensions.count = mode == 5 ? 2 : 1;
+        ext[1] = ext[0];
+        assert(ifn_handle_api->request_create(s, &in, &c, &r, NULL) == IFN_UNSUPPORTED && !r);
+    }
+    c.extensions.count = 1;
+    assert(!ifn_handle_api->request_create(s, &in, &c, &r, NULL));
+    ifn_infer_batch_config_v1 config;
+    IFN_INFER_INIT(config);
+    assert(!ifn_batch_api->defaults(&config, NULL));
+    ifn_infer_batch_member_v1 member;
+    IFN_INFER_INIT(member);
+    member.request = r;
+    /* Misaligned extended records: zero tails admitted, nonzero tails rejected. */
+    unsigned char storage[sizeof member + 9];
+    memset(storage, 0, sizeof storage);
+    member.hdr.struct_size = sizeof member + 8;
+    memcpy(storage + 1, &member, sizeof member);
+    ifn_infer_array array = {storage + 1, 1, sizeof member + 8, 0};
+    ifn_infer_batch *b = NULL;
+    storage[sizeof storage - 1] = 1;
+    assert(ifn_batch_api->create(s, &config, array, &b, NULL) == IFN_UNSUPPORTED && !b &&
+           !r->batch);
+    storage[sizeof storage - 1] = 0;
+    uint64_t device_budget = s->device_budget;
+    s->device_budget = 4096;
+    assert(ifn_batch_api->create(s, &config, array, &b, NULL) == IFN_LIMIT && !b && !r->batch);
+    s->device_budget = device_budget;
+    assert(!ifn_batch_api->create(s, &config, array, &b, NULL));
+    ifn_infer_batch_memory_plan_v1 plan;
+    IFN_INFER_INIT(plan);
+    plan.hdr.struct_size--;
+    assert(ifn_batch_api->plan(b, &plan, NULL) == IFN_INVALID_ARGUMENT);
+    assert(!ifn_batch_api->close(&b, NULL));
+    assert(!ifn_handle_api->request_close(&r, NULL));
+    assert(!ifn_handle_api->session_close(&s, NULL));
+    s = ifn_handle_session(m, true);
+    assert(ifn_handle_api->request_create(s, &in, &c, &r, NULL) == IFN_UNSUPPORTED && !r);
+    assert(!ifn_handle_api->session_close(&s, NULL));
+    assert(!ifn_handle_api->model_close(&m, NULL));
+}
+
+static void ifn_batch_text_stop(const char *tokenizer) {
+    ifn_infer_model *m = ifn_handle_model();
+    assert(!ifn_tokenizer_open(tokenizer, &m->allocator, &m->tokenizer));
+    ifn_infer_session *s = ifn_batch_session(m);
+    ifn_infer_request *r[2];
+    assert(!ifn_batch_request(s, &r[0], IFN_OUTPUT_TEXT, ifn_infer_text("AB")));
+    assert(!ifn_batch_request(s, &r[1], IFN_OUTPUT_TEXT, (ifn_infer_bytes){0}));
+    ifn_batch_observer o[2] = {{0}};
+    ifn_infer_batch *b = ifn_batch_create_pair(s, r, o);
+    ifn_batch_current = b;
+    assert(!ifn_batch_api->prepare(b, NULL));
+    assert(!ifn_batch_api->run(b, NULL));
+    ifn_infer_result_v1 result;
+    IFN_INFER_INIT(result);
+    assert(!ifn_handle_api->request_result(r[0], &result, NULL));
+    assert(result.finish_reason == IFN_FINISH_STOP_STRING_V1 && result.generated_tokens == 2 &&
+           result.content_bytes == 0);
+    assert(!ifn_handle_api->request_result(r[1], &result, NULL) && result.generated_tokens == 8 &&
+           result.content_bytes == 8);
+    ifn_batch_finish(&m, &s, r, &b);
+}
+
+int main(int argc, char **argv) {
+    assert(argc == 2);
+    ifn_handle_init();
+    const void *raw = NULL;
+    assert(!ifn_handle_api->query_extension(IFN_INFER_EXT_BATCH_API, 1, &raw, NULL));
+    ifn_batch_api = raw;
+    assert(ifn_batch_api && ifn_batch_api->struct_size == sizeof *ifn_batch_api &&
+           ifn_batch_api->version == 1);
+    assert(ifn_handle_api->query_extension(IFN_INFER_EXT_BATCH_API, 2, &raw, NULL) ==
+               IFN_UNSUPPORTED &&
+           !raw);
+    ifn_batch_isolation_and_cleanup();
+    ifn_batch_cancel_races();
+    ifn_batch_rejections_and_faults();
+    ifn_batch_profile_admission();
+    ifn_batch_text_stop(argv[1]);
+    puts("provider batch: ownership, explicit profiles, limits, independent streams/cancellation, "
+         "stop filtering, immutable terminal results and cleanup retry passed");
+    return 0;
+}

@@ -1437,7 +1437,20 @@
     "formal/retirement/cohort-witness.cfg",
     "formal/retirement/cohort-source-map.json",
     "docs/validation/native-batch-executor-2026-12-05.md",
-    "docs/validation/native-batch-executor-2026-12-05.json"
+    "docs/validation/native-batch-executor-2026-12-05.json",
+    "docs/provider-batching.md",
+    "formal/retirement/ProviderCohort.tla",
+    "formal/retirement/provider-buggy-detach.cfg",
+    "formal/retirement/provider-buggy-profile.cfg",
+    "formal/retirement/provider-reject.cfg",
+    "formal/retirement/provider-source-map.json",
+    "formal/retirement/provider-witness.cfg",
+    "formal/retirement/provider.cfg",
+    "include/ifn_infer_batch.h",
+    "src/infer/infer_batch.c",
+    "test/infer_batch.c",
+    "test/infer_batch_consumer.c",
+    "test/infer_batch_native.c"
   ],
   "public_headers": [
     "include/ifn.h",
@@ -1448,6 +1461,7 @@
     "include/ifn_infer.h",
     "include/ifn_infer_inkling.h",
     "include/ifn_version.h",
-    "include/ifn_weights.h"
+    "include/ifn_weights.h",
+    "include/ifn_infer_batch.h"
   ]
 }

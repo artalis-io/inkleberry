@@ -77,3 +77,6 @@ owned materialization, provider handoff and cleanup-gated retirement.
 [Verification closeout](formal-closeout.md) maps all sixteen scopes, shared assumptions, maintenance findings and measured CI headroom.
 
 [Verification maintenance](formal-maintenance.md) records the three closeout fixes and their regression checks.
+
+[Optional provider batching](provider-batching.md) documents M2 ownership,
+explicit arithmetic, cancellation and safe retirement.

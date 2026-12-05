@@ -44,6 +44,15 @@ static void ifn_infer_local_budget_release(void *context, void *ptr) {
     atomic_fetch_sub_explicit(&b->live, total, memory_order_relaxed);
 }
 
+/* Session allocations pass through session and model budget headers. */
+ifn_status ifn_infer_nested_charge(size_t bytes, uint64_t *out) {
+    size_t total;
+    if (!ifn_size_add(bytes, 2 * sizeof(ifn_infer_allocation), &total))
+        return IFN_LIMIT;
+    *out = total;
+    return IFN_OK;
+}
+
 void ifn_infer_budget_init(ifn_infer_budget *b, const ifn_options *upstream, uint64_t limit,
                            ifn_options *out) {
     b->upstream = *upstream;
@@ -222,8 +231,10 @@ ifn_status ifn_infer_backend_info(ifn_infer_backend_info_v1 *out, ifn_infer_erro
 
 static ifn_status ifn_infer_local_query_extension(uint64_t id, uint32_t version, const void **out,
                                                   ifn_infer_error_v1 *e) {
-    (void)id;
-    (void)version;
+    if (out && id == IFN_INFER_EXT_BATCH_API && version <= 1) {
+        *out = &ifn_infer_batch_api;
+        return ifn_infer_error(e, IFN_OK, 0, NULL);
+    }
     if (out)
         *out = NULL;
     return ifn_infer_error(e, out ? IFN_UNSUPPORTED : IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE,

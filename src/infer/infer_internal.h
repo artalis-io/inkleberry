@@ -3,6 +3,8 @@
 #define IFN_INFER_INTERNAL_H
 #include "ifn_infer.h"
 #include "ifn_infer_inkling.h"
+#include "ifn_infer_batch.h"
+#include "engine_batch.h"
 #include "ifn_chat.h"
 #include "engine_control.h"
 #include "internal.h"
@@ -52,6 +54,7 @@ struct ifn_infer_session {
     ifn_session_config config;
     ifn_session *native;
     const char *profile;
+    ifn_infer_batch *batch;
     uint64_t device_budget;
     unsigned char cache_scope[64];
     size_t cache_scope_bytes;
@@ -59,6 +62,8 @@ struct ifn_infer_session {
 
 struct ifn_infer_request {
     ifn_infer_session *session;
+    ifn_infer_batch *batch;
+    bool mma;
     ifn_options allocator;
     atomic_uint control, phase;
     atomic_bool running;
@@ -126,4 +131,13 @@ ifn_status ifn_infer_request_progress(const ifn_infer_request *, ifn_infer_progr
 ifn_status ifn_infer_request_result(const ifn_infer_request *, ifn_infer_result_v1 *,
                                     ifn_infer_error_v1 *);
 ifn_status ifn_infer_request_close(ifn_infer_request **, ifn_infer_error_v1 *);
+extern const ifn_infer_batch_api_v1 ifn_infer_batch_api;
+bool ifn_infer_batch_compatible(const ifn_infer_session *);
+ifn_status ifn_infer_nested_charge(size_t, uint64_t *);
+void ifn_infer_request_start(ifn_infer_request *, ifn_infer_emit_fn, void *);
+bool ifn_infer_request_cancelled(void *);
+void ifn_infer_request_prefilled(void *, uint64_t);
+int ifn_infer_request_token_event(void *, int32_t);
+ifn_status ifn_infer_request_complete(ifn_infer_request *, ifn_decode_stats *, ifn_status,
+                                      ifn_infer_error_v1 *);
 #endif

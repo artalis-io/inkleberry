@@ -983,6 +983,7 @@ typedef struct {
 typedef struct {
     size_t host_bytes, history_bytes, activation_bytes, head_bytes;
     size_t additional_device_bytes, combined_device_bytes;
+    size_t parent_device_bytes;
 } ifn_batch_plan;
 
 typedef struct {
@@ -1008,6 +1009,8 @@ typedef struct {
  * exclusive caller access; cancellation is through each borrowed request control.
  * Mutable callback reentry returns BUSY. No child/parent may be freed concurrently.
  * Failed prepare/run retains the handle and lease for explicit close/retry. */
+/* Allocation-free description, without retaining a parent lease. */
+ifn_status ifn_batch_executor_describe(ifn_session *, ifn_batch_plan *);
 ifn_status ifn_batch_executor_create(ifn_session *, const ifn_batch_config *,
                                      ifn_batch_executor **);
 ifn_status ifn_batch_executor_plan(const ifn_batch_executor *, ifn_batch_plan *);
@@ -1411,6 +1414,8 @@ bool ifn_clock_from_ticks(uint64_t, uint64_t, uint64_t *);
 
 
 
+
+
 #include <stdatomic.h>
 #include <string.h>
 #define IFN_INFER_FEATURES                                                                         \
@@ -1457,6 +1462,7 @@ struct ifn_infer_session {
     ifn_session_config config;
     ifn_session *native;
     const char *profile;
+    ifn_infer_batch *batch;
     uint64_t device_budget;
     unsigned char cache_scope[64];
     size_t cache_scope_bytes;
@@ -1464,6 +1470,8 @@ struct ifn_infer_session {
 
 struct ifn_infer_request {
     ifn_infer_session *session;
+    ifn_infer_batch *batch;
+    bool mma;
     ifn_options allocator;
     atomic_uint control, phase;
     atomic_bool running;
@@ -1531,6 +1539,15 @@ ifn_status ifn_infer_request_progress(const ifn_infer_request *, ifn_infer_progr
 ifn_status ifn_infer_request_result(const ifn_infer_request *, ifn_infer_result_v1 *,
                                     ifn_infer_error_v1 *);
 ifn_status ifn_infer_request_close(ifn_infer_request **, ifn_infer_error_v1 *);
+extern const ifn_infer_batch_api_v1 ifn_infer_batch_api;
+bool ifn_infer_batch_compatible(const ifn_infer_session *);
+ifn_status ifn_infer_nested_charge(size_t, uint64_t *);
+void ifn_infer_request_start(ifn_infer_request *, ifn_infer_emit_fn, void *);
+bool ifn_infer_request_cancelled(void *);
+void ifn_infer_request_prefilled(void *, uint64_t);
+int ifn_infer_request_token_event(void *, int32_t);
+ifn_status ifn_infer_request_complete(ifn_infer_request *, ifn_decode_stats *, ifn_status,
+                                      ifn_infer_error_v1 *);
 #endif
 
 
@@ -5669,6 +5686,41 @@ static int ifn_am_engine_batch_ifn_batch_leave(ifn_batch_executor *e, const ifn_
     return code;
 }
 
+static ifn_status ifn_am_engine_batch_ifn_batch_layout(ifn_session *s, ifn_batch_executor *e) {
+    size_t groups = ifn_sizeof_expert_groups(), histories, extra, combined;
+    if (!s->ready || s->poisoned || !ifn_batch2_inventory_init(s, &e->inventory) ||
+        !ifn_batch2_activation_init(s, &e->original, groups) ||
+        !ifn_batch2_cohort_plan(&e->cohort, groups))
+        return IFN_UNSUPPORTED;
+    else if (!ifn_size_mul(e->inventory.bytes, IFN_BATCH_WIDTH, &histories) ||
+             !ifn_size_add(histories, e->cohort.bytes, &extra) ||
+             !ifn_size_add(extra, IFN_BATCH_WIDTH * IFN_INKLING_HIDDEN * 4, &extra) ||
+             !ifn_size_add(s->weights->capacity, s->capacity, &combined) ||
+             !ifn_size_add(combined, extra, &combined))
+        return IFN_LIMIT;
+    else {
+        e->plan = (ifn_batch_plan){
+            sizeof *e, histories, e->cohort.bytes, IFN_BATCH_WIDTH * IFN_INKLING_HIDDEN * 4,
+            extra,     combined,  s->capacity};
+    }
+    return IFN_OK;
+}
+
+ifn_status ifn_batch_executor_describe(ifn_session *s, ifn_batch_plan *out) {
+    if (out)
+        memset(out, 0, sizeof *out);
+    if (!s || !out)
+        return IFN_INVALID_ARGUMENT;
+    if (atomic_flag_test_and_set_explicit(&s->busy, memory_order_acquire))
+        return IFN_BUSY;
+    ifn_batch_executor e = {0};
+    ifn_status rc = ifn_am_engine_batch_ifn_batch_layout(s, &e);
+    if (!rc)
+        *out = e.plan;
+    atomic_flag_clear_explicit(&s->busy, memory_order_release);
+    return rc;
+}
+
 ifn_status ifn_batch_executor_create(ifn_session *s, const ifn_batch_config *config,
                                      ifn_batch_executor **out) {
     if (out)
@@ -5689,24 +5741,9 @@ ifn_status ifn_batch_executor_create(ifn_session *s, const ifn_batch_config *con
         e->session = s;
         e->config = *config;
         e->sample.top_p = 1;
-        size_t groups = ifn_sizeof_expert_groups(), histories, extra, combined;
-        if (!s->ready || s->poisoned || !ifn_batch2_inventory_init(s, &e->inventory) ||
-            !ifn_batch2_activation_init(s, &e->original, groups) ||
-            !ifn_batch2_cohort_plan(&e->cohort, groups))
-            rc = IFN_UNSUPPORTED;
-        else if (!ifn_size_mul(e->inventory.bytes, IFN_BATCH_WIDTH, &histories) ||
-                 !ifn_size_add(histories, e->cohort.bytes, &extra) ||
-                 !ifn_size_add(extra, IFN_BATCH_WIDTH * IFN_INKLING_HIDDEN * 4, &extra) ||
-                 !ifn_size_add(s->weights->capacity, s->capacity, &combined) ||
-                 !ifn_size_add(combined, extra, &combined))
+        rc = ifn_am_engine_batch_ifn_batch_layout(s, e);
+        if (!rc && e->plan.additional_device_bytes > config->additional_device_limit)
             rc = IFN_LIMIT;
-        else {
-            e->plan = (ifn_batch_plan){sizeof *e,       histories,
-                                       e->cohort.bytes, IFN_BATCH_WIDTH * IFN_INKLING_HIDDEN * 4,
-                                       extra,           combined};
-            if (extra > config->additional_device_limit)
-                rc = IFN_LIMIT;
-        }
     }
     if (rc != IFN_OK) {
         if (e)
@@ -8152,6 +8189,15 @@ static void ifn_am_infer_ifn_infer_local_budget_release(void *context, void *ptr
     atomic_fetch_sub_explicit(&b->live, total, memory_order_relaxed);
 }
 
+/* Session allocations pass through session and model budget headers. */
+ifn_status ifn_infer_nested_charge(size_t bytes, uint64_t *out) {
+    size_t total;
+    if (!ifn_size_add(bytes, 2 * sizeof(ifn_infer_allocation), &total))
+        return IFN_LIMIT;
+    *out = total;
+    return IFN_OK;
+}
+
 void ifn_infer_budget_init(ifn_infer_budget *b, const ifn_options *upstream, uint64_t limit,
                            ifn_options *out) {
     b->upstream = *upstream;
@@ -8330,8 +8376,10 @@ ifn_status ifn_infer_backend_info(ifn_infer_backend_info_v1 *out, ifn_infer_erro
 
 static ifn_status ifn_am_infer_ifn_infer_local_query_extension(uint64_t id, uint32_t version, const void **out,
                                                   ifn_infer_error_v1 *e) {
-    (void)id;
-    (void)version;
+    if (out && id == IFN_INFER_EXT_BATCH_API && version <= 1) {
+        *out = &ifn_infer_batch_api;
+        return ifn_infer_error(e, IFN_OK, 0, NULL);
+    }
     if (out)
         *out = NULL;
     return ifn_infer_error(e, out ? IFN_UNSUPPORTED : IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE,
@@ -8716,8 +8764,13 @@ ifn_status ifn_infer_session_create(ifn_infer_model *m, const ifn_infer_session_
     const struct {
         const char *name;
         uint32_t kv_format, use_graphs;
-    } profiles[] = {{"bf16-eager", 0, 0}, {"fp8-eager", 1, 0}, {"q4-eager", 2, 0},
-                    {"bf16-graph", 0, 1}, {"fp8-graph", 1, 1}, {"q4-graph", 2, 1}};
+    } profiles[] = {{"bf16-eager", 0, 0},
+                    {"fp8-eager", 1, 0},
+                    {"q4-eager", 2, 0},
+                    {"bf16-graph", 0, 1},
+                    {"fp8-graph", 1, 1},
+                    {"q4-graph", 2, 1},
+                    {IFN_INFER_BATCH_PROFILE_MMA_V1, 1, 0}};
 
     const char *profile = NULL;
     for (size_t i = 0; i < sizeof profiles / sizeof profiles[0]; i++)
@@ -8726,6 +8779,10 @@ ifn_status ifn_infer_session_create(ifn_infer_model *m, const ifn_infer_session_
             sc.use_graphs = profiles[i].use_graphs;
             profile = profiles[i].name;
         }
+    if (profile && !strcmp(profile, IFN_INFER_BATCH_PROFILE_MMA_V1) &&
+        (m->weights_config.mode != 2 || m->weights_config.with_mtp))
+        return ifn_infer_error(e, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE,
+                               "MMA requires NVFP4 AR weights");
     if (!profile)
         return ifn_infer_error(e, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE, "unknown execution profile");
     if (!ifn_infer_lock(&m->busy))
@@ -8817,8 +8874,9 @@ ifn_status ifn_infer_session_clear(ifn_infer_session *s, ifn_infer_error_v1 *e) 
         return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, "missing session");
     if (!ifn_infer_lock(&s->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "session busy");
-    ifn_status rc =
-        s->state == IFN_HANDLE_READY ? ifn_session_prefix_cache(s->native, 0) : IFN_INFER_NOT_READY;
+    ifn_status rc = s->batch                       ? IFN_BUSY
+                    : s->state == IFN_HANDLE_READY ? ifn_session_prefix_cache(s->native, 0)
+                                                   : IFN_INFER_NOT_READY;
     if (!rc)
         s->cache_scope_bytes = 0;
     ifn_infer_unlock(&s->busy);
@@ -8862,12 +8920,12 @@ ifn_status ifn_infer_session_close(ifn_infer_session **ptr, ifn_infer_error_v1 *
 
 #include <math.h>
 
-static bool ifn_am_infer_request_ifn_infer_request_local_cancelled(void *context) {
+bool ifn_infer_request_cancelled(void *context) {
     ifn_infer_request *r = context;
     return (atomic_load_explicit(&r->control, memory_order_acquire) & IFN_INFER_CANCEL) != 0;
 }
 
-static void ifn_am_infer_request_ifn_infer_request_local_prefilled(void *context, uint64_t tokens) {
+void ifn_infer_request_prefilled(void *context, uint64_t tokens) {
     ifn_infer_request *r = context;
     atomic_store_explicit(&r->processed, tokens, memory_order_release);
 }
@@ -8903,7 +8961,7 @@ static ifn_status ifn_am_infer_request_ifn_infer_request_local_request_options(i
     rc = ifn_am_infer_request_ifn_infer_request_local_array_valid(c->extensions, sizeof(ifn_infer_extension_v1), 16);
     if (rc)
         return rc;
-    if (c->extensions.count > 1)
+    if (c->extensions.count > 2)
         return IFN_UNSUPPORTED;
     r->decode = (ifn_decode_options)IFN_DECODE_OPTIONS_INIT;
     r->decode.temperature = c->temperature;
@@ -8912,6 +8970,7 @@ static ifn_status ifn_am_infer_request_ifn_infer_request_local_request_options(i
     r->decode.seed = c->seed;
     *chat = (ifn_chat_options)IFN_CHAT_OPTIONS_INIT;
     chat->keep_history_thinking = c->history_policy;
+    unsigned seen = 0;
     for (size_t i = 0; i < c->extensions.count; i++) {
         const unsigned char *p =
             (const unsigned char *)c->extensions.data + i * c->extensions.stride;
@@ -8923,7 +8982,26 @@ static ifn_status ifn_am_infer_request_ifn_infer_request_local_request_options(i
         rc = ifn_infer_input(p, sizeof ext);
         if (rc)
             return rc;
-        if (ext.id != IFN_INFER_EXT_INKLING_REQUEST || ext.version != 1 ||
+        if (ext.id == IFN_INFER_EXT_BATCH_REQUEST) {
+            if ((seen & 2) || ext.version != 1 || !ext.payload ||
+                ext.payload_bytes < sizeof(ifn_infer_batch_request_v1) ||
+                ext.payload_bytes > IFN_INFER_RECORD_MAX_BYTES)
+                return IFN_UNSUPPORTED;
+            ifn_infer_batch_request_v1 b;
+            memcpy(&b, ext.payload, sizeof b);
+            if (b.hdr.struct_size > ext.payload_bytes)
+                return IFN_INVALID_ARGUMENT;
+            rc = ifn_infer_input(ext.payload, sizeof b);
+            if (rc)
+                return rc;
+            if (!ifn_infer_equal(b.execution_profile, IFN_INFER_BATCH_PROFILE_MMA_V1) ||
+                strcmp(r->session->profile, IFN_INFER_BATCH_PROFILE_MMA_V1))
+                return IFN_UNSUPPORTED;
+            r->mma = true;
+            seen |= 2;
+            continue;
+        }
+        if ((seen & 1) || ext.id != IFN_INFER_EXT_INKLING_REQUEST || ext.version != 1 ||
             ext.payload_bytes < sizeof(ifn_infer_inkling_request_v1) ||
             ext.payload_bytes > IFN_INFER_RECORD_MAX_BYTES || !ext.payload)
             return IFN_UNSUPPORTED;
@@ -8943,6 +9021,7 @@ static ifn_status ifn_am_infer_request_ifn_infer_request_local_request_options(i
             (v.adaptive && (v.draft_tokens != 7 || !r->session->config.use_graphs)) ||
             (v.prompt_lookup && !v.adaptive))
             return IFN_UNSUPPORTED;
+        seen |= 1;
         r->decode.draft_tokens = v.draft_tokens;
         r->decode.adaptive = v.adaptive;
         r->decode.prompt_lookup = v.prompt_lookup;
@@ -8951,6 +9030,13 @@ static ifn_status ifn_am_infer_request_ifn_infer_request_local_request_options(i
         chat->effort = v.thinking_effort;
         chat->enable_thinking = v.enable_thinking;
     }
+    if (!strcmp(r->session->profile, IFN_INFER_BATCH_PROFILE_MMA_V1) != r->mma)
+        return IFN_UNSUPPORTED;
+    if (r->mma &&
+        (c->temperature != 0 || c->cache_scope.bytes || r->decode.draft_tokens ||
+         r->decode.adaptive || r->decode.prompt_lookup ||
+         (c->required_features & (IFN_INFER_CAP_PREFIX_CACHE | IFN_INFER_CAP_SPECULATION))))
+        return IFN_UNSUPPORTED;
     if (c->max_output_tokens >= r->session->config.context_tokens)
         return IFN_INFER_CONTEXT_LIMIT;
     r->config = *c;
@@ -9072,7 +9158,7 @@ static ifn_status ifn_am_infer_request_ifn_infer_request_local_encode(ifn_infer_
 static uint32_t ifn_am_infer_request_ifn_infer_request_local_emit_event(ifn_infer_request *r, uint32_t kind,
                                                    const void *text, size_t bytes,
                                                    const int32_t *tokens, size_t count) {
-    if (ifn_am_infer_request_ifn_infer_request_local_cancelled(r))
+    if (ifn_infer_request_cancelled(r))
         return IFN_CALLBACK_CANCEL;
     ifn_infer_event_v1 v = {0};
     v.hdr.struct_size = v.hdr.written_size = sizeof v;
@@ -9115,7 +9201,7 @@ static uint32_t ifn_am_infer_request_ifn_infer_request_local_emit_event(ifn_infe
 static int ifn_am_infer_request_ifn_infer_request_local_text_event(void *context, uint32_t channel, const char *p,
                                               size_t n) {
     ifn_infer_request *r = context;
-    if (ifn_am_infer_request_ifn_infer_request_local_cancelled(r))
+    if (ifn_infer_request_cancelled(r))
         return 0;
     if (channel == IFN_STREAM_REASONING && !(r->config.output_flags & IFN_INFER_OUTPUT_REASONING))
         return 1;
@@ -9138,10 +9224,10 @@ static int ifn_am_infer_request_ifn_infer_request_local_text_event(void *context
     return 1;
 }
 
-static int ifn_am_infer_request_ifn_infer_request_local_token_event(void *context, int32_t token) {
+int ifn_infer_request_token_event(void *context, int32_t token) {
     ifn_infer_request *r = context;
     atomic_fetch_add_explicit(&r->generated, 1, memory_order_relaxed);
-    if (ifn_am_infer_request_ifn_infer_request_local_cancelled(r))
+    if (ifn_infer_request_cancelled(r))
         return 0;
     if (r->config.output_kind == IFN_OUTPUT_RAW_TOKENS)
         return ifn_am_infer_request_ifn_infer_request_local_emit_event(r, IFN_EVENT_TOKENS, NULL, 0, &token, 1) ==
@@ -9266,55 +9352,25 @@ static ifn_status ifn_am_infer_request_ifn_infer_request_local_scope_begin(ifn_i
     return IFN_OK;
 }
 
-ifn_status ifn_infer_request_run(ifn_infer_request *r, ifn_infer_emit_fn emit, void *context,
-                                 ifn_infer_error_v1 *e) {
-    if (!r || (!emit && r->config.output_kind != IFN_OUTPUT_DISCARD))
-        return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE,
-                               "missing request or output callback");
-    ifn_infer_session *s = r->session;
-    if (!ifn_infer_lock(&s->busy))
-        return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "session already executing");
-    if (atomic_load_explicit(&r->phase, memory_order_acquire) != IFN_REQUEST_PREPARED) {
-        ifn_infer_unlock(&s->busy);
-        return ifn_infer_error(e, IFN_INFER_INVALID_STATE, IFN_STAGE_VALIDATE,
-                               "request is one-shot");
-    }
-    if (s->state != IFN_HANDLE_READY) {
-        ifn_infer_unlock(&s->busy);
-        return ifn_infer_error(e, IFN_INFER_NOT_READY, IFN_STAGE_VALIDATE, "session not ready");
-    }
+void ifn_infer_request_start(ifn_infer_request *r, ifn_infer_emit_fn emit, void *context) {
     atomic_store_explicit(&r->running, true, memory_order_release);
     atomic_store_explicit(&r->phase, IFN_REQUEST_RUNNING, memory_order_release);
     r->emit = emit;
     r->context = context;
     r->started = ifn_infer_now();
-    ifn_status rc = IFN_OK;
-    ifn_infer_error_v1 native_error;
+}
+
+ifn_status ifn_infer_request_complete(ifn_infer_request *r, ifn_decode_stats *stats, ifn_status rc,
+                                      ifn_infer_error_v1 *e) {
+    ifn_infer_session *s = r->session;
+    ifn_infer_error_v1 native_error, cleanup_error;
     IFN_INFER_INIT(native_error);
-    ifn_infer_error_v1 cleanup_error;
     IFN_INFER_INIT(cleanup_error);
-    ifn_decode_stats stats = {0};
-    if (!ifn_am_infer_request_ifn_infer_request_local_cancelled(r))
-        rc = ifn_am_infer_request_ifn_infer_request_local_scope_begin(r);
-    if (!rc && !ifn_am_infer_request_ifn_infer_request_local_cancelled(r)) {
-        ifn_run_control control = {ifn_am_infer_request_ifn_infer_request_local_cancelled, r,
-                                   ifn_am_infer_request_ifn_infer_request_local_prefilled};
-        rc = ifn_session_generate_controlled(
-            s->native, r->tokens, r->token_count, (size_t)r->config.max_output_tokens, &r->decode,
-            ifn_am_infer_request_ifn_infer_request_local_token_event, r, &stats, &control);
-        if (rc && rc != IFN_CANCELLED)
-            s->state = IFN_HANDLE_POISONED;
-        if (!rc || rc == IFN_CANCELLED) {
-            ifn_prefix_info p = IFN_PREFIX_INFO_INIT;
-            if (ifn_session_prefix_info(s->native, &p) == IFN_OK)
-                r->result.prefix_reused_tokens = p.reused_tokens;
-        }
-    }
     if (rc)
         (void)ifn_infer_native_error(&native_error, rc, IFN_STAGE_DECODE);
     if (!rc && r->callback_status)
         rc = r->callback_status;
-    if (!rc && !ifn_am_infer_request_ifn_infer_request_local_cancelled(r) && r->stream) {
+    if (!rc && !ifn_infer_request_cancelled(r) && r->stream) {
         rc = ifn_stream_finish(r->stream, IFN_STREAM_LENGTH);
         if (!rc && r->callback_status)
             rc = r->callback_status;
@@ -9324,7 +9380,7 @@ ifn_status ifn_infer_request_run(ifn_infer_request *r, ifn_infer_emit_fn emit, v
     unsigned sealed = atomic_fetch_or_explicit(&r->control, IFN_INFER_SEALED, memory_order_acq_rel);
     bool was_cancelled = (sealed & IFN_INFER_CANCEL) != 0 || rc == IFN_CANCELLED;
     ifn_status cleanup = IFN_OK;
-    if ((was_cancelled || rc) && s->state == IFN_HANDLE_READY) {
+    if (!r->batch && (was_cancelled || rc) && s->state == IFN_HANDLE_READY) {
         cleanup = ifn_session_reset(s->native);
         if (cleanup)
             (void)ifn_infer_native_error(&cleanup_error, cleanup, IFN_STAGE_DRAIN);
@@ -9340,12 +9396,12 @@ ifn_status ifn_infer_request_run(ifn_infer_request *r, ifn_infer_emit_fn emit, v
     r->result.status = rc;
     r->result.cancel_requested = (sealed & IFN_INFER_CANCEL) != 0;
     r->result.generated_tokens = atomic_load_explicit(&r->generated, memory_order_relaxed);
-    r->result.finish_reason = rc == IFN_CANCELLED ? IFN_FINISH_CANCELLED_V1
-                              : rc                ? IFN_FINISH_ERROR_V1
-                              : stats.generation.finish_reason == IFN_FINISH_EOS ? IFN_FINISH_EOS_V1
-                              : r->callback_action == IFN_CALLBACK_STOP
-                                  ? IFN_FINISH_CALLBACK_V1
-                                  : IFN_FINISH_OUTPUT_LIMIT_V1;
+    r->result.finish_reason =
+        rc == IFN_CANCELLED                                 ? IFN_FINISH_CANCELLED_V1
+        : rc                                                ? IFN_FINISH_ERROR_V1
+        : stats->generation.finish_reason == IFN_FINISH_EOS ? IFN_FINISH_EOS_V1
+        : r->callback_action == IFN_CALLBACK_STOP           ? IFN_FINISH_CALLBACK_V1
+                                                            : IFN_FINISH_OUTPUT_LIMIT_V1;
     if (r->stream) {
         ifn_stream_info info = IFN_STREAM_INFO_INIT;
         if (ifn_stream_get_info(r->stream, &info) == IFN_OK) {
@@ -9368,8 +9424,11 @@ ifn_status ifn_infer_request_run(ifn_infer_request *r, ifn_infer_emit_fn emit, v
     else
         (void)ifn_infer_error(&r->terminal_error, rc, IFN_STAGE_DECODE,
                               rc ? ifn_status_string(rc) : "");
-    if (s->state == IFN_HANDLE_POISONED)
+    if (s->state == IFN_HANDLE_POISONED) {
         r->terminal_error.flags |= IFN_INFER_ERR_SESSION_POISONED;
+        if (r->batch)
+            r->terminal_error.flags |= IFN_INFER_ERR_CLEANUP_PENDING;
+    }
     if (r->sequence)
         r->terminal_error.flags |= IFN_INFER_ERR_OUTPUT_STARTED;
     if (cleanup) {
@@ -9395,6 +9454,51 @@ ifn_status ifn_infer_request_run(ifn_infer_request *r, ifn_infer_emit_fn emit, v
         (void)ifn_infer_output(e, &r->terminal_error, sizeof r->terminal_error);
     /* No access to r after releasing session: close holds the same lease. */
     atomic_store_explicit(&r->running, false, memory_order_release);
+    return rc;
+}
+
+ifn_status ifn_infer_request_run(ifn_infer_request *r, ifn_infer_emit_fn emit, void *context,
+                                 ifn_infer_error_v1 *e) {
+    if (!r || (!emit && r->config.output_kind != IFN_OUTPUT_DISCARD))
+        return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE,
+                               "missing request or output callback");
+    ifn_infer_session *s = r->session;
+    if (!ifn_infer_lock(&s->busy))
+        return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "session already executing");
+    if (s->batch || r->batch || r->mma) {
+        ifn_status denied = s->batch || r->batch ? IFN_BUSY : IFN_UNSUPPORTED;
+        ifn_infer_unlock(&s->busy);
+        return ifn_infer_error(e, denied, IFN_STAGE_VALIDATE,
+                               "MMA requests require the batch extension");
+    }
+    if (atomic_load_explicit(&r->phase, memory_order_acquire) != IFN_REQUEST_PREPARED) {
+        ifn_infer_unlock(&s->busy);
+        return ifn_infer_error(e, IFN_INFER_INVALID_STATE, IFN_STAGE_VALIDATE,
+                               "request is one-shot");
+    }
+    if (s->state != IFN_HANDLE_READY) {
+        ifn_infer_unlock(&s->busy);
+        return ifn_infer_error(e, IFN_INFER_NOT_READY, IFN_STAGE_VALIDATE, "session not ready");
+    }
+    ifn_infer_request_start(r, emit, context);
+    ifn_status rc = IFN_OK;
+    ifn_decode_stats stats = {0};
+    if (!ifn_infer_request_cancelled(r))
+        rc = ifn_am_infer_request_ifn_infer_request_local_scope_begin(r);
+    if (!rc && !ifn_infer_request_cancelled(r)) {
+        ifn_run_control control = {ifn_infer_request_cancelled, r, ifn_infer_request_prefilled};
+        rc = ifn_session_generate_controlled(s->native, r->tokens, r->token_count,
+                                             (size_t)r->config.max_output_tokens, &r->decode,
+                                             ifn_infer_request_token_event, r, &stats, &control);
+        if (rc && rc != IFN_CANCELLED)
+            s->state = IFN_HANDLE_POISONED;
+        if (!rc || rc == IFN_CANCELLED) {
+            ifn_prefix_info p = IFN_PREFIX_INFO_INIT;
+            if (ifn_session_prefix_info(s->native, &p) == IFN_OK)
+                r->result.prefix_reused_tokens = p.reused_tokens;
+        }
+    }
+    rc = ifn_infer_request_complete(r, &stats, rc, e);
     ifn_infer_unlock(&s->busy);
     return rc;
 }
@@ -9459,7 +9563,7 @@ ifn_status ifn_infer_request_close(ifn_infer_request **ptr, ifn_infer_error_v1 *
     ifn_infer_session *s = r->session;
     if (!ifn_infer_lock(&s->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_CLOSE, "session busy");
-    if (atomic_load_explicit(&r->running, memory_order_acquire)) {
+    if (r->batch || atomic_load_explicit(&r->running, memory_order_acquire)) {
         ifn_infer_unlock(&s->busy);
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_CLOSE, "request running");
     }
@@ -9469,6 +9573,285 @@ ifn_status ifn_infer_request_close(ifn_infer_request **ptr, ifn_infer_error_v1 *
     ifn_infer_unlock(&s->busy);
     return ifn_infer_error(e, IFN_OK, 0, NULL);
 }
+
+
+/* Module: src/infer/infer_batch.c */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
+ * Optional provider child, not a scheduler or transport adapter. */
+
+struct ifn_infer_batch {
+    ifn_infer_session *session;
+    ifn_infer_batch_config_v1 config;
+    ifn_infer_batch_member_v1 members[IFN_BATCH_WIDTH];
+    ifn_batch_plan native_plan;
+    ifn_batch_executor *native;
+    ifn_batch_input inputs[IFN_BATCH_WIDTH];
+    ifn_run_control controls[IFN_BATCH_WIDTH];
+    ifn_batch_result results[IFN_BATCH_WIDTH];
+    uint64_t host_charge, native_host_charge;
+    uint32_t count, state;
+};
+
+bool ifn_infer_batch_compatible(const ifn_infer_session *s) {
+    return s->state == IFN_HANDLE_READY && s->model->weights_config.mode == 2 &&
+           !s->model->weights_config.with_mtp && !s->config.use_graphs &&
+           s->config.kv_format == IFN_KV_FP8 && !s->cache_scope_bytes &&
+           !strcmp(s->profile, IFN_INFER_BATCH_PROFILE_MMA_V1);
+}
+
+static ifn_status ifn_am_infer_batch_ifn_infer_batch_return(ifn_infer_session *s, ifn_status rc, uint32_t stage,
+                                         ifn_infer_error_v1 *e) {
+    ifn_infer_model_native_error(s->model, e, rc, stage);
+    ifn_infer_unlock(&s->busy);
+    return rc;
+}
+
+static ifn_status ifn_am_infer_batch_ifn_infer_batch_capabilities(ifn_infer_session *s,
+                                               ifn_infer_batch_capabilities_v1 *out,
+                                               ifn_infer_error_v1 *e) {
+    if (!s)
+        return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, "missing session");
+    if (!ifn_infer_lock(&s->busy))
+        return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "session busy");
+    ifn_status rc = IFN_UNSUPPORTED;
+    if (ifn_infer_batch_compatible(s)) {
+        ifn_infer_batch_capabilities_v1 v = {0};
+        v.min_members = 1;
+        v.max_members = v.physical_width = IFN_BATCH_WIDTH;
+        v.max_active_runs = 1;
+        v.context_tokens = s->config.context_tokens;
+        v.execution_profile = ifn_infer_text(IFN_INFER_BATCH_PROFILE_MMA_V1);
+        rc = ifn_infer_output(out, &v, sizeof v);
+    }
+    return ifn_am_infer_batch_ifn_infer_batch_return(s, rc, IFN_STAGE_VALIDATE, e);
+}
+
+static ifn_status ifn_am_infer_batch_ifn_infer_batch_defaults(ifn_infer_batch_config_v1 *out, ifn_infer_error_v1 *e) {
+    if (!out || out->hdr.struct_size < sizeof *out ||
+        out->hdr.struct_size > IFN_INFER_RECORD_MAX_BYTES)
+        return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE,
+                               "invalid batch defaults");
+    uint32_t capacity = out->hdr.struct_size;
+    memset(out, 0, sizeof *out);
+    out->hdr.struct_size = capacity;
+    out->max_additional_owned_host_bytes = out->max_additional_owned_device_bytes = UINT64_MAX;
+    return ifn_infer_error(e, IFN_OK, 0, NULL);
+}
+
+static ifn_status ifn_am_infer_batch_ifn_infer_batch_create(ifn_infer_session *s,
+                                         const ifn_infer_batch_config_v1 *config,
+                                         ifn_infer_array members, ifn_infer_batch **out,
+                                         ifn_infer_error_v1 *e) {
+    if (out)
+        *out = NULL;
+    ifn_status rc = ifn_infer_input(config, sizeof *config);
+    if (rc || !out || !s || members.reserved || !members.count || members.count > IFN_BATCH_WIDTH ||
+        !members.data || members.stride < sizeof(ifn_infer_batch_member_v1) ||
+        members.count > SIZE_MAX / members.stride || !config->max_additional_owned_host_bytes ||
+        !config->max_additional_owned_device_bytes ||
+        config->max_additional_owned_device_bytes > SIZE_MAX ||
+        config->free_device_headroom > SIZE_MAX)
+        return ifn_infer_error(e, rc ? rc : IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE,
+                               "invalid batch arguments");
+    if (!ifn_infer_lock(&s->busy))
+        return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "session busy");
+    if (s->batch)
+        return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_BUSY, IFN_STAGE_VALIDATE, e);
+    if (!ifn_infer_batch_compatible(s) || s->children == UINT32_MAX)
+        return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE, e);
+    ifn_infer_batch_member_v1 copied[IFN_BATCH_WIDTH];
+    for (size_t i = 0; i < members.count; i++) {
+        const unsigned char *p = (const unsigned char *)members.data + i * members.stride;
+        memcpy(&copied[i], p, sizeof copied[i]);
+        if (copied[i].hdr.struct_size > members.stride)
+            return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, e);
+        rc = ifn_infer_input(p, sizeof copied[i]);
+        if (rc)
+            return ifn_am_infer_batch_ifn_infer_batch_return(s, rc, IFN_STAGE_VALIDATE, e);
+        ifn_infer_request *r = copied[i].request;
+        if (!r || r->session != s || copied[i].reserved ||
+            (!copied[i].emit && r->config.output_kind != IFN_OUTPUT_DISCARD))
+            return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, e);
+        for (size_t j = 0; j < i; j++)
+            if (copied[j].request == r)
+                return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, e);
+        if (r->batch ||
+            atomic_load_explicit(&r->phase, memory_order_acquire) != IFN_REQUEST_PREPARED ||
+            atomic_load_explicit(&r->running, memory_order_acquire))
+            return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_BUSY, IFN_STAGE_VALIDATE, e);
+        if (!r->mma || r->decode.temperature != 0 || r->decode.draft_tokens || r->decode.adaptive ||
+            r->decode.prompt_lookup || r->scope_bytes)
+            return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE, e);
+    }
+    ifn_batch_plan plan;
+    rc = ifn_batch_executor_describe(s->native, &plan);
+    uint64_t owner_charge = 0, native_charge = 0;
+    if (!rc)
+        rc = ifn_infer_nested_charge(sizeof(ifn_infer_batch), &owner_charge);
+    if (!rc)
+        rc = ifn_infer_nested_charge(plan.host_bytes, &native_charge);
+    if (!rc && (owner_charge > UINT64_MAX - native_charge ||
+                owner_charge + native_charge > config->max_additional_owned_host_bytes ||
+                plan.additional_device_bytes > config->max_additional_owned_device_bytes ||
+                plan.parent_device_bytes > s->device_budget ||
+                plan.additional_device_bytes > s->device_budget - plan.parent_device_bytes))
+        rc = IFN_LIMIT;
+    if (rc)
+        return ifn_am_infer_batch_ifn_infer_batch_return(s, rc, IFN_STAGE_VALIDATE, e);
+    ifn_infer_batch *b = ifn_infer_alloc(&s->allocator, sizeof *b);
+    if (!b)
+        return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_OUT_OF_MEMORY, IFN_STAGE_VALIDATE, e);
+    memset(b, 0, sizeof *b);
+    b->session = s;
+    b->config = *config;
+    b->native_plan = plan;
+    b->host_charge = owner_charge + native_charge;
+    b->native_host_charge = native_charge;
+    b->count = (uint32_t)members.count;
+    for (unsigned i = 0; i < b->count; i++) {
+        b->members[i] = copied[i];
+        b->members[i].request->batch = b;
+    }
+    s->children++;
+    s->batch = b;
+    *out = b;
+    return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_OK, IFN_STAGE_VALIDATE, e);
+}
+
+static ifn_status ifn_am_infer_batch_ifn_infer_batch_plan(ifn_infer_batch *b, ifn_infer_batch_memory_plan_v1 *out,
+                                       ifn_infer_error_v1 *e) {
+    if (!b)
+        return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, "missing batch");
+    ifn_infer_session *s = b->session;
+    if (!ifn_infer_lock(&s->busy))
+        return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "batch busy");
+    ifn_infer_batch_memory_plan_v1 v = {0};
+    v.additional_owned_host_bytes = b->host_charge;
+    v.additional_owned_device_bytes = b->native_plan.additional_device_bytes;
+    v.combined_owned_device_bytes = b->native_plan.combined_device_bytes;
+    uint64_t live = atomic_load_explicit(&s->model->budget.live, memory_order_relaxed);
+    uint64_t future = b->native ? 0 : b->native_host_charge;
+    ifn_status rc = IFN_OK;
+    if (live > UINT64_MAX - sizeof *s->model || live + sizeof *s->model > UINT64_MAX - future)
+        rc = IFN_LIMIT;
+    else {
+        v.combined_owned_host_bytes = sizeof *s->model + live + future;
+        v.unknown_fields = IFN_INFER_MEMORY_UNKNOWN_VENDOR;
+        rc = ifn_infer_output(out, &v, sizeof v);
+    }
+    return ifn_am_infer_batch_ifn_infer_batch_return(s, rc, IFN_STAGE_VALIDATE, e);
+}
+
+static ifn_status ifn_am_infer_batch_ifn_infer_batch_info(ifn_infer_batch *b, ifn_infer_batch_info_v1 *out,
+                                       ifn_infer_error_v1 *e) {
+    if (!b)
+        return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, "missing batch");
+    ifn_infer_session *s = b->session;
+    if (!ifn_infer_lock(&s->busy))
+        return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "batch busy");
+    ifn_infer_batch_info_v1 v = {0};
+    v.state = b->state;
+    v.member_count = b->count;
+    v.physical_width = IFN_BATCH_WIDTH;
+    v.cleanup_pending = b->native != NULL;
+    v.execution_profile = ifn_infer_text(IFN_INFER_BATCH_PROFILE_MMA_V1);
+    return ifn_am_infer_batch_ifn_infer_batch_return(s, ifn_infer_output(out, &v, sizeof v), IFN_STAGE_VALIDATE, e);
+}
+
+static ifn_status ifn_am_infer_batch_ifn_infer_batch_prepare(ifn_infer_batch *b, ifn_infer_error_v1 *e) {
+    if (!b)
+        return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_PREPARE, "missing batch");
+    ifn_infer_session *s = b->session;
+    if (!ifn_infer_lock(&s->busy))
+        return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_PREPARE, "batch busy");
+    if (b->state != IFN_BATCH_CREATED || s->state != IFN_HANDLE_READY)
+        return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_INFER_INVALID_STATE, IFN_STAGE_PREPARE, e);
+    s->cache_scope_bytes = 0;
+    ifn_batch_config config = {IFN_BATCH_PROFILE_MMA_V1,
+                               (size_t)b->config.max_additional_owned_device_bytes,
+                               (size_t)b->config.free_device_headroom};
+    ifn_status rc = ifn_batch_executor_create(s->native, &config, &b->native);
+    if (!rc) {
+        rc = ifn_batch_executor_prepare(b->native);
+        if (rc)
+            s->state = IFN_HANDLE_POISONED;
+    }
+    b->state = rc ? (rc == IFN_BUSY && !b->native ? IFN_BATCH_CREATED : IFN_BATCH_FAILED)
+                  : IFN_BATCH_READY;
+    return ifn_am_infer_batch_ifn_infer_batch_return(s, rc, IFN_STAGE_PREPARE, e);
+}
+
+static ifn_status ifn_am_infer_batch_ifn_infer_batch_run(ifn_infer_batch *b, ifn_infer_error_v1 *e) {
+    if (!b)
+        return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_DECODE, "missing batch");
+    ifn_infer_session *s = b->session;
+    if (!ifn_infer_lock(&s->busy))
+        return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_DECODE, "batch busy");
+    if (b->state != IFN_BATCH_READY || s->state != IFN_HANDLE_READY)
+        return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_INFER_INVALID_STATE, IFN_STAGE_DECODE, e);
+    b->state = IFN_BATCH_RUNNING;
+    for (unsigned i = 0; i < b->count; i++) {
+        ifn_infer_request *r = b->members[i].request;
+        ifn_infer_request_start(r, b->members[i].emit, b->members[i].context);
+        b->controls[i] =
+            (ifn_run_control){ifn_infer_request_cancelled, r, ifn_infer_request_prefilled};
+        b->inputs[i] = (ifn_batch_input){IFN_BATCH_PROFILE_MMA_V1,
+                                         i,
+                                         r->tokens,
+                                         r->token_count,
+                                         (size_t)r->config.max_output_tokens,
+                                         ifn_infer_request_token_event,
+                                         r,
+                                         &b->controls[i]};
+    }
+    ifn_status rc = ifn_batch_executor_run(b->native, b->inputs, b->count, b->results);
+    if (rc)
+        s->state = IFN_HANDLE_POISONED;
+    for (unsigned i = 0; i < b->count; i++) {
+        ifn_decode_stats stats = {0};
+        stats.generation = b->results[i].generation;
+        (void)ifn_infer_request_complete(b->members[i].request, &stats,
+                                         rc ? rc : b->results[i].status, NULL);
+    }
+    b->state = IFN_BATCH_TERMINAL;
+    return ifn_am_infer_batch_ifn_infer_batch_return(s, rc, IFN_STAGE_DECODE, e);
+}
+
+static ifn_status ifn_am_infer_batch_ifn_infer_batch_close(ifn_infer_batch **ptr, ifn_infer_error_v1 *e) {
+    if (!ptr)
+        return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_CLOSE, "missing handle pointer");
+    ifn_infer_batch *b = *ptr;
+    if (!b)
+        return ifn_infer_error(e, IFN_OK, 0, NULL);
+    ifn_infer_session *s = b->session;
+    if (!ifn_infer_lock(&s->busy))
+        return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_CLOSE, "batch busy");
+    b->state = IFN_BATCH_CLOSING;
+    ifn_status rc = ifn_batch_executor_close(&b->native);
+    if (rc) {
+        s->state = IFN_HANDLE_POISONED;
+        return ifn_am_infer_batch_ifn_infer_batch_return(s, rc, IFN_STAGE_CLOSE, e);
+    }
+    for (unsigned i = 0; i < b->count; i++)
+        b->members[i].request->batch = NULL;
+    s->batch = NULL;
+    s->children--;
+    ifn_infer_free(&s->allocator, b);
+    *ptr = NULL;
+    return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_OK, IFN_STAGE_CLOSE, e);
+}
+
+const ifn_infer_batch_api_v1 ifn_infer_batch_api = {sizeof(ifn_infer_batch_api_v1),
+                                                    1,
+                                                    {0, 0},
+                                                    ifn_am_infer_batch_ifn_infer_batch_capabilities,
+                                                    ifn_am_infer_batch_ifn_infer_batch_defaults,
+                                                    ifn_am_infer_batch_ifn_infer_batch_create,
+                                                    ifn_am_infer_batch_ifn_infer_batch_plan,
+                                                    ifn_am_infer_batch_ifn_infer_batch_info,
+                                                    ifn_am_infer_batch_ifn_infer_batch_prepare,
+                                                    ifn_am_infer_batch_ifn_infer_batch_run,
+                                                    ifn_am_infer_batch_ifn_infer_batch_close};
 
 #endif /* IFN_ENABLE_CUDA */
 #undef IFN_AMALGAMATION_INTERNAL

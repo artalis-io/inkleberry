@@ -38,3 +38,32 @@ def assess(rows, run, expected, long_output=False):
             'singleton_replays':pairs,'long_output':long_output,
             'scope':'Internal fixed B2 greedy MMA AR executor; no provider/HTTP promotion',
             'promotion_ready':False}
+
+
+def assess_provider(rows, run, expected, long_output=False):
+    require(type(run.get('exit_code')) is int and run['exit_code'] == 0 and run.get('source_unchanged') is True,
+            'failed provider run or changed source')
+    pairs = 2 if long_output else 4
+    require(len(expected) == pairs * 2 and len(rows) == pairs * 10, 'incomplete provider schedule')
+    offset = 0
+    for pair in range(pairs):
+        for scenario in range(6):
+            count = 1 if scenario in (2,3) else 2
+            for slot in range(count):
+                member = 1-slot if scenario == 1 else 1 if scenario == 3 else slot
+                row = rows[offset]; offset += 1
+                tokens = expected[pair*2+member]
+                cutoff = 1024 if long_output else 4
+                cancelled = scenario == 4+member and len(tokens) > cutoff
+                if cancelled: tokens = tokens[:cutoff]
+                require(all(type(row.get(k)) is int for k in ('pair','scenario','member','slot','profile','status','finish')) and
+                        tuple(row[k] for k in ('pair','scenario','member','slot','profile')) ==
+                        (pair,scenario,member,slot,1), 'wrong provider membership/profile')
+                # Provider finish enum differs from the native engine enum.
+                require(row['status'] == (11 if cancelled else 0) and
+                        row['finish'] == (5 if cancelled else 1 if tokens[-1] == 200006 else 2),
+                        'wrong provider terminal result')
+                require(isinstance(row.get('tokens'),list) and all(type(t) is int for t in row['tokens']) and
+                        row['tokens'] == tokens, 'provider differs from frozen MMA output')
+    return {'passed':True,'cohorts':pairs*6,'member_results':pairs*10,'long_output':long_output,
+            'scope':'Optional public provider fixed B2 greedy MMA AR; no HTTP promotion'}

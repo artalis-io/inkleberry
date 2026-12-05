@@ -81,8 +81,8 @@ class Handles(unittest.TestCase):
         mutations = [('correct','model',sources['model'],None),
             ('parent','model',sources['model'].replace('if (m->children)', 'if (false && m->children)'),'ModelClose'),
             ('count','session',sources['session'].replace('    m->children--;','    /* omitted parent decrement */'),'ChildConservation'),
-            ('running','request',sources['request'].replace('if (atomic_load_explicit(&r->running, memory_order_acquire))',
-                'if (false && atomic_load_explicit(&r->running, memory_order_acquire))'),'RequestClose')]
+            ('running','request',sources['request'].replace('if (r->batch || atomic_load_explicit(&r->running, memory_order_acquire))',
+                'if (r->batch || (false && atomic_load_explicit(&r->running, memory_order_acquire)))'),'RequestClose')]
         with tempfile.TemporaryDirectory(prefix='ifn-handles-mutants-') as folder:
             folder = Path(folder)
             for name,key,text,failure in mutations:

@@ -18,6 +18,7 @@ typedef struct {
 typedef struct {
     size_t host_bytes, history_bytes, activation_bytes, head_bytes;
     size_t additional_device_bytes, combined_device_bytes;
+    size_t parent_device_bytes;
 } ifn_batch_plan;
 
 typedef struct {
@@ -43,6 +44,8 @@ typedef struct {
  * exclusive caller access; cancellation is through each borrowed request control.
  * Mutable callback reentry returns BUSY. No child/parent may be freed concurrently.
  * Failed prepare/run retains the handle and lease for explicit close/retry. */
+/* Allocation-free description, without retaining a parent lease. */
+ifn_status ifn_batch_executor_describe(ifn_session *, ifn_batch_plan *);
 ifn_status ifn_batch_executor_create(ifn_session *, const ifn_batch_config *,
                                      ifn_batch_executor **);
 ifn_status ifn_batch_executor_plan(const ifn_batch_executor *, ifn_batch_plan *);

@@ -9,4 +9,5 @@
 #include "ifn_chat.h"
 #include "ifn_infer.h"
 #include "ifn_infer_inkling.h"
+#include "ifn_infer_batch.h"
 #endif
