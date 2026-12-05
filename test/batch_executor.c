@@ -387,6 +387,7 @@ static void ifn_batch_test_sliced(ifn_session *s, ifn_gpu_weights *w) {
             ifn_batch_test_fixture(s, w, &m);
             assert(ifn_batch_executor_create(s, &config, &e) == IFN_OK);
             assert(ifn_batch_executor_prepare(e) == IFN_OK);
+            ifn_batch_test_owner = e;
             unsigned emitted[2] = {0};
             ifn_batch_input peer = {IFN_BATCH_PROFILE_MMA_V1,  1 - slot,    tokens, 1, 20,
                                     ifn_batch_test_plain_emit, emitted + 1, NULL};

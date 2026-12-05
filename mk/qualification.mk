@@ -786,3 +786,8 @@ check: prefill-fairness-check
 .PHONY: formal-prefill-slices-check
 formal-prefill-slices-check:
 	$(PYTHON) tools/formal/retirement.py --prefill-slices --output $(if $(IFN_FORMAL_OUTPUT),$(IFN_FORMAL_OUTPUT),$(BUILD_DIR)/formal-prefill-slices)
+
+.PHONY: batch-executor-sanitize
+batch-executor-sanitize:
+	$(MAKE) BUILD_DIR=$(BUILD_DIR)/batch-asan HOST_STATIC=$(BUILD_DIR)/batch-asan/libinkleberry-codec.a CC='$(SAN_CC)' CFLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all' LDFLAGS='-fsanitize=address,undefined' batch-executor-check
+sanitize: batch-executor-sanitize

@@ -14,7 +14,9 @@ visible content frames of a strict exact-copy anchor, inject a newcomer. Compare
 both complete output signatures and usage to solo executions. Record visible SSE
 frame gaps spanning admission, newcomer TTFT, ordinary pre-arrival gaps and
 interleaved solo controls; these frame gaps are not necessarily token intervals.
-One warm-up and five measured panels are required. No prefix reuse or forced
+Warm all prompt geometries before steady-state resource sampling; keep the
+existing growth gates unchanged after each trial. One warm-up and five measured
+panels are required. No prefix reuse or forced
 cache/session reset. Report failures and incomplete outputs, never a fast error.
 
 ## Ownership and interfaces
