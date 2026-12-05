@@ -89,16 +89,8 @@ def assess_provider_lifecycle(rows, run, expected, long_output=False):
     return result
 
 
-def assess_refill(rows, run, expected, long_output=False):
-    # Keep the entire established incremental corpus as an independent gate.
-    extra=[r for r in rows if type(r.get('scenario')) is int and r['scenario'] in (6,7)]
-    witnesses=[r for r in rows if 'refill' in r]
-    core=[r for r in rows if r not in extra and r not in witnesses]
-    result=assess_incremental(core,run,expected,long_output)
+def assess_refill_rows(extra, expected, long_output, cancel_finish, length_finish):
     pairs=2 if long_output else 4
-    require(len(witnesses)==1 and witnesses[0].get('refill') is True and
-            type(witnesses[0].get('active_refills')) is int and
-            witnesses[0]['active_refills']>=pairs*4, 'missing active-peer refill witnesses')
     require(len(extra)==pairs*8,'incomplete refill schedule')
     offset=0
     for pair in range(pairs):
@@ -111,10 +103,38 @@ def assess_refill(rows, run, expected, long_output=False):
                         tuple(r[k] for k in ('pair','scenario','member','slot','profile'))==
                         (pair,6+slot,stage,1-slot if stage==3 else slot,1),'wrong refill membership/profile')
                 require(r['status']==(11 if stage==1 else 0) and
-                        r['finish']==(3 if stage==1 else 1 if tokens[-1]==200006 else 0),
+                        r['finish']==(cancel_finish if stage==1 else 1 if tokens[-1]==200006 else length_finish),
                         'wrong refill terminal result')
                 require(isinstance(r.get('tokens'),list) and all(type(t) is int for t in r['tokens']) and
                         r['tokens']==tokens,'refill changed frozen profile output')
+
+
+def assess_refill(rows, run, expected, long_output=False):
+    # Keep the entire established incremental corpus as an independent gate.
+    extra=[r for r in rows if type(r.get('scenario')) is int and r['scenario'] in (6,7)]
+    witnesses=[r for r in rows if 'refill' in r]
+    core=[r for r in rows if r not in extra and r not in witnesses]
+    result=assess_incremental(core,run,expected,long_output)
+    pairs=2 if long_output else 4
+    require(len(witnesses)==1 and witnesses[0].get('refill') is True and
+            type(witnesses[0].get('active_refills')) is int and
+            witnesses[0]['active_refills']>=pairs*4, 'missing active-peer refill witnesses')
+    assess_refill_rows(extra,expected,long_output,3,0)
     result.update(scope='Native boundary lane refill, fixed B2 MMA; no provider/HTTP/fairness promotion',
+                  refill_member_results=len(extra),active_refills=witnesses[0]['active_refills'])
+    return result
+
+
+def assess_provider_refill(rows, run, expected, long_output=False):
+    extra=[r for r in rows if type(r.get('scenario')) is int and r['scenario'] in (6,7)]
+    witnesses=[r for r in rows if 'provider_refill' in r]
+    core=[r for r in rows if r not in extra and r not in witnesses]
+    result=assess_provider_lifecycle(core,run,expected,long_output)
+    pairs=2 if long_output else 4
+    require(len(witnesses)==1 and witnesses[0].get('provider_refill') is True and
+            type(witnesses[0].get('active_refills')) is int and
+            witnesses[0]['active_refills']>=pairs*4, 'missing provider refill witnesses')
+    assess_refill_rows(extra,expected,long_output,5,2)
+    result.update(scope='Public provider generation-scoped refill, fixed B2 MMA; no HTTP/fairness promotion',
                   refill_member_results=len(extra),active_refills=witnesses[0]['active_refills'])
     return result

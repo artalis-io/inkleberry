@@ -239,6 +239,10 @@ static ifn_status ifn_infer_local_query_extension(uint64_t id, uint32_t version,
         *out = &ifn_infer_batch_lifecycle_api;
         return ifn_infer_error(e, IFN_OK, 0, NULL);
     }
+    if (out && id == IFN_INFER_EXT_BATCH_REFILL_API && version <= 1) {
+        *out = &ifn_infer_batch_refill_api;
+        return ifn_infer_error(e, IFN_OK, 0, NULL);
+    }
     if (out)
         *out = NULL;
     return ifn_infer_error(e, out ? IFN_UNSUPPORTED : IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE,

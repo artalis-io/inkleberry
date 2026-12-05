@@ -35,6 +35,7 @@ jobs:
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-cancellation" make formal-cancel-check infer-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-retirement" make formal-retirement-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-provider-lanes" make formal-provider-lanes-check
+          IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-provider-refill" make formal-provider-refill-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-lanes" make formal-lanes-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-refill" make formal-refill-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-cohort" make formal-cohort-check

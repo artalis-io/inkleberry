@@ -179,19 +179,47 @@ def lane_lean(args,output,report):
     report['checks'].append({'name':'Lean lane guards','theorems':8,'axioms':[],'missing_row_rejected':True})
 
 
+def provider_refill_lean(args,output,report):
+    if not args.driver:raise ValueError('--driver is required for provider refill C guards')
+    result=run([args.driver.resolve(),'--refill-guards']);require(result)
+    rows=json.loads(result.stdout)['lookup']
+    if [r[0] for r in rows]!=list(range(8)):raise ValueError('Missing provider lookup domain')
+    text='import Std\nnamespace InkleberryProviderRefill\n'
+    text+='def lookupRows : List (Nat × Nat) := ['+','.join('('+str(a)+','+str(b)+')' for a,b in rows)+']\n'
+    text+='end InkleberryProviderRefill\n'
+    if text!=(MODEL/'ProviderRefillGuards.lean').read_text():raise ValueError('Provider lookup C/Lean drift')
+    pins=json.loads((ROOT/'formal/cancellation/tools.json').read_text())
+    lean=os.environ['IFN_LEAN'];version=run([lean,'--version']);require(version)
+    if not version.stdout.startswith('Lean (version '+pins['lean']['version']+','):raise ValueError('Wrong pinned Lean version')
+    report['lean_version']=version.stdout.strip()
+    result=run([lean,'-o',output/'ProviderRefillGuards.olean',MODEL/'ProviderRefillGuards.lean']);require(result)
+    result=run([lean,MODEL/'ProviderRefill.lean'],env=dict(os.environ,LEAN_PATH=str(output)))
+    (output/'lean.log').write_text(result.stdout+result.stderr);require(result)
+    if result.stdout.count('does not depend on any axioms')!=2:raise ValueError('Unexpected provider proof dependencies')
+    mutant=output/'missing-row';mutant.mkdir()
+    (mutant/'ProviderRefillGuards.lean').write_text(text.replace(',(7,1)',''))
+    result=run([lean,'-o',mutant/'ProviderRefillGuards.olean',mutant/'ProviderRefillGuards.lean'],cwd=mutant);require(result)
+    result=run([lean,MODEL/'ProviderRefill.lean'],env=dict(os.environ,LEAN_PATH=str(mutant)))
+    (output/'lean-mutant.log').write_text(result.stdout+result.stderr)
+    if not result.returncode or "tactic 'decide' proved that the proposition" not in result.stdout:raise ValueError('Provider missing row was not rejected')
+    report['checks'].append(dict(name='Lean provider ticket guard',theorems=2,axioms=[],missing_row_rejected=True))
+
+
 def cohort_proofs(args):
     pins=json.loads((ROOT/'formal/cancellation/tools.json').read_text())
     jar=Path(os.environ['IFN_TLA_JAR']).resolve()
     if hashlib.sha256(jar.read_bytes()).hexdigest()!=pins['tlc']['sha256']:
         raise ValueError('Wrong pinned TLC artifact')
-    prefix = 'refill' if args.refill else 'provider-lanes' if args.provider_lanes else 'lanes' if args.lanes else 'serving-cohort' if args.serving else 'provider' if args.provider else 'cohort'
-    model = 'LaneRefill.tla' if args.refill else 'ProviderLanes.tla' if args.provider_lanes else 'LaneRetirement.tla' if args.lanes else 'ServingCohort.tla' if args.serving else 'ProviderCohort.tla' if args.provider else 'Cohort.tla'
+    prefix = 'provider-refill' if args.provider_refill else 'refill' if args.refill else 'provider-lanes' if args.provider_lanes else 'lanes' if args.lanes else 'serving-cohort' if args.serving else 'provider' if args.provider else 'cohort'
+    model = 'ProviderRefill.tla' if args.provider_refill else 'LaneRefill.tla' if args.refill else 'ProviderLanes.tla' if args.provider_lanes else 'LaneRetirement.tla' if args.lanes else 'ServingCohort.tla' if args.serving else 'ProviderCohort.tla' if args.provider else 'Cohort.tla'
     mapping=json.loads((MODEL/(prefix+'-source-map.json')).read_text())
     for file,wanted in mapping['files'].items():
         if hashlib.sha256((ROOT/file).read_bytes()).hexdigest()!=wanted:
             raise ValueError('Review cohort source/model mapping: '+file)
     output=Path(args.output).resolve();output.mkdir(parents=True,exist_ok=False)
-    if args.refill:
+    if args.provider_refill:
+        cases=[('provider-refill',None),('provider-refill-buggy-detach','NativeBorrowsRetained'),('provider-refill-buggy-ticket','StalePublicRejected'),('provider-refill-witness','NoPublicRefillWitness'),('provider-refill-accepted-failure','NoAcceptedFailureWitness'),('provider-refill-recovery','NoProviderRefillRecoveryWitness')]
+    elif args.refill:
         lane_guards(args)
         cases=[('refill',None),('refill-buggy-occupied','AdmissionSafe'),('refill-buggy-boundary','AdmissionSafe'),('refill-buggy-peer','PeerPreserved'),('refill-witness','NoRefillWitness'),('refill-recovery','NoRefillRecoveryWitness')]
     elif args.provider_lanes:
@@ -206,6 +234,7 @@ def cohort_proofs(args):
     else:
         cases=[('cohort',None),('cohort-buggy','NoEarlyFree'),('cohort-witness','NoFailureRecoveryWitness')]
     inputs={model,'Cohort.tla','RetireData.tla',prefix+'-source-map.json',*(name+'.cfg' for name,_ in cases)}
+    if args.provider_refill: inputs.update({'LaneRefill.tla','LaneRetirement.tla','ProviderRefill.lean','ProviderRefillGuards.lean'})
     if args.serving: inputs.update({'ProviderLanes.tla','LaneRetirement.tla'})
     if args.lanes or args.refill: inputs.update({'LaneGuards.lean','LaneRetirement.lean'})
     if args.refill: inputs.add('LaneRetirement.tla')
@@ -229,6 +258,7 @@ def cohort_proofs(args):
         report['checks'].append({'name':name,'expected':wanted or 'ok',
                                 'distinct_states':int(match[2].replace(',','')) if match else None})
     if args.lanes or args.refill: lane_lean(args,output,report)
+    if args.provider_refill: provider_refill_lean(args,output,report)
     report['passed']=True
     (output/'summary.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2))
 
@@ -237,6 +267,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--driver', type=Path)
     parser.add_argument('--provider-lanes',action='store_true',help='Incremental provider attachment refinement (TLC only)')
+    parser.add_argument('--provider-refill', action='store_true', help='Provider generation-scoped refill and retained admission failures')
     parser.add_argument('--refill', action='store_true', help='Native partial-cohort lane admission')
     parser.add_argument('--lanes', action='store_true', help='M4 incremental lane retirement and generation reuse')
     parser.add_argument('--serving', action='store_true', help='Independent HTTP input retirement and job-slot reuse (TLC only)')
@@ -246,7 +277,7 @@ def main():
     parser.add_argument('--proofs', action='store_true')
     parser.add_argument('--output', default=os.environ.get('IFN_FORMAL_OUTPUT', '.build/formal-retirement-proof'))
     args = parser.parse_args()
-    if args.cohort or args.provider or args.serving or args.lanes or args.provider_lanes or args.refill:
+    if args.cohort or args.provider or args.serving or args.lanes or args.provider_lanes or args.refill or args.provider_refill:
         cohort_proofs(args)
         return
     if not args.driver:
