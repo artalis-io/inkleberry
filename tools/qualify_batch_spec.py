@@ -4,7 +4,7 @@
 from qualify_batch2 import require,analyze_mma_profile
 
 
-def assess(records,run,baseline,baseline_run,learned=False,long_output=False):
+def assess(records,run,baseline,baseline_run,learned=False,long_output=False,row_attention=False):
     require(run.get('exit_code')==0 and type(run.get('exit_code'))is int and
             run.get('source_unchanged')is True,'failed native process or changed source')
     analyze_mma_profile(baseline,baseline_run,**({"long_width":2} if long_output else {"queue_width":2}))
@@ -36,7 +36,7 @@ def assess(records,run,baseline,baseline_run,learned=False,long_output=False):
             for order in range(2) for policy in range(policies) for cancel in (-1,0,1)]
         for r,(temporal,policy,order,cancel,capture) in zip(trials,schedule):
             require(all(type(r.get(k))is int for k in ('pair','temporal','proposal','reverse','cancel_lane')) and
-                    r.get('capture')is capture and r.get('pair')==p and r.get('pass')is True and
+                    r.get('capture')is capture and r.get('row_attention',False)is row_attention and r.get('pair')==p and r.get('pass')is True and
                     (r.get('temporal'),r.get('proposal'),r.get('reverse'),r.get('cancel_lane'),r.get('capture'))==
                     (temporal,policy,order,cancel,capture),'wrong trial')
             tokens=[t[:cancel_at] if i==cancel else t for i,t in enumerate(reference['tokens'])]
@@ -60,7 +60,7 @@ def assess(records,run,baseline,baseline_run,learned=False,long_output=False):
             elif policy==3:lookups+=r['lookup_hits']
             if temporal==2:
                 require((r['emitted']+1)//2 <= r['offered'] <= r['emitted'], 'impossible proposal count')
-    return {'passed':True,'native_trials':len(cases)*(1+6*policies),'frozen_ar_references':2*len(cases),'long_output':long_output,'lookup_hits':lookups,'learned_offered':learned_offered,'learned_accepted':learned_accepted,
+    return {'passed':True,'native_trials':len(cases)*(1+6*policies),'frozen_ar_references':2*len(cases),'long_output':long_output,'row_attention':row_attention,'lookup_hits':lookups,'learned_offered':learned_offered,'learned_accepted':learned_accepted,
             'promotion_ready':False,'scope':'B2 greedy one-proposal temporal verification only',
             'pending':([] if learned else ['Learned DSpark drafts'])+['Sampled decoding','Matched monitored performance',
                        'Long-output and reserved-context qualification','Speculative graphs and serving']}

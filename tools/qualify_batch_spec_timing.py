@@ -9,7 +9,7 @@ from qualify_mma_throughput import bootstrap
 from request_latency import latency
 
 
-def analyze(records,run,frozen,long_output=False):
+def analyze(records,run,frozen,long_output=False,row_attention=False):
     require(run.get('exit_code')==0 and run.get('monitor_valid')is True,'failed or contended run')
     panels=[]
     cases=[[0,1],[2,3]] if long_output else [[0,1],[2,3],[4,5],[6,0]]
@@ -18,7 +18,7 @@ def analyze(records,run,frozen,long_output=False):
             require(len(panels)<len(cases) and r.get('cases')==cases[len(panels)],'wrong workload')
             panels.append([])
         else:
-            require(panels and r.get('kind')=='spec_trial' and r.get('pass')is True,'bad trial')
+            require(panels and r.get('kind')=='spec_trial' and r.get('pass')is True and r.get('row_attention',False)is row_attention,'bad trial')
             panels[-1].append(r)
     require(len(panels)==len(cases) and all(len(p)==22 for p in panels),'missing bracketed trials')
     baselines=[];cold=[]
@@ -51,7 +51,7 @@ def analyze(records,run,frozen,long_output=False):
         candidates.append(steps*1e9/s_ns);controls.append(steps*1e9/c_ns);gains.append(c_ns/s_ns-1)
     stable=max(st.pstdev(candidates)/st.mean(candidates),st.pstdev(controls)/st.mean(controls))<=.03
     return {'scope':'Natural B2 eager native qualification-client timing; no graphs or HTTP',
-            'promotion_ready':False,'long_output':long_output,'stable':stable,'queue_tokens_s':distribution(candidates),
+            'promotion_ready':False,'long_output':long_output,'row_attention':row_attention,'stable':stable,'queue_tokens_s':distribution(candidates),
             'control_tokens_s':distribution(controls),'queue_gain':distribution(gains),'gain_bootstrap_95ci':bootstrap(gains),
             'per_request_latency':tails,'control_per_request_latency':control_tails,'learned_offered':offered,
             'learned_accepted':accepted,'acceptance_rate':accepted/offered if offered else 0,

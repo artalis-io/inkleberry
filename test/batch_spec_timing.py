@@ -39,6 +39,15 @@ class Timing(unittest.TestCase):
         with self.assertRaises(ValueError):analyze(rows,{'exit_code':0,'monitor_valid':True},long_frozen,True)
         with self.assertRaises(ValueError):analyze(rows[:-1],{'exit_code':0,'monitor_valid':True},frozen,True)
 
+    def test_row_policy_receipts_are_explicit(self):
+        rows,frozen=fixture()
+        for r in rows:
+            if r.get('kind')=='spec_trial':r['row_attention']=True
+        report=analyze(rows,{'exit_code':0,'monitor_valid':True},frozen,row_attention=True)
+        self.assertTrue(report['row_attention'])
+        rows[1]['row_attention']=False
+        with self.assertRaises(ValueError):analyze(rows,{'exit_code':0,'monitor_valid':True},frozen,row_attention=True)
+
     def test_matched_benefit_is_not_serving_promotion(self):
         rows,frozen=fixture();x=analyze(rows,{'exit_code':0,'monitor_valid':True},frozen)
         self.assertTrue(x['performance_gate_passed']);self.assertFalse(x['promotion_ready'])

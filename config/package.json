@@ -1393,6 +1393,7 @@
     "docs/validation/cohort-graphs-2026-12-03.md",
     "docs/validation/cohort-graphs-2026-12-03.json",
     "test/batch_spec.h",
+    "test/batch_spec_attention.h",
     "test/batch_spec_trace.h",
     "test/batch_spec_policy.h",
     "test/batch_spec_policy.c",

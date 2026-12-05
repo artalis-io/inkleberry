@@ -77,6 +77,16 @@ class SpecFrontier(unittest.TestCase):
             with self.subTest(change=change),self.assertRaises(ValueError):
                 assess(broken,{'exit_code':0,'source_unchanged':True},baseline,{'exit_code':0},True,True)
 
+    def test_row_policy_cannot_be_substituted_by_old_binary(self):
+        rows,baseline=fixture(True,True)
+        for r in rows:
+            if r.get('kind')=='spec_trial':r['row_attention']=True
+        report=assess(rows,{'exit_code':0,'source_unchanged':True},baseline,{'exit_code':0},True,True,True)
+        self.assertTrue(report['row_attention'])
+        rows[1]['row_attention']=False
+        with self.assertRaises(ValueError):
+            assess(rows,{'exit_code':0,'source_unchanged':True},baseline,{'exit_code':0},True,True,True)
+
     def test_missing_schedule_and_process_failure_fail(self):
         for run in ({'exit_code':1,'source_unchanged':True},{'exit_code':0,'source_unchanged':False}):
             rows,baseline=fixture()

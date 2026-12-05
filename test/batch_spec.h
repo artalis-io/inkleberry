@@ -273,13 +273,19 @@ static int ifn_spec_trial(ifn_session *s, ifn_batch2_trial *t, unsigned pair, un
     }
     if (owned)
         atomic_flag_clear_explicit(&s->busy, memory_order_release);
-    printf("{\"kind\":\"spec_trial\",\"pair\":%u,\"temporal\":%u,\"proposal\":%u,"
-           "\"reverse\":%u,\"cancel_lane\":%d,\"capture\":%s,\"steps\":%u,\"offered\":%zu,"
-           "\"accepted\":%zu,\"lookup_hits\":%zu,\"emitted\":%zu,\"draft_checks\":%zu,"
-           "\"decode_ns\":%llu,\"round\":%d,\"slot\":%d,\"counts\":[",
-           pair, temporal, proposal, reverse, cancel, capture ? "true" : "false", steps, offered,
-           accepted, hits, emitted, draft_checks, (unsigned long long)elapsed, ifn_spec_round,
-           ifn_spec_slot);
+#ifdef IFN_BATCH_SPEC_ROW_ATTN
+    const char *row_attention = "true";
+#else
+    const char *row_attention = "false";
+#endif
+    printf(
+        "{\"row_attention\":%s,\"kind\":\"spec_trial\",\"pair\":%u,\"temporal\":%u,\"proposal\":%u,"
+        "\"reverse\":%u,\"cancel_lane\":%d,\"capture\":%s,\"steps\":%u,\"offered\":%zu,"
+        "\"accepted\":%zu,\"lookup_hits\":%zu,\"emitted\":%zu,\"draft_checks\":%zu,"
+        "\"decode_ns\":%llu,\"round\":%d,\"slot\":%d,\"counts\":[",
+        row_attention, pair, temporal, proposal, reverse, cancel, capture ? "true" : "false", steps,
+        offered, accepted, hits, emitted, draft_checks, (unsigned long long)elapsed, ifn_spec_round,
+        ifn_spec_slot);
     for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
         printf("%s%zu", i ? "," : "", t->lane[i].count);
     printf("],\"pass\":%s,\"tokens\":[", failed ? "false" : "true");

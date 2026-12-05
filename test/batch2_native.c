@@ -160,6 +160,10 @@ typedef struct {
 #endif
     ifn_batch2_lane lane[IFN_BATCH_LANES];
     float *norm;
+#ifdef IFN_BATCH_SPEC_ROW_ATTN
+    int32_t *attention_positions;
+    int32_t host_attention_positions[IFN_BATCH_LANES][2];
+#endif
 #ifdef IFN_BATCH_GRAPH
     ifn_cohort_graph_cache graphs;
     bool graph_inputs_ready;
@@ -352,6 +356,10 @@ static void ifn_batch2_group_bind(ifn_session *s, ifn_batch2_trial *t) {
 int ifn_batch2_exact_linear(const ifn_cuda_c_linear_weight *, const void *, float *, void *);
 #endif
 
+#ifdef IFN_BATCH_SPEC_ROW_ATTN
+#include "batch_spec_attention.h"
+#endif
+
 static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool lm, unsigned reverse,
                                      unsigned group_level, bool grouped_experts) {
     (void)grouped_experts;
@@ -370,6 +378,14 @@ static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool l
                        group_level == IFN_BATCH2_GROUP_ALL ||
                        group_level == IFN_BATCH2_GROUP_CONTROLLERS ||
                        group_level == IFN_BATCH2_GROUP_OUTPUT_CONTROLLERS;
+#ifdef IFN_BATCH_SPEC_ROW_ATTN
+    for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
+        for (unsigned row = 0; row < 2; row++)
+            t->host_attention_positions[i][row] = t->lane[i].position + (int32_t)row;
+    if (ifn_cuda_memcpy_h2d_async(t->attention_positions, t->host_attention_positions,
+                                  sizeof t->host_attention_positions, s->stream))
+        return 1;
+#endif
     ifn_forward_state states[IFN_BATCH_LANES];
     for (unsigned j = 0; j < IFN_BATCH_LANES; j++) {
         unsigned i = reverse ? IFN_BATCH_LANES - 1 - j : j;
@@ -439,7 +455,18 @@ static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool l
             } else {
                 IFN_BATCH2_PHASE(qkv)
             }
+#ifdef IFN_BATCH_SPEC_ROW_ATTN
+            for (unsigned j = 0; j < IFN_BATCH_LANES; j++) {
+                unsigned i = reverse ? IFN_BATCH_LANES - 1 - j : j;
+                if (!t->lane[i].active)
+                    continue;
+                ifn_batch2_lane_bind(s, t, t->lane[i].history);
+                ifn_batch2_row_attention(s, temporal, vi, &states[i],
+                                         t->attention_positions + i * 2);
+            }
+#else
             IFN_BATCH2_PHASE(attention)
+#endif
 #ifdef IFN_BATCH_SPEC_TRACE
             for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
                 if (t->lane[i].active) {
@@ -1181,6 +1208,9 @@ int main(int argc, char **argv) {
     IFN_BATCH2_TRY(!ifn_size_mul(lane_bytes, IFN_BATCH_LANES, &extra));
     if (ifn_batch2_cohort_layout)
         IFN_BATCH2_TRY(!ifn_size_add(extra, trial->cohort.bytes, &extra));
+#ifdef IFN_BATCH_SPEC_ROW_ATTN
+    IFN_BATCH2_TRY(!ifn_size_add(extra, sizeof trial->host_attention_positions, &extra));
+#endif
     IFN_BATCH2_TRY(weights->backend.available(weights->backend.context, &available));
     /* Explicit experiment cap: 64 GiB owned arenas, >=8 GiB free headroom.
      * Allocation/preparation failure is a failed trial, never a partial cohort. */
@@ -1189,6 +1219,10 @@ int main(int argc, char **argv) {
                    UINT64_C(64) * 1024 * 1024 * 1024);
     for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
         IFN_BATCH2_TRY(ifn_cuda_malloc(&trial->lane[i].history, lane_bytes));
+#ifdef IFN_BATCH_SPEC_ROW_ATTN
+    IFN_BATCH2_TRY(ifn_cuda_malloc((void **)&trial->attention_positions,
+                                   sizeof trial->host_attention_positions));
+#endif
     size_t norm_rows = IFN_BATCH_LANES;
 #ifdef IFN_BATCH_SPEC
     norm_rows *= 2;
@@ -1318,6 +1352,10 @@ done:
                     failed = 1;
             if (trial->cohort_arena && ifn_cuda_free(trial->cohort_arena))
                 failed = 1;
+#ifdef IFN_BATCH_SPEC_ROW_ATTN
+            if (trial->attention_positions && ifn_cuda_free(trial->attention_positions))
+                failed = 1;
+#endif
             if (trial->norm && ifn_cuda_free(trial->norm))
                 failed = 1;
         }

@@ -617,3 +617,14 @@ check: spec-trace-check
 .PHONY: spec-trace-check
 spec-trace-check: $(BUILD_DIR)/batch-spec-trace.o
 	$(PYTHON) test/spec_trace.py
+
+# AR-compatible per-temporal-row attention experiment, existing CUDA kernels.
+define IFN_SPEC_ROW_RULE
+$(BUILD_DIR)/batch-spec-row$(1).o: test/batch2_native.c test/batch_spec.h test/batch_spec_attention.h test/batch_mtp_state.h test/batch2_tasks.h test/batch2_activation.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$$(call ifn_compile,$$(CC),$$(CPPFLAGS) $$(CFLAGS) $$(WARNFLAGS) -DIFN_BATCH_LANES=2 -DIFN_BATCH_QUEUE -DIFN_BATCH_MOE -DIFN_BATCH_SPEC -DIFN_BATCH_MTP -DIFN_BATCH_SPEC_ROW_ATTN $(2),$$<,$$@)
+$(BUILD_DIR)/batch-spec-row$(1)$(EXE): $(BUILD_DIR)/batch-spec-row$(1).o $(GPU_STATIC) $(HOST_STATIC)
+	$$(call ifn_program,$$(CXX),,$$^,$$(CUDA_LIBS) $$(LDFLAGS),$$@)
+check: $(BUILD_DIR)/batch-spec-row$(1).o
+endef
+$(eval $(call IFN_SPEC_ROW_RULE,,))
+$(eval $(call IFN_SPEC_ROW_RULE,-long,-DIFN_BATCH_LONG -DIFN_BATCH2_TASKS))

@@ -19,10 +19,12 @@ def main():
     p.add_argument('--baseline',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
     p.add_argument('--resident-pids',type=int,nargs='*',default=[])
     p.add_argument('--learned',action='store_true',help='Include isolated DSpark proposals and AR-prefix proposal checks')
+    p.add_argument('--row-attention',action='store_true',help='Use existing attention per temporal row')
     p.add_argument('--trace',action='store_true',help='Read-only first-32-position long diagnostic; not performance')
     p.add_argument('--long-output',action='store_true',help='Use the frozen 8192-budget corpus and late cancellation')
     a=p.parse_args()
     if a.long_output and not a.learned:p.error('--long-output requires --learned')
+    if a.row_attention and (not a.learned or a.trace):p.error('--row-attention requires --learned and excludes --trace')
     if a.trace and not a.long_output:p.error('--trace requires --long-output')
     out=a.out.resolve();out.mkdir(parents=True,exist_ok=False)
     baseline,prior=read_baseline(a.baseline.resolve(),2,a.long_output)
@@ -30,7 +32,7 @@ def main():
     expected_raw=frozen['run_report']['raw_sha256'] if a.long_output else frozen['isolation']['receipt']['raw_sha256']
     if digest(a.baseline/'run.jsonl')!=expected_raw:
         raise ValueError('baseline is not the frozen short MMA reference')
-    target='.build/batch-spec-trace' if a.trace else '.build/batch-spec-long' if a.long_output else '.build/batch-spec-mtp' if a.learned else '.build/batch-spec'
+    target=('.build/batch-spec-row-long' if a.long_output else '.build/batch-spec-row') if a.row_attention else '.build/batch-spec-trace' if a.trace else '.build/batch-spec-long' if a.long_output else '.build/batch-spec-mtp' if a.learned else '.build/batch-spec'
     with (out/'build.log').open('x') as log:
         subprocess.run(['make','-j8','CUDA_ARCH=120a',target],cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,check=True)
     files=['test/batch2_native.c','test/batch2_activation.h','test/batch2_state.h','test/moe_grouped.h',
@@ -44,6 +46,8 @@ def main():
     manifest['learned']=a.learned
     manifest['long_output']=a.long_output
     manifest['trace']=a.trace
+    manifest['row_attention']=a.row_attention
+    if a.row_attention:manifest['source_sha256']['test/batch_spec_attention.h']=digest(ROOT/'test/batch_spec_attention.h')
     if a.trace:manifest['source_sha256']['test/batch_spec_trace.h']=digest(ROOT/'test/batch_spec_trace.h')
     if a.long_output:
         names=('json','copy','code','extraction')
@@ -73,7 +77,7 @@ def main():
              'raw_sha256':digest(out/'run.jsonl')}
         (out/'run-report.json').write_text(json.dumps(run,indent=2)+'\n')
     records=[json.loads(s) for s in (out/'run.jsonl').read_text().splitlines() if s.startswith('{')]
-    summary=assess(records,run,baseline,prior,a.learned,a.long_output)
+    summary=assess(records,run,baseline,prior,a.learned,a.long_output,a.row_attention)
     (out/'summary.json').write_text(json.dumps(summary,indent=2)+'\n');print(json.dumps(summary))
 
 
