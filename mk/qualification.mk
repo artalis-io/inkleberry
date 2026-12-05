@@ -607,3 +607,13 @@ $(BUILD_DIR)/batch-spec-long.o: test/batch2_native.c test/batch_spec.h test/batc
 $(BUILD_DIR)/batch-spec-long$(EXE): $(BUILD_DIR)/batch-spec-long.o $(GPU_STATIC) $(HOST_STATIC)
 	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
 check: $(BUILD_DIR)/batch-spec-long.o
+
+# Read-only diagnostic of the blocked long speculative gate; never a timing target.
+$(BUILD_DIR)/batch-spec-trace.o: test/batch2_native.c test/batch_spec_trace.h test/batch_spec.h test/batch_mtp_state.h test/batch2_activation.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -DIFN_BATCH_LANES=2 -DIFN_BATCH_QUEUE -DIFN_BATCH_MOE -DIFN_BATCH_SPEC -DIFN_BATCH_MTP -DIFN_BATCH_LONG -DIFN_BATCH2_TASKS -DIFN_BATCH_SPEC_TRACE -DIFN_TEST_NUMERICS,$<,$@)
+$(BUILD_DIR)/batch-spec-trace$(EXE): $(BUILD_DIR)/batch-spec-trace.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+check: spec-trace-check
+.PHONY: spec-trace-check
+spec-trace-check: $(BUILD_DIR)/batch-spec-trace.o
+	$(PYTHON) test/spec_trace.py

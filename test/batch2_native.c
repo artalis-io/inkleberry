@@ -36,6 +36,10 @@ static bool ifn_batch2_diagnostics, ifn_batch2_output_diagnostics, ifn_batch2_pr
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef IFN_BATCH_SPEC_TRACE
+#include "batch_spec_trace.h"
+#endif
+
 #ifdef IFN_MOE_OBSERVER
 #include "moe_observer.h"
 #define IFN_MOE_LANE(i) (ifn_moe_lane = (i))
@@ -307,6 +311,12 @@ static int ifn_batch2_head_probe(ifn_session *s, const float *norm) {
 #include "batch2_diagnostics.h"
 
 static void ifn_batch2_lane_bind(ifn_session *s, ifn_batch2_trial *t, void *base) {
+#ifdef IFN_BATCH_SPEC_TRACE
+    ifn_spec_trace_lane = -2;
+    for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
+        if (base == t->lane[i].history)
+            ifn_spec_trace_lane = (int)i;
+#endif
     ifn_batch2_bind(s, &t->inventory, base);
 #ifdef IFN_BATCH_MTP
     ifn_batch_mtp_bind(s, &t->mtp, base);
@@ -327,6 +337,9 @@ static void ifn_batch2_lane_bind(ifn_session *s, ifn_batch2_trial *t, void *base
 /* Grouped stateless operators always address physical row zero. History
  * bindings are irrelevant to these operators and are never passed to them. */
 static void ifn_batch2_group_bind(ifn_session *s, ifn_batch2_trial *t) {
+#ifdef IFN_BATCH_SPEC_TRACE
+    ifn_spec_trace_lane = -1;
+#endif
     ifn_batch2_activation_bind(s, &t->cohort.lane[0], t->cohort_arena);
 }
 
@@ -427,6 +440,14 @@ static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool l
                 IFN_BATCH2_PHASE(qkv)
             }
             IFN_BATCH2_PHASE(attention)
+#ifdef IFN_BATCH_SPEC_TRACE
+            for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
+                if (t->lane[i].active) {
+                    ifn_batch2_lane_bind(s, t, t->lane[i].history);
+                    ifn_spec_trace_write(s, temporal, vi, "attention_gated_half", s->attn_gated_h,
+                                         IFN_INKLING_QUERY, 2, "f16");
+                }
+#endif
             if (output) {
                 ifn_batch2_group_bind(s, t);
 #ifdef IFN_BATCH2_EXACT_DENSE

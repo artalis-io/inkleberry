@@ -30,6 +30,12 @@ static int ifn_spec_trial(ifn_session *s, ifn_batch2_trial *t, unsigned pair, un
         failed = 1;
     ifn_cuda_c_sample_config sample = {0};
     sample.top_p = 1;
+#ifdef IFN_BATCH_SPEC_TRACE
+    sample.inv_temp = -1; /* Existing greedy head, additionally materialize logits. */
+    if (pair == 0 && (capture || (temporal == 2 && proposal == 0 && !reverse && cancel == -1)) &&
+        ifn_spec_trace_open(temporal))
+        failed = 1;
+#endif
     bool owned = false;
     for (unsigned i = 0; i < IFN_BATCH_LANES && !failed; i++) {
         t->row_map[i] = reverse ? IFN_BATCH_LANES - 1 - i : i;
@@ -144,6 +150,10 @@ static int ifn_spec_trial(ifn_session *s, ifn_batch2_trial *t, unsigned pair, un
             failed = 1;
             break;
         }
+#ifdef IFN_BATCH_SPEC_TRACE
+        for (unsigned i = 0; i < IFN_BATCH_LANES; i++)
+            ifn_spec_trace_count[i] = t->lane[i].count;
+#endif
         if (ifn_batch2_phased_forward(s, t, false, reverse, IFN_BATCH2_GROUP_ALL, true)) {
             failed = 1;
             break;
@@ -162,6 +172,10 @@ static int ifn_spec_trial(ifn_session *s, ifn_batch2_trial *t, unsigned pair, un
                                   s->lm_blk_val, s->lm_blk_idx, s->d_sample_cfg, s->d_pos, NULL,
                                   NULL, NULL, NULL, NULL, 0, (int32_t)(IFN_BATCH_LANES * temporal),
                                   s->stream);
+#ifdef IFN_BATCH_SPEC_TRACE
+        ifn_spec_trace_write(s, IFN_BATCH_LANES * temporal, 48, "logits", s->lm_logits,
+                             IFN_INKLING_VOCAB, 4, "f32");
+#endif
         int32_t predictions[2 * IFN_BATCH_LANES] = {0};
         if (ifn_cuda_launch_status() ||
             ifn_cuda_memcpy_d2h_async(predictions, s->d_next_tokens, IFN_BATCH_LANES * temporal * 4,
@@ -285,6 +299,9 @@ static int ifn_spec_trial(ifn_session *s, ifn_batch2_trial *t, unsigned pair, un
     printf("]}\n");
     fflush(stdout);
     free(lookup);
+#ifdef IFN_BATCH_SPEC_TRACE
+    failed |= ifn_spec_trace_close();
+#endif
     return failed;
 }
 
