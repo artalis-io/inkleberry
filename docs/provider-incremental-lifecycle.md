@@ -80,3 +80,8 @@ Native qualification uses the existing frozen short/long B2 corpora through
 The client closes finished requests before advancing peers. Expected tokens stay
 in the offline validator. Record exact model, source, client and provider-library
 hashes; neither CPU doubles nor prior executor results qualify a new provider path.
+
+See [the executed RTX report](validation/provider-lifecycle-2026-12-05.md) for native
+results, sanitizer/formal checks, identities and explicit verification limits.
+`run_ns` is elapsed time from begin to terminal publication, including time between
+ticks; it is not isolated GPU decode time.
