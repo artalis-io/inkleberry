@@ -88,6 +88,11 @@ def campaign(a):
                 if baseline[name]['usage']['prompt_tokens']!=expected:raise ValueError('Input usage mismatch')
             long_cases=[LONG_CASES[0],LONG_CASES[1]] if a.long_output else []
             long_baselines={name:long_exchange(client,name,prompt,a.output/(name+'-solo.sse')) for name,prompt in long_cases}
+            for name,prompt in long_cases:
+                value=dict(model='inkling-mini',messages=[dict(role='user',content=prompt)])
+                expected=count_request(a.counter,a.model,value,a.output/(name+'-input.json'))
+                if long_baselines[name]['signature']['usage']['prompt_tokens']!=expected:
+                    raise ValueError('Long input usage mismatch')
             client.idle();base=resource_sample(process.pid,a.gpu);report['samples'].append(base)
             for repetition in range(a.repetitions+1):
                 barrier=threading.Barrier(3)
