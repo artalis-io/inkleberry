@@ -131,3 +131,13 @@ The initial frontier passed 100 native trials and the learned extension passed
 outputs were preserved. See the [recorded evidence](../validation/batch-speculative-frontier-2026-12-04.md).
 No valid performance run has been collected. Further measurement explicitly awaits
 the user's command; no GPU benchmark or inference job from this task is running.
+
+
+## Long-output gate (2026-12-05)
+
+Short native timing measured a repeatable 26.5% aggregate gain, with worse tail
+inter-token gaps; see the [timing evidence](../validation/batch-speculative-timing-2026-12-05.md).
+The following [long-output gate failed](../validation/batch-speculative-long-2026-12-05.md)
+at output index 30 on the copying task, despite exact full grouped-AR references.
+Learned drafts, long timing, graphs and serving promotion remain blocked pending
+first-divergence analysis. Kernels and goldens remain unchanged.

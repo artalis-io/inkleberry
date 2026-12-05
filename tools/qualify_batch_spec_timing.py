@@ -35,7 +35,7 @@ def analyze(records,run,frozen,long_output=False):
                 require(r.get('draft_checks')==(r.get('offered') if slot==1 else 0),'missing learned checks')
                 require(len(r.get('times',[]))==2 and all(len(t)==len(ids) for t,ids in zip(r['times'],ref['tokens'])),'bad timelines')
                 for t in r['times']:latency(t)
-    require([hashlib.sha256(json.dumps(t).encode()).hexdigest() for t in baselines]==([frozen['natural_mma_tokens_sha256'][str(i)] for i in range(4)] if long_output else frozen['natural_output_sha256']),
+    require([hashlib.sha256(json.dumps(t,**({'separators':(',',':')} if long_output else {})).encode()).hexdigest() for t in baselines]==([frozen['natural_mma_tokens_sha256'][str(i)] for i in range(4)] if long_output else frozen['natural_output_sha256']),
             'reference differs from frozen MMA')
     candidates=[];controls=[];gains=[];tails=[];control_tails=[];offered=accepted=0
     for rep in range(1,7):

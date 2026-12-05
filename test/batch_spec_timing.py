@@ -31,7 +31,8 @@ class Timing(unittest.TestCase):
     def test_long_corpus_hashes_and_missing_panel_fail_closed(self):
         rows,frozen=fixture()
         rows=rows[:46]
-        long_frozen={'natural_mma_tokens_sha256':{str(i):v for i,v in enumerate(frozen['natural_output_sha256'][:4])}}
+        refs=[r for r in rows if r.get('capture')]
+        long_frozen={'natural_mma_tokens_sha256':{str(i):hashlib.sha256(json.dumps(t,separators=(',',':')).encode()).hexdigest() for i,t in enumerate(t for r in refs for t in r['tokens'])}}
         result=analyze(rows,{'exit_code':0,'monitor_valid':True},long_frozen,True)
         self.assertTrue(result['long_output'])
         long_frozen['natural_mma_tokens_sha256']['3']='wrong'

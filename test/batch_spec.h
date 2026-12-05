@@ -197,8 +197,6 @@ static int ifn_spec_trial(ifn_session *s, ifn_batch2_trial *t, unsigned pair, un
             size_t remaining = IFN_BATCH2_OUTPUT - lane->count;
             if ((int)i == cancel && remaining > IFN_BATCH2_CANCEL_AT - lane->count)
                 remaining = IFN_BATCH2_CANCEL_AT - lane->count;
-            if ((int)i == cancel && remaining > 4 - lane->count)
-                remaining = 4 - lane->count;
             ifn_spec_result result;
             int32_t *pred = predictions + t->row_map[i] * temporal;
             if (!ifn_spec_result_plan(IFN_INKLING_VOCAB, 200006, pred, lane->verify_tokens[1],
@@ -215,8 +213,12 @@ static int ifn_spec_trial(ifn_session *s, ifn_batch2_trial *t, unsigned pair, un
                 int32_t token = result.tokens[j];
                 if (!capture &&
                     (lane->count >= lane->expected_count || token != lane->expected[lane->count])) {
-                    fprintf(stderr, "spec mismatch pair=%u lane=%u token=%zu width=%u policy=%u\n",
-                            pair, i, lane->count, temporal, proposal);
+                    fprintf(stderr,
+                            "spec mismatch pair=%u lane=%u token=%zu width=%u policy=%u "
+                            "expected=%d actual=%d row=%u position=%d\n",
+                            pair, i, lane->count, temporal, proposal,
+                            lane->count < lane->expected_count ? lane->expected[lane->count] : -1,
+                            token, j, lane->position);
                     failed = 1;
                     break;
                 }
