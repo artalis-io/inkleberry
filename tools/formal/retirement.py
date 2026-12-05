@@ -198,7 +198,7 @@ def provider_refill_lean(args,output,report):
     if result.stdout.count('does not depend on any axioms')!=2:raise ValueError('Unexpected provider proof dependencies')
     mutant=output/'missing-row';mutant.mkdir()
     (mutant/'ProviderRefillGuards.lean').write_text(text.replace(',(7,1)',''))
-    result=run([lean,'-o',mutant/'ProviderRefillGuards.olean',mutant/'ProviderRefillGuards.lean']);require(result)
+    result=run([lean,'-o',mutant/'ProviderRefillGuards.olean',mutant/'ProviderRefillGuards.lean'],cwd=mutant);require(result)
     result=run([lean,MODEL/'ProviderRefill.lean'],env=dict(os.environ,LEAN_PATH=str(mutant)))
     (output/'lean-mutant.log').write_text(result.stdout+result.stderr)
     if not result.returncode or "tactic 'decide' proved that the proposition" not in result.stdout:raise ValueError('Provider missing row was not rejected')
