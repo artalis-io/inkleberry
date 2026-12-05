@@ -10,6 +10,16 @@ class RefillHttp(fixed.BatchHttp):
     def setUp(self):
         self.start(IFN_HTTP_TEST_BATCH='1', IFN_HTTP_TEST_REFILL='1')
 
+    def test_refill_metrics_have_one_valid_counter_family(self):
+        status, _, body = self.request(path='/metrics')
+        self.assertEqual(status, 200)
+        text = body.decode()
+        family = '# TYPE ifn_serving_refill_admissions_total counter'
+        self.assertEqual(text.count(family), 1)
+        self.assertNotIn('# TYPE ifn_serving_refill_admissions_total{', text)
+        for slot in (0, 1):
+            self.assertIn(f'ifn_serving_refill_admissions_total{{slot="{slot}"}} 0', text)
+
     def test_short_response_retires_while_peer_runs_and_reuses_slot(self):
         for stream in (False, True):
             with self.subTest(stream=stream), concurrent.futures.ThreadPoolExecutor(3) as pool:

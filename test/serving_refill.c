@@ -151,7 +151,39 @@ static void ifn_serving_refill_initial(unsigned cancelled) {
     ifn_serving_test_end(&t);
 }
 
+static void ifn_serving_refill_owner_close(void) {
+    ifn_serving_test t;
+    ifn_serving_test_init(&t);
+    ifn_serving_batch_setup();
+    ifn_serving_config c = ifn_serving_test_config(&t);
+    c.policy = IFN_SERVING_THROUGHPUT;
+    c.refill = 1;
+    assert(ifn_serving_create(&c, &t.server) == IFN_SERVING_OK);
+    assert(ifn_serving_worker_bind(t.server, &ifn_serving_batch_provider, &t.model, &t.session) ==
+           IFN_SERVING_OK);
+    ifn_serving_id a = ifn_serving_refill_submit(&t, "a"), tmp;
+    t.pause = IFN_TEST_BATCH_CLOSE;
+    ifn_serving_test_dispatch(&t, a);
+    pthread_t worker = ifn_serving_test_thread(&t);
+    ifn_serving_test_wait(&t, IFN_TEST_BATCH_CLOSE);
+    assert(ifn_serving_retire(t.server, a) == IFN_SERVING_OK);
+    ifn_serving_id next = ifn_serving_refill_submit(&t, "next");
+    assert(next.slot == a.slot && next.generation != a.generation);
+    assert(ifn_serving_dispatch(t.server, &tmp) == IFN_SERVING_BUSY);
+    ifn_serving_metrics m;
+    assert(ifn_serving_metrics_get(t.server, &m) == IFN_SERVING_OK);
+    assert(!m.active && m.queued == 1 && atomic_load(&t.creates) == 1);
+    ifn_serving_test_release(&t, IFN_TEST_BATCH_CLOSE);
+    assert(!pthread_join(worker, NULL));
+    ifn_serving_test_dispatch(&t, next);
+    ifn_serving_test_step(&t);
+    assert(!ifn_serving_test_get(&t, next).reason);
+    assert(ifn_serving_retire(t.server, next) == IFN_SERVING_OK);
+    ifn_serving_test_end(&t);
+}
+
 int main(void) {
+    ifn_serving_refill_owner_close();
     ifn_serving_refill_negotiation();
     for (unsigned initial = 0; initial < 3; initial++)
         ifn_serving_refill_initial(initial);

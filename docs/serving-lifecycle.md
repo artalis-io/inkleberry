@@ -137,3 +137,9 @@ admission, independent member retirement and a shared owner-close barrier before
 dispatch. Released job slots may be reused by the loop; the worker masks them
 before done and never visits their new generation. Existing latency behavior is
 unchanged. Per-request cancellation and per-ring ownership stay independent.
+
+Explicit `INKLEBERRY_SERVE_REFILL=1` enables [HTTP lane refill](design/http-lane-refill.md)
+through ID6. The loop may dispatch FIFO work into worker-offered vacancies during
+an active owner. The worker claims only bounded handoffs, never the loop queue.
+Each handoff is closed or consumed before owner cleanup; request retirement and
+HTTP input release remain independent of provider owner lifetime.
