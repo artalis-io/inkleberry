@@ -409,6 +409,14 @@ static void ifn_batch_incremental_isolation(void) {
         assert(!ifn_batch_lifecycle->retire(b, 1, NULL));
         assert(!ifn_handle_api->request_close(&r[1], NULL));
         assert(ifn_batch_lifecycle->step(b, NULL) == IFN_INFER_INVALID_STATE);
+        if (!iteration) {
+            /* Both requests are already freed: retained owner cleanup must not
+             * dereference former members, including on a failed-close retry. */
+            atomic_store(&ifn_infer_mock_batch_close_fail, 1);
+            assert(ifn_batch_api->close(&b, NULL) == IFN_GPU_ERROR && b);
+            assert(ifn_handle_api->session_close(&s, NULL) == IFN_BUSY && s);
+            atomic_store(&ifn_infer_mock_batch_close_fail, 0);
+        }
         ifn_batch_finish(&m, &s, r, &b);
     }
 }
