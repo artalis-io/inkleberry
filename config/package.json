@@ -1476,7 +1476,9 @@
     "formal/retirement/lanes-reuse.cfg",
     "formal/retirement/lanes-source-map.json",
     "formal/retirement/lanes.cfg",
-    "docs/design/incremental-lane-retirement.md"
+    "docs/design/incremental-lane-retirement.md",
+    "docs/validation/incremental-lanes-2026-12-05.md",
+    "docs/validation/incremental-lanes-2026-12-05.json"
   ],
   "public_headers": [
     "include/ifn.h",

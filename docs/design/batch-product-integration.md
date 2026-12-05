@@ -108,3 +108,12 @@ throughput explicitly selects grouped MMA even when only one request is active.
 [RTX evidence](../validation/fixed-cohort-http-2026-12-05.md) records persistent
 HTTP, long-output and failure-path results, including unsuccessful campaigns.
 Continuous admission, slot reuse and mixed prefill/decode remain M4 work.
+
+## M4.1 internal lifecycle checkpoint
+
+[Incremental retirement](incremental-lane-retirement.md) introduces synchronized
+bounded advancement, independent terminal/borrow retirement and generation-checked
+reuse between empty cohorts. [Qualification](../validation/incremental-lanes-2026-12-05.md)
+records lifecycle and frozen native-corpus results. Provider/HTTP still use the
+M3 completion barrier. Next: an additive provider lifecycle extension and serving
+integration, then dynamic admission while another lane runs.
