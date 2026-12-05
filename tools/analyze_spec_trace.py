@@ -33,6 +33,29 @@ def load(root,temporal):
     return result
 
 
+def replay(root,ar,spec):
+    p=root/'attention-replay.f32'
+    if not p.exists():return None
+    key=(2,0,'attention_gated_half')
+    if key not in ar or key not in spec:raise ValueError('missing isolated attention operands')
+    raw=p.read_bytes();width=len(ar[key][1])
+    if len(raw)!=width*4:raise ValueError('truncated isolated replay')
+    values=struct.unpack('<'+str(width)+'f',raw)
+    if not all(math.isfinite(x) for x in values):raise ValueError('nonfinite isolated replay')
+    rounded=struct.pack('<'+str(width)+'e',*values)
+    caches={}
+    for kind in ('k','v'):
+        left=sorted(root.glob(f'kv-1-{kind}-*.bin'))
+        right=sorted(root.glob(f'kv-2-{kind}-*.bin'))
+        if not left or [p.name.split('-',2)[2] for p in left]!=[p.name.split('-',2)[2] for p in right]:
+            raise ValueError('missing KV cache counterparts')
+        caches[kind]={'bytes':sum(p.stat().st_size for p in left),
+                      'parts':len(left),'identical':all(a.read_bytes()==b.read_bytes() for a,b in zip(left,right))}
+    return {'causal_row':2,'visit':0,'kv':caches,
+            'singleton_replay_matches_ar_half':rounded==ar[key][2],
+            'singleton_replay_matches_temporal_half':rounded==spec[key][2]}
+
+
 def compare(root):
     ar=load(root,1);spec=load(root,2)
     if not spec.keys()<=ar.keys():raise ValueError('missing reference operands')
@@ -57,7 +80,7 @@ def compare(root):
             'reference_records':len(ar),'candidate_records':len(spec),'differing_records':len(differences),
             'first_difference':differences[0] if differences else None,
             'first_logit_disagreement':next((r for r in logits if not r['argmax_equal']),None),
-            'differences':differences,'logits':logits}
+            'differences':differences,'logits':logits,'attention_replay':replay(root,ar,spec)}
 
 
 def main():
