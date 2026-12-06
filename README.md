@@ -274,6 +274,10 @@ and model quality. Changes to an owning boundary require reviewing its model/sou
 mapping and regressions. Further formal work starts from a concrete risk or changed
 contract, rather than adding models indefinitely.
 
+The [diagnostics logger](docs/formal-logger.md) has a separate follow-up protocol
+for modular counters, wake hints and write/discard shutdown dispositions. It does
+not inherit the serving output-ring proof or establish durable log persistence.
+
 See [verification coverage](docs/formal-verification.md),
 [the closeout](docs/formal-closeout.md) and
 [resolved maintenance findings](docs/formal-maintenance.md).

@@ -799,3 +799,17 @@ formal-provider-prefill-check:
 .PHONY: formal-serving-prefill-check
 formal-serving-prefill-check:
 	$(PYTHON) tools/formal/retirement.py --serving-prefill --output $(if $(IFN_FORMAL_OUTPUT),$(IFN_FORMAL_OUTPUT),$(BUILD_DIR)/formal-serving-prefill)
+
+# Diagnostics queue is a separate protocol from the serving output ring.
+ifneq ($(IFN_WINDOWS),1)
+$(BUILD_DIR)/formal-logger$(EXE): test/formal_logger.c apps/serve/serve_log.c apps/serve/serve_log.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-serving.a
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,$< $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-serving.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: formal-logger-data-check formal-logger-check
+formal-logger-data-check: $(BUILD_DIR)/formal-logger$(EXE)
+	$(PYTHON) tools/formal/logger.py --driver $(BUILD_DIR)/formal-logger$(EXE)
+	$(BUILD_DIR)/formal-logger$(EXE)
+	$(PYTHON) test/formal_logger.py --cc '$(CC)' --flags '$(CFLAGS) $(LDFLAGS)' --http $(BUILD_DIR)/libinkleberry-serving-http.a --serving $(BUILD_DIR)/libinkleberry-serving.a
+formal-logger-check: formal-logger-data-check
+	$(PYTHON) tools/formal/logger.py --driver $(BUILD_DIR)/formal-logger$(EXE) --proofs
+check serving-log-check: formal-logger-data-check
+endif
