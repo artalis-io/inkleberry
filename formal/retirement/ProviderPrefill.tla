@@ -32,12 +32,14 @@ PublishPending(i) == /\ <<i,generation[i]>> \in attached /\ synced /\ ~inflight
 ProviderRelease(i) == /\ <<i,generation[i]>> \in published
  /\ Release(i) /\ KeepRefill /\ KeepSlices
  /\ attached' = attached \ {<<i,generation[i]>>} /\ UNCHANGED published
+ProviderPublishFailure == /\ phase = "failed"
+ /\ published' = published \cup attached /\ UNCHANGED <<sliceVars,attached>>
 ProviderClose == /\ SliceClose /\ attached' = {}
  /\ published' = published \cup attached
-ProviderSliceNext == ProviderSetup \/ DeferredBegin \/ ProviderAdvance \/ ProviderClose
+ProviderSliceNext == ProviderSetup \/ DeferredBegin \/ ProviderAdvance \/ ProviderClose \/ ProviderPublishFailure
  \/ (\E i \in Lanes: ProviderEnqueue(i) \/ PublishPending(i) \/ ProviderRelease(i))
 ProviderSliceSpec == ProviderSliceInit /\ [][ProviderSliceNext]_providerSliceVars
-PendingUnpublished == \A i \in prefilling: <<i,generation[i]>> \notin published
+PendingUnpublished == phase = "running" => \A i \in prefilling: <<i,generation[i]>> \notin published
 ProviderBorrowsRetained == \A i \in occupied: <<i,generation[i]>> \in attached
 NoTwoPendingWitness == ~(prefilling = Lanes /\ offset[0] = 1 /\ offset[1] = 1 /\ synced)
 NoProviderSliceRecoveryWitness == ~(phase = "closed" /\ failures > 0 /\ attached = {})

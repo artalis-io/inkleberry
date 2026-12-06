@@ -780,7 +780,7 @@ static void ifn_batch_refill_failures(void) {
 }
 
 static void ifn_batch_prefill_isolation(void) {
-    for (unsigned failure = 0; failure < 3; failure++) {
+    for (unsigned failure = 0; failure < 4; failure++) {
         ifn_infer_model *m = ifn_handle_model();
         ifn_infer_session *s = ifn_batch_session(m);
         ifn_infer_request *r[2] = {NULL, NULL};
@@ -825,7 +825,12 @@ static void ifn_batch_prefill_isolation(void) {
             IFN_INFER_INIT(member);
             member.request = r[0];
             ifn_infer_batch_ticket_v1 old = tickets[0];
-            assert(!ifn_batch_prefill->enqueue(b, 0, &member, &tickets[0], NULL));
+            if (failure == 3)
+                atomic_store(&ifn_infer_mock_batch_admit_fail, 1);
+            ifn_status admitted = ifn_batch_prefill->enqueue(b, 0, &member, &tickets[0], NULL);
+            ifn_status expected = failure == 3 ? IFN_GPU_ERROR : IFN_OK;
+            assert(admitted == expected);
+            atomic_store(&ifn_infer_mock_batch_admit_fail, 0);
             assert(tickets[0].generation > old.generation);
             assert(ifn_batch_prefill->prefill(b, old, &done, NULL) == IFN_INFER_INVALID_STATE);
             if (!failure) {
@@ -853,6 +858,14 @@ static void ifn_batch_prefill_isolation(void) {
         atomic_store(&ifn_infer_mock_batch_close_fail, 1);
         assert(ifn_batch_api->close(&b, NULL) == IFN_GPU_ERROR && b);
         atomic_store(&ifn_infer_mock_batch_close_fail, 0);
+        assert(!ifn_batch_api->close(&b, NULL));
+        for (unsigned i = 0; i < 2; i++) {
+            ifn_infer_result_v1 result;
+            IFN_INFER_INIT(result);
+            assert(!ifn_handle_api->request_result(r[i], &result, NULL));
+            ifn_status expected = failure >= 2 ? IFN_GPU_ERROR : failure ? IFN_CANCELLED : IFN_OK;
+            assert(result.status == expected);
+        }
         ifn_batch_finish(&m, &s, r, &b);
     }
 }
