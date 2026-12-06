@@ -109,3 +109,8 @@ not an independent second review.
 Fix the two reproduced C/API metadata findings with focused regression tests.
 Keep the resource/latency campaign pending a clean card reservation; audit results
 do not replace its hardware evidence. No broad structural refactor is recommended.
+
+Follow-up in the same PR implements the narrow capability guard and one stored
+completion identity, with public-ABI and real-socket regressions. No axis,
+transport implementation, scheduling policy or numerical contract is changed.
+The read-only findings above describe the original audited revision.

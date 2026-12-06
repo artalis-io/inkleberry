@@ -98,5 +98,21 @@
     "fresh Linux/Windows builds",
     "ASan/TSan reruns"
   ],
-  "external_evidence_directory": "/Users/mark/artalis.io/data/ifn-c-axis-audit-20261206"
+  "external_evidence_directory": "/Users/mark/artalis.io/data/ifn-c-axis-audit-20261206",
+  "follow_up": {
+    "findings_fixed": [
+      "C1206-1",
+      "C1206-2"
+    ],
+    "original_audit_runtime_changes": false,
+    "fix_runtime_changes": [
+      "src/infer/infer_request.c",
+      "src/serving/http/server.c"
+    ],
+    "regressions_failed_before_fix": true,
+    "focused_regressions_passed_after_fix": true,
+    "ubsan_inference_fixture_passed": true,
+    "gpu_and_keel_unchanged": true,
+    "broader_post_fix_validation": "tracked in PR; distinct from original audit checks"
+  }
 }

@@ -31,6 +31,8 @@ static ifn_status ifn_infer_request_local_request_options(ifn_infer_request *r,
     uint64_t supported = IFN_INFER_FEATURES;
     if (!r->session->model->weights_config.with_mtp)
         supported &= ~IFN_INFER_CAP_SPECULATION;
+    if (!r->session->model->verify_artifacts)
+        supported &= ~IFN_INFER_CAP_ARTIFACT_VERIFY;
     if (c->required_features & ~supported)
         return IFN_UNSUPPORTED;
     if (!c->max_output_tokens || !isfinite(c->temperature) || c->temperature < 0 ||
