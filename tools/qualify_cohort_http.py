@@ -82,6 +82,7 @@ def campaign(a):
     if a.soak:
         env.pop('INKLEBERRY_SERVE_PREFILL_SLICES',None)  # exercise production default
         env['INKLEBERRY_SERVE_DEADLINE_MS']='20000'
+        env['INKLEBERRY_SERVE_QUEUE_MS']='5000'
     process=None;drain=None;report=dict(passed=False,server_loads=1,pairs=[],cancellations=[],samples=[],early_completions=[])
     for path in (Path(command[0]),a.output/'bundle/lib/libinkleberry_backend.so.1'):
         identities[str(path)]=digest(path)
@@ -92,7 +93,9 @@ def campaign(a):
         with (a.output/'server.stderr.log').open('x') as log, (a.output/'history.jsonl').open('x') as history:
             process=subprocess.Popen(command,env=env,stdout=subprocess.PIPE,stderr=log,text=True)
             if not select.select([process.stdout],[],[],180)[0]:raise ValueError('No ready/listen event')
-            port=listening_port(process.stdout.readline())
+            ready=process.stdout.readline()
+            if not ready.strip():raise ValueError('Server exited before listen; inspect server.stderr.log')
+            port=listening_port(ready)
             def discard():
                 for _ in process.stdout:pass
             drain=threading.Thread(target=discard);drain.start()
