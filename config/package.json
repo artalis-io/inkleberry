@@ -1547,7 +1547,9 @@
     "formal/retirement/provider-prefill-recovery.cfg",
     "formal/retirement/provider-prefill-source-map.json",
     "formal/retirement/provider-prefill-witness.cfg",
-    "formal/retirement/provider-prefill.cfg"
+    "formal/retirement/provider-prefill.cfg",
+    "docs/validation/provider-prefill-2026-12-06.md",
+    "docs/validation/provider-prefill-2026-12-06.json"
   ],
   "public_headers": [
     "include/ifn.h",
