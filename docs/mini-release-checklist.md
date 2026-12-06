@@ -106,6 +106,7 @@ Local macOS ARM64 host checks passed:
 ```sh
 make -j4 check install-check install-contract-check
 make generated-check amalgamation-check
+make release-check reference-free-check
 ```
 
 All 224 local Markdown link paths in the changed/new guides resolved, and
