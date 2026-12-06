@@ -24,6 +24,7 @@ IFN_BATCH_ASSERT(sizeof(ifn_infer_batch_ticket_v1) == 16, "batch ticket ABI");
 IFN_BATCH_ASSERT(offsetof(ifn_infer_batch_ticket_v1, slot) == 8, "batch ticket slot ABI");
 IFN_BATCH_ASSERT(offsetof(ifn_infer_batch_ticket_v1, reserved) == 12, "batch ticket reserved ABI");
 IFN_BATCH_ASSERT(sizeof(ifn_infer_batch_refill_api_v1) == 48, "batch refill table ABI");
+IFN_BATCH_ASSERT(sizeof(ifn_infer_batch_prefill_api_v1) == 56, "batch prefill table ABI");
 
 typedef struct {
     unsigned count, cancel_at;

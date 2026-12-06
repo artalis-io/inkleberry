@@ -9,7 +9,7 @@
     "test/infer_batch.c": "ad5075c1b5d176e0487c40adbea33f5d087db8a83b4acb39dd780dddca0e1f7c",
     "test/infer_mock.c": "af20b2192dcbf193536072df69ffec99fc057649e349626611b7bf66e350e3cc",
     "test/infer_batch_native.c": "db8e45f5797035a0281a8e3be11ce295b8c628c0b2fc6a303965697583bed78a",
-    "test/infer_batch_consumer.c": "bcae33d14fe980b4302e8d41ddbfcc514ac16de8e9ce251d8d503b1e9539bafe"
+    "test/infer_batch_consumer.c": "0dd3039cead7cb996ca4ddec94c8650de21601f9bcc831a32525d728d6f6d1c9"
   },
   "review": "ID7 is additive and mode-isolated. Deferred begin retains original requests without prompt execution. Native slices retain pending lanes until synchronized handoff/cancel; provider publication polls native terminal status, never infers completion from inactivity or prompt count. Public generation checks precede native work. Failed execution/close retains attachments. Existing ID3/5/6 and singleton/kernel arithmetic remain unchanged. The new model refines PrefillSlices with provider attachment and publication, including two initial pending prompts. Existing ProviderRefill covers acceptance failure and stale public generations; those shared helpers retain their contracts. Model is bounded TLC only, not a C/CUDA arithmetic proof. Model-backed consumer additionally cancels after a partial prompt on both slots, refills that slot with a fresh generation, rejects stale advancement and verifies peer/replacement output against frozen sequences."
 }
