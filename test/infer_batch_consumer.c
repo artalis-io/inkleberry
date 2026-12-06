@@ -145,6 +145,15 @@ int main(int argc, char **argv) {
     if (api->query_extension(IFN_INFER_EXT_BATCH_REFILL_API, 2, &raw, NULL) != IFN_UNSUPPORTED ||
         raw)
         return 37;
+    if (api->query_extension(IFN_INFER_EXT_BATCH_PREFILL_API, 1, &raw, NULL))
+        return 50;
+    const ifn_infer_batch_prefill_api_v1 *prefill = (const ifn_infer_batch_prefill_api_v1 *)raw;
+    if (prefill->struct_size < sizeof *prefill || prefill->version != 1 || !prefill->begin ||
+        !prefill->step || !prefill->enqueue || !prefill->prefill || !prefill->retire)
+        return 51;
+    if (api->query_extension(IFN_INFER_EXT_BATCH_PREFILL_API, 2, &raw, NULL) != IFN_UNSUPPORTED ||
+        raw)
+        return 52;
     ifn_infer_model_config_v1 mc;
     IFN_INFER_INIT(mc);
     if (api->defaults(IFN_DEFAULT_MODEL, &mc, NULL))
@@ -171,7 +180,7 @@ int main(int argc, char **argv) {
     if (batch->capabilities(session, &caps, NULL) || caps.physical_width != 2 ||
         caps.max_active_runs != 1)
         return 11;
-    for (unsigned mode = 0; mode < 3; mode++) {
+    for (unsigned mode = 0; mode < 4; mode++) {
         ifn_infer_request *requests[3] = {NULL, NULL, NULL};
         ifn_batch_public_observer observers[3] = {{0, 2}, {0, 0}, {0, 0}};
         ifn_infer_batch_member_v1 members[3];
@@ -226,7 +235,36 @@ int main(int argc, char **argv) {
             return 16;
         if (batch->prepare(child, NULL))
             return 17;
-        if (mode == 2) {
+        if (mode == 3) {
+            ifn_infer_batch_ticket_v1 tickets[2];
+            memset(tickets, 0, sizeof tickets);
+            if (prefill->begin(child, tickets, 2, NULL) ||
+                life->step(child, NULL) != IFN_INFER_INVALID_STATE ||
+                refill->step(child, NULL) != IFN_INFER_INVALID_STATE)
+                return 53;
+            for (unsigned i = 0; i < 2; i++) {
+                uint32_t done = 99;
+                if (prefill->prefill(child, tickets[i], &done, NULL) || done || observers[i].count)
+                    return 54;
+            }
+            for (unsigned i = 0; i < 2; i++) {
+                uint32_t done = 0;
+                if (prefill->prefill(child, tickets[i], &done, NULL) || !done)
+                    return 55;
+            }
+            for (unsigned tick = 0; tick < 3; tick++)
+                if (prefill->step(child, NULL))
+                    return 56;
+            for (unsigned i = 0; i < 2; i++) {
+                ifn_infer_result_v1 result;
+                IFN_INFER_INIT(result);
+                if (api->request_result(requests[i], &result, NULL) ||
+                    result.status != (uint32_t)(i ? IFN_OK : IFN_CANCELLED) ||
+                    result.generated_tokens != (i ? 4u : 2u) ||
+                    prefill->retire(child, tickets[i], NULL))
+                    return 57;
+            }
+        } else if (mode == 2) {
             int rc = ifn_batch_public_refill(api, life, refill, child, requests, &members[2]);
             if (rc)
                 return rc;

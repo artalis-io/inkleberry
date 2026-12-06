@@ -89,6 +89,29 @@ def assess_provider_lifecycle(rows, run, expected, long_output=False):
     return result
 
 
+def assess_provider_prefill(rows, run, expected, long_output=False):
+    slices=[r for r in rows if 'provider_prefill' in r]
+    pairs=2 if long_output else 4
+    require(len(slices)==pairs*6,'incomplete provider slice schedule')
+    for i,r in enumerate(slices):
+        members=1 if i%6 in (2,3) else 2
+        require(r.get('provider_prefill') is True and type(r.get('members')) is int and r.get('members')==members and
+                type(r.get('slices')) is int and members<=r['slices']<=128,
+                'invalid provider slice receipt')
+    cancels=[r for r in rows if 'provider_pending_cancel' in r]
+    require(len(cancels)==2,'missing partial provider cancellation')
+    for slot,r in enumerate(cancels):
+        require(r.get('provider_pending_cancel') is True and type(r.get('slot')) is int and r.get('slot')==slot and
+                type(r.get('processed')) is int and r['processed']>0 and
+                r.get('tokens')==[expected[-1][:32],expected[-1][:32]],
+                'partial cancel/slot reuse changed peer output')
+    result=assess_provider_lifecycle([r for r in rows if 'provider_prefill' not in r and
+                                     'provider_pending_cancel' not in r],run,expected,long_output)
+    result.update(scope='ID7 bounded provider prefill, independent pending prompts and decode interleaving; no HTTP',
+                  prefill_slices=sum(r['slices'] for r in slices),deferred_cohorts=len(slices),partial_cancellations=2)
+    return result
+
+
 def assess_refill_rows(extra, expected, long_output, cancel_finish, length_finish):
     pairs=2 if long_output else 4
     require(len(extra)==pairs*8,'incomplete refill schedule')

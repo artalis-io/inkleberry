@@ -72,6 +72,9 @@ typedef struct {
 
 ifn_status ifn_batch_executor_begin(ifn_batch_executor *, const ifn_batch_input *, size_t,
                                     ifn_batch_ticket *);
+/* Deferred begin accepts original members without executing any prompt. */
+ifn_status ifn_batch_executor_begin_deferred(ifn_batch_executor *, const ifn_batch_input *, size_t,
+                                             ifn_batch_ticket *);
 /* Requires a preceding begin. Rejections leave ticket and live occupants untouched.
  * Accepted admission retains borrows and returns a fresh ticket even on subsequent
  * device failure; then close is required. No allocation or global-cancel reset. */
@@ -84,6 +87,8 @@ ifn_status ifn_batch_executor_admit(ifn_batch_executor *, const ifn_batch_input 
 ifn_status ifn_batch_executor_enqueue(ifn_batch_executor *, const ifn_batch_input *,
                                       ifn_batch_ticket *);
 ifn_status ifn_batch_executor_prefill_step(ifn_batch_executor *, ifn_batch_ticket);
+/* done is true only after a successful synchronized handoff or cancellation. */
+ifn_status ifn_batch_executor_prefill_advance(ifn_batch_executor *, ifn_batch_ticket, bool *done);
 ifn_status ifn_batch_executor_step(ifn_batch_executor *);
 ifn_status ifn_batch_executor_result(ifn_batch_executor *, ifn_batch_ticket, ifn_batch_result *);
 ifn_status ifn_batch_executor_retire(ifn_batch_executor *, ifn_batch_ticket);

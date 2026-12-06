@@ -6,6 +6,7 @@ extern atomic_uint ifn_infer_mock_batch_prepare_fail, ifn_infer_mock_batch_run_f
 extern atomic_int ifn_infer_mock_pause, ifn_infer_mock_arrived, ifn_infer_mock_resume;
 static const ifn_infer_batch_api_v1 *ifn_batch_api;
 static const ifn_infer_batch_refill_api_v1 *ifn_batch_refill;
+static const ifn_infer_batch_prefill_api_v1 *ifn_batch_prefill;
 extern atomic_uint ifn_infer_mock_batch_admit_fail, ifn_infer_mock_batch_admits;
 static ifn_infer_batch *ifn_batch_current;
 
@@ -778,6 +779,84 @@ static void ifn_batch_refill_failures(void) {
     }
 }
 
+static void ifn_batch_prefill_isolation(void) {
+    for (unsigned failure = 0; failure < 3; failure++) {
+        ifn_infer_model *m = ifn_handle_model();
+        ifn_infer_session *s = ifn_batch_session(m);
+        ifn_infer_request *r[2] = {NULL, NULL};
+        for (unsigned i = 0; i < 2; i++)
+            assert(!ifn_batch_request(s, &r[i], IFN_OUTPUT_DISCARD, (ifn_infer_bytes){0}));
+        ifn_infer_batch *b = ifn_batch_create_pair(s, r, NULL);
+        assert(!ifn_batch_api->prepare(b, NULL));
+        ifn_infer_batch_ticket_v1 tickets[2] = {{0}};
+        assert(!ifn_batch_prefill->begin(b, tickets, 2, NULL));
+        assert(tickets[0].generation && tickets[1].generation);
+        assert(ifn_batch_refill->step(b, NULL) == IFN_INFER_INVALID_STATE);
+        assert(ifn_batch_refill->retire(b, tickets[0], NULL) == IFN_INFER_INVALID_STATE);
+        uint32_t done = 99;
+        ifn_infer_batch_ticket_v1 invalid = tickets[0];
+        invalid.generation++;
+        assert(ifn_batch_prefill->prefill(b, invalid, &done, NULL) == IFN_INFER_INVALID_STATE);
+        assert(!done);
+        for (unsigned i = 0; i < 2; i++) {
+            ifn_infer_progress_v1 progress;
+            IFN_INFER_INIT(progress);
+            assert(!ifn_handle_api->request_progress(r[i], &progress, NULL));
+            assert(!progress.generated_tokens && !progress.prompt_tokens_processed);
+            assert(ifn_batch_prefill->retire(b, tickets[i], NULL) == IFN_INFER_NOT_READY);
+            assert(!ifn_batch_prefill->prefill(b, tickets[i], &done, NULL) && !done);
+        }
+        if (failure == 2) {
+            atomic_store(&ifn_infer_mock_batch_run_fail, 1);
+            assert(ifn_batch_prefill->prefill(b, tickets[0], &done, NULL) == IFN_GPU_ERROR);
+            assert(!done);
+            atomic_store(&ifn_infer_mock_batch_run_fail, 0);
+        } else {
+            uint32_t disposition;
+            assert(!ifn_handle_api->request_cancel(r[0], &disposition, NULL));
+            assert(!ifn_batch_prefill->prefill(b, tickets[0], &done, NULL) && done);
+            assert(ifn_batch_prefill->prefill(b, tickets[0], &done, NULL) ==
+                   IFN_INFER_INVALID_STATE);
+            assert(!done);
+            assert(!ifn_batch_prefill->retire(b, tickets[0], NULL));
+            assert(!ifn_handle_api->request_close(&r[0], NULL));
+            assert(!ifn_batch_request(s, &r[0], IFN_OUTPUT_DISCARD, (ifn_infer_bytes){0}));
+            ifn_infer_batch_member_v1 member;
+            IFN_INFER_INIT(member);
+            member.request = r[0];
+            ifn_infer_batch_ticket_v1 old = tickets[0];
+            assert(!ifn_batch_prefill->enqueue(b, 0, &member, &tickets[0], NULL));
+            assert(tickets[0].generation > old.generation);
+            assert(ifn_batch_prefill->prefill(b, old, &done, NULL) == IFN_INFER_INVALID_STATE);
+            if (!failure) {
+                assert(!ifn_batch_prefill->prefill(b, tickets[1], &done, NULL) && done);
+                assert(!ifn_batch_prefill->prefill(b, tickets[0], &done, NULL) && !done);
+                assert(!ifn_batch_prefill->step(b, NULL));
+                assert(!ifn_batch_prefill->prefill(b, tickets[0], &done, NULL) && done);
+                for (unsigned tick = 0; tick < 8; tick++) {
+                    ifn_infer_batch_info_v1 info;
+                    IFN_INFER_INIT(info);
+                    assert(!ifn_batch_api->info(b, &info, NULL));
+                    if (info.state == IFN_BATCH_TERMINAL)
+                        break;
+                    assert(!ifn_batch_prefill->step(b, NULL));
+                }
+                for (unsigned i = 0; i < 2; i++) {
+                    ifn_infer_result_v1 result;
+                    IFN_INFER_INIT(result);
+                    assert(!ifn_handle_api->request_result(r[i], &result, NULL));
+                    assert(result.status == IFN_OK && result.generated_tokens == 8);
+                    assert(!ifn_batch_prefill->retire(b, tickets[i], NULL));
+                }
+            }
+        }
+        atomic_store(&ifn_infer_mock_batch_close_fail, 1);
+        assert(ifn_batch_api->close(&b, NULL) == IFN_GPU_ERROR && b);
+        atomic_store(&ifn_infer_mock_batch_close_fail, 0);
+        ifn_batch_finish(&m, &s, r, &b);
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--refill-guards")) {
         printf("{\"lookup\":[");
@@ -814,6 +893,14 @@ int main(int argc, char **argv) {
     assert(ifn_handle_api->query_extension(IFN_INFER_EXT_BATCH_REFILL_API, 2, &raw, NULL) ==
                IFN_UNSUPPORTED &&
            !raw);
+    assert(!ifn_handle_api->query_extension(IFN_INFER_EXT_BATCH_PREFILL_API, 1, &raw, NULL));
+    ifn_batch_prefill = raw;
+    assert(ifn_batch_prefill->struct_size == sizeof *ifn_batch_prefill &&
+           ifn_batch_prefill->version == 1);
+    assert(ifn_handle_api->query_extension(IFN_INFER_EXT_BATCH_PREFILL_API, 2, &raw, NULL) ==
+               IFN_UNSUPPORTED &&
+           !raw);
+    ifn_batch_prefill_isolation();
     ifn_batch_refill_isolation();
     ifn_batch_refill_failures();
     ifn_batch_refill_rejection_and_race();

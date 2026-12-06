@@ -966,6 +966,7 @@ extern "C" {
 #define IFN_INFER_EXT_BATCH_REQUEST UINT64_C(4)
 #define IFN_INFER_EXT_BATCH_LIFECYCLE_API UINT64_C(5)
 #define IFN_INFER_EXT_BATCH_REFILL_API UINT64_C(6)
+#define IFN_INFER_EXT_BATCH_PREFILL_API UINT64_C(7)
 #define IFN_INFER_BATCH_PROFILE_MMA_V1 "grouped-mma-v1"
 typedef struct ifn_infer_batch ifn_infer_batch;
 
@@ -1099,6 +1100,33 @@ typedef struct {
     ifn_status(IFN_INFER_CALL *retire)(ifn_infer_batch *, ifn_infer_batch_ticket_v1,
                                        ifn_infer_error_v1 *);
 } ifn_infer_batch_refill_api_v1;
+
+/* Bounded-prefill mode, mutually exclusive with run/ID5/ID6. Use batch v1
+ * create/prepare/plan/info/close. begin accepts original members without GPU work;
+ * enqueue accepts a vacant slot without running its prompt. Nonzero tickets mean
+ * retained acceptance, including subsequent failure. Each prefill advances at most
+ * one existing native slice (<=2048 prompt tokens), with a synchronized boundary.
+ * done is cleared on entry; 1 means successful handoff to decode OR cancellation,
+ * not request completion. Inspect request_result/progress for that distinction.
+ * A completed prefill cannot be advanced again. step decodes only ready lanes;
+ * it does not implicitly prefill. The caller owns interleaving and fairness.
+ * Retire requires terminal publication and physical native retirement. Pending
+ * prompts remain attached; cancellation is observed on their next prefill call or
+ * close. Generation, immutable results, borrows and failed-close rules match ID6.
+ * No wall-clock bound is promised; the token bound preserves native geometry. */
+typedef struct {
+    uint32_t struct_size, version, reserved[2];
+    ifn_status(IFN_INFER_CALL *begin)(ifn_infer_batch *, ifn_infer_batch_ticket_v1 *,
+                                      uint32_t capacity, ifn_infer_error_v1 *);
+    ifn_status(IFN_INFER_CALL *step)(ifn_infer_batch *, ifn_infer_error_v1 *);
+    ifn_status(IFN_INFER_CALL *enqueue)(ifn_infer_batch *, uint32_t slot,
+                                        const ifn_infer_batch_member_v1 *,
+                                        ifn_infer_batch_ticket_v1 *, ifn_infer_error_v1 *);
+    ifn_status(IFN_INFER_CALL *prefill)(ifn_infer_batch *, ifn_infer_batch_ticket_v1,
+                                        uint32_t *done, ifn_infer_error_v1 *);
+    ifn_status(IFN_INFER_CALL *retire)(ifn_infer_batch *, ifn_infer_batch_ticket_v1,
+                                       ifn_infer_error_v1 *);
+} ifn_infer_batch_prefill_api_v1;
 #ifdef __cplusplus
 }
 #endif

@@ -791,3 +791,7 @@ formal-prefill-slices-check:
 batch-executor-sanitize:
 	$(MAKE) BUILD_DIR=$(BUILD_DIR)/batch-asan HOST_STATIC=$(BUILD_DIR)/batch-asan/libinkleberry-codec.a CC='$(SAN_CC)' CFLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all' LDFLAGS='-fsanitize=address,undefined' batch-executor-check
 sanitize: batch-executor-sanitize
+
+.PHONY: formal-provider-prefill-check
+formal-provider-prefill-check:
+	$(PYTHON) tools/formal/retirement.py --provider-prefill --output $(if $(IFN_FORMAL_OUTPUT),$(IFN_FORMAL_OUTPUT),$(BUILD_DIR)/formal-provider-prefill)

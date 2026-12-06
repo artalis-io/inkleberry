@@ -44,12 +44,55 @@ static int ifn_provider_prompt(bool long_output, const char *root, unsigned id, 
 
 static ifn_status ifn_provider_lifecycle_run(const ifn_infer_api_v1 *api,
                                              const ifn_infer_batch_lifecycle_api_v1 *life,
+                                             const ifn_infer_batch_prefill_api_v1 *prefill,
                                              ifn_infer_batch *child, ifn_infer_request **requests,
                                              size_t count, ifn_infer_result_v1 *results,
                                              unsigned *early, ifn_infer_error_v1 *error) {
-    ifn_status rc = life->begin(child, error);
+    ifn_infer_batch_ticket_v1 tickets[2] = {{0}};
+    ifn_status rc = prefill ? prefill->begin(child, tickets, 2, error) : life->begin(child, error);
     if (rc)
         return rc;
+    if (prefill) {
+        uint32_t done[2] = {0};
+        unsigned slices = 0;
+        for (size_t i = 0; i < count; i++) {
+            ifn_infer_progress_v1 progress;
+            IFN_INFER_INIT(progress);
+            rc = api->request_progress(requests[i], &progress, error);
+            if (rc || progress.generated_tokens || progress.prompt_tokens_processed)
+                return IFN_INVALID_ARGUMENT;
+        }
+        while (!done[0] || (count == 2 && !done[1])) {
+            for (size_t i = 0; i < count; i++) {
+                if (done[i])
+                    continue;
+                rc = prefill->prefill(child, tickets[i], &done[i], error);
+                if (rc)
+                    return rc;
+                slices++;
+                if (slices > 128)
+                    return IFN_LIMIT;
+                /* Decode only after a lane has completed prefill. The other
+                 * prompt must stay attached and unpublished between slices. */
+                ifn_infer_batch_info_v1 info;
+                IFN_INFER_INIT(info);
+                const void *raw = NULL;
+                rc = api->query_extension(IFN_INFER_EXT_BATCH_API, 1, &raw, error);
+                if (rc)
+                    return rc;
+                const ifn_infer_batch_api_v1 *batch = raw;
+                rc = batch->info(child, &info, error);
+                if (rc)
+                    return rc;
+                if (info.state == IFN_BATCH_RUNNING && (done[0] || done[1])) {
+                    rc = prefill->step(child, error);
+                    if (rc)
+                        return rc;
+                }
+            }
+        }
+        printf("{\"provider_prefill\":true,\"slices\":%u,\"members\":%zu}\n", slices, count);
+    }
     for (size_t pending = count; pending;) {
         for (size_t i = 0; i < count; i++) {
             if (!requests[i])
@@ -75,17 +118,19 @@ static ifn_status ifn_provider_lifecycle_run(const ifn_infer_api_v1 *api,
                         (*early)++;
                 }
             }
-            rc = life->retire(child, (uint32_t)i, error);
+            rc = prefill ? prefill->retire(child, tickets[i], error)
+                         : life->retire(child, (uint32_t)i, error);
             if (rc)
                 return rc;
-            if (life->retire(child, (uint32_t)i, error) != IFN_INFER_INVALID_STATE)
+            if ((prefill ? prefill->retire(child, tickets[i], error)
+                         : life->retire(child, (uint32_t)i, error)) != IFN_INFER_INVALID_STATE)
                 return IFN_INVALID_ARGUMENT;
             rc = api->request_close(&requests[i], error);
             if (rc)
                 return rc;
             pending--;
         }
-        if (pending && (rc = life->step(child, error)))
+        if (pending && (rc = prefill ? prefill->step(child, error) : life->step(child, error)))
             return rc;
     }
     return IFN_OK;
@@ -250,6 +295,113 @@ static ifn_status ifn_provider_refill_run(const ifn_infer_api_v1 *api,
     return rc ? rc : api->request_close(&requests[1 - slot], error);
 }
 
+static ifn_status
+ifn_provider_pending_cancel(const ifn_infer_api_v1 *api, const ifn_infer_batch_api_v1 *batch,
+                            const ifn_infer_batch_prefill_api_v1 *prefill,
+                            ifn_infer_session *session, const char *prompt, unsigned slot,
+                            ifn_infer_batch **child, ifn_infer_request **requests,
+                            ifn_provider_capture *captures, ifn_infer_error_v1 *error) {
+    ifn_infer_batch_member_v1 members[2];
+    ifn_status rc;
+    for (unsigned i = 0; i < 2; i++) {
+        memset(&captures[i], 0, sizeof captures[i]);
+        rc = ifn_provider_request(api, session, prompt, 32, &requests[i], error);
+        if (rc)
+            return rc;
+        IFN_INFER_INIT(members[i]);
+        members[i].request = requests[i];
+        members[i].emit = ifn_provider_emit;
+        members[i].context = &captures[i];
+    }
+    ifn_infer_batch_config_v1 config;
+    IFN_INFER_INIT(config);
+    rc = batch->defaults(&config, error);
+    if (!rc)
+        rc = batch->create(session, &config, (ifn_infer_array){members, 2, sizeof members[0], 0},
+                           child, error);
+    if (!rc)
+        rc = batch->prepare(*child, error);
+    ifn_infer_batch_ticket_v1 tickets[2] = {{0}};
+    if (!rc)
+        rc = prefill->begin(*child, tickets, 2, error);
+    uint32_t done[2] = {0};
+    for (unsigned i = 0; i < 2 && !rc; i++) {
+        rc = prefill->prefill(*child, tickets[i], &done[i], error);
+        if (!rc && done[i])
+            rc = IFN_INVALID_ARGUMENT;
+    }
+    if (rc)
+        return rc;
+    ifn_infer_progress_v1 progress;
+    IFN_INFER_INIT(progress);
+    rc = api->request_progress(requests[slot], &progress, error);
+    if (rc || !progress.prompt_tokens_processed || progress.generated_tokens)
+        return IFN_INVALID_ARGUMENT;
+    uint32_t disposition;
+    rc = api->request_cancel(requests[slot], &disposition, error);
+    if (!rc)
+        rc = prefill->prefill(*child, tickets[slot], &done[slot], error);
+    if (rc || !done[slot])
+        return rc ? rc : IFN_INVALID_ARGUMENT;
+    ifn_infer_result_v1 result;
+    IFN_INFER_INIT(result);
+    rc = api->request_result(requests[slot], &result, error);
+    if (rc || result.status != IFN_CANCELLED || result.generated_tokens || captures[slot].count)
+        return IFN_INVALID_ARGUMENT;
+    rc = prefill->retire(*child, tickets[slot], error);
+    if (!rc)
+        rc = api->request_close(&requests[slot], error);
+    if (rc)
+        return rc;
+    rc = ifn_provider_request(api, session, prompt, 32, &requests[slot], error);
+    if (rc)
+        return rc;
+    members[slot].request = requests[slot];
+    ifn_infer_batch_ticket_v1 old = tickets[slot];
+    rc = prefill->enqueue(*child, slot, &members[slot], &tickets[slot], error);
+    if (rc || tickets[slot].generation <= old.generation)
+        return IFN_INVALID_ARGUMENT;
+    uint32_t rejected = 99;
+    if (prefill->prefill(*child, old, &rejected, error) != IFN_INFER_INVALID_STATE || rejected)
+        return IFN_INVALID_ARGUMENT;
+    done[slot] = 0;
+    for (unsigned tick = 0; tick < 256; tick++) {
+        for (unsigned i = 0; i < 2; i++) {
+            if (!done[i] && (rc = prefill->prefill(*child, tickets[i], &done[i], error)))
+                return rc;
+        }
+        ifn_infer_batch_info_v1 info;
+        IFN_INFER_INIT(info);
+        rc = batch->info(*child, &info, error);
+        if (rc)
+            return rc;
+        if (info.state == IFN_BATCH_TERMINAL)
+            break;
+        rc = prefill->step(*child, error);
+        if (rc || tick == 255)
+            return rc ? rc : IFN_LIMIT;
+    }
+    printf("{\"provider_pending_cancel\":true,\"slot\":%u,\"processed\":%llu,\"tokens\":[", slot,
+           (unsigned long long)progress.prompt_tokens_processed);
+    for (unsigned i = 0; i < 2; i++) {
+        IFN_INFER_INIT(result);
+        rc = api->request_result(requests[i], &result, error);
+        if (rc || !ifn_provider_result_matches(&captures[i], &result) || result.status)
+            return IFN_INVALID_ARGUMENT;
+        printf("%s[", i ? "," : "");
+        for (size_t j = 0; j < captures[i].count; j++)
+            printf("%s%d", j ? "," : "", captures[i].tokens[j]);
+        printf("]");
+        rc = prefill->retire(*child, tickets[i], error);
+        if (!rc)
+            rc = api->request_close(&requests[i], error);
+        if (rc)
+            return rc;
+    }
+    puts("]}");
+    return batch->close(child, error);
+}
+
 int main(int argc, char **argv) {
     if (argc != 2 && argc != 3)
         return 2;
@@ -264,7 +416,9 @@ int main(int argc, char **argv) {
     IFN_INFER_INIT(error);
     int failed = 0;
     bool do_refill = getenv("INKLEBERRY_PROVIDER_REFILL") != NULL;
-    bool lifecycle = do_refill || getenv("INKLEBERRY_PROVIDER_LIFECYCLE") != NULL;
+    bool sliced = getenv("INKLEBERRY_PROVIDER_PREFILL") != NULL;
+    const ifn_infer_batch_prefill_api_v1 *prefill = NULL;
+    bool lifecycle = sliced || do_refill || getenv("INKLEBERRY_PROVIDER_LIFECYCLE") != NULL;
     unsigned active_refills = 0;
     ifn_provider_capture captures[2];
     const ifn_infer_batch_refill_api_v1 *refill = NULL;
@@ -288,6 +442,13 @@ int main(int argc, char **argv) {
         life = raw;
         IFN_PROVIDER_TRY(life->version != 1 || life->struct_size < sizeof *life || !life->begin ||
                          !life->step || !life->retire);
+    }
+    if (sliced) {
+        IFN_PROVIDER_TRY(api->query_extension(IFN_INFER_EXT_BATCH_PREFILL_API, 1, &raw, &error));
+        prefill = raw;
+        IFN_PROVIDER_TRY(prefill->struct_size < sizeof *prefill || prefill->version != 1 ||
+                         !prefill->begin || !prefill->step || !prefill->enqueue ||
+                         !prefill->prefill || !prefill->retire);
     }
     if (do_refill) {
         IFN_PROVIDER_TRY(api->query_extension(IFN_INFER_EXT_BATCH_REFILL_API, 1, &raw, &error));
@@ -346,8 +507,8 @@ int main(int argc, char **argv) {
             IFN_PROVIDER_TRY(batch->prepare(child, &error));
             ifn_infer_result_v1 snapshots[2];
             if (lifecycle)
-                IFN_PROVIDER_TRY(ifn_provider_lifecycle_run(api, life, child, requests, count,
-                                                            snapshots, &early, &error));
+                IFN_PROVIDER_TRY(ifn_provider_lifecycle_run(api, life, prefill, child, requests,
+                                                            count, snapshots, &early, &error));
             else
                 IFN_PROVIDER_TRY(batch->run(child, &error));
             for (unsigned i = 0; i < count; i++) {
@@ -370,6 +531,12 @@ int main(int argc, char **argv) {
             IFN_PROVIDER_TRY(batch->close(&child, &error));
             for (unsigned i = 0; i < count; i++)
                 IFN_PROVIDER_TRY(api->request_close(&requests[i], &error));
+        }
+        if (sliced && pair == (long_output ? 1u : 3u)) {
+            for (unsigned slot = 0; slot < 2; slot++)
+                IFN_PROVIDER_TRY(ifn_provider_pending_cancel(api, batch, prefill, session,
+                                                             prompts[1], slot, &child, requests,
+                                                             captures, &error));
         }
         if (do_refill) {
             for (unsigned slot = 0; slot < 2; slot++) {

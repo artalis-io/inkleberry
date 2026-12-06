@@ -95,3 +95,33 @@ The separately discovered [incremental lifecycle table](provider-incremental-lif
 allows per-member terminal publication and safe detachment before peers finish.
 The original table and synchronous ownership contract above remain unchanged.
 There is no dynamic admission or refill within a child.
+
+## Bounded prompt admission (optional ID7)
+
+Discover `IFN_INFER_EXT_BATCH_PREFILL_API` version 1 and check table extent before
+reading methods. Existing tables and base ABI layouts are unchanged. Select one
+lifecycle for each child; ID7 cannot mix with synchronous run, ID5 or ID6.
+
+Use the existing batch `create`, `plan`, `prepare`, `info` and `close`. ID7 `begin`
+accepts the original one or two requests without executing their prompts. Both
+may remain pending simultaneously. `enqueue` attaches a replacement to a vacant
+slot without prompt execution. A nonzero returned ticket means accepted ownership,
+including after an execution failure; do not close its request independently.
+
+Call `prefill(child, ticket, &done, error)` to advance at most one existing native
+invocation: no more than 2048 prompt tokens, with the original wide/scalar geometry
+and a synchronized return. `done=1` means the prompt has handed off to decode or
+observed cancellation. It does **not** mean the request is terminal. Progress and
+terminal results retain their base API meanings. A completed prompt cannot be
+advanced again. A pending prompt cannot publish a successful result or retire.
+
+The caller chooses interleaving: alternate prompt slices and ID7 `step` calls.
+`step` advances ready lanes only; it never runs pending prompt work. Cancellation
+of a pending prompt is observed on its next `prefill` or shared `close`. No thread,
+queue, scheduling or wall-clock fairness guarantee is hidden in the provider.
+Tickets, immutable terminal results, physical-before-public retirement and failed
+close retention match ID6. Read every request result, then retire its current ticket.
+
+This extension does not enable HTTP sliced admission. The serving scheduler must
+opt in separately. Singleton speculation, quantization, numerical profiles, CUDA
+kernels and Keel are unchanged.

@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from qualify_batch_executor import assess, assess_provider, assess_incremental, assess_provider_lifecycle, assess_refill, assess_provider_refill, assess_sliced
+from qualify_batch_executor import assess, assess_provider, assess_incremental, assess_provider_lifecycle, assess_refill, assess_provider_refill, assess_sliced, assess_provider_prefill
 
 def fixture(long=False):
     pairs=2 if long else 4;expected=[[i+1]* (1100 if long else 7)+[200006] for i in range(pairs*2)]
@@ -129,17 +129,17 @@ class RunnerDispatch(unittest.TestCase):
         from types import SimpleNamespace
         from unittest import mock
         import run_batch_executor as runner
-        for mode in ('native','incremental','provider','lifecycle','refill','provider-refill'):
+        for mode in ('native','incremental','provider','lifecycle','refill','provider-refill','provider-prefill'):
             refill = mode in ('refill','provider-refill')
             incremental = mode == 'incremental'
-            provider = mode in ('provider','lifecycle','provider-refill')
+            provider = mode in ('provider','lifecycle','provider-refill','provider-prefill')
             lifecycle = mode == 'lifecycle' 
             with tempfile.TemporaryDirectory() as folder:
                 root=Path(folder);(root/'docs/validation').mkdir(parents=True)
                 frozen={'widths':{'2':{'isolation':{'receipt':{'raw_sha256':'same'}},
                     'manifest':{'checkpoint_sha256':'same','tokenizer_sha256':'same'}}}}
                 (root/'docs/validation/mma-scaling-2026-12-03.json').write_text(json.dumps(frozen))
-                rows,expected=provider_refill_fixture() if mode=='provider-refill' else provider_fixture() if provider else refill_fixture() if refill else fixture()
+                rows,expected=provider_prefill_fixture() if mode=='provider-prefill' else provider_refill_fixture() if mode=='provider-refill' else provider_fixture() if provider else refill_fixture() if refill else fixture()
                 if lifecycle:rows.append({'lifecycle':True,'early_retirements':4})
                 if incremental:rows.append({'incremental':True,'early_retirements':4})
                 baseline=[{'kind':'profile_trial','capture':True,'solo_lane':0,'tokens':[v]}
@@ -151,7 +151,7 @@ class RunnerDispatch(unittest.TestCase):
                         kwargs['stdout'].write(''.join(json.dumps(row)+'\n' for row in rows))
                     return SimpleNamespace(returncode=0)
                 argv=['runner',str(root/'model'),'--gpu','fake','--baseline',str(root/'baseline'),
-                      '--out',str(root/'output')]+(['--incremental'] if incremental else [])+(['--provider'] if provider else [])+(['--lifecycle'] if lifecycle else [])+(['--refill'] if refill else [])
+                      '--out',str(root/'output')]+(['--incremental'] if incremental else [])+(['--provider'] if provider else [])+(['--lifecycle'] if lifecycle else [])+(['--refill'] if refill else [])+(['--sliced-prefill'] if mode=='provider-prefill' else [])
                 with mock.patch.multiple(runner,ROOT=root,digest=lambda _: 'same',
                         read_baseline=lambda *_:(baseline,None),gpu_admission=lambda *_:None), \
                      mock.patch.object(sys,'argv',argv), \
@@ -162,6 +162,7 @@ class RunnerDispatch(unittest.TestCase):
                      contextlib.redirect_stdout(io.StringIO()):
                     runner.main()
                 self.assertEqual(len(executions),1)
+                self.assertEqual(executions[0].get('INKLEBERRY_PROVIDER_PREFILL'),'1' if mode=='provider-prefill' else None)
                 self.assertEqual(executions[0].get('INKLEBERRY_PROVIDER_REFILL'),'1' if refill and provider else None)
                 self.assertEqual(executions[0].get('INKLEBERRY_BATCH_REFILL'),'1' if refill and not provider else None)
                 self.assertEqual(executions[0].get('INKLEBERRY_BATCH_INCREMENTAL'),'1' if incremental else None)
@@ -179,7 +180,27 @@ def provider_refill_fixture(long=False):
                  dict(lifecycle=True,early_retirements=4)])
     return rows,expected
 
+def provider_prefill_fixture(long=False):
+    rows,expected=provider_fixture(long)
+    rows += [dict(provider_prefill=True,slices=4,members=1 if scenario in (2,3) else 2)
+             for pair in range(2 if long else 4) for scenario in range(6)]
+    rows += [dict(provider_pending_cancel=True,slot=slot,processed=2048,
+                  tokens=[expected[-1][:32],expected[-1][:32]]) for slot in (0,1)]
+    rows.append(dict(lifecycle=True,early_retirements=4))
+    return rows,expected
+
 class ProviderReceipt(unittest.TestCase):
+    def test_bounded_provider_schedule(self):
+        run=dict(exit_code=0,source_unchanged=True)
+        for long in (False,True):
+            rows,expected=provider_prefill_fixture(long)
+            self.assertTrue(assess_provider_prefill(rows,run,expected,long)['passed'])
+            for index,key,value in [(-2,'slot',0),(-2,'processed',0),(-2,'tokens',[[999],[999]]),
+                                    (-4,'members',True),(-4,'slices',0)]:
+                bad=copy.deepcopy(rows);bad[index][key]=value
+                with self.assertRaises(ValueError):assess_provider_prefill(bad,run,expected,long)
+            with self.assertRaises(ValueError):assess_provider_prefill(rows[:-3]+rows[-1:],run,expected,long)
+
     def test_refill_schedule(self):
         run=dict(exit_code=0,source_unchanged=True)
         for long in (False,True):

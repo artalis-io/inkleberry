@@ -165,7 +165,8 @@ struct ifn_batch_executor {
     bool prepared;
     ifn_batch_input inputs[2];
     ifn_batch_result results[2];
-    bool active[2], occupied[2];
+    bool active[2], occupied[2], pending[2];
+    size_t processed[2];
     uint64_t generation[2];
 };
 
@@ -347,6 +348,60 @@ ifn_status ifn_batch_executor_begin(ifn_batch_executor *b, const ifn_batch_input
     return ifn_infer_mock_batch_tick(b);
 }
 
+ifn_status ifn_batch_executor_enqueue(ifn_batch_executor *b, const ifn_batch_input *in,
+                                      ifn_batch_ticket *ticket) {
+    if (atomic_load(&ifn_infer_mock_batch_admit_fail))
+        return IFN_GPU_ERROR;
+    unsigned slot = in->slot;
+    if (slot >= 2 || b->occupied[slot] || b->generation[slot] == UINT64_MAX)
+        return IFN_BUSY;
+    b->generation[slot]++;
+    b->inputs[slot] = *in;
+    b->occupied[slot] = b->pending[slot] = true;
+    b->active[slot] = false;
+    b->processed[slot] = 0;
+    memset(&b->results[slot], 0, sizeof b->results[slot]);
+    b->results[slot].profile = 1;
+    b->results[slot].generation.prompt_tokens = (uint32_t)in->token_count;
+    *ticket = (ifn_batch_ticket){b->generation[slot], slot};
+    return IFN_OK;
+}
+
+ifn_status ifn_batch_executor_begin_deferred(ifn_batch_executor *b, const ifn_batch_input *inputs,
+                                             size_t count, ifn_batch_ticket *tickets) {
+    if (!b->prepared)
+        return IFN_BUSY;
+    for (size_t i = 0; i < count; i++) {
+        ifn_status rc = ifn_batch_executor_enqueue(b, &inputs[i], &tickets[i]);
+        if (rc)
+            return rc;
+    }
+    return IFN_OK;
+}
+
+ifn_status ifn_batch_executor_prefill_advance(ifn_batch_executor *b, ifn_batch_ticket ticket,
+                                              bool *done) {
+    *done = false;
+    unsigned slot = ticket.slot;
+    if (slot >= 2 || !b->occupied[slot] || !b->pending[slot] ||
+        b->generation[slot] != ticket.generation)
+        return IFN_INVALID_ARGUMENT;
+    if (atomic_load(&ifn_infer_mock_batch_run_fail))
+        return IFN_GPU_ERROR;
+    ifn_batch_input *in = &b->inputs[slot];
+    if (!in->control->cancelled(in->control->context)) {
+        b->processed[slot]++;
+        in->control->prefilled(in->control->context, b->processed[slot]);
+        if (b->processed[slot] < in->token_count)
+            return IFN_OK;
+    }
+    b->pending[slot] = false;
+    b->active[slot] = true;
+    ifn_infer_mock_batch_tick_lane(b, slot);
+    *done = true;
+    return IFN_OK;
+}
+
 ifn_status ifn_batch_executor_step(ifn_batch_executor *b) {
     ifn_infer_mock_batch_pause_at(2);
     return ifn_infer_mock_batch_tick(b);
@@ -359,7 +414,7 @@ ifn_status ifn_batch_executor_result(ifn_batch_executor *b, ifn_batch_ticket tic
         return IFN_INVALID_ARGUMENT;
     if (atomic_load(&ifn_infer_mock_batch_result_fail))
         return IFN_GPU_ERROR;
-    if (b->active[ticket.slot])
+    if (b->active[ticket.slot] || b->pending[ticket.slot])
         return IFN_BUSY;
     *out = b->results[ticket.slot];
     return IFN_OK;
@@ -369,7 +424,7 @@ ifn_status ifn_batch_executor_retire(ifn_batch_executor *b, ifn_batch_ticket tic
     if (ticket.slot >= 2 || ticket.generation != b->generation[ticket.slot] ||
         !b->occupied[ticket.slot])
         return IFN_INVALID_ARGUMENT;
-    if (b->active[ticket.slot])
+    if (b->active[ticket.slot] || b->pending[ticket.slot])
         return IFN_BUSY;
     if (atomic_load(&ifn_infer_mock_batch_retire_fail))
         return IFN_GPU_ERROR;
