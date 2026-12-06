@@ -106,3 +106,8 @@ A witness reaches two partial prompts. Existing ServingRefill separately retains
 HTTP handoff/slot ownership scope. Real pending-disconnect and socket/sanitizer
 checks supply the implementation connection; no wall-clock fairness or arithmetic
 proof is claimed. See the [RTX report](validation/http-prefill-2026-12-06.md).
+
+The [continuous-lifecycle coverage pass](formal-continuous-lifecycle.md) extends
+this same model to 132,858 bounded states with drain fencing and reachable stale
+actions. Its dated receipt supersedes the earlier slice-only state count for the
+expanded model, without adding liveness or numerical claims.
