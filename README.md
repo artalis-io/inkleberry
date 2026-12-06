@@ -235,7 +235,8 @@ bounded prompt slices, disconnects and recovery. Throughput uses the explicit
 `grouped-mma-v1` numerical profile; it does not silently replace legacy singleton
 arithmetic. Native wider-cohort and speculative results are not HTTP support claims.
 
-The new mixed-cohort eight-hour run is **pending** final grading. It pins
+The new mixed-cohort eight-hour run **stopped early on dropped observation records**
+([diagnosis and regression](docs/validation/observation-contention-2026-12-06.md)). It pins
 `6acfff2c70c1a2d53f134019ee7bd11b66d25362`, before the subsequent request-capability
 and completion-ID fixes. Final candidate identity, artifact checks and a measured
 capacity envelope remain release gates. See the [evidence matrix](docs/release-readiness.md).

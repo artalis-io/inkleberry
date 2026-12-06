@@ -15,16 +15,6 @@ static uint64_t ifn_log_test_now(void) {
     return (uint64_t)t.tv_sec * 1000000000 + (uint64_t)t.tv_nsec;
 }
 
-static void ifn_log_test_admit(ifn_serve_log *log, const ifn_http_observation *record) {
-    const struct timespec pause = {0, 1000000};
-    for (unsigned i = 0; i < 1000; i++) {
-        if (!ifn_serve_log_observe(log, record))
-            return;
-        nanosleep(&pause, NULL);
-    }
-    assert(!"logger admission timed out");
-}
-
 int main(void) {
     ifn_http_observation r = {0};
     strcpy(r.request_id, "req-test-1");
@@ -53,7 +43,7 @@ int main(void) {
     ifn_serve_log *log = ifn_serve_log_start(pipes[1]);
     assert(log);
     for (unsigned i = 0; i < 3; i++)
-        ifn_log_test_admit(log, &r);
+        assert(!ifn_serve_log_observe(log, &r));
     int read_flags = fcntl(pipes[0], F_GETFL);
     assert(read_flags >= 0 && !fcntl(pipes[0], F_SETFL, read_flags | O_NONBLOCK));
     char output[8192];
@@ -88,7 +78,7 @@ int main(void) {
     assert(!fcntl(pipes[1], F_SETFL, flags));
     log = ifn_serve_log_start(pipes[1]);
     assert(log);
-    ifn_log_test_admit(log, &r);
+    assert(!ifn_serve_log_observe(log, &r));
     unsigned drops = 0;
     uint64_t start = ifn_log_test_now();
     for (unsigned i = 0; i < 1000; i++)
