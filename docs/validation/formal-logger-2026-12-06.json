@@ -223,7 +223,7 @@
     "macos_arm64_host_install_contracts": "passed",
     "clang_format_18_lint": "passed",
     "audit_generated_amalgamation_checks": "passed",
-    "extracted_packages": "pending; recorded in PR when complete",
+    "extracted_packages": "passed: release-check and reference-free-check",
     "fresh_gpu_endurance": "not run; remains mandatory"
   }
 }

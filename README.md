@@ -259,8 +259,8 @@ regressions and real-device qualification.
 
 | Evidence | Coverage |
 | --- | --- |
-| TLA+ / TLC | 16 source-pinned protocol scopes; 200 configurations: 87 positive, 54 deliberate faults and 59 reachability witnesses. |
-| Lean | 105 theorems covering independent policy and coverage propositions over actual C observations. |
+| Original closeout: TLA+ / TLC | 16 source-pinned protocol scopes; 200 configurations: 87 positive, 54 deliberate faults and 59 reachability witnesses. |
+| Original closeout: Lean | 105 theorems covering independent policy and coverage propositions over actual C observations. |
 | C regressions and fault injection | Real entry points, ownership/error paths and compiled mutations checked against named failure oracles. |
 | Required Linux CI | GCC, Clang, ASan/UBSan with fuzzing, TSan, lint and lifecycle TLC/Lean checks. |
 
