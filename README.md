@@ -259,8 +259,8 @@ regressions and real-device qualification.
 
 | Evidence | Coverage |
 | --- | --- |
-| TLA+ / TLC | 16 source-pinned protocol scopes; 200 configurations: 87 positive, 54 deliberate faults and 59 reachability witnesses. |
-| Lean | 105 theorems covering independent policy and coverage propositions over actual C observations. |
+| Original closeout: TLA+ / TLC | 16 source-pinned protocol scopes; 200 configurations: 87 positive, 54 deliberate faults and 59 reachability witnesses. |
+| Original closeout: Lean | 105 theorems covering independent policy and coverage propositions over actual C observations. |
 | C regressions and fault injection | Real entry points, ownership/error paths and compiled mutations checked against named failure oracles. |
 | Required Linux CI | GCC, Clang, ASan/UBSan with fuzzing, TSan, lint and lifecycle TLC/Lean checks. |
 
@@ -273,6 +273,10 @@ They do not constitute a whole-program C/compiler proof or verify CUDA arithmeti
 and model quality. Changes to an owning boundary require reviewing its model/source
 mapping and regressions. Further formal work starts from a concrete risk or changed
 contract, rather than adding models indefinitely.
+
+The [diagnostics logger](docs/formal-logger.md) has a separate follow-up protocol
+for modular counters, wake hints and write/discard shutdown dispositions. It does
+not inherit the serving output-ring proof or establish durable log persistence.
 
 See [verification coverage](docs/formal-verification.md),
 [the closeout](docs/formal-closeout.md) and

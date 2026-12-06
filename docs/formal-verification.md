@@ -111,3 +111,14 @@ The [continuous-lifecycle coverage pass](formal-continuous-lifecycle.md) extends
 this same model to 132,858 bounded states with drain fencing and reachable stale
 actions. Its dated receipt supersedes the earlier slice-only state count for the
 expanded model, without adding liveness or numerical claims.
+
+
+### Diagnostics logger (separate follow-up scope)
+
+The [logger protocol](formal-logger.md) has its own TLA+ state machine, Lean
+modular-arithmetic/actual-C observations and C write/shutdown schedules. It is not
+the serving output-ring proof and does not change the historical sixteen-scope
+closeout counts. It distinguishes accepted, dequeued, confirmed written,
+queue-flushed and discarded records; durable persistence is outside the interface.
+The [dated receipt](validation/formal-logger-2026-12-06.json) records executed
+checks. A fresh mixed-cohort endurance pass remains mandatory.
