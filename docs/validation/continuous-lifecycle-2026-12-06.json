@@ -1,0 +1,387 @@
+{
+  "date": "2026-12-06",
+  "scope": "CPU protocol verification only; no runtime or numerical changes",
+  "runs": {
+    "bounded_prefill": {
+      "passed": true,
+      "scope": "M4.9 worker bounded prompt slices with decode opportunity and round-robin pending lanes; provider lifetime refined, HTTP handoff ownership separately checked by existing ServingRefill. No numerical or wall-clock fairness proof. Extension: worker-observed drain admission fence and stale-generation actions composed with pending-prefill ownership and decode opportunity; safety, not liveness.",
+      "source_mapping": {
+        "scope": "M4.9 worker bounded prompt slices with decode opportunity and round-robin pending lanes; provider lifetime refined, HTTP handoff ownership separately checked by existing ServingRefill. No numerical or wall-clock fairness proof. Extension: worker-observed drain admission fence and stale-generation actions composed with pending-prefill ownership and decode opportunity; safety, not liveness.",
+        "files": {
+          "src/serving/core.c": "95a05bc12add24a10713deb670e948de7a639cf840feebad18f599b6eed5da2e",
+          "src/serving/http/server.c": "4f2ef46ff0b0c498f748483ec0e6e6f20f3f22a85952d19cef7cf9dd9ccce030",
+          "include/serving/ifn_serving.h": "01fdceaba192182b0a5324bd644b64cecfe465892e4d085adf07b3d8a1ea4c2b",
+          "test/serving_refill.c": "f7ff44a23a28c669024ceecf2f8c6a6a77954834722911e855fa5f9382623064",
+          "test/serving_batch_provider.h": "87f6181dd1d8a2bc58fa07eb10c7e95fdc3292ba0380b3cbdcd374e5574c207b"
+        },
+        "review": "Optional config requires refill and ID7 table extent/method negotiation. Worker exclusively owns pending flags and slice selection; decode precedes at most one round-robin prefill operation per synchronized boundary. Existing loop FIFO handoffs, cancellation gates, independent backpressure and native-before-public retirement remain unchanged. No provider, kernel, model, transport or numerical-policy change. Test review: pending jobs use NOT_READY until publication; provider double asserts decode opportunity between every prompt slice and alternating selection when both lanes remain pending. No production policy changes. Review 2026-12-06: production hashes unchanged; test-only additions assert retained pending ownership, shutdown rejection, stale HTTP ID isolation after refill, and original request profile at native creation. No provider callback after request retirement is permitted by the ABI."
+      },
+      "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+      "runner_sha256": "5cf8ae238f0bdae15f1508f826581b868e826f8465ae891b7d0a0d45c5c81a97",
+      "inputs": {
+        "Cohort.tla": "1f9bf3dc659951ff5489d5e5ce1633a2efb81b19587b7a1cb08bfd78d4cfe0eb",
+        "LaneRefill.tla": "c0a4915ff99ec9b05b0bc9ff4b55a42485c156313daca229ebb56f98ce98cf1d",
+        "LaneRetirement.tla": "795dba5c65c62199f258f6381141a83c867afbe09937504c029115df0935076e",
+        "PrefillSlices.tla": "a9661080685b3e6006ea8bc3c6ef2c7eb2f6111ce485028cb5ccec90feb87fe8",
+        "ProviderPrefill.tla": "3f33f2f4e9ee074189d78ac23a23ef1ce625f0804f4311ed20c820fa6e3830e1",
+        "RetireData.tla": "db5f7e123d1a1bbc63193d1e0a94df994b72001f3c0a76687bc313e6e753c597",
+        "ServingPrefill.tla": "4253b32faaf0121698030e702cf3d482a2ec0eb576a98981d019096c1d3654e7",
+        "serving-prefill-buggy-decode.cfg": "e70be650e57364e6d4390cfc865ddd15db4c1cb2111b39ccd1eb68452f14d957",
+        "serving-prefill-buggy-shutdown.cfg": "93776f7604b5d18d8d805c3c8a1a1a02f36f1a5cd648eb300f4429f2fb7dcfc0",
+        "serving-prefill-buggy-stale.cfg": "5adb22674c07f140a05c4f510cec73e683e9366c1c37fb2e558874f51d6da2b8",
+        "serving-prefill-buggy-turn.cfg": "20f79dcbaf3dff10e221ccb008712a800f664487cc7aa8e2334104ea5573d154",
+        "serving-prefill-drain-pending.cfg": "d192b82a92c620b09532fae5501bdcae5e60e1406392321b78c17678c399ca2a",
+        "serving-prefill-drain-recovery.cfg": "e797a1999745001aa0f48dd0615d62f0cc9c322f149c7febbf4983d08788ef39",
+        "serving-prefill-drain-reuse.cfg": "ba24a27116bfa1cd8a659ebec5440bf158b65aff13f24c241394fa6b2f0f8e1e",
+        "serving-prefill-source-map.json": "6611dbdea4360b0bdcc6a4446112cb32cfacbd7d9b5ddb08560b04386e83ade0",
+        "serving-prefill-witness.cfg": "5bdcfd6ee8a96d66cae9530d37229a67d33ed62075882a374c33d16c46a9ba86",
+        "serving-prefill.cfg": "25a631741d08dbf26b64b55a17e92a3a6368aa2b6b1cb78ceaa872e863234d9e"
+      },
+      "checks": [
+        {
+          "name": "serving-prefill",
+          "expected": "ok",
+          "distinct_states": 132858
+        },
+        {
+          "name": "serving-prefill-buggy-decode",
+          "expected": "DecodeOpportunity",
+          "distinct_states": 55
+        },
+        {
+          "name": "serving-prefill-buggy-turn",
+          "expected": "RoundRobin",
+          "distinct_states": 34
+        },
+        {
+          "name": "serving-prefill-witness",
+          "expected": "NoTwoPendingWitness",
+          "distinct_states": 136
+        },
+        {
+          "name": "serving-prefill-buggy-shutdown",
+          "expected": "NoAdmissionAfterDrain",
+          "distinct_states": 200
+        },
+        {
+          "name": "serving-prefill-buggy-stale",
+          "expected": "StaleRejected",
+          "distinct_states": 256
+        },
+        {
+          "name": "serving-prefill-drain-pending",
+          "expected": "NoDrainPendingWitness",
+          "distinct_states": 31
+        },
+        {
+          "name": "serving-prefill-drain-recovery",
+          "expected": "NoDrainRecoveryWitness",
+          "distinct_states": 756
+        },
+        {
+          "name": "serving-prefill-drain-reuse",
+          "expected": "NoDrainReuseWitness",
+          "distinct_states": 253
+        }
+      ]
+    },
+    "http_handoff": {
+      "passed": true,
+      "scope": "M4.6 bounded HTTP scheduler handoff refinement of ProviderRefill: two provider lanes, four input generations, FIFO admission, atomic close/publication, safe input reuse and owner retirement. No numerical, fairness, transport or arbitrary C/CUDA proof.",
+      "source_mapping": {
+        "scope": "M4.6 bounded HTTP scheduler handoff refinement of ProviderRefill: two provider lanes, four input generations, FIFO admission, atomic close/publication, safe input reuse and owner retirement. No numerical, fairness, transport or arbitrary C/CUDA proof.",
+        "files": {
+          "include/serving/ifn_serving.h": "01fdceaba192182b0a5324bd644b64cecfe465892e4d085adf07b3d8a1ea4c2b",
+          "src/serving/core.c": "95a05bc12add24a10713deb670e948de7a639cf840feebad18f599b6eed5da2e",
+          "src/serving/http/server.c": "4f2ef46ff0b0c498f748483ec0e6e6f20f3f22a85952d19cef7cf9dd9ccce030",
+          "test/serving_refill.c": "f7ff44a23a28c669024ceecf2f8c6a6a77954834722911e855fa5f9382623064",
+          "test/serving_refill_http.py": "f9247b22fee208d8dc1352335ceae635b907e33ec398bde232d04974e8ea7ba5",
+          "test/serving_batch_provider.h": "87f6181dd1d8a2bc58fa07eb10c7e95fdc3292ba0380b3cbdcd374e5574c207b"
+        },
+        "review": "Loop publishes DISPATCHED accounting before release CAS; worker owns acquired jobs only. Closed vacancies reject producers; posted jobs are claimed before cleanup. Released masks prevent visiting already freed HTTP input generations. This extends provider/native models; initial single-member compaction, shutdown/deadlines, retained failures and wire behavior are exercised by C/socket tests. The model abstracts queue as ordered job IDs and does not model C11 atomics or prove liveness. M4.6 review: refill is explicit/default-off and throughput-only. Existing fixed cohort member preparation/end paths are extracted unchanged; latency execution and cancellation gates retain behavior. New dynamic lane admission uses ID6 and separate atomic handoffs, covered by ServingRefill and C/socket regressions. Config/metrics gain additive refill fields; no model, numerical, provider, kernel or Keel source changes. Final M4.6 review: ticket generation must advance on refill; unused tickets reset on each new owner. Formatting uses pinned clang-format 18. Retained-close retry and initial member compaction are covered by regressions. Refill slot counters saturate; no lifecycle guard change. Explicit owner-close barrier regression preserves queued work despite zero active HTTP members; a fresh solo owner validates unused-ticket reset. Final contract review clarifies member versus owner retirement. Refill metrics use one valid Prometheus counter family with bounded slot labels; socket tests check its declaration. No lifecycle/numerical guard change. M4.9 review: optional ID7 scheduling adds worker-owned pending flags and one slice after a ready-decode opportunity, while existing FIFO handoffs, request cancellation gates, ring/budget reservations, native-before-public release and HTTP drain/stop rules stay unchanged. Metrics add only fixed slot counters. Existing models retain their original scope; ServingPrefill covers new slice policy and ServingRefill still covers handoffs. Test review: pending jobs use NOT_READY until publication; provider double asserts decode opportunity between every prompt slice and alternating selection when both lanes remain pending. No production policy changes. Review 2026-12-06: production hashes unchanged; test-only additions assert retained pending ownership, shutdown rejection, stale HTTP ID isolation after refill, and original request profile at native creation. No provider callback after request retirement is permitted by the ABI."
+      },
+      "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+      "runner_sha256": "3b80561d625c373f74a8cfadbbab9dbfe0ac543de4ed8de8b0d6b0362160c51a",
+      "inputs": {
+        "Cohort.tla": "1f9bf3dc659951ff5489d5e5ce1633a2efb81b19587b7a1cb08bfd78d4cfe0eb",
+        "LaneRefill.tla": "c0a4915ff99ec9b05b0bc9ff4b55a42485c156313daca229ebb56f98ce98cf1d",
+        "LaneRetirement.tla": "795dba5c65c62199f258f6381141a83c867afbe09937504c029115df0935076e",
+        "ProviderRefill.tla": "d885dabbf587e8a5b61957c674f13ef4a8ae96eae6d1ca87dd36612a0cb8c211",
+        "RetireData.tla": "db5f7e123d1a1bbc63193d1e0a94df994b72001f3c0a76687bc313e6e753c597",
+        "ServingRefill.tla": "20730c38be745ae7c07858c77781daab2c864e0b700be5fd73a19c7333270c02",
+        "serving-refill-buggy-drop.cfg": "f40809a252d98db0f7371f9006987d52a4d055884de29144c0116532c56ef2e1",
+        "serving-refill-buggy-visit.cfg": "6343fc4bb53eabba813039e454c69d40dd5a2cae54371455681856ee07807d03",
+        "serving-refill-close.cfg": "3456eddb3fa15956f46ed9b97222040685c2990938df53c71187c6850e8bb923",
+        "serving-refill-source-map.json": "7fb6cf2254f5f003c9cb10991db8ccd9190c1fb664ff294b64f07c346207b89e",
+        "serving-refill-witness.cfg": "0d49ecb636fd954db6850309c9f24d3e551cee3781ac7b858573666336ff1d38",
+        "serving-refill.cfg": "bdfcc8631a1503da9c7986ae7c59c10e4f439171d2eea5fafa22a8fdc5468a6e"
+      },
+      "checks": [
+        {
+          "name": "serving-refill",
+          "expected": "ok",
+          "distinct_states": 168796
+        },
+        {
+          "name": "serving-refill-buggy-drop",
+          "expected": "NoLostHandoff",
+          "distinct_states": 6081
+        },
+        {
+          "name": "serving-refill-buggy-visit",
+          "expected": "NoStaleInput",
+          "distinct_states": 133
+        },
+        {
+          "name": "serving-refill-witness",
+          "expected": "NoServingRefillWitness",
+          "distinct_states": 6081
+        },
+        {
+          "name": "serving-refill-close",
+          "expected": "NoServingCloseWitness",
+          "distinct_states": 40421
+        }
+      ]
+    },
+    "serving_retirement": {
+      "passed": true,
+      "lean_version": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+      "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+      "driver_sha256": "4926636391c213f74e557f8fe2efa74ef3bb16548f231dc37a6d48fdfc65b64d",
+      "runner_sha256": "3b80561d625c373f74a8cfadbbab9dbfe0ac543de4ed8de8b0d6b0362160c51a",
+      "source_mapping": {
+        "scope": "Serving retirement and slot reuse only; loop operations and callbacks serialized/non-reentrant.",
+        "files": {
+          "src/serving/core.c": "95a05bc12add24a10713deb670e948de7a639cf840feebad18f599b6eed5da2e",
+          "include/serving/ifn_serving.h": "01fdceaba192182b0a5324bd644b64cecfe465892e4d085adf07b3d8a1ea4c2b",
+          "docs/serving-lifecycle.md": "1e861d6641b3d38aada6b66d093d16eec68615d175594301f4092cb41d52aab6"
+        },
+        "review": "Notification wave: ack clear changed from seq_cst store to seq_cst exchange, acquiring prior coalesced publication. Retirement decisions, cleanup ownership and generation checks unchanged; complete retirement checks rerun. M3 review: latency policy preserves the existing singleton branches and guards. Throughput adds an explicit fixed two-member FIFO dispatch, independent rings and cancellation gates, and a shared retirement barrier. Envelope release still requires done, which follows batch close and all request closes. Existing models cover their prior per-request/latency scope; ServingCohort extends resource-retirement composition. Per-ring producer/consumer and per-request cancellation/seal roles remain unchanged. HTTP changes reject unsupported sampling and advertise the admitted profile; transport and numerical code are untouched. M4.3 review: latency execution and the loop release/lookup/SPSC/cancellation guards are unchanged. Throughput now closes/detaches each native member through the public lifecycle before done; every later worker loop masks a released entry before job access. The shared active/worker lease remains held until provider close, independently of live-job metrics. Existing per-request/latency proofs retain their scope; the updated ServingCohort refinement covers early completion, slot reuse and shared-owner exclusion. Documentation now distinguishes individual member retirement from the shared owner-close dispatch barrier; modeled base release/lookup guards are unchanged. Binding now rejects a truncated base/extension table before accessing its extension method/version fields; lifecycle/release guards are unchanged. M4.6 review: refill is explicit/default-off and throughput-only. Existing fixed cohort preparation/end are extracted without changing their policy; singleton execution and cancellation gates retain behavior. Atomic handoffs and generation-checked ID6 admission are covered by ServingRefill, C/socket tests and retained-close retry. Additive config/metrics retain original guard meanings; slot counters saturate. No model, numerical, provider, kernel or Keel source changes. Final contract review clarifies member versus owner retirement. Refill metrics use one valid Prometheus counter family with bounded slot labels; socket tests check its declaration. No lifecycle/numerical guard change. M4.9 review: optional ID7 scheduling adds worker-owned pending flags and one slice after a ready-decode opportunity, while existing FIFO handoffs, request cancellation gates, ring/budget reservations, native-before-public release and HTTP drain/stop rules stay unchanged. Metrics add only fixed slot counters. Existing models retain their original scope; ServingPrefill covers new slice policy and ServingRefill still covers handoffs."
+      },
+      "inputs": {
+        "serving-refill.cfg": "bdfcc8631a1503da9c7986ae7c59c10e4f439171d2eea5fafa22a8fdc5468a6e",
+        "lanes-buggy-ticket.cfg": "99a5e48883fc13536555d7c911ae40b563649267590d9c38df683528cf014a37",
+        "serving-prefill-stale.cfg": "5adb22674c07f140a05c4f510cec73e683e9366c1c37fb2e558874f51d6da2b8",
+        "serving-cohort-buggy-dispatch.cfg": "347c90e197e0350dea81ed986310b301deaca91e566a30bcd0e7cbc3e1b008a8",
+        "lanes-recovery.cfg": "5691a462fd49740aca6ceffd8b2b74a03b447382b1fbd304fae4bc5acb2a6585",
+        "lanes-independent.cfg": "943d96cc8865e93db1bfb2be0ab56277f311a9e55bf43476b9b3f08ad9de04fd",
+        "provider-refill-accepted-failure.cfg": "1d246ca0462a540661dc4015fb9ef7fd5c795e0e74d19cf2b9db35b18dc966e7",
+        "serving-prefill-shutdown.cfg": "93776f7604b5d18d8d805c3c8a1a1a02f36f1a5cd648eb300f4429f2fb7dcfc0",
+        "ProviderRefill.lean": "2c5a19469d8bf5ea743da77c1b5fa5bfafbbc8cb8153ca85eefc0e68f7aec654",
+        "refill-buggy-occupied.cfg": "177661f0aa7d3e135fd5d693f321f69514afb3c72999f54f0445e8e4baf29dd9",
+        "MC_Buggy_Early.cfg": "47ccd42bc8c5ec4afba66e11334b3bd340bcebe271a272e61249198392bca752",
+        "witness-reuse.cfg": "b611c380edcead90d057ce327226e32302cc6e3d326f8e40df885b9c59f1968f",
+        "serving-prefill-drain-recovery.cfg": "e797a1999745001aa0f48dd0615d62f0cc9c322f149c7febbf4983d08788ef39",
+        "cohort-witness.cfg": "4774815f65b21a8ca77330aa98d8f3c5334e40e908992e2420667d76ddcac4a3",
+        "LaneRefill.tla": "c0a4915ff99ec9b05b0bc9ff4b55a42485c156313daca229ebb56f98ce98cf1d",
+        "provider-refill-buggy-detach.cfg": "0e87bc99f2f3118da00bac2cb32cfce250cc34cb0f313809acec525c12cd9ad1",
+        "serving-refill-witness.cfg": "0d49ecb636fd954db6850309c9f24d3e551cee3781ac7b858573666336ff1d38",
+        "serving-prefill-buggy-turn.cfg": "20f79dcbaf3dff10e221ccb008712a800f664487cc7aa8e2334104ea5573d154",
+        "cohort-source-map.json": "1edba034c20553fce0f4eecb7fa116d19f0778698e682db99fb96355522717d1",
+        "prefill-slices-source-map.json": "a29e7c3c86c1e470caa663f7f6db5f48f78d31e7aadeb387da78c9b1e0e60ac4",
+        "ProviderPrefill.tla": "3f33f2f4e9ee074189d78ac23a23ef1ce625f0804f4311ed20c820fa6e3830e1",
+        "provider-witness.cfg": "6bb09650ee57da4b196ab2058bb1cf8fff57bd16d0dcc210cedd6fa63437fd7a",
+        "serving-refill-buggy-visit.cfg": "6343fc4bb53eabba813039e454c69d40dd5a2cae54371455681856ee07807d03",
+        "provider-prefill-buggy.cfg": "69626069c91ff6d6c68f47bfea5ffbd5858d2d8e9b9e81c2154dd34edbebaeec",
+        "serving-cohort.cfg": "eda6d0c8a4d7da518dae3cd753d988dbec7062f08a1d47f5a516e72b053730d2",
+        "ProviderRefillGuards.lean": "64d464a2221a9c0af00e77974bf1af729b754b99447b003122cea6c05c25ae2a",
+        "serving-refill-source-map.json": "7fb6cf2254f5f003c9cb10991db8ccd9190c1fb664ff294b64f07c346207b89e",
+        "provider-refill-recovery.cfg": "6f620a85caf99b528cf6105bc4994f3ebe3cca2e3b8901dfa93caef9594a0f28",
+        "prefill-slices.cfg": "cbfd86e5f41982ddb41f4ee599f557f4c5acd6754930d92e7b14f855faffb14b",
+        "Retirement.tla": "bfbf6eaa0b769ac06dd39e11d533b18de5625243a9a8b54befc7cf4760622385",
+        "LaneRetirement.tla": "795dba5c65c62199f258f6381141a83c867afbe09937504c029115df0935076e",
+        "serving-prefill-source-map.json": "6611dbdea4360b0bdcc6a4446112cb32cfacbd7d9b5ddb08560b04386e83ade0",
+        "ServingRefill.tla": "20730c38be745ae7c07858c77781daab2c864e0b700be5fd73a19c7333270c02",
+        "serving-refill-close.cfg": "3456eddb3fa15956f46ed9b97222040685c2990938df53c71187c6850e8bb923",
+        "lanes-buggy-release.cfg": "a4f42c933244b4231e3a5f3c55dad4a464c46b062b25435e510501f51b226e25",
+        "serving-prefill.cfg": "25a631741d08dbf26b64b55a17e92a3a6368aa2b6b1cb78ceaa872e863234d9e",
+        "provider-lanes-recovery.cfg": "c3c844effc489554a49f1f0fe7df9bf791dd7743cfd9cf93fd543e290cfe188e",
+        "cohort.cfg": "4698d87b556603ab6160c0f9f54514c62df26fd8b075bdbd2dfba3353f4dd297",
+        "Retirement.lean": "09279e55c21353cb91f467f6b884c07128a047dfb3c36cd1c80e1c6da356d8fd",
+        "refill.cfg": "680b26ed4b7679ec4dc1302111033c9c186919eb78e55c2faace7389d366cd5a",
+        "two.cfg": "db6fe93ed72ac90e3e79b1781932125942890b4aabdac3c10cea44cca0677e80",
+        "PrefillSlices.tla": "a9661080685b3e6006ea8bc3c6ef2c7eb2f6111ce485028cb5ccec90feb87fe8",
+        "provider-prefill.cfg": "6de7486fb7cf6ee2b8b295456ea529a9b4d6f9091f0390ee1b3c8c976b4be411",
+        "ServingCohort.tla": "55076e70cbc5102d8bcd0a2c6dd46b892465cd6b847d0be1cb0b5cdf10336ef3",
+        "provider-reject.cfg": "2eb033a2dde6a18ac575a20ee4870050c709a41758b557618589e779afbb0d1e",
+        "prefill-slices-buggy.cfg": "28fa99f627e408c3919ea7bcd48c10e88e5bd3da78b75546222ff155c8d941c9",
+        "refill-buggy-peer.cfg": "4ebe983adfa06007bacaa1f89cf43a1b00dce9661ed39ed14e87cf1511d6ff88",
+        "RetireData.tla": "db5f7e123d1a1bbc63193d1e0a94df994b72001f3c0a76687bc313e6e753c597",
+        "provider-prefill-witness.cfg": "1911305f9245d7ee66861f895a2c112df2b3197f0f45596a1984dbaf60f7a468",
+        "provider-lanes-buggy.cfg": "4d36a61379f83f861f5dddc72454d30cbe7c875755625749a6780e88c28197b8",
+        "provider-lanes-source-map.json": "171151cbf36fac70d1b8a7d98a3705a6e4b770f3165ef03c07e51aa85e1dd2a5",
+        "lanes.cfg": "6a910774e06583e6b40cf232570b4dab9c3affc1e15f6fbb332c9380cdc2a4d1",
+        "RetireData.lean": "b1bddebfbd17c8a042e6056a589071e172259134c57c6b6dd53495589026f1af",
+        "checks.json": "51764c03df35a837afefbd3726d317636a7d4297309d61031ad02e047fbe9e8a",
+        "witness-cleanup.cfg": "5d443b281869788a204e5f2c8d78a8c1eb6737ca5a975b73438a2a5949fe6ca6",
+        "serving-prefill-drain-reuse.cfg": "ba24a27116bfa1cd8a659ebec5440bf158b65aff13f24c241394fa6b2f0f8e1e",
+        "refill-witness.cfg": "923a5f2e2c0398cc59d61231f90068059debacf17707a14715e9616fbdeb95a5",
+        "serving-prefill-buggy-decode.cfg": "e70be650e57364e6d4390cfc865ddd15db4c1cb2111b39ccd1eb68452f14d957",
+        "refill-source-map.json": "356d539b11e2edd05c80b2e4757812f430518aad7815ac7f349b02492d25510c",
+        "provider-refill.cfg": "8935862e91ad3762bc910fa8b2b272ffad7deda7dd545ed0ad6f8eaaf85ce511",
+        "serving-refill-buggy-drop.cfg": "f40809a252d98db0f7371f9006987d52a4d055884de29144c0116532c56ef2e1",
+        "LaneGuards.lean": "6cc371910ba27fdc5b9fb3a529e7831c9b10184bb6ea8e14331b455ae92a415b",
+        "refill-buggy-boundary.cfg": "8b83f1e0dbd5d32f4fa9963e00528bbaabf85a7fa91f690c5343b9765c7ca502",
+        "provider-buggy-detach.cfg": "f7cb6e44a153d3b0090880692694eb0a59dc6c4075d51d9188c8577241f4fe74",
+        "serving-cohort-source-map.json": "adef7541d999652f2d68e4237ea44a0a3046540f0d00e988ad099ac013f40484",
+        "ServingPrefill.tla": "4f5becd959c72e5194fbcacead8fe8a830120f6cf35017abd93499bbba3c39df",
+        "provider-source-map.json": "9cd1e6d31b1ab4937ea417ee36467b92e919d2fe3fbb774cb2230b6254f0469f",
+        "one.cfg": "300bab5158362415934a029c5b3906a26c2675d67ddec5642ca70861c43f75d1",
+        "provider-lanes-abort.cfg": "9fdca4940d77a37bc2964eac695f20adabfe31cb1d5cfb04f5da5ebbe86e9be6",
+        "provider-lanes-independent.cfg": "fb3744f7e26a1eadc812f1e2cb85f1371a39ac198cdf87745adf9b9069215304",
+        "Cohort.tla": "1f9bf3dc659951ff5489d5e5ce1633a2efb81b19587b7a1cb08bfd78d4cfe0eb",
+        "serving-prefill-drain-pending.cfg": "d192b82a92c620b09532fae5501bdcae5e60e1406392321b78c17678c399ca2a",
+        "serving-cohort-buggy-reuse.cfg": "405e20864475cd3c8f75a49d0e0f7d8aac465f3da514a9f73dc2f7ce7633b72a",
+        "provider-prefill-source-map.json": "68a3797e33ffb3ff748111bf87bbdb29f8b50a84b68c5bd56104fa1932613cc6",
+        "provider-refill-buggy-ticket.cfg": "97d4776bcb1120fb5d81fa1d273f9317562e2c6312cf2c54f9bc1b900dcca2ad",
+        "lanes-source-map.json": "39d65d5f0e8b019e623a53638461ef05d713064484ead12d15174cc33582d068",
+        "provider-prefill-recovery.cfg": "195630c33bfa8124691c08aa11118720831cc88374d01dac1268a123fd2b2182",
+        "cohort-buggy.cfg": "1664e827a54ce8b58fc1c770e33eff2956b415c6cbb9bb1117e48f10c9aefab0",
+        "ProviderLanes.tla": "8dd5613549920447e9db862ddbd215cd035593b82481998abb1c5c21ca0a1311",
+        "prefill-slices-recovery.cfg": "3fd9d2a656b7d82dd65600c247d901b9fe72d27eca20d4a07c31f3b8d570a777",
+        "serving-prefill-witness.cfg": "5bdcfd6ee8a96d66cae9530d37229a67d33ed62075882a374c33d16c46a9ba86",
+        "serving-cohort-peer.cfg": "77007935d8228964fbcd6a571b690f90018894de6ab0d6d1ba178307c50880a1",
+        "MC_Buggy_Stale.cfg": "a77f825ca7d895805557040eef104220964bca4ab3ec055df8446634474c5600",
+        "prefill-slices-witness.cfg": "be839cc95c10cc740f73b95f331d63257e87b742468ecbeff6dc94157a399aee",
+        "provider-refill-witness.cfg": "50169aa9b2ae09081a927b4c3d6286c1164d06311a19a4a5e9f90e6b221f0b34",
+        "provider.cfg": "34434c380b12687e641aca41087615b11afcecc3d6554515d5f0c8b9adae8ff4",
+        "ProviderRefill.tla": "d885dabbf587e8a5b61957c674f13ef4a8ae96eae6d1ca87dd36612a0cb8c211",
+        "refill-recovery.cfg": "82ecd8214f2bacf576efe6d0dcfcdbde64c21ccd05c8b7ea9f9c0d41fd167534",
+        "source-map.json": "854227d20ee80ac1c4150b6804c023eac93641d1817878851f05ba536e42a3c2",
+        "serving-cohort-buggy.cfg": "211814646b750593f024ca70d2f473028a0a6256ff91fa6317a28a4770aa0f6c",
+        "serving-cohort-recovery.cfg": "e21d2a542cebfa841d948f605042db5481290179a7e6f1e99a7649aeb71764f5",
+        "provider-buggy-profile.cfg": "b12cfd251d418d9e678718a1da9a611f6e7a5f36cdfa977de7f8d2dd4b2627cd",
+        "ProviderCohort.tla": "519bb7ebf92371056ad252bcc7e034109bd98e290934a1ec0faf6e7b5b7640d5",
+        "provider-refill-source-map.json": "b6afde38c72db084d91b54709805665bac7fd120d6f8183c8ec83eeb9550eebe",
+        "lanes-reuse.cfg": "7895dd6150333dd1fc3e55a602e6f79e050b242f43d2a30a9379736ece1aab5e",
+        "provider-lanes.cfg": "42018299f2a470031bd875aa4c1f28bbcde903b9d44f8e7d6bf17e1b343141be",
+        "LaneRetirement.lean": "40d02d98dd05699b38f540adc82c78a5f6b173d1f4edab6cf06ff836c7a87dd7",
+        "serving-cohort-lease.cfg": "f02fcbd1df06eb29560f8fa0ec2b9cd524b633f5db8bccca3054cf4f6f416acb"
+      },
+      "checks": [
+        {
+          "name": "Lean",
+          "theorems": 6,
+          "axioms": []
+        },
+        {
+          "name": "Lean missing row",
+          "rejected": true
+        },
+        {
+          "name": "one",
+          "expected": "ok",
+          "seconds": 1.4317117081955075,
+          "distinct_states": 31
+        },
+        {
+          "name": "two",
+          "expected": "ok",
+          "seconds": 1.1972050834447145,
+          "distinct_states": 67
+        },
+        {
+          "name": "MC_Buggy_Early",
+          "expected": "CleanupBeforeRelease",
+          "seconds": 1.0577397495508194,
+          "distinct_states": 19
+        },
+        {
+          "name": "MC_Buggy_Stale",
+          "expected": "StaleIsolation",
+          "seconds": 1.097105291672051,
+          "distinct_states": 26
+        },
+        {
+          "name": "witness-reuse",
+          "expected": "NoReuseWitness",
+          "seconds": 1.1112657506018877,
+          "distinct_states": 16
+        },
+        {
+          "name": "witness-cleanup",
+          "expected": "NoFailureRetirementWitness",
+          "seconds": 0.8453367492184043,
+          "distinct_states": 32
+        }
+      ]
+    },
+    "provider_ticket": {
+      "passed": true,
+      "scope": "M4.5 provider refill over native LaneRefill: generation-scoped attachments, accepted failures, publication, native-before-public retirement and close. No numerical, HTTP, fairness or arbitrary C/CUDA proof.",
+      "source_mapping": {
+        "scope": "M4.5 provider refill over native LaneRefill: generation-scoped attachments, accepted failures, publication, native-before-public retirement and close. No numerical, HTTP, fairness or arbitrary C/CUDA proof.",
+        "files": {
+          "include/ifn_infer_batch.h": "77ae9e05aa0f71599a65105382c4cbb7897cd0e66e3bd0f2728af88ed3de02ef",
+          "src/infer/infer_batch.c": "25663f7add581fd8e8fbed01805f540e58a56990b6ea1f50a18ad4ffac87d1aa",
+          "src/infer/infer_internal.h": "2a5ee4af0f1a8c6b196f0f0a46d9f1083e23aca12c9e564663c4d206f6c9b686",
+          "src/infer/infer.c": "e88943d9a68b69c404e08a2659cd99447023ab695b163779e52a1d456d16bab8",
+          "src/infer/infer_request.c": "4ed734608a12bd165aa13e21677485b01d3bf2ca09ff9d02e5855f3927c90737",
+          "test/infer_batch.c": "227dfc2a836a2a2ca551338b09503eb3833a3d0ebf1fe7d9e5d21ac58255f39e",
+          "test/infer_batch_consumer.c": "0dd3039cead7cb996ca4ddec94c8650de21601f9bcc831a32525d728d6f6d1c9",
+          "test/infer_mock.c": "af20b2192dcbf193536072df69ffec99fc057649e349626611b7bf66e350e3cc",
+          "test/infer_batch_native.c": "db8e45f5797035a0281a8e3be11ce295b8c628c0b2fc6a303965697583bed78a"
+        },
+        "review": "Optional ID6 uses a separate explicit refill mode. Public identity advances before native admission; all later failures retain the request until physical close. Rejections precede attachment. Public retire checks attached/nonzero/matching generation then native retirement before clearing member/input/control borrows. Previously published results are skipped on peer/admission failure. ID5/ID6 modes cannot mix. C ticket matching is exported independently for Lean guard checks; native generation/arithmetic and cancellation/seal proofs retain their own scope. M4.5 review: the additive ID6 refill mode retains accepted requests before native work and uses generation tickets; ID5 fixed-mode guards and base request cancellation/seal remain unchanged. Shared member validation/start preserve original fixed behavior. ProviderRefill covers new dynamic attachment scope; installed/native consumers cover compatibility. CPU native double adds explicit refill/fault injection, never numerical evidence. The new ticket helper is gated out of the CPU-only amalgamation, where provider batch execution is absent; modular/CUDA guard semantics are unchanged. A dedicated ID6 terminal-retirement fault regression now verifies ticket/request retention through failed close and retry; modeled/runtime guards are unchanged. M4.8 review: additive deferred begin and bounded provider extension reuse existing ownership helpers; old mode guards reject ID7 mixing. Existing synchronous entry points and numerical kernels unchanged. Completion reporting is explicit after native synchronization. Original model scope retained; ProviderPrefill covers new entry points. Native consumer adds an opt-in ID7 schedule and partial-prompt cancel/reuse receipts; default ID5/6 qualification entry points remain available unchanged. Final consumer/documentation review: ID7 installed table extent is checked; opt-in native cases exercise partial cancellation and reuse, without changing historical ID5/6 schedules or the reviewed runtime. Final ID7 fault tests also verify accepted enqueue failure retains its ticket and both requests until close, pending-close cancellation results, and immutable completed results; no production implementation changes."
+      },
+      "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+      "runner_sha256": "3b80561d625c373f74a8cfadbbab9dbfe0ac543de4ed8de8b0d6b0362160c51a",
+      "inputs": {
+        "Cohort.tla": "1f9bf3dc659951ff5489d5e5ce1633a2efb81b19587b7a1cb08bfd78d4cfe0eb",
+        "LaneRefill.tla": "c0a4915ff99ec9b05b0bc9ff4b55a42485c156313daca229ebb56f98ce98cf1d",
+        "LaneRetirement.tla": "795dba5c65c62199f258f6381141a83c867afbe09937504c029115df0935076e",
+        "ProviderRefill.lean": "2c5a19469d8bf5ea743da77c1b5fa5bfafbbc8cb8153ca85eefc0e68f7aec654",
+        "ProviderRefill.tla": "d885dabbf587e8a5b61957c674f13ef4a8ae96eae6d1ca87dd36612a0cb8c211",
+        "ProviderRefillGuards.lean": "64d464a2221a9c0af00e77974bf1af729b754b99447b003122cea6c05c25ae2a",
+        "RetireData.tla": "db5f7e123d1a1bbc63193d1e0a94df994b72001f3c0a76687bc313e6e753c597",
+        "provider-refill-accepted-failure.cfg": "1d246ca0462a540661dc4015fb9ef7fd5c795e0e74d19cf2b9db35b18dc966e7",
+        "provider-refill-buggy-detach.cfg": "0e87bc99f2f3118da00bac2cb32cfce250cc34cb0f313809acec525c12cd9ad1",
+        "provider-refill-buggy-ticket.cfg": "97d4776bcb1120fb5d81fa1d273f9317562e2c6312cf2c54f9bc1b900dcca2ad",
+        "provider-refill-recovery.cfg": "6f620a85caf99b528cf6105bc4994f3ebe3cca2e3b8901dfa93caef9594a0f28",
+        "provider-refill-source-map.json": "b6afde38c72db084d91b54709805665bac7fd120d6f8183c8ec83eeb9550eebe",
+        "provider-refill-witness.cfg": "50169aa9b2ae09081a927b4c3d6286c1164d06311a19a4a5e9f90e6b221f0b34",
+        "provider-refill.cfg": "8935862e91ad3762bc910fa8b2b272ffad7deda7dd545ed0ad6f8eaaf85ce511"
+      },
+      "checks": [
+        {
+          "name": "provider-refill",
+          "expected": "ok",
+          "distinct_states": 24708
+        },
+        {
+          "name": "provider-refill-buggy-detach",
+          "expected": "NativeBorrowsRetained",
+          "distinct_states": 135
+        },
+        {
+          "name": "provider-refill-buggy-ticket",
+          "expected": "StalePublicRejected",
+          "distinct_states": 1151
+        },
+        {
+          "name": "provider-refill-witness",
+          "expected": "NoPublicRefillWitness",
+          "distinct_states": 497
+        },
+        {
+          "name": "provider-refill-accepted-failure",
+          "expected": "NoAcceptedFailureWitness",
+          "distinct_states": 319
+        },
+        {
+          "name": "provider-refill-recovery",
+          "expected": "NoProviderRefillRecoveryWitness",
+          "distinct_states": 4473
+        },
+        {
+          "name": "Lean provider ticket guard",
+          "theorems": 2,
+          "axioms": [],
+          "missing_row_rejected": true
+        }
+      ],
+      "lean_version": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)"
+    }
+  }
+}

@@ -12,13 +12,13 @@ The root [README](../README.md) remains the product/build entry point.
 | Review the next inference milestone | [Bounded batched-decode design and kernel audit](design/batched-decode.md), [numerical execution profiles](design/numerical-execution-profiles.md), [bounded prefill design](design/chunked-prefill-fairness.md), [prefill stall/cursor evidence](validation/prefill-fairness-2026-12-06.md), [bounded provider API](provider-batching.md#bounded-prompt-admission-optional-id7), [provider slice qualification](validation/provider-prefill-2026-12-06.md), [HTTP slice qualification](validation/http-prefill-2026-12-06.md), [mixed HTTP soak](cohort-soak.md), [native rehearsal and endurance status](validation/cohort-soak-2026-12-06.md) |
 | Understand architecture | [Project map](project-structure.md), [consistency design](design/architecture-and-numerical-consistency.md), [engineering guide](../AGENTS.md) |
 | Serve requests | [Serving contract](serving-contract.md), [lifecycle](serving-lifecycle.md), [transport](serving-transport.md), [tools](long-context-tools.md), [context](serving-context.md), [prefix reuse](http-prefix-cache.md), [throughput cohorts](fixed-cohort-serving.md), [HTTP lane refill](design/http-lane-refill.md) |
-| Qualify a release candidate | [Reproduction and acceptance](release-candidates.md) · [RTX single-stream candidate](validation/rtx-release-candidate-2026-12-02.md) |
+| Qualify a release candidate | [Mini candidate checklist](mini-release-checklist.md) · [Unreleased notes](release-notes-mini.md) · [Reproduction and acceptance](release-candidates.md) · [RTX single-stream candidate](validation/rtx-release-candidate-2026-12-02.md) |
 | Package and operate | [Releases](releases.md), [runtime package](runtime-package.md), [serving package](serving-package.md), [metrics/qualification](serving-qualification.md), [eight-hour endurance and recovery](serving-endurance.md) |
 | Qualify native execution | [Semantic acceptance](semantic-acceptance.md), [worker lifetime](worker-lifetime-qualification.md), [prefill cancellation](prefill-cancellation.md) |
 | Qualify serving and clients | [Mixed HTTP](mixed-http-qualification.md), [frozen-task HTTP](heldout-http-qualification.md), [Pi](pi-qualification.md), [Pi reliability](pi-reliability.md) |
 | Measure performance | [Profile benchmarks](serving-profile-benchmarks.md), [synchronized phases](phase-benchmarks.md), [precision trade-off](precision-tradeoff.md) |
 | Investigate numerics | [HF phase reference](phase-hf-reference.md), [precision controls](precision-controls.md), [head replay](head-cross-replay.md), [layer traces](layer-traces.md), [projection reference](projection-reference.md), [selective held-out/client qualification](selective-heldout.md), [quantization diagnosis](quantization-diagnosis.md), [targeted intervention](projection-intervention.md) |
-| Review protocol proofs | [Formal verification coverage](formal-verification.md) |
+| Review protocol proofs | [Formal verification coverage](formal-verification.md) · [Diagnostics logger](formal-logger.md) |
 | Run audits | [Audit index](audits/README.md), [maturity comparison](audits/maturity-comparison.md) |
 
 Current contracts and reproduction guides live directly under `docs/`. Proposed
@@ -87,3 +87,5 @@ retirement and qualification gates.
 [Incremental provider lifecycle](provider-incremental-lifecycle.md) documents the
 additive M4.2 begin/step/retire table, independent member ownership and close/abort
 behavior. HTTP integration and dynamic admission remain separate.
+
+Continuous batching: [lifecycle coverage and remaining limits](formal-continuous-lifecycle.md).

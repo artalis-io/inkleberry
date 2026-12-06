@@ -7,6 +7,9 @@
 **A C11 inference runtime and HTTP serving stack for Inkling-2-Mini.**
 
 Current release: [v0.1.0](https://github.com/artalis-io/inkleberry/releases/tag/v0.1.0).
+`main` additionally contains opt-in B=2 throughput serving and lane refill; these
+are the next Mini release candidate, not features of the v0.1.0 artifact.
+[Candidate status](docs/mini-release-checklist.md) · [Unreleased notes](docs/release-notes-mini.md).
 
 Embed a versioned C provider in your application, or run the optional
 OpenAI-compatible HTTP/SSE server. Inkleberry owns checkpoint loading,
@@ -200,7 +203,7 @@ covers live-peer admission, long outputs and recovery. Fixed membership remains 
 
 [Bounded native prefill](docs/validation/prefill-fairness-2026-12-06.md) is now
 qualified behind private entry points. Optional provider ID7 now exposes explicit
-bounded prompt slices and deferred admission. [Opt-in HTTP integration](docs/validation/http-prefill-2026-12-06.md)
+bounded prompt slices and deferred admission. [HTTP integration within opt-in throughput/refill](docs/validation/http-prefill-2026-12-06.md)
 reduces the measured 16K newcomer interruption from 1.553 s to 0.212 s, with about
 40 ms higher newcomer TTFT. It is enabled by default with throughput/refill;
 `INKLEBERRY_SERVE_PREFILL_SLICES=0` explicitly restores synchronous admission.
@@ -225,7 +228,20 @@ throughput. See [methods](docs/phase-benchmarks.md) and the
 [full measurements](docs/validation/sustained-phases-2026-12-01.md) for 32K inputs,
 fixed speculation, variability, quality results and exact source/model identities.
 
-### Persistent serving evidence
+### Current batching release status
+
+RTX receipts cover B=2 HTTP cohorts, independent completion, FIFO lane refill,
+bounded prompt slices, disconnects and recovery. Throughput uses the explicit
+`grouped-mma-v1` numerical profile; it does not silently replace legacy singleton
+arithmetic. Native wider-cohort and speculative results are not HTTP support claims.
+
+The new mixed-cohort eight-hour run **stopped early on dropped observation records**
+([diagnosis and regression](docs/validation/observation-contention-2026-12-06.md)). It pins
+`6acfff2c70c1a2d53f134019ee7bd11b66d25362`, before the subsequent request-capability
+and completion-ID fixes. Final candidate identity, artifact checks and a measured
+capacity envelope remain release gates. See the [evidence matrix](docs/release-readiness.md).
+
+### Historical singleton persistent serving evidence
 
 A pinned RTX HTTP/cache qualification completed **8 h 00 min 07 s**, with 34,940
 ordinary validated checks, 8,735 intentional cancellations and zero unexpected
@@ -243,8 +259,8 @@ regressions and real-device qualification.
 
 | Evidence | Coverage |
 | --- | --- |
-| TLA+ / TLC | 16 source-pinned protocol scopes; 200 configurations: 87 positive, 54 deliberate faults and 59 reachability witnesses. |
-| Lean | 105 theorems covering independent policy and coverage propositions over actual C observations. |
+| Original closeout: TLA+ / TLC | 16 source-pinned protocol scopes; 200 configurations: 87 positive, 54 deliberate faults and 59 reachability witnesses. |
+| Original closeout: Lean | 105 theorems covering independent policy and coverage propositions over actual C observations. |
 | C regressions and fault injection | Real entry points, ownership/error paths and compiled mutations checked against named failure oracles. |
 | Required Linux CI | GCC, Clang, ASan/UBSan with fuzzing, TSan, lint and lifecycle TLC/Lean checks. |
 
@@ -257,6 +273,10 @@ They do not constitute a whole-program C/compiler proof or verify CUDA arithmeti
 and model quality. Changes to an owning boundary require reviewing its model/source
 mapping and regressions. Further formal work starts from a concrete risk or changed
 contract, rather than adding models indefinitely.
+
+The [diagnostics logger](docs/formal-logger.md) has a separate follow-up protocol
+for modular counters, wake hints and write/discard shutdown dispositions. It does
+not inherit the serving output-ring proof or establish durable log persistence.
 
 See [verification coverage](docs/formal-verification.md),
 [the closeout](docs/formal-closeout.md) and
@@ -321,7 +341,7 @@ applicable [third-party notices](THIRD_PARTY.md); dependency provenance is recor
 in [UPSTREAM.json](UPSTREAM.json). Model weights and tokenizer assets are external
 and remain subject to their own licenses.
 
-## Optional native provider batching
+## Batching contracts
 
 The additive [provider batch extension](docs/provider-batching.md) exposes a
 fixed B=2 cohort with independent requests, streams and cancellation, explicit

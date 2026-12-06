@@ -218,7 +218,7 @@ def cohort_proofs(args):
             raise ValueError('Review cohort source/model mapping: '+file)
     output=Path(args.output).resolve();output.mkdir(parents=True,exist_ok=False)
     if args.serving_prefill:
-        cases=[('serving-prefill',None),('serving-prefill-buggy-decode','DecodeOpportunity'),('serving-prefill-buggy-turn','RoundRobin'),('serving-prefill-witness','NoTwoPendingWitness')]
+        cases=[('serving-prefill',None),('serving-prefill-buggy-decode','DecodeOpportunity'),('serving-prefill-buggy-turn','RoundRobin'),('serving-prefill-witness','NoTwoPendingWitness'),('serving-prefill-buggy-shutdown','NoAdmissionAfterDrain'),('serving-prefill-buggy-stale','StaleRejected'),('serving-prefill-drain-pending','NoDrainPendingWitness'),('serving-prefill-drain-recovery','NoDrainRecoveryWitness'),('serving-prefill-drain-reuse','NoDrainReuseWitness')]
     elif args.provider_prefill:
         cases=[('provider-prefill',None),('provider-prefill-buggy','PendingUnpublished'),('provider-prefill-witness','NoTwoPendingWitness'),('provider-prefill-recovery','NoProviderSliceRecoveryWitness')]
     elif args.prefill_slices:

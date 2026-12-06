@@ -438,6 +438,46 @@ static int ifn_infer_local_invalid_inputs(void) {
     return 0;
 }
 
+/* CPU-ready fixtures represent either configured verification state. Actual
+ * hash/mapped-byte verification remains covered by the manifest/load tests. */
+static int ifn_infer_local_required_verification(const char *fixture) {
+    ifn_infer_model *m = NULL;
+    ifn_infer_session *s = NULL;
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_ready_model(&m, fixture) == IFN_OK);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->session_create(m, &ifn_infer_local_sc, &s, NULL) ==
+                          IFN_OK);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->session_prepare(s, NULL) == IFN_OK);
+    const uint64_t requirements[] = {0,
+                                     IFN_INFER_CAP_RAW_TOKEN_IO,
+                                     IFN_INFER_CAP_ARTIFACT_VERIFY,
+                                     IFN_INFER_CAP_ARTIFACT_VERIFY | IFN_INFER_CAP_RAW_TOKEN_IO,
+                                     IFN_INFER_CAP_ARTIFACT_VERIFY | IFN_INFER_CAP_SPECULATION,
+                                     IFN_INFER_CAP_ARTIFACT_VERIFY | (UINT64_C(1) << 63)};
+    for (unsigned verified = 0; verified < 2; verified++) {
+        m->verify_artifacts = verified != 0;
+        ifn_infer_session_info_v1 info;
+        IFN_INFER_INIT(info);
+        IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->session_info(s, &info, NULL) == IFN_OK);
+        IFN_INFER_LOCAL_CHECK(!!(info.enabled_features & IFN_INFER_CAP_ARTIFACT_VERIFY) ==
+                              (verified != 0));
+        for (size_t i = 0; i < sizeof requirements / sizeof *requirements; i++) {
+            ifn_infer_request_config_v1 config = ifn_infer_local_rc;
+            config.required_features = requirements[i];
+            ifn_infer_request *request = (void *)1;
+            ifn_status rc = ifn_infer_local_api->request_create(s, &ifn_infer_local_input, &config,
+                                                                &request, NULL);
+            bool supported = i < 2 || (verified && i < 4);
+            ifn_status expected = supported ? IFN_OK : IFN_UNSUPPORTED;
+            IFN_INFER_LOCAL_CHECK(rc == expected);
+            IFN_INFER_LOCAL_CHECK(supported ? request != NULL : request == NULL);
+            IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_close(&request, NULL) == IFN_OK);
+        }
+    }
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->session_close(&s, NULL) == IFN_OK);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->model_close(&m, NULL) == IFN_OK);
+    return 0;
+}
+
 static int ifn_infer_local_context_budget(const char *fixture) {
     ifn_infer_model *m = NULL;
     ifn_infer_session *s = NULL;
@@ -766,6 +806,7 @@ int main(int argc, char **argv) {
     ifn_infer_local_input.tokens = ifn_infer_local_prompt;
     ifn_infer_local_input.token_count = 2;
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_profiles() == 0);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_required_verification(argc > 1 ? argv[1] : NULL) == 0);
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_diagnostics() == 0);
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_invalid_inputs() == 0);
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_partial_progress() == 0);

@@ -20,8 +20,8 @@ struct ifn_serve_log {
     pthread_mutex_t gate;
     pthread_cond_t changed;
     atomic_bool exited;
-    bool stop;
-    unsigned read, count;
+    atomic_bool stop;
+    atomic_uint read, written;
     int fd;
     ifn_http_observation records[IFN_SERVE_LOG_RECORDS];
 };
@@ -84,16 +84,29 @@ static void *ifn_serve_log_writer(void *context) {
     pthread_sigmask(SIG_BLOCK, &mask, NULL);
     for (;;) {
         pthread_mutex_lock(&log->gate);
-        while (!log->count && !log->stop)
-            pthread_cond_wait(&log->changed, &log->gate);
-        if (!log->count && log->stop) {
-            pthread_mutex_unlock(&log->gate);
-            break;
+        while (atomic_load_explicit(&log->read, memory_order_relaxed) ==
+                   atomic_load_explicit(&log->written, memory_order_acquire) &&
+               !atomic_load(&log->stop)) {
+            /* The producer never takes this wait-only mutex. A signal between
+             * the predicate and wait may be lost, so periodically recheck the
+             * durable queue state rather than relying on notification delivery. */
+            struct timespec until;
+            clock_gettime(CLOCK_REALTIME, &until);
+            until.tv_nsec += 10000000;
+            if (until.tv_nsec >= 1000000000) {
+                until.tv_sec++;
+                until.tv_nsec -= 1000000000;
+            }
+            pthread_cond_timedwait(&log->changed, &log->gate, &until);
         }
-        ifn_http_observation record = log->records[log->read];
-        log->read = (log->read + 1) % IFN_SERVE_LOG_RECORDS;
-        log->count--;
+        unsigned read = atomic_load_explicit(&log->read, memory_order_relaxed);
+        bool empty = read == atomic_load_explicit(&log->written, memory_order_acquire);
         pthread_mutex_unlock(&log->gate);
+        if (empty && atomic_load(&log->stop))
+            break;
+        ifn_http_observation record = log->records[read % IFN_SERVE_LOG_RECORDS];
+        /* Release the slot only after its bounded record has been copied. */
+        atomic_store_explicit(&log->read, read + 1, memory_order_release);
         char line[2048];
         size_t n = ifn_serve_log_format(&record, line, sizeof line), at = 0;
         while (at < n) {
@@ -119,6 +132,9 @@ ifn_serve_log *ifn_serve_log_start(int fd) {
         return NULL;
     log->fd = fd;
     atomic_init(&log->exited, false);
+    atomic_init(&log->stop, false);
+    atomic_init(&log->read, 0);
+    atomic_init(&log->written, 0);
     if (pthread_mutex_init(&log->gate, NULL)) {
         free(log);
         return NULL;
@@ -139,16 +155,18 @@ ifn_serve_log *ifn_serve_log_start(int fd) {
 
 int ifn_serve_log_observe(void *context, const ifn_http_observation *record) {
     ifn_serve_log *log = context;
-    if (!log || !record || pthread_mutex_trylock(&log->gate))
+    if (!log || !record || atomic_load(&log->stop))
         return 1;
-    int dropped = log->stop || log->count == IFN_SERVE_LOG_RECORDS;
-    if (!dropped) {
-        log->records[(log->read + log->count) % IFN_SERVE_LOG_RECORDS] = *record;
-        log->count++;
-        pthread_cond_signal(&log->changed);
-    }
-    pthread_mutex_unlock(&log->gate);
-    return dropped;
+    /* One serialized HTTP loop publishes; the diagnostics writer consumes.
+     * Writer scheduling/locking is never a reason to reject available capacity. */
+    unsigned written = atomic_load_explicit(&log->written, memory_order_relaxed);
+    unsigned read = atomic_load_explicit(&log->read, memory_order_acquire);
+    if ((unsigned)(written - read) == IFN_SERVE_LOG_RECORDS)
+        return 1;
+    log->records[written % IFN_SERVE_LOG_RECORDS] = *record;
+    atomic_store_explicit(&log->written, written + 1, memory_order_release);
+    pthread_cond_signal(&log->changed);
+    return 0;
 }
 
 int ifn_serve_log_stop(ifn_serve_log **pointer) {
@@ -156,7 +174,7 @@ int ifn_serve_log_stop(ifn_serve_log **pointer) {
         return 1;
     ifn_serve_log *log = *pointer;
     pthread_mutex_lock(&log->gate);
-    log->stop = true;
+    atomic_store(&log->stop, true);
     pthread_cond_signal(&log->changed);
     pthread_mutex_unlock(&log->gate);
     for (unsigned i = 0; i < 10 && !atomic_load(&log->exited); i++) {

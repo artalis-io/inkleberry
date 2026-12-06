@@ -1,0 +1,229 @@
+{
+  "date": "2026-12-06",
+  "passed": true,
+  "scope": "Separate diagnostics SPSC logger protocol, not durable delivery or CUDA correctness",
+  "base_fix": "095765723c7ebcaf6ed8b259d739747fe525d58d",
+  "tools": {
+    "lean": "Lean (version 4.19.0, x86_64-unknown-linux-gnu, commit 6caaee842e94, Release)",
+    "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+  },
+  "driver_sha256": "c3f3a7e07c195bb8957535c3b5bd133292fe8819f54d7ce5b14cc71f8f3914e0",
+  "runner_sha256": "f6e74c3217bede09d2bb864b4b918cf5507bc5789f4f64228d7399a8796db682",
+  "source_mapping": {
+    "scope": "Separate diagnostics SPSC publication, modular counters, wake hints and best-effort write/shutdown dispositions. Not durable persistence or a C11/compiler proof.",
+    "files": {
+      "apps/serve/serve_log.c": "bf17f1954081aa7890e4330b46f2319674792a08f4e086bc5399dc9ef60bd4e9",
+      "apps/serve/serve_log.h": "eab3e8d1b47be465da3e2f492d7f64ff4a2392327e876a8871ad1ba475024d40",
+      "docs/design/request-observability.md": "c2a0c8f670cce503b2afb47594c2c5509277d0f9ac09301f22379c49a78038f0"
+    },
+    "review": "One serialized loop producer and one writer. C write success means descriptor acceptance only. Natural writer exit means queue drained, even if writes failed. A joined cancellation may leave a copied in-flight record and queued records; the pre-free observer classifies these as shutdown discard, not as writes or persisted logs. Join failure retains ownership. Release/acquire edges are explicitly observed and mutated; no model, CUDA or Keel source changes."
+  },
+  "inputs": {
+    "Logger.lean": "793bea46906ade617fa07874025b1c729fe33860d7204f9de1a332f6c1b538db",
+    "bug-reclaim.cfg": "7bf9c51630672e0bca8c993d99700d341a85697a3adf83b26022c4963081e984",
+    "returning-four.cfg": "ec9a057bc5e5c4f5fe8be54932fcc7b9d2184b8d0a2a99425e2addf263246fad",
+    "bug-full.cfg": "e83d0751b290b6ebcfaf20e98922289a45b16dd635ee9329baab448e5124ce1f",
+    "witness-flush-discard.cfg": "cb6f44a764943eb85f8dae13b073ca97cea200c66989957d04a363039da616d1",
+    "Logger.tla": "4354dafa506b97cb8ca0cc402df8ba2b89a71103e9b49167bd0c7b35281fcf0d",
+    "retain-unresponsive.cfg": "fc48b6b7e21d95abc7dbb12e68bc3128d7f2028fb77b2ce31a1451a62012e546",
+    "healthy-flush.cfg": "967df223c7017d3fa7f816ee33e811582566751a4ff9103c1037069ba0c5fb94",
+    "witness-cancel.cfg": "b66961de71d1218aa6ddea89d244d5d7549ba6f93de9da9436c84d45e283c507",
+    "witness-coalesced.cfg": "0cb1b8e2125cde37b8adc81bca36921e6044bbb8abf89c706b7dde995872c3f0",
+    "LoggerData.lean": "efe5b8f23d95dee1d04ce9a2e5b76d807f9256f006c0c45e7f3af64a01658986",
+    "bug-wrap.cfg": "3c1423e4abb6d2684d4c5cc4b89cfb8c5a5a1da7e6e56518d4031e854f35389b",
+    "bug-destroy.cfg": "db9063c4cabca384df61566d9a6335d3e0e9dbc30fadb2e4956b1463f0049468",
+    "returning-two.cfg": "396dd1e145d62589dab9e5d25aed01409627671209eb629c2f74839a136b62f6",
+    "witness-partial-error.cfg": "73cea8e763d69ef7a6415a0abecca3e4d15a9eed8f46f53f81d6f42f19f53616",
+    "witness-lost-wake.cfg": "52ffcdbb75deb91ed173fa109c20db36dc3a294f291490495353780e6a3a1c29",
+    "witness-wrap.cfg": "598e2e7613545dbc80c85d443eb576dcae3bcbaf1a498cf32b24edaba1ef5352",
+    "checks.json": "03c70e4c8abe0b714e7300dd2adb0a96a454c6bc041ed9f6072353a1d27df9b2",
+    "source-map.json": "1671ceaae379b1f73046745f85391255932c6ab2e6f8e844d4e8ee6da682f8ad",
+    "bug-publish.cfg": "117038ec1bdd1c7ef555040998154194fae15a41fb78b7265917821efb339d30",
+    "witness-retain.cfg": "9f5f914581b09682fe7819ec5d405982601d29e310967e5fc2cb613b24f4d5d4",
+    "bug-drop.cfg": "84a0e32b3126284b83aa26685e906b419927012e95c02bb82e348d49827ffccd",
+    "cancel-stalled.cfg": "f22d4d18adacf58f593189fda905834ce4424300a091544ffec22eb3ef946e28",
+    "bug-wake.cfg": "78e07fb7f1660f05dac73ab892a25775986493f91d86a87082b196807b3a5e9c"
+  },
+  "lean": [
+    {
+      "name": "Lean",
+      "theorems": 11,
+      "dependencies": [
+        "does not depend on any axioms",
+        "does not depend on any axioms",
+        "does not depend on any axioms",
+        "does not depend on any axioms",
+        "does not depend on any axioms",
+        "does not depend on any axioms",
+        "depends on axioms: [propext, Quot.sound]",
+        "depends on axioms: [propext]",
+        "depends on axioms: [propext, Quot.sound]",
+        "depends on axioms: [propext]",
+        "depends on axioms: [propext]"
+      ]
+    },
+    {
+      "name": "Lean missing row",
+      "rejected": true
+    }
+  ],
+  "tlc": [
+    {
+      "name": "returning-two",
+      "expected": "ok",
+      "seconds": 0.7766733729513362,
+      "distinct_states": 1652
+    },
+    {
+      "name": "healthy-flush",
+      "expected": "ok",
+      "seconds": 0.6783293799962848,
+      "distinct_states": 406
+    },
+    {
+      "name": "returning-four",
+      "expected": "ok",
+      "seconds": 0.7405586011009291,
+      "distinct_states": 1369
+    },
+    {
+      "name": "cancel-stalled",
+      "expected": "ok",
+      "seconds": 0.6482261590426788,
+      "distinct_states": 142
+    },
+    {
+      "name": "retain-unresponsive",
+      "expected": "ok",
+      "seconds": 0.6528306909603998,
+      "distinct_states": 126
+    },
+    {
+      "name": "bug-publish",
+      "expected": "Published",
+      "seconds": 0.6298674930585548,
+      "distinct_states": 5
+    },
+    {
+      "name": "bug-reclaim",
+      "expected": "NoPrematureReuse",
+      "seconds": 0.6390701469499618,
+      "distinct_states": 83
+    },
+    {
+      "name": "bug-full",
+      "expected": "CapacityBound",
+      "seconds": 0.606738451984711,
+      "distinct_states": 89
+    },
+    {
+      "name": "bug-wrap",
+      "expected": "CapacityBound",
+      "seconds": 0.6003246670588851,
+      "distinct_states": 83
+    },
+    {
+      "name": "bug-drop",
+      "expected": "NoFalseDrop",
+      "seconds": 0.6369245500536636,
+      "distinct_states": 3
+    },
+    {
+      "name": "bug-wake",
+      "expected": "Progress",
+      "seconds": 0.8098510799463838,
+      "distinct_states": 1462
+    },
+    {
+      "name": "bug-destroy",
+      "expected": "DestroySafe",
+      "seconds": 0.6337571929907426,
+      "distinct_states": 87
+    },
+    {
+      "name": "witness-wrap",
+      "expected": "SeenWrap",
+      "seconds": 0.6107794729759917,
+      "distinct_states": 8
+    },
+    {
+      "name": "witness-coalesced",
+      "expected": "SeenCoalesced",
+      "seconds": 0.6191530410433188,
+      "distinct_states": 80
+    },
+    {
+      "name": "witness-lost-wake",
+      "expected": "SeenLostWake",
+      "seconds": 0.6039434539852664,
+      "distinct_states": 25
+    },
+    {
+      "name": "witness-flush-discard",
+      "expected": "SeenFlushDiscard",
+      "seconds": 0.630272061098367,
+      "distinct_states": 339
+    },
+    {
+      "name": "witness-partial-error",
+      "expected": "SeenPartialFailure",
+      "seconds": 0.6036988309351727,
+      "distinct_states": 50
+    },
+    {
+      "name": "witness-cancel",
+      "expected": "SeenCanceled",
+      "seconds": 0.6217217739904299,
+      "distinct_states": 117
+    },
+    {
+      "name": "witness-retain",
+      "expected": "SeenRetained",
+      "seconds": 0.6153696230612695,
+      "distinct_states": 91
+    }
+  ],
+  "tlc_counts": {
+    "positive": 5,
+    "negative": 7,
+    "witness": 7,
+    "distinct_states_summed": 6217
+  },
+  "c_correspondence": {
+    "export_rows": 650,
+    "compiled_mutants": 8,
+    "original_implementation_control": true,
+    "schedules": [
+      "lost signals with timed recheck",
+      "EINTR and one-byte writes",
+      "partial write then EIO",
+      "invalid formatter label",
+      "zero-byte write",
+      "failed join retains ownership before retry",
+      "cancel stalled write with one dequeued and 64 queued records"
+    ]
+  },
+  "raw_evidence": "core:/data/scratch/ifn-formal-logger-20261206/proofs-final-2",
+  "limits": [
+    "Bounded protocol model, not full C11/compiler verification",
+    "Single serialized producer; quiescent stop",
+    "Returning/cancellation-responsive writer assumptions for progress",
+    "No wall-clock timeout or durable persistence guarantee",
+    "Pre-free discard is logical accounting, not an external delivery receipt"
+  ],
+  "fresh_endurance": "MANDATORY; not run by this follow-up",
+  "correspondence_sources": {
+    "test/formal_logger.c": "4806cc89add26fee9449ba3a04bdc79568770fdc17f7cecf9db38e06179e4979",
+    "test/formal_logger.py": "b60282daefb8e18711d8d08f3da4c4aba8833b1a3aedd1f453d788e85a33a9eb"
+  },
+  "executed_validation": {
+    "linux_amd64_normal_c": "passed",
+    "linux_clang18_asan_ubsan_c": "passed",
+    "linux_clang18_tsan_c": "passed",
+    "macos_arm64_host_install_contracts": "passed",
+    "clang_format_18_lint": "passed",
+    "audit_generated_amalgamation_checks": "passed",
+    "extracted_packages": "passed: release-check and reference-free-check",
+    "fresh_gpu_endurance": "not run; remains mandatory"
+  }
+}

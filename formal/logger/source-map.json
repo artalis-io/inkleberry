@@ -1,0 +1,9 @@
+{
+  "scope": "Separate diagnostics SPSC publication, modular counters, wake hints and best-effort write/shutdown dispositions. Not durable persistence or a C11/compiler proof.",
+  "files": {
+    "apps/serve/serve_log.c": "bf17f1954081aa7890e4330b46f2319674792a08f4e086bc5399dc9ef60bd4e9",
+    "apps/serve/serve_log.h": "eab3e8d1b47be465da3e2f492d7f64ff4a2392327e876a8871ad1ba475024d40",
+    "docs/design/request-observability.md": "c2a0c8f670cce503b2afb47594c2c5509277d0f9ac09301f22379c49a78038f0"
+  },
+  "review": "One serialized loop producer and one writer. C write success means descriptor acceptance only. Natural writer exit means queue drained, even if writes failed. A joined cancellation may leave a copied in-flight record and queued records; the pre-free observer classifies these as shutdown discard, not as writes or persisted logs. Join failure retains ownership. Release/acquire edges are explicitly observed and mutated; no model, CUDA or Keel source changes."
+}

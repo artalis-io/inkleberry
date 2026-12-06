@@ -2,6 +2,23 @@
 #include "serving_batch_provider.h"
 static bool ifn_serving_refill_sliced;
 
+/* The request owns its numerical profile; joining/refilling a cohort must not
+ * replace its extension with a scheduler-selected arithmetic profile. */
+static ifn_status ifn_serving_refill_profile_create(ifn_infer_session *session,
+                                                    const ifn_infer_input_v1 *input,
+                                                    const ifn_infer_request_config_v1 *config,
+                                                    ifn_infer_request **out,
+                                                    ifn_infer_error_v1 *error) {
+    assert(config->extensions.count == 1);
+    const ifn_infer_extension_v1 *extension = config->extensions.data;
+    assert(extension->id == IFN_INFER_EXT_BATCH_REQUEST);
+    const ifn_infer_batch_request_v1 *profile = extension->payload;
+    assert(profile->execution_profile.bytes == sizeof(IFN_INFER_BATCH_PROFILE_MMA_V1) - 1);
+    assert(!memcmp(profile->execution_profile.data, IFN_INFER_BATCH_PROFILE_MMA_V1,
+                   profile->execution_profile.bytes));
+    return ifn_serving_batch_request_create(session, input, config, out, error);
+}
+
 static ifn_serving_id ifn_serving_refill_submit(ifn_serving_test *t, const char *name) {
     ifn_serving_envelope e = ifn_serving_test_envelope(t, name);
     ((ifn_serving_test_owner *)e.owner)->request.extensions =
@@ -17,6 +34,7 @@ static void ifn_serving_refill_reuse(unsigned lane, unsigned mode) {
     ifn_serving_test t;
     ifn_serving_test_init(&t);
     ifn_serving_batch_setup();
+    ifn_serving_batch_provider.request_create = ifn_serving_refill_profile_create;
     ifn_serving_config c = ifn_serving_test_config(&t);
     c.policy = IFN_SERVING_THROUGHPUT;
     c.refill = 1;
@@ -37,6 +55,15 @@ static void ifn_serving_refill_reuse(unsigned lane, unsigned mode) {
     assert(ifn_serving_retire(t.server, ids[lane]) == IFN_SERVING_OK);
     ifn_serving_id next = ifn_serving_refill_submit(&t, "next");
     assert(next.slot == ids[lane].slot && next.generation != ids[lane].generation);
+    /* Old loop-side cancellation/notification IDs cannot reach the new native
+     * request even while the old peer keeps the GPU owner alive. */
+    unsigned cancels = atomic_load(&t.cancels);
+    ifn_serving_result stale;
+    assert(ifn_serving_result_get(t.server, ids[lane], &stale) == IFN_SERVING_STALE);
+    assert(ifn_serving_cancel(t.server, ids[lane], IFN_SERVING_REASON_CANCEL, NULL, NULL) ==
+           IFN_SERVING_STALE);
+    assert(ifn_serving_retire(t.server, ids[lane]) == IFN_SERVING_STALE);
+    assert(atomic_load(&t.cancels) == cancels);
     ifn_serving_test_dispatch(&t, next);
     assert(atomic_load(&t.creates) == 2);
     ifn_serving_test_release(&t, IFN_TEST_BATCH_CONTINUE);
@@ -96,6 +123,7 @@ static void ifn_serving_refill_negotiation(void) {
         ifn_serving_test t;
         ifn_serving_test_init(&t);
         ifn_serving_batch_setup();
+        ifn_serving_batch_provider.request_create = ifn_serving_refill_profile_create;
         ifn_serving_config c = ifn_serving_test_config(&t);
         c.policy = IFN_SERVING_THROUGHPUT;
         c.refill = 1;
@@ -129,6 +157,7 @@ static void ifn_serving_refill_initial(unsigned cancelled) {
     ifn_serving_test t;
     ifn_serving_test_init(&t);
     ifn_serving_batch_setup();
+    ifn_serving_batch_provider.request_create = ifn_serving_refill_profile_create;
     ifn_serving_config c = ifn_serving_test_config(&t);
     c.policy = IFN_SERVING_THROUGHPUT;
     c.refill = 1;
@@ -159,6 +188,7 @@ static void ifn_serving_refill_owner_close(void) {
     ifn_serving_test t;
     ifn_serving_test_init(&t);
     ifn_serving_batch_setup();
+    ifn_serving_batch_provider.request_create = ifn_serving_refill_profile_create;
     ifn_serving_config c = ifn_serving_test_config(&t);
     c.policy = IFN_SERVING_THROUGHPUT;
     c.refill = 1;
@@ -203,6 +233,7 @@ static void ifn_serving_prefill_negotiation(void) {
         ifn_serving_test t;
         ifn_serving_test_init(&t);
         ifn_serving_batch_setup();
+        ifn_serving_batch_provider.request_create = ifn_serving_refill_profile_create;
         ifn_serving_config c = ifn_serving_test_config(&t);
         c.policy = IFN_SERVING_THROUGHPUT;
         c.refill = c.prefill_slices = 1;
@@ -235,6 +266,7 @@ static void ifn_serving_prefill_pending(unsigned mode) {
     ifn_serving_test t;
     ifn_serving_test_init(&t);
     ifn_serving_batch_setup();
+    ifn_serving_batch_provider.request_create = ifn_serving_refill_profile_create;
     ifn_serving_config c = ifn_serving_test_config(&t);
     c.policy = IFN_SERVING_THROUGHPUT;
     c.prefill_slices = 1;
@@ -258,8 +290,27 @@ static void ifn_serving_prefill_pending(unsigned mode) {
     if (!mode)
         assert(ifn_serving_cancel(t.server, a, IFN_SERVING_REASON_CANCEL, NULL, NULL) ==
                IFN_SERVING_OK);
-    if (mode == 1)
+    if (!mode) {
+        /* Logical cancellation and caller retirement do not free an in-flight
+         * prompt's owner or make its HTTP slot available. */
+        assert(ifn_serving_retire(t.server, a) == IFN_SERVING_OK);
+        assert(t.owners == 2);
+        assert(ifn_serving_result_get(t.server, a, &pending) == IFN_SERVING_NOT_READY);
+        ifn_serving_id queued = ifn_serving_refill_submit(&t, "queued");
+        assert(queued.slot != a.slot && queued.slot != b.slot);
+        assert(ifn_serving_cancel(t.server, queued, IFN_SERVING_REASON_CANCEL, NULL, NULL) ==
+               IFN_SERVING_OK);
+        assert(ifn_serving_retire(t.server, queued) == IFN_SERVING_OK && t.owners == 2);
+    }
+    if (mode == 1) {
         ifn_serving_shutdown(t.server);
+        ifn_serving_envelope rejected = ifn_serving_test_envelope(&t, "after-shutdown");
+        ifn_serving_id id;
+        assert(ifn_serving_submit(t.server, &rejected, &id) == IFN_SERVING_NOT_READY);
+        rejected.release(rejected.owner,
+                         rejected.owner); /* unsuccessful submit retains caller ownership */
+        assert(t.owners == 2 && atomic_load(&t.creates) == 2);
+    }
     if (mode == 2)
         ifn_serving_batch_prefill_fail = 1;
     ifn_serving_test_release(&t, IFN_TEST_PREFILL);

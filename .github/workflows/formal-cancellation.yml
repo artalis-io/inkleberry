@@ -54,6 +54,7 @@ jobs:
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-handles" make formal-handles-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-preparation" make formal-preparation-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-ring" make formal-ring-check
+          IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-logger" make formal-logger-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-budget" make formal-budget-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-stream" make formal-stream-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-extents" make formal-extents-check
