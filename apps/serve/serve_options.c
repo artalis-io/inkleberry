@@ -144,7 +144,7 @@ int ifn_serve_options_policy(ifn_serve_options *o) {
     const char *slices = getenv("INKLEBERRY_SERVE_PREFILL_SLICES");
     if (slices && strcmp(slices, "0") && strcmp(slices, "1"))
         return ifn_serve_option_error("INKLEBERRY_SERVE_PREFILL_SLICES");
-    o->prefill_slices = slices && !strcmp(slices, "1");
+    o->prefill_slices = slices ? !strcmp(slices, "1") : o->refill;
     if (o->prefill_slices && !o->refill)
         return ifn_serve_option_error("prefill slices require refill");
     if (o->refill && !o->throughput)

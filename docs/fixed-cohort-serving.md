@@ -112,12 +112,15 @@ text and checks tool-result continuation. The
 [RTX evidence](validation/fixed-cohort-http-2026-12-05.md) records executed cases and
 a separate strict JSON baseline failure. Earlier M1/M2 results do not qualify HTTP.
 
-## Optional bounded prompt slices
+## Bounded prompt slices with refill
 
-With throughput and refill already enabled, set
-`INKLEBERRY_SERVE_PREFILL_SLICES=1` before startup to require provider ID7. Missing
-or incomplete ID7 fails readiness; it never silently changes numerical profile or
-uses synchronous admission. The default remains off.
+When throughput and refill are enabled, bounded prompt slices are enabled by
+default and require provider ID7. Missing or incomplete ID7 fails readiness; there
+is no silent fallback. Set `INKLEBERRY_SERVE_PREFILL_SLICES=0` before startup to
+explicitly select synchronous ID6 admission for compatibility or debugging.
+Explicit `=1` remains supported. Default latency/singleton serving and fixed
+cohorts without refill are unchanged. Direct lifecycle-library callers still
+select `ifn_serving_config.prefill_slices` explicitly.
 
 The GPU worker advances ready decode before at most one existing bounded prompt
 slice per boundary, alternating pending lanes. Queue selection remains FIFO on

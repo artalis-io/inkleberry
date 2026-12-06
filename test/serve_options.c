@@ -11,6 +11,7 @@ int main(int argc, char **argv) {
         return 2;
     if (ifn_serve_notify("READY=1"))
         return 3;
-    printf("valid %u %u %u\n", options.port, options.retained, options.shutdown_ms);
+    printf("valid %u %u %u %u %u %u\n", options.port, options.retained, options.shutdown_ms,
+           options.throughput, options.refill, options.prefill_slices);
     return 0;
 }

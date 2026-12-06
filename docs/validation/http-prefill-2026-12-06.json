@@ -429,14 +429,15 @@
     "final explicit 0/1 option tests passed under ASan/UBSan and TSan",
     "modular/amalgamated fuzz smoke, 3000 runs per target passed",
     "lint/reference-free/audit/extracted release archives passed",
-    "six pending-boundary/calibration/interval unit tests passed"
+    "six pending-boundary/calibration/interval unit tests passed",
+    "Resolved server defaults/explicit overrides: six policy/refill/slice combinations asserted; configuration suites pass Linux ASan/UBSan and TSan (10 tests each)."
   ],
   "excluded_attempts": [
     "control-before-rejected-zero: startup rejected explicit option 0; fixed and regression-tested",
     "control-before-missing-hashes: invocation missing required artifact-hash environment; corrected"
   ],
   "limitations": [
-    "Opt-in only; default remains unchanged.",
+    "Throughput/refill remains opt-in; slices default on with refill, with explicit =0 override. Default singleton is unchanged.",
     "Small newcomer TTFT increases about 8ms; 16K about 40ms. Not a blanket Pareto/throughput promotion.",
     "No new GB10/Ampere or released legacy-profile benchmark.",
     "No extended soak with this new HTTP mode in this milestone."
@@ -454,5 +455,6 @@
   "model_sha256": {
     "tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
     "model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1"
-  }
+  },
+  "default_selection": "Application default follows refill; explicit 0/1 override. No executor/worker change after measured explicit-mode trials."
 }

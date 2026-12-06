@@ -47,6 +47,19 @@ class Service(unittest.TestCase):
         self.assertEqual(self.check(INKLEBERRY_SERVE_PREFIX_CACHE='1',INKLEBERRY_SERVE_HOST_BUDGET_MIB='2048').returncode,0)
         self.assertNotEqual(self.check(INKLEBERRY_SERVE_PREFIX_CACHE='1',INKLEBERRY_SERVE_HOST_BUDGET_MIB='1048577').returncode,0)
 
+    def test_prefill_default_follows_refill_with_explicit_override(self):
+        cases=[({},(0,0,0)),
+               (dict(INKLEBERRY_SERVE_POLICY='throughput'),(1,0,0)),
+               (dict(INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_REFILL='1'),(1,1,1)),
+               (dict(INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_REFILL='1',INKLEBERRY_SERVE_PREFILL_SLICES='1'),(1,1,1)),
+               (dict(INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_REFILL='1',INKLEBERRY_SERVE_PREFILL_SLICES='0'),(1,1,0)),
+               (dict(INKLEBERRY_SERVE_PREFILL_SLICES='0'),(0,0,0))]
+        for env,expected in cases:
+            with self.subTest(env=env):
+                result=self.check(**env)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(tuple(map(int,result.stdout.split()[-3:])),expected)
+
     def test_throughput_policy_is_explicit_and_compatible(self):
         self.assertEqual(self.check(INKLEBERRY_SERVE_POLICY='throughput').returncode,0)
         self.assertEqual(self.check(INKLEBERRY_SERVE_POLICY='latency').returncode,0)

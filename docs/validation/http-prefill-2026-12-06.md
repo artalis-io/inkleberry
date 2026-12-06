@@ -32,8 +32,12 @@ Newcomer TTFT trades off against peer fairness:
 | 8,192 | 764.31 | 786.17 | 765.99 |
 | 16,384 | 1,550.58 | 1,590.19 | 1,551.17 |
 
-This is an opt-in fairness improvement, not a blanket latency/throughput promotion.
-Small newcomer TTFT rises about 8 ms; 16K rises about 40 ms. The default stays off.
+This is a fairness improvement within opt-in throughput/refill, not a blanket
+latency/throughput promotion. Small newcomer TTFT rises about 8 ms; 16K rises about
+40 ms. Slices now default on when refill is enabled, with explicit `=0` override;
+the default latency/singleton mode stays unchanged. Timing runs selected both
+modes explicitly, so the subsequent default-selection change does not alter the
+measured execution paths.
 The solo MMA anchor median duration was 11.9091 / 11.9092 / 11.9076 seconds;
 its median steady visible frame interval was 4.5370 / 4.5364 / 4.5370 ms.
 The released legacy singleton/speculative profile was not separately benchmarked;
@@ -70,6 +74,8 @@ The existing +256 MiB RSS / +64 MiB VRAM gates were retained after every trial.
 
 ## Executed implementation checks
 
+- Six resolved server policy/refill/slice combinations cover defaults and explicit
+  overrides; configuration suites pass Linux ASan/UBSan and TSan (10 tests each).
 - Host `check`, installed C/C++ and install contracts; real socket suites in both
   synchronous and sliced modes, including disconnects and independent responses.
 - Barrier-controlled pending cancellation, shutdown, admission/close failures,

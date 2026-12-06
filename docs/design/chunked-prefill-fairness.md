@@ -125,3 +125,11 @@ CUDA streams, adaptive batching, chunk-size tuning, HTTP speculation or transpor
 changes are introduced. Slice counters use fixed slot labels. The existing
 ServingRefill model retains handoff ownership scope; ServingPrefill refines the
 provider pending-lane model with decode-opportunity and round-robin policy.
+
+
+Default selection: the application enables sliced prefill whenever throughput
+refill is enabled and PREFILL_SLICES is absent. Explicit 0 selects synchronous
+ID6; explicit 1 selects ID7. Singleton/latency and fixed cohorts without refill
+remain unchanged. The lifecycle library's explicit boolean configuration and the
+worker/provider contracts do not change. Configuration regressions assert all six
+resolved policy/refill/slice combinations, rather than only parser exit status.
