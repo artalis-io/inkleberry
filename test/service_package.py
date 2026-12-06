@@ -53,6 +53,9 @@ class Service(unittest.TestCase):
         self.assertEqual(self.check(INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_REFILL='1').returncode,0)
         self.assertEqual(self.check(INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_REFILL='1',INKLEBERRY_SERVE_PREFILL_SLICES='1').returncode,0)
         self.assertNotEqual(self.check(INKLEBERRY_SERVE_PREFILL_SLICES='1').returncode,0)
+        self.assertEqual(self.check(INKLEBERRY_SERVE_PREFILL_SLICES='0').returncode,0)
+        for value in ('2','yes',''):
+            self.assertNotEqual(self.check(INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_REFILL='1',INKLEBERRY_SERVE_PREFILL_SLICES=value).returncode,0)
         for value in ('1','2','yes'):
             self.assertNotEqual(self.check(INKLEBERRY_SERVE_REFILL=value).returncode,0)
         for values in [dict(INKLEBERRY_SERVE_POLICY='auto'),dict(INKLEBERRY_SERVE_COHORT_WAIT_MS='101'),
