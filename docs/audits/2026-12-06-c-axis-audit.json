@@ -1,0 +1,102 @@
+{
+  "audited_source_revision": "ecae39fe3876546bacfd248cbda90fb56ad9e346",
+  "date": "2026-12-06",
+  "runtime_changes": false,
+  "review": "self-review using local c-audit and existing Keel axis-audit method, applied only to Inkleberry",
+  "host": "macOS ARM64",
+  "static_analysis": {
+    "tool": "Clang 18 analyzer",
+    "translation_units": 36,
+    "compile_errors": 0,
+    "candidate_warnings": 6,
+    "confirmed_from_analyzer": 0,
+    "inventory_sha256": "05b714460422cfeac688faf55f88296addcabfb931c0448e3fb2c812627eccb8"
+  },
+  "findings": [
+    {
+      "id": "C1206-1",
+      "severity": "medium",
+      "location": "src/infer/infer_request.c:31",
+      "observed": "AUDIT artifact_verification_enabled=0 required_request_status=0",
+      "repro_source_sha256": "5de417c8d87470c974114cf45dd56171c1611bbc281172c06f8ccc40d294e4ed"
+    },
+    {
+      "id": "C1206-2",
+      "severity": "low",
+      "location": "src/serving/http/server.c:920",
+      "observed": [
+        {
+          "namespace": "audit-A",
+          "status": 200,
+          "completion_id": "chatcmpl-1",
+          "request_id": "req-audit-A-1"
+        },
+        {
+          "namespace": "audit-B",
+          "status": 200,
+          "completion_id": "chatcmpl-1",
+          "request_id": "req-audit-B-1"
+        }
+      ]
+    }
+  ],
+  "fuzz_smokes": [
+    {
+      "target": "infer",
+      "exit": 0,
+      "max_runs": 5000,
+      "max_seconds": 15,
+      "max_len": 4096,
+      "sanitizer": "UBSan + libFuzzer; no ASan",
+      "completed_runs": 5000,
+      "log_sha256": "f086a22cb05927ac51d83d425b2d937a6d7e8050f6b319f3c408210d3ec7f37b"
+    },
+    {
+      "target": "stream",
+      "exit": 0,
+      "max_runs": 5000,
+      "max_seconds": 15,
+      "max_len": 4096,
+      "sanitizer": "UBSan + libFuzzer; no ASan",
+      "completed_runs": 5000,
+      "log_sha256": "0ee5a497ba3c6e5beccb24b5c0a310c4067fbbc6d8c6bdea8b2d9a3f3223fa6c"
+    },
+    {
+      "target": "safetensors",
+      "exit": 0,
+      "max_runs": 5000,
+      "max_seconds": 15,
+      "max_len": 4096,
+      "sanitizer": "UBSan + libFuzzer; no ASan",
+      "completed_runs": 5000,
+      "log_sha256": "875deed29c66853c1e2608597cbf0dcf3a5c9065e52a14b3b7ff5544a6ac4795"
+    },
+    {
+      "target": "tokenizer",
+      "exit": 0,
+      "max_runs": 5000,
+      "max_seconds": 15,
+      "max_len": 4096,
+      "sanitizer": "UBSan + libFuzzer; no ASan",
+      "completed_runs": 5000,
+      "log_sha256": "d6b145c2c9acafb22f702865fbd622474b051f1ac963cb5570baa0334888c391"
+    }
+  ],
+  "executed_passed": [
+    "make audit-check",
+    "make lint CLANG_FORMAT=/opt/homebrew/opt/llvm@18/bin/clang-format",
+    "make -j4 check install-check install-contract-check",
+    "canonical Clang analyzer translation units",
+    "UBSan no-recover serving refill C suite",
+    "public ABI required-feature reproduction",
+    "two-namespace HTTP completion-ID reproduction",
+    "make reference-free-check release-check"
+  ],
+  "not_executed": [
+    "new GPU inference or performance/numerical qualification",
+    "pollcomp or native completion backend execution",
+    "fresh Linux/Windows builds",
+    "ASan/TSan reruns"
+  ],
+  "external_evidence_directory": "/Users/mark/artalis.io/data/ifn-c-axis-audit-20261206"
+}
