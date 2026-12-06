@@ -44,5 +44,18 @@ class RefillHttp(fixed.BatchHttp):
                 self.assertEqual(m['ifn_serving_refill_enabled'], 1)
 
 
+class PrefillHttp(RefillHttp):
+    def setUp(self):
+        self.start(IFN_HTTP_TEST_BATCH='1', IFN_HTTP_TEST_REFILL='1', IFN_HTTP_TEST_PREFILL_SLICES='1')
+
+    def test_prefill_mode_and_counters(self):
+        m = self.metrics()
+        self.assertEqual(m['ifn_serving_prefill_slices_enabled'], 1)
+        status, _, body = self.request(fixed.chat('ALPHA', stream=True))
+        self.assertEqual(status, 200)
+        self.assertEqual(body.count(b'data: [DONE]'), 1)
+        m = self.idle_metrics(1)
+        self.assertGreaterEqual(m['ifn_serving_prefill_slices_total{slot="0"}'], 3)
+
 if __name__ == '__main__':
     unittest.main()

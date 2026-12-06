@@ -141,6 +141,12 @@ int ifn_serve_options_policy(ifn_serve_options *o) {
         return -1;
     if (ifn_serve_option_number("INKLEBERRY_SERVE_REFILL", &o->refill, 1))
         return -1;
+    const char *slices = getenv("INKLEBERRY_SERVE_PREFILL_SLICES");
+    if (slices && strcmp(slices, "0") && strcmp(slices, "1"))
+        return ifn_serve_option_error("INKLEBERRY_SERVE_PREFILL_SLICES");
+    o->prefill_slices = slices ? !strcmp(slices, "1") : o->refill;
+    if (o->prefill_slices && !o->refill)
+        return ifn_serve_option_error("prefill slices require refill");
     if (o->refill && !o->throughput)
         return ifn_serve_option_error("refill requires throughput policy");
     if (o->throughput && (strcmp(o->profile, "ar") || o->prefix_cache))
@@ -149,11 +155,13 @@ int ifn_serve_options_policy(ifn_serve_options *o) {
 }
 
 int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
-    static const char *const names[] = {
-        "CONTEXT_TOKENS",  "TOOLS",    "MODEL",          "PROFILE",       "PORT",
-        "CONNECTIONS",     "RETAINED", "QUEUED",         "PER_PRINCIPAL", "QUEUE_MS",
-        "DEADLINE_MS",     "STALL_MS", "SHUTDOWN_MS",    "BUILD_ID",      "PREFIX_CACHE",
-        "HOST_BUDGET_MIB", "POLICY",   "COHORT_WAIT_MS", "REFILL",        NULL};
+    static const char *const names[] = {"CONTEXT_TOKENS",  "TOOLS",          "MODEL",
+                                        "PROFILE",         "PORT",           "CONNECTIONS",
+                                        "RETAINED",        "QUEUED",         "PER_PRINCIPAL",
+                                        "QUEUE_MS",        "DEADLINE_MS",    "STALL_MS",
+                                        "SHUTDOWN_MS",     "BUILD_ID",       "PREFIX_CACHE",
+                                        "HOST_BUDGET_MIB", "POLICY",         "COHORT_WAIT_MS",
+                                        "REFILL",          "PREFILL_SLICES", NULL};
     const char prefix[] = "INKLEBERRY_SERVE_";
     for (char **entry = environ; *entry; entry++) {
         if (strncmp(*entry, prefix, sizeof prefix - 1))

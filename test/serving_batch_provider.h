@@ -7,11 +7,13 @@
 struct ifn_infer_batch {
     ifn_infer_batch_member_v1 members[2];
     unsigned count;
-    bool started;
+    bool started, sliced, pending[2];
+    unsigned slices[2];
     uint64_t generation[2];
 };
 
 static ifn_infer_batch *ifn_serving_batch_owned;
+static unsigned ifn_serving_batch_last_prefill, ifn_serving_batch_last_operation;
 static unsigned ifn_serving_batch_close_fail, ifn_serving_batch_prepare_fail;
 static unsigned ifn_serving_batch_events[2], ifn_serving_batch_runs;
 static ifn_infer_extension_v1 ifn_serving_batch_extension;
@@ -109,7 +111,8 @@ static ifn_status ifn_serving_batch_run(ifn_infer_batch *b, ifn_infer_error_v1 *
 enum {
     IFN_TEST_BATCH_CONTINUE = 128,
     IFN_TEST_BATCH_CLOSE = 256,
-    IFN_TEST_BATCH_AFTER_REFILL = 512
+    IFN_TEST_BATCH_AFTER_REFILL = 512,
+    IFN_TEST_PREFILL = 1024
 };
 
 static unsigned ifn_serving_batch_retire_fail;
@@ -121,7 +124,7 @@ static void ifn_serving_batch_advance(ifn_infer_batch *b) {
     for (unsigned i = 0; i < b->count; i++) {
         ifn_infer_batch_member_v1 *member = &b->members[i];
         ifn_infer_request *r = member->request;
-        if (!r || atomic_load(&r->sealed))
+        if (!r || b->pending[i] || atomic_load(&r->sealed))
             continue;
         unsigned limit = ifn_serving_batch_http ? r->batch_events : ifn_serving_batch_events[i];
         if (!atomic_load(&r->cancelled) && r->result.generated_tokens < limit) {
@@ -160,17 +163,28 @@ static ifn_status ifn_serving_batch_begin(ifn_infer_batch *b, ifn_infer_error_v1
         IFN_INFER_INIT(b->members[i].request->result);
         b->members[i].request->result.input_tokens = 12;
     }
-    ifn_serving_batch_advance(b);
+    if (b->sliced) {
+        for (unsigned i = 0; i < b->count; i++)
+            b->pending[i] = true;
+    } else
+        ifn_serving_batch_advance(b);
     assert(atomic_fetch_sub(&t->active, 1) == 1);
     return IFN_OK;
 }
 
 static ifn_status ifn_serving_batch_step(ifn_infer_batch *b, ifn_infer_error_v1 *error) {
+    if (b->sliced)
+        ifn_serving_batch_last_operation = 2;
     (void)error;
     ifn_serving_test *t = ifn_serving_test_current;
     assert(b->started && atomic_fetch_add(&t->active, 1) == 0);
-    ifn_serving_test_pause(t, IFN_TEST_BATCH_CONTINUE);
-    if (ifn_serving_batch_admissions)
+    bool terminal = false;
+    for (unsigned i = 0; i < b->count; i++)
+        terminal |= !b->members[i].request ||
+                    (b->members[i].request && atomic_load(&b->members[i].request->sealed));
+    if (!b->sliced || terminal || ifn_serving_batch_admissions)
+        ifn_serving_test_pause(t, IFN_TEST_BATCH_CONTINUE);
+    if (ifn_serving_batch_admissions && (!b->sliced || terminal))
         ifn_serving_test_pause(t, IFN_TEST_BATCH_AFTER_REFILL);
     ifn_serving_batch_advance(b);
     assert(atomic_fetch_sub(&t->active, 1) == 1);
@@ -285,6 +299,11 @@ static ifn_status ifn_serving_batch_refill_admit(ifn_infer_batch *b, uint32_t sl
             e->status = IFN_GPU_ERROR;
         return IFN_GPU_ERROR;
     }
+    if (b->sliced) {
+        b->pending[slot] = true;
+        b->slices[slot] = 0;
+        return IFN_OK;
+    }
     /* Do not advance the peer during synchronous first-token admission. */
     ifn_infer_batch_member_v1 peer = b->members[1 - slot];
     memset(&b->members[1 - slot], 0, sizeof peer);
@@ -302,6 +321,58 @@ static const ifn_infer_batch_refill_api_v1 ifn_serving_batch_refill = {
     ifn_serving_batch_refill_admit,
     ifn_serving_batch_refill_retire};
 
+static bool ifn_serving_batch_no_prefill;
+static unsigned ifn_serving_batch_prefill_fail;
+
+static ifn_status ifn_serving_batch_prefill_begin(ifn_infer_batch *b,
+                                                  ifn_infer_batch_ticket_v1 *tickets,
+                                                  uint32_t capacity, ifn_infer_error_v1 *e) {
+    b->sliced = true;
+    ifn_serving_batch_last_prefill = 1;
+    ifn_serving_batch_last_operation = 2;
+    return ifn_serving_batch_refill_begin(b, tickets, capacity, e);
+}
+
+static ifn_status ifn_serving_batch_prefill(ifn_infer_batch *b, ifn_infer_batch_ticket_v1 ticket,
+                                            uint32_t *done, ifn_infer_error_v1 *e) {
+    (void)e;
+    unsigned lane = ticket.slot;
+    assert(lane < 2 && ticket.generation == b->generation[lane] && b->pending[lane]);
+    *done = 0;
+    assert(ifn_serving_batch_last_operation == 2); /* ready-decode opportunity */
+    if (b->pending[0] && b->pending[1])
+        assert(lane == 1 - ifn_serving_batch_last_prefill);
+    ifn_serving_batch_last_prefill = ifn_serving_batch_last_operation = lane;
+    ifn_serving_test *t = ifn_serving_test_current;
+    assert(atomic_fetch_add(&t->active, 1) == 0);
+    ifn_serving_test_pause(t, IFN_TEST_PREFILL);
+    if (ifn_serving_batch_prefill_fail) {
+        assert(atomic_fetch_sub(&t->active, 1) == 1);
+        return IFN_GPU_ERROR;
+    }
+    b->slices[lane]++;
+    if (b->slices[lane] == 3 || atomic_load(&b->members[lane].request->cancelled)) {
+        b->pending[lane] = false;
+        ifn_infer_batch_member_v1 peer = b->members[1 - lane];
+        memset(&b->members[1 - lane], 0, sizeof peer);
+        ifn_serving_batch_advance(b);
+        b->members[1 - lane] = peer;
+        *done = 1;
+    }
+    assert(atomic_fetch_sub(&t->active, 1) == 1);
+    return IFN_OK;
+}
+
+static const ifn_infer_batch_prefill_api_v1 ifn_serving_batch_prefill_api = {
+    sizeof(ifn_infer_batch_prefill_api_v1),
+    1,
+    {0, 0},
+    ifn_serving_batch_prefill_begin,
+    ifn_serving_batch_step,
+    ifn_serving_batch_refill_admit,
+    ifn_serving_batch_prefill,
+    ifn_serving_batch_refill_retire};
+
 static ifn_status ifn_serving_batch_query(uint64_t id, uint32_t version, const void **out,
                                           ifn_infer_error_v1 *e) {
     (void)e;
@@ -312,6 +383,8 @@ static ifn_status ifn_serving_batch_query(uint64_t id, uint32_t version, const v
         *out = &ifn_serving_batch_lifecycle;
     if (version <= 1 && id == IFN_INFER_EXT_BATCH_REFILL_API && !ifn_serving_batch_no_refill)
         *out = &ifn_serving_batch_refill;
+    if (version <= 1 && id == IFN_INFER_EXT_BATCH_PREFILL_API && !ifn_serving_batch_no_prefill)
+        *out = &ifn_serving_batch_prefill_api;
     return *out ? IFN_OK : IFN_UNSUPPORTED;
 }
 
@@ -338,6 +411,8 @@ static void ifn_serving_batch_setup(void) {
     ifn_serving_batch_retire_fail = 0;
     ifn_serving_batch_admit_fail = ifn_serving_batch_admissions = 0;
     ifn_serving_batch_no_refill = false;
+    ifn_serving_batch_no_prefill = false;
+    ifn_serving_batch_prefill_fail = 0;
     ifn_serving_batch_close_fail = ifn_serving_batch_prepare_fail = ifn_serving_batch_runs = 0;
     ifn_serving_batch_events[0] = ifn_serving_batch_events[1] = 3;
     assert(!ifn_serving_batch_owned);

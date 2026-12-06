@@ -74,6 +74,9 @@ typedef struct {
     /* Opt-in throughput refill through optional provider ID6. Sequential prefill
      * pauses peers; queue selection remains on the serialized caller loop. */
     uint32_t refill;
+    /* Opt-in ID7 bounded prefill; requires refill. Ready decode precedes one
+     * round-robin prompt slice per boundary. No numerical-policy fallback. */
+    uint32_t prefill_slices;
 } ifn_serving_config;
 
 typedef struct {
@@ -125,7 +128,8 @@ typedef struct {
     uint64_t input_tokens, generated_tokens, decode_tokens, decode_ns;
     ifn_serving_histogram queue_wait, first_output, run;
     uint64_t prefix_reused_tokens, prefix_reuse_requests;
-    uint32_t prefix_cache_enabled, refill_enabled;
+    uint32_t prefix_cache_enabled, refill_enabled, prefill_slices_enabled;
+    uint64_t prefill_slices[2];
     uint64_t refill_admissions[2]; /* successful ID6 admissions, fixed-cardinality slots */
 } ifn_serving_metrics;
 

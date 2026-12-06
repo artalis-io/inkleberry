@@ -111,3 +111,26 @@ adds strict sustained-output checks; `--tools` pairs tool-call streams with ordi
 text and checks tool-result continuation. The
 [RTX evidence](validation/fixed-cohort-http-2026-12-05.md) records executed cases and
 a separate strict JSON baseline failure. Earlier M1/M2 results do not qualify HTTP.
+
+## Bounded prompt slices with refill
+
+When throughput and refill are enabled, bounded prompt slices are enabled by
+default and require provider ID7. Missing or incomplete ID7 fails readiness; there
+is no silent fallback. Set `INKLEBERRY_SERVE_PREFILL_SLICES=0` before startup to
+explicitly select synchronous ID6 admission for compatibility or debugging.
+Explicit `=1` remains supported. Default latency/singleton serving and fixed
+cohorts without refill are unchanged. Direct lifecycle-library callers still
+select `ifn_serving_config.prefill_slices` explicitly.
+
+The GPU worker advances ready decode before at most one existing bounded prompt
+slice per boundary, alternating pending lanes. Queue selection remains FIFO on
+the caller loop. Prompt slices are at most 2048 tokens, not a wall-clock guarantee.
+Cancellation and request deadlines still apply to pending prompts; slow readers
+retain independent bounded output rings and cannot retain a released HTTP input.
+Shutdown drains or cancels pending requests before releasing the shared owner.
+
+`ifn_serving_prefill_slices_enabled` reports the selected mode and
+`ifn_serving_prefill_slices_total{slot="0"|"1"}` counts completed slice calls,
+including a cancellation observation. These are operation counts, not prompt-token
+counts or per-user labels. The existing synchronous refill mode remains available
+for controlled comparison. No kernels, provider arithmetic or Keel changes.

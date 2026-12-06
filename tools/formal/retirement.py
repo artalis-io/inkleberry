@@ -210,14 +210,16 @@ def cohort_proofs(args):
     jar=Path(os.environ['IFN_TLA_JAR']).resolve()
     if hashlib.sha256(jar.read_bytes()).hexdigest()!=pins['tlc']['sha256']:
         raise ValueError('Wrong pinned TLC artifact')
-    prefix = 'provider-prefill' if args.provider_prefill else 'prefill-slices' if args.prefill_slices else 'serving-refill' if args.serving_refill else 'provider-refill' if args.provider_refill else 'refill' if args.refill else 'provider-lanes' if args.provider_lanes else 'lanes' if args.lanes else 'serving-cohort' if args.serving else 'provider' if args.provider else 'cohort'
-    model = 'ProviderPrefill.tla' if args.provider_prefill else 'PrefillSlices.tla' if args.prefill_slices else 'ServingRefill.tla' if args.serving_refill else 'ProviderRefill.tla' if args.provider_refill else 'LaneRefill.tla' if args.refill else 'ProviderLanes.tla' if args.provider_lanes else 'LaneRetirement.tla' if args.lanes else 'ServingCohort.tla' if args.serving else 'ProviderCohort.tla' if args.provider else 'Cohort.tla'
+    prefix = 'serving-prefill' if args.serving_prefill else 'provider-prefill' if args.provider_prefill else 'prefill-slices' if args.prefill_slices else 'serving-refill' if args.serving_refill else 'provider-refill' if args.provider_refill else 'refill' if args.refill else 'provider-lanes' if args.provider_lanes else 'lanes' if args.lanes else 'serving-cohort' if args.serving else 'provider' if args.provider else 'cohort'
+    model = 'ServingPrefill.tla' if args.serving_prefill else 'ProviderPrefill.tla' if args.provider_prefill else 'PrefillSlices.tla' if args.prefill_slices else 'ServingRefill.tla' if args.serving_refill else 'ProviderRefill.tla' if args.provider_refill else 'LaneRefill.tla' if args.refill else 'ProviderLanes.tla' if args.provider_lanes else 'LaneRetirement.tla' if args.lanes else 'ServingCohort.tla' if args.serving else 'ProviderCohort.tla' if args.provider else 'Cohort.tla'
     mapping=json.loads((MODEL/(prefix+'-source-map.json')).read_text())
     for file,wanted in mapping['files'].items():
         if hashlib.sha256((ROOT/file).read_bytes()).hexdigest()!=wanted:
             raise ValueError('Review cohort source/model mapping: '+file)
     output=Path(args.output).resolve();output.mkdir(parents=True,exist_ok=False)
-    if args.provider_prefill:
+    if args.serving_prefill:
+        cases=[('serving-prefill',None),('serving-prefill-buggy-decode','DecodeOpportunity'),('serving-prefill-buggy-turn','RoundRobin'),('serving-prefill-witness','NoTwoPendingWitness')]
+    elif args.provider_prefill:
         cases=[('provider-prefill',None),('provider-prefill-buggy','PendingUnpublished'),('provider-prefill-witness','NoTwoPendingWitness'),('provider-prefill-recovery','NoProviderSliceRecoveryWitness')]
     elif args.prefill_slices:
         cases=[('prefill-slices',None),('prefill-slices-buggy','NoPartialTerminal'),('prefill-slices-witness','NoInterleavedSliceWitness'),('prefill-slices-recovery','NoSliceRecoveryWitness')]
@@ -240,6 +242,7 @@ def cohort_proofs(args):
     else:
         cases=[('cohort',None),('cohort-buggy','NoEarlyFree'),('cohort-witness','NoFailureRecoveryWitness')]
     inputs={model,'Cohort.tla','RetireData.tla',prefix+'-source-map.json',*(name+'.cfg' for name,_ in cases)}
+    if args.serving_prefill: inputs.update({'ProviderPrefill.tla','PrefillSlices.tla','LaneRefill.tla','LaneRetirement.tla'})
     if args.provider_prefill: inputs.update({'PrefillSlices.tla','LaneRefill.tla','LaneRetirement.tla'})
     if args.prefill_slices: inputs.update({'LaneRefill.tla','LaneRetirement.tla'})
     if args.serving_refill: inputs.update({'ProviderRefill.tla','LaneRefill.tla','LaneRetirement.tla'})
@@ -276,6 +279,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--driver', type=Path)
     parser.add_argument('--provider-lanes',action='store_true',help='Incremental provider attachment refinement (TLC only)')
+    parser.add_argument('--serving-prefill',action='store_true',help='Worker bounded prefill/decode policy (TLC only)')
     parser.add_argument('--provider-prefill',action='store_true',help='Provider bounded-prefill ownership refinement (TLC only)')
     parser.add_argument('--prefill-slices',action='store_true',help='Private pending-prefill lane and bounded slice lifecycle (TLC only)')
     parser.add_argument('--serving-refill', action='store_true', help='HTTP FIFO handoff, input reuse and closed-owner refinement (TLC only)')
@@ -289,7 +293,7 @@ def main():
     parser.add_argument('--proofs', action='store_true')
     parser.add_argument('--output', default=os.environ.get('IFN_FORMAL_OUTPUT', '.build/formal-retirement-proof'))
     args = parser.parse_args()
-    if args.cohort or args.provider or args.serving or args.lanes or args.provider_lanes or args.refill or args.provider_refill or args.serving_refill or args.prefill_slices or args.provider_prefill:
+    if args.cohort or args.provider or args.serving or args.lanes or args.provider_lanes or args.refill or args.provider_refill or args.serving_refill or args.prefill_slices or args.provider_prefill or args.serving_prefill:
         cohort_proofs(args)
         return
     if not args.driver:

@@ -430,6 +430,7 @@ int main(int argc, char **argv) {
         ifn_serving_batch_http = true;
         c.serving.policy = IFN_SERVING_THROUGHPUT;
         c.serving.refill = getenv("IFN_HTTP_TEST_REFILL") != NULL;
+        c.serving.prefill_slices = getenv("IFN_HTTP_TEST_PREFILL_SLICES") != NULL;
         c.serving.cohort_wait_ns = UINT64_C(20000000);
         c.request_defaults.extensions = (ifn_infer_array){&ifn_serving_batch_extension, 1,
                                                           sizeof ifn_serving_batch_extension, 0};

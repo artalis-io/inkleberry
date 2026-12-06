@@ -151,3 +151,50 @@ def run(client, counter, model, output, repetitions, snapshot, sample):
             for target, _, _, _ in prepared})
     (output/'summary.json').write_text(json.dumps(report, indent=2)+'\n')
     return report
+
+
+def pending_slice_count(before, after, prompt_tokens):
+    """Public operation bound proves this request cannot have finished prefill."""
+    count = after-before
+    if count < 1 or int(count) != count or count*2048 >= prompt_tokens:
+        raise ValueError('Missed pending-prefill cancellation boundary')
+    return int(count)
+
+
+def cancel_pending(client, counter, model, output, repetitions):
+    from qualify_http import reset
+    output = Path(output)
+    output.mkdir()
+    prompt = next(prompt for name, prompt in CASES if name == 'copy')
+    anchor = dict(model='inkling-mini', messages=[dict(role='user', content=prompt)],
+                  temperature=0, max_tokens=8192, stream=True,
+                  stream_options=dict(include_usage=True))
+    solo = exchange(client, anchor, output/'anchor-solo.sse')
+    score('copy', solo['text'].strip(), None)
+    body, actual = incoming(counter, model, 16384, output/'incoming.json')
+    key = 'ifn_serving_prefill_slices_total{slot="1"}'
+    records = []
+    for repetition in range(repetitions):
+        before = client.idle()
+        gate = threading.Event()
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            peer = pool.submit(exchange, client, anchor, output/f'anchor-{repetition}.sse', gate)
+            if not gate.wait(timeout=60):
+                raise ValueError('Anchor failed to reach cancellation injection boundary')
+            previous = client.snapshot()[key]
+            connection = client.open(body)
+            try:
+                observed = client.wait(lambda m: m['ifn_serving_active_jobs'] == 2 and m[key] > previous)
+                slices = pending_slice_count(previous, observed[key], actual)
+            finally:
+                reset(connection)
+            original = peer.result(timeout=120)
+        if original['signature'] != solo['signature']:
+            raise ValueError('Pending cancellation changed peer output or usage')
+        after = client.idle()
+        cancelled = 'ifn_serving_jobs_total{outcome="cancelled"}'
+        if after[cancelled]-before[cancelled] != 1:
+            raise ValueError('Pending disconnect was not cancelled exactly once')
+        records.append(dict(repetition=repetition, prompt_tokens=actual,
+                            completed_slices_before_disconnect=slices, peer_unchanged=True))
+    return records

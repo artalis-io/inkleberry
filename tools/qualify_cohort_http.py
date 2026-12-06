@@ -73,7 +73,7 @@ def campaign(a):
     report_long=[]
     key=secrets.token_hex(32)
     command,env=server_launch(a,key)
-    env.update(INKLEBERRY_SERVE_REFILL='1' if a.refill else '0',INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_COHORT_WAIT_MS='10',
+    env.update(INKLEBERRY_SERVE_PREFILL_SLICES='1' if a.prefill_slices else '0',INKLEBERRY_SERVE_REFILL='1' if a.refill else '0',INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_COHORT_WAIT_MS='10',
                INKLEBERRY_SERVE_CONTEXT_TOKENS='32768',INKLEBERRY_SERVE_TOOLS='1' if a.tools else '0',
                INKLEBERRY_SERVE_PREFIX_CACHE='0',INKLEBERRY_SERVE_PER_PRINCIPAL='4',
                INKLEBERRY_SERVE_RETAINED='16',INKLEBERRY_SERVE_QUEUED='8',
@@ -83,7 +83,7 @@ def campaign(a):
     for path in (Path(command[0]),a.output/'bundle/lib/libinkleberry_backend.so.1'):
         identities[str(path)]=digest(path)
     manifest=dict(source=source,artifacts=identities,gpu=a.gpu,policy='throughput',profile=PROFILE,
-                  refill=a.refill,cohort_wait_ms=10,context_tokens=32768,repetitions=a.repetitions,warmup_repetitions=1,long_output=a.long_output,long_cases=a.long_cases,tools=a.tools)
+                  refill=a.refill,prefill_slices=a.prefill_slices,cohort_wait_ms=10,context_tokens=32768,repetitions=a.repetitions,warmup_repetitions=1,long_output=a.long_output,long_cases=a.long_cases,tools=a.tools)
     (a.output/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     try:
         with (a.output/'server.stderr.log').open('x') as log:
@@ -94,6 +94,8 @@ def campaign(a):
                 for _ in process.stdout:pass
             drain=threading.Thread(target=discard);drain.start()
             client=Client(port,key,execution_profile=PROFILE)
+            if client.snapshot()['ifn_serving_prefill_slices_enabled'] != int(a.prefill_slices):
+                raise ValueError('Requested prefill mode not active')
             baseline={name:client.probe(name)[0] for name in ('ALPHA','BETA')}
             for name in baseline:
                 expected=count_request(a.counter,a.model,Client.body(name),a.output/(name+'.json'))
@@ -118,6 +120,10 @@ def campaign(a):
                     if peer.result(timeout=120)['signature']!=long_baselines[name]['signature']:
                         raise ValueError('Slot1 peer diverged')
                 check_idle(client.idle())
+            if a.prefill_slices:
+                from prefill_fairness import cancel_pending
+                report['pending_cancellations']=cancel_pending(client,a.counter,a.model,
+                    a.output/'pending-cancel',a.repetitions)
             if a.prefill_fairness:
                 from prefill_fairness import run as fairness
                 report['before_fairness_warmup']=resource_sample(process.pid,a.gpu)
@@ -257,6 +263,11 @@ def campaign(a):
         completed=[v for v in terminals.values() if v['event']=='finished']
         if len(completed)!=report['metrics']['ifn_serving_jobs_retired_total']:
             raise ValueError('Missing terminal observation/accounting')
+        if a.prefill_slices:
+            pending=[v for v in completed if v.get('outcome')=='cancelled' and
+                     v.get('input_tokens')==report['pending_cancellations'][0]['prompt_tokens']]
+            if len(pending)!=a.repetitions or any(v.get('output_tokens')!=0 for v in pending):
+                raise ValueError('Pending cancellation published generation or lost terminal accounting')
         report['terminal_observations']=len(terminals)
         report['exit_status']=process.returncode
         report['latency_seconds']=summary([v['seconds'] for v in report['pairs'] if not v['warmup']])
@@ -282,12 +293,14 @@ def main():
     for name in ('server','provider','counter','model','output'):p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--gpu',required=True);p.add_argument('--source-revision',required=True)
     p.add_argument('--source-manifest',type=Path);p.add_argument('--repetitions',type=int,default=5)
+    p.add_argument('--prefill-slices',action='store_true',help='Use bounded provider ID7 admission')
     p.add_argument('--prefill-fairness',action='store_true',help='Measure long-prompt admission stalls against solo controls')
     p.add_argument('--refill',action='store_true',help='Qualify opt-in HTTP lane refill')
     p.add_argument('--tools',action='store_true')
     p.add_argument('--long-output',action='store_true')
     p.add_argument('--long-cases',nargs=2,choices=['json','copy','extraction'],default=['json','copy'])
     p.add_argument('--child',action='store_true',help=argparse.SUPPRESS);a=p.parse_args();a.profile='ar'
+    if a.prefill_slices and not a.refill:p.error('Prefill slices require --refill')
     if a.prefill_fairness and not a.refill:p.error('Fairness qualification requires --refill')
     if not 1<=a.repetitions<=100:p.error('Repetitions must be 1..100')
     if a.refill and a.long_output and set(a.long_cases)!={'copy','extraction'}:p.error('Refill long cases must be copy/extraction')

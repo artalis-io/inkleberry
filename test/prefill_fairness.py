@@ -43,6 +43,13 @@ class Fairness(unittest.TestCase):
                     self.assertLess(len(body['messages'][0]['content'].encode()), 65536)
                 self.assertGreater(measured.call_count, 4)
 
+    def test_pending_boundary_requires_work_and_incomplete_prompt(self):
+        self.assertEqual(fairness.pending_slice_count(40, 41, 16384), 1)
+        self.assertEqual(fairness.pending_slice_count(40, 47, 16384), 7)
+        for before, after in ((40, 40), (40, 39), (40, 48), (40, 41.5)):
+            with self.subTest(after=after), self.assertRaises(ValueError):
+                fairness.pending_slice_count(before, after, 16384)
+
     def test_impossible_calibration_fails_closed(self):
         with patch.object(fairness, 'count_request', return_value=7), self.assertRaises(ValueError):
             fairness.incoming(None, None, 2048, Path('/unused'))

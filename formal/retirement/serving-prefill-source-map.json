@@ -1,0 +1,11 @@
+{
+  "scope": "M4.9 worker bounded prompt slices with decode opportunity and round-robin pending lanes; provider lifetime refined, HTTP handoff ownership separately checked by existing ServingRefill. No numerical or wall-clock fairness proof.",
+  "files": {
+    "src/serving/core.c": "95a05bc12add24a10713deb670e948de7a639cf840feebad18f599b6eed5da2e",
+    "src/serving/http/server.c": "4f2ef46ff0b0c498f748483ec0e6e6f20f3f22a85952d19cef7cf9dd9ccce030",
+    "include/serving/ifn_serving.h": "01fdceaba192182b0a5324bd644b64cecfe465892e4d085adf07b3d8a1ea4c2b",
+    "test/serving_refill.c": "dc4612f59fd7ad46f188cacde70cfca99356cd11504deed4e363c6fc5a22cd25",
+    "test/serving_batch_provider.h": "87f6181dd1d8a2bc58fa07eb10c7e95fdc3292ba0380b3cbdcd374e5574c207b"
+  },
+  "review": "Optional config requires refill and ID7 table extent/method negotiation. Worker exclusively owns pending flags and slice selection; decode precedes at most one round-robin prefill operation per synchronized boundary. Existing loop FIFO handoffs, cancellation gates, independent backpressure and native-before-public retirement remain unchanged. No provider, kernel, model, transport or numerical-policy change. Test review: pending jobs use NOT_READY until publication; provider double asserts decode opportunity between every prompt slice and alternating selection when both lanes remain pending. No production policy changes."
+}

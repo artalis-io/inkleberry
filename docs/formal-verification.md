@@ -95,3 +95,14 @@ witnesses reach two partial prompts and failed-owner cleanup. This is TLC-only;
 existing Lean ticket and cancellation proofs retain their scopes. Installed
 C/C++ consumers, host failure tests and model-backed qualification provide the
 implementation connection. HTTP interleaving policy remains outside this model.
+
+
+### HTTP worker slice policy (M4.9)
+
+`make formal-serving-prefill-check` refines ProviderPrefill with the worker's
+round-robin cursor and decode-opportunity debt. TLC checks 66,444 bounded states;
+mutants skipping decode opportunity or selecting the wrong pending lane fail.
+A witness reaches two partial prompts. Existing ServingRefill separately retains
+HTTP handoff/slot ownership scope. Real pending-disconnect and socket/sanitizer
+checks supply the implementation connection; no wall-clock fairness or arithmetic
+proof is claimed. See the [RTX report](validation/http-prefill-2026-12-06.md).
