@@ -22,6 +22,10 @@ release date is assigned. Release acceptance follows the
 - Completion IDs include the existing server namespace, preventing the previous
   process-local generation collision across separately namespaced servers.
 
+- The diagnostics observer no longer rejects available queue capacity because its
+  writer owns the wait mutex. Genuine full-queue pressure still drops observations;
+  callbacks remain bounded and perform no log I/O.
+
 ## Compatibility and defaults
 
 - Latency/singleton remains the default. AR remains the default decode mode;
@@ -42,7 +46,9 @@ release date is assigned. Release acceptance follows the
 Scoped RTX receipts cover native grouped execution, provider/HTTP lifecycle,
 long outputs, refill and bounded prompt admission. Native wider cohorts and
 speculative experiments do not establish HTTP support for either.
-The current mixed-cohort eight-hour campaign and final candidate capacity/artifact
-acceptance remain pending; the earlier singleton endurance pass is separate.
+The mixed-cohort eight-hour campaign stopped early on observation drops; its
+[diagnosis](validation/observation-contention-2026-12-06.md) records the focused fix.
+A passing rerun and final candidate capacity/artifact acceptance remain pending;
+the earlier singleton endurance pass is separate.
 Known task failures and cross-device numerical differences remain documented in
 the readiness matrix. No Inkling-2-Small or RAM-backed expert execution is added.

@@ -3,7 +3,9 @@
 #define IFN_SERVE_LOG_H
 #include <serving/ifn_http.h>
 typedef struct ifn_serve_log ifn_serve_log;
-/* Composition-root sink, not a serving/provider dependency. fd is borrowed. */
+/* Composition-root sink, not a serving/provider dependency. fd is borrowed.
+ * One serialized loop calls observe; one owned writer consumes the SPSC queue.
+ * stop requires the producer to be quiescent. */
 ifn_serve_log *ifn_serve_log_start(int fd);
 int ifn_serve_log_observe(void *, const ifn_http_observation *);
 /* Best-effort 100ms flush, then cancel/join only the diagnostics writer at its
