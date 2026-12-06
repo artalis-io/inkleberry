@@ -199,7 +199,8 @@ exposes it with generation-scoped ownership. HTTP scheduler refill is explicit
 covers live-peer admission, long outputs and recovery. Fixed membership remains the default.
 
 [Bounded native prefill](docs/validation/prefill-fairness-2026-12-06.md) is now
-qualified behind private entry points. HTTP scheduling integration remains gated;
+qualified behind private entry points. Optional provider ID7 now exposes explicit
+bounded prompt slices and deferred admission. HTTP scheduling integration remains gated;
 existing synchronous admission can still pause a streaming peer during prefill.
 
 ## Measured performance
