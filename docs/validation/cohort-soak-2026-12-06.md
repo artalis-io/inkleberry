@@ -1,7 +1,8 @@
 # Mixed HTTP bounded-prefill qualification — 6 December 2026
 
-The short native rehearsal passed. The eight-hour campaign has been launched;
-**its result is pending**. This report does not qualify an unfinished run.
+The original short native rehearsal passed. The first eight-hour campaign
+**failed early on dropped observation records**; it is not an endurance pass.
+A fresh source-pinned run with the merged logger fix is being prepared.
 
 Tested source: `6acfff2c70c1a2d53f134019ee7bd11b66d25362`.
 Hardware: one RTX PRO 6000 Blackwell Max-Q on `core-1`, GPU UUID
@@ -65,3 +66,19 @@ CPU verification: eight adversarial receipt tests and six prefill-fairness tests
 passed, as did local lint and the full build/install/installed-contract checks.
 GitHub CI and the overnight result must be checked separately before promotion.
 See [operator instructions](../cohort-soak.md) for the exact command interface.
+
+
+## First endurance failure and fresh rerun
+
+The first run stopped at approximately 4h24m / 1,121 completed episodes with
+`ifn_http_observation_dropped_total` nonzero. Its original evidence is preserved,
+and the controller restored vLLM through hsctl. The logger fix and its separate
+TLA+/Lean/C verification are merged in main `904fe59d0ff48b5db8193875feac5ba5de0f5cba`.
+See the [diagnosis](observation-contention-2026-12-06.md) and
+[logger verification](../formal-logger.md).
+
+The draft harness branch now includes that main revision, with identical
+production C/CUDA/header/vendor sources. A fresh archive manifest and executable
+hashes will bind the rerun's actual harness/build revision. It uses a new evidence
+directory, the same seed and unchanged strict zero-drop/error gates. Neither the
+old rehearsal nor the formal proofs replace the fresh eight-hour qualification.
