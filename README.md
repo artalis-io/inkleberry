@@ -41,7 +41,7 @@ one prepared GPU session and **one GPU execution owner per provider process**.
 Default HTTP serving remains singleton. The optional [provider cohort](docs/provider-batching.md)
 can advance two independent requests under that owner. Opt-in
 [throughput HTTP serving](docs/fixed-cohort-serving.md) dispatches B=2 cohorts, with optional [FIFO lane refill](docs/design/http-lane-refill.md);
-default latency serving keeps the singleton fast path. Chunked prefill, CPU
+default latency serving keeps the singleton fast path. Concurrent GPU prefill, CPU
 model generation and multimodal inference are not implemented.
 
 ## Architecture
@@ -200,8 +200,10 @@ covers live-peer admission, long outputs and recovery. Fixed membership remains 
 
 [Bounded native prefill](docs/validation/prefill-fairness-2026-12-06.md) is now
 qualified behind private entry points. Optional provider ID7 now exposes explicit
-bounded prompt slices and deferred admission. HTTP scheduling integration remains gated;
-existing synchronous admission can still pause a streaming peer during prefill.
+bounded prompt slices and deferred admission. [Opt-in HTTP integration](docs/validation/http-prefill-2026-12-06.md)
+reduces the measured 16K newcomer interruption from 1.553 s to 0.212 s, with about
+40 ms higher newcomer TTFT. It requires throughput/refill and
+`INKLEBERRY_SERVE_PREFILL_SLICES=1`; the default remains unchanged.
 
 ## Measured performance
 
@@ -326,4 +328,4 @@ fixed B=2 cohort with independent requests, streams and cancellation, explicit
 the same MMA profile. The base ABI and legacy singleton fast path are unchanged.
 [Opt-in throughput serving](docs/fixed-cohort-serving.md) uses this extension for
 fixed HTTP cohorts by default, or bounded FIFO lane refill when explicitly enabled.
-Concurrent/chunked prefill and batched HTTP speculation are deferred.
+Bounded prompt slices are opt-in; concurrent GPU prefill and batched HTTP speculation are deferred.

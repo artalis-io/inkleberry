@@ -1,0 +1,458 @@
+{
+  "date": "2026-12-06",
+  "scope": "Opt-in B2 grouped-mma-v1 HTTP bounded prefill; unchanged model/kernels/provider/Keel",
+  "measurement": "Median of five per-trial maximum visible SSE content-frame gaps during admission; not exact token ITT. One warm-up excluded. Same binaries, model and GPU; control/candidate/control.",
+  "gpu": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05 / RTX PRO 6000 Blackwell Max-Q / CUDA sm_120a / driver 620.70.10 / stock 300 W",
+  "profile": "NVFP4, FP8 KV, greedy grouped-mma-v1, AR, physical B2, context 32768",
+  "runs": {
+    "control-before": {
+      "passed": true,
+      "source_revision": "d09ff4607e71d3304361d253c23725279f9eb061",
+      "manifest_sha256": "30ddfe3b9075013ce24ac3c4a4aa46d838e9d93713769d907bc49d7d5da7d644",
+      "summary_sha256": "ac0dcef7b1a49dcb26bbe96938e272a322f524ca270ac92139582adf7fdb2143",
+      "binary_sha256": {
+        "inkleberry-serve": "1fd3eac232ce9f85536a34ef7baf729f76ef782f641dc0b5c69a90dbb0aa2297",
+        "libinkleberry_backend.so.1": "2b5d97dea959ef2d9169e881325db3656712ee354a022c5b92f71f2662a686b6",
+        "context-tokens": "6813fbc025cdaa802cd282205ef8415b6f77b99b8d80e495057b162be85c01d5"
+      },
+      "terminal_observations": 91,
+      "retired_jobs": 90.0,
+      "cancelled_jobs": 5.0,
+      "prefill_enabled": 0.0,
+      "slice_calls": [
+        0.0,
+        0.0
+      ],
+      "exit_status": 0,
+      "admission": {
+        "128": {
+          "admission_max_gap_seconds": {
+            "count": 5,
+            "minimum": 0.04514559009112418,
+            "maximum": 0.04544521705247462,
+            "p50": 0.04536808899138123,
+            "p95": 0.04544521705247462,
+            "p99": 0.04544521705247462
+          },
+          "incoming_ttft_seconds": {
+            "count": 5,
+            "minimum": 0.04282117902766913,
+            "maximum": 0.04317493794951588,
+            "p50": 0.04308456100989133,
+            "p95": 0.04317493794951588,
+            "p99": 0.04317493794951588
+          }
+        },
+        "2048": {
+          "admission_max_gap_seconds": {
+            "count": 5,
+            "minimum": 0.1993125620065257,
+            "maximum": 0.20201337605249137,
+            "p50": 0.20147005701437593,
+            "p95": 0.20201337605249137,
+            "p99": 0.20201337605249137
+          },
+          "incoming_ttft_seconds": {
+            "count": 5,
+            "minimum": 0.1969053050270304,
+            "maximum": 0.19959169707726687,
+            "p50": 0.19902964099310338,
+            "p95": 0.19959169707726687,
+            "p99": 0.19959169707726687
+          }
+        },
+        "8192": {
+          "admission_max_gap_seconds": {
+            "count": 5,
+            "minimum": 0.7532754400745034,
+            "maximum": 0.7679631629725918,
+            "p50": 0.7668596929870546,
+            "p95": 0.7679631629725918,
+            "p99": 0.7679631629725918
+          },
+          "incoming_ttft_seconds": {
+            "count": 5,
+            "minimum": 0.7518196220044047,
+            "maximum": 0.7658566139871255,
+            "p50": 0.7643114299280569,
+            "p95": 0.7658566139871255,
+            "p99": 0.7658566139871255
+          }
+        },
+        "16384": {
+          "admission_max_gap_seconds": {
+            "count": 5,
+            "minimum": 1.5268156490055844,
+            "maximum": 1.555415133945644,
+            "p50": 1.5531793780392036,
+            "p95": 1.555415133945644,
+            "p99": 1.555415133945644
+          },
+          "incoming_ttft_seconds": {
+            "count": 5,
+            "minimum": 1.5241616560379043,
+            "maximum": 1.552704143919982,
+            "p50": 1.5505801789695397,
+            "p95": 1.552704143919982,
+            "p99": 1.552704143919982
+          }
+        }
+      },
+      "repetitions": 5,
+      "warmup": 1,
+      "warm_idle_resources": {
+        "rss_mib": {
+          "minimum": 569.88671875,
+          "maximum": 570.015625
+        },
+        "vram_mib": {
+          "minimum": 16664,
+          "maximum": 16664
+        },
+        "descriptors": {
+          "minimum": 45,
+          "maximum": 45
+        },
+        "threads": {
+          "minimum": 8,
+          "maximum": 8
+        }
+      },
+      "solo_anchor_seconds": 11.90907514700666,
+      "solo_anchor_content_gap_seconds": 0.0045370119623839855
+    },
+    "sliced": {
+      "passed": true,
+      "source_revision": "d09ff4607e71d3304361d253c23725279f9eb061",
+      "manifest_sha256": "1da88fa19e82fad0fe02a9b5d4b8d26ad0febcccc053513b9c48dd8c8054e961",
+      "summary_sha256": "561c9fa5447fb5eddbfd4b84c2d922e9507755bdc8952d37251e7443e10d676d",
+      "binary_sha256": {
+        "inkleberry-serve": "1fd3eac232ce9f85536a34ef7baf729f76ef782f641dc0b5c69a90dbb0aa2297",
+        "libinkleberry_backend.so.1": "2b5d97dea959ef2d9169e881325db3656712ee354a022c5b92f71f2662a686b6",
+        "context-tokens": "6813fbc025cdaa802cd282205ef8415b6f77b99b8d80e495057b162be85c01d5"
+      },
+      "terminal_observations": 91,
+      "retired_jobs": 90.0,
+      "cancelled_jobs": 5.0,
+      "prefill_enabled": 1.0,
+      "slice_calls": [
+        190.0,
+        152.0
+      ],
+      "exit_status": 0,
+      "admission": {
+        "128": {
+          "admission_max_gap_seconds": {
+            "count": 5,
+            "minimum": 0.03417509805876762,
+            "maximum": 0.034374412964098155,
+            "p50": 0.034279678016901016,
+            "p95": 0.034374412964098155,
+            "p99": 0.034374412964098155
+          },
+          "incoming_ttft_seconds": {
+            "count": 5,
+            "minimum": 0.05106145201716572,
+            "maximum": 0.051240795059129596,
+            "p50": 0.05114613100886345,
+            "p95": 0.051240795059129596,
+            "p99": 0.051240795059129596
+          }
+        },
+        "2048": {
+          "admission_max_gap_seconds": {
+            "count": 5,
+            "minimum": 0.1898341029882431,
+            "maximum": 0.19045039196498692,
+            "p50": 0.19037567800842226,
+            "p95": 0.19045039196498692,
+            "p99": 0.19045039196498692
+          },
+          "incoming_ttft_seconds": {
+            "count": 5,
+            "minimum": 0.20695165800862014,
+            "maximum": 0.20757302397396415,
+            "p50": 0.2075156969949603,
+            "p95": 0.20757302397396415,
+            "p99": 0.20757302397396415
+          }
+        },
+        "8192": {
+          "admission_max_gap_seconds": {
+            "count": 5,
+            "minimum": 0.20022175693884492,
+            "maximum": 0.20113210298586637,
+            "p50": 0.20052273501642048,
+            "p95": 0.20113210298586637,
+            "p99": 0.20113210298586637
+          },
+          "incoming_ttft_seconds": {
+            "count": 5,
+            "minimum": 0.7840627979021519,
+            "maximum": 0.7876481489511207,
+            "p50": 0.7861738529754803,
+            "p95": 0.7876481489511207,
+            "p99": 0.7876481489511207
+          }
+        },
+        "16384": {
+          "admission_max_gap_seconds": {
+            "count": 5,
+            "minimum": 0.21182648406829685,
+            "maximum": 0.21221151005011052,
+            "p50": 0.211931713973172,
+            "p95": 0.21221151005011052,
+            "p99": 0.21221151005011052
+          },
+          "incoming_ttft_seconds": {
+            "count": 5,
+            "minimum": 1.5883840760216117,
+            "maximum": 1.5931157229933888,
+            "p50": 1.5901868209475651,
+            "p95": 1.5931157229933888,
+            "p99": 1.5931157229933888
+          }
+        }
+      },
+      "repetitions": 5,
+      "warmup": 1,
+      "warm_idle_resources": {
+        "rss_mib": {
+          "minimum": 570.3515625,
+          "maximum": 570.48046875
+        },
+        "vram_mib": {
+          "minimum": 16664,
+          "maximum": 16664
+        },
+        "descriptors": {
+          "minimum": 45,
+          "maximum": 45
+        },
+        "threads": {
+          "minimum": 8,
+          "maximum": 8
+        }
+      },
+      "solo_anchor_seconds": 11.909181980066933,
+      "solo_anchor_content_gap_seconds": 0.0045364199904724956
+    },
+    "control-after": {
+      "passed": true,
+      "source_revision": "d09ff4607e71d3304361d253c23725279f9eb061",
+      "manifest_sha256": "9670a563f65561693dfec95f4fe76e816c9a9654bf7f36e7d92a322ad90d9113",
+      "summary_sha256": "a6c7345d0aa9ffae552587731eb880b5f09b8b24464552001ebc59e2df295d42",
+      "binary_sha256": {
+        "inkleberry-serve": "1fd3eac232ce9f85536a34ef7baf729f76ef782f641dc0b5c69a90dbb0aa2297",
+        "libinkleberry_backend.so.1": "2b5d97dea959ef2d9169e881325db3656712ee354a022c5b92f71f2662a686b6",
+        "context-tokens": "6813fbc025cdaa802cd282205ef8415b6f77b99b8d80e495057b162be85c01d5"
+      },
+      "terminal_observations": 91,
+      "retired_jobs": 90.0,
+      "cancelled_jobs": 5.0,
+      "prefill_enabled": 0.0,
+      "slice_calls": [
+        0.0,
+        0.0
+      ],
+      "exit_status": 0,
+      "admission": {
+        "128": {
+          "admission_max_gap_seconds": {
+            "count": 5,
+            "minimum": 0.04444743099156767,
+            "maximum": 0.04541791195515543,
+            "p50": 0.044493127963505685,
+            "p95": 0.04541791195515543,
+            "p99": 0.04541791195515543
+          },
+          "incoming_ttft_seconds": {
+            "count": 5,
+            "minimum": 0.043042332981713116,
+            "maximum": 0.04312521906103939,
+            "p50": 0.04311373096425086,
+            "p95": 0.04312521906103939,
+            "p99": 0.04312521906103939
+          }
+        },
+        "2048": {
+          "admission_max_gap_seconds": {
+            "count": 5,
+            "minimum": 0.2003611329710111,
+            "maximum": 0.20199735998176038,
+            "p50": 0.20190024201292545,
+            "p95": 0.20199735998176038,
+            "p99": 0.20199735998176038
+          },
+          "incoming_ttft_seconds": {
+            "count": 5,
+            "minimum": 0.1988710060250014,
+            "maximum": 0.19961216591764241,
+            "p50": 0.19951115106232464,
+            "p95": 0.19961216591764241,
+            "p99": 0.19961216591764241
+          }
+        },
+        "8192": {
+          "admission_max_gap_seconds": {
+            "count": 5,
+            "minimum": 0.7649881010875106,
+            "maximum": 0.7676379299955443,
+            "p50": 0.7672998029738665,
+            "p95": 0.7676379299955443,
+            "p99": 0.7676379299955443
+          },
+          "incoming_ttft_seconds": {
+            "count": 5,
+            "minimum": 0.7624326669611037,
+            "maximum": 0.766121131950058,
+            "p50": 0.765993206994608,
+            "p95": 0.766121131950058,
+            "p99": 0.766121131950058
+          }
+        },
+        "16384": {
+          "admission_max_gap_seconds": {
+            "count": 5,
+            "minimum": 1.5493863879237324,
+            "maximum": 1.555360986967571,
+            "p50": 1.553488484933041,
+            "p95": 1.555360986967571,
+            "p99": 1.555360986967571
+          },
+          "incoming_ttft_seconds": {
+            "count": 5,
+            "minimum": 1.5466791519429535,
+            "maximum": 1.552723946981132,
+            "p50": 1.5511674389708787,
+            "p95": 1.552723946981132,
+            "p99": 1.552723946981132
+          }
+        }
+      },
+      "repetitions": 5,
+      "warmup": 1,
+      "warm_idle_resources": {
+        "rss_mib": {
+          "minimum": 570.39453125,
+          "maximum": 570.5234375
+        },
+        "vram_mib": {
+          "minimum": 16664,
+          "maximum": 16664
+        },
+        "descriptors": {
+          "minimum": 45,
+          "maximum": 45
+        },
+        "threads": {
+          "minimum": 8,
+          "maximum": 8
+        }
+      },
+      "solo_anchor_seconds": 11.90764431306161,
+      "solo_anchor_content_gap_seconds": 0.0045370119623839855
+    },
+    "pending-cancel": {
+      "passed": true,
+      "source_revision": "52aea70357705320430c3f1be4f938c3d3e7048a",
+      "manifest_sha256": "0206e68609b00be6635d412dd834337d97313866131f33e81647d5c9c67528b1",
+      "summary_sha256": "9c3df5cdc21ec96cebef7e49477f91827daa43d6a9be2768f72d81152626d5a9",
+      "binary_sha256": {
+        "inkleberry-serve": "1fd3eac232ce9f85536a34ef7baf729f76ef782f641dc0b5c69a90dbb0aa2297",
+        "libinkleberry_backend.so.1": "2b5d97dea959ef2d9169e881325db3656712ee354a022c5b92f71f2662a686b6",
+        "context-tokens": "6813fbc025cdaa802cd282205ef8415b6f77b99b8d80e495057b162be85c01d5"
+      },
+      "terminal_observations": 42,
+      "retired_jobs": 41.0,
+      "cancelled_jobs": 10.0,
+      "prefill_enabled": 1.0,
+      "slice_calls": [
+        94.0,
+        54.0
+      ],
+      "exit_status": 0,
+      "pending_cancellations": [
+        {
+          "repetition": 0,
+          "prompt_tokens": 16384,
+          "completed_slices_before_disconnect": 1,
+          "peer_unchanged": true
+        },
+        {
+          "repetition": 1,
+          "prompt_tokens": 16384,
+          "completed_slices_before_disconnect": 1,
+          "peer_unchanged": true
+        },
+        {
+          "repetition": 2,
+          "prompt_tokens": 16384,
+          "completed_slices_before_disconnect": 1,
+          "peer_unchanged": true
+        },
+        {
+          "repetition": 3,
+          "prompt_tokens": 16384,
+          "completed_slices_before_disconnect": 1,
+          "peer_unchanged": true
+        },
+        {
+          "repetition": 4,
+          "prompt_tokens": 16384,
+          "completed_slices_before_disconnect": 1,
+          "peer_unchanged": true
+        }
+      ],
+      "zero_generated_tokens_verified": true
+    }
+  },
+  "cross_run_streams": {
+    "matched_per_campaign": 60,
+    "campaigns": 3,
+    "comparison": "assembled content, finish reason, exact usage; dynamic identities excluded",
+    "receipt_sha256": "9d7dc5094c387ae693bf736a15caad497bc05c3df3eb3e7565e7ad6a0b4c42eb"
+  },
+  "formal": {
+    "scheduler_states": 66444,
+    "mutants": [
+      "skipped decode opportunity",
+      "wrong round-robin lane"
+    ],
+    "witness": "two partially prefilled prompts",
+    "ownership": "Existing ServingRefill handoff model rerun in original scope; provider pending-lane model inherited. TLC policy refinement; not CUDA arithmetic or wall-clock proof."
+  },
+  "checks": [
+    "host check/install/install-contract passed",
+    "real socket suites including sliced mode passed",
+    "Linux lifecycle and HTTP ASan/UBSan and TSan passed",
+    "final explicit 0/1 option tests passed under ASan/UBSan and TSan",
+    "modular/amalgamated fuzz smoke, 3000 runs per target passed",
+    "lint/reference-free/audit/extracted release archives passed",
+    "six pending-boundary/calibration/interval unit tests passed"
+  ],
+  "excluded_attempts": [
+    "control-before-rejected-zero: startup rejected explicit option 0; fixed and regression-tested",
+    "control-before-missing-hashes: invocation missing required artifact-hash environment; corrected"
+  ],
+  "limitations": [
+    "Opt-in only; default remains unchanged.",
+    "Small newcomer TTFT increases about 8ms; 16K about 40ms. Not a blanket Pareto/throughput promotion.",
+    "No new GB10/Ampere or released legacy-profile benchmark.",
+    "No extended soak with this new HTTP mode in this milestone."
+  ],
+  "external_artifacts": "/Users/mark/artalis.io/data/ifn-http-prefill-2026-12-06",
+  "service_restoration": {
+    "verified_at": "2026-12-06T06:45:49.998462+00:00",
+    "health_http": 200,
+    "active_state": "active",
+    "nrestarts": 0,
+    "control": "hsctl only",
+    "stop_job": "f82402d7",
+    "start_job": "42a6784d"
+  },
+  "model_sha256": {
+    "tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1"
+  }
+}
