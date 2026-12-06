@@ -5,7 +5,8 @@ FIFO scheduler to the discovered provider batch and incremental lifecycle tables
 transport interface. No kernels, numerical profiles or singleton goldens change.
 HTTP jobs can retire independently; cohort membership stays fixed by default.
 Explicit `INKLEBERRY_SERVE_REFILL=1` enables [bounded lane refill](design/http-lane-refill.md)
-through the same FIFO scheduler. Concurrent/chunked prefill remains later M4 work.
+through the same FIFO scheduler. Bounded sequential prompt slices are implemented
+as described below; concurrent GPU prefill remains deferred.
 
 ## Policy and numerical contract
 
