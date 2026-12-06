@@ -459,7 +459,7 @@ static int ifn_infer_local_required_verification(const char *fixture) {
         IFN_INFER_INIT(info);
         IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->session_info(s, &info, NULL) == IFN_OK);
         IFN_INFER_LOCAL_CHECK(!!(info.enabled_features & IFN_INFER_CAP_ARTIFACT_VERIFY) ==
-                              verified);
+                              (verified != 0));
         for (size_t i = 0; i < sizeof requirements / sizeof *requirements; i++) {
             ifn_infer_request_config_v1 config = ifn_infer_local_rc;
             config.required_features = requirements[i];
@@ -467,7 +467,8 @@ static int ifn_infer_local_required_verification(const char *fixture) {
             ifn_status rc = ifn_infer_local_api->request_create(s, &ifn_infer_local_input, &config,
                                                                 &request, NULL);
             bool supported = i < 2 || (verified && i < 4);
-            IFN_INFER_LOCAL_CHECK(rc == (supported ? IFN_OK : IFN_UNSUPPORTED));
+            ifn_status expected = supported ? IFN_OK : IFN_UNSUPPORTED;
+            IFN_INFER_LOCAL_CHECK(rc == expected);
             IFN_INFER_LOCAL_CHECK(supported ? request != NULL : request == NULL);
             IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_close(&request, NULL) == IFN_OK);
         }
