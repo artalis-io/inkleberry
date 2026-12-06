@@ -799,3 +799,8 @@ formal-provider-prefill-check:
 .PHONY: formal-serving-prefill-check
 formal-serving-prefill-check:
 	$(PYTHON) tools/formal/retirement.py --serving-prefill --output $(if $(IFN_FORMAL_OUTPUT),$(IFN_FORMAL_OUTPUT),$(BUILD_DIR)/formal-serving-prefill)
+
+.PHONY: cohort-soak-check
+cohort-soak-check:
+	$(PYTHON) test/cohort_soak.py
+check: cohort-soak-check
