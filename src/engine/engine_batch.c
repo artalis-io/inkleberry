@@ -309,7 +309,7 @@ static ifn_status ifn_batch_boundary(ifn_batch_executor *e, ifn_device_scope *sc
     }
     e->quiescent = true;
     for (unsigned i = 0; i < IFN_BATCH_WIDTH; i++)
-        if (e->lane[i].occupied && !e->lane[i].active)
+        if (e->lane[i].occupied && !e->lane[i].active && !e->lane[i].prefilling)
             e->lane[i].terminal = true;
     return IFN_OK;
 }
@@ -457,6 +457,84 @@ static ifn_batch_lane *ifn_batch_lookup(ifn_batch_executor *e, ifn_batch_ticket 
                                                                                        : NULL;
 }
 
+ifn_status ifn_batch_executor_enqueue(ifn_batch_executor *e, const ifn_batch_input *input,
+                                      ifn_batch_ticket *ticket) {
+    if (!e || !input || !ticket)
+        return IFN_INVALID_ARGUMENT;
+    if (!ifn_batch_lock(e))
+        return IFN_BUSY;
+    if (!e->prepared || !e->incremental || e->used || e->poisoned || !e->quiescent)
+        return ifn_batch_unlock(e, IFN_BUSY);
+    ifn_status rc = ifn_batch_inputs(e, input, 1);
+    if (rc)
+        return ifn_batch_unlock(e, rc);
+    if (e->session->prefix.enabled || e->session->model.dspark.loaded)
+        return ifn_batch_unlock(e, IFN_UNSUPPORTED);
+    ifn_batch_lane *lane = &e->lane[input->slot];
+    if (!ifn_batch_lane_can_admit(lane->occupied, e->quiescent, e->poisoned))
+        return ifn_batch_unlock(e, IFN_BUSY);
+    if (lane->generation == UINT64_MAX)
+        return ifn_batch_unlock(e, IFN_LIMIT);
+    lane->generation++;
+    lane->occupied = lane->prefilling = true;
+    lane->terminal = lane->active = false;
+    lane->prefill = (ifn_prefill_cursor){0};
+    lane->input = *input;
+    memset(&lane->result, 0, sizeof lane->result);
+    lane->result.profile = e->config.profile;
+    lane->result.generation.prompt_tokens = (uint32_t)input->token_count;
+    lane->result.generation.last_token = -1;
+    *ticket = (ifn_batch_ticket){lane->generation, input->slot};
+    return ifn_batch_unlock(e, IFN_OK);
+}
+
+ifn_status ifn_batch_executor_prefill_step(ifn_batch_executor *e, ifn_batch_ticket ticket) {
+    if (!e)
+        return IFN_INVALID_ARGUMENT;
+    if (!ifn_batch_lock(e))
+        return IFN_BUSY;
+    ifn_batch_lane *lane = ifn_batch_lookup(e, ticket);
+    if (!lane)
+        return ifn_batch_unlock(e, IFN_INVALID_ARGUMENT);
+    if (e->poisoned || !e->quiescent || !lane->prefilling)
+        return ifn_batch_unlock(e, IFN_BUSY);
+    e->quiescent = false;
+    ifn_session *s = e->session;
+    const ifn_weight_backend *b = &s->weights->backend;
+    ifn_device_scope scope = {-1, NULL};
+    int code = b->enter(b->context, s->weights->config.device, &scope);
+    bool entered = code == 0;
+    ifn_status rc = IFN_OK;
+    if (!code) {
+        ifn_batch_restore(e);
+        ifn_batch2_bind(s, &e->inventory, lane->history);
+        rc = ifn_session_prefill_slice_owned(s, &lane->prefill, lane->input.tokens,
+                                             lane->input.token_count, &lane->token,
+                                             lane->input.control);
+        if (rc == IFN_CANCELLED) {
+            lane->prefilling = false;
+            ifn_batch_stop(lane, IFN_FINISH_CANCELLED, rc);
+            rc = IFN_OK;
+        } else if (!rc && lane->prefill.complete) {
+            lane->position = s->position;
+            code = b->copy(b->context,
+                           (unsigned char *)e->arena + e->cohort.lane[ticket.slot].d_loopcd_cfg,
+                           s->d_loopcd_cfg, sizeof(ifn_cuda_c_loop_cd_config), 2, s->stream);
+            if (!code)
+                code = b->sync(b->context, s->stream);
+            if (!code) {
+                lane->prefilling = false;
+                lane->active = true;
+                ifn_batch_emit(e, lane);
+            }
+        }
+        if (!code && !rc && !lane->active)
+            code = ifn_batch2_cohort_clear(s, &e->cohort, e->arena, ticket.slot);
+    }
+    rc = ifn_batch_boundary(e, &scope, entered, code, rc);
+    return ifn_batch_unlock(e, rc);
+}
+
 ifn_status ifn_batch_executor_result(ifn_batch_executor *e, ifn_batch_ticket ticket,
                                      ifn_batch_result *out) {
     if (!e || !out)
@@ -482,7 +560,7 @@ ifn_status ifn_batch_executor_retire(ifn_batch_executor *e, ifn_batch_ticket tic
                         : IFN_OK;
     if (!rc) {
         memset(&lane->input, 0, sizeof lane->input);
-        lane->occupied = lane->terminal = false;
+        lane->occupied = lane->terminal = lane->prefilling = false;
     }
     return ifn_batch_unlock(e, rc);
 }

@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from qualify_batch_executor import assess, assess_provider, assess_incremental, assess_provider_lifecycle, assess_refill, assess_provider_refill
+from qualify_batch_executor import assess, assess_provider, assess_incremental, assess_provider_lifecycle, assess_refill, assess_provider_refill, assess_sliced
 
 def fixture(long=False):
     pairs=2 if long else 4;expected=[[i+1]* (1100 if long else 7)+[200006] for i in range(pairs*2)]
@@ -66,6 +66,21 @@ class ExecutorReceipt(unittest.TestCase):
             for count in (0,True,1):
                 bad=copy.deepcopy(rows);bad[-2]['active_refills']=count
                 with self.assertRaises(ValueError):assess_refill(bad,run,expected,long)
+
+    def test_sliced_schedule_and_partial_cancel(self):
+        rows, expected = fixture()
+        rows += [dict(prefill_slices=5,prompt_tokens=8192,pair=pair,scenario=scenario,slot=int(scenario==1))
+                 for pair in range(4) for scenario in (0,1,4,5)]
+        rows += [dict(prefill_cancel=True,pair=3,slot=slot,processed=2048,
+                      input_tokens=8192,peer_tokens=expected[7][:]) for slot in (0,1)]
+        rows += [dict(incremental=True,early_retirements=4)]
+        run=dict(exit_code=0,source_unchanged=True)
+        self.assertTrue(assess_sliced(rows,run,expected)['passed'])
+        for index,key,value in [(-2,'processed',8192),(-2,'peer_tokens',[999]),
+                                 (-2,'slot',0),(44,'prefill_slices',True)]:
+            bad=copy.deepcopy(rows);bad[index][key]=value
+            with self.assertRaises(ValueError):assess_sliced(bad,run,expected)
+        with self.assertRaises(ValueError):assess_sliced(rows[:-3]+rows[-1:],run,expected)
 
     def test_substitution_and_incomplete_schedule(self):
         rows,expected=fixture()

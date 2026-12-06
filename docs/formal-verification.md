@@ -72,3 +72,14 @@ and final owner retirement. Existing native/provider Lean guard proofs remain in
 their original scope; this new scheduler refinement is TLC-only. The bounded model
 does not prove arbitrary C11 execution, fairness, transport behavior or numerics.
 C/socket and sanitizer tests provide the implementation connection.
+
+### Private bounded prefill (M4.7)
+
+`make formal-prefill-slices-check` refines the existing `LaneRefill` domain with
+pending prompt ownership, two abstract slices and synchronized decode activation.
+TLC checks 18,422 reachable states. Premature terminal publication is detected by
+a mutant; interleaved peer decode and failed-owner cleanup have witnesses.
+This extension is TLC-only; existing Lean guard proofs retain their own scope.
+It does not prove model arithmetic, arbitrary C11 execution or latency fairness.
+The [RTX report](validation/prefill-fairness-2026-12-06.md) records the CPU/native
+implementation connection and remaining provider/HTTP gate.

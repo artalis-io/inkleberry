@@ -1529,7 +1529,19 @@
     "test/serving_refill.c",
     "test/serving_refill_http.py",
     "docs/validation/http-lane-refill-2026-12-05.md",
-    "docs/validation/http-lane-refill-2026-12-05.json"
+    "docs/validation/http-lane-refill-2026-12-05.json",
+    "tools/prefill_fairness.py",
+    "test/prefill_fairness.py",
+    "docs/design/chunked-prefill-fairness.md",
+    "formal/retirement/PrefillSlices.tla",
+    "formal/retirement/prefill-slices-buggy.cfg",
+    "formal/retirement/prefill-slices-recovery.cfg",
+    "formal/retirement/prefill-slices-source-map.json",
+    "formal/retirement/prefill-slices-witness.cfg",
+    "formal/retirement/prefill-slices.cfg",
+    "src/engine/prefill_cursor.h",
+    "docs/validation/prefill-fairness-2026-12-06.md",
+    "docs/validation/prefill-fairness-2026-12-06.json"
   ],
   "public_headers": [
     "include/ifn.h",

@@ -1,0 +1,181 @@
+{
+  "passed": true,
+  "scope": "M4.7 private native cursor correctness and existing HTTP stall baseline; no provider/HTTP sliced-prefill activation",
+  "qualified_source_revision": "4dc0e84df8b09e38e5bed867efca5d93a38b64e2",
+  "source_note": "Later edits change test fixtures, compiler diagnostics and documentation only; native runtime remains unchanged.",
+  "gpu": "RTX PRO 6000 Blackwell Max-Q",
+  "architecture": "sm_120a",
+  "driver": "620.70.10",
+  "profile": "grouped-mma-v1",
+  "context_tokens": 32768,
+  "baseline": {
+    "passed": true,
+    "http_requests": 91,
+    "admitted_retired_jobs": 90.0,
+    "repetitions": 5,
+    "warmup_repetitions": 1,
+    "trials": 24,
+    "controls": 7,
+    "interval_kind": "visible SSE content-frame gaps, not per-token inter-token latency",
+    "summaries": {
+      "128": {
+        "admission_max_gap_seconds": {
+          "count": 5,
+          "minimum": 0.04438982589635998,
+          "maximum": 0.047419529990293086,
+          "p50": 0.045339257922023535,
+          "p95": 0.047419529990293086,
+          "p99": 0.047419529990293086
+        },
+        "incoming_ttft_seconds": {
+          "count": 5,
+          "minimum": 0.042906999005936086,
+          "maximum": 0.04359623196069151,
+          "p50": 0.043266387889161706,
+          "p95": 0.04359623196069151,
+          "p99": 0.04359623196069151
+        }
+      },
+      "2048": {
+        "admission_max_gap_seconds": {
+          "count": 5,
+          "minimum": 0.2002736859722063,
+          "maximum": 0.20207296800799668,
+          "p50": 0.20080327591858804,
+          "p95": 0.20207296800799668,
+          "p99": 0.20207296800799668
+        },
+        "incoming_ttft_seconds": {
+          "count": 5,
+          "minimum": 0.19791354599874467,
+          "maximum": 0.19983277202118188,
+          "p50": 0.19963335699867457,
+          "p95": 0.19983277202118188,
+          "p99": 0.19983277202118188
+        }
+      },
+      "8192": {
+        "admission_max_gap_seconds": {
+          "count": 5,
+          "minimum": 0.7578367599053308,
+          "maximum": 0.768195342971012,
+          "p50": 0.7674485410097986,
+          "p95": 0.768195342971012,
+          "p99": 0.768195342971012
+        },
+        "incoming_ttft_seconds": {
+          "count": 5,
+          "minimum": 0.755324977915734,
+          "maximum": 0.7657539789797738,
+          "p50": 0.7651286730542779,
+          "p95": 0.7657539789797738,
+          "p99": 0.7657539789797738
+        }
+      },
+      "16384": {
+        "admission_max_gap_seconds": {
+          "count": 5,
+          "minimum": 1.538912363932468,
+          "maximum": 1.556123319081962,
+          "p50": 1.5552602090174332,
+          "p95": 1.556123319081962,
+          "p99": 1.556123319081962
+        },
+        "incoming_ttft_seconds": {
+          "count": 5,
+          "minimum": 1.536291194963269,
+          "maximum": 1.5534618890378624,
+          "p50": 1.5527535550063476,
+          "p95": 1.5534618890378624,
+          "p99": 1.5534618890378624
+        }
+      }
+    },
+    "warm_resources": {
+      "time_ns": 711099325395064,
+      "cpu_seconds": 63.91,
+      "rss_mib": 570.75,
+      "descriptors": 45,
+      "threads": 8,
+      "gpu_name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+      "gpu_memory_kind": "dedicated",
+      "vram_mib": 16664,
+      "gpu_utilization_percent": 100.0,
+      "gpu_power_watts": 286.59,
+      "gpu_temperature_c": 57.29
+    },
+    "final_resources": {
+      "time_ns": 711473566903669,
+      "cpu_seconds": 437.92,
+      "rss_mib": 570.87890625,
+      "descriptors": 45,
+      "threads": 8,
+      "gpu_name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+      "gpu_memory_kind": "dedicated",
+      "vram_mib": 16664,
+      "gpu_utilization_percent": 100.0,
+      "gpu_power_watts": 253.83,
+      "gpu_temperature_c": 81.77
+    },
+    "thresholds_unchanged": true
+  },
+  "native_short": {
+    "passed": true,
+    "cohorts": 24,
+    "member_results": 40,
+    "singleton_replays": 4,
+    "long_output": false,
+    "scope": "Private bounded prefill cursor, unchanged chunk geometry; no provider/HTTP promotion",
+    "promotion_ready": false,
+    "early_retirements": 16,
+    "persistent_owners": 4,
+    "sliced_schedules": 16,
+    "partial_prefill_cancellations": 2,
+    "slice_calls": 64,
+    "longest_prompt": 8844
+  },
+  "native_long": {
+    "passed": true,
+    "cohorts": 12,
+    "member_results": 20,
+    "singleton_replays": 2,
+    "long_output": true,
+    "scope": "Private bounded prefill cursor, unchanged chunk geometry; no provider/HTTP promotion",
+    "promotion_ready": false,
+    "early_retirements": 8,
+    "persistent_owners": 2,
+    "sliced_schedules": 8,
+    "partial_prefill_cancellations": 0,
+    "slice_calls": 24,
+    "longest_prompt": 3633
+  },
+  "formal_states": 18422,
+  "checks": [
+    "Exhaustive private planner progress/head bounds for prompt lengths 1..65536",
+    "CPU pending result/retire BUSY, private peer state, cancellation, stale ticket, close/restore failure and retry",
+    "Linux ASan/UBSan instrumented native owner suite",
+    "Existing host/install/ABI, audit and namespace guards"
+  ],
+  "limitations": [
+    "Private late-admission cursor only; provider extension and HTTP scheduling integration remain gated",
+    "No claimed HTTP stall improvement before integration",
+    "Chunk sizes/kernels/numerical profiles unchanged",
+    "No throughput or singleton speculative-performance promotion",
+    "Two simultaneously pending prefills, wider widths, GB10/Ampere and multi-hour sliced-prefill endurance not qualified in this milestone"
+  ],
+  "negative_results": [
+    "First HTTP baseline completed outputs but failed +70MiB VRAM growth against a short-only warm base; corrected full-shape warmup passed identical per-trial limits",
+    "ASan caught a stale callback owner pointer in the new CPU fixture; fixture corrected and instrumented rerun passed",
+    "Native GCC build required checked planner return; MSVC test records/signedness made explicit"
+  ],
+  "evidence_directory": "/Users/mark/artalis.io/data/ifn-prefill-fairness-2026-12-06",
+  "evidence_sha256": {
+    "baseline-warm/summary.json": "a290d753f155819bd8f6e034ed7b5e889092d9160d69abdc9d28b187cd3c5692",
+    "native-slices/manifest.json": "eb3b0059eb9241fef90815a4d11b7d0c29cf19424dd08892b6c9b5dd47584c6d",
+    "native-slices/run-report.json": "0b9296b5b8eb792dc0ca47dfaf48cbce7e1144eb8f8cc402b1a55419d6eec9c6",
+    "native-slices/run.jsonl": "674078b59864fc5d0c316e1d6fd3ab4944d029610a641f5f7661d11083170d06",
+    "native-slices-long/manifest.json": "0f523224eb215f196d6624712bd61f67e4c07ca0fd76e1238cbe61621c639f9a",
+    "native-slices-long/run-report.json": "705757e92beedaace69fc3bdd4edcd0b4dc5168a837b3480a36adbda9fe4c064",
+    "native-slices-long/run.jsonl": "8100896188c6bac0892e6f17ae35f7c716485a72ef02041804b229fa40ae8bc8"
+  }
+}

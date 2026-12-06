@@ -138,3 +138,34 @@ def assess_provider_refill(rows, run, expected, long_output=False):
     result.update(scope='Public provider generation-scoped refill, fixed B2 MMA; no HTTP/fairness promotion',
                   refill_member_results=len(extra),active_refills=witnesses[0]['active_refills'])
     return result
+
+
+def assess_sliced(rows, run, expected, long_output=False):
+    slices=[r for r in rows if 'prefill_slices' in r]
+    pairs=2 if long_output else 4
+    require(len(slices)==pairs*4, 'missing bounded-prefill schedules')
+    require(all(type(r.get('prefill_slices')) is int and r['prefill_slices']>0 and
+                type(r.get('prompt_tokens')) is int and r['prompt_tokens']>0 for r in slices),
+            'invalid prefill slice witness')
+    require([(r.get('pair'),r.get('scenario')) for r in slices]==
+            [(pair,scenario) for pair in range(pairs) for scenario in (0,1,4,5)],
+            'wrong bounded-prefill membership/order')
+    require(all(type(r.get(k)) is int for r in slices for k in ('pair','scenario','slot')) and
+            {r['slot'] for r in slices}=={0,1}, 'missing physical prefill lane coverage')
+    if not long_output:
+        require(any(r['prompt_tokens']>2048 and r['prefill_slices']>1 for r in slices),
+                'no multi-slice prompt tested')
+    cancel=[r for r in rows if r.get('prefill_cancel') is True]
+    if not long_output:
+        require(len(cancel)==2 and {r.get('slot') for r in cancel}=={0,1}, 'missing partial-prefill cancellations')
+        for r in cancel:
+            require(all(type(r.get(k)) is int for k in ('processed','input_tokens','pair','slot')) and
+                    r.get('processed')==2048 and r.get('input_tokens',0)>2048 and
+                    type(r.get('pair')) is int and 0<=r['pair']<pairs and
+                    isinstance(r.get('peer_tokens'),list) and
+                    all(type(t) is int for t in r['peer_tokens']) and r.get('peer_tokens')==expected[r['pair']*2+1], 'cancelled prefill changed peer or was not partial')
+    result=assess_incremental([r for r in rows if 'prefill_slices' not in r and 'prefill_cancel' not in r],run,expected,long_output)
+    result.update(scope='Private bounded prefill cursor, unchanged chunk geometry; no provider/HTTP promotion',
+                  sliced_schedules=len(slices),partial_prefill_cancellations=len(cancel),slice_calls=sum(r['prefill_slices'] for r in slices),
+                  longest_prompt=max(r['prompt_tokens'] for r in slices))
+    return result

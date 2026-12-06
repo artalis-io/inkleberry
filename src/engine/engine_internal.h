@@ -7,6 +7,7 @@
 #include "inkling_geometry.h"
 #include "ifn_engine.h"
 #include "engine_control.h"
+#include "prefill_cursor.h"
 #include "cuda_abi.h"
 #include "lookup.h"
 #include "prefix.h"
@@ -157,5 +158,9 @@ void ifn_ar_prefill(ifn_session *, const int32_t *, int32_t);
 void ifn_ar_forward(ifn_session *, int32_t, bool);
 ifn_status ifn_session_generate_owned(ifn_session *, const int32_t *, size_t, int32_t *,
                                       const ifn_run_control *);
+/* Caller holds the parent lease and selected device scope; history is already
+ * bound. One existing prompt invocation, synchronized, no scope/lease release. */
+ifn_status ifn_session_prefill_slice_owned(ifn_session *, ifn_prefill_cursor *, const int32_t *,
+                                           size_t, int32_t *, const ifn_run_control *);
 void ifn_ar_check(ifn_session *, int, const char *);
 #endif

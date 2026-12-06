@@ -256,6 +256,44 @@ ifn_status ifn_session_owned_plan(ifn_gpu_weights *, const ifn_session_config *,
 
 
 
+/* src/engine/prefill_cursor.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_PREFILL_CURSOR_H
+#define IFN_PREFILL_CURSOR_H
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* Private resumable position, not a scheduler or public ABI. One invocation has
+ * the exact geometry of the released no-prefix AR prompt loop. */
+typedef struct {
+    size_t total, offset;
+    bool complete;
+} ifn_prefill_cursor;
+
+typedef struct {
+    int32_t tokens;
+    bool wide, head;
+} ifn_prefill_slice;
+
+#if !defined(IFN_AMALGAMATION_INTERNAL) || defined(IFN_ENABLE_CUDA)
+static inline bool ifn_prefill_next(size_t remaining, ifn_prefill_slice *out) {
+    if (!remaining || !out)
+        return false;
+    if (remaining > 32) {
+        size_t available = (remaining - 1) & ~(size_t)7;
+        *out = (ifn_prefill_slice){(int32_t)(available > 2048 ? 2048 : available), true, false};
+    } else {
+        size_t count = remaining > 8 ? 8 : remaining;
+        *out = (ifn_prefill_slice){(int32_t)count, false, count == remaining};
+    }
+    return true;
+}
+#endif /* modular or CUDA-enabled amalgamation */
+#endif
+
+
+
 /* src/cuda_abi.h */
 /* Generated from abi/cuda.json by tools/generate_cuda_abi.py; do not edit.
  * SPDX-License-Identifier: Apache-2.0
@@ -621,6 +659,10 @@ void ifn_ar_prefill(ifn_session *, const int32_t *, int32_t);
 void ifn_ar_forward(ifn_session *, int32_t, bool);
 ifn_status ifn_session_generate_owned(ifn_session *, const int32_t *, size_t, int32_t *,
                                       const ifn_run_control *);
+/* Caller holds the parent lease and selected device scope; history is already
+ * bound. One existing prompt invocation, synchronized, no scope/lease release. */
+ifn_status ifn_session_prefill_slice_owned(ifn_session *, ifn_prefill_cursor *, const int32_t *,
+                                           size_t, int32_t *, const ifn_run_control *);
 void ifn_ar_check(ifn_session *, int, const char *);
 #endif
 
@@ -1042,6 +1084,13 @@ ifn_status ifn_batch_executor_begin(ifn_batch_executor *, const ifn_batch_input 
  * device failure; then close is required. No allocation or global-cancel reset. */
 ifn_status ifn_batch_executor_admit(ifn_batch_executor *, const ifn_batch_input *,
                                     ifn_batch_ticket *);
+/* Private bounded-prefill experiment. enqueue retains a vacant lane without
+ * running its prompt. prefill_step runs one existing <=2048-token invocation.
+ * Caller chooses interleaving with decode step; no queue/scheduling policy here.
+ * A pending prefill is BUSY to result/retire. Neither method changes ID6. */
+ifn_status ifn_batch_executor_enqueue(ifn_batch_executor *, const ifn_batch_input *,
+                                      ifn_batch_ticket *);
+ifn_status ifn_batch_executor_prefill_step(ifn_batch_executor *, ifn_batch_ticket);
 ifn_status ifn_batch_executor_step(ifn_batch_executor *);
 ifn_status ifn_batch_executor_result(ifn_batch_executor *, ifn_batch_ticket, ifn_batch_result *);
 ifn_status ifn_batch_executor_retire(ifn_batch_executor *, ifn_batch_ticket);
@@ -1076,7 +1125,8 @@ static inline bool ifn_batch_lane_can_admit(bool occupied, bool quiescent, bool 
 typedef struct {
     void *history;
     int32_t token, position;
-    bool active, occupied, terminal;
+    bool active, occupied, terminal, prefilling;
+    ifn_prefill_cursor prefill;
     uint64_t generation;
     ifn_batch_input input;
     ifn_batch_result result;
@@ -6005,7 +6055,7 @@ static ifn_status ifn_am_engine_batch_ifn_batch_boundary(ifn_batch_executor *e, 
     }
     e->quiescent = true;
     for (unsigned i = 0; i < IFN_BATCH_WIDTH; i++)
-        if (e->lane[i].occupied && !e->lane[i].active)
+        if (e->lane[i].occupied && !e->lane[i].active && !e->lane[i].prefilling)
             e->lane[i].terminal = true;
     return IFN_OK;
 }
@@ -6153,6 +6203,84 @@ static ifn_batch_lane *ifn_am_engine_batch_ifn_batch_lookup(ifn_batch_executor *
                                                                                        : NULL;
 }
 
+ifn_status ifn_batch_executor_enqueue(ifn_batch_executor *e, const ifn_batch_input *input,
+                                      ifn_batch_ticket *ticket) {
+    if (!e || !input || !ticket)
+        return IFN_INVALID_ARGUMENT;
+    if (!ifn_am_engine_batch_ifn_batch_lock(e))
+        return IFN_BUSY;
+    if (!e->prepared || !e->incremental || e->used || e->poisoned || !e->quiescent)
+        return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_BUSY);
+    ifn_status rc = ifn_am_engine_batch_ifn_batch_inputs(e, input, 1);
+    if (rc)
+        return ifn_am_engine_batch_ifn_batch_unlock(e, rc);
+    if (e->session->prefix.enabled || e->session->model.dspark.loaded)
+        return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_UNSUPPORTED);
+    ifn_batch_lane *lane = &e->lane[input->slot];
+    if (!ifn_batch_lane_can_admit(lane->occupied, e->quiescent, e->poisoned))
+        return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_BUSY);
+    if (lane->generation == UINT64_MAX)
+        return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_LIMIT);
+    lane->generation++;
+    lane->occupied = lane->prefilling = true;
+    lane->terminal = lane->active = false;
+    lane->prefill = (ifn_prefill_cursor){0};
+    lane->input = *input;
+    memset(&lane->result, 0, sizeof lane->result);
+    lane->result.profile = e->config.profile;
+    lane->result.generation.prompt_tokens = (uint32_t)input->token_count;
+    lane->result.generation.last_token = -1;
+    *ticket = (ifn_batch_ticket){lane->generation, input->slot};
+    return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_OK);
+}
+
+ifn_status ifn_batch_executor_prefill_step(ifn_batch_executor *e, ifn_batch_ticket ticket) {
+    if (!e)
+        return IFN_INVALID_ARGUMENT;
+    if (!ifn_am_engine_batch_ifn_batch_lock(e))
+        return IFN_BUSY;
+    ifn_batch_lane *lane = ifn_am_engine_batch_ifn_batch_lookup(e, ticket);
+    if (!lane)
+        return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_INVALID_ARGUMENT);
+    if (e->poisoned || !e->quiescent || !lane->prefilling)
+        return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_BUSY);
+    e->quiescent = false;
+    ifn_session *s = e->session;
+    const ifn_weight_backend *b = &s->weights->backend;
+    ifn_device_scope scope = {-1, NULL};
+    int code = b->enter(b->context, s->weights->config.device, &scope);
+    bool entered = code == 0;
+    ifn_status rc = IFN_OK;
+    if (!code) {
+        ifn_am_engine_batch_ifn_batch_restore(e);
+        ifn_batch2_bind(s, &e->inventory, lane->history);
+        rc = ifn_session_prefill_slice_owned(s, &lane->prefill, lane->input.tokens,
+                                             lane->input.token_count, &lane->token,
+                                             lane->input.control);
+        if (rc == IFN_CANCELLED) {
+            lane->prefilling = false;
+            ifn_am_engine_batch_ifn_batch_stop(lane, IFN_FINISH_CANCELLED, rc);
+            rc = IFN_OK;
+        } else if (!rc && lane->prefill.complete) {
+            lane->position = s->position;
+            code = b->copy(b->context,
+                           (unsigned char *)e->arena + e->cohort.lane[ticket.slot].d_loopcd_cfg,
+                           s->d_loopcd_cfg, sizeof(ifn_cuda_c_loop_cd_config), 2, s->stream);
+            if (!code)
+                code = b->sync(b->context, s->stream);
+            if (!code) {
+                lane->prefilling = false;
+                lane->active = true;
+                ifn_am_engine_batch_ifn_batch_emit(e, lane);
+            }
+        }
+        if (!code && !rc && !lane->active)
+            code = ifn_batch2_cohort_clear(s, &e->cohort, e->arena, ticket.slot);
+    }
+    rc = ifn_am_engine_batch_ifn_batch_boundary(e, &scope, entered, code, rc);
+    return ifn_am_engine_batch_ifn_batch_unlock(e, rc);
+}
+
 ifn_status ifn_batch_executor_result(ifn_batch_executor *e, ifn_batch_ticket ticket,
                                      ifn_batch_result *out) {
     if (!e || !out)
@@ -6178,7 +6306,7 @@ ifn_status ifn_batch_executor_retire(ifn_batch_executor *e, ifn_batch_ticket tic
                         : IFN_OK;
     if (!rc) {
         memset(&lane->input, 0, sizeof lane->input);
-        lane->occupied = lane->terminal = false;
+        lane->occupied = lane->terminal = lane->prefilling = false;
     }
     return ifn_am_engine_batch_ifn_batch_unlock(e, rc);
 }
@@ -8097,6 +8225,76 @@ ifn_status ifn_session_generate_owned(ifn_session *s, const int32_t *tokens, siz
     ifn_decode_stats detail = {0};
     return ifn_am_engine_runtime_ifn_engine_runtime_local_generate_impl(s, tokens, count, 1, NULL, first, 1, NULL, NULL,
                                                   &detail, control, true);
+}
+
+/* Explicit private cursor; the released singleton generation loop is unchanged.
+ * Shared scratch is dead at this synchronized invocation boundary. History and
+ * position belong to the caller's lane; no GPU work or callback survives return. */
+ifn_status ifn_session_prefill_slice_owned(ifn_session *s, ifn_prefill_cursor *cursor,
+                                           const int32_t *tokens, size_t count, int32_t *first,
+                                           const ifn_run_control *control) {
+    if (!s || !cursor || !first || !tokens || !count || cursor->complete ||
+        cursor->offset >= count || (!cursor->total && cursor->offset) ||
+        (cursor->total && cursor->total != count) || count >= s->config.context_tokens ||
+        (control && !control->cancelled))
+        return ifn_error(IFN_INVALID_ARGUMENT, "invalid owned prefill cursor");
+    if (!s->ready || s->poisoned || s->status != IFN_OK)
+        return ifn_error(IFN_GPU_ERROR, "prefill parent is not ready");
+    if (s->prefix.enabled || s->model.dspark.loaded)
+        return ifn_error(IFN_UNSUPPORTED, "sliced prefill requires uncached AR parent");
+    if (!cursor->total && !ifn_am_engine_runtime_ifn_engine_runtime_local_tokens_valid(tokens, count))
+        return ifn_error(IFN_INVALID_ARGUMENT, "invalid prompt token IDs");
+    *first = -1;
+    s->request_control = control;
+    if (ifn_am_engine_runtime_ifn_engine_runtime_local_cancelled(s)) {
+        s->request_control = NULL;
+        return IFN_CANCELLED;
+    }
+    if (!cursor->total) {
+        cursor->total = count;
+        ifn_prefix_invalidate(s);
+        ifn_am_engine_runtime_ifn_engine_runtime_local_reset_device(s);
+        s->decode_info = (ifn_decode_info)IFN_DECODE_INFO_INIT;
+        ifn_decode_options options;
+        ifn_status status = ifn_decode_resolve(NULL, &options);
+        if (status) {
+            s->request_control = NULL;
+            return status;
+        }
+        ifn_cuda_c_sample_config sample = {0};
+        sample.inv_temp = options.temperature >= 1e-4f ? 1.0f / options.temperature : 0;
+        sample.top_p = options.top_p;
+        sample.top_k = options.top_k;
+        sample.seed = options.seed;
+        ifn_am_engine_runtime_ifn_engine_runtime_local_copy(s, s->d_sample_cfg, &sample, sizeof sample, 0);
+    }
+    s->position = (int32_t)cursor->offset;
+    s->use_mtp = s->verifying = false;
+    ifn_prefill_slice slice;
+    if (!ifn_prefill_next(count - cursor->offset, &slice)) {
+        s->request_control = NULL;
+        return ifn_error(IFN_INVALID_ARGUMENT, "empty prefill slice");
+    }
+    if (slice.wide)
+        ifn_ar_prefill(s, tokens + cursor->offset, slice.tokens);
+    else
+        ifn_am_engine_runtime_ifn_engine_runtime_local_run(s, tokens + cursor->offset, slice.tokens, slice.head);
+    ifn_am_engine_runtime_ifn_engine_runtime_local_sync(s);
+    if (s->status == IFN_OK) {
+        cursor->offset += (size_t)slice.tokens;
+        ifn_am_engine_runtime_ifn_engine_runtime_local_prefilled(s, cursor->offset);
+    }
+    bool cancelled = ifn_am_engine_runtime_ifn_engine_runtime_local_cancelled(s);
+    if (!cancelled && s->status == IFN_OK && slice.head) {
+        ifn_am_engine_runtime_ifn_engine_runtime_local_copy(s, first, s->d_next_tokens + slice.tokens - 1, 4, 1);
+        ifn_am_engine_runtime_ifn_engine_runtime_local_sync(s);
+        if (s->status == IFN_OK && (*first < 0 || *first >= IFN_INKLING_VOCAB))
+            ifn_ar_check(s, -1, "invalid prefill head token");
+        if (s->status == IFN_OK)
+            cursor->complete = true;
+    }
+    s->request_control = NULL;
+    return s->status != IFN_OK ? s->status : cancelled ? IFN_CANCELLED : IFN_OK;
 }
 
 ifn_status ifn_session_owned_plan(ifn_gpu_weights *weights, const ifn_session_config *config,

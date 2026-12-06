@@ -627,6 +627,76 @@ ifn_status ifn_session_generate_owned(ifn_session *s, const int32_t *tokens, siz
                                                   &detail, control, true);
 }
 
+/* Explicit private cursor; the released singleton generation loop is unchanged.
+ * Shared scratch is dead at this synchronized invocation boundary. History and
+ * position belong to the caller's lane; no GPU work or callback survives return. */
+ifn_status ifn_session_prefill_slice_owned(ifn_session *s, ifn_prefill_cursor *cursor,
+                                           const int32_t *tokens, size_t count, int32_t *first,
+                                           const ifn_run_control *control) {
+    if (!s || !cursor || !first || !tokens || !count || cursor->complete ||
+        cursor->offset >= count || (!cursor->total && cursor->offset) ||
+        (cursor->total && cursor->total != count) || count >= s->config.context_tokens ||
+        (control && !control->cancelled))
+        return ifn_error(IFN_INVALID_ARGUMENT, "invalid owned prefill cursor");
+    if (!s->ready || s->poisoned || s->status != IFN_OK)
+        return ifn_error(IFN_GPU_ERROR, "prefill parent is not ready");
+    if (s->prefix.enabled || s->model.dspark.loaded)
+        return ifn_error(IFN_UNSUPPORTED, "sliced prefill requires uncached AR parent");
+    if (!cursor->total && !ifn_engine_runtime_local_tokens_valid(tokens, count))
+        return ifn_error(IFN_INVALID_ARGUMENT, "invalid prompt token IDs");
+    *first = -1;
+    s->request_control = control;
+    if (ifn_engine_runtime_local_cancelled(s)) {
+        s->request_control = NULL;
+        return IFN_CANCELLED;
+    }
+    if (!cursor->total) {
+        cursor->total = count;
+        ifn_prefix_invalidate(s);
+        ifn_engine_runtime_local_reset_device(s);
+        s->decode_info = (ifn_decode_info)IFN_DECODE_INFO_INIT;
+        ifn_decode_options options;
+        ifn_status status = ifn_decode_resolve(NULL, &options);
+        if (status) {
+            s->request_control = NULL;
+            return status;
+        }
+        ifn_cuda_c_sample_config sample = {0};
+        sample.inv_temp = options.temperature >= 1e-4f ? 1.0f / options.temperature : 0;
+        sample.top_p = options.top_p;
+        sample.top_k = options.top_k;
+        sample.seed = options.seed;
+        ifn_engine_runtime_local_copy(s, s->d_sample_cfg, &sample, sizeof sample, 0);
+    }
+    s->position = (int32_t)cursor->offset;
+    s->use_mtp = s->verifying = false;
+    ifn_prefill_slice slice;
+    if (!ifn_prefill_next(count - cursor->offset, &slice)) {
+        s->request_control = NULL;
+        return ifn_error(IFN_INVALID_ARGUMENT, "empty prefill slice");
+    }
+    if (slice.wide)
+        ifn_ar_prefill(s, tokens + cursor->offset, slice.tokens);
+    else
+        ifn_engine_runtime_local_run(s, tokens + cursor->offset, slice.tokens, slice.head);
+    ifn_engine_runtime_local_sync(s);
+    if (s->status == IFN_OK) {
+        cursor->offset += (size_t)slice.tokens;
+        ifn_engine_runtime_local_prefilled(s, cursor->offset);
+    }
+    bool cancelled = ifn_engine_runtime_local_cancelled(s);
+    if (!cancelled && s->status == IFN_OK && slice.head) {
+        ifn_engine_runtime_local_copy(s, first, s->d_next_tokens + slice.tokens - 1, 4, 1);
+        ifn_engine_runtime_local_sync(s);
+        if (s->status == IFN_OK && (*first < 0 || *first >= IFN_INKLING_VOCAB))
+            ifn_ar_check(s, -1, "invalid prefill head token");
+        if (s->status == IFN_OK)
+            cursor->complete = true;
+    }
+    s->request_control = NULL;
+    return s->status != IFN_OK ? s->status : cancelled ? IFN_CANCELLED : IFN_OK;
+}
+
 ifn_status ifn_session_owned_plan(ifn_gpu_weights *weights, const ifn_session_config *config,
                                   const ifn_options *options, uint64_t *bytes) {
     if (!weights || !config || !options || !bytes)

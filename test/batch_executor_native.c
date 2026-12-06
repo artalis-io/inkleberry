@@ -11,7 +11,7 @@ enum { IFN_BATCH_TEST_CONTEXT = 32768, IFN_BATCH_TEST_OUTPUT = 8192 };
 
 typedef struct {
     int32_t output[IFN_BATCH_TEST_OUTPUT];
-    size_t count, cancel_at;
+    size_t count, cancel_at, prefilled, cancel_prefilled;
 } ifn_batch_capture;
 
 static int ifn_batch_capture_token(void *context, int32_t token) {
@@ -24,7 +24,12 @@ static int ifn_batch_capture_token(void *context, int32_t token) {
 
 static bool ifn_batch_capture_cancelled(void *context) {
     ifn_batch_capture *c = context;
-    return c->cancel_at && c->count >= c->cancel_at;
+    return (c->cancel_at && c->count >= c->cancel_at) ||
+           (c->cancel_prefilled && c->prefilled >= c->cancel_prefilled);
+}
+
+static void ifn_batch_capture_prefilled(void *context, uint64_t count) {
+    ((ifn_batch_capture *)context)->prefilled = (size_t)count;
 }
 
 static int ifn_batch_prompt(bool long_output, const char *root, unsigned case_id, char *text) {
@@ -155,12 +160,124 @@ static ifn_status ifn_batch_incremental_run(ifn_batch_executor *executor,
     return IFN_OK;
 }
 
+/* Private feasibility consumer: caller selects one unchanged prefill invocation,
+ * then one decode tick. No scheduling policy enters the production executor. */
+static ifn_status ifn_batch_sliced_run(ifn_batch_executor *executor, const ifn_batch_input *inputs,
+                                       size_t count, ifn_batch_result *results, unsigned *early,
+                                       unsigned pair, unsigned scenario) {
+    if (count != 2)
+        return ifn_batch_incremental_run(executor, inputs, count, results, early);
+    unsigned initial = inputs[0].token_count > inputs[1].token_count ? 1 : 0;
+    unsigned late = 1 - initial;
+    ifn_batch_ticket tickets[2];
+    ifn_status rc = ifn_batch_executor_begin(executor, inputs + initial, 1, tickets + initial);
+    if (rc)
+        return rc;
+    rc = ifn_batch_executor_enqueue(executor, inputs + late, tickets + late);
+    if (rc)
+        return rc;
+    bool retired[2] = {false}, prefilling = true;
+    unsigned slices = 0;
+    for (unsigned pending = 2; pending;) {
+        if (prefilling) {
+            rc = ifn_batch_executor_prefill_step(executor, tickets[late]);
+            if (rc == IFN_BUSY)
+                prefilling = false;
+            else if (rc)
+                return rc;
+            else
+                slices++;
+        }
+        for (unsigned i = 0; i < 2; i++) {
+            if (retired[i])
+                continue;
+            rc = ifn_batch_executor_result(executor, tickets[i], results + i);
+            if (rc == IFN_BUSY)
+                continue;
+            if (rc)
+                return rc;
+            if (!retired[1 - i])
+                (*early)++;
+            rc = ifn_batch_executor_retire(executor, tickets[i]);
+            if (rc)
+                return rc;
+            retired[i] = true;
+            if (i == late)
+                prefilling = false;
+            pending--;
+        }
+        if (pending && (rc = ifn_batch_executor_step(executor)))
+            return rc;
+    }
+    printf(
+        "{\"prefill_slices\":%u,\"prompt_tokens\":%zu,\"pair\":%u,\"scenario\":%u,\"slot\":%u}\n",
+        slices, inputs[late].token_count, pair, scenario, inputs[late].slot);
+    return IFN_OK;
+}
+
+static ifn_status ifn_batch_sliced_cancel(ifn_session *session, unsigned pair, int32_t *tokens,
+                                          size_t count, int32_t *peer_tokens, size_t peer_count) {
+    for (unsigned slot = 0; slot < 2; slot++) {
+        ifn_batch_executor *executor = NULL;
+        ifn_batch_config config = {IFN_BATCH_PROFILE_MMA_V1, (size_t)8 * 1024 * 1024 * 1024,
+                                   (size_t)8 * 1024 * 1024 * 1024};
+        ifn_status rc = ifn_batch_executor_create(session, &config, &executor);
+        if (rc)
+            return rc;
+        rc = ifn_batch_executor_prepare(executor);
+        ifn_batch_capture captures[2] = {0};
+        captures[0].cancel_prefilled = 2048;
+        ifn_run_control control = {ifn_batch_capture_cancelled, &captures[0],
+                                   ifn_batch_capture_prefilled};
+        ifn_batch_input peer = {IFN_BATCH_PROFILE_MMA_V1, 1 - slot,     peer_tokens, peer_count, 96,
+                                ifn_batch_capture_token,  &captures[1], NULL};
+        ifn_batch_input late = {IFN_BATCH_PROFILE_MMA_V1, slot,         tokens,  count, 96,
+                                ifn_batch_capture_token,  &captures[0], &control};
+        ifn_batch_ticket live = {0}, ticket = {0};
+        if (!rc)
+            rc = ifn_batch_executor_begin(executor, &peer, 1, &live);
+        if (!rc)
+            rc = ifn_batch_executor_enqueue(executor, &late, &ticket);
+        if (!rc)
+            rc = ifn_batch_executor_prefill_step(executor, ticket);
+        ifn_batch_result result = {0};
+        if (!rc)
+            rc = ifn_batch_executor_result(executor, ticket, &result);
+        if (!rc && (result.status != IFN_CANCELLED || result.generation.generated_tokens ||
+                    captures[0].prefilled != 2048 || captures[0].count))
+            rc = IFN_INVALID_ARGUMENT;
+        if (!rc)
+            rc = ifn_batch_executor_retire(executor, ticket);
+        while (!rc) {
+            rc = ifn_batch_executor_result(executor, live, &result);
+            if (rc != IFN_BUSY)
+                break;
+            rc = ifn_batch_executor_step(executor);
+        }
+        if (!rc && result.status != IFN_OK)
+            rc = result.status;
+        if (!rc) {
+            printf("{\"prefill_cancel\":true,\"pair\":%u,\"slot\":%u,\"processed\":%zu,\"input_"
+                   "tokens\":%zu,\"peer_tokens\":[",
+                   pair, slot, captures[0].prefilled, count);
+            for (size_t i = 0; i < captures[1].count; i++)
+                printf("%s%d", i ? "," : "", captures[1].output[i]);
+            puts("]}");
+        }
+        ifn_status close = ifn_batch_executor_close(&executor);
+        if (rc || close)
+            return rc ? rc : close;
+    }
+    return IFN_OK;
+}
+
 int main(int argc, char **argv) {
     if (argc != 2 && argc != 3)
         return 2;
     bool long_output = argc == 3;
     bool refill = getenv("INKLEBERRY_BATCH_REFILL") != NULL;
-    bool incremental = refill || getenv("INKLEBERRY_BATCH_INCREMENTAL") != NULL;
+    bool sliced = getenv("INKLEBERRY_BATCH_PREFILL_SLICES") != NULL;
+    bool incremental = sliced || refill || getenv("INKLEBERRY_BATCH_INCREMENTAL") != NULL;
     unsigned active_refills = 0;
     unsigned early = 0;
     const unsigned queue[] = {0, 1, 2, 3, 4, 5, 6, 0};
@@ -236,7 +353,10 @@ int main(int argc, char **argv) {
                     IFN_BATCH_PROFILE_MMA_V1, slot,         prompts[i],  counts[i], limit,
                     ifn_batch_capture_token,  &captures[i], &controls[i]};
             }
-            if (incremental)
+            if (sliced)
+                IFN_BATCH_NATIVE_TRY(ifn_batch_sliced_run(executor, inputs, members, results,
+                                                          &early, pair, (unsigned)scenario));
+            else if (incremental)
                 IFN_BATCH_NATIVE_TRY(
                     ifn_batch_incremental_run(executor, inputs, members, results, &early));
             else
@@ -265,6 +385,9 @@ int main(int argc, char **argv) {
                 IFN_BATCH_NATIVE_TRY(ifn_batch_executor_close(&executor));
             }
         }
+        if (sliced && counts[0] > 2048 && !long_output)
+            IFN_BATCH_NATIVE_TRY(ifn_batch_sliced_cancel(session, pair, prompts[0], counts[0],
+                                                         prompts[1], counts[1]));
         int32_t replay[IFN_BATCH_TEST_OUTPUT];
         IFN_BATCH_NATIVE_TRY(ifn_session_generate(session, prompts[0], counts[0], limit, replay,
                                                   IFN_BATCH_TEST_OUTPUT, NULL, NULL, &after));
