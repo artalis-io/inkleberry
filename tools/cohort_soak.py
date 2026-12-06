@@ -200,7 +200,7 @@ def run(client,a,pid):
                         e['responses'].append(('anchor',str(path.relative_to(output))))
                     finally:conn.close()
                 else:
-                    request=dict(model='inkling-mini',messages=[dict(role='user',content='Count every integer from 1 to 10000, one per line. Do not stop or summarize.')],max_tokens=8192,temperature=0,stream=True)
+                    request=dict(model='inkling-mini',messages=[dict(role='user',content='Copy all the following records exactly, one per line, in the same order. No title, code fence, commentary, omissions or ellipses.\n'+'\n'.join(f'R{i:03d}|{(i*7919+104729)%1000000:06d}|lane-independent' for i in range(768)))],max_tokens=8192,temperature=0,stream=True)
                     conn=client.open(request)
                     try:
                         response=conn.getresponse();e['deadline_id']=response.getheader('X-Request-ID')
