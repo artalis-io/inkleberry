@@ -795,3 +795,7 @@ sanitize: batch-executor-sanitize
 .PHONY: formal-provider-prefill-check
 formal-provider-prefill-check:
 	$(PYTHON) tools/formal/retirement.py --provider-prefill --output $(if $(IFN_FORMAL_OUTPUT),$(IFN_FORMAL_OUTPUT),$(BUILD_DIR)/formal-provider-prefill)
+
+.PHONY: formal-serving-prefill-check
+formal-serving-prefill-check:
+	$(PYTHON) tools/formal/retirement.py --serving-prefill --output $(if $(IFN_FORMAL_OUTPUT),$(IFN_FORMAL_OUTPUT),$(BUILD_DIR)/formal-serving-prefill)

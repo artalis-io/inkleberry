@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "serving_batch_provider.h"
+static bool ifn_serving_refill_sliced;
 
 static ifn_serving_id ifn_serving_refill_submit(ifn_serving_test *t, const char *name) {
     ifn_serving_envelope e = ifn_serving_test_envelope(t, name);
@@ -19,6 +20,7 @@ static void ifn_serving_refill_reuse(unsigned lane, unsigned mode) {
     ifn_serving_config c = ifn_serving_test_config(&t);
     c.policy = IFN_SERVING_THROUGHPUT;
     c.refill = 1;
+    c.prefill_slices = ifn_serving_refill_sliced;
     c.ring_slots = 64;
     assert(ifn_serving_create(&c, &t.server) == IFN_SERVING_OK);
     assert(ifn_serving_worker_bind(t.server, &ifn_serving_batch_provider, &t.model, &t.session) ==
@@ -97,6 +99,7 @@ static void ifn_serving_refill_negotiation(void) {
         ifn_serving_config c = ifn_serving_test_config(&t);
         c.policy = IFN_SERVING_THROUGHPUT;
         c.refill = 1;
+        c.prefill_slices = ifn_serving_refill_sliced;
         assert(ifn_serving_create(&c, &t.server) == IFN_SERVING_OK);
         ifn_infer_batch_refill_api_v1 bad = ifn_serving_batch_refill;
         if (mode == 1)
@@ -129,6 +132,7 @@ static void ifn_serving_refill_initial(unsigned cancelled) {
     ifn_serving_config c = ifn_serving_test_config(&t);
     c.policy = IFN_SERVING_THROUGHPUT;
     c.refill = 1;
+    c.prefill_slices = ifn_serving_refill_sliced;
     assert(ifn_serving_create(&c, &t.server) == IFN_SERVING_OK);
     assert(ifn_serving_worker_bind(t.server, &ifn_serving_batch_provider, &t.model, &t.session) ==
            IFN_SERVING_OK);
@@ -158,6 +162,7 @@ static void ifn_serving_refill_owner_close(void) {
     ifn_serving_config c = ifn_serving_test_config(&t);
     c.policy = IFN_SERVING_THROUGHPUT;
     c.refill = 1;
+    c.prefill_slices = ifn_serving_refill_sliced;
     assert(ifn_serving_create(&c, &t.server) == IFN_SERVING_OK);
     assert(ifn_serving_worker_bind(t.server, &ifn_serving_batch_provider, &t.model, &t.session) ==
            IFN_SERVING_OK);
@@ -182,14 +187,111 @@ static void ifn_serving_refill_owner_close(void) {
     ifn_serving_test_end(&t);
 }
 
+static const ifn_infer_batch_prefill_api_v1 *ifn_serving_prefill_bad;
+
+static ifn_status ifn_serving_prefill_query(uint64_t id, uint32_t version, const void **out,
+                                            ifn_infer_error_v1 *error) {
+    if (id == IFN_INFER_EXT_BATCH_PREFILL_API) {
+        *out = ifn_serving_prefill_bad;
+        return *out ? IFN_OK : IFN_UNSUPPORTED;
+    }
+    return ifn_serving_batch_query(id, version, out, error);
+}
+
+static void ifn_serving_prefill_negotiation(void) {
+    for (unsigned mode = 0; mode < 8; mode++) {
+        ifn_serving_test t;
+        ifn_serving_test_init(&t);
+        ifn_serving_batch_setup();
+        ifn_serving_config c = ifn_serving_test_config(&t);
+        c.policy = IFN_SERVING_THROUGHPUT;
+        c.refill = c.prefill_slices = 1;
+        assert(ifn_serving_create(&c, &t.server) == IFN_SERVING_OK);
+        ifn_infer_batch_prefill_api_v1 bad = ifn_serving_batch_prefill_api;
+        if (mode == 1)
+            bad.struct_size = sizeof(uint32_t);
+        if (mode == 2)
+            bad.version++;
+        if (mode == 3)
+            bad.begin = NULL;
+        if (mode == 4)
+            bad.step = NULL;
+        if (mode == 5)
+            bad.enqueue = NULL;
+        if (mode == 6)
+            bad.prefill = NULL;
+        if (mode == 7)
+            bad.retire = NULL;
+        ifn_serving_prefill_bad = mode ? &bad : NULL;
+        ifn_serving_batch_provider.query_extension = ifn_serving_prefill_query;
+        assert(ifn_serving_worker_bind(t.server, &ifn_serving_batch_provider, &t.model,
+                                       &t.session) == IFN_SERVING_PROVIDER_ERROR);
+        assert(!ifn_serving_ready(t.server));
+        ifn_serving_test_end(&t);
+    }
+}
+
+static void ifn_serving_prefill_pending(unsigned mode) {
+    ifn_serving_test t;
+    ifn_serving_test_init(&t);
+    ifn_serving_batch_setup();
+    ifn_serving_config c = ifn_serving_test_config(&t);
+    c.policy = IFN_SERVING_THROUGHPUT;
+    c.prefill_slices = 1;
+    assert(ifn_serving_create(&c, &t.server) == IFN_SERVING_INVALID);
+    c.refill = 1;
+    c.ring_slots = 64;
+    assert(ifn_serving_create(&c, &t.server) == IFN_SERVING_OK);
+    assert(ifn_serving_worker_bind(t.server, &ifn_serving_batch_provider, &t.model, &t.session) ==
+           IFN_SERVING_OK);
+    ifn_serving_id a = ifn_serving_refill_submit(&t, "a");
+    ifn_serving_id b = ifn_serving_refill_submit(&t, "b");
+    t.pause = IFN_TEST_PREFILL;
+    ifn_serving_test_dispatch(&t, a);
+    pthread_t worker = ifn_serving_test_thread(&t);
+    ifn_serving_test_wait(&t, IFN_TEST_PREFILL);
+    ifn_serving_metrics m;
+    assert(ifn_serving_metrics_get(t.server, &m) == IFN_SERVING_OK);
+    assert(m.active == 2 && !m.prefill_slices[0] && !m.prefill_slices[1]);
+    ifn_serving_result pending;
+    assert(ifn_serving_result_get(t.server, a, &pending) == IFN_SERVING_NOT_READY);
+    if (!mode)
+        assert(ifn_serving_cancel(t.server, a, IFN_SERVING_REASON_CANCEL, NULL, NULL) ==
+               IFN_SERVING_OK);
+    if (mode == 1)
+        ifn_serving_shutdown(t.server);
+    if (mode == 2)
+        ifn_serving_batch_prefill_fail = 1;
+    ifn_serving_test_release(&t, IFN_TEST_PREFILL);
+    assert(!pthread_join(worker, NULL));
+    assert(ifn_serving_test_get(&t, a).cleanup_complete);
+    assert(ifn_serving_test_get(&t, a).reason == (!mode       ? IFN_SERVING_REASON_CANCEL
+                                                  : mode == 1 ? IFN_SERVING_REASON_SHUTDOWN
+                                                              : IFN_SERVING_REASON_PROVIDER));
+    assert(ifn_serving_metrics_get(t.server, &m) == IFN_SERVING_OK);
+    assert(!m.active && m.prefill_slices_enabled);
+    if (!mode)
+        assert(m.prefill_slices[0] == 1 && m.prefill_slices[1] == 3 &&
+               !ifn_serving_test_get(&t, b).reason);
+    assert(ifn_serving_retire(t.server, a) == IFN_SERVING_OK);
+    assert(ifn_serving_retire(t.server, b) == IFN_SERVING_OK);
+    ifn_serving_test_end(&t);
+}
+
 int main(void) {
+    ifn_serving_prefill_negotiation();
+    for (unsigned mode = 0; mode < 3; mode++)
+        ifn_serving_prefill_pending(mode);
     ifn_serving_refill_owner_close();
     ifn_serving_refill_negotiation();
-    for (unsigned initial = 0; initial < 3; initial++)
-        ifn_serving_refill_initial(initial);
-    for (unsigned lane = 0; lane < 2; lane++) {
-        for (unsigned mode = 0; mode < 7; mode++)
-            ifn_serving_refill_reuse(lane, mode);
+    for (unsigned pass = 0; pass < 2; pass++) {
+        ifn_serving_refill_sliced = pass != 0;
+        for (unsigned initial = 0; initial < 3; initial++)
+            ifn_serving_refill_initial(initial);
+        for (unsigned lane = 0; lane < 2; lane++) {
+            for (unsigned mode = 0; mode < 7; mode++)
+                ifn_serving_refill_reuse(lane, mode);
+        }
     }
     puts("HTTP scheduler refill: both lanes, HTTP slot reuse, live peer and shutdown passed");
     return 0;

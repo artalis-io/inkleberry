@@ -107,3 +107,21 @@ handoff/cancellation flag. The provider retains requests, callbacks, inputs and
 controls through partial progress and failures. Callers own slice/decode ordering.
 `ProviderPrefill.tla` refines the existing pending-lane model with public attachment
 and publication invariants. HTTP scheduling remains the next integration step.
+
+### M4.9 — opt-in HTTP worker integration
+
+`INKLEBERRY_SERVE_PREFILL_SLICES=1` requires throughput policy and refill. Binding
+requires the complete version-1 ID7 table; there is no silent fallback to ID6.
+The caller loop continues to own bounded FIFO handoffs. The single GPU worker
+owns per-lane pending flags and a round-robin cursor. After collecting terminal
+results and accepting at most two handoffs, it offers ready decode one step,
+then advances at most one pending prompt slice. A synchronized pending lane is
+not terminal. Only provider publication permits physical retirement and input
+release. Cancellation/deadlines/backpressure/shutdown use existing request gates;
+pending cancellation is observed at the next selected slice or owner close.
+
+The immutable arithmetic profile and physical B2 remain unchanged. No concurrent
+CUDA streams, adaptive batching, chunk-size tuning, HTTP speculation or transport
+changes are introduced. Slice counters use fixed slot labels. The existing
+ServingRefill model retains handoff ownership scope; ServingPrefill refines the
+provider pending-lane model with decode-opportunity and round-robin policy.

@@ -1549,7 +1549,13 @@
     "formal/retirement/provider-prefill-witness.cfg",
     "formal/retirement/provider-prefill.cfg",
     "docs/validation/provider-prefill-2026-12-06.md",
-    "docs/validation/provider-prefill-2026-12-06.json"
+    "docs/validation/provider-prefill-2026-12-06.json",
+    "formal/retirement/ServingPrefill.tla",
+    "formal/retirement/serving-prefill-buggy-decode.cfg",
+    "formal/retirement/serving-prefill-buggy-turn.cfg",
+    "formal/retirement/serving-prefill-source-map.json",
+    "formal/retirement/serving-prefill-witness.cfg",
+    "formal/retirement/serving-prefill.cfg"
   ],
   "public_headers": [
     "include/ifn.h",

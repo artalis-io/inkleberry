@@ -51,6 +51,10 @@ struct ifn_serving {
     const ifn_infer_batch_api_v1 *batch_api;
     const ifn_infer_batch_lifecycle_api_v1 *lifecycle_api;
     const ifn_infer_batch_refill_api_v1 *refill_api;
+    const ifn_infer_batch_prefill_api_v1 *prefill_api;
+    bool prefill_pending[2]; /* worker-owned, distinct from terminal publication */
+    unsigned prefill_next;
+    atomic_uint_fast64_t prefill_slices[2];
     atomic_uint_fast64_t refill_admissions[2];
     atomic_uint handoff[2];                     /* loop publishes jobs; sole worker claims/closes */
     ifn_infer_batch_ticket_v1 refill_ticket[2]; /* worker-owned provider identities */
@@ -111,6 +115,9 @@ ifn_serving_status ifn_serving_metrics_get(const ifn_serving *s, ifn_serving_met
     *out = s->metrics;
     out->prefix_cache_enabled = s->config.prefix_cache;
     out->refill_enabled = s->config.refill;
+    out->prefill_slices_enabled = s->config.prefill_slices;
+    for (unsigned i = 0; i < 2; i++)
+        out->prefill_slices[i] = atomic_load(&s->prefill_slices[i]);
     out->refill_admissions[0] = atomic_load(&s->refill_admissions[0]);
     out->refill_admissions[1] = atomic_load(&s->refill_admissions[1]);
     out->ready = (uint32_t)ifn_serving_ready(s);
@@ -165,7 +172,7 @@ ifn_serving_status ifn_serving_create(const ifn_serving_config *c, ifn_serving *
         !c->max_envelope_bytes || !c->queue_wait_ns || c->prefix_cache > 1 ||
         c->policy > IFN_SERVING_THROUGHPUT || c->cohort_wait_ns > UINT64_C(100000000) ||
         (!c->policy && c->cohort_wait_ns) || (c->policy && c->prefix_cache) || c->refill > 1 ||
-        (c->refill && !c->policy))
+        (c->refill && !c->policy) || c->prefill_slices > 1 || (c->prefill_slices && !c->refill))
         return IFN_SERVING_INVALID;
     size_t stride = sizeof(ifn_serving_chunk) + c->event_bytes;
     stride = (stride + alignof(max_align_t) - 1) & ~(alignof(max_align_t) - 1);
@@ -179,6 +186,8 @@ ifn_serving_status ifn_serving_create(const ifn_serving_config *c, ifn_serving *
     s->stride = stride;
     atomic_init(&s->active, 0);
     atomic_init(&s->cohort_live, 0);
+    atomic_init(&s->prefill_slices[0], 0);
+    atomic_init(&s->prefill_slices[1], 0);
     atomic_init(&s->refill_admissions[0], 0);
     atomic_init(&s->refill_admissions[1], 0);
     atomic_init(&s->handoff[0], IFN_SERVING_REFILL_CLOSED);
@@ -590,7 +599,7 @@ ifn_serving_status ifn_serving_worker_bind(ifn_serving *s, const ifn_infer_api_v
         s->batch_api = batch;
         s->lifecycle_api = life;
     }
-    if (s->config.refill) {
+    if (s->config.refill && !s->config.prefill_slices) {
         const void *raw = NULL;
         if (api->query_extension(IFN_INFER_EXT_BATCH_REFILL_API, 1, &raw, NULL) || !raw)
             return IFN_SERVING_PROVIDER_ERROR;
@@ -598,6 +607,16 @@ ifn_serving_status ifn_serving_worker_bind(ifn_serving *s, const ifn_infer_api_v
         if (s->refill_api->struct_size < sizeof *s->refill_api || s->refill_api->version != 1 ||
             !s->refill_api->begin || !s->refill_api->step || !s->refill_api->admit ||
             !s->refill_api->retire)
+            return IFN_SERVING_PROVIDER_ERROR;
+    }
+    if (s->config.prefill_slices) {
+        const void *raw = NULL;
+        if (api->query_extension(IFN_INFER_EXT_BATCH_PREFILL_API, 1, &raw, NULL) || !raw)
+            return IFN_SERVING_PROVIDER_ERROR;
+        s->prefill_api = raw;
+        if (s->prefill_api->struct_size < sizeof *s->prefill_api || s->prefill_api->version != 1 ||
+            !s->prefill_api->begin || !s->prefill_api->step || !s->prefill_api->enqueue ||
+            !s->prefill_api->prefill || !s->prefill_api->retire)
             return IFN_SERVING_PROVIDER_ERROR;
     }
     s->api = api;
@@ -698,9 +717,11 @@ static bool ifn_serving_cohort_collect(ifn_serving *s, uint64_t started, unsigne
             return false;
         ifn_infer_error_v1 error;
         IFN_INFER_INIT(error);
-        ifn_status retired = s->config.refill
-                                 ? s->refill_api->retire(s->batch, s->refill_ticket[i], &error)
-                                 : s->lifecycle_api->retire(s->batch, s->cohort_member[i], &error);
+        ifn_status retired =
+            s->config.refill ? (s->config.prefill_slices
+                                    ? s->prefill_api->retire(s->batch, s->refill_ticket[i], &error)
+                                    : s->refill_api->retire(s->batch, s->refill_ticket[i], &error))
+                             : s->lifecycle_api->retire(s->batch, s->cohort_member[i], &error);
         if (retired) {
             r->close_status = retired;
             r->cleanup_error = error;
@@ -1001,11 +1022,14 @@ static ifn_status ifn_serving_refill_admit(ifn_serving *s, unsigned lane, bool *
     uint64_t previous = s->refill_ticket[lane].generation;
     memset(&s->refill_ticket[lane], 0, sizeof s->refill_ticket[lane]);
     ifn_status status =
-        s->refill_api->admit(s->batch, lane, &member, &s->refill_ticket[lane], error);
+        s->config.prefill_slices
+            ? s->prefill_api->enqueue(s->batch, lane, &member, &s->refill_ticket[lane], error)
+            : s->refill_api->admit(s->batch, lane, &member, &s->refill_ticket[lane], error);
     if (!status && (s->refill_ticket[lane].generation <= previous ||
                     s->refill_ticket[lane].reserved || s->refill_ticket[lane].slot != lane))
         status = IFN_INVALID_ARGUMENT;
     if (!status) {
+        s->prefill_pending[lane] = s->config.prefill_slices != 0;
         uint64_t count = atomic_load(&s->refill_admissions[lane]);
         if (count != UINT64_MAX)
             atomic_store(&s->refill_admissions[lane], count + 1);
@@ -1078,7 +1102,12 @@ static ifn_serving_status ifn_serving_refill_step(ifn_serving *s) {
             }
             ran = true;
             memset(s->refill_ticket, 0, sizeof s->refill_ticket);
-            status = s->refill_api->begin(s->batch, s->refill_ticket, 2, &error);
+            status = s->config.prefill_slices
+                         ? s->prefill_api->begin(s->batch, s->refill_ticket, 2, &error)
+                         : s->refill_api->begin(s->batch, s->refill_ticket, 2, &error);
+            s->prefill_next = 0;
+            for (unsigned i = 0; i < 2; i++)
+                s->prefill_pending[i] = s->config.prefill_slices && i < count;
             for (unsigned i = 0; i < count && !status; i++)
                 if (!s->refill_ticket[i].generation || s->refill_ticket[i].reserved ||
                     s->refill_ticket[i].slot != i)
@@ -1119,7 +1148,30 @@ static ifn_serving_status ifn_serving_refill_step(ifn_serving *s) {
             if (!draining)
                 ifn_serving_refill_offer(s);
             /* At most two admissions per boundary, then peer progress. */
-            status = s->refill_api->step(s->batch, &error);
+            status = s->config.prefill_slices ? s->prefill_api->step(s->batch, &error)
+                                              : s->refill_api->step(s->batch, &error);
+            if (!status && s->config.prefill_slices) {
+                /* One bounded prompt operation after ready decode. A pending
+                 * prompt is never inferred terminal from inactivity/progress. */
+                for (unsigned n = 0; n < 2; n++) {
+                    unsigned lane = (s->prefill_next + n) % 2;
+                    if (s->cohort_released[lane] || !s->prefill_pending[lane])
+                        continue;
+                    uint32_t done = 0;
+                    status =
+                        s->prefill_api->prefill(s->batch, s->refill_ticket[lane], &done, &error);
+                    if (!status && done > 1)
+                        status = IFN_INVALID_ARGUMENT;
+                    if (!status) {
+                        s->prefill_pending[lane] = !done;
+                        uint64_t slices = atomic_load(&s->prefill_slices[lane]);
+                        if (slices != UINT64_MAX)
+                            atomic_store(&s->prefill_slices[lane], slices + 1);
+                    }
+                    s->prefill_next = 1 - lane;
+                    break;
+                }
+            }
         }
         fatal = fatal || status != IFN_OK || !atomic_load(&s->healthy);
     }
