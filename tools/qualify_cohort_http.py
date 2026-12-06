@@ -120,6 +120,10 @@ def campaign(a):
                     if peer.result(timeout=120)['signature']!=long_baselines[name]['signature']:
                         raise ValueError('Slot1 peer diverged')
                 check_idle(client.idle())
+            if a.prefill_slices:
+                from prefill_fairness import cancel_pending
+                report['pending_cancellations']=cancel_pending(client,a.counter,a.model,
+                    a.output/'pending-cancel',a.repetitions)
             if a.prefill_fairness:
                 from prefill_fairness import run as fairness
                 report['before_fairness_warmup']=resource_sample(process.pid,a.gpu)
@@ -259,6 +263,11 @@ def campaign(a):
         completed=[v for v in terminals.values() if v['event']=='finished']
         if len(completed)!=report['metrics']['ifn_serving_jobs_retired_total']:
             raise ValueError('Missing terminal observation/accounting')
+        if a.prefill_slices:
+            pending=[v for v in completed if v.get('outcome')=='cancelled' and
+                     v.get('input_tokens')==report['pending_cancellations'][0]['prompt_tokens']]
+            if len(pending)!=a.repetitions or any(v.get('output_tokens')!=0 for v in pending):
+                raise ValueError('Pending cancellation published generation or lost terminal accounting')
         report['terminal_observations']=len(terminals)
         report['exit_status']=process.returncode
         report['latency_seconds']=summary([v['seconds'] for v in report['pairs'] if not v['warmup']])
