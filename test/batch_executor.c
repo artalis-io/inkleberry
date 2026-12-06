@@ -432,7 +432,8 @@ static void ifn_batch_test_sliced(ifn_session *s, ifn_gpu_weights *w) {
             } else {
                 assert(ifn_batch_executor_prefill_step(e, ticket) == IFN_OK);
                 assert(ifn_batch_executor_result(e, ticket, &out) == IFN_OK);
-                assert(out.status == (mode == 1 ? IFN_CANCELLED : IFN_OK));
+                ifn_status expected_status = mode == 1 ? IFN_CANCELLED : IFN_OK;
+                assert(out.status == expected_status);
                 assert(emitted[0] == (mode == 1 ? 0u : 1u));
                 assert(ifn_batch_executor_retire(e, ticket) == IFN_OK);
                 assert(ifn_batch_executor_prefill_step(e, ticket) == IFN_INVALID_ARGUMENT);

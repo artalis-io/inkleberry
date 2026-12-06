@@ -157,3 +157,12 @@ loop retains queue/admission ownership; the worker retains all provider executio
 and safe retirement. Default fixed throughput and singleton latency stay unchanged.
 Sequential prefill can pause peers; chunking, fairness and batched HTTP speculation
 remain separate milestones.
+
+## M4.7 native bounded-prefill checkpoint
+
+The [private cursor design](chunked-prefill-fairness.md) and
+[RTX evidence](../validation/prefill-fairness-2026-12-06.md) establish resumable
+existing prefill invocations with caller-selected decode interleaving. Pending
+prompts retain ownership and cannot publish terminal results early. Public ID6
+and HTTP keep synchronous admission until an additive provider contract and
+serving policy are separately qualified.

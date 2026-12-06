@@ -198,6 +198,10 @@ exposes it with generation-scoped ownership. HTTP scheduler refill is explicit
 (`INKLEBERRY_SERVE_REFILL=1`); [RTX HTTP qualification](docs/validation/http-lane-refill-2026-12-05.md)
 covers live-peer admission, long outputs and recovery. Fixed membership remains the default.
 
+[Bounded native prefill](docs/validation/prefill-fairness-2026-12-06.md) is now
+qualified behind private entry points. HTTP scheduling integration remains gated;
+existing synchronous admission can still pause a streaming peer during prefill.
+
 ## Measured performance
 
 Inkling-2-Mini, NVFP4 weights, FP8 KV, CUDA graphs; **8,199 actual prompt tokens**

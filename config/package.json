@@ -1539,7 +1539,9 @@
     "formal/retirement/prefill-slices-source-map.json",
     "formal/retirement/prefill-slices-witness.cfg",
     "formal/retirement/prefill-slices.cfg",
-    "src/engine/prefill_cursor.h"
+    "src/engine/prefill_cursor.h",
+    "docs/validation/prefill-fairness-2026-12-06.md",
+    "docs/validation/prefill-fairness-2026-12-06.json"
   ],
   "public_headers": [
     "include/ifn.h",
