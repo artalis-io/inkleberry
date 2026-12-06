@@ -97,3 +97,13 @@ unsupported for this initial throughput path.
 
 Smaller chunks, chunk-size tuning, concurrent GPU streams, adaptive scheduling,
 wider cohorts and batched HTTP speculation are separate changes.
+
+### M4.8 — provider boundary
+
+ID7 adds a distinct bounded-prefill lifecycle, preserving ID6's synchronous
+admission. Initial requests can both be pending; no dummy bootstrap generation is
+needed. One native slice returns only after synchronization, with an explicit
+handoff/cancellation flag. The provider retains requests, callbacks, inputs and
+controls through partial progress and failures. Callers own slice/decode ordering.
+`ProviderPrefill.tla` refines the existing pending-lane model with public attachment
+and publication invariants. HTTP scheduling remains the next integration step.

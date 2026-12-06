@@ -1,0 +1,102 @@
+{
+  "date": "2026-12-06",
+  "scope": "M4.8 optional ID7 bounded-prefill provider; no HTTP integration or throughput claim",
+  "runtime_source_revision": "4f75088693ef027e0d1ae00ae4b811e888db5042",
+  "gpu": {
+    "uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+    "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+    "cuda_arch": "120a",
+    "driver": "620.70.10",
+    "power_limit_watts": 300
+  },
+  "artifacts": {
+    "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+    "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "provider_sha256": "187c9f3b93db687e6bacee6880baf50916c2714be45530b830599629475e7ba8"
+  },
+  "runs": {
+    "short": {
+      "summary": {
+        "passed": true,
+        "cohorts": 24,
+        "member_results": 40,
+        "long_output": false,
+        "scope": "ID7 bounded provider prefill, independent pending prompts and decode interleaving; no HTTP",
+        "early_retirements": 16,
+        "prefill_slices": 145,
+        "deferred_cohorts": 24,
+        "partial_cancellations": 2
+      },
+      "run_report": {
+        "exit_code": 0,
+        "seconds": 18.16542501898948,
+        "source_unchanged": true,
+        "raw_sha256": "df37f04dc092d8ea93e09207b1e05aeaf83626c8370fd4e51bb9ed7b1209d722"
+      },
+      "manifest_sha256": "3ad1146d18e44ce481415d9afb7e1c8426f4c7843e29b9ac0e55293045be0119",
+      "current_native_source_matches": true,
+      "maximum_generated_tokens": 96,
+      "total_corpus_generated_tokens": 2664
+    },
+    "long": {
+      "summary": {
+        "passed": true,
+        "cohorts": 12,
+        "member_results": 20,
+        "long_output": true,
+        "scope": "ID7 bounded provider prefill, independent pending prompts and decode interleaving; no HTTP",
+        "early_retirements": 8,
+        "prefill_slices": 50,
+        "deferred_cohorts": 12,
+        "partial_cancellations": 2
+      },
+      "run_report": {
+        "exit_code": 0,
+        "seconds": 264.5963027359685,
+        "source_unchanged": true,
+        "raw_sha256": "d136de38a979d3497f13eace4f16fbb1d4392c5e30b2873036de303ffdde2e7d"
+      },
+      "manifest_sha256": "5c7bb5644d78d3730f56ea1bce2675c04569ae630a9855565bcb3f20327283f4",
+      "current_native_source_matches": true,
+      "maximum_generated_tokens": 5247,
+      "total_corpus_generated_tokens": 64540
+    }
+  },
+  "formal": {
+    "new_model": "ProviderPrefill.tla",
+    "kind": "bounded TLC refinement",
+    "states": 71214,
+    "negative": "premature publication rejected",
+    "witnesses": [
+      "two simultaneously partial prompts",
+      "failed-owner cleanup"
+    ],
+    "lean": "Existing provider ticket/cancellation guards retain scope; no new Lean arithmetic proof."
+  },
+  "limitations": [
+    "No HTTP slice scheduling yet; existing synchronous admission can still stall peers.",
+    "No wall-clock fairness or new performance claim.",
+    "B2 greedy grouped-mma-v1 only; no prefix/MTP/kernel/profile changes.",
+    "Only RTX PRO 6000 qualification executed for ID7."
+  ],
+  "external_artifacts": "/Users/mark/artalis.io/data/ifn-provider-prefill-2026-12-06",
+  "checks": {
+    "host_check_install_contract": "passed",
+    "installed_C_and_Cpp": "passed",
+    "Linux_ASan_UBSan": "passed (explicit existing GCC13 selection)",
+    "final_provider_faults_ASan_UBSan": "passed",
+    "fuzz_smoke": "passed, 3000 runs per modular/amalgamated target",
+    "release_archives": "passed extracted source/C/C++/runtime",
+    "lint_reference_free_audit": "passed",
+    "GitHub_CI": "pending, see PR #104"
+  },
+  "service_restoration": {
+    "verified_at": "2026-12-06T03:43:35.433925+00:00",
+    "health_http": 200,
+    "active_state": "active",
+    "nrestarts": 0,
+    "control": "hsctl only",
+    "stop_job": "edaae7bc",
+    "start_job": "97afcbf8"
+  }
+}

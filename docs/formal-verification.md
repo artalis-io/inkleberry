@@ -83,3 +83,15 @@ This extension is TLC-only; existing Lean guard proofs retain their own scope.
 It does not prove model arithmetic, arbitrary C11 execution or latency fairness.
 The [RTX report](validation/prefill-fairness-2026-12-06.md) records the CPU/native
 implementation connection and remaining provider/HTTP gate.
+
+
+### Bounded provider prefill (M4.8)
+
+`make formal-provider-prefill-check` refines `PrefillSlices` with provider borrows
+and publication. Its 71,214 bounded states retain both pending prompts, prevent
+successful premature publication and retain native borrows during failure
+publication and cleanup. A negative premature-publication mutant is detected;
+witnesses reach two partial prompts and failed-owner cleanup. This is TLC-only;
+existing Lean ticket and cancellation proofs retain their scopes. Installed
+C/C++ consumers, host failure tests and model-backed qualification provide the
+implementation connection. HTTP interleaving policy remains outside this model.

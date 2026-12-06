@@ -39,6 +39,7 @@ jobs:
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-lanes" make formal-lanes-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-refill" make formal-refill-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-prefill-slices" make formal-prefill-slices-check
+          IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-provider-prefill" make formal-provider-prefill-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-cohort" make formal-cohort-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-provider-cohort" make formal-provider-cohort-check
           IFN_FORMAL_OUTPUT="$RUNNER_TEMP/formal-serving-cohort" make formal-serving-cohort-check

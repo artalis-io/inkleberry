@@ -335,8 +335,8 @@ static ifn_status ifn_batch_inputs(const ifn_batch_executor *e, const ifn_batch_
     return IFN_OK;
 }
 
-ifn_status ifn_batch_executor_begin(ifn_batch_executor *e, const ifn_batch_input *input,
-                                    size_t count, ifn_batch_ticket *tickets) {
+static ifn_status ifn_batch_begin_impl(ifn_batch_executor *e, const ifn_batch_input *input,
+                                       size_t count, ifn_batch_ticket *tickets, bool deferred) {
     if (!e || !input || !tickets || !count || count > IFN_BATCH_WIDTH)
         return IFN_INVALID_ARGUMENT;
     if (!ifn_batch_lock(e))
@@ -346,6 +346,8 @@ ifn_status ifn_batch_executor_begin(ifn_batch_executor *e, const ifn_batch_input
     for (unsigned i = 0; i < IFN_BATCH_WIDTH; i++)
         if (e->lane[i].occupied)
             return ifn_batch_unlock(e, IFN_BUSY);
+    if (deferred && (e->session->prefix.enabled || e->session->model.dspark.loaded))
+        return ifn_batch_unlock(e, IFN_UNSUPPORTED);
     ifn_status rc = ifn_batch_inputs(e, input, count);
     if (rc)
         return ifn_batch_unlock(e, rc);
@@ -363,12 +365,18 @@ ifn_status ifn_batch_executor_begin(ifn_batch_executor *e, const ifn_batch_input
         lane->generation++;
         lane->occupied = true;
         lane->terminal = lane->active = false;
+        lane->prefilling = deferred;
+        lane->prefill = (ifn_prefill_cursor){0};
         lane->input = input[i];
         memset(&lane->result, 0, sizeof lane->result);
         lane->result.profile = e->config.profile;
         lane->result.generation.prompt_tokens = (uint32_t)input[i].token_count;
         lane->result.generation.last_token = -1;
         tickets[i] = (ifn_batch_ticket){lane->generation, input[i].slot};
+    }
+    if (deferred) {
+        e->quiescent = true;
+        return ifn_batch_unlock(e, IFN_OK);
     }
     const ifn_weight_backend *b = &s->weights->backend;
     ifn_device_scope scope = {-1, NULL};
@@ -383,6 +391,16 @@ ifn_status ifn_batch_executor_begin(ifn_batch_executor *e, const ifn_batch_input
             code = ifn_batch2_cohort_clear(s, &e->cohort, e->arena, i);
     rc = ifn_batch_boundary(e, &scope, entered, code, rc);
     return ifn_batch_unlock(e, rc);
+}
+
+ifn_status ifn_batch_executor_begin(ifn_batch_executor *e, const ifn_batch_input *input,
+                                    size_t count, ifn_batch_ticket *tickets) {
+    return ifn_batch_begin_impl(e, input, count, tickets, false);
+}
+
+ifn_status ifn_batch_executor_begin_deferred(ifn_batch_executor *e, const ifn_batch_input *input,
+                                             size_t count, ifn_batch_ticket *tickets) {
+    return ifn_batch_begin_impl(e, input, count, tickets, true);
 }
 
 ifn_status ifn_batch_executor_admit(ifn_batch_executor *e, const ifn_batch_input *input,
@@ -488,8 +506,11 @@ ifn_status ifn_batch_executor_enqueue(ifn_batch_executor *e, const ifn_batch_inp
     return ifn_batch_unlock(e, IFN_OK);
 }
 
-ifn_status ifn_batch_executor_prefill_step(ifn_batch_executor *e, ifn_batch_ticket ticket) {
-    if (!e)
+ifn_status ifn_batch_executor_prefill_advance(ifn_batch_executor *e, ifn_batch_ticket ticket,
+                                              bool *done) {
+    if (done)
+        *done = false;
+    if (!e || !done)
         return IFN_INVALID_ARGUMENT;
     if (!ifn_batch_lock(e))
         return IFN_BUSY;
@@ -532,7 +553,14 @@ ifn_status ifn_batch_executor_prefill_step(ifn_batch_executor *e, ifn_batch_tick
             code = ifn_batch2_cohort_clear(s, &e->cohort, e->arena, ticket.slot);
     }
     rc = ifn_batch_boundary(e, &scope, entered, code, rc);
+    if (!rc)
+        *done = !lane->prefilling;
     return ifn_batch_unlock(e, rc);
+}
+
+ifn_status ifn_batch_executor_prefill_step(ifn_batch_executor *e, ifn_batch_ticket ticket) {
+    bool done;
+    return ifn_batch_executor_prefill_advance(e, ticket, &done);
 }
 
 ifn_status ifn_batch_executor_result(ifn_batch_executor *e, ifn_batch_ticket ticket,

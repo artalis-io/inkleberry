@@ -134,6 +134,7 @@ ifn_status ifn_infer_request_close(ifn_infer_request **, ifn_infer_error_v1 *);
 extern const ifn_infer_batch_api_v1 ifn_infer_batch_api;
 extern const ifn_infer_batch_lifecycle_api_v1 ifn_infer_batch_lifecycle_api;
 extern const ifn_infer_batch_refill_api_v1 ifn_infer_batch_refill_api;
+extern const ifn_infer_batch_prefill_api_v1 ifn_infer_batch_prefill_api;
 
 #if !defined(IFN_AMALGAMATION_INTERNAL) || defined(IFN_ENABLE_CUDA)
 static inline bool ifn_infer_batch_ticket_matches(bool attached, uint64_t live, uint64_t wanted) {

@@ -1079,6 +1079,9 @@ typedef struct {
 
 ifn_status ifn_batch_executor_begin(ifn_batch_executor *, const ifn_batch_input *, size_t,
                                     ifn_batch_ticket *);
+/* Deferred begin accepts original members without executing any prompt. */
+ifn_status ifn_batch_executor_begin_deferred(ifn_batch_executor *, const ifn_batch_input *, size_t,
+                                             ifn_batch_ticket *);
 /* Requires a preceding begin. Rejections leave ticket and live occupants untouched.
  * Accepted admission retains borrows and returns a fresh ticket even on subsequent
  * device failure; then close is required. No allocation or global-cancel reset. */
@@ -1091,6 +1094,8 @@ ifn_status ifn_batch_executor_admit(ifn_batch_executor *, const ifn_batch_input 
 ifn_status ifn_batch_executor_enqueue(ifn_batch_executor *, const ifn_batch_input *,
                                       ifn_batch_ticket *);
 ifn_status ifn_batch_executor_prefill_step(ifn_batch_executor *, ifn_batch_ticket);
+/* done is true only after a successful synchronized handoff or cancellation. */
+ifn_status ifn_batch_executor_prefill_advance(ifn_batch_executor *, ifn_batch_ticket, bool *done);
 ifn_status ifn_batch_executor_step(ifn_batch_executor *);
 ifn_status ifn_batch_executor_result(ifn_batch_executor *, ifn_batch_ticket, ifn_batch_result *);
 ifn_status ifn_batch_executor_retire(ifn_batch_executor *, ifn_batch_ticket);
@@ -1635,6 +1640,7 @@ ifn_status ifn_infer_request_close(ifn_infer_request **, ifn_infer_error_v1 *);
 extern const ifn_infer_batch_api_v1 ifn_infer_batch_api;
 extern const ifn_infer_batch_lifecycle_api_v1 ifn_infer_batch_lifecycle_api;
 extern const ifn_infer_batch_refill_api_v1 ifn_infer_batch_refill_api;
+extern const ifn_infer_batch_prefill_api_v1 ifn_infer_batch_prefill_api;
 
 #if !defined(IFN_AMALGAMATION_INTERNAL) || defined(IFN_ENABLE_CUDA)
 static inline bool ifn_infer_batch_ticket_matches(bool attached, uint64_t live, uint64_t wanted) {
@@ -6081,8 +6087,8 @@ static ifn_status ifn_am_engine_batch_ifn_batch_inputs(const ifn_batch_executor 
     return IFN_OK;
 }
 
-ifn_status ifn_batch_executor_begin(ifn_batch_executor *e, const ifn_batch_input *input,
-                                    size_t count, ifn_batch_ticket *tickets) {
+static ifn_status ifn_am_engine_batch_ifn_batch_begin_impl(ifn_batch_executor *e, const ifn_batch_input *input,
+                                       size_t count, ifn_batch_ticket *tickets, bool deferred) {
     if (!e || !input || !tickets || !count || count > IFN_BATCH_WIDTH)
         return IFN_INVALID_ARGUMENT;
     if (!ifn_am_engine_batch_ifn_batch_lock(e))
@@ -6092,6 +6098,8 @@ ifn_status ifn_batch_executor_begin(ifn_batch_executor *e, const ifn_batch_input
     for (unsigned i = 0; i < IFN_BATCH_WIDTH; i++)
         if (e->lane[i].occupied)
             return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_BUSY);
+    if (deferred && (e->session->prefix.enabled || e->session->model.dspark.loaded))
+        return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_UNSUPPORTED);
     ifn_status rc = ifn_am_engine_batch_ifn_batch_inputs(e, input, count);
     if (rc)
         return ifn_am_engine_batch_ifn_batch_unlock(e, rc);
@@ -6109,12 +6117,18 @@ ifn_status ifn_batch_executor_begin(ifn_batch_executor *e, const ifn_batch_input
         lane->generation++;
         lane->occupied = true;
         lane->terminal = lane->active = false;
+        lane->prefilling = deferred;
+        lane->prefill = (ifn_prefill_cursor){0};
         lane->input = input[i];
         memset(&lane->result, 0, sizeof lane->result);
         lane->result.profile = e->config.profile;
         lane->result.generation.prompt_tokens = (uint32_t)input[i].token_count;
         lane->result.generation.last_token = -1;
         tickets[i] = (ifn_batch_ticket){lane->generation, input[i].slot};
+    }
+    if (deferred) {
+        e->quiescent = true;
+        return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_OK);
     }
     const ifn_weight_backend *b = &s->weights->backend;
     ifn_device_scope scope = {-1, NULL};
@@ -6129,6 +6143,16 @@ ifn_status ifn_batch_executor_begin(ifn_batch_executor *e, const ifn_batch_input
             code = ifn_batch2_cohort_clear(s, &e->cohort, e->arena, i);
     rc = ifn_am_engine_batch_ifn_batch_boundary(e, &scope, entered, code, rc);
     return ifn_am_engine_batch_ifn_batch_unlock(e, rc);
+}
+
+ifn_status ifn_batch_executor_begin(ifn_batch_executor *e, const ifn_batch_input *input,
+                                    size_t count, ifn_batch_ticket *tickets) {
+    return ifn_am_engine_batch_ifn_batch_begin_impl(e, input, count, tickets, false);
+}
+
+ifn_status ifn_batch_executor_begin_deferred(ifn_batch_executor *e, const ifn_batch_input *input,
+                                             size_t count, ifn_batch_ticket *tickets) {
+    return ifn_am_engine_batch_ifn_batch_begin_impl(e, input, count, tickets, true);
 }
 
 ifn_status ifn_batch_executor_admit(ifn_batch_executor *e, const ifn_batch_input *input,
@@ -6234,8 +6258,11 @@ ifn_status ifn_batch_executor_enqueue(ifn_batch_executor *e, const ifn_batch_inp
     return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_OK);
 }
 
-ifn_status ifn_batch_executor_prefill_step(ifn_batch_executor *e, ifn_batch_ticket ticket) {
-    if (!e)
+ifn_status ifn_batch_executor_prefill_advance(ifn_batch_executor *e, ifn_batch_ticket ticket,
+                                              bool *done) {
+    if (done)
+        *done = false;
+    if (!e || !done)
         return IFN_INVALID_ARGUMENT;
     if (!ifn_am_engine_batch_ifn_batch_lock(e))
         return IFN_BUSY;
@@ -6278,7 +6305,14 @@ ifn_status ifn_batch_executor_prefill_step(ifn_batch_executor *e, ifn_batch_tick
             code = ifn_batch2_cohort_clear(s, &e->cohort, e->arena, ticket.slot);
     }
     rc = ifn_am_engine_batch_ifn_batch_boundary(e, &scope, entered, code, rc);
+    if (!rc)
+        *done = !lane->prefilling;
     return ifn_am_engine_batch_ifn_batch_unlock(e, rc);
+}
+
+ifn_status ifn_batch_executor_prefill_step(ifn_batch_executor *e, ifn_batch_ticket ticket) {
+    bool done;
+    return ifn_batch_executor_prefill_advance(e, ticket, &done);
 }
 
 ifn_status ifn_batch_executor_result(ifn_batch_executor *e, ifn_batch_ticket ticket,
@@ -8860,6 +8894,10 @@ static ifn_status ifn_am_infer_ifn_infer_local_query_extension(uint64_t id, uint
         *out = &ifn_infer_batch_refill_api;
         return ifn_infer_error(e, IFN_OK, 0, NULL);
     }
+    if (out && id == IFN_INFER_EXT_BATCH_PREFILL_API && version <= 1) {
+        *out = &ifn_infer_batch_prefill_api;
+        return ifn_infer_error(e, IFN_OK, 0, NULL);
+    }
     if (out)
         *out = NULL;
     return ifn_infer_error(e, out ? IFN_UNSUPPORTED : IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE,
@@ -10072,7 +10110,7 @@ struct ifn_infer_batch {
     uint32_t count, state;
     ifn_batch_ticket tickets[IFN_BATCH_WIDTH];
     uint64_t generation[IFN_BATCH_WIDTH]; /* public identity, independent of native tickets */
-    bool incremental, refill, completed[IFN_BATCH_WIDTH];
+    bool incremental, refill, deferred, completed[IFN_BATCH_WIDTH], pending[IFN_BATCH_WIDTH];
 };
 
 bool ifn_infer_batch_compatible(const ifn_infer_session *s) {
@@ -10361,7 +10399,7 @@ static ifn_status ifn_am_infer_batch_ifn_infer_batch_publish(ifn_infer_batch *b,
 }
 
 static ifn_status ifn_am_infer_batch_ifn_infer_batch_begin_impl(ifn_infer_batch *b, ifn_infer_batch_ticket_v1 *tickets,
-                                             uint32_t capacity, bool refill,
+                                             uint32_t capacity, bool refill, bool deferred,
                                              ifn_infer_error_v1 *e) {
     if (!b)
         return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_DECODE, "missing batch");
@@ -10376,10 +10414,15 @@ static ifn_status ifn_am_infer_batch_ifn_infer_batch_begin_impl(ifn_infer_batch 
     if (b->state != IFN_BATCH_READY || s->state != IFN_HANDLE_READY)
         return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_INFER_INVALID_STATE, IFN_STAGE_DECODE, e);
     b->refill = refill;
+    b->deferred = deferred;
     b->incremental = true;
     b->state = IFN_BATCH_RUNNING;
     ifn_am_infer_batch_ifn_infer_batch_start(b);
-    ifn_status rc = ifn_batch_executor_begin(b->native, b->inputs, b->count, b->tickets);
+    for (unsigned i = 0; i < initial; i++)
+        b->pending[i] = deferred;
+    ifn_status rc =
+        deferred ? ifn_batch_executor_begin_deferred(b->native, b->inputs, b->count, b->tickets)
+                 : ifn_batch_executor_begin(b->native, b->inputs, b->count, b->tickets);
     if (refill) {
         for (unsigned i = 0; i < initial; i++) {
             b->generation[i] = 1;
@@ -10392,24 +10435,24 @@ static ifn_status ifn_am_infer_batch_ifn_infer_batch_begin_impl(ifn_infer_batch 
 }
 
 static ifn_status ifn_am_infer_batch_ifn_infer_batch_begin(ifn_infer_batch *b, ifn_infer_error_v1 *e) {
-    return ifn_am_infer_batch_ifn_infer_batch_begin_impl(b, NULL, 0, false, e);
+    return ifn_am_infer_batch_ifn_infer_batch_begin_impl(b, NULL, 0, false, false, e);
 }
 
 static ifn_status ifn_am_infer_batch_ifn_infer_batch_refill_begin(ifn_infer_batch *b,
                                                ifn_infer_batch_ticket_v1 *tickets,
                                                uint32_t capacity, ifn_infer_error_v1 *e) {
-    return ifn_am_infer_batch_ifn_infer_batch_begin_impl(b, tickets, capacity, true, e);
+    return ifn_am_infer_batch_ifn_infer_batch_begin_impl(b, tickets, capacity, true, false, e);
 }
 
-static ifn_status ifn_am_infer_batch_ifn_infer_batch_step_impl(ifn_infer_batch *b, bool refill,
+static ifn_status ifn_am_infer_batch_ifn_infer_batch_step_impl(ifn_infer_batch *b, bool refill, bool deferred,
                                             ifn_infer_error_v1 *e) {
     if (!b)
         return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_DECODE, "missing batch");
     ifn_infer_session *s = b->session;
     if (!ifn_infer_lock(&s->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_DECODE, "batch busy");
-    if (!b->incremental || b->refill != refill || b->state != IFN_BATCH_RUNNING ||
-        s->state != IFN_HANDLE_READY)
+    if (!b->incremental || b->refill != refill || b->deferred != deferred ||
+        b->state != IFN_BATCH_RUNNING || s->state != IFN_HANDLE_READY)
         return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_INFER_INVALID_STATE, IFN_STAGE_DECODE, e);
     ifn_status rc = ifn_batch_executor_step(b->native);
     rc = ifn_am_infer_batch_ifn_infer_batch_publish(b, rc);
@@ -10417,16 +10460,16 @@ static ifn_status ifn_am_infer_batch_ifn_infer_batch_step_impl(ifn_infer_batch *
 }
 
 static ifn_status ifn_am_infer_batch_ifn_infer_batch_step(ifn_infer_batch *b, ifn_infer_error_v1 *e) {
-    return ifn_am_infer_batch_ifn_infer_batch_step_impl(b, false, e);
+    return ifn_am_infer_batch_ifn_infer_batch_step_impl(b, false, false, e);
 }
 
 static ifn_status ifn_am_infer_batch_ifn_infer_batch_refill_step(ifn_infer_batch *b, ifn_infer_error_v1 *e) {
-    return ifn_am_infer_batch_ifn_infer_batch_step_impl(b, true, e);
+    return ifn_am_infer_batch_ifn_infer_batch_step_impl(b, true, false, e);
 }
 
 static ifn_status ifn_am_infer_batch_ifn_infer_batch_retire_impl(ifn_infer_batch *b, uint32_t index,
                                               const ifn_infer_batch_ticket_v1 *ticket,
-                                              ifn_infer_error_v1 *e) {
+                                              bool deferred, ifn_infer_error_v1 *e) {
     if (!b || (ticket && (ticket->reserved || !ticket->generation)))
         return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_CLOSE, "missing batch");
     ifn_infer_session *s = b->session;
@@ -10434,7 +10477,7 @@ static ifn_status ifn_am_infer_batch_ifn_infer_batch_retire_impl(ifn_infer_batch
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_CLOSE, "batch busy");
     if (index >= b->count)
         return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_INVALID_ARGUMENT, IFN_STAGE_CLOSE, e);
-    if (b->refill != (ticket != NULL) ||
+    if (b->deferred != deferred || b->refill != (ticket != NULL) ||
         (ticket && !ifn_infer_batch_ticket_matches(b->members[index].request != NULL,
                                                    b->generation[index], ticket->generation)))
         return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_INFER_INVALID_STATE, IFN_STAGE_CLOSE, e);
@@ -10458,18 +10501,19 @@ static ifn_status ifn_am_infer_batch_ifn_infer_batch_retire_impl(ifn_infer_batch
 
 static ifn_status ifn_am_infer_batch_ifn_infer_batch_retire(ifn_infer_batch *b, uint32_t index,
                                          ifn_infer_error_v1 *e) {
-    return ifn_am_infer_batch_ifn_infer_batch_retire_impl(b, index, NULL, e);
+    return ifn_am_infer_batch_ifn_infer_batch_retire_impl(b, index, NULL, false, e);
 }
 
 static ifn_status ifn_am_infer_batch_ifn_infer_batch_refill_retire(ifn_infer_batch *b,
                                                 ifn_infer_batch_ticket_v1 ticket,
                                                 ifn_infer_error_v1 *e) {
-    return ifn_am_infer_batch_ifn_infer_batch_retire_impl(b, ticket.slot, &ticket, e);
+    return ifn_am_infer_batch_ifn_infer_batch_retire_impl(b, ticket.slot, &ticket, false, e);
 }
 
-static ifn_status ifn_am_infer_batch_ifn_infer_batch_admit(ifn_infer_batch *b, uint32_t slot,
-                                        const ifn_infer_batch_member_v1 *member,
-                                        ifn_infer_batch_ticket_v1 *out, ifn_infer_error_v1 *e) {
+static ifn_status ifn_am_infer_batch_ifn_infer_batch_admit_impl(ifn_infer_batch *b, uint32_t slot,
+                                             const ifn_infer_batch_member_v1 *member,
+                                             ifn_infer_batch_ticket_v1 *out, bool deferred,
+                                             ifn_infer_error_v1 *e) {
     if (out)
         memset(out, 0, sizeof *out);
     ifn_status rc = ifn_infer_input(member, sizeof *member);
@@ -10479,7 +10523,7 @@ static ifn_status ifn_am_infer_batch_ifn_infer_batch_admit(ifn_infer_batch *b, u
     ifn_infer_session *s = b->session;
     if (!ifn_infer_lock(&s->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "batch busy");
-    if (!b->refill || !b->incremental || s->state != IFN_HANDLE_READY ||
+    if (!b->refill || !b->incremental || b->deferred != deferred || s->state != IFN_HANDLE_READY ||
         (b->state != IFN_BATCH_RUNNING && b->state != IFN_BATCH_TERMINAL))
         return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_INFER_INVALID_STATE, IFN_STAGE_VALIDATE, e);
     if (b->members[slot].request)
@@ -10495,12 +10539,68 @@ static ifn_status ifn_am_infer_batch_ifn_infer_batch_admit(ifn_infer_batch *b, u
     b->members[slot] = *member;
     b->members[slot].request->batch = b;
     b->completed[slot] = false;
+    b->pending[slot] = deferred;
     memset(&b->results[slot], 0, sizeof b->results[slot]);
     memset(&b->tickets[slot], 0, sizeof b->tickets[slot]);
     b->state = IFN_BATCH_RUNNING;
     *out = (ifn_infer_batch_ticket_v1){b->generation[slot], slot, 0};
     ifn_am_infer_batch_ifn_infer_batch_start_member(b, slot);
-    rc = ifn_batch_executor_admit(b->native, &b->inputs[slot], &b->tickets[slot]);
+    rc = deferred ? ifn_batch_executor_enqueue(b->native, &b->inputs[slot], &b->tickets[slot])
+                  : ifn_batch_executor_admit(b->native, &b->inputs[slot], &b->tickets[slot]);
+    rc = ifn_am_infer_batch_ifn_infer_batch_publish(b, rc);
+    return ifn_am_infer_batch_ifn_infer_batch_return(s, rc, IFN_STAGE_PREFILL, e);
+}
+
+static ifn_status ifn_am_infer_batch_ifn_infer_batch_admit(ifn_infer_batch *b, uint32_t slot,
+                                        const ifn_infer_batch_member_v1 *member,
+                                        ifn_infer_batch_ticket_v1 *out, ifn_infer_error_v1 *e) {
+    return ifn_am_infer_batch_ifn_infer_batch_admit_impl(b, slot, member, out, false, e);
+}
+
+static ifn_status ifn_am_infer_batch_ifn_infer_batch_prefill_begin(ifn_infer_batch *b,
+                                                ifn_infer_batch_ticket_v1 *tickets,
+                                                uint32_t capacity, ifn_infer_error_v1 *e) {
+    return ifn_am_infer_batch_ifn_infer_batch_begin_impl(b, tickets, capacity, true, true, e);
+}
+
+static ifn_status ifn_am_infer_batch_ifn_infer_batch_prefill_step(ifn_infer_batch *b, ifn_infer_error_v1 *e) {
+    return ifn_am_infer_batch_ifn_infer_batch_step_impl(b, true, true, e);
+}
+
+static ifn_status ifn_am_infer_batch_ifn_infer_batch_enqueue(ifn_infer_batch *b, uint32_t slot,
+                                          const ifn_infer_batch_member_v1 *member,
+                                          ifn_infer_batch_ticket_v1 *out, ifn_infer_error_v1 *e) {
+    return ifn_am_infer_batch_ifn_infer_batch_admit_impl(b, slot, member, out, true, e);
+}
+
+static ifn_status ifn_am_infer_batch_ifn_infer_batch_prefill_retire(ifn_infer_batch *b,
+                                                 ifn_infer_batch_ticket_v1 ticket,
+                                                 ifn_infer_error_v1 *e) {
+    return ifn_am_infer_batch_ifn_infer_batch_retire_impl(b, ticket.slot, &ticket, true, e);
+}
+
+static ifn_status ifn_am_infer_batch_ifn_infer_batch_prefill(ifn_infer_batch *b, ifn_infer_batch_ticket_v1 ticket,
+                                          uint32_t *done, ifn_infer_error_v1 *e) {
+    if (done)
+        *done = 0;
+    if (!b || !done || ticket.reserved || !ticket.generation || ticket.slot >= IFN_BATCH_WIDTH)
+        return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_PREFILL,
+                               "invalid prefill ticket");
+    ifn_infer_session *s = b->session;
+    if (!ifn_infer_lock(&s->busy))
+        return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_PREFILL, "batch busy");
+    unsigned slot = ticket.slot;
+    if (!b->deferred || b->state != IFN_BATCH_RUNNING || s->state != IFN_HANDLE_READY ||
+        !b->pending[slot] ||
+        !ifn_infer_batch_ticket_matches(b->members[slot].request != NULL, b->generation[slot],
+                                        ticket.generation))
+        return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_INFER_INVALID_STATE, IFN_STAGE_PREFILL, e);
+    bool complete = false;
+    ifn_status rc = ifn_batch_executor_prefill_advance(b->native, b->tickets[slot], &complete);
+    if (!rc) {
+        b->pending[slot] = !complete;
+        *done = complete;
+    }
     rc = ifn_am_infer_batch_ifn_infer_batch_publish(b, rc);
     return ifn_am_infer_batch_ifn_infer_batch_return(s, rc, IFN_STAGE_PREFILL, e);
 }
@@ -10567,6 +10667,16 @@ const ifn_infer_batch_refill_api_v1 ifn_infer_batch_refill_api = {
     ifn_am_infer_batch_ifn_infer_batch_refill_step,
     ifn_am_infer_batch_ifn_infer_batch_admit,
     ifn_am_infer_batch_ifn_infer_batch_refill_retire};
+
+const ifn_infer_batch_prefill_api_v1 ifn_infer_batch_prefill_api = {
+    sizeof(ifn_infer_batch_prefill_api_v1),
+    1,
+    {0, 0},
+    ifn_am_infer_batch_ifn_infer_batch_prefill_begin,
+    ifn_am_infer_batch_ifn_infer_batch_prefill_step,
+    ifn_am_infer_batch_ifn_infer_batch_enqueue,
+    ifn_am_infer_batch_ifn_infer_batch_prefill,
+    ifn_am_infer_batch_ifn_infer_batch_prefill_retire};
 
 #endif /* IFN_ENABLE_CUDA */
 #undef IFN_AMALGAMATION_INTERNAL
