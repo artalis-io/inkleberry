@@ -3,6 +3,7 @@
 """Seeded B2 mixed episodes inside the existing owned HTTP qualification process."""
 import concurrent.futures
 from collections import Counter
+import http.client
 import hashlib
 import json
 import math
@@ -104,7 +105,10 @@ def grade(output,counter,model,report,terminals):
         if e['action']=='slow_reader' and e.get('pause_seconds',0)<2:raise ValueError('Missing reader pause')
         if e['action']=='deadline':
             native=terminals[e['deadline_id']]
-            if native['outcome']!='deadline' or native['error_code']!='deadline_exceeded' or not native['cleanup_complete'] or not native['native_called'] or not native['output_tokens']:
+            wire=(output/e['deadline_wire']).read_text()
+            if not e.get('deadline_truncated') or '[DONE]' in wire or not wire.startswith('data: '):
+                raise ValueError('Deadline stream did not abort')
+            if native['outcome']!='deadline' or native['response_complete'] or native['error_code'] not in ('none','deadline_exceeded') or not native['cleanup_complete'] or not native['native_called'] or not native['output_tokens']:
                 raise ValueError('Deadline not enforced')
     cancelled=[v for v in terminals.values() if v.get('input_tokens')==report['long_tokens'] and v.get('outcome')=='cancelled']
     if len(cancelled)!=cycles+1 or any(v.get('output_tokens')!=0 for v in cancelled):
@@ -206,9 +210,14 @@ def run(client,a,pid):
                         response=conn.getresponse();e['deadline_id']=response.getheader('X-Request-ID')
                         with concurrent.futures.ThreadPoolExecutor(1) as pool:
                             peer=pool.submit(capture,'short-0',Client.body('ALPHA',True))
-                            wire=response.read().decode();(folder/'deadline.txt').write_text(wire)
+                            try:
+                                wire=response.read().decode();e['deadline_truncated']=False
+                            except http.client.IncompleteRead as error:
+                                wire=error.partial.decode();e['deadline_truncated']=True
+                            path=folder/'deadline.txt';path.write_text(wire)
+                            e['deadline_wire']=str(path.relative_to(output))
                             peer.result(timeout=30)
-                        if 'deadline_exceeded' not in wire:raise ValueError('Expected deadline response missing')
+                        if not e['deadline_truncated'] or '[DONE]' in wire:raise ValueError('Expected deadline stream abort missing')
                     finally:conn.close()
                 result=exchange(client,Client.body('BETA',True),folder/'recovery.sse')
                 if result['signature']!=report['baselines']['BETA']:raise ValueError('Recovery probe drift')

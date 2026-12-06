@@ -15,7 +15,9 @@ Each cycle shuffles six episodes using the recorded seed and cycle number:
   the complete unchanged peer are required.
 - Pause a long-stream reader for two seconds while a short peer succeeds.
 - Let a real long generation reach the configured 20-second request deadline;
-  require classified deadline termination, an intact short peer and recovery.
+  require a truncated SSE response without `[DONE]`, a classified native deadline
+  with clean retirement, an intact short peer and recovery. This follows the
+  existing streaming-error contract; it does not invent an SSE error frame.
 
 Every episode ends with a complete deterministic probe. No ordinary errors or
 retries are accepted. Injected cancellation/deadline deltas must match exactly;

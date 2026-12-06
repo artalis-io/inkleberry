@@ -41,6 +41,9 @@ class Soak(unittest.TestCase):
                     e['pending']=[dict(completed_slices_before_disconnect=1)]
                 if action=='deadline':
                     deadline+=1;e['deadline_id']=self.native('deadline',32,100)
+                    self.terminals[e['deadline_id']]['response_complete']=False
+                    e['deadline_truncated']=True;e['deadline_wire']=f'{cycle}-deadline.txt'
+                    (self.root/e['deadline_wire']).write_text('data: {"choices":[]}\n\n')
                 if action=='slow_reader':e['pause_seconds']=2
                 e['after']=self.metrics(cancelled,deadline);self.report['episodes'].append(e)
             self.report['checkpoints'].append(self.sample.copy())
@@ -92,6 +95,10 @@ class Soak(unittest.TestCase):
         with self.assertRaises(ValueError):self.grade()
     def test_wire_corruption_rejected(self):
         path=self.root/self.report['episodes'][0]['probe'];path.write_text(path.read_text().replace('BETA','WRONG'))
+        with self.assertRaises(ValueError):self.grade()
+    def test_deadline_must_abort_and_retire(self):
+        episode=next(e for e in self.report['episodes'] if e['action']=='deadline')
+        (self.root/episode['deadline_wire']).write_text('data: [DONE]\n\n')
         with self.assertRaises(ValueError):self.grade()
     def test_seed_replays_complete_matrix(self):
         self.assertEqual(q.block(5090,1),q.block(5090,1))
