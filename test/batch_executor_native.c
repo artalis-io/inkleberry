@@ -233,14 +233,14 @@ static ifn_status ifn_batch_sliced_cancel(ifn_session *session, unsigned pair, i
                                 ifn_batch_capture_token,  &captures[1], NULL};
         ifn_batch_input late = {IFN_BATCH_PROFILE_MMA_V1, slot,         tokens,  count, 96,
                                 ifn_batch_capture_token,  &captures[0], &control};
-        ifn_batch_ticket live, ticket;
+        ifn_batch_ticket live = {0}, ticket = {0};
         if (!rc)
             rc = ifn_batch_executor_begin(executor, &peer, 1, &live);
         if (!rc)
             rc = ifn_batch_executor_enqueue(executor, &late, &ticket);
         if (!rc)
             rc = ifn_batch_executor_prefill_step(executor, ticket);
-        ifn_batch_result result;
+        ifn_batch_result result = {0};
         if (!rc)
             rc = ifn_batch_executor_result(executor, ticket, &result);
         if (!rc && (result.status != IFN_CANCELLED || result.generation.generated_tokens ||
