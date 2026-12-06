@@ -30,6 +30,7 @@ typedef struct {
 typedef struct {
     bool used, closed, streaming, usage, begun, terminal, finishing, retired, collected, armed,
         role_sent, tool_finished;
+    char completion_id[64];
     ifn_transport_id connection;
     ifn_serving_id job;
     ifn_tool_turn *tool;
@@ -879,6 +880,10 @@ static void ifn_http_request(void *context, ifn_transport_id id, const ifn_trans
                         "Admission limit or worker unavailable");
         return;
     }
+    /* Validated namespace <= 32 bytes, uint64 generation <= 20 decimal digits:
+     * at most 62 bytes plus NUL. Keep one ID for all response forms and frames. */
+    (void)snprintf(job->completion_id, sizeof job->completion_id, "chatcmpl-%s-%" PRIu64,
+                   s->request_namespace, job->job.generation);
     job->observation.event = IFN_HTTP_ADMITTED;
     job->observation.outcome = IFN_HTTP_PENDING;
     uint64_t accepted = ifn_http_now(s);
@@ -917,10 +922,10 @@ static bool ifn_http_chunk(ifn_http_server *s, ifn_http_job *j, uint32_t kind, c
                            size_t bytes) {
     size_t used = 0;
     int n = snprintf(j->frame, IFN_HTTP_FRAME,
-                     "data: {\"id\":\"chatcmpl-%" PRIu64
+                     "data: {\"id\":\"%s"
                      "\",\"object\":\"chat.completion.chunk\",\"created\":%" PRIu64
                      ",\"model\":\"%s\",\"choices\":[{\"index\":0,\"delta\":{%s\"%s\":\"",
-                     j->job.generation, j->created, s->alias,
+                     j->completion_id, j->created, s->alias,
                      j->role_sent ? "" : "\"role\":\"assistant\",",
                      kind == IFN_EVENT_REASONING ? "reasoning_content" : "content");
     if (n < 0 || (size_t)n >= IFN_HTTP_FRAME)
@@ -937,9 +942,10 @@ static bool ifn_http_chunk(ifn_http_server *s, ifn_http_job *j, uint32_t kind, c
 static bool ifn_http_tool_chunk(ifn_http_server *s, ifn_http_job *j, ifn_infer_bytes delta) {
     int n = snprintf(
         j->frame, IFN_HTTP_FRAME,
-        "data: {\"id\":\"chatcmpl-%" PRIu64 "\",\"object\":\"chat.completion.chunk\","
+        "data: {\"id\":\"%s"
+        "\",\"object\":\"chat.completion.chunk\","
         "\"created\":%" PRIu64 ",\"model\":\"%s\",\"choices\":[{\"index\":0,\"delta\":{%s",
-        j->job.generation, j->created, s->alias, j->role_sent ? "" : "\"role\":\"assistant\",");
+        j->completion_id, j->created, s->alias, j->role_sent ? "" : "\"role\":\"assistant\",");
     if (n < 0 || (size_t)n >= IFN_HTTP_FRAME || delta.bytes < 2)
         return false;
     size_t used = (size_t)n;
@@ -964,23 +970,23 @@ static bool ifn_http_final(ifn_http_server *s, ifn_http_job *j, const ifn_servin
                                                                           : "stop";
     if (j->streaming) {
         int n = snprintf(j->frame, IFN_HTTP_FRAME,
-                         "data: {\"id\":\"chatcmpl-%" PRIu64
+                         "data: {\"id\":\"%s"
                          "\",\"object\":\"chat.completion.chunk\",\"created\":%" PRIu64
                          ",\"model\":\"%s\",\"choices\":[{"
                          "\"index\":0,\"delta\":{%s},\"finish_reason\":\"%s\"}]}\n\n",
-                         j->job.generation, j->created, s->alias,
+                         j->completion_id, j->created, s->alias,
                          j->role_sent ? "" : "\"role\":\"assistant\"", finish);
         if (n < 0 || (size_t)n >= IFN_HTTP_FRAME)
             return false;
         j->frame_bytes = (size_t)n;
         if (j->usage) {
             n = snprintf(j->frame + j->frame_bytes, IFN_HTTP_FRAME - j->frame_bytes,
-                         "data: {\"id\":\"chatcmpl-%" PRIu64
+                         "data: {\"id\":\"%s"
                          "\",\"object\":\"chat.completion.chunk\",\"created\":%" PRIu64
                          ",\"model\":\"%s\",\"choices\":[],"
                          "\"usage\":{\"prompt_tokens\":%" PRIu64 ",\"completion_tokens\":%" PRIu64
                          ",\"total_tokens\":%" PRIu64 "}}\n\n",
-                         j->job.generation, j->created, s->alias, r->input_tokens,
+                         j->completion_id, j->created, s->alias, r->input_tokens,
                          r->generated_tokens, r->input_tokens + r->generated_tokens);
             if (n < 0 || (size_t)n >= IFN_HTTP_FRAME - j->frame_bytes)
                 return false;
@@ -994,10 +1000,10 @@ static bool ifn_http_final(ifn_http_server *s, ifn_http_job *j, const ifn_servin
             return false;
         size_t cap = s->config.answer_bytes + 1024;
         int n = snprintf(j->answer, cap,
-                         "{\"id\":\"chatcmpl-%" PRIu64
+                         "{\"id\":\"%s"
                          "\",\"object\":\"chat.completion\",\"created\":%" PRIu64
                          ",\"model\":\"%s\",\"choices\":[{\"index\":0,\"message\":",
-                         j->job.generation, j->created, s->alias);
+                         j->completion_id, j->created, s->alias);
         if (n < 0 || (size_t)n >= cap || message.bytes > cap - (size_t)n)
             return false;
         size_t used = (size_t)n;
@@ -1017,11 +1023,11 @@ static bool ifn_http_final(ifn_http_server *s, ifn_http_job *j, const ifn_servin
     }
     size_t cap = s->config.answer_bytes + 1024, used = 0;
     int n = snprintf(j->answer, cap,
-                     "{\"id\":\"chatcmpl-%" PRIu64
+                     "{\"id\":\"%s"
                      "\",\"object\":\"chat.completion\",\"created\":%" PRIu64
                      ",\"model\":\"%s\",\"choices\":[{\"index\":0,"
                      "\"message\":{\"role\":\"assistant\",\"content\":\"",
-                     j->job.generation, j->created, s->alias);
+                     j->completion_id, j->created, s->alias);
     if (n < 0 || (size_t)n >= cap)
         return false;
     used = (size_t)n;

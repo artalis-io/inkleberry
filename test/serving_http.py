@@ -77,6 +77,33 @@ class Http(unittest.TestCase):
             time.sleep(.005)
         self.fail('Jobs did not retire: ' + repr(values))
 
+    def test_completion_ids_are_namespaced_and_stable_in_every_response_form(self):
+        identities=set()
+        for namespace in ('A'*32, 'B'*32):
+            self.stop();self.start(IFN_HTTP_TEST_NAMESPACE=namespace)
+            for tools in (False, True):
+                for stream in (False, True):
+                    body=self.tool_chat() if tools else chat()
+                    body['stream']=stream
+                    if stream:body['stream_options']=dict(include_usage=True)
+                    status,headers,wire=self.request(body)
+                    self.assertEqual(status,200,wire)
+                    self.assertTrue(headers['X-Request-ID'].startswith('req-'+namespace+'-'))
+                    if stream:
+                        frames=[json.loads(line[6:]) for line in wire.decode().splitlines() if line.startswith('data: {')]
+                        ids={f['id'] for f in frames}
+                        self.assertEqual(len(ids),1)
+                        self.assertEqual(wire.count(b'data: [DONE]'),1)
+                        self.assertTrue(any(f.get('usage') for f in frames))
+                        self.assertTrue(any(c.get('finish_reason') for f in frames for c in f['choices']))
+                        if tools:self.assertTrue(any('tool_calls' in c.get('delta',{}) for f in frames for c in f['choices']))
+                        identity=ids.pop()
+                    else:identity=json.loads(wire)['id']
+                    self.assertTrue(identity.startswith('chatcmpl-'+namespace+'-'),identity)
+                    self.assertNotIn(identity,identities)
+                    identities.add(identity)
+        self.assertEqual(len(identities),8)
+
     def test_prefix_reuse_uses_verified_principals_and_rejects_client_scopes(self):
         self.stop();self.start(IFN_HTTP_TEST_PREFIX_CACHE='1')
         def snapshot():
@@ -418,8 +445,8 @@ class Http(unittest.TestCase):
                 wire += chunk
             self.assertEqual(wire.count(b'HTTP/1.1 200'), 1, wire)
             self.assertIn(b'Connection: close', wire)
-            self.assertIn(b'chatcmpl-1', wire)
-            self.assertNotIn(b'chatcmpl-2', wire)
+            self.assertIn(b'chatcmpl-test-process-1', wire)
+            self.assertNotIn(b'chatcmpl-test-process-2', wire)
             self.assertEqual(self.request(chat())[0], 200)
         finally:
             client.close()

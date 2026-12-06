@@ -449,8 +449,14 @@ int main(int argc, char **argv) {
     network.write = ifn_http_test_write;
     c.network = &network;
     c.model_alias = "inkling-mini";
-    char namespace_label[] = "test-process", build_label[] = "test-build",
+    char namespace_label[33] = "test-process", build_label[] = "test-build",
          model_label[] = "test-model";
+    const char *test_namespace = getenv("IFN_HTTP_TEST_NAMESPACE");
+    if (test_namespace) {
+        size_t bytes = strlen(test_namespace);
+        assert(bytes && bytes < sizeof namespace_label);
+        memcpy(namespace_label, test_namespace, bytes + 1);
+    }
     c.request_namespace = namespace_label;
     c.build_id = build_label;
     c.model_id = model_label;

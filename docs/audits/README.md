@@ -48,3 +48,8 @@ campaigns for documentation-only audit migration or present old runs as new ones
 
 See [maturity comparison](maturity-comparison.md) for remaining quality, coverage
 and architecture priorities after the audit findings are resolved.
+
+Latest read-only review: [6 December C audit](2026-12-06-c-audit.md) and
+[architecture axis audit](2026-12-06-axis-audit.md), with two reproduced follow-ups
+and a [compact receipt](2026-12-06-c-axis-audit.json). The same PR subsequently
+fixes both findings with focused regressions; see the C report follow-up.

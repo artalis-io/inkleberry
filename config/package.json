@@ -1564,7 +1564,10 @@
     "formal/retirement/serving-prefill-drain-recovery.cfg",
     "formal/retirement/serving-prefill-drain-reuse.cfg",
     "docs/formal-continuous-lifecycle.md",
-    "docs/validation/continuous-lifecycle-2026-12-06.json"
+    "docs/validation/continuous-lifecycle-2026-12-06.json",
+    "docs/audits/2026-12-06-c-audit.md",
+    "docs/audits/2026-12-06-axis-audit.md",
+    "docs/audits/2026-12-06-c-axis-audit.json"
   ],
   "public_headers": [
     "include/ifn.h",
