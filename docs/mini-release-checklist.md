@@ -51,9 +51,10 @@ No alternate build system or new dependencies are needed.
 ## Endurance and revision reconciliation
 
 The current eight-hour campaign pins
-`6acfff2c70c1a2d53f134019ee7bd11b66d25362`. It is pending until its final independent
-grader, resource trends, ordinary-request success, intentional-failure disposition,
-shutdown and cleanup evidence are reviewed. Keep raw artifacts external and link
+`6acfff2c70c1a2d53f134019ee7bd11b66d25362`. It stopped early on dropped observation
+records; see the [diagnosis](validation/observation-contention-2026-12-06.md).
+A passing rerun, independent grader, resource trends, ordinary-request success,
+intentional-failure disposition, shutdown and cleanup evidence remain required. Keep raw artifacts external and link
 an immutable compact receipt; intermediate progress is not a passing result.
 
 PR #108 subsequently fixed request-level artifact-verification requirements and

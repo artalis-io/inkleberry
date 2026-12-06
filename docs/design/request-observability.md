@@ -12,8 +12,10 @@ unchanged. Observability has three separate responsibilities:
    including late cleanup following disconnect. A caller-supplied core retirement
    callback is preserved. Cancellation/detach/reclamation order is unchanged.
 3. The executable selects a replaceable sink. Its JSONL implementation uses a
-   fixed 64-record queue and a diagnostics writer. The request loop only tries a
-   lock and copies a bounded record; contention/full queues drop diagnostics.
+   fixed 64-record single-producer/single-consumer queue and a diagnostics writer.
+   The serialized request loop copies and release-publishes a bounded record
+   without taking the writer's wait mutex; only a full/stopped queue rejects
+   valid records. Writer contention does not consume queue capacity.
    Another embedding can supply an unrelated sink without changing HTTP, Keel,
    the scheduler or provider.
 
@@ -74,7 +76,13 @@ The CLI serializes JSONL on stderr on a dedicated diagnostics thread, never the
 inference worker. It does not change inherited descriptor flags or global signal
 handling. Shutdown permits a 100ms best-effort flush, then cancels only the owned
 logging thread at its `write` cancellation point and joins before freeing state.
-Cancellation is disabled while it holds queue locks. No provider/request handle
+Cancellation is disabled while it owns the wait mutex or consumes queue state.
+The producer release-publishes after copying; the writer acquire-loads publication,
+then release-publishes reclamation after copying into private storage. The producer
+acquire-loads reclamation before reusing a slot. The writer condition variable is
+only a wake hint: a 10ms timed recheck prevents a lost hint from stranding records.
+The 64-slot ring uses unsigned modular counters; at most 64 slots are outstanding.
+Stop is called only after the producer is quiescent. No provider/request handle
 enters this thread. Unsent logs can be lost; this is diagnostics, not an audit
 ledger or delivery guarantee. Inference threads are never pthread-cancelled.
 
