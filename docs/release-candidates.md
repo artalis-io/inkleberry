@@ -102,8 +102,10 @@ milestone for its recorded RTX configuration. Maintain its regressions, proof
 source mappings and artifact receipts during later changes. This is completion of
 a defined implementation scope, not a promise that maintenance ends.
 
-Batch decode is a separate next milestone. Design per-request KV ownership,
-admission, cancellation, output isolation and memory budgets before adding a
-batch scheduler. Require batch-size-one equivalence against this baseline and
-mixed-length/cancellation tests before throughput tuning. Keep scheduling outside
-model mathematics and the replaceable HTTP transport.
+Batch decode is a separate, implemented candidate scope. Its explicit grouped-MMA
+profile has independent numerical qualification rather than inheriting legacy
+singleton token goldens. B=2 HTTP serving, lane refill and bounded prompt slices
+have scoped RTX evidence; current endurance and immutable-artifact release gates
+remain open. Follow the [Mini candidate checklist](mini-release-checklist.md) and
+[release-readiness matrix](release-readiness.md). Keep scheduling outside model
+mathematics and the replaceable HTTP transport.

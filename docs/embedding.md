@@ -43,8 +43,11 @@ not an ISO-C replacement for the CUDA implementation. The archive is native to
 its build architecture; it is also included in the GPU runtime/SDK package.
 
 The [inference interface](inference-abi.md) defines lifecycle, request ownership,
-limits and cancellation. Current execution capacity is one active generation per
-provider process. Output callbacks borrow their spans and must return promptly.
+limits and cancellation. The base interface executes one active generation per
+provider process. The optional [batch extension](provider-batching.md) supports a fixed B=2 cohort with
+independent requests under the same single GPU execution owner; clients must
+negotiate the extension and explicitly select its numerical profile. Output
+callbacks borrow their spans and must return promptly.
 Keep checkpoint inputs immutable while mapped, and close children before parents.
 
 ## Generator contract

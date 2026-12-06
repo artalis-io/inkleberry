@@ -1,6 +1,6 @@
 # Release readiness and qualification matrix
 
-Evidence index reviewed **3 December 2026**. This describes recorded runs, not a
+Evidence index reviewed **6 December 2026**. This describes recorded runs, not a
 blanket qualification of every commit, context or profile. Follow each receipt
 for exact source, model/tokenizer, compiler, driver, KV precision, graph policy,
 sampling parameters and artifact hashes. A current release candidate must match
@@ -15,6 +15,24 @@ Inkleberry owns execution fidelity, resource management, cancellation, cache
 correctness and error reporting. Model capabilities, harness task success and host
 recovery are separate responsibilities. Engine-induced numerical or behavioral
 regressions remain part of engine validation.
+
+## Current Mini batching candidate
+
+The released v0.1.0 single-stream baseline and the current batching candidate are
+separate evidence scopes. The batching candidate has no new release tag or
+approved immutable release archive yet. See the [candidate checklist](mini-release-checklist.md)
+and [unreleased notes](release-notes-mini.md).
+
+| Feature / boundary | Executed evidence | Candidate disposition |
+| --- | --- | --- |
+| Native grouped MMA, private histories and grouped experts | [Long outputs](validation/mma-long-output-2026-12-03.md), [expert grouping](validation/grouped-moe-2026-12-03.md), [graphs](validation/cohort-graphs-2026-12-03.md) | Scoped RTX numerical/task and lifecycle evidence; preserve the distinct legacy profile. Native width experiments do not establish HTTP widths. |
+| Public provider cohorts and independent retirement | [Batch provider](validation/provider-batch-2026-12-05.md), [incremental lifecycle](validation/provider-lifecycle-2026-12-05.md) | Additive ABI, B=2 serving contract; not multiple GPU execution owners. |
+| HTTP throughput, cancellation and output isolation | [Fixed cohorts](validation/fixed-cohort-http-2026-12-05.md), [independent completion](validation/http-independent-completion-2026-12-05.md) | Opt-in greedy grouped MMA; retain the recorded strict JSON baseline failure. |
+| FIFO lane refill and bounded prompt admission | [HTTP refill](validation/http-lane-refill-2026-12-05.md), [HTTP prefill](validation/http-prefill-2026-12-06.md) | Refill is opt-in. Slices default on only with throughput/refill; <=2048 tokens per operation is not a wall-clock bound. |
+| Composed shutdown and stale-generation protocols | [Continuous lifecycle](formal-continuous-lifecycle.md) | Bounded source-pinned protocol evidence complements runtime tests; no CUDA arithmetic proof. |
+| Current mixed-cohort eight-hour endurance | Controller pins source `6acfff2c70c1a2d53f134019ee7bd11b66d25362` | **Pending:** no final independently graded receipt indexed here. Do not substitute the historical singleton endurance run. |
+| Subsequent request capability and completion-ID fixes | [C audit and resolution](audits/2026-12-06-c-audit.md), merged [PR #108](https://github.com/artalis-io/inkleberry/pull/108), merge `ca7e4610c33a9b9ff016af53744d84d846de457e` | Host/HTTP regressions and CI are separate evidence; the running older soak does not exercise these changes. |
+| Final immutable candidate and capacity envelope | [Release checklist](mini-release-checklist.md) | Pending exact archive, supported-load measurements, installed-artifact checks and scoped recovery verification. |
 
 ## Status meanings
 
@@ -64,7 +82,7 @@ Sources: [original RTX/GB10 sweep](validation/blackwell-gb10-2026-11-26.md),
 | Native cache lifetime | RTX installed-ABI overnight run: 190,835 stress requests; scope switches and cancellations | Multiple native sessions or all devices/profiles. Separate pinned eight-hour HTTP/cache run passed below. [Receipt](validation/worker-lifetime-2026-11-28.json) |
 | HTTP prefix reuse | RTX AR: 72 baseline-matching tasks, 12 cancellation recoveries, real long-prefix hits | Multi-credential native HTTP or distributed cache. Separate eight-hour single-trust-domain run passed below. [Receipt](validation/http-prefix-cache-2026-12-01.md) |
 | Partial-prefill cancellation | RTX AR/fixed/adaptive: 3/3 per profile, verified partial progress and exact recovery | Kernel preemption, device-loss recovery or corresponding GB10/Ampere result. [Receipt](validation/prefill-cancellation-2026-11-30.md) |
-| Concurrent HTTP clients | Bounded FIFO queue, saturation, disconnect and recovery checks | Parallel GPU generations, continuous batching or tenant fairness. [Receipt](validation/mixed-http-2026-11-30.md) |
+| Concurrent HTTP clients (historical singleton) | Bounded FIFO queue, saturation, disconnect and recovery checks | Does not qualify later B=2 refill or tenant fairness. [Receipt](validation/mixed-http-2026-11-30.md) |
 
 ## Numerical regression evidence and model/harness diagnostics
 
