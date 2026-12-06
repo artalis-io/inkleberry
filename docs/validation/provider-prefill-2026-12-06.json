@@ -89,5 +89,14 @@
     "release_archives": "passed extracted source/C/C++/runtime",
     "lint_reference_free_audit": "passed",
     "GitHub_CI": "pending, see PR #104"
+  },
+  "service_restoration": {
+    "verified_at": "2026-12-06T03:43:35.433925+00:00",
+    "health_http": 200,
+    "active_state": "active",
+    "nrestarts": 0,
+    "control": "hsctl only",
+    "stop_job": "edaae7bc",
+    "start_job": "97afcbf8"
   }
 }

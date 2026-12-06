@@ -81,5 +81,6 @@ tokens (at most 2048), not wall-clock time. No HTTP latency improvement, GPU mem
 leak bound, new hardware qualification or throughput improvement is claimed.
 HTTP integration and its controlled latency/resource qualification are next.
 
-vLLM was idle before testing and was paused/resumed only through hsctl. Its final
-restoration evidence is retained with the external reports.
+vLLM was idle before testing and was paused/resumed only through hsctl. Restoration was verified with
+HTTP 200, active service and zero restarts; receipts are retained externally and
+summarized in the JSON report.
