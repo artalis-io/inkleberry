@@ -1557,7 +1557,10 @@
     "formal/retirement/serving-prefill-witness.cfg",
     "formal/retirement/serving-prefill.cfg",
     "docs/validation/http-prefill-2026-12-06.md",
-    "docs/validation/http-prefill-2026-12-06.json"
+    "docs/validation/http-prefill-2026-12-06.json",
+    "tools/cohort_soak.py",
+    "test/cohort_soak.py",
+    "docs/cohort-soak.md"
   ],
   "public_headers": [
     "include/ifn.h",

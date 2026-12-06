@@ -23,6 +23,8 @@ def gaps(times, start, end):
 
 
 def exchange(client, body, path, gate=None):
+    path = Path(path)
+    path.with_suffix('.request.json').write_text(json.dumps(body,sort_keys=True)+'\n')
     started = time.monotonic()
     connection = client.open(body)
     frames, times = [], []
@@ -49,7 +51,10 @@ def exchange(client, body, path, gate=None):
         if not times or finish != 'stop':
             raise ValueError('Incomplete fairness output')
         text = message.get('content') or ''
-        return dict(signature=dict(sha256=hashlib.sha256(text.encode()).hexdigest(),
+        path.with_suffix('.metadata.json').write_text(json.dumps(dict(status=response.status,
+            headers={k:v for k,v in headers.items() if k in ('x-request-id','content-type','x-inkleberry-execution-profile')},
+            seconds=time.monotonic()-started))+'\n')
+        return dict(request_id=headers['x-request-id'], signature=dict(sha256=hashlib.sha256(text.encode()).hexdigest(),
                                    finish=finish, usage=usage), text=text,
                     started=started, ended=time.monotonic(), first=times[0], times=times)
     finally:
