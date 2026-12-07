@@ -1622,7 +1622,9 @@
     "test/http_client.py",
     "test/gateway_qualification.py",
     "tools/qualify_tokenizer.py",
-    "test/tokenizer_qualification.py"
+    "test/tokenizer_qualification.py",
+    "docs/validation/client-gateway-2026-12-08.md",
+    "docs/validation/client-gateway-2026-12-08.json"
   ],
   "public_headers": [
     "include/ifn.h",

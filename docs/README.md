@@ -90,3 +90,5 @@ additive M4.2 begin/step/retire table, independent member ownership and close/ab
 behavior. HTTP integration and dynamic admission remain separate.
 
 Continuous batching: [lifecycle coverage and remaining limits](formal-continuous-lifecycle.md).
+
+[Client/gateway qualification](validation/client-gateway-2026-12-08.md) records real Mini prompt-count parity, concurrent count/stream checks and the pinned Pi smoke run; gateway authentication compatibility remains an explicit deployment decision.
