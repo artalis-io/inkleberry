@@ -4,6 +4,9 @@ This describes additions after the v0.1.0 single-stream release. No next version
 release date is assigned. Release acceptance follows the
 [candidate checklist](mini-release-checklist.md) and [evidence matrix](release-readiness.md).
 
+Reviewed against runtime merge `bbc84e8b659a8cee31d60fb33ff205cc5737a681` on
+7 December 2026. This is a draft, not an announcement of a released artifact.
+
 ## Added
 
 - Optional provider B=2 cohorts with explicit `grouped-mma-v1` arithmetic,
@@ -12,6 +15,8 @@ release date is assigned. Release acceptance follows the
   FIFO lane refill. HTTP admission remains separate from numerical execution.
 - Bounded prompt slices, enabled by default when throughput/refill is selected,
   giving ready decode an opportunity between prompt slices.
+- Throughput, refill and prompt-slice metrics alongside existing authenticated
+  metrics and payload-free request lifecycle records.
 - Extended lifecycle verification and regression coverage for cancellation,
   retained cleanup, generation reuse, pending prefill and shutdown composition.
 
@@ -21,10 +26,14 @@ release date is assigned. Release acceptance follows the
   opened with verification enabled.
 - Completion IDs include the existing server namespace, preventing the previous
   process-local generation collision across separately namespaced servers.
-
 - The diagnostics observer no longer rejects available queue capacity because its
   writer owns the wait mutex. Genuine full-queue pressure still drops observations;
   callbacks remain bounded and perform no log I/O.
+- Equal-duration transport/serving timers now preserve deadline ordering despite
+  integer-millisecond rounding. Overflow is rejected before admission. This does
+  not extend the serving budget or provide hard real-time GPU preemption.
+- The service configuration example omits disabled refill instead of supplying
+  the explicit zero rejected by the existing numeric parser.
 
 ## Compatibility and defaults
 
@@ -46,9 +55,12 @@ release date is assigned. Release acceptance follows the
 Scoped RTX receipts cover native grouped execution, provider/HTTP lifecycle,
 long outputs, refill and bounded prompt admission. Native wider cohorts and
 speculative experiments do not establish HTTP support for either.
-The mixed-cohort eight-hour campaign stopped early on observation drops; its
-[diagnosis](validation/observation-contention-2026-12-06.md) records the focused fix.
-A passing rerun and final candidate capacity/artifact acceptance remain pending;
+The first mixed-cohort campaign stopped early on observation drops. Its rerun
+completed eight hours with no drops but failed independent grading on 37 deadline
+classifications. Both failures remain recorded. The [timer fix](deadline-timer-ordering.md)
+passed CPU/socket, sanitizer and formal checks; a fresh corrected eight-hour run
+is **pending**. See the [campaign timeline](mini-release-checklist.md#endurance-and-revision-reconciliation).
+Final capacity, immutable-artifact and recovery acceptance also remain pending;
 the earlier singleton endurance pass is separate.
 Known task failures and cross-device numerical differences remain documented in
 the readiness matrix. No Inkling-2-Small or RAM-backed expert execution is added.

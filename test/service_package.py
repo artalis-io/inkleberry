@@ -40,6 +40,25 @@ class Service(unittest.TestCase):
     def check(self,**values):
         return subprocess.run([str(OPTIONS),str(PROVIDER)],env=dict(self.env,**values),capture_output=True,text=True)
 
+    def test_shipped_environment_example_is_accepted(self):
+        values={}
+        for line in (ROOT/'deploy/service.env.example').read_text().splitlines():
+            if not line.strip() or line.lstrip().startswith('#'):continue
+            name,value=line.split('=',1)
+            values[name]=value
+        # Replace only deployment-specific placeholders with external fixtures.
+        for name in ('CUDA_VISIBLE_DEVICES','INKLEBERRY_SERVE_MODEL',
+                     'INKLEBERRY_TOKENIZER_SHA256','INKLEBERRY_WEIGHTS_SHA256'):
+            self.assertIn(name,values)
+            values[name]=self.env[name]
+        for policy,extra,expected in [('latency',{},(0,0,0)),
+                ('throughput',{},(1,0,0)),
+                ('throughput',{'INKLEBERRY_SERVE_REFILL':'1'},(1,1,1))]:
+            with self.subTest(policy=policy,extra=extra):
+                result=self.check(**dict(values,INKLEBERRY_SERVE_POLICY=policy,**extra))
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(tuple(map(int,result.stdout.split()[-3:])),expected)
+
     def test_prefix_cache_requires_explicit_budget_and_credentials(self):
         self.assertNotEqual(self.check(INKLEBERRY_SERVE_PREFIX_CACHE='yes').returncode,0)
         self.assertNotEqual(self.check(INKLEBERRY_SERVE_PREFIX_CACHE='1').returncode,0)
