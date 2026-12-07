@@ -30,8 +30,10 @@ def generated(driver):
     data = json.loads(result.stdout)
     if [r[0] for r in data['schedules']] != list(range(64)) or [r[0] for r in data['races']] != list(range(2)) or [r[0] for r in data['arithmetic']] != list(range(147)):
         raise ValueError('Missing deadlines full domain')
+    if [r[0] for r in data['transport']] != list(range(35)):
+        raise ValueError('Missing transport deadline domain')
     lean = 'import Std\nnamespace InkleberryDeadlines\n'
-    for key in ['schedules','races','arithmetic']:
+    for key in ['schedules','races','arithmetic','transport']:
         lean += 'def '+key+' : List (List Nat) := '+str(data[key])+'\n'
     lean += 'end InkleberryDeadlines\n'
     return {'DeadlinesData.lean':lean}
@@ -81,9 +83,9 @@ def proofs(args):
     env = dict(os.environ, LEAN_PATH=str(output))
     result = recorded('lean', [lean, '--tstack=2048', MODEL / 'Deadlines.lean'], env=env)
     require(result)
-    if result.stdout.count('does not depend on any axioms') != 5 or result.stdout.count('depends on axioms: [propext, Quot.sound]') != 2:
+    if result.stdout.count('does not depend on any axioms') != 6 or result.stdout.count('depends on axioms: [propext, Quot.sound]') != 3:
         raise ValueError('Unexpected proof dependencies')
-    report['checks'].append({'name': 'Lean', 'theorems': 7, 'finite_table_axioms': [],
+    report['checks'].append({'name': 'Lean', 'theorems': 9, 'finite_table_axioms': [],
                              'general_arithmetic_axioms': ['propext','Quot.sound']})
     folder = output / 'missing-row'
     folder.mkdir()

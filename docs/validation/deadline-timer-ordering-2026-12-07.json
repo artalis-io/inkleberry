@@ -1,0 +1,215 @@
+{
+  "date": "2026-12-07",
+  "passed": true,
+  "scope": "CPU transport deadline ordering fix; not integrated GPU endurance qualification",
+  "base_revision": "904fe59d0ff48b5db8193875feac5ba5de0f5cba",
+  "defect": {
+    "historical_soak": "failed; unchanged raw evidence",
+    "misclassified_deadline_cases": 37,
+    "cause": "Equal integer-ms transport duration truncated its cutoff before the ns serving deadline; generic retirement could win first-cause arbitration. No-body timestamp capture also followed the old timer sample."
+  },
+  "fix": [
+    "Record request timestamp before sampling the safety timer.",
+    "Checked now_ms + timeout_ms + 1 gives a strictly later cutoff for equally paced monotonic clocks.",
+    "Refuse zero/overflow before suspension or admission.",
+    "Preserve genuine cancellation, sealed-success and cleanup semantics."
+  ],
+  "source_sha256": {
+    "src/serving/transports/keel/transport.c": "3a38b6b1f3629a3dab48017fb669fbfc1eabb70d59d5ee5ac6d60c364d38d913",
+    "src/serving/transports/keel/deadline.h": "ea452e44718b96805b2b0ccd8278c6bed7dcbe11a4dcbf9d91feaab2c05c6a5b",
+    "test/serving_http.py": "f589b26b13f1ebcba3e5d0e7262a255541c4a2382bab4b9bca1669e5dd3178c8",
+    "test/formal_deadlines.c": "5588ae737c903e6bc2081c3d349ec0bea11b28c27c2c2843bc4f0c18d91046f8",
+    "tools/formal/deadlines.py": "9d80b3983c169ad5af8591cfb79c8b620c5f5861c42489e79821010d8f9698dc",
+    "formal/deadlines/Deadlines.lean": "ca0dccf2bcaedd207c5d8ac6187879dbe379edf294247769a408bc461d8e2a63",
+    "formal/deadlines/DeadlinesData.lean": "a8d5f790ae93ae0cd28ad8b91c938632400d602949038e9781d1750c68f0b6eb"
+  },
+  "executed": [
+    {
+      "platform": "macOS ARM64",
+      "command": "python3 test/serving_http.py .build/serving-http-host",
+      "http_tests": 43,
+      "equal_budget_requests": 100,
+      "misclassified_cancellations": 0
+    },
+    {
+      "platform": "Linux x86_64 core-1",
+      "command": "python3 test/serving_http.py .build/serving-http-host",
+      "http_tests": 43,
+      "equal_budget_requests": 100,
+      "misclassified_cancellations": 0
+    },
+    {
+      "command": "make serving-http-sanitize SAN_CC=\"clang-18 --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/13\"",
+      "platform": "Linux x86_64",
+      "exit_code": 0
+    },
+    {
+      "command": "make serving-http-thread-sanitize SAN_CC=\"clang-18 --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/13\"",
+      "platform": "Linux x86_64",
+      "exit_code": 0
+    },
+    {
+      "command": "make serving-http-check serving-check generated-check audit-check",
+      "platform": "macOS ARM64",
+      "exit_code": 0
+    },
+    {
+      "command": "CLANG_FORMAT=/opt/homebrew/opt/llvm@18/bin/clang-format make lint",
+      "platform": "macOS ARM64",
+      "exit_code": 0
+    },
+    {
+      "command": "make reference-free-check serving-http-install-check",
+      "platform": "macOS ARM64",
+      "result": "Passed in combined run; initial lint tool discovery failed separately and passed on rerun with pinned clang-format 18."
+    }
+  ],
+  "formal": {
+    "passed": true,
+    "lean_version": "Lean (version 4.19.0, x86_64-unknown-linux-gnu, commit 6caaee842e94, Release)",
+    "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "checks": [
+      {
+        "name": "Lean",
+        "theorems": 9,
+        "finite_table_axioms": [],
+        "general_arithmetic_axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "Lean missing row",
+        "rejected": true
+      },
+      {
+        "name": "deadline",
+        "expected": "ok",
+        "seconds": 0.7642364929197356,
+        "distinct_states": 1327
+      },
+      {
+        "name": "deadline-close",
+        "expected": "ok",
+        "seconds": 0.7445337299723178,
+        "distinct_states": 1728
+      },
+      {
+        "name": "cancel",
+        "expected": "ok",
+        "seconds": 0.7344936190638691,
+        "distinct_states": 2387
+      },
+      {
+        "name": "cancel-close",
+        "expected": "ok",
+        "seconds": 0.7490286210086197,
+        "distinct_states": 3059
+      },
+      {
+        "name": "no-callback",
+        "expected": "ok",
+        "seconds": 0.6651936159469187,
+        "distinct_states": 882
+      },
+      {
+        "name": "attached",
+        "expected": "ok",
+        "seconds": 0.7253332450054586,
+        "distinct_states": 923
+      },
+      {
+        "name": "MC_Buggy_First",
+        "expected": "FirstCause",
+        "seconds": 0.676237182924524,
+        "distinct_states": 153
+      },
+      {
+        "name": "MC_Buggy_Cancelled",
+        "expected": "CancelledCause",
+        "seconds": 0.7209055100101978,
+        "distinct_states": 1027
+      },
+      {
+        "name": "MC_Buggy_Late",
+        "expected": "SettlementValid",
+        "seconds": 0.708791587036103,
+        "distinct_states": 892
+      },
+      {
+        "name": "MC_Buggy_Release",
+        "expected": "CleanupOwnership",
+        "seconds": 0.6857568710111082,
+        "distinct_states": 249
+      },
+      {
+        "name": "MC_Witness_Late",
+        "expected": "SeenLateSuccess",
+        "seconds": 0.7307554869912565,
+        "distinct_states": 1106
+      },
+      {
+        "name": "MC_Witness_Callback",
+        "expected": "SeenCallbackLate",
+        "seconds": 0.7411612719297409,
+        "distinct_states": 1196
+      },
+      {
+        "name": "MC_Witness_Close",
+        "expected": "SeenCloseRetention",
+        "seconds": 0.6900393520481884,
+        "distinct_states": 457
+      },
+      {
+        "name": "MC_Witness_Queue",
+        "expected": "SeenQueuedExpiry",
+        "seconds": 0.658004138036631,
+        "distinct_states": 5
+      },
+      {
+        "name": "MC_Witness_Accepted",
+        "expected": "SeenAcceptedDeadline",
+        "seconds": 0.6950267310021445,
+        "distinct_states": 1132
+      }
+    ],
+    "actual_c_schedules": 64,
+    "callback_races": 2,
+    "admission_arithmetic_rows": 147,
+    "transport_arithmetic_rows": 35,
+    "compiled_mutants_rejected": [
+      "missing extra tick",
+      "unchecked overflow",
+      "strict comparison",
+      "admission overflow",
+      "uncapped queue wait",
+      "overwritten first cause",
+      "lost sealed success",
+      "invalid callback cause",
+      "stale generation"
+    ]
+  },
+  "raw_evidence": {
+    "controller_directory": "/Users/mark/artalis.io/data/ifn-deadline-investigation-20261207",
+    "linux_directory": "/data/scratch/ifn-deadline-fix-20261207",
+    "log_sha256": {
+      "fix-formal-summary.json": "fbc265939896d6fe1dc80fa2e002a0966c0c7d5d427fba860473f267c507cc9d",
+      "fix-asan.log": "1b69bb659b948e711090cf8dd4f5cce6eb0d5fb14613da1c52d93397e9e2638c",
+      "fix-tsan.log": "5802375492985507960d8d242720a6a63fd7445bcb470319c5cf8359e9626589",
+      "fix-linux-http.log": "13cec88a58e714dab977b430e681435f6b5284e4cd1fb89c3392036d2e1c2e4d"
+    }
+  },
+  "unchanged": [
+    "vendor/keel",
+    "inference/model/quantization/kernels",
+    "historical soak receipts and grader",
+    "vLLM service"
+  ],
+  "pending": [
+    "Fresh integrated GPU endurance run with corrected runtime."
+  ],
+  "limits": [
+    "Cooperative cancellation; not a hard real-time preemption guarantee.",
+    "Clock ordering theorem assumes equally paced monotonic clocks."
+  ]
+}

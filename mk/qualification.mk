@@ -369,7 +369,7 @@ serving-http-check: formal-tools-data-check
 endif
 
 ifneq ($(IFN_WINDOWS),1)
-$(BUILD_DIR)/formal-deadlines$(EXE): test/formal_deadlines.c test/serving_provider.h src/serving/core.c $(HOST_STATIC) $(BUILD_DIR)/config
+$(BUILD_DIR)/formal-deadlines$(EXE): src/serving/transports/keel/deadline.h test/formal_deadlines.c test/serving_provider.h src/serving/core.c $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/formal_deadlines.c $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 .PHONY: formal-deadlines-data-check formal-deadlines-check
 formal-deadlines-data-check: $(BUILD_DIR)/formal-deadlines$(EXE) formal-admission-data-check formal-retirement-data-check

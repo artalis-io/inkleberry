@@ -36,6 +36,17 @@ theorem absoluteBound (n w d m : Nat) (space:w<=m-n) (clock:n<=m) :
   · exact Nat.min_le_right _ _
 theorem futureQueue (n w d : Nat) (positive:w>0) (future:d>n) :
   min (n+w) d>n := by omega
+def transportNow (k : Nat) : Nat := [0,1,1000,maximum-22,maximum-21,maximum-1,maximum][k/5]!
+def transportWait (k : Nat) : Nat := [0,1,20,2147483647,4294967295][k%5]!
+theorem transportArithmetic : transport.map (fun r=>r[0]!)=List.range 35 ∧
+  (∀ r∈transport, r.length=5 ∧ r[1]! = transportNow r[0]! ∧ r[2]! = transportWait r[0]! ∧
+    r[3]! = (if transportWait r[0]!>0 ∧ transportNow r[0]!+transportWait r[0]!+1<=maximum then 1 else 0) ∧
+    r[4]! = (if transportWait r[0]!>0 ∧ transportNow r[0]!+transportWait r[0]!+1<=maximum
+             then transportNow r[0]!+transportWait r[0]!+1 else 0)) := by decide
+-- Duration comparisons require equally paced monotonic clocks. Sample the outer
+-- clock after recording start; the extra integer tick forbids early expiration.
+theorem transportStrictlyLater (start sample wait : Nat) (ordered : start≤sample) :
+  start+wait*1000000 < (sample/1000000+wait+1)*1000000 := by omega
 #print axioms fullCoverage
 #print axioms settlement
 #print axioms cleanupAndReuse
@@ -43,4 +54,6 @@ theorem futureQueue (n w d : Nat) (positive:w>0) (future:d>n) :
 #print axioms arithmeticAdmission
 #print axioms absoluteBound
 #print axioms futureQueue
+#print axioms transportArithmetic
+#print axioms transportStrictlyLater
 end InkleberryDeadlines

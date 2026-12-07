@@ -726,7 +726,7 @@ $(BUILD_DIR)/serving-tools.o: $(SERVING_TOOLS) $(SERVING_TOOLS_HEADERS) vendor/y
 	$(call ifn_compile,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude -Ivendor/yyjson,$<,$@)
 $(BUILD_DIR)/libinkleberry-serving-http.a: $(BUILD_DIR)/serving-http.o $(BUILD_DIR)/serving-yyjson.o
 	$(AR) rcs $@ $^
-$(BUILD_DIR)/serving-keel.o: $(SERVING_KEEL) $(SERVING_KEEL_HEADERS) include/serving/ifn_transport.h $(PUBLIC_HEADERS) config/serving-dependencies.json $(BUILD_DIR)/config
+$(BUILD_DIR)/serving-keel.o: $(SERVING_KEEL) src/serving/transports/keel/deadline.h $(SERVING_KEEL_HEADERS) include/serving/ifn_transport.h $(PUBLIC_HEADERS) config/serving-dependencies.json $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude -Ivendor/keel/include,$<,$@)
 $(BUILD_DIR)/libinkleberry-transport-keel.a: $(BUILD_DIR)/serving-keel.o
 	$(AR) rcs $@ $^
