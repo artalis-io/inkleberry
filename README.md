@@ -6,10 +6,10 @@
 
 **A C11 inference runtime and HTTP serving stack for Inkling-2-Mini.**
 
-Current release: [v0.1.0](https://github.com/artalis-io/inkleberry/releases/tag/v0.1.0).
-`main` additionally contains opt-in B=2 throughput serving and lane refill; these
-are the next Mini release candidate, not features of the v0.1.0 artifact.
-[Candidate status](docs/mini-release-checklist.md) · [Unreleased notes](docs/release-notes-mini.md).
+**v0.2.0 release candidate:** opt-in B=2 throughput serving, lane refill and
+bounded prompt admission. Final package/load/recovery acceptance is in progress.
+Latest published release: [v0.1.0](https://github.com/artalis-io/inkleberry/releases/tag/v0.1.0).
+[Candidate status](docs/mini-release-checklist.md) · [v0.2.0 draft notes](docs/release-notes-mini.md).
 The corrected [mixed-cohort endurance run](docs/validation/cohort-endurance-2026-12-07.md)
 **passed** on 7 December 2026: 8 h 1 min 21 s, 7,146 requests, zero dropped
 observations or misclassified deadlines. Final release-artifact acceptance remains open.

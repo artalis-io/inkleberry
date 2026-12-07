@@ -4,7 +4,7 @@ Evidence index reviewed **7 December 2026**. This describes recorded runs, not a
 blanket qualification of every commit, context or profile. Follow each receipt
 for exact source, model/tokenizer, compiler, driver, KV precision, graph policy,
 sampling parameters and artifact hashes. A current release candidate must match
-those inputs or receive appropriate requalification. `VERSION` is `0.1.0`; the
+those inputs or receive appropriate requalification. `VERSION` is `0.2.0` for the pending batching release; the published
 [v0.1.0 release](https://github.com/artalis-io/inkleberry/releases/tag/v0.1.0)
 records its exact artifacts, checksums and qualification scope.
 
@@ -21,7 +21,7 @@ regressions remain part of engine validation.
 The released v0.1.0 single-stream baseline and the current batching candidate are
 separate evidence scopes. The batching candidate has no new release tag or
 approved immutable release archive yet. See the [candidate checklist](mini-release-checklist.md)
-and [unreleased notes](release-notes-mini.md).
+and [v0.2.0 candidate notes](release-notes-mini.md).
 
 | Feature / boundary | Executed evidence | Candidate disposition |
 | --- | --- | --- |

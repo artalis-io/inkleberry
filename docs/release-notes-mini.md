@@ -1,7 +1,8 @@
-# Mini batching — unreleased notes
+# Inkleberry Finn v0.2.0 — release candidate notes
 
-This describes additions after the v0.1.0 single-stream release. No next version or
-release date is assigned. Release acceptance follows the
+Version **0.2.0** is selected for the Mini batching release. This describes
+additions after v0.1.0; publication awaits final package/load/recovery acceptance.
+Release acceptance follows the
 [candidate checklist](mini-release-checklist.md) and [evidence matrix](release-readiness.md).
 
 Reviewed against runtime merge `bbc84e8b659a8cee31d60fb33ff205cc5737a681` on
