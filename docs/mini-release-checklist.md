@@ -2,8 +2,8 @@
 
 Reviewed 7 December 2026 against main merge
 `bbc84e8b659a8cee31d60fb33ff205cc5737a681`. This is release preparation, not
-release approval. `VERSION` remains 0.1.0; no new tag, archive or deployment is
-created by this checklist. [Evidence index](release-readiness.md) distinguishes
+release approval. `VERSION` is 0.2.0; publication/tagging requires final candidate
+acceptance. No deployment is created by this checklist. [Evidence index](release-readiness.md) distinguishes
 recorded passes, failures and pending gates.
 
 ## Supported configuration contracts
@@ -156,5 +156,16 @@ The allowlisted source archive was generated and its new operator guide checked.
 No inference, service activation, upgrade or rollback drill was executed by this
 documentation pass.
 
-Release decision remains **pending**: do not assign a version, publish an archive,
-change defaults or widen platform claims until the remaining gates above pass.
+Release decisions require the gates above. The published v0.2.0
+[qualification record](https://github.com/artalis-io/inkleberry/releases/download/v0.2.0/qualification.json)
+records their executed disposition and exact artifacts. Defaults/platform claims
+must not be widened from CPU checks or historical receipts.
+
+## v0.2.0 preparation
+
+Version 0.2.0 is selected; the generated version header and embedding header
+are regenerated from `VERSION`, with inference ABI major 1 unchanged. This is a
+metadata-only runtime delta from the qualified engine, not a new numerical profile.
+Final Linux serving-package build, installed workload/load and recovery checks
+require access to the approved core-1 GPU. Do not tag or publish before those
+checks pass and the exact candidate archive is recorded.

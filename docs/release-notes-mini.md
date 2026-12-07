@@ -1,11 +1,13 @@
-# Mini batching — unreleased notes
+# Inkleberry Finn v0.2.0
 
-This describes additions after the v0.1.0 single-stream release. No next version or
-release date is assigned. Release acceptance follows the
+Version **0.2.0** is the Mini batching release. This describes additions after
+v0.1.0. Exact released archive identities and executed acceptance results are
+recorded in the [release qualification asset](https://github.com/artalis-io/inkleberry/releases/download/v0.2.0/qualification.json).
+Release acceptance follows the
 [candidate checklist](mini-release-checklist.md) and [evidence matrix](release-readiness.md).
 
 Reviewed against runtime merge `bbc84e8b659a8cee31d60fb33ff205cc5737a681` on
-7 December 2026. This is a draft, not an announcement of a released artifact.
+7 December 2026; later version/packaging metadata does not change model arithmetic.
 
 ## Added
 
@@ -62,7 +64,7 @@ passed CPU/socket, sanitizer and formal checks. The corrected eight-hour run
 [passed](validation/cohort-endurance-2026-12-07.md): 7,146 admitted/retired, zero
 drops, all 340 deadline injections correctly classified, and successful hsctl
 restoration recorded. See the [campaign timeline](mini-release-checklist.md#endurance-and-revision-reconciliation).
-Final capacity, immutable-artifact and recovery acceptance also remain pending;
-the earlier singleton endurance pass is separate.
+Capacity, installed-artifact and recovery claims are bounded by the accompanying
+release qualification record; the earlier singleton endurance pass is separate.
 Known task failures and cross-device numerical differences remain documented in
 the readiness matrix. No Inkling-2-Small or RAM-backed expert execution is added.

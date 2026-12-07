@@ -4,9 +4,10 @@ Evidence index reviewed **7 December 2026**. This describes recorded runs, not a
 blanket qualification of every commit, context or profile. Follow each receipt
 for exact source, model/tokenizer, compiler, driver, KV precision, graph policy,
 sampling parameters and artifact hashes. A current release candidate must match
-those inputs or receive appropriate requalification. `VERSION` is `0.1.0`; the
-[v0.1.0 release](https://github.com/artalis-io/inkleberry/releases/tag/v0.1.0)
-records its exact artifacts, checksums and qualification scope.
+those inputs or receive appropriate requalification. `VERSION` is `0.2.0`. The
+[v0.2.0 release](https://github.com/artalis-io/inkleberry/releases/tag/v0.2.0)
+records exact artifacts, checksums and qualification scope; v0.1.0 remains the
+historical single-stream baseline.
 
 **Current position:** controlled single-model RTX deployment is the strongest
 candidate. GB10 has substantial native/HTTP evidence, with separate numerical and
@@ -16,12 +17,12 @@ correctness and error reporting. Model capabilities, harness task success and ho
 recovery are separate responsibilities. Engine-induced numerical or behavioral
 regressions remain part of engine validation.
 
-## Current Mini batching candidate
+## Mini batching — v0.2.0
 
 The released v0.1.0 single-stream baseline and the current batching candidate are
-separate evidence scopes. The batching candidate has no new release tag or
-approved immutable release archive yet. See the [candidate checklist](mini-release-checklist.md)
-and [unreleased notes](release-notes-mini.md).
+separate evidence scopes. Exact released archive/load/recovery acceptance is in the
+[release qualification asset](https://github.com/artalis-io/inkleberry/releases/download/v0.2.0/qualification.json).
+See the [release checklist](mini-release-checklist.md) and [v0.2.0 notes](release-notes-mini.md).
 
 | Feature / boundary | Executed evidence | Candidate disposition |
 | --- | --- | --- |
@@ -33,7 +34,7 @@ and [unreleased notes](release-notes-mini.md).
 | Current mixed-cohort eight-hour endurance | Two historical failures; corrected runtime merge `bbc84e8b659a8cee31d60fb33ff205cc5737a681`, qualifier `4eb55bfff716bed7c874f14de6a8af52dd7f5199` | **Passed (scoped):** corrected run completed 28,880.814 s with 7,146 admitted/retired, 340 correctly classified deadlines and zero drops. [Receipt](validation/cohort-endurance-2026-12-07.md). Both prior failures remain preserved. [Timeline and remaining gates](mini-release-checklist.md#endurance-and-revision-reconciliation); do not substitute historical singleton endurance. |
 | Subsequent request capability and completion-ID fixes | [C audit and resolution](audits/2026-12-06-c-audit.md), merged [PR #108](https://github.com/artalis-io/inkleberry/pull/108), merge `ca7e4610c33a9b9ff016af53744d84d846de457e` | Host/HTTP regressions and CI are separate evidence; original soak predates these fixes, current rerun includes them. |
 | Logger and transport timer fixes | [Logger protocol](formal-logger.md), [timer ordering](deadline-timer-ordering.md), [executed timing checks](validation/deadline-timer-ordering-2026-12-07.json) | CPU/socket, ASan/UBSan, TSan and scoped TLA+/Lean passes; corrected integrated endurance also passed for the linked source/configuration. |
-| Final immutable candidate and capacity envelope | [Release checklist](mini-release-checklist.md) | Pending exact archive, supported-load measurements, installed-artifact checks and scoped recovery verification. |
+| Released artifact and capacity envelope | [Release qualification](https://github.com/artalis-io/inkleberry/releases/download/v0.2.0/qualification.json) | Use the exact artifact hashes, measured workload/configuration and scoped recovery results in the release record. CPU CI and older results do not extend this envelope. |
 
 ## Status meanings
 
