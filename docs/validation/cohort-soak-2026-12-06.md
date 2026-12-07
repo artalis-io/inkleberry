@@ -82,3 +82,13 @@ production C/CUDA/header/vendor sources. A fresh archive manifest and executable
 hashes will bind the rerun's actual harness/build revision. It uses a new evidence
 directory, the same seed and unchanged strict zero-drop/error gates. Neither the
 old rehearsal nor the formal proofs replace the fresh eight-hour qualification.
+
+## Completed corrected campaign — 7 December 2026
+
+The first rerun completed eight hours but failed on 37 deadline/cancellation
+classifications. After PR #112, runtime `bbc84e8b659a8cee31d60fb33ff205cc5737a681`
+with qualifier `4eb55bfff716bed7c874f14de6a8af52dd7f5199` passed 28,880.814 measured
+seconds and the recorded post-run raw-wire grade: 7,146 admitted/retired, 340
+correctly classified deadlines, zero dropped observations, and successful hsctl
+restoration. See the [completed receipt](cohort-endurance-2026-12-07.md).
+Both previous failures remain preserved; final package/capacity acceptance is separate.

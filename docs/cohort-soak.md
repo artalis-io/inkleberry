@@ -65,3 +65,7 @@ baselines and every recovery probe, and reconciles the complete job inventory.
 Comparable workload labels are summarized overall and by measured hour.
 A started overnight run is not a passing result; final `summary.json` must say
 `passed: true` after independent grading and clean worker shutdown.
+
+The corrected RTX campaign has a [passing recorded receipt](validation/cohort-endurance-2026-12-07.md)
+with exact source, artifact and configuration identities. Historical failures
+remain in the [timeline](mini-release-checklist.md#endurance-and-revision-reconciliation).
