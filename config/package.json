@@ -1600,7 +1600,10 @@
     "formal/logger/witness-partial-error.cfg",
     "formal/logger/witness-retain.cfg",
     "formal/logger/witness-wrap.cfg",
-    "formal/logger/witness-coalesced.cfg"
+    "formal/logger/witness-coalesced.cfg",
+    "src/serving/transports/keel/deadline.h",
+    "docs/deadline-timer-ordering.md",
+    "docs/validation/deadline-timer-ordering-2026-12-07.json"
   ],
   "public_headers": [
     "include/ifn.h",

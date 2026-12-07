@@ -441,7 +441,8 @@ int main(int argc, char **argv) {
     c.transport.body_bytes = 1024 * 1024;
     c.transport.output_bytes = 131072;
     c.transport.read_timeout_ms = 2000;
-    c.transport.request_timeout_ms = 5000;
+    bool equal_deadlines = getenv("IFN_HTTP_TEST_EQUAL_DEADLINES") != NULL;
+    c.transport.request_timeout_ms = equal_deadlines ? 20 : 5000;
     c.transport.tick_ms = 5;
     ifn_http_test_base = ifn_transport_keel_api();
     ifn_transport_api_v1 network = *ifn_http_test_base;
@@ -466,6 +467,8 @@ int main(int argc, char **argv) {
     c.answer_bytes = getenv("IFN_HTTP_TEST_SMALL_ANSWER") ? 1024 : 65536;
     c.deadline_ns =
         getenv("IFN_HTTP_TEST_SMALL_ANSWER") ? UINT64_C(10000000000) : UINT64_C(2000000000);
+    if (equal_deadlines)
+        c.deadline_ns = UINT64_C(20000000);
     c.stall_ns = UINT64_C(200000000);
     c.shutdown_ns = UINT64_C(2000000000);
     c.authorize = ifn_http_test_authorize;

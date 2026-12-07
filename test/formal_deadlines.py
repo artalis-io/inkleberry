@@ -39,6 +39,15 @@ def decisions(data):
         if (accepted,queue)!=(int(expected),min(now+wait,deadline) if expected else 0):
             raise ValueError('DeadlineArithmetic')
 
+    if [r[0] for r in data['transport']] != list(range(35)):
+        raise ValueError('TransportDeadlineCoverage')
+    for k,n,w,ok,cutoff in data['transport']:
+        if n != [0,1,1000,m-22,m-21,m-1,m][k//5] or w != [0,1,20,2**31-1,2**32-1][k%5]:
+            raise ValueError('TransportDeadlineCoverage')
+        expected = w>0 and n+w+1<=m
+        if (ok,cutoff)!=(int(expected),n+w+1 if expected else 0):
+            raise ValueError('TransportDeadlineArithmetic')
+
 
 class Deadlines(unittest.TestCase):
     def test_source_edit_requires_review(self):
@@ -94,7 +103,7 @@ class Deadlines(unittest.TestCase):
             for name,text,failure in changes:
                 core=folder/(name+'.c');core.write_text(text)
                 test=folder/('driver-'+name+'.c')
-                test.write_text(driver.replace('../src/serving/core.c',str(core)))
+                test.write_text(driver.replace('../src/serving/core.c',str(core)).replace('../src/serving/transports/keel/deadline.h',str(ROOT/'src/serving/transports/keel/deadline.h')))
                 binary=folder/name
                 command=CC+FLAGS+['-std=c11','-O1','-Wall','-Wextra','-Werror','-pthread']
                 command+=['-I'+str(ROOT/p) for p in ['include','src','src/core','src/model','src/infer','src/platform','src/engine','test']]
@@ -104,6 +113,25 @@ class Deadlines(unittest.TestCase):
                 if failure:
                     with self.assertRaisesRegex(ValueError,failure): decisions(data)
                 else: decisions(data)
+
+    def test_transport_cutoff_mutants(self):
+        header=(ROOT/'src/serving/transports/keel/deadline.h').read_text()
+        driver=(ROOT/'test/formal_deadlines.c').read_text()
+        with tempfile.TemporaryDirectory(prefix='ifn-transport-cutoff-') as folder:
+            folder=Path(folder)
+            for name,text in [('floor',header.replace('(uint64_t)timeout_ms + 1','(uint64_t)timeout_ms + 0')),
+                              ('overflow',header.replace('now_ms > UINT64_MAX - extra','false'))]:
+                self.assertNotEqual(text,header)
+                path=folder/(name+'.h');path.write_text(text)
+                test=folder/(name+'.c')
+                test.write_text(driver.replace('../src/serving/core.c',str(ROOT/'src/serving/core.c')).replace('../src/serving/transports/keel/deadline.h',str(path)))
+                binary=folder/name
+                command=CC+FLAGS+['-std=c11','-O1','-Wall','-Wextra','-Werror','-pthread']
+                command+=['-I'+str(ROOT/p) for p in ['include','src','src/core','src/model','src/infer','src/platform','src/engine','test']]
+                proof.require(proof.run(command+[test,HOST,'-lm','-o',binary]))
+                result=proof.run([binary,'--export']);proof.require(result)
+                with self.assertRaisesRegex(ValueError,'TransportDeadlineArithmetic'):
+                    decisions(json.loads(result.stdout))
 
 
 if __name__ == '__main__':

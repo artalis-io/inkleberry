@@ -22,7 +22,7 @@ def main():
         for name in ['include', 'src', 'cuda', 'cli', 'test', 'tools', 'abi', 'config', 'dist', 'examples', 'apps', 'fuzz', 'mk', 'scripts', 'vendor', 'deploy', 'formal']:
             shutil.copytree(ROOT / name, root / name, ignore=shutil.ignore_patterns('__pycache__', '*.zig', 'build'))
         (root / 'docs').mkdir()
-        for name in ['runtime-package.md', 'serving-package.md', 'inference-abi.md', 'serving-lifecycle.md', 'serving-transport.md', 'http-prefix-cache.md', 'conversation-streaming.md', 'storage.md', 'long-context-tools.md', 'design/request-observability.md']:
+        for name in ['runtime-package.md', 'serving-package.md', 'inference-abi.md', 'serving-lifecycle.md', 'serving-transport.md', 'http-prefix-cache.md', 'conversation-streaming.md', 'storage.md', 'long-context-tools.md', 'design/request-observability.md', 'deadline-timer-ordering.md']:
             (root / 'docs' / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / 'docs' / name, root / 'docs' / name)
         assert not (root / 'reference').exists() and not list(root.rglob('*.zig'))
