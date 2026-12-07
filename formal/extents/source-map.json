@@ -5,7 +5,8 @@
     "src/core/foundation.c": "efb2790e2a9df19e1afd794710a5fb7c18a974f9262f468c25b3c8f716063a60",
     "src/core/json.c": "f477562b751b322543f6bbc32b54546c4f254925805738b6e236748dafb7bd24",
     "src/platform/file_map.h": "63b1441fe1cd39e0ad41125d68e02fe1f90d679f876373c040676bc27122b0f1",
-    "include/ifn_core.h": "67e298a54ab6cddb185954f9f9967922be225121bf4acbc4f8e2455ba4d95333",
+    "include/ifn_core.h": "9be0ed689b9480fcdfda8be03f9cd093abb4f8eb3e96b215b4208ed958bc2bbb",
     "docs/storage.md": "802799cdcba8f265ddca464f684a471b9fd77d90b46fd04d02887d3f42006c09"
-  }
+  },
+  "review": " 2026-12-07 gateway count review: /tokenize parses an owned bounded input on the serialized loop, uses a separate CPU scratch/codec, frees the owner before replying, and never enters generation admission or GPU execution. Existing cancellation, shutdown, retirement, timer and output-ring transitions remain unchanged. /health aliases readiness. Configuration size is checked before dereference. The verified tokenizer loader is publicly declared without changing its mapped-byte verification or allocation behavior; its private duplicate declaration is removed. CPU canonical-parity and real-socket regressions cover the new path; no new concurrent protocol is claimed by these existing models."
 }

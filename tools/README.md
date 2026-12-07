@@ -35,3 +35,21 @@ validation rather than introduce another orchestration layer.
 See the [project map](../docs/project-structure.md),
 [documentation index](../docs/README.md) and
 [release-readiness matrix](../docs/release-readiness.md).
+
+### Herding Sparks count contract
+
+`qualify_gateway.py` executes only the selected count/refusal/framing definitions
+from an externally supplied, reviewed HS gateway source. Require its SHA256;
+never point it at unreviewed downloaded code. It calls a separately started
+anonymous loopback test backend and writes a new payload-free receipt, refusing
+to overwrite previous evidence. It does not configure or launch the gateway.
+
+```sh
+python3 tools/qualify_gateway.py --gateway-source /external/hs-gateway.py \
+  --gateway-sha256 "$REVIEWED_SHA256" --base-url http://127.0.0.1:18080 \
+  --output /external/new-gateway-receipt.json
+```
+
+Run against the CPU fixture for protocol compatibility and the installed native
+server for model qualification; the receipt's count match alone does not establish
+generation parity or authorization compatibility. See the [integration design](../docs/design/client-gateway-integration.md).

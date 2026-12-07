@@ -29,10 +29,11 @@ class Service(unittest.TestCase):
         self.model=self.root/'external-model';self.model.mkdir()
         for name in ['tokenizer.json','model-00001-of-00001.safetensors','mtp.safetensors']:
             (self.model/name).write_text('fixture')
+        subprocess.run([sys.executable,str(ROOT/'test/chat_fixtures.py'),str(self.model/'tokenizer.json')],check=True)
         self.key=self.root/'secret';self.key.write_text('fixture-secret\n');self.key.chmod(0o600)
         self.env={k:v for k,v in os.environ.items() if not k.startswith(('INKLEBERRY_', 'WATCHDOG_','NOTIFY_SOCKET','CREDENTIALS_DIRECTORY'))}
         self.env.update(INKLEBERRY_SERVE_MODEL=str(self.model),
-            INKLEBERRY_TOKENIZER_SHA256='0'*64,INKLEBERRY_WEIGHTS_SHA256='1'*64,
+            INKLEBERRY_TOKENIZER_SHA256=hashlib.sha256((self.model/'tokenizer.json').read_bytes()).hexdigest(),INKLEBERRY_WEIGHTS_SHA256='1'*64,
             INKLEBERRY_API_KEY_FILE=str(self.key),CUDA_VISIBLE_DEVICES='GPU-00000000-0000-0000-0000-000000000000')
 
     def tearDown(self):self.tmp.cleanup()

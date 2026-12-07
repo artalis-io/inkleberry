@@ -104,3 +104,16 @@ separate serving audit boundary. CUDA/vendor source files remain in place.
 
 The [physical layout validation receipt](validation/project-layout-2026-12-01.md)
 records exact file/object equivalence and platform/build checks.
+
+## Client and gateway integration
+
+`examples/http/` contains public, dependency-free HTTP/SSE consumer examples.
+`apps/serve/serve_tokenizer.*` composes verified public CPU tokenizer/chat APIs,
+with distinct loop/worker scratch. `src/serving/http/` owns only the count route
+and injected callback contract; no model template or transport implementation
+moves there. Gateway compatibility lives in `tools/qualify_gateway.py`, reads
+a separately reviewed external gateway script and writes external receipts.
+The existing pinned `tools/pi/` client and its qualifier remain the real agent
+compatibility boundary; they are not linked into serving. Operator recipes stay
+in `docs/serving-operations.md`. Native batching/speculation promotion belongs
+to `src/engine/` and `src/infer/`, never an HTTP helper or client example.

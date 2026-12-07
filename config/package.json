@@ -1610,7 +1610,17 @@
     "docs/validation/deadline-timer-ordering-2026-12-07.json",
     "docs/serving-operations.md",
     "docs/validation/cohort-endurance-2026-12-07.md",
-    "docs/validation/cohort-endurance-2026-12-07.json"
+    "docs/validation/cohort-endurance-2026-12-07.json",
+    "apps/serve/serve_tokenizer.c",
+    "apps/serve/serve_tokenizer.h",
+    "docs/design/client-gateway-integration.md",
+    "test/serve_tokenizer.c",
+    "test/serve_tokenizer.py",
+    "examples/http/client.py",
+    "examples/http/README.md",
+    "tools/qualify_gateway.py",
+    "test/http_client.py",
+    "test/gateway_qualification.py"
   ],
   "public_headers": [
     "include/ifn.h",

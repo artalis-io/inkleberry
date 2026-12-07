@@ -165,3 +165,53 @@ rollback; v0.1.0 cannot inherit later throughput/refill settings. A deliberate
 latency rollback needs a compatible configuration and an explicitly accepted
 numerical profile change. See [recovery drills](serving-package.md#isolated-recovery-qualification).
 No automatic host/GPU reset or broader platform qualification is implied.
+
+## Workload recipes
+
+These are starting configurations, not additional capacity claims. Pin the release,
+model/tokenizer hashes and GPU identity in the external service configuration.
+
+For one interactive coding user, select `INKLEBERRY_SERVE_POLICY=latency` and an
+explicit qualified singleton profile (`fixed`/`adaptive` with matching MTP assets,
+or `ar` without them). Keep a small queue and reject overload promptly rather
+than hiding a long wait. Preserve the selected arithmetic profile across turns.
+
+For concurrent agents, select `INKLEBERRY_SERVE_POLICY=throughput`,
+`INKLEBERRY_SERVE_PROFILE=ar`, `INKLEBERRY_SERVE_REFILL=1`, and keep bounded prompt
+slices enabled. Set `PER_PRINCIPAL` to the intended shared-key concurrency: it
+counts queued and retained requests, not only actively decoding lanes. A shared
+API key is one trust domain and one quota; it does not identify individual users.
+Do not enable prefix reuse in this policy.
+
+The v0.2.0 installed RTX qualification measured median aggregate HTTP output of
+215.1 / 285.2 / 285.3 tokens/s at 1 / 2 / 4 concurrent clients on its synthetic
+copying workload. Physical cohort width was two. At four clients, queued p95
+TTFT reached 18.514 seconds. An eight-client burst with principal quota four
+accepted four and rejected four with HTTP 429; subsequent recovery passed.
+These are workload-specific measurements from the
+[release receipt](https://github.com/artalis-io/inkleberry/releases/download/v0.2.0/qualification.json),
+not decode-only or arbitrary coding-workload rates. Begin with two active agents
+and increase only after measuring your own TTFT, output rate, host/GPU memory,
+queue rejection and cancellation retirement.
+
+## Gateway prompt counting
+
+`POST /tokenize` accepts the same model alias and text messages/function tools as
+chat generation. Its response is `{"count": N, "max_model_len": C}`; `C` is the
+configured context reservation. Counts include the canonical chat template and
+generation prefix, omit output reservation, and never truncate an overlong input.
+No generation job, GPU execution or KV state is allocated. Counting uses separate
+CPU scratch from the worker. `/health` is an alias of `/health/ready`.
+
+The supported chat flags are `add_generation_prompt=true` and
+`continue_final_message=false` (or absent). `add_special_tokens=false` means no
+additional tokenizer post-processing beyond the canonical template. Custom chat
+templates, continuation mode and unrecognized fields fail with HTTP 400. Raw
+`prompt` strings are counted literally without chat formatting or special-token
+interpretation; do not combine them with messages/tools or generation flags.
+
+`/tokenize` follows the same authentication policy as chat. A gateway must provide
+that credential or use an explicitly configured gateway-owned trust boundary;
+never disable authentication implicitly just because a gateway is detected.
+Counting is bounded by the HTTP input and canonical encoder limits, but CPU work
+is synchronous on the loop: body-size limits are not a worst-case latency promise.

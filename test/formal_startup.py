@@ -91,7 +91,9 @@ class Startup(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='ifn-startup-modules-') as folder:
             folder = Path(folder)
             env = {k:v for k,v in os.environ.items() if not k.startswith('INKLEBERRY_')}
-            env.update(INKLEBERRY_TOKENIZER_SHA256='0'*64, INKLEBERRY_WEIGHTS_SHA256='1'*64)
+            import hashlib
+            proof.require(proof.run([sys.executable, ROOT/'test/chat_fixtures.py', folder/'tokenizer.json']))
+            env.update(INKLEBERRY_TOKENIZER_SHA256=hashlib.sha256((folder/'tokenizer.json').read_bytes()).hexdigest(), INKLEBERRY_WEIGHTS_SHA256='1'*64)
             missing = proof.run([BUILD/'formal-startup','--cli',folder,folder/'absent.so','0','ar'],env=env)
             self.assertEqual(missing.returncode,1)
             self.assertIn('Cannot load provider library',missing.stderr)
@@ -128,6 +130,7 @@ class Startup(unittest.TestCase):
                     self.assertNotEqual(text,source)
                 # Preserve app-local include resolution without touching canonical files.
                 text = text.replace('#include "serve_options.h"', '#include "'+str(ROOT/'apps/serve/serve_options.h')+'"')
+                text = text.replace('#include "serve_tokenizer.h"', '#include "'+str(ROOT/'apps/serve/serve_tokenizer.h')+'"')
                 text = text.replace('#include "serve_log.h"', '#include "'+str(ROOT/'apps/serve/serve_log.h')+'"')
                 app = folder/(name+'.c')
                 app.write_text(text)
@@ -139,7 +142,7 @@ class Startup(unittest.TestCase):
                 # HOST_STATIC is fixed by the repository for the selected build graph.
                 command = CC+FLAGS+['-std=c11','-O1','-Wall','-Wextra','-Werror','-pthread',
                     '-I'+str(ROOT/'include'),'-I'+str(ROOT/'test'),'-I'+str(ROOT/'vendor/yyjson'),
-                    test,ROOT/'apps/serve/serve_options.c',ROOT/'apps/serve/serve_log.c',*libs,
+                    test,ROOT/'apps/serve/serve_options.c',ROOT/'apps/serve/serve_log.c',ROOT/'apps/serve/serve_tokenizer.c',*libs,
                     HOST,'-lm','-o',binary]
                 if sys.platform.startswith('linux'):
                     command.append('-ldl')
