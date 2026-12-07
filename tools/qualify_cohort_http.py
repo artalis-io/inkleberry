@@ -103,6 +103,13 @@ def campaign(a):
             client=Client(port,key,history,execution_profile=execution_profile)
             if client.snapshot()['ifn_serving_prefill_slices_enabled'] != int(a.prefill_slices):
                 raise ValueError('Requested prefill mode not active')
+            if a.tokenizer:
+                subprocess.run([sys.executable,str(ROOT/'tools/qualify_tokenizer.py'),
+                    '--base-url',f'http://127.0.0.1:{port}',
+                    '--key-file',str(a.output/'api-key'),'--output',str(a.output/'tokenizer.json'),
+                    '--source-revision',a.source_revision],check=True,timeout=240)
+                report['tokenizer']=json.loads((a.output/'tokenizer.json').read_text())
+                check_idle(client.idle())
             baseline={name:client.probe(name)[0] for name in ('ALPHA','BETA')}
             for name in baseline:
                 expected=count_request(a.counter,a.model,Client.body(name),a.output/(name+'.json'))
@@ -315,10 +322,12 @@ def main():
     p.add_argument('--prefill-fairness',action='store_true',help='Measure long-prompt admission stalls against solo controls')
     p.add_argument('--refill',action='store_true',help='Qualify opt-in HTTP lane refill')
     p.add_argument('--tools',action='store_true')
+    p.add_argument('--tokenizer',action='store_true',help='Count parity and scratch isolation during SSE; requires tools')
     p.add_argument('--long-output',action='store_true')
     p.add_argument('--long-cases',nargs=2,choices=['json','copy','extraction'],default=['json','copy'])
     p.add_argument('--profile',choices=['ar','mtp1'],default='ar')
     p.add_argument('--child',action='store_true',help=argparse.SUPPRESS);a=p.parse_args()
+    if a.tokenizer and not a.tools:p.error('Tokenizer parity requires --tools')
     if a.profile=='mtp1' and (a.soak or a.refill or a.prefill_slices or a.prefill_fairness):
         p.error('MTP1 qualification requires fixed cohorts without refill/sliced prefill')
     if not 0<=a.seconds<=72000 or not 0<=a.seed<=0xffffffff:p.error('Invalid duration/seed')
