@@ -33,7 +33,7 @@ def load_counter(source, expected):
             if any(not isinstance(part, (ast.Constant, ast.Tuple, ast.List, ast.Load, ast.BinOp, ast.Mult)) for part in ast.walk(node.value)):
                 raise ValueError('Executable gateway constant initializer')
             selected.append(node); found.add(node.targets[0].id)
-    required = {'count_prompt', 'read_to_end', 'dechunk', 'Refusal'} | constants
+    required = {'count_prompt', 'read_to_end', 'dechunk', 'Refusal', 'not_listening'} | constants
     if not required <= found:
         raise ValueError('Unsupported gateway layout: missing ' + repr(sorted(required - found)))
     namespace = {'asyncio': asyncio, 'json': json}

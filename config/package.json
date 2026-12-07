@@ -1621,7 +1621,8 @@
     "tools/qualify_gateway.py",
     "test/http_client.py",
     "test/gateway_qualification.py",
-    "tools/qualify_tokenizer.py"
+    "tools/qualify_tokenizer.py",
+    "test/tokenizer_qualification.py"
   ],
   "public_headers": [
     "include/ifn.h",

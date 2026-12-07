@@ -56,7 +56,7 @@ def main():
         raise ValueError('Refusing to overwrite evidence')
     key = args.key_file.read_text().strip() if args.key_file else None
     report = dict(format_version=1, kind='native-tokenizer-http-parity', passed=False,
-                  source_revision=args.source_revision, cases=[])
+                  source_revision=args.source_revision, qualifier_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), cases=[])
     try:
         for number, body in enumerate(cases()):
             request = dict(model='inkling-mini', **body)
@@ -69,6 +69,22 @@ def main():
                 raise ValueError('Count differs from real generation usage')
             report['cases'].append(dict(case=number, input_sha256=hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest(),
                                         count=count, max_model_len=counted['max_model_len'], count_seconds=elapsed, matched=True))
+        large = dict(model='inkling-mini', messages=[dict(role='user', content='hello ' * 50000)])
+        before = time.monotonic()
+        full = post(base, key, '/tokenize', large)
+        if full['count'] <= full['max_model_len']:
+            raise ValueError('Over-context count was truncated')
+        report['over_context'] = dict(count=full['count'], max_model_len=full['max_model_len'], count_seconds=time.monotonic()-before)
+        if key:
+            c = http.client.HTTPConnection('127.0.0.1', base.port, timeout=30)
+            try:
+                c.request('POST', '/tokenize', json.dumps(dict(model='inkling-mini', messages=[dict(role='user', content='hello')])), {'Content-Type': 'application/json'})
+                response = c.getresponse(); response.read()
+                if response.status != 401:
+                    raise ValueError('Anonymous token counting bypassed authentication')
+                report['anonymous_refused'] = True
+            finally:
+                c.close()
         report['passed'] = True
     finally:
         args.output.parent.mkdir(parents=True, exist_ok=True)
