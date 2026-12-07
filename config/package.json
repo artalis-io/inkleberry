@@ -1610,7 +1610,11 @@
     "docs/validation/deadline-timer-ordering-2026-12-07.json",
     "docs/serving-operations.md",
     "docs/validation/cohort-endurance-2026-12-07.md",
-    "docs/validation/cohort-endurance-2026-12-07.json"
+    "docs/validation/cohort-endurance-2026-12-07.json",
+    "src/engine/batch_mtp.h",
+    "src/engine/batch_row_attention.h",
+    "formal/retirement/cohort-mtp-witness.cfg",
+    "docs/design/batched-speculative-serving.md"
   ],
   "public_headers": [
     "include/ifn.h",

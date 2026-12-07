@@ -275,9 +275,13 @@ int main(int argc, char **argv) {
     if (argc != 2 && argc != 3)
         return 2;
     bool long_output = argc == 3;
+    bool mtp = getenv("INKLEBERRY_BATCH_MTP") != NULL;
+    uint32_t profile = mtp ? IFN_BATCH_PROFILE_MMA_MTP1_V1 : IFN_BATCH_PROFILE_MMA_V1;
     bool refill = getenv("INKLEBERRY_BATCH_REFILL") != NULL;
     bool sliced = getenv("INKLEBERRY_BATCH_PREFILL_SLICES") != NULL;
     bool incremental = sliced || refill || getenv("INKLEBERRY_BATCH_INCREMENTAL") != NULL;
+    if (mtp && (refill || sliced))
+        return 2;
     unsigned active_refills = 0;
     unsigned early = 0;
     const unsigned queue[] = {0, 1, 2, 3, 4, 5, 6, 0};
@@ -289,7 +293,7 @@ int main(int argc, char **argv) {
     ifn_gpu_weights *weights = NULL;
     ifn_session *session = NULL;
     ifn_batch_executor *executor = NULL;
-    char path[2048], text[100000], rendered[110000];
+    char path[2048], mtp_path[2048], text[100000], rendered[110000];
     int32_t prompts[2][IFN_BATCH_TEST_CONTEXT], legacy[IFN_BATCH_TEST_OUTPUT];
     size_t counts[2];
     int failed = 0;
@@ -306,10 +310,12 @@ int main(int argc, char **argv) {
     IFN_BATCH_NATIVE_TRY(ifn_tokenizer_open(path, NULL, &tokenizer));
     IFN_BATCH_NATIVE_TRY(ifn_tokenizer_scratch_create(NULL, &scratch));
     snprintf(path, sizeof path, "%s/model-00001-of-00001.safetensors", argv[1]);
-    IFN_BATCH_NATIVE_TRY(ifn_inkling_checkpoint_open(path, NULL, NULL, &checkpoint));
+    snprintf(mtp_path, sizeof mtp_path, "%s/mtp.safetensors", argv[1]);
+    IFN_BATCH_NATIVE_TRY(
+        ifn_inkling_checkpoint_open(path, mtp ? mtp_path : NULL, NULL, &checkpoint));
     ifn_weight_config wc = IFN_WEIGHT_CONFIG_INIT;
     wc.mode = 2;
-    wc.with_mtp = 0;
+    wc.with_mtp = mtp;
     IFN_BATCH_NATIVE_TRY(ifn_gpu_weights_create(&wc, NULL, &weights));
     IFN_BATCH_NATIVE_TRY(ifn_gpu_weights_load(weights, checkpoint));
     ifn_session_config sc = IFN_SESSION_CONFIG_INIT;
@@ -331,7 +337,7 @@ int main(int argc, char **argv) {
         IFN_BATCH_NATIVE_TRY(ifn_session_generate(session, prompts[0], counts[0], limit, legacy,
                                                   IFN_BATCH_TEST_OUTPUT, NULL, NULL, &before));
         for (int scenario = 0; scenario < 6; scenario++) {
-            ifn_batch_config config = {IFN_BATCH_PROFILE_MMA_V1, (size_t)8 * 1024 * 1024 * 1024,
+            ifn_batch_config config = {profile, (size_t)8 * 1024 * 1024 * 1024,
                                        (size_t)8 * 1024 * 1024 * 1024};
             if (!executor)
                 IFN_BATCH_NATIVE_TRY(ifn_batch_executor_create(session, &config, &executor));
@@ -349,9 +355,9 @@ int main(int argc, char **argv) {
                 captures[i].cancel_at = scenario == (int)(4 + i) ? (long_output ? 1024 : 4) : 0;
                 controls[i] = (ifn_run_control){ifn_batch_capture_cancelled, &captures[i], NULL};
                 unsigned slot = scenario == 1 ? 1 - i : scenario == 3 ? 1 : i;
-                inputs[i] = (ifn_batch_input){
-                    IFN_BATCH_PROFILE_MMA_V1, slot,         prompts[i],  counts[i], limit,
-                    ifn_batch_capture_token,  &captures[i], &controls[i]};
+                inputs[i] = (ifn_batch_input){profile,      slot,        prompts[i],
+                                              counts[i],    limit,       ifn_batch_capture_token,
+                                              &captures[i], &controls[i]};
             }
             if (sliced)
                 IFN_BATCH_NATIVE_TRY(ifn_batch_sliced_run(executor, inputs, members, results,
@@ -371,15 +377,15 @@ int main(int argc, char **argv) {
         IFN_BATCH_NATIVE_TRY(ifn_batch_executor_close(&executor));
         if (refill) {
             for (unsigned slot = 0; slot < IFN_BATCH_WIDTH; slot++) {
-                ifn_batch_config config = {IFN_BATCH_PROFILE_MMA_V1, (size_t)8 * 1024 * 1024 * 1024,
+                ifn_batch_config config = {profile, (size_t)8 * 1024 * 1024 * 1024,
                                            (size_t)8 * 1024 * 1024 * 1024};
                 IFN_BATCH_NATIVE_TRY(ifn_batch_executor_create(session, &config, &executor));
                 IFN_BATCH_NATIVE_TRY(ifn_batch_executor_prepare(executor));
                 ifn_batch_input inputs[2];
                 for (unsigned i = 0; i < 2; i++)
-                    inputs[i] = (ifn_batch_input){
-                        IFN_BATCH_PROFILE_MMA_V1, i,    prompts[i], counts[i], limit,
-                        ifn_batch_capture_token,  NULL, NULL};
+                    inputs[i] = (ifn_batch_input){profile,   i,     prompts[i],
+                                                  counts[i], limit, ifn_batch_capture_token,
+                                                  NULL,      NULL};
                 IFN_BATCH_NATIVE_TRY(
                     ifn_batch_refill_run(executor, pair, slot, inputs, &active_refills));
                 IFN_BATCH_NATIVE_TRY(ifn_batch_executor_close(&executor));

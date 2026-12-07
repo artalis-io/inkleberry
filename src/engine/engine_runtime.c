@@ -627,6 +627,16 @@ ifn_status ifn_session_generate_owned(ifn_session *s, const int32_t *tokens, siz
                                                   &detail, control, true);
 }
 
+/* Private owner entry for explicit numerical/execution profiles. Existing
+ * singleton and AR-owned entry points keep their original calls unchanged. */
+ifn_status ifn_session_generate_owned_options(ifn_session *s, const int32_t *tokens, size_t count,
+                                              const ifn_decode_options *options, int32_t *first,
+                                              const ifn_run_control *control) {
+    ifn_decode_stats detail = {0};
+    return ifn_engine_runtime_local_generate_impl(s, tokens, count, 1, options, first, 1, NULL,
+                                                  NULL, &detail, control, true);
+}
+
 /* Explicit private cursor; the released singleton generation loop is unchanged.
  * Shared scratch is dead at this synchronized invocation boundary. History and
  * position belong to the caller's lane; no GPU work or callback survives return. */

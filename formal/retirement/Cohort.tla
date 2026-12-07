@@ -7,16 +7,18 @@ CONSTANT BuggyEarly
 VARIABLES phase, allocations, terminal, inflight, synced, lease, failures, earlyFree
 vars == <<phase, allocations, terminal, inflight, synced, lease, failures, earlyFree>>
 Lanes == {0, 1}
+\* Four AR buffers or five MTP1 buffers. Cardinality/profile validation is
+\* separately checked by the real C planner; retirement is independent of it.
 Init == /\ phase = "new" /\ allocations = 0 /\ terminal = {}
         /\ inflight = FALSE /\ synced = FALSE /\ lease = FALSE
         /\ failures = 0 /\ earlyFree = FALSE
 Create == /\ phase = "new" /\ phase' = "preparing" /\ lease' = TRUE
           /\ UNCHANGED <<allocations,terminal,inflight,synced,failures,earlyFree>>
-Acquire == /\ phase = "preparing" /\ allocations < 4 /\ allocations' = allocations + 1
+Acquire == /\ phase = "preparing" /\ allocations < 5 /\ allocations' = allocations + 1
            /\ UNCHANGED <<phase,terminal,inflight,synced,lease,failures,earlyFree>>
 PrepareFailure == /\ phase = "preparing" /\ phase' = "failed"
                   /\ UNCHANGED <<allocations,terminal,inflight,synced,lease,failures,earlyFree>>
-Ready == /\ phase = "preparing" /\ allocations = 4 /\ phase' = "running"
+Ready == /\ phase = "preparing" /\ allocations \in {4, 5} /\ phase' = "running"
          /\ UNCHANGED <<allocations,terminal,inflight,synced,lease,failures,earlyFree>>
 Submit == /\ phase = "running" /\ ~inflight /\ terminal # Lanes
           /\ inflight' = TRUE /\ synced' = FALSE
@@ -53,5 +55,6 @@ Spec == Init /\ [][Next]_vars
 NoEarlyFree == ~earlyFree
 ParentRetained == (~lease => allocations = 0 /\ ~inflight)
 ClosedRetired == (phase = "closed" => synced /\ allocations = 0 /\ ~inflight /\ ~lease)
+NoMTPAllocationWitness == ~(phase = "closing" /\ allocations = 5 /\ synced)
 NoFailureRecoveryWitness == ~(phase = "closed" /\ failures > 0)
 =====================================================================

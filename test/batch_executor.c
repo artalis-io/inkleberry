@@ -5,7 +5,7 @@
 #include <assert.h>
 
 static unsigned ifn_batch_test_steps, ifn_batch_test_prefills;
-static bool ifn_batch_test_cancel;
+static bool ifn_batch_test_cancel, ifn_batch_test_wrong_draft, ifn_batch_test_bad_verify;
 static int ifn_batch_test_forward_error;
 static bool ifn_batch_test_cancel_prefill;
 static unsigned ifn_batch_test_memsets;
@@ -45,6 +45,13 @@ ifn_status ifn_session_generate_owned(ifn_session *s, const int32_t *tokens, siz
     return IFN_OK;
 }
 
+ifn_status ifn_session_generate_owned_options(ifn_session *s, const int32_t *tokens, size_t n,
+                                              const ifn_decode_options *options, int32_t *first,
+                                              const ifn_run_control *control) {
+    assert(options && options->draft_tokens == 1);
+    return ifn_session_generate_owned(s, tokens, n, first, control);
+}
+
 ifn_status ifn_session_prefill_slice_owned(ifn_session *s, ifn_prefill_cursor *cursor,
                                            const int32_t *tokens, size_t count, int32_t *first,
                                            const ifn_run_control *control) {
@@ -63,9 +70,33 @@ ifn_status ifn_session_prefill_slice_owned(ifn_session *s, ifn_prefill_cursor *c
 
 int ifn_batch_forward(ifn_batch_executor *e) {
     ifn_batch_test_steps++;
-    for (unsigned i = 0; i < IFN_BATCH_WIDTH; i++)
-        e->next[i] = e->lane[i].token + 1;
+    for (unsigned i = 0; i < IFN_BATCH_WIDTH; i++) {
+        if (e->config.profile == IFN_BATCH_PROFILE_MMA_MTP1_V1) {
+            e->next[2 * i] = e->lane[i].token + 1;
+            e->next[2 * i + 1] = e->lane[i].token + 2;
+        } else
+            e->next[i] = e->lane[i].token + 1;
+    }
     return ifn_batch_test_forward_error;
+}
+
+int ifn_batch_spec_propose(ifn_batch_executor *e) {
+    for (unsigned i = 0; i < IFN_BATCH_WIDTH; i++) {
+        e->lane[i].verify_tokens[0] = e->lane[i].token;
+        e->lane[i].verify_tokens[1] = e->lane[i].token + (ifn_batch_test_wrong_draft ? 7 : 1);
+    }
+    return 0;
+}
+
+int ifn_batch_spec_verify(ifn_batch_executor *e) {
+    for (unsigned i = 0; i < IFN_BATCH_WIDTH; i++) {
+        int32_t count = e->next[2 * i] == e->lane[i].verify_tokens[1] ? 2 : 1;
+        e->spec_result[i].count = ifn_batch_test_bad_verify ? 3 : count;
+        e->spec_result[i].position = e->lane[i].position + count;
+        e->spec_result[i].anchor = e->next[2 * i + (unsigned)count - 1];
+        memcpy(e->spec_result[i].accepted, e->next + 2 * i, (size_t)count * 4);
+    }
+    return 0;
 }
 
 static bool ifn_batch_test_cancelled(void *context) {
@@ -88,12 +119,15 @@ static int ifn_batch_test_emit(void *context, int32_t token) {
     return 1;
 }
 
-static void ifn_batch_test_fixture(ifn_session *s, ifn_gpu_weights *w, ifn_mock_gpu_local_mock *m) {
+static void ifn_batch_test_fixture_profile(ifn_session *s, ifn_gpu_weights *w,
+                                           ifn_mock_gpu_local_mock *m, bool mtp) {
     memset(s, 0, sizeof *s);
     memset(w, 0, sizeof *w);
     ifn_mock_gpu_local_reset(m);
     w->backend = ifn_mock_gpu_local_backend(m);
     w->config.mode = 2;
+    w->config.with_mtp = mtp;
+    s->model.dspark.loaded = mtp;
     s->weights = w;
     s->config = (ifn_session_config)IFN_SESSION_CONFIG_INIT;
     s->config.context_tokens = 128;
@@ -111,10 +145,15 @@ static void ifn_batch_test_fixture(ifn_session *s, ifn_gpu_weights *w, ifn_mock_
     ifn_ar_layout(s, 4096);
     ifn_batch_test_steps = ifn_batch_test_prefills = 0;
     ifn_batch_test_cancel = false;
+    ifn_batch_test_wrong_draft = ifn_batch_test_bad_verify = false;
     ifn_batch_test_forward_error = 0;
     ifn_batch_test_cancel_prefill = false;
     ifn_batch_test_memsets = 0;
     ifn_batch_test_memset_fail = 0;
+}
+
+static void ifn_batch_test_fixture(ifn_session *s, ifn_gpu_weights *w, ifn_mock_gpu_local_mock *m) {
+    ifn_batch_test_fixture_profile(s, w, m, false);
 }
 
 static void ifn_batch_test_release(ifn_session *s) {
@@ -446,6 +485,99 @@ static void ifn_batch_test_sliced(ifn_session *s, ifn_gpu_weights *w) {
     }
 }
 
+static void ifn_batch_test_mtp(void) {
+    ifn_session *s = calloc(1, sizeof *s);
+    ifn_gpu_weights *w = calloc(1, sizeof *w);
+    assert(s && w);
+    ifn_mock_gpu_local_mock m;
+    ifn_batch_config config = {IFN_BATCH_PROFILE_MMA_MTP1_V1, SIZE_MAX, 0};
+    for (unsigned wrong = 0; wrong < 2; wrong++) {
+        ifn_batch_test_fixture_profile(s, w, &m, true);
+        ifn_batch_test_wrong_draft = wrong != 0;
+        ifn_batch_plan plan;
+        assert(ifn_batch_executor_describe(s, &plan) == IFN_UNSUPPORTED);
+        assert(ifn_batch_executor_describe_profile(s, config.profile, &plan) == IFN_OK);
+        assert(plan.additional_device_bytes ==
+               plan.history_bytes + plan.activation_bytes + plan.head_bytes +
+                   sizeof(((ifn_batch_executor *)0)->attention_positions));
+        ifn_batch_executor *e = NULL;
+        assert(ifn_batch_executor_create(s, &config, &e) == IFN_OK);
+        assert(ifn_batch_executor_prepare(e) == IFN_OK && m.live == 5);
+        int32_t prompts[2] = {10, 30};
+        ifn_batch_input input[2] = {{config.profile, 0, &prompts[0], 1, 6, NULL, NULL, NULL},
+                                    {config.profile, 1, &prompts[1], 1, 5, NULL, NULL, NULL}};
+        ifn_batch_result out[2];
+        assert(ifn_batch_executor_run(e, input, 2, out) == IFN_OK);
+        assert(out[0].status == IFN_OK && out[0].generation.generated_tokens == 6 &&
+               out[0].generation.last_token == 15);
+        assert(out[1].status == IFN_OK && out[1].generation.generated_tokens == 5 &&
+               out[1].generation.last_token == 34);
+        assert(ifn_batch_test_steps == (wrong ? 5 : 3));
+        assert(ifn_batch_executor_close(&e) == IFN_OK && !e && !m.live);
+        ifn_batch_test_release(s);
+    }
+    for (unsigned mode = 0; mode < 4; mode++) {
+        ifn_batch_test_fixture_profile(s, w, &m, true);
+        ifn_batch_executor *e = NULL;
+        assert(ifn_batch_executor_create(s, &config, &e) == IFN_OK);
+        assert(ifn_batch_executor_prepare(e) == IFN_OK);
+        int32_t prompt[2] = {mode == 0 ? 200005 : mode == 1 ? 200004 : 10, 30};
+        unsigned emitted = 0;
+        ifn_run_control control = {.cancelled = ifn_batch_test_cancelled};
+        ifn_batch_input input[2] = {{config.profile, 0, &prompt[0], 1, 10, NULL, NULL, NULL},
+                                    {config.profile, 1, &prompt[1], 1, 5, NULL, NULL, NULL}};
+        if (mode == 2) {
+            input[0].control = &control;
+            input[0].emit = ifn_batch_test_emit;
+            input[0].context = &emitted;
+        }
+        ifn_batch_test_owner = e;
+        ifn_batch_test_bad_verify = mode == 3;
+        ifn_batch_result out[2];
+        ifn_status status = ifn_batch_executor_run(e, input, 2, out);
+        if (mode == 3)
+            assert(status == IFN_GPU_ERROR && e->poisoned && m.live == 5);
+        else {
+            assert(status == IFN_OK && out[1].generation.generated_tokens == 5);
+            if (mode < 2) {
+                assert(out[0].generation.finish_reason == IFN_FINISH_EOS);
+                assert(out[0].generation.generated_tokens == (mode ? 3 : 2));
+                assert(out[0].generation.last_token == 200006);
+            } else
+                assert(out[0].status == IFN_CANCELLED && out[0].generation.generated_tokens == 2 &&
+                       emitted == 2);
+        }
+        assert(ifn_batch_executor_close(&e) == IFN_OK && !e && !m.live);
+        ifn_batch_test_release(s);
+    }
+    /* Every new allocation fails closed and remains explicitly retireable. */
+    for (unsigned fail = 1; fail <= 5; fail++) {
+        ifn_batch_test_fixture_profile(s, w, &m, true);
+        ifn_batch_executor *e = NULL;
+        assert(ifn_batch_executor_create(s, &config, &e) == IFN_OK);
+        m.fail_op = ALLOC;
+        m.fail_nth = fail;
+        assert(ifn_batch_executor_prepare(e) == IFN_OUT_OF_MEMORY);
+        assert(ifn_batch_executor_close(&e) == IFN_OK && !e && !m.live);
+        ifn_batch_test_release(s);
+    }
+    for (unsigned fail = 1; fail <= 5; fail++) {
+        ifn_batch_test_fixture_profile(s, w, &m, true);
+        ifn_batch_executor *e = NULL;
+        assert(ifn_batch_executor_create(s, &config, &e) == IFN_OK);
+        assert(ifn_batch_executor_prepare(e) == IFN_OK);
+        m.fail_op = IFN_MOCK_GPU_LOCAL_FREE;
+        m.fail_nth = fail;
+        assert(ifn_batch_executor_close(&e) == IFN_GPU_ERROR && e && m.live == 1);
+        assert(atomic_flag_test_and_set(&s->busy));
+        m.fail_op = -1;
+        assert(ifn_batch_executor_close(&e) == IFN_OK && !e && !m.live);
+        ifn_batch_test_release(s);
+    }
+    free(w);
+    free(s);
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--guards")) {
         printf("{\"retire\":[");
@@ -464,6 +596,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     assert(argc == 1);
+    ifn_batch_test_mtp();
     ifn_session *s = calloc(1, sizeof *s);
     ifn_gpu_weights *w = calloc(1, sizeof *w);
     assert(s && w);

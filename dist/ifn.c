@@ -659,6 +659,9 @@ void ifn_ar_prefill(ifn_session *, const int32_t *, int32_t);
 void ifn_ar_forward(ifn_session *, int32_t, bool);
 ifn_status ifn_session_generate_owned(ifn_session *, const int32_t *, size_t, int32_t *,
                                       const ifn_run_control *);
+ifn_status ifn_session_generate_owned_options(ifn_session *, const int32_t *, size_t,
+                                              const ifn_decode_options *, int32_t *,
+                                              const ifn_run_control *);
 /* Caller holds the parent lease and selected device scope; history is already
  * bound. One existing prompt invocation, synchronized, no scope/lease release. */
 ifn_status ifn_session_prefill_slice_owned(ifn_session *, ifn_prefill_cursor *, const int32_t *,
@@ -972,195 +975,110 @@ static inline int ifn_batch2_cohort_guards(ifn_session *s, const ifn_batch2_coho
 #endif
 
 
-/* src/engine/checked_prefill.h */
-/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#ifndef IFN_CHECKED_PREFILL_H
-#define IFN_CHECKED_PREFILL_H
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-int ifn_blas_create(void **out, void *stream);
-int ifn_blas_destroy(void *handle);
-int ifn_prefill_gemm_h(void *handle, const ifn_cuda_c_linear_weight *w, const void *x_h, float *y,
-                       void *w_f16_scratch, int32_t batch_size, void *stream);
-int ifn_prefill_controller_one(void *handle, const float *x, const float *saved,
-                               const float *prior_last, const float *cp_q,
-                               const ifn_cuda_c_controller_weights *cw, const void *post_norm,
-                               float *out, void *out_h, float *scratch_msg, void *scratch_cat_h,
-                               float *scratch_d, void *scratch_d_h, float *scratch_f,
-                               float *scratch_g, void *w_f16_scratch, int32_t batch_size,
-                               void *stream);
-int ifn_prefill_global_sconv_prep_store(void *handle, float *qrgs, float *k_proj, float *v_proj,
-                                        const void *in_k_h, const void *in_v_h, const void *k_sw,
-                                        const void *v_sw, const void *k_sp, const void *v_sp,
-                                        float *k_ring, float *v_ring, const void *q_cs,
-                                        const void *r_cs, void *k_cache, void *v_cache,
-                                        void *k_scale, void *v_scale, uint8_t kv_fmt,
-                                        int32_t kv_cap, float *scratch_taps, void *w_f16_scratch,
-                                        int32_t batch_size, const int32_t *d_pos, void *stream);
-#ifdef __cplusplus
-}
-#endif
-#endif
-
-
-/* src/engine/engine_batch.h */
-/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#ifndef IFN_ENGINE_BATCH_H
-#define IFN_ENGINE_BATCH_H
-
-/* Private executor contract, not an installed ABI or scheduling interface.
- * One-shot, fixed physical B2, greedy AR only. Profile selection is mandatory;
- * a lone MMA request keeps physical B2. Legacy requests use the released runner.
- * No graphs, MTP, prefix reuse, admission policy, HTTP or implicit fallback. */
-enum { IFN_BATCH_PROFILE_MMA_V1 = 1, IFN_BATCH_WIDTH = 2 };
-typedef struct ifn_batch_executor ifn_batch_executor;
-
-typedef struct {
-    uint32_t profile;
-    size_t additional_device_limit, free_headroom;
-} ifn_batch_config;
-
-typedef struct {
-    size_t host_bytes, history_bytes, activation_bytes, head_bytes;
-    size_t additional_device_bytes, combined_device_bytes;
-    size_t parent_device_bytes;
-} ifn_batch_plan;
-
-typedef struct {
-    uint32_t profile, slot;
-    const int32_t *tokens;
-    size_t token_count, max_new;
-    ifn_token_callback emit;
-    void *context;
-    const ifn_run_control *control;
-} ifn_batch_input;
-
-typedef struct {
-    uint32_t profile;
-    ifn_status status;
-    ifn_generate_stats generation;
-} ifn_batch_result;
-
-/* create borrows and exclusively leases an already prepared parent until close.
- * Parent destruction/generation returns BUSY. Inputs and callback records remain
- * immutable and borrowed until successful close, including after a run error.
- * No callbacks occur after run returns. Accepted-run results are then readable;
- * validation/BUSY rejection leaves result storage untouched. All methods require
- * exclusive caller access; cancellation is through each borrowed request control.
- * Mutable callback reentry returns BUSY. No child/parent may be freed concurrently.
- * Failed prepare/run retains the handle and lease for explicit close/retry. */
-/* Allocation-free description, without retaining a parent lease. */
-ifn_status ifn_batch_executor_describe(ifn_session *, ifn_batch_plan *);
-ifn_status ifn_batch_executor_create(ifn_session *, const ifn_batch_config *,
-                                     ifn_batch_executor **);
-ifn_status ifn_batch_executor_plan(const ifn_batch_executor *, ifn_batch_plan *);
-ifn_status ifn_batch_executor_prepare(ifn_batch_executor *);
-ifn_status ifn_batch_executor_run(ifn_batch_executor *, const ifn_batch_input *, size_t,
-                                  ifn_batch_result *);
-
-/* Incremental lifecycle, internal and opt-in. Unlike run, begin/step return at
- * synchronized host boundaries. begin admits only an empty executor, prefills
- * sequentially and emits first tokens. step advances at most one decode tick.
- * admit refills one vacant lane at a boundary; its sequential prefill pauses peers.
- * Poll result for each ticket: BUSY until terminal, then immutable until retire.
- * retire forgets all input/control/callback borrows for that member. Shared device
- * storage and parent lease stay owned until close; no per-token allocation.
- * A new empty-cohort begin reuses storage with monotonically increasing tickets.
- * Stale tickets never address a new occupant; generation exhaustion fails closed.
- * Device/restore errors poison the owner and forbid further retirement/reuse;
- * retry close, never inference. Methods serialize, callbacks may not reenter.
- * Neither entry point changes the legacy one-shot runner or public provider ABI. */
-typedef struct {
-    uint64_t generation;
-    uint32_t slot;
-} ifn_batch_ticket;
-
-ifn_status ifn_batch_executor_begin(ifn_batch_executor *, const ifn_batch_input *, size_t,
-                                    ifn_batch_ticket *);
-/* Deferred begin accepts original members without executing any prompt. */
-ifn_status ifn_batch_executor_begin_deferred(ifn_batch_executor *, const ifn_batch_input *, size_t,
-                                             ifn_batch_ticket *);
-/* Requires a preceding begin. Rejections leave ticket and live occupants untouched.
- * Accepted admission retains borrows and returns a fresh ticket even on subsequent
- * device failure; then close is required. No allocation or global-cancel reset. */
-ifn_status ifn_batch_executor_admit(ifn_batch_executor *, const ifn_batch_input *,
-                                    ifn_batch_ticket *);
-/* Private bounded-prefill experiment. enqueue retains a vacant lane without
- * running its prompt. prefill_step runs one existing <=2048-token invocation.
- * Caller chooses interleaving with decode step; no queue/scheduling policy here.
- * A pending prefill is BUSY to result/retire. Neither method changes ID6. */
-ifn_status ifn_batch_executor_enqueue(ifn_batch_executor *, const ifn_batch_input *,
-                                      ifn_batch_ticket *);
-ifn_status ifn_batch_executor_prefill_step(ifn_batch_executor *, ifn_batch_ticket);
-/* done is true only after a successful synchronized handoff or cancellation. */
-ifn_status ifn_batch_executor_prefill_advance(ifn_batch_executor *, ifn_batch_ticket, bool *done);
-ifn_status ifn_batch_executor_step(ifn_batch_executor *);
-ifn_status ifn_batch_executor_result(ifn_batch_executor *, ifn_batch_ticket, ifn_batch_result *);
-ifn_status ifn_batch_executor_retire(ifn_batch_executor *, ifn_batch_ticket);
-/* NULL handle is idempotent. Failed physical retirement retains resources and
- * the parent lease; retry close. Never retry inference on a poisoned executor. */
-ifn_status ifn_batch_executor_close(ifn_batch_executor **);
-#endif
-
-
-/* src/engine/engine_batch_internal.h */
-/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#ifndef IFN_ENGINE_BATCH_INTERNAL_H
-#define IFN_ENGINE_BATCH_INTERNAL_H
-
+/* src/engine/batch_mtp.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
+ * Complete private draft-state binding, checked against the canonical planner.
+ * No public session cloning or alternate model geometry. */
+#ifndef IFN_ENGINE_BATCH_MTP_H
+#define IFN_ENGINE_BATCH_MTP_H
 
 #if !defined(IFN_AMALGAMATION_INTERNAL) || defined(IFN_ENABLE_CUDA)
+// clang-format off
+#define IFN_MTP_ARRAYS(X) X(ds_k) X(ds_v) X(ds_ks) X(ds_vs)
+#define IFN_MTP_SCALARS(X)                                                                         \
+    X(ds_f_ring)                                                                                   \
+    X(taps) X(ds_mix) X(ds_kv) X(ds_ws) X(d_anchor) X(d_drafts) X(d_accepted) X(d_num_acc)         \
+        X(d_draft_is_delta) X(d_draft_probs) X(d_draft_q_sel) X(d_conf) X(d_width)
 
-/* Pure release/identity predicates shared with the finite guard export. */
-static inline bool ifn_batch_lane_matches(bool occupied, uint64_t live, uint64_t wanted) {
-    return occupied && wanted != 0 && live == wanted;
-}
-
-static inline bool ifn_batch_lane_can_retire(bool terminal, bool quiescent, bool poisoned) {
-    return terminal && quiescent && !poisoned;
-}
-
-/* Admission policy is independent of model/quantization/forward execution. */
-static inline bool ifn_batch_lane_can_admit(bool occupied, bool quiescent, bool poisoned) {
-    return !occupied && quiescent && !poisoned;
-}
+// clang-format on
 
 typedef struct {
-    void *history;
-    int32_t token, position;
-    bool active, occupied, terminal, prefilling;
-    ifn_prefill_cursor prefill;
-    uint64_t generation;
-    ifn_batch_input input;
-    ifn_batch_result result;
-} ifn_batch_lane;
+#define IFN_MTP_OFFSET_ARRAY(name) size_t name[IFN_INKLING_MTP_LAYERS];
+    IFN_MTP_ARRAYS(IFN_MTP_OFFSET_ARRAY)
+#undef IFN_MTP_OFFSET_ARRAY
+#define IFN_MTP_OFFSET_SCALAR(name) size_t name;
+    IFN_MTP_SCALARS(IFN_MTP_OFFSET_SCALAR)
+#undef IFN_MTP_OFFSET_SCALAR
+} ifn_batch_mtp_inventory;
 
-struct ifn_batch_executor {
-    ifn_session *session;
-    ifn_batch_config config;
-    ifn_batch_plan plan;
-    ifn_batch2_inventory inventory;
-    ifn_batch2_activation original;
-    ifn_batch2_cohort cohort;
-    ifn_batch_lane lane[IFN_BATCH_WIDTH];
-    void *arena;
-    float *norm;
-    int32_t next[IFN_BATCH_WIDTH];
-    ifn_cuda_c_sample_config sample;
-    atomic_flag busy;
-    ifn_device_scope restore_scope;
-    bool prepared, used, poisoned, restore_pending, incremental, quiescent;
-};
+static inline bool ifn_batch_mtp_inventory_init(const ifn_session *s, ifn_batch2_inventory *target,
+                                                ifn_batch_mtp_inventory *draft, size_t groups) {
+    if (!s || !target || !draft || !s->weights || s->weights->config.mode != 2 ||
+        !s->weights->config.with_mtp || s->config.kv_format != IFN_KV_FP8 || s->config.use_graphs ||
+        s->prefix.enabled || s->verifying || !s->arena)
+        return false;
+    /* Layout-only descriptor: no stream, execution lease or CUDA operations.
+     * Use the real planner rather than duplicating draft dimensions/formats. */
+    ifn_session plan = {0};
+    plan.weights = s->weights;
+    plan.config = s->config;
+    plan.arena = s->arena;
+    plan.capacity = s->capacity;
+    ifn_ar_layout(&plan, groups);
+    uintptr_t base = (uintptr_t)s->arena;
+    if (plan.status != IFN_OK || plan.offset != s->capacity || plan.split_buf != s->split_buf ||
+        !ifn_batch2_span(base, s->capacity, s->split_buf, 1, &target->bytes))
+        return false;
+#define IFN_MTP_CHECK_FIELD(actual, expected, offset)                                              \
+    do {                                                                                           \
+        if ((actual) != (expected))                                                                \
+            return false;                                                                          \
+        if (!(actual))                                                                             \
+            (offset) = SIZE_MAX;                                                                   \
+        else if (!ifn_batch2_span(base, target->bytes, (actual), 1, &(offset)))                    \
+            return false;                                                                          \
+    } while (0)
+    for (unsigned i = 0; i < IFN_INKLING_VISITS; i++) {
+#define IFN_MTP_TARGET(name) IFN_MTP_CHECK_FIELD(s->name[i], plan.name[i], target->name[i])
+        IFN_MTP_TARGET(k_cache);
+        IFN_MTP_TARGET(v_cache);
+        IFN_MTP_TARGET(k_scale);
+        IFN_MTP_TARGET(v_scale);
+        IFN_MTP_TARGET(k_ring);
+        IFN_MTP_TARGET(v_ring);
+        IFN_MTP_TARGET(attn_ring);
+        IFN_MTP_TARGET(mlp_ring);
+#undef IFN_MTP_TARGET
+    }
+    for (unsigned i = 0; i < IFN_INKLING_MTP_LAYERS; i++) {
+        if (s->ds_cap[i] != plan.ds_cap[i])
+            return false;
+#define IFN_MTP_CHECK_ARRAY(name) IFN_MTP_CHECK_FIELD(s->name[i], plan.name[i], draft->name[i]);
+        IFN_MTP_ARRAYS(IFN_MTP_CHECK_ARRAY)
+#undef IFN_MTP_CHECK_ARRAY
+    }
+#define IFN_MTP_CHECK_SCALAR(name) IFN_MTP_CHECK_FIELD(s->name, plan.name, draft->name);
+    IFN_MTP_SCALARS(IFN_MTP_CHECK_SCALAR)
+#undef IFN_MTP_CHECK_SCALAR
+#undef IFN_MTP_CHECK_FIELD
+    return true;
+}
 
-/* Called only under the executor/parent lease and selected device scope.
- * Reads active lanes and writes private history/activations and next tokens.
- * Never decides membership, emits output or chooses a numerical profile. */
-int ifn_batch_forward(ifn_batch_executor *);
+static inline void ifn_batch_mtp_bind(ifn_session *s, const ifn_batch_mtp_inventory *v,
+                                      void *base) {
+    for (unsigned i = 0; i < IFN_INKLING_MTP_LAYERS; i++) {
+#define IFN_MTP_BIND_ARRAY(name)                                                                   \
+    s->name[i] = v->name[i] == SIZE_MAX ? NULL : (void *)((unsigned char *)base + v->name[i]);
+        IFN_MTP_ARRAYS(IFN_MTP_BIND_ARRAY)
+#undef IFN_MTP_BIND_ARRAY
+    }
+#define IFN_MTP_BIND_SCALAR(name)                                                                  \
+    s->name = v->name == SIZE_MAX ? NULL : (void *)((unsigned char *)base + v->name);
+    IFN_MTP_SCALARS(IFN_MTP_BIND_SCALAR)
+#undef IFN_MTP_BIND_SCALAR
+}
+
+#undef IFN_MTP_ARRAYS
+#undef IFN_MTP_SCALARS
 #endif /* modular or CUDA-enabled amalgamation */
 #endif
 
+
+/* src/engine/batch_row_attention.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
+ * Qualified temporal row attention: shared prep, existing per-row kernels. */
+#ifndef IFN_ENGINE_BATCH_ROW_ATTENTION_H
+#define IFN_ENGINE_BATCH_ROW_ATTENTION_H
 
 /* src/engine/engine_forward_phases.h */
 /* SPDX-License-Identifier: Apache-2.0
@@ -1470,6 +1388,251 @@ static inline void ifn_forward_finish(ifn_session *s, int32_t batch, bool lm,
 
 #undef IFN_NUMERIC_TAP
 #endif /* modular GPU or CUDA-enabled amalgamation */
+#endif
+
+
+#if !defined(IFN_AMALGAMATION_INTERNAL) || defined(IFN_ENABLE_CUDA)
+static inline void ifn_forward_row_attention(ifn_session *s, int32_t batch, unsigned vi,
+                                             ifn_forward_state *state, const int32_t *positions) {
+    if (batch == 1) {
+        ifn_forward_attention(s, batch, vi, state);
+        return;
+    }
+    if (batch != 2 || !positions) {
+        s->status = IFN_INVALID_ARGUMENT;
+        return;
+    }
+    const ifn_visit v = s->schedule[vi];
+    const ifn_layer *lw = &s->model.layers[v.layer];
+    bool distinct = v.global || (v.loop && state->prior);
+    bool half = lw->w_qrgs.kind != 0;
+    /* Preserve the original causal convolution/KV preparation launches. */
+    if (v.global)
+        ifn_launch_mega_global_sconv_prep_store(
+            s->qrgs, s->k_proj, s->v_proj, s->attn_in[distinct ? 1 : 0],
+            s->attn_in[distinct ? 2 : 0], lw->k_sconv_w, lw->v_sconv_w, lw->k_sconv_proj,
+            lw->v_sconv_proj, s->k_ring[vi], s->v_ring[vi], lw->q_clip_scale, lw->rel_clip_scale,
+            s->k_cache[vi], s->v_cache[vi], s->k_scale[vi], s->v_scale[vi],
+            (uint8_t)s->config.kv_format, s->kv_cap[vi], batch, s->d_pos, s->stream);
+    else
+        ifn_launch_mega_local_sconv_prep_store(
+            s->qrgs, s->k_proj, s->v_proj, lw->k_sconv_w, lw->v_sconv_w, s->k_ring[vi],
+            s->v_ring[vi], lw->q_clip_scale, lw->rel_clip_scale, s->k_cache[vi], s->v_cache[vi],
+            s->kv_cap[vi], batch, s->d_pos, s->stream);
+    for (int32_t row = 0; row < batch; row++)
+        ifn_launch_relative_attention_gated(
+            s->qrgs + (size_t)row * (size_t)lw->w_qrgs.rows, lw->rel_logits_proj, s->k_cache[vi],
+            s->v_cache[vi], s->k_scale[vi], s->v_scale[vi],
+            v.global ? (uint8_t)s->config.kv_format : 0, s->split_buf,
+            half ? NULL : s->attn_gated + (size_t)row * IFN_INKLING_QUERY,
+            half ? (unsigned char *)s->attn_gated_h + (size_t)row * IFN_INKLING_QUERY * 2 : NULL,
+            s->kv_cap[vi], v.global ? 0 : 1024, 1, positions + row, s->stream);
+}
+#endif
+#endif
+
+
+/* src/engine/checked_prefill.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_CHECKED_PREFILL_H
+#define IFN_CHECKED_PREFILL_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+int ifn_blas_create(void **out, void *stream);
+int ifn_blas_destroy(void *handle);
+int ifn_prefill_gemm_h(void *handle, const ifn_cuda_c_linear_weight *w, const void *x_h, float *y,
+                       void *w_f16_scratch, int32_t batch_size, void *stream);
+int ifn_prefill_controller_one(void *handle, const float *x, const float *saved,
+                               const float *prior_last, const float *cp_q,
+                               const ifn_cuda_c_controller_weights *cw, const void *post_norm,
+                               float *out, void *out_h, float *scratch_msg, void *scratch_cat_h,
+                               float *scratch_d, void *scratch_d_h, float *scratch_f,
+                               float *scratch_g, void *w_f16_scratch, int32_t batch_size,
+                               void *stream);
+int ifn_prefill_global_sconv_prep_store(void *handle, float *qrgs, float *k_proj, float *v_proj,
+                                        const void *in_k_h, const void *in_v_h, const void *k_sw,
+                                        const void *v_sw, const void *k_sp, const void *v_sp,
+                                        float *k_ring, float *v_ring, const void *q_cs,
+                                        const void *r_cs, void *k_cache, void *v_cache,
+                                        void *k_scale, void *v_scale, uint8_t kv_fmt,
+                                        int32_t kv_cap, float *scratch_taps, void *w_f16_scratch,
+                                        int32_t batch_size, const int32_t *d_pos, void *stream);
+#ifdef __cplusplus
+}
+#endif
+#endif
+
+
+/* src/engine/engine_batch.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_ENGINE_BATCH_H
+#define IFN_ENGINE_BATCH_H
+
+/* Private executor contract, not an installed ABI or scheduling interface.
+ * Fixed physical B2, greedy AR or explicit one-proposal MTP. Profile selection is mandatory;
+ * a lone MMA request keeps physical B2. Legacy requests use the released runner.
+ * No graphs, prefix reuse, admission policy, HTTP or implicit fallback. MTP
+ * owns its draft history, uses the qualified temporal-row attention path and
+ * rejects sliced prefill; AR retains its existing launch/arithmetic contract. */
+enum { IFN_BATCH_PROFILE_MMA_V1 = 1, IFN_BATCH_PROFILE_MMA_MTP1_V1 = 2, IFN_BATCH_WIDTH = 2 };
+typedef struct ifn_batch_executor ifn_batch_executor;
+
+typedef struct {
+    uint32_t profile;
+    size_t additional_device_limit, free_headroom;
+} ifn_batch_config;
+
+typedef struct {
+    size_t host_bytes, history_bytes, activation_bytes, head_bytes;
+    size_t additional_device_bytes, combined_device_bytes;
+    size_t parent_device_bytes;
+} ifn_batch_plan;
+
+typedef struct {
+    uint32_t profile, slot;
+    const int32_t *tokens;
+    size_t token_count, max_new;
+    ifn_token_callback emit;
+    void *context;
+    const ifn_run_control *control;
+} ifn_batch_input;
+
+typedef struct {
+    uint32_t profile;
+    ifn_status status;
+    ifn_generate_stats generation;
+} ifn_batch_result;
+
+/* create borrows and exclusively leases an already prepared parent until close.
+ * Parent destruction/generation returns BUSY. Inputs and callback records remain
+ * immutable and borrowed until successful close, including after a run error.
+ * No callbacks occur after run returns. Accepted-run results are then readable;
+ * validation/BUSY rejection leaves result storage untouched. All methods require
+ * exclusive caller access; cancellation is through each borrowed request control.
+ * Mutable callback reentry returns BUSY. No child/parent may be freed concurrently.
+ * Failed prepare/run retains the handle and lease for explicit close/retry. */
+/* Allocation-free description, without retaining a parent lease. */
+ifn_status ifn_batch_executor_describe(ifn_session *, ifn_batch_plan *);
+ifn_status ifn_batch_executor_describe_profile(ifn_session *, uint32_t, ifn_batch_plan *);
+ifn_status ifn_batch_executor_create(ifn_session *, const ifn_batch_config *,
+                                     ifn_batch_executor **);
+ifn_status ifn_batch_executor_plan(const ifn_batch_executor *, ifn_batch_plan *);
+ifn_status ifn_batch_executor_prepare(ifn_batch_executor *);
+ifn_status ifn_batch_executor_run(ifn_batch_executor *, const ifn_batch_input *, size_t,
+                                  ifn_batch_result *);
+
+/* Incremental lifecycle, internal and opt-in. Unlike run, begin/step return at
+ * synchronized host boundaries. begin admits only an empty executor, prefills
+ * sequentially and emits first tokens. step advances at most one decode tick.
+ * admit refills one vacant lane at a boundary; its sequential prefill pauses peers.
+ * Poll result for each ticket: BUSY until terminal, then immutable until retire.
+ * retire forgets all input/control/callback borrows for that member. Shared device
+ * storage and parent lease stay owned until close; no per-token allocation.
+ * A new empty-cohort begin reuses storage with monotonically increasing tickets.
+ * Stale tickets never address a new occupant; generation exhaustion fails closed.
+ * Device/restore errors poison the owner and forbid further retirement/reuse;
+ * retry close, never inference. Methods serialize, callbacks may not reenter.
+ * Neither entry point changes the legacy one-shot runner or public provider ABI. */
+typedef struct {
+    uint64_t generation;
+    uint32_t slot;
+} ifn_batch_ticket;
+
+ifn_status ifn_batch_executor_begin(ifn_batch_executor *, const ifn_batch_input *, size_t,
+                                    ifn_batch_ticket *);
+/* Deferred begin accepts original members without executing any prompt. */
+ifn_status ifn_batch_executor_begin_deferred(ifn_batch_executor *, const ifn_batch_input *, size_t,
+                                             ifn_batch_ticket *);
+/* Requires a preceding begin. Rejections leave ticket and live occupants untouched.
+ * Accepted admission retains borrows and returns a fresh ticket even on subsequent
+ * device failure; then close is required. No allocation or global-cancel reset. */
+ifn_status ifn_batch_executor_admit(ifn_batch_executor *, const ifn_batch_input *,
+                                    ifn_batch_ticket *);
+/* Private bounded-prefill experiment. enqueue retains a vacant lane without
+ * running its prompt. prefill_step runs one existing <=2048-token invocation.
+ * Caller chooses interleaving with decode step; no queue/scheduling policy here.
+ * A pending prefill is BUSY to result/retire. Neither method changes ID6. */
+ifn_status ifn_batch_executor_enqueue(ifn_batch_executor *, const ifn_batch_input *,
+                                      ifn_batch_ticket *);
+ifn_status ifn_batch_executor_prefill_step(ifn_batch_executor *, ifn_batch_ticket);
+/* done is true only after a successful synchronized handoff or cancellation. */
+ifn_status ifn_batch_executor_prefill_advance(ifn_batch_executor *, ifn_batch_ticket, bool *done);
+ifn_status ifn_batch_executor_step(ifn_batch_executor *);
+ifn_status ifn_batch_executor_result(ifn_batch_executor *, ifn_batch_ticket, ifn_batch_result *);
+ifn_status ifn_batch_executor_retire(ifn_batch_executor *, ifn_batch_ticket);
+/* NULL handle is idempotent. Failed physical retirement retains resources and
+ * the parent lease; retry close. Never retry inference on a poisoned executor. */
+ifn_status ifn_batch_executor_close(ifn_batch_executor **);
+#endif
+
+
+/* src/engine/engine_batch_internal.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_ENGINE_BATCH_INTERNAL_H
+#define IFN_ENGINE_BATCH_INTERNAL_H
+
+
+
+#if !defined(IFN_AMALGAMATION_INTERNAL) || defined(IFN_ENABLE_CUDA)
+
+/* Pure release/identity predicates shared with the finite guard export. */
+static inline bool ifn_batch_lane_matches(bool occupied, uint64_t live, uint64_t wanted) {
+    return occupied && wanted != 0 && live == wanted;
+}
+
+static inline bool ifn_batch_lane_can_retire(bool terminal, bool quiescent, bool poisoned) {
+    return terminal && quiescent && !poisoned;
+}
+
+/* Admission policy is independent of model/quantization/forward execution. */
+static inline bool ifn_batch_lane_can_admit(bool occupied, bool quiescent, bool poisoned) {
+    return !occupied && quiescent && !poisoned;
+}
+
+typedef struct {
+    void *history;
+    int32_t token, position, verify_tokens[2];
+    bool active, occupied, terminal, prefilling;
+    ifn_prefill_cursor prefill;
+    uint64_t generation;
+    ifn_batch_input input;
+    ifn_batch_result result;
+} ifn_batch_lane;
+
+typedef struct {
+    int32_t accepted[2], count, position, anchor;
+} ifn_batch_spec_result;
+
+struct ifn_batch_executor {
+    ifn_session *session;
+    ifn_batch_config config;
+    ifn_batch_plan plan;
+    ifn_batch2_inventory inventory;
+    ifn_batch_mtp_inventory mtp;
+    ifn_batch2_activation original;
+    ifn_batch2_cohort cohort;
+    ifn_batch_lane lane[IFN_BATCH_WIDTH];
+    void *arena;
+    float *norm;
+    int32_t next[IFN_BATCH_WIDTH * 2];
+    int32_t attention_positions[IFN_BATCH_WIDTH][2];
+    void *device_positions;
+    ifn_batch_spec_result spec_result[IFN_BATCH_WIDTH];
+    ifn_cuda_c_sample_config sample;
+    atomic_flag busy;
+    ifn_device_scope restore_scope;
+    bool prepared, used, poisoned, restore_pending, incremental, quiescent;
+};
+
+/* Called only under the executor/parent lease and selected device scope.
+ * Reads active lanes and writes private history/activations and next tokens.
+ * Never decides membership, emits output or chooses a numerical profile. */
+int ifn_batch_forward(ifn_batch_executor *);
+int ifn_batch_spec_propose(ifn_batch_executor *);
+int ifn_batch_spec_verify(ifn_batch_executor *);
+#endif /* modular or CUDA-enabled amalgamation */
 #endif
 
 
@@ -5761,6 +5924,8 @@ static ifn_status ifn_am_engine_batch_ifn_batch_error(ifn_status status, const c
 static void ifn_am_engine_batch_ifn_batch_restore(ifn_batch_executor *e) {
     ifn_session *s = e->session;
     ifn_batch2_bind(s, &e->inventory, s->arena);
+    if (e->config.profile == IFN_BATCH_PROFILE_MMA_MTP1_V1)
+        ifn_batch_mtp_bind(s, &e->mtp, s->arena);
     ifn_batch2_activation_bind(s, &e->original, s->arena);
 }
 
@@ -5796,37 +5961,54 @@ static int ifn_am_engine_batch_ifn_batch_leave(ifn_batch_executor *e, const ifn_
 
 static ifn_status ifn_am_engine_batch_ifn_batch_layout(ifn_session *s, ifn_batch_executor *e) {
     size_t groups = ifn_sizeof_expert_groups(), histories, extra, combined;
-    if (!s->ready || s->poisoned || !ifn_batch2_inventory_init(s, &e->inventory) ||
+    bool mtp = e->config.profile == IFN_BATCH_PROFILE_MMA_MTP1_V1;
+    unsigned temporal = mtp ? 2 : 1;
+    if (!s->ready || s->poisoned || (mtp && !s->model.dspark.loaded) ||
+        !(mtp ? ifn_batch_mtp_inventory_init(s, &e->inventory, &e->mtp, groups)
+              : ifn_batch2_inventory_init(s, &e->inventory)) ||
         !ifn_batch2_activation_init(s, &e->original, groups) ||
-        !ifn_batch2_cohort_plan(&e->cohort, groups))
+        !ifn_batch2_cohort_plan_rows(&e->cohort, groups, temporal))
         return IFN_UNSUPPORTED;
     else if (!ifn_size_mul(e->inventory.bytes, IFN_BATCH_WIDTH, &histories) ||
              !ifn_size_add(histories, e->cohort.bytes, &extra) ||
-             !ifn_size_add(extra, IFN_BATCH_WIDTH * IFN_INKLING_HIDDEN * 4, &extra) ||
+             !ifn_size_add(extra, temporal * IFN_BATCH_WIDTH * IFN_INKLING_HIDDEN * 4, &extra) ||
+             (mtp && !ifn_size_add(extra, sizeof e->attention_positions, &extra)) ||
              !ifn_size_add(s->weights->capacity, s->capacity, &combined) ||
              !ifn_size_add(combined, extra, &combined))
         return IFN_LIMIT;
     else {
-        e->plan = (ifn_batch_plan){
-            sizeof *e, histories, e->cohort.bytes, IFN_BATCH_WIDTH * IFN_INKLING_HIDDEN * 4,
-            extra,     combined,  s->capacity};
+        e->plan =
+            (ifn_batch_plan){sizeof *e,       histories,
+                             e->cohort.bytes, temporal * IFN_BATCH_WIDTH * IFN_INKLING_HIDDEN * 4,
+                             extra,           combined,
+                             s->capacity};
     }
     return IFN_OK;
 }
 
-ifn_status ifn_batch_executor_describe(ifn_session *s, ifn_batch_plan *out) {
+ifn_status ifn_batch_executor_describe_profile(ifn_session *s, uint32_t profile,
+                                               ifn_batch_plan *out) {
     if (out)
         memset(out, 0, sizeof *out);
     if (!s || !out)
         return IFN_INVALID_ARGUMENT;
     if (atomic_flag_test_and_set_explicit(&s->busy, memory_order_acquire))
         return IFN_BUSY;
+    if (profile != IFN_BATCH_PROFILE_MMA_V1 && profile != IFN_BATCH_PROFILE_MMA_MTP1_V1) {
+        atomic_flag_clear_explicit(&s->busy, memory_order_release);
+        return IFN_UNSUPPORTED;
+    }
     ifn_batch_executor e = {0};
+    e.config.profile = profile;
     ifn_status rc = ifn_am_engine_batch_ifn_batch_layout(s, &e);
     if (!rc)
         *out = e.plan;
     atomic_flag_clear_explicit(&s->busy, memory_order_release);
     return rc;
+}
+
+ifn_status ifn_batch_executor_describe(ifn_session *s, ifn_batch_plan *out) {
+    return ifn_batch_executor_describe_profile(s, IFN_BATCH_PROFILE_MMA_V1, out);
 }
 
 ifn_status ifn_batch_executor_create(ifn_session *s, const ifn_batch_config *config,
@@ -5835,7 +6017,8 @@ ifn_status ifn_batch_executor_create(ifn_session *s, const ifn_batch_config *con
         *out = NULL;
     if (!s || !config || !out || !config->additional_device_limit)
         return ifn_am_engine_batch_ifn_batch_error(IFN_INVALID_ARGUMENT, "invalid batch configuration");
-    if (config->profile != IFN_BATCH_PROFILE_MMA_V1)
+    if (config->profile != IFN_BATCH_PROFILE_MMA_V1 &&
+        config->profile != IFN_BATCH_PROFILE_MMA_MTP1_V1)
         return ifn_am_engine_batch_ifn_batch_error(IFN_UNSUPPORTED, "explicit grouped MMA profile required");
     if (atomic_flag_test_and_set_explicit(&s->busy, memory_order_acquire))
         return ifn_am_engine_batch_ifn_batch_error(IFN_BUSY, "parent session operation active");
@@ -5899,6 +6082,8 @@ ifn_status ifn_batch_executor_prepare(ifn_batch_executor *e) {
         code = b->allocate(b->context, &e->arena, e->cohort.bytes);
     if (!code)
         code = b->allocate(b->context, (void **)&e->norm, e->plan.head_bytes);
+    if (!code && e->config.profile == IFN_BATCH_PROFILE_MMA_MTP1_V1)
+        code = b->allocate(b->context, &e->device_positions, sizeof e->attention_positions);
     if (!code)
         code = ifn_cuda_memset_async(e->arena, 0, e->cohort.bytes, s->stream);
     if (!code)
@@ -5953,8 +6138,14 @@ static int ifn_am_engine_batch_ifn_batch_prefill(ifn_batch_executor *e, const if
             continue;
         }
         ifn_am_engine_batch_ifn_batch_restore(e);
-        rc = ifn_session_generate_owned(s, lane->input.tokens, lane->input.token_count,
-                                        &lane->token, lane->input.control);
+        if (e->config.profile == IFN_BATCH_PROFILE_MMA_MTP1_V1) {
+            ifn_decode_options options = IFN_DECODE_OPTIONS_INIT;
+            options.draft_tokens = 1;
+            rc = ifn_session_generate_owned_options(s, lane->input.tokens, lane->input.token_count,
+                                                    &options, &lane->token, lane->input.control);
+        } else
+            rc = ifn_session_generate_owned(s, lane->input.tokens, lane->input.token_count,
+                                            &lane->token, lane->input.control);
         if (rc == IFN_CANCELLED) {
             ifn_am_engine_batch_ifn_batch_stop(lane, IFN_FINISH_CANCELLED, rc);
             s->status = IFN_OK;
@@ -6006,7 +6197,13 @@ static int ifn_am_engine_batch_ifn_batch_advance(ifn_batch_executor *e, ifn_stat
     }
     if (code || !active)
         return code;
-    code = ifn_batch_forward(e);
+    bool mtp = e->config.profile == IFN_BATCH_PROFILE_MMA_MTP1_V1;
+    if (mtp)
+        code = ifn_batch_spec_propose(e);
+    if (!code)
+        code = ifn_batch_forward(e);
+    if (!code && mtp)
+        code = ifn_batch_spec_verify(e);
     if (!code)
         code = b->sync(b->context, s->stream);
     if (s->status != IFN_OK)
@@ -6019,13 +6216,33 @@ static int ifn_am_engine_batch_ifn_batch_advance(ifn_batch_executor *e, ifn_stat
         ifn_batch_lane *lane = &e->lane[i];
         if (!lane->active)
             continue;
-        if (e->next[i] < 0 || e->next[i] >= IFN_INKLING_VOCAB) {
-            code = -1;
-            break;
+        if (mtp) {
+            const ifn_batch_spec_result *r = &e->spec_result[i];
+            unsigned expected = e->next[2 * i] == lane->verify_tokens[1] ? 2 : 1;
+            if (r->count != (int32_t)expected || r->position != lane->position + r->count ||
+                r->anchor != e->next[2 * i + expected - 1] ||
+                memcmp(r->accepted, e->next + 2 * i, expected * sizeof(int32_t))) {
+                code = -1;
+                break;
+            }
+            for (unsigned row = 0; row < expected && lane->active; row++) {
+                if (r->accepted[row] < 0 || r->accepted[row] >= IFN_INKLING_VOCAB) {
+                    code = -1;
+                    break;
+                }
+                lane->token = r->accepted[row];
+                lane->position++;
+                ifn_am_engine_batch_ifn_batch_emit(e, lane);
+            }
+        } else {
+            if (e->next[i] < 0 || e->next[i] >= IFN_INKLING_VOCAB) {
+                code = -1;
+                break;
+            }
+            lane->token = e->next[i];
+            lane->position++;
+            ifn_am_engine_batch_ifn_batch_emit(e, lane);
         }
-        lane->token = e->next[i];
-        lane->position++;
-        ifn_am_engine_batch_ifn_batch_emit(e, lane);
         if (!lane->active)
             code = ifn_batch2_cohort_clear(s, &e->cohort, e->arena, i);
         if (code)
@@ -6425,8 +6642,8 @@ ifn_status ifn_batch_executor_close(ifn_batch_executor **handle) {
     if (!code) {
         ifn_am_engine_batch_ifn_batch_restore(e);
         void **allocations[] = {&e->lane[0].history, &e->lane[1].history, &e->arena,
-                                (void **)&e->norm};
-        for (unsigned i = 0; i < 4; i++)
+                                &e->device_positions, (void **)&e->norm};
+        for (size_t i = 0; i < sizeof allocations / sizeof *allocations; i++)
             if (*allocations[i]) {
                 int release = b->release(b->context, *allocations[i]);
                 if (!release)
@@ -6458,8 +6675,11 @@ ifn_status ifn_batch_executor_close(ifn_batch_executor **handle) {
  * Shared phase functions and CUDA mathematics are unchanged. */
 
 
+
 static void ifn_am_engine_batch_forward_ifn_batch_lane_bind(ifn_batch_executor *e, unsigned lane) {
     ifn_batch2_bind(e->session, &e->inventory, e->lane[lane].history);
+    if (e->config.profile == IFN_BATCH_PROFILE_MMA_MTP1_V1)
+        ifn_batch_mtp_bind(e->session, &e->mtp, e->lane[lane].history);
     ifn_batch2_activation_bind(e->session, &e->cohort.lane[lane], e->arena);
 }
 
@@ -6469,19 +6689,33 @@ static void ifn_am_engine_batch_forward_ifn_batch_group_bind(ifn_batch_executor 
 
 int ifn_batch_forward(ifn_batch_executor *e) {
     ifn_session *s = e->session;
+    const int32_t temporal = (int32_t)e->cohort.temporal;
+    const int32_t rows = IFN_BATCH_WIDTH * temporal;
+    if (temporal == 2) {
+        s->use_mtp = true;
+        for (unsigned i = 0; i < IFN_BATCH_WIDTH; i++)
+            for (unsigned row = 0; row < 2; row++)
+                e->attention_positions[i][row] = e->lane[i].position + (int32_t)row;
+        if (ifn_cuda_memcpy_h2d_async(e->device_positions, e->attention_positions,
+                                      sizeof e->attention_positions, s->stream))
+            return 1;
+    }
     ifn_forward_state states[IFN_BATCH_WIDTH];
     unsigned anchor = 0, active = 0;
-    for (unsigned i = 0; i < IFN_BATCH_WIDTH; i++) {
+    for (int32_t i = 0; i < rows; i++)
         e->next[i] = -1;
+    for (unsigned i = 0; i < IFN_BATCH_WIDTH; i++) {
         if (!e->lane[i].active)
             continue;
         active++;
         anchor = i;
         ifn_am_engine_batch_forward_ifn_batch_lane_bind(e, i);
-        if (ifn_cuda_memcpy_h2d_async(s->d_tokens, &e->lane[i].token, 4, s->stream) ||
+        if (ifn_cuda_memcpy_h2d_async(s->d_tokens,
+                                      temporal == 1 ? &e->lane[i].token : e->lane[i].verify_tokens,
+                                      (size_t)temporal * 4, s->stream) ||
             ifn_cuda_memcpy_h2d_async(s->d_pos, &e->lane[i].position, 4, s->stream))
             return 1;
-        ifn_forward_begin(s, 1, &states[i]);
+        ifn_forward_begin(s, temporal, &states[i]);
     }
     if (!active)
         return 1;
@@ -6491,22 +6725,32 @@ int ifn_batch_forward(ifn_batch_executor *e) {
         if (!e->lane[i].active)                                                                    \
             continue;                                                                              \
         ifn_am_engine_batch_forward_ifn_batch_lane_bind(e, i);                                                                 \
-        ifn_forward_##name(s, 1, vi, &states[i]);                                                  \
+        ifn_forward_##name(s, temporal, vi, &states[i]);                                           \
     }
         IFN_BATCH_PHASE(input_norm)
         ifn_am_engine_batch_forward_ifn_batch_group_bind(e);
-        ifn_forward_input_controller(s, IFN_BATCH_WIDTH, vi, &states[anchor]);
-        ifn_forward_qkv(s, IFN_BATCH_WIDTH, vi, &states[anchor]);
-        IFN_BATCH_PHASE(attention)
+        ifn_forward_input_controller(s, rows, vi, &states[anchor]);
+        ifn_forward_qkv(s, rows, vi, &states[anchor]);
+        if (temporal == 1) {
+            IFN_BATCH_PHASE(attention)
+        } else {
+            for (unsigned i = 0; i < IFN_BATCH_WIDTH; i++) {
+                if (!e->lane[i].active)
+                    continue;
+                ifn_am_engine_batch_forward_ifn_batch_lane_bind(e, i);
+                ifn_forward_row_attention(s, temporal, vi, &states[i],
+                                          (const int32_t *)e->device_positions + 2 * i);
+            }
+        }
         ifn_am_engine_batch_forward_ifn_batch_group_bind(e);
-        ifn_forward_output(s, IFN_BATCH_WIDTH, vi, &states[anchor]);
+        ifn_forward_output(s, rows, vi, &states[anchor]);
         IFN_BATCH_PHASE(mlp_norm)
         ifn_am_engine_batch_forward_ifn_batch_group_bind(e);
-        ifn_forward_mlp_controller(s, IFN_BATCH_WIDTH, vi, &states[anchor]);
+        ifn_forward_mlp_controller(s, rows, vi, &states[anchor]);
         /* Preserve the qualified expert policy, including its lone-lane path. */
         if (active == 1)
             ifn_am_engine_batch_forward_ifn_batch_lane_bind(e, anchor);
-        ifn_forward_experts(s, active == 1 ? 1 : IFN_BATCH_WIDTH, vi, NULL);
+        ifn_forward_experts(s, active == 1 ? temporal : rows, vi, NULL);
         if (s->status != IFN_OK || ifn_cuda_launch_status())
             return 1;
         IFN_BATCH_PHASE(post)
@@ -6520,9 +6764,10 @@ int ifn_batch_forward(ifn_batch_executor *e) {
         if (!e->lane[i].active)
             continue;
         ifn_am_engine_batch_forward_ifn_batch_lane_bind(e, i);
-        ifn_forward_finish(s, 1, false, &states[i]);
-        if (ifn_cuda_memcpy_d2d_async(e->norm + i * IFN_INKLING_HIDDEN, s->mlp_normed,
-                                      IFN_INKLING_HIDDEN * 4, s->stream))
+        ifn_forward_finish(s, temporal, false, &states[i]);
+        if (ifn_cuda_memcpy_d2d_async(e->norm + i * (size_t)temporal * IFN_INKLING_HIDDEN,
+                                      s->mlp_normed, (size_t)temporal * IFN_INKLING_HIDDEN * 4,
+                                      s->stream))
             return 1;
     }
     ifn_am_engine_batch_forward_ifn_batch_group_bind(e);
@@ -6530,9 +6775,58 @@ int ifn_batch_forward(ifn_batch_executor *e) {
         return 1;
     ifn_launch_lm_head_argmax(&s->model.unembed, e->norm, s->d_next_tokens, s->lm_logits,
                               s->lm_blk_val, s->lm_blk_idx, s->d_sample_cfg, s->d_pos, NULL, NULL,
-                              NULL, NULL, NULL, 0, IFN_BATCH_WIDTH, s->stream);
+                              NULL, NULL, NULL, 0, rows, s->stream);
     return s->status != IFN_OK || ifn_cuda_launch_status() ||
-           ifn_cuda_memcpy_d2h_async(e->next, s->d_next_tokens, sizeof e->next, s->stream);
+           ifn_cuda_memcpy_d2h_async(e->next, s->d_next_tokens, (size_t)rows * sizeof *e->next,
+                                     s->stream);
+}
+
+/* Same one-proposal DSpark call as the qualified private client. Draft history
+ * is lane-owned. No output callback or scheduling decision occurs here. */
+int ifn_batch_spec_propose(ifn_batch_executor *e) {
+    ifn_session *s = e->session;
+    s->use_mtp = true;
+    for (unsigned i = 0; i < IFN_BATCH_WIDTH; i++) {
+        ifn_batch_lane *lane = &e->lane[i];
+        if (!lane->active)
+            continue;
+        lane->verify_tokens[0] = lane->token;
+        ifn_am_engine_batch_forward_ifn_batch_lane_bind(e, i);
+        if (ifn_cuda_memcpy_h2d_async(s->d_sample_cfg, &e->sample, sizeof e->sample, s->stream) ||
+            ifn_cuda_memcpy_h2d_async(s->d_anchor, &lane->token, 4, s->stream) ||
+            ifn_cuda_memcpy_h2d_async(s->d_pos, &lane->position, 4, s->stream))
+            return 1;
+        ifn_spec_draft(s, 1, NULL);
+        if (s->status != IFN_OK || ifn_cuda_launch_status() ||
+            ifn_cuda_memcpy_d2h_async(&lane->verify_tokens[1], s->d_drafts, 4, s->stream) ||
+            ifn_cuda_stream_sync(s->stream))
+            return 1;
+        if (lane->verify_tokens[1] < 0 || lane->verify_tokens[1] >= IFN_INKLING_VOCAB)
+            return 1;
+    }
+    return 0;
+}
+
+/* The existing device verifier owns acceptance. Readbacks stay in the retained
+ * executor until the caller's synchronized handoff, even on a failed operation. */
+int ifn_batch_spec_verify(ifn_batch_executor *e) {
+    ifn_session *s = e->session;
+    ifn_am_engine_batch_forward_ifn_batch_group_bind(e);
+    int32_t *predictions = s->d_next_tokens;
+    for (unsigned i = 0; i < IFN_BATCH_WIDTH; i++) {
+        if (!e->lane[i].active)
+            continue;
+        ifn_am_engine_batch_forward_ifn_batch_lane_bind(e, i);
+        ifn_launch_spec_verify(predictions + 2 * i, s->d_drafts, 2, s->d_accepted, s->d_num_acc,
+                               s->d_pos, s->d_anchor, s->stream);
+        ifn_batch_spec_result *r = &e->spec_result[i];
+        if (ifn_cuda_memcpy_d2h_async(r->accepted, s->d_accepted, sizeof r->accepted, s->stream) ||
+            ifn_cuda_memcpy_d2h_async(&r->count, s->d_num_acc, 4, s->stream) ||
+            ifn_cuda_memcpy_d2h_async(&r->position, s->d_pos, 4, s->stream) ||
+            ifn_cuda_memcpy_d2h_async(&r->anchor, s->d_anchor, 4, s->stream))
+            return 1;
+    }
+    return ifn_cuda_launch_status();
 }
 
 #undef IFN_BATCH_PHASE
@@ -8259,6 +8553,16 @@ ifn_status ifn_session_generate_owned(ifn_session *s, const int32_t *tokens, siz
     ifn_decode_stats detail = {0};
     return ifn_am_engine_runtime_ifn_engine_runtime_local_generate_impl(s, tokens, count, 1, NULL, first, 1, NULL, NULL,
                                                   &detail, control, true);
+}
+
+/* Private owner entry for explicit numerical/execution profiles. Existing
+ * singleton and AR-owned entry points keep their original calls unchanged. */
+ifn_status ifn_session_generate_owned_options(ifn_session *s, const int32_t *tokens, size_t count,
+                                              const ifn_decode_options *options, int32_t *first,
+                                              const ifn_run_control *control) {
+    ifn_decode_stats detail = {0};
+    return ifn_am_engine_runtime_ifn_engine_runtime_local_generate_impl(s, tokens, count, 1, options, first, 1, NULL,
+                                                  NULL, &detail, control, true);
 }
 
 /* Explicit private cursor; the released singleton generation loop is unchanged.
