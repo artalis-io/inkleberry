@@ -129,9 +129,14 @@ responses. Slow clients cannot expand native output storage without bound; CPU
 prefill without pending output is not an output stall. Tune these explicit
 capacities at the composition root for a deployment, not inside inference.
 
+For a concise operating procedure and the exact configuration boundaries, see
+[serving operations](serving-operations.md). Equal-duration transport/serving
+timeouts use [conservative cutoff ordering](deadline-timer-ordering.md); deadline
+cancellation remains cooperative.
+
 ## Validation and limits
 
-- `test/serving_http.py`: 22 real-socket tests against a CPU public-ABI double,
+- `test/serving_http.py`: 43 real-socket tests against a CPU public-ABI double,
   including fragmented UTF-8 bodies, SSE ordering, native validation, deadlines,
   authentication, allocation faults, seeded malformed protocol inputs, FIN/RST,
   queue limits, keepalive and shutdown.

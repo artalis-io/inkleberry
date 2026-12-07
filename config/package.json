@@ -1607,7 +1607,10 @@
     "docs/validation/cohort-soak-2026-12-06.md",
     "src/serving/transports/keel/deadline.h",
     "docs/deadline-timer-ordering.md",
-    "docs/validation/deadline-timer-ordering-2026-12-07.json"
+    "docs/validation/deadline-timer-ordering-2026-12-07.json",
+    "docs/serving-operations.md",
+    "docs/validation/cohort-endurance-2026-12-07.md",
+    "docs/validation/cohort-endurance-2026-12-07.json"
   ],
   "public_headers": [
     "include/ifn.h",

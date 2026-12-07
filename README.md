@@ -10,6 +10,9 @@ Current release: [v0.1.0](https://github.com/artalis-io/inkleberry/releases/tag/
 `main` additionally contains opt-in B=2 throughput serving and lane refill; these
 are the next Mini release candidate, not features of the v0.1.0 artifact.
 [Candidate status](docs/mini-release-checklist.md) · [Unreleased notes](docs/release-notes-mini.md).
+The corrected [mixed-cohort endurance run](docs/validation/cohort-endurance-2026-12-07.md)
+**passed** on 7 December 2026: 8 h 1 min 21 s, 7,146 requests, zero dropped
+observations or misclassified deadlines. Final release-artifact acceptance remains open.
 
 Embed a versioned C provider in your application, or run the optional
 OpenAI-compatible HTTP/SSE server. Inkleberry owns checkpoint loading,
@@ -145,11 +148,26 @@ subset, not every OpenAI endpoint or option. Interrupted/error streams must be
 treated as failures, rather than successful partial answers.
 
 See [HTTP options, limits and API behavior](docs/serving-transport.md),
+[operator quick guide](docs/serving-operations.md),
 [metrics](docs/serving-qualification.md), [prefix-cache policy](docs/http-prefix-cache.md)
 and [tool calls](docs/long-context-tools.md). For supervised operation, the
 [Linux serving package](docs/serving-package.md) includes isolated instance
 configuration, termination/restart handling and release activation/rollback.
 Models, credentials, CUDA and host provisioning remain external.
+
+### Choose a serving policy
+
+| Policy | Execution | Intended use |
+| --- | --- | --- |
+| `latency` (default) | One singleton request; optional `fixed`/`adaptive` speculation | Interactive clients preserving the legacy numerical profile. |
+| `throughput` (opt-in) | Up to two grouped-MMA requests, greedy AR | Concurrent clients; explicit refill enables admission into vacated lanes. |
+
+For throughput, set `INKLEBERRY_SERVE_POLICY=throughput` before startup. Add
+`INKLEBERRY_SERVE_REFILL=1` for lane reuse; bounded prompt slices then default on.
+Omit `REFILL` when disabled. Prefix reuse must be disabled and the decode profile
+must be `ar`. A solo throughput request keeps grouped arithmetic; peer arrival
+never changes its numerical profile. Native B=4/B=8 and batched speculation are
+not exposed by this HTTP policy. See [policy and limits](docs/serving-operations.md).
 
 ## Embed in your application
 
@@ -235,11 +253,16 @@ bounded prompt slices, disconnects and recovery. Throughput uses the explicit
 `grouped-mma-v1` numerical profile; it does not silently replace legacy singleton
 arithmetic. Native wider-cohort and speculative results are not HTTP support claims.
 
-The new mixed-cohort eight-hour run **stopped early on dropped observation records**
-([diagnosis and regression](docs/validation/observation-contention-2026-12-06.md)). It pins
-`6acfff2c70c1a2d53f134019ee7bd11b66d25362`, before the subsequent request-capability
-and completion-ID fixes. Final candidate identity, artifact checks and a measured
-capacity envelope remain release gates. See the [evidence matrix](docs/release-readiness.md).
+The first mixed-cohort endurance run stopped early on dropped observations. A
+logger-fix rerun completed eight hours with zero drops but failed independent
+grading on 37 deadline/cancellation cases. The corrected run
+[passed its scoped endurance gate](docs/validation/cohort-endurance-2026-12-07.md):
+7,146 admitted/retired, all 340 intentional deadline expiries correctly classified,
+and zero dropped observations. Both prior failures remain preserved.
+See the [campaign timeline](docs/mini-release-checklist.md#endurance-and-revision-reconciliation)
+and [timer regression evidence](docs/validation/deadline-timer-ordering-2026-12-07.json).
+Final candidate identity, installed-artifact checks and a measured capacity
+envelope remain release gates. See the [evidence matrix](docs/release-readiness.md).
 
 ### Historical singleton persistent serving evidence
 

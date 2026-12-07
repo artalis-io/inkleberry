@@ -1,7 +1,7 @@
 # Mini batching release candidate checklist
 
-Reviewed 6 December 2026 against main merge
-`ca7e4610c33a9b9ff016af53744d84d846de457e`. This is release preparation, not
+Reviewed 7 December 2026 against main merge
+`bbc84e8b659a8cee31d60fb33ff205cc5737a681`. This is release preparation, not
 release approval. `VERSION` remains 0.1.0; no new tag, archive or deployment is
 created by this checklist. [Evidence index](release-readiness.md) distinguishes
 recorded passes, failures and pending gates.
@@ -18,7 +18,7 @@ The production entry point is `apps/serve/`; the existing
 | Decode | `ar`; `fixed`/`adaptive` are explicit singleton choices requiring verified MTP assets. |
 | Throughput | Explicit `POLICY=throughput`, `PROFILE=ar`, greedy sampling, prefix reuse disabled; B=2 `grouped-mma-v1`. Missing required provider tables fail closed. |
 | Cohort wait | `INKLEBERRY_SERVE_COHORT_WAIT_MS=2`, configurable 1..100 ms; no wait added to latency policy. |
-| Refill | `INKLEBERRY_SERVE_REFILL=0`; opt-in requires throughput. |
+| Refill | Off when omitted; `INKLEBERRY_SERVE_REFILL=1` opts in and requires throughput. Explicit `=0` is rejected by the current numeric parser. |
 | Prompt slices | Default on only with throughput/refill; `INKLEBERRY_SERVE_PREFILL_SLICES=0` explicitly selects synchronous admission. Bounded operation size is not a real-time guarantee. |
 | Prefix reuse | Off by default; authenticated principal supplies cache scope. One shared key remains one trust domain. |
 | Access | Loopback listener; unauthenticated health only, configured authorization for application/metrics endpoints. External TLS/access control remains operator-owned. |
@@ -50,20 +50,40 @@ No alternate build system or new dependencies are needed.
 
 ## Endurance and revision reconciliation
 
-The current eight-hour campaign pins
-`6acfff2c70c1a2d53f134019ee7bd11b66d25362`. It stopped early on dropped observation
-records; see the [diagnosis](validation/observation-contention-2026-12-06.md).
-A passing rerun, independent grader, resource trends, ordinary-request success,
-intentional-failure disposition, shutdown and cleanup evidence remain required. Keep raw artifacts external and link
-an immutable compact receipt; intermediate progress is not a passing result.
+| Campaign | Identity and result |
+| --- | --- |
+| Original mixed-cohort run | Source `6acfff2c70c1a2d53f134019ee7bd11b66d25362`; stopped early on observation drops. [Logger diagnosis](validation/observation-contention-2026-12-06.md). Remains failed. |
+| Logger-fix rerun | Qualifier `e372f82104a483e669d63be47ef7137bc1ac2758`, runtime main `904fe59d0ff48b5db8193875feac5ba5de0f5cba`; 28,878.26 s, 2,040 episodes, 7,146 admitted/retired, zero observation drops. Independent grading failed: 37/340 deliberate deadline injections became cancellation. Duration alone is not a pass. |
+| Corrected rerun | Runtime main `bbc84e8b659a8cee31d60fb33ff205cc5737a681` (PR #112); qualifier `4eb55bfff716bed7c874f14de6a8af52dd7f5199` (draft PR #106). **Passed (scoped):** 28,880.814 s, 2,040 episodes, 7,146 admitted/retired, 340 correctly classified deadlines and zero drops; [completed receipt](validation/cohort-endurance-2026-12-07.md). Controller recorded successful hsctl restoration at 18:06:49 CET. Final release acceptance remains separate. |
 
-PR #108 subsequently fixed request-level artifact-verification requirements and
-namespaced completion IDs. Its merge is
-`ca7e4610c33a9b9ff016af53744d84d846de457e`. Keep that regression/CI evidence distinct
-from the older soak. For the selected release, review the complete source delta,
-run affected installed-artifact checks and record whether a further endurance run
-is required. Do not silently relabel the old run as current-source qualification.
-The historical singleton eight-hour receipt remains valid only for its own scope.
+[Transport cutoff ordering](deadline-timer-ordering.md) and its
+[executed receipt](validation/deadline-timer-ordering-2026-12-07.json) cover the
+rounding/order fix. The first request stop cause, native seal semantics and
+numerical code are unchanged. The earlier logger fix and
+[logger protocol checks](formal-logger.md) address the separate observation loss.
+Raw results remain immutable; neither historical campaign has been relabelled.
+
+The corrected campaign's external controller evidence is under
+`/Users/mark/artalis.io/data/ifn-cohort-soak-deadlinefix-2026-12-07/`; remote raw
+artifacts are under `/data/scratch/ifn-cohort-soak-deadlinefix-20261207/` on core-1.
+These are operator artifact locations, not paths required by a deployment.
+The completed campaign recorded a passing post-run independent raw-wire grade.
+An extra grading invocation during publication was blocked by an SSH banner
+timeout; the receipt distinguishes this from the recorded grade and restoration.
+Preserve source
+manifests, binary/model hashes, ordered history, lifecycle records and resource
+samples; publish a compact immutable receipt after grading.
+
+PR #108's artifact-verification and namespaced completion-ID fixes, PR #110's
+logger fix, PR #111's logger verification and PR #112's timer fix are included in
+the corrected runtime. The qualifier branch adds test machinery; maintained
+runtime, public headers and CUDA sources match that main merge. A qualifying run
+must not edit these loaded bytes, change its grader or restart the worker to hide
+an error. The historical singleton eight-hour receipt retains its separate scope.
+
+Before release, reconcile the candidate against this exact revision, review any
+later runtime delta, and execute affected installed-artifact checks. Documentation
+and example changes do not replace the exact final archive/activation checks.
 
 ## Upgrade and rollback review
 
@@ -83,7 +103,10 @@ The historical singleton eight-hour receipt remains valid only for its own scope
 
 ## Remaining release gates
 
-1. Final independently graded mixed-cohort endurance receipt and source-delta review.
+The corrected mixed-cohort endurance gate has a passing [receipt](validation/cohort-endurance-2026-12-07.md). Remaining:
+
+1. Select the final immutable candidate, reconcile its runtime delta and integrate
+   the reviewed qualification harness. No new endurance claim follows from unrelated source changes.
 2. Measured load/capacity envelope on a reserved RTX: like-for-like latency,
    overload rejection, output isolation and memory trends. No new GPU run is part
    of this documentation pass.
@@ -114,3 +137,24 @@ All 224 local Markdown link paths in the changed/new guides resolved, and
 `git diff --check` passed. These checks do not qualify Linux GPU artifacts,
 performance, the running soak or a new release. No C/CUDA, public ABI, default
 configuration, dependency or deployed service was changed.
+
+## Closeout review — 7 December 2026
+
+The operator quick guide is [serving operations](serving-operations.md). Its limit
+table distinguishes parser ranges and configured defaults from measured capacity.
+The supplied service example now omits disabled `REFILL`: explicit `=0` is rejected
+by the current numeric parser. A CPU regression loads the actual example with
+external fixture paths/credentials and checks latency, fixed throughput and
+refill-throughput modes. No parser or runtime behavior is changed.
+
+Executed closeout checks: `make service-package-check` passed on Linux AMD64
+(11/11) and macOS ARM64 (8 passed, 3 Linux-only skips). The new test rejects the
+original template in both default latency and fixed-throughput modes, and accepts
+the corrected example in all three modes. Generated/lint checks passed with pinned
+clang-format 18; all 250 relative Markdown paths in the reviewed guides resolved.
+The allowlisted source archive was generated and its new operator guide checked.
+No inference, service activation, upgrade or rollback drill was executed by this
+documentation pass.
+
+Release decision remains **pending**: do not assign a version, publish an archive,
+change defaults or widen platform claims until the remaining gates above pass.

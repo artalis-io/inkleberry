@@ -1,6 +1,6 @@
 # Release readiness and qualification matrix
 
-Evidence index reviewed **6 December 2026**. This describes recorded runs, not a
+Evidence index reviewed **7 December 2026**. This describes recorded runs, not a
 blanket qualification of every commit, context or profile. Follow each receipt
 for exact source, model/tokenizer, compiler, driver, KV precision, graph policy,
 sampling parameters and artifact hashes. A current release candidate must match
@@ -30,8 +30,9 @@ and [unreleased notes](release-notes-mini.md).
 | HTTP throughput, cancellation and output isolation | [Fixed cohorts](validation/fixed-cohort-http-2026-12-05.md), [independent completion](validation/http-independent-completion-2026-12-05.md) | Opt-in greedy grouped MMA; retain the recorded strict JSON baseline failure. |
 | FIFO lane refill and bounded prompt admission | [HTTP refill](validation/http-lane-refill-2026-12-05.md), [HTTP prefill](validation/http-prefill-2026-12-06.md) | Refill is opt-in. Slices default on only with throughput/refill; <=2048 tokens per operation is not a wall-clock bound. |
 | Composed shutdown and stale-generation protocols | [Continuous lifecycle](formal-continuous-lifecycle.md) | Bounded source-pinned protocol evidence complements runtime tests; no CUDA arithmetic proof. |
-| Current mixed-cohort eight-hour endurance | Controller pins source `6acfff2c70c1a2d53f134019ee7bd11b66d25362` | **Failed (scoped):** stopped early on observation drops; [diagnosis and regression](validation/observation-contention-2026-12-06.md). A passing rerun remains pending. Do not substitute historical singleton endurance. |
-| Subsequent request capability and completion-ID fixes | [C audit and resolution](audits/2026-12-06-c-audit.md), merged [PR #108](https://github.com/artalis-io/inkleberry/pull/108), merge `ca7e4610c33a9b9ff016af53744d84d846de457e` | Host/HTTP regressions and CI are separate evidence; the running older soak does not exercise these changes. |
+| Current mixed-cohort eight-hour endurance | Two historical failures; corrected runtime merge `bbc84e8b659a8cee31d60fb33ff205cc5737a681`, qualifier `4eb55bfff716bed7c874f14de6a8af52dd7f5199` | **Passed (scoped):** corrected run completed 28,880.814 s with 7,146 admitted/retired, 340 correctly classified deadlines and zero drops. [Receipt](validation/cohort-endurance-2026-12-07.md). Both prior failures remain preserved. [Timeline and remaining gates](mini-release-checklist.md#endurance-and-revision-reconciliation); do not substitute historical singleton endurance. |
+| Subsequent request capability and completion-ID fixes | [C audit and resolution](audits/2026-12-06-c-audit.md), merged [PR #108](https://github.com/artalis-io/inkleberry/pull/108), merge `ca7e4610c33a9b9ff016af53744d84d846de457e` | Host/HTTP regressions and CI are separate evidence; original soak predates these fixes, current rerun includes them. |
+| Logger and transport timer fixes | [Logger protocol](formal-logger.md), [timer ordering](deadline-timer-ordering.md), [executed timing checks](validation/deadline-timer-ordering-2026-12-07.json) | CPU/socket, ASan/UBSan, TSan and scoped TLA+/Lean passes; corrected integrated endurance also passed for the linked source/configuration. |
 | Final immutable candidate and capacity envelope | [Release checklist](mini-release-checklist.md) | Pending exact archive, supported-load measurements, installed-artifact checks and scoped recovery verification. |
 
 ## Status meanings
@@ -109,7 +110,7 @@ frozen cohort is regression evidence rather than a fresh held-out claim.
 
 | Gate | Current evidence / requirement |
 | --- | --- |
-| Host protocol verification | Sixteen source-pinned TLA+/Lean scopes with actual-C regressions and negative variants. Bounds and assumptions remain explicit; this is separate from native GPU qualification. [Coverage](formal-verification.md); [closeout](formal-closeout.md) and [resolved maintenance](formal-maintenance.md). |
+| Host protocol verification | Sixteen foundational source-pinned TLA+/Lean scopes, subsequent cohort/refill/prefill extensions and a separate diagnostics logger scope, with actual-C regressions and negative variants. Bounds and assumptions remain explicit; this is separate from native GPU qualification. [Coverage](formal-verification.md); [closeout](formal-closeout.md) and [resolved maintenance](formal-maintenance.md). |
 | Source/artifact identity | Allowlisted, checksummed, extracted packages and installed consumers exist; manifests are not signatures. Match exact candidate/model/toolchain identity. [Contract](releases.md) |
 | Package recovery | RTX cache-enabled packaged SIGKILL/restart, readiness outage, activation and rollback passed (53.95 s crash recovery). [Receipt](validation/serving-endurance-2026-12-01.md) |
 | Single-stream RTX release candidate | Installed package at `6c49a8149499`, mixed HTTP/cache, long tools, persistent HTTP, native ABI/goldens and cross-revision recovery. [Candidate evidence](validation/rtx-release-candidate-2026-12-02.md); exact artifact/tool identities and scope recorded there. |
