@@ -18,11 +18,20 @@ struct ifn_infer_batch {
     bool incremental, refill, deferred, completed[IFN_BATCH_WIDTH], pending[IFN_BATCH_WIDTH];
 };
 
+uint32_t ifn_infer_batch_profile_kind(const ifn_infer_session *s) {
+    if (!s || !s->profile)
+        return 0;
+    return !strcmp(s->profile, IFN_INFER_BATCH_PROFILE_MMA_V1) ? IFN_BATCH_PROFILE_MMA_V1
+           : !strcmp(s->profile, IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1)
+               ? IFN_BATCH_PROFILE_MMA_MTP1_V1
+               : 0;
+}
+
 bool ifn_infer_batch_compatible(const ifn_infer_session *s) {
-    return s->state == IFN_HANDLE_READY && s->model->weights_config.mode == 2 &&
-           !s->model->weights_config.with_mtp && !s->config.use_graphs &&
-           s->config.kv_format == IFN_KV_FP8 && !s->cache_scope_bytes &&
-           !strcmp(s->profile, IFN_INFER_BATCH_PROFILE_MMA_V1);
+    uint32_t kind = ifn_infer_batch_profile_kind(s);
+    return s->state == IFN_HANDLE_READY && s->model->weights_config.mode == 2 && kind &&
+           (s->model->weights_config.with_mtp == (kind == IFN_BATCH_PROFILE_MMA_MTP1_V1)) &&
+           !s->config.use_graphs && s->config.kv_format == IFN_KV_FP8 && !s->cache_scope_bytes;
 }
 
 static ifn_status ifn_infer_batch_return(ifn_infer_session *s, ifn_status rc, uint32_t stage,
@@ -46,7 +55,7 @@ static ifn_status ifn_infer_batch_capabilities(ifn_infer_session *s,
         v.max_members = v.physical_width = IFN_BATCH_WIDTH;
         v.max_active_runs = 1;
         v.context_tokens = s->config.context_tokens;
-        v.execution_profile = ifn_infer_text(IFN_INFER_BATCH_PROFILE_MMA_V1);
+        v.execution_profile = ifn_infer_text(s->profile);
         rc = ifn_infer_output(out, &v, sizeof v);
     }
     return ifn_infer_batch_return(s, rc, IFN_STAGE_VALIDATE, e);
@@ -74,8 +83,10 @@ static ifn_status ifn_infer_batch_member_check(ifn_infer_session *s,
     if (r->batch || atomic_load_explicit(&r->phase, memory_order_acquire) != IFN_REQUEST_PREPARED ||
         atomic_load_explicit(&r->running, memory_order_acquire))
         return IFN_BUSY;
-    if (!r->mma || r->decode.temperature != 0 || r->decode.draft_tokens || r->decode.adaptive ||
-        r->decode.prompt_lookup || r->scope_bytes)
+    uint32_t kind = ifn_infer_batch_profile_kind(s);
+    if (!kind || r->batch_profile != kind || r->decode.temperature != 0 ||
+        r->decode.draft_tokens != (kind == IFN_BATCH_PROFILE_MMA_MTP1_V1 ? 1u : 0u) ||
+        r->decode.adaptive || r->decode.prompt_lookup || r->scope_bytes)
         return IFN_UNSUPPORTED;
     return IFN_OK;
 }
@@ -118,7 +129,10 @@ static ifn_status ifn_infer_batch_create(ifn_infer_session *s,
                 return ifn_infer_batch_return(s, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, e);
     }
     ifn_batch_plan plan;
-    rc = ifn_batch_executor_describe(s->native, &plan);
+    rc = ifn_infer_batch_profile_kind(s) == IFN_BATCH_PROFILE_MMA_V1
+             ? ifn_batch_executor_describe(s->native, &plan)
+             : ifn_batch_executor_describe_profile(s->native, ifn_infer_batch_profile_kind(s),
+                                                   &plan);
     uint64_t owner_charge = 0, native_charge = 0;
     if (!rc)
         rc = ifn_infer_nested_charge(sizeof(ifn_infer_batch), &owner_charge);
@@ -193,7 +207,7 @@ static ifn_status ifn_infer_batch_info(ifn_infer_batch *b, ifn_infer_batch_info_
     }
     v.physical_width = IFN_BATCH_WIDTH;
     v.cleanup_pending = b->native != NULL;
-    v.execution_profile = ifn_infer_text(IFN_INFER_BATCH_PROFILE_MMA_V1);
+    v.execution_profile = ifn_infer_text(s->profile);
     return ifn_infer_batch_return(s, ifn_infer_output(out, &v, sizeof v), IFN_STAGE_VALIDATE, e);
 }
 
@@ -206,7 +220,7 @@ static ifn_status ifn_infer_batch_prepare(ifn_infer_batch *b, ifn_infer_error_v1
     if (b->state != IFN_BATCH_CREATED || s->state != IFN_HANDLE_READY)
         return ifn_infer_batch_return(s, IFN_INFER_INVALID_STATE, IFN_STAGE_PREPARE, e);
     s->cache_scope_bytes = 0;
-    ifn_batch_config config = {IFN_BATCH_PROFILE_MMA_V1,
+    ifn_batch_config config = {ifn_infer_batch_profile_kind(s),
                                (size_t)b->config.max_additional_owned_device_bytes,
                                (size_t)b->config.free_device_headroom};
     ifn_status rc = ifn_batch_executor_create(s->native, &config, &b->native);
@@ -224,7 +238,7 @@ static void ifn_infer_batch_start_member(ifn_infer_batch *b, unsigned i) {
     ifn_infer_request *r = b->members[i].request;
     ifn_infer_request_start(r, b->members[i].emit, b->members[i].context);
     b->controls[i] = (ifn_run_control){ifn_infer_request_cancelled, r, ifn_infer_request_prefilled};
-    b->inputs[i] = (ifn_batch_input){IFN_BATCH_PROFILE_MMA_V1,
+    b->inputs[i] = (ifn_batch_input){r->batch_profile,
                                      i,
                                      r->tokens,
                                      r->token_count,
@@ -311,6 +325,8 @@ static ifn_status ifn_infer_batch_begin_impl(ifn_infer_batch *b, ifn_infer_batch
     ifn_infer_session *s = b->session;
     if (!ifn_infer_lock(&s->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_DECODE, "batch busy");
+    if (refill && ifn_infer_batch_profile_kind(s) != IFN_BATCH_PROFILE_MMA_V1)
+        return ifn_infer_batch_return(s, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE, e);
     if (refill && (!tickets || capacity < b->count))
         return ifn_infer_batch_return(s, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, e);
     unsigned initial = b->count;

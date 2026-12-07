@@ -17,10 +17,10 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('model',type=Path);p.add_argument('--gpu',required=True)
     p.add_argument('--baseline',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
-    p.add_argument('--mtp',action='store_true',help='Explicit native MTP1 profile; separate provider/HTTP promotion')
+    p.add_argument('--mtp',action='store_true',help='Explicit MTP1 profile; fixed cohort or independent retirement')
     p.add_argument('--sliced-prefill',action='store_true')
     p.add_argument('--refill',action='store_true');p.add_argument('--lifecycle',action='store_true');p.add_argument('--incremental',action='store_true');p.add_argument('--provider',action='store_true');p.add_argument('--long-output',action='store_true');a=p.parse_args()
-    if a.mtp and (a.sliced_prefill or a.refill or a.provider):p.error('Initial MTP1 qualification is native fixed-cohort only')
+    if a.mtp and (a.sliced_prefill or a.refill):p.error('MTP1 does not support refill or sliced prefill')
     if a.sliced_prefill and (a.refill or a.lifecycle):p.error('Sliced prefill cannot mix lifecycle modes')
     if a.incremental and a.provider:p.error('Incremental lifecycle is internal only')
     if a.lifecycle and not a.provider:p.error('Provider lifecycle requires --provider')
@@ -48,7 +48,7 @@ def main():
     manifest['execution_profile']='grouped-mma-mtp1-v1' if a.mtp else 'grouped-mma-v1'
     if a.mtp:
         manifest['mtp_sha256']=digest(a.model/'mtp.safetensors')
-        manifest['native_scope']='Private fixed B2 greedy MMA MTP1 executor; no provider/HTTP promotion'
+        manifest['native_scope']=('Public provider' if a.provider else 'Private executor')+' fixed B2 greedy MMA MTP1; no HTTP promotion'
     if a.provider:manifest['provider_sha256']=digest(ROOT/'libinkleberry_backend.so.1')
     for key in ('checkpoint_sha256','tokenizer_sha256'):
         if manifest[key]!=frozen['manifest'][key]:raise ValueError('model differs from frozen corpus')
@@ -89,7 +89,7 @@ def main():
         (out/'run-report.json').write_text(json.dumps(run,indent=2)+'\n')
     rows=[json.loads(s) for s in (out/'run.jsonl').read_text().splitlines()]
     if a.provider:
-        summary=(assess_provider_prefill if a.sliced_prefill else assess_provider_refill if a.refill else assess_provider_lifecycle if a.lifecycle else assess_provider)(rows,run,expected,a.long_output)
+        summary=(assess_provider_lifecycle if a.lifecycle else assess_provider)(rows,run,expected,a.long_output,2) if a.mtp else (assess_provider_prefill if a.sliced_prefill else assess_provider_refill if a.refill else assess_provider_lifecycle if a.lifecycle else assess_provider)(rows,run,expected,a.long_output)
     else:
         summary=(assess_incremental if a.incremental else assess)(rows,run,expected,a.long_output,2) if a.mtp else (assess_sliced if a.sliced_prefill else assess_refill if a.refill else assess_incremental if a.incremental else assess)(rows,run,expected,a.long_output)
     (out/'summary.json').write_text(json.dumps(summary,indent=2)+'\n');print(json.dumps(summary))

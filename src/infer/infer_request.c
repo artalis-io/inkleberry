@@ -78,10 +78,10 @@ static ifn_status ifn_infer_request_local_request_options(ifn_infer_request *r,
             rc = ifn_infer_input(ext.payload, sizeof b);
             if (rc)
                 return rc;
-            if (!ifn_infer_equal(b.execution_profile, IFN_INFER_BATCH_PROFILE_MMA_V1) ||
-                strcmp(r->session->profile, IFN_INFER_BATCH_PROFILE_MMA_V1))
+            uint32_t kind = ifn_infer_batch_profile_kind(r->session);
+            if (!kind || !ifn_infer_equal(b.execution_profile, r->session->profile))
                 return IFN_UNSUPPORTED;
-            r->mma = true;
+            r->batch_profile = kind;
             seen |= 2;
             continue;
         }
@@ -114,12 +114,17 @@ static ifn_status ifn_infer_request_local_request_options(ifn_infer_request *r,
         chat->effort = v.thinking_effort;
         chat->enable_thinking = v.enable_thinking;
     }
-    if (!strcmp(r->session->profile, IFN_INFER_BATCH_PROFILE_MMA_V1) != r->mma)
+    uint32_t selected = ifn_infer_batch_profile_kind(r->session);
+    if (selected != r->batch_profile)
         return IFN_UNSUPPORTED;
-    if (r->mma &&
-        (c->temperature != 0 || c->cache_scope.bytes || r->decode.draft_tokens ||
+    bool mtp = selected == IFN_BATCH_PROFILE_MMA_MTP1_V1;
+    if (mtp && !(seen & 1))
+        r->decode.draft_tokens = 1; /* Explicit profile, not inferred from occupancy. */
+    if (selected &&
+        (c->temperature != 0 || c->cache_scope.bytes || r->decode.draft_tokens != (mtp ? 1u : 0u) ||
          r->decode.adaptive || r->decode.prompt_lookup ||
-         (c->required_features & (IFN_INFER_CAP_PREFIX_CACHE | IFN_INFER_CAP_SPECULATION))))
+         (c->required_features & IFN_INFER_CAP_PREFIX_CACHE) ||
+         (!mtp && (c->required_features & IFN_INFER_CAP_SPECULATION))))
         return IFN_UNSUPPORTED;
     if (c->max_output_tokens >= r->session->config.context_tokens)
         return IFN_INFER_CONTEXT_LIMIT;
@@ -549,7 +554,7 @@ ifn_status ifn_infer_request_run(ifn_infer_request *r, ifn_infer_emit_fn emit, v
     ifn_infer_session *s = r->session;
     if (!ifn_infer_lock(&s->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "session already executing");
-    if (s->batch || r->batch || r->mma) {
+    if (s->batch || r->batch || r->batch_profile) {
         ifn_status denied = s->batch || r->batch ? IFN_BUSY : IFN_UNSUPPORTED;
         ifn_infer_unlock(&s->busy);
         return ifn_infer_error(e, denied, IFN_STAGE_VALIDATE,

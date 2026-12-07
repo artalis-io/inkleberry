@@ -10,15 +10,19 @@ static const ifn_infer_batch_prefill_api_v1 *ifn_batch_prefill;
 extern atomic_uint ifn_infer_mock_batch_admit_fail, ifn_infer_mock_batch_admits;
 static ifn_infer_batch *ifn_batch_current;
 
-static ifn_infer_session *ifn_batch_session(ifn_infer_model *m) {
+static ifn_infer_session *ifn_batch_session_profile(ifn_infer_model *m, const char *profile) {
     ifn_infer_session_config_v1 c;
     IFN_INFER_INIT(c);
     assert(!ifn_handle_api->defaults(IFN_DEFAULT_SESSION, &c, NULL));
-    c.execution_profile = ifn_infer_text(IFN_INFER_BATCH_PROFILE_MMA_V1);
+    c.execution_profile = ifn_infer_text(profile);
     ifn_infer_session *s = NULL;
     assert(!ifn_handle_api->session_create(m, &c, &s, NULL));
     assert(!ifn_handle_api->session_prepare(s, NULL));
     return s;
+}
+
+static ifn_infer_session *ifn_batch_session(ifn_infer_model *m) {
+    return ifn_batch_session_profile(m, IFN_INFER_BATCH_PROFILE_MMA_V1);
 }
 
 static ifn_status ifn_batch_request_limit(ifn_infer_session *s, ifn_infer_request **out,
@@ -33,7 +37,7 @@ static ifn_status ifn_batch_request_limit(ifn_infer_session *s, ifn_infer_reques
     IFN_INFER_INIT(profile);
     IFN_INFER_INIT(ext);
     assert(!ifn_handle_api->defaults(IFN_DEFAULT_REQUEST, &c, NULL));
-    profile.execution_profile = ifn_infer_text(IFN_INFER_BATCH_PROFILE_MMA_V1);
+    profile.execution_profile = ifn_infer_text(s->profile);
     ext.id = IFN_INFER_EXT_BATCH_REQUEST;
     ext.version = 1;
     ext.payload = &profile;
@@ -695,9 +699,9 @@ static void ifn_batch_refill_rejection_and_race(void) {
     assert(ifn_batch_refill->admit(b, 1, &member, &ticket, NULL) != IFN_OK);
     member.hdr.flags = 0;
     assert(ifn_batch_refill->admit(b, 2, &member, &ticket, NULL) == IFN_INVALID_ARGUMENT);
-    r[1]->mma = false; /* explicit malformed prepared-state guard, CPU fixture only */
+    r[1]->batch_profile = 0; /* explicit malformed prepared-state guard, CPU fixture only */
     assert(ifn_batch_refill->admit(b, 1, &member, &ticket, NULL) == IFN_UNSUPPORTED);
-    r[1]->mma = true;
+    r[1]->batch_profile = IFN_BATCH_PROFILE_MMA_V1;
     assert(atomic_load(&ifn_infer_mock_batch_admits) == calls);
     assert(!ticket.generation && atomic_load(&r[1]->phase) == IFN_REQUEST_PREPARED && !r[1]->batch);
     ifn_batch_observer observer = {r[1], 0, 0, 0};
@@ -870,6 +874,123 @@ static void ifn_batch_prefill_isolation(void) {
     }
 }
 
+static void ifn_batch_mtp_rejections(ifn_infer_session *s) {
+    for (unsigned mode = 0; mode < 10; mode++) {
+        ifn_infer_request_config_v1 config;
+        IFN_INFER_INIT(config);
+        assert(!ifn_handle_api->defaults(IFN_DEFAULT_REQUEST, &config, NULL));
+        config.output_kind = IFN_OUTPUT_DISCARD;
+        config.max_output_tokens = 8;
+        ifn_infer_batch_request_v1 profile;
+        ifn_infer_inkling_request_v1 tuning;
+        ifn_infer_extension_v1 ext[2];
+        IFN_INFER_INIT(profile);
+        IFN_INFER_INIT(tuning);
+        IFN_INFER_INIT(ext[0]);
+        IFN_INFER_INIT(ext[1]);
+        profile.execution_profile = ifn_infer_text(mode == 1 ? IFN_INFER_BATCH_PROFILE_MMA_V1
+                                                             : IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1);
+        ext[0].id = IFN_INFER_EXT_BATCH_REQUEST;
+        ext[0].version = 1;
+        ext[0].payload = &profile;
+        ext[0].payload_bytes = sizeof profile;
+        ext[1].id = IFN_INFER_EXT_INKLING_REQUEST;
+        ext[1].version = 1;
+        ext[1].payload = &tuning;
+        ext[1].payload_bytes = sizeof tuning;
+        config.extensions = mode ? (ifn_infer_array){ext, 1, sizeof *ext, 0} : (ifn_infer_array){0};
+        if (mode == 2)
+            config.temperature = .5f;
+        if (mode == 3)
+            config.cache_scope = ifn_infer_text("scope");
+        if (mode == 4 || mode == 5 || mode >= 8) {
+            tuning.draft_tokens = mode >= 8 ? 1 : mode == 5 ? 2 : 0;
+            config.extensions.count = 2;
+        }
+        if (mode == 6)
+            config.required_features = IFN_INFER_CAP_PREFIX_CACHE;
+        if (mode == 7)
+            config.required_features = IFN_INFER_CAP_SPECULATION;
+        if (mode == 8) {
+            ifn_infer_extension_v1 swap = ext[0];
+            ext[0] = ext[1];
+            ext[1] = swap;
+        }
+        ifn_infer_input_v1 input;
+        IFN_INFER_INIT(input);
+        int32_t token = 65;
+        input.kind = IFN_INPUT_TOKENS;
+        input.tokens = &token;
+        input.token_count = 1;
+        ifn_infer_request *request = (void *)1;
+        ifn_status status = ifn_handle_api->request_create(s, &input, &config, &request, NULL);
+        if (mode < 7)
+            assert(status == IFN_UNSUPPORTED && !request);
+        else {
+            assert(status == IFN_OK && request && request->decode.draft_tokens == 1);
+            assert(!ifn_handle_api->request_close(&request, NULL));
+        }
+    }
+}
+
+static void ifn_batch_mtp_profile(void) {
+    ifn_infer_model *m = ifn_handle_model();
+    m->weights_config.mode = 2;
+    ifn_infer_session_config_v1 config;
+    IFN_INFER_INIT(config);
+    assert(!ifn_handle_api->defaults(IFN_DEFAULT_SESSION, &config, NULL));
+    config.execution_profile = ifn_infer_text(IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1);
+    ifn_infer_session *s = NULL;
+    assert(ifn_handle_api->session_create(m, &config, &s, NULL) == IFN_UNSUPPORTED && !s);
+    m->weights_config.with_mtp = 1;
+    s = ifn_batch_session_profile(m, IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1);
+    ifn_batch_mtp_rejections(s);
+    ifn_infer_batch_capabilities_v1 cap;
+    IFN_INFER_INIT(cap);
+    assert(!ifn_batch_api->capabilities(s, &cap, NULL));
+    assert(ifn_infer_equal(cap.execution_profile, IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1));
+    ifn_infer_request *requests[2] = {NULL, NULL};
+    for (unsigned i = 0; i < 2; i++) {
+        assert(!ifn_batch_request(s, &requests[i], IFN_OUTPUT_RAW_TOKENS, (ifn_infer_bytes){0}));
+        assert(requests[i]->batch_profile == IFN_BATCH_PROFILE_MMA_MTP1_V1 &&
+               requests[i]->decode.draft_tokens == 1);
+    }
+    ifn_infer_batch_member_v1 members[2];
+    ifn_batch_observer observers[2] = {{0}};
+    for (unsigned i = 0; i < 2; i++) {
+        IFN_INFER_INIT(members[i]);
+        observers[i].request = requests[i];
+        members[i].request = requests[i];
+        members[i].emit = ifn_batch_event;
+        members[i].context = &observers[i];
+    }
+    ifn_infer_batch_config_v1 batch_config;
+    IFN_INFER_INIT(batch_config);
+    assert(!ifn_batch_api->defaults(&batch_config, NULL));
+    ifn_infer_batch *b = NULL;
+    assert(!ifn_batch_api->create(s, &batch_config,
+                                  (ifn_infer_array){members, 2, sizeof *members, 0}, &b, NULL));
+    ifn_batch_current = b;
+    assert(!ifn_batch_api->prepare(b, NULL));
+    ifn_infer_batch_ticket_v1 tickets[2] = {{0}};
+    assert(ifn_batch_refill->begin(b, tickets, 2, NULL) == IFN_UNSUPPORTED);
+    assert(ifn_batch_prefill->begin(b, tickets, 2, NULL) == IFN_UNSUPPORTED);
+    assert(!ifn_batch_api->run(b, NULL));
+    for (unsigned i = 0; i < 2; i++) {
+        ifn_infer_result_v1 result;
+        IFN_INFER_INIT(result);
+        assert(!ifn_handle_api->request_result(requests[i], &result, NULL));
+        assert(result.status == IFN_OK && result.generated_tokens == 8);
+        ifn_infer_request *copy = requests[i];
+        assert(ifn_handle_api->request_close(&copy, NULL) == IFN_BUSY && copy == requests[i]);
+    }
+    assert(!ifn_batch_api->close(&b, NULL));
+    for (unsigned i = 0; i < 2; i++)
+        assert(!ifn_handle_api->request_close(&requests[i], NULL));
+    assert(!ifn_handle_api->session_close(&s, NULL));
+    assert(!ifn_handle_api->model_close(&m, NULL));
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--refill-guards")) {
         printf("{\"lookup\":[");
@@ -913,6 +1034,7 @@ int main(int argc, char **argv) {
     assert(ifn_handle_api->query_extension(IFN_INFER_EXT_BATCH_PREFILL_API, 2, &raw, NULL) ==
                IFN_UNSUPPORTED &&
            !raw);
+    ifn_batch_mtp_profile();
     ifn_batch_prefill_isolation();
     ifn_batch_refill_isolation();
     ifn_batch_refill_failures();

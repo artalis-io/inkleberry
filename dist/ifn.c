@@ -1732,7 +1732,7 @@ struct ifn_infer_session {
 struct ifn_infer_request {
     ifn_infer_session *session;
     ifn_infer_batch *batch;
-    bool mma;
+    uint32_t batch_profile;
     ifn_options allocator;
     atomic_uint control, phase;
     atomic_bool running;
@@ -1811,6 +1811,7 @@ static inline bool ifn_infer_batch_ticket_matches(bool attached, uint64_t live, 
 }
 #endif
 
+uint32_t ifn_infer_batch_profile_kind(const ifn_infer_session *);
 bool ifn_infer_batch_compatible(const ifn_infer_session *);
 ifn_status ifn_infer_nested_charge(size_t, uint64_t *);
 void ifn_infer_request_start(ifn_infer_request *, ifn_infer_emit_fn, void *);
@@ -9592,7 +9593,8 @@ ifn_status ifn_infer_session_create(ifn_infer_model *m, const ifn_infer_session_
                     {"bf16-graph", 0, 1},
                     {"fp8-graph", 1, 1},
                     {"q4-graph", 2, 1},
-                    {IFN_INFER_BATCH_PROFILE_MMA_V1, 1, 0}};
+                    {IFN_INFER_BATCH_PROFILE_MMA_V1, 1, 0},
+                    {IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1, 1, 0}};
 
     const char *profile = NULL;
     for (size_t i = 0; i < sizeof profiles / sizeof profiles[0]; i++)
@@ -9605,6 +9607,10 @@ ifn_status ifn_infer_session_create(ifn_infer_model *m, const ifn_infer_session_
         (m->weights_config.mode != 2 || m->weights_config.with_mtp))
         return ifn_infer_error(e, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE,
                                "MMA requires NVFP4 AR weights");
+    if (profile && !strcmp(profile, IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1) &&
+        (m->weights_config.mode != 2 || !m->weights_config.with_mtp))
+        return ifn_infer_error(e, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE,
+                               "MTP1 cohort requires NVFP4 MTP weights");
     if (!profile)
         return ifn_infer_error(e, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE, "unknown execution profile");
     if (!ifn_infer_lock(&m->busy))
@@ -9818,10 +9824,10 @@ static ifn_status ifn_am_infer_request_ifn_infer_request_local_request_options(i
             rc = ifn_infer_input(ext.payload, sizeof b);
             if (rc)
                 return rc;
-            if (!ifn_infer_equal(b.execution_profile, IFN_INFER_BATCH_PROFILE_MMA_V1) ||
-                strcmp(r->session->profile, IFN_INFER_BATCH_PROFILE_MMA_V1))
+            uint32_t kind = ifn_infer_batch_profile_kind(r->session);
+            if (!kind || !ifn_infer_equal(b.execution_profile, r->session->profile))
                 return IFN_UNSUPPORTED;
-            r->mma = true;
+            r->batch_profile = kind;
             seen |= 2;
             continue;
         }
@@ -9854,12 +9860,17 @@ static ifn_status ifn_am_infer_request_ifn_infer_request_local_request_options(i
         chat->effort = v.thinking_effort;
         chat->enable_thinking = v.enable_thinking;
     }
-    if (!strcmp(r->session->profile, IFN_INFER_BATCH_PROFILE_MMA_V1) != r->mma)
+    uint32_t selected = ifn_infer_batch_profile_kind(r->session);
+    if (selected != r->batch_profile)
         return IFN_UNSUPPORTED;
-    if (r->mma &&
-        (c->temperature != 0 || c->cache_scope.bytes || r->decode.draft_tokens ||
+    bool mtp = selected == IFN_BATCH_PROFILE_MMA_MTP1_V1;
+    if (mtp && !(seen & 1))
+        r->decode.draft_tokens = 1; /* Explicit profile, not inferred from occupancy. */
+    if (selected &&
+        (c->temperature != 0 || c->cache_scope.bytes || r->decode.draft_tokens != (mtp ? 1u : 0u) ||
          r->decode.adaptive || r->decode.prompt_lookup ||
-         (c->required_features & (IFN_INFER_CAP_PREFIX_CACHE | IFN_INFER_CAP_SPECULATION))))
+         (c->required_features & IFN_INFER_CAP_PREFIX_CACHE) ||
+         (!mtp && (c->required_features & IFN_INFER_CAP_SPECULATION))))
         return IFN_UNSUPPORTED;
     if (c->max_output_tokens >= r->session->config.context_tokens)
         return IFN_INFER_CONTEXT_LIMIT;
@@ -10289,7 +10300,7 @@ ifn_status ifn_infer_request_run(ifn_infer_request *r, ifn_infer_emit_fn emit, v
     ifn_infer_session *s = r->session;
     if (!ifn_infer_lock(&s->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "session already executing");
-    if (s->batch || r->batch || r->mma) {
+    if (s->batch || r->batch || r->batch_profile) {
         ifn_status denied = s->batch || r->batch ? IFN_BUSY : IFN_UNSUPPORTED;
         ifn_infer_unlock(&s->busy);
         return ifn_infer_error(e, denied, IFN_STAGE_VALIDATE,
@@ -10419,11 +10430,20 @@ struct ifn_infer_batch {
     bool incremental, refill, deferred, completed[IFN_BATCH_WIDTH], pending[IFN_BATCH_WIDTH];
 };
 
+uint32_t ifn_infer_batch_profile_kind(const ifn_infer_session *s) {
+    if (!s || !s->profile)
+        return 0;
+    return !strcmp(s->profile, IFN_INFER_BATCH_PROFILE_MMA_V1) ? IFN_BATCH_PROFILE_MMA_V1
+           : !strcmp(s->profile, IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1)
+               ? IFN_BATCH_PROFILE_MMA_MTP1_V1
+               : 0;
+}
+
 bool ifn_infer_batch_compatible(const ifn_infer_session *s) {
-    return s->state == IFN_HANDLE_READY && s->model->weights_config.mode == 2 &&
-           !s->model->weights_config.with_mtp && !s->config.use_graphs &&
-           s->config.kv_format == IFN_KV_FP8 && !s->cache_scope_bytes &&
-           !strcmp(s->profile, IFN_INFER_BATCH_PROFILE_MMA_V1);
+    uint32_t kind = ifn_infer_batch_profile_kind(s);
+    return s->state == IFN_HANDLE_READY && s->model->weights_config.mode == 2 && kind &&
+           (s->model->weights_config.with_mtp == (kind == IFN_BATCH_PROFILE_MMA_MTP1_V1)) &&
+           !s->config.use_graphs && s->config.kv_format == IFN_KV_FP8 && !s->cache_scope_bytes;
 }
 
 static ifn_status ifn_am_infer_batch_ifn_infer_batch_return(ifn_infer_session *s, ifn_status rc, uint32_t stage,
@@ -10447,7 +10467,7 @@ static ifn_status ifn_am_infer_batch_ifn_infer_batch_capabilities(ifn_infer_sess
         v.max_members = v.physical_width = IFN_BATCH_WIDTH;
         v.max_active_runs = 1;
         v.context_tokens = s->config.context_tokens;
-        v.execution_profile = ifn_infer_text(IFN_INFER_BATCH_PROFILE_MMA_V1);
+        v.execution_profile = ifn_infer_text(s->profile);
         rc = ifn_infer_output(out, &v, sizeof v);
     }
     return ifn_am_infer_batch_ifn_infer_batch_return(s, rc, IFN_STAGE_VALIDATE, e);
@@ -10475,8 +10495,10 @@ static ifn_status ifn_am_infer_batch_ifn_infer_batch_member_check(ifn_infer_sess
     if (r->batch || atomic_load_explicit(&r->phase, memory_order_acquire) != IFN_REQUEST_PREPARED ||
         atomic_load_explicit(&r->running, memory_order_acquire))
         return IFN_BUSY;
-    if (!r->mma || r->decode.temperature != 0 || r->decode.draft_tokens || r->decode.adaptive ||
-        r->decode.prompt_lookup || r->scope_bytes)
+    uint32_t kind = ifn_infer_batch_profile_kind(s);
+    if (!kind || r->batch_profile != kind || r->decode.temperature != 0 ||
+        r->decode.draft_tokens != (kind == IFN_BATCH_PROFILE_MMA_MTP1_V1 ? 1u : 0u) ||
+        r->decode.adaptive || r->decode.prompt_lookup || r->scope_bytes)
         return IFN_UNSUPPORTED;
     return IFN_OK;
 }
@@ -10519,7 +10541,10 @@ static ifn_status ifn_am_infer_batch_ifn_infer_batch_create(ifn_infer_session *s
                 return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, e);
     }
     ifn_batch_plan plan;
-    rc = ifn_batch_executor_describe(s->native, &plan);
+    rc = ifn_infer_batch_profile_kind(s) == IFN_BATCH_PROFILE_MMA_V1
+             ? ifn_batch_executor_describe(s->native, &plan)
+             : ifn_batch_executor_describe_profile(s->native, ifn_infer_batch_profile_kind(s),
+                                                   &plan);
     uint64_t owner_charge = 0, native_charge = 0;
     if (!rc)
         rc = ifn_infer_nested_charge(sizeof(ifn_infer_batch), &owner_charge);
@@ -10594,7 +10619,7 @@ static ifn_status ifn_am_infer_batch_ifn_infer_batch_info(ifn_infer_batch *b, if
     }
     v.physical_width = IFN_BATCH_WIDTH;
     v.cleanup_pending = b->native != NULL;
-    v.execution_profile = ifn_infer_text(IFN_INFER_BATCH_PROFILE_MMA_V1);
+    v.execution_profile = ifn_infer_text(s->profile);
     return ifn_am_infer_batch_ifn_infer_batch_return(s, ifn_infer_output(out, &v, sizeof v), IFN_STAGE_VALIDATE, e);
 }
 
@@ -10607,7 +10632,7 @@ static ifn_status ifn_am_infer_batch_ifn_infer_batch_prepare(ifn_infer_batch *b,
     if (b->state != IFN_BATCH_CREATED || s->state != IFN_HANDLE_READY)
         return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_INFER_INVALID_STATE, IFN_STAGE_PREPARE, e);
     s->cache_scope_bytes = 0;
-    ifn_batch_config config = {IFN_BATCH_PROFILE_MMA_V1,
+    ifn_batch_config config = {ifn_infer_batch_profile_kind(s),
                                (size_t)b->config.max_additional_owned_device_bytes,
                                (size_t)b->config.free_device_headroom};
     ifn_status rc = ifn_batch_executor_create(s->native, &config, &b->native);
@@ -10625,7 +10650,7 @@ static void ifn_am_infer_batch_ifn_infer_batch_start_member(ifn_infer_batch *b, 
     ifn_infer_request *r = b->members[i].request;
     ifn_infer_request_start(r, b->members[i].emit, b->members[i].context);
     b->controls[i] = (ifn_run_control){ifn_infer_request_cancelled, r, ifn_infer_request_prefilled};
-    b->inputs[i] = (ifn_batch_input){IFN_BATCH_PROFILE_MMA_V1,
+    b->inputs[i] = (ifn_batch_input){r->batch_profile,
                                      i,
                                      r->tokens,
                                      r->token_count,
@@ -10712,6 +10737,8 @@ static ifn_status ifn_am_infer_batch_ifn_infer_batch_begin_impl(ifn_infer_batch 
     ifn_infer_session *s = b->session;
     if (!ifn_infer_lock(&s->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_DECODE, "batch busy");
+    if (refill && ifn_infer_batch_profile_kind(s) != IFN_BATCH_PROFILE_MMA_V1)
+        return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE, e);
     if (refill && (!tickets || capacity < b->count))
         return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, e);
     unsigned initial = b->count;

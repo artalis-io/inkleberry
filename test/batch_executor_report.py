@@ -54,6 +54,19 @@ class ExecutorReceipt(unittest.TestCase):
         bad=copy.deepcopy(rows);bad[0]['tokens'][0]=999
         with self.assertRaises(ValueError):assess(bad,run,expected,profile=2)
 
+    def test_provider_mtp_profile_and_tokens(self):
+        rows,expected=provider_fixture()
+        for row in rows:row['profile']=2
+        run=dict(exit_code=0,source_unchanged=True)
+        self.assertTrue(assess_provider(rows,run,expected,profile=2)['passed'])
+        with self.assertRaises(ValueError):assess_provider(rows,run,expected)
+        for profile in (True,0,3):
+            with self.assertRaises(ValueError):assess_provider(rows,run,expected,profile=profile)
+        bad=copy.deepcopy(rows);bad[0]['tokens'][0]=999
+        with self.assertRaises(ValueError):assess_provider(bad,run,expected,profile=2)
+        self.assertTrue(assess_provider_lifecycle(rows+[dict(lifecycle=True,early_retirements=2)],
+                                                run,expected,profile=2)['passed'])
+
     def test_incremental_retirement(self):
         rows,expected=fixture()
         run={'exit_code':0,'source_unchanged':True}

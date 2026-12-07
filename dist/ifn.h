@@ -968,6 +968,7 @@ extern "C" {
 #define IFN_INFER_EXT_BATCH_REFILL_API UINT64_C(6)
 #define IFN_INFER_EXT_BATCH_PREFILL_API UINT64_C(7)
 #define IFN_INFER_BATCH_PROFILE_MMA_V1 "grouped-mma-v1"
+#define IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1 "grouped-mma-mtp1-v1"
 typedef struct ifn_infer_batch ifn_infer_batch;
 
 typedef struct {

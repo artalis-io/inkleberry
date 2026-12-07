@@ -63,7 +63,7 @@ struct ifn_infer_session {
 struct ifn_infer_request {
     ifn_infer_session *session;
     ifn_infer_batch *batch;
-    bool mma;
+    uint32_t batch_profile;
     ifn_options allocator;
     atomic_uint control, phase;
     atomic_bool running;
@@ -142,6 +142,7 @@ static inline bool ifn_infer_batch_ticket_matches(bool attached, uint64_t live, 
 }
 #endif
 
+uint32_t ifn_infer_batch_profile_kind(const ifn_infer_session *);
 bool ifn_infer_batch_compatible(const ifn_infer_session *);
 ifn_status ifn_infer_nested_charge(size_t, uint64_t *);
 void ifn_infer_request_start(ifn_infer_request *, ifn_infer_emit_fn, void *);
