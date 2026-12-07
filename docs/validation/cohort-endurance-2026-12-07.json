@@ -1,0 +1,420 @@
+{
+  "date": "2026-12-07",
+  "passed": true,
+  "scope": "Single persistent Linux RTX B=2 HTTP worker with FIFO refill and bounded prompt slices; recorded post-run raw-wire grade passed. Not final release-archive or capacity acceptance.",
+  "source": {
+    "runtime_main": "bbc84e8b659a8cee31d60fb33ff205cc5737a681",
+    "qualifier_revision": "4eb55bfff716bed7c874f14de6a8af52dd7f5199",
+    "source_manifest_sha256": "641f595355827ea4eb135c5c5307162387f33ce80737df9d6c037d86614ebf5d",
+    "runtime_files_match_current_checkout": true,
+    "runtime_files_checked": 536
+  },
+  "artifacts": {
+    ".build/inkleberry-serve": "1e3a556a3b6ed6e6bba42442c1f817dae77fbd65f48fae43d5619727e32fb8ff",
+    "libinkleberry_backend.so.1": "12a7bfb413958ea4f52e32916c8d62647b19603b943b20271403cfab87b26f2f",
+    ".build/context-tokens": "6813fbc025cdaa802cd282205ef8415b6f77b99b8d80e495057b162be85c01d5"
+  },
+  "model_files": {
+    "tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1"
+  },
+  "cuda_profile": {
+    "cuda_arch": "120a",
+    "experimental": false,
+    "format_version": 1,
+    "launch_policy": "pdl",
+    "qualification": "not-established-by-build",
+    "target_sm": 120
+  },
+  "configuration": {
+    "gpu": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+    "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+    "model": "Inkling-2-Mini",
+    "weights": "nvfp4",
+    "kv": "fp8",
+    "decode": "ar",
+    "policy": "throughput",
+    "numerical_profile": "grouped-mma-v1",
+    "cohort_width": 2,
+    "refill": true,
+    "prefill_slices": "production default, enabled through throughput/refill",
+    "prefix_cache": false,
+    "tools": false,
+    "context_tokens": 32768,
+    "long_prompt_tokens": 16384,
+    "cohort_wait_ms": 10,
+    "connections": 64,
+    "retained": 16,
+    "queued": 8,
+    "per_principal": 4,
+    "queue_ms": 5000,
+    "deadline_ms": 20000,
+    "stall_ms": 1000,
+    "seed": 5090
+  },
+  "execution": {
+    "requested_seconds": 28800,
+    "measured_seconds": 28880.814309007954,
+    "server_loads": 1,
+    "measured_cycles": 339,
+    "warmup_cycles": 1,
+    "episodes_including_warmup": 2040,
+    "episode_types": {
+      "long_prompt": 340,
+      "slow_reader": 340,
+      "deadline": 340,
+      "short_pair": 340,
+      "pending_cancel": 340,
+      "slot_reuse": 340
+    },
+    "terminal_observations": 7146,
+    "ordinary_episode_responses_verified": 6460,
+    "ordinary_completed_total": 6466,
+    "intentional_pending_cancellations": 340,
+    "intentional_deadlines": 340,
+    "observations_dropped": 0,
+    "exit_status": 0,
+    "recorded_post_run_raw_wire_grade": true
+  },
+  "resources": {
+    "checkpoint_count": 340,
+    "continuous_samples": 49600,
+    "first_checkpoint": {
+      "time_ns": 830592455323785,
+      "cpu_seconds": 145.71,
+      "rss_mib": 571.16015625,
+      "descriptors": 45,
+      "threads": 8,
+      "gpu_name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+      "gpu_memory_kind": "dedicated",
+      "vram_mib": 16664,
+      "gpu_utilization_percent": 76.0,
+      "gpu_power_watts": 249.99,
+      "gpu_temperature_c": 76.16
+    },
+    "last_checkpoint": {
+      "time_ns": 859473261049972,
+      "cpu_seconds": 28010.28,
+      "rss_mib": 571.18359375,
+      "descriptors": 45,
+      "threads": 8,
+      "gpu_name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+      "gpu_memory_kind": "dedicated",
+      "vram_mib": 16664,
+      "gpu_utilization_percent": 92.0,
+      "gpu_power_watts": 247.05,
+      "gpu_temperature_c": 79.01
+    },
+    "settled_rss_growth_mib": 0.0234375,
+    "checkpoint_vram_mib_range": [
+      16664,
+      16664
+    ],
+    "sampled_peaks": {
+      "rss_mib": 571.18359375,
+      "descriptors": 48,
+      "threads": 8
+    }
+  },
+  "latency_seconds": {
+    "slot_reuse/short-0": {
+      "count": 339,
+      "minimum": 0.06462863099295646,
+      "maximum": 0.08365590497851372,
+      "p50": 0.06877212203107774,
+      "p95": 0.07035773899406195,
+      "p99": 0.08311501506250352
+    },
+    "slot_reuse/short-1": {
+      "count": 339,
+      "minimum": 0.0627781810471788,
+      "maximum": 0.08244620496407151,
+      "p50": 0.06565801007673144,
+      "p95": 0.07036583800800145,
+      "p99": 0.07054629700724036
+    },
+    "slot_reuse/short-2": {
+      "count": 339,
+      "minimum": 0.0633123560110107,
+      "maximum": 0.0827555189607665,
+      "p50": 0.06632818793877959,
+      "p95": 0.07008327997755259,
+      "p99": 0.07049237296450883
+    },
+    "slot_reuse/anchor": {
+      "count": 339,
+      "minimum": 12.009713837062009,
+      "maximum": 12.053299725055695,
+      "p50": 12.020603049080819,
+      "p95": 12.037275290000252,
+      "p99": 12.04303155397065
+    },
+    "slot_reuse/recovery": {
+      "count": 339,
+      "minimum": 0.04990341898519546,
+      "maximum": 0.06552863400429487,
+      "p50": 0.05395176797173917,
+      "p95": 0.059028700925409794,
+      "p99": 0.06327024300117046
+    },
+    "deadline/short-0": {
+      "count": 339,
+      "minimum": 0.0652790879830718,
+      "maximum": 0.08418642694596201,
+      "p50": 0.0690182299586013,
+      "p95": 0.07068025402259082,
+      "p99": 0.08384486299473792
+    },
+    "deadline/recovery": {
+      "count": 339,
+      "minimum": 0.038406184990890324,
+      "maximum": 0.0662670120364055,
+      "p50": 0.0520039030816406,
+      "p95": 0.055894733988679945,
+      "p99": 0.06436953193042427
+    },
+    "pending_cancel/anchor": {
+      "count": 678,
+      "minimum": 11.904636149993166,
+      "maximum": 12.314243091037497,
+      "p50": 11.951177238952368,
+      "p95": 12.294647308066487,
+      "p99": 12.304850553977303
+    },
+    "pending_cancel/recovery": {
+      "count": 339,
+      "minimum": 0.04958409001119435,
+      "maximum": 0.07431360799819231,
+      "p50": 0.05410786694847047,
+      "p95": 0.056249149958603084,
+      "p99": 0.06084447994362563
+    },
+    "long_prompt/long": {
+      "count": 339,
+      "minimum": 1.5919821079587564,
+      "maximum": 1.6183250290341675,
+      "p50": 1.599990718998015,
+      "p95": 1.6099295989843085,
+      "p99": 1.6168590900488198
+    },
+    "long_prompt/anchor": {
+      "count": 339,
+      "minimum": 13.448782768915407,
+      "maximum": 13.493803260964341,
+      "p50": 13.459150374983437,
+      "p95": 13.47691297403071,
+      "p99": 13.485318418010138
+    },
+    "long_prompt/recovery": {
+      "count": 339,
+      "minimum": 0.04975592496339232,
+      "maximum": 0.06972641905304044,
+      "p50": 0.05378964508417994,
+      "p95": 0.05920218501705676,
+      "p99": 0.0654170319903642
+    },
+    "short_pair/short-0": {
+      "count": 339,
+      "minimum": 0.07055353291798383,
+      "maximum": 0.08481955295428634,
+      "p50": 0.07417482300661504,
+      "p95": 0.07889413100201637,
+      "p99": 0.08103083400055766
+    },
+    "short_pair/short-1": {
+      "count": 339,
+      "minimum": 0.0706176069797948,
+      "maximum": 0.0855349040357396,
+      "p50": 0.07824635901488364,
+      "p95": 0.0805596070131287,
+      "p99": 0.08475536503829062
+    },
+    "short_pair/recovery": {
+      "count": 339,
+      "minimum": 0.049552583950571716,
+      "maximum": 0.0656203719554469,
+      "p50": 0.051902064005844295,
+      "p95": 0.05612451198976487,
+      "p99": 0.060198638937436044
+    },
+    "slow_reader/short-0": {
+      "count": 339,
+      "minimum": 0.06498397700488567,
+      "maximum": 0.08159740001428872,
+      "p50": 0.06709917599800974,
+      "p95": 0.06952661799732596,
+      "p99": 0.06966140295844525
+    },
+    "slow_reader/anchor": {
+      "count": 339,
+      "minimum": 11.646077324054204,
+      "maximum": 11.67398912506178,
+      "p50": 11.654646913986653,
+      "p95": 11.665520507958718,
+      "p99": 11.672038084943779
+    },
+    "slow_reader/recovery": {
+      "count": 339,
+      "minimum": 0.049658445990644395,
+      "maximum": 0.07035284000448883,
+      "p50": 0.05425320996437222,
+      "p95": 0.056326374993659556,
+      "p99": 0.060477931052446365
+    }
+  },
+  "hourly_p50_seconds": {
+    "0": {
+      "long_prompt/long": 1.5985972710186616,
+      "long_prompt/anchor": 13.457816372974776,
+      "short_pair/short-0": 0.07394971896428615
+    },
+    "1": {
+      "short_pair/short-0": 0.07415396301075816,
+      "long_prompt/long": 1.6008756040828303,
+      "long_prompt/anchor": 13.458756766980514
+    },
+    "2": {
+      "long_prompt/long": 1.5987459699390456,
+      "long_prompt/anchor": 13.457848895923235,
+      "short_pair/short-0": 0.07411736994981766
+    },
+    "3": {
+      "short_pair/short-0": 0.0746027110144496,
+      "long_prompt/long": 1.5993908810196444,
+      "long_prompt/anchor": 13.46604801400099
+    },
+    "4": {
+      "long_prompt/long": 1.6005397960543633,
+      "long_prompt/anchor": 13.464656555093825,
+      "short_pair/short-0": 0.07389375905040652
+    },
+    "5": {
+      "long_prompt/long": 1.600010586087592,
+      "long_prompt/anchor": 13.457931106095202,
+      "short_pair/short-0": 0.0728190429508686
+    },
+    "6": {
+      "short_pair/short-0": 0.07478881697170436,
+      "long_prompt/long": 1.599002244998701,
+      "long_prompt/anchor": 13.457749166991562
+    },
+    "7": {
+      "long_prompt/long": 1.6008793440414593,
+      "long_prompt/anchor": 13.459442405030131,
+      "short_pair/short-0": 0.07415700901765376
+    },
+    "8": {
+      "long_prompt/long": 1.6028881219681352,
+      "long_prompt/anchor": 13.46306827000808,
+      "short_pair/short-0": 0.07413913903292269
+    }
+  },
+  "final_metrics": {
+    "ifn_http_retained_responses": 0.0,
+    "ifn_serving_ready": 1.0,
+    "ifn_serving_prefix_cache_enabled": 0.0,
+    "ifn_serving_refill_enabled": 1.0,
+    "ifn_serving_prefill_slices_enabled": 1.0,
+    "ifn_serving_throughput_enabled": 1.0,
+    "ifn_serving_active_jobs": 0.0,
+    "ifn_serving_queued_jobs": 0.0,
+    "ifn_serving_retained_jobs": 0.0,
+    "ifn_serving_queue_capacity": 8.0,
+    "ifn_serving_retained_capacity": 16.0,
+    "ifn_serving_jobs_admitted_total": 7146.0,
+    "ifn_serving_jobs_retired_total": 7146.0,
+    "ifn_serving_input_tokens_total": 18354293.0,
+    "ifn_serving_generated_tokens_total": 5766750.0,
+    "ifn_serving_prefix_reused_tokens_total": 0.0,
+    "ifn_serving_prefix_reuse_requests_total": 0.0,
+    "ifn_serving_decode_tokens_total": 0.0,
+    "ifn_http_chat_requests_total": 7146.0,
+    "ifn_http_chat_responses_completed_total": 6466.0,
+    "ifn_http_chat_responses_aborted_total": 680.0,
+    "ifn_http_output_limits_total": 0.0,
+    "ifn_http_incomplete_generations_total": 0.0,
+    "ifn_http_observation_dropped_total": 0.0,
+    "ifn_http_context_limits_total": 0.0,
+    "ifn_serving_refill_admissions_total{slot=\"0\"}": 0.0,
+    "ifn_serving_refill_admissions_total{slot=\"1\"}": 2502.0,
+    "ifn_serving_prefill_slices_total{slot=\"0\"}": 15860.0,
+    "ifn_serving_prefill_slices_total{slot=\"1\"}": 12388.0,
+    "ifn_serving_jobs_total{outcome=\"ok\"}": 6466.0,
+    "ifn_serving_jobs_total{outcome=\"cancelled\"}": 340.0,
+    "ifn_serving_jobs_total{outcome=\"deadline\"}": 340.0,
+    "ifn_serving_jobs_total{outcome=\"backpressure\"}": 0.0,
+    "ifn_serving_jobs_total{outcome=\"shutdown\"}": 0.0,
+    "ifn_serving_jobs_total{outcome=\"provider\"}": 0.0,
+    "ifn_serving_jobs_total{outcome=\"notification\"}": 0.0,
+    "ifn_serving_jobs_total{outcome=\"rejected\"}": 0.0,
+    "ifn_http_errors_total{status=\"400\"}": 0.0,
+    "ifn_http_errors_total{status=\"401\"}": 0.0,
+    "ifn_http_errors_total{status=\"415\"}": 0.0,
+    "ifn_http_errors_total{status=\"422\"}": 0.0,
+    "ifn_http_errors_total{status=\"429\"}": 0.0,
+    "ifn_http_errors_total{status=\"503\"}": 0.0,
+    "ifn_http_errors_total{status=\"504\"}": 0.0,
+    "ifn_serving_decode_seconds_total": 0.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"0.001\"}": 938.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"0.01\"}": 3182.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"0.1\"}": 7146.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"1\"}": 7146.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"5\"}": 7146.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"30\"}": 7146.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"120\"}": 7146.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"+Inf\"}": 7146.0,
+    "ifn_serving_queue_wait_seconds_sum": 58.2468762,
+    "ifn_serving_queue_wait_seconds_count": 7146.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"0.001\"}": 0.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"0.01\"}": 0.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"0.1\"}": 4424.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"1\"}": 6465.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"5\"}": 6806.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"30\"}": 6806.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"120\"}": 6806.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"+Inf\"}": 6806.0,
+    "ifn_serving_first_output_seconds_sum": 1504.1832,
+    "ifn_serving_first_output_seconds_count": 6806.0,
+    "ifn_serving_run_seconds_bucket{le=\"0.001\"}": 0.0,
+    "ifn_serving_run_seconds_bucket{le=\"0.01\"}": 0.0,
+    "ifn_serving_run_seconds_bucket{le=\"0.1\"}": 4424.0,
+    "ifn_serving_run_seconds_bucket{le=\"1\"}": 4764.0,
+    "ifn_serving_run_seconds_bucket{le=\"5\"}": 5105.0,
+    "ifn_serving_run_seconds_bucket{le=\"30\"}": 7146.0,
+    "ifn_serving_run_seconds_bucket{le=\"120\"}": 7146.0,
+    "ifn_serving_run_seconds_bucket{le=\"+Inf\"}": 7146.0,
+    "ifn_serving_run_seconds_sum": 28615.9598,
+    "ifn_serving_run_seconds_count": 7146.0
+  },
+  "controller": {
+    "controller_sha256": "d7a73d04d5b53239d7a7679c225085b3aa23b5e1a3202d705ff24e7f929d340a",
+    "started_unix": 1796633843.1315231,
+    "finished_unix": 1796662914.262057,
+    "restored_unix": 1796663208.99387,
+    "overnight_exit": 0,
+    "overnight_passed": true,
+    "restore_exit": 0,
+    "restore_http_status": 200,
+    "restore_unit": "NRestarts=0\nActiveState=active\nSubState=running"
+  },
+  "evidence": {
+    "controller_directory": "/Users/mark/artalis.io/data/ifn-cohort-soak-deadlinefix-2026-12-07",
+    "remote_directory": "core:/data/scratch/ifn-cohort-soak-deadlinefix-20261207/",
+    "controller_files_sha256": {
+      "overnight-summary.json": "99e2e2ea02e7a36fff3b39e8a23213126bff3704789e60db2bf7a7bfb3d08e82",
+      "smoke-summary.json": "1e43077a7b3b8be62f78b66cb26845481ba9892deeb9021a9a0dbd0858853957",
+      "preflight.json": "e59b5aba31a646bbf654755362711028ace2048b1367a475da953e1f2a37bd12",
+      "source-manifest.json": "641f595355827ea4eb135c5c5307162387f33ce80737df9d6c037d86614ebf5d",
+      "controller-state.json": "c700dc7e436bff4bb56374a5f53b951319242ee17310e793fb31b70f4f67843e",
+      "controller.py": "d7a73d04d5b53239d7a7679c225085b3aa23b5e1a3202d705ff24e7f929d340a"
+    },
+    "fresh_additional_regrade": "Not completed during publication: controller-to-core SSH timed out during banner exchange. Recorded campaign grade remains passed; no new live service assertion."
+  },
+  "limitations": [
+    "Passing endurance applies only to recorded source/artifacts/configuration, not arbitrary devices, numerical profiles or contexts.",
+    "Traffic is a seeded disruption/recovery workload, not maximum-load throughput or full production capacity acceptance.",
+    "Tools and prefix reuse are disabled; earlier qualification remains separately scoped.",
+    "No host reboot, GPU/driver fault or final version-to-version release recovery drill was performed.",
+    "Previous logger and timer campaign failures remain failed and preserved."
+  ]
+}

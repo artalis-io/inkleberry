@@ -2,7 +2,8 @@
 
 Reviewed 7 December 2026 against runtime merge
 `bbc84e8b659a8cee31d60fb33ff205cc5737a681`. The current batching candidate is
-unreleased; corrected mixed-cohort endurance is pending. Start with the
+unreleased; corrected [mixed-cohort endurance passed](validation/cohort-endurance-2026-12-07.md)
+for its pinned configuration. Final serving-archive acceptance is still open. Start with the
 [readiness matrix](release-readiness.md) and [release checklist](mini-release-checklist.md).
 Historical singleton results do not qualify the current batching candidate.
 
