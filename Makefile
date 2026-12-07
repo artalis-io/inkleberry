@@ -718,7 +718,7 @@ lint: serving-boundary-check
 ifneq ($(IFN_WINDOWS),1)
 # Protocol and concrete network libraries are independent of the provider and each other.
 $(BUILD_DIR)/serve-tokenizer$(EXE): test/serve_tokenizer.c apps/serve/serve_tokenizer.c apps/serve/serve_tokenizer.h $(HOST_STATIC)
-	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serve_tokenizer.c apps/serve/serve_tokenizer.c $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serve_tokenizer.c apps/serve/serve_tokenizer.c $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 
 .PHONY: serving-http serving-http-check
 $(BUILD_DIR)/serving-http.o: $(SERVING_HTTP) $(SERVING_HTTP_HEADERS) $(SERVING_HEADERS) $(PUBLIC_HEADERS) vendor/yyjson/yyjson.h config/serving-dependencies.json $(BUILD_DIR)/config

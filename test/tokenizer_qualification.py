@@ -21,8 +21,12 @@ class Qualification(unittest.TestCase):
                 if self.headers.get('Authorization') != 'Bearer fixture':
                     self.send_response(401); self.end_headers(); return
                 tokens = len(json.dumps(document['messages']))
-                body = dict(count=tokens, max_model_len=8192) if self.path == '/tokenize' else dict(usage=dict(prompt_tokens=tokens + mismatch))
-                wire = json.dumps(body).encode()
+                usage = dict(prompt_tokens=tokens + mismatch, completion_tokens=1, total_tokens=tokens + mismatch + 1)
+                body = dict(count=tokens, max_model_len=8192) if self.path == '/tokenize' else dict(usage=usage, choices=[dict(message=dict(content='hello'))])
+                if document.get('stream'):
+                    wire = b'data: '+json.dumps(dict(choices=[dict(delta=dict(content='hello'))])).encode()+b'\n\ndata: '+json.dumps(dict(choices=[],usage=usage)).encode()+b'\n\ndata: [DONE]\n\n'
+                else:
+                    wire = json.dumps(body).encode()
                 self.send_response(200); self.send_header('Content-Length', str(len(wire))); self.end_headers(); self.wfile.write(wire)
         with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.TemporaryDirectory() as folder:
             thread = threading.Thread(target=server.serve_forever); thread.start()

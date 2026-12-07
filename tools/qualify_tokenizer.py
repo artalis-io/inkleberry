@@ -42,6 +42,50 @@ def post(base, key, path, body):
         c.close()
 
 
+def concurrent_count(base, key):
+    body = dict(model='inkling-mini', messages=[dict(role='user', content='Explain hash tables in detail.')], max_tokens=128, temperature=0)
+    baseline = post(base, key, '/v1/chat/completions', body)
+    connection = http.client.HTTPConnection('127.0.0.1', base.port, timeout=120)
+    headers = {'Content-Type': 'application/json'}
+    if key:
+        headers['Authorization'] = 'Bearer ' + key
+    text = []; usage = None; counted = False; done = False
+    try:
+        connection.request('POST', '/v1/chat/completions', json.dumps(dict(body, stream=True, stream_options=dict(include_usage=True))), headers)
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError('Concurrent stream failed')
+        while True:
+            line = response.readline()
+            if not line:
+                break
+            if not line.startswith(b'data: '):
+                continue
+            payload = line[6:].strip()
+            if payload == b'[DONE]':
+                done = True; break
+            event = json.loads(payload)
+            if 'error' in event:
+                raise ValueError('Concurrent stream error')
+            if event.get('usage'):
+                usage = event['usage']
+            for choice in event.get('choices', []):
+                content = choice.get('delta', {}).get('content')
+                if content:
+                    text.append(content)
+                    if not counted:
+                        for _ in range(10):
+                            result = post(base, key, '/tokenize', dict(model=body['model'], messages=body['messages']))
+                            if result['count'] != baseline['usage']['prompt_tokens']:
+                                raise ValueError('Count changed during generation')
+                        counted = True
+        if not done or not counted or usage != baseline['usage'] or ''.join(text) != baseline['choices'][0]['message']['content']:
+            raise ValueError('Counting changed deterministic stream or usage')
+        return dict(passed=True, counts=10, output_tokens=usage['completion_tokens'])
+    finally:
+        connection.close()
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--base-url', required=True)
@@ -69,6 +113,7 @@ def main():
                 raise ValueError('Count differs from real generation usage')
             report['cases'].append(dict(case=number, input_sha256=hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest(),
                                         count=count, max_model_len=counted['max_model_len'], count_seconds=elapsed, matched=True))
+        report['concurrent'] = concurrent_count(base, key)
         large = dict(model='inkling-mini', messages=[dict(role='user', content='hello ' * 50000)])
         before = time.monotonic()
         full = post(base, key, '/tokenize', large)
