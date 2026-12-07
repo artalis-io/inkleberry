@@ -395,6 +395,23 @@ static void ifn_http_test_listening(void *context, uint16_t port) {
     fflush(stdout);
 }
 
+/* Protocol double only: native canonical token counts are tested separately. */
+static ifn_status ifn_http_test_count(void *context, const ifn_infer_input_v1 *input,
+                                      const ifn_infer_request_config_v1 *config, uint64_t *out) {
+    (void)context;
+    (void)config;
+    *out = input->kind == IFN_INPUT_TOKENS ? input->token_count : input->text.bytes;
+    if (input->kind == IFN_INPUT_CHAT) {
+        *out = 3;
+        for (size_t i = 0; i < input->messages.count; i++) {
+            const ifn_infer_message_v1 *m =
+                (const void *)((const char *)input->messages.data + i * input->messages.stride);
+            *out += m->content.bytes + 3;
+        }
+    }
+    return IFN_OK;
+}
+
 int main(int argc, char **argv) {
     (void)argc;
     (void)argv;
@@ -471,6 +488,9 @@ int main(int argc, char **argv) {
     c.observe = ifn_http_test_observe;
     c.tools = ifn_inkling_tools_api();
     c.tools_codec = ifn_tool_test_codec();
+    c.count_codec = ifn_tool_test_codec();
+    c.count_tokens = getenv("IFN_HTTP_TEST_NO_TOKENIZER") ? NULL : ifn_http_test_count;
+    c.context_tokens = 8192;
     c.answer_bytes = getenv("IFN_HTTP_TEST_SMALL_ANSWER") ? 1024 : 65536;
     c.deadline_ns =
         getenv("IFN_HTTP_TEST_SMALL_ANSWER") ? UINT64_C(10000000000) : UINT64_C(2000000000);

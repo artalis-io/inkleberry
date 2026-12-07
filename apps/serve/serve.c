@@ -11,6 +11,7 @@
 #include <ifn_version.h>
 #include "serve_options.h"
 #include "serve_log.h"
+#include "serve_tokenizer.h"
 #include <unistd.h>
 #include <pthread.h>
 #include <signal.h>
@@ -30,27 +31,13 @@ typedef struct {
     const char *directory, *profile, *key;
     ifn_serve_options *options;
     bool service;
-    ifn_tokenizer *tool_tokenizer;
-    ifn_tokenizer_scratch *tool_scratch;
+    ifn_serve_tokenizer *tokenizer;
     ifn_infer_request_config_v1 defaults;
     ifn_infer_inkling_request_v1 tuning;
     ifn_infer_extension_v1 extension;
     ifn_infer_batch_request_v1 batch_profile;
     ifn_http_server *http;
 } ifn_serve_host;
-
-static ifn_status ifn_serve_tool_encode(void *context, const char *p, size_t n, uint32_t special,
-                                        int32_t *out, size_t capacity, size_t *needed) {
-    ifn_serve_host *h = context;
-    return ifn_tokenizer_encode(h->tool_tokenizer, p, n, special, h->tool_scratch, out, capacity,
-                                needed);
-}
-
-static ifn_status ifn_serve_tool_decode(void *context, int32_t id, const void **out,
-                                        size_t *bytes) {
-    ifn_serve_host *h = context;
-    return ifn_tokenizer_decode(h->tool_tokenizer, id, 0, out, bytes);
-}
 
 static void *ifn_serve_allocate(void *context, size_t bytes) {
     (void)context;
@@ -370,15 +357,11 @@ int main(int argc, char **argv) {
         dlclose(module);
         return 1;
     }
-    if (options.tools) {
-        char path[4096];
-        int n = snprintf(path, sizeof path, "%s/tokenizer.json", options.model);
-        /* Models are operator-supplied immutable inputs; the provider verifies
-         * the expected manifest before readiness. This codec uses that same file. */
-        if (n < 0 || (size_t)n >= sizeof path ||
-            ifn_tokenizer_open(path, NULL, &host.tool_tokenizer) ||
-            ifn_tokenizer_scratch_create(NULL, &host.tool_scratch))
-            return 1;
+    if (ifn_serve_tokenizer_open(options.model, getenv("INKLEBERRY_TOKENIZER_SHA256"),
+                                 &host.tokenizer)) {
+        fputs("Cannot load verified CPU tokenizer\n", stderr);
+        dlclose(module);
+        return 1;
     }
     pthread_t worker;
     if (pthread_create(&worker, NULL, ifn_serve_worker, &host)) {
@@ -446,8 +429,12 @@ int main(int argc, char **argv) {
     config.observation_context = log;
     if (options.tools) {
         config.tools = ifn_inkling_tools_api();
-        config.tools_codec = (ifn_tool_codec){&host, ifn_serve_tool_encode, ifn_serve_tool_decode};
+        config.tools_codec = ifn_serve_tokenizer_codec(host.tokenizer, 1);
     }
+    config.count_tokens = ifn_serve_tokenizer_count;
+    config.tokenizer_context = host.tokenizer;
+    config.count_codec = ifn_serve_tokenizer_codec(host.tokenizer, 0);
+    config.context_tokens = options.context_tokens;
     config.deadline_ns = (uint64_t)options.deadline_ms * 1000000;
     config.stall_ns = (uint64_t)options.stall_ms * 1000000;
     config.shutdown_ns = (uint64_t)options.shutdown_ms * 1000000;
@@ -491,8 +478,7 @@ int main(int argc, char **argv) {
         (void)ifn_serve_log_stop(&log);
         return 1;
     }
-    ifn_tokenizer_scratch_destroy(host.tool_scratch);
-    ifn_tokenizer_close(host.tool_tokenizer);
+    ifn_serve_tokenizer_close(host.tokenizer);
     (void)ifn_serve_log_stop(&log);
     dlclose(module);
     pthread_cond_destroy(&host.changed);

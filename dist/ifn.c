@@ -82,8 +82,6 @@ bool ifn_sha256_unhex(const char *, size_t, unsigned char[32]);
 
 ifn_status ifn_safetensors_sha256(const ifn_safetensors *, unsigned char[32]);
 ifn_status ifn_inkling_sha256(const ifn_inkling_checkpoint *, uint32_t, unsigned char[32]);
-ifn_status ifn_tokenizer_open_verified(const char *, const ifn_options *, const unsigned char *,
-                                       ifn_tokenizer **);
 ifn_status ifn_error(ifn_status status, const char *message);
 
 typedef struct {

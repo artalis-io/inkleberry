@@ -87,6 +87,14 @@ typedef struct {
      * metric. Sink failure must not alter request admission/execution. */
     int (*observe)(void *, const ifn_http_observation *);
     void *observation_context;
+    /* Optional loop-only CPU count, separate mutable scratch from the worker.
+     * Receives the same validated/owned input as generation. No GPU/admission.
+     * Count the full prompt; never truncate to the configured context capacity. */
+    ifn_status (*count_tokens)(void *, const ifn_infer_input_v1 *,
+                               const ifn_infer_request_config_v1 *, uint64_t *);
+    void *tokenizer_context;
+    ifn_tool_codec count_codec; /* separate loop-owned tool-encoding scratch */
+    uint64_t context_tokens;    /* actual prepared worker capacity, not model marketing */
 
 } ifn_http_config;
 

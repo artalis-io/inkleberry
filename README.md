@@ -148,6 +148,13 @@ TLS/access layer. The API implements a documented OpenAI-compatible text/tool
 subset, not every OpenAI endpoint or option. Interrupted/error streams must be
 treated as failures, rather than successful partial answers.
 
+[Public Python HTTP/SSE examples](examples/http/) cover streaming, disconnect
+cancellation and bounded overload retries. `POST /tokenize` returns canonical
+prompt counts without a generation job; `GET /health` aliases readiness for
+backend gateways. Counting follows the same authentication policy as chat.
+See [gateway integration](docs/design/client-gateway-integration.md) and
+[operator recipes](docs/serving-operations.md#workload-recipes).
+
 See [HTTP options, limits and API behavior](docs/serving-transport.md),
 [operator quick guide](docs/serving-operations.md),
 [metrics](docs/serving-qualification.md), [prefix-cache policy](docs/http-prefix-cache.md)

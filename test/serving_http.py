@@ -77,6 +77,68 @@ class Http(unittest.TestCase):
             time.sleep(.005)
         self.fail('Jobs did not retire: ' + repr(values))
 
+    def test_tokenize_gateway_contract(self):
+        auth = {'Authorization': 'Bearer test-key'}
+        status, _, body = self.request(chat(), path='/tokenize', headers={'Authorization': 'Bearer wrong-key'})
+        self.assertEqual(status, 401)
+        status, _, body = self.request(dict(chat(), add_generation_prompt=True), path='/tokenize', headers=auth)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body), dict(count=11, max_model_len=8192))
+        # Counting is independent of request admission and output reservations.
+        status, _, body = self.request(dict(model='inkling-mini', prompt='x' * 9000), path='/tokenize', headers=auth)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body)['count'], 9000)
+        values = self.metrics()
+        self.assertEqual(values['ifn_serving_jobs_admitted_total'], 0)
+        status, _, body = self.request(path='/health')
+        self.assertEqual(status, 200, body)
+
+    def test_tokenize_rejects_unsupported_or_ambiguous_inputs(self):
+        auth = {'Authorization': 'Bearer test-key'}
+        for extra in [dict(add_generation_prompt=False), dict(continue_final_message=True),
+                      dict(chat_template='custom'), dict(chat_template_kwargs={}),
+                      dict(add_special_tokens=True), dict(max_tokens=10)]:
+            status, _, body = self.request(dict(chat(), **extra), path='/tokenize', headers=auth)
+            self.assertEqual(status, 400, (extra, body))
+        duplicate = '{"model":"inkling-mini","model":"inkling-mini","messages":[{"role":"user","content":"hello"}]}'
+        self.assertEqual(self.request(duplicate, path='/tokenize', headers=auth)[0], 400)
+        self.stop(); self.start(IFN_HTTP_TEST_NO_TOKENIZER='1')
+        self.assertEqual(self.request(chat(), path='/tokenize', headers=auth)[0], 503)
+
+    def test_tokenize_tools_and_active_generation(self):
+        auth = {'Authorization': 'Bearer test-key'}
+        for choice in ('auto', 'none'):
+            request = self.tool_chat(tool_choice=choice)
+            status, _, body = self.request(request, path='/tokenize', headers=auth)
+            self.assertEqual(status, 200, body)
+            self.assertGreater(json.loads(body)['count'], 0)
+        client = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        try:
+            client.request('POST', '/v1/chat/completions', json.dumps(chat('paced', stream=True)), auth | {'Content-Type': 'application/json'})
+            response = client.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertTrue(response.readline().startswith(b'data: '))
+            for _ in range(10):
+                self.assertEqual(self.request(chat(), path='/tokenize', headers=auth)[0], 200)
+            body = response.read()
+            self.assertTrue(body.endswith(b'data: [DONE]\n\n'), body)
+        finally:
+            client.close()
+
+    def test_public_client_example(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('ifn_public_client', Path(__file__).resolve().parents[1] / 'examples/http/client.py')
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        client = module.Client(f'http://127.0.0.1:{self.port}', 'test-key')
+        messages = chat()['messages']
+        self.assertEqual(client.tokenize(messages)['count'], 11)
+        events = list(client.stream(messages))
+        self.assertTrue(any(event.get('usage') for event in events))
+        interrupted = client.stream(chat('paced')['messages'])
+        next(interrupted); interrupted.close()
+        # A new request remains independent of the abandoned stream.
+        self.assertTrue(list(client.stream(messages)))
+
     def test_equal_deadline_timers_preserve_expiry_cause(self):
         self.stop();self.start(IFN_HTTP_TEST_EQUAL_DEADLINES='1')
         for attempt in range(100):

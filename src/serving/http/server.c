@@ -92,11 +92,10 @@ const char *ifn_http_error_name(uint32_t value) {
 }
 
 static ifn_http_job *ifn_http_lookup(ifn_http_server *, ifn_transport_id); /* defined below */
-static const ifn_transport_route ifn_http_routes[] = {{"GET", "/health/live"},
-                                                      {"GET", "/health/ready"},
-                                                      {"GET", "/v1/models"},
-                                                      {"GET", "/metrics"},
-                                                      {"POST", "/v1/chat/completions"}};
+static const ifn_transport_route ifn_http_routes[] = {
+    {"GET", "/health"},    {"GET", "/health/live"}, {"GET", "/health/ready"},
+    {"GET", "/v1/models"}, {"GET", "/metrics"},     {"POST", "/v1/chat/completions"},
+    {"POST", "/tokenize"}};
 
 static void *ifn_http_alloc(ifn_http_server *s, size_t bytes) {
     return s->config.serving.allocator.allocate(s->config.serving.allocator.context, bytes);
@@ -482,7 +481,7 @@ static ifn_status ifn_http_prepare_tools(void *context, ifn_infer_error_v1 *erro
 }
 
 static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_request *req,
-                                      bool *stream, bool *usage, const char **error,
+                                      bool counting, bool *stream, bool *usage, const char **error,
                                       unsigned *http) {
     static const char *const allowed[] = {"model",
                                           "messages",
@@ -522,7 +521,16 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
     if (!doc)
         goto done;
     yyjson_val *root = yyjson_doc_get_root(doc), *v;
-    if (!ifn_http_keys(root, allowed))
+    static const char *const count_allowed[] = {"model",
+                                                "messages",
+                                                "tools",
+                                                "tool_choice",
+                                                "prompt",
+                                                "add_generation_prompt",
+                                                "continue_final_message",
+                                                "add_special_tokens",
+                                                NULL};
+    if (!ifn_http_keys(root, counting ? count_allowed : allowed))
         goto done;
     v = yyjson_obj_get(root, "model");
     if (!yyjson_equals_str(v, s->alias)) {
@@ -542,8 +550,32 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
     o->input.kind = IFN_INPUT_CHAT;
     o->request = s->config.request_defaults;
     o->request.cache_scope = (ifn_infer_bytes){0};
+    if (counting) {
+        v = yyjson_obj_get(root, "add_generation_prompt");
+        if (v && (!yyjson_is_bool(v) || !yyjson_get_bool(v)))
+            goto invalid;
+        v = yyjson_obj_get(root, "continue_final_message");
+        if (v && (!yyjson_is_bool(v) || yyjson_get_bool(v)))
+            goto invalid;
+        v = yyjson_obj_get(root, "add_special_tokens");
+        if (v && (!yyjson_is_bool(v) || yyjson_get_bool(v)))
+            goto invalid;
+    }
+    bool raw = counting && yyjson_obj_get(root, "prompt") != NULL;
     bool tooling = yyjson_obj_get(root, "tools") != NULL;
-    if (tooling) {
+    if (raw) {
+        if (tooling || yyjson_obj_get(root, "messages") ||
+            yyjson_obj_get(root, "add_generation_prompt") ||
+            yyjson_obj_get(root, "continue_final_message") ||
+            !ifn_http_copy_string(o, yyjson_obj_get(root, "prompt"), &o->input.text))
+            goto invalid;
+        o->input.kind = IFN_INPUT_RAW_TEXT;
+    } else if (tooling) {
+        if (counting && (!s->config.count_codec.encode || !s->config.count_codec.decode)) {
+            *http = 503;
+            *error = "Counting codec unavailable";
+            goto invalid;
+        }
         if (!s->config.tools) {
             *error = "Tool adapter is not configured";
             goto invalid;
@@ -553,9 +585,9 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
             goto invalid;
         }
         o->tool_api = s->config.tools;
-        ifn_status status =
-            s->config.tools->create(&s->config.tools_codec, o->allocator, req->body,
-                                    o->request.output_flags, &o->tool, &o->tool_bytes);
+        ifn_status status = s->config.tools->create(
+            counting ? &s->config.count_codec : &s->config.tools_codec, o->allocator, req->body,
+            o->request.output_flags, &o->tool, &o->tool_bytes);
         if (status) {
             *http = status == IFN_OUT_OF_MEMORY ? 503 : 400;
             *error = "Invalid tools/history (function tools; auto/none; strict=false; matched "
@@ -597,6 +629,8 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
         }
         o->input.messages = (ifn_infer_array){o->messages, count, sizeof o->messages[0], 0};
     }
+    if (counting)
+        goto done;
     v = yyjson_obj_get(root, "stream");
     if (v) {
         if (!yyjson_is_bool(v))
@@ -752,7 +786,7 @@ static void ifn_http_request(void *context, ifn_transport_id id, const ifn_trans
         ifn_http_reply(s, id, 200, "{\"status\":\"live\"}");
         return;
     }
-    if (ifn_http_equal(req->path, "/health/ready")) {
+    if (ifn_http_equal(req->path, "/health/ready") || ifn_http_equal(req->path, "/health")) {
         bool ready = !s->closing && ifn_serving_ready(s->core);
         ifn_http_reply(s, id, ready ? 200 : 503,
                        ready ? "{\"status\":\"ready\"}" : "{\"status\":\"unready\"}");
@@ -813,6 +847,41 @@ static void ifn_http_request(void *context, ifn_transport_id id, const ifn_trans
         ifn_http_reject(s, id, &observation, req->started_ns, 415, "Use application/json");
         return;
     }
+    if (ifn_http_equal(req->path, "/tokenize")) {
+        if (!s->config.count_tokens || !s->config.context_tokens) {
+            ifn_http_reject(s, id, &observation, req->started_ns, 503, "Tokenizer unavailable");
+            return;
+        }
+        bool stream, usage;
+        const char *error;
+        unsigned code;
+        ifn_http_owner *owner = ifn_http_parse(s, req, true, &stream, &usage, &error, &code);
+        if (!owner) {
+            ifn_http_reject(s, id, &observation, req->started_ns, code, error);
+            return;
+        }
+        uint64_t count = 0;
+        ifn_status status = IFN_OK;
+        if (owner->tool) {
+            status = owner->tool_api->prepare(owner->tool);
+            if (!status)
+                owner->input = *owner->tool_api->input(owner->tool);
+        }
+        if (!status)
+            status = s->config.count_tokens(s->config.tokenizer_context, &owner->input,
+                                            &owner->request, &count);
+        ifn_http_owner_free(NULL, owner);
+        if (status) {
+            ifn_http_reject(s, id, &observation, req->started_ns,
+                            status == IFN_OUT_OF_MEMORY ? 503 : 400, "Cannot count prompt");
+            return;
+        }
+        char body[160];
+        snprintf(body, sizeof body, "{\"count\":%" PRIu64 ",\"max_model_len\":%" PRIu64 "}", count,
+                 s->config.context_tokens);
+        ifn_http_reply(s, id, 200, body);
+        return;
+    }
     ifn_http_job *job = NULL;
     for (uint32_t i = 0; i < s->config.serving.retained; i++)
         if (!s->jobs[i].used) {
@@ -833,7 +902,7 @@ static void ifn_http_request(void *context, ifn_transport_id id, const ifn_trans
     bool stream, usage;
     const char *error;
     unsigned code;
-    ifn_http_owner *owner = ifn_http_parse(s, req, &stream, &usage, &error, &code);
+    ifn_http_owner *owner = ifn_http_parse(s, req, false, &stream, &usage, &error, &code);
     if (!owner) {
         ifn_http_reject(s, id, &observation, req->started_ns, code, error);
         return;
@@ -1342,11 +1411,12 @@ static bool ifn_http_identity(const char *text, size_t capacity) {
 ifn_serving_status ifn_http_create(const ifn_http_config *c, ifn_http_server **out) {
     if (out)
         *out = NULL;
-    if (c && c->tools &&
-        (c->tools->struct_size < sizeof *c->tools || !c->tools->create || !c->tools->input ||
-         !c->tools->prepare || !c->tools->push || !c->tools->next || !c->tools->finish ||
-         !c->tools->message || !c->tools->calls || !c->tools->destroy || !c->tools_codec.encode ||
-         !c->tools_codec.decode))
+    if (!out || !c || c->struct_size != sizeof *c)
+        return IFN_SERVING_INVALID;
+    if (c->tools && (c->tools->struct_size < sizeof *c->tools || !c->tools->create ||
+                     !c->tools->input || !c->tools->prepare || !c->tools->push || !c->tools->next ||
+                     !c->tools->finish || !c->tools->message || !c->tools->calls ||
+                     !c->tools->destroy || !c->tools_codec.encode || !c->tools_codec.decode))
         return IFN_SERVING_INVALID;
     if (!out || !c || c->struct_size != sizeof *c || !c->network ||
         c->network->struct_size < sizeof *c->network || c->network->major != 1 ||

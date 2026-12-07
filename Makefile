@@ -717,6 +717,9 @@ lint: serving-boundary-check
 
 ifneq ($(IFN_WINDOWS),1)
 # Protocol and concrete network libraries are independent of the provider and each other.
+$(BUILD_DIR)/serve-tokenizer$(EXE): test/serve_tokenizer.c apps/serve/serve_tokenizer.c apps/serve/serve_tokenizer.h $(HOST_STATIC)
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serve_tokenizer.c apps/serve/serve_tokenizer.c $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+
 .PHONY: serving-http serving-http-check
 $(BUILD_DIR)/serving-http.o: $(SERVING_HTTP) $(SERVING_HTTP_HEADERS) $(SERVING_HEADERS) $(PUBLIC_HEADERS) vendor/yyjson/yyjson.h config/serving-dependencies.json $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude -Ivendor/yyjson,$<,$@)
@@ -735,7 +738,11 @@ $(BUILD_DIR)/libkeel.a: config/serving-dependencies.json $(BUILD_DIR)/config
 serving-http: $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a serving
 $(BUILD_DIR)/serving-http-host$(EXE): test/serving_http_host.c test/serving_provider.h test/serving_batch_provider.h test/tools_codec.h apps/serve/serve_log.c apps/serve/serve_log.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a
 	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serving_http_host.c apps/serve/serve_log.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
-serving-http-check: $(BUILD_DIR)/serving-http-host$(EXE)
+serving-http-check: $(BUILD_DIR)/serving-http-host$(EXE) $(BUILD_DIR)/serve-tokenizer$(EXE) $(BUILD_DIR)/chat-fixture.json
+	$(PYTHON) test/tokenizer_qualification.py
+	$(PYTHON) test/gateway_qualification.py
+	$(PYTHON) test/http_client.py
+	$(PYTHON) test/serve_tokenizer.py $(BUILD_DIR)/serve-tokenizer$(EXE) $(BUILD_DIR)/chat-fixture.json
 	$(PYTHON) test/serving_http.py $(BUILD_DIR)/serving-http-host$(EXE)
 	$(PYTHON) test/http_qualification.py $(BUILD_DIR)/serving-http-host$(EXE)
 	$(BUILD_DIR)/serving-http-fake$(EXE)
@@ -783,8 +790,8 @@ serving-log-check: $(BUILD_DIR)/serve-log-test$(EXE) $(BUILD_DIR)/serve-log-cont
 	$(BUILD_DIR)/serve-log-contention-test$(EXE)
 check: serving-log-check
 .PHONY: serving-native
-$(BUILD_DIR)/inkleberry-serve$(EXE): apps/serve/serve.c apps/serve/serve_options.c apps/serve/serve_options.h apps/serve/serve_log.c apps/serve/serve_log.h include/ifn_version.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC)
-	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,apps/serve/serve.c apps/serve/serve_options.c apps/serve/serve_log.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS) $(if $(filter Linux,$(shell uname -s)),-ldl,),$@)
+$(BUILD_DIR)/inkleberry-serve$(EXE): apps/serve/serve.c apps/serve/serve_options.c apps/serve/serve_options.h apps/serve/serve_log.c apps/serve/serve_log.h apps/serve/serve_tokenizer.c apps/serve/serve_tokenizer.h include/ifn_version.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC)
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,apps/serve/serve.c apps/serve/serve_options.c apps/serve/serve_log.c apps/serve/serve_tokenizer.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS) $(if $(filter Linux,$(shell uname -s)),-ldl,),$@)
 serving-native: $(BUILD_DIR)/inkleberry-serve$(EXE)
 check: serving-native
 endif
