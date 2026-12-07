@@ -54,7 +54,7 @@ No alternate build system or new dependencies are needed.
 | --- | --- |
 | Original mixed-cohort run | Source `6acfff2c70c1a2d53f134019ee7bd11b66d25362`; stopped early on observation drops. [Logger diagnosis](validation/observation-contention-2026-12-06.md). Remains failed. |
 | Logger-fix rerun | Qualifier `e372f82104a483e669d63be47ef7137bc1ac2758`, runtime main `904fe59d0ff48b5db8193875feac5ba5de0f5cba`; 28,878.26 s, 2,040 episodes, 7,146 admitted/retired, zero observation drops. Independent grading failed: 37/340 deliberate deadline injections became cancellation. Duration alone is not a pass. |
-| Corrected rerun | Runtime main `bbc84e8b659a8cee31d60fb33ff205cc5737a681` (PR #112); qualifier `4eb55bfff716bed7c874f14de6a8af52dd7f5199` (draft PR #106). Launched 7 December 2026 at 09:57 CET after a passing smoke run (48 terminal records, zero drops). **Pending**, not release acceptance. |
+| Corrected rerun | Runtime main `bbc84e8b659a8cee31d60fb33ff205cc5737a681` (PR #112); qualifier `4eb55bfff716bed7c874f14de6a8af52dd7f5199` (draft PR #106). **Passed (scoped):** 28,880.814 s, 2,040 episodes, 7,146 admitted/retired, 340 correctly classified deadlines and zero drops; [completed receipt](validation/cohort-endurance-2026-12-07.md). Controller recorded successful hsctl restoration at 18:06:49 CET. Final release acceptance remains separate. |
 
 [Transport cutoff ordering](deadline-timer-ordering.md) and its
 [executed receipt](validation/deadline-timer-ordering-2026-12-07.json) cover the
@@ -67,7 +67,10 @@ The corrected campaign's external controller evidence is under
 `/Users/mark/artalis.io/data/ifn-cohort-soak-deadlinefix-2026-12-07/`; remote raw
 artifacts are under `/data/scratch/ifn-cohort-soak-deadlinefix-20261207/` on core-1.
 These are operator artifact locations, not paths required by a deployment.
-Only a completed independent grade can change the pending status. Preserve source
+The completed campaign recorded a passing post-run independent raw-wire grade.
+An extra grading invocation during publication was blocked by an SSH banner
+timeout; the receipt distinguishes this from the recorded grade and restoration.
+Preserve source
 manifests, binary/model hashes, ordered history, lifecycle records and resource
 samples; publish a compact immutable receipt after grading.
 
@@ -100,7 +103,10 @@ and example changes do not replace the exact final archive/activation checks.
 
 ## Remaining release gates
 
-1. Final independently graded mixed-cohort endurance receipt and source-delta review.
+The corrected mixed-cohort endurance gate has a passing [receipt](validation/cohort-endurance-2026-12-07.md). Remaining:
+
+1. Select the final immutable candidate, reconcile its runtime delta and integrate
+   the reviewed qualification harness. No new endurance claim follows from unrelated source changes.
 2. Measured load/capacity envelope on a reserved RTX: like-for-like latency,
    overload rejection, output isolation and memory trends. No new GPU run is part
    of this documentation pass.

@@ -58,8 +58,10 @@ speculative experiments do not establish HTTP support for either.
 The first mixed-cohort campaign stopped early on observation drops. Its rerun
 completed eight hours with no drops but failed independent grading on 37 deadline
 classifications. Both failures remain recorded. The [timer fix](deadline-timer-ordering.md)
-passed CPU/socket, sanitizer and formal checks; a fresh corrected eight-hour run
-is **pending**. See the [campaign timeline](mini-release-checklist.md#endurance-and-revision-reconciliation).
+passed CPU/socket, sanitizer and formal checks. The corrected eight-hour run
+[passed](validation/cohort-endurance-2026-12-07.md): 7,146 admitted/retired, zero
+drops, all 340 deadline injections correctly classified, and successful hsctl
+restoration recorded. See the [campaign timeline](mini-release-checklist.md#endurance-and-revision-reconciliation).
 Final capacity, immutable-artifact and recovery acceptance also remain pending;
 the earlier singleton endurance pass is separate.
 Known task failures and cross-device numerical differences remain documented in

@@ -10,8 +10,9 @@ Current release: [v0.1.0](https://github.com/artalis-io/inkleberry/releases/tag/
 `main` additionally contains opt-in B=2 throughput serving and lane refill; these
 are the next Mini release candidate, not features of the v0.1.0 artifact.
 [Candidate status](docs/mini-release-checklist.md) · [Unreleased notes](docs/release-notes-mini.md).
-The corrected mixed-cohort endurance run is **pending** as of 7 December 2026;
-the historical singleton endurance pass does not qualify batching.
+The corrected [mixed-cohort endurance run](docs/validation/cohort-endurance-2026-12-07.md)
+**passed** on 7 December 2026: 8 h 1 min 21 s, 7,146 requests, zero dropped
+observations or misclassified deadlines. Final release-artifact acceptance remains open.
 
 Embed a versioned C provider in your application, or run the optional
 OpenAI-compatible HTTP/SSE server. Inkleberry owns checkpoint loading,
@@ -254,8 +255,10 @@ arithmetic. Native wider-cohort and speculative results are not HTTP support cla
 
 The first mixed-cohort endurance run stopped early on dropped observations. A
 logger-fix rerun completed eight hours with zero drops but failed independent
-grading on 37 deadline/cancellation cases. The transport timer fix is merged;
-a fresh corrected eight-hour campaign is **pending** as of 7 December 2026.
+grading on 37 deadline/cancellation cases. The corrected run
+[passed its scoped endurance gate](docs/validation/cohort-endurance-2026-12-07.md):
+7,146 admitted/retired, all 340 intentional deadline expiries correctly classified,
+and zero dropped observations. Both prior failures remain preserved.
 See the [campaign timeline](docs/mini-release-checklist.md#endurance-and-revision-reconciliation)
 and [timer regression evidence](docs/validation/deadline-timer-ordering-2026-12-07.json).
 Final candidate identity, installed-artifact checks and a measured capacity
