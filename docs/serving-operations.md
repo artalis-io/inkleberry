@@ -215,3 +215,9 @@ that credential or use an explicitly configured gateway-owned trust boundary;
 never disable authentication implicitly just because a gateway is detected.
 Counting is bounded by the HTTP input and canonical encoder limits, but CPU work
 is synchronous on the loop: body-size limits are not a worst-case latency promise.
+
+The currently deployed HS gateway omits `tool_choice` when forwarding its count
+request. Its count can therefore overestimate a generation using
+`tool_choice=none`; Inkleberry's direct count endpoint supports that option.
+The gateway must forward every template-affecting field for exact parity.
+No HS source or deployment is changed by this endpoint.

@@ -1620,7 +1620,8 @@
     "examples/http/README.md",
     "tools/qualify_gateway.py",
     "test/http_client.py",
-    "test/gateway_qualification.py"
+    "test/gateway_qualification.py",
+    "tools/qualify_tokenizer.py"
   ],
   "public_headers": [
     "include/ifn.h",
