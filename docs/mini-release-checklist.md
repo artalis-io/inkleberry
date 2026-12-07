@@ -2,7 +2,7 @@
 
 Reviewed 7 December 2026 against main merge
 `bbc84e8b659a8cee31d60fb33ff205cc5737a681`. This is release preparation, not
-release approval. `VERSION` is 0.2.0; publication/tagging awaits final candidate
+release approval. `VERSION` is 0.2.0; publication/tagging requires final candidate
 acceptance. No deployment is created by this checklist. [Evidence index](release-readiness.md) distinguishes
 recorded passes, failures and pending gates.
 
@@ -156,8 +156,10 @@ The allowlisted source archive was generated and its new operator guide checked.
 No inference, service activation, upgrade or rollback drill was executed by this
 documentation pass.
 
-Release decision remains **pending**: do not assign a version, publish an archive,
-change defaults or widen platform claims until the remaining gates above pass.
+Release decisions require the gates above. The published v0.2.0
+[qualification record](https://github.com/artalis-io/inkleberry/releases/download/v0.2.0/qualification.json)
+records their executed disposition and exact artifacts. Defaults/platform claims
+must not be widened from CPU checks or historical receipts.
 
 ## v0.2.0 preparation
 

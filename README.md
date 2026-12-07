@@ -6,13 +6,14 @@
 
 **A C11 inference runtime and HTTP serving stack for Inkling-2-Mini.**
 
-**v0.2.0 release candidate:** opt-in B=2 throughput serving, lane refill and
-bounded prompt admission. Final package/load/recovery acceptance is in progress.
-Latest published release: [v0.1.0](https://github.com/artalis-io/inkleberry/releases/tag/v0.1.0).
-[Candidate status](docs/mini-release-checklist.md) · [v0.2.0 draft notes](docs/release-notes-mini.md).
+Current release: [**v0.2.0**](https://github.com/artalis-io/inkleberry/releases/tag/v0.2.0).
+Opt-in B=2 throughput serving, lane refill and bounded prompt admission extend
+the default singleton path. Latency serving and autoregressive decoding remain
+the defaults; HTTP throughput uses an explicitly selected grouped numerical profile.
+[Release notes](docs/release-notes-mini.md) · [Qualification record](https://github.com/artalis-io/inkleberry/releases/download/v0.2.0/qualification.json) · [Release checklist](docs/mini-release-checklist.md).
 The corrected [mixed-cohort endurance run](docs/validation/cohort-endurance-2026-12-07.md)
 **passed** on 7 December 2026: 8 h 1 min 21 s, 7,146 requests, zero dropped
-observations or misclassified deadlines. Final release-artifact acceptance remains open.
+observations or misclassified deadlines. Exact released artifact identities and acceptance are recorded with the release.
 
 Embed a versioned C provider in your application, or run the optional
 OpenAI-compatible HTTP/SSE server. Inkleberry owns checkpoint loading,
@@ -261,8 +262,8 @@ grading on 37 deadline/cancellation cases. The corrected run
 and zero dropped observations. Both prior failures remain preserved.
 See the [campaign timeline](docs/mini-release-checklist.md#endurance-and-revision-reconciliation)
 and [timer regression evidence](docs/validation/deadline-timer-ordering-2026-12-07.json).
-Final candidate identity, installed-artifact checks and a measured capacity
-envelope remain release gates. See the [evidence matrix](docs/release-readiness.md).
+Released archive identity, installed-artifact checks and the measured load envelope
+are recorded in the release qualification asset. See the [evidence matrix](docs/release-readiness.md).
 
 ### Historical singleton persistent serving evidence
 
