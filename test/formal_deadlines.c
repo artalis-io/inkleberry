@@ -2,6 +2,7 @@
  * Real core/public provider, barrier-controlled loop/worker schedules.
  * No private mutation in schedules; private queue observation only in export. */
 #include "serving_provider.h"
+#include "../src/serving/transports/keel/deadline.h"
 #include "../src/serving/core.c"
 
 static unsigned ifn_deadline_reason(unsigned reason) {
@@ -155,6 +156,21 @@ static void ifn_deadline_arithmetic(void) {
     printf("]");
 }
 
+static void ifn_deadline_transport(void) {
+    const uint64_t times[] = {0,         1, 1000, UINT64_MAX - 22, UINT64_MAX - 21, UINT64_MAX - 1,
+                              UINT64_MAX};
+    const uint32_t waits[] = {0, 1, 20, INT32_MAX, UINT32_MAX};
+    printf(",\"transport\":[");
+    for (unsigned k = 0; k < 35; k++) {
+        uint64_t cutoff = 99;
+        bool ok = ifn_keel_deadline_after(times[k / 5], waits[k % 5], &cutoff);
+        printf("%s[%u,%llu,%u,%u,%llu]", k ? "," : "", k, (unsigned long long)times[k / 5],
+               waits[k % 5], ok, (unsigned long long)cutoff);
+    }
+    assert(!ifn_keel_deadline_after(1, 1, NULL));
+    printf("]");
+}
+
 int main(int argc, char **argv) {
     (void)argv;
     assert(argc == 1 || argc == 2);
@@ -162,6 +178,7 @@ int main(int argc, char **argv) {
     ifn_deadline_schedules();
     ifn_deadline_callback_races();
     ifn_deadline_arithmetic();
+    ifn_deadline_transport();
     puts("}");
     return 0;
 }

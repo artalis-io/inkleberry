@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include <serving/ifn_transport_keel.h>
+#include "deadline.h"
 #include <keel/keel.h>
 #include <stdalign.h>
 #include <stdbool.h>
@@ -188,17 +189,6 @@ static void ifn_keel_request(KlHttpRequest *req, KlHttpResponse *res, void *cont
     r->transport = t;
     r->response = res;
     r->generation = ++t->generation;
-    r->operation.on_cancel = ifn_keel_cancel;
-    r->operation.on_resume = ifn_keel_resume;
-    r->operation.user_data = r;
-    r->operation.deadline_ms = kl_monotonic_ms() + t->config.request_timeout_ms;
-    r->operation.on_deadline = ifn_keel_deadline;
-    if (kl_async_suspend(&t->server, kl_http_request_conn(req), &r->operation)) {
-        r->used = false;
-        r->response = NULL;
-        (void)kl_http_response_error(res, 503, "Cannot suspend");
-        return;
-    }
     ifn_transport_request request = {0};
     request.started_ns = t->config.now_ns(t->config.clock_context);
     if (req->body_reader) {
@@ -218,6 +208,25 @@ static void ifn_keel_request(KlHttpRequest *req, KlHttpResponse *res, void *cont
         bytes = 0;
         s = kl_http_request_header_len(req, "Authorization", &bytes);
         request.authorization = (ifn_infer_bytes){s, bytes};
+    }
+    /* The safety timer is sampled after the request timestamp, including the
+     * no-body path. It must not turn a serving deadline into generic disconnect. */
+    r->operation.on_cancel = ifn_keel_cancel;
+    r->operation.on_resume = ifn_keel_resume;
+    r->operation.user_data = r;
+    if (!ifn_keel_deadline_after(kl_monotonic_ms(), t->config.request_timeout_ms,
+                                 &r->operation.deadline_ms)) {
+        r->used = false;
+        r->response = NULL;
+        (void)kl_http_response_error(res, 503, "Cannot schedule request timeout");
+        return;
+    }
+    r->operation.on_deadline = ifn_keel_deadline;
+    if (kl_async_suspend(&t->server, kl_http_request_conn(req), &r->operation)) {
+        r->used = false;
+        r->response = NULL;
+        (void)kl_http_response_error(res, 503, "Cannot suspend");
+        return;
     }
     t->config.callbacks.request(t->config.callbacks.context, ifn_keel_id(r), &request);
 }

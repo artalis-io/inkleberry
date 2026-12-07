@@ -77,6 +77,40 @@ class Http(unittest.TestCase):
             time.sleep(.005)
         self.fail('Jobs did not retire: ' + repr(values))
 
+    def test_equal_deadline_timers_preserve_expiry_cause(self):
+        self.stop();self.start(IFN_HTTP_TEST_EQUAL_DEADLINES='1')
+        for attempt in range(100):
+            client=http.client.HTTPConnection('127.0.0.1',self.port,timeout=5)
+            try:
+                client.request('POST','/v1/chat/completions',json.dumps(chat('paced',stream=True)),
+                    {'Content-Type':'application/json','Authorization':'Bearer test-key'})
+                response=client.getresponse()
+                try:
+                    wire=response.read().decode()
+                except http.client.IncompleteRead as error:
+                    wire=error.partial.decode()
+                self.assertNotIn('[DONE]',wire)
+            except http.client.RemoteDisconnected:
+                pass  # The outer safety cutoff can close before error headers.
+            finally:
+                client.close()
+            limit=time.monotonic()+5
+            while True:
+                status,_,data=self.request(path='/metrics',headers={'Authorization':'Bearer test-key'})
+                self.assertEqual(status,200)
+                metrics={line.split()[0]:float(line.split()[1]) for line in data.decode().splitlines()
+                         if line and not line.startswith('#')}
+                if (metrics['ifn_serving_jobs_retired_total']==attempt+1 and
+                        metrics['ifn_http_retained_responses']==0):break
+                self.assertLess(time.monotonic(),limit,'Expired job did not retire')
+                time.sleep(.002)
+            self.assertEqual(metrics['ifn_serving_jobs_total{outcome="deadline"}'],attempt+1)
+            self.assertEqual(metrics['ifn_serving_jobs_total{outcome="cancelled"}'],0)
+        records=[r for r in self.stop()['observations'] if r['event']=='finished']
+        self.assertEqual(len(records),100)
+        self.assertTrue(all(r['native_reason']==2 and r['outcome']=='deadline' and
+                            r['cleanup_complete'] and not r['close_status'] for r in records))
+
     def test_completion_ids_are_namespaced_and_stable_in_every_response_form(self):
         identities=set()
         for namespace in ('A'*32, 'B'*32):
