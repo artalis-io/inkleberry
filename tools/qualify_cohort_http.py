@@ -44,7 +44,7 @@ def long_exchange(client, name, prompt, output, started=None):
     start=time.monotonic();connection=client.open(body)
     try:
         response=connection.getresponse();headers={k.lower():v for k,v in response.getheaders()}
-        if headers.get('x-inkleberry-execution-profile')!=PROFILE:raise ValueError('Long profile changed')
+        if headers.get('x-inkleberry-execution-profile')!=client.execution_profile:raise ValueError('Long profile changed')
         first=response.readline().decode() if started is not None else ''
         if started is not None:started.set()
         wire=first+response.read().decode();output.write_text(wire)
@@ -61,13 +61,14 @@ def tool_exchange(client, request, output):
     start=time.monotonic();connection=client.open(request)
     try:
         response=connection.getresponse();headers={k.lower():v for k,v in response.getheaders()}
-        if headers.get('x-inkleberry-execution-profile')!=PROFILE:raise ValueError('Tool profile changed')
+        if headers.get('x-inkleberry-execution-profile')!=client.execution_profile:raise ValueError('Tool profile changed')
         wire=response.read().decode();output.write_text(wire);response_identity(wire,True)
         message,finish,usage=decode_response(response.status,headers,wire,True)
         return message,finish,usage,time.monotonic()-start
     finally:connection.close()
 
 def campaign(a):
+    execution_profile='grouped-mma-mtp1-v1' if a.profile=='mtp1' else PROFILE
     source=verify(ROOT,a.source_revision,a.source_manifest)
     identities=artifact_identities(a)
     report_long=[]
@@ -86,7 +87,7 @@ def campaign(a):
     process=None;drain=None;report=dict(passed=False,server_loads=1,pairs=[],cancellations=[],samples=[],early_completions=[])
     for path in (Path(command[0]),a.output/'bundle/lib/libinkleberry_backend.so.1'):
         identities[str(path)]=digest(path)
-    manifest=dict(source=source,artifacts=identities,gpu=a.gpu,policy='throughput',profile=PROFILE,
+    manifest=dict(source=source,artifacts=identities,gpu=a.gpu,policy='throughput',profile=execution_profile,
                   refill=a.refill,prefill_slices=a.prefill_slices,soak=a.soak,seconds=a.seconds,seed=a.seed,cohort_wait_ms=10,context_tokens=32768,repetitions=a.repetitions,warmup_repetitions=1,long_output=a.long_output,long_cases=a.long_cases,tools=a.tools)
     (a.output/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     try:
@@ -99,7 +100,7 @@ def campaign(a):
             def discard():
                 for _ in process.stdout:pass
             drain=threading.Thread(target=discard);drain.start()
-            client=Client(port,key,history,execution_profile=PROFILE)
+            client=Client(port,key,history,execution_profile=execution_profile)
             if client.snapshot()['ifn_serving_prefill_slices_enabled'] != int(a.prefill_slices):
                 raise ValueError('Requested prefill mode not active')
             baseline={name:client.probe(name)[0] for name in ('ALPHA','BETA')}
@@ -246,7 +247,7 @@ def campaign(a):
                     with concurrent.futures.ThreadPoolExecutor(1) as pool:
                         peer=pool.submit(client.probe,'BETA',True)
                         response=connection.getresponse()
-                        if response.status!=200 or response.getheader('X-Inkleberry-Execution-Profile')!=PROFILE:
+                        if response.status!=200 or response.getheader('X-Inkleberry-Execution-Profile')!=execution_profile:
                             raise ValueError('Cancellation request was not activated')
                         while True:
                             line=response.readline()
@@ -316,7 +317,10 @@ def main():
     p.add_argument('--tools',action='store_true')
     p.add_argument('--long-output',action='store_true')
     p.add_argument('--long-cases',nargs=2,choices=['json','copy','extraction'],default=['json','copy'])
-    p.add_argument('--child',action='store_true',help=argparse.SUPPRESS);a=p.parse_args();a.profile='ar'
+    p.add_argument('--profile',choices=['ar','mtp1'],default='ar')
+    p.add_argument('--child',action='store_true',help=argparse.SUPPRESS);a=p.parse_args()
+    if a.profile=='mtp1' and (a.soak or a.refill or a.prefill_slices or a.prefill_fairness):
+        p.error('MTP1 qualification requires fixed cohorts without refill/sliced prefill')
     if not 0<=a.seconds<=72000 or not 0<=a.seed<=0xffffffff:p.error('Invalid duration/seed')
     if a.seconds and not a.soak:p.error('Duration requires --soak')
     if a.soak:

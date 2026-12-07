@@ -177,7 +177,9 @@ static void *ifn_serve_worker(void *context) {
         h->defaults.extensions = (ifn_infer_array){&h->extension, 1, sizeof h->extension, 0};
     }
     if (h->options->throughput) {
-        sc.execution_profile = ifn_serve_bytes(IFN_INFER_BATCH_PROFILE_MMA_V1);
+        sc.execution_profile =
+            ifn_serve_bytes(!strcmp(h->profile, "mtp1") ? IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1
+                                                        : IFN_INFER_BATCH_PROFILE_MMA_V1);
         IFN_INFER_INIT(h->batch_profile);
         h->batch_profile.execution_profile = sc.execution_profile;
         IFN_INFER_INIT(h->extension);
@@ -317,7 +319,7 @@ int main(int argc, char **argv) {
         options.provider = argv[2];
         options.profile = argc > 4 ? argv[4] : "ar";
         if (strcmp(options.profile, "ar") && strcmp(options.profile, "fixed") &&
-            strcmp(options.profile, "adaptive"))
+            strcmp(options.profile, "adaptive") && strcmp(options.profile, "mtp1"))
             return 2;
         if (ifn_serve_options_hashes(options.profile))
             return 2;
@@ -408,6 +410,10 @@ int main(int argc, char **argv) {
     config.serving.refill = options.refill;
     config.serving.prefill_slices = options.prefill_slices;
     config.serving.policy = options.throughput ? IFN_SERVING_THROUGHPUT : IFN_SERVING_LATENCY;
+    if (options.throughput)
+        snprintf(config.serving.execution_profile, sizeof config.serving.execution_profile, "%s",
+                 !strcmp(options.profile, "mtp1") ? IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1
+                                                  : IFN_INFER_BATCH_PROFILE_MMA_V1);
     config.serving.cohort_wait_ns =
         options.throughput ? (uint64_t)options.cohort_wait_ms * 1000000 : 0;
     config.serving.ring_slots = 64;

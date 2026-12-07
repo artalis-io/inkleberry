@@ -10442,7 +10442,7 @@ uint32_t ifn_infer_batch_profile_kind(const ifn_infer_session *s) {
 bool ifn_infer_batch_compatible(const ifn_infer_session *s) {
     uint32_t kind = ifn_infer_batch_profile_kind(s);
     return s->state == IFN_HANDLE_READY && s->model->weights_config.mode == 2 && kind &&
-           (s->model->weights_config.with_mtp == (kind == IFN_BATCH_PROFILE_MMA_MTP1_V1)) &&
+           ((s->model->weights_config.with_mtp != 0) == (kind == IFN_BATCH_PROFILE_MMA_MTP1_V1)) &&
            !s->config.use_graphs && s->config.kv_format == IFN_KV_FP8 && !s->cache_scope_bytes;
 }
 

@@ -149,8 +149,11 @@ int ifn_serve_options_policy(ifn_serve_options *o) {
         return ifn_serve_option_error("prefill slices require refill");
     if (o->refill && !o->throughput)
         return ifn_serve_option_error("refill requires throughput policy");
-    if (o->throughput && (strcmp(o->profile, "ar") || o->prefix_cache))
-        return ifn_serve_option_error("throughput requires ar profile and disabled prefix cache");
+    if (o->throughput &&
+        ((strcmp(o->profile, "ar") && strcmp(o->profile, "mtp1")) || o->prefix_cache))
+        return ifn_serve_option_error("throughput requires ar or mtp1 and disabled prefix cache");
+    if (!strcmp(o->profile, "mtp1") && (!o->throughput || o->refill || o->prefill_slices))
+        return ifn_serve_option_error("mtp1 requires fixed throughput without refill or slices");
     return 0;
 }
 
@@ -201,7 +204,8 @@ int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
     const char *profile = getenv("INKLEBERRY_SERVE_PROFILE");
     if (profile)
         o->profile = profile;
-    if (strcmp(o->profile, "ar") && strcmp(o->profile, "fixed") && strcmp(o->profile, "adaptive"))
+    if (strcmp(o->profile, "ar") && strcmp(o->profile, "fixed") && strcmp(o->profile, "adaptive") &&
+        strcmp(o->profile, "mtp1"))
         return ifn_serve_option_error("INKLEBERRY_SERVE_PROFILE");
     if (ifn_serve_options_policy(o))
         return -1;

@@ -135,3 +135,25 @@ Shutdown drains or cancels pending requests before releasing the shared owner.
 including a cancellation observation. These are operation counts, not prompt-token
 counts or per-user labels. The existing synchronous refill mode remains available
 for controlled comparison. No kernels, provider arithmetic or Keel changes.
+
+## Explicit MTP1 serving
+
+Set `INKLEBERRY_SERVE_POLICY=throughput` and
+`INKLEBERRY_SERVE_PROFILE=mtp1` to select `grouped-mma-mtp1-v1` with verified
+`nvfp4-mtp` weights and exactly one learned proposal per lane. Supply
+`INKLEBERRY_MTP_SHA256` as well as target/tokenizer hashes. Keep
+`INKLEBERRY_SERVE_REFILL=0`, `INKLEBERRY_SERVE_PREFILL_SLICES=0` and
+`INKLEBERRY_SERVE_PREFIX_CACHE=0`; unsupported combinations fail configuration.
+The existing `ar` throughput and latency defaults remain unchanged.
+
+The lifecycle accepts a copied, bounded opaque execution-profile identity and
+checks it against provider capabilities before binding. HTTP reports that same
+identity in its response header. Only the composition root maps `mtp1` to model
+weights and the explicit provider selector; generic scheduling and transport do
+not interpret MTP, quantization or draft acceptance. One/two active members use
+the same numerical profile. ID5 retirement, independent cancellation, deadlines
+and bounded output rings are reused. Dynamic MTP admission/prefill is not enabled.
+
+Native executor evidence is recorded in
+[the MTP1 qualification report](validation/mtp-executor-2026-12-08.md).
+Integrated provider/HTTP qualification is a separate promotion requirement.

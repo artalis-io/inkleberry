@@ -6,6 +6,7 @@ static void ifn_serving_batch_start(ifn_serving_test *t, uint64_t wait) {
     ifn_serving_batch_setup();
     ifn_serving_config c = ifn_serving_test_config(t);
     c.policy = IFN_SERVING_THROUGHPUT;
+    strcpy(c.execution_profile, IFN_INFER_BATCH_PROFILE_MMA_V1);
     c.cohort_wait_ns = wait;
     assert(ifn_serving_create(&c, &t->server) == IFN_SERVING_OK);
     assert(ifn_serving_worker_bind(t->server, &ifn_serving_batch_provider, &t->model,
@@ -19,6 +20,43 @@ static ifn_serving_id ifn_serving_batch_submit(ifn_serving_test *t, const char *
     ifn_serving_id id;
     assert(ifn_serving_submit(t->server, &e, &id) == IFN_SERVING_OK);
     return id;
+}
+
+static void ifn_serving_batch_opaque_profile(void) {
+    ifn_serving_test t;
+    ifn_serving_test_init(&t);
+    ifn_serving_batch_setup();
+    ifn_serving_config c = ifn_serving_test_config(&t);
+    c.policy = IFN_SERVING_THROUGHPUT;
+    /* The lifecycle treats this as an opaque identity, not a model enum. */
+    const char profile[] = "another-provider-profile-v3";
+    strcpy(c.execution_profile, profile);
+    assert(ifn_serving_create(&c, &t.server) == IFN_SERVING_OK);
+    assert(ifn_serving_worker_bind(t.server, &ifn_serving_batch_provider, &t.model, &t.session) ==
+           IFN_SERVING_PROVIDER_ERROR);
+    ifn_serving_batch_profile.execution_profile = (ifn_infer_bytes){profile, sizeof profile - 1};
+    assert(ifn_serving_worker_bind(t.server, &ifn_serving_batch_provider, &t.model, &t.session) ==
+           IFN_SERVING_OK);
+    /* Mutating caller config cannot alter the accepted profile identity. */
+    memset(c.execution_profile, 'x', sizeof c.execution_profile);
+    ifn_serving_id id = ifn_serving_batch_submit(&t, "opaque");
+    ifn_serving_test_dispatch(&t, id);
+    ifn_serving_test_step(&t);
+    assert(!ifn_serving_test_get(&t, id).reason);
+    assert(ifn_serving_retire(t.server, id) == IFN_SERVING_OK);
+    ifn_serving_test_end(&t);
+    for (unsigned mode = 0; mode < 4; mode++) {
+        c = ifn_serving_test_config(&t);
+        c.policy = mode == 3 ? IFN_SERVING_LATENCY : IFN_SERVING_THROUGHPUT;
+        if (mode == 1)
+            memset(c.execution_profile, 'x', sizeof c.execution_profile);
+        if (mode == 2)
+            strcpy(c.execution_profile, "unsafe\r\nprofile");
+        if (mode == 3)
+            strcpy(c.execution_profile, profile);
+        ifn_serving *invalid = NULL;
+        assert(ifn_serving_create(&c, &invalid) == IFN_SERVING_INVALID && !invalid);
+    }
 }
 
 static void ifn_serving_batch_basic(void) {
@@ -238,6 +276,7 @@ static void ifn_serving_batch_negotiation(void) {
         ifn_serving_batch_setup();
         ifn_serving_config c = ifn_serving_test_config(&t);
         c.policy = IFN_SERVING_THROUGHPUT;
+        strcpy(c.execution_profile, IFN_INFER_BATCH_PROFILE_MMA_V1);
         assert(ifn_serving_create(&c, &t.server) == IFN_SERVING_OK);
         ifn_infer_batch_lifecycle_api_v1 bad = ifn_serving_batch_lifecycle;
         if (mode == 1)
@@ -333,6 +372,7 @@ int main(void) {
     ifn_serving_batch_early_reuse(1, true);
     ifn_serving_batch_detached_cleanup();
     ifn_serving_batch_deadline();
+    ifn_serving_batch_opaque_profile();
     ifn_serving_batch_basic();
     ifn_serving_batch_cancel(IFN_TEST_CREATE);
     ifn_serving_batch_cancel(IFN_TEST_RUN);

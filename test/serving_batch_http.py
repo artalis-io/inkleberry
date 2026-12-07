@@ -32,6 +32,17 @@ class BatchHttp(unittest.TestCase):
         m=self.idle_metrics(2)
         self.assertEqual(m['ifn_serving_generated_tokens_total'],6)
         self.assertEqual(m['ifn_serving_throughput_enabled'],1)
+    def test_opaque_profile_header_and_independent_streams(self):
+        self.stop()
+        selected='another-backend-profile-v3'
+        self.start(IFN_HTTP_TEST_BATCH='1',IFN_HTTP_TEST_EXECUTION_PROFILE=selected)
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            replies=list(pool.map(lambda stream:self.request(chat('ALPHA',stream=stream)),[True,False]))
+        for status,headers,body in replies:
+            self.assertEqual(status,200,body)
+            self.assertEqual(headers['X-Inkleberry-Execution-Profile'],selected)
+        self.idle_metrics(2)
+
     def test_short_response_retires_while_peer_runs_and_reuses_slot(self):
         for stream in (False,True):
             with self.subTest(stream=stream), concurrent.futures.ThreadPoolExecutor(3) as pool:

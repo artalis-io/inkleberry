@@ -79,6 +79,18 @@ class Service(unittest.TestCase):
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertEqual(tuple(map(int,result.stdout.split()[-3:])),expected)
 
+    def test_mtp1_is_explicit_fixed_throughput(self):
+        config=dict(INKLEBERRY_SERVE_PROFILE='mtp1',INKLEBERRY_MTP_SHA256='2'*64,
+                    INKLEBERRY_SERVE_POLICY='throughput')
+        self.assertEqual(self.check(**config).returncode,0)
+        for extra in (dict(INKLEBERRY_SERVE_POLICY='latency'),
+                      dict(INKLEBERRY_SERVE_REFILL='1'),
+                      dict(INKLEBERRY_SERVE_PREFILL_SLICES='1'),
+                      dict(INKLEBERRY_MTP_SHA256=''),
+                      dict(INKLEBERRY_SERVE_PREFIX_CACHE='1')):
+            with self.subTest(extra=extra):
+                self.assertNotEqual(self.check(**dict(config,**extra)).returncode,0)
+
     def test_throughput_policy_is_explicit_and_compatible(self):
         self.assertEqual(self.check(INKLEBERRY_SERVE_POLICY='throughput').returncode,0)
         self.assertEqual(self.check(INKLEBERRY_SERVE_POLICY='latency').returncode,0)
