@@ -21,7 +21,7 @@ change kernel mathematics, model policy or public ownership contracts.
 | `src/serving/tools/` | Inkling-specific tool templating/projection adapter | Not the repository's developer `tools/`; no network or scheduling ownership. |
 | `src/serving/transports/keel/` | Concrete network implementation | Keel concepts stop at this adapter. |
 | `cli/` | Thin host/native command-line clients | No second inference implementation. |
-| `examples/` | Embedding and inspection examples | Thin public-library consumers. |
+| `examples/` | Embedding, inspection and HTTP/SSE examples | Thin public-library or public-HTTP consumers. |
 | `apps/serve/` | Production serving composition root, options and log sink | Owns application threads/configuration/supervision glue; not part of the inference library. |
 | `deploy/` | Opt-in unit, configuration and activation/rollback helper | No drivers, host provisioning, model files or credentials. |
 | `config/` | Canonical sources, dependency provenance, namespace and package inventories | `sources.mk` defines membership; `package.json` defines archive inputs. |

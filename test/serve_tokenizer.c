@@ -79,6 +79,7 @@ int main(int argc, char **argv) {
     ifn_tokenizer_scratch_destroy(scratch);
     ifn_tokenizer_close(tokenizer);
     ifn_serve_tokenizer_close(counter);
-    puts("serve tokenizer: canonical parity, private scratch concurrency and checksum refusal passed");
+    puts("serve tokenizer: canonical parity, private scratch concurrency and checksum refusal "
+         "passed");
     return 0;
 }

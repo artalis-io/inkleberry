@@ -53,3 +53,21 @@ python3 tools/qualify_gateway.py --gateway-source /external/hs-gateway.py \
 Run against the CPU fixture for protocol compatibility and the installed native
 server for model qualification; the receipt's count match alone does not establish
 generation parity or authorization compatibility. See the [integration design](../docs/design/client-gateway-integration.md).
+
+`qualify_tokenizer.py` checks exact count versus real generation usage on an
+explicitly started loopback backend. Its synthetic cases cover named/multi-role
+Unicode text, literal marker text, tool declarations, disabled tools and matched
+tool-result history. It also checks untruncated over-context counts, authenticated
+access, and counts while an SSE generation is running against an undisturbed
+deterministic baseline. It saves fresh receipts and never starts/stops a server.
+
+```sh
+python3 tools/qualify_tokenizer.py --base-url http://127.0.0.1:18080 \
+  --key-file /private/qualification-key --source-revision "$RUNTIME_REVISION" \
+  --output /external/new-native-count-parity.json
+```
+
+The operator supplies the runtime revision; join this receipt to the binary/model
+artifact hashes and server launch manifest. CPU grader tests are separate from
+real native qualification. Use packaged serving with `INKLEBERRY_SERVE_TOOLS=1`
+for the tool cases; positional mode does not consume that service setting.
