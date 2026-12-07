@@ -800,6 +800,11 @@ formal-provider-prefill-check:
 formal-serving-prefill-check:
 	$(PYTHON) tools/formal/retirement.py --serving-prefill --output $(if $(IFN_FORMAL_OUTPUT),$(IFN_FORMAL_OUTPUT),$(BUILD_DIR)/formal-serving-prefill)
 
+.PHONY: cohort-soak-check
+cohort-soak-check:
+	$(PYTHON) test/cohort_soak.py
+check: cohort-soak-check
+
 # Diagnostics queue is a separate protocol from the serving output ring.
 ifneq ($(IFN_WINDOWS),1)
 $(BUILD_DIR)/formal-logger$(EXE): test/formal_logger.c apps/serve/serve_log.c apps/serve/serve_log.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-serving.a
