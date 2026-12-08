@@ -3,8 +3,8 @@
   "provider": "cpu-public-ABI-double",
   "packaged": true,
   "gateway_sha256": "a2483c2e7788173f6bd8d3561ee0efc8c9377eddd4fd504b530b9eeb69f2f892",
-  "source_revision": "2d045be75db976396e50d2e5dadabf97b338a697",
-  "manifest_sha256": "5e7918683aa644d67646255c96fae47664a047f54edc5786eeca6b440ee62279",
+  "source_revision": "4f08b7c18a417e2011f7995348c509e76dc44dd5",
+  "manifest_sha256": "50cec5bb962242a4bc1a484e4060e9e9d654405a9028b2cf2502808402d90bea",
   "server_sha256": "e0cbcd205818a758221be0c56dafa98bc2170014956709a751069531a31a2284",
   "provider_sha256": "849ab871420e18a5b6302286ac43c78f9649523e9651cefc91b556b01e15d5eb",
   "checks": [
@@ -56,7 +56,7 @@
   },
   "validated_configuration": {
     "status": "valid",
-    "port": 59801,
+    "port": 57663,
     "profile": "ar",
     "context_tokens": 8192,
     "mode": "gateway-managed",
@@ -77,7 +77,7 @@
     "ifn_serving_jobs_admitted_total": 5.0,
     "ifn_serving_jobs_retired_total": 5.0,
     "ifn_serving_input_tokens_total": 60.0,
-    "ifn_serving_generated_tokens_total": 15.0,
+    "ifn_serving_generated_tokens_total": 14.0,
     "ifn_serving_prefix_reused_tokens_total": 0.0,
     "ifn_serving_prefix_reuse_requests_total": 0.0,
     "ifn_serving_decode_tokens_total": 0.0,
@@ -116,7 +116,7 @@
     "ifn_serving_queue_wait_seconds_bucket{le=\"30\"}": 5.0,
     "ifn_serving_queue_wait_seconds_bucket{le=\"120\"}": 5.0,
     "ifn_serving_queue_wait_seconds_bucket{le=\"+Inf\"}": 5.0,
-    "ifn_serving_queue_wait_seconds_sum": 7.237e-05,
+    "ifn_serving_queue_wait_seconds_sum": 0.000120332,
     "ifn_serving_queue_wait_seconds_count": 5.0,
     "ifn_serving_first_output_seconds_bucket{le=\"0.001\"}": 5.0,
     "ifn_serving_first_output_seconds_bucket{le=\"0.01\"}": 5.0,
@@ -126,7 +126,7 @@
     "ifn_serving_first_output_seconds_bucket{le=\"30\"}": 5.0,
     "ifn_serving_first_output_seconds_bucket{le=\"120\"}": 5.0,
     "ifn_serving_first_output_seconds_bucket{le=\"+Inf\"}": 5.0,
-    "ifn_serving_first_output_seconds_sum": 9.7398e-05,
+    "ifn_serving_first_output_seconds_sum": 0.000163968,
     "ifn_serving_first_output_seconds_count": 5.0,
     "ifn_serving_run_seconds_bucket{le=\"0.001\"}": 4.0,
     "ifn_serving_run_seconds_bucket{le=\"0.01\"}": 4.0,
@@ -136,7 +136,7 @@
     "ifn_serving_run_seconds_bucket{le=\"30\"}": 5.0,
     "ifn_serving_run_seconds_bucket{le=\"120\"}": 5.0,
     "ifn_serving_run_seconds_bucket{le=\"+Inf\"}": 5.0,
-    "ifn_serving_run_seconds_sum": 0.030227678,
+    "ifn_serving_run_seconds_sum": 0.020169911,
     "ifn_serving_run_seconds_count": 5.0
   },
   "final_backend_metrics": {
@@ -193,7 +193,7 @@
     "ifn_serving_queue_wait_seconds_bucket{le=\"30\"}": 1.0,
     "ifn_serving_queue_wait_seconds_bucket{le=\"120\"}": 1.0,
     "ifn_serving_queue_wait_seconds_bucket{le=\"+Inf\"}": 1.0,
-    "ifn_serving_queue_wait_seconds_sum": 2.9966e-05,
+    "ifn_serving_queue_wait_seconds_sum": 3.0657e-05,
     "ifn_serving_queue_wait_seconds_count": 1.0,
     "ifn_serving_first_output_seconds_bucket{le=\"0.001\"}": 1.0,
     "ifn_serving_first_output_seconds_bucket{le=\"0.01\"}": 1.0,
@@ -203,7 +203,7 @@
     "ifn_serving_first_output_seconds_bucket{le=\"30\"}": 1.0,
     "ifn_serving_first_output_seconds_bucket{le=\"120\"}": 1.0,
     "ifn_serving_first_output_seconds_bucket{le=\"+Inf\"}": 1.0,
-    "ifn_serving_first_output_seconds_sum": 7.1229e-05,
+    "ifn_serving_first_output_seconds_sum": 5.3441e-05,
     "ifn_serving_first_output_seconds_count": 1.0,
     "ifn_serving_run_seconds_bucket{le=\"0.001\"}": 1.0,
     "ifn_serving_run_seconds_bucket{le=\"0.01\"}": 1.0,
@@ -213,7 +213,7 @@
     "ifn_serving_run_seconds_bucket{le=\"30\"}": 1.0,
     "ifn_serving_run_seconds_bucket{le=\"120\"}": 1.0,
     "ifn_serving_run_seconds_bucket{le=\"+Inf\"}": 1.0,
-    "ifn_serving_run_seconds_sum": 1.4041e-05,
+    "ifn_serving_run_seconds_sum": 8.743e-06,
     "ifn_serving_run_seconds_count": 1.0
   },
   "clean_shutdown": true,
@@ -249,7 +249,8 @@
     "lint": "passed",
     "native_model": "skipped: existing GPUs reserved by production; no pause authorized",
     "hosted_ci": "see PR #121; running/queued when evidence recorded",
-    "macos_reference_free_and_release_check": "passed: extracted source, C/C++ embedding and runtime archives"
+    "macos_reference_free_and_release_check": "passed: extracted source, C/C++ embedding and runtime archives",
+    "formal_source_mapping": "all mapped file hashes consistent after reviewed serving-cohort hash correction"
   },
   "production_observation": {
     "vllm_active": "active/running",
@@ -293,6 +294,10 @@
     {
       "number": 7,
       "result": "15 checks passed; gateway reset warning explicitly retained"
+    },
+    {
+      "number": 8,
+      "result": "15 checks passed; refused calls leave backend HTTP and admission counters unchanged"
     }
   ]
 }

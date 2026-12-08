@@ -7,8 +7,9 @@ contains exact hashes, checks, audit counts, metrics and attempt dispositions.
 
 ## Exact scope and identity
 
-- Inkleberry qualification source: `2d045be75db976396e50d2e5dadabf97b338a697`.
-  Later changes in this PR only publish the evidence and documentation.
+- Inkleberry qualification source: `4f08b7c18a417e2011f7995348c509e76dc44dd5`.
+  Later changes only publish evidence/documentation and update the reviewed
+  serving-cohort source hash; no executable behavior changes.
 - Actual deployed HS gateway source: `5146409cb61bec47517bd8cf797429f1b4ede843`;
   SHA256 `a2483c2e7788173f6bd8d3561ee0efc8c9377eddd4fd504b530b9eeb69f2f892`.
   The source bytes match that Git revision. No HS source patch was applied.
@@ -28,7 +29,7 @@ contains exact hashes, checks, audit counts, metrics and attempt dispositions.
 | Anonymous gateway-managed requests | Pass | Extracted package + actual HS daemon |
 | Unsafe binds fail startup before provider loading | Pass | Linux packaged composition tests |
 | Actual listener is `127.0.0.1`, not wildcard | Pass | Linux socket table + extracted package |
-| HS invalid/missing keys and unauthorized alias | Pass; no backend admission | Actual HS daemon |
+| HS invalid/missing keys and unauthorized alias | Pass; no backend HTTP call or admission | Actual HS daemon |
 | HS output budget and canonical `/tokenize` prompt limit | Pass, exact refusal codes | Actual HS + extracted backend |
 | `/tokenize` remains private, not gateway passthrough | Pass | Actual HS daemon |
 | Client Authorization is stripped | Pass; backend rejects forwarded keys | Both packaged modes + HS |
@@ -54,8 +55,8 @@ the owned backend was stopped.
 
 The checked-in [operator guide](../gateway-managed-serving.md) provides the exact
 build and qualification command. This run additionally used
-`--source-manifest ../source-manifest-7.json` to verify the controller-attested
-source archive and `--output /data/scratch/ifn-gateway-managed-20261208/attempt-7`.
+`--source-manifest ../source-manifest-8.json` to verify the controller-attested
+source archive and `--output /data/scratch/ifn-gateway-managed-20261208/attempt-8`.
 The reviewed external gateway was `/opt/herding-sparks/bin/hs-gateway`.
 
 The packaged command was `bin/inkleberry-serve --serve`; configuration validation
@@ -77,6 +78,10 @@ Raw logs, source manifests and all failed attempts remain under
 credentials were copied. Early attempts caught a short revision argument,
 invalid capacity-fixture schema and a mixed JSON/stderr receipt-parser assumption;
 the receipt enumerates them rather than counting them as passing runs.
+
+CI initially caught a stale serving-cohort source-map hash. It was reviewed and
+updated without changing any model or lifecycle transition; all formal source-map
+file hashes were then checked for consistency.
 
 ## Outstanding review points
 
