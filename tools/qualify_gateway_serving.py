@@ -89,8 +89,13 @@ def qualify(a):
         raise ValueError('Gateway source differs from explicitly reviewed pin')
     manifest = json.loads((a.bundle/'MANIFEST.json').read_text())
     for name, checksum in manifest['files'].items():
+        if Path(name).is_absolute() or '..' in Path(name).parts:
+            raise ValueError('Unsafe bundle manifest path')
         if digest(a.bundle/name) != checksum:
             raise ValueError('Extracted bundle checksum mismatch')
+    identity=json.loads((a.bundle/'SERVING.json').read_text())
+    if identity['source_revision'] != a.source_revision:
+        raise ValueError('Bundle source revision differs from qualification pin')
     server = a.bundle/'bin/inkleberry-serve'
     if not a.cpu_double:
         raise ValueError('This initial schedule uses a paced CPU double; native qualification is separate')
@@ -200,6 +205,16 @@ def qualify(a):
                 status, raw = read(bp,path='/metrics')
                 if status != 200:raise ValueError('Backend metrics unavailable')
                 return metrics(raw.decode())
+            def idle():
+                deadline=time.monotonic()+10
+                while True:
+                    m=snapshot()
+                    if (not m['ifn_serving_retained_jobs'] and not m['ifn_serving_active_jobs'] and
+                            not m['ifn_serving_queued_jobs'] and
+                            m['ifn_serving_jobs_admitted_total']==m['ifn_serving_jobs_retired_total']):
+                        return m
+                    if time.monotonic()>deadline:raise ValueError('Backend did not reach retirement checkpoint')
+                    time.sleep(.01)
             def rejected(doc, status, token=key, path='/v1/chat/completions'):
                 before = snapshot()['ifn_serving_jobs_admitted_total']
                 got, raw = read(gp,doc,token,path)
@@ -253,12 +268,13 @@ def qualify(a):
                 time.sleep(.01)
             report['checks'] += ['HS-concurrency-quota','observed-stream-disconnect-cancellation','safe-retirement']
             if read(gp,body,key)[0] != 200:raise ValueError('Post-cancellation recovery failed')
+            report['before_restart_metrics']=idle()
             stop(backend);backend=None
             if read(gp,body,key)[0] != 503:raise ValueError('Stopped backend was not unavailable')
             backend=launch()
             if read(gp,body,key)[0] != 200:raise ValueError('Backend restart recovery failed')
             report['checks'].append('backend-restart-recovery')
-            report['final_backend_metrics']=snapshot()
+            report['final_backend_metrics']=idle()
             report['passed']=True
         finally:
             cleanup_errors=[]
