@@ -119,7 +119,9 @@ static int ifn_batch_public_refill(const ifn_infer_api_v1 *api,
     return remaining ? 44 : 0;
 }
 
-int main(int argc, char **argv) {
+static int ifn_batch_public_run(int argc, char **argv, unsigned speculative) {
+    const char *selected =
+        speculative ? IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1 : IFN_INFER_BATCH_PROFILE_MMA_V1;
     if (argc != 2)
         return 2;
     const void *raw = NULL;
@@ -159,6 +161,7 @@ int main(int argc, char **argv) {
     IFN_INFER_INIT(mc);
     if (api->defaults(IFN_DEFAULT_MODEL, &mc, NULL))
         return 6;
+    mc.weight_profile = ifn_batch_public_text(speculative ? "nvfp4-mtp" : "nvfp4-ar");
     ifn_infer_model *model = NULL;
     if (api->model_create(&mc, &model, NULL))
         return 7;
@@ -172,7 +175,7 @@ int main(int argc, char **argv) {
     IFN_INFER_INIT(sc);
     if (api->defaults(IFN_DEFAULT_SESSION, &sc, NULL))
         return 9;
-    sc.execution_profile = ifn_batch_public_text(IFN_INFER_BATCH_PROFILE_MMA_V1);
+    sc.execution_profile = ifn_batch_public_text(selected);
     ifn_infer_session *session = NULL;
     if (api->session_create(model, &sc, &session, NULL) || api->session_prepare(session, NULL))
         return 10;
@@ -181,7 +184,7 @@ int main(int argc, char **argv) {
     if (batch->capabilities(session, &caps, NULL) || caps.physical_width != 2 ||
         caps.max_active_runs != 1)
         return 11;
-    for (unsigned mode = 0; mode < 4; mode++) {
+    for (unsigned mode = 0; mode < (speculative ? 2u : 4u); mode++) {
         ifn_infer_request *requests[3] = {NULL, NULL, NULL};
         ifn_batch_public_observer observers[3] = {{0, 2}, {0, 0}, {0, 0}};
         ifn_infer_batch_member_v1 members[3];
@@ -194,7 +197,7 @@ int main(int argc, char **argv) {
             c.output_kind = IFN_OUTPUT_RAW_TOKENS;
             ifn_infer_batch_request_v1 profile;
             IFN_INFER_INIT(profile);
-            profile.execution_profile = ifn_batch_public_text(IFN_INFER_BATCH_PROFILE_MMA_V1);
+            profile.execution_profile = ifn_batch_public_text(selected);
             ifn_infer_extension_v1 ext;
             IFN_INFER_INIT(ext);
             ext.id = IFN_INFER_EXT_BATCH_REQUEST;
@@ -298,4 +301,9 @@ int main(int argc, char **argv) {
     puts("installed batch consumer: ABI layout, discovery, retained members, independent "
          "cancellation and cleanup passed");
     return 0;
+}
+
+int main(int argc, char **argv) {
+    int result = ifn_batch_public_run(argc, argv, 0);
+    return result ? result : ifn_batch_public_run(argc, argv, 1);
 }

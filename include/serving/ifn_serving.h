@@ -66,7 +66,7 @@ typedef struct {
     /* Opt-in: worker derives scope only from the copied trusted principal. */
     uint32_t prefix_cache;
     /* Process policy is fixed before admission. Throughput requires the optional
-     * explicit grouped-mma-v1 provider. It never falls back to singleton maths.
+     * explicit-profile provider. It never falls back to singleton maths.
      * Wait for a second FIFO request at most this long (0..100ms); no wait in
      * latency mode. Each member retires independently of the shared owner. */
     uint32_t policy;
@@ -77,6 +77,10 @@ typedef struct {
     /* Opt-in ID7 bounded prefill; requires refill. Ready decode precedes one
      * round-robin prompt slice per boundary. No numerical-policy fallback. */
     uint32_t prefill_slices;
+    /* Required for throughput, empty for latency. Opaque printable ASCII identity,
+     * at most 64 bytes plus NUL; copied with config and matched to capabilities.
+     * Only the composition root knows its model-specific meaning. */
+    char execution_profile[65];
 } ifn_serving_config;
 
 typedef struct {

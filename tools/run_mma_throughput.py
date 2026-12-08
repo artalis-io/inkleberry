@@ -71,6 +71,7 @@ def campaign(model,gpu,expected,out,queue_width=None,moe=False,graphs=False,spec
     manifest['speculative_graphs']=spec_graphs
     if spec_graphs:manifest['source_sha256']['test/cohort_graph.h']=digest(ROOT/'test/cohort_graph.h')
     if row_attention:manifest['source_sha256']['test/batch_spec_attention.h']=digest(ROOT/'test/batch_spec_attention.h')
+    if row_attention:manifest['source_sha256']['src/engine/batch_row_attention.h']=digest(ROOT/'src/engine/batch_row_attention.h')
     if long_baseline:
         from run_grouped_moe import read_baseline
         read_baseline(long_baseline,2,True)
@@ -82,7 +83,7 @@ def campaign(model,gpu,expected,out,queue_width=None,moe=False,graphs=False,spec
         manifest['predeclared'].update(queue=[0,1,2,3],representative_cases='four frozen long-output tasks')
         manifest['source_sha256']['test/batch2_tasks.h']=digest(ROOT/'test/batch2_tasks.h')
     if spec:
-        for name in ('test/batch_spec.h','test/batch_spec_policy.h','test/batch_mtp_state.h','tools/qualify_batch_spec_timing.py'):
+        for name in ('test/batch_spec.h','test/batch_spec_policy.h','test/batch_mtp_state.h','src/engine/batch_mtp.h','tools/qualify_batch_spec_timing.py'):
             manifest['source_sha256'][name]=digest(ROOT/name)
         manifest['mtp_sha256']=digest(model/'mtp.safetensors')
         manifest['predeclared'].update(control='Grouped greedy AR, draft computation/commit disabled',

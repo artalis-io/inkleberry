@@ -61,7 +61,8 @@ Install the supplied template only if no conflicting template exists; review any
 existing unit before replacing it. Copy `service.env.example` to the external
 instance `.env` and replace its placeholders. Set the external model path, verified
 artifact hashes, a free loopback port and exactly one `CUDA_VISIBLE_DEVICES=GPU-...`
-UUID. `fixed`/`adaptive` additionally require the verified MTP hash.
+UUID. `fixed`/`adaptive` and throughput `mtp1` additionally require the verified MTP hash.
+`mtp1` requires fixed throughput cohorts with refill, sliced prefill and prefix reuse disabled.
 
 Install a private, existing operator credential as `demo.key` with mode 0600;
 it must contain 1–256 printable non-space ASCII bytes, optionally one final LF.

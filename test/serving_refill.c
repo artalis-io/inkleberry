@@ -37,6 +37,7 @@ static void ifn_serving_refill_reuse(unsigned lane, unsigned mode) {
     ifn_serving_batch_provider.request_create = ifn_serving_refill_profile_create;
     ifn_serving_config c = ifn_serving_test_config(&t);
     c.policy = IFN_SERVING_THROUGHPUT;
+    strcpy(c.execution_profile, IFN_INFER_BATCH_PROFILE_MMA_V1);
     c.refill = 1;
     c.prefill_slices = ifn_serving_refill_sliced;
     c.ring_slots = 64;
@@ -126,6 +127,7 @@ static void ifn_serving_refill_negotiation(void) {
         ifn_serving_batch_provider.request_create = ifn_serving_refill_profile_create;
         ifn_serving_config c = ifn_serving_test_config(&t);
         c.policy = IFN_SERVING_THROUGHPUT;
+        strcpy(c.execution_profile, IFN_INFER_BATCH_PROFILE_MMA_V1);
         c.refill = 1;
         c.prefill_slices = ifn_serving_refill_sliced;
         assert(ifn_serving_create(&c, &t.server) == IFN_SERVING_OK);
@@ -160,6 +162,7 @@ static void ifn_serving_refill_initial(unsigned cancelled) {
     ifn_serving_batch_provider.request_create = ifn_serving_refill_profile_create;
     ifn_serving_config c = ifn_serving_test_config(&t);
     c.policy = IFN_SERVING_THROUGHPUT;
+    strcpy(c.execution_profile, IFN_INFER_BATCH_PROFILE_MMA_V1);
     c.refill = 1;
     c.prefill_slices = ifn_serving_refill_sliced;
     assert(ifn_serving_create(&c, &t.server) == IFN_SERVING_OK);
@@ -191,6 +194,7 @@ static void ifn_serving_refill_owner_close(void) {
     ifn_serving_batch_provider.request_create = ifn_serving_refill_profile_create;
     ifn_serving_config c = ifn_serving_test_config(&t);
     c.policy = IFN_SERVING_THROUGHPUT;
+    strcpy(c.execution_profile, IFN_INFER_BATCH_PROFILE_MMA_V1);
     c.refill = 1;
     c.prefill_slices = ifn_serving_refill_sliced;
     assert(ifn_serving_create(&c, &t.server) == IFN_SERVING_OK);
@@ -236,6 +240,7 @@ static void ifn_serving_prefill_negotiation(void) {
         ifn_serving_batch_provider.request_create = ifn_serving_refill_profile_create;
         ifn_serving_config c = ifn_serving_test_config(&t);
         c.policy = IFN_SERVING_THROUGHPUT;
+        strcpy(c.execution_profile, IFN_INFER_BATCH_PROFILE_MMA_V1);
         c.refill = c.prefill_slices = 1;
         assert(ifn_serving_create(&c, &t.server) == IFN_SERVING_OK);
         ifn_infer_batch_prefill_api_v1 bad = ifn_serving_batch_prefill_api;
@@ -269,6 +274,7 @@ static void ifn_serving_prefill_pending(unsigned mode) {
     ifn_serving_batch_provider.request_create = ifn_serving_refill_profile_create;
     ifn_serving_config c = ifn_serving_test_config(&t);
     c.policy = IFN_SERVING_THROUGHPUT;
+    strcpy(c.execution_profile, IFN_INFER_BATCH_PROFILE_MMA_V1);
     c.prefill_slices = 1;
     assert(ifn_serving_create(&c, &t.server) == IFN_SERVING_INVALID);
     c.refill = 1;

@@ -162,6 +162,7 @@ ifn_status ifn_session_generate_controlled(ifn_session *s, const int32_t *tokens
 /* CPU double for the optional native batch owner, never numerical evidence. */
 struct ifn_batch_executor {
     ifn_session *session;
+    uint32_t profile;
     bool prepared;
     ifn_batch_input inputs[2];
     ifn_batch_result results[2];
@@ -187,9 +188,15 @@ ifn_status ifn_batch_executor_describe(ifn_session *s, ifn_batch_plan *out) {
     return IFN_OK;
 }
 
+ifn_status ifn_batch_executor_describe_profile(ifn_session *s, uint32_t profile,
+                                               ifn_batch_plan *out) {
+    if (profile != IFN_BATCH_PROFILE_MMA_V1 && profile != IFN_BATCH_PROFILE_MMA_MTP1_V1)
+        return IFN_UNSUPPORTED;
+    return ifn_batch_executor_describe(s, out);
+}
+
 ifn_status ifn_batch_executor_create(ifn_session *s, const ifn_batch_config *c,
                                      ifn_batch_executor **out) {
-    (void)c;
     *out = NULL;
     if (s && s->batch_busy)
         return IFN_BUSY;
@@ -198,6 +205,7 @@ ifn_status ifn_batch_executor_create(ifn_session *s, const ifn_batch_config *c,
         return IFN_OUT_OF_MEMORY;
     memset(b, 0, sizeof *b);
     b->session = s;
+    b->profile = c->profile;
     b->prepared = false;
     s->batch_busy = true;
     *out = b;
@@ -225,7 +233,7 @@ ifn_status ifn_batch_executor_run(ifn_batch_executor *b, const ifn_batch_input *
             ifn_test_yield();
     }
     for (size_t i = 0; i < count; i++) {
-        out[i].profile = 1;
+        out[i].profile = b->profile;
         out[i].generation.prompt_tokens = (uint32_t)in[i].token_count;
         active[i] = true;
         if (in[i].control->prefilled && !in[i].control->cancelled(in[i].control->context))
@@ -317,7 +325,7 @@ ifn_status ifn_batch_executor_admit(ifn_batch_executor *b, const ifn_batch_input
     b->inputs[slot] = *input;
     b->active[slot] = b->occupied[slot] = true;
     memset(&b->results[slot], 0, sizeof b->results[slot]);
-    b->results[slot].profile = 1;
+    b->results[slot].profile = b->profile;
     b->results[slot].generation.prompt_tokens = (uint32_t)input->token_count;
     *ticket = (ifn_batch_ticket){b->generation[slot], slot};
     if (atomic_load(&ifn_infer_mock_batch_admit_fail) == 2)
@@ -337,7 +345,7 @@ ifn_status ifn_batch_executor_begin(ifn_batch_executor *b, const ifn_batch_input
         unsigned slot = inputs[i].slot;
         b->inputs[slot] = inputs[i];
         b->occupied[slot] = b->active[slot] = true;
-        b->results[slot].profile = 1;
+        b->results[slot].profile = b->profile;
         b->results[slot].generation.prompt_tokens = (uint32_t)inputs[i].token_count;
         b->generation[slot]++;
         tickets[i] = (ifn_batch_ticket){b->generation[slot], slot};
@@ -361,7 +369,7 @@ ifn_status ifn_batch_executor_enqueue(ifn_batch_executor *b, const ifn_batch_inp
     b->active[slot] = false;
     b->processed[slot] = 0;
     memset(&b->results[slot], 0, sizeof b->results[slot]);
-    b->results[slot].profile = 1;
+    b->results[slot].profile = b->profile;
     b->results[slot].generation.prompt_tokens = (uint32_t)in->token_count;
     *ticket = (ifn_batch_ticket){b->generation[slot], slot};
     return IFN_OK;

@@ -7,6 +7,15 @@
 
 enum { IFN_PROVIDER_CONTEXT = 32768, IFN_PROVIDER_OUTPUT = 8192 };
 
+static bool ifn_provider_mtp(void) {
+    return getenv("INKLEBERRY_BATCH_MTP") != NULL;
+}
+
+static const char *ifn_provider_profile(void) {
+    return ifn_provider_mtp() ? IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1
+                              : IFN_INFER_BATCH_PROFILE_MMA_V1;
+}
+
 typedef struct {
     int32_t tokens[IFN_PROVIDER_OUTPUT];
     size_t count, cancel_at;
@@ -103,7 +112,7 @@ static ifn_status ifn_provider_lifecycle_run(const ifn_infer_api_v1 *api,
                 continue;
             if (rc)
                 return rc;
-            ifn_infer_bytes profile = ifn_provider_text(IFN_INFER_BATCH_PROFILE_MMA_V1);
+            ifn_infer_bytes profile = ifn_provider_text(ifn_provider_profile());
             if (results[i].resolved_execution_profile.bytes != profile.bytes ||
                 memcmp(results[i].resolved_execution_profile.data, profile.data,
                        (size_t)profile.bytes))
@@ -148,7 +157,7 @@ static ifn_status ifn_provider_request(const ifn_infer_api_v1 *api, ifn_infer_se
     c.output_kind = IFN_OUTPUT_RAW_TOKENS;
     ifn_infer_batch_request_v1 profile;
     IFN_INFER_INIT(profile);
-    profile.execution_profile = ifn_provider_text(IFN_INFER_BATCH_PROFILE_MMA_V1);
+    profile.execution_profile = ifn_provider_text(ifn_provider_profile());
     ifn_infer_extension_v1 ext[2];
     IFN_INFER_INIT(ext[0]);
     ext[0].id = IFN_INFER_EXT_BATCH_REQUEST;
@@ -160,6 +169,7 @@ static ifn_status ifn_provider_request(const ifn_infer_api_v1 *api, ifn_infer_se
     ifn_infer_inkling_request_v1 thinking;
     IFN_INFER_INIT(thinking);
     thinking.enable_thinking = 1;
+    thinking.draft_tokens = ifn_provider_mtp() ? 1 : 0;
     IFN_INFER_INIT(ext[1]);
     ext[1].id = IFN_INFER_EXT_INKLING_REQUEST;
     ext[1].version = 1;
@@ -182,8 +192,9 @@ static void ifn_provider_receipt(unsigned pair, unsigned scenario, unsigned memb
                                  const ifn_provider_capture *capture,
                                  const ifn_infer_result_v1 *result) {
     printf("{\"pair\":%u,\"scenario\":%u,\"member\":%u,\"slot\":%u,"
-           "\"profile\":1,\"status\":%u,\"finish\":%u,\"tokens\":[",
-           pair, scenario, member, slot, result->status, result->finish_reason);
+           "\"profile\":%u,\"status\":%u,\"finish\":%u,\"tokens\":[",
+           pair, scenario, member, slot, ifn_provider_mtp() ? 2 : 1, result->status,
+           result->finish_reason);
     for (size_t j = 0; j < capture->count; j++)
         printf("%s%d", j ? "," : "", capture->tokens[j]);
     puts("]}");
@@ -192,7 +203,7 @@ static void ifn_provider_receipt(unsigned pair, unsigned scenario, unsigned memb
 
 static bool ifn_provider_result_matches(const ifn_provider_capture *capture,
                                         const ifn_infer_result_v1 *result) {
-    ifn_infer_bytes profile = ifn_provider_text(IFN_INFER_BATCH_PROFILE_MMA_V1);
+    ifn_infer_bytes profile = ifn_provider_text(ifn_provider_profile());
     return result->generated_tokens == capture->count &&
            result->resolved_execution_profile.bytes == profile.bytes &&
            !memcmp(result->resolved_execution_profile.data, profile.data, (size_t)profile.bytes);
@@ -417,6 +428,8 @@ int main(int argc, char **argv) {
     int failed = 0;
     bool do_refill = getenv("INKLEBERRY_PROVIDER_REFILL") != NULL;
     bool sliced = getenv("INKLEBERRY_PROVIDER_PREFILL") != NULL;
+    if (ifn_provider_mtp() && (do_refill || sliced))
+        return 2;
     const ifn_infer_batch_prefill_api_v1 *prefill = NULL;
     bool lifecycle = sliced || do_refill || getenv("INKLEBERRY_PROVIDER_LIFECYCLE") != NULL;
     unsigned active_refills = 0;
@@ -459,7 +472,7 @@ int main(int argc, char **argv) {
     ifn_infer_model_config_v1 mc;
     IFN_INFER_INIT(mc);
     IFN_PROVIDER_TRY(api->defaults(IFN_DEFAULT_MODEL, &mc, &error));
-    mc.weight_profile = ifn_provider_text("nvfp4-ar");
+    mc.weight_profile = ifn_provider_text(ifn_provider_mtp() ? "nvfp4-mtp" : "nvfp4-ar");
     IFN_PROVIDER_TRY(api->model_create(&mc, &model, &error));
     ifn_infer_source_v1 source;
     IFN_INFER_INIT(source);
@@ -469,7 +482,7 @@ int main(int argc, char **argv) {
     ifn_infer_session_config_v1 sc;
     IFN_INFER_INIT(sc);
     IFN_PROVIDER_TRY(api->defaults(IFN_DEFAULT_SESSION, &sc, &error));
-    sc.execution_profile = ifn_provider_text(IFN_INFER_BATCH_PROFILE_MMA_V1);
+    sc.execution_profile = ifn_provider_text(ifn_provider_profile());
     sc.context_tokens = IFN_PROVIDER_CONTEXT;
     IFN_PROVIDER_TRY(api->session_create(model, &sc, &session, &error));
     IFN_PROVIDER_TRY(api->session_prepare(session, &error));

@@ -3,7 +3,8 @@
 """M1 native consumer: exact frozen profile outputs and full isolation schedule."""
 from qualify_batch2 import require
 
-def assess(rows, run, expected, long_output=False):
+def assess(rows, run, expected, long_output=False, profile=1):
+    require(type(profile) is int and profile in (1,2), "Unknown executor profile")
     require(type(run.get('exit_code')) is int and run['exit_code'] == 0 and run.get('source_unchanged') is True,
             'failed native run or changed source')
     pairs = 2 if long_output else 4
@@ -23,7 +24,7 @@ def assess(rows, run, expected, long_output=False):
                 require(all(type(row.get(k)) is int for k in
                             ('pair','scenario','member','slot','profile','status','finish')) and
                         (row['pair'],row['scenario'],row['member'],row['slot'],row['profile']) ==
-                        (pair,scenario,member,slot,1), 'wrong membership, slot or profile')
+                        (pair,scenario,member,slot,profile), 'wrong membership, slot or profile')
                 require(row['status'] == (11 if cancelled else 0) and
                         row['finish'] == (3 if cancelled else 1 if tokens[-1] == 200006 else 0),
                         'wrong cancellation or terminal result')
@@ -36,11 +37,12 @@ def assess(rows, run, expected, long_output=False):
                 'missing singleton restoration probe')
     return {'passed':True,'cohorts':pairs*6,'member_results':pairs*10,
             'singleton_replays':pairs,'long_output':long_output,
-            'scope':'Internal fixed B2 greedy MMA AR executor; no provider/HTTP promotion',
+            'scope':'Internal fixed B2 greedy MMA '+('MTP1' if profile==2 else 'AR')+' executor; no provider/HTTP promotion',
             'promotion_ready':False}
 
 
-def assess_provider(rows, run, expected, long_output=False):
+def assess_provider(rows, run, expected, long_output=False, profile=1):
+    require(type(profile) is int and profile in (1, 2), "unknown provider profile")
     require(type(run.get('exit_code')) is int and run['exit_code'] == 0 and run.get('source_unchanged') is True,
             'failed provider run or changed source')
     pairs = 2 if long_output else 4
@@ -58,7 +60,7 @@ def assess_provider(rows, run, expected, long_output=False):
                 if cancelled: tokens = tokens[:cutoff]
                 require(all(type(row.get(k)) is int for k in ('pair','scenario','member','slot','profile','status','finish')) and
                         tuple(row[k] for k in ('pair','scenario','member','slot','profile')) ==
-                        (pair,scenario,member,slot,1), 'wrong provider membership/profile')
+                        (pair,scenario,member,slot,profile), 'wrong provider membership/profile')
                 # Provider finish enum differs from the native engine enum.
                 require(row['status'] == (11 if cancelled else 0) and
                         row['finish'] == (5 if cancelled else 1 if tokens[-1] == 200006 else 2),
@@ -66,24 +68,24 @@ def assess_provider(rows, run, expected, long_output=False):
                 require(isinstance(row.get('tokens'),list) and all(type(t) is int for t in row['tokens']) and
                         row['tokens'] == tokens, 'provider differs from frozen MMA output')
     return {'passed':True,'cohorts':pairs*6,'member_results':pairs*10,'long_output':long_output,
-            'scope':'Optional public provider fixed B2 greedy MMA AR; no HTTP promotion'}
+            'scope':'Optional public provider fixed B2 greedy MMA '+('MTP1' if profile==2 else 'AR')+'; no HTTP promotion'}
 
 
-def assess_incremental(rows, run, expected, long_output=False):
+def assess_incremental(rows, run, expected, long_output=False, profile=1):
     require(rows and type(rows[-1].get('early_retirements')) is int and
             rows[-1]['early_retirements'] > 0 and rows[-1].get('incremental') is True,
             'missing independent retirement witness')
-    result=assess(rows[:-1],run,expected,long_output)
-    result.update(scope='Internal incremental fixed B2 MMA lifecycle; reuse between empty cohorts, no dynamic admission/provider/HTTP',
+    result=assess(rows[:-1],run,expected,long_output,profile)
+    result.update(scope='Internal incremental fixed B2 MMA '+('MTP1' if profile==2 else 'AR')+' lifecycle; reuse between empty cohorts, no dynamic admission/provider/HTTP',
                   early_retirements=rows[-1]['early_retirements'],persistent_owners=2 if long_output else 4)
     return result
 
 
-def assess_provider_lifecycle(rows, run, expected, long_output=False):
+def assess_provider_lifecycle(rows, run, expected, long_output=False, profile=1):
     require(rows and rows[-1].get('lifecycle') is True and
             type(rows[-1].get('early_retirements')) is int and rows[-1]['early_retirements']>0,
             'missing provider independent retirement witness')
-    result=assess_provider(rows[:-1],run,expected,long_output)
+    result=assess_provider(rows[:-1],run,expected,long_output,profile)
     result.update(scope='Optional public provider incremental lifecycle, fixed B2 MMA, no dynamic admission/HTTP',
                   early_retirements=rows[-1]['early_retirements'])
     return result

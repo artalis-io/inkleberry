@@ -27,8 +27,7 @@ static ifn_status ifn_serving_batch_caps(ifn_infer_session *s, ifn_infer_batch_c
     v->max_active_runs = 1;
     v->context_tokens = 8192;
     v->max_members = v->physical_width = 2;
-    v->execution_profile = (ifn_infer_bytes){IFN_INFER_BATCH_PROFILE_MMA_V1,
-                                             sizeof(IFN_INFER_BATCH_PROFILE_MMA_V1) - 1};
+    v->execution_profile = ifn_serving_batch_profile.execution_profile;
     return IFN_OK;
 }
 

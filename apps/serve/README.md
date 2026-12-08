@@ -25,3 +25,9 @@ physical lane while a peer keeps decoding. It requires throughput policy and the
 provider refill extension; the default is `0`. Prefill is sequential and can pause
 a peer. Request arithmetic remains `grouped-mma-v1`; no model, quantization or
 kernel policy changes with lane membership. See the [refill contract](../../docs/design/http-lane-refill.md).
+
+`POLICY=throughput`, `PROFILE=mtp1` selects the explicit one-proposal provider
+profile. It requires verified draft weights and disables refill, sliced prefill
+and prefix reuse. The composition root supplies the opaque profile identity to
+lifecycle/HTTP; those layers do not interpret model arithmetic. See
+[fixed-cohort serving](../../docs/fixed-cohort-serving.md).

@@ -460,8 +460,8 @@ static int ifn_batch2_phased_forward(ifn_session *s, ifn_batch2_trial *t, bool l
                 if (!t->lane[i].active)
                     continue;
                 ifn_batch2_lane_bind(s, t, t->lane[i].history);
-                ifn_batch2_row_attention(s, temporal, vi, &states[i],
-                                         t->attention_positions + i * 2);
+                ifn_forward_row_attention(s, temporal, vi, &states[i],
+                                          t->attention_positions + i * 2);
             }
 #else
             IFN_BATCH2_PHASE(attention)

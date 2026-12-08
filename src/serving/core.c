@@ -161,6 +161,17 @@ static void ifn_serving_queued_end(ifn_serving *s, ifn_serving_job *j, unsigned 
     atomic_store_explicit(&j->done, true, memory_order_release);
 }
 
+static bool ifn_serving_profile_valid(const ifn_serving_config *c) {
+    const char *end = memchr(c->execution_profile, 0, sizeof c->execution_profile);
+    if (!end || (!c->policy != !c->execution_profile[0]))
+        return false;
+    for (const char *p = c->execution_profile; p != end; p++)
+        if ((*p < 'a' || *p > 'z') && (*p < 'A' || *p > 'Z') && (*p < '0' || *p > '9') &&
+            *p != '-' && *p != '_' && *p != '.')
+            return false;
+    return true;
+}
+
 ifn_serving_status ifn_serving_create(const ifn_serving_config *c, ifn_serving **out) {
     if (out)
         *out = NULL;
@@ -172,7 +183,8 @@ ifn_serving_status ifn_serving_create(const ifn_serving_config *c, ifn_serving *
         !c->max_envelope_bytes || !c->queue_wait_ns || c->prefix_cache > 1 ||
         c->policy > IFN_SERVING_THROUGHPUT || c->cohort_wait_ns > UINT64_C(100000000) ||
         (!c->policy && c->cohort_wait_ns) || (c->policy && c->prefix_cache) || c->refill > 1 ||
-        (c->refill && !c->policy) || c->prefill_slices > 1 || (c->prefill_slices && !c->refill))
+        (c->refill && !c->policy) || c->prefill_slices > 1 || (c->prefill_slices && !c->refill) ||
+        !ifn_serving_profile_valid(c))
         return IFN_SERVING_INVALID;
     size_t stride = sizeof(ifn_serving_chunk) + c->event_bytes;
     stride = (stride + alignof(max_align_t) - 1) & ~(alignof(max_align_t) - 1);
@@ -584,10 +596,10 @@ ifn_serving_status ifn_serving_worker_bind(ifn_serving *s, const ifn_infer_api_v
             batch->capabilities(session, &caps, NULL) || caps.min_members != 1 ||
             caps.max_members != 2 || caps.physical_width != 2 || !caps.max_active_runs ||
             !caps.context_tokens ||
-            caps.execution_profile.bytes != sizeof(IFN_INFER_BATCH_PROFILE_MMA_V1) - 1 ||
+            caps.execution_profile.bytes != strlen(s->config.execution_profile) ||
             !caps.execution_profile.data ||
-            memcmp(caps.execution_profile.data, IFN_INFER_BATCH_PROFILE_MMA_V1,
-                   sizeof(IFN_INFER_BATCH_PROFILE_MMA_V1) - 1))
+            memcmp(caps.execution_profile.data, s->config.execution_profile,
+                   caps.execution_profile.bytes))
             return IFN_SERVING_PROVIDER_ERROR;
         raw = NULL;
         if (api->query_extension(IFN_INFER_EXT_BATCH_LIFECYCLE_API, 1, &raw, NULL) || !raw)

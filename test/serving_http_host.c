@@ -446,6 +446,13 @@ int main(int argc, char **argv) {
         ifn_serving_batch_setup();
         ifn_serving_batch_http = true;
         c.serving.policy = IFN_SERVING_THROUGHPUT;
+        const char *selected = getenv("IFN_HTTP_TEST_EXECUTION_PROFILE");
+        if (!selected)
+            selected = IFN_INFER_BATCH_PROFILE_MMA_V1;
+        if (strlen(selected) >= sizeof c.serving.execution_profile)
+            return 2;
+        strcpy(c.serving.execution_profile, selected);
+        ifn_serving_batch_profile.execution_profile = (ifn_infer_bytes){selected, strlen(selected)};
         c.serving.refill = getenv("IFN_HTTP_TEST_REFILL") != NULL;
         c.serving.prefill_slices = getenv("IFN_HTTP_TEST_PREFILL_SLICES") != NULL;
         c.serving.cohort_wait_ns = UINT64_C(20000000);

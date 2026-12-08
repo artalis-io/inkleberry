@@ -169,6 +169,7 @@ Models, credentials, CUDA and host provisioning remain external.
 | --- | --- | --- |
 | `latency` (default) | One singleton request; optional `fixed`/`adaptive` speculation | Interactive clients preserving the legacy numerical profile. |
 | `throughput` (opt-in) | Up to two grouped-MMA requests, greedy AR | Concurrent clients; explicit refill enables admission into vacated lanes. |
+| `throughput`, `PROFILE=mtp1` (opt-in) | Up to two grouped-MMA requests, one learned proposal each | Fixed cohorts with independent retirement; no refill or sliced prefill. |
 
 For throughput, set `INKLEBERRY_SERVE_POLICY=throughput` before startup. Add
 `INKLEBERRY_SERVE_REFILL=1` for lane reuse; bounded prompt slices then default on.

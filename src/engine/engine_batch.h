@@ -4,10 +4,12 @@
 #include "engine_control.h"
 
 /* Private executor contract, not an installed ABI or scheduling interface.
- * One-shot, fixed physical B2, greedy AR only. Profile selection is mandatory;
+ * Fixed physical B2, greedy AR or explicit one-proposal MTP. Profile selection is mandatory;
  * a lone MMA request keeps physical B2. Legacy requests use the released runner.
- * No graphs, MTP, prefix reuse, admission policy, HTTP or implicit fallback. */
-enum { IFN_BATCH_PROFILE_MMA_V1 = 1, IFN_BATCH_WIDTH = 2 };
+ * No graphs, prefix reuse, admission policy, HTTP or implicit fallback. MTP
+ * owns its draft history, uses the qualified temporal-row attention path and
+ * rejects sliced prefill; AR retains its existing launch/arithmetic contract. */
+enum { IFN_BATCH_PROFILE_MMA_V1 = 1, IFN_BATCH_PROFILE_MMA_MTP1_V1 = 2, IFN_BATCH_WIDTH = 2 };
 typedef struct ifn_batch_executor ifn_batch_executor;
 
 typedef struct {
@@ -46,6 +48,7 @@ typedef struct {
  * Failed prepare/run retains the handle and lease for explicit close/retry. */
 /* Allocation-free description, without retaining a parent lease. */
 ifn_status ifn_batch_executor_describe(ifn_session *, ifn_batch_plan *);
+ifn_status ifn_batch_executor_describe_profile(ifn_session *, uint32_t, ifn_batch_plan *);
 ifn_status ifn_batch_executor_create(ifn_session *, const ifn_batch_config *,
                                      ifn_batch_executor **);
 ifn_status ifn_batch_executor_plan(const ifn_batch_executor *, ifn_batch_plan *);

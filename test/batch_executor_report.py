@@ -42,6 +42,31 @@ class ExecutorReceipt(unittest.TestCase):
             rows,expected=fixture(long)
             result=assess(rows,{'exit_code':0,'source_unchanged':True},expected,long)
             self.assertTrue(result['passed']);self.assertFalse(result['promotion_ready'])
+    def test_explicit_mtp_profile_keeps_frozen_tokens(self):
+        rows,expected=fixture()
+        for row in rows:
+            if 'profile' in row:row['profile']=2
+        run=dict(exit_code=0,source_unchanged=True)
+        self.assertTrue(assess(rows,run,expected,profile=2)['passed'])
+        with self.assertRaises(ValueError):assess(rows,run,expected)
+        for profile in (True,0,3):
+            with self.assertRaises(ValueError):assess(rows,run,expected,profile=profile)
+        bad=copy.deepcopy(rows);bad[0]['tokens'][0]=999
+        with self.assertRaises(ValueError):assess(bad,run,expected,profile=2)
+
+    def test_provider_mtp_profile_and_tokens(self):
+        rows,expected=provider_fixture()
+        for row in rows:row['profile']=2
+        run=dict(exit_code=0,source_unchanged=True)
+        self.assertTrue(assess_provider(rows,run,expected,profile=2)['passed'])
+        with self.assertRaises(ValueError):assess_provider(rows,run,expected)
+        for profile in (True,0,3):
+            with self.assertRaises(ValueError):assess_provider(rows,run,expected,profile=profile)
+        bad=copy.deepcopy(rows);bad[0]['tokens'][0]=999
+        with self.assertRaises(ValueError):assess_provider(bad,run,expected,profile=2)
+        self.assertTrue(assess_provider_lifecycle(rows+[dict(lifecycle=True,early_retirements=2)],
+                                                run,expected,profile=2)['passed'])
+
     def test_incremental_retirement(self):
         rows,expected=fixture()
         run={'exit_code':0,'source_unchanged':True}

@@ -22,6 +22,22 @@ the same padded MMA arithmetic. Sampling, speculation, prefix-cache scopes and
 mixing legacy profiles are rejected before attachment. This is additive provider
 integration of M1, not promotion of the experimental graph/speculation paths.
 
+## Explicit one-proposal profile
+
+`IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1` (`grouped-mma-mtp1-v1`) selects
+one learned proposal per lane with `nvfp4-mtp` weights. Select it in both session
+and request records. The request selector supplies draft count one when no
+Inkling tuning extension is provided; when that extension is present it must
+explicitly specify one. Extension ordering does not affect validation. The
+session remains FP8 KV, greedy, eager, physical B2, including lone occupancy.
+The base ABI and all extension table layouts stay unchanged.
+
+This profile supports one-shot batch execution and ID5 fixed-cohort independent
+retirement. ID6 refill and ID7 sliced prefill reject it before execution. Graphs,
+prefix-cache reuse, sampling, adaptive drafts and prompt lookup are unsupported.
+No API silently substitutes AR or singleton arithmetic. Provider capability,
+child info and terminal results identify the selected immutable profile.
+
 ## Ownership and execution
 
 1. Prepare the session and create independent requests through the base API.

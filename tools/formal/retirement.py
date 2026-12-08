@@ -240,7 +240,7 @@ def cohort_proofs(args):
     elif args.provider:
         cases=[('provider',None),('provider-reject',None),('provider-buggy-detach','AttachmentsRetained'),('provider-buggy-profile','ProfileExplicit'),('provider-witness','NoDetachedRecoveryWitness')]
     else:
-        cases=[('cohort',None),('cohort-buggy','NoEarlyFree'),('cohort-witness','NoFailureRecoveryWitness')]
+        cases=[('cohort',None),('cohort-buggy','NoEarlyFree'),('cohort-witness','NoFailureRecoveryWitness'),('cohort-mtp-witness','NoMTPAllocationWitness')]
     inputs={model,'Cohort.tla','RetireData.tla',prefix+'-source-map.json',*(name+'.cfg' for name,_ in cases)}
     if args.serving_prefill: inputs.update({'ProviderPrefill.tla','PrefillSlices.tla','LaneRefill.tla','LaneRetirement.tla'})
     if args.provider_prefill: inputs.update({'PrefillSlices.tla','LaneRefill.tla','LaneRetirement.tla'})

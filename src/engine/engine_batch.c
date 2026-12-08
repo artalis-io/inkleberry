@@ -9,6 +9,8 @@ static ifn_status ifn_batch_error(ifn_status status, const char *text) {
 static void ifn_batch_restore(ifn_batch_executor *e) {
     ifn_session *s = e->session;
     ifn_batch2_bind(s, &e->inventory, s->arena);
+    if (e->config.profile == IFN_BATCH_PROFILE_MMA_MTP1_V1)
+        ifn_batch_mtp_bind(s, &e->mtp, s->arena);
     ifn_batch2_activation_bind(s, &e->original, s->arena);
 }
 
@@ -44,37 +46,54 @@ static int ifn_batch_leave(ifn_batch_executor *e, const ifn_device_scope *scope)
 
 static ifn_status ifn_batch_layout(ifn_session *s, ifn_batch_executor *e) {
     size_t groups = ifn_sizeof_expert_groups(), histories, extra, combined;
-    if (!s->ready || s->poisoned || !ifn_batch2_inventory_init(s, &e->inventory) ||
+    bool mtp = e->config.profile == IFN_BATCH_PROFILE_MMA_MTP1_V1;
+    unsigned temporal = mtp ? 2 : 1;
+    if (!s->ready || s->poisoned || (mtp && !s->model.dspark.loaded) ||
+        !(mtp ? ifn_batch_mtp_inventory_init(s, &e->inventory, &e->mtp, groups)
+              : ifn_batch2_inventory_init(s, &e->inventory)) ||
         !ifn_batch2_activation_init(s, &e->original, groups) ||
-        !ifn_batch2_cohort_plan(&e->cohort, groups))
+        !ifn_batch2_cohort_plan_rows(&e->cohort, groups, temporal))
         return IFN_UNSUPPORTED;
     else if (!ifn_size_mul(e->inventory.bytes, IFN_BATCH_WIDTH, &histories) ||
              !ifn_size_add(histories, e->cohort.bytes, &extra) ||
-             !ifn_size_add(extra, IFN_BATCH_WIDTH * IFN_INKLING_HIDDEN * 4, &extra) ||
+             !ifn_size_add(extra, temporal * IFN_BATCH_WIDTH * IFN_INKLING_HIDDEN * 4, &extra) ||
+             (mtp && !ifn_size_add(extra, sizeof e->attention_positions, &extra)) ||
              !ifn_size_add(s->weights->capacity, s->capacity, &combined) ||
              !ifn_size_add(combined, extra, &combined))
         return IFN_LIMIT;
     else {
-        e->plan = (ifn_batch_plan){
-            sizeof *e, histories, e->cohort.bytes, IFN_BATCH_WIDTH * IFN_INKLING_HIDDEN * 4,
-            extra,     combined,  s->capacity};
+        e->plan =
+            (ifn_batch_plan){sizeof *e,       histories,
+                             e->cohort.bytes, temporal * IFN_BATCH_WIDTH * IFN_INKLING_HIDDEN * 4,
+                             extra,           combined,
+                             s->capacity};
     }
     return IFN_OK;
 }
 
-ifn_status ifn_batch_executor_describe(ifn_session *s, ifn_batch_plan *out) {
+ifn_status ifn_batch_executor_describe_profile(ifn_session *s, uint32_t profile,
+                                               ifn_batch_plan *out) {
     if (out)
         memset(out, 0, sizeof *out);
     if (!s || !out)
         return IFN_INVALID_ARGUMENT;
     if (atomic_flag_test_and_set_explicit(&s->busy, memory_order_acquire))
         return IFN_BUSY;
+    if (profile != IFN_BATCH_PROFILE_MMA_V1 && profile != IFN_BATCH_PROFILE_MMA_MTP1_V1) {
+        atomic_flag_clear_explicit(&s->busy, memory_order_release);
+        return IFN_UNSUPPORTED;
+    }
     ifn_batch_executor e = {0};
+    e.config.profile = profile;
     ifn_status rc = ifn_batch_layout(s, &e);
     if (!rc)
         *out = e.plan;
     atomic_flag_clear_explicit(&s->busy, memory_order_release);
     return rc;
+}
+
+ifn_status ifn_batch_executor_describe(ifn_session *s, ifn_batch_plan *out) {
+    return ifn_batch_executor_describe_profile(s, IFN_BATCH_PROFILE_MMA_V1, out);
 }
 
 ifn_status ifn_batch_executor_create(ifn_session *s, const ifn_batch_config *config,
@@ -83,7 +102,8 @@ ifn_status ifn_batch_executor_create(ifn_session *s, const ifn_batch_config *con
         *out = NULL;
     if (!s || !config || !out || !config->additional_device_limit)
         return ifn_batch_error(IFN_INVALID_ARGUMENT, "invalid batch configuration");
-    if (config->profile != IFN_BATCH_PROFILE_MMA_V1)
+    if (config->profile != IFN_BATCH_PROFILE_MMA_V1 &&
+        config->profile != IFN_BATCH_PROFILE_MMA_MTP1_V1)
         return ifn_batch_error(IFN_UNSUPPORTED, "explicit grouped MMA profile required");
     if (atomic_flag_test_and_set_explicit(&s->busy, memory_order_acquire))
         return ifn_batch_error(IFN_BUSY, "parent session operation active");
@@ -147,6 +167,8 @@ ifn_status ifn_batch_executor_prepare(ifn_batch_executor *e) {
         code = b->allocate(b->context, &e->arena, e->cohort.bytes);
     if (!code)
         code = b->allocate(b->context, (void **)&e->norm, e->plan.head_bytes);
+    if (!code && e->config.profile == IFN_BATCH_PROFILE_MMA_MTP1_V1)
+        code = b->allocate(b->context, &e->device_positions, sizeof e->attention_positions);
     if (!code)
         code = ifn_cuda_memset_async(e->arena, 0, e->cohort.bytes, s->stream);
     if (!code)
@@ -201,8 +223,14 @@ static int ifn_batch_prefill(ifn_batch_executor *e, const ifn_batch_input *input
             continue;
         }
         ifn_batch_restore(e);
-        rc = ifn_session_generate_owned(s, lane->input.tokens, lane->input.token_count,
-                                        &lane->token, lane->input.control);
+        if (e->config.profile == IFN_BATCH_PROFILE_MMA_MTP1_V1) {
+            ifn_decode_options options = IFN_DECODE_OPTIONS_INIT;
+            options.draft_tokens = 1;
+            rc = ifn_session_generate_owned_options(s, lane->input.tokens, lane->input.token_count,
+                                                    &options, &lane->token, lane->input.control);
+        } else
+            rc = ifn_session_generate_owned(s, lane->input.tokens, lane->input.token_count,
+                                            &lane->token, lane->input.control);
         if (rc == IFN_CANCELLED) {
             ifn_batch_stop(lane, IFN_FINISH_CANCELLED, rc);
             s->status = IFN_OK;
@@ -254,7 +282,13 @@ static int ifn_batch_advance(ifn_batch_executor *e, ifn_status *status) {
     }
     if (code || !active)
         return code;
-    code = ifn_batch_forward(e);
+    bool mtp = e->config.profile == IFN_BATCH_PROFILE_MMA_MTP1_V1;
+    if (mtp)
+        code = ifn_batch_spec_propose(e);
+    if (!code)
+        code = ifn_batch_forward(e);
+    if (!code && mtp)
+        code = ifn_batch_spec_verify(e);
     if (!code)
         code = b->sync(b->context, s->stream);
     if (s->status != IFN_OK)
@@ -267,13 +301,33 @@ static int ifn_batch_advance(ifn_batch_executor *e, ifn_status *status) {
         ifn_batch_lane *lane = &e->lane[i];
         if (!lane->active)
             continue;
-        if (e->next[i] < 0 || e->next[i] >= IFN_INKLING_VOCAB) {
-            code = -1;
-            break;
+        if (mtp) {
+            const ifn_batch_spec_result *r = &e->spec_result[i];
+            unsigned expected = e->next[2 * i] == lane->verify_tokens[1] ? 2 : 1;
+            if (r->count != (int32_t)expected || r->position != lane->position + r->count ||
+                r->anchor != e->next[2 * i + expected - 1] ||
+                memcmp(r->accepted, e->next + 2 * i, expected * sizeof(int32_t))) {
+                code = -1;
+                break;
+            }
+            for (unsigned row = 0; row < expected && lane->active; row++) {
+                if (r->accepted[row] < 0 || r->accepted[row] >= IFN_INKLING_VOCAB) {
+                    code = -1;
+                    break;
+                }
+                lane->token = r->accepted[row];
+                lane->position++;
+                ifn_batch_emit(e, lane);
+            }
+        } else {
+            if (e->next[i] < 0 || e->next[i] >= IFN_INKLING_VOCAB) {
+                code = -1;
+                break;
+            }
+            lane->token = e->next[i];
+            lane->position++;
+            ifn_batch_emit(e, lane);
         }
-        lane->token = e->next[i];
-        lane->position++;
-        ifn_batch_emit(e, lane);
         if (!lane->active)
             code = ifn_batch2_cohort_clear(s, &e->cohort, e->arena, i);
         if (code)
@@ -673,8 +727,8 @@ ifn_status ifn_batch_executor_close(ifn_batch_executor **handle) {
     if (!code) {
         ifn_batch_restore(e);
         void **allocations[] = {&e->lane[0].history, &e->lane[1].history, &e->arena,
-                                (void **)&e->norm};
-        for (unsigned i = 0; i < 4; i++)
+                                &e->device_positions, (void **)&e->norm};
+        for (size_t i = 0; i < sizeof allocations / sizeof *allocations; i++)
             if (*allocations[i]) {
                 int release = b->release(b->context, *allocations[i]);
                 if (!release)

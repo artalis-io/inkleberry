@@ -1611,6 +1611,10 @@
     "docs/serving-operations.md",
     "docs/validation/cohort-endurance-2026-12-07.md",
     "docs/validation/cohort-endurance-2026-12-07.json",
+    "src/engine/batch_mtp.h",
+    "src/engine/batch_row_attention.h",
+    "formal/retirement/cohort-mtp-witness.cfg",
+    "docs/design/batched-speculative-serving.md",
     "apps/serve/serve_tokenizer.c",
     "apps/serve/serve_tokenizer.h",
     "docs/design/client-gateway-integration.md",
@@ -1624,7 +1628,13 @@
     "tools/qualify_tokenizer.py",
     "test/tokenizer_qualification.py",
     "docs/validation/client-gateway-2026-12-08.md",
-    "docs/validation/client-gateway-2026-12-08.json"
+    "docs/validation/client-gateway-2026-12-08.json",
+    "docs/validation/mtp-executor-2026-12-08.md",
+    "docs/validation/mtp-executor-2026-12-08.json",
+    "docs/validation/mtp-provider-2026-12-08.md",
+    "docs/validation/mtp-provider-2026-12-08.json",
+    "docs/validation/mtp-serving-2026-12-08.md",
+    "docs/validation/mtp-serving-2026-12-08.json"
   ],
   "public_headers": [
     "include/ifn.h",

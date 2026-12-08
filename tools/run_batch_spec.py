@@ -52,6 +52,7 @@ def main():
     manifest['speculative_graphs']=a.spec_graphs
     if a.spec_graphs:manifest['source_sha256']['test/cohort_graph.h']=digest(ROOT/'test/cohort_graph.h')
     if a.row_attention:manifest['source_sha256']['test/batch_spec_attention.h']=digest(ROOT/'test/batch_spec_attention.h')
+    if a.row_attention:manifest['source_sha256']['src/engine/batch_row_attention.h']=digest(ROOT/'src/engine/batch_row_attention.h')
     if a.trace:manifest['source_sha256']['test/batch_spec_trace.h']=digest(ROOT/'test/batch_spec_trace.h')
     if a.long_output:
         names=('json','copy','code','extraction')
@@ -60,6 +61,7 @@ def main():
     if a.learned:
         manifest['mtp_sha256']=digest(a.model/'mtp.safetensors')
         manifest['source_sha256']['test/batch_mtp_state.h']=digest(ROOT/'test/batch_mtp_state.h')
+        manifest['source_sha256']['src/engine/batch_mtp.h']=digest(ROOT/'src/engine/batch_mtp.h')
     for k in ('checkpoint_sha256','tokenizer_sha256'):
         if manifest[k]!=frozen['manifest'][k]:raise ValueError('model differs from frozen reference')
     (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')

@@ -17,8 +17,10 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('model',type=Path);p.add_argument('--gpu',required=True)
     p.add_argument('--baseline',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--mtp',action='store_true',help='Explicit MTP1 profile; fixed cohort or independent retirement')
     p.add_argument('--sliced-prefill',action='store_true')
     p.add_argument('--refill',action='store_true');p.add_argument('--lifecycle',action='store_true');p.add_argument('--incremental',action='store_true');p.add_argument('--provider',action='store_true');p.add_argument('--long-output',action='store_true');a=p.parse_args()
+    if a.mtp and (a.sliced_prefill or a.refill):p.error('MTP1 does not support refill or sliced prefill')
     if a.sliced_prefill and (a.refill or a.lifecycle):p.error('Sliced prefill cannot mix lifecycle modes')
     if a.incremental and a.provider:p.error('Incremental lifecycle is internal only')
     if a.lifecycle and not a.provider:p.error('Provider lifecycle requires --provider')
@@ -43,6 +45,10 @@ def main():
               'gpu_uuid':a.gpu,'checkpoint_sha256':digest(a.model/'model-00001-of-00001.safetensors'),
               'tokenizer_sha256':digest(a.model/'tokenizer.json'),'long_output':a.long_output,
               'baseline_raw_sha256':wanted,'sliced_prefill':a.sliced_prefill,'incremental':a.incremental,'refill':a.refill,'provider_lifecycle':a.lifecycle or (a.provider and a.refill),'native_scope':'M4.5 provider refill correctness' if a.provider and a.refill else 'M2 provider fixed B2 greedy MMA AR correctness' if a.provider else 'M1 fixed B2 greedy MMA AR correctness only'}
+    manifest['execution_profile']='grouped-mma-mtp1-v1' if a.mtp else 'grouped-mma-v1'
+    if a.mtp:
+        manifest['mtp_sha256']=digest(a.model/'mtp.safetensors')
+        manifest['native_scope']=('Public provider' if a.provider else 'Private executor')+' fixed B2 greedy MMA MTP1; no HTTP promotion'
     if a.provider:manifest['provider_sha256']=digest(ROOT/'libinkleberry_backend.so.1')
     for key in ('checkpoint_sha256','tokenizer_sha256'):
         if manifest[key]!=frozen['manifest'][key]:raise ValueError('model differs from frozen corpus')
@@ -62,6 +68,8 @@ def main():
         start=time.monotonic()
         with (out/'run.jsonl').open('x') as stdout,(out/'run.stderr').open('x') as stderr:
             env=dict(os.environ,CUDA_VISIBLE_DEVICES=a.gpu)
+            env.pop('INKLEBERRY_BATCH_MTP',None)
+            if a.mtp:env['INKLEBERRY_BATCH_MTP']='1'
             env.pop('INKLEBERRY_PROVIDER_PREFILL',None)
             env.pop('INKLEBERRY_PROVIDER_REFILL',None)
             env.pop('INKLEBERRY_BATCH_REFILL',None)
@@ -81,9 +89,9 @@ def main():
         (out/'run-report.json').write_text(json.dumps(run,indent=2)+'\n')
     rows=[json.loads(s) for s in (out/'run.jsonl').read_text().splitlines()]
     if a.provider:
-        summary=(assess_provider_prefill if a.sliced_prefill else assess_provider_refill if a.refill else assess_provider_lifecycle if a.lifecycle else assess_provider)(rows,run,expected,a.long_output)
+        summary=(assess_provider_lifecycle if a.lifecycle else assess_provider)(rows,run,expected,a.long_output,2) if a.mtp else (assess_provider_prefill if a.sliced_prefill else assess_provider_refill if a.refill else assess_provider_lifecycle if a.lifecycle else assess_provider)(rows,run,expected,a.long_output)
     else:
-        summary=(assess_sliced if a.sliced_prefill else assess_refill if a.refill else assess_incremental if a.incremental else assess)(rows,run,expected,a.long_output)
+        summary=(assess_incremental if a.incremental else assess)(rows,run,expected,a.long_output,2) if a.mtp else (assess_sliced if a.sliced_prefill else assess_refill if a.refill else assess_incremental if a.incremental else assess)(rows,run,expected,a.long_output)
     (out/'summary.json').write_text(json.dumps(summary,indent=2)+'\n');print(json.dumps(summary))
 
 if __name__=='__main__':main()

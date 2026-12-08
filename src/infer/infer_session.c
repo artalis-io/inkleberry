@@ -41,7 +41,8 @@ ifn_status ifn_infer_session_create(ifn_infer_model *m, const ifn_infer_session_
                     {"bf16-graph", 0, 1},
                     {"fp8-graph", 1, 1},
                     {"q4-graph", 2, 1},
-                    {IFN_INFER_BATCH_PROFILE_MMA_V1, 1, 0}};
+                    {IFN_INFER_BATCH_PROFILE_MMA_V1, 1, 0},
+                    {IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1, 1, 0}};
 
     const char *profile = NULL;
     for (size_t i = 0; i < sizeof profiles / sizeof profiles[0]; i++)
@@ -54,6 +55,10 @@ ifn_status ifn_infer_session_create(ifn_infer_model *m, const ifn_infer_session_
         (m->weights_config.mode != 2 || m->weights_config.with_mtp))
         return ifn_infer_error(e, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE,
                                "MMA requires NVFP4 AR weights");
+    if (profile && !strcmp(profile, IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1) &&
+        (m->weights_config.mode != 2 || !m->weights_config.with_mtp))
+        return ifn_infer_error(e, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE,
+                               "MTP1 cohort requires NVFP4 MTP weights");
     if (!profile)
         return ifn_infer_error(e, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE, "unknown execution profile");
     if (!ifn_infer_lock(&m->busy))

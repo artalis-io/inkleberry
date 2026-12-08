@@ -972,7 +972,7 @@ static bool ifn_http_headers(ifn_http_server *s, ifn_http_job *j) {
     const ifn_transport_header headers[] = {
         {"Cache-Control", "no-store"},
         {"X-Request-ID", j->observation.request_id},
-        {"X-Inkleberry-Execution-Profile", IFN_INFER_BATCH_PROFILE_MMA_V1},
+        {"X-Inkleberry-Execution-Profile", s->config.serving.execution_profile},
         {"X-Accel-Buffering", "no"}};
     ifn_transport_header selected[4];
     size_t count = 0;
