@@ -80,7 +80,7 @@ def package(kind, output, version=None, gpu=False, build_root=ROOT, cuda_profile
         entries[name] = read_file(path, base)
         modes[name] = 0o755 if executable else 0o644
 
-    for name in ['LICENSE', 'NOTICE', 'THIRD_PARTY.md']:
+    for name in ['LICENSE', 'LICENSE.squid5090', 'NOTICE', 'THIRD_PARTY.md']:
         add(name, ROOT / name)
     if kind == 'source':
         for name in policy['source_files']:

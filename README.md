@@ -368,7 +368,8 @@ checksums and extracted-consumer checks. See [build and CI](docs/build.md),
 
 ## License
 
-Code is licensed under [Apache-2.0](LICENSE). Retain [NOTICE](NOTICE) and the
+Code is licensed under [Apache-2.0](LICENSE). Retain [NOTICE](NOTICE),
+[the upstream squid5090 license file](LICENSE.squid5090) and the
 applicable [third-party notices](THIRD_PARTY.md); dependency provenance is recorded
 in [UPSTREAM.json](UPSTREAM.json). Model weights and tokenizer assets are external
 and remain subject to their own licenses.
