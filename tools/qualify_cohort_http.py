@@ -81,14 +81,15 @@ def campaign(a):
                INKLEBERRY_SERVE_QUEUE_MS='30000',INKLEBERRY_SERVE_DEADLINE_MS='120000',
                INKLEBERRY_SERVE_STALL_MS='1000')
     if a.soak:
-        env.pop('INKLEBERRY_SERVE_PREFILL_SLICES',None)  # exercise production default
+        if a.profile=='ar':env.pop('INKLEBERRY_SERVE_PREFILL_SLICES',None)  # exercise production default
+        else:env.update(INKLEBERRY_SERVE_TOOLS='1',INKLEBERRY_SERVE_COHORT_WAIT_MS='100',INKLEBERRY_SERVE_STALL_MS='5000')
         env['INKLEBERRY_SERVE_DEADLINE_MS']='20000'
         env['INKLEBERRY_SERVE_QUEUE_MS']='5000'
     process=None;drain=None;report=dict(passed=False,server_loads=1,pairs=[],cancellations=[],samples=[],early_completions=[])
     for path in (Path(command[0]),a.output/'bundle/lib/libinkleberry_backend.so.1'):
         identities[str(path)]=digest(path)
     manifest=dict(source=source,artifacts=identities,gpu=a.gpu,policy='throughput',profile=execution_profile,
-                  refill=a.refill,prefill_slices=a.prefill_slices,soak=a.soak,seconds=a.seconds,seed=a.seed,cohort_wait_ms=10,context_tokens=32768,repetitions=a.repetitions,warmup_repetitions=1,long_output=a.long_output,long_cases=a.long_cases,tools=a.tools)
+                  refill=a.refill,prefill_slices=a.prefill_slices,soak=a.soak,seconds=a.seconds,seed=a.seed,deadline_ms=20000 if a.soak else 120000,stall_ms=5000 if a.soak and a.profile=='mtp1' else 1000,soak_mode='fixed' if a.soak and a.profile=='mtp1' else 'sliced' if a.soak else None,cohort_wait_ms=100 if a.soak and a.profile=='mtp1' else 10,context_tokens=32768,repetitions=a.repetitions,warmup_repetitions=1,long_output=a.long_output,long_cases=a.long_cases,tools=a.tools)
     (a.output/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     try:
         with (a.output/'server.stderr.log').open('x') as log, (a.output/'history.jsonl').open('x') as history:
@@ -115,7 +116,10 @@ def campaign(a):
                 expected=count_request(a.counter,a.model,Client.body(name),a.output/(name+'.json'))
                 if baseline[name]['usage']['prompt_tokens']!=expected:raise ValueError('Input usage mismatch')
             if a.soak:
-                from cohort_soak import run as soak_run
+                if a.profile=='mtp1':
+                    from fixed_cohort_soak import run as soak_run
+                else:
+                    from cohort_soak import run as soak_run
                 report['soak']=soak_run(client,a,process.pid)
                 report['metrics']=client.idle();check_idle(report['metrics'])
             else:
@@ -288,7 +292,10 @@ def campaign(a):
             if len(pending)!=a.repetitions or any(v.get('output_tokens')!=0 for v in pending):
                 raise ValueError('Pending cancellation published generation or lost terminal accounting')
         if a.soak:
-            from cohort_soak import grade as soak_grade
+            if a.profile=='mtp1':
+                from fixed_cohort_soak import grade as soak_grade
+            else:
+                from cohort_soak import grade as soak_grade
             report['soak']['grade']=soak_grade(a.output/'soak',a.counter,a.model,report['soak'],terminals)
         report['terminal_observations']=len(terminals)
         report['exit_status']=process.returncode
@@ -315,7 +322,7 @@ def main():
     for name in ('server','provider','counter','model','output'):p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--gpu',required=True);p.add_argument('--source-revision',required=True)
     p.add_argument('--source-manifest',type=Path);p.add_argument('--repetitions',type=int,default=5)
-    p.add_argument('--soak',action='store_true',help='Seeded persistent sliced-prefill mixed episodes')
+    p.add_argument('--soak',action='store_true',help='Seeded persistent AR sliced-prefill or MTP1 fixed-cohort episodes')
     p.add_argument('--seconds',type=int,default=0,help='Measured soak duration after warmup, <=20h')
     p.add_argument('--seed',type=int,default=5090)
     p.add_argument('--prefill-slices',action='store_true',help='Use bounded provider ID7 admission')
@@ -328,13 +335,14 @@ def main():
     p.add_argument('--profile',choices=['ar','mtp1'],default='ar')
     p.add_argument('--child',action='store_true',help=argparse.SUPPRESS);a=p.parse_args()
     if a.tokenizer and not a.tools:p.error('Tokenizer parity requires --tools')
-    if a.profile=='mtp1' and (a.soak or a.refill or a.prefill_slices or a.prefill_fairness):
+    if a.profile=='mtp1' and (a.refill or a.prefill_slices or a.prefill_fairness):
         p.error('MTP1 qualification requires fixed cohorts without refill/sliced prefill')
     if not 0<=a.seconds<=72000 or not 0<=a.seed<=0xffffffff:p.error('Invalid duration/seed')
     if a.seconds and not a.soak:p.error('Duration requires --soak')
     if a.soak:
         if a.tools or a.long_output or a.prefill_fairness:p.error('Soak owns its workload matrix')
-        a.refill=a.prefill_slices=True
+        a.refill=a.prefill_slices=a.profile=='ar'
+        if a.profile=='mtp1':a.tools=True
     if a.prefill_slices and not a.refill:p.error('Prefill slices require --refill')
     if a.prefill_fairness and not a.refill:p.error('Fairness qualification requires --refill')
     if not 1<=a.repetitions<=100:p.error('Repetitions must be 1..100')

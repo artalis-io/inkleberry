@@ -1634,7 +1634,9 @@
     "docs/validation/mtp-provider-2026-12-08.md",
     "docs/validation/mtp-provider-2026-12-08.json",
     "docs/validation/mtp-serving-2026-12-08.md",
-    "docs/validation/mtp-serving-2026-12-08.json"
+    "docs/validation/mtp-serving-2026-12-08.json",
+    "tools/fixed_cohort_soak.py",
+    "test/fixed_cohort_soak.py"
   ],
   "public_headers": [
     "include/ifn.h",

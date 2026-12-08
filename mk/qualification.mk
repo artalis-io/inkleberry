@@ -803,6 +803,7 @@ formal-serving-prefill-check:
 .PHONY: cohort-soak-check
 cohort-soak-check:
 	$(PYTHON) test/cohort_soak.py
+	$(PYTHON) test/fixed_cohort_soak.py
 check: cohort-soak-check
 
 # Diagnostics queue is a separate protocol from the serving output ring.
