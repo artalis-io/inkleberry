@@ -22,7 +22,8 @@ Artifacts are written under `.build/releases/`. `config/package.json` is an expl
 source/header allowlist; unrelated local files cannot enter an archive by directory
 scanning. Inputs must be regular files, not symlinks to external data. Only controlled, local versioned host/provider links are created.
 
-Every archive includes LICENSE, NOTICE, THIRD_PARTY.md and a checksum manifest.
+Every archive includes LICENSE, LICENSE.squid5090, NOTICE, THIRD_PARTY.md and a
+checksum manifest.
 Ordering, ownership, modes and compression timestamps are deterministic. Set
 `SOURCE_DATE_EPOCH` to control timestamps (default zero). The same source inputs
 and version produce the same source archive. Native artifacts differ by build

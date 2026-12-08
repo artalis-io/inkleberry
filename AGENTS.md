@@ -86,7 +86,8 @@ requires `CUDA_ARCH=86 EXPERIMENTAL_AMPERE=1`; a successful build is not GPU
 qualification. CPU `cuda-policy-check` uses fake host API calls only.
 Do not expand the map to hide algorithm changes. A dependency update requires
 an explicit reviewed change, never a silent hash refresh.
-Preserve Apache-2.0 LICENSE, NOTICE and translation attribution.
+Preserve Apache-2.0 LICENSE, the pinned upstream LICENSE.squid5090, NOTICE and
+translation attribution.
 
 ## Validation
 

@@ -1,7 +1,10 @@
 # Source and dependency provenance
 
-The project license is Apache-2.0; [LICENSE](LICENSE) and [NOTICE](NOTICE) retain
-upstream terms and attribution. This inventory applies to the maintained library and generated distributions.
+The project license is Apache-2.0. [LICENSE](LICENSE) is the canonical Apache-2.0
+text. [LICENSE.squid5090](LICENSE.squid5090) retains, byte for byte, the license file
+distributed with the pinned squid5090 revision (its wording differs from the
+canonical text; its hash is pinned in `UPSTREAM.json`). [NOTICE](NOTICE) retains
+upstream attribution. This inventory applies to the maintained library and generated distributions.
 
 | Material | Source | Treatment |
 |---|---|---|
