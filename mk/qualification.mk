@@ -220,8 +220,8 @@ endif
 
 # Sixth lifecycle: actual composition-root startup and fail-closed ownership.
 ifneq ($(IFN_WINDOWS),1)
-$(BUILD_DIR)/formal-startup$(EXE): test/formal_startup.c test/formal_http_flow.c test/serving_provider.h apps/serve/serve.c apps/serve/serve_options.c apps/serve/serve_options.h apps/serve/serve_log.c apps/serve/serve_log.h $(BUILD_DIR)/serving-yyjson.o $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC)
-	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude -Ivendor/yyjson,test/formal_startup.c apps/serve/serve_options.c apps/serve/serve_log.c $(BUILD_DIR)/serving-yyjson.o $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS) $(if $(filter Linux,$(shell uname -s)),-ldl,),$@)
+$(BUILD_DIR)/formal-startup$(EXE): apps/serve/serve_tokenizer.c apps/serve/serve_tokenizer.h test/formal_startup.c test/formal_http_flow.c test/serving_provider.h apps/serve/serve.c apps/serve/serve_options.c apps/serve/serve_options.h apps/serve/serve_log.c apps/serve/serve_log.h $(BUILD_DIR)/serving-yyjson.o $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC)
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude -Ivendor/yyjson,test/formal_startup.c apps/serve/serve_options.c apps/serve/serve_log.c apps/serve/serve_tokenizer.c $(BUILD_DIR)/serving-yyjson.o $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS) $(if $(filter Linux,$(shell uname -s)),-ldl,),$@)
 .PHONY: formal-startup-data-check formal-startup-check
 formal-startup-data-check: $(BUILD_DIR)/formal-startup$(EXE)
 	$(PYTHON) tools/formal/startup.py --driver $(BUILD_DIR)/formal-startup$(EXE)

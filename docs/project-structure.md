@@ -21,7 +21,7 @@ change kernel mathematics, model policy or public ownership contracts.
 | `src/serving/tools/` | Inkling-specific tool templating/projection adapter | Not the repository's developer `tools/`; no network or scheduling ownership. |
 | `src/serving/transports/keel/` | Concrete network implementation | Keel concepts stop at this adapter. |
 | `cli/` | Thin host/native command-line clients | No second inference implementation. |
-| `examples/` | Embedding and inspection examples | Thin public-library consumers. |
+| `examples/` | Embedding, inspection and HTTP/SSE examples | Thin public-library or public-HTTP consumers. |
 | `apps/serve/` | Production serving composition root, options and log sink | Owns application threads/configuration/supervision glue; not part of the inference library. |
 | `deploy/` | Opt-in unit, configuration and activation/rollback helper | No drivers, host provisioning, model files or credentials. |
 | `config/` | Canonical sources, dependency provenance, namespace and package inventories | `sources.mk` defines membership; `package.json` defines archive inputs. |
@@ -104,3 +104,16 @@ separate serving audit boundary. CUDA/vendor source files remain in place.
 
 The [physical layout validation receipt](validation/project-layout-2026-12-01.md)
 records exact file/object equivalence and platform/build checks.
+
+## Client and gateway integration
+
+`examples/http/` contains public, dependency-free HTTP/SSE consumer examples.
+`apps/serve/serve_tokenizer.*` composes verified public CPU tokenizer/chat APIs,
+with distinct loop/worker scratch. `src/serving/http/` owns only the count route
+and injected callback contract; no model template or transport implementation
+moves there. Gateway compatibility lives in `tools/qualify_gateway.py`, reads
+a separately reviewed external gateway script and writes external receipts.
+The existing pinned `tools/pi/` client and its qualifier remain the real agent
+compatibility boundary; they are not linked into serving. Operator recipes stay
+in `docs/serving-operations.md`. Native batching/speculation promotion belongs
+to `src/engine/` and `src/infer/`, never an HTTP helper or client example.

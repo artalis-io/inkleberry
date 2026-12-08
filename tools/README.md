@@ -35,3 +35,39 @@ validation rather than introduce another orchestration layer.
 See the [project map](../docs/project-structure.md),
 [documentation index](../docs/README.md) and
 [release-readiness matrix](../docs/release-readiness.md).
+
+### Herding Sparks count contract
+
+`qualify_gateway.py` executes only the selected count/refusal/framing definitions
+from an externally supplied, reviewed HS gateway source. Require its SHA256;
+never point it at unreviewed downloaded code. It calls a separately started
+anonymous loopback test backend and writes a new payload-free receipt, refusing
+to overwrite previous evidence. It does not configure or launch the gateway.
+
+```sh
+python3 tools/qualify_gateway.py --gateway-source /external/hs-gateway.py \
+  --gateway-sha256 "$REVIEWED_SHA256" --base-url http://127.0.0.1:18080 \
+  --output /external/new-gateway-receipt.json
+```
+
+Run against the CPU fixture for protocol compatibility and the installed native
+server for model qualification; the receipt's count match alone does not establish
+generation parity or authorization compatibility. See the [integration design](../docs/design/client-gateway-integration.md).
+
+`qualify_tokenizer.py` checks exact count versus real generation usage on an
+explicitly started loopback backend. Its synthetic cases cover named/multi-role
+Unicode text, literal marker text, tool declarations, disabled tools and matched
+tool-result history. It also checks untruncated over-context counts, authenticated
+access, and counts while an SSE generation is running against an undisturbed
+deterministic baseline. It saves fresh receipts and never starts/stops a server.
+
+```sh
+python3 tools/qualify_tokenizer.py --base-url http://127.0.0.1:18080 \
+  --key-file /private/qualification-key --source-revision "$RUNTIME_REVISION" \
+  --output /external/new-native-count-parity.json
+```
+
+The operator supplies the runtime revision; join this receipt to the binary/model
+artifact hashes and server launch manifest. CPU grader tests are separate from
+real native qualification. Use packaged serving with `INKLEBERRY_SERVE_TOOLS=1`
+for the tool cases; positional mode does not consume that service setting.

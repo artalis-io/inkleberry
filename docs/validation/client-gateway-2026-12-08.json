@@ -1,0 +1,174 @@
+{
+  "format_version": 1,
+  "scope": "Unreleased client/gateway integration; Linux RTX Mini AR packaged server. No production gateway deployment or batched-speculative serving qualification.",
+  "runtime_source_revision": "b92e1230b906a55a89f10df28103d1a858eb275f",
+  "qualifier_source_revision": "4e00c485f857ae225792e78c6f4621cfbb6db4d3",
+  "hardware": {
+    "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+    "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition"
+  },
+  "profile": "ar",
+  "context_tokens": 8192,
+  "tool_adapter": true,
+  "native_counts": {
+    "format_version": 1,
+    "kind": "native-tokenizer-http-parity",
+    "passed": true,
+    "source_revision": "b92e123",
+    "qualifier_sha256": "7b18f67982231523bf08e521a665922b7caf4759d393ea9a057c5d3aa5f467d9",
+    "cases": [
+      {
+        "case": 0,
+        "input_sha256": "34b8521e262d19c8374e1cb1c632fc143dd1ea861f501365323374af5d6278ad",
+        "count": 18,
+        "max_model_len": 8192,
+        "count_seconds": 0.00513511395547539,
+        "matched": true
+      },
+      {
+        "case": 1,
+        "input_sha256": "968cfacefb5263956eaa2034b6e956d54444bd632d344e81d9831649d5283541",
+        "count": 66,
+        "max_model_len": 8192,
+        "count_seconds": 0.004444660036824644,
+        "matched": true
+      },
+      {
+        "case": 2,
+        "input_sha256": "e82d78604ed270b3f6fe181c7da78493196591b0b44c448f36c12e629a7fd8c0",
+        "count": 97,
+        "max_model_len": 8192,
+        "count_seconds": 0.006013135891407728,
+        "matched": true
+      },
+      {
+        "case": 3,
+        "input_sha256": "f0e8163c80a79166622cd8d3ebc8555e238c1be3c3b6b24509db47f7cb5fa84f",
+        "count": 16,
+        "max_model_len": 8192,
+        "count_seconds": 0.005180562962777913,
+        "matched": true
+      },
+      {
+        "case": 4,
+        "input_sha256": "9d3c7ba16b782e617c39edb45da0bf857a32f1ca3c4ce510c7dff51388ef050d",
+        "count": 137,
+        "max_model_len": 8192,
+        "count_seconds": 0.004283854039385915,
+        "matched": true
+      }
+    ],
+    "concurrent": {
+      "passed": true,
+      "counts": 10,
+      "output_tokens": 128
+    },
+    "over_context": {
+      "count": 50016,
+      "max_model_len": 8192,
+      "count_seconds": 0.005359786911867559
+    },
+    "anonymous_refused": true
+  },
+  "pi": {
+    "passed": true,
+    "pi_version": "0.73.1",
+    "node": "v26.14.0",
+    "phases": [
+      {
+        "name": "repair",
+        "passed": true,
+        "tool_results": 3
+      },
+      {
+        "name": "reopen",
+        "passed": true,
+        "retained_messages": 7
+      },
+      {
+        "name": "search-and-edit",
+        "passed": true
+      },
+      {
+        "name": "cancel-and-recover",
+        "passed": true,
+        "answer": "514",
+        "observed_active": true,
+        "native_cancel_delta": 1
+      }
+    ],
+    "requests": 12,
+    "context_tokens": 8192,
+    "max_output_tokens": 1024,
+    "profile": "ar",
+    "provider_defaults_unchanged": true,
+    "dependencies": {
+      "pi-ai": {
+        "version": "0.73.1",
+        "package_sha256": "a0843d454ed489200148c5bde5f35b4a5b0e991e04056f6640022aabcb1471d3"
+      },
+      "pi-agent-core": {
+        "version": "0.73.1",
+        "package_sha256": "e634bfda7906066f333ea507de4f5f538bbe933978297ef0ae61a8c6b1805f65"
+      },
+      "pi-tui": {
+        "version": "0.73.1",
+        "package_sha256": "2a49dea4322c1c71324bc51ad5b168da33eaf20a78214f557694131cf738ad08"
+      }
+    },
+    "client_sha256": "87c58e104ab82ae726eedee259c3703fa4164bf55e4f80e39f2b71a818f78a10",
+    "fixture_sha256": "131493784922ab20e22fc75c6ab4c5800542c8c3edea63455868726eb95be2a7",
+    "duration_seconds": 17.446905833000002
+  },
+  "gateway": {
+    "source_sha256": "a2483c2e7788173f6bd8d3561ee0efc8c9377eddd4fd504b530b9eeb69f2f892",
+    "real_count_function_cpu_protocol_cases": 3,
+    "passed": true,
+    "production_changed": false
+  },
+  "tests": {
+    "local_make_check": true,
+    "http_socket_cases": 47,
+    "llvm22_address_undefined_sanitizers": true,
+    "default_apple_sanitizer": "Blocked before main in sanitizer runtime initialization; sampled stack retained externally. Full sanitizer wrapper did not pass."
+  },
+  "prior_attempts": [
+    {
+      "attempt": 1,
+      "result": "Failed: SSH TCP forwarding prohibited; zero parity cases."
+    },
+    {
+      "attempt": 2,
+      "result": "Two text cases passed; tool count refused because positional launch had not enabled tools. Repeated with packaged launcher."
+    },
+    {
+      "attempt": 3,
+      "result": "All native count cases passed; Pi failed before requests because old external SDK dependency tree was incomplete. Repeated with a fresh locked dependency install."
+    }
+  ],
+  "external_evidence": "/Users/mark/artalis.io/data/ifn-gateway-20261207",
+  "artifact_sha256": {
+    "native_parity": "63b414e79889a36da7c2e3fda9c28e119ce1798e63426cd387ec79fc5764e343",
+    "pi_report": "917e54f38961d1e26329eb1d3580edb3419ec50520af4471b498a858aa0f9004",
+    "controller": "4db3fa615283aa399e342975b494746929d932a7faac976b035d33f98307128f",
+    "native_worker": "94b1ea481214de455bac8755c9c5c776f5a6493642855ebbd405b4110c83c525",
+    "pi_lock": "7d7d524e6be3e3220ded1b187bc7f8dc4cee7fd897f002d68f0bd6dd12a8fd52",
+    "native_binary_inventory": "c8cdf486fdd13089abd9fb7b71632662c10775192dc119f50671a2e7a14cdc81",
+    "inkleberry-serve": "cc969870b0f735a1d44be62664db62aa4a799ea3736afd16dacc2f3c35409f57",
+    "libinkleberry_backend.so.1": "6a9c8b69f84022812ee1c7226c6620930de2c221f3f580631d0336a5e455d2da",
+    "controller_state": "2696ede1591985619708d07dfd395022100205d2f94b90e91c865180c4287a51"
+  },
+  "restoration": {
+    "qualification_passed": true,
+    "restore_exit": 0,
+    "restore_http_status": 200,
+    "restore_unit": "NRestarts=0\nActiveState=active\nSubState=running",
+    "updated_unix": 1796684798.359159
+  },
+  "model": {
+    "identity": "inkling-2-mini-c9d028302cd0",
+    "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "weights_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+    "verification": "Expected artifact manifest enforced before native readiness"
+  }
+}

@@ -109,6 +109,11 @@ typedef struct ifn_tokenizer ifn_tokenizer;
 typedef struct ifn_tokenizer_scratch ifn_tokenizer_scratch;
 IFN_API ifn_status ifn_tokenizer_open(const char *json_path, const ifn_options *options,
                                       ifn_tokenizer **out);
+/* Verify SHA-256 against the exact mapped bytes before parsing. NULL expected
+ * selects ordinary open semantics. Digest points to 32 bytes; out clears on failure. */
+IFN_API ifn_status ifn_tokenizer_open_verified(const char *json_path, const ifn_options *options,
+                                               const unsigned char *expected_sha256,
+                                               ifn_tokenizer **out);
 IFN_API ifn_status ifn_tokenizer_open_memory(const void *json, size_t bytes,
                                              const ifn_options *options, ifn_tokenizer **out);
 IFN_API void ifn_tokenizer_close(ifn_tokenizer *tokenizer);
