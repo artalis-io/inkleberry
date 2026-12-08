@@ -175,6 +175,11 @@ class Service(unittest.TestCase):
                 if mode=='gateway-managed':
                     del env['INKLEBERRY_API_KEY_FILE']
                     env['INKLEBERRY_SERVE_BIND_ADDRESS']='127.0.0.1'
+                if mode=='gateway-managed':
+                    for bind in ('0.0.0.0','::','192.168.1.1','localhost',''):
+                        bad=subprocess.run([str(bundle/'bin/inkleberry-serve'),'--serve'],
+                            env=dict(env,INKLEBERRY_SERVE_BIND_ADDRESS=bind),capture_output=True,timeout=5)
+                        self.assertEqual(bad.returncode,2)
                 config=subprocess.run([str(bundle/'bin/inkleberry-serve'),'--check-config'],env=env,capture_output=True,text=True)
                 self.assertEqual(config.returncode,0,config.stderr)
                 self.assertEqual(json.loads(config.stdout)['mode'],mode)

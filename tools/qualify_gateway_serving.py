@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import secrets
 import socket
 import struct
 import subprocess
@@ -131,6 +132,26 @@ def qualify(a):
                     stop(p)
                     raise
                 return p
+            gateway_env = env
+            standalone_key = secrets.token_hex(32)
+            key_file = root/'standalone-key'
+            key_file.write_text(standalone_key); key_file.chmod(0o600)
+            env = dict(gateway_env, INKLEBERRY_SERVE_MODE='standalone',
+                       INKLEBERRY_API_KEY_FILE=str(key_file))
+            backend = launch()
+            ordinary = dict(model='inkling-mini',messages=[dict(role='user',content='hello')],max_tokens=16)
+            for stream in (False,True):
+                for token in (None, 'invalid', standalone_key):
+                    status, raw = read(bp,dict(ordinary,stream=stream),token)
+                    expected = 200 if token == standalone_key else 401
+                    if status != expected:raise ValueError('Extracted standalone authentication failed')
+                    if status == 200 and stream and b'data: [DONE]' not in raw:
+                        raise ValueError('Standalone stream incomplete')
+                    if status == 200 and not stream and json.loads(raw).get('object') != 'chat.completion':
+                        raise ValueError('Standalone response incomplete')
+            report['checks'].append('extracted-standalone-valid-missing-invalid-keys-JSON-SSE')
+            stop(backend); backend = None
+            env = gateway_env
             backend = launch()
             rows = Path('/proc/net/tcp').read_text().splitlines()[1:]
             binds = [r.split()[1] for r in rows if r.split()[3] == '0A' and
@@ -158,7 +179,7 @@ def qualify(a):
                   server=dict(alias=alias, host='127.0.0.1', port=bp, context=8192)))
             pd = root/'opt/herding-sparks/policy/gateway'
             write(pd/'capacity/inkling-mini.json', dict(schema_version=1, service=alias,
-                  admission_capacity=1, evidence=['isolated-cpu-fixture']))
+                  admission_capacity=1, evidence=['20261014T142129Z-105e9067']))
             policy = dict(schema_version=1, name='qualify', services=[alias], max_tokens=128,
                           max_concurrent_streams=1, queue=0, max_prompt_tokens=128)
             write(pd/'qualify.json', policy)
