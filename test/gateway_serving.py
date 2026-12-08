@@ -27,6 +27,7 @@ def main():
     p.add_argument('--provider',type=Path,required=True)
     p.add_argument('--output',type=Path,required=True)
     p.add_argument('--source-revision',required=True)
+    p.add_argument('--source-manifest',type=Path)
     a=p.parse_args()
     a.output=a.output.resolve();a.output.mkdir(mode=0o700,parents=True,exist_ok=False)
     build=a.output/'CPU-DOUBLE-DO-NOT-DEPLOY';build.mkdir()
@@ -40,7 +41,7 @@ def main():
     (build/'cuda-profile.json').write_text(json.dumps(profile('120a')))
     source=dict(source_revision=a.source_revision,mode='cpu-fixture',
                 association='CPU public-ABI double; NOT a GPU runtime qualification',
-                source_files=release.verify_source(ROOT,a.source_revision)['source_files'])
+                source_files=release.verify_source(ROOT,a.source_revision,a.source_manifest)['source_files'])
     with patch('release.verify_source',return_value=source):
         archive=release.package('runtime',a.output/'archives',gpu=True,build_root=build,
             serving=True,source_revision=a.source_revision,serve_binary=build/'serve')
