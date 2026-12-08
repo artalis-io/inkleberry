@@ -78,6 +78,8 @@ def stop(process):
             process.kill()
             process.wait(timeout=5)
             raise ValueError('Owned process did not terminate cleanly')
+    if process is not None and process.returncode != 0:
+        raise ValueError('Owned process exited unsuccessfully')
 
 
 def qualify(a):
@@ -207,8 +209,10 @@ def qualify(a):
                 return raw
             rejected(body,401,None);rejected(body,401,'invalid')
             rejected(dict(body,model='not-entitled'),403)
-            rejected(dict(body,max_tokens=129),400)
-            rejected(dict(body,messages=[dict(role='user',content='x '*256)]),400)
+            budget = rejected(dict(body,max_tokens=129),400)
+            if json.loads(budget)['error']['code'] != 'max_tokens_exceeded':raise ValueError('Wrong output-budget refusal')
+            prompt = rejected(dict(body,messages=[dict(role='user',content='x '*256)]),400)
+            if json.loads(prompt)['error']['code'] != 'prompt_too_long':raise ValueError('Canonical prompt count not enforced')
             rejected(body,404,path='/tokenize')
             report['checks'] += ['HS-authentication-before-backend','HS-authorization',
                                  'HS-output-budget','HS-canonical-prompt-limit','tokenize-not-public']
@@ -232,7 +236,8 @@ def qualify(a):
                     line = r.readline()
                     if b'"content":"x"' in line or b'"content": "x"' in line:break
                     if not line or time.monotonic()>deadline:raise ValueError('No observed slow output')
-                rejected(body,429)
+                limit = rejected(body,429)
+                if json.loads(limit)['error']['code'] != 'queue_full':raise ValueError('Wrong concurrency refusal')
                 cancelled = snapshot()['ifn_serving_jobs_total{outcome="cancelled"}']
                 if c.sock:
                     c.sock.setsockopt(socket.SOL_SOCKET,socket.SO_LINGER,struct.pack('ii',1,0))
@@ -253,16 +258,23 @@ def qualify(a):
             backend=launch()
             if read(gp,body,key)[0] != 200:raise ValueError('Backend restart recovery failed')
             report['checks'].append('backend-restart-recovery')
+            report['final_backend_metrics']=snapshot()
             report['passed']=True
         finally:
-            try:
-                stop(gateway)
-            finally:
-                stop(backend)
-                backend_log.close();gateway_log.close()
-                if old_root is None:os.environ.pop('HS_ROOT',None)
-                else:os.environ['HS_ROOT']=old_root
-                (a.output/'result.json').write_text(json.dumps(report,indent=2)+'\n')
+            cleanup_errors=[]
+            for process in (gateway,backend):
+                try:
+                    stop(process)
+                except Exception as error:
+                    cleanup_errors.append(type(error).__name__)
+            report['clean_shutdown']=not cleanup_errors
+            report['process_exit_codes']=[None if p is None else p.returncode for p in (gateway,backend)]
+            if cleanup_errors:report['passed']=False
+            backend_log.close();gateway_log.close()
+            if old_root is None:os.environ.pop('HS_ROOT',None)
+            else:os.environ['HS_ROOT']=old_root
+            (a.output/'result.json').write_text(json.dumps(report,indent=2)+'\n')
+            if cleanup_errors:raise ValueError('Qualification cleanup failed')
     return report
 
 
