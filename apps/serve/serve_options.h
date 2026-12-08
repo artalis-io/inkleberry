@@ -6,7 +6,8 @@
 #include <stddef.h>
 
 typedef struct {
-    const char *model, *provider, *profile, *key, *build_id;
+    const char *model, *provider, *profile, *key, *build_id, *bind_address;
+    uint32_t gateway_managed;
     char credential[257];
     uint32_t tools, context_tokens, prefix_cache, host_budget_mib;
     uint32_t throughput, cohort_wait_ms, refill, prefill_slices;

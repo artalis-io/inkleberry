@@ -285,8 +285,11 @@ int main(int argc, char **argv) {
         if (ifn_serve_options_environment(&options, paired))
             return 2;
         if (!strcmp(argv[1], "--check-config")) {
-            printf("{\"status\":\"valid\",\"port\":%u,\"profile\":\"%s\",\"context_tokens\":%u}\n",
-                   options.port, options.profile, options.context_tokens);
+            printf("{\"status\":\"valid\",\"port\":%u,\"profile\":\"%s\",\"context_tokens\":%u,"
+                   "\"mode\":\"%s\",\"bind_address\":\"%s\"}\n",
+                   options.port, options.profile, options.context_tokens,
+                   options.gateway_managed ? "gateway-managed" : "standalone",
+                   options.bind_address);
             return 0;
         }
     } else {
@@ -408,7 +411,7 @@ int main(int argc, char **argv) {
     config.request_defaults = host.defaults;
     config.answer_bytes = 1024 * 1024;
     config.transport.struct_size = sizeof config.transport;
-    config.transport.bind_address = "127.0.0.1";
+    config.transport.bind_address = options.bind_address;
     config.transport.port = (uint16_t)options.port;
     config.transport.connections = options.connections;
     config.transport.body_bytes = 1024 * 1024;

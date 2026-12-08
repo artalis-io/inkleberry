@@ -136,6 +136,89 @@ class Service(unittest.TestCase):
         for data in ['', 'x\ny', 'x\r\n', 'x\x00y', 'x'*257]:
             self.key.write_text(data);self.assertEqual(self.check().returncode,2)
 
+    def test_gateway_managed_requires_explicit_safe_bind_without_credentials(self):
+        env=dict(self.env)
+        del env['INKLEBERRY_API_KEY_FILE']
+        def check(**values):
+            return subprocess.run([str(OPTIONS),str(PROVIDER)],env=dict(env,**values),capture_output=True,text=True)
+        self.assertEqual(check().returncode,2)  # No implicit anonymous fallback.
+        self.assertEqual(check(INKLEBERRY_SERVE_MODE='standalone').returncode,2)
+        for mode in ('', 'gateway', 'Gateway-managed', '0'):
+            self.assertEqual(check(INKLEBERRY_SERVE_MODE=mode).returncode,2)
+        base=dict(INKLEBERRY_SERVE_MODE='gateway-managed')
+        self.assertEqual(check(**base).returncode,2)
+        for bind in ('', '0.0.0.0', '::', '::1', 'localhost', '127.1', '127.0.0.1 ',
+                     '192.168.1.1', '8.8.8.8', '127.0.0.1:8080', '127.0.0.1\n'):
+            self.assertEqual(check(**dict(base,INKLEBERRY_SERVE_BIND_ADDRESS=bind)).returncode,2)
+        base['INKLEBERRY_SERVE_BIND_ADDRESS']='127.0.0.1'
+        self.assertEqual(check(**base).returncode,0)
+        for credentials in ({'INKLEBERRY_API_KEY':'must-not-be-logged'},
+                            {'INKLEBERRY_API_KEY_FILE':str(self.key)},
+                            {'CREDENTIALS_DIRECTORY':str(self.root)}):
+            result=check(**dict(base,**credentials))
+            self.assertEqual(result.returncode,2)
+            self.assertNotIn('must-not-be-logged',result.stdout+result.stderr)
+        self.assertEqual(check(**dict(base,INKLEBERRY_SERVE_PREFIX_CACHE='1',
+                                     INKLEBERRY_SERVE_HOST_BUDGET_MIB='2048')).returncode,2)
+
+    @unittest.skipUnless(sys.platform=='linux','Packaged composition is Linux-only')
+    def test_both_packaged_modes_authentication_and_listener(self):
+        bundle=self.root/'auth-bundle';(bundle/'bin').mkdir(parents=True);(bundle/'lib').mkdir()
+        shutil.copy2(SERVER,bundle/'bin/inkleberry-serve')
+        shutil.copy2(PROVIDER,bundle/'lib/libinkleberry_backend.so.1')
+        for mode in ('standalone','gateway-managed'):
+            with self.subTest(mode=mode):
+                env=dict(self.env,INKLEBERRY_SERVE_MODE=mode,INKLEBERRY_SERVE_PORT='0')
+                with socket.socket() as free:
+                    free.bind(('127.0.0.1',0));port=free.getsockname()[1]
+                env['INKLEBERRY_SERVE_PORT']=str(port)
+                if mode=='gateway-managed':
+                    del env['INKLEBERRY_API_KEY_FILE']
+                    env['INKLEBERRY_SERVE_BIND_ADDRESS']='127.0.0.1'
+                if mode=='gateway-managed':
+                    for bind in ('0.0.0.0','::','192.168.1.1','localhost',''):
+                        bad=subprocess.run([str(bundle/'bin/inkleberry-serve'),'--serve'],
+                            env=dict(env,INKLEBERRY_SERVE_BIND_ADDRESS=bind),capture_output=True,timeout=5)
+                        self.assertEqual(bad.returncode,2)
+                config=subprocess.run([str(bundle/'bin/inkleberry-serve'),'--check-config'],env=env,capture_output=True,text=True)
+                self.assertEqual(config.returncode,0,config.stderr)
+                self.assertEqual(json.loads(config.stdout)['mode'],mode)
+                with (self.root/('stderr-'+mode)).open('w+') as errors:
+                    server=subprocess.Popen([str(bundle/'bin/inkleberry-serve'),'--serve'],env=env,stdout=subprocess.DEVNULL,stderr=errors)
+                    try:
+                        end=time.monotonic()+10
+                        while True:
+                            try:
+                                c=http.client.HTTPConnection('127.0.0.1',port,timeout=1)
+                                c.request('GET','/health');r=c.getresponse();r.read();c.close()
+                                if r.status==200:break
+                            except OSError:pass
+                            self.assertIsNone(server.poll())
+                            self.assertLess(time.monotonic(),end)
+                            time.sleep(.02)
+                        # Inspect actual Linux socket, rather than only config intent.
+                        rows=Path('/proc/net/tcp').read_text().splitlines()[1:]
+                        listeners=[row.split()[1] for row in rows if row.split()[3]=='0A' and
+                                   int(row.split()[1].split(':')[1],16)==port]
+                        self.assertEqual(listeners,['0100007F:'+format(port,'04X')])
+                        for stream in (False,True):
+                            for key in (None,'invalid','fixture-secret'):
+                                headers={'Content-Type':'application/json'}
+                                if key is not None:headers['Authorization']='Bearer '+key
+                                c=http.client.HTTPConnection('127.0.0.1',port,timeout=5)
+                                c.request('POST','/v1/chat/completions',json.dumps(dict(model='inkling-mini',
+                                    messages=[dict(role='user',content='hello')],max_tokens=16,stream=stream)),headers)
+                                r=c.getresponse();body=r.read();c.close()
+                                expected=200 if (key=='fixture-secret' if mode=='standalone' else key is None) else 401
+                                self.assertEqual(r.status,expected,body)
+                                if expected==200:
+                                    if stream:self.assertIn(b'data: [DONE]',body)
+                                    else:self.assertEqual(json.loads(body)['object'],'chat.completion')
+                    finally:
+                        if server.poll() is None:server.send_signal(signal.SIGTERM)
+                        server.wait(timeout=10)
+                        self.assertEqual(server.returncode,0)
+
     def test_systemd_credential_directory_without_environment_specifier(self):
         folder=self.root/'credentials';folder.mkdir()
         key=folder/'api-key';key.write_text('fixture-secret\n');key.chmod(0o600)

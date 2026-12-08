@@ -162,6 +162,9 @@ and [tool calls](docs/long-context-tools.md). For supervised operation, the
 [Linux serving package](docs/serving-package.md) includes isolated instance
 configuration, termination/restart handling and release activation/rollback.
 Models, credentials, CUDA and host provisioning remain external.
+Standalone packaged serving requires a private API key. Colocated HS deployments
+can explicitly select [gateway-managed loopback serving](docs/gateway-managed-serving.md);
+other processes in the same network namespace can bypass gateway policy.
 
 ### Choose a serving policy
 

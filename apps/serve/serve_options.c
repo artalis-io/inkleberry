@@ -18,6 +18,7 @@ extern char **environ;
 
 void ifn_serve_options_defaults(ifn_serve_options *o) {
     *o = (ifn_serve_options){.profile = "ar",
+                             .bind_address = "127.0.0.1",
                              .port = 8080,
                              .cohort_wait_ms = 2,
                              .context_tokens = 8192,
@@ -159,14 +160,54 @@ int ifn_serve_options_policy(ifn_serve_options *o) {
     return 0;
 }
 
+/* Authentication belongs to the composition root. Never infer trust from a
+ * missing credential, hostname resolution, or a forwarded client header. */
+static int ifn_serve_option_mode(ifn_serve_options *o) {
+    const char *mode = getenv("INKLEBERRY_SERVE_MODE");
+    const char *bind = getenv("INKLEBERRY_SERVE_BIND_ADDRESS");
+    if (mode && strcmp(mode, "standalone") && strcmp(mode, "gateway-managed"))
+        return ifn_serve_option_error("INKLEBERRY_SERVE_MODE");
+    o->gateway_managed = mode && !strcmp(mode, "gateway-managed");
+    if (o->gateway_managed) {
+        /* Deliberately only one numeric IPv4 address in this milestone. No DNS,
+         * IPv6, wildcard, or ambiguous textual loopback representations. */
+        if (!bind || strcmp(bind, "127.0.0.1"))
+            return ifn_serve_option_error("gateway-managed requires BIND_ADDRESS=127.0.0.1");
+        if (getenv("INKLEBERRY_API_KEY") || getenv("INKLEBERRY_API_KEY_FILE") ||
+            getenv("CREDENTIALS_DIRECTORY"))
+            return ifn_serve_option_error("gateway-managed must not configure backend credentials");
+        o->bind_address = bind;
+        return 0;
+    }
+    if (bind && strcmp(bind, "127.0.0.1"))
+        return ifn_serve_option_error("INKLEBERRY_SERVE_BIND_ADDRESS");
+    return ifn_serve_option_key(o);
+}
+
 int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
-    static const char *const names[] = {"CONTEXT_TOKENS",  "TOOLS",          "MODEL",
-                                        "PROFILE",         "PORT",           "CONNECTIONS",
-                                        "RETAINED",        "QUEUED",         "PER_PRINCIPAL",
-                                        "QUEUE_MS",        "DEADLINE_MS",    "STALL_MS",
-                                        "SHUTDOWN_MS",     "BUILD_ID",       "PREFIX_CACHE",
-                                        "HOST_BUDGET_MIB", "POLICY",         "COHORT_WAIT_MS",
-                                        "REFILL",          "PREFILL_SLICES", NULL};
+    static const char *const names[] = {"CONTEXT_TOKENS",
+                                        "TOOLS",
+                                        "MODEL",
+                                        "PROFILE",
+                                        "PORT",
+                                        "CONNECTIONS",
+                                        "RETAINED",
+                                        "QUEUED",
+                                        "PER_PRINCIPAL",
+                                        "QUEUE_MS",
+                                        "DEADLINE_MS",
+                                        "STALL_MS",
+                                        "SHUTDOWN_MS",
+                                        "BUILD_ID",
+                                        "PREFIX_CACHE",
+                                        "HOST_BUDGET_MIB",
+                                        "POLICY",
+                                        "COHORT_WAIT_MS",
+                                        "REFILL",
+                                        "PREFILL_SLICES",
+                                        "MODE",
+                                        "BIND_ADDRESS",
+                                        NULL};
     const char prefix[] = "INKLEBERRY_SERVE_";
     for (char **entry = environ; *entry; entry++) {
         if (strncmp(*entry, prefix, sizeof prefix - 1))
@@ -233,7 +274,7 @@ int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
                       : !((gpu[i] >= '0' && gpu[i] <= '9') || (gpu[i] >= 'a' && gpu[i] <= 'f')))
             return ifn_serve_option_error("CUDA_VISIBLE_DEVICES (one UUID)");
     }
-    if (ifn_serve_option_key(o) ||
+    if (ifn_serve_option_mode(o) ||
         ifn_serve_option_number("INKLEBERRY_SERVE_PORT", &o->port, 65535) ||
         ifn_serve_option_number("INKLEBERRY_SERVE_CONNECTIONS", &o->connections, 1024) ||
         ifn_serve_option_number("INKLEBERRY_SERVE_RETAINED", &o->retained, 1024) ||

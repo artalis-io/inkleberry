@@ -82,7 +82,38 @@ static ifn_status ifn_service_request_create(ifn_infer_session *session,
                                         !memcmp(message[0].content.data, "fault", 5)
                                     ? IFN_GPU_ERROR
                                     : IFN_OK;
-    return ifn_serving_test_create(session, input, config, out, error);
+    ifn_status status = ifn_serving_test_create(session, input, config, out, error);
+    if (!status && input->messages.count && message[0].content.bytes == 4 &&
+        !memcmp(message[0].content.data, "slow", 4))
+        (*out)->batch_events = 1;
+    return status;
+}
+
+/* A paced test-only request makes disconnect/admission schedules observable.
+ * It is not a model simulation and is never shipped as a native provider. */
+static ifn_status ifn_service_request_run(ifn_infer_request *r, ifn_infer_emit_fn emit,
+                                          void *context, ifn_infer_error_v1 *error) {
+    if (!r->batch_events)
+        return ifn_serving_test_run(r, emit, context, error);
+    unsigned emitted = 0;
+    while (emitted < 1000 && !atomic_load(&r->cancelled)) {
+        ifn_infer_event_v1 event;
+        IFN_INFER_INIT(event);
+        event.kind = IFN_EVENT_CONTENT;
+        event.sequence = emitted++;
+        event.text = (ifn_infer_bytes){"x", 1};
+        if (emit(context, &event) == IFN_CALLBACK_CANCEL)
+            atomic_store(&r->cancelled, true);
+        struct timespec delay = {0, 10000000};
+        nanosleep(&delay, NULL);
+    }
+    IFN_INFER_INIT(r->result);
+    r->result.status = atomic_load(&r->cancelled) ? IFN_CANCELLED : IFN_OK;
+    r->result.finish_reason = r->result.status ? IFN_FINISH_CANCELLED_V1 : IFN_FINISH_EOS_V1;
+    r->result.input_tokens = 12;
+    r->result.generated_tokens = emitted;
+    atomic_store(&r->sealed, true);
+    return r->result.status;
 }
 
 IFN_API ifn_status IFN_INFER_CALL ifn_infer_get_api(uint32_t major, uint32_t minor,
@@ -102,6 +133,7 @@ IFN_API ifn_status IFN_INFER_CALL ifn_infer_get_api(uint32_t major, uint32_t min
     api.session_prepare = ifn_service_prepare;
     api.session_close = ifn_service_session_close;
     api.request_create = ifn_service_request_create;
+    api.request_run = ifn_service_request_run;
     *out = &api;
     return IFN_OK;
 }

@@ -1638,7 +1638,12 @@
     "tools/fixed_cohort_soak.py",
     "test/fixed_cohort_soak.py",
     "docs/validation/mtp-fixed-soak-2026-12-08.md",
-    "docs/validation/mtp-fixed-soak-2026-12-08.json"
+    "docs/validation/mtp-fixed-soak-2026-12-08.json",
+    "tools/qualify_gateway_serving.py",
+    "test/gateway_serving.py",
+    "docs/gateway-managed-serving.md",
+    "docs/validation/gateway-managed-2026-12-08.md",
+    "docs/validation/gateway-managed-2026-12-08.json"
   ],
   "public_headers": [
     "include/ifn.h",
