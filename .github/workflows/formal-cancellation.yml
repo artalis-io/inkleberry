@@ -9,7 +9,9 @@ permissions:
 jobs:
   cancellation:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Full pinned protocol suite can exceed 10 minutes on a slower hosted runner.
+    # Keep every proof/mutation check; allow bounded execution headroom.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Fetch checksum-pinned proof tools into the runner temporary directory

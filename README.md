@@ -258,7 +258,7 @@ fixed speculation, variability, quality results and exact source/model identitie
 ### Current batching release status
 
 RTX receipts cover B=2 HTTP cohorts, independent completion, FIFO lane refill,
-bounded prompt slices, disconnects and recovery. Throughput uses the explicit
+bounded prompt slices, disconnects and recovery. AR throughput uses the explicit
 `grouped-mma-v1` numerical profile; it does not silently replace legacy singleton
 arithmetic. Native wider-cohort and speculative results are not HTTP support claims.
 
@@ -272,6 +272,13 @@ See the [campaign timeline](docs/mini-release-checklist.md#endurance-and-revisio
 and [timer regression evidence](docs/validation/deadline-timer-ordering-2026-12-07.json).
 Released archive identity, installed-artifact checks and the measured load envelope
 are recorded in the release qualification asset. See the [evidence matrix](docs/release-readiness.md).
+
+The opt-in fixed-cohort `grouped-mma-mtp1-v1` profile also
+[passed a source-pinned eight-hour HTTP soak](docs/validation/mtp-fixed-soak-2026-12-08.md):
+11,007 admitted/retired, 579 active cancellations, 579 deadline expirations and
+zero dropped observations. A fresh independent regrade passed and vLLM was
+restored. This covers the recorded fixed B2 configuration; MTP refill/sliced
+prefill, broader model quality and later runtime changes are separate gates.
 
 ### Historical singleton persistent serving evidence
 

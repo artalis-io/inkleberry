@@ -157,3 +157,50 @@ and bounded output rings are reused. Dynamic MTP admission/prefill is not enable
 Native executor evidence is recorded in
 [the MTP1 qualification report](validation/mtp-executor-2026-12-08.md).
 Integrated provider/HTTP qualification is a separate promotion requirement.
+
+## Persistent MTP1 qualification
+
+The existing owned-process runner also supports a fixed-cohort MTP1 soak:
+
+```sh
+# Supply the existing verified tokenizer/target/MTP hashes externally.
+python3 tools/qualify_cohort_http.py \
+  --server /external/build/inkleberry-serve \
+  --provider /external/build/libinkleberry_backend.so.1 \
+  --counter /external/build/context-tokens --model /external/model \
+  --gpu APPROVED_GPU_UUID --source-revision FULL_COMMIT_SHA \
+  --profile mtp1 --soak --repetitions 1 --output /external/new-short-run
+# For endurance, replace --repetitions 1 with --seconds 28800.
+# Attested source archives additionally require --source-manifest PATH.
+```
+
+`tools/fixed_cohort_soak.py` owns fixed-mode workload generation/regrading;
+`tools/cohort_soak.py` retains AR sliced-prefill coverage and shares its telemetry
+and canonical wire/task validation. Neither modifies execution or scheduling.
+MTP1 automatically enables the existing tool adapter and keeps refill, sliced
+prefill and prefix reuse off. The manifest records a 100ms maximum cohort wait,
+20s request deadline, 5s queue wait and 5s stalled-writer limit. These are explicit
+qualification settings, not new production defaults or resource quotas.
+
+One loaded worker runs seeded complete cycles of solo JSON, concurrent copy and
+extraction, tool round-trips with a peer, active cancellation with observed live
+peer continuation, a two-second reader pause, and an intentionally long deadline
+stream. Cancellation follows visible output on both lanes, not a guessed sleep.
+The deadline input and remaining output budget are checked with the canonical
+counter against the 32K reservation; missed/incorrect injections fail the run.
+No pending-prefill, refill or concurrent-prefill coverage is claimed in this mode.
+
+Every episode checks its recovery probe and clean idle accounting. The independent
+regrader also checks task/tool oracles, usage, unique identities, native terminal
+records, complete seeded coverage and requested duration. Ordinary request errors
+never count as successful injections. Resource checkpoints compare equivalent
+post-warmup cycles; raw half-second samples and hourly per-workload latency
+summaries are retained. The known free-form JSON-compliance failure remains in
+[the earlier report](validation/mtp-serving-2026-12-08.md); the solo JSON here
+means HTTP JSON framing, not a new constrained-generation guarantee.
+
+Run only on an approved idle GPU. Retain the seed, manifest, wire/history/logs and
+all failures externally. An owned controller must restore any hsctl-paused service
+on completion/failure. A short regression is not eight-hour evidence; a running
+campaign is not a pass. Existing runtime numerical profiles and kernels remain
+unchanged.

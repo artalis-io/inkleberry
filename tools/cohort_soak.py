@@ -40,18 +40,19 @@ def idle(m):
         if m[f'ifn_serving_jobs_total{{outcome="{reason}"}}']:raise ValueError('Unexpected outcome: '+reason)
 
 
-def validate_wire(path, counter, model, counted):
+def validate_wire(path, counter, model, counted, profile=PROFILE):
     path=Path(path);body=json.loads(path.with_suffix('.request.json').read_text())
     metadata=json.loads(path.with_suffix('.metadata.json').read_text())
-    if metadata['headers'].get('x-inkleberry-execution-profile')!=PROFILE:raise ValueError('Numerical profile changed')
+    if metadata['headers'].get('x-inkleberry-execution-profile')!=profile:raise ValueError('Numerical profile changed')
     wire=path.read_text();message,finish,usage=decode_response(metadata['status'],metadata['headers'],wire,True)
     shape=json.dumps(body,sort_keys=True)
     if shape not in counted:counted[shape]=count_request(counter,model,body,path.with_suffix('.count.json'))
     if finish!='stop' or usage['prompt_tokens']!=counted[shape] or not usage['completion_tokens']:
         raise ValueError('Incomplete output or incorrect usage')
     content=message.get('content') or ''
-    if body['messages'][0]['content']==next(p for n,p in CASES if n=='copy'):
-        score('copy',content.strip(),None)
+    task=next((n for n,p in CASES if p==body['messages'][0]['content']),None)
+    if task in ('copy','extraction'):
+        score(task,content.strip(),None)
     else:
         expected='BETA' if body['messages'][0]['content'].endswith('BETA') else 'ALPHA'
         if content.strip()!=expected:raise ValueError('Wrong deterministic response')
@@ -132,6 +133,37 @@ def grade(output,counter,model,report,terminals):
                 hourly_latency_seconds={h:{k:summary(v) for k,v in cells.items()} for h,cells in hours.items()})
 
 
+class Sampler:
+    """Shared qualification telemetry; owns only its thread and output file."""
+    def __init__(self,output,pid,gpu):
+        self.output,self.pid,self.gpu=Path(output),pid,gpu
+        self.stop=threading.Event();self.errors=[];self.sample_count=0;self.peaks={}
+        self.thread=threading.Thread(target=self._monitor)
+    def start(self):self.thread.start()
+    def close(self,report):
+        self.stop.set();self.thread.join(timeout=20)
+        report.update(sample_count=self.sample_count,sampled_peaks=self.peaks)
+        if self.thread.is_alive() or self.errors:raise ValueError('Sampler failed or retained: '+str(self.errors))
+    def _monitor(self):
+        try:self._sample()
+        except Exception as error:self.errors.append(str(error))
+    def _sample(self):
+        with (self.output/'resources.jsonl').open('x') as log:
+            while not self.stop.is_set():
+                try:
+                    sample=resource_sample(self.pid,self.gpu)
+                    import subprocess
+                    apps=subprocess.check_output(['nvidia-smi','--query-compute-apps=gpu_uuid,pid','--format=csv,noheader,nounits'],text=True,timeout=15)
+                    if any(line.split(',')[0].strip()==self.gpu and line.split(',')[1].strip()!=str(self.pid) for line in apps.splitlines()):
+                        raise ValueError('Foreign GPU process appeared')
+                    for key in ('rss_mib','descriptors','threads','cpu_seconds','time_ns'):
+                        if not math.isfinite(sample[key]) or sample[key]<0:raise ValueError('Invalid telemetry')
+                        self.peaks[key]=max(self.peaks.get(key,0),sample[key])
+                    log.write(json.dumps(sample)+'\n');log.flush();self.sample_count+=1
+                except Exception as error:self.errors.append(str(error));return
+                self.stop.wait(.5)
+
+
 def run(client,a,pid):
     output=a.output/'soak';output.mkdir();started=time.monotonic();measured=None
     anchor=dict(model='inkling-mini',messages=[dict(role='user',content=next(p for n,p in CASES if n=='copy'))],
@@ -141,24 +173,7 @@ def run(client,a,pid):
                 cycles=0,episodes=[],checkpoints=[],baselines={},long_tokens=actual)
     for label,body in [('ALPHA',Client.body('ALPHA',True)),('BETA',Client.body('BETA',True)),('anchor',anchor),('long',long)]:
         report['baselines'][label]=exchange(client,body,output/f'baseline-{label}.sse')['signature']
-    stop=threading.Event();errors=[];sample_count=0;peaks={}
-    def monitor():
-        nonlocal sample_count
-        with (output/'resources.jsonl').open('x') as log:
-            while not stop.is_set():
-                try:
-                    sample=resource_sample(pid,a.gpu)
-                    import subprocess
-                    apps=subprocess.check_output(['nvidia-smi','--query-compute-apps=gpu_uuid,pid','--format=csv,noheader,nounits'],text=True,timeout=15)
-                    if any(line.split(',')[0].strip()==a.gpu and line.split(',')[1].strip()!=str(pid) for line in apps.splitlines()):
-                        raise ValueError('Foreign GPU process appeared')
-                    for key in ('rss_mib','descriptors','threads'):
-                        if not math.isfinite(sample[key]) or sample[key]<0:raise ValueError('Invalid telemetry')
-                        peaks[key]=max(peaks.get(key,0),sample[key])
-                    log.write(json.dumps(sample)+'\n');log.flush();sample_count+=1
-                except Exception as error:errors.append(str(error));return
-                stop.wait(.5)
-    sampler=threading.Thread(target=monitor);sampler.start()
+    sampler=Sampler(output,pid,a.gpu);sampler.start();errors=sampler.errors
     try:
         for cycle in range(1000000 if a.seconds else a.repetitions+1):
             for action in block(a.seed,cycle):
@@ -233,7 +248,5 @@ def run(client,a,pid):
             if a.seconds and cycle and report['measured_seconds']>=a.seconds:break
         return report
     finally:
-        stop.set();sampler.join(timeout=20)
-        report.update(sample_count=sample_count,sampled_peaks=peaks)
-        (output/'run.json').write_text(json.dumps(report,indent=2)+'\n')
-        if sampler.is_alive() or errors:raise ValueError('Sampler failed or retained')
+        try:sampler.close(report)
+        finally:(output/'run.json').write_text(json.dumps(report,indent=2)+'\n')
