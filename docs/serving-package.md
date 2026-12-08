@@ -6,6 +6,10 @@ activation/rollback helper, dependency licenses and checksum/source manifests.
 It contains no model, credential, driver/toolkit, Python runtime or provisioning
 script. Inference mathematics and the replaceable transport boundary are unchanged.
 
+For explicit colocated HS anonymous-loopback serving, see
+[gateway-managed mode](gateway-managed-serving.md). Standalone defaults and the
+key-based deployment helper below are unchanged.
+
 ## Build and identity
 
 ```sh
