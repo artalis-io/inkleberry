@@ -7,6 +7,7 @@ server itself runs as an unmodified separate process. CPU doubles are explicit.
 """
 import argparse
 import contextlib
+from collections import Counter
 import hashlib
 import http.client
 import importlib.machinery
@@ -114,6 +115,7 @@ def qualify(a):
     old_root = os.environ.get('HS_ROOT')
     with tempfile.TemporaryDirectory(prefix='ifn-gateway-') as tmp:
         root = Path(tmp); root.chmod(0o700)
+        (root/'run/hs-gateway').mkdir(parents=True)
         backend_log = (a.output/'backend.log').open('x')
         gateway_log = (a.output/'gateway.log').open('x')
         try:
@@ -287,6 +289,12 @@ def qualify(a):
             report['process_exit_codes']=[None if p is None else p.returncode for p in (gateway,backend)]
             if cleanup_errors:report['passed']=False
             backend_log.close();gateway_log.close()
+            audit=[json.loads(line) for line in (a.output/'gateway.log').read_text().splitlines()]
+            report['gateway_audit_status_counts']=dict(Counter(str(row['status']) for row in audit
+                if row.get('event')=='request' and 'status' in row))
+            if any(row.get('event')=='monitor_failed' for row in audit):
+                report['passed']=False
+                cleanup_errors.append('GatewayMonitorFailure')
             if old_root is None:os.environ.pop('HS_ROOT',None)
             else:os.environ['HS_ROOT']=old_root
             (a.output/'result.json').write_text(json.dumps(report,indent=2)+'\n')
