@@ -1,0 +1,396 @@
+{
+  "format_version": 1,
+  "harness_revision": "d0450c943480bb86242e01e085c2e0c0ef7f571e",
+  "runtime_base": "23eecb546a0ae92c0f834abe8b33be0f53e1e98d",
+  "scope": "Short fixed-cohort MTP1 regression; eight-hour qualification in progress, not passed",
+  "short_result": {
+    "label": "short",
+    "requested_seconds": 0,
+    "source_revision": "d0450c943480bb86242e01e085c2e0c0ef7f571e",
+    "started_unix": 1796720387.926102,
+    "launcher_pid": 1309764,
+    "passed": true,
+    "process_pid": 1309765,
+    "exit_code": 0,
+    "ended_unix": 1796720581.7967815
+  },
+  "parameters": {
+    "profile": "grouped-mma-mtp1-v1",
+    "policy": "throughput",
+    "soak_mode": "fixed",
+    "cohort_wait_ms": 100,
+    "deadline_ms": 20000,
+    "stall_ms": 5000,
+    "context_tokens": 32768,
+    "refill": false,
+    "prefill_slices": false,
+    "tools": true,
+    "seed": 5090,
+    "repetitions": 1,
+    "seconds": 0
+  },
+  "artifacts": {
+    "/data/scratch/ifn-mtp-soak-20261208/source/.build/inkleberry-serve": "4d20c7dc9a4cbb04643195042671c25340940be40cc70921633b092485ee7e90",
+    "/data/scratch/ifn-mtp-soak-20261208/source/libinkleberry_backend.so.1": "98ff22e03616d6e8afcfe301caafd559618691de69424f67b9fe2d381348c5b3",
+    "/data/scratch/ifn-mtp-soak-20261208/source/.build/context-tokens": "d878c6c68eb7669eab2a74289c249ebc43e951f0f0a76f927e00055fc3cdd4f8",
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0/tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0/model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+    "/data/models/safetensors/inkling-2-mini-c9d028302cd0/mtp.safetensors": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2",
+    "/data/scratch/ifn-mtp-soak-20261208/short/bundle/bin/inkleberry-serve": "4d20c7dc9a4cbb04643195042671c25340940be40cc70921633b092485ee7e90",
+    "/data/scratch/ifn-mtp-soak-20261208/short/bundle/lib/libinkleberry_backend.so.1": "98ff22e03616d6e8afcfe301caafd559618691de69424f67b9fe2d381348c5b3"
+  },
+  "manifest_sha256": "20818aafb8e00e771fbab6176c9abd4ae38f3ff50a654421a0f3f7c2937b0794",
+  "summary_sha256": "0751a857f3d1bb1997178fb1bc7c5fecf88ec27a002631718d31ec62707dfda7",
+  "grade": {
+    "passed": true,
+    "measured_cycles": 1,
+    "ordinary_responses_verified": 38,
+    "active_cancellations": 2,
+    "deadlines": 2,
+    "latency_seconds": {
+      "tools/BETA": {
+        "count": 3,
+        "minimum": 0.08249107096344233,
+        "maximum": 0.14520871499553323,
+        "p50": 0.09146760706789792,
+        "p95": 0.14520871499553323,
+        "p99": 0.14520871499553323
+      },
+      "tools/tool0": {
+        "count": 1,
+        "minimum": 0.26514535502064973,
+        "maximum": 0.26514535502064973,
+        "p50": 0.26514535502064973,
+        "p95": 0.26514535502064973,
+        "p99": 0.26514535502064973
+      },
+      "tools/tool1": {
+        "count": 1,
+        "minimum": 0.21208015899173915,
+        "maximum": 0.21208015899173915,
+        "p50": 0.21208015899173915,
+        "p95": 0.21208015899173915,
+        "p99": 0.21208015899173915
+      },
+      "deadline/BETA": {
+        "count": 2,
+        "minimum": 0.1443908759392798,
+        "maximum": 0.1536940789083019,
+        "p50": 0.1443908759392798,
+        "p95": 0.1536940789083019,
+        "p99": 0.1536940789083019
+      },
+      "cancel/extraction": {
+        "count": 1,
+        "minimum": 6.141794523107819,
+        "maximum": 6.141794523107819,
+        "p50": 6.141794523107819,
+        "p95": 6.141794523107819,
+        "p99": 6.141794523107819
+      },
+      "cancel/BETA": {
+        "count": 1,
+        "minimum": 0.15076886408496648,
+        "maximum": 0.15076886408496648,
+        "p50": 0.15076886408496648,
+        "p95": 0.15076886408496648,
+        "p99": 0.15076886408496648
+      },
+      "pair/extraction": {
+        "count": 1,
+        "minimum": 8.808356305002235,
+        "maximum": 8.808356305002235,
+        "p50": 8.808356305002235,
+        "p95": 8.808356305002235,
+        "p99": 8.808356305002235
+      },
+      "pair/copy": {
+        "count": 1,
+        "minimum": 12.295440211892128,
+        "maximum": 12.295440211892128,
+        "p50": 12.295440211892128,
+        "p95": 12.295440211892128,
+        "p99": 12.295440211892128
+      },
+      "pair/BETA": {
+        "count": 1,
+        "minimum": 0.14326975401490927,
+        "maximum": 0.14326975401490927,
+        "p50": 0.14326975401490927,
+        "p95": 0.14326975401490927,
+        "p99": 0.14326975401490927
+      },
+      "solo/ALPHA": {
+        "count": 1,
+        "minimum": 0.14131967700086534,
+        "maximum": 0.14131967700086534,
+        "p50": 0.14131967700086534,
+        "p95": 0.14131967700086534,
+        "p99": 0.14131967700086534
+      },
+      "solo/BETA": {
+        "count": 1,
+        "minimum": 0.1427888609468937,
+        "maximum": 0.1427888609468937,
+        "p50": 0.1427888609468937,
+        "p95": 0.1427888609468937,
+        "p99": 0.1427888609468937
+      },
+      "slow_reader/ALPHA": {
+        "count": 1,
+        "minimum": 0.3336478800047189,
+        "maximum": 0.3336478800047189,
+        "p50": 0.3336478800047189,
+        "p95": 0.3336478800047189,
+        "p99": 0.3336478800047189
+      },
+      "slow_reader/copy": {
+        "count": 1,
+        "minimum": 9.015366534003988,
+        "maximum": 9.015366534003988,
+        "p50": 9.015366534003988,
+        "p95": 9.015366534003988,
+        "p99": 9.015366534003988
+      },
+      "slow_reader/BETA": {
+        "count": 1,
+        "minimum": 0.1575286230072379,
+        "maximum": 0.1575286230072379,
+        "p50": 0.1575286230072379,
+        "p95": 0.1575286230072379,
+        "p99": 0.1575286230072379
+      }
+    },
+    "hourly_latency_seconds": {
+      "0": {
+        "tools/BETA": {
+          "count": 3,
+          "minimum": 0.08249107096344233,
+          "maximum": 0.14520871499553323,
+          "p50": 0.09146760706789792,
+          "p95": 0.14520871499553323,
+          "p99": 0.14520871499553323
+        },
+        "tools/tool0": {
+          "count": 1,
+          "minimum": 0.26514535502064973,
+          "maximum": 0.26514535502064973,
+          "p50": 0.26514535502064973,
+          "p95": 0.26514535502064973,
+          "p99": 0.26514535502064973
+        },
+        "tools/tool1": {
+          "count": 1,
+          "minimum": 0.21208015899173915,
+          "maximum": 0.21208015899173915,
+          "p50": 0.21208015899173915,
+          "p95": 0.21208015899173915,
+          "p99": 0.21208015899173915
+        },
+        "deadline/BETA": {
+          "count": 2,
+          "minimum": 0.1443908759392798,
+          "maximum": 0.1536940789083019,
+          "p50": 0.1443908759392798,
+          "p95": 0.1536940789083019,
+          "p99": 0.1536940789083019
+        },
+        "cancel/extraction": {
+          "count": 1,
+          "minimum": 6.141794523107819,
+          "maximum": 6.141794523107819,
+          "p50": 6.141794523107819,
+          "p95": 6.141794523107819,
+          "p99": 6.141794523107819
+        },
+        "cancel/BETA": {
+          "count": 1,
+          "minimum": 0.15076886408496648,
+          "maximum": 0.15076886408496648,
+          "p50": 0.15076886408496648,
+          "p95": 0.15076886408496648,
+          "p99": 0.15076886408496648
+        },
+        "pair/extraction": {
+          "count": 1,
+          "minimum": 8.808356305002235,
+          "maximum": 8.808356305002235,
+          "p50": 8.808356305002235,
+          "p95": 8.808356305002235,
+          "p99": 8.808356305002235
+        },
+        "pair/copy": {
+          "count": 1,
+          "minimum": 12.295440211892128,
+          "maximum": 12.295440211892128,
+          "p50": 12.295440211892128,
+          "p95": 12.295440211892128,
+          "p99": 12.295440211892128
+        },
+        "pair/BETA": {
+          "count": 1,
+          "minimum": 0.14326975401490927,
+          "maximum": 0.14326975401490927,
+          "p50": 0.14326975401490927,
+          "p95": 0.14326975401490927,
+          "p99": 0.14326975401490927
+        },
+        "solo/ALPHA": {
+          "count": 1,
+          "minimum": 0.14131967700086534,
+          "maximum": 0.14131967700086534,
+          "p50": 0.14131967700086534,
+          "p95": 0.14131967700086534,
+          "p99": 0.14131967700086534
+        },
+        "solo/BETA": {
+          "count": 1,
+          "minimum": 0.1427888609468937,
+          "maximum": 0.1427888609468937,
+          "p50": 0.1427888609468937,
+          "p95": 0.1427888609468937,
+          "p99": 0.1427888609468937
+        },
+        "slow_reader/ALPHA": {
+          "count": 1,
+          "minimum": 0.3336478800047189,
+          "maximum": 0.3336478800047189,
+          "p50": 0.3336478800047189,
+          "p95": 0.3336478800047189,
+          "p99": 0.3336478800047189
+        },
+        "slow_reader/copy": {
+          "count": 1,
+          "minimum": 9.015366534003988,
+          "maximum": 9.015366534003988,
+          "p50": 9.015366534003988,
+          "p95": 9.015366534003988,
+          "p99": 9.015366534003988
+        },
+        "slow_reader/BETA": {
+          "count": 1,
+          "minimum": 0.1575286230072379,
+          "maximum": 0.1575286230072379,
+          "p50": 0.1575286230072379,
+          "p95": 0.1575286230072379,
+          "p99": 0.1575286230072379
+        }
+      }
+    }
+  },
+  "measured_seconds": 49.932325356057845,
+  "sampled_peaks": {
+    "rss_mib": 597.10546875,
+    "descriptors": 47,
+    "threads": 8,
+    "cpu_seconds": 164.84,
+    "time_ns": 917157396769039
+  },
+  "checkpoints": [
+    {
+      "time_ns": 917107895039567,
+      "cpu_seconds": 116.77,
+      "rss_mib": 596.74609375,
+      "descriptors": 45,
+      "threads": 8,
+      "gpu_name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+      "gpu_memory_kind": "dedicated",
+      "vram_mib": 17096,
+      "gpu_utilization_percent": 0.0,
+      "gpu_power_watts": 165.09,
+      "gpu_temperature_c": 60.78
+    },
+    {
+      "time_ns": 917157825928590,
+      "cpu_seconds": 165.15,
+      "rss_mib": 597.10546875,
+      "descriptors": 45,
+      "threads": 8,
+      "gpu_name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+      "gpu_memory_kind": "dedicated",
+      "vram_mib": 17096,
+      "gpu_utilization_percent": 40.0,
+      "gpu_power_watts": 234.15,
+      "gpu_temperature_c": 71.14
+    }
+  ],
+  "metrics": {
+    "ifn_http_retained_responses": 0.0,
+    "ifn_serving_ready": 1.0,
+    "ifn_serving_prefix_cache_enabled": 0.0,
+    "ifn_serving_refill_enabled": 0.0,
+    "ifn_serving_prefill_slices_enabled": 0.0,
+    "ifn_serving_throughput_enabled": 1.0,
+    "ifn_serving_active_jobs": 0.0,
+    "ifn_serving_queued_jobs": 0.0,
+    "ifn_serving_retained_jobs": 0.0,
+    "ifn_serving_queue_capacity": 8.0,
+    "ifn_serving_retained_capacity": 16.0,
+    "ifn_serving_jobs_admitted_total": 44.0,
+    "ifn_serving_jobs_retired_total": 44.0,
+    "ifn_serving_input_tokens_total": 69674.0,
+    "ifn_serving_generated_tokens_total": 31056.0,
+    "ifn_serving_prefix_reused_tokens_total": 0.0,
+    "ifn_serving_prefix_reuse_requests_total": 0.0,
+    "ifn_serving_decode_tokens_total": 0.0,
+    "ifn_http_chat_requests_total": 44.0,
+    "ifn_http_chat_responses_completed_total": 40.0,
+    "ifn_http_chat_responses_aborted_total": 4.0,
+    "ifn_http_output_limits_total": 0.0,
+    "ifn_http_incomplete_generations_total": 0.0,
+    "ifn_http_observation_dropped_total": 0.0,
+    "ifn_http_context_limits_total": 0.0,
+    "ifn_serving_refill_admissions_total{slot=\"0\"}": 0.0,
+    "ifn_serving_refill_admissions_total{slot=\"1\"}": 0.0,
+    "ifn_serving_prefill_slices_total{slot=\"0\"}": 0.0,
+    "ifn_serving_prefill_slices_total{slot=\"1\"}": 0.0,
+    "ifn_serving_jobs_total{outcome=\"ok\"}": 40.0,
+    "ifn_serving_jobs_total{outcome=\"cancelled\"}": 2.0,
+    "ifn_serving_jobs_total{outcome=\"deadline\"}": 2.0,
+    "ifn_serving_jobs_total{outcome=\"backpressure\"}": 0.0,
+    "ifn_serving_jobs_total{outcome=\"shutdown\"}": 0.0,
+    "ifn_serving_jobs_total{outcome=\"provider\"}": 0.0,
+    "ifn_serving_jobs_total{outcome=\"notification\"}": 0.0,
+    "ifn_serving_jobs_total{outcome=\"rejected\"}": 0.0,
+    "ifn_http_errors_total{status=\"400\"}": 0.0,
+    "ifn_http_errors_total{status=\"401\"}": 0.0,
+    "ifn_http_errors_total{status=\"415\"}": 0.0,
+    "ifn_http_errors_total{status=\"422\"}": 0.0,
+    "ifn_http_errors_total{status=\"429\"}": 0.0,
+    "ifn_http_errors_total{status=\"503\"}": 0.0,
+    "ifn_http_errors_total{status=\"504\"}": 0.0,
+    "ifn_serving_decode_seconds_total": 0.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"0.001\"}": 20.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"0.01\"}": 20.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"0.1\"}": 20.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"1\"}": 44.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"5\"}": 44.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"30\"}": 44.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"120\"}": 44.0,
+    "ifn_serving_queue_wait_seconds_bucket{le=\"+Inf\"}": 44.0,
+    "ifn_serving_queue_wait_seconds_sum": 2.47231246,
+    "ifn_serving_queue_wait_seconds_count": 44.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"0.001\"}": 0.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"0.01\"}": 0.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"0.1\"}": 10.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"1\"}": 42.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"5\"}": 44.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"30\"}": 44.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"120\"}": 44.0,
+    "ifn_serving_first_output_seconds_bucket{le=\"+Inf\"}": 44.0,
+    "ifn_serving_first_output_seconds_sum": 12.4258279,
+    "ifn_serving_first_output_seconds_count": 44.0,
+    "ifn_serving_run_seconds_bucket{le=\"0.001\"}": 0.0,
+    "ifn_serving_run_seconds_bucket{le=\"0.01\"}": 0.0,
+    "ifn_serving_run_seconds_bucket{le=\"0.1\"}": 24.0,
+    "ifn_serving_run_seconds_bucket{le=\"1\"}": 30.0,
+    "ifn_serving_run_seconds_bucket{le=\"5\"}": 32.0,
+    "ifn_serving_run_seconds_bucket{le=\"30\"}": 44.0,
+    "ifn_serving_run_seconds_bucket{le=\"120\"}": 44.0,
+    "ifn_serving_run_seconds_bucket{le=\"+Inf\"}": 44.0,
+    "ifn_serving_run_seconds_sum": 132.445836,
+    "ifn_serving_run_seconds_count": 44.0
+  },
+  "sample_count": 171,
+  "eight_hour_completed": false
+}
