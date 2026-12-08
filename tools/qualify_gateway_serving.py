@@ -218,11 +218,13 @@ def qualify(a):
                     if time.monotonic()>deadline:raise ValueError('Backend did not reach retirement checkpoint')
                     time.sleep(.01)
             def rejected(doc, status, token=key, path='/v1/chat/completions'):
-                before = snapshot()['ifn_serving_jobs_admitted_total']
+                before = snapshot()
                 got, raw = read(gp,doc,token,path)
                 if got != status:raise ValueError('Unexpected gateway refusal status: '+str(got))
-                if snapshot()['ifn_serving_jobs_admitted_total'] != before:
-                    raise ValueError('Gateway refused request reached backend admission')
+                after = snapshot()
+                for name in ('ifn_http_chat_requests_total','ifn_serving_jobs_admitted_total'):
+                    if after[name] != before[name]:
+                        raise ValueError('Gateway refused request reached backend HTTP or admission')
                 return raw
             rejected(body,401,None);rejected(body,401,'invalid')
             rejected(dict(body,model='not-entitled'),403)
