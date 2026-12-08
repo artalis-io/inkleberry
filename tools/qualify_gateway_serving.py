@@ -289,7 +289,14 @@ def qualify(a):
             report['process_exit_codes']=[None if p is None else p.returncode for p in (gateway,backend)]
             if cleanup_errors:report['passed']=False
             backend_log.close();gateway_log.close()
-            audit=[json.loads(line) for line in (a.output/'gateway.log').read_text().splitlines()]
+            audit=[]; non_json=[]
+            for line in (a.output/'gateway.log').read_text().splitlines():
+                try:
+                    audit.append(json.loads(line))
+                except ValueError:
+                    non_json.append(line)
+            report['gateway_non_json_stderr_lines']=len(non_json)
+            report['gateway_reset_warning']=any('ConnectionResetError' in line for line in non_json)
             report['gateway_audit_status_counts']=dict(Counter(str(row['status']) for row in audit
                 if row.get('event')=='request' and 'status' in row))
             if any(row.get('event')=='monitor_failed' for row in audit):
