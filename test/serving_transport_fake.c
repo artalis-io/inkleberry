@@ -9,13 +9,14 @@ enum {
     IFN_FAKE_PARTIAL_ERROR,
     IFN_FAKE_BLOCK_FOREVER,
     IFN_FAKE_ACCEPT_WITHOUT_DRAIN,
-    IFN_FAKE_BEGIN_PARTIAL_ERROR
+    IFN_FAKE_BEGIN_PARTIAL_ERROR,
+    IFN_FAKE_DEFERRED_ABORT
 };
 
 struct ifn_transport {
     ifn_transport_config config;
     bool live, begun, finishing, closed, stopped, blocked, retried, failed;
-    unsigned mode, writes, aborts;
+    unsigned mode, writes, aborts, abort_ticks;
     size_t bytes, refused_bytes;
     uint64_t progress;
     char output[16384], refused[16384];
@@ -65,8 +66,12 @@ static ifn_transport_status ifn_fake_run(ifn_transport *t) {
     for (unsigned i = 0; i < 100 && !t->stopped; i++) {
         ifn_serving_test *test = ifn_serving_test_current;
         atomic_fetch_add(&test->now, UINT64_C(50000000));
-        if (t->finishing && !t->closed && t->mode != IFN_FAKE_ACCEPT_WITHOUT_DRAIN)
+        if (t->finishing && !t->closed && t->mode != IFN_FAKE_ACCEPT_WITHOUT_DRAIN &&
+            t->mode != IFN_FAKE_DEFERRED_ABORT)
             ifn_fake_closed(t, 1);
+        /* The abort's close arrives several stall periods later. */
+        if (t->aborts && !t->closed && ++t->abort_ticks == 20)
+            ifn_fake_closed(t, 0);
         if (t->blocked && t->live)
             t->config.callbacks.writable(t->config.callbacks.context, ifn_fake_id());
         t->config.callbacks.tick(t->config.callbacks.context);
@@ -151,7 +156,7 @@ static ifn_transport_status ifn_fake_write(ifn_transport *t, ifn_transport_id id
     assert(bytes < sizeof t->output - t->bytes);
     memcpy(t->output + t->bytes, data, bytes);
     t->bytes += bytes;
-    if (t->mode != IFN_FAKE_ACCEPT_WITHOUT_DRAIN)
+    if (t->mode != IFN_FAKE_ACCEPT_WITHOUT_DRAIN && t->mode != IFN_FAKE_DEFERRED_ABORT)
         t->progress += bytes;
     return IFN_TRANSPORT_OK;
 }
@@ -168,14 +173,16 @@ static uint64_t ifn_fake_progress(ifn_transport *t, ifn_transport_id id) {
 }
 
 static size_t ifn_fake_pending(ifn_transport *t, ifn_transport_id id) {
-    return ifn_fake_valid(t, id) && t->mode == IFN_FAKE_ACCEPT_WITHOUT_DRAIN ? t->bytes : 0;
+    bool held = t->mode == IFN_FAKE_ACCEPT_WITHOUT_DRAIN || t->mode == IFN_FAKE_DEFERRED_ABORT;
+    return ifn_fake_valid(t, id) && held ? t->bytes : 0;
 }
 
 static ifn_transport_status ifn_fake_abort(ifn_transport *t, ifn_transport_id id) {
     if (!ifn_fake_valid(t, id))
         return IFN_TRANSPORT_CLOSED;
     t->aborts++;
-    ifn_fake_closed(t, 0);
+    if (t->mode != IFN_FAKE_DEFERRED_ABORT)
+        ifn_fake_closed(t, 0);
     return IFN_TRANSPORT_OK;
 }
 
@@ -214,7 +221,7 @@ static void ifn_fake_dispatch(void *context) {
 }
 
 int main(void) {
-    for (ifn_fake_mode = 0; ifn_fake_mode < 6; ifn_fake_mode++) {
+    for (ifn_fake_mode = 0; ifn_fake_mode < 7; ifn_fake_mode++) {
         ifn_serving_test t;
         ifn_serving_test_init(&t);
         ifn_http_config config = {0};
@@ -256,6 +263,6 @@ int main(void) {
         ifn_serving_test_end(&t);
     }
     puts("alternative transport: protocol works without Keel; atomic block/retry, partial-error no "
-         "replay, stalled producers and draining responses passed");
+         "replay, stalled producers, draining responses and once-only deferred aborts passed");
     return 0;
 }

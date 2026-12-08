@@ -29,7 +29,7 @@ typedef struct {
 
 typedef struct {
     bool used, closed, streaming, usage, begun, terminal, finishing, retired, collected, armed,
-        role_sent, tool_finished;
+        role_sent, tool_finished, failed;
     char completion_id[64];
     ifn_transport_id connection;
     ifn_serving_id job;
@@ -1124,6 +1124,11 @@ static bool ifn_http_final(ifn_http_server *s, ifn_http_job *j, const ifn_servin
 
 static void ifn_http_fail(ifn_http_server *s, ifn_http_job *j, unsigned status, uint32_t code,
                           const char *message) {
+    /* A response fails once: later stall ticks while the close is deferred must
+     * neither abort again, cancel again nor rewrite the first cause. */
+    if (j->failed)
+        return;
+    j->failed = true;
     if (code == IFN_HTTP_ERROR_CONTEXT_LIMIT && j->observation.error_code != code)
         ifn_http_increment(&s->context_limits);
     j->observation.error_code = code;
