@@ -70,6 +70,7 @@ class Service(unittest.TestCase):
     def test_prefill_default_follows_refill_with_explicit_override(self):
         cases=[({},(0,0,0)),
                (dict(INKLEBERRY_SERVE_POLICY='throughput'),(1,0,0)),
+               (dict(INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_REFILL='0'),(1,0,0)),
                (dict(INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_REFILL='1'),(1,1,1)),
                (dict(INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_REFILL='1',INKLEBERRY_SERVE_PREFILL_SLICES='1'),(1,1,1)),
                (dict(INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_REFILL='1',INKLEBERRY_SERVE_PREFILL_SLICES='0'),(1,1,0)),
@@ -84,6 +85,7 @@ class Service(unittest.TestCase):
         config=dict(INKLEBERRY_SERVE_PROFILE='mtp1',INKLEBERRY_MTP_SHA256='2'*64,
                     INKLEBERRY_SERVE_POLICY='throughput')
         self.assertEqual(self.check(**config).returncode,0)
+        self.assertEqual(self.check(**dict(config,INKLEBERRY_SERVE_REFILL='0',INKLEBERRY_SERVE_PREFILL_SLICES='0')).returncode,0)
         for extra in (dict(INKLEBERRY_SERVE_POLICY='latency'),
                       dict(INKLEBERRY_SERVE_REFILL='1'),
                       dict(INKLEBERRY_SERVE_PREFILL_SLICES='1'),
@@ -101,7 +103,8 @@ class Service(unittest.TestCase):
         self.assertEqual(self.check(INKLEBERRY_SERVE_PREFILL_SLICES='0').returncode,0)
         for value in ('2','yes',''):
             self.assertNotEqual(self.check(INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_REFILL='1',INKLEBERRY_SERVE_PREFILL_SLICES=value).returncode,0)
-        for value in ('1','2','yes'):
+        self.assertEqual(self.check(INKLEBERRY_SERVE_REFILL='0').returncode,0)
+        for value in ('1','2','yes','01','-1',''):
             self.assertNotEqual(self.check(INKLEBERRY_SERVE_REFILL=value).returncode,0)
         for values in [dict(INKLEBERRY_SERVE_POLICY='auto'),dict(INKLEBERRY_SERVE_COHORT_WAIT_MS='101'),
                        dict(INKLEBERRY_SERVE_POLICY='throughput',INKLEBERRY_SERVE_PROFILE='fixed',INKLEBERRY_MTP_SHA256='2'*64),

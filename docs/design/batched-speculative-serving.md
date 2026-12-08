@@ -16,7 +16,7 @@ an HTTP implementation dependency.
 - `src/engine/engine_batch*` owns proposals, target verification, per-lane state,
   checked reservations, output truncation and synchronized retirement. No HTTP,
   queue policy or network types enter these files.
-- `src/infer/` will expose an explicit optional request profile through existing
+- `src/infer/` exposes an explicit optional request profile through existing
   batch extension contracts after native qualification. Legacy singleton calls
   and `grouped-mma-v1` remain unchanged; requests never inherit arithmetic from
   other cohort members.

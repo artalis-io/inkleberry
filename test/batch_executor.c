@@ -512,7 +512,7 @@ static void ifn_batch_test_mtp(void) {
                out[0].generation.last_token == 15);
         assert(out[1].status == IFN_OK && out[1].generation.generated_tokens == 5 &&
                out[1].generation.last_token == 34);
-        assert(ifn_batch_test_steps == (wrong ? 5 : 3));
+        assert(ifn_batch_test_steps == (wrong ? 5u : 3u));
         assert(ifn_batch_executor_close(&e) == IFN_OK && !e && !m.live);
         ifn_batch_test_release(s);
     }
@@ -541,7 +541,7 @@ static void ifn_batch_test_mtp(void) {
             assert(status == IFN_OK && out[1].generation.generated_tokens == 5);
             if (mode < 2) {
                 assert(out[0].generation.finish_reason == IFN_FINISH_EOS);
-                assert(out[0].generation.generated_tokens == (mode ? 3 : 2));
+                assert(out[0].generation.generated_tokens == (mode ? 3u : 2u));
                 assert(out[0].generation.last_token == 200006);
             } else
                 assert(out[0].status == IFN_CANCELLED && out[0].generation.generated_tokens == 2 &&

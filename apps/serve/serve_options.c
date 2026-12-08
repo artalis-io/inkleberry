@@ -139,8 +139,10 @@ int ifn_serve_options_policy(ifn_serve_options *o) {
     o->throughput = policy && !strcmp(policy, "throughput");
     if (ifn_serve_option_number("INKLEBERRY_SERVE_COHORT_WAIT_MS", &o->cohort_wait_ms, 100))
         return -1;
-    if (ifn_serve_option_number("INKLEBERRY_SERVE_REFILL", &o->refill, 1))
-        return -1;
+    const char *refill = getenv("INKLEBERRY_SERVE_REFILL");
+    if (refill && strcmp(refill, "0") && strcmp(refill, "1"))
+        return ifn_serve_option_error("INKLEBERRY_SERVE_REFILL");
+    o->refill = refill ? !strcmp(refill, "1") : 0;
     const char *slices = getenv("INKLEBERRY_SERVE_PREFILL_SLICES");
     if (slices && strcmp(slices, "0") && strcmp(slices, "1"))
         return ifn_serve_option_error("INKLEBERRY_SERVE_PREFILL_SLICES");

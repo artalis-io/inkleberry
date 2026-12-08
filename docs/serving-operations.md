@@ -17,6 +17,7 @@ that worker's lifetime; it cannot switch arithmetic when another user joins.
 | `POLICY=latency`, `PROFILE=ar` | Default singleton AR, legacy numerical profile, no cohort wait. |
 | `POLICY=latency`, `PROFILE=fixed` or `adaptive` | Explicit singleton speculation; requires verified compatible MTP assets. |
 | `POLICY=throughput`, `PROFILE=ar` | Greedy B=2 `grouped-mma-v1`; solo requests retain padded grouped arithmetic. Prefix reuse must be off. |
+| `POLICY=throughput`, `PROFILE=mtp1` | Explicit one-proposal B=2 `grouped-mma-mtp1-v1`; verified MTP assets, no refill, slices or prefix reuse. |
 | Throughput plus `REFILL=1` | FIFO admission into vacated lanes. Prompt slices default on; `PREFILL_SLICES=0` explicitly selects synchronous admission. |
 
 Names in this table use the `INKLEBERRY_SERVE_` prefix. Omit `REFILL` when off;
