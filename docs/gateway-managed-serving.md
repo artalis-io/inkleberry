@@ -99,3 +99,9 @@ authorization, output/concurrency/daily-token limits, JSON/SSE completion,
 observed-output disconnect cancellation, retirement, and backend restart. No
 public route, system service or production credential is used. Secrets disappear
 with the fixture directory and are never printed or included in receipts.
+
+## Recorded result
+
+See [8 December qualification](validation/gateway-managed-2026-12-08.md) for
+executed package/gateway checks, exact pins, the external HS reset warning and
+the pending native-model qualification. No production rollout was performed.
