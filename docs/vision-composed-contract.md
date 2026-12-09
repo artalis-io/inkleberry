@@ -30,6 +30,11 @@ The candidate instead checks every dependency:
    pointwise BF16 rejection can coexist with candidate success; malformed data,
    nonfinite values, changed identities and other failed gates remain fatal.
 
+Native intermediates are used downstream only after their upstream check passes.
+The independent original-weight patch-dot calculation anchors the chain; position
+data is exported without reading native captures. This prevents a shared upstream
+error from being accepted merely because a same-input replay agrees downstream.
+
 The reference exporter explicitly requires `--composition-data`, rejects combining
 it with native-operand replay, verifies the frozen 422-role inventory and six
 weight hashes, and requires the V0 Python/Torch/NumPy/safetensors versions.
@@ -92,3 +97,28 @@ This workflow reuses immutable native captures; it launches no CUDA work, pauses
 no service and changes no model, kernel, golden, runtime setting or old policy.
 Review the contract/evidence before adopting it as a promotion gate and proceeding
 to one vision transformer block.
+
+## Executed evidence — 9 December 2026
+
+[Machine-readable results](validation/vision-composed-2026-12-09.json) record the
+first application of the committed contract (`0ecf4f6`) to the unchanged RTX
+captures from `7914f7`. All eight cases passed: 32 prerequisite operator checks,
+exact position/class composition and 340 normalization rows (348,160 values),
+with zero derived-bound violations. The widest BF16 output enclosure is 0.0625;
+this is a bound width, not the measured error or an adjustable threshold.
+
+All 48 original reference numerical files (32 BF16 captures and 16 FP64 dot
+auxiliaries) are byte-identical in the new reference export. The legacy rejection
+of `641x41-c3.embeddings.bf16` remains failed and preserved. No arithmetic,
+threshold or golden was changed after this evaluation.
+
+The exact V0 Python 3.12.3, Torch 2.13.0, NumPy 2.3.5 and safetensors 0.8.0
+versions were verified before export. Six synthetic regression tests passed,
+including the two rejected one-ULP mutants and retained legacy midpoint failure.
+No GPU run, service pause, deployment or new package installation was needed.
+
+External reference data/logs remain under
+`core:/data/scratch/ifn-vision-composed-20261209/` and
+`~/artalis.io/data/ifn-vision-composed-20261209/`. Only scalar results and hashes
+are checked in. Host/package checks and hosted CI have their own PR evidence.
+The contract still reports `promotion: requires-review`.

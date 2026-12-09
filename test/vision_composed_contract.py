@@ -95,6 +95,10 @@ class Composition(unittest.TestCase):
         path=self.reference/'norm-weight.bf16';path.write_bytes(raw([2.0]*1024))
         with self.assertRaisesRegex(ValueError,'tampered composition operand'):
             composed.qualify(self.native,self.reference,self.operators)
+        # Updating the reference checksum still cannot change the native norm identity.
+        update(self.record,self.reference,'norm-weight.bf16',raw([2.0]*1024))
+        with self.assertRaisesRegex(ValueError,'norm weights do not match native weights'):
+            composed.qualify(self.native,self.reference,self.operators)
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);(root/'test/fixtures').mkdir(parents=True);(root/'cuda').mkdir()
             shutil.copyfile(ROOT/'test/fixtures/vision-composed-contract.json',root/'test/fixtures/vision-composed-contract.json')

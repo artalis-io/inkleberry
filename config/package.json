@@ -1691,7 +1691,8 @@
     "tools/vision_composed.py",
     "test/vision_composed_contract.py",
     "test/fixtures/vision-composed-contract.json",
-    "docs/vision-composed-contract.md"
+    "docs/vision-composed-contract.md",
+    "docs/validation/vision-composed-2026-12-09.json"
   ],
   "public_headers": [
     "include/ifn.h",

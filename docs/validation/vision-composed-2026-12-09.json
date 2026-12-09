@@ -1,0 +1,103 @@
+{
+  "format_version": 1,
+  "contract": {
+    "format_version": 1,
+    "identity": "inkling2-vision-patch-compositional-v1",
+    "kernel_sha256": "47431223588d8bc8200572496e1a54619587ceccd2e7177c3a6a3e6b764e6676",
+    "row_width": 1024,
+    "reduction_depth": 12,
+    "epsilon": 1e-05,
+    "policy": "Independent bound, not a replacement golden. Preserve legacy failure; adoption requires review."
+  },
+  "contract_passed": true,
+  "qualification_scope": "compositional-first-stage",
+  "promotion": "requires-review",
+  "vision_encoder_qualified": false,
+  "legacy_comparison": {
+    "passed": false,
+    "error": "predeclared BF16 element error budget exceeded: 641x41-c3.embeddings.bf16"
+  },
+  "paired_operator_checks": 32,
+  "results": [
+    {
+      "case": "1x1-c3",
+      "rows": 5,
+      "position_exact": true,
+      "norm_bound_violations": 0,
+      "max_norm_enclosure_width": 0.0009765625
+    },
+    {
+      "case": "40x40-c3",
+      "rows": 5,
+      "position_exact": true,
+      "norm_bound_violations": 0,
+      "max_norm_enclosure_width": 0.015625
+    },
+    {
+      "case": "41x41-c3",
+      "rows": 17,
+      "position_exact": true,
+      "norm_bound_violations": 0,
+      "max_norm_enclosure_width": 0.001953125
+    },
+    {
+      "case": "41x39-c4",
+      "rows": 9,
+      "position_exact": true,
+      "norm_bound_violations": 0,
+      "max_norm_enclosure_width": 0.00390625
+    },
+    {
+      "case": "9x9-c4",
+      "rows": 5,
+      "position_exact": true,
+      "norm_bound_violations": 0,
+      "max_norm_enclosure_width": 0.0009765625
+    },
+    {
+      "case": "81x41-c4",
+      "rows": 25,
+      "position_exact": true,
+      "norm_bound_violations": 0,
+      "max_norm_enclosure_width": 0.0078125
+    },
+    {
+      "case": "641x41-c3",
+      "rows": 137,
+      "position_exact": true,
+      "norm_bound_violations": 0,
+      "max_norm_enclosure_width": 0.0625
+    },
+    {
+      "case": "41x641-c4",
+      "rows": 137,
+      "position_exact": true,
+      "norm_bound_violations": 0,
+      "max_norm_enclosure_width": 0.0078125
+    }
+  ],
+  "native_receipt_sha256": "1be04ba5a272b14ee29516804482616c0b774c75c7f8902f56f7be9270d777c2",
+  "reference_receipt_sha256": "dda9fb581b47d1efda39cc912514993a2c4ed9cc9275f5e4944d37201865df38",
+  "operator_receipt_sha256": "7967bc65e4a4980748752e42c5e37d4e31df7b01b2f42561971a5e6c44e2aa23",
+  "qualification_source_revision": "0ecf4f699220bda2dd537908e30a5f9feaf9282d",
+  "native_capture_source_revision": "7914f7002d9bf9490116ee07c7176b5e89cdd624",
+  "reference_invariance": {
+    "unchanged_original_reference_vectors": 48,
+    "all_byte_identical": true
+  },
+  "environment": {
+    "python": "3.12.3",
+    "packages": {
+      "torch": "2.13.0",
+      "numpy": "2.3.5",
+      "safetensors": "0.8.0"
+    }
+  },
+  "gpu_execution_this_milestone": false,
+  "services_changed": false,
+  "tool_sha256": {
+    "tools/vision_composed.py": "978ae9910eb400eaf73b7cca1c224937acb8842b12dbfc438a355501af287cfd",
+    "tools/vision_patch_reference.py": "5ab3d2676e8491c2bcdd83ccbb69575385f322c13f3c239a78c67b74fa495692",
+    "test/fixtures/vision-composed-contract.json": "ab6552edaa075b547a75050bb3c65bd47036554afb308f78e50a5684ebb38bbd"
+  }
+}
