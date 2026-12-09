@@ -122,3 +122,7 @@ ifn_status ifn_gpu_weights_get_view(ifn_gpu_weights *w, size_t i, ifn_weight_vie
 ifn_status ifn_gpu_weights_read(ifn_gpu_weights *w, size_t i, uint64_t o, void *p, size_t n) {
     return ifn_weights_read(w, i, o, p, n);
 }
+
+const ifn_weight_backend *ifn_gpu_cuda_backend(void) {
+    return &ifn_gpu_cuda_local_backend;
+}

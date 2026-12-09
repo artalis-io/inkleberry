@@ -1,0 +1,11 @@
+{
+  "format_version": 1,
+  "scope": "first-stage BF16 encoder operators, not decoder or image task quality",
+  "packed": "bit-exact",
+  "relative_rmse_max": 0.003,
+  "cosine_min": 0.99999,
+  "bf16_ulps_max": 2,
+  "absolute_floor": 0.00001,
+  "dot_reference": "FP64 original BF16 operands; gamma_1200 FP32 accumulation plus final BF16 unit roundoff 1/256",
+  "policy": "Frozen before native execution. Failures require diagnosis, not automatic tolerance changes."
+}

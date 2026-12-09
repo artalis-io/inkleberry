@@ -17,6 +17,7 @@ The root [README](../README.md) remains the product/build entry point.
 | Qualify native execution | [Semantic acceptance](semantic-acceptance.md), [worker lifetime](worker-lifetime-qualification.md), [prefill cancellation](prefill-cancellation.md) |
 | Qualify serving and clients | [Mixed HTTP](mixed-http-qualification.md), [frozen-task HTTP](heldout-http-qualification.md), [Pi](pi-qualification.md), [Pi reliability](pi-reliability.md) |
 | Measure performance | [Profile benchmarks](serving-profile-benchmarks.md), [synchronized phases](phase-benchmarks.md), [precision trade-off](precision-tradeoff.md) |
+| Vision input | [Design](design/vision-input.md), [V0 CPU/reference evidence](validation/vision-v0-2026-12-09.md), [decoder handoff qualification](vision-handoff.md), [V1 model contract](vision-model.md), [native patch stage](vision-patch.md), [candidate composed contract](vision-composed-contract.md) |
 | Investigate numerics | [HF phase reference](phase-hf-reference.md), [precision controls](precision-controls.md), [head replay](head-cross-replay.md), [layer traces](layer-traces.md), [projection reference](projection-reference.md), [selective held-out/client qualification](selective-heldout.md), [quantization diagnosis](quantization-diagnosis.md), [targeted intervention](projection-intervention.md) |
 | Review protocol proofs | [Formal verification coverage](formal-verification.md) · [Diagnostics logger](formal-logger.md) |
 | Run audits | [Audit index](audits/README.md), [maturity comparison](audits/maturity-comparison.md) |
@@ -94,3 +95,5 @@ Continuous batching: [lifecycle coverage and remaining limits](formal-continuous
 [Client/gateway qualification](validation/client-gateway-2026-12-08.md) records real Mini prompt-count parity, concurrent count/stream checks and the pinned Pi smoke run; gateway authentication compatibility remains an explicit deployment decision.
 
 - [Colocated HS gateway-managed serving](gateway-managed-serving.md): explicit loopback trust boundary and isolated qualification.
+
+- [Vision input design](design/vision-input.md) and [pinned discovery sources](design/vision-reference.json): image/encoder/ABI/HTTP boundaries; V0 and decoder controls are implemented, V1 starts with the private model contract.

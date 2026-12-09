@@ -4,8 +4,10 @@
 #include <cstddef>
 #include <cstdio>
 #include "../cuda/cuda_abi.cu"
+#include "../cuda/vision_patch.cu"
 using ifn_cuda_c_sample_config = ifn_cuda::ifn_cuda_sample_config;
 using ifn_cuda_c_loop_cd_config = ifn_cuda::ifn_cuda_loop_cd_config;
+using ifn_cuda_c_vision_patch = ifn_cuda_vision_patch;
 #define IFN_CUDA_ABI_NO_TYPES
 #include "cuda_abi.h"
 extern "C" const size_t *ifn_test_c_layout(size_t *count);
@@ -83,6 +85,21 @@ int main() {
         offsetof(ifn_cuda_c_dspark_weights, fold_w),
         offsetof(ifn_cuda_c_dspark_weights, fold_b),
         offsetof(ifn_cuda_c_dspark_weights, layers),
+        sizeof(ifn_cuda_c_vision_patch),
+        alignof(ifn_cuda_c_vision_patch),
+        offsetof(ifn_cuda_c_vision_patch, patch_weight),
+        offsetof(ifn_cuda_c_vision_patch, position_weight),
+        offsetof(ifn_cuda_c_vision_patch, class_weight),
+        offsetof(ifn_cuda_c_vision_patch, class_position_weight),
+        offsetof(ifn_cuda_c_vision_patch, norm_weight),
+        offsetof(ifn_cuda_c_vision_patch, norm_bias),
+        offsetof(ifn_cuda_c_vision_patch, pixels),
+        offsetof(ifn_cuda_c_vision_patch, packed),
+        offsetof(ifn_cuda_c_vision_patch, projected),
+        offsetof(ifn_cuda_c_vision_patch, embeddings),
+        offsetof(ifn_cuda_c_vision_patch, normalized),
+        offsetof(ifn_cuda_c_vision_patch, rows),
+        offsetof(ifn_cuda_c_vision_patch, cols),
     };
     const char *names[] = {
         "ifn_cuda_c_sample_config.size",
@@ -157,6 +174,21 @@ int main() {
         "ifn_cuda_c_dspark_weights.fold_w",
         "ifn_cuda_c_dspark_weights.fold_b",
         "ifn_cuda_c_dspark_weights.layers",
+        "ifn_cuda_c_vision_patch.size",
+        "ifn_cuda_c_vision_patch.align",
+        "ifn_cuda_c_vision_patch.patch_weight",
+        "ifn_cuda_c_vision_patch.position_weight",
+        "ifn_cuda_c_vision_patch.class_weight",
+        "ifn_cuda_c_vision_patch.class_position_weight",
+        "ifn_cuda_c_vision_patch.norm_weight",
+        "ifn_cuda_c_vision_patch.norm_bias",
+        "ifn_cuda_c_vision_patch.pixels",
+        "ifn_cuda_c_vision_patch.packed",
+        "ifn_cuda_c_vision_patch.projected",
+        "ifn_cuda_c_vision_patch.embeddings",
+        "ifn_cuda_c_vision_patch.normalized",
+        "ifn_cuda_c_vision_patch.rows",
+        "ifn_cuda_c_vision_patch.cols",
     };
     size_t count = 0;
     const size_t *actual = ifn_test_c_layout(&count);
@@ -167,6 +199,6 @@ int main() {
             return 1;
         }
     }
-    std::printf("CUDA ABI: 76 prototypes, 7 records, %zu layout checks passed\n", count);
+    std::printf("CUDA ABI: 77 prototypes, 8 records, %zu layout checks passed\n", count);
     return 0;
 }

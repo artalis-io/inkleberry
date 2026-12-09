@@ -101,6 +101,64 @@
         {"name": "fold_b", "type": "pointer<float32>"},
         {"name": "layers", "type": "ifn_cuda_c_dspark_layer_weights", "count": 3}
       ]
+    },
+    {
+      "name": "ifn_cuda_c_vision_patch",
+      "cpp_type": "ifn_cuda_vision_patch",
+      "fields": [
+        {
+          "name": "patch_weight",
+          "type": "pointer<const,void>"
+        },
+        {
+          "name": "position_weight",
+          "type": "pointer<const,void>"
+        },
+        {
+          "name": "class_weight",
+          "type": "pointer<const,void>"
+        },
+        {
+          "name": "class_position_weight",
+          "type": "pointer<const,void>"
+        },
+        {
+          "name": "norm_weight",
+          "type": "pointer<const,void>"
+        },
+        {
+          "name": "norm_bias",
+          "type": "pointer<const,void>"
+        },
+        {
+          "name": "pixels",
+          "type": "pointer<const,float32>"
+        },
+        {
+          "name": "packed",
+          "type": "pointer<void>"
+        },
+        {
+          "name": "projected",
+          "type": "pointer<void>"
+        },
+        {
+          "name": "embeddings",
+          "type": "pointer<void>"
+        },
+        {
+          "name": "normalized",
+          "type": "pointer<void>"
+        },
+        {
+          "name": "rows",
+          "type": "int32"
+        },
+        {
+          "name": "cols",
+          "type": "int32"
+        }
+      ]
     }
   ],
   "functions": [
@@ -1100,6 +1158,28 @@
         {"name": "out_slots", "type": "pointer<float32>"},
         {"name": "batch_size", "type": "int32"},
         {"name": "stream", "type": "pointer<void>"}
+      ]
+    },
+    {
+      "name": "ifn_vision_patch_stage",
+      "returns": "int32",
+      "parameters": [
+        {
+          "name": "stage",
+          "type": "int32"
+        },
+        {
+          "name": "io",
+          "type": "pointer<const,ifn_cuda_c_vision_patch>"
+        },
+        {
+          "name": "blas",
+          "type": "pointer<void>"
+        },
+        {
+          "name": "stream",
+          "type": "pointer<void>"
+        }
       ]
     }
   ]
