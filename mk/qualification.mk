@@ -891,3 +891,13 @@ check: $(BUILD_DIR)/vision-block-native.o
 vision-block-qualification-check:
 	$(PYTHON) test/vision_block_qualification.py
 check: vision-block-qualification-check
+
+$(BUILD_DIR)/vision-block-scale.o: test/vision_block_scale.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
+$(BUILD_DIR)/vision-block-scale$(EXE): $(BUILD_DIR)/vision-block-scale.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+check: $(BUILD_DIR)/vision-block-scale.o
+.PHONY: vision-block-scale-check
+vision-block-scale-check:
+	$(PYTHON) test/vision_block_scale.py
+check: vision-block-scale-check

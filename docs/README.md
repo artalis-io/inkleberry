@@ -99,3 +99,5 @@ Continuous batching: [lifecycle coverage and remaining limits](formal-continuous
 - [Vision input design](design/vision-input.md) and [pinned discovery sources](design/vision-reference.json): image/encoder/ABI/HTTP boundaries; V0 and decoder controls are implemented, V1 starts with the private model contract.
 
 - [Private first vision block](vision-block.md): ownership, arithmetic and qualification boundary.
+
+- [Vision block CUDA safety and scale](vision-block-scale.md): larger-geometry evidence and measured boundaries.

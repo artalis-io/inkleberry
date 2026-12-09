@@ -1705,7 +1705,13 @@
     "tools/compare_vision_block.py",
     "tools/vision_block_reference.py",
     "docs/vision-block.md",
-    "docs/validation/vision-block-2026-12-09.json"
+    "docs/validation/vision-block-2026-12-09.json",
+    "test/fixtures/vision-block-scale.json",
+    "test/vision_block_scale.c",
+    "test/vision_block_scale.py",
+    "tools/vision_block_scale.py",
+    "docs/vision-block-scale.md",
+    "docs/validation/vision-block-scale-2026-12-09.json"
   ],
   "public_headers": [
     "include/ifn.h",
