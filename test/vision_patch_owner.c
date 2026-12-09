@@ -82,7 +82,8 @@ int main(int argc, char **argv) {
         else {
             IFN_CHECK(s == IFN_OK);
             s = ifn_vision_patch_prepare(owner, file);
-            IFN_CHECK(s == (fail == 2 ? IFN_OUT_OF_MEMORY : IFN_OK));
+            ifn_status expected = fail == 2 ? IFN_OUT_OF_MEMORY : IFN_OK;
+            IFN_CHECK(s == expected);
             IFN_CHECK(ifn_vision_patch_destroy(&owner) == IFN_OK && !owner);
         }
         IFN_CHECK(!allocator.live && !m.live && !m.stream);
