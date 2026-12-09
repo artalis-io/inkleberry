@@ -1,6 +1,6 @@
 # Canonical source groups shared by modular and generated builds.
 HOST = src/platform/host_clock.c src/platform/host_posix.c src/platform/host_win.c src/core/foundation.c src/core/sha256.c src/core/json.c src/model/safetensors.c src/model/tokenizer_load.c src/model/tokenizer.c src/model/inkling.c src/model/vision_input.c src/model/vision_model.c src/model/weights_runtime.c src/model/weights_recipe.c src/engine/sampling.c src/engine/lookup.c src/model/chat.c src/model/stream.c
-GPU_HOST = src/engine/engine_batch.c src/engine/engine_batch_forward.c src/engine/engine_bind.c src/engine/engine_layout.c src/engine/engine_forward.c src/engine/engine_spec.c src/engine/engine_adaptive.c src/engine/engine_prefix.c src/engine/engine_prefill.c src/engine/engine_runtime.c src/engine/gpu_cuda.c
+GPU_HOST = src/engine/engine_vision_patch.c src/engine/engine_vision_cuda.c src/engine/engine_batch.c src/engine/engine_batch_forward.c src/engine/engine_bind.c src/engine/engine_layout.c src/engine/engine_forward.c src/engine/engine_spec.c src/engine/engine_adaptive.c src/engine/engine_prefix.c src/engine/engine_prefill.c src/engine/engine_runtime.c src/engine/gpu_cuda.c
 INFER = src/infer/infer.c src/infer/infer_model.c src/infer/infer_session.c src/infer/infer_request.c src/infer/infer_batch.c
 PUBLIC_HEADERS = include/ifn.h include/ifn_core.h include/ifn_version.h include/ifn_chat.h include/ifn_weights.h include/ifn_gpu.h include/ifn_engine.h include/ifn_infer.h include/ifn_infer_inkling.h include/ifn_infer_batch.h
 
