@@ -22,10 +22,10 @@ class Scale(unittest.TestCase):
                 v=(i*1664525+1013904223)&0xffffffff
                 struct.pack_into('<H',raw,i*2,((v>>16)&0x807f)|0x3f00)
             for name in ['input','output']:(root/(name+'.bf16')).write_bytes(raw)
-            n=dict(format_version=1,input_kind='synthetic-block-activations-v1',rows=8,cols=8,positions=positions,tile=64,repetitions=5,elapsed_ns=[2,3,4,5,6],repeat_exact=True,recovery_exact=True,cleanup=True,cancelled=True,cancel_deadline_ns=1000000,cancel_elapsed_ns=1000001,cancel_overrun_ns=1,max_poll_gap_ns=1,input_sha256=hashlib.sha256(raw).hexdigest(),output_sha256=hashlib.sha256(raw).hexdigest())
+            n=dict(format_version=1,input_kind='synthetic-block-activations-v1',rows=8,cols=8,positions=positions,tile=64,repetitions=5,elapsed_ns=[2,3,4,5,6],repeat_exact=True,recovery_exact=True,cleanup=True,cancelled=True,cancel_phase='attention',cancel_deadline_ns=1000000,cancel_elapsed_ns=1000001,cancel_overrun_ns=1,max_poll_gap_ns=1,input_sha256=hashlib.sha256(raw).hexdigest(),output_sha256=hashlib.sha256(raw).hexdigest())
             def write(value): (root/'native.json').write_text(json.dumps(value))
             write(n);checked_native(root,policy)
-            for key,value in [('rows',1),('repetitions',1),('elapsed_ns',[1,2]),('cancelled',False),('cancel_overrun_ns',0),('elapsed_ns',[1,2,3,4,0]),('elapsed_ns',[True,2,3,4,5])]:
+            for key,value in [('rows',1),('repetitions',1),('elapsed_ns',[1,2]),('cancelled',False),('cancel_phase','host-copy'),('cancel_overrun_ns',0),('elapsed_ns',[1,2,3,4,0]),('elapsed_ns',[True,2,3,4,5])]:
                 write(dict(n,**{key:value}))
                 with self.assertRaises(ValueError,msg=key):checked_native(root,policy)
             altered=bytearray(raw);altered[0]^=1

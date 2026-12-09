@@ -21,7 +21,7 @@ def checked_native(folder,policy):
     if any(n.get(key) is not True for key in ['repeat_exact','recovery_exact','cleanup','cancelled']):raise ValueError('incomplete scale lifecycle')
     times=n.get('elapsed_ns')
     if not isinstance(times,list) or len(times)!=policy['repetitions'] or any(type(t) is not int or t<=0 for t in times):raise ValueError('invalid timing repetitions')
-    if n.get('cancel_deadline_ns')!=policy['cancel_deadline_ns'] or any(type(n.get(k)) is not int or n[k]<0 for k in ['cancel_elapsed_ns','cancel_overrun_ns','max_poll_gap_ns']):raise ValueError('invalid cancellation measurement')
+    if n.get('cancel_phase')!='attention' or n.get('cancel_deadline_ns')!=policy['cancel_deadline_ns'] or any(type(n.get(k)) is not int or n[k]<0 for k in ['cancel_elapsed_ns','cancel_overrun_ns','max_poll_gap_ns']):raise ValueError('invalid cancellation measurement')
     if n['cancel_elapsed_ns']-policy['cancel_deadline_ns']!=n['cancel_overrun_ns']:raise ValueError('inconsistent cancellation timing')
     payload={}
     for key in ['input','output']:
