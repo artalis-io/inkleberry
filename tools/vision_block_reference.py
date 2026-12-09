@@ -20,9 +20,10 @@ ROLES=['ln_1.weight','ln_1.bias','ln_2.weight','ln_2.bias','ls_1.gamma','ls_2.ga
 STAGES=['input','norm1','q','k','v','q_rotated','k_rotated','context','projected','residual','norm2','up','activated','down','output']
 
 
-def load_reference(transformers_source,checkpoint,v0,full=False):
+def load_reference(transformers_source,checkpoint,v0,full=False,cpu_only=True):
     """One pinned CPU loader shared by small and large block qualification."""
-    os.environ['CUDA_VISIBLE_DEVICES']='';os.environ['HF_HUB_OFFLINE']='1'
+    if cpu_only:os.environ['CUDA_VISIBLE_DEVICES']=''
+    os.environ['HF_HUB_OFFLINE']='1'
     pin=json.loads((ROOT/'docs/design/vision-reference.json').read_text());source=transformers_source/'src'
     for name,item in pin['reference_sources'].items():
         path=source/('/'.join(item['url'].split('/src/')[1].split('/')[:-1]))/name
