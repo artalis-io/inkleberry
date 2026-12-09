@@ -137,7 +137,7 @@ int main(int argc, char **argv) {
     ifn_vision_test_attachment attachment = {0};
     if (ifn_vision_features(argv[2], &attachment))
         return 2;
-    unsigned mode, kv, prompt_count, golden_count, value;
+    unsigned mode = 0, kv = 0, prompt_count = 0, golden_count = 0, value = 0;
     int32_t prompt[4096], golden[64];
     FILE *f = fopen(argv[3], "rb");
     if (!f)
