@@ -1,0 +1,153 @@
+# Complete vision encoder — private V1 candidate
+
+**Status: implemented; complete numerical qualification has not passed.**
+The encoder remains private and opt-in. There is no public image provider or HTTP
+endpoint, no deployment, no image-cap promotion and no change to default text
+execution. The frozen feature gate is preserved; no goldens were replaced.
+
+## Implementation
+
+`src/engine/engine_vision_encoder.c` composes the existing patch owner, all 23
+vision blocks and the merger/projector. Preparation validates all 422 original
+BF16 tensors and copies them into owned storage. The mapping is not borrowed
+after preparation, including failed preparation. Device allocations are fixed;
+runs allocate no library-owned memory. All layers share one context, stream,
+cuBLAS handle, checked block arena and retirement path.
+
+Every layer selects its own 18 original tensors and consumes the preceding GPU
+output. The merger skips the single class token and views the already cell-major
+patch states as N×4096, with no host round trip or new shuffle. Two bias-free
+projections and the existing exact GELU produce N×2304 BF16 features. Projector
+intermediates reuse the block scratch; only the final feature buffer extends the
+arena. No final normalization or extra text scaling is inserted.
+
+The previously qualified block CUDA operators are an immutable byte prefix of
+`cuda/vision_block.cu`; `test/fixtures/vision-kernel-prefix.json` enforces this.
+Projector entry points append to that file and reuse its GELU kernel. The additive
+internal bridge has 79 prototypes, 10 records and 104 independent layout checks.
+Public ABI, quantization, decoder mathematics, Keel and serving policy are unchanged.
+
+Cancellation is polled between synchronized operators/attention tiles. Partial
+encoder features are never readable. Backend failures poison execution; unknown
+physical completion retains all resources for close retry. A diagnostic trace
+borrows synchronized host staging until callback return; trace errors also prevent
+publication. Tracing is absent from ordinary measured runs. No new scheduler,
+execution thread or process-global device owner is introduced.
+
+`ifn_vision_encoder_forward` is the same production loop with a private checkpoint
+entry used by diagnosis. It is not a second forward implementation or public
+feature-input API. The extraction reproduced all 364 existing complete captures
+byte-for-byte. The existing single-block path reproduced its 120 frozen captures.
+
+## Executed qualification — 10 December 2026
+
+RTX PRO 6000 Blackwell Max-Q, sm_120a; CUDA 13.5.37; driver 620.70.10. The checkpoint
+is `c9d028302cd0f035fdf8e7e91f089a4ce94d2195`; pinned Transformers source is
+`2ee140de2a64a4fcfc9a31a1f8d81422c9343ba7`. CPU reference: Python 3.12.3, Torch
+2.13.0, NumPy 2.3.5, safetensors 0.8.0. All model bytes and bulk captures remain
+external. The machine-readable [report](validation/vision-encoder-2026-12-10.json)
+records exact source revisions and evidence hashes.
+
+| Gate | Result |
+| --- | --- |
+| Native complete execution | 13/13 images; 422 weight identities; 364 boundary captures |
+| CPU preprocessing correspondence | Bit-exact canonical FP32 input for all 13 images |
+| Repetition | Five measured repeats per image; exact feature hashes |
+| Cancellation / recovery | Mid-encoder cancellation hides features; recovery and intervening shape changes reproduce the original output |
+| Same-input layer comparisons | 299/299 passed the retained 0.3% RMSE / cosine budget |
+| Projector | 26/26 FP64 original-weight projection bounds, 13 GELU checks and 13 exact class-exclusion/layout checks passed |
+| CUDA memory safety | Largest 8193-position complete encoder: memcheck 0 errors / 0 leaked bytes; complete small encoder: initcheck 0 errors; racecheck 0 errors, warnings or hazards |
+| Host ownership | Mock faults, cancellation at every pipeline boundary, failed traces, poisoned execution and retained close; focused Linux ASan/UBSan passed |
+| Existing text / block path | Frozen block outputs unchanged; separate before/after text controls retained four golden checks each; no complete encoder/decoder worker integration claim |
+| Full CPU feature parity | **Failed: 8/13 images** exceed the frozen 1% row-RMSE / cosine gate |
+| Same-device Transformers BF16 parity | **Failed: the same 8/13 images** under the same budgets |
+
+The final-feature failures are cases 0, 2–7 and 12: tiny/odd/narrow images and the
+public repository logo. Ordinary generated 64/256/1024/2048-token grids passed.
+The logo's worst row differs by 20.08% from CPU BF16 and 11.05% from CUDA BF16.
+These are worst individual feature rows, not whole-image task error rates.
+
+The CPU encoder exactly reproduces the frozen V0 41×41 projector export. Its
+repeat is bit-exact. Thus the original reference was not silently changed.
+
+### Diagnosing the numerical failure
+
+All local layer/operator budgets pass, but local agreement does not imply a bound
+on 23-layer composition. Replaying progressively later CPU checkpoints through
+the identical GPU loop reduces final drift. Isolating the last projector yields
+much smaller differences. This supports accumulated rounding sensitivity rather
+than an identified wrong tensor binding; it is not a proof of task quality.
+
+Independent controls demonstrate substantial reference sensitivity:
+
+- Disabling only CPU MKLDNN changes the logo's worst feature row by 14.98%.
+- Pinned Transformers CPU versus CUDA BF16 changes that row by 18.07%.
+- Native, CPU BF16 and CUDA BF16 all differ from higher-precision controls; no
+  implementation is uniformly closest across both diagnostic images.
+- FP64 CPU and strict FP32 CUDA controls preserve BF16 input/weights exactly but
+  remove intermediate BF16 rounding. Reference FP32 position/RoPE helpers remain.
+  They are diagnostic controls, not replacement goldens or a new accepted profile.
+
+The original and vectorized FP64 metric reductions agree within 2.23e-16 on all
+composed results. The vectorized grader avoids millions of Python-object
+allocations; it does not change budgets or remove the failed verdict.
+
+No BF16 rounding imitation, kernel rewrite, relaxed threshold or replacement
+reference is adopted here. The candidate must not be called fully qualified.
+The next decision is an explicit numerical/visual-task acceptance contract;
+image-conditioned decoder semantics and held-out visual tasks remain untested.
+
+### Measured encoder execution
+
+One prepared owner, one warmup, five timed repetitions; synchronous canonical-pixel
+encoder call only. CPU image preprocessing, preparation/upload, trace/D2H and
+text decoding are excluded. This is not HTTP TTFT or queued-text latency.
+
+| Image tokens | Median ms |
+| ---: | ---: |
+| 1 | 7.06 |
+| 4 | 7.44 |
+| 64 | 30.07 |
+| 256 | 103.61 |
+| 512 (public logo) | 207.65 |
+| 1024 | 447.60 |
+| 2048 | 1051.74 |
+
+Maximum sampled device allocation for the 2048-token prepared owner was 1822 MiB.
+Sampling can miss transients and excludes decoder/KV state. The earlier workspace
+planner is not this diagnostic arena's complete reservation. No shipping image
+cap or resource limit is selected. Legacy block A/B medians changed −1.44% and
++0.89% at the measured small/large geometries; this is not a new text benchmark.
+
+## Reproduction and operational evidence
+
+```sh
+make vision-encoder-owner-check vision-encoder-qualification-check
+make CUDA_ARCH=120a .build/vision-encoder-native .build/vision-encoder-replay .build/abi-probe
+# All model-backed clients must run under tools/run_cuda_smoke.py on an approved idle GPU.
+# Full probe: CHECKPOINT INPUT_DIRECTORY NEW_EMPTY_OUTPUT
+# Safety-only subset: append --memory-only CASE_INDEX
+```
+
+The offline exporter and comparator accept explicit checkpoint, pinned source,
+V0 inventory and output paths. The exporter also accepts the pinned public
+`logo-small.png` via `--logo`; it is not a private/customer fixture. The checker
+requires original canonical inputs, complete receipts, every weight identity and
+all boundary hashes. A failed gate returns nonzero and preserves its report.
+
+Use the explicit CUDA 13.5 Compute Sanitizer binary
+`/usr/local/cuda-13.5/compute-sanitizer/compute-sanitizer`, with `--error-exitcode 86`.
+The old system-PATH tool is unsuitable, as documented in the preceding scale gate.
+
+Raw inputs, original references, all native traces, checkpoint replays, precision
+controls and exact guarded commands remain at
+`core:/data/scratch/ifn-vision-complete-20261210/`. Scalar/controller evidence is
+copied to `~/artalis.io/data/ifn-vision-complete-20261210/`. The first run's final
+handoff invocation incorrectly supplied native features to a deliberately
+fixed-reference client; it rejected the hash before inference. That pin was
+preserved, and corrected control invocations passed in `retry-02/`.
+
+All service pauses used hsctl after checking the vLLM queue was empty, with
+restoration in `finally`. The CUDA-reference process's nonzero exit is its failed
+parity gate, not a CUDA crash. No driver, package, service configuration, gateway,
+SSH or production application configuration was changed.

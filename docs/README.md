@@ -101,3 +101,5 @@ Continuous batching: [lifecycle coverage and remaining limits](formal-continuous
 - [Private first vision block](vision-block.md): ownership, arithmetic and qualification boundary.
 
 - [Vision block CUDA safety and scale](vision-block-scale.md): larger-geometry evidence and measured boundaries.
+
+- [Complete private vision encoder](vision-encoder.md): implementation, safety evidence and failed composed numerical gate.

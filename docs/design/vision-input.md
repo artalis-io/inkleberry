@@ -488,3 +488,5 @@ is V0, not CUDA fusion or production rollout.
 - [V0 preprocessing evidence](../validation/vision-v0-2026-12-09.md).
 - [Reference-feature decoder controls](../validation/vision-decoder-controls-2026-12-09.md), including remaining numerical limits.
 - [V1 model contract](../vision-model.md): strict roles and bounded scratch planning only; no native encoder execution or public enablement.
+
+- [Complete private encoder candidate](../vision-encoder.md): all 23 blocks and projector implemented; composed numerical qualification failed, public vision remains disabled.

@@ -1723,7 +1723,9 @@
     "tools/vision_encoder_reference.py",
     "test/vision_encoder_replay.c",
     "tools/vision_encoder_precision.py",
-    "tools/vision_encoder_cuda_reference.py"
+    "tools/vision_encoder_cuda_reference.py",
+    "docs/vision-encoder.md",
+    "docs/validation/vision-encoder-2026-12-10.json"
   ],
   "public_headers": [
     "include/ifn.h",

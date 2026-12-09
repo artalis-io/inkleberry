@@ -1,0 +1,674 @@
+{
+  "format_version": 1,
+  "status": "NOT_QUALIFIED",
+  "source_revision_initial": "62e08a1626f4c8e5131d8c5dc855e486f5c2b304",
+  "source_revision_replay": "bd11e23ab54f22ea841c804011b3e116ba3b28e2",
+  "source_revision_reference_controls": "d12ea7d38c3b4b4dab4d10c4b2ed2607fab39f65",
+  "profile": "inkling2-vision-bf16-v1",
+  "device": "RTX PRO 6000 Blackwell Max-Q sm_120a",
+  "cuda_toolkit": "13.5.37",
+  "driver": "620.70.10",
+  "model_revision": "c9d028302cd0f035fdf8e7e91f089a4ce94d2195",
+  "transformers_revision": "2ee140de2a64a4fcfc9a31a1f8d81422c9343ba7",
+  "environment": {
+    "python": "3.12.3",
+    "packages": {
+      "torch": "2.13.0",
+      "numpy": "2.3.5",
+      "safetensors": "0.8.0"
+    }
+  },
+  "gates": {
+    "native_cases": 13,
+    "native_captures": 364,
+    "weight_identities": 422,
+    "paired_layers_passed": 299,
+    "projector_fp64_projections_passed": 26,
+    "activation_checks_passed": 13,
+    "class_exclusion_checks_passed": 13,
+    "cpu_complete_gate_passed": false,
+    "cpu_failed_cases": [
+      0,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      12
+    ],
+    "cuda_complete_gate_passed": false,
+    "cuda_failed_cases": [
+      0,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      12
+    ],
+    "memcheck_errors": 0,
+    "memcheck_leaked_bytes": 0,
+    "initcheck_errors": 0,
+    "racecheck_hazards": 0,
+    "linux_focused_asan_ubsan": true,
+    "legacy_block_captures_byte_identical": 120,
+    "forward_extraction_captures_byte_identical": 364,
+    "reference_loader_binary_vectors_byte_identical": 231
+  },
+  "cases": [
+    {
+      "case": 0,
+      "tokens": 1,
+      "positions": 5,
+      "encoder_ms": {
+        "samples": [
+          7.104496,
+          7.062792,
+          7.072438,
+          7.056453,
+          7.048721
+        ],
+        "median": 7.062792,
+        "minimum": 7.048721,
+        "maximum": 7.104496
+      },
+      "worst_paired_layer_relative_rmse": 0.00011087634807517764,
+      "cpu_composed": {
+        "relative_rmse": 0.014999286326109548,
+        "cosine": 0.9998882327251423,
+        "max_abs": 0.0087890625
+      },
+      "cpu_worst_feature_row_relative_rmse": 0.014999286326109548,
+      "cpu_minimum_feature_row_cosine": 0.9998882327251423,
+      "cuda_reference": {
+        "case": 0,
+        "native_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.01880084975125308,
+          "minimum_row_cosine": 0.9998233195021599,
+          "relative_rmse": 0.01880084975125308
+        },
+        "cpu_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.014426583547343524,
+          "minimum_row_cosine": 0.9998963095693127,
+          "relative_rmse": 0.014426583547343524
+        },
+        "sha256": "ab79a63ff378fda77cdab0d74268b5187a9a1544c025260597bdddba61688da5"
+      }
+    },
+    {
+      "case": 1,
+      "tokens": 1,
+      "positions": 5,
+      "encoder_ms": {
+        "samples": [
+          7.07398,
+          7.050974,
+          7.048922,
+          7.066868,
+          7.059437
+        ],
+        "median": 7.059437,
+        "minimum": 7.048922,
+        "maximum": 7.07398
+      },
+      "worst_paired_layer_relative_rmse": 0.0003433914867122747,
+      "cpu_composed": {
+        "relative_rmse": 0.005411318455152808,
+        "cosine": 0.9999853657787189,
+        "max_abs": 0.03125
+      },
+      "cpu_worst_feature_row_relative_rmse": 0.005411318455152808,
+      "cpu_minimum_feature_row_cosine": 0.9999853657787189,
+      "cuda_reference": {
+        "case": 1,
+        "native_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.006229724535585319,
+          "minimum_row_cosine": 0.999980982087877,
+          "relative_rmse": 0.006229724535585319
+        },
+        "cpu_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.00613823644151375,
+          "minimum_row_cosine": 0.9999814397048317,
+          "relative_rmse": 0.00613823644151375
+        },
+        "sha256": "f891aace65e493b32811a08d5c9b55d351748beeae83cccc7855df0a37399dc6"
+      }
+    },
+    {
+      "case": 2,
+      "tokens": 4,
+      "positions": 17,
+      "encoder_ms": {
+        "samples": [
+          7.46774,
+          7.436373,
+          7.444024,
+          7.429883,
+          7.445497
+        ],
+        "median": 7.444024,
+        "minimum": 7.429883,
+        "maximum": 7.46774
+      },
+      "worst_paired_layer_relative_rmse": 0.0004367130338667191,
+      "cpu_composed": {
+        "relative_rmse": 0.006249668294975624,
+        "cosine": 0.999980593362068,
+        "max_abs": 0.03125
+      },
+      "cpu_worst_feature_row_relative_rmse": 0.016412615007775144,
+      "cpu_minimum_feature_row_cosine": 0.9998689658029315,
+      "cuda_reference": {
+        "case": 2,
+        "native_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.023441836858998547,
+          "minimum_row_cosine": 0.9997413438765917,
+          "relative_rmse": 0.007031033159144851
+        },
+        "cpu_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.021329926293407294,
+          "minimum_row_cosine": 0.999777182932344,
+          "relative_rmse": 0.006814346226354769
+        },
+        "sha256": "c8bb526732770b5485890a1bfb2352f9337460a12a377f8d3e96ce3f5dd424cd"
+      }
+    },
+    {
+      "case": 3,
+      "tokens": 2,
+      "positions": 9,
+      "encoder_ms": {
+        "samples": [
+          7.162494,
+          7.150216,
+          7.142614,
+          7.142584,
+          7.149405
+        ],
+        "median": 7.149405,
+        "minimum": 7.142584,
+        "maximum": 7.162494
+      },
+      "worst_paired_layer_relative_rmse": 0.0002869409299237318,
+      "cpu_composed": {
+        "relative_rmse": 0.012427635705967706,
+        "cosine": 0.9999263748334101,
+        "max_abs": 0.009765625
+      },
+      "cpu_worst_feature_row_relative_rmse": 0.014233271617140985,
+      "cpu_minimum_feature_row_cosine": 0.9999054896587647,
+      "cuda_reference": {
+        "case": 3,
+        "native_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.022135528964027124,
+          "minimum_row_cosine": 0.9997585009876783,
+          "relative_rmse": 0.016857726495794458
+        },
+        "cpu_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.017988272349524676,
+          "minimum_row_cosine": 0.9998387102444148,
+          "relative_rmse": 0.015313880615559506
+        },
+        "sha256": "aba6ee3fc61ec3664246f47964f9ce05957708ee1b94d2e7b5a3f98019c30fae"
+      }
+    },
+    {
+      "case": 4,
+      "tokens": 1,
+      "positions": 5,
+      "encoder_ms": {
+        "samples": [
+          7.037013,
+          7.058716,
+          7.056142,
+          7.121903,
+          7.124647
+        ],
+        "median": 7.058716,
+        "minimum": 7.037013,
+        "maximum": 7.124647
+      },
+      "worst_paired_layer_relative_rmse": 0.0002773198873662464,
+      "cpu_composed": {
+        "relative_rmse": 0.01946206662966269,
+        "cosine": 0.9998129680394915,
+        "max_abs": 0.015625
+      },
+      "cpu_worst_feature_row_relative_rmse": 0.01946206662966269,
+      "cpu_minimum_feature_row_cosine": 0.9998129680394915,
+      "cuda_reference": {
+        "case": 4,
+        "native_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.018742765922750367,
+          "minimum_row_cosine": 0.9998259823908422,
+          "relative_rmse": 0.018742765922750367
+        },
+        "cpu_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.016413914185897403,
+          "minimum_row_cosine": 0.999865306103956,
+          "relative_rmse": 0.016413914185897403
+        },
+        "sha256": "36fb1166710b2cef2014b88f906ff18f99aebb3e81eb7656deb2d060525770e7"
+      }
+    },
+    {
+      "case": 5,
+      "tokens": 6,
+      "positions": 25,
+      "encoder_ms": {
+        "samples": [
+          7.500101,
+          7.509705,
+          7.51332,
+          7.50024,
+          7.489444
+        ],
+        "median": 7.50024,
+        "minimum": 7.489444,
+        "maximum": 7.51332
+      },
+      "worst_paired_layer_relative_rmse": 0.0007105125038218499,
+      "cpu_composed": {
+        "relative_rmse": 0.01735390797227709,
+        "cosine": 0.999851886985188,
+        "max_abs": 0.0126953125
+      },
+      "cpu_worst_feature_row_relative_rmse": 0.026644658264851108,
+      "cpu_minimum_feature_row_cosine": 0.999649477453513,
+      "cuda_reference": {
+        "case": 5,
+        "native_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.02102727141977072,
+          "minimum_row_cosine": 0.9997798329466313,
+          "relative_rmse": 0.015918013673650658
+        },
+        "cpu_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.02596506969764537,
+          "minimum_row_cosine": 0.9996642790968545,
+          "relative_rmse": 0.0178808528862974
+        },
+        "sha256": "12007b598995dc36020440f43f8e6b2d150ffa8755f588e4444f14c5b248858b"
+      }
+    },
+    {
+      "case": 6,
+      "tokens": 34,
+      "positions": 137,
+      "encoder_ms": {
+        "samples": [
+          17.937235,
+          17.875089,
+          17.874338,
+          17.843912,
+          17.945518
+        ],
+        "median": 17.875089,
+        "minimum": 17.843912,
+        "maximum": 17.945518
+      },
+      "worst_paired_layer_relative_rmse": 0.0010302351283395636,
+      "cpu_composed": {
+        "relative_rmse": 0.006301185305870335,
+        "cosine": 0.9999801487390559,
+        "max_abs": 0.0625
+      },
+      "cpu_worst_feature_row_relative_rmse": 0.05311358387994412,
+      "cpu_minimum_feature_row_cosine": 0.9987860220649509,
+      "cuda_reference": {
+        "case": 6,
+        "native_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.05423597419676874,
+          "minimum_row_cosine": 0.9986038447619303,
+          "relative_rmse": 0.006415942015918399
+        },
+        "cpu_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.04355262728122467,
+          "minimum_row_cosine": 0.9990552591882426,
+          "relative_rmse": 0.0060222610250448
+        },
+        "sha256": "7eadd2426066fb4462ca8315e9455e606cba8546d19fc41ceb722789214abccb"
+      }
+    },
+    {
+      "case": 7,
+      "tokens": 34,
+      "positions": 137,
+      "encoder_ms": {
+        "samples": [
+          17.90778,
+          17.885435,
+          17.89577,
+          17.919627,
+          17.914479
+        ],
+        "median": 17.90778,
+        "minimum": 17.885435,
+        "maximum": 17.919627
+      },
+      "worst_paired_layer_relative_rmse": 0.0010021538811948395,
+      "cpu_composed": {
+        "relative_rmse": 0.036304618894333306,
+        "cosine": 0.9993407834568886,
+        "max_abs": 0.05078125
+      },
+      "cpu_worst_feature_row_relative_rmse": 0.10139115435889463,
+      "cpu_minimum_feature_row_cosine": 0.9950419440658733,
+      "cuda_reference": {
+        "case": 7,
+        "native_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.08167438137028671,
+          "minimum_row_cosine": 0.9967089294009295,
+          "relative_rmse": 0.032419663428337325
+        },
+        "cpu_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.07651571360619981,
+          "minimum_row_cosine": 0.9974397520457435,
+          "relative_rmse": 0.03286759843534572
+        },
+        "sha256": "3dde25102695f126ff5ed671190490092f0fccb478c7e766f8f09184fba3b165",
+        "fp32_control": {
+          "scope": "BF16 input/weights represented exactly; FP32 activations, reference FP32 position/RoPE helpers",
+          "native_vs_fp32": {
+            "worst_row_relative_rmse": 0.22390982775143609,
+            "minimum_row_cosine": 0.976843615660458,
+            "relative_rmse": 0.057610966549668
+          },
+          "cpu_bf16_vs_fp32": {
+            "worst_row_relative_rmse": 0.1755134916644836,
+            "minimum_row_cosine": 0.9866134366326029,
+            "relative_rmse": 0.053336529271703716
+          },
+          "cuda_bf16_vs_fp32": {
+            "worst_row_relative_rmse": 0.21062476615374603,
+            "minimum_row_cosine": 0.979079909041828,
+            "relative_rmse": 0.05749974919389071
+          }
+        }
+      }
+    },
+    {
+      "case": 8,
+      "tokens": 64,
+      "positions": 257,
+      "encoder_ms": {
+        "samples": [
+          30.158902,
+          30.08532,
+          30.073432,
+          30.027783,
+          30.070297
+        ],
+        "median": 30.073432,
+        "minimum": 30.027783,
+        "maximum": 30.158902
+      },
+      "worst_paired_layer_relative_rmse": 0.0005492361708519861,
+      "cpu_composed": {
+        "relative_rmse": 0.005566862634857404,
+        "cosine": 0.9999845051863033,
+        "max_abs": 0.0625
+      },
+      "cpu_worst_feature_row_relative_rmse": 0.005919174993766887,
+      "cpu_minimum_feature_row_cosine": 0.9999826006885943,
+      "cuda_reference": {
+        "case": 8,
+        "native_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.006132345399240592,
+          "minimum_row_cosine": 0.9999815350087219,
+          "relative_rmse": 0.005582826726412805
+        },
+        "cpu_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.006362660314648693,
+          "minimum_row_cosine": 0.9999797601213669,
+          "relative_rmse": 0.00560593446048958
+        },
+        "sha256": "290291cf51832902b19dc38436dd1d60aab835496d80e1b5d260348e48f6603b"
+      }
+    },
+    {
+      "case": 9,
+      "tokens": 256,
+      "positions": 1025,
+      "encoder_ms": {
+        "samples": [
+          103.979903,
+          103.605671,
+          103.546581,
+          103.648137,
+          103.4408
+        ],
+        "median": 103.605671,
+        "minimum": 103.4408,
+        "maximum": 103.979903
+      },
+      "worst_paired_layer_relative_rmse": 0.0010397084597440897,
+      "cpu_composed": {
+        "relative_rmse": 0.005651334358928841,
+        "cosine": 0.9999840313588979,
+        "max_abs": 0.0625
+      },
+      "cpu_worst_feature_row_relative_rmse": 0.006409031645151673,
+      "cpu_minimum_feature_row_cosine": 0.9999794661803101,
+      "cuda_reference": {
+        "case": 9,
+        "native_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.006290589779419986,
+          "minimum_row_cosine": 0.999980220790579,
+          "relative_rmse": 0.005640669261789994
+        },
+        "cpu_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.006079206713444273,
+          "minimum_row_cosine": 0.9999816213042837,
+          "relative_rmse": 0.00545484889831467
+        },
+        "sha256": "b390394694bb6e3af505b9a2be58164d3f6ef9e63c8566b8d6b1ca72f6c5c0eb"
+      }
+    },
+    {
+      "case": 10,
+      "tokens": 1024,
+      "positions": 4097,
+      "encoder_ms": {
+        "samples": [
+          450.135188,
+          447.476499,
+          447.60123,
+          447.472303,
+          449.823153
+        ],
+        "median": 447.60123,
+        "minimum": 447.472303,
+        "maximum": 450.135188
+      },
+      "worst_paired_layer_relative_rmse": 0.0009347337463812501,
+      "cpu_composed": {
+        "relative_rmse": 0.005466940935528245,
+        "cosine": 0.9999850562925598,
+        "max_abs": 0.0625
+      },
+      "cpu_worst_feature_row_relative_rmse": 0.006117764298709514,
+      "cpu_minimum_feature_row_cosine": 0.9999813946118149,
+      "cuda_reference": {
+        "case": 10,
+        "native_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.006286826955252132,
+          "minimum_row_cosine": 0.9999803890671247,
+          "relative_rmse": 0.005461946637517818
+        },
+        "cpu_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.006052357069404254,
+          "minimum_row_cosine": 0.9999816844230741,
+          "relative_rmse": 0.005301964060459661
+        },
+        "sha256": "bf2564cd6368ff5ce2828776d350ae11688b0d8edd6538c520f98f8023ffa6d5"
+      }
+    },
+    {
+      "case": 11,
+      "tokens": 2048,
+      "positions": 8193,
+      "encoder_ms": {
+        "samples": [
+          1053.750771,
+          1050.919228,
+          1051.735705,
+          1051.359741,
+          1053.055159
+        ],
+        "median": 1051.735705,
+        "minimum": 1050.919228,
+        "maximum": 1053.750771
+      },
+      "worst_paired_layer_relative_rmse": 0.0009238126232081882,
+      "cpu_composed": {
+        "relative_rmse": 0.005388989499830432,
+        "cosine": 0.9999854793235353,
+        "max_abs": 0.0625
+      },
+      "cpu_worst_feature_row_relative_rmse": 0.006130929704923518,
+      "cpu_minimum_feature_row_cosine": 0.9999814716611262,
+      "cuda_reference": {
+        "case": 11,
+        "native_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.006223726617864151,
+          "minimum_row_cosine": 0.9999809619183945,
+          "relative_rmse": 0.00538304304018117
+        },
+        "cpu_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.006331595258158828,
+          "minimum_row_cosine": 0.9999799557969028,
+          "relative_rmse": 0.005219048998835874
+        },
+        "sha256": "b786f17abab1583a4594756de4eb53f15c5e77ac062c12256b5c8fc54a342088"
+      }
+    },
+    {
+      "case": 12,
+      "tokens": 512,
+      "positions": 2049,
+      "encoder_ms": {
+        "samples": [
+          207.954167,
+          207.618415,
+          207.522108,
+          207.847955,
+          207.646739
+        ],
+        "median": 207.646739,
+        "minimum": 207.522108,
+        "maximum": 207.954167
+      },
+      "worst_paired_layer_relative_rmse": 0.001715487153816938,
+      "cpu_composed": {
+        "relative_rmse": 0.02977649203833998,
+        "cosine": 0.9995566599940556,
+        "max_abs": 0.0869140625
+      },
+      "cpu_worst_feature_row_relative_rmse": 0.2008435502345572,
+      "cpu_minimum_feature_row_cosine": 0.9824045293324684,
+      "cuda_reference": {
+        "case": 12,
+        "native_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.1105265921559146,
+          "minimum_row_cosine": 0.9949619984904634,
+          "relative_rmse": 0.027359285596405658
+        },
+        "cpu_vs_cuda_bf16": {
+          "worst_row_relative_rmse": 0.18068667449926948,
+          "minimum_row_cosine": 0.9837481099780677,
+          "relative_rmse": 0.02953350389772596
+        },
+        "sha256": "8a782e46f843afafa2307a9e32174414a8aabee3db966713e1803da45f07bcfc",
+        "fp32_control": {
+          "scope": "BF16 input/weights represented exactly; FP32 activations, reference FP32 position/RoPE helpers",
+          "native_vs_fp32": {
+            "worst_row_relative_rmse": 0.21825528288633875,
+            "minimum_row_cosine": 0.9764659599909226,
+            "relative_rmse": 0.035538709171234924
+          },
+          "cpu_bf16_vs_fp32": {
+            "worst_row_relative_rmse": 0.24398597791790513,
+            "minimum_row_cosine": 0.9706895851974803,
+            "relative_rmse": 0.0384287687914758
+          },
+          "cuda_bf16_vs_fp32": {
+            "worst_row_relative_rmse": 0.2600280461011485,
+            "minimum_row_cosine": 0.9661420724907227,
+            "relative_rmse": 0.03725941971499661
+          }
+        }
+      }
+    }
+  ],
+  "precision_controls": [
+    {
+      "case": 7,
+      "pinned_cpu_repeat_exact": true,
+      "cpu_no_mkldnn_vs_pinned": {
+        "worst_row_relative_rmse": 0.09622119777928181,
+        "minimum_row_cosine": 0.9954149334232544,
+        "relative_rmse": 0.03529800076095032
+      },
+      "native_vs_cpu_no_mkldnn": {
+        "worst_row_relative_rmse": 0.10541979904392895,
+        "minimum_row_cosine": 0.9947572816814689,
+        "relative_rmse": 0.037584733214037366
+      },
+      "fp64_sha256": "d90fc0037df3ccd9806ccd11217f7e863b6896b19b26faada29ca24f867b4a5c",
+      "native_vs_fp64": {
+        "worst_row_relative_rmse": 0.22391170008093783,
+        "minimum_row_cosine": 0.9768431718961306,
+        "relative_rmse": 0.05761084471661401
+      },
+      "pinned_cpu_bf16_vs_fp64": {
+        "worst_row_relative_rmse": 0.17551588444441066,
+        "minimum_row_cosine": 0.9866129972331968,
+        "relative_rmse": 0.05333624396688263
+      }
+    },
+    {
+      "case": 12,
+      "pinned_cpu_repeat_exact": true,
+      "cpu_no_mkldnn_vs_pinned": {
+        "worst_row_relative_rmse": 0.14980440063061684,
+        "minimum_row_cosine": 0.9896060170106854,
+        "relative_rmse": 0.027202935831156263
+      },
+      "native_vs_cpu_no_mkldnn": {
+        "worst_row_relative_rmse": 0.17143421021068986,
+        "minimum_row_cosine": 0.9860143897696183,
+        "relative_rmse": 0.026403329086706437
+      },
+      "fp64_sha256": "9f209fecbb0a04a31ddbfa683a2678bc1ca66387d509f985209be58ca5ce83c9",
+      "native_vs_fp64": {
+        "worst_row_relative_rmse": 0.21826490264983772,
+        "minimum_row_cosine": 0.9764638915341731,
+        "relative_rmse": 0.03553878934226082
+      },
+      "pinned_cpu_bf16_vs_fp64": {
+        "worst_row_relative_rmse": 0.24399671435166284,
+        "minimum_row_cosine": 0.9706869822765822,
+        "relative_rmse": 0.03842891155830933
+      }
+    }
+  ],
+  "frozen_policy_sha256": "ec84432427c1680aab212343d2f0eeaf3ec359092c0091e69f3b96cf5edf410c",
+  "not_qualified": [
+    "Full composed feature parity",
+    "Image-conditioned decoder task quality",
+    "Public provider/HTTP images",
+    "Queued-text latency and shipping image cap"
+  ],
+  "artifact_sha256": {
+    "comparison-01.json": "d030fecc4e41c5cee51bc84a59565f95209e22537821d37175e5604928fa13f5",
+    "comparison-02.json": "c74e85255430683cfaa3ef799ac04e0dd7f2e04cbc7879dfb797e1846b60e44c",
+    "precision-01/diagnostic.json": "065143bbad974b5cb8c6e172d5ce4572a7763799b976e07d2fa706b3c4f2f450",
+    "cuda-reference-03/reference.json": "9825eaee7907bd3bb55fc27f0fdf9f0e243533e5a95cf7eeb3333910c3c409a3",
+    "retry-02/native-01/native.json": "101217416cbf74e14fd7eb9fc34aa959a883c33abbba8f0ed5c103626212e3e4",
+    "retry-02/memcheck.log": "be43266a7d902f3876c503fc344bb7ca8b0dc750da7ca06ce64389b6b8a019db",
+    "retry-02/initcheck.log": "a9d061cee538182f762e132abeea7bac7bddb844338f25751bbbb043f242c425",
+    "retry-02/racecheck.log": "91dbb142f8feb8786cd6fde6ac035e816b67db14e4b7b400a01386ec106b75c4"
+  }
+}
