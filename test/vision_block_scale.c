@@ -48,8 +48,9 @@ typedef struct {
 
 /* Test-only observation around the unchanged backend; no runtime scheduler. */
 static ifn_vision_scale_cancel *ifn_vision_scale_active;
-static int32_t (*ifn_vision_scale_original)(int32_t, const ifn_cuda_c_vision_block *, void *,
-                                            void *, int32_t, int32_t, int32_t);
+typedef int32_t (*ifn_vision_scale_operation)(int32_t, const ifn_cuda_c_vision_block *, void *,
+                                              void *, int32_t, int32_t, int32_t);
+static ifn_vision_scale_operation ifn_vision_scale_original;
 
 static int32_t ifn_vision_scale_stage(int32_t stage, const ifn_cuda_c_vision_block *io, void *blas,
                                       void *stream, int32_t head, int32_t first, int32_t count) {
