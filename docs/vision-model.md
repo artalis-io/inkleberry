@@ -78,3 +78,7 @@ Next V1 work is explicit GPU ownership/upload and incremental operator probes:
 patch/position/class/pre-norm, then one reference-qualified vision block before
 replicating it over all 23 blocks and the projector. Preserve the existing decoder
 kernels, text-only goldens and default serving configuration throughout.
+
+The [native patch-stage increment](vision-patch.md) now implements a separate
+first-stage owner and operator probes. Its same-input operator checks passed;
+the composed end-to-end element-wise gate remains failed and blocks promotion.

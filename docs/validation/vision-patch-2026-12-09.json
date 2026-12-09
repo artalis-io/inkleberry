@@ -1,0 +1,523 @@
+{
+  "format_version": 1,
+  "native_source_revision": "7914f7002d9bf9490116ee07c7176b5e89cdd624",
+  "native_probe": {
+    "format_version": 1,
+    "cases": 8,
+    "snapshots": 32,
+    "repeat_exact": true,
+    "cancel_recovery": true,
+    "cleanup": true,
+    "weight_sha256": [
+      "cbc7789ec4132791c6c0d91f5c3205c86a9b59ba972c97f0bd6aaff727a90d49",
+      "9197622c86954cc3f990137a5edb52dd170c510912c77fce36230e86b637c0cb",
+      "31d7bd1e150a00861275b92b1479c486fe05c0c0afa6a50cdee10ad5c1c95cf8",
+      "565c4b4eed9084406f81f91d434968fb5a81317b9abdee143337c2083cf6b26e",
+      "22b36c71c03fc872bf03418cb1965752a78ad8e1e0c22bdea5fac5592c61f699",
+      "a0c43afdeab4c1ac19a24de121d9ac57f8ecf46a5cdd68edc89c85d6acd714d7"
+    ]
+  },
+  "operator_comparison": {
+    "passed": true,
+    "mode": "matched-operator-inputs",
+    "end_to_end_qualified": false,
+    "snapshots": 32,
+    "cases": 8,
+    "policy": {
+      "format_version": 1,
+      "scope": "first-stage BF16 encoder operators, not decoder or image task quality",
+      "packed": "bit-exact",
+      "relative_rmse_max": 0.003,
+      "cosine_min": 0.99999,
+      "bf16_ulps_max": 2,
+      "absolute_floor": 1e-05,
+      "dot_reference": "FP64 original BF16 operands; gamma_1200 FP32 accumulation plus final BF16 unit roundoff 1/256",
+      "policy": "Frozen before native execution. Failures require diagnosis, not automatic tolerance changes."
+    },
+    "results": [
+      {
+        "file": "1x1-c3.packed.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "1x1-c3.projected.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "1x1-c3.embeddings.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "1x1-c3.normalized.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "40x40-c3.packed.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "40x40-c3.projected.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "40x40-c3.embeddings.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "40x40-c3.normalized.bf16",
+        "relative_rmse": 1.0863897124329446e-08,
+        "cosine": 1.0,
+        "max_abs": 1.9073486328125e-06,
+        "bound_violations": 0
+      },
+      {
+        "file": "41x41-c3.packed.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "41x41-c3.projected.bf16",
+        "relative_rmse": 6.325337089335905e-09,
+        "cosine": 1.0,
+        "max_abs": 5.7220458984375e-06,
+        "bound_violations": 0
+      },
+      {
+        "file": "41x41-c3.embeddings.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "41x41-c3.normalized.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "41x39-c4.packed.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "41x39-c4.projected.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "41x39-c4.embeddings.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "41x39-c4.normalized.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "9x9-c4.packed.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "9x9-c4.projected.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "9x9-c4.embeddings.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "9x9-c4.normalized.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "81x41-c4.packed.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "81x41-c4.projected.bf16",
+        "relative_rmse": 8.319477275989022e-06,
+        "cosine": 0.9999999999653933,
+        "max_abs": 0.00390625,
+        "bound_violations": 0
+      },
+      {
+        "file": "81x41-c4.embeddings.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "81x41-c4.normalized.bf16",
+        "relative_rmse": 6.215820722239926e-07,
+        "cosine": 0.9999999999998068,
+        "max_abs": 6.103515625e-05,
+        "bound_violations": 0
+      },
+      {
+        "file": "641x41-c3.packed.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "641x41-c3.projected.bf16",
+        "relative_rmse": 5.7697964525317125e-05,
+        "cosine": 0.9999999983356621,
+        "max_abs": 0.125,
+        "bound_violations": 0
+      },
+      {
+        "file": "641x41-c3.embeddings.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "641x41-c3.normalized.bf16",
+        "relative_rmse": 7.912173359177361e-07,
+        "cosine": 0.999999999999687,
+        "max_abs": 0.00048828125,
+        "bound_violations": 0
+      },
+      {
+        "file": "41x641-c4.packed.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "41x641-c4.projected.bf16",
+        "relative_rmse": 1.2956656371732009e-05,
+        "cosine": 0.9999999999160631,
+        "max_abs": 0.015625,
+        "bound_violations": 0
+      },
+      {
+        "file": "41x641-c4.embeddings.bf16",
+        "relative_rmse": 0.0,
+        "cosine": 1.0,
+        "max_abs": 0.0,
+        "bound_violations": 0
+      },
+      {
+        "file": "41x641-c4.normalized.bf16",
+        "relative_rmse": 3.935800421723951e-06,
+        "cosine": 0.9999999999922548,
+        "max_abs": 0.0009765625,
+        "bound_violations": 0
+      }
+    ]
+  },
+  "end_to_end": {
+    "end_to_end_qualified": false,
+    "policy_changed": false,
+    "results": [
+      {
+        "file": "1x1-c3.packed.bf16",
+        "relative_rmse": 0.0,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "1x1-c3.projected.bf16",
+        "relative_rmse": 0.0,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "1x1-c3.embeddings.bf16",
+        "relative_rmse": 0.0,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "1x1-c3.normalized.bf16",
+        "relative_rmse": 0.0,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "40x40-c3.packed.bf16",
+        "relative_rmse": 0.0,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "40x40-c3.projected.bf16",
+        "relative_rmse": 0.0,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "40x40-c3.embeddings.bf16",
+        "relative_rmse": 0.0,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "40x40-c3.normalized.bf16",
+        "relative_rmse": 1.0863897124329446e-08,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "41x41-c3.packed.bf16",
+        "relative_rmse": 0.0,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "41x41-c3.projected.bf16",
+        "relative_rmse": 6.325337089335905e-09,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "41x41-c3.embeddings.bf16",
+        "relative_rmse": 0.0,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "41x41-c3.normalized.bf16",
+        "relative_rmse": 0.0,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "41x39-c4.packed.bf16",
+        "relative_rmse": 0.0,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "41x39-c4.projected.bf16",
+        "relative_rmse": 0.0,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "41x39-c4.embeddings.bf16",
+        "relative_rmse": 0.0,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "41x39-c4.normalized.bf16",
+        "relative_rmse": 0.0,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "9x9-c4.packed.bf16",
+        "relative_rmse": 0.0,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "9x9-c4.projected.bf16",
+        "relative_rmse": 0.0,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "9x9-c4.embeddings.bf16",
+        "relative_rmse": 0.0,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "9x9-c4.normalized.bf16",
+        "relative_rmse": 0.0,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "81x41-c4.packed.bf16",
+        "relative_rmse": 0.0,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "81x41-c4.projected.bf16",
+        "relative_rmse": 8.319477275989022e-06,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "81x41-c4.embeddings.bf16",
+        "relative_rmse": 1.0498884243973371e-05,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "81x41-c4.normalized.bf16",
+        "relative_rmse": 1.4819556473383857e-05,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "641x41-c3.packed.bf16",
+        "relative_rmse": 0.0,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "641x41-c3.projected.bf16",
+        "relative_rmse": 5.7697964525317125e-05,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "641x41-c3.embeddings.bf16",
+        "relative_rmse": 5.7556396440587615e-05,
+        "element_violations": 1,
+        "first_indices": [
+          34997
+        ]
+      },
+      {
+        "file": "641x41-c3.normalized.bf16",
+        "relative_rmse": 1.5944218433315857e-05,
+        "element_violations": 10,
+        "first_indices": [
+          132147,
+          132203,
+          132209,
+          132347,
+          132608,
+          132770,
+          132785,
+          132949
+        ]
+      },
+      {
+        "file": "41x641-c4.packed.bf16",
+        "relative_rmse": 0.0,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "41x641-c4.projected.bf16",
+        "relative_rmse": 1.295665637173202e-05,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "41x641-c4.embeddings.bf16",
+        "relative_rmse": 1.245400360149904e-05,
+        "element_violations": 0,
+        "first_indices": []
+      },
+      {
+        "file": "41x641-c4.normalized.bf16",
+        "relative_rmse": 5.978899631655264e-05,
+        "element_violations": 2,
+        "first_indices": [
+          119052,
+          119560
+        ]
+      }
+    ],
+    "failures": [
+      {
+        "file": "641x41-c3.embeddings.bf16",
+        "relative_rmse": 5.7556396440587615e-05,
+        "element_violations": 1,
+        "first_indices": [
+          34997
+        ]
+      },
+      {
+        "file": "641x41-c3.normalized.bf16",
+        "relative_rmse": 1.5944218433315857e-05,
+        "element_violations": 10,
+        "first_indices": [
+          132147,
+          132203,
+          132209,
+          132347,
+          132608,
+          132770,
+          132785,
+          132949
+        ]
+      },
+      {
+        "file": "41x641-c4.normalized.bf16",
+        "relative_rmse": 5.978899631655264e-05,
+        "element_violations": 2,
+        "first_indices": [
+          119052,
+          119560
+        ]
+      }
+    ]
+  },
+  "policy_changed": false,
+  "text_native_regression": "NOT RUN: prior composed comparison failed closed",
+  "gpu": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+  "cuda_arch": "120a",
+  "cuda": "13.5.37",
+  "driver": "620.70.10",
+  "native_binary_sha256": "583b7e179188ee522ad66daf88d35a83d95db727e444e4819d4794c23b9c6e09",
+  "abi_binary_sha256": "512976fe6ebfb642e1912c2ba7a639d9d776cc8ed6d93e6ad99a69029c139aec",
+  "tools_sha256": {
+    "tools/vision_patch_reference.py": "31ac5c75f7a4ca79bfc894bc752963516fe644ffa04bd8ad27ea21cbc2ab66ce",
+    "tools/compare_vision_patch.py": "820be70042e15329cdd81ca423661aa8d13a6301564d04f19d1441971cdc83f4",
+    "test/fixtures/vision-patch-policy.json": "1880a50519eae1ba6efc043d6f28c8d681409f6c2033156f66f2ce9d41aeb304"
+  }
+}

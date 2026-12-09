@@ -62,6 +62,25 @@ class Grader(unittest.TestCase):
                 with self.assertRaises(ValueError): compare(self.native,self.reference)
             finally: path.write_bytes(old)
 
+    def test_operator_replay_cannot_promote_end_to_end(self):
+        path=self.reference/'reference.json';old=path.read_bytes()
+        receipt=json.loads(old)
+        receipt['mode']='matched-operator-inputs'
+        receipt['operand_sha256']={f'{w}x{h}-c{c}.{stage}.bf16':hashlib.sha256((self.native/f'{w}x{h}-c{c}.{stage}.bf16').read_bytes()).hexdigest()
+            for w,h,c in CASES for stage in ['projected','embeddings']}
+        try:
+            path.write_text(json.dumps(receipt))
+            with self.assertRaisesRegex(ValueError,'cannot substitute'):
+                compare(self.native,self.reference)
+            result=compare(self.native,self.reference,matched=True)
+            self.assertTrue(result['passed'])
+            self.assertFalse(result['end_to_end_qualified'])
+            receipt['operand_sha256']['1x1-c3.projected.bf16']='b'*64
+            path.write_text(json.dumps(receipt))
+            with self.assertRaisesRegex(ValueError,'identity mismatch'):
+                compare(self.native,self.reference,matched=True)
+        finally: path.write_bytes(old)
+
     def test_extra_capture(self):
         path=self.native/'extra.bf16';path.write_bytes(b'\0\0')
         try:

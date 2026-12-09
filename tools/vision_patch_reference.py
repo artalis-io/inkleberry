@@ -20,6 +20,7 @@ def main():
     p.add_argument('--checkpoint', type=Path, required=True)
     p.add_argument('--v0', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
+    p.add_argument('--native-operands', type=Path, help='diagnostic same-input operator replay; never an end-to-end reference')
     a = p.parse_args()
     if a.output.exists():
         p.error('preserve existing reference; output must be new')
@@ -69,7 +70,7 @@ def main():
     norm.load_state_dict({k.removeprefix('pre_layernorm.'): v for k, v in weights.items() if k.startswith('pre_layernorm.')}, strict=True, assign=True)
     embeddings.eval(); norm.eval()
     a.output.mkdir()
-    receipt = dict(format_version=1, weight_sha256=hashes, dtype='BF16', device='CPU', threads=8, files={}, cases=8)
+    receipt = dict(format_version=1, weight_sha256=hashes, dtype='BF16', device='CPU', threads=8, files={}, cases=8, mode='matched-operator-inputs' if a.native_operands else 'end-to-end', operand_sha256={})
     with torch.inference_mode():
         for width, height, channels in CASES:
             rows, cols = (height + 39) // 40, (width + 39) // 40
@@ -90,8 +91,29 @@ def main():
             projected = embeddings.patch_embedding(packed)
             grid = torch.tensor([[1, rows * 2, cols * 2]], dtype=torch.long)
             index = torch.arange(rows * cols * 4) + 1
-            embedded = embeddings(cells, grid, index)
-            normalized = norm(embedded)
+            tag = f'{width}x{height}-c{channels}'
+            if a.native_operands:
+                import numpy as np
+                def operand(stage, shape):
+                    path = a.native_operands / f'{tag}.{stage}.bf16'
+                    raw = path.read_bytes()
+                    if len(raw) != shape[0] * shape[1] * 2:
+                        raise ValueError('native operand shape mismatch')
+                    receipt['operand_sha256'][path.name] = digest(path)
+                    tensor = torch.from_numpy(np.frombuffer(raw, dtype='<u2').copy()).view(torch.bfloat16).reshape(shape)
+                    if not torch.isfinite(tensor).all():
+                        raise ValueError('nonfinite native operand')
+                    return tensor
+                native_projection = operand('projected', (rows*cols*4,1024))
+                hook = embeddings.patch_embedding.register_forward_hook(lambda module, inputs, output: native_projection)
+                try:
+                    embedded = embeddings(cells, grid, index)
+                finally:
+                    hook.remove()
+                normalized = norm(operand('embeddings', (rows*cols*4+1,1024)))
+            else:
+                embedded = embeddings(cells, grid, index)
+                normalized = norm(embedded)
             oracle = packed.double() @ weights['embeddings.patch_embedding.weight'].double().T
             magnitude = packed.double().abs() @ weights['embeddings.patch_embedding.weight'].double().abs().T
             tag = f'{width}x{height}-c{channels}'
