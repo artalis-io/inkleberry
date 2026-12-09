@@ -251,7 +251,7 @@ int main(int argc, char **argv) {
                           emitted++ ? "," : "", k, test->tokens, test->positions, test->input_hash,
                           test->feature_hash, memory_only ? "false" : "true",
                           memory_only ? "false" : "true", memory_only ? "false" : "true") > 0);
-        for (unsigned i = 0; i < (memory_only ? 0 : 5); ++i)
+        for (unsigned i = 0; i < (memory_only ? 0u : 5u); ++i)
             IFN_CHECK(
                 fprintf(receipt, "%s%llu", i ? "," : "", (unsigned long long)test->elapsed[i]) > 0);
         IFN_CHECK(fprintf(receipt, "],\"captures\":[") > 0);
