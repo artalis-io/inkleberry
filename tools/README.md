@@ -16,7 +16,7 @@ renaming stable commands or breaking dated reproduction instructions.
 | Tool protocol / real client | `qualify_tools.py`, `qualify_long_tools.py`, `qualify_pi.py`, `grade_long_pi.py`, `pi/` |
 | Packaged operations | `qualify_service.py`; application composition stays in `apps/serve/`, deployment payload in `deploy/` |
 | Performance | `benchmark_serving.py`, `benchmark_phases.py`, `precision_tradeoff.py` |
-| Vision CPU reference | `vision_reference.py` (explicit optional Torch/Pillow dependencies; no runtime/build dependency), `make vision-input-check` for dependency-free frozen fixtures |
+| Vision CPU reference | `vision_reference.py`, `vision_handoff_reference.py`, `compare_vision_handoff.py` (explicit optional Torch/Pillow dependencies; no runtime/build dependency), `make vision-input-check` for dependency-free frozen fixtures |
 | Numerical diagnosis | `compare_numerics.py`, `first_divergence.py`, `compare_boundary_logits.py`, `compare_phase_reference.py`, `qualify_precision.py`, `qualify_head_replay.py`, `qualify_layers.py`, `projection_reference.py`, `selective_cases.py`, `qualify_selective_http.py`, `quantization_diagnosis.py`, `qualify_projection_intervention.py` |
 
 A controller's CPU acceptance tests live in `test/`; native C clients also live

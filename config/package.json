@@ -1656,7 +1656,14 @@
     "test/vision_pixels.c",
     "test/vision_reference.py",
     "tools/vision_reference.py",
-    "docs/validation/vision-v0-2026-12-09.md"
+    "docs/validation/vision-v0-2026-12-09.md",
+    "test/vision_override.h",
+    "test/vision_handoff.c",
+    "test/vision_handoff_host.c",
+    "test/vision_handoff_reference.py",
+    "tools/vision_handoff_reference.py",
+    "tools/compare_vision_handoff.py",
+    "docs/vision-handoff.md"
   ],
   "public_headers": [
     "include/ifn.h",
