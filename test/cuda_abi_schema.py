@@ -22,12 +22,24 @@ class SchemaTests(unittest.TestCase):
         cls.schema = gen.load_schema(ROOT / 'abi/cuda.json')
 
     def test_initial_contract(self):
-        outputs = gen.generate(self.schema)
+        # The original ABI remains byte-frozen; vision is an additive independent
+        # record/operator, not permission to refresh the upstream baseline.
+        self.assertEqual(len(self.schema['records']), 8)
+        self.assertEqual(len(self.schema['functions']), 77)
+        self.assertEqual(self.schema['records'][-1]['name'], 'ifn_cuda_c_vision_patch')
+        self.assertEqual(self.schema['functions'][-1]['name'], 'ifn_vision_patch_stage')
+        self.assertEqual(sum(2 + len(r['fields']) for r in self.schema['records']), 87)
+        legacy = copy.deepcopy(self.schema)
+        legacy['records'] = legacy['records'][:7]
+        legacy['functions'] = legacy['functions'][:76]
+        outputs = gen.generate(legacy)
+        outputs['test/cuda_abi_probe.cu'] = outputs['test/cuda_abi_probe.cu'].replace(
+            '#include "../cuda/vision_patch.cu"\n', '')
         baseline = json.loads((ROOT / 'test/fixtures/cuda_abi_v1.json').read_text())
         self.assertEqual(self.schema['provenance']['revision'], baseline['upstream_revision'])
-        self.assertEqual(len(self.schema['records']), 7)
-        self.assertEqual(len(self.schema['functions']), 76)
-        self.assertEqual(sum(2 + len(r['fields']) for r in self.schema['records']), 72)
+        self.assertEqual(len(legacy['records']), 7)
+        self.assertEqual(len(legacy['functions']), 76)
+        self.assertEqual(sum(2 + len(r['fields']) for r in legacy['records']), 72)
         for path, digest in baseline['payload_sha256'].items():
             # Freeze the bridge declarations/layout modulo this public namespace rename.
             text = outputs[path].split('*/\n', 1)[1]
