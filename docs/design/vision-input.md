@@ -60,8 +60,9 @@ outside scope. Resolve legacy config aliases such as `native_patch_size` and
 The pinned reference is Transformers commit
 `2ee140de2a64a4fcfc9a31a1f8d81422c9343ba7`. Mini uses the shared Inkling2 image
 processor/vision implementation. [Reference pins](vision-reference.json) record
-source URLs and SHA256 values. Reference Python was inspected, not executed;
-no encoder parity, throughput or vision task result is claimed here.
+source URLs and SHA256 values. The [V0 CPU qualification](../validation/vision-v0-2026-12-09.md)
+now records executed preprocessing comparisons and reference projector export;
+native decoder handoff, encoder parity, throughput and vision tasks remain pending.
 
 Before generating golden fixtures, V0 must pin Python, PyTorch, TorchVision,
 Pillow and reference attention backend as well. Use an isolated environment;
@@ -341,7 +342,7 @@ rules. Authentication and HS gateway-managed trust boundaries are unchanged.
 Use a small optional host codec adapter: `probe` returns validated format/geometry
 under byte/scan bounds; `decode` writes oriented RGB/RGBA under checked capacities.
 The inference library does not depend on JPEG/PNG libraries. A PNG/JPEG-only,
-no-stdio stb_image build is a candidate, not an approved dependency pin. V0 must
+no-stdio stb_image build is a candidate, not an approved dependency pin. Before V4,
 confirm allocator routing, dimension controls, canonical pixels, fuzz history and
 license/pin before selection; reject a decoder that cannot meet the contract.
 No untracked heap, process-global mutable decode state or library process exit.
