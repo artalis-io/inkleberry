@@ -190,7 +190,10 @@ int main(int argc, char **argv) {
         IFN_CHECK((prepared == IFN_OK) == (fault < 0));
         if (fault < 0) {
             unsigned char input[5 * 1024 * 2] = {0}, output[sizeof input];
-            for (size_t stop = 1; stop <= 10; ++stop) {
+            ifn_vision_test_cancel count = {0, SIZE_MAX};
+            IFN_CHECK(ifn_vision_block_probe(owner, 1, 1, input, sizeof input,
+                                             ifn_vision_test_cancelled, &count) == IFN_OK);
+            for (size_t stop = 1; stop <= count.polls; ++stop) {
                 ifn_vision_test_cancel cancel = {0, stop};
                 IFN_CHECK(ifn_vision_block_probe(owner, 1, 1, input, sizeof input,
                                                  ifn_vision_test_cancelled,
