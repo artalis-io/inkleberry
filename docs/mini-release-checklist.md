@@ -1,171 +1,80 @@
-# Mini batching release candidate checklist
+# Mini release checklist
 
-Reviewed 7 December 2026 against main merge
-`bbc84e8b659a8cee31d60fb33ff205cc5737a681`. This is release preparation, not
-release approval. `VERSION` is 0.2.0; publication/tagging requires final candidate
-acceptance. No deployment is created by this checklist. [Evidence index](release-readiness.md) distinguishes
-recorded passes, failures and pending gates.
+Reviewed **9 December 2026** for **v0.3.0**, based on merged runtime
+`37fdd8c3f2aaee113dc5cb8734d31acfda600171`. The release asset
+[qualification.json](https://github.com/artalis-io/inkleberry/releases/download/v0.3.0/qualification.json)
+records the final immutable revision, commands, artifacts, CI and executed checks.
+Publishing a release does not install it or authorize a production deployment.
+[Release notes](release-notes-v030.md) · [Evidence matrix](release-readiness.md).
 
-## Supported configuration contracts
+## Configuration and compatibility
 
-The production entry point is `apps/serve/`; the existing
-[service configuration template](../deploy/service.env.example) and
-[packaged operation guide](serving-package.md) remain authoritative.
-
-| Setting | Default / compatibility rule |
+| Contract | Setting |
 | --- | --- |
-| Policy | `INKLEBERRY_SERVE_POLICY=latency`: legacy singleton, one GPU owner. |
-| Decode | `ar`; `fixed`/`adaptive` are explicit singleton choices requiring verified MTP assets. |
-| Throughput | Explicit `POLICY=throughput`, `PROFILE=ar`, greedy sampling, prefix reuse disabled; B=2 `grouped-mma-v1`. Missing required provider tables fail closed. |
-| Cohort wait | `INKLEBERRY_SERVE_COHORT_WAIT_MS=2`, configurable 1..100 ms; no wait added to latency policy. |
-| Refill | Off when omitted; `INKLEBERRY_SERVE_REFILL=1` opts in and requires throughput. Explicit `=0` is rejected by the current numeric parser. |
-| Prompt slices | Default on only with throughput/refill; `INKLEBERRY_SERVE_PREFILL_SLICES=0` explicitly selects synchronous admission. Bounded operation size is not a real-time guarantee. |
-| Prefix reuse | Off by default; authenticated principal supplies cache scope. One shared key remains one trust domain. |
-| Access | Loopback listener; unauthenticated health only, configured authorization for application/metrics endpoints. External TLS/access control remains operator-owned. |
-| Example limits | 64 connections, 16 retained jobs, 8 queued, 2 per principal; 8192-token session reservation. These are configuration values, not a measured supported-load envelope. |
+| Default execution | `POLICY=latency`, `PROFILE=ar`; singleton fast path unchanged. |
+| AR throughput | Explicit `POLICY=throughput`, greedy `grouped-mma-v1`, B=2. |
+| MTP1 throughput | Explicit `POLICY=throughput`, `PROFILE=mtp1`, verified draft weights; fixed B=2 `grouped-mma-mtp1-v1`. |
+| Cohort wait | Default 2 ms, explicit 1..100 ms; no wait added to latency policy. |
+| Refill | Default off. Both `REFILL=0` and `REFILL=1` are accepted; enabled refill requires AR throughput. |
+| Prompt slices | Follow enabled AR refill by default; `PREFILL_SLICES=0` explicitly disables. Not supported for MTP1. |
+| Prefix reuse | Default off; requires authenticated scope and explicit host budget. Not supported for MTP1 or anonymous gateway-managed serving. |
+| Standalone | Default packaged mode; private key file/LoadCredential required. Loopback listener unchanged. |
+| Gateway-managed | Explicit mode plus numeric `BIND_ADDRESS=127.0.0.1`, no backend key; HS owns client policy. Same-namespace processes must be trusted or isolated. |
+| ABI | Major 1 retained; optional provider capabilities negotiated, never silently replaced. |
 
-Do not change defaults to make a qualification run pass. Record the resolved
-policy, context, deadlines, buffering, sampling, artifact hashes and provider
-extensions in every final candidate receipt. Native B=4/B=8 experiments and
-batched speculation do not imply those features are exposed by HTTP.
+See the [service guide](serving-package.md), [fixed-cohort contract](fixed-cohort-serving.md)
+and [gateway trust boundary](gateway-managed-serving.md). Native B=4/B=8 experiments
+do not establish HTTP widths. Bounded prefill operations do not guarantee real-time
+preemption or concurrent GPU prefill.
 
-## Packaging and installed consumers
+## Exact release procedure
 
-Use existing [release commands](releases.md) and [candidate build procedure](release-candidates.md).
-No alternate build system or new dependencies are needed.
+1. Reconcile README, changelog, version-generated files, notes and evidence scopes.
+   Keep known failures and older receipt revisions unchanged.
+2. Require mandatory Linux CI on the release change; preserve Windows host,
+   sanitizer, fuzz, formal and installed-consumer checks. Merge before selecting
+   the final immutable release revision.
+3. Build from that exact clean revision or its checksum-verified source archive.
+   Run host/generated/install/contract and extracted source/embedding/runtime checks.
+4. Build real Linux CUDA/serving artifacts with the installed pinned toolchain,
+   without running model tests on an occupied GPU or stopping existing services.
+   Verify extracted manifests, versions, linked libraries, config preflight and
+   deterministic repackaging. Never publish CPU-double fixture archives.
+5. Publish source, embedding, Linux host and available real CUDA/serving packages
+   with an external `SHA256SUMS` and a machine-readable qualification record.
+   Record build-only and native-executed results separately. Annotate/tag the exact
+   revision, verify uploaded checksums, and preserve previous releases.
 
-- [ ] Select an immutable candidate revision after final fixes; record clean tree,
-  version, toolchain, CUDA target and model/tokenizer/MTP hashes as applicable.
-- [ ] Run host, generated, install and installed C/C++ contract checks on that
-  revision; retain mandatory Linux CI results and relevant Windows host checks.
-- [ ] Run extracted source/embedding/SDK checks. Confirm the allowlist includes
-  maintained release documentation and excludes model data, secrets and local state.
-- [ ] Build the Linux serving archive on the target architecture. Preserve archive
-  SHA-256, trusted `SHA256SUMS` digest, `SERVING.json`, `CUDA-PROFILE.json` and
-  server/provider hashes. Packaging reproducibility is not independent CUDA
-  compiler bit-reproducibility.
-- [ ] Run model-backed qualification through the installed candidate bytes,
-  including base ABI and optional batch/lifecycle/refill/prefill tables. CPU doubles
-  and successful linkage do not qualify GPU execution.
+Fresh model-backed HS deployment qualification remains in the HS workstream;
+it is not silently satisfied by the package/protocol checks. No new native
+endurance or current-tag performance result follows from a version bump.
 
 ## Endurance and revision reconciliation
 
-| Campaign | Identity and result |
+| Campaign | Recorded result and immutable scope |
 | --- | --- |
-| Original mixed-cohort run | Source `6acfff2c70c1a2d53f134019ee7bd11b66d25362`; stopped early on observation drops. [Logger diagnosis](validation/observation-contention-2026-12-06.md). Remains failed. |
-| Logger-fix rerun | Qualifier `e372f82104a483e669d63be47ef7137bc1ac2758`, runtime main `904fe59d0ff48b5db8193875feac5ba5de0f5cba`; 28,878.26 s, 2,040 episodes, 7,146 admitted/retired, zero observation drops. Independent grading failed: 37/340 deliberate deadline injections became cancellation. Duration alone is not a pass. |
-| Corrected rerun | Runtime main `bbc84e8b659a8cee31d60fb33ff205cc5737a681` (PR #112); qualifier `4eb55bfff716bed7c874f14de6a8af52dd7f5199` (draft PR #106). **Passed (scoped):** 28,880.814 s, 2,040 episodes, 7,146 admitted/retired, 340 correctly classified deadlines and zero drops; [completed receipt](validation/cohort-endurance-2026-12-07.md). Controller recorded successful hsctl restoration at 18:06:49 CET. Final release acceptance remains separate. |
+| Original mixed-cohort run | Source `6acfff2c70c1a2d53f134019ee7bd11b66d25362`; stopped early on observation drops. [Diagnosis](validation/observation-contention-2026-12-06.md). Failed. |
+| Logger-fix rerun | Qualifier `e372f82104a483e669d63be47ef7137bc1ac2758`, runtime `904fe59d0ff48b5db8193875feac5ba5de0f5cba`; 28,878.26 s and zero drops, but 37/340 deadline injections became cancellation. Failed independent grading. |
+| Corrected AR campaign | Runtime `bbc84e8b659a8cee31d60fb33ff205cc5737a681`, qualifier `4eb55bfff716bed7c874f14de6a8af52dd7f5199`; 28,880.814 s, 7,146 admitted/retired, all 340 deadlines, zero drops. [Scoped pass](validation/cohort-endurance-2026-12-07.md). |
+| Fixed-cohort MTP1 | Runtime base `23eecb546a0ae92c0f834abe8b33be0f53e1e98d`, qualifier `d0450c943480bb86242e01e085c2e0c0ef7f571e`; 28,845.527 s, 11,007 admitted/retired, 579 cancellations, 579 deadlines and zero drops. Independent regrade passed. [Scoped pass](validation/mtp-fixed-soak-2026-12-08.md). Later HTTP fixes and gateway mode are not retroactively included. |
 
-[Transport cutoff ordering](deadline-timer-ordering.md) and its
-[executed receipt](validation/deadline-timer-ordering-2026-12-07.json) cover the
-rounding/order fix. The first request stop cause, native seal semantics and
-numerical code are unchanged. The earlier logger fix and
-[logger protocol checks](formal-logger.md) address the separate observation loss.
-Raw results remain immutable; neither historical campaign has been relabelled.
+The earlier singleton endurance pass is separate. Raw campaign history is never
+rewritten to turn failures into passes. Source manifests, model/binary hashes,
+ordered wire/history, lifecycle records and resource samples remain external,
+with compact immutable receipts in the repository.
 
-The corrected campaign's external controller evidence is under
-`/Users/mark/artalis.io/data/ifn-cohort-soak-deadlinefix-2026-12-07/`; remote raw
-artifacts are under `/data/scratch/ifn-cohort-soak-deadlinefix-20261207/` on core-1.
-These are operator artifact locations, not paths required by a deployment.
-The completed campaign recorded a passing post-run independent raw-wire grade.
-An extra grading invocation during publication was blocked by an SSH banner
-timeout; the receipt distinguishes this from the recorded grade and restoration.
-Preserve source
-manifests, binary/model hashes, ordered history, lifecycle records and resource
-samples; publish a compact immutable receipt after grading.
+## Review before deployment
 
-PR #108's artifact-verification and namespaced completion-ID fixes, PR #110's
-logger fix, PR #111's logger verification and PR #112's timer fix are included in
-the corrected runtime. The qualifier branch adds test machinery; maintained
-runtime, public headers and CUDA sources match that main merge. A qualifying run
-must not edit these loaded bytes, change its grader or restart the worker to hide
-an error. The historical singleton eight-hour receipt retains its separate scope.
-
-Before release, reconcile the candidate against this exact revision, review any
-later runtime delta, and execute affected installed-artifact checks. Documentation
-and example changes do not replace the exact final archive/activation checks.
-
-## Upgrade and rollback review
-
-- Retain the previous verified archive, independently trusted digest, external
-  configuration and immutable model files. Never overwrite the active release.
-- Validate configuration compatibility using the selected package's `--check-config`
-  procedure before activation. ABI-major compatibility does not guarantee that an
-  older provider implements optional throughput/refill/prefill tables.
-- If the previous version lacks the selected extensions, it cannot serve the same
-  throughput configuration. Explicitly prepare and validate a compatible latency
-  configuration before an approved rollback; never silently change request arithmetic.
-- Run the existing isolated two-release activation/recovery drill on approved GPU
-  capacity. Verify resolved executable paths, readiness, failed-start rollback,
-  clean shutdown and private-instance cleanup. Activation has a cold-start outage.
-- In-flight streams are not resumable durable jobs. Clients must treat interruption
-  as failure and apply their own retry policy; no exactly-once tool execution is claimed.
-
-## Remaining release gates
-
-The corrected mixed-cohort endurance gate has a passing [receipt](validation/cohort-endurance-2026-12-07.md). Remaining:
-
-1. Select the final immutable candidate, reconcile its runtime delta and integrate
-   the reviewed qualification harness. No new endurance claim follows from unrelated source changes.
-2. Measured load/capacity envelope on a reserved RTX: like-for-like latency,
-   overload rejection, output isolation and memory trends. No new GPU run is part
-   of this documentation pass.
-3. Exact installed-candidate numerical/lifecycle and recovery evidence, with prior
-   known model/task failures preserved rather than rewritten as passes.
-4. Green required CI, reviewed release notes, immutable artifact identity and an
-   explicit release decision. Do not broaden RTX results to GB10/Ampere or claim
-   production batching from v0.1.0's single-stream release.
-
-## Preparation review evidence — 6 December 2026
-
-The documentation/configuration review found stale release-scope descriptions,
-not a reason to change production defaults. The base ABI, installed C/C++ consumer
-contracts, service configuration parser/template and existing package machinery
-were inspected together. The docs now distinguish base singleton capacity from
-optional provider cohorts, and bounded sequential prefill from concurrent GPU
-prefill. Both new guides are explicitly allowlisted in the source package.
-
-Local macOS ARM64 host checks passed:
-
-```sh
-make -j4 check install-check install-contract-check
-make generated-check amalgamation-check
-make release-check reference-free-check
-```
-
-All 224 local Markdown link paths in the changed/new guides resolved, and
-`git diff --check` passed. These checks do not qualify Linux GPU artifacts,
-performance, the running soak or a new release. No C/CUDA, public ABI, default
-configuration, dependency or deployed service was changed.
-
-## Closeout review — 7 December 2026
-
-The operator quick guide is [serving operations](serving-operations.md). Its limit
-table distinguishes parser ranges and configured defaults from measured capacity.
-The supplied service example now omits disabled `REFILL`: explicit `=0` is rejected
-by the current numeric parser. A CPU regression loads the actual example with
-external fixture paths/credentials and checks latency, fixed throughput and
-refill-throughput modes. No parser or runtime behavior is changed.
-
-Executed closeout checks: `make service-package-check` passed on Linux AMD64
-(11/11) and macOS ARM64 (8 passed, 3 Linux-only skips). The new test rejects the
-original template in both default latency and fixed-throughput modes, and accepts
-the corrected example in all three modes. Generated/lint checks passed with pinned
-clang-format 18; all 250 relative Markdown paths in the reviewed guides resolved.
-The allowlisted source archive was generated and its new operator guide checked.
-No inference, service activation, upgrade or rollback drill was executed by this
-documentation pass.
-
-Release decisions require the gates above. The published v0.2.0
-[qualification record](https://github.com/artalis-io/inkleberry/releases/download/v0.2.0/qualification.json)
-records their executed disposition and exact artifacts. Defaults/platform claims
-must not be widened from CPU checks or historical receipts.
-
-## v0.2.0 preparation
-
-Version 0.2.0 is selected; the generated version header and embedding header
-are regenerated from `VERSION`, with inference ABI major 1 unchanged. This is a
-metadata-only runtime delta from the qualified engine, not a new numerical profile.
-Final Linux serving-package build, installed workload/load and recovery checks
-require access to the approved core-1 GPU. Do not tag or publish before those
-checks pass and the exact candidate archive is recorded.
+- Match the selected optional provider extensions, model hashes, numerical profile,
+  context, deadlines and capacity. No blanket device or workload equivalence follows.
+- Retain the previous verified archive, trusted digest and compatible external
+  configuration/model. Validate the selected package with `--check-config`.
+- Do not use the standalone/key-based systemd activation helper unchanged for
+  gateway-managed service composition.
+- A rollback to a version without a selected extension requires an explicitly
+  compatible configuration; never silently change request arithmetic.
+- The historical v0.2.0 upgrade/crash/rollback drill is preserved in its
+  [qualification asset](https://github.com/artalis-io/inkleberry/releases/download/v0.2.0/qualification.json).
+  It is not a new drill of v0.3.0. Host reboot or GPU/driver failure is not qualified.
+- Interrupted streams are failures, not resumable durable jobs. No exactly-once
+  tool execution or automatic production rollout is claimed.
