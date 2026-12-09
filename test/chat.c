@@ -170,6 +170,13 @@ int main(int argc, char **argv) {
         thinking += ids[i] == 314;
     }
     IFN_CHAT_LOCAL_CHECK(systems == 2 && thinking == 0); /* user marker stays ordinary text */
+    const char *image_literal = "<|content_image|><|unused_200054|>";
+    ifn_chat_message image_text = {IFN_CHAT_USER, 0, image_literal, strlen(image_literal),
+                                   NULL,          0, NULL,          0};
+    IFN_CHAT_LOCAL_CHECK(
+        ifn_chat_encode(t, &image_text, 1, &o, scratch, ids, 1024, &needed, &prefix) == IFN_OK);
+    for (size_t i = 0; i < needed; ++i)
+        IFN_CHAT_LOCAL_CHECK(ids[i] != 200054 && ids[i] != 318);
     o.keep_history_thinking = 1;
     IFN_CHAT_LOCAL_CHECK(ifn_chat_encode(t, m, 4, &o, scratch, ids, 1024, &needed, &prefix) ==
                          IFN_OK);

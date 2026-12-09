@@ -1647,7 +1647,16 @@
     "CHANGELOG.md",
     "docs/release-notes-v030.md",
     "docs/design/vision-input.md",
-    "docs/design/vision-reference.json"
+    "docs/design/vision-reference.json",
+    "fuzz/fuzz_vision.c",
+    "src/model/vision_input.c",
+    "src/model/vision_input.h",
+    "test/fixtures/vision-v0.json",
+    "test/vision_input.c",
+    "test/vision_pixels.c",
+    "test/vision_reference.py",
+    "tools/vision_reference.py",
+    "docs/validation/vision-v0-2026-12-09.md"
   ],
   "public_headers": [
     "include/ifn.h",

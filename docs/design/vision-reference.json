@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "status": "design discovery only; reference code inspected, not executed",
+  "status": "V0 CPU reference preprocessing and projector export executed; native decoder handoff pending",
   "baseline_release": "v0.3.0",
   "baseline_revision": "3b841673223031cf87d4d28eac80ffec461fa5ee",
   "checkpoint_repository": "thinkingmachines/Inkling-2-Mini",
@@ -75,5 +75,17 @@
     "tensor_bytes": 636512256,
     "method": "read-only safetensors header; no weights uploaded or model run"
   },
-  "oracle_environment": "Python/PyTorch/TorchVision/Pillow/backend versions must be pinned in V0 before fixtures; not installed or executed by this design task"
+  "oracle_environment": {
+    "python": "3.12.3",
+    "torch": "2.13.0",
+    "torchvision": "0.28.0",
+    "Pillow": "12.3.0",
+    "numpy": "2.3.5",
+    "safetensors": "0.8.0",
+    "tokenizers": "0.23.2",
+    "huggingface-hub": "2.4.0",
+    "transformers": "5.28.0.dev0 at pinned source revision",
+    "device": "CPU; eager attention; 8 intra-op threads, 1 inter-op thread",
+    "qualification": "docs/validation/vision-v0-2026-12-09.md"
+  }
 }

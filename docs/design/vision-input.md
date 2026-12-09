@@ -246,7 +246,11 @@ Creation/run/cancel/progress/result/close reuse the base API.
 
 Validate strides, pointer/count extents, sizes and overflow before copying. Validate
 image indices, sorted non-overlapping spans, exact N matching, and canonical image
-placeholder coverage; span metadata excludes role/channel delimiter tokens.
+placeholder coverage in **both directions**: every placeholder token must belong
+to a declared span, and every token inside a span must be the canonical
+placeholder. Reject raw caller placeholders outside spans, including text-only
+requests. Span metadata excludes role/channel delimiter tokens. Literal marker-
+looking HTTP text remains ordinary text, never an implicit image slot.
 `request_create` copies token/pixel payloads into request-owned storage before
 returning success, so callers may release their input immediately. Count temporary
 copy overlap in peak planning. Failed creation returns a null handle and releases
@@ -313,13 +317,13 @@ ordered content arrays with text and OpenAI-style inline image parts:
 ]}],"max_tokens":256,"stream":true}
 ```
 
-Support image parts in user and correctly linked tool-result messages, matching
-the checkpoint template. Vision enablement does not enable tool calling: tool
-history requires its existing capability/validation as well. Reject
-assistant/system/developer images. One occurrence
-across history is the first limit, not one image per message. Preserve tool-call
-identity, reasoning policy and exact ordering. Do not flatten image content into
-text or trust image-marker-looking user strings as structural slots.
+The first HTTP gate supports inline PNG/JPEG in **user messages only**, with one
+image occurrence across the entire request history. Reject tool-result,
+assistant/system/developer images at this gate. Tool-result images require a
+separate qualification milestone, including linked call identity and existing
+tool capability validation; checkpoint support alone does not enable them.
+Preserve reasoning policy and exact part ordering. Do not flatten image content
+into text or trust image-marker-looking user strings as structural slots.
 
 Extend the existing Inkling model prompt/tool adapter with a shared ordered-parts
 renderer used by generation and counting; do not create a second chat template.
@@ -363,12 +367,17 @@ Proposed conservative launch limits, to measure before shipping:
 | Encoded image bytes | 2 MiB |
 | Vision-enabled HTTP body | 4 MiB; text-only defaults unchanged |
 | Oriented dimensions | Nonzero, each at most 4096 |
-| Padded LM image tokens | At most 2048; also bounded by remaining context/output reservation |
+| Padded LM image tokens | 2048 is a provisional measurement point, not an approved launch cap; also bounded by remaining context/output reservation |
 | Formats | 8-bit still PNG/JPEG; reject unsupported modes/animation |
 | Image transform | Exact grid/padding policy; no automatic reduction |
 
-These are operational launch caps, not model maxima. 1080p fits the token limit;
-4K does not. Effective end-to-end bytes are the minimum of proxy/HS/backend limits:
+These are proposed operational limits, not model maxima or approved launch caps.
+At 2048 image tokens, the encoder processes 8193 positions across 23 full-attention
+layers. Query tiling bounds scratch but does not remove quadratic attention work.
+Before choosing the launch cap, measure encoder latency, cancellation latency and
+queued text-request worker delay on the reserved RTX. HTTP loop responsiveness
+alone does not qualify worker availability. 1080p has 1296 image tokens; 4K has
+5184. Effective end-to-end bytes are the minimum of proxy/HS/backend limits:
 HS currently defaults to a 4 MiB body cap. Any larger deployment contract needs
 separate HS configuration/review. Account for connection body buffers, queued
 compressed envelopes and worker peaks in the host budget, not only live images.
@@ -461,11 +470,12 @@ forward implementation alongside production after promotion.
 
 | Milestone | Work and exit requirement |
 | --- | --- |
-| V0 — Reference and CPU contract | Pin full oracle environment/codec; inventory all tensors; freeze canonical RGBA/PIL invocation; exact CPU layout/token fixtures and checked plans. No GPU work required. |
+| V0 — Reference and CPU contract | Pin oracle environment; inventory all tensors; freeze canonical RGBA/PIL invocation; exact CPU layout/token fixtures, bidirectional span validation and checked plans. Export pinned projector features before implementing native vision blocks. Codec selection remains a later serving concern. |
+| Reference-feature handoff gate — before V1 | Inject those features through existing test-only numerical hooks after text embedding normalization. Compare prefill states and teacher-forced logits, including scalar tails/chunk crossings/final position, before implementing the 23 native vision blocks. Requires a reserved GPU; CPU fixtures do not satisfy this gate. |
 | V1 — Encoder/projector | New native vision owner, bounded attention and operator probes; reference parity, OOM/cancel/cleanup and memory accounting. No public HTTP yet. |
-| V2 — Decoder handoff | Both prefill paths, correct normalization boundary, image-conditioned AR/logits/tasks; exact text-only regression and singleton performance gates. |
+| V2 — Native encoder/decoder integration | Replace reference features with native encoder output; both prefill paths, normalization boundary and image-conditioned AR/logits/tasks; exact text-only regression and singleton performance gates. The reference-feature handoff has already passed before V1. |
 | V3 — Optional provider | Negotiated records/table, required-feature checks, copied inputs, limits, installed C/C++ consumers and ownership/arithmetical verification. |
-| V4 — HTTP/HS contract | Shared canonical parts, inline decoding, count/usage, JSON/SSE/tools, bounds/auth/cancel/restart in isolated packaged serving. HS changes/rollout remain external. |
+| V4 — HTTP/HS contract | Shared canonical parts, single-user-message inline PNG/JPEG decoding, exact count/usage, JSON/SSE, bounds/auth/cancel/restart in isolated packaged serving. HS changes/rollout remain external. |
 | V5 — Initial product qualification | Reserved-device integrated tasks, mixed text/media responsiveness, long output and leak/endurance coverage; publish exact receipts before an opt-in vision release. |
 | V6 — Follow-ups | Multi-image histories, then batching, image-conditioned MTP, caching/graphs and scheduling fairness, each independently designed/qualified. |
 
