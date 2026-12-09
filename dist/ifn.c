@@ -6750,7 +6750,8 @@ ifn_status ifn_vision_blocks_prepare(ifn_vision_patch_owner *p, const ifn_safete
             for (size_t i = 0; i < IFN_VB_WEIGHTS; ++i)
                 p->block_layers[layer][i] =
                     (unsigned char *)p->block_weights + offsets[layer * IFN_VB_WEIGHTS + i];
-        memcpy(p->block.weights, p->block_layers[0], sizeof p->block.weights);
+        for (size_t i = 0; i < IFN_VB_WEIGHTS; ++i)
+            p->block.weights[i] = p->block_layers[0][i];
         p->block_count = layer_count;
         for (size_t i = 0; i < IFN_VB_BUFFERS; ++i)
             p->block.buffers[i] = (unsigned char *)p->block_arena + buffer_offsets[i];
@@ -6880,7 +6881,8 @@ ifn_status ifn_vision_block_probe(ifn_vision_patch_owner *p, size_t rows, size_t
                                   const void *input, size_t bytes, bool (*cancel)(void *),
                                   void *context) {
     if (p && p->block_ready)
-        memcpy(p->block.weights, p->block_layers[0], sizeof p->block.weights);
+        for (size_t i = 0; i < IFN_VB_WEIGHTS; ++i)
+            p->block.weights[i] = p->block_layers[0][i];
     return ifn_am_engine_vision_block_ifn_vision_block_execute(p, rows, cols, input, bytes, false, cancel, context);
 }
 
@@ -6923,7 +6925,8 @@ ifn_status ifn_vision_block_forward(ifn_vision_patch_owner *p, size_t layer, siz
                                     bool (*cancel)(void *), void *context) {
     if (!p || layer >= p->block_count)
         return IFN_INVALID_ARGUMENT;
-    memcpy(p->block.weights, p->block_layers[layer], sizeof p->block.weights);
+    for (size_t i = 0; i < IFN_VB_WEIGHTS; ++i)
+        p->block.weights[i] = p->block_layers[layer][i];
     return ifn_am_engine_vision_block_ifn_vision_block_execute(p, rows, cols, input, bytes, true, cancel, context);
 }
 

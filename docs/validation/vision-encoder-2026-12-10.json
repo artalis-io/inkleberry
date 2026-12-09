@@ -670,5 +670,49 @@
     "retry-02/memcheck.log": "be43266a7d902f3876c503fc344bb7ca8b0dc750da7ca06ce64389b6b8a019db",
     "retry-02/initcheck.log": "a9d061cee538182f762e132abeea7bac7bddb844338f25751bbbb043f242c425",
     "retry-02/racecheck.log": "91dbb142f8feb8786cd6fde6ac035e816b67db14e4b7b400a01386ec106b75c4"
+  },
+  "service_restoration": {
+    "all_attempts_restored": true,
+    "http_readiness": 200,
+    "active_state": "active/running",
+    "unexpected_restarts": 0,
+    "gpu_memory_mib": [
+      87286,
+      87310
+    ],
+    "receipts": [
+      {
+        "run": "initial",
+        "native_exit": 1,
+        "restored": true,
+        "http_readiness": 200,
+        "finished_utc": "2026-12-09T23:22:31.357220+00:00",
+        "sha256": "1ded02b123c1bd821323c85a08074b068dca8d41f0ac4127fdc6f64d03d574eb"
+      },
+      {
+        "run": "retry-02",
+        "native_exit": 0,
+        "restored": true,
+        "http_readiness": 200,
+        "finished_utc": "2026-12-09T23:36:35.405288+00:00",
+        "sha256": "dd7343a797bc4c61a5b9dc887af80cc34410dbef93f889e1f525509180dd0978"
+      },
+      {
+        "run": "cuda-reference-03",
+        "native_exit": 1,
+        "restored": true,
+        "http_readiness": 200,
+        "finished_utc": "2026-12-09T23:41:02.441475+00:00",
+        "sha256": "94a267b7ff127bfe502f46a59590d473daff45b83e0d65ec4ab4f95ce1e7d2bd"
+      }
+    ]
+  },
+  "host_validation": {
+    "check_install_contract": "passed",
+    "lint": "passed",
+    "reference_free": "passed",
+    "extracted_release": "passed",
+    "focused_linux_asan_ubsan": "passed",
+    "msvc_ci": "const-qualifier warning identified; fixed with explicit pointer assignments; CI rerunning"
   }
 }

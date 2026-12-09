@@ -151,3 +151,11 @@ All service pauses used hsctl after checking the vLLM queue was empty, with
 restoration in `finally`. The CUDA-reference process's nonzero exit is its failed
 parity gate, not a CUDA crash. No driver, package, service configuration, gateway,
 SSH or production application configuration was changed.
+
+Final restoration completed at **2026-12-09 23:41:02 UTC**: HTTP 200 on port 8086,
+active/running, `NRestarts=0`, original 87,286/87,310 MiB GPU allocations. All three
+reservations restored successfully. Host/install/contract, lint, reference-free
+and deterministic extracted-release checks passed. MSVC CI identified const
+qualification warnings in pointer-array `memcpy`; explicit pointer assignments
+replace those copies without changing values or arithmetic. Hosted CI reruns
+that portability fix independently of the still-failed numerical gate.
