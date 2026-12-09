@@ -8,7 +8,7 @@ import math
 from pathlib import Path
 import struct
 from vision_reference import digest, ROOT
-from vision_handoff_reference import FEATURE_SHA, selected
+from vision_handoff_reference import FEATURE_SHA, selected, native_layout
 
 
 def vector(path, width):
@@ -25,12 +25,8 @@ def compare(native, reference, features):
     n = json.loads((native/'native.json').read_text())
     r = json.loads((reference/'reference.json').read_text())
     pin = json.loads((ROOT/'docs/design/vision-reference.json').read_text())
-    if (n.get('native_checks_passed') is not True or n.get('golden_checks') != 3 or n.get('spans') != [2047, 2061] or
-        n.get('prompt_tokens') != 2065 or n.get('teacher_forced') != [40,12,309,17] or
-        n.get('graphs') is not False or n.get('mtp') is not False or n.get('seed') != 42 or
-        type(n.get('mode')) is not int or n['mode'] not in (0,2) or
-        type(n.get('kv_format')) is not int or n['kv_format'] not in (0,1) or
-        r.get('reference_revision') != pin['transformers_revision'] or
+    cases, stages = native_layout(n)
+    if (r.get('reference_revision') != pin['transformers_revision'] or
         r.get('checkpoint_revision') != pin['checkpoint_revision'] or
         r.get('completed') is not True or r.get('feature_sha256') != FEATURE_SHA or
         r.get('native_receipt_sha256') != digest(native/'native.json') or digest(features) != FEATURE_SHA):
@@ -40,24 +36,25 @@ def compare(native, reference, features):
         raise ValueError('wrong feature length')
     spans = [2047, 2061]
     expected = {}
-    for case in range(2):
+    for case, span in cases:
         for pos in range(2069):
             if selected(pos):
-                for stage in ['embedding', 'final_norm']:
-                    expected[f'case-{case}-p{pos}-{stage}.f32'] = (stage, pos, case, 2304)
+                for stage, width in stages.items():
+                    expected[f'case-{case}-p{pos}-{stage}.f32'] = (stage, pos, case, width)
         for pos in range(2065, 2069):
             expected[f'case-{case}-p{pos}-logits.f32'] = ('logits', pos, case, 200058)
     if set(r['files']) != set(expected):
         raise ValueError('reference capture coverage mismatch')
     for directory in [native, reference]:
-        if {f.name for f in directory.glob('*.f32')} != set(expected):
+        extras = {f'projection-{case}.y.f32' for case, _ in cases} if directory == native and len(cases)==3 else set()
+        if {f.name for f in directory.glob('*.f32')} != set(expected) | extras:
             raise ValueError('missing or extra capture rows')
     rows = []
     for name, (stage, pos, case, width) in expected.items():
         if digest(reference/name) != r['files'][name]:
             raise ValueError('reference capture changed')
         a, b = vector(native/name, width), vector(reference/name, width)
-        if stage == 'embedding' and spans[case] <= pos < spans[case]+4:
+        if stage == 'embedding' and case < 2 and spans[case] <= pos < spans[case]+4:
             row = pos-spans[case]
             exact = [struct.unpack('<f', b'\0\0'+raw[i:i+2])[0]
                      for i in range(row*2304*2, (row+1)*2304*2, 2)]
@@ -84,8 +81,15 @@ def compare(native, reference, features):
                 bit_identical=(directory/name0).read_bytes() == (directory/name1).read_bytes(),
                 rmse=math.sqrt(math.fsum((x-y)**2 for x,y in zip(a,b))/2304),
                 maximum_absolute=max(abs(x-y) for x,y in zip(a,b))))
+    text_control = []
+    if len(cases) == 3:
+        for stage in [*stages, 'logits']:
+            text = [r for r in rows if r['file'].startswith('case-2-') and r['file'].endswith('-'+stage+'.f32')]
+            images = [r for r in rows if not r['file'].startswith('case-2-') and r['file'].endswith('-'+stage+'.f32')]
+            text_control.append(dict(stage=stage, text_max_relative_rmse=max(r['relative_rmse'] for r in text),
+                                     image_max_relative_rmse=max(r['relative_rmse'] for r in images)))
     return dict(structural_checks_passed=True, files=len(rows), rows=rows,
-                prefix_controls=prefix_controls,
+                prefix_controls=prefix_controls, text_control=text_control,
                 qualification='PENDING NUMERICAL REVIEW; not a V1 promotion',
                 native_profile=dict(mode=n['mode'], kv_format=n['kv_format']),
                 reference_representation=r['representation'])

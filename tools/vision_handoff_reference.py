@@ -29,6 +29,28 @@ def chunks(count):
         at += n
 
 
+def native_layout(native):
+    version = native.get('format_version')
+    if type(version) is not int or version not in (1, 2):
+        raise ValueError('unsupported native receipt version')
+    controls = version == 2
+    if (native.get('native_checks_passed') is not True or
+        native.get('golden_checks') != (4 if controls else 3) or
+        native.get('spans') != [2047, 2061] or native.get('prompt_tokens') != 2065 or
+        native.get('teacher_forced') != [40,12,309,17] or native.get('graphs') is not False or
+        native.get('mtp') is not False or native.get('seed') != 42 or
+        type(native.get('mode')) is not int or native['mode'] not in (0,2) or
+        type(native.get('kv_format')) is not int or native['kv_format'] not in (0,1) or
+        native.get('text_control', False) is not controls or
+        native.get('first_layer_trace', False) is not controls):
+        raise ValueError('incomplete or incompatible native receipt')
+    cases = [(0,2047),(1,2061)] + ([(2,None)] if controls else [])
+    stages = {'embedding':2304,'final_norm':2304}
+    if controls:
+        stages.update(attention_input=2304,key_projection=1024)
+    return cases, stages
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--transformers-source', type=Path, required=True)
@@ -40,10 +62,7 @@ def main():
                    help='Explicit reference precision control; never changes native execution')
     a = p.parse_args()
     native = json.loads((a.native/'native.json').read_text())
-    if (native.get('native_checks_passed') is not True or native.get('golden_checks') != 3 or
-            native.get('spans') != [2047, 2061] or native.get('prompt_tokens') != 2065 or
-            native.get('teacher_forced') != [40, 12, 309, 17] or native.get('graphs') is not False):
-        p.error('incomplete or incompatible native receipt')
+    cases, stages = native_layout(native)
     if a.output.exists() or sys.byteorder != 'little':
         p.error('need new output directory and little-endian host')
     if digest(a.features) != FEATURE_SHA or a.features.stat().st_size != 4*2304*2:
@@ -78,6 +97,7 @@ def main():
         native_receipt_sha256=digest(a.native/'native.json'), collector_sha256=digest(Path(__file__)),
         torch=torch.__version__, transformers=transformers.__version__, device='cpu',
         decoder_dtype=a.dtype,
+        native_format_version=native['format_version'], captures_per_case=len(stages)*16+4,
         attention='eager', representation='Original checkpoint expanded to '+a.dtype+' by pinned official conversion. '
         'NOT quantization-matched to native mixed expert/dense weights or FP8 KV.', rows=[])
     config = Inkling2LoopConfig.from_pretrained(a.checkpoint, local_files_only=True)
@@ -98,7 +118,7 @@ def main():
     current = dict(case=0, start=0, span=2047, injected=0)
 
     def capture(stage, output):
-        if output.ndim != 3 or output.shape[0] != 1 or output.shape[-1] != 2304:
+        if output.ndim != 3 or output.shape[0] != 1 or output.shape[-1] != stages[stage]:
             raise ValueError('unexpected reference hidden-state shape')
         for row in range(output.shape[1]):
             position = current['start']+row
@@ -113,7 +133,7 @@ def main():
         output = output.clone()
         for row in range(output.shape[1]):
             position = current['start']+row
-            if current['span'] <= position < current['span']+4:
+            if current['span'] is not None and current['span'] <= position < current['span']+4:
                 if position-current['span'] != current['injected']:
                     raise ValueError('duplicate or out-of-order reference image row')
                 output[0, row] = features[position-current['span']]
@@ -127,19 +147,27 @@ def main():
     language = model.model.language_model
     embedding_handle = language.embed_tokens.register_forward_hook(embedding_hook)
     norm_handle = language.norm.register_forward_hook(norm_hook)
+    control_handles = []
+    if len(cases) == 3:
+        control_handles = [
+            language.layers[0].input_layernorm.register_forward_hook(
+                lambda module,args,out: capture('attention_input',out)),
+            language.layers[0].self_attn.k_proj.linear.register_forward_hook(
+                lambda module,args,out: capture('key_projection',out))]
     try:
         with torch.inference_mode():
-            for case, span in enumerate([2047, 2061]):
+            for case, span in cases:
                 current.update(case=case, span=span, injected=0)
                 ids = [40]*2065
-                ids[span:span+4] = [200054]*4
+                if span is not None:
+                    ids[span:span+4] = [200054]*4
                 cache = None
                 for start, n in chunks(2065):
                     current['start'] = start
                     out = model(input_ids=torch.tensor([ids[start:start+n]], dtype=torch.long),
                                 cache=cache, use_cache=True, logits_to_keep=1)
                     cache = out.cache
-                if current['injected'] != 4:
+                if current['injected'] != (4 if span is not None else 0):
                     raise ValueError('reference feature coverage mismatch')
                 for i, token in enumerate([40, 12, 309, 17]):
                     current['start'] = 2065+i
@@ -154,6 +182,8 @@ def main():
     finally:
         embedding_handle.remove()
         norm_handle.remove()
+        for handle in control_handles:
+            handle.remove()
     report['completed'] = True
     report['qualification'] = 'DIAGNOSTIC ONLY; numerical differences require profile-aware review before V1'
     report['files'] = {f.name: digest(f) for f in sorted(a.output.glob('*.f32'))}

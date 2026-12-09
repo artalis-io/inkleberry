@@ -1665,7 +1665,8 @@
     "tools/compare_vision_handoff.py",
     "docs/vision-handoff.md",
     "docs/validation/vision-handoff-2026-12-09.md",
-    "docs/validation/vision-handoff-2026-12-09.json"
+    "docs/validation/vision-handoff-2026-12-09.json",
+    "tools/vision_embedding_reference.py"
   ],
   "public_headers": [
     "include/ifn.h",
