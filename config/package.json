@@ -1669,7 +1669,12 @@
     "tools/vision_embedding_reference.py",
     "tools/vision_projection_control.py",
     "docs/validation/vision-decoder-controls-2026-12-09.md",
-    "docs/validation/vision-decoder-controls-2026-12-09.json"
+    "docs/validation/vision-decoder-controls-2026-12-09.json",
+    "src/model/vision_model.c",
+    "src/model/vision_model.h",
+    "test/vision_model.c",
+    "test/vision_model.py",
+    "docs/vision-model.md"
   ],
   "public_headers": [
     "include/ifn.h",
