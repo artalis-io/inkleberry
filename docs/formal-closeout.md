@@ -43,7 +43,7 @@ normal/negative tests.
 | [HTTP flow](formal-http-flow.md): bounded retries and no partial-error replay | [formal_http_flow.c](../test/formal_http_flow.c) | 6 / 4–3–4 | Transport contract and eventual writable/drain events |
 | [Shutdown](formal-shutdown.md): freeze, cleanup, join, destroy | [formal_shutdown.c](../test/formal_shutdown.c) | 6 / 4–4–4 | Safety while hung; progress needs returning work |
 | [Startup](formal-startup.md): readiness and ordered partial teardown | [formal_startup.c](../test/formal_startup.c) | 5 / 12–3–4 | Model begins after module/table validation; CLI tests cover that entry |
-| [Admission](formal-admission.md): quotas, FIFO, sampled expiry and handoff | [formal_admission.c](../test/formal_admission.c) | 6 / 4–4–4 | A stop after an authorization read cannot undo that read |
+| [Admission](formal-admission.md): quotas, FIFO, sampled expiry and handoff | [formal_admission.c](../test/formal_admission.c) | 6 / 4–4–5 | A stop after an authorization read cannot undo that read |
 | [Prefix scope](formal-prefix.md): ownership, invalidation and poisoning | [formal_prefix.c](../test/formal_prefix.c) | 5 / 6–3–3 | Starts with an authorized immutable scope; not cache mathematics |
 | [Handles](formal-handles.md): child charges and cleanup ownership | [formal_handles.c](../test/formal_handles.c) | 7 / 5–3–3 | Valid live handles/allocators; not arbitrary stale-pointer safety |
 | [Preparation](formal-preparation.md): owned input through deferred execution | [formal_preparation.c](../test/formal_preparation.c) | 7 / 7–4–4 | Sampled stop boundaries and conforming provider calls |
