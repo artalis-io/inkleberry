@@ -546,6 +546,65 @@ static void ifn_serving_test_control_failure(bool poisoned) {
     ifn_serving_test_end(&t);
 }
 
+/* A stopping active job leaves the server ready: new work is admitted and
+ * queues behind it. Mode 0: a clean cancellation, then the queued job runs.
+ * Mode 1: the cancelled run reports a poisoned session. Mode 2: a second
+ * native cancel fails. Both leave the session unusable, and the queued job
+ * fails as a provider fault without reaching the provider. */
+static void ifn_serving_test_admit_while_cancelling(unsigned mode) {
+    ifn_serving_test t;
+    ifn_serving_test_init(&t);
+    t.pause = IFN_TEST_RUN;
+    ifn_serving_test_start(&t);
+    ifn_serving_id a = ifn_serving_test_submit(&t, "alice"), next;
+    ifn_serving_test_dispatch(&t, a);
+    pthread_t worker = ifn_serving_test_thread(&t);
+    ifn_serving_test_wait(&t, IFN_TEST_RUN);
+    assert(ifn_serving_cancel(t.server, a, IFN_SERVING_REASON_CANCEL, NULL, NULL) ==
+           IFN_SERVING_OK);
+    assert(ifn_serving_ready(t.server));
+    ifn_serving_metrics m;
+    assert(ifn_serving_metrics_get(t.server, &m) == IFN_SERVING_OK && m.ready && m.active);
+    ifn_serving_id b = ifn_serving_test_submit(&t, "bob"); /* was NOT_READY */
+    assert(ifn_serving_dispatch(t.server, &next) == IFN_SERVING_BUSY);
+    if (mode == 1)
+        t.error_flags = IFN_INFER_ERR_SESSION_POISONED;
+    if (mode == 2) {
+        t.cancel_fail = IFN_GPU_ERROR;
+        assert(ifn_serving_cancel(t.server, a, IFN_SERVING_REASON_DEADLINE, NULL, NULL) ==
+               IFN_SERVING_PROVIDER_ERROR);
+        assert(!ifn_serving_ready(t.server));
+    }
+    ifn_serving_test_release(&t, IFN_TEST_RUN);
+    assert(!pthread_join(worker, NULL));
+    ifn_serving_result r = ifn_serving_test_get(&t, a);
+    assert(r.cleanup_complete && r.native_called && r.native_status == IFN_CANCELLED);
+    assert(r.reason == IFN_SERVING_REASON_CANCEL);
+    if (!mode) {
+        assert(ifn_serving_ready(t.server));
+        t.error_flags = 0;
+        ifn_serving_test_dispatch(&t, b);
+        ifn_serving_test_step(&t);
+        r = ifn_serving_test_get(&t, b);
+        assert(r.cleanup_complete && !r.reason && r.native_status == IFN_OK);
+        assert(atomic_load(&t.runs) == 2);
+    } else {
+        assert(mode != 1 || r.error.flags & IFN_INFER_ERR_SESSION_POISONED);
+        assert(mode != 2 || r.cancel_status == IFN_GPU_ERROR);
+        assert(!ifn_serving_ready(t.server));
+        assert(ifn_serving_dispatch(t.server, &next) == IFN_SERVING_NOT_READY);
+        r = ifn_serving_test_get(&t, b);
+        assert(r.cleanup_complete && r.reason == IFN_SERVING_REASON_PROVIDER && !r.native_called);
+        assert(atomic_load(&t.runs) == 1 && atomic_load(&t.creates) == 1);
+        ifn_serving_envelope e = ifn_serving_test_envelope(&t, "carol");
+        assert(ifn_serving_submit(t.server, &e, &next) == IFN_SERVING_NOT_READY);
+        e.release(e.owner, e.owner);
+    }
+    assert(ifn_serving_retire(t.server, a) == IFN_SERVING_OK);
+    assert(ifn_serving_retire(t.server, b) == IFN_SERVING_OK);
+    ifn_serving_test_end(&t);
+}
+
 static void ifn_serving_test_unresponsive(const char *path) {
     ifn_serving_test t;
     ifn_serving_test_init(&t);
@@ -822,6 +881,8 @@ int main(int argc, char **argv) {
     ifn_serving_test_metrics_saturation();
     ifn_serving_test_control_failure(false);
     ifn_serving_test_control_failure(true);
+    for (unsigned mode = 0; mode < 3; mode++)
+        ifn_serving_test_admit_while_cancelling(mode);
     ifn_serving_test_rejected_requests();
     ifn_serving_test_before_native();
     ifn_serving_test_registry_full();
