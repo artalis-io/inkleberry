@@ -114,3 +114,12 @@ Next gate: review this block, run CUDA memory checking and larger geometries,
 then extend the qualified path to all 23 blocks and the merger/projector. Keep
 public vision serving disabled until composed features, decoder behavior,
 latency/cancellation and request isolation pass their own gates.
+
+Host `check install-check install-contract-check`, clang-format 18 lint, generated
+checks and deterministic extracted-release checks passed on macOS. Modular and
+amalgamated Linux fuzz smoke targets passed 3000 runs each using the installed
+`SAN_CC='clang --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/13'`. Initial fuzz
+attempts were not passes: system macOS Clang lacked libFuzzer; Linux Clang's
+default GCC 14 selection lacked the libstdc++ linker file. No host dependency was
+installed or modified. The focused Linux ASan/UBSan result is not a full sanitizer
+suite claim.
