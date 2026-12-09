@@ -870,3 +870,7 @@ $(BUILD_DIR)/vision-patch-native.o: test/vision_patch_native.c $(IFN_HEADER_DEPS
 $(BUILD_DIR)/vision-patch-native$(EXE): $(BUILD_DIR)/vision-patch-native.o $(GPU_STATIC) $(HOST_STATIC)
 	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
 check: $(BUILD_DIR)/vision-patch-native.o
+.PHONY: vision-patch-grader-check
+vision-patch-grader-check:
+	$(PYTHON) test/vision_patch_grader.py
+check: vision-patch-grader-check

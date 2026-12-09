@@ -100,12 +100,17 @@ ifn_status ifn_vision_patch_prepare(ifn_vision_patch_owner *p, const ifn_safeten
     ifn_status status = ifn_vision_bind_weights(file, &binding);
     if (status != IFN_OK)
         return status;
-    /* The schema's first six named roles are frozen by the schema fixture and
-     * actual header comparison; no decoder/expert conversion recipe is reused. */
+    /* Select named first-stage roles, independent of schema enumeration order. */
+    static const char *const roles[] = {"model.visual.backbone.embeddings.class_embedding",
+                                        "model.visual.backbone.embeddings.cls_position_embedding",
+                                        "model.visual.backbone.embeddings.patch_embedding.weight",
+                                        "model.visual.backbone.embeddings.position_embedding",
+                                        "model.visual.backbone.ln_pre.weight",
+                                        "model.visual.backbone.ln_pre.bias"};
     const void *sources[6];
     size_t sizes[6], offsets[6], total = 0;
     for (size_t i = 0; i < 6; ++i) {
-        status = ifn_safetensors_named_data(file, binding.tensors[i]->name, &sources[i], &sizes[i]);
+        status = ifn_safetensors_named_data(file, roles[i], &sources[i], &sizes[i]);
         if (status != IFN_OK)
             return status;
         size_t aligned;

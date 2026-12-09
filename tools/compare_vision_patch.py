@@ -28,6 +28,8 @@ def compare(native, reference):
     r = json.loads((reference / 'reference.json').read_text())
     if n.get('format_version') != 1 or n.get('cases') != 8 or n.get('snapshots') != 32 or any(n.get(k) is not True for k in ['repeat_exact', 'cancel_recovery', 'cleanup']):
         raise ValueError('incomplete native receipt')
+    if r.get('format_version') != 1 or r.get('cases') != 8 or r.get('dtype') != 'BF16' or r.get('device') != 'CPU':
+        raise ValueError('incomplete pinned CPU reference')
     if n.get('weight_sha256') != r.get('weight_sha256') or len(n['weight_sha256']) != 6:
         raise ValueError('weight identity mismatch')
     expected = set()
@@ -40,6 +42,8 @@ def compare(native, reference):
             if hashlib.sha256(b).hexdigest() != r['files'][name] or len(a) != 2*count or len(b) != 2*count:
                 raise ValueError('missing/tampered/wrong-shape capture')
             x, y = bf16(a), bf16(b)
+            if stage == 'embeddings' and a[:2048] != b[:2048]:
+                raise ValueError('class token addition mismatch')
             if stage == 'packed' and a != b:
                 raise ValueError('patch ordering/casting mismatch')
             diff = [u-v for u,v in zip(x,y)]

@@ -9,22 +9,26 @@
 
 __global__ void ifn_vision_pack_kernel(const float *pixels, __nv_bfloat16 *packed, size_t count) {
     size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= count) return;
+    if (i >= count)
+        return;
     size_t patch = i / 1200, k = i % 1200;
     size_t y = k / 60, x = (k / 3) % 20, channel = k % 3;
     size_t cell = patch / 4, quadrant = patch % 4;
-    size_t pixel = ((cell * 40 + (quadrant / 2) * 20 + y) * 40 + (quadrant % 2) * 20 + x) * 3 + channel;
+    size_t pixel =
+        ((cell * 40 + (quadrant / 2) * 20 + y) * 40 + (quadrant % 2) * 20 + x) * 3 + channel;
     packed[i] = __float2bfloat16_rn(pixels[pixel]);
 }
 
 __global__ void ifn_vision_position_kernel(ifn_cuda_vision_patch io, size_t count) {
     size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= count) return;
+    if (i >= count)
+        return;
     size_t position = i / 1024, channel = i % 1024;
     auto out = static_cast<__nv_bfloat16 *>(io.embeddings);
     if (!position) {
         float a = __bfloat162float(static_cast<const __nv_bfloat16 *>(io.class_weight)[channel]);
-        float b = __bfloat162float(static_cast<const __nv_bfloat16 *>(io.class_position_weight)[channel]);
+        float b =
+            __bfloat162float(static_cast<const __nv_bfloat16 *>(io.class_position_weight)[channel]);
         out[i] = __float2bfloat16_rn(a + b);
         return;
     }
@@ -45,7 +49,8 @@ __global__ void ifn_vision_position_kernel(ifn_cuda_vision_patch io, size_t coun
         }
     }
     float pos = __bfloat162float(__float2bfloat16_rn(sum));
-    float projection = __bfloat162float(static_cast<const __nv_bfloat16 *>(io.projected)[patch * 1024 + channel]);
+    float projection =
+        __bfloat162float(static_cast<const __nv_bfloat16 *>(io.projected)[patch * 1024 + channel]);
     out[i] = __float2bfloat16_rn(projection + pos);
 }
 
@@ -55,11 +60,13 @@ __global__ void ifn_vision_norm_kernel(ifn_cuda_vision_patch io) {
     __shared__ float sums[256];
     auto x = static_cast<const __nv_bfloat16 *>(io.embeddings) + row * 1024;
     float total = 0.0f;
-    for (unsigned c = t; c < 1024; c += 256) total += __bfloat162float(x[c]);
+    for (unsigned c = t; c < 1024; c += 256)
+        total += __bfloat162float(x[c]);
     sums[t] = total;
     __syncthreads();
     for (unsigned step = 128; step; step >>= 1) {
-        if (t < step) sums[t] += sums[t + step];
+        if (t < step)
+            sums[t] += sums[t + step];
         __syncthreads();
     }
     float mean = sums[0] / 1024.0f;
@@ -72,7 +79,8 @@ __global__ void ifn_vision_norm_kernel(ifn_cuda_vision_patch io) {
     sums[t] = total;
     __syncthreads();
     for (unsigned step = 128; step; step >>= 1) {
-        if (t < step) sums[t] += sums[t + step];
+        if (t < step)
+            sums[t] += sums[t + step];
         __syncthreads();
     }
     float inv = 1.0f / sqrtf(sums[0] / 1024.0f + 1.0e-5f);
@@ -86,21 +94,24 @@ __global__ void ifn_vision_norm_kernel(ifn_cuda_vision_patch io) {
     }
 }
 
-extern "C" int32_t ifn_vision_patch_stage(int32_t stage, const ifn_cuda_vision_patch *p,
-                                          void *blas, void *raw_stream) {
-    if (!p || p->rows <= 0 || p->cols <= 0 || stage < 0 || stage > 3) return 1;
+extern "C" int32_t ifn_vision_patch_stage(int32_t stage, const ifn_cuda_vision_patch *p, void *blas,
+                                          void *raw_stream) {
+    if (!p || p->rows <= 0 || p->cols <= 0 || stage < 0 || stage > 3)
+        return 1;
     size_t patches = (size_t)p->rows * p->cols * 4;
-    if (patches > (size_t)INT32_MAX / 1200) return 1;
+    if (patches > (size_t)INT32_MAX / 1200)
+        return 1;
     cudaStream_t stream = static_cast<cudaStream_t>(raw_stream);
     if (stage == 0) {
         size_t n = patches * 1200;
-        ifn_vision_pack_kernel<<<(unsigned)((n + 255) / 256), 256, 0, stream>>>(p->pixels, static_cast<__nv_bfloat16 *>(p->packed), n);
+        ifn_vision_pack_kernel<<<(unsigned)((n + 255) / 256), 256, 0, stream>>>(
+            p->pixels, static_cast<__nv_bfloat16 *>(p->packed), n);
     } else if (stage == 1) {
         float alpha = 1.0f, beta = 0.0f;
-        cublasStatus_t s = cublasGemmEx(static_cast<cublasHandle_t>(blas), CUBLAS_OP_T, CUBLAS_OP_N,
-            1024, (int)patches, 1200, &alpha, p->patch_weight, CUDA_R_16BF, 1200,
-            p->packed, CUDA_R_16BF, 1200, &beta, p->projected, CUDA_R_16BF, 1024,
-            CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT);
+        cublasStatus_t s = cublasGemmEx(
+            static_cast<cublasHandle_t>(blas), CUBLAS_OP_T, CUBLAS_OP_N, 1024, (int)patches, 1200,
+            &alpha, p->patch_weight, CUDA_R_16BF, 1200, p->packed, CUDA_R_16BF, 1200, &beta,
+            p->projected, CUDA_R_16BF, 1024, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT);
         return s == CUBLAS_STATUS_SUCCESS ? 0 : 10000 + (int)s;
     } else if (stage == 2) {
         size_t n = (patches + 1) * 1024;

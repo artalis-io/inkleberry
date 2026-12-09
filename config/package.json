@@ -1684,7 +1684,8 @@
     "test/vision_patch_native.c",
     "tools/vision_patch_reference.py",
     "tools/compare_vision_patch.py",
-    "test/fixtures/vision-patch-policy.json"
+    "test/fixtures/vision-patch-policy.json",
+    "test/vision_patch_grader.py"
   ],
   "public_headers": [
     "include/ifn.h",

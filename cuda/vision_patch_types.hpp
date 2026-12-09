@@ -3,6 +3,7 @@
 #ifndef IFN_VISION_PATCH_TYPES_HPP
 #define IFN_VISION_PATCH_TYPES_HPP
 #include <cstdint>
+
 struct ifn_cuda_vision_patch {
     const void *patch_weight, *position_weight, *class_weight, *class_position_weight;
     const void *norm_weight, *norm_bias;
