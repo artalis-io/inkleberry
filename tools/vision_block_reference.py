@@ -20,20 +20,15 @@ ROLES=['ln_1.weight','ln_1.bias','ln_2.weight','ln_2.bias','ls_1.gamma','ls_2.ga
 STAGES=['input','norm1','q','k','v','q_rotated','k_rotated','context','projected','residual','norm2','up','activated','down','output']
 
 
-def main():
-    p=argparse.ArgumentParser(description=__doc__)
-    for name in ['transformers-source','checkpoint','v0','inputs','output']:
-        p.add_argument('--'+name,type=Path,required=True)
-    p.add_argument('--native',type=Path,help='explicit same-input operator replay; not end-to-end')
-    a=p.parse_args()
-    if a.output.exists():p.error('preserve existing evidence; output must be new')
+def load_reference(transformers_source,checkpoint,v0):
+    """One pinned CPU loader shared by small and large block qualification."""
     os.environ['CUDA_VISIBLE_DEVICES']='';os.environ['HF_HUB_OFFLINE']='1'
-    pin=json.loads((ROOT/'docs/design/vision-reference.json').read_text());source=a.transformers_source/'src'
+    pin=json.loads((ROOT/'docs/design/vision-reference.json').read_text());source=transformers_source/'src'
     for name,item in pin['reference_sources'].items():
         path=source/('/'.join(item['url'].split('/src/')[1].split('/')[:-1]))/name
         if digest(path)!=item['sha256']:raise ValueError('reference source pin mismatch')
     for name,item in pin['checkpoint_metadata'].items():
-        if digest(a.checkpoint/name)!=item['sha256']:raise ValueError('checkpoint metadata mismatch')
+        if digest(checkpoint/name)!=item['sha256']:raise ValueError('checkpoint metadata mismatch')
     environment=dict(python=platform.python_version(),packages={name:importlib.metadata.version(name) for name in ['torch','numpy','safetensors']})
     frozen=json.loads((ROOT/'test/fixtures/vision-v0.json').read_text())['environment']
     if environment['python']!=frozen['python'] or any(value!=frozen['packages'][name] for name,value in environment['packages'].items()):raise ValueError('frozen CPU reference environment required')
@@ -45,11 +40,11 @@ def main():
     from transformers.models.inkling2.configuration_inkling2 import Inkling2VisionConfig
     from transformers.vision_utils import get_vision_position_ids
     torch.set_num_threads(8);torch.set_num_interop_threads(1)
-    config=Inkling2VisionConfig(**json.loads((a.checkpoint/'config.json').read_text())['vision_config']);config._attn_implementation='eager'
+    config=Inkling2VisionConfig(**json.loads((checkpoint/'config.json').read_text())['vision_config']);config._attn_implementation='eager'
     if (config.hidden_size,config.num_attention_heads,config.hidden_act,config.rope_parameters)!=(1024,16,'gelu',dict(rope_theta=10000.0,rope_type='axial')):raise ValueError('unsupported block profile')
-    inventory=pinned_inventory(a.v0/'vision-tensors.json')
+    inventory=pinned_inventory(v0/'vision-tensors.json')
     tensors={};hashes=[]
-    with safe_open(a.checkpoint/'model-00001-of-00001.safetensors',framework='pt',device='cpu') as f:
+    with safe_open(checkpoint/'model-00001-of-00001.safetensors',framework='pt',device='cpu') as f:
         for role in ROLES:
             name='model.visual.backbone.layers.0.'+role;value=f.get_tensor(name)
             raw=value.view(torch.uint16).numpy().astype('<u2').tobytes();sha=hashlib.sha256(raw).hexdigest()
@@ -57,6 +52,18 @@ def main():
             tensors[vision_key(name).removeprefix('layers.0.')]=value;hashes.append(sha)
     with torch.device('meta'):layer=Inkling2VisionEncoderLayer(config)
     layer.load_state_dict(tensors,strict=True,assign=True);layer.eval();rotary=Inkling2VisionRotaryEmbedding(config)
+    return torch,np,layer,rotary,apply_rotary_pos_emb_vision,eager_attention_forward,environment,hashes
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for name in ['transformers-source','checkpoint','v0','inputs','output']:
+        p.add_argument('--'+name,type=Path,required=True)
+    p.add_argument('--native',type=Path,help='explicit same-input operator replay; not end-to-end')
+    a=p.parse_args()
+    if a.output.exists():p.error('preserve existing evidence; output must be new')
+    torch,np,layer,rotary,apply_rotary_pos_emb_vision,eager_attention_forward,environment,hashes=load_reference(a.transformers_source,a.checkpoint,a.v0)
+    from transformers.vision_utils import get_vision_position_ids
     inputs_receipt=json.loads((a.inputs/'reference.json').read_text())
     a.output.mkdir();receipt=dict(format_version=1,mode='matched-operator-inputs' if a.native else 'end-to-end',cases=8,weight_sha256=hashes,files={},operands={},environment=environment,profile='inkling2-vision-bf16-v1',layer=0)
     def save(name,tensor,dtype='bf16'):
