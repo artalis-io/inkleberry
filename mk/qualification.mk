@@ -901,3 +901,20 @@ check: $(BUILD_DIR)/vision-block-scale.o
 vision-block-scale-check:
 	$(PYTHON) test/vision_block_scale.py
 check: vision-block-scale-check
+
+$(BUILD_DIR)/vision-encoder-native.o: test/vision_encoder_native.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
+$(BUILD_DIR)/vision-encoder-native$(EXE): $(BUILD_DIR)/vision-encoder-native.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+check: $(BUILD_DIR)/vision-encoder-native.o
+
+$(BUILD_DIR)/vision-encoder-owner$(EXE): test/vision_encoder_owner.c test/mock_gpu.h $(BUILD_DIR)/engine_vision_encoder.o $(BUILD_DIR)/engine_vision_block.o $(BUILD_DIR)/engine_vision_patch.o $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$(filter-out %.h $(BUILD_DIR)/config,$^),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: vision-encoder-owner-check
+vision-encoder-owner-check: $(BUILD_DIR)/vision-model$(EXE) $(BUILD_DIR)/vision-encoder-owner$(EXE)
+	$(PYTHON) test/vision_model.py $(BUILD_DIR)/vision-model$(EXE) $(BUILD_DIR)/vision-encoder-owner$(EXE)
+check: vision-encoder-owner-check
+.PHONY: vision-encoder-qualification-check
+vision-encoder-qualification-check:
+	$(PYTHON) test/vision_encoder_qualification.py
+check: vision-encoder-qualification-check

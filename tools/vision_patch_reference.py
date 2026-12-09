@@ -30,6 +30,22 @@ def pinned_inventory(path):
     return result
 
 
+def canonical_pixels(torch,image):
+    """Independent, already-qualified V0 transform shared with full vision probes."""
+    height,width,channels=image.shape
+    rows,cols=(height+39)//40,(width+39)//40
+    y=torch.arange(height)[:,None,None];x=torch.arange(width)[None,:,None]
+    rgb = image[:, :, :3]
+    if channels == 4:
+        alpha = image[:, :, 3:4]
+        bg = torch.where(((x // 8 + y // 8) % 2) == 0, 204, 153)
+        rgb = (rgb * alpha + bg * (255-alpha) + 127) // 255
+    canvas = torch.full((rows * 40, cols * 40, 3), -1.0, dtype=torch.float32)
+    canvas[:height, :width] = rgb.to(torch.float32)
+    cells = ((canvas - 127.5) / 127.5).reshape(rows, 40, cols, 40, 3).permute(0, 2, 1, 3, 4).reshape(-1, 40, 40, 3)
+    return cells
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--transformers-source', type=Path, required=True)
@@ -109,14 +125,7 @@ def main():
             x = torch.arange(width)[None, :, None]
             c = torch.arange(channels)[None, None, :]
             image = ((17*x + 31*y + 79*c) % 256).to(torch.int64)
-            rgb = image[:, :, :3]
-            if channels == 4:
-                alpha = image[:, :, 3:4]
-                bg = torch.where(((x // 8 + y // 8) % 2) == 0, 204, 153)
-                rgb = (rgb * alpha + bg * (255-alpha) + 127) // 255
-            canvas = torch.full((rows * 40, cols * 40, 3), -1.0, dtype=torch.float32)
-            canvas[:height, :width] = rgb.to(torch.float32)
-            cells = ((canvas - 127.5) / 127.5).reshape(rows, 40, cols, 40, 3).permute(0, 2, 1, 3, 4).reshape(-1, 40, 40, 3).to(torch.bfloat16)
+            cells = canonical_pixels(torch,image).to(torch.bfloat16)
             packed = cells.reshape(-1, 2, 20, 2, 20, 3).transpose(2, 3).reshape(-1, 1200)
             projected = embeddings.patch_embedding(packed)
             grid = torch.tensor([[1, rows * 2, cols * 2]], dtype=torch.long)

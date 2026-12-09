@@ -1711,7 +1711,16 @@
     "test/vision_block_scale.py",
     "tools/vision_block_scale.py",
     "docs/vision-block-scale.md",
-    "docs/validation/vision-block-scale-2026-12-09.json"
+    "docs/validation/vision-block-scale-2026-12-09.json",
+    "src/engine/engine_vision_encoder.c",
+    "src/engine/engine_vision_encoder.h",
+    "test/fixtures/vision-encoder-policy.json",
+    "test/fixtures/vision-kernel-prefix.json",
+    "test/vision_encoder_native.c",
+    "test/vision_encoder_owner.c",
+    "test/vision_encoder_qualification.py",
+    "tools/compare_vision_encoder.py",
+    "tools/vision_encoder_reference.py"
   ],
   "public_headers": [
     "include/ifn.h",

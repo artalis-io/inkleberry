@@ -166,6 +166,7 @@ ifn_status ifn_vision_patch_run(ifn_vision_patch_owner *p, size_t rows, size_t c
     if (!p->ready || p->poisoned)
         return IFN_GPU_ERROR;
     p->result = false;
+    p->encoder_result = false;
     for (size_t i = 0; i < count; ++i)
         if (!isfinite(pixels[i]))
             return IFN_INVALID_ARGUMENT;

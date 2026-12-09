@@ -24,11 +24,11 @@ class SchemaTests(unittest.TestCase):
     def test_initial_contract(self):
         # The original ABI remains byte-frozen; vision is an additive independent
         # record/operator, not permission to refresh the upstream baseline.
-        self.assertEqual(len(self.schema['records']), 9)
-        self.assertEqual(len(self.schema['functions']), 78)
-        self.assertEqual(self.schema['records'][-2]['name'], 'ifn_cuda_c_vision_patch')
-        self.assertEqual(self.schema['functions'][-2]['name'], 'ifn_vision_patch_stage')
-        self.assertEqual(sum(2 + len(r['fields']) for r in self.schema['records']), 95)
+        self.assertEqual(len(self.schema['records']), 10)
+        self.assertEqual(len(self.schema['functions']), 79)
+        self.assertEqual(self.schema['records'][-3]['name'], 'ifn_cuda_c_vision_patch')
+        self.assertEqual(self.schema['functions'][-3]['name'], 'ifn_vision_patch_stage')
+        self.assertEqual(sum(2 + len(r['fields']) for r in self.schema['records']), 104)
         legacy = copy.deepcopy(self.schema)
         legacy['records'] = legacy['records'][:7]
         legacy['functions'] = legacy['functions'][:76]

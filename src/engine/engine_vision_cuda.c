@@ -9,5 +9,6 @@ ifn_vision_patch_backend ifn_vision_patch_cuda_backend(void) {
     backend.blas_destroy = ifn_blas_destroy;
     backend.stage = ifn_vision_patch_stage;
     backend.block_stage = ifn_vision_block_stage;
+    backend.projector_stage = ifn_vision_projector_stage;
     return backend;
 }

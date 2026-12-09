@@ -10,6 +10,7 @@ using ifn_cuda_c_sample_config = ifn_cuda::ifn_cuda_sample_config;
 using ifn_cuda_c_loop_cd_config = ifn_cuda::ifn_cuda_loop_cd_config;
 using ifn_cuda_c_vision_patch = ifn_cuda_vision_patch;
 using ifn_cuda_c_vision_block = ifn_cuda_vision_block;
+using ifn_cuda_c_vision_projector = ifn_cuda_vision_projector;
 #define IFN_CUDA_ABI_NO_TYPES
 #include "cuda_abi.h"
 extern "C" const size_t *ifn_test_c_layout(size_t *count);
@@ -110,6 +111,15 @@ int main() {
         offsetof(ifn_cuda_c_vision_block, rows),
         offsetof(ifn_cuda_c_vision_block, cols),
         offsetof(ifn_cuda_c_vision_block, tile_rows),
+        sizeof(ifn_cuda_c_vision_projector),
+        alignof(ifn_cuda_c_vision_projector),
+        offsetof(ifn_cuda_c_vision_projector, in_weight),
+        offsetof(ifn_cuda_c_vision_projector, out_weight),
+        offsetof(ifn_cuda_c_vision_projector, input),
+        offsetof(ifn_cuda_c_vision_projector, hidden),
+        offsetof(ifn_cuda_c_vision_projector, activated),
+        offsetof(ifn_cuda_c_vision_projector, output),
+        offsetof(ifn_cuda_c_vision_projector, tokens),
     };
     const char *names[] = {
         "ifn_cuda_c_sample_config.size",
@@ -207,6 +217,15 @@ int main() {
         "ifn_cuda_c_vision_block.rows",
         "ifn_cuda_c_vision_block.cols",
         "ifn_cuda_c_vision_block.tile_rows",
+        "ifn_cuda_c_vision_projector.size",
+        "ifn_cuda_c_vision_projector.align",
+        "ifn_cuda_c_vision_projector.in_weight",
+        "ifn_cuda_c_vision_projector.out_weight",
+        "ifn_cuda_c_vision_projector.input",
+        "ifn_cuda_c_vision_projector.hidden",
+        "ifn_cuda_c_vision_projector.activated",
+        "ifn_cuda_c_vision_projector.output",
+        "ifn_cuda_c_vision_projector.tokens",
     };
     size_t count = 0;
     const size_t *actual = ifn_test_c_layout(&count);
@@ -217,6 +236,6 @@ int main() {
             return 1;
         }
     }
-    std::printf("CUDA ABI: 78 prototypes, 9 records, %zu layout checks passed\n", count);
+    std::printf("CUDA ABI: 79 prototypes, 10 records, %zu layout checks passed\n", count);
     return 0;
 }

@@ -20,6 +20,7 @@ typedef struct {
     /* Optional single-block probe; absent backends retain patch-only support. */
     int32_t (*block_stage)(int32_t, const ifn_cuda_c_vision_block *, void *, void *, int32_t,
                            int32_t, int32_t);
+    int32_t (*projector_stage)(int32_t, const ifn_cuda_c_vision_projector *, void *, void *);
 } ifn_vision_patch_backend;
 
 enum { IFN_VISION_PACKED, IFN_VISION_PROJECTED, IFN_VISION_EMBEDDINGS, IFN_VISION_NORMALIZED };
