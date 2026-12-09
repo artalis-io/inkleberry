@@ -1090,6 +1090,7 @@
     "formal/admission/two.cfg",
     "formal/admission/MC_Witness_Quota.cfg",
     "formal/admission/MC_Buggy_Admission.cfg",
+    "formal/admission/MC_Witness_StoppingAdmit.cfg",
     "docs/formal-prefix.md",
     "docs/validation/formal-prefix-2026-12-02.json",
     "test/formal_prefix.c",

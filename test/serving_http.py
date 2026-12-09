@@ -395,6 +395,49 @@ class Http(unittest.TestCase):
         self.assertEqual(values['ifn_http_chat_responses_aborted_total'], 1)
         self.assertEqual(values['ifn_serving_run_seconds_count'], 2)
 
+    def disconnect_while_running(self, content):
+        """Start a run, wait for it, then reset the client. The double takes
+        300 ms to unwind the cancellation (the rest of a step)."""
+        client = socket.create_connection(('127.0.0.1', self.port), timeout=5)
+        data = json.dumps(chat(content, stream=True)).encode()
+        client.sendall(f'POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {len(data)}\r\n\r\n'.encode()+data)
+        self.assertTrue(select.select([self.server.stdout], [], [], 5)[0])
+        self.assertEqual(self.server.stdout.readline().strip(), 'RUN')
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
+        client.close()
+        time.sleep(.05)  # the loop sees the reset and cancels; the run is still unwinding
+
+    def test_admitted_while_cancellation_unwinds(self):
+        self.disconnect_while_running('unwind')
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            queued = pool.submit(self.request, chat())
+            for _ in range(10):  # readiness holds while the cancelled run unwinds
+                status, _, body = self.request(path='/health/ready')
+                self.assertEqual((status, json.loads(body)), (200, {'status': 'ready'}))
+                time.sleep(.01)
+            self.assertEqual(self.metrics()['ifn_serving_ready'], 1)
+            status, _, body = queued.result()
+        self.assertEqual(status, 200, body)
+        values = self.idle_metrics(2)
+        self.assertEqual(values['ifn_serving_jobs_total{outcome="cancelled"}'], 1)
+        self.assertEqual(values['ifn_serving_jobs_total{outcome="ok"}'], 1)
+        self.assertEqual(self.request(path='/health/ready')[0], 200)
+
+    def test_cancellation_that_poisons_the_session_fails_queued_work(self):
+        self.disconnect_while_running('unwind-fail')
+        status, _, body = self.request(chat())
+        # Admitted behind the cancellation, then failed when it left the
+        # session unusable, not refused at admission.
+        self.assertEqual(status, 503, body)
+        self.assertIn(b'Generation failed', body)
+        values = self.idle_metrics(2)
+        self.assertEqual(values['ifn_serving_jobs_admitted_total'], 2)
+        self.assertEqual(values['ifn_serving_jobs_total{outcome="provider"}'], 1)
+        self.assertEqual(values['ifn_serving_jobs_total{outcome="cancelled"}'], 1)
+        self.assertEqual(values['ifn_serving_ready'], 0)
+        status, _, body = self.request(path='/health/ready')
+        self.assertEqual((status, json.loads(body)), (503, {'status': 'unready'}))
+
     def test_models_health_and_collected_unicode(self):
         for path in ['/health/live', '/health/ready', '/v1/models']:
             status, _, body = self.request(path=path)

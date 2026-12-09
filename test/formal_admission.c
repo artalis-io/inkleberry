@@ -158,10 +158,14 @@ static void ifn_admission_cancel_handoff(void) {
     ifn_serving_id b = ifn_serving_test_submit(&t, "bob"), next;
     assert(ifn_serving_cancel(t.server, a, IFN_SERVING_REASON_CANCEL, NULL, NULL) ==
            IFN_SERVING_OK);
-    assert(ifn_serving_dispatch(t.server, &next) == IFN_SERVING_NOT_READY);
+    /* A stopping active job keeps the core ready; the slot is merely busy. */
+    assert(ifn_serving_ready(t.server));
+    assert(ifn_serving_dispatch(t.server, &next) == IFN_SERVING_BUSY);
     assert(ifn_serving_cancel(t.server, b, IFN_SERVING_REASON_CANCEL, NULL, NULL) ==
            IFN_SERVING_OK);
     ifn_admission_metrics(&t, 0, 2);
+    ifn_serving_id c = ifn_serving_test_submit(&t, "carol"); /* admitted while a unwinds */
+    ifn_admission_metrics(&t, 1, 3);
     ifn_serving_test_release(&t, IFN_TEST_CREATE);
     assert(!pthread_join(thread, NULL));
     assert(atomic_load(&t.creates) == 1 && !atomic_load(&t.runs));
@@ -169,7 +173,6 @@ static void ifn_admission_cancel_handoff(void) {
     assert(ifn_serving_retire(t.server, a) == IFN_SERVING_OK);
     assert(ifn_serving_retire(t.server, b) == IFN_SERVING_OK);
     t.pause = 0;
-    ifn_serving_id c = ifn_serving_test_submit(&t, "alice");
     ifn_serving_test_dispatch(&t, c);
     ifn_serving_test_step(&t);
     assert(atomic_load(&t.runs) == 1);

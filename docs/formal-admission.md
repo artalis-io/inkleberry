@@ -43,7 +43,9 @@ fixture. Normal scenarios use public APIs and deterministic barriers/fake time:
 2. Exercise exact queue and total deadlines, queue-deadline expiry after dispatch,
    and repeated ticks without duplicate queue release.
 3. Pause native creation, enqueue a successor, cancel both at their respective
-   boundaries, verify no generation runs, then successfully execute a new request.
+   boundaries; while the cancelled active job unwinds the core stays ready
+   (dispatch is `BUSY`, not `NOT_READY`) and admits a third request, which runs
+   after the slot is free. No cancelled generation runs.
 4. Exercise allocation rejection, full queue, principal charges retained after
    cancellation, full retained registry despite spare queue capacity, and recovery
    of admission after retirement. Rejected envelopes remain caller-owned.
@@ -54,16 +56,19 @@ The `--export` path separately supplies private stack guard inputs to the real
 `dispatch` and `cancel` functions. These synthetic combinations are finite guard
 unit evidence, not a claim that every combination is reachable during serving.
 The 128 dispatch inputs exhaust bound/healthy/draining/active/worker-busy/
-queue-expired/active-stopped bits. Eight cancellation inputs exhaust used,
+queue-expired/active-stopped bits. Readiness is bound, healthy and not
+draining: the active-stopped bit never yields `NOT_READY`, so work arriving while
+a cancellation unwinds is admitted and queued. Eight cancellation inputs exhaust used,
 generation-match and terminal bits. The exporter reports disposition, queue
 balance and terminal state; it contains no copied production decision function.
 
 Six Lean theorems check independent complete domains, full row coverage, dispatch
 precedence, queue balance, terminal policy and cancellation/stale-ID behavior.
 All use `decide` and report no axioms. A deleted critical row must fail coverage.
-The Python oracle compiles and executes four actual C mutants: a strict deadline
-comparison, omitted queue decrement, omitted shutdown readiness guard, and omitted
-generation match. Each must fail its named decision check; compilation failure, a crash or a hang never count.
+The Python oracle compiles and executes five actual C mutants: a strict deadline
+comparison, omitted queue decrement, omitted shutdown readiness guard, omitted
+generation match, and the former rule that made a stopping active job unready
+(`stopping-unready`). Each must fail its named decision check; compilation failure, a crash or a hang never count.
 
 ## Bounded interleaving model
 
@@ -108,8 +113,10 @@ completion and a returning worker: after shutdown, queued and active work become
 quiescent. It neither assumes nor proves that every input is admitted or that an
 unresponsive provider returns. Four deliberate variants must violate the named
 shutdown admission, expiry, queue-accounting and stale-ID properties with ordered trigger traces.
-Run, stale-slot reuse, shutdown rejection and a principal blocked despite spare
-global capacity have explicit reachability witnesses. The principal-quota instance
+Run, stale-slot reuse, shutdown rejection, a principal blocked despite spare
+global capacity and admission while the active job is stopping have explicit
+reachability witnesses. Admit reads readiness from the exported table, and
+`ReadyWhileStopping` requires it whenever the core is not draining. The principal-quota instance
 uses two requests sharing one principal; other instances alternate two principals.
 
 ## Maintenance and execution

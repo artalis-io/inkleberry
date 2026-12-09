@@ -246,11 +246,12 @@ ifn_serving_status ifn_serving_destroy(ifn_serving **pointer) {
     return IFN_SERVING_OK;
 }
 
+/* A stopping active job (or cohort member) does not make the server unready:
+ * new work queues behind it, and dispatch waits for the slot. A cancellation
+ * that leaves the session unusable clears healthy, which fails the queue at
+ * the next tick. */
 int ifn_serving_ready(const ifn_serving *s) {
-    if (!s || !atomic_load(&s->bound) || !atomic_load(&s->healthy) || atomic_load(&s->draining))
-        return 0;
-    unsigned active = atomic_load(&s->active);
-    return s->config.policy || !active || !atomic_load(&s->jobs[active - 1].reason);
+    return s && atomic_load(&s->bound) && atomic_load(&s->healthy) && !atomic_load(&s->draining);
 }
 
 ifn_serving_status ifn_serving_submit(ifn_serving *s, const ifn_serving_envelope *e,
