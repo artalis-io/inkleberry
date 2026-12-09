@@ -49,5 +49,18 @@
     "linux_fuzz_smoke": "passed, 3000 runs per modular/amalgamated target; SAN_CC=clang --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/13",
     "initial_fuzz_attempts": "macOS system clang lacked libFuzzer; Linux default GCC 14 selection lacked libstdc++ linker file; neither counted as a pass",
     "linux_focused_sanitizer": "ASan/UBSan passed; full sanitizer suite not run"
+  },
+  "service_restoration": {
+    "finished_utc": "2026-12-09T22:04:32.926332+00:00",
+    "method": "hsctl stop/start with finally restoration",
+    "http": 200,
+    "active_state": "active/running",
+    "unexpected_restarts": 0,
+    "gpu_memory_mib": [
+      87286,
+      87310
+    ],
+    "gateway_configuration": "unchanged",
+    "receipt_sha256": "6c2578d9a1b32876474c224f98bb9f09233cd0c09a88d22bb3bc509dcf39047f"
   }
 }

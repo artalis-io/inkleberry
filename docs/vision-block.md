@@ -123,3 +123,8 @@ attempts were not passes: system macOS Clang lacked libFuzzer; Linux Clang's
 default GCC 14 selection lacked the libstdc++ linker file. No host dependency was
 installed or modified. The focused Linux ASan/UBSan result is not a full sanitizer
 suite claim.
+
+Restoration completed at **2026-12-09 22:04:32 UTC**: HTTP 200 on port 8086,
+active/running service, `NRestarts=0`, original 87,286/87,310 MiB GPU allocations.
+The restoration receipt checksum is retained in the scalar report. The expanded
+cancellation-at-every-poll test also passed under Linux ASan/UBSan.
