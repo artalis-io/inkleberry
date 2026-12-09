@@ -70,8 +70,22 @@ def compare(native, reference, features):
         if stage == 'logits':
             item['native_top1'] = max(range(width), key=a.__getitem__)
             item['reference_top1'] = max(range(width), key=b.__getitem__)
+            for label, values in [('native', a), ('reference', b)]:
+                top = sorted(range(width), key=values.__getitem__, reverse=True)[:2]
+                item[label+'_top1_margin'] = values[top[0]]-values[top[1]]
         rows.append(item)
+    prefix_controls = []
+    for backend, directory in [('native', native), ('reference', reference)]:
+        for position in [0, 2046]:
+            name0 = f'case-0-p{position}-final_norm.f32'
+            name1 = f'case-1-p{position}-final_norm.f32'
+            a, b = vector(directory/name0, 2304), vector(directory/name1, 2304)
+            prefix_controls.append(dict(backend=backend, position=position,
+                bit_identical=(directory/name0).read_bytes() == (directory/name1).read_bytes(),
+                rmse=math.sqrt(math.fsum((x-y)**2 for x,y in zip(a,b))/2304),
+                maximum_absolute=max(abs(x-y) for x,y in zip(a,b))))
     return dict(structural_checks_passed=True, files=len(rows), rows=rows,
+                prefix_controls=prefix_controls,
                 qualification='PENDING NUMERICAL REVIEW; not a V1 promotion',
                 native_profile=dict(mode=n['mode'], kv_format=n['kv_format']),
                 reference_representation=r['representation'])

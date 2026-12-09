@@ -62,6 +62,17 @@ class Handoff(unittest.TestCase):
         self.assertEqual(report['files'],72)
         self.assertEqual(report['qualification'],'PENDING NUMERICAL REVIEW; not a V1 promotion')
         self.assertTrue(all(row['rmse']==0 for row in report['rows']))
+        self.assertTrue(all(row['bit_identical'] for row in report['prefix_controls']))
+    def test_reference_prefix_variation_is_exposed(self):
+        name='case-1-p0-final_norm.f32'
+        data=struct.pack('<2304f',*([2.0]*2304))
+        (self.ref/name).write_bytes(data)
+        self.report['files'][name]=hashlib.sha256(data).hexdigest()
+        (self.ref/'reference.json').write_text(json.dumps(self.report))
+        report=self.run_compare()
+        control=next(x for x in report['prefix_controls'] if x['backend']=='reference' and x['position']==0)
+        self.assertFalse(control['bit_identical']);self.assertEqual(control['rmse'],1.0)
+        self.assertIn('PENDING',report['qualification'])
     def test_missing_last_position_fails(self):
         (self.native/'case-1-p2064-final_norm.f32').unlink()
         with self.assertRaises(ValueError):self.run_compare()

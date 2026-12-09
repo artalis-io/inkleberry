@@ -95,25 +95,24 @@ first-divergence analysis using the established numerical tooling. Do not invent
 or tune acceptance tolerances after seeing a failing run, change kernels/goldens,
 or count finite but unrelated logits as fidelity evidence.
 
-## Current evidence
+## Executed evidence
 
-- Passed: native diagnostic host compilation, CPU placement schedules (including
-  real chunk/scalar boundaries, failed copy and duplicate injection), and eight
-  dependency-free grader/schedule regressions. These reject renormalization,
-  missing final-position captures, altered reference states, NaN logits and
-  incomplete golden evidence; zero-error fixtures still report pending review.
-- Passed: CUDA `sm_120a` diagnostic build/link on `core`; no model executed.
-- Pending: guarded RTX execution with an approved existing golden, full reference
-  decoder collection and numerical comparison. Both RTX cards remain occupied
-  by the pre-existing vLLM workload. Service interruption requires authorization.
-- Passed: full local `make -j4 check install-check install-contract-check`, lint,
-  focused ASan/UBSan placement tests, eight Python grader/schedule regressions,
-  source packaging and package-policy tests. No production runtime was changed.
-- Pending: full hosted CI on this follow-up. V0's CI is separate evidence.
+The [9 December native/reference report](validation/vision-handoff-2026-12-09.md)
+records the real guarded RTX run, BF16 and FP32 CPU references, exact placement
+and text-golden recovery, and outstanding numerical differences. Native placement
+and recovery passed; **V1 remains gated on numerical review**. vLLM was paused and
+restored through hsctl with explicit authorization and its readiness was verified.
+
+The optional reference collector accepts `--dtype bf16` (default) or `--dtype fp32`
+as an explicit precision control. Neither changes native execution. The comparator
+reports pre-image prefix controls and top-logit margins; it does not set numerical
+tolerances or automatically promote V1.
+
+Local host/installed-consumer checks, focused ASan/UBSan placement tests, nine
+Python schedule/grader regressions, lint, packaging policy and the isolated
+reference-free suite passed. All 11 hosted checks passed for native source
+`2081398`; later evidence/tooling changes have their own PR checks.
 
 ```sh
 make vision-handoff-host-check
 ```
-
-Reference collection and native execution are explicitly unexecuted at this
-stage. No native encoder, production service or inference math has changed.

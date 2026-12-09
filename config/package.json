@@ -1663,7 +1663,9 @@
     "test/vision_handoff_reference.py",
     "tools/vision_handoff_reference.py",
     "tools/compare_vision_handoff.py",
-    "docs/vision-handoff.md"
+    "docs/vision-handoff.md",
+    "docs/validation/vision-handoff-2026-12-09.md",
+    "docs/validation/vision-handoff-2026-12-09.json"
   ],
   "public_headers": [
     "include/ifn.h",

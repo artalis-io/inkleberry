@@ -36,6 +36,8 @@ def main():
     p.add_argument('--features', type=Path, required=True)
     p.add_argument('--native', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
+    p.add_argument('--dtype', choices=['bf16','fp32'], default='bf16',
+                   help='Explicit reference precision control; never changes native execution')
     a = p.parse_args()
     native = json.loads((a.native/'native.json').read_text())
     if (native.get('native_checks_passed') is not True or native.get('golden_checks') != 3 or
@@ -75,7 +77,8 @@ def main():
         reference_revision=pin['transformers_revision'], checkpoint_revision=pin['checkpoint_revision'],
         native_receipt_sha256=digest(a.native/'native.json'), collector_sha256=digest(Path(__file__)),
         torch=torch.__version__, transformers=transformers.__version__, device='cpu',
-        attention='eager', representation='Original checkpoint expanded to BF16 by pinned official conversion. '
+        decoder_dtype=a.dtype,
+        attention='eager', representation='Original checkpoint expanded to '+a.dtype+' by pinned official conversion. '
         'NOT quantization-matched to native mixed expert/dense weights or FP8 KV.', rows=[])
     config = Inkling2LoopConfig.from_pretrained(a.checkpoint, local_files_only=True)
     report['ignored_quantizer_envelope'] = getattr(config, 'quantization_config', None)
@@ -83,7 +86,7 @@ def main():
         delattr(config, 'quantization_config')
     (a.output/'reference.json').write_text(json.dumps(report, indent=2)+'\n')
     model, loading = Inkling2LoopForConditionalGeneration.from_pretrained(
-        a.checkpoint, config=config, dtype=torch.bfloat16, local_files_only=True,
+        a.checkpoint, config=config, dtype=torch.bfloat16 if a.dtype=='bf16' else torch.float32, local_files_only=True,
         trust_remote_code=False, use_kernels=False, attn_implementation='eager',
         experts_implementation='eager', output_loading_info=True)
     (a.output/'loading.json').write_text(json.dumps(loading, default=str, indent=2)+'\n')
