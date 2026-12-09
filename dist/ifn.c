@@ -389,6 +389,14 @@ typedef struct ifn_cuda_c_vision_patch {
     int32_t rows;
     int32_t cols;
 } ifn_cuda_c_vision_patch;
+typedef struct ifn_cuda_c_vision_block {
+    const void * weights[18];
+    void * buffers[18];
+    const float * inverse_frequencies;
+    int32_t rows;
+    int32_t cols;
+    int32_t tile_rows;
+} ifn_cuda_c_vision_block;
 #endif
 #ifdef __cplusplus
 extern "C" {
@@ -470,6 +478,7 @@ void ifn_launch_prefill_route_and_sort(const float * router_logits, const float 
 void ifn_launch_prefill_moe_gate_up_h(const ifn_cuda_c_expert_bank * w13, const void * x_h, const int32_t * expert_offsets, const int32_t * sorted_tok, const int32_t * sorted_slot, void * out_act_h, int32_t batch_size, void * stream);
 void ifn_launch_prefill_moe_down_h(const ifn_cuda_c_expert_bank * w2, const void * act_h, const int32_t * expert_offsets, const int32_t * sorted_tok, const int32_t * sorted_slot, const float * sorted_w, float * out_slots, int32_t batch_size, void * stream);
 int32_t ifn_vision_patch_stage(int32_t stage, const ifn_cuda_c_vision_patch * io, void * blas, void * stream);
+int32_t ifn_vision_block_stage(int32_t stage, const ifn_cuda_c_vision_block * io, void * blas, void * stream, int32_t head, int32_t first, int32_t count);
 #ifdef __cplusplus
 }
 #endif
@@ -1651,6 +1660,11 @@ int ifn_batch_spec_verify(ifn_batch_executor *);
 #endif
 
 
+/* src/engine/engine_vision_internal.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_ENGINE_VISION_INTERNAL_H
+#define IFN_ENGINE_VISION_INTERNAL_H
+
 /* src/engine/engine_vision_patch.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_ENGINE_VISION_PATCH_H
@@ -1716,6 +1730,77 @@ ifn_status ifn_vision_plan_workspace(size_t image_tokens, size_t query_rows,
 
 
 
+
+/* src/model/vision_block_layout.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_VISION_BLOCK_LAYOUT_H
+#define IFN_VISION_BLOCK_LAYOUT_H
+/* Private fixed Mini geometry/roles shared by C orchestration and CUDA. */
+#define IFN_VISION_BLOCK_WIDTH 1024
+#define IFN_VISION_BLOCK_HEADS 16
+#define IFN_VISION_BLOCK_HEAD_DIM 64
+#define IFN_VISION_BLOCK_MLP 4096
+
+enum {
+    IFN_VB_LN1_W,
+    IFN_VB_LN1_B,
+    IFN_VB_LN2_W,
+    IFN_VB_LN2_B,
+    IFN_VB_SCALE1,
+    IFN_VB_SCALE2,
+    IFN_VB_Q_W,
+    IFN_VB_Q_B,
+    IFN_VB_K_W,
+    IFN_VB_K_B,
+    IFN_VB_V_W,
+    IFN_VB_V_B,
+    IFN_VB_O_W,
+    IFN_VB_O_B,
+    IFN_VB_UP_W,
+    IFN_VB_UP_B,
+    IFN_VB_DOWN_W,
+    IFN_VB_DOWN_B,
+    IFN_VB_WEIGHTS
+};
+
+enum {
+    IFN_VB_INPUT,
+    IFN_VB_NORM1,
+    IFN_VB_Q,
+    IFN_VB_K,
+    IFN_VB_V,
+    IFN_VB_Q_ROTATED,
+    IFN_VB_K_ROTATED,
+    IFN_VB_CONTEXT,
+    IFN_VB_PROJECTED,
+    IFN_VB_RESIDUAL,
+    IFN_VB_NORM2,
+    IFN_VB_UP,
+    IFN_VB_ACTIVATED,
+    IFN_VB_DOWN,
+    IFN_VB_OUTPUT,
+    IFN_VB_WORK_F32,
+    IFN_VB_SCORES,
+    IFN_VB_PROBABILITIES,
+    IFN_VB_BUFFERS
+};
+
+enum {
+    IFN_VB_PROJECT_Q,
+    IFN_VB_PROJECT_K,
+    IFN_VB_PROJECT_V,
+    IFN_VB_ROTATE,
+    IFN_VB_ATTEND,
+    IFN_VB_PROJECT_OUT,
+    IFN_VB_ADD_ATTENTION,
+    IFN_VB_PROJECT_UP,
+    IFN_VB_GELU,
+    IFN_VB_PROJECT_DOWN,
+    IFN_VB_ADD_MLP
+};
+#endif
+
+
 /* Private first-stage owner, not a second inference session or public API.
  * Calls require exclusive access. Cancellation is a nonblocking borrowed poll.
  * No global GPU owner is acquired: the eventual decoder must invoke this under
@@ -1727,6 +1812,9 @@ typedef struct {
     int (*blas_create)(void **, void *);
     int (*blas_destroy)(void *);
     int32_t (*stage)(int32_t, const ifn_cuda_c_vision_patch *, void *, void *);
+    /* Optional single-block probe; absent backends retain patch-only support. */
+    int32_t (*block_stage)(int32_t, const ifn_cuda_c_vision_block *, void *, void *, int32_t,
+                           int32_t, int32_t);
 } ifn_vision_patch_backend;
 
 enum { IFN_VISION_PACKED, IFN_VISION_PROJECTED, IFN_VISION_EMBEDDINGS, IFN_VISION_NORMALIZED };
@@ -1747,6 +1835,41 @@ ifn_status ifn_vision_patch_read(ifn_vision_patch_owner *, unsigned buffer, void
  * handle and failed resources for explicit retry. No device reset. */
 ifn_status ifn_vision_patch_destroy(ifn_vision_patch_owner **);
 ifn_vision_patch_backend ifn_vision_patch_cuda_backend(void);
+/* Optional layer-zero preparation shares this owner's stream/BLAS and retirement.
+ * First block only, fixed pinned Mini geometry (theta=10000, exact GELU). */
+ifn_status ifn_vision_block_prepare(ifn_vision_patch_owner *, const ifn_safetensors *,
+                                    size_t query_rows);
+/* Native path consumes the last successful patch normalization directly on GPU. */
+ifn_status ifn_vision_block_run(ifn_vision_patch_owner *, bool (*cancel)(void *), void *);
+/* Diagnostic host input, copied into owned staging before CUDA can borrow it. */
+ifn_status ifn_vision_block_probe(ifn_vision_patch_owner *, size_t rows, size_t cols, const void *,
+                                  size_t bytes, bool (*cancel)(void *), void *);
+ifn_status ifn_vision_block_read(ifn_vision_patch_owner *, unsigned buffer, void *, size_t bytes);
+ifn_status ifn_vision_block_frequencies(ifn_vision_patch_owner *, float out[16]);
+#endif
+
+
+struct ifn_vision_patch_owner {
+    ifn_options allocator;
+    ifn_vision_patch_backend backend;
+    int device;
+    size_t max_tokens, arena_bytes, offsets[5], lengths[4];
+    void *arena, *weights, *stream, *blas;
+    void *host_weights;
+    float *host_pixels;
+    ifn_cuda_c_vision_patch io;
+    bool started, ready, poisoned, result;
+    void *block_weights, *block_arena, *host_block_weights, *host_block_stage;
+    size_t block_lengths[IFN_VB_BUFFERS], block_capacity[IFN_VB_BUFFERS];
+    float block_frequencies[16];
+    ifn_cuda_c_vision_block block;
+    bool block_started, block_ready, block_result;
+};
+
+ifn_status ifn_vision_patch_error(int);
+ifn_status ifn_vision_patch_leave(ifn_vision_patch_owner *, ifn_device_scope, ifn_status);
+ifn_status ifn_vision_patch_enter(ifn_vision_patch_owner *, ifn_device_scope *);
+ifn_status ifn_vision_patch_sync(ifn_vision_patch_owner *);
 #endif
 
 
@@ -6306,6 +6429,274 @@ ifn_status ifn_stream_destroy(ifn_stream **out) {
 
 #ifdef IFN_ENABLE_CUDA
 
+/* Module: src/engine/engine_vision_block.c */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+
+#include <limits.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+ifn_status ifn_vision_block_prepare(ifn_vision_patch_owner *p, const ifn_safetensors *file,
+                                    size_t query_rows) {
+    if (!p || !file || !query_rows)
+        return IFN_INVALID_ARGUMENT;
+    if (!p->ready || p->poisoned || p->block_started)
+        return IFN_BUSY;
+    if (!p->backend.block_stage)
+        return IFN_UNSUPPORTED;
+    ifn_vision_weights validated;
+    ifn_status status = ifn_vision_bind_weights(file, &validated);
+    if (status != IFN_OK)
+        return status;
+    static const char *const roles[] = {"ln_1.weight",
+                                        "ln_1.bias",
+                                        "ln_2.weight",
+                                        "ln_2.bias",
+                                        "ls_1.gamma",
+                                        "ls_2.gamma",
+                                        "self_attn.q_proj.weight",
+                                        "self_attn.q_proj.bias",
+                                        "self_attn.k_proj.weight",
+                                        "self_attn.k_proj.bias",
+                                        "self_attn.v_proj.weight",
+                                        "self_attn.v_proj.bias",
+                                        "self_attn.out_proj.weight",
+                                        "self_attn.out_proj.bias",
+                                        "mlp.c_fc.weight",
+                                        "mlp.c_fc.bias",
+                                        "mlp.c_proj.weight",
+                                        "mlp.c_proj.bias"};
+    _Static_assert(sizeof roles / sizeof roles[0] == IFN_VB_WEIGHTS, "block role count");
+    const void *sources[IFN_VB_WEIGHTS];
+    size_t sizes[IFN_VB_WEIGHTS], offsets[IFN_VB_WEIGHTS], weight_bytes = 0;
+    for (size_t i = 0; i < IFN_VB_WEIGHTS; ++i) {
+        char name[128];
+        int n = snprintf(name, sizeof name, "model.visual.backbone.layers.0.%s", roles[i]);
+        if (n < 0 || (size_t)n >= sizeof name)
+            return IFN_LIMIT;
+        status = ifn_safetensors_named_data(file, name, &sources[i], &sizes[i]);
+        if (status != IFN_OK)
+            return status;
+        size_t aligned;
+        offsets[i] = weight_bytes;
+        if (!ifn_size_align(sizes[i], 256, &aligned) ||
+            !ifn_size_add(weight_bytes, aligned, &weight_bytes))
+            return IFN_LIMIT;
+    }
+    size_t frequency_offset = weight_bytes;
+    if (!ifn_size_add(weight_bytes, 256, &weight_bytes))
+        return IFN_LIMIT;
+    size_t positions = p->max_tokens * 4 + 1;
+    if (positions > (size_t)INT_MAX / 4096)
+        return IFN_LIMIT;
+    size_t tile = query_rows < positions ? query_rows : positions;
+    size_t arena_bytes = 0, buffer_offsets[IFN_VB_BUFFERS];
+    for (size_t i = 0; i < IFN_VB_BUFFERS; ++i) {
+        size_t count,
+            width = (i == IFN_VB_UP || i == IFN_VB_ACTIVATED || i == IFN_VB_WORK_F32) ? 4096 : 1024;
+        size_t element = i == IFN_VB_WORK_F32 ? sizeof(float) : 2;
+        if (i == IFN_VB_SCORES || i == IFN_VB_PROBABILITIES) {
+            if (!ifn_size_mul(tile, positions, &count))
+                return IFN_LIMIT;
+        } else if (!ifn_size_mul(positions, width, &count))
+            return IFN_LIMIT;
+        size_t aligned;
+        if (!ifn_size_mul(count, element, &p->block_capacity[i]) ||
+            !ifn_size_align(p->block_capacity[i], 256, &aligned))
+            return IFN_LIMIT;
+        buffer_offsets[i] = arena_bytes;
+        if (!ifn_size_add(arena_bytes, aligned, &arena_bytes))
+            return IFN_LIMIT;
+    }
+    p->host_block_weights = p->allocator.allocate(p->allocator.context, weight_bytes);
+    if (!p->host_block_weights)
+        return IFN_OUT_OF_MEMORY;
+    p->host_block_stage = p->allocator.allocate(p->allocator.context, p->block_capacity[IFN_VB_UP]);
+    if (!p->host_block_stage) {
+        p->allocator.release(p->allocator.context, p->host_block_weights);
+        p->host_block_weights = NULL;
+        return IFN_OUT_OF_MEMORY;
+    }
+    memset(p->host_block_weights, 0, weight_bytes);
+    for (size_t i = 0; i < IFN_VB_WEIGHTS; ++i)
+        memcpy((unsigned char *)p->host_block_weights + offsets[i], sources[i], sizes[i]);
+    for (unsigned i = 0; i < 16; ++i)
+        p->block_frequencies[i] = 1.0f / powf(10000.0f, (float)i / 16.0f);
+    memcpy((unsigned char *)p->host_block_weights + frequency_offset, p->block_frequencies,
+           sizeof p->block_frequencies);
+    p->block_started = true;
+    ifn_device_scope scope = {-1, NULL};
+    status = ifn_vision_patch_enter(p, &scope);
+    int code = 0;
+    if (status == IFN_OK)
+        code =
+            p->backend.memory.allocate(p->backend.memory.context, &p->block_weights, weight_bytes);
+    if (status == IFN_OK && !code)
+        code = p->backend.memory.allocate(p->backend.memory.context, &p->block_arena, arena_bytes);
+    if (status == IFN_OK && !code)
+        code = p->backend.memory.copy(p->backend.memory.context, p->block_weights,
+                                      p->host_block_weights, weight_bytes, 0, p->stream);
+    if (code)
+        status = ifn_vision_patch_error(code);
+    if (scope.device >= 0) {
+        ifn_status sync = ifn_vision_patch_sync(p);
+        if (status == IFN_OK)
+            status = sync;
+    }
+    if (status == IFN_OK) {
+        for (size_t i = 0; i < IFN_VB_WEIGHTS; ++i)
+            p->block.weights[i] = (unsigned char *)p->block_weights + offsets[i];
+        for (size_t i = 0; i < IFN_VB_BUFFERS; ++i)
+            p->block.buffers[i] = (unsigned char *)p->block_arena + buffer_offsets[i];
+        p->block.inverse_frequencies =
+            (float *)((unsigned char *)p->block_weights + frequency_offset);
+        p->block.tile_rows = (int32_t)tile;
+        p->block_ready = true;
+    }
+    return ifn_vision_patch_leave(p, scope, status);
+}
+
+static ifn_status ifn_am_engine_vision_block_ifn_vision_block_step(ifn_vision_patch_owner *p, int stage, int head, int first,
+                                        int count, bool (*cancel)(void *), void *context) {
+    if (cancel && cancel(context))
+        return IFN_CANCELLED;
+    int code = p->backend.block_stage(stage, &p->block, p->blas, p->stream, head, first, count);
+    ifn_status status = code ? ifn_vision_patch_error(code) : IFN_OK;
+    ifn_status sync = ifn_vision_patch_sync(p);
+    return status == IFN_OK ? sync : status;
+}
+
+static ifn_status ifn_am_engine_vision_block_ifn_vision_block_norm(ifn_vision_patch_owner *p, bool second,
+                                        bool (*cancel)(void *), void *context) {
+    if (cancel && cancel(context))
+        return IFN_CANCELLED;
+    ifn_cuda_c_vision_patch io = p->io;
+    io.rows = p->block.rows;
+    io.cols = p->block.cols;
+    io.norm_weight = p->block.weights[second ? IFN_VB_LN2_W : IFN_VB_LN1_W];
+    io.norm_bias = p->block.weights[second ? IFN_VB_LN2_B : IFN_VB_LN1_B];
+    io.embeddings = p->block.buffers[second ? IFN_VB_RESIDUAL : IFN_VB_INPUT];
+    io.normalized = p->block.buffers[second ? IFN_VB_NORM2 : IFN_VB_NORM1];
+    int code = p->backend.stage(3, &io, p->blas, p->stream);
+    ifn_status status = code ? ifn_vision_patch_error(code) : IFN_OK;
+    ifn_status sync = ifn_vision_patch_sync(p);
+    return status == IFN_OK ? sync : status;
+}
+
+static ifn_status ifn_am_engine_vision_block_ifn_vision_block_execute(ifn_vision_patch_owner *p, size_t rows, size_t cols,
+                                           const void *input, size_t bytes, bool device_input,
+                                           bool (*cancel)(void *), void *context) {
+    size_t tokens, positions, needed;
+    if (!p || !input || !rows || !cols || !ifn_size_mul(rows, cols, &tokens) ||
+        tokens > p->max_tokens || !ifn_size_mul(tokens, 4, &positions) ||
+        !ifn_size_add(positions, 1, &positions) || !ifn_size_mul(positions, 1024 * 2, &needed) ||
+        bytes != needed)
+        return IFN_INVALID_ARGUMENT;
+    if (!p->block_ready || p->poisoned)
+        return IFN_GPU_ERROR;
+    p->block_result = false;
+    if (cancel && cancel(context))
+        return IFN_CANCELLED;
+    if (!device_input) {
+        memcpy(p->host_block_stage, input, bytes);
+        const uint16_t *values = p->host_block_stage;
+        for (size_t i = 0; i < bytes / 2; ++i)
+            if ((values[i] & 0x7f80u) == 0x7f80u)
+                return IFN_INVALID_ARGUMENT;
+        input = p->host_block_stage;
+    }
+    p->block.rows = (int32_t)rows;
+    p->block.cols = (int32_t)cols;
+    ifn_device_scope scope = {-1, NULL};
+    ifn_status status = ifn_vision_patch_enter(p, &scope);
+    if (status == IFN_OK) {
+        int code = p->backend.memory.copy(p->backend.memory.context, p->block.buffers[IFN_VB_INPUT],
+                                          input, bytes, device_input ? 2 : 0, p->stream);
+        if (code)
+            status = ifn_vision_patch_error(code);
+    }
+    if (status == IFN_OK)
+        status = ifn_am_engine_vision_block_ifn_vision_block_norm(p, false, cancel, context);
+    for (int stage = IFN_VB_PROJECT_Q; stage <= IFN_VB_ADD_MLP && status == IFN_OK; ++stage) {
+        if (stage == IFN_VB_PROJECT_UP)
+            status = ifn_am_engine_vision_block_ifn_vision_block_norm(p, true, cancel, context);
+        if (status != IFN_OK)
+            break;
+        if (stage == IFN_VB_ATTEND) {
+            for (int head = 0; head < 16 && status == IFN_OK; ++head)
+                for (size_t first = 0; first < positions && status == IFN_OK;
+                     first += (size_t)p->block.tile_rows) {
+                    size_t count = positions - first;
+                    if (count > (size_t)p->block.tile_rows)
+                        count = (size_t)p->block.tile_rows;
+                    status = ifn_am_engine_vision_block_ifn_vision_block_step(p, stage, head, (int)first, (int)count, cancel,
+                                                   context);
+                }
+        } else
+            status = ifn_am_engine_vision_block_ifn_vision_block_step(p, stage, 0, 0, 0, cancel, context);
+    }
+    if (scope.device >= 0) {
+        ifn_status sync = ifn_vision_patch_sync(p);
+        if (status == IFN_OK || status == IFN_CANCELLED)
+            status = sync == IFN_OK ? status : sync;
+    }
+    if (status == IFN_OK && cancel && cancel(context))
+        status = IFN_CANCELLED;
+    status = ifn_vision_patch_leave(p, scope, status);
+    if (status == IFN_OK) {
+        for (size_t i = 0; i <= IFN_VB_OUTPUT; ++i)
+            p->block_lengths[i] =
+                positions * ((i == IFN_VB_UP || i == IFN_VB_ACTIVATED) ? 4096 : 1024) * 2;
+        p->block_result = true;
+    }
+    return status;
+}
+
+ifn_status ifn_vision_block_run(ifn_vision_patch_owner *p, bool (*cancel)(void *), void *context) {
+    if (!p || !p->result)
+        return IFN_INVALID_ARGUMENT;
+    size_t positions = (size_t)p->io.rows * p->io.cols * 4 + 1;
+    return ifn_am_engine_vision_block_ifn_vision_block_execute(p, (size_t)p->io.rows, (size_t)p->io.cols, p->io.normalized,
+                                    positions * 1024 * 2, true, cancel, context);
+}
+
+ifn_status ifn_vision_block_probe(ifn_vision_patch_owner *p, size_t rows, size_t cols,
+                                  const void *input, size_t bytes, bool (*cancel)(void *),
+                                  void *context) {
+    return ifn_am_engine_vision_block_ifn_vision_block_execute(p, rows, cols, input, bytes, false, cancel, context);
+}
+
+ifn_status ifn_vision_block_read(ifn_vision_patch_owner *p, unsigned buffer, void *out,
+                                 size_t bytes) {
+    if (!p || !out || buffer > IFN_VB_OUTPUT || !p->block_result || p->poisoned ||
+        bytes != p->block_lengths[buffer])
+        return IFN_INVALID_ARGUMENT;
+    ifn_device_scope scope = {-1, NULL};
+    ifn_status status = ifn_vision_patch_enter(p, &scope);
+    if (status == IFN_OK) {
+        int code = p->backend.memory.copy(p->backend.memory.context, p->host_block_stage,
+                                          p->block.buffers[buffer], bytes, 1, p->stream);
+        if (code)
+            status = ifn_vision_patch_error(code);
+        ifn_status sync = ifn_vision_patch_sync(p);
+        if (status == IFN_OK)
+            status = sync;
+    }
+    status = ifn_vision_patch_leave(p, scope, status);
+    if (status == IFN_OK)
+        memcpy(out, p->host_block_stage, bytes);
+    return status;
+}
+
+ifn_status ifn_vision_block_frequencies(ifn_vision_patch_owner *p, float out[16]) {
+    if (!p || !out || !p->block_ready || p->poisoned)
+        return IFN_INVALID_ARGUMENT;
+    memcpy(out, p->block_frequencies, sizeof p->block_frequencies);
+    return IFN_OK;
+}
+
+
 /* Module: src/engine/engine_vision_patch.c */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 
@@ -6313,44 +6704,32 @@ ifn_status ifn_stream_destroy(ifn_stream **out) {
 #include <math.h>
 #include <string.h>
 
-struct ifn_vision_patch_owner {
-    ifn_options allocator;
-    ifn_vision_patch_backend backend;
-    int device;
-    size_t max_tokens, arena_bytes, offsets[5], lengths[4];
-    void *arena, *weights, *stream, *blas;
-    void *host_weights;
-    float *host_pixels;
-    ifn_cuda_c_vision_patch io;
-    bool started, ready, poisoned, result;
-};
-
-static ifn_status ifn_am_engine_vision_patch_ifn_vision_patch_error(int code) {
+ifn_status ifn_vision_patch_error(int code) {
     return ifn_native_error(code == 2 || code == 10003 ? IFN_OUT_OF_MEMORY : IFN_GPU_ERROR, code,
                             "vision patch backend operation failed");
 }
 
-static ifn_status ifn_am_engine_vision_patch_ifn_vision_patch_leave(ifn_vision_patch_owner *p, ifn_device_scope scope,
-                                         ifn_status status) {
+ifn_status ifn_vision_patch_leave(ifn_vision_patch_owner *p, ifn_device_scope scope,
+                                  ifn_status status) {
     int code = scope.device >= 0 ? p->backend.memory.leave(p->backend.memory.context, &scope) : 0;
     if (code) {
         p->poisoned = true;
         if (status == IFN_OK || status == IFN_CANCELLED)
-            status = ifn_am_engine_vision_patch_ifn_vision_patch_error(code);
+            status = ifn_vision_patch_error(code);
     }
     if (status != IFN_OK && status != IFN_CANCELLED)
         p->poisoned = true;
     return status;
 }
 
-static ifn_status ifn_am_engine_vision_patch_ifn_vision_patch_enter(ifn_vision_patch_owner *p, ifn_device_scope *scope) {
+ifn_status ifn_vision_patch_enter(ifn_vision_patch_owner *p, ifn_device_scope *scope) {
     int code = p->backend.memory.enter(p->backend.memory.context, p->device, scope);
-    return code ? ifn_am_engine_vision_patch_ifn_vision_patch_error(code) : IFN_OK;
+    return code ? ifn_vision_patch_error(code) : IFN_OK;
 }
 
-static ifn_status ifn_am_engine_vision_patch_ifn_vision_patch_sync(ifn_vision_patch_owner *p) {
+ifn_status ifn_vision_patch_sync(ifn_vision_patch_owner *p) {
     int code = p->backend.memory.sync(p->backend.memory.context, p->stream);
-    return code ? ifn_am_engine_vision_patch_ifn_vision_patch_error(code) : IFN_OK;
+    return code ? ifn_vision_patch_error(code) : IFN_OK;
 }
 
 ifn_status ifn_vision_patch_create(size_t tokens, int device, const ifn_options *options,
@@ -6434,7 +6813,7 @@ ifn_status ifn_vision_patch_prepare(ifn_vision_patch_owner *p, const ifn_safeten
         memcpy((unsigned char *)p->host_weights + offsets[i], sources[i], sizes[i]);
     p->started = true;
     ifn_device_scope scope = {-1, NULL};
-    status = ifn_am_engine_vision_patch_ifn_vision_patch_enter(p, &scope);
+    status = ifn_vision_patch_enter(p, &scope);
     int code = 0;
     if (status == IFN_OK)
         code = p->backend.memory.stream_create(p->backend.memory.context, &p->stream);
@@ -6449,10 +6828,10 @@ ifn_status ifn_vision_patch_prepare(ifn_vision_patch_owner *p, const ifn_safeten
             p->backend.memory.context, (unsigned char *)p->weights + offsets[i],
             (unsigned char *)p->host_weights + offsets[i], sizes[i], 0, p->stream);
     if (code)
-        status = ifn_am_engine_vision_patch_ifn_vision_patch_error(code);
+        status = ifn_vision_patch_error(code);
     /* Copies may be asynchronous even when the backend returned an error. */
     if (p->stream) {
-        ifn_status sync = ifn_am_engine_vision_patch_ifn_vision_patch_sync(p);
+        ifn_status sync = ifn_vision_patch_sync(p);
         if (status == IFN_OK)
             status = sync;
     }
@@ -6473,7 +6852,7 @@ ifn_status ifn_vision_patch_prepare(ifn_vision_patch_owner *p, const ifn_safeten
         p->io.normalized = (unsigned char *)p->arena + p->offsets[4];
         p->ready = true;
     }
-    return ifn_am_engine_vision_patch_ifn_vision_patch_leave(p, scope, status);
+    return ifn_vision_patch_leave(p, scope, status);
 }
 
 ifn_status ifn_vision_patch_run(ifn_vision_patch_owner *p, size_t rows, size_t cols,
@@ -6496,12 +6875,12 @@ ifn_status ifn_vision_patch_run(ifn_vision_patch_owner *p, size_t rows, size_t c
     p->io.rows = (int32_t)rows;
     p->io.cols = (int32_t)cols;
     ifn_device_scope scope = {-1, NULL};
-    ifn_status status = ifn_am_engine_vision_patch_ifn_vision_patch_enter(p, &scope);
+    ifn_status status = ifn_vision_patch_enter(p, &scope);
     if (status == IFN_OK) {
         int code = p->backend.memory.copy(p->backend.memory.context, (void *)p->io.pixels,
                                           p->host_pixels, bytes, 0, p->stream);
         if (code)
-            status = ifn_am_engine_vision_patch_ifn_vision_patch_error(code);
+            status = ifn_vision_patch_error(code);
     }
     for (int32_t stage = 0; stage < 4 && status == IFN_OK; ++stage) {
         if (cancel && cancel(context)) {
@@ -6510,20 +6889,20 @@ ifn_status ifn_vision_patch_run(ifn_vision_patch_owner *p, size_t rows, size_t c
         }
         int code = p->backend.stage(stage, &p->io, p->blas, p->stream);
         if (code)
-            status = ifn_am_engine_vision_patch_ifn_vision_patch_error(code);
-        ifn_status sync = ifn_am_engine_vision_patch_ifn_vision_patch_sync(p);
+            status = ifn_vision_patch_error(code);
+        ifn_status sync = ifn_vision_patch_sync(p);
         if (status == IFN_OK)
             status = sync;
     }
     /* Drain failed copies and cancellation before exposing caller-owned input. */
     if (scope.device >= 0) {
-        ifn_status sync = ifn_am_engine_vision_patch_ifn_vision_patch_sync(p);
+        ifn_status sync = ifn_vision_patch_sync(p);
         if (status == IFN_OK || status == IFN_CANCELLED)
             status = sync == IFN_OK ? status : sync;
     }
     if (status == IFN_OK && cancel && cancel(context))
         status = IFN_CANCELLED;
-    status = ifn_am_engine_vision_patch_ifn_vision_patch_leave(p, scope, status);
+    status = ifn_vision_patch_leave(p, scope, status);
     if (status == IFN_OK) {
         p->lengths[0] = tokens * 4800 * 2;
         p->lengths[1] = tokens * 4 * 1024 * 2;
@@ -6539,17 +6918,17 @@ ifn_status ifn_vision_patch_read(ifn_vision_patch_owner *p, unsigned buffer, voi
         return IFN_INVALID_ARGUMENT;
     const void *sources[] = {p->io.packed, p->io.projected, p->io.embeddings, p->io.normalized};
     ifn_device_scope scope = {-1, NULL};
-    ifn_status status = ifn_am_engine_vision_patch_ifn_vision_patch_enter(p, &scope);
+    ifn_status status = ifn_vision_patch_enter(p, &scope);
     if (status == IFN_OK) {
         int code = p->backend.memory.copy(p->backend.memory.context, p->host_pixels,
                                           sources[buffer], bytes, 1, p->stream);
         if (code)
-            status = ifn_am_engine_vision_patch_ifn_vision_patch_error(code);
-        ifn_status sync = ifn_am_engine_vision_patch_ifn_vision_patch_sync(p);
+            status = ifn_vision_patch_error(code);
+        ifn_status sync = ifn_vision_patch_sync(p);
         if (status == IFN_OK)
             status = sync;
     }
-    status = ifn_am_engine_vision_patch_ifn_vision_patch_leave(p, scope, status);
+    status = ifn_vision_patch_leave(p, scope, status);
     if (status == IFN_OK)
         memcpy(out, p->host_pixels, bytes);
     return status;
@@ -6560,39 +6939,44 @@ ifn_status ifn_vision_patch_destroy(ifn_vision_patch_owner **owner) {
         return IFN_OK;
     ifn_vision_patch_owner *p = *owner;
     ifn_device_scope scope = {-1, NULL};
-    ifn_status status = ifn_am_engine_vision_patch_ifn_vision_patch_enter(p, &scope);
+    ifn_status status = ifn_vision_patch_enter(p, &scope);
     if (status == IFN_OK && p->stream)
-        status = ifn_am_engine_vision_patch_ifn_vision_patch_sync(p);
+        status = ifn_vision_patch_sync(p);
     if (status == IFN_OK) {
-        void **allocations[] = {&p->arena, &p->weights};
-        for (size_t i = 0; i < 2; ++i)
+        void **allocations[] = {&p->arena, &p->weights, &p->block_arena, &p->block_weights};
+        for (size_t i = 0; i < sizeof allocations / sizeof allocations[0]; ++i)
             if (*allocations[i]) {
                 int code = p->backend.memory.release(p->backend.memory.context, *allocations[i]);
                 if (!code)
                     *allocations[i] = NULL;
                 else if (status == IFN_OK)
-                    status = ifn_am_engine_vision_patch_ifn_vision_patch_error(code);
+                    status = ifn_vision_patch_error(code);
             }
         if (p->blas) {
             int code = p->backend.blas_destroy(p->blas);
             if (!code)
                 p->blas = NULL;
             else if (status == IFN_OK)
-                status = ifn_am_engine_vision_patch_ifn_vision_patch_error(code);
+                status = ifn_vision_patch_error(code);
         }
         if (!p->blas && p->stream) {
             int code = p->backend.memory.stream_destroy(p->backend.memory.context, p->stream);
             if (!code)
                 p->stream = NULL;
             else if (status == IFN_OK)
-                status = ifn_am_engine_vision_patch_ifn_vision_patch_error(code);
+                status = ifn_vision_patch_error(code);
         }
     }
-    status = ifn_am_engine_vision_patch_ifn_vision_patch_leave(p, scope, status);
-    if (status == IFN_OK && !p->arena && !p->weights && !p->stream && !p->blas) {
+    status = ifn_vision_patch_leave(p, scope, status);
+    if (status == IFN_OK && !p->arena && !p->weights && !p->block_arena && !p->block_weights &&
+        !p->stream && !p->blas) {
         ifn_options a = p->allocator;
         if (p->host_weights)
             a.release(a.context, p->host_weights);
+        if (p->host_block_weights)
+            a.release(a.context, p->host_block_weights);
+        if (p->host_block_stage)
+            a.release(a.context, p->host_block_stage);
         a.release(a.context, p->host_pixels);
         a.release(a.context, p);
         *owner = NULL;
@@ -6611,6 +6995,7 @@ ifn_vision_patch_backend ifn_vision_patch_cuda_backend(void) {
     backend.blas_create = ifn_blas_create;
     backend.blas_destroy = ifn_blas_destroy;
     backend.stage = ifn_vision_patch_stage;
+    backend.block_stage = ifn_vision_block_stage;
     return backend;
 }
 

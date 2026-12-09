@@ -1,28 +1,16 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#include "engine_vision_patch.h"
+#include "engine_vision_internal.h"
 #include <limits.h>
 #include <math.h>
 #include <string.h>
 
-struct ifn_vision_patch_owner {
-    ifn_options allocator;
-    ifn_vision_patch_backend backend;
-    int device;
-    size_t max_tokens, arena_bytes, offsets[5], lengths[4];
-    void *arena, *weights, *stream, *blas;
-    void *host_weights;
-    float *host_pixels;
-    ifn_cuda_c_vision_patch io;
-    bool started, ready, poisoned, result;
-};
-
-static ifn_status ifn_vision_patch_error(int code) {
+ifn_status ifn_vision_patch_error(int code) {
     return ifn_native_error(code == 2 || code == 10003 ? IFN_OUT_OF_MEMORY : IFN_GPU_ERROR, code,
                             "vision patch backend operation failed");
 }
 
-static ifn_status ifn_vision_patch_leave(ifn_vision_patch_owner *p, ifn_device_scope scope,
-                                         ifn_status status) {
+ifn_status ifn_vision_patch_leave(ifn_vision_patch_owner *p, ifn_device_scope scope,
+                                  ifn_status status) {
     int code = scope.device >= 0 ? p->backend.memory.leave(p->backend.memory.context, &scope) : 0;
     if (code) {
         p->poisoned = true;
@@ -34,12 +22,12 @@ static ifn_status ifn_vision_patch_leave(ifn_vision_patch_owner *p, ifn_device_s
     return status;
 }
 
-static ifn_status ifn_vision_patch_enter(ifn_vision_patch_owner *p, ifn_device_scope *scope) {
+ifn_status ifn_vision_patch_enter(ifn_vision_patch_owner *p, ifn_device_scope *scope) {
     int code = p->backend.memory.enter(p->backend.memory.context, p->device, scope);
     return code ? ifn_vision_patch_error(code) : IFN_OK;
 }
 
-static ifn_status ifn_vision_patch_sync(ifn_vision_patch_owner *p) {
+ifn_status ifn_vision_patch_sync(ifn_vision_patch_owner *p) {
     int code = p->backend.memory.sync(p->backend.memory.context, p->stream);
     return code ? ifn_vision_patch_error(code) : IFN_OK;
 }
@@ -255,8 +243,8 @@ ifn_status ifn_vision_patch_destroy(ifn_vision_patch_owner **owner) {
     if (status == IFN_OK && p->stream)
         status = ifn_vision_patch_sync(p);
     if (status == IFN_OK) {
-        void **allocations[] = {&p->arena, &p->weights};
-        for (size_t i = 0; i < 2; ++i)
+        void **allocations[] = {&p->arena, &p->weights, &p->block_arena, &p->block_weights};
+        for (size_t i = 0; i < sizeof allocations / sizeof allocations[0]; ++i)
             if (*allocations[i]) {
                 int code = p->backend.memory.release(p->backend.memory.context, *allocations[i]);
                 if (!code)
@@ -280,10 +268,15 @@ ifn_status ifn_vision_patch_destroy(ifn_vision_patch_owner **owner) {
         }
     }
     status = ifn_vision_patch_leave(p, scope, status);
-    if (status == IFN_OK && !p->arena && !p->weights && !p->stream && !p->blas) {
+    if (status == IFN_OK && !p->arena && !p->weights && !p->block_arena && !p->block_weights &&
+        !p->stream && !p->blas) {
         ifn_options a = p->allocator;
         if (p->host_weights)
             a.release(a.context, p->host_weights);
+        if (p->host_block_weights)
+            a.release(a.context, p->host_block_weights);
+        if (p->host_block_stage)
+            a.release(a.context, p->host_block_stage);
         a.release(a.context, p->host_pixels);
         a.release(a.context, p);
         *owner = NULL;

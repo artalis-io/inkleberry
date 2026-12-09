@@ -4,6 +4,7 @@
 #include "weights_internal.h"
 #include "vision_model.h"
 #include "cuda_abi.h"
+#include "vision_block_layout.h"
 
 /* Private first-stage owner, not a second inference session or public API.
  * Calls require exclusive access. Cancellation is a nonblocking borrowed poll.
@@ -16,6 +17,9 @@ typedef struct {
     int (*blas_create)(void **, void *);
     int (*blas_destroy)(void *);
     int32_t (*stage)(int32_t, const ifn_cuda_c_vision_patch *, void *, void *);
+    /* Optional single-block probe; absent backends retain patch-only support. */
+    int32_t (*block_stage)(int32_t, const ifn_cuda_c_vision_block *, void *, void *, int32_t,
+                           int32_t, int32_t);
 } ifn_vision_patch_backend;
 
 enum { IFN_VISION_PACKED, IFN_VISION_PROJECTED, IFN_VISION_EMBEDDINGS, IFN_VISION_NORMALIZED };
@@ -36,4 +40,15 @@ ifn_status ifn_vision_patch_read(ifn_vision_patch_owner *, unsigned buffer, void
  * handle and failed resources for explicit retry. No device reset. */
 ifn_status ifn_vision_patch_destroy(ifn_vision_patch_owner **);
 ifn_vision_patch_backend ifn_vision_patch_cuda_backend(void);
+/* Optional layer-zero preparation shares this owner's stream/BLAS and retirement.
+ * First block only, fixed pinned Mini geometry (theta=10000, exact GELU). */
+ifn_status ifn_vision_block_prepare(ifn_vision_patch_owner *, const ifn_safetensors *,
+                                    size_t query_rows);
+/* Native path consumes the last successful patch normalization directly on GPU. */
+ifn_status ifn_vision_block_run(ifn_vision_patch_owner *, bool (*cancel)(void *), void *);
+/* Diagnostic host input, copied into owned staging before CUDA can borrow it. */
+ifn_status ifn_vision_block_probe(ifn_vision_patch_owner *, size_t rows, size_t cols, const void *,
+                                  size_t bytes, bool (*cancel)(void *), void *);
+ifn_status ifn_vision_block_read(ifn_vision_patch_owner *, unsigned buffer, void *, size_t bytes);
+ifn_status ifn_vision_block_frequencies(ifn_vision_patch_owner *, float out[16]);
 #endif

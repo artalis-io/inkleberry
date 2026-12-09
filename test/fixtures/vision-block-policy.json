@@ -1,0 +1,13 @@
+{
+  "format_version": 1,
+  "scope": "private first vision block only; no full encoder/serving qualification",
+  "relative_rmse_max": 0.003,
+  "cosine_min": 0.99999,
+  "rope_gelu_ulps": 2,
+  "rope_gelu_absolute_floor": 0.00001,
+  "norm": "existing independent FP32 reduction enclosure",
+  "linear": "FP64 original-weight dot+bias, gamma_(2K+2) FP32 arithmetic and final BF16 rounding",
+  "residual": "exact BF16 multiplication then BF16 addition",
+  "attention": "paired eager reference plus independent FP64 calculation preserving score/probability BF16 boundaries",
+  "policy": "Frozen before native execution; investigate failures, never automatically loosen."
+}

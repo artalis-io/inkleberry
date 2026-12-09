@@ -1,0 +1,67 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_VISION_BLOCK_LAYOUT_H
+#define IFN_VISION_BLOCK_LAYOUT_H
+/* Private fixed Mini geometry/roles shared by C orchestration and CUDA. */
+#define IFN_VISION_BLOCK_WIDTH 1024
+#define IFN_VISION_BLOCK_HEADS 16
+#define IFN_VISION_BLOCK_HEAD_DIM 64
+#define IFN_VISION_BLOCK_MLP 4096
+
+enum {
+    IFN_VB_LN1_W,
+    IFN_VB_LN1_B,
+    IFN_VB_LN2_W,
+    IFN_VB_LN2_B,
+    IFN_VB_SCALE1,
+    IFN_VB_SCALE2,
+    IFN_VB_Q_W,
+    IFN_VB_Q_B,
+    IFN_VB_K_W,
+    IFN_VB_K_B,
+    IFN_VB_V_W,
+    IFN_VB_V_B,
+    IFN_VB_O_W,
+    IFN_VB_O_B,
+    IFN_VB_UP_W,
+    IFN_VB_UP_B,
+    IFN_VB_DOWN_W,
+    IFN_VB_DOWN_B,
+    IFN_VB_WEIGHTS
+};
+
+enum {
+    IFN_VB_INPUT,
+    IFN_VB_NORM1,
+    IFN_VB_Q,
+    IFN_VB_K,
+    IFN_VB_V,
+    IFN_VB_Q_ROTATED,
+    IFN_VB_K_ROTATED,
+    IFN_VB_CONTEXT,
+    IFN_VB_PROJECTED,
+    IFN_VB_RESIDUAL,
+    IFN_VB_NORM2,
+    IFN_VB_UP,
+    IFN_VB_ACTIVATED,
+    IFN_VB_DOWN,
+    IFN_VB_OUTPUT,
+    IFN_VB_WORK_F32,
+    IFN_VB_SCORES,
+    IFN_VB_PROBABILITIES,
+    IFN_VB_BUFFERS
+};
+
+enum {
+    IFN_VB_PROJECT_Q,
+    IFN_VB_PROJECT_K,
+    IFN_VB_PROJECT_V,
+    IFN_VB_ROTATE,
+    IFN_VB_ATTEND,
+    IFN_VB_PROJECT_OUT,
+    IFN_VB_ADD_ATTENTION,
+    IFN_VB_PROJECT_UP,
+    IFN_VB_GELU,
+    IFN_VB_PROJECT_DOWN,
+    IFN_VB_ADD_MLP
+};
+#endif

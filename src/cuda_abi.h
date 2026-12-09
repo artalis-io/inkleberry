@@ -93,6 +93,14 @@ typedef struct ifn_cuda_c_vision_patch {
     int32_t rows;
     int32_t cols;
 } ifn_cuda_c_vision_patch;
+typedef struct ifn_cuda_c_vision_block {
+    const void * weights[18];
+    void * buffers[18];
+    const float * inverse_frequencies;
+    int32_t rows;
+    int32_t cols;
+    int32_t tile_rows;
+} ifn_cuda_c_vision_block;
 #endif
 #ifdef __cplusplus
 extern "C" {
@@ -174,6 +182,7 @@ void ifn_launch_prefill_route_and_sort(const float * router_logits, const float 
 void ifn_launch_prefill_moe_gate_up_h(const ifn_cuda_c_expert_bank * w13, const void * x_h, const int32_t * expert_offsets, const int32_t * sorted_tok, const int32_t * sorted_slot, void * out_act_h, int32_t batch_size, void * stream);
 void ifn_launch_prefill_moe_down_h(const ifn_cuda_c_expert_bank * w2, const void * act_h, const int32_t * expert_offsets, const int32_t * sorted_tok, const int32_t * sorted_slot, const float * sorted_w, float * out_slots, int32_t batch_size, void * stream);
 int32_t ifn_vision_patch_stage(int32_t stage, const ifn_cuda_c_vision_patch * io, void * blas, void * stream);
+int32_t ifn_vision_block_stage(int32_t stage, const ifn_cuda_c_vision_block * io, void * blas, void * stream, int32_t head, int32_t first, int32_t count);
 #ifdef __cplusplus
 }
 #endif
