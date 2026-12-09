@@ -4,6 +4,8 @@ SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
 """
 import argparse
 import hashlib
+import importlib.metadata
+import platform
 import json
 import os
 from pathlib import Path
@@ -34,8 +36,11 @@ def main():
     p.add_argument('--checkpoint', type=Path, required=True)
     p.add_argument('--v0', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
+    p.add_argument('--composition-data', action='store_true', help='export independent positional/norm operands for composed checks')
     p.add_argument('--native-operands', type=Path, help='diagnostic same-input operator replay; never an end-to-end reference')
     a = p.parse_args()
+    if a.composition_data and a.native_operands:
+        p.error('composition operands require the original, unmodified reference inputs')
     if a.output.exists():
         p.error('preserve existing reference; output must be new')
     if sys.byteorder != 'little':
@@ -83,8 +88,19 @@ def main():
     embeddings.load_state_dict({k.removeprefix('embeddings.'): v for k, v in weights.items() if k.startswith('embeddings.')}, strict=True, assign=True)
     norm.load_state_dict({k.removeprefix('pre_layernorm.'): v for k, v in weights.items() if k.startswith('pre_layernorm.')}, strict=True, assign=True)
     embeddings.eval(); norm.eval()
+    environment = dict(python=platform.python_version(), packages={name: importlib.metadata.version(name) for name in ['torch','numpy','safetensors']})
+    if a.composition_data:
+        frozen = json.loads((ROOT/'test/fixtures/vision-v0.json').read_text())['environment']
+        if environment['python'] != frozen['python'] or any(value != frozen['packages'][name] for name,value in environment['packages'].items()):
+            raise ValueError('composition oracle requires the frozen V0 Python/package versions')
     a.output.mkdir()
-    receipt = dict(format_version=1, weight_sha256=hashes, dtype='BF16', device='CPU', threads=8, files={}, cases=8, mode='matched-operator-inputs' if a.native_operands else 'end-to-end', operand_sha256={})
+    receipt = dict(format_version=1, weight_sha256=hashes, dtype='BF16', device='CPU', threads=8, files={}, cases=8, mode='matched-operator-inputs' if a.native_operands else 'end-to-end', operand_sha256={}, environment=environment)
+    if a.composition_data:
+        receipt['composition'] = dict(format_version=1, identity='inkling2-vision-patch-compositional-v1')
+        for role, name in [('pre_layernorm.weight', 'norm-weight.bf16'), ('pre_layernorm.bias', 'norm-bias.bf16')]:
+            path = a.output / name
+            path.write_bytes(weights[role].contiguous().view(torch.uint16).numpy().astype('<u2').tobytes())
+            receipt['files'][name] = digest(path)
     with torch.inference_mode():
         for width, height, channels in CASES:
             rows, cols = (height + 39) // 40, (width + 39) // 40
@@ -106,6 +122,15 @@ def main():
             grid = torch.tensor([[1, rows * 2, cols * 2]], dtype=torch.long)
             index = torch.arange(rows * cols * 4) + 1
             tag = f'{width}x{height}-c{channels}'
+            if a.composition_data:
+                from transformers.vision_utils import get_vision_interpolation_indices_and_weights
+                indices, coefficients = get_vision_interpolation_indices_and_weights(
+                    grid, num_grid_per_side=config.posemb_grid_size, mode='bilinear',
+                    align_corners=False, spatial_merge_size=config.spatial_merge_size)
+                positions = (embeddings.position_embedding(indices) * coefficients[:, :, None]).sum(1).to(torch.bfloat16)
+                path = a.output / f'{tag}.positions.bf16'
+                path.write_bytes(positions.contiguous().view(torch.uint16).numpy().astype('<u2').tobytes())
+                receipt['files'][path.name] = digest(path)
             if a.native_operands:
                 import numpy as np
                 def operand(stage, shape):

@@ -128,3 +128,8 @@ The cold startup completed at 18:55:52 UTC: HTTP 200 readiness, original
 restarts were verified. Gateway/service configuration was unchanged. The overall
 qualification command's exit 1 denotes the failed numerical comparison, not a
 failed native probe or failed restoration.
+
+A subsequent [candidate composition contract](vision-composed-contract.md)
+checks the same unchanged captures with derived FP32 bounds and exact addition
+boundaries. It preserves this report's failed pointwise verdict and requires
+review before adoption; no encoder or serving capability is enabled.
