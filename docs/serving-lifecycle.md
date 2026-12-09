@@ -53,9 +53,18 @@ observed the stop and cancelled generation before native cancellation returned
 errors survive native handle destruction.
 
 Queue and total deadlines are absolute; dispatch never refreshes them. The worker
-also checks the total deadline before and after request creation. While cancellation
-holds the active slot, admission is not ready. Successful cooperative cleanup
-restores availability; a queued cancellation never enters the provider.
+also checks the total deadline before and after request creation. A queued
+cancellation never enters the provider.
+
+Readiness is bound, healthy and not draining; `submit` and `dispatch` share the
+gate. A stopping active job does not make the core unready, with or without a
+cohort policy: while a cancelled run unwinds, new work is admitted (subject to
+the queued, retained and per-principal limits) and waits in the queue, and
+`dispatch` answers `BUSY` until the slot is free. If the unwinding leaves the
+session unusable (a failed native cancel, or a run that ends in anything but a
+cooperative cancellation), healthy is cleared before the slot is released, so
+queued work fails closed at the next tick without entering the provider
+(formal/admission).
 
 | Outcome | Disposition |
 | --- | --- |

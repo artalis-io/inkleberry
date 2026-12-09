@@ -73,6 +73,7 @@ static bool ifn_http_test_raw;
 static int32_t ifn_http_test_tokens[32768];
 static size_t ifn_http_test_raw_count;
 static unsigned ifn_http_test_delay;
+static unsigned ifn_http_test_unwind; /* 1 slow cancellation, 2 that also poisons */
 static bool ifn_http_test_paced, ifn_http_test_length;
 static const char *ifn_http_test_probe;
 static atomic_uint ifn_http_test_cancelled;
@@ -237,6 +238,17 @@ static ifn_status ifn_http_test_create_request(ifn_infer_session *session,
     if (!getenv("IFN_HTTP_TEST_PREFIX_CACHE"))
         assert(!config->cache_scope.bytes && !config->cache_scope.data);
     ifn_http_test_delay = 0;
+    /* Run until cancelled, then take 300 ms to unwind (the rest of a step);
+     * unwind-fail then reports a poisoned session. */
+    ifn_http_test_unwind =
+        input->messages.count && m[0].content.bytes == 6 && !memcmp(m[0].content.data, "unwind", 6)
+            ? 1
+        : input->messages.count && m[0].content.bytes == 11 &&
+                !memcmp(m[0].content.data, "unwind-fail", 11)
+            ? 2
+            : 0;
+    if (ifn_http_test_unwind)
+        ifn_http_test_delay = 3000;
     if (input->messages.count && m[0].content.bytes > 6 &&
         !memcmp(m[0].content.data, "delay:", 6)) {
         char text[32] = {0};
@@ -292,8 +304,16 @@ static ifn_status ifn_http_test_generate(ifn_infer_request *request, ifn_infer_e
         struct timespec pause_time = {0, 1000000};
         nanosleep(&pause_time, NULL);
     }
+    bool unwound = ifn_http_test_unwind && atomic_load(&request->cancelled);
+    if (unwound) {
+        struct timespec pause_time = {0, 300000000};
+        nanosleep(&pause_time, NULL);
+    }
+    if (unwound && ifn_http_test_unwind == 2)
+        ifn_serving_test_current->error_flags = IFN_INFER_ERR_SESSION_POISONED;
     ifn_http_test_emitter emitter = {emit, context};
     ifn_status status = ifn_serving_test_run(request, ifn_http_test_paced_emit, &emitter, error);
+    ifn_serving_test_current->error_flags = 0;
     if (status == IFN_OK && ifn_http_test_length)
         request->result.finish_reason = IFN_FINISH_OUTPUT_LIMIT_V1;
     if (getenv("IFN_HTTP_TEST_PREFIX_CACHE")) {

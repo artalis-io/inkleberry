@@ -118,7 +118,8 @@ def proofs(args):
         triggers = {'MC_Buggy_Admission':['Shutdown','Admitted'],
                     'MC_Buggy_Expiry':['Clock','Scanned','Claimed'],
                     'MC_Buggy_Count':['Admitted','QueuedCancelled'],
-                    'MC_Buggy_Stale':['Retired','Admitted','StaleCancel']}
+                    'MC_Buggy_Stale':['Retired','Admitted','StaleCancel'],
+                    'MC_Witness_StoppingAdmit':['Admitted','Claimed','ActiveCancelled','Admitted']}
         if name in triggers:
             cursor = 0
             for trigger in triggers[name]:
