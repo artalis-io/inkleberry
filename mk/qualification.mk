@@ -848,3 +848,12 @@ vision-handoff-host-check: $(BUILD_DIR)/vision-handoff-host$(EXE)
 	$(BUILD_DIR)/vision-handoff-host$(EXE)
 	$(PYTHON) test/vision_handoff_reference.py
 check: $(BUILD_DIR)/vision-handoff.o vision-handoff-host-check
+
+# Vision V1 model contract; CPU metadata only, never enables image inference.
+$(BUILD_DIR)/vision-model$(EXE): test/vision_model.c $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$< $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+.PHONY: vision-model-check
+vision-model-check: $(BUILD_DIR)/vision-model$(EXE)
+	$(BUILD_DIR)/vision-model$(EXE)
+	$(PYTHON) test/vision_model.py $(BUILD_DIR)/vision-model$(EXE)
+check: vision-model-check

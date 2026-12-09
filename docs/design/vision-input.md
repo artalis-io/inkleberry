@@ -1,6 +1,6 @@
 # Inkling-2-Mini vision input
 
-**Status: design for review, 9 December 2026. No implementation or deployment.**
+**Status: phased implementation, 9 December 2026. V0 and reference-feature controls are implemented; native encoder and image serving remain unavailable.**
 Baseline: v0.3.0, `3b841673223031cf87d4d28eac80ffec461fa5ee`.
 The proposed first product increment is opt-in, single-image, singleton AR
 image-to-text inference. It is not image generation. Text-only defaults, kernels,
@@ -482,3 +482,9 @@ forward implementation alongside production after promotion.
 
 Implementation begins only after this design review. The first proposed change
 is V0, not CUDA fusion or production rollout.
+
+## Implementation progress
+
+- [V0 preprocessing evidence](../validation/vision-v0-2026-12-09.md).
+- [Reference-feature decoder controls](../validation/vision-decoder-controls-2026-12-09.md), including remaining numerical limits.
+- [V1 model contract](../vision-model.md): strict roles and bounded scratch planning only; no native encoder execution or public enablement.
