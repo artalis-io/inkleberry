@@ -53,6 +53,7 @@ ifn_status ifn_weights_get_plan(ifn_gpu_weights *, ifn_weight_plan *);
 ifn_status ifn_weights_get_span(ifn_gpu_weights *, size_t, ifn_weight_span *);
 ifn_status ifn_weights_get_view(ifn_gpu_weights *, size_t, ifn_weight_view *);
 void ifn_weights_recipe(ifn_gpu_weights *);
+const ifn_weight_backend *ifn_gpu_cuda_backend(void);
 void ifn_weight_fail(ifn_gpu_weights *, ifn_status, const char *);
 void ifn_weight_backend_check(ifn_gpu_weights *, int, const char *);
 ifn_status ifn_inkling_lookup(const ifn_inkling_checkpoint *, uint32_t, const char *, const void **,

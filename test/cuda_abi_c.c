@@ -76,6 +76,21 @@ const size_t *ifn_test_c_layout(size_t *count) {
         offsetof(ifn_cuda_c_dspark_weights, fold_w),
         offsetof(ifn_cuda_c_dspark_weights, fold_b),
         offsetof(ifn_cuda_c_dspark_weights, layers),
+        sizeof(ifn_cuda_c_vision_patch),
+        _Alignof(ifn_cuda_c_vision_patch),
+        offsetof(ifn_cuda_c_vision_patch, patch_weight),
+        offsetof(ifn_cuda_c_vision_patch, position_weight),
+        offsetof(ifn_cuda_c_vision_patch, class_weight),
+        offsetof(ifn_cuda_c_vision_patch, class_position_weight),
+        offsetof(ifn_cuda_c_vision_patch, norm_weight),
+        offsetof(ifn_cuda_c_vision_patch, norm_bias),
+        offsetof(ifn_cuda_c_vision_patch, pixels),
+        offsetof(ifn_cuda_c_vision_patch, packed),
+        offsetof(ifn_cuda_c_vision_patch, projected),
+        offsetof(ifn_cuda_c_vision_patch, embeddings),
+        offsetof(ifn_cuda_c_vision_patch, normalized),
+        offsetof(ifn_cuda_c_vision_patch, rows),
+        offsetof(ifn_cuda_c_vision_patch, cols),
     };
     *count = sizeof values / sizeof values[0];
     return values;

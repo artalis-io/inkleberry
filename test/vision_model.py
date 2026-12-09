@@ -37,6 +37,8 @@ def run(path, h, invalid=False):
 with tempfile.TemporaryDirectory(prefix='ifn-vision-schema-') as folder:
     path = Path(folder) / 'weights'
     run(path, header)
+    if len(sys.argv) > 2:
+        subprocess.run([sys.argv[2], str(path)], check=True, timeout=60)
     run(path, dict(reversed(list(header.items()))))
     mixed = deepcopy(header)
     mixed['model.llm.unrelated'] = dict(dtype='U8', shape=[0], data_offsets=[0, 0])

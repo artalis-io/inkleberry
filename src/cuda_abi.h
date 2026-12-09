@@ -78,6 +78,21 @@ typedef struct ifn_cuda_c_dspark_weights {
     float * fold_b;
     ifn_cuda_c_dspark_layer_weights layers[3];
 } ifn_cuda_c_dspark_weights;
+typedef struct ifn_cuda_c_vision_patch {
+    const void * patch_weight;
+    const void * position_weight;
+    const void * class_weight;
+    const void * class_position_weight;
+    const void * norm_weight;
+    const void * norm_bias;
+    const float * pixels;
+    void * packed;
+    void * projected;
+    void * embeddings;
+    void * normalized;
+    int32_t rows;
+    int32_t cols;
+} ifn_cuda_c_vision_patch;
 #endif
 #ifdef __cplusplus
 extern "C" {
@@ -158,6 +173,7 @@ void ifn_launch_prefill_controller_one(const float * x, const float * saved, con
 void ifn_launch_prefill_route_and_sort(const float * router_logits, const float * router_bias, int32_t * route_ids, float * route_w, int32_t * expert_offsets, int32_t * sorted_tok, int32_t * sorted_slot, float * sorted_w, int32_t batch_size, void * stream);
 void ifn_launch_prefill_moe_gate_up_h(const ifn_cuda_c_expert_bank * w13, const void * x_h, const int32_t * expert_offsets, const int32_t * sorted_tok, const int32_t * sorted_slot, void * out_act_h, int32_t batch_size, void * stream);
 void ifn_launch_prefill_moe_down_h(const ifn_cuda_c_expert_bank * w2, const void * act_h, const int32_t * expert_offsets, const int32_t * sorted_tok, const int32_t * sorted_slot, const float * sorted_w, float * out_slots, int32_t batch_size, void * stream);
+int32_t ifn_vision_patch_stage(int32_t stage, const ifn_cuda_c_vision_patch * io, void * blas, void * stream);
 #ifdef __cplusplus
 }
 #endif
