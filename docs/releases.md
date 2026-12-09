@@ -57,3 +57,21 @@ See [supervised Linux serving](serving-package.md) for opt-in serving artifacts 
 Source-pinned serving artifacts and their acceptance records are described in
 [release candidates](release-candidates.md). The single-stream RTX baseline is
 recorded in [the dated candidate report](validation/rtx-release-candidate-2026-12-02.md).
+
+## v0.3.0 publication scope
+
+The [v0.3.0 notes](release-notes-v030.md), [changelog](../CHANGELOG.md) and
+[qualification matrix](release-readiness.md) distinguish current build/package
+checks from older native receipts. Publication includes real source, embedding,
+Linux host and CUDA/serving artifacts where built. A CUDA archive's successful
+build/link/configuration checks are not a native-model execution result.
+Fresh native HS deployment qualification stays in the HS workstream; no production
+service is paused or updated to create this release. Never publish the CPU-double
+archives used by gateway protocol tests.
+
+Tag the exact accepted revision, attach `qualification.json` and external
+`SHA256SUMS`, verify uploaded SHA256 values, and preserve earlier tags/releases.
+The qualification asset records toolchain/source identity, archive/manifests,
+checks run, explicit skips and historical receipt pins. Package hashes are
+integrity checks, not signatures. No source or binary asset is silently replaced
+after publication.

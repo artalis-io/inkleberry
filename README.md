@@ -6,14 +6,18 @@
 
 **A C11 inference runtime and HTTP serving stack for Inkling-2-Mini.**
 
-Current release: [**v0.2.0**](https://github.com/artalis-io/inkleberry/releases/tag/v0.2.0).
-Opt-in B=2 throughput serving, lane refill and bounded prompt admission extend
-the default singleton path. Latency serving and autoregressive decoding remain
-the defaults; HTTP throughput uses an explicitly selected grouped numerical profile.
-[Release notes](docs/release-notes-mini.md) · [Qualification record](https://github.com/artalis-io/inkleberry/releases/download/v0.2.0/qualification.json) · [Release checklist](docs/mini-release-checklist.md).
-The corrected [mixed-cohort endurance run](docs/validation/cohort-endurance-2026-12-07.md)
-**passed** on 7 December 2026: 8 h 1 min 21 s, 7,146 requests, zero dropped
-observations or misclassified deadlines. Exact released artifact identities and acceptance are recorded with the release.
+Current release: [**v0.3.0**](https://github.com/artalis-io/inkleberry/releases/tag/v0.3.0).
+Opt-in B=2 autoregressive or one-proposal speculative serving complements the
+singleton fast path. Canonical token counting and explicit HS gateway-managed
+loopback mode support integration without coupling inference to a network stack.
+Latency serving and AR remain the defaults; numerical profiles stay explicit.
+[Release notes](docs/release-notes-v030.md) · [Changelog](CHANGELOG.md) · [Qualification record](https://github.com/artalis-io/inkleberry/releases/download/v0.3.0/qualification.json).
+
+The source-pinned [MTP1 eight-hour run](docs/validation/mtp-fixed-soak-2026-12-08.md)
+passed with **11,007 admitted/retired**, **579 active cancellations**, **579 deadlines**
+and **zero dropped observations**. Its exact recorded revision, rather than every
+subsequent release build, is qualified by that campaign. Native HS deployment
+qualification remains in the HS workstream.
 
 Embed a versioned C provider in your application, or run the optional
 OpenAI-compatible HTTP/SSE server. Inkleberry owns checkpoint loading,
@@ -263,7 +267,8 @@ fixed speculation, variability, quality results and exact source/model identitie
 RTX receipts cover B=2 HTTP cohorts, independent completion, FIFO lane refill,
 bounded prompt slices, disconnects and recovery. AR throughput uses the explicit
 `grouped-mma-v1` numerical profile; it does not silently replace legacy singleton
-arithmetic. Native wider-cohort and speculative results are not HTTP support claims.
+arithmetic. Native wider-cohort results do not establish additional HTTP widths. Fixed B2
+MTP1 has its own explicit serving profile and qualification below.
 
 The first mixed-cohort endurance run stopped early on dropped observations. A
 logger-fix rerun completed eight hours with zero drops but failed independent
@@ -273,8 +278,9 @@ grading on 37 deadline/cancellation cases. The corrected run
 and zero dropped observations. Both prior failures remain preserved.
 See the [campaign timeline](docs/mini-release-checklist.md#endurance-and-revision-reconciliation)
 and [timer regression evidence](docs/validation/deadline-timer-ordering-2026-12-07.json).
-Released archive identity, installed-artifact checks and the measured load envelope
-are recorded in the release qualification asset. See the [evidence matrix](docs/release-readiness.md).
+Current archive identities and build/package checks are recorded in the release
+qualification asset. The measured v0.2.0 load/recovery envelope retains its older
+source/configuration scope. See the [evidence matrix](docs/release-readiness.md).
 
 The opt-in fixed-cohort `grouped-mma-mtp1-v1` profile also
 [passed a source-pinned eight-hour HTTP soak](docs/validation/mtp-fixed-soak-2026-12-08.md):

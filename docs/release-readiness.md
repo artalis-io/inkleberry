@@ -1,13 +1,13 @@
 # Release readiness and qualification matrix
 
-Evidence index reviewed **7 December 2026**. This describes recorded runs, not a
+Evidence index reviewed **9 December 2026**. This describes recorded runs, not a
 blanket qualification of every commit, context or profile. Follow each receipt
 for exact source, model/tokenizer, compiler, driver, KV precision, graph policy,
 sampling parameters and artifact hashes. A current release candidate must match
-those inputs or receive appropriate requalification. `VERSION` is `0.2.0`. The
-[v0.2.0 release](https://github.com/artalis-io/inkleberry/releases/tag/v0.2.0)
-records exact artifacts, checksums and qualification scope; v0.1.0 remains the
-historical single-stream baseline.
+those inputs or receive appropriate requalification. `VERSION` is `0.3.0`. The
+[v0.3.0 release](https://github.com/artalis-io/inkleberry/releases/tag/v0.3.0)
+records current artifacts and build/package qualification. v0.2.0 load/recovery and
+v0.1.0 singleton results retain their historical scope.
 
 **Current position:** controlled single-model RTX deployment is the strongest
 candidate. GB10 has substantial native/HTTP evidence, with separate numerical and
@@ -17,9 +17,24 @@ correctness and error reporting. Model capabilities, harness task success and ho
 recovery are separate responsibilities. Engine-induced numerical or behavioral
 regressions remain part of engine validation.
 
+## Batched speculation and gateway integration — v0.3.0
+
+[Release notes](release-notes-v030.md) and [checklist](mini-release-checklist.md)
+separate current build/package validation from historical model-backed evidence.
+The current tag does not inherit a fresh eight-hour run or native HS deployment pass.
+
+| Feature / boundary | Evidence | Disposition |
+| --- | --- | --- |
+| MTP1 executor/provider/HTTP | [Executor](validation/mtp-executor-2026-12-08.md), [provider](validation/mtp-provider-2026-12-08.md), [serving](validation/mtp-serving-2026-12-08.md) | Source-pinned native RTX results; explicit fixed B2, no refill, slices or prefix reuse. Preserve shared free-form JSON compliance failures. |
+| MTP1 eight-hour endurance | [Completed receipt](validation/mtp-fixed-soak-2026-12-08.md) | Scoped pass at runtime base `23eecb5`; later HTTP fixes/gateway mode not retroactively covered. |
+| Canonical tokenizer and clients | [Client/gateway receipt](validation/client-gateway-2026-12-08.md) | Native tokenizer/chat/tool parity and direct client results retain the linked pins. |
+| Gateway-managed mode | [Isolated qualification](validation/gateway-managed-2026-12-08.md) | 15 actual-HS/extracted-server protocol checks and 14 Linux composition tests passed with a CPU provider double. Native HS deployment remains pending in HS. |
+| HTTP failure/flush/tick fixes | PR #120, then green full CI and actual-socket regressions in PR #121 | Later runtime changes; not an extension of the earlier soak. |
+| Exact release packages | [v0.3.0 qualification asset](https://github.com/artalis-io/inkleberry/releases/download/v0.3.0/qualification.json) | Current source/build/CI/extracted-package checks; native execution is marked separately. No production service or rollout changes. |
+
 ## Mini batching — v0.2.0
 
-The released v0.1.0 single-stream baseline and the current batching candidate are
+The released v0.1.0 single-stream baseline and v0.2.0 batching release are
 separate evidence scopes. Exact released archive/load/recovery acceptance is in the
 [release qualification asset](https://github.com/artalis-io/inkleberry/releases/download/v0.2.0/qualification.json).
 See the [release checklist](mini-release-checklist.md) and [v0.2.0 notes](release-notes-mini.md).
