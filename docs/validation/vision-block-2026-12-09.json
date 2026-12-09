@@ -1,0 +1,45 @@
+{
+  "format_version": 1,
+  "source_revision": "3fd2930120b0751fff21dbbcfeb27519908172b0",
+  "device": "NVIDIA RTX PRO 6000 Blackwell Max-Q",
+  "cuda_arch": "sm_120a",
+  "driver": "620.70.10",
+  "cuda_toolkit": "13.5.37",
+  "model_revision": "c9d028302cd0f035fdf8e7e91f089a4ce94d2195",
+  "reference_revision": "2ee140de2a64a4fcfc9a31a1f8d81422c9343ba7",
+  "scope": "private first vision block, original CPU-normalized input; no full encoder or serving qualification",
+  "passed": {
+    "native_snapshots": 120,
+    "paired_snapshots": 120,
+    "repeat_exact": true,
+    "cancellation_recovery": true,
+    "native_parent_handoff": true,
+    "closed_form_attention": true,
+    "closed_form_gelu": true,
+    "text_golden_checks": 4,
+    "patch_snapshots_byte_identical": 32,
+    "linux_focused_asan_ubsan": true
+  },
+  "paired": {
+    "max_relative_rmse": 0.00013727647022823637,
+    "min_cosine": 0.999999990587308
+  },
+  "composed_diagnostic": {
+    "max_relative_rmse": 0.0006051599538296075,
+    "min_cosine": 0.9999998168964771,
+    "max_output_relative_rmse": 0.0003970824039363334
+  },
+  "policy_sha256": "134afe51de4fd8d1f1adefd79976f492ffc853a6c775b1dd2b4091d029837b8c",
+  "not_run": [
+    "CUDA Compute Sanitizer",
+    "full 23-layer encoder",
+    "projector integration",
+    "latency or image-cap qualification",
+    "public image API"
+  ],
+  "artifact_sha256": {
+    "paired-comparison-01.json": "14961a462e07619f0251f65df6cbbedd1b0de5f8996a5b8a48af13eae87828d0",
+    "composed-diagnostic-01.json": "36e4944595a4ab06e461f19f76e5796e5ee6f800668167a3dfc694f51c5e4c01",
+    "binary-provenance-01.json": "9380f441ed01eaba6f23cb2b2e45e728a09475a97531442c8e5088f09d8c8735"
+  }
+}

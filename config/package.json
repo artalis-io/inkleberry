@@ -1702,7 +1702,9 @@
     "test/vision_block_native.c",
     "test/vision_block_qualification.py",
     "tools/compare_vision_block.py",
-    "tools/vision_block_reference.py"
+    "tools/vision_block_reference.py",
+    "docs/vision-block.md",
+    "docs/validation/vision-block-2026-12-09.json"
   ],
   "public_headers": [
     "include/ifn.h",

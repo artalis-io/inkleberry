@@ -97,3 +97,5 @@ Continuous batching: [lifecycle coverage and remaining limits](formal-continuous
 - [Colocated HS gateway-managed serving](gateway-managed-serving.md): explicit loopback trust boundary and isolated qualification.
 
 - [Vision input design](design/vision-input.md) and [pinned discovery sources](design/vision-reference.json): image/encoder/ABI/HTTP boundaries; V0 and decoder controls are implemented, V1 starts with the private model contract.
+
+- [Private first vision block](vision-block.md): ownership, arithmetic and qualification boundary.
