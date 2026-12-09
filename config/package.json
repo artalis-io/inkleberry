@@ -1666,7 +1666,10 @@
     "docs/vision-handoff.md",
     "docs/validation/vision-handoff-2026-12-09.md",
     "docs/validation/vision-handoff-2026-12-09.json",
-    "tools/vision_embedding_reference.py"
+    "tools/vision_embedding_reference.py",
+    "tools/vision_projection_control.py",
+    "docs/validation/vision-decoder-controls-2026-12-09.md",
+    "docs/validation/vision-decoder-controls-2026-12-09.json"
   ],
   "public_headers": [
     "include/ifn.h",

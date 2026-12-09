@@ -146,3 +146,7 @@ CUDA_VISIBLE_DEVICES= /external/reference/python tools/vision_embedding_referenc
   --checkpoint /external/pinned-checkpoint --native /external/native-captures \
   --reference /external/bf16-reference-captures --output /external/new-rounding.json
 ```
+
+The [decoder-control report](validation/vision-decoder-controls-2026-12-09.md) records
+the real three-case run, independent rounding/represented-weight checks, the
+matched text-only comparison and remaining limits. No kernels or goldens changed.

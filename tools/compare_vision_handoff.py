@@ -56,9 +56,9 @@ def compare(native, reference, features):
         a, b = vector(native/name, width), vector(reference/name, width)
         if stage == 'embedding' and case < 2 and spans[case] <= pos < spans[case]+4:
             row = pos-spans[case]
-            exact = [struct.unpack('<f', b'\0\0'+raw[i:i+2])[0]
-                     for i in range(row*2304*2, (row+1)*2304*2, 2)]
-            if a != exact or b != exact:
+            exact = b''.join(b'\0\0'+raw[i:i+2]
+                             for i in range(row*2304*2, (row+1)*2304*2, 2))
+            if (native/name).read_bytes() != exact or (reference/name).read_bytes() != exact:
                 raise ValueError('feature placement/normalization mismatch')
         mse = math.fsum((x-y)**2 for x, y in zip(a, b))/width
         ref_rms = math.sqrt(math.fsum(x*x for x in b)/width)
