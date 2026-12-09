@@ -91,6 +91,14 @@ const size_t *ifn_test_c_layout(size_t *count) {
         offsetof(ifn_cuda_c_vision_patch, normalized),
         offsetof(ifn_cuda_c_vision_patch, rows),
         offsetof(ifn_cuda_c_vision_patch, cols),
+        sizeof(ifn_cuda_c_vision_block),
+        _Alignof(ifn_cuda_c_vision_block),
+        offsetof(ifn_cuda_c_vision_block, weights),
+        offsetof(ifn_cuda_c_vision_block, buffers),
+        offsetof(ifn_cuda_c_vision_block, inverse_frequencies),
+        offsetof(ifn_cuda_c_vision_block, rows),
+        offsetof(ifn_cuda_c_vision_block, cols),
+        offsetof(ifn_cuda_c_vision_block, tile_rows),
     };
     *count = sizeof values / sizeof values[0];
     return values;

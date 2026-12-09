@@ -159,6 +159,38 @@
           "type": "int32"
         }
       ]
+    },
+    {
+      "name": "ifn_cuda_c_vision_block",
+      "cpp_type": "ifn_cuda_vision_block",
+      "fields": [
+        {
+          "name": "weights",
+          "type": "pointer<const,void>",
+          "count": 18
+        },
+        {
+          "name": "buffers",
+          "type": "pointer<void>",
+          "count": 18
+        },
+        {
+          "name": "inverse_frequencies",
+          "type": "pointer<const,float32>"
+        },
+        {
+          "name": "rows",
+          "type": "int32"
+        },
+        {
+          "name": "cols",
+          "type": "int32"
+        },
+        {
+          "name": "tile_rows",
+          "type": "int32"
+        }
+      ]
     }
   ],
   "functions": [
@@ -1179,6 +1211,40 @@
         {
           "name": "stream",
           "type": "pointer<void>"
+        }
+      ]
+    },
+    {
+      "name": "ifn_vision_block_stage",
+      "returns": "int32",
+      "parameters": [
+        {
+          "name": "stage",
+          "type": "int32"
+        },
+        {
+          "name": "io",
+          "type": "pointer<const,ifn_cuda_c_vision_block>"
+        },
+        {
+          "name": "blas",
+          "type": "pointer<void>"
+        },
+        {
+          "name": "stream",
+          "type": "pointer<void>"
+        },
+        {
+          "name": "head",
+          "type": "int32"
+        },
+        {
+          "name": "first",
+          "type": "int32"
+        },
+        {
+          "name": "count",
+          "type": "int32"
         }
       ]
     }

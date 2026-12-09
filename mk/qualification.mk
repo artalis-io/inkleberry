@@ -858,8 +858,8 @@ vision-model-check: $(BUILD_DIR)/vision-model$(EXE)
 	$(PYTHON) test/vision_model.py $(BUILD_DIR)/vision-model$(EXE)
 check: vision-model-check
 
-$(BUILD_DIR)/vision-patch-owner$(EXE): test/vision_patch_owner.c test/mock_gpu.h $(BUILD_DIR)/engine_vision_patch.o $(HOST_STATIC) $(BUILD_DIR)/config
-	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$< $(BUILD_DIR)/engine_vision_patch.o $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+$(BUILD_DIR)/vision-patch-owner$(EXE): test/vision_patch_owner.c test/mock_gpu.h $(BUILD_DIR)/engine_vision_patch.o $(BUILD_DIR)/engine_vision_block.o $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$< $(BUILD_DIR)/engine_vision_patch.o $(BUILD_DIR)/engine_vision_block.o $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 .PHONY: vision-patch-owner-check
 vision-patch-owner-check: $(BUILD_DIR)/vision-model$(EXE) $(BUILD_DIR)/vision-patch-owner$(EXE)
 	$(PYTHON) test/vision_model.py $(BUILD_DIR)/vision-model$(EXE) $(BUILD_DIR)/vision-patch-owner$(EXE)
@@ -880,3 +880,14 @@ check: vision-patch-grader-check
 vision-composed-check:
 	$(PYTHON) test/vision_composed_contract.py
 check: vision-composed-check
+
+$(BUILD_DIR)/vision-block-native.o: test/vision_block_native.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
+$(BUILD_DIR)/vision-block-native$(EXE): $(BUILD_DIR)/vision-block-native.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+check: $(BUILD_DIR)/vision-block-native.o
+
+.PHONY: vision-block-qualification-check
+vision-block-qualification-check:
+	$(PYTHON) test/vision_block_qualification.py
+check: vision-block-qualification-check

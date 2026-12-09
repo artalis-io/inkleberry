@@ -5,9 +5,11 @@
 #include <cstdio>
 #include "../cuda/cuda_abi.cu"
 #include "../cuda/vision_patch.cu"
+#include "../cuda/vision_block.cu"
 using ifn_cuda_c_sample_config = ifn_cuda::ifn_cuda_sample_config;
 using ifn_cuda_c_loop_cd_config = ifn_cuda::ifn_cuda_loop_cd_config;
 using ifn_cuda_c_vision_patch = ifn_cuda_vision_patch;
+using ifn_cuda_c_vision_block = ifn_cuda_vision_block;
 #define IFN_CUDA_ABI_NO_TYPES
 #include "cuda_abi.h"
 extern "C" const size_t *ifn_test_c_layout(size_t *count);
@@ -100,6 +102,14 @@ int main() {
         offsetof(ifn_cuda_c_vision_patch, normalized),
         offsetof(ifn_cuda_c_vision_patch, rows),
         offsetof(ifn_cuda_c_vision_patch, cols),
+        sizeof(ifn_cuda_c_vision_block),
+        alignof(ifn_cuda_c_vision_block),
+        offsetof(ifn_cuda_c_vision_block, weights),
+        offsetof(ifn_cuda_c_vision_block, buffers),
+        offsetof(ifn_cuda_c_vision_block, inverse_frequencies),
+        offsetof(ifn_cuda_c_vision_block, rows),
+        offsetof(ifn_cuda_c_vision_block, cols),
+        offsetof(ifn_cuda_c_vision_block, tile_rows),
     };
     const char *names[] = {
         "ifn_cuda_c_sample_config.size",
@@ -189,6 +199,14 @@ int main() {
         "ifn_cuda_c_vision_patch.normalized",
         "ifn_cuda_c_vision_patch.rows",
         "ifn_cuda_c_vision_patch.cols",
+        "ifn_cuda_c_vision_block.size",
+        "ifn_cuda_c_vision_block.align",
+        "ifn_cuda_c_vision_block.weights",
+        "ifn_cuda_c_vision_block.buffers",
+        "ifn_cuda_c_vision_block.inverse_frequencies",
+        "ifn_cuda_c_vision_block.rows",
+        "ifn_cuda_c_vision_block.cols",
+        "ifn_cuda_c_vision_block.tile_rows",
     };
     size_t count = 0;
     const size_t *actual = ifn_test_c_layout(&count);
@@ -199,6 +217,6 @@ int main() {
             return 1;
         }
     }
-    std::printf("CUDA ABI: 77 prototypes, 8 records, %zu layout checks passed\n", count);
+    std::printf("CUDA ABI: 78 prototypes, 9 records, %zu layout checks passed\n", count);
     return 0;
 }
