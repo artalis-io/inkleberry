@@ -874,3 +874,9 @@ check: $(BUILD_DIR)/vision-patch-native.o
 vision-patch-grader-check:
 	$(PYTHON) test/vision_patch_grader.py
 check: vision-patch-grader-check
+
+# Independent composition arithmetic; never executes CUDA or imports Torch.
+.PHONY: vision-composed-check
+vision-composed-check:
+	$(PYTHON) test/vision_composed_contract.py
+check: vision-composed-check

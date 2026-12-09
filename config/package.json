@@ -1687,7 +1687,11 @@
     "test/fixtures/vision-patch-policy.json",
     "test/vision_patch_grader.py",
     "docs/vision-patch.md",
-    "docs/validation/vision-patch-2026-12-09.json"
+    "docs/validation/vision-patch-2026-12-09.json",
+    "tools/vision_composed.py",
+    "test/vision_composed_contract.py",
+    "test/fixtures/vision-composed-contract.json",
+    "docs/vision-composed-contract.md"
   ],
   "public_headers": [
     "include/ifn.h",

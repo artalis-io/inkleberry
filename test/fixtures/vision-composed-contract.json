@@ -1,0 +1,9 @@
+{
+  "format_version": 1,
+  "identity": "inkling2-vision-patch-compositional-v1",
+  "kernel_sha256": "47431223588d8bc8200572496e1a54619587ceccd2e7177c3a6a3e6b764e6676",
+  "row_width": 1024,
+  "reduction_depth": 12,
+  "epsilon": 1e-05,
+  "policy": "Independent bound, not a replacement golden. Preserve legacy failure; adoption requires review."
+}
