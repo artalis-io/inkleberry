@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Synthetic independent composition/rounding controls; no Torch or model."""
 import hashlib
+from functools import lru_cache
 import json
 import math
 from pathlib import Path
@@ -56,6 +57,18 @@ class Composition(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls): fixtures.Grader.tearDownClass()
+
+    def setUp(self):
+        # Synthetic fixtures repeat identical constant rows. Evaluate each unique
+        # row once; real capture qualification uses the uncached implementation.
+        original = composed.norm_bounds
+        @lru_cache(maxsize=16)
+        def enclosure(row, weight, bias):
+            return original(row, weight, bias)
+        self.norm_patch = patch.object(composed, 'norm_bounds',
+            lambda row,weight,bias: enclosure(tuple(row),tuple(weight),tuple(bias)))
+        self.norm_patch.start()
+        self.addCleanup(self.norm_patch.stop)
 
     def tearDown(self):
         for p,data in self.saved.items(): p.write_bytes(data)

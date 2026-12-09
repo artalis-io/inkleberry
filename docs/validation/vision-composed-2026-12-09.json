@@ -99,5 +99,23 @@
     "tools/vision_composed.py": "978ae9910eb400eaf73b7cca1c224937acb8842b12dbfc438a355501af287cfd",
     "tools/vision_patch_reference.py": "5ab3d2676e8491c2bcdd83ccbb69575385f322c13f3c239a78c67b74fa495692",
     "test/fixtures/vision-composed-contract.json": "ab6552edaa075b547a75050bb3c65bd47036554afb308f78e50a5684ebb38bbd"
-  }
+  },
+  "validation": {
+    "unit_tests": 6,
+    "unit_status": "passed",
+    "host_installed_contract": "passed",
+    "lint": "passed",
+    "reference_free": "passed",
+    "initial_extracted_package": "failed in two unchanged HTTP fixture checks",
+    "initial_failures": [
+      "test_tool_collected_budget_rejects_expansion_without_overwrite",
+      "test_tokenize_tools_and_active_generation"
+    ],
+    "focused_http_recheck": "2/2 passed",
+    "extracted_package_retry": "passed",
+    "runtime_or_timeout_changes": false,
+    "synthetic_fixture_reuses_identical_rows": true,
+    "real_capture_replay_caches_rows": false
+  },
+  "unit_source_sha256": "7db8705a11687dd8b63a5f835b07cc9bad91682801ef92f20558b741435aa540"
 }

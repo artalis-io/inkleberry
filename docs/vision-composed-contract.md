@@ -122,3 +122,11 @@ External reference data/logs remain under
 `~/artalis.io/data/ifn-vision-composed-20261209/`. Only scalar results and hashes
 are checked in. Host/package checks and hosted CI have their own PR evidence.
 The contract still reports `promotion: requires-review`.
+
+Host/installed/installation-contract, lint and reference-free checks passed.
+The first extracted-package attempt failed two unchanged HTTP fixture checks
+(budget error matching and an incomplete SSE read). Both passed isolated reruns,
+and the complete extracted source/runtime/embedding retry passed. No HTTP code
+or timeout policy was changed. The synthetic fixture reuses identical constant-row
+enclosures to avoid redundant work; the real capture replay remains uncached.
+Both failed and successful logs are retained in the external evidence directory.
