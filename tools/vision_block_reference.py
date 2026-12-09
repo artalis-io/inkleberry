@@ -52,7 +52,7 @@ def load_reference(transformers_source,checkpoint,v0):
             tensors[vision_key(name).removeprefix('layers.0.')]=value;hashes.append(sha)
     with torch.device('meta'):layer=Inkling2VisionEncoderLayer(config)
     layer.load_state_dict(tensors,strict=True,assign=True);layer.eval();rotary=Inkling2VisionRotaryEmbedding(config)
-    return torch,np,layer,rotary,apply_rotary_pos_emb_vision,eager_attention_forward,environment,hashes
+    return torch,np,layer,rotary,apply_rotary_pos_emb_vision,eager_attention_forward,environment,hashes,tensors
 
 
 def main():
@@ -62,7 +62,7 @@ def main():
     p.add_argument('--native',type=Path,help='explicit same-input operator replay; not end-to-end')
     a=p.parse_args()
     if a.output.exists():p.error('preserve existing evidence; output must be new')
-    torch,np,layer,rotary,apply_rotary_pos_emb_vision,eager_attention_forward,environment,hashes=load_reference(a.transformers_source,a.checkpoint,a.v0)
+    torch,np,layer,rotary,apply_rotary_pos_emb_vision,eager_attention_forward,environment,hashes,tensors=load_reference(a.transformers_source,a.checkpoint,a.v0)
     from transformers.vision_utils import get_vision_position_ids
     inputs_receipt=json.loads((a.inputs/'reference.json').read_text())
     a.output.mkdir();receipt=dict(format_version=1,mode='matched-operator-inputs' if a.native else 'end-to-end',cases=8,weight_sha256=hashes,files={},operands={},environment=environment,profile='inkling2-vision-bf16-v1',layer=0)

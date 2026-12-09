@@ -43,7 +43,7 @@ def main():
     a=p.parse_args()
     if a.output.exists():p.error('preserve existing evidence; output must be new')
     policy=json.loads((ROOT/'test/fixtures/vision-block-scale.json').read_text())
-    torch,np,layer,rotary,_,_,environment,hashes=load_reference(a.transformers_source,a.checkpoint,a.v0)
+    torch,np,layer,rotary,_,_,environment,hashes,_=load_reference(a.transformers_source,a.checkpoint,a.v0)
     from transformers.vision_utils import get_vision_position_ids
     report=dict(format_version=1,scope=policy['scope'],policy=policy,environment=environment,weight_sha256=hashes,results=[],passed=False)
     with torch.inference_mode():
