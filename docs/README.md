@@ -94,3 +94,5 @@ Continuous batching: [lifecycle coverage and remaining limits](formal-continuous
 [Client/gateway qualification](validation/client-gateway-2026-12-08.md) records real Mini prompt-count parity, concurrent count/stream checks and the pinned Pi smoke run; gateway authentication compatibility remains an explicit deployment decision.
 
 - [Colocated HS gateway-managed serving](gateway-managed-serving.md): explicit loopback trust boundary and isolated qualification.
+
+- [Vision input design](design/vision-input.md) and [pinned discovery sources](design/vision-reference.json): proposed image/encoder/ABI/HTTP boundaries; implementation awaits review.

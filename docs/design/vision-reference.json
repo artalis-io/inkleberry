@@ -1,0 +1,79 @@
+{
+  "format_version": 1,
+  "status": "design discovery only; reference code inspected, not executed",
+  "baseline_release": "v0.3.0",
+  "baseline_revision": "3b841673223031cf87d4d28eac80ffec461fa5ee",
+  "checkpoint_repository": "thinkingmachines/Inkling-2-Mini",
+  "checkpoint_revision": "c9d028302cd0f035fdf8e7e91f089a4ce94d2195",
+  "checkpoint_metadata": {
+    "config.json": {
+      "url": "https://huggingface.co/thinkingmachines/Inkling-2-Mini/resolve/c9d028302cd0f035fdf8e7e91f089a4ce94d2195/config.json",
+      "sha256": "a7a349601f0984c4abf999c480ef775d8567d21f5f84b4e8a3e035b44f288dc2"
+    },
+    "processor_config.json": {
+      "url": "https://huggingface.co/thinkingmachines/Inkling-2-Mini/resolve/c9d028302cd0f035fdf8e7e91f089a4ce94d2195/processor_config.json",
+      "sha256": "d7350adce18c8be4b607f261c8f0f7eabbf720bb7aaf648a43d4f8372bbacc2d"
+    },
+    "chat_template.jinja": {
+      "url": "https://huggingface.co/thinkingmachines/Inkling-2-Mini/resolve/c9d028302cd0f035fdf8e7e91f089a4ce94d2195/chat_template.jinja",
+      "sha256": "53a9035f3255945704b5857657cfb00c1165090c0641c4f782a0cbf268cc16dc"
+    },
+    "tokenizer_config.json": {
+      "url": "https://huggingface.co/thinkingmachines/Inkling-2-Mini/resolve/c9d028302cd0f035fdf8e7e91f089a4ce94d2195/tokenizer_config.json",
+      "sha256": "bf09342d285139fd37ce10c70878af1d52cb390e9901e10248654293a80ee636"
+    }
+  },
+  "transformers_revision": "2ee140de2a64a4fcfc9a31a1f8d81422c9343ba7",
+  "reference_sources": {
+    "configuration_inkling2_loop.py": {
+      "url": "https://raw.githubusercontent.com/huggingface/transformers/2ee140de2a64a4fcfc9a31a1f8d81422c9343ba7/src/transformers/models/inkling2_loop/configuration_inkling2_loop.py",
+      "sha256": "8a19527388c03075e604790e0aaf8c3cc94621d9f4e6071c1a30a7626c90c1cd"
+    },
+    "modeling_inkling2_loop.py": {
+      "url": "https://raw.githubusercontent.com/huggingface/transformers/2ee140de2a64a4fcfc9a31a1f8d81422c9343ba7/src/transformers/models/inkling2_loop/modeling_inkling2_loop.py",
+      "sha256": "c927609a6252b63e25888d9dbb49dd5637fc24e54e17dfead352124c6940d4af"
+    },
+    "configuration_inkling2.py": {
+      "url": "https://raw.githubusercontent.com/huggingface/transformers/2ee140de2a64a4fcfc9a31a1f8d81422c9343ba7/src/transformers/models/inkling2/configuration_inkling2.py",
+      "sha256": "fad88f56bead6f97fd4415a5701826b12ceb7cf3194352937018b966f7433cee"
+    },
+    "image_processing_inkling2.py": {
+      "url": "https://raw.githubusercontent.com/huggingface/transformers/2ee140de2a64a4fcfc9a31a1f8d81422c9343ba7/src/transformers/models/inkling2/image_processing_inkling2.py",
+      "sha256": "8ff8684fbd347492d4e0a47dc911724058a29ae92e2ec46a8ce5016673311053"
+    },
+    "modeling_inkling2.py": {
+      "url": "https://raw.githubusercontent.com/huggingface/transformers/2ee140de2a64a4fcfc9a31a1f8d81422c9343ba7/src/transformers/models/inkling2/modeling_inkling2.py",
+      "sha256": "fcaced398aeb4a5509e15f65854adf41f4e6b55636c72863a73153518f0c247a"
+    },
+    "processing_inkling2.py": {
+      "url": "https://raw.githubusercontent.com/huggingface/transformers/2ee140de2a64a4fcfc9a31a1f8d81422c9343ba7/src/transformers/models/inkling2/processing_inkling2.py",
+      "sha256": "a5b5b8f06ef19748f022158b6ef383233d9672a52df6efba12f6d902ca28ad70"
+    },
+    "vision_utils.py": {
+      "url": "https://raw.githubusercontent.com/huggingface/transformers/2ee140de2a64a4fcfc9a31a1f8d81422c9343ba7/src/transformers/vision_utils.py",
+      "sha256": "bcecd5a92b3266b9926272a549d2b1a0f1fe7646c698c0fa19bd96f976085356"
+    },
+    "image_processing_backends.py": {
+      "url": "https://raw.githubusercontent.com/huggingface/transformers/2ee140de2a64a4fcfc9a31a1f8d81422c9343ba7/src/transformers/image_processing_backends.py",
+      "sha256": "0df351852d504936c33b09f5945b975bd33b1bf72e3b51c7af627eb82cc73718"
+    },
+    "image_utils.py": {
+      "url": "https://raw.githubusercontent.com/huggingface/transformers/2ee140de2a64a4fcfc9a31a1f8d81422c9343ba7/src/transformers/image_utils.py",
+      "sha256": "2687482841e9b48ffdc941e28baba42ebacf6600797b91a8faf2c7571e5fb14f"
+    },
+    "processing_utils.py": {
+      "url": "https://raw.githubusercontent.com/huggingface/transformers/2ee140de2a64a4fcfc9a31a1f8d81422c9343ba7/src/transformers/processing_utils.py",
+      "sha256": "83513a995da1a7c9b011157f3ecee8409bf80118dd302ab87ab3a28388b812f7"
+    }
+  },
+  "local_vision_header_inspection": {
+    "prefix": "model.visual.",
+    "tensor_count": 422,
+    "dtypes": {
+      "BF16": 422
+    },
+    "tensor_bytes": 636512256,
+    "method": "read-only safetensors header; no weights uploaded or model run"
+  },
+  "oracle_environment": "Python/PyTorch/TorchVision/Pillow/backend versions must be pinned in V0 before fixtures; not installed or executed by this design task"
+}
