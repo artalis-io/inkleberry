@@ -837,7 +837,7 @@ vision-fuzz-smoke: | $(BUILD_DIR)
 fuzz-smoke: vision-fuzz-smoke
 
 # Vision reference-feature handoff, diagnostic only; existing numeric taps.
-$(BUILD_DIR)/vision-handoff.o: test/vision_handoff.c test/vision_override.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+$(BUILD_DIR)/vision-handoff.o: test/vision_handoff.c test/vision_override.h test/projection_capture.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
 $(BUILD_DIR)/vision-handoff$(EXE): $(BUILD_DIR)/vision-handoff.o $(BUILD_DIR)/numerical-forward.o $(BUILD_DIR)/numerical-prefill.o $(GPU_STATIC) $(HOST_STATIC)
 	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)

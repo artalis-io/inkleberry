@@ -1,0 +1,235 @@
+{
+  "format_version": 1,
+  "date": "2026-12-09",
+  "native_source_revision": "fc4ba6f",
+  "scope": "released NVFP4/FP8 profile; placement and lifecycle controls pass; full HF parity not claimed",
+  "native": {
+    "format_version": 2,
+    "mode": 2,
+    "kv_format": 1,
+    "graphs": false,
+    "mtp": false,
+    "seed": 42,
+    "prompt_tokens": 2065,
+    "spans": [
+      2047,
+      2061
+    ],
+    "teacher_forced": [
+      40,
+      12,
+      309,
+      17
+    ],
+    "golden_checks": 4,
+    "text_control": true,
+    "first_layer_trace": true,
+    "native_checks_passed": true,
+    "reference_comparison": "PENDING"
+  },
+  "captures": 204,
+  "text_control": [
+    {
+      "stage": "embedding",
+      "text_max_relative_rmse": 0.0016973057501623494,
+      "image_max_relative_rmse": 0.0016973057501623494
+    },
+    {
+      "stage": "final_norm",
+      "text_max_relative_rmse": 0.2581280189252746,
+      "image_max_relative_rmse": 0.5236302045392458
+    },
+    {
+      "stage": "attention_input",
+      "text_max_relative_rmse": 0.0026206548024114464,
+      "image_max_relative_rmse": 0.0026206548024114464
+    },
+    {
+      "stage": "key_projection",
+      "text_max_relative_rmse": 0.0816078884491066,
+      "image_max_relative_rmse": 0.0816078884491066
+    },
+    {
+      "stage": "logits",
+      "text_max_relative_rmse": 0.23543528921622614,
+      "image_max_relative_rmse": 0.21833536510484403
+    }
+  ],
+  "embedding_policy": {
+    "one_final_bf16_cast": {
+      "native": {
+        "elements": 2304,
+        "bit_matches": 2277,
+        "rmse": 0.001551193491199733,
+        "maximum_absolute": 0.0625
+      },
+      "reference": {
+        "elements": 2304,
+        "bit_matches": 2304,
+        "rmse": 0.0,
+        "maximum_absolute": 0.0
+      }
+    },
+    "intermediate_and_final_bf16_cast": {
+      "native": {
+        "elements": 2304,
+        "bit_matches": 2304,
+        "rmse": 0.0,
+        "maximum_absolute": 0.0
+      },
+      "reference": {
+        "elements": 2304,
+        "bit_matches": 2277,
+        "rmse": 0.001551193491199733,
+        "maximum_absolute": 0.0625
+      }
+    }
+  },
+  "projection_oracle": {
+    "source_revision": "fc4ba6f",
+    "cases": [
+      {
+        "case": 0,
+        "meta": {
+          "rows": 6552,
+          "cols": 2304,
+          "batch": 2048,
+          "position": 0,
+          "visit": 0,
+          "kind": 2,
+          "alpha_bits": 956600905
+        },
+        "prepared_elements_verified": 15095808,
+        "arithmetic": {
+          "max_abs": 2.6444106076439766e-05,
+          "worst_row": 4078,
+          "rms": 3.028457766871438e-06,
+          "relative_l2": 1.776664360288449e-06,
+          "bound_violations": 0,
+          "max_bound_ratio": 0.007294739735689362
+        },
+        "hashes": {
+          "x.f16": "d029bc802d1d80028a8a74505aead503e5a4fd44317c909645665f0266839c28",
+          "weights.f16": "08586d7e97cd88bcc279f3719fb74273dd444094d388968fd86ee8364ac88109",
+          "source.bin": "1067812a4ff62c99fb42ed6d14f5ca4851c7765e778a5c9ab35375cdc16f3c26",
+          "scales.bin": "39b006a47760d901898eeb1ff909c728f997f60700620228ae0ab5153ff9b4da",
+          "y.f32": "e461a59cdbbaa5162a2333cf95d882140b3bf362868f86145a62b19f51dcab99"
+        }
+      },
+      {
+        "case": 1,
+        "meta": {
+          "rows": 6552,
+          "cols": 2304,
+          "batch": 2048,
+          "position": 0,
+          "visit": 0,
+          "kind": 2,
+          "alpha_bits": 956600905
+        },
+        "prepared_elements_verified": 15095808,
+        "arithmetic": {
+          "max_abs": 2.6444106076439766e-05,
+          "worst_row": 4078,
+          "rms": 3.028457766871438e-06,
+          "relative_l2": 1.776664360288449e-06,
+          "bound_violations": 0,
+          "max_bound_ratio": 0.007294739735689362
+        },
+        "hashes": {
+          "x.f16": "d029bc802d1d80028a8a74505aead503e5a4fd44317c909645665f0266839c28",
+          "weights.f16": "08586d7e97cd88bcc279f3719fb74273dd444094d388968fd86ee8364ac88109",
+          "source.bin": "1067812a4ff62c99fb42ed6d14f5ca4851c7765e778a5c9ab35375cdc16f3c26",
+          "scales.bin": "39b006a47760d901898eeb1ff909c728f997f60700620228ae0ab5153ff9b4da",
+          "y.f32": "e461a59cdbbaa5162a2333cf95d882140b3bf362868f86145a62b19f51dcab99"
+        }
+      },
+      {
+        "case": 2,
+        "meta": {
+          "rows": 6552,
+          "cols": 2304,
+          "batch": 2048,
+          "position": 0,
+          "visit": 0,
+          "kind": 2,
+          "alpha_bits": 956600905
+        },
+        "prepared_elements_verified": 15095808,
+        "arithmetic": {
+          "max_abs": 2.6444106076439766e-05,
+          "worst_row": 4078,
+          "rms": 3.028457766871438e-06,
+          "relative_l2": 1.776664360288449e-06,
+          "bound_violations": 0,
+          "max_bound_ratio": 0.007294739735689362
+        },
+        "hashes": {
+          "x.f16": "d029bc802d1d80028a8a74505aead503e5a4fd44317c909645665f0266839c28",
+          "weights.f16": "08586d7e97cd88bcc279f3719fb74273dd444094d388968fd86ee8364ac88109",
+          "source.bin": "1067812a4ff62c99fb42ed6d14f5ca4851c7765e778a5c9ab35375cdc16f3c26",
+          "scales.bin": "39b006a47760d901898eeb1ff909c728f997f60700620228ae0ab5153ff9b4da",
+          "y.f32": "e461a59cdbbaa5162a2333cf95d882140b3bf362868f86145a62b19f51dcab99"
+        }
+      }
+    ],
+    "input_weight_output_identical_across_cases": true,
+    "reference": "existing projection_reference.analyse: independent NVFP4 decode, FP16 products, FP64 fsum and existing FP32 error bound"
+  },
+  "source_weight_control": {
+    "collector_sha256": "3e5c2d36f6dc2066756f8ab0520378b9124fbbde9693f57cacd1fb9e51de2930",
+    "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+    "operand_hashes": {
+      "model.llm.layers.0.attn.wq_du.weight": "429ac03103fe7c46ba2027aa4e4fd650431beecb9f2473c9f14ed092af60a5a4",
+      "model.llm.layers.0.attn.wr_du.weight": "045ca8a488127a282aaec4b1d92213a8d3e2b2f9a9699896c39dfb453fc4622e",
+      "model.llm.layers.0.attn.gate_attn.weight": "4719052597d05514f14ba5ba92c3b6c237eab6d61e337f39de44713cf0f2afe0",
+      "model.llm.layers.0.attn.attn_sink_proj.weight": "57f796b1a9158a18e7f791993e15da0cf84dc5497c82cfdd357715b8e8e6170b"
+    },
+    "prepared_elements_verified": 15095808,
+    "native_arithmetic": {
+      "max_abs": 2.6444106076439766e-05,
+      "worst_row": 4078,
+      "rms": 3.028457766871438e-06,
+      "relative_l2": 1.776664360288449e-06,
+      "bound_violations": 0,
+      "max_bound_ratio": 0.007294739735689362
+    },
+    "native_vs_original_same_input": {
+      "max_abs": 0.3550118286329962,
+      "rmse": 0.08528694574073573,
+      "relative_l2": 0.04991560668763408
+    },
+    "represented_vs_original_same_input": {
+      "max_abs": 0.35501014798967434,
+      "rmse": 0.08528688581352652,
+      "relative_l2": 0.04991557161423593
+    },
+    "native_vs_represented_same_input": {
+      "max_abs": 2.6444106076439766e-05,
+      "rmse": 3.028457766871438e-06,
+      "relative_l2": 1.776664360288449e-06
+    },
+    "scope": "First-token Q/R/G/S, identical captured FP16 input; original BF16 weights vs actual packed representation. Original-weight output is independent FP64, NOT a measured native source-precision run. Does not attribute all downstream model differences."
+  },
+  "observer_invariance": {
+    "unchanged": 72,
+    "expected": 72,
+    "all_identical": true
+  },
+  "restoration": {
+    "checked_utc": "2026-12-09T15:52:39.278402+00:00",
+    "health_status": 200,
+    "systemd": "NRestarts=0\nActiveState=active\nSubState=running\n",
+    "gpu": "0, 87286 MiB, 620.70.10\n1, 87310 MiB, 620.70.10\n"
+  },
+  "artifacts": {
+    "comparison-fp32.json": "1483a63378d47cae8b335f0a3465ad618d47f961727eec748ff05425c0e24a91",
+    "projection-oracle.json": "9c8f10cddd6201dbd503555ac540d1a4d599fed9a6e477636927613021b16c2a",
+    "source-weight-projection-control.json": "519995d5fbda6294b0fa35df2f31906959d02adb2bfb9a6c77de1b2b5d0ba899",
+    "embedding-rounding-control.json": "ddac38f90553cc43335761375854f5063fc7bbf046147687a381b524b2b6a81c",
+    "native-observer-invariance.json": "8a69f69be779e1f0abecdf7bd33070aeda1f3c16600fb0bd4004c73404f87f5c",
+    "launch.json": "a72ea514a04db5e72fe7364891754ff609fd3bb7b30e913e8a5f8e706798ba82",
+    "reservation-run-01.json": "37fd817866117ccbd721645eac7550bc317fd63eacf0eded5cfa91c5b7cfa260",
+    "restoration-health.json": "da69c5ef87e1398814b47789976aea6da8f20cf26141f728d6e052a8c70c34b3"
+  }
+}

@@ -9,11 +9,13 @@
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "projection_capture.h"
 
 #define IFN_VISION_PROMPT 2065u
 static ifn_vision_test_attachment *ifn_vision_active;
 static const char *ifn_vision_directory;
 static unsigned ifn_vision_case;
+static int ifn_vision_controls;
 
 static int ifn_vision_write(const char *stage, unsigned position, const void *data, size_t size) {
     char path[2048];
@@ -37,14 +39,24 @@ void ifn_test_numeric_trace(ifn_session *s, int32_t batch, unsigned visit, const
     if (!ifn_vision_active || s->status != IFN_OK)
         return;
     int embedding = !strcmp(stage, "embedding");
-    if (!embedding && !(visit == 48 && !strcmp(stage, "final_norm")))
+    int first_layer = ifn_vision_controls && visit == 0 &&
+                      (!strcmp(stage, "attention_input") || !strcmp(stage, "key_projection"));
+    int projection =
+        ifn_vision_controls && visit == 0 && s->position == 0 && !strcmp(stage, "qrgs");
+    if (!embedding && !(visit == 48 && !strcmp(stage, "final_norm")) && !first_layer && !projection)
         return;
-    if (batch < 1 || batch > 2048 || width != 2304 || s->position < 0 ||
+    size_t expected_width = projection ? 6552 : !strcmp(stage, "key_projection") ? 1024 : 2304;
+    if (batch < 1 || batch > 2048 || width != expected_width || s->position < 0 ||
         ifn_cuda_stream_sync(s->stream)) {
         s->status = IFN_GPU_ERROR;
         return;
     }
-    if (embedding) {
+    if (projection) {
+        if (ifn_projection_capture(s, batch, data))
+            s->status = IFN_IO;
+        return;
+    }
+    if (embedding && ifn_vision_case < 2) {
         ifn_status status =
             ifn_vision_test_inject(ifn_vision_active, (size_t)s->position, (size_t)batch,
                                    (float *)data, ifn_cuda_memcpy_h2d);
@@ -58,16 +70,16 @@ void ifn_test_numeric_trace(ifn_session *s, int32_t batch, unsigned visit, const
         unsigned position = (unsigned)(s->position + row);
         if (!ifn_vision_selected(position))
             continue;
-        if (ifn_cuda_memcpy_d2h(host, data + (size_t)row * width, sizeof(host))) {
+        if (ifn_cuda_memcpy_d2h(host, data + (size_t)row * width, width * sizeof(float))) {
             s->status = IFN_GPU_ERROR;
             return;
         }
-        for (size_t i = 0; i < 2304; ++i)
+        for (size_t i = 0; i < width; ++i)
             if (!isfinite(host[i])) {
                 s->status = IFN_FORMAT;
                 return;
             }
-        if (embedding && position >= ifn_vision_active->span.first &&
+        if (embedding && ifn_vision_case < 2 && position >= ifn_vision_active->span.first &&
             position < ifn_vision_active->span.first + 4 &&
             memcmp(host,
                    ifn_vision_active->features + (position - ifn_vision_active->span.first) * 2304,
@@ -75,7 +87,7 @@ void ifn_test_numeric_trace(ifn_session *s, int32_t batch, unsigned visit, const
             s->status = IFN_FORMAT;
             return;
         }
-        if (ifn_vision_write(stage, position, host, sizeof(host))) {
+        if (ifn_vision_write(stage, position, host, width * sizeof(float))) {
             s->status = IFN_IO;
             return;
         }
@@ -131,9 +143,12 @@ static int ifn_vision_golden(ifn_session *s, const int32_t *prompt, unsigned n,
 }
 
 int main(int argc, char **argv) {
-    if (argc != 5 || strlen(argv[1]) > 1500 || strlen(argv[4]) > 1500)
+    if ((argc != 5 && argc != 6) || (argc == 6 && strcmp(argv[5], "--controls")) ||
+        strlen(argv[1]) > 1500 || strlen(argv[4]) > 1500)
         return 2;
     ifn_vision_directory = argv[4];
+    ifn_vision_controls = argc == 6;
+    ifn_projection_directory = ifn_vision_controls ? argv[4] : NULL;
     ifn_vision_test_attachment attachment = {0};
     if (ifn_vision_features(argv[2], &attachment))
         return 2;
@@ -193,18 +208,24 @@ int main(int argc, char **argv) {
     checkpoint = NULL;
     IFN_TRY(ifn_session_create(weights, &sc, NULL, &s));
     IFN_TRY(ifn_vision_golden(s, prompt, prompt_count, golden, golden_count));
-    for (ifn_vision_case = 0; ifn_vision_case < 2; ++ifn_vision_case) {
+    for (ifn_vision_case = 0; ifn_vision_case < (ifn_vision_controls ? 3u : 2u);
+         ++ifn_vision_case) {
         int32_t ids[IFN_VISION_PROMPT];
         for (unsigned i = 0; i < IFN_VISION_PROMPT; ++i)
             ids[i] = 40;
         attachment.span = (ifn_vision_span){ifn_vision_case ? 2061 : 2047, 4, 0};
         attachment.injected = 0;
         attachment.paths = 0;
-        for (size_t i = 0; i < 4; ++i)
-            ids[attachment.span.first + i] = IFN_VISION_PLACEHOLDER;
+        ifn_projection_run = ifn_vision_case;
+        ifn_projection_calls = 0;
+        if (ifn_vision_case < 2)
+            for (size_t i = 0; i < 4; ++i)
+                ids[attachment.span.first + i] = IFN_VISION_PLACEHOLDER;
         size_t image_tokens = 4;
-        IFN_TRY(ifn_vision_validate_spans(ids, IFN_VISION_PROMPT, &attachment.span, 1,
-                                          &image_tokens, 1));
+        IFN_TRY(ifn_vision_validate_spans(
+            ids, IFN_VISION_PROMPT, ifn_vision_case < 2 ? &attachment.span : NULL,
+            ifn_vision_case < 2 ? 1 : 0, ifn_vision_case < 2 ? &image_tokens : NULL,
+            ifn_vision_case < 2 ? 1 : 0));
         IFN_TRY(ifn_session_reset(s));
         ifn_vision_active = &attachment;
         int32_t token;
@@ -214,7 +235,10 @@ int main(int argc, char **argv) {
         IFN_TRY(ifn_session_generate_ex(s, ids, IFN_VISION_PROMPT, 1, &options, &token, 1, NULL,
                                         NULL, &stats));
         IFN_TRY(s->position != (int32_t)IFN_VISION_PROMPT);
-        IFN_TRY(attachment.injected != 4 || attachment.paths != (ifn_vision_case ? 6u : 3u));
+        IFN_TRY(ifn_vision_case < 2
+                    ? (attachment.injected != 4 || attachment.paths != (ifn_vision_case ? 6u : 3u))
+                    : (attachment.injected != 0 || attachment.paths != 0));
+        IFN_TRY(ifn_vision_controls && ifn_projection_calls != 1);
         float *logits = malloc(IFN_INKLING_VOCAB * sizeof(float));
         if (!logits)
             goto done;
@@ -253,12 +277,15 @@ done:
     f = fopen(path, "wbx");
     if (!f)
         return 1;
-    int written = fprintf(f,
-                          "{\"format_version\":1,\"mode\":%u,\"kv_format\":%u,\"graphs\":false,"
-                          "\"mtp\":false,\"seed\":42,\"prompt_tokens\":2065,\"spans\":[2047,2061],"
-                          "\"teacher_forced\":[40,12,309,17],\"golden_checks\":3,\"native_checks_"
-                          "passed\":true,\"reference_comparison\":\"PENDING\"}\n",
-                          mode, kv);
+    int written =
+        fprintf(f,
+                "{\"format_version\":%u,\"mode\":%u,\"kv_format\":%u,\"graphs\":false,"
+                "\"mtp\":false,\"seed\":42,\"prompt_tokens\":2065,\"spans\":[2047,2061],"
+                "\"teacher_forced\":[40,12,309,17],\"golden_checks\":%u,\"text_control\":%s,"
+                "\"first_layer_trace\":%s,\"native_checks_"
+                "passed\":true,\"reference_comparison\":\"PENDING\"}\n",
+                ifn_vision_controls ? 2u : 1u, mode, kv, ifn_vision_controls ? 4u : 3u,
+                ifn_vision_controls ? "true" : "false", ifn_vision_controls ? "true" : "false");
     int closed = fclose(f);
     if (written < 0 || closed)
         return 1;

@@ -116,3 +116,37 @@ reference-free suite passed. All 11 hosted checks passed for native source
 ```sh
 make vision-handoff-host-check
 ```
+
+## Text-only and first-layer controls
+
+Pass `--controls` as the final native-probe argument to retain the two image cases
+and add case 2: the same 2,065-token prompt and teacher-forced continuation, with
+no image placeholders or overrides. It requires the existing text golden a fourth
+time, after that control. Version-2 receipts explicitly declare the text control,
+first-layer tracing and four golden checks; old version-1 receipts remain valid.
+
+The control captures first-layer `attention_input` and pre-convolution
+`key_projection` in both native and pinned reference implementations, alongside
+embedding/final norms and teacher-forced logits. All 204 case vectors are required.
+The native probe also reuses `test/projection_capture.h` for three first-prefill
+Q/R/G/S operand captures. Use the existing independent
+`projection_reference.analyse(directory, run=case)` for cases 0, 1 and 2; its
+FP32 accumulation bounds and independently decoded represented weights are
+unchanged. These are source-profile diagnostics, not a new inference algorithm.
+
+`tools/vision_embedding_reference.py` separately reads the pinned checkpoint's
+single token-40 embedding row and norm weights on CPU. It compares independent
+FP64 variance plus explicit BF16 rounding policies against retained embedding
+captures. It does not imitate the CUDA reduction tree or change either backend.
+Its whole-checkpoint hash check reads the existing model file; no weights are
+copied into the repository. Example:
+
+```sh
+CUDA_VISIBLE_DEVICES= /external/reference/python tools/vision_embedding_reference.py \
+  --checkpoint /external/pinned-checkpoint --native /external/native-captures \
+  --reference /external/bf16-reference-captures --output /external/new-rounding.json
+```
+
+The [decoder-control report](validation/vision-decoder-controls-2026-12-09.md) records
+the real three-case run, independent rounding/represented-weight checks, the
+matched text-only comparison and remaining limits. No kernels or goldens changed.

@@ -14,6 +14,24 @@ from vision_handoff_reference import chunks, selected
 
 
 class Handoff(unittest.TestCase):
+    def test_normalization_rounding_policies_are_distinct(self):
+        from vision_embedding_reference import bf16, normalize
+        self.assertEqual(bf16(1.0),1.0)
+        self.assertEqual(bf16(1.00390625),1.0) # even tie
+        self.assertEqual(bf16(1.01171875),1.015625)
+        x,w=[0.1,0.2,0.3],[0.5,1.5,1.5]
+        self.assertNotEqual(normalize(x,w,1e-6,False),normalize(x,w,1e-6,True))
+        with self.assertRaises(ValueError):normalize(x,w,0,False)
+        with self.assertRaises(ValueError):bf16(float('nan'))
+    def test_controls_layout_requires_real_golden_and_traces(self):
+        from vision_handoff_reference import native_layout
+        n=dict(format_version=2,native_checks_passed=True,golden_checks=4,spans=[2047,2061],
+               prompt_tokens=2065,teacher_forced=[40,12,309,17],graphs=False,mtp=False,
+               seed=42,mode=2,kv_format=1,text_control=True,first_layer_trace=True)
+        cases,stages=native_layout(n)
+        self.assertEqual(cases[-1],(2,None));self.assertEqual(stages['key_projection'],1024)
+        n['golden_checks']=3
+        with self.assertRaises(ValueError):native_layout(n)
     def test_real_chunk_schedule_and_scalar_tail(self):
         self.assertEqual(list(chunks(2065)),[(0,2048),(2048,8),(2056,8),(2064,1)])
         for start in [2047,2061]:
@@ -30,7 +48,7 @@ class Handoff(unittest.TestCase):
         self.feature=self.root/'features';self.feature.write_bytes(self.raw)
         self.pin=patch.object(compare,'FEATURE_SHA',hashlib.sha256(self.raw).hexdigest());self.pin.start()
         self.addCleanup(self.pin.stop);self.addCleanup(self.temp.cleanup)
-        receipt=dict(native_checks_passed=True,golden_checks=3,mode=2,kv_format=1,spans=[2047,2061],prompt_tokens=2065,
+        receipt=dict(format_version=1,native_checks_passed=True,golden_checks=3,mode=2,kv_format=1,spans=[2047,2061],prompt_tokens=2065,
                      teacher_forced=[40,12,309,17],graphs=False,mtp=False,seed=42)
         (self.native/'native.json').write_text(json.dumps(receipt))
         files={}
@@ -63,6 +81,37 @@ class Handoff(unittest.TestCase):
         self.assertEqual(report['qualification'],'PENDING NUMERICAL REVIEW; not a V1 promotion')
         self.assertTrue(all(row['rmse']==0 for row in report['rows']))
         self.assertTrue(all(row['bit_identical'] for row in report['prefix_controls']))
+    def enable_controls(self):
+        n=json.loads((self.native/'native.json').read_text())
+        n.update(format_version=2,golden_checks=4,text_control=True,first_layer_trace=True)
+        (self.native/'native.json').write_text(json.dumps(n))
+        self.report['native_receipt_sha256']=compare.digest(self.native/'native.json')
+        for case in range(3):
+            for pos in range(2069):
+                if selected(pos):
+                    for stage,width in [('attention_input',2304),('key_projection',1024)]:
+                        name=f'case-{case}-p{pos}-{stage}.f32';data=bytes(width*4)
+                        for d in [self.native,self.ref]:(d/name).write_bytes(data)
+                        self.report['files'][name]=hashlib.sha256(data).hexdigest()
+                    if case==2:
+                        for stage,width in [('embedding',2304),('final_norm',2304)]:
+                            name=f'case-{case}-p{pos}-{stage}.f32';data=struct.pack('<2304f',*([1.0]*2304))
+                            for d in [self.native,self.ref]:(d/name).write_bytes(data)
+                            self.report['files'][name]=hashlib.sha256(data).hexdigest()
+            if case==2:
+                for pos in range(2065,2069):
+                    name=f'case-{case}-p{pos}-logits.f32';data=bytes(200058*4)
+                    for d in [self.native,self.ref]:(d/name).write_bytes(data)
+                    self.report['files'][name]=hashlib.sha256(data).hexdigest()
+            (self.native/f'projection-{case}.y.f32').write_bytes(bytes(6552*4))
+        (self.ref/'reference.json').write_text(json.dumps(self.report))
+    def test_control_captures_are_complete_and_do_not_promote(self):
+        self.enable_controls();r=self.run_compare()
+        self.assertEqual(r['files'],204);self.assertEqual(len(r['text_control']),5)
+        self.assertIn('PENDING',r['qualification'])
+    def test_missing_text_control_trace_fails(self):
+        self.enable_controls();(self.native/'case-2-p2064-key_projection.f32').unlink()
+        with self.assertRaises(ValueError):self.run_compare()
     def test_reference_prefix_variation_is_exposed(self):
         name='case-1-p0-final_norm.f32'
         data=struct.pack('<2304f',*([2.0]*2304))
