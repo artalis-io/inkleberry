@@ -2,6 +2,7 @@
 #ifndef IFN_ENGINE_VISION_INTERNAL_H
 #define IFN_ENGINE_VISION_INTERNAL_H
 #include "engine_vision_patch.h"
+#include "engine_vision_encoder.h"
 
 struct ifn_vision_patch_owner {
     ifn_options allocator;
@@ -34,4 +35,8 @@ ifn_status ifn_vision_blocks_prepare(ifn_vision_patch_owner *, const ifn_safeten
                                      bool);
 ifn_status ifn_vision_block_forward(ifn_vision_patch_owner *, size_t, size_t, size_t, const void *,
                                     size_t, bool (*)(void *), void *);
+/* Diagnostic checkpoint replay enters the identical full forward loop. */
+ifn_status ifn_vision_encoder_forward(ifn_vision_patch_owner *, size_t, size_t, size_t,
+                                      const void *, bool (*)(void *), void *,
+                                      ifn_vision_encoder_trace, void *);
 #endif

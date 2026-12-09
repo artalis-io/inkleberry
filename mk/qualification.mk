@@ -918,3 +918,9 @@ check: vision-encoder-owner-check
 vision-encoder-qualification-check:
 	$(PYTHON) test/vision_encoder_qualification.py
 check: vision-encoder-qualification-check
+
+$(BUILD_DIR)/vision-encoder-replay.o: test/vision_encoder_replay.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
+$(BUILD_DIR)/vision-encoder-replay$(EXE): $(BUILD_DIR)/vision-encoder-replay.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+check: $(BUILD_DIR)/vision-encoder-replay.o

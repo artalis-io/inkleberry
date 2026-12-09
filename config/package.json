@@ -1720,7 +1720,8 @@
     "test/vision_encoder_owner.c",
     "test/vision_encoder_qualification.py",
     "tools/compare_vision_encoder.py",
-    "tools/vision_encoder_reference.py"
+    "tools/vision_encoder_reference.py",
+    "test/vision_encoder_replay.c"
   ],
   "public_headers": [
     "include/ifn.h",

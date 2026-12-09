@@ -1883,6 +1883,7 @@ ifn_status ifn_vision_encoder_read(ifn_vision_patch_owner *, void *, size_t byte
 #ifndef IFN_ENGINE_VISION_INTERNAL_H
 #define IFN_ENGINE_VISION_INTERNAL_H
 
+
 struct ifn_vision_patch_owner {
     ifn_options allocator;
     ifn_vision_patch_backend backend;
@@ -1914,6 +1915,10 @@ ifn_status ifn_vision_blocks_prepare(ifn_vision_patch_owner *, const ifn_safeten
                                      bool);
 ifn_status ifn_vision_block_forward(ifn_vision_patch_owner *, size_t, size_t, size_t, const void *,
                                     size_t, bool (*)(void *), void *);
+/* Diagnostic checkpoint replay enters the identical full forward loop. */
+ifn_status ifn_vision_encoder_forward(ifn_vision_patch_owner *, size_t, size_t, size_t,
+                                      const void *, bool (*)(void *), void *,
+                                      ifn_vision_encoder_trace, void *);
 #endif
 
 
@@ -6526,10 +6531,30 @@ ifn_status ifn_vision_encoder_run(ifn_vision_patch_owner *p, size_t rows, size_t
     ifn_status status = ifn_vision_patch_run(p, rows, cols, pixels, count, cancel, context);
     if (status != IFN_OK)
         return status;
-    size_t tokens = rows * cols, positions = tokens * 4 + 1, bytes = positions * 1024 * 2;
-    status = ifn_am_engine_vision_encoder_ifn_vision_encoder_emit(p, trace, trace_context, 0, p->io.normalized, bytes);
-    const void *input = p->io.normalized;
-    for (size_t layer = 0; layer < IFN_VISION_LAYERS && status == IFN_OK; ++layer) {
+    return ifn_vision_encoder_forward(p, rows, cols, 0, p->io.normalized, cancel, context, trace,
+                                      trace_context);
+}
+
+/* Same production loop, also used by diagnostic checkpoint replay. Device input
+ * is borrowed until synchronous completion; callers retain exclusive ownership. */
+ifn_status ifn_vision_encoder_forward(ifn_vision_patch_owner *p, size_t rows, size_t cols,
+                                      size_t first_layer, const void *input, bool (*cancel)(void *),
+                                      void *context, ifn_vision_encoder_trace trace,
+                                      void *trace_context) {
+    if (!p)
+        return IFN_INVALID_ARGUMENT;
+    p->encoder_result = false;
+    p->block_result = false;
+    size_t tokens;
+    if (!input || !rows || !cols || first_layer > IFN_VISION_LAYERS ||
+        !ifn_size_mul(rows, cols, &tokens) || tokens > p->max_tokens)
+        return IFN_INVALID_ARGUMENT;
+    if (p->poisoned || p->block_count != IFN_VISION_LAYERS || !p->projector.output)
+        return IFN_GPU_ERROR;
+    size_t positions = tokens * 4 + 1, bytes = positions * 1024 * 2;
+    ifn_status status =
+        ifn_am_engine_vision_encoder_ifn_vision_encoder_emit(p, trace, trace_context, (unsigned)first_layer, input, bytes);
+    for (size_t layer = first_layer; layer < IFN_VISION_LAYERS && status == IFN_OK; ++layer) {
         status = ifn_vision_block_forward(p, layer, rows, cols, input, bytes, cancel, context);
         p->block_result = false; /* Intermediate blocks are not published results. */
         if (status == IFN_OK)
@@ -6541,7 +6566,7 @@ ifn_status ifn_vision_encoder_run(ifn_vision_patch_owner *p, size_t rows, size_t
         return status;
     /* Single image, class token at row zero; patches already cell-major in groups of four.
      * This is a reshape/view, not another shuffle or a host round trip. */
-    p->projector.input = (unsigned char *)p->block.buffers[IFN_VB_OUTPUT] + 1024 * 2;
+    p->projector.input = (const unsigned char *)input + 1024 * 2;
     p->projector.tokens = (int32_t)tokens;
     status =
         ifn_am_engine_vision_encoder_ifn_vision_encoder_emit(p, trace, trace_context, 24, p->projector.input, tokens * 4096 * 2);
