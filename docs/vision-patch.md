@@ -118,3 +118,13 @@ native execution; operators must not tune it after a failure.
 Raw vectors, reference tensors, commands, binary hashes and logs remain at
 `core:/data/scratch/ifn-vision-patch-stage-20261209/` and
 `~/artalis.io/data/ifn-vision-patch-stage-20261209/`. No application rollout occurred.
+
+## Service restoration
+
+The existing vLLM queue was empty before the authorized pause. Stop and start
+both used hsctl, with restoration in `finally` after the failed comparison.
+The cold startup completed at 18:55:52 UTC: HTTP 200 readiness, original
+87,286/87,310 MiB GPU allocations, active/running service and zero unexpected
+restarts were verified. Gateway/service configuration was unchanged. The overall
+qualification command's exit 1 denotes the failed numerical comparison, not a
+failed native probe or failed restoration.

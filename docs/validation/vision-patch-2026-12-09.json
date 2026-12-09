@@ -525,5 +525,31 @@
     "tensor_count": 422,
     "expected_aggregate_sha256": "df33a0ae03c8ac7c7b287776b2def6b1cac8a4eac4682b5244f130919ab4d30f"
   },
-  "inventory_pin_guard_tool_sha256": "a04c6a79dd8659ed39e47c86e616fb22177181bd9da9480ddf96f42e6155a49c"
+  "inventory_pin_guard_tool_sha256": "a04c6a79dd8659ed39e47c86e616fb22177181bd9da9480ddf96f42e6155a49c",
+  "recovery": {
+    "method": "hsctl",
+    "node": "rtx-85b4",
+    "service": "ds41-1017-rig",
+    "restored": true,
+    "http_status": 200,
+    "gpu_memory_mib": [
+      87286,
+      87310
+    ],
+    "unexpected_restarts": 0,
+    "finished_utc": "2026-12-09T18:55:52.337880+00:00"
+  },
+  "qualification_command_exit": 1,
+  "qualification_command_failure": "composed numerical comparison; native probe exited zero and emitted complete receipt",
+  "validation": {
+    "host_and_installed_checks": "passed",
+    "lint": "passed",
+    "grader_tests": 6,
+    "linux_asan_ubsan": "passed (mock backend faults)",
+    "reference_free": "passed",
+    "extracted_source_runtime_embedding": "passed",
+    "native_text_regression": "not run",
+    "gb10_ampere": "not run",
+    "native_compute_sanitizer": "not run"
+  }
 }
