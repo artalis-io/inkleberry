@@ -10,7 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'tools'))
 from compare_vision_patch import compare
-from vision_patch_reference import CASES
+from vision_patch_reference import CASES, pinned_inventory
 
 
 class Grader(unittest.TestCase):
@@ -36,6 +36,12 @@ class Grader(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls): cls.tmp.cleanup()
+
+    def test_inventory_pin_is_authoritative(self):
+        path=Path(self.tmp.name)/'bad-inventory.json'
+        path.write_text('[]')
+        with self.assertRaisesRegex(ValueError,'inventory pin mismatch'):
+            pinned_inventory(path)
 
     def test_complete(self):
         self.assertEqual(compare(self.native,self.reference)['snapshots'],32)

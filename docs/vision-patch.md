@@ -87,12 +87,11 @@ reference in an ordinary end-to-end comparison and marks its successful report
 `end_to_end_qualified: false`. Native work is not rerun or altered by CPU replay.
 Further numerical-contract review is required before advancing to vision blocks.
 
-Host, installed C/C++, installation-contract, lint, five grader regressions and
+Host, installed C/C++, installation-contract, lint, six grader regressions and
 focused Linux ASan/UBSan ownership/sparse-fixture checks passed. Fault schedules
 cover host/device allocation, preparation, each operator, cancellation/recovery,
 poisoning and retry after failed sync/free/BLAS/stream/context cleanup. These are
-mock backend faults, not injected GPU hardware faults. Extracted package checks
-have separate PR evidence. The text-golden handoff command was **not run** in the
+mock backend faults, not injected GPU hardware faults. Reference-free and extracted source/runtime/C/C++ package checks passed. The text-golden handoff command was **not run** in the
 reservation: the preceding comparison failed closed. No fresh native text
 performance, compute-sanitizer, GB10/Ampere or full vision task result is claimed.
 

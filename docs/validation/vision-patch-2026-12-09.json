@@ -519,5 +519,11 @@
     "tools/vision_patch_reference.py": "31ac5c75f7a4ca79bfc894bc752963516fe644ffa04bd8ad27ea21cbc2ab66ce",
     "tools/compare_vision_patch.py": "820be70042e15329cdd81ca423661aa8d13a6301564d04f19d1441971cdc83f4",
     "test/fixtures/vision-patch-policy.json": "1880a50519eae1ba6efc043d6f28c8d681409f6c2033156f66f2ce9d41aeb304"
-  }
+  },
+  "v0_inventory_pinned_verification": {
+    "passed": true,
+    "tensor_count": 422,
+    "expected_aggregate_sha256": "df33a0ae03c8ac7c7b287776b2def6b1cac8a4eac4682b5244f130919ab4d30f"
+  },
+  "inventory_pin_guard_tool_sha256": "a04c6a79dd8659ed39e47c86e616fb22177181bd9da9480ddf96f42e6155a49c"
 }

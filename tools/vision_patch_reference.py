@@ -14,6 +14,20 @@ ROOT = Path(__file__).resolve().parents[1]
 CASES = [(1, 1, 3), (40, 40, 3), (41, 41, 3), (41, 39, 4), (9, 9, 4), (81, 41, 4), (641, 41, 3), (41, 641, 4)]
 
 
+def pinned_inventory(path):
+    inventory = json.loads(path.read_text())
+    fixture = json.loads((ROOT / 'test/fixtures/vision-v0.json').read_text())
+    h = hashlib.sha256()
+    for item in inventory:
+        h.update(json.dumps(item, sort_keys=True, separators=(',', ':')).encode())
+    if len(inventory) != 422 or h.hexdigest() != fixture['projector']['vision_tensors_sha256']:
+        raise ValueError('V0 tensor inventory pin mismatch')
+    result = {item['name']: item for item in inventory}
+    if len(result) != 422:
+        raise ValueError('duplicate V0 tensor identity')
+    return result
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--transformers-source', type=Path, required=True)
@@ -48,7 +62,7 @@ def main():
     config = Inkling2VisionConfig(**json.loads((a.checkpoint / 'config.json').read_text())['vision_config'])
     if config.layer_norm_eps != 1e-5:
         raise ValueError('norm epsilon drift')
-    expected = {r['name']: r for r in json.loads((a.v0 / 'vision-tensors.json').read_text())}
+    expected = pinned_inventory(a.v0 / 'vision-tensors.json')
     roles = ['backbone.embeddings.class_embedding', 'backbone.embeddings.cls_position_embedding',
              'backbone.embeddings.patch_embedding.weight', 'backbone.embeddings.position_embedding',
              'backbone.ln_pre.weight', 'backbone.ln_pre.bias']
