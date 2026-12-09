@@ -95,3 +95,11 @@ and scalar evidence is copied to `~/artalis.io/data/ifn-vision-scale-20261209/`.
 The successful run is under `retry-02/`; the prior attempt is not a pass.
 The [machine-readable report](validation/vision-block-scale-2026-12-09.json)
 retains all five samples, policy, environment and evidence hashes.
+
+Both reservations restored vLLM successfully. Final restoration completed at
+**2026-12-09 22:27:46 UTC**: HTTP 200 on port 8086, active/running,
+`NRestarts=0`, original 87,286/87,310 MiB GPU allocations. Gateway configuration
+was unchanged. Host/install/contract checks, lint and deterministic extracted
+source/embedding/runtime archive checks passed. After the separately merged
+serving-readiness baseline advanced, focused serving regressions passed again;
+GitHub CI reruns on the refreshed branch. No merge gate was bypassed.

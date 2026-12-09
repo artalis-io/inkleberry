@@ -183,5 +183,24 @@
     "queued text latency",
     "production image cap",
     "public image serving"
-  ]
+  ],
+  "service_restoration": {
+    "finished_utc": "2026-12-09T22:27:46.515606+00:00",
+    "http_readiness": 200,
+    "active_state": "active/running",
+    "unexpected_restarts": 0,
+    "gpu_memory_mib": [
+      87286,
+      87310
+    ],
+    "both_attempts_restored": true,
+    "receipt_sha256": "5f34ee5ad5f4ba756e23a73950488fa16d8d6b190c55dbceb81a16862a3db13f"
+  },
+  "host_validation": {
+    "check_install_contract": "passed before readiness baseline refresh",
+    "lint": "passed",
+    "release_extracted_source_embedding_runtime": "passed",
+    "refreshed_serving_tests": "passed; hosted CI rerunning after main advanced",
+    "loader_reference_regression": "231 binary vectors byte-identical"
+  }
 }
