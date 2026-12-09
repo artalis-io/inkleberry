@@ -1,0 +1,141 @@
+{
+  "format_version": 1,
+  "date": "2026-12-09",
+  "status": "native placement/recovery passed; numerical qualification remains open; V1 gated",
+  "native_source_revision": "208139836fff6dd229d9b9bd73b5a97b354b9297",
+  "native_binary_sha256": "57406b27fd84ff3724f9dfa8f8d4b7cfd70029c9c6e848b0d9df81e444e9e76b",
+  "source_manifest_sha256": "d99b209cb0ef7ce06a37010ea86bce86724ba94e20a461f86448e3b12a12eeac",
+  "golden_fixture_sha256": "3f663c9a7063103df906690afe048f380128eb571ed19579757b4819f7f057f8",
+  "golden_case": "0/ar",
+  "golden_input_sha256": "acc28a18df02bd9ee99f4e118026c344921cd02a332ea0c900691ba8336624a4",
+  "model_files": {
+    "tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "model-00001-of-00001.safetensors": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+    "mtp.safetensors": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2"
+  },
+  "native": {
+    "format_version": 1,
+    "mode": 2,
+    "kv_format": 1,
+    "graphs": false,
+    "mtp": false,
+    "seed": 42,
+    "prompt_tokens": 2065,
+    "spans": [
+      2047,
+      2061
+    ],
+    "teacher_forced": [
+      40,
+      12,
+      309,
+      17
+    ],
+    "golden_checks": 3,
+    "native_checks_passed": true,
+    "reference_comparison": "PENDING"
+  },
+  "gpu_uuid": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05",
+  "driver": "620.70.10",
+  "cuda_compiler": "13.5.37",
+  "restoration": {
+    "checked_utc": "2026-12-09T15:06:11.526452+00:00",
+    "health_status": 200,
+    "systemd": "NRestarts=0\nActiveState=active\nSubState=running\n",
+    "gpu": "0, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 87286 MiB, 620.70.10\n1, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 87310 MiB, 620.70.10\n"
+  },
+  "comparisons": {
+    "bf16": {
+      "captures": 72,
+      "structural_checks_passed": true,
+      "top1_agreement": 6,
+      "teacher_forced_positions": 8,
+      "max_relative_rmse": {
+        "embedding": 0.0014497642029193119,
+        "final_norm": 0.45481949183080567,
+        "logits": 0.28539645427656773
+      },
+      "prefix_controls": [
+        {
+          "backend": "native",
+          "position": 0,
+          "bit_identical": true,
+          "rmse": 0.0,
+          "maximum_absolute": 0.0
+        },
+        {
+          "backend": "native",
+          "position": 2046,
+          "bit_identical": true,
+          "rmse": 0.0,
+          "maximum_absolute": 0.0
+        },
+        {
+          "backend": "reference",
+          "position": 0,
+          "bit_identical": false,
+          "rmse": 0.017411197100291154,
+          "maximum_absolute": 0.4481391906738281
+        },
+        {
+          "backend": "reference",
+          "position": 2046,
+          "bit_identical": false,
+          "rmse": 0.12665386517588872,
+          "maximum_absolute": 1.4994077682495117
+        }
+      ]
+    },
+    "fp32": {
+      "captures": 72,
+      "structural_checks_passed": true,
+      "top1_agreement": 5,
+      "teacher_forced_positions": 8,
+      "max_relative_rmse": {
+        "embedding": 0.0016973057501623494,
+        "final_norm": 0.5236302045392458,
+        "logits": 0.21833536510484403
+      },
+      "prefix_controls": [
+        {
+          "backend": "native",
+          "position": 0,
+          "bit_identical": true,
+          "rmse": 0.0,
+          "maximum_absolute": 0.0
+        },
+        {
+          "backend": "native",
+          "position": 2046,
+          "bit_identical": true,
+          "rmse": 0.0,
+          "maximum_absolute": 0.0
+        },
+        {
+          "backend": "reference",
+          "position": 0,
+          "bit_identical": false,
+          "rmse": 9.034041337017237e-07,
+          "maximum_absolute": 1.52587890625e-05
+        },
+        {
+          "backend": "reference",
+          "position": 2046,
+          "bit_identical": false,
+          "rmse": 1.0798221701652616e-06,
+          "maximum_absolute": 6.4373016357421875e-06
+        }
+      ]
+    }
+  },
+  "artifacts": {
+    "launch-2081398.json": "35fdc33e32008d78ba4435cb023fbd55d8485391cd7bfecd747f4923696b51f6",
+    "reservation-run-01.json": "b85b098ab2435b19a48c669159a260ec774626f7ee359661d87fbf6aa4d2eba9",
+    "native-run-01/native.json": "0a0ff15d2b8e5fdd9f5028498b0a29fb1b2ffabfc3d600c267961e5fea9e6f77",
+    "reference-run-01/reference.json": "5fce15d05eb3c54b2161aaa06653ee41a344c1f0fbe9c45ec1005ecb51708867",
+    "reference-fp32-run-01/reference.json": "695cd6ccc9484b5e1ea0a3d89dacd25e5cbe2de434cd761af299b3f7a385bc34",
+    "comparison-bf16-reviewed-run-01.json": "ce3234d582dc24b80c5c350ff4da5c559be37544accc0911bd5d56a894f4d626",
+    "comparison-fp32-run-01.json": "ea50f774751d820c73d6a1ca41c1f69021a6bd049dce56739b63cbc7331a2e6b",
+    "restoration-health.json": "d72a53f4f3dcc129ca0fce4a638b48e085a033fb0d4bfe8ce879249865a777a1"
+  }
+}

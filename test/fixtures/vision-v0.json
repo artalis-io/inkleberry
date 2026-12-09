@@ -1,0 +1,141 @@
+{
+  "format_version": 1,
+  "processor": "docs/design/vision-reference.json",
+  "generator": "RGB[A][y,x,c]=(17*x+31*y+79*c)%256; stride=width*channels+7",
+  "environment": {
+    "python": "3.12.3",
+    "packages": {
+      "torch": "2.13.0",
+      "torchvision": "0.28.0",
+      "Pillow": "12.3.0",
+      "numpy": "2.3.5",
+      "safetensors": "0.8.0",
+      "tokenizers": "0.23.2",
+      "huggingface-hub": "2.4.0",
+      "transformers": "5.28.0.dev0"
+    },
+    "threads": 8
+  },
+  "exporter_sha256": "ab0c193eb1f9b7e568442c5952bc2be8eb406bb35964f20c13bdced5a67c3d68",
+  "cases": [
+    {
+      "case": "1x1-c3",
+      "width": 1,
+      "height": 1,
+      "channels": 3,
+      "tokens": 1,
+      "grid": [
+        1,
+        1,
+        1
+      ],
+      "input_sha256": "18ef6f5b5df1bd78b8feff8f9a7e6ec428c941f433df194eb9e8f76df2c7ff8e",
+      "fp32_sha256": "873bddf1f9e6223960ff92acd18ec51c7e632d6c1f60c5600b16e978dcbd52e9",
+      "bf16_sha256": "ff98e69ebe90f02d8abbe2500ac331b7229a53a37dd588f0693695ff8b0fa4d1",
+      "bit_exact_fp32": true,
+      "reference_cast_bf16_agreement": true
+    },
+    {
+      "case": "40x40-c3",
+      "width": 40,
+      "height": 40,
+      "channels": 3,
+      "tokens": 1,
+      "grid": [
+        1,
+        1,
+        1
+      ],
+      "input_sha256": "d00cdfb6268707c0f3059b8035890e814f58e6e1140313e7cf0d35f26a0178a8",
+      "fp32_sha256": "7b302457aa225d7e981b7c11e85ff3bbb3985e2a9eefafd719a0c60d3e7cee8b",
+      "bf16_sha256": "d2ae8d2e0cad89fa0aaaf1a60f67f72d38d2b1042cfb034b90bdef668d3c422e",
+      "bit_exact_fp32": true,
+      "reference_cast_bf16_agreement": true
+    },
+    {
+      "case": "41x41-c3",
+      "width": 41,
+      "height": 41,
+      "channels": 3,
+      "tokens": 4,
+      "grid": [
+        1,
+        2,
+        2
+      ],
+      "input_sha256": "f99881a272b6968960ed74a558ce5223fc2d3b2f6f55e3f0209fda7bf926fc68",
+      "fp32_sha256": "bc978c1c481157e3e2e143dd2b8e7c99ecf6506dfd039ed5dab92486aeb2e10d",
+      "bf16_sha256": "7a0e98d79387de05b7ee1a094cde58611d547a71331fce11db2de74e4fc43274",
+      "bit_exact_fp32": true,
+      "reference_cast_bf16_agreement": true
+    },
+    {
+      "case": "9x9-c4",
+      "width": 9,
+      "height": 9,
+      "channels": 4,
+      "tokens": 1,
+      "grid": [
+        1,
+        1,
+        1
+      ],
+      "input_sha256": "1103e1521ba85d11cc04ba8a26050d31451a75ee69cd712d01f8479c48ce2cf0",
+      "fp32_sha256": "b2782239e981d96f6df7e9e954a2fcc553392aabe6392581ed1492206761602f",
+      "bf16_sha256": "77b984d1da4ae0a9a04c178dcd77b0d55cfc2824cd7d580165dad2e58978985e",
+      "bit_exact_fp32": true,
+      "reference_cast_bf16_agreement": true
+    },
+    {
+      "case": "41x39-c4",
+      "width": 41,
+      "height": 39,
+      "channels": 4,
+      "tokens": 2,
+      "grid": [
+        1,
+        1,
+        2
+      ],
+      "input_sha256": "44d6685cd78a327787040dc9b83e4503fac77e9752fd1f8ececaf541204239cc",
+      "fp32_sha256": "9cf27c5c0df64fe3b6ec8ef11e046167bb680aaca56f17fddb43fe9088a03852",
+      "bf16_sha256": "fd8ee4a4344a79490e12dfe0596e375eca0ed8bc3523a5d587386e4e96555230",
+      "bit_exact_fp32": true,
+      "reference_cast_bf16_agreement": true
+    },
+    {
+      "case": "81x41-c4",
+      "width": 81,
+      "height": 41,
+      "channels": 4,
+      "tokens": 6,
+      "grid": [
+        1,
+        2,
+        3
+      ],
+      "input_sha256": "8a87a6ce3f1f67587d0144e25de534c2ee1d3bb6fcc9863fee3a45402b20dd36",
+      "fp32_sha256": "090160b1879fe6c4e65db5d1e05f4456ae2c2ae7e2848d045147bb1b91431bff",
+      "bf16_sha256": "581fd0d6ae281aea71a0c8574ca4ecefeb58dc6aa3e602346c57ad3b82272472",
+      "bit_exact_fp32": true,
+      "reference_cast_bf16_agreement": true
+    }
+  ],
+  "projector": {
+    "shape": [
+      4,
+      2304
+    ],
+    "dtype": "torch.bfloat16",
+    "repeat_bit_exact": true,
+    "sha256": "ca518530799c9cdcc64724296aa862b74748367779a81ff899fbbefdf34bf3ea",
+    "file": "projector-41x41-rgb.bf16",
+    "seconds": 0.06842099502682686,
+    "vision_tensors_sha256": "df33a0ae03c8ac7c7b287776b2def6b1cac8a4eac4682b5244f130919ab4d30f",
+    "tensor_count": 422,
+    "raw_weight_bytes": 636512256,
+    "attention": "eager",
+    "synthetic_case": "41x41-c3",
+    "decoder_handoff": "NOT EXECUTED"
+  }
+}

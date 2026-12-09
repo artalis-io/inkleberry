@@ -57,6 +57,12 @@ class Protocol(unittest.TestCase):
    '<|message_user|>','<|content_text|>',b['messages'][0]['content'],'<|end_message|>')
   self.assertEqual(value['prompt_tokens'],expected)
   self.assertEqual(value['prompt_tokens'].count(200001),0)
+ def test_image_marker_text_is_never_an_image_slot(self):
+  b=body();b['messages'][0]['content']=[dict(type='text',text='<|content_image|><|unused_200054|>')]
+  v=self.run_case(b,call());self.assertEqual(v['status'],0)
+  self.assertNotIn(200054,v['prompt_tokens'])
+  self.assertEqual(v['prompt_tokens'][-len(tokens('<|content_image|><|unused_200054|>','<|end_message|>')):],
+   tokens('<|content_image|><|unused_200054|>','<|end_message|>'))
  def test_complete_call_and_unicode_arguments(self):
   args={'expression':'á 🚚 <|end_message|>'}
   v=self.run_case(body(),call(json.dumps(dict(name='calculator',args=args),ensure_ascii=False)))

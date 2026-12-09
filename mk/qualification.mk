@@ -819,3 +819,32 @@ formal-logger-check: formal-logger-data-check
 	$(PYTHON) tools/formal/logger.py --driver $(BUILD_DIR)/formal-logger$(EXE) --proofs
 check serving-log-check: formal-logger-data-check
 endif
+
+# Vision V0: private CPU contract only; no CUDA, codecs or public ABI enablement.
+$(BUILD_DIR)/vision-input$(EXE): test/vision_input.c $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$< $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+.PHONY: vision-input-check
+vision-input-check: $(BUILD_DIR)/vision-input$(EXE) $(BUILD_DIR)/vision-pixels$(EXE)
+	$(BUILD_DIR)/vision-input$(EXE)
+	$(PYTHON) test/vision_reference.py $(BUILD_DIR)/vision-pixels$(EXE)
+check: vision-input-check
+$(BUILD_DIR)/vision-pixels$(EXE): test/vision_pixels.c $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$< $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+.PHONY: vision-fuzz-smoke
+vision-fuzz-smoke: | $(BUILD_DIR)
+	$(SAN_CC) -O1 -g $(CPPFLAGS) -std=c11 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all $(HOST) fuzz/fuzz_vision.c -o $(BUILD_DIR)/fuzz-vision
+	$(BUILD_DIR)/fuzz-vision -runs=$(FUZZ_RUNS) -max_total_time=$(FUZZ_SECONDS) -max_len=65536
+fuzz-smoke: vision-fuzz-smoke
+
+# Vision reference-feature handoff, diagnostic only; existing numeric taps.
+$(BUILD_DIR)/vision-handoff.o: test/vision_handoff.c test/vision_override.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
+$(BUILD_DIR)/vision-handoff$(EXE): $(BUILD_DIR)/vision-handoff.o $(BUILD_DIR)/numerical-forward.o $(BUILD_DIR)/numerical-prefill.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+$(BUILD_DIR)/vision-handoff-host$(EXE): test/vision_handoff_host.c test/vision_override.h $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$< $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+.PHONY: vision-handoff-host-check
+vision-handoff-host-check: $(BUILD_DIR)/vision-handoff-host$(EXE)
+	$(BUILD_DIR)/vision-handoff-host$(EXE)
+	$(PYTHON) test/vision_handoff_reference.py
+check: $(BUILD_DIR)/vision-handoff.o vision-handoff-host-check
