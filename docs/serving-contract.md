@@ -59,7 +59,7 @@ remain the provider's; transport must not silently substitute another algorithm.
 | Endpoint | Behavior |
 | --- | --- |
 | `GET /health/live` | Event loop/control plane alive; no assertion that the GPU is making progress. |
-| `GET /health/ready` | Model/session prepared, worker healthy and accepting lifecycle work; 503 while warming, poisoned or draining. Ordinary queue saturation is reported by admission, not a readiness flap. |
+| `GET /health/ready` | Model/session prepared, worker healthy and accepting lifecycle work; 503 while warming, poisoned or draining (`{"status":"draining"}` while a stop finishes admitted work, otherwise `{"status":"unready"}`). Ordinary queue saturation is reported by admission, not a readiness flap. |
 | `GET /v1/models` | Configured aliases and model identity; an alias never selects an arbitrary file, device or provider. |
 | `POST /v1/chat/completions` | Text chat, collected JSON or SSE, single candidate. |
 

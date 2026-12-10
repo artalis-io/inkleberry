@@ -114,15 +114,23 @@ class BatchHttp(unittest.TestCase):
         slow.close()
         self.idle_metrics(2)
         self.assertEqual(self.request(path='/health/ready')[0],200)
-    def test_shutdown_cancels_both_members(self):
+    def test_shutdown_finishes_both_admitted_members(self):
+        # SIGTERM closes admission only: both admitted members of the running
+        # cohort still stream to their single terminal and the server exits 0.
+        # (The 200-event double needs max_tokens above the 128 default.)
         clients=[]
         for _ in range(2):
             c=http.client.HTTPConnection('127.0.0.1',self.port,timeout=5)
-            c.request('POST','/v1/chat/completions',json.dumps(chat('paced',stream=True)),{'Content-Type':'application/json'})
+            c.request('POST','/v1/chat/completions',json.dumps(chat('paced',stream=True,max_tokens=256)),{'Content-Type':'application/json'})
             clients.append(c)
         time.sleep(.04)
+        self.server.send_signal(signal.SIGTERM)
+        for c in clients:
+            r=c.getresponse();body=r.read();c.close()
+            self.assertEqual(r.status,200,body)
+            self.assertEqual(body.count(b'data: [DONE]'),1)
         summary=self.stop()
-        self.assertEqual(summary['retire_notifications'],2)
-        for c in clients:c.close()
+        self.assertEqual((summary['run'],summary['retire_notifications']),(0,2))
+        self.assertEqual(fixture.Http.outcomes(summary),{'completed':2})
 
 if __name__=='__main__':unittest.main()

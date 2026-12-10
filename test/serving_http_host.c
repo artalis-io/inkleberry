@@ -55,11 +55,19 @@ static void *ifn_http_test_worker(void *context) {
     return NULL;
 }
 
+/* As inkleberry-serve: the first signal lets admitted requests finish, a
+ * second cancels them; main wakes this thread after the loop. */
 static void *ifn_http_test_signal(void *context) {
     sigset_t *signals = context;
     int signal_number;
-    if (!sigwait(signals, &signal_number))
+    for (unsigned received = 0; received < 2 && !sigwait(signals, &signal_number); received++) {
+        pthread_mutex_lock(&ifn_http_test_gate);
+        bool exit = ifn_http_test_exit;
+        pthread_mutex_unlock(&ifn_http_test_gate);
+        if (exit)
+            break;
         ifn_http_stop(ifn_http_test_server);
+    }
     return NULL;
 }
 
@@ -545,6 +553,9 @@ int main(int argc, char **argv) {
         c.deadline_ns = UINT64_C(20000000);
     c.stall_ns = UINT64_C(200000000);
     c.shutdown_ns = UINT64_C(2000000000);
+    const char *shutdown_ms = getenv("IFN_HTTP_TEST_SHUTDOWN_MS");
+    if (shutdown_ms)
+        c.shutdown_ns = (uint64_t)strtoul(shutdown_ms, NULL, 10) * 1000000;
     c.authorize = ifn_http_test_authorize;
     c.authorization_context = &t;
     c.dispatch = ifn_http_test_dispatch;
@@ -565,18 +576,23 @@ int main(int argc, char **argv) {
     pthread_t worker, signal_thread;
     assert(!pthread_create(&worker, NULL, ifn_http_test_worker, &t));
     assert(!pthread_create(&signal_thread, NULL, ifn_http_test_signal, &signals));
-    assert(ifn_http_run(ifn_http_test_server) == IFN_SERVING_OK);
+    /* An unusable session ends the run by itself with a failure (the server
+     * exits 1); the summary reports it and the process exit status follows. */
+    ifn_serving_status run = ifn_http_run(ifn_http_test_server);
+    bool unusable = ifn_http_unusable(ifn_http_test_server);
     pthread_mutex_lock(&ifn_http_test_gate);
     ifn_http_test_exit = true;
     pthread_cond_signal(&ifn_http_test_changed);
     pthread_mutex_unlock(&ifn_http_test_gate);
     assert(!pthread_join(worker, NULL));
+    pthread_kill(signal_thread, SIGTERM);
     assert(!pthread_join(signal_thread, NULL));
     assert(ifn_serving_worker_unbind(t.server) == IFN_SERVING_OK);
     assert(ifn_http_destroy(&ifn_http_test_server) == IFN_SERVING_OK);
     t.server = NULL;
-    printf("{\"cancelled\":%u,\"creates\":%u,\"observations\":[",
-           atomic_load(&ifn_http_test_cancelled), atomic_load(&t.creates));
+    printf("{\"run\":%u,\"unusable\":%s,\"cancelled\":%u,\"creates\":%u,\"observations\":[", run,
+           unusable ? "true" : "false", atomic_load(&ifn_http_test_cancelled),
+           atomic_load(&t.creates));
     for (size_t i = 0; i < ifn_http_test_observation_count; i++) {
         char line[2048];
         size_t bytes = ifn_serve_log_format(&ifn_http_test_observations[i], line, sizeof line);
@@ -584,6 +600,7 @@ int main(int argc, char **argv) {
         printf("%s%.*s", i ? "," : "", (int)(bytes - 1), line);
     }
     printf("],\"retire_notifications\":%zu}\n", ifn_http_test_retire_notifications);
+    fflush(stdout);
     ifn_serving_test_end(&t);
-    return 0;
+    return run == IFN_SERVING_OK ? 0 : 1;
 }

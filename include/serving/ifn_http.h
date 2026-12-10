@@ -64,6 +64,10 @@ typedef struct {
     const char *model_alias;                      /* copied, bounded ASCII alias */
     ifn_infer_request_config_v1 request_defaults; /* extension spans outlive server */
     size_t answer_bytes; /* bounded escaped collected content + reasoning */
+    /* After ifn_http_stop, admitted requests keep running for shutdown_ns; what
+     * remains is then cancelled and given at most min(shutdown_ns, 5 s) to
+     * retire. A second stop, or a session that becomes unusable, cancels at
+     * once. */
     uint64_t deadline_ns, stall_ns, shutdown_ns;
     /* Caller-owned worker: signal work, never run provider methods on the loop. */
     void (*dispatch)(void *);
@@ -75,8 +79,10 @@ typedef struct {
     int (*authorize)(void *, ifn_infer_bytes, char *, size_t, size_t *);
     void *authorization_context;
     void (*listening)(void *, uint16_t); /* context = worker_context */
-    /* Optional nonblocking loop observer, same context; never reenter the server. */
-    void (*pulse)(void *, int ready);
+    /* Optional nonblocking loop observer, same context; never reenter the server.
+     * live is nonzero while the server is ready or still finishing admitted
+     * requests after a stop; zero once it cancels or the session is unusable. */
+    void (*pulse)(void *, int live);
     const ifn_tool_api *tools; /* optional model adapter, borrowed until destroy */
     ifn_tool_codec tools_codec;
     /* Copied, bounded safe ASCII. Namespace <=32 bytes; caller supplies a unique
@@ -105,7 +111,11 @@ ifn_serving_status ifn_http_create(const ifn_http_config *, ifn_http_server **);
 ifn_serving *ifn_http_core(ifn_http_server *); /* worker bind/bootstrap accessor */
 uint16_t ifn_http_port(const ifn_http_server *);
 ifn_serving_status ifn_http_run(ifn_http_server *);
-void ifn_http_stop(ifn_http_server *); /* thread-safe request; not a signal-handler API */
+/* Thread-safe request; not a signal-handler API. The first closes admission
+ * and lets admitted requests finish; a second cancels them. */
+void ifn_http_stop(ifn_http_server *);
+/* After ifn_http_run: nonzero if it stopped because the session became unusable. */
+int ifn_http_unusable(const ifn_http_server *);
 /* Requires joined/unbound worker; BUSY retains all storage on incomplete cleanup. */
 ifn_serving_status ifn_http_destroy(ifn_http_server **);
 #ifdef __cplusplus

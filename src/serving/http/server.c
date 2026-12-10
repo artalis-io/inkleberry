@@ -14,6 +14,8 @@
 #define IFN_HTTP_FRAME 65536u
 #define IFN_HTTP_MESSAGES 64u
 #define IFN_HTTP_STOPS 8u
+/* Upper bound for cancelled requests to retire once the drain cancels them. */
+#define IFN_HTTP_CANCEL_GRACE_NS UINT64_C(5000000000)
 
 typedef struct {
     ifn_infer_allocator allocator;
@@ -50,9 +52,11 @@ struct ifn_http_server {
     ifn_transport *transport;
     ifn_http_job *jobs;
     char alias[128], request_namespace[33], build_id[65], model_id[65];
-    atomic_bool stop;
-    bool closing, running, failed, pumping;
-    uint64_t shutdown_at;
+    atomic_uint stop; /* stop requests: the first closes admission, a second cancels */
+    /* closing: no admission, admitted requests finish; cancelling: the core was
+     * shut down (or failed) and every remaining job is being cancelled. */
+    bool closing, cancelling, unusable, running, failed, pumping;
+    uint64_t shutdown_at, cancel_at;
     uint64_t chat_requests, completed_responses, aborted_responses, output_limits,
         incomplete_generations, observation_drops, context_limits, errors[7];
 };
@@ -219,7 +223,7 @@ static void ifn_http_metrics_reply(ifn_http_server *s, ifn_transport_id id) {
         const char *name;
         uint64_t value;
     } gauges[] = {{"ifn_http_retained_responses", responses},
-                  {"ifn_serving_ready", m.ready},
+                  {"ifn_serving_ready", m.ready && !s->closing},
                   {"ifn_serving_prefix_cache_enabled", m.prefix_cache_enabled},
                   {"ifn_serving_refill_enabled", m.refill_enabled},
                   {"ifn_serving_prefill_slices_enabled", m.prefill_slices_enabled},
@@ -823,9 +827,14 @@ static void ifn_http_request(void *context, ifn_transport_id id, const ifn_trans
         return;
     }
     if (ifn_http_equal(req->path, "/health/ready") || ifn_http_equal(req->path, "/health")) {
+        /* A stop that is finishing admitted work says draining; an unusable
+         * session says unready. */
         bool ready = !s->closing && ifn_serving_ready(s->core);
+        bool draining = !ready && s->closing && !s->unusable && !ifn_serving_failed(s->core);
         ifn_http_reply(s, id, ready ? 200 : 503,
-                       ready ? "{\"status\":\"ready\"}" : "{\"status\":\"unready\"}");
+                       ready      ? "{\"status\":\"ready\"}"
+                       : draining ? "{\"status\":\"draining\"}"
+                                  : "{\"status\":\"unready\"}");
         return;
     }
     ifn_http_observation observation = {0};
@@ -875,7 +884,8 @@ static void ifn_http_request(void *context, ifn_transport_id id, const ifn_trans
         return;
     }
     if (s->closing) {
-        ifn_http_reject(s, id, &observation, req->started_ns, 503, "Server draining");
+        ifn_http_reject(s, id, &observation, req->started_ns, 503,
+                        s->unusable ? "Worker not ready" : "Server draining");
         return;
     }
     if (req->content_type.bytes < 16 || memcmp(req->content_type.data, "application/json", 16) ||
@@ -1237,10 +1247,26 @@ static void ifn_http_pump(void *context) {
     s->pumping = true;
     const ifn_transport_api_v1 *n = s->config.network;
     uint64_t now = ifn_http_now(s);
-    if (atomic_load(&s->stop) && !s->closing) {
+    unsigned stops = atomic_load(&s->stop);
+    if (stops && !s->closing) {
         s->closing = true;
         s->shutdown_at = now;
-        ifn_serving_shutdown(s->core);
+    }
+    /* An unusable session never dispatches again: stop admitting, let the core
+     * fail what it holds, and leave the loop so the process is replaced. */
+    if (!s->unusable && ifn_serving_failed(s->core)) {
+        s->unusable = true;
+        if (!s->closing) {
+            s->closing = true;
+            s->shutdown_at = now;
+        }
+    }
+    if (s->closing && !s->cancelling &&
+        (s->unusable || stops > 1 || now - s->shutdown_at >= s->config.shutdown_ns)) {
+        s->cancelling = true;
+        s->cancel_at = now;
+        if (!s->unusable)
+            ifn_serving_shutdown(s->core); /* a failed core cancels its jobs itself */
     }
     ifn_serving_poll(s->core);
     for (uint32_t index = 0; index < s->config.serving.retained; index++) {
@@ -1432,21 +1458,26 @@ static void ifn_http_pump(void *context) {
             ifn_http_fail(s, j, 504, IFN_HTTP_ERROR_DEADLINE, "Output stalled");
     }
     (void)ifn_serving_ack(s->core);
-    if (!s->closing) {
+    if (!s->cancelling) { /* admitted work still runs while closing */
         ifn_serving_id id;
         if (ifn_serving_dispatch(s->core, &id) == IFN_SERVING_OK)
             s->config.dispatch(s->config.worker_context);
-    } else {
+    }
+    if (s->closing) {
         bool jobs = false;
         for (uint32_t i = 0; i < s->config.serving.retained; i++)
             jobs |= s->jobs[i].used;
-        if (!jobs || now - s->shutdown_at >= s->config.shutdown_ns) {
-            s->failed = s->failed || jobs;
+        uint64_t grace = s->config.shutdown_ns < IFN_HTTP_CANCEL_GRACE_NS
+                             ? s->config.shutdown_ns
+                             : IFN_HTTP_CANCEL_GRACE_NS;
+        if (!jobs || (s->cancelling && now - s->cancel_at >= grace)) {
+            s->failed = s->failed || jobs || s->unusable;
             n->stop(s->transport);
         }
     }
     if (s->config.pulse)
-        s->config.pulse(s->config.worker_context, !s->closing && ifn_serving_ready(s->core));
+        s->config.pulse(s->config.worker_context,
+                        !s->cancelling && !s->unusable && ifn_serving_ready(s->core));
     s->pumping = false;
 }
 
@@ -1516,7 +1547,7 @@ ifn_serving_status ifn_http_create(const ifn_http_config *c, ifn_http_server **o
     strcpy(s->request_namespace, c->request_namespace ? c->request_namespace : "local");
     strcpy(s->build_id, c->build_id ? c->build_id : "unknown");
     strcpy(s->model_id, c->model_id ? c->model_id : "unknown");
-    atomic_init(&s->stop, false);
+    atomic_init(&s->stop, 0);
     s->jobs = ifn_http_alloc(s, sizeof *s->jobs * c->serving.retained);
     if (!s->jobs) {
         ifn_http_free(s, s);
@@ -1575,9 +1606,15 @@ ifn_serving_status ifn_http_run(ifn_http_server *s) {
 
 void ifn_http_stop(ifn_http_server *s) {
     if (s) {
-        atomic_store(&s->stop, true);
+        unsigned stops = atomic_load(&s->stop);
+        while (stops < 2 && !atomic_compare_exchange_weak(&s->stop, &stops, stops + 1)) {
+        }
         (void)s->config.network->wake(s->transport);
     }
+}
+
+int ifn_http_unusable(const ifn_http_server *s) {
+    return s && s->unusable;
 }
 
 ifn_serving_status ifn_http_destroy(ifn_http_server **pointer) {

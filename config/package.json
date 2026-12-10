@@ -1017,6 +1017,7 @@
     "formal/http-flow/witness-deferred.cfg",
     "docs/formal-shutdown.md",
     "docs/validation/formal-shutdown-2026-12-02.json",
+    "docs/validation/formal-shutdown-2026-12-10.json",
     "formal/shutdown/MC_Buggy_Admission.cfg",
     "formal/shutdown/MC_Buggy_Deadline.cfg",
     "formal/shutdown/MC_Buggy_Http.cfg",

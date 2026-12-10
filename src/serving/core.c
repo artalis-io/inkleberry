@@ -254,6 +254,12 @@ int ifn_serving_ready(const ifn_serving *s) {
     return s && atomic_load(&s->bound) && atomic_load(&s->healthy) && !atomic_load(&s->draining);
 }
 
+/* A bound worker whose session or notification failed: it never dispatches
+ * again, so the process should be replaced. Reads state; changes nothing. */
+int ifn_serving_failed(const ifn_serving *s) {
+    return s && atomic_load(&s->bound) && !atomic_load(&s->healthy);
+}
+
 ifn_serving_status ifn_serving_submit(ifn_serving *s, const ifn_serving_envelope *e,
                                       ifn_serving_id *out) {
     if (out)

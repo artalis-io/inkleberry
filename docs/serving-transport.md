@@ -94,8 +94,16 @@ backend extensions or speculative policy.
 The example owns a single pthread worker independently of the transport. Model,
 session, generation and final teardown stay on that worker. SIGINT/SIGTERM are
 handled by a signal-wait thread, never an async-signal-unsafe library call.
-A poisoned/unresponsive lifecycle exits nonzero for external process supervision;
-it never unloads code or force-frees handles underneath a live native worker.
+The first signal closes admission (new requests get 503 `Server draining`;
+`/health/ready` answers 503 `{"status":"draining"}`) while admitted running and
+queued requests keep running and are answered. At the drain limit
+(`shutdown_ns`, 30 s in the service) or on a second signal the coordinator shuts
+the core down, which cancels what remains; the cancelled work then has
+min(`shutdown_ns`, 5 s) to retire. A poisoned session closes admission, fails its
+remaining work with 503 and, once every response is retired, exits nonzero for
+external process supervision; an unresponsive lifecycle also exits nonzero at the
+limit. It never unloads code or force-frees handles underneath a live native
+worker.
 
 ```sh
 curl -fsS http://127.0.0.1:8080/health/ready
@@ -124,7 +132,7 @@ Output-budget handling is described below.
 
 Defaults in the example: 64 connections, 16 retained jobs, 8 queued, 2 retained
 per principal, 1 MiB input/answer budgets, 30 s queue wait, 120 s total request
-budget, 5 s output stall and 30 s shutdown grace. Reservations include draining
+budget, 5 s output stall and a 30 s drain limit. Reservations include draining
 responses. Slow clients cannot expand native output storage without bound; CPU
 prefill without pending output is not an output stall. Tune these explicit
 capacities at the composition root for a deployment, not inside inference.

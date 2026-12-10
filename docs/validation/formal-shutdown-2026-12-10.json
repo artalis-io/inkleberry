@@ -1,0 +1,197 @@
+{
+  "date": "2026-12-10",
+  "scope": "Fifth lifecycle after the graceful drain: closed admission versus cancellation (second stop, drain limit, unusable session), unusable-session exit, and the existing teardown ownership",
+  "base_revision": "cd2adc678ec0117681d95b2900a921eb545452f7",
+  "origin": "Port of Jev Bush serving 0.5.1 (artalis-io/jev-bush#43)",
+  "production_changed": true,
+  "keel_changed": false,
+  "numerical_changes": false,
+  "proofs": {
+    "passed": true,
+    "lean_version": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+    "tlc_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "driver_sha256": "25ff38b557286250d1331a66c4addd663fb5f5fb174873d8fff4751a80a94f49",
+    "runner_sha256": "114c6fb6445175a5dae382ec423b64d7b48e222b7d374792c2e67ca79a7213c3",
+    "source_mapping": {
+      "scope": "Shutdown/drain, cleanup, worker quiescence/join and HTTP/core/module teardown. Joining and provider/module ownership are caller preconditions, not hidden API guards.",
+      "files": {
+        "src/serving/core.c": "7de3760d55ba7282556d58d6a88a286a507936d69b6b69c7b15a85855c7e9820",
+        "src/serving/http/server.c": "0dc946e0caffee6d7b3b5913d0fe452e054377cbae398b74653702cb844b10d4",
+        "apps/serve/serve.c": "f2439cf373c4453dc8cf97f55fbf4fcead6e3da6f496f972b1654659634a5769",
+        "include/serving/ifn_serving.h": "65d0f3a132da50da15ddc5a72c1697d00368b33049882a9b064a1c7ab9e15496",
+        "include/serving/ifn_http.h": "be5bc10cb3595ba49024a51ef9e169195c9c8eeb55338ef65f8ee61c388e3a30",
+        "include/serving/ifn_transport.h": "1a9bdb4891c650dd74fd25097dc4f93887678b11b5eca04804b492ea84d6a0c8",
+        "docs/serving-lifecycle.md": "16d57192d91ed967fd1b4ca8c5c0880ef2adc47a00134fde901193525b3572ec",
+        "docs/serving-transport.md": "ed3dd6451851d2f7c8b0d58ddb89eac34e739bdb9ddaf3d3cc929a1f86e08a98"
+      },
+      "review": " M3 review: latency policy preserves the existing singleton branches and guards. Throughput adds an explicit fixed two-member FIFO dispatch, independent rings and cancellation gates, and a shared retirement barrier. Envelope release still requires done, which follows batch close and all request closes. Existing models cover their prior per-request/latency scope; ServingCohort extends resource-retirement composition. Per-ring producer/consumer and per-request cancellation/seal roles remain unchanged. HTTP changes reject unsupported sampling and advertise the admitted profile; transport and numerical code are untouched. M4.3 review: latency execution and the loop release/lookup/SPSC/cancellation guards are unchanged. Throughput now closes/detaches each native member through the public lifecycle before done; every later worker loop masks a released entry before job access. The shared active/worker lease remains held until provider close, independently of live-job metrics. Existing per-request/latency proofs retain their scope; the updated ServingCohort refinement covers early completion, slot reuse and shared-owner exclusion. Documentation now distinguishes individual member retirement from the shared owner-close dispatch barrier; modeled base release/lookup guards are unchanged. Binding now rejects a truncated base/extension table before accessing its extension method/version fields; lifecycle/release guards are unchanged. M4.6 review: refill is explicit/default-off and throughput-only. Existing fixed cohort preparation/end are extracted without changing their policy; singleton execution and cancellation gates retain behavior. Atomic handoffs and generation-checked ID6 admission are covered by ServingRefill, C/socket tests and retained-close retry. Additive config/metrics retain original guard meanings; slot counters saturate. No model, numerical, provider, kernel or Keel source changes. Final contract review clarifies member versus owner retirement. Refill metrics use one valid Prometheus counter family with bounded slot labels; socket tests check its declaration. No lifecycle/numerical guard change. M4.9 review: optional ID7 scheduling adds worker-owned pending flags and one slice after a ready-decode opportunity, while existing FIFO handoffs, request cancellation gates, ring/budget reservations, native-before-public release and HTTP drain/stop rules stay unchanged. Metrics add only fixed slot counters. Existing models retain their original scope; ServingPrefill covers new slice policy and ServingRefill still covers handoffs. 2026-12-06 C1206 fix review: request validation now rejects an artifact-verification requirement on an unverified model; no cancellation, seal, handle, allocation, prefix, preparation or batch transition changed. HTTP stores a bounded namespaced completion ID after successful admission and reuses it across JSON/SSE; no transport, backpressure, ownership or shutdown transition changed. Regression fixture adds an explicit namespace override and public-ABI capability cases. Existing exported decisions/model scopes remain unchanged. 2026-12-07 release documentation review: transport guide adds operator/timer-contract links and corrects the socket-test count to 43. No protocol guard, ownership, shutdown, C implementation or model changed. Timer ordering is separately verified by the deadline scope; these flow/shutdown scopes retain their original assumptions. 2026-12-08 serving profile review: composition selects an explicit opaque bounded profile; lifecycle copies and validates it against provider capabilities; HTTP reports that configured identity. Existing cohort, ring, deadline, shutdown and cancellation transitions are unchanged. Invalid/mismatched profiles fail before binding; generic fake-profile regression verifies independence from model enums. MTP1 configuration refuses refill, slices and cache reuse. Provider weight-flag comparison normalizes both sides to boolean for MSVC signedness; admitted configurations are unchanged. Integrated tokenizer branch review:  M3 review: latency policy preserves the existing singleton branches and guards. Throughput adds an explicit fixed two-member FIFO dispatch, independent rings and cancellation gates, and a shared retirement barrier. Envelope release still requires done, which follows batch close and all request closes. Existing models cover their prior per-request/latency scope; ServingCohort extends resource-retirement composition. Per-ring producer/consumer and per-request cancellation/seal roles remain unchanged. HTTP changes reject unsupported sampling and advertise the admitted profile; transport and numerical code are untouched. M4.3 review: latency execution and the loop release/lookup/SPSC/cancellation guards are unchanged. Throughput now closes/detaches each native member through the public lifecycle before done; every later worker loop masks a released entry before job access. The shared active/worker lease remains held until provider close, independently of live-job metrics. Existing per-request/latency proofs retain their scope; the updated ServingCohort refinement covers early completion, slot reuse and shared-owner exclusion. Documentation now distinguishes individual member retirement from the shared owner-close dispatch barrier; modeled base release/lookup guards are unchanged. Binding now rejects a truncated base/extension table before accessing its extension method/version fields; lifecycle/release guards are unchanged. M4.6 review: refill is explicit/default-off and throughput-only. Existing fixed cohort preparation/end are extracted without changing their policy; singleton execution and cancellation gates retain behavior. Atomic handoffs and generation-checked ID6 admission are covered by ServingRefill, C/socket tests and retained-close retry. Additive config/metrics retain original guard meanings; slot counters saturate. No model, numerical, provider, kernel or Keel source changes. Final contract review clarifies member versus owner retirement. Refill metrics use one valid Prometheus counter family with bounded slot labels; socket tests check its declaration. No lifecycle/numerical guard change. M4.9 review: optional ID7 scheduling adds worker-owned pending flags and one slice after a ready-decode opportunity, while existing FIFO handoffs, request cancellation gates, ring/budget reservations, native-before-public release and HTTP drain/stop rules stay unchanged. Metrics add only fixed slot counters. Existing models retain their original scope; ServingPrefill covers new slice policy and ServingRefill still covers handoffs. 2026-12-06 C1206 fix review: request validation now rejects an artifact-verification requirement on an unverified model; no cancellation, seal, handle, allocation, prefix, preparation or batch transition changed. HTTP stores a bounded namespaced completion ID after successful admission and reuses it across JSON/SSE; no transport, backpressure, ownership or shutdown transition changed. Regression fixture adds an explicit namespace override and public-ABI capability cases. Existing exported decisions/model scopes remain unchanged. 2026-12-07 release documentation review: transport guide adds operator/timer-contract links and corrects the socket-test count to 43. No protocol guard, ownership, shutdown, C implementation or model changed. Timer ordering is separately verified by the deadline scope; these flow/shutdown scopes retain their original assumptions. 2026-12-07 gateway count review: /tokenize parses an owned bounded input on the serialized loop, uses a separate CPU scratch/codec, frees the owner before replying, and never enters generation admission or GPU execution. Existing cancellation, shutdown, retirement, timer and output-ring transitions remain unchanged. /health aliases readiness. Configuration size is checked before dereference. The verified tokenizer loader is publicly declared without changing its mapped-byte verification or allocation behavior; its private duplicate declaration is removed. CPU canonical-parity and real-socket regressions cover the new path; no new concurrent protocol is claimed by these existing models. Combined branch review: canonical CPU tokenizer/count callbacks and readiness alias preserve generation admission/lifecycle; opaque explicit throughput identity preserves existing provider-capability validation and owner/retirement guards. No model/kernel/transport implementation changes are introduced by this merge. 2026-12-08 serving fix review (from Jev Bush's copy of this stack): src/serving/http/server.c: ifn_http_fail records a per-job failed flag, so a response records its cause and cancels once; a stall tick while an abort's close is deferred no longer aborts again, cancels again or rewrites the first error code. A separate aborted flag allows exactly one abort per response: an error reply sent before headers that then stalls is still aborted, once (first failures on every path, including ifn_http_incomplete's format fallback and SSE/tool failures, are unaffected). apps/serve/serve.c: the failed signal-thread start and failed ifn_http_run exits now stop (flush) the log; the loop is not running there, so the single producer is quiescent. Exported guards and tables of this scope are unchanged; no model change. Gateway-managed composition review: --serve selects anonymous authorization only after explicit mode and exact numeric loopback bind validation. Standalone keeps its existing credential path. No lifecycle, notification, deadline, shutdown or retirement transition, model code or transport implementation changes; no new concurrency proof claim. 2026-12-08 review: ifn_serving_ready no longer reads the active job's stop reason; readiness is bound, healthy and not draining (the cohort-policy bypass is subsumed), so work arriving while a singleton cancellation unwinds is admitted and queued (dispatch stays BUSY until the slot is free; a cancellation that leaves the session unusable clears healthy first). docs/serving-lifecycle.md states the rule. This scope's guards and exported tables are unchanged and regenerate identically; the readiness rule is modelled in formal/admission. 2026-12-10 graceful drain review (ported from Jev Bush serving 0.5.1, artalis-io/jev-bush#43): the HTTP coordinator's first stop closes admission only (503 Server draining; readiness 503 draining) and admitted running and queued work keeps dispatching; ifn_serving_shutdown is called only at the drain limit (shutdown_ns after the stop) or on a second stop, after which the remaining jobs have min(shutdown_ns, 5 s) to retire. A bound worker whose session is unusable (new read-only core accessor ifn_serving_failed: bound and not healthy) closes admission, the core fails its jobs with reason provider, and the loop ends failed once they retire (ifn_http_unusable; inkleberry-serve exits 1). The watchdog pulse stays live during a graceful drain. serve.c loops its signal thread so a second signal reaches ifn_http_stop. docs/serving-lifecycle.md and docs/serving-transport.md describe the drain and the unusable exit. This scope's guards and exported tables changed: the driver exports drain_close, drain_dispatch and drain_cancel (16 states: first stop, second stop, drain limit, unusable session); Lean adds drainPolicy (7 axiom-free theorems); the model separates draining (closed admission) from cancelling with SecondStop, Limit, Fault, Escalate and FinishQueued, invariants NoCancelBeforeLimit and UnusableFails, an Escalations constant (off for the queued/retry liveness configurations) and new configurations cancel, fault, MC_Buggy_Cancel and witness-finish. test/formal_shutdown.py executes three C mutants of server.c (cancel-on-stop, closing-stops-dispatch, unusable-ignored). A failed close followed by a successful retry now ends the loop failed (the core never becomes healthy again). Core destroy, unbind, admission and HTTP destroy guards and their tables are unchanged."
+    },
+    "inputs": {
+      "witness-late.cfg": "439472127146260091783edaeeb04ee8499e21d2e10ffd4ec8923be352e2bda7",
+      "MC_Buggy_Admission.cfg": "58fcf5ff6ce09413f86c7e617851530704e4b93a99e481adcab08f67715e0d01",
+      "retry.cfg": "5da8e9654717a91e207869bc7ca7107000057b7567d31c0c98da98226b476fa4",
+      "MC_Buggy_Deadline.cfg": "cef790e4ee4be4820f72c5db032a6fbb65cd16416130896fcc6d2a3eca148911",
+      "cancel.cfg": "3b97deea3ed80189eefa303988f1b9d03c253b8a8bc226a2e94e898484f2c53f",
+      "Shutdown.tla": "df72df8bcbdb2cc7d55b94cca51d852eb18bb5a16d76b17f8097852a0c83a31c",
+      "MC_Buggy_Cancel.cfg": "9998f365e084bd33142eee6a480fbddb8b279f366c2bb2ce5afc6816d982963a",
+      "ShutdownData.tla": "896949a1caee1e17d03566c149e0a3c560fdae2d15598ac86b2b882b1b4c3504",
+      "checks.json": "872a1ba0f5654e9bb177aeb2c0377d44c0afac0879592ce50b390e9bac438991",
+      "queued.cfg": "17a754be0e9bf92a93d4132afb6d172505dedba16815fc6f94043fec66ebe09e",
+      "MC_Buggy_Http.cfg": "78e608754bcb137b73552e722a963941b4ed4aa9e3fa6af33d9af5c492cab399",
+      "fault.cfg": "936a4052b5ede3c9557ff0972fdc438009ef8e660695a2a93fc7f738ae2310bb",
+      "witness-retry.cfg": "27b7082a03d2f81fac6982b724bddddda1b7a7b735cfda1439e59e4462cc874c",
+      "one.cfg": "a4deea35290472ed1a890b74372d930e085712d6c3352ec38aab93e004c8cd40",
+      "Shutdown.lean": "b21b35d0fd9bb285b0054decf99a64d917edff974f7a102425a88e7f2e0bb90a",
+      "MC_Buggy_Join.cfg": "983b8fcdf7709321a5b40caae5ad1a784233f176cd809a9e50aba99422b31757",
+      "hung.cfg": "dd8ee8b16d9bf7243ae884f237f79f6f23e6814dd6fae233c399edcd0c98d224",
+      "source-map.json": "0bb44707a14158649d0661e0c67b148ece612c981c4e5cc0052d0af161762561",
+      "witness-finish.cfg": "4257accc0b5f8a8e53b45a8a5421ded7c2df33225c26919c250e91f2ea2e3e9f",
+      "witness-timeout.cfg": "e6341875d05e7b43efa7e13ebe3dd700547239c1c24f7de8130c0db3cb56a6c0",
+      "ShutdownData.lean": "02baf551379f80ba5fb22ac8f4b9269affd26e4777a26b2352990423804fc740",
+      "witness-reject.cfg": "a167d522536895c788ddcd29962cee6dbacea754e8bcefa92d13af9f683ee139"
+    },
+    "checks": [
+      {
+        "name": "Lean",
+        "theorems": 7,
+        "axioms": []
+      },
+      {
+        "name": "Lean missing row",
+        "rejected": true
+      },
+      {
+        "name": "one",
+        "expected": "ok",
+        "seconds": 11.556017124094069,
+        "distinct_states": 23202
+      },
+      {
+        "name": "queued",
+        "expected": "ok",
+        "seconds": 5.442247458733618,
+        "distinct_states": 6059
+      },
+      {
+        "name": "cancel",
+        "expected": "ok",
+        "seconds": 35.24405133444816,
+        "distinct_states": 462885
+      },
+      {
+        "name": "retry",
+        "expected": "ok",
+        "seconds": 5.495444916188717,
+        "distinct_states": 7256
+      },
+      {
+        "name": "hung",
+        "expected": "ok",
+        "seconds": 3.837397082708776,
+        "distinct_states": 4091
+      },
+      {
+        "name": "fault",
+        "expected": "ok",
+        "seconds": 10.172101915813982,
+        "distinct_states": 17121
+      },
+      {
+        "name": "MC_Buggy_Join",
+        "expected": "NoContextBeforeJoin",
+        "seconds": 2.87566570751369,
+        "distinct_states": 10003
+      },
+      {
+        "name": "MC_Buggy_Deadline",
+        "expected": "NoJobFreeBeforeCleanup",
+        "seconds": 2.02773829177022,
+        "distinct_states": 781
+      },
+      {
+        "name": "MC_Buggy_Admission",
+        "expected": "NoAdmissionAfterDrain",
+        "seconds": 1.6963864583522081,
+        "distinct_states": 20
+      },
+      {
+        "name": "witness-timeout",
+        "expected": "NoTimeoutWitness",
+        "seconds": 1.7041293326765299,
+        "distinct_states": 211
+      },
+      {
+        "name": "witness-retry",
+        "expected": "NoRetryWitness",
+        "seconds": 1.8430363750085235,
+        "distinct_states": 40
+      },
+      {
+        "name": "witness-reject",
+        "expected": "NoRejectWitness",
+        "seconds": 1.8882036246359348,
+        "distinct_states": 20
+      },
+      {
+        "name": "MC_Buggy_Http",
+        "expected": "NoHttpFreeBeforeQuiescence",
+        "seconds": 3.648764249868691,
+        "distinct_states": 20407
+      },
+      {
+        "name": "witness-late",
+        "expected": "NoLateCallbackWitness",
+        "seconds": 3.4542229594662786,
+        "distinct_states": 21088
+      },
+      {
+        "name": "MC_Buggy_Cancel",
+        "expected": "NoCancelBeforeLimit",
+        "seconds": 1.7899805000051856,
+        "distinct_states": 20
+      },
+      {
+        "name": "witness-finish",
+        "expected": "NoFinishAfterStopWitness",
+        "seconds": 1.567853500135243,
+        "distinct_states": 61
+      }
+    ]
+  },
+  "bounds": {
+    "jobs": [
+      1,
+      2
+    ],
+    "active_workers": 1,
+    "queued_jobs": [
+      0,
+      1
+    ],
+    "request_close_failures": [
+      0,
+      1
+    ],
+    "guard_inputs": 44,
+    "drain_states": 16,
+    "progress": "fair loop/caller retries, transport drain/close, successful native/provider cleanup and worker join; escalations off for queued/retry/fault liveness; no full C refinement claim"
+  },
+  "executed": [
+    "make formal-shutdown-check (seven Lean theorems; sixteen TLC configurations including five named faulty variants and five witnesses)",
+    "test/formal_shutdown.py: drain oracle and three executed C mutants (cancel-on-stop, closing-stops-dispatch, unusable-ignored)",
+    "make -j4 check (macOS arm64, Apple clang)",
+    "make lint (clang-format 18.1.8)"
+  ],
+  "not_claimed": [
+    "API internally tracks or enforces external pthread_join",
+    "Real CUDA unusable-session exit or drain under native load",
+    "Process/GPU/host failure recovery",
+    "Full C/model equivalence or unbounded queue verification"
+  ],
+  "raw_evidence": "local scratch directory (not retained in Git)",
+  "implementation_test_hashes": {
+    "test/formal_shutdown.c": "68616a2ca2a2271e4e1665990eea1b19c3850890e074ff397148bc934bbb90cf",
+    "test/formal_shutdown.py": "97c2aaae0752b2d3968fed1eee34b85424e5c64341c89715ddec0e048b76bf3e",
+    "test/formal_http_flow.c": "ed34f26f1025a60332f85bfd620de1f6c9310436b4c8ad621cf96fd3d360429d"
+  }
+}

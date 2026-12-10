@@ -77,7 +77,9 @@ static ifn_transport_status ifn_flow_begin(ifn_transport *t, ifn_transport_id id
     (void)headers;
     (void)count;
     ifn_flow_client *c = ifn_flow_lookup(t, id);
-    assert(status == (c->expected_status ? c->expected_status : 200) && !c->begun);
+    /* Export mode records decisions for its oracle; any reply status is data. */
+    assert((t->export_mode || status == (c->expected_status ? c->expected_status : 200)) &&
+           !c->begun);
     c->begun = true;
     return IFN_TRANSPORT_OK;
 }

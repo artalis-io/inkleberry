@@ -109,11 +109,20 @@ this is not a zero-downtime rollout or a new orchestrator.
 
 `Type=notify` becomes active only after the native worker is prepared and its HTTP
 listener is bound. A generic nonblocking protocol-loop pulse drives watchdog
-notifications at half the configured watchdog interval only while ready.
+notifications at half the configured watchdog interval while ready and while a
+drain finishes admitted requests; never once requests are being cancelled or the
+session is unusable.
 No systemd/Keel types enter inference or the serving lifecycle core.
 
-On SIGTERM, admission stops, active/queued requests are cancelled and native
-ownership retires within the configured grace. Interrupted streams are errors,
+On SIGTERM, admission stops (`STOPPING=1`, readiness 503 `draining`) and requests
+already admitted, running or queued, keep running and are answered. At
+`INKLEBERRY_SERVE_SHUTDOWN_MS` after the signal, or on a second SIGTERM/SIGINT,
+whatever remains is cancelled; cancelled work then has 5 s (or the drain limit,
+if shorter) to retire before the process exits 0, or 1 if any remains. A
+provider session that becomes unusable is not left running unready: the server
+stops admitting, answers and retires every remaining response, logs `Provider
+session unusable; exiting so the process is restarted` and exits 1, so
+`Restart=on-failure` replaces it. Interrupted streams are errors,
 not successful completions; callers decide whether a new request is safe. A clean
 stop stays stopped. Crashes/watchdog failures restart with a 5-second delay and
 three-starts-per-ten-minute limit; invalid main configuration exits with status 2.

@@ -33,7 +33,7 @@ class Http(unittest.TestCase):
         self.assertTrue(line.strip().isdigit(), line)
         self.port = int(line)
 
-    def stop(self):
+    def stop(self, code=0):
         if self.server.poll() is None:
             self.server.send_signal(signal.SIGTERM)
         try:
@@ -42,9 +42,47 @@ class Http(unittest.TestCase):
             self.server.kill()
             out, err = self.server.communicate()
             self.fail('HTTP shutdown did not finish: ' + err[-2000:])
-        self.assertEqual(self.server.returncode, 0, err[-4000:])
+        self.assertEqual(self.server.returncode, code, err[-4000:])
         summaries = [json.loads(line) for line in out.splitlines() if line.startswith('{')]
         return summaries[-1] if summaries else {}
+
+    def exited(self):
+        """The server left its loop by itself: an unusable session, which makes
+        inkleberry-serve exit 1 so that its supervisor replaces it."""
+        self.server.wait(timeout=10)
+        summary = self.stop(code=1)
+        self.assertTrue(summary['unusable'], summary)
+        self.assertNotEqual(summary['run'], 0)
+        events = [o['event'] for o in summary['observations']]
+        self.assertEqual(events.count('admitted'), events.count('finished'))
+        return summary
+
+    @staticmethod
+    def outcomes(summary):
+        counts = {}
+        for o in summary['observations']:
+            if o['event'] == 'finished':
+                counts[o['outcome']] = counts.get(o['outcome'], 0) + 1
+        return counts
+
+    def wait_until(self, condition, what, timeout=5):
+        deadline = time.monotonic() + timeout
+        while not condition():
+            self.assertLess(time.monotonic(), deadline, what)
+            time.sleep(.01)
+
+    def health(self, path):
+        status, _, body = self.request(path=path)
+        return status, json.loads(body)
+
+    def running(self, content):
+        """Start a collected request and wait until the provider runs it."""
+        pool = concurrent.futures.ThreadPoolExecutor(1)
+        self.addCleanup(pool.shutdown)
+        future = pool.submit(self.request, chat(content))
+        self.assertTrue(select.select([self.server.stdout], [], [], 5)[0])
+        self.assertEqual(self.server.stdout.readline().strip(), 'RUN')
+        return future
 
     def tearDown(self):
         if self.server.stdout and not self.server.stdout.closed:
@@ -426,20 +464,17 @@ class Http(unittest.TestCase):
         self.assertEqual(values['ifn_serving_jobs_total{outcome="ok"}'], 1)
         self.assertEqual(self.request(path='/health/ready')[0], 200)
 
-    def test_cancellation_that_poisons_the_session_fails_queued_work(self):
+    def test_cancellation_that_poisons_the_session_fails_queued_work_and_exits(self):
         self.disconnect_while_running('unwind-fail')
         status, _, body = self.request(chat())
         # Admitted behind the cancellation, then failed when it left the
         # session unusable, not refused at admission.
         self.assertEqual(status, 503, body)
         self.assertIn(b'Generation failed', body)
-        values = self.idle_metrics(2)
-        self.assertEqual(values['ifn_serving_jobs_admitted_total'], 2)
-        self.assertEqual(values['ifn_serving_jobs_total{outcome="provider"}'], 1)
-        self.assertEqual(values['ifn_serving_jobs_total{outcome="cancelled"}'], 1)
-        self.assertEqual(values['ifn_serving_ready'], 0)
-        status, _, body = self.request(path='/health/ready')
-        self.assertEqual((status, json.loads(body)), (503, {'status': 'unready'}))
+        # Every response is retired; then the server leaves by itself, so a
+        # supervisor replaces it instead of it staying up unready.
+        summary = self.exited()
+        self.assertEqual(self.outcomes(summary), {'cancelled': 1, 'backend_failure': 1})
 
     def test_models_health_and_collected_unicode(self):
         for path in ['/health/live', '/health/ready', '/v1/models']:
@@ -671,16 +706,70 @@ class Http(unittest.TestCase):
         self.assertEqual(self.request(chat())[0], 200)
         self.assertGreaterEqual(self.stop()['cancelled'], 1)
 
-    def test_shutdown_during_native_work(self):
-        client = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
-        try:
-            client.request('POST', '/v1/chat/completions', json.dumps(chat('delay:1500')), {'Content-Type':'application/json'})
-            self.assertTrue(select.select([self.server.stdout], [], [], 5)[0])
-            self.assertEqual(self.server.stdout.readline().strip(), 'RUN')
-            summary = self.stop()
-            self.assertGreaterEqual(summary['cancelled'], 1)
-        finally:
-            client.close()
+    def test_sigterm_lets_admitted_work_finish(self):
+        """SIGTERM closes admission; the running request still finishes with
+        200, readiness says draining meanwhile and new requests get 503."""
+        running = self.running('delay:1500')
+        self.server.send_signal(signal.SIGTERM)
+        self.wait_until(lambda: self.request(path='/health/ready')[0] == 503, 'drain')
+        self.assertEqual(self.health('/health/ready'), (503, {'status': 'draining'}))
+        self.assertEqual(self.health('/health'), (503, {'status': 'draining'}))
+        self.assertEqual(self.health('/health/live'), (200, {'status': 'live'}))
+        self.assertEqual(self.metrics()['ifn_serving_ready'], 0)
+        status, headers, body = self.request(chat())
+        self.assertEqual((status, headers['Retry-After']), (503, '1'), body)
+        self.assertIn(b'Server draining', body)
+        status, _, body = running.result()
+        self.assertEqual(status, 200, body)
+        summary = self.stop()
+        self.assertEqual((summary['run'], summary['unusable'], summary['cancelled']), (0, False, 0))
+        self.assertEqual(self.outcomes(summary), {'completed': 1})
+        self.assertEqual([o['event'] for o in summary['observations']].count('rejected'), 1)
+
+    def test_sigterm_finishes_queued_work(self):
+        """A request queued before SIGTERM is still dispatched and answered."""
+        running = self.running('delay:300')
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            queued = pool.submit(self.request, chat())
+            self.wait_until(lambda: self.metrics()['ifn_serving_queued_jobs'] == 1, 'queued')
+            self.server.send_signal(signal.SIGTERM)
+            self.assertEqual(running.result()[0], 200)
+            status, _, body = queued.result()
+        self.assertEqual(status, 200, body)
+        summary = self.stop()
+        self.assertEqual((summary['run'], summary['cancelled']), (0, 0))
+        self.assertEqual(self.outcomes(summary), {'completed': 2})
+
+    def test_second_signal_cancels(self):
+        """A second SIGTERM cancels what the first let run (503), and the
+        server still exits 0."""
+        running = self.running('delay:1500')
+        self.server.send_signal(signal.SIGTERM)
+        self.wait_until(lambda: self.request(path='/health/ready')[0] == 503, 'drain')
+        self.assertFalse(running.done())  # the first signal does not cancel
+        self.server.send_signal(signal.SIGTERM)
+        status, _, body = running.result()
+        self.assertEqual(status, 503, body)
+        summary = self.stop()
+        self.assertEqual((summary['run'], summary['cancelled']), (0, 1))
+        self.assertEqual(self.outcomes(summary), {'shutdown': 1})
+
+    def test_drain_limit_cancels(self):
+        """What still runs when the drain limit (500 ms here) expires is
+        cancelled with 503; the process exits 0 once it has retired."""
+        self.stop()
+        self.start(IFN_HTTP_TEST_SHUTDOWN_MS='500')
+        running = self.running('delay:1500')
+        started = time.monotonic()
+        self.server.send_signal(signal.SIGTERM)
+        status, _, body = running.result()
+        elapsed = time.monotonic() - started
+        self.assertEqual(status, 503, body)
+        self.assertGreaterEqual(elapsed, .5)
+        self.assertLess(elapsed, 1.4)  # before the request's own 1.5 s
+        summary = self.stop()
+        self.assertEqual((summary['run'], summary['cancelled']), (0, 1))
+        self.assertEqual(self.outcomes(summary), {'shutdown': 1})
 
     def tool_chat(self, content='calculate', **extra):
         return chat(content, tools=[dict(type='function', function=dict(name='calculator',
