@@ -188,29 +188,13 @@ static int ifn_serve_option_mode(ifn_serve_options *o) {
 }
 
 int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
-    static const char *const names[] = {"CONTEXT_TOKENS",
-                                        "TOOLS",
-                                        "MODEL",
-                                        "PROFILE",
-                                        "PORT",
-                                        "CONNECTIONS",
-                                        "RETAINED",
-                                        "QUEUED",
-                                        "PER_PRINCIPAL",
-                                        "QUEUE_MS",
-                                        "DEADLINE_MS",
-                                        "STALL_MS",
-                                        "SHUTDOWN_MS",
-                                        "BUILD_ID",
-                                        "PREFIX_CACHE",
-                                        "HOST_BUDGET_MIB",
-                                        "POLICY",
-                                        "COHORT_WAIT_MS",
-                                        "REFILL",
-                                        "PREFILL_SLICES",
-                                        "MODE",
-                                        "BIND_ADDRESS",
-                                        NULL};
+    static const char *const names[] = {
+        "CONTEXT_TOKENS",  "TOOLS",         "VISION",         "MODEL",
+        "PROFILE",         "PORT",          "CONNECTIONS",    "RETAINED",
+        "QUEUED",          "PER_PRINCIPAL", "QUEUE_MS",       "DEADLINE_MS",
+        "STALL_MS",        "SHUTDOWN_MS",   "BUILD_ID",       "PREFIX_CACHE",
+        "HOST_BUDGET_MIB", "POLICY",        "COHORT_WAIT_MS", "REFILL",
+        "PREFILL_SLICES",  "MODE",          "BIND_ADDRESS",   NULL};
     const char prefix[] = "INKLEBERRY_SERVE_";
     for (char **entry = environ; *entry; entry++) {
         if (strncmp(*entry, prefix, sizeof prefix - 1))
