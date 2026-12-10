@@ -8,6 +8,8 @@ struct ifn_vision_patch_owner {
     ifn_options allocator;
     ifn_vision_patch_backend backend;
     int device;
+    ifn_vision_profile profile;
+    size_t element_bytes;
     size_t max_tokens, arena_bytes, offsets[5], lengths[4];
     void *arena, *weights, *stream, *blas;
     void *host_weights;
@@ -26,6 +28,8 @@ struct ifn_vision_patch_owner {
     bool encoder_result;
 };
 
+/* Copies original BF16 bytes, or lifts them exactly into owned FP32 storage. */
+ifn_status ifn_vision_weights_copy(ifn_vision_patch_owner *, void *, const void *, size_t);
 ifn_status ifn_vision_patch_error(int);
 ifn_status ifn_vision_patch_leave(ifn_vision_patch_owner *, ifn_device_scope, ifn_status);
 ifn_status ifn_vision_patch_enter(ifn_vision_patch_owner *, ifn_device_scope *);

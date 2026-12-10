@@ -7,7 +7,7 @@
  * No public provider feature, decoder hook, codecs, HTTP or scheduler policy. */
 ifn_status ifn_vision_encoder_prepare(ifn_vision_patch_owner *, const ifn_safetensors *,
                                       size_t query_rows);
-/* Diagnostic trace only: borrowed BF16 host span, valid until callback returns.
+/* Diagnostic trace only: borrowed profile-typed host span, valid until callback returns.
  * Callback must return promptly and must not reenter the owner. Non-OK aborts
  * publication. Boundaries: 0 pre-norm; 1..23 block outputs; 24 merged patch view;
  * 25 projection-in; 26 GELU; 27 final features. Runs with no trace do no D2H. */
@@ -15,6 +15,6 @@ typedef ifn_status (*ifn_vision_encoder_trace)(void *, unsigned, const void *, s
 ifn_status ifn_vision_encoder_run(ifn_vision_patch_owner *, size_t rows, size_t cols, const float *,
                                   size_t count, bool (*cancel)(void *), void *,
                                   ifn_vision_encoder_trace, void *);
-/* Exact N*2304 BF16 bytes; only a complete successful encoder run is readable. */
+/* Exact N*2304*(profile element bytes); only a complete successful encoder run is readable. */
 ifn_status ifn_vision_encoder_read(ifn_vision_patch_owner *, void *, size_t bytes);
 #endif

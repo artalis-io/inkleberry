@@ -3102,6 +3102,84 @@
           "type": "pointer<void>"
         }
       ]
+    },
+    {
+      "name": "ifn_vision_fp32_patch_stage",
+      "returns": "int32",
+      "parameters": [
+        {
+          "name": "stage",
+          "type": "int32"
+        },
+        {
+          "name": "io",
+          "type": "pointer<const,ifn_cuda_c_vision_patch>"
+        },
+        {
+          "name": "blas",
+          "type": "pointer<void>"
+        },
+        {
+          "name": "stream",
+          "type": "pointer<void>"
+        }
+      ]
+    },
+    {
+      "name": "ifn_vision_fp32_block_stage",
+      "returns": "int32",
+      "parameters": [
+        {
+          "name": "stage",
+          "type": "int32"
+        },
+        {
+          "name": "io",
+          "type": "pointer<const,ifn_cuda_c_vision_block>"
+        },
+        {
+          "name": "blas",
+          "type": "pointer<void>"
+        },
+        {
+          "name": "stream",
+          "type": "pointer<void>"
+        },
+        {
+          "name": "head",
+          "type": "int32"
+        },
+        {
+          "name": "first",
+          "type": "int32"
+        },
+        {
+          "name": "count",
+          "type": "int32"
+        }
+      ]
+    },
+    {
+      "name": "ifn_vision_fp32_projector_stage",
+      "returns": "int32",
+      "parameters": [
+        {
+          "name": "stage",
+          "type": "int32"
+        },
+        {
+          "name": "io",
+          "type": "pointer<const,ifn_cuda_c_vision_projector>"
+        },
+        {
+          "name": "blas",
+          "type": "pointer<void>"
+        },
+        {
+          "name": "stream",
+          "type": "pointer<void>"
+        }
+      ]
     }
   ]
 }

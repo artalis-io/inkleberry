@@ -31,7 +31,7 @@ typedef struct {
 
 typedef struct {
     unsigned case_index, captures;
-    size_t tokens, positions;
+    size_t tokens, positions, element_bytes;
     const char *folder;
     char hashes[28][65], input_hash[65], feature_hash[65];
     uint64_t elapsed[5];
@@ -82,12 +82,14 @@ static ifn_status ifn_vision_encoder_weight(void *context, const ifn_inkling_spe
 static ifn_status ifn_vision_encoder_trace_write(void *context, unsigned boundary, const void *data,
                                                  size_t bytes) {
     ifn_vision_test_case *c = context;
-    size_t expected =
-        boundary <= 23 ? c->positions * 1024 * 2 : c->tokens * (boundary == 27 ? 2304 : 4096) * 2;
+    size_t expected = boundary <= 23
+                          ? c->positions * 1024 * c->element_bytes
+                          : c->tokens * (boundary == 27 ? 2304 : 4096) * c->element_bytes;
     if (boundary != c->captures || boundary >= 28 || bytes != expected)
         return IFN_FORMAT;
     char name[96];
-    int n = snprintf(name, sizeof name, "case-%02u-stage-%02u.bf16", c->case_index, boundary);
+    int n = snprintf(name, sizeof name, "case-%02u-stage-%02u.%s", c->case_index, boundary,
+                     c->element_bytes == 4 ? "f32" : "bf16");
     if (n < 0 || (size_t)n >= sizeof name ||
         !ifn_vision_encoder_io(c->folder, name, (void *)data, bytes, true) ||
         !ifn_vision_encoder_hash(data, bytes, c->hashes[boundary]))
@@ -110,22 +112,25 @@ static bool ifn_vision_encoder_cancel(void *context) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 4 && argc != 6) {
-        fprintf(stderr,
-                "usage: vision-encoder CHECKPOINT INPUTS NEW-EMPTY-OUTPUT [--memory-only CASE]\n");
+    if (argc < 4 || argc > 7)
         return 2;
-    }
-    bool memory_only = argc == 6;
+    bool memory_only = false, fp32 = false;
     unsigned selected = 0;
-    if (memory_only) {
-        if (strcmp(argv[4], "--memory-only"))
+    for (int i = 4; i < argc; ++i) {
+        if (!strcmp(argv[i], "--fp32") && !fp32) {
+            fp32 = true;
+        } else if (!strcmp(argv[i], "--memory-only") && !memory_only && i + 1 < argc) {
+            char *end = NULL;
+            const char *text = argv[++i];
+            unsigned long value = strtoul(text, &end, 10);
+            if (!*text || *end || value >= 13)
+                return 2;
+            selected = (unsigned)value;
+            memory_only = true;
+        } else
             return 2;
-        char *end = NULL;
-        unsigned long value = strtoul(argv[5], &end, 10);
-        if (!*argv[5] || *end || value >= 13)
-            return 2;
-        selected = (unsigned)value;
     }
+    size_t element_bytes = fp32 ? sizeof(float) : 2;
     ifn_safetensors *file = NULL;
     ifn_vision_patch_owner *owner = NULL;
     ifn_vision_test_weights *weights = calloc(1, sizeof *weights);
@@ -139,8 +144,11 @@ int main(int argc, char **argv) {
     weights->file = file;
     IFN_CHECK(ifn_vision_visit_specs(ifn_vision_encoder_weight, weights) == IFN_OK &&
               weights->count == 422);
-    ifn_vision_patch_backend backend = ifn_vision_patch_cuda_backend();
-    IFN_CHECK(ifn_vision_patch_create(2048, 0, NULL, &backend, &owner) == IFN_OK);
+    ifn_vision_patch_backend backend =
+        fp32 ? ifn_vision_fp32_cuda_backend() : ifn_vision_patch_cuda_backend();
+    IFN_CHECK(ifn_vision_patch_create_profile(2048, 0, NULL, &backend,
+                                              fp32 ? IFN_VISION_FP32 : IFN_VISION_BF16,
+                                              &owner) == IFN_OK);
     IFN_CHECK(ifn_vision_patch_prepare(owner, file) == IFN_OK);
     IFN_CHECK(ifn_vision_encoder_prepare(owner, file, 64) == IFN_OK);
     ifn_safetensors_close(file);
@@ -151,6 +159,7 @@ int main(int argc, char **argv) {
             continue;
         ifn_vision_test_case *test = &cases[k];
         test->case_index = k;
+        test->element_bytes = element_bytes;
         test->folder = argv[3];
         unsigned w = ifn_vision_encoder_cases[k][0], h = ifn_vision_encoder_cases[k][1],
                  channels = ifn_vision_encoder_cases[k][2];
@@ -168,7 +177,8 @@ int main(int argc, char **argv) {
         test->positions = plan.positions;
         canonical = malloc(plan.pixel_bytes);
         cpu_canonical = malloc(plan.pixel_bytes);
-        features = malloc(plan.feature_bytes);
+        size_t feature_bytes = plan.tokens * 2304 * element_bytes;
+        features = malloc(feature_bytes);
         IFN_CHECK(canonical && cpu_canonical && features);
         IFN_CHECK(ifn_vision_preprocess(&input, 2048, canonical, plan.floats) == IFN_OK);
         (void)snprintf(name, sizeof name, "case-%02u.canonical.f32", k);
@@ -179,8 +189,8 @@ int main(int argc, char **argv) {
         IFN_CHECK(ifn_vision_encoder_run(owner, plan.rows, plan.cols, canonical, plan.floats, NULL,
                                          NULL, ifn_vision_encoder_trace_write, test) == IFN_OK &&
                   test->captures == 28);
-        IFN_CHECK(ifn_vision_encoder_read(owner, features, plan.feature_bytes) == IFN_OK);
-        IFN_CHECK(ifn_vision_encoder_hash(features, plan.feature_bytes, test->feature_hash) &&
+        IFN_CHECK(ifn_vision_encoder_read(owner, features, feature_bytes) == IFN_OK);
+        IFN_CHECK(ifn_vision_encoder_hash(features, feature_bytes, test->feature_hash) &&
                   !strcmp(test->feature_hash, test->hashes[27]));
         if (!memory_only) {
             /* Trace run is the warmup; timed runs perform neither trace nor D2H. */
@@ -192,9 +202,9 @@ int main(int argc, char **argv) {
                 uint64_t end = ifn_host_now_ns();
                 IFN_CHECK(end >= start);
                 test->elapsed[repetition] = end - start;
-                IFN_CHECK(ifn_vision_encoder_read(owner, features, plan.feature_bytes) == IFN_OK);
+                IFN_CHECK(ifn_vision_encoder_read(owner, features, feature_bytes) == IFN_OK);
                 char hash[65];
-                IFN_CHECK(ifn_vision_encoder_hash(features, plan.feature_bytes, hash) &&
+                IFN_CHECK(ifn_vision_encoder_hash(features, feature_bytes, hash) &&
                           !strcmp(hash, test->feature_hash));
             }
             bool cancel = false;
@@ -203,16 +213,16 @@ int main(int argc, char **argv) {
                                              ifn_vision_encoder_arm_cancel,
                                              &cancel) == IFN_CANCELLED &&
                       cancel);
-            IFN_CHECK(ifn_vision_encoder_read(owner, features, plan.feature_bytes) ==
+            IFN_CHECK(ifn_vision_encoder_read(owner, features, feature_bytes) ==
                       IFN_INVALID_ARGUMENT);
             float alternate[4800] = {0};
             IFN_CHECK(ifn_vision_encoder_run(owner, 1, 1, alternate, 4800, NULL, NULL, NULL,
                                              NULL) == IFN_OK);
             IFN_CHECK(ifn_vision_encoder_run(owner, plan.rows, plan.cols, canonical, plan.floats,
                                              NULL, NULL, NULL, NULL) == IFN_OK);
-            IFN_CHECK(ifn_vision_encoder_read(owner, features, plan.feature_bytes) == IFN_OK);
+            IFN_CHECK(ifn_vision_encoder_read(owner, features, feature_bytes) == IFN_OK);
             char hash[65];
-            IFN_CHECK(ifn_vision_encoder_hash(features, plan.feature_bytes, hash) &&
+            IFN_CHECK(ifn_vision_encoder_hash(features, feature_bytes, hash) &&
                       !strcmp(hash, test->feature_hash));
         }
         test->passed = true;
@@ -233,8 +243,9 @@ int main(int argc, char **argv) {
     receipt = fopen(path, "wbx");
     IFN_CHECK(receipt);
     IFN_CHECK(fprintf(receipt,
-                      "{\"format_version\":1,\"profile\":\"inkling2-vision-bf16-v1\",\"mode\":\"%"
+                      "{\"format_version\":1,\"profile\":\"%s\",\"mode\":\"%"
                       "s\",\"tile\":64,\"cleanup\":true,\"weight_sha256\":{",
+                      fp32 ? "inkling2-vision-fp32-v1" : "inkling2-vision-bf16-v1",
                       memory_only ? "memory-only" : "complete-encoder") > 0);
     for (size_t i = 0; i < weights->count; ++i)
         IFN_CHECK(fprintf(receipt, "%s\"%s\":\"%s\"", i ? "," : "", weights->items[i].name,

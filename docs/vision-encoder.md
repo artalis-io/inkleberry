@@ -249,3 +249,32 @@ Host/install/contract checks, focused owner/qualification tests, lint,
 reference-free checks and deterministic extracted-release checks passed after
 the diagnostic additions. No experimental CUDA change was adopted, and no new
 GPU sanitizer or text-GPU campaign is claimed for those rejected variants.
+
+## Explicit FP32 profile (qualification pending)
+
+The separately selected `IFN_VISION_FP32` profile is private and is immutable for
+an owner's lifetime. `ifn_vision_patch_create` still selects BF16; FP32 requires
+`ifn_vision_patch_create_profile` with a matching backend. A mismatched backend
+fails before allocation. The same checked owner, block loop, cancellation,
+synchronization and retained-retirement path serves both profiles.
+
+All 422 original BF16 weight tensors are lifted exactly to owned FP32 during
+preparation. Canonical pixels are FP32 without a BF16 truncation. All patch,
+normalization, attention-score/probability, block, merger and final feature
+storage is FP32. Outputs are N×2304 FP32; any future BF16 decoder conversion is
+an explicit later handoff, not part of this encoder. FP32 uses separate CUDA
+entry points with strict FP32 cuBLAS accumulation, no TF32, no fast math and no
+FMA contraction in the vision operators. The frozen BF16 CUDA files are unchanged.
+
+The FP32 policy is pinned separately in
+`test/fixtures/vision-encoder-fp32-policy.json` before native execution. It retains
+the 1% final-row RMSE and 0.99995 cosine limits. Its CPU reference uses the pinned
+Transformers revision/environment and original checkpoint bytes, lifted to FP32,
+with highest FP32 matmul precision. It consumes the same canonical FP32 images.
+References and receipts are explicitly typed; BF16/FP32 receipts cannot be mixed.
+The original BF16 gate remains failed and is not replaced by this qualification.
+
+The native client selects FP32 with `--fp32`; the reference exporter also requires
+`--fp32`. `tools/compare_vision_encoder_fp32.py` checks all 364 boundary captures,
+original tensor hashes, the frozen policy hash, final rows, FP64 projector bounds,
+GELU and exact class-exclusion layout. This is not a public image-serving feature.

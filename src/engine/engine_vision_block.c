@@ -41,6 +41,7 @@ ifn_status ifn_vision_blocks_prepare(ifn_vision_patch_owner *p, const ifn_safete
     const void *sources[IFN_VISION_LAYERS * IFN_VB_WEIGHTS + 2];
     size_t sizes[IFN_VISION_LAYERS * IFN_VB_WEIGHTS + 2];
     size_t offsets[IFN_VISION_LAYERS * IFN_VB_WEIGHTS + 2], weight_bytes = 0;
+    size_t source_sizes[IFN_VISION_LAYERS * IFN_VB_WEIGHTS + 2];
     for (size_t i = 0; i < total; ++i) {
         char name[128];
         int n;
@@ -55,6 +56,9 @@ ifn_status ifn_vision_blocks_prepare(ifn_vision_patch_owner *p, const ifn_safete
         status = ifn_safetensors_named_data(file, name, &sources[i], &sizes[i]);
         if (status != IFN_OK)
             return status;
+        source_sizes[i] = sizes[i];
+        if (!ifn_size_mul(sizes[i] / 2, p->element_bytes, &sizes[i]))
+            return IFN_LIMIT;
         size_t aligned;
         offsets[i] = weight_bytes;
         if (!ifn_size_align(sizes[i], 256, &aligned) ||
@@ -72,7 +76,7 @@ ifn_status ifn_vision_blocks_prepare(ifn_vision_patch_owner *p, const ifn_safete
     for (size_t i = 0; i < IFN_VB_BUFFERS; ++i) {
         size_t count,
             width = (i == IFN_VB_UP || i == IFN_VB_ACTIVATED || i == IFN_VB_WORK_F32) ? 4096 : 1024;
-        size_t element = i == IFN_VB_WORK_F32 ? sizeof(float) : 2;
+        size_t element = i == IFN_VB_WORK_F32 ? sizeof(float) : p->element_bytes;
         if (i == IFN_VB_SCORES || i == IFN_VB_PROBABILITIES) {
             if (!ifn_size_mul(tile, positions, &count))
                 return IFN_LIMIT;
@@ -89,7 +93,7 @@ ifn_status ifn_vision_blocks_prepare(ifn_vision_patch_owner *p, const ifn_safete
     size_t feature_offset = arena_bytes;
     if (full) {
         size_t aligned;
-        if (!ifn_size_mul(p->max_tokens, 2304 * 2, &p->encoder_feature_capacity) ||
+        if (!ifn_size_mul(p->max_tokens, 2304 * p->element_bytes, &p->encoder_feature_capacity) ||
             !ifn_size_align(p->encoder_feature_capacity, 256, &aligned) ||
             !ifn_size_add(arena_bytes, aligned, &arena_bytes))
             return IFN_LIMIT;
@@ -104,8 +108,16 @@ ifn_status ifn_vision_blocks_prepare(ifn_vision_patch_owner *p, const ifn_safete
         return IFN_OUT_OF_MEMORY;
     }
     memset(p->host_block_weights, 0, weight_bytes);
-    for (size_t i = 0; i < total; ++i)
-        memcpy((unsigned char *)p->host_block_weights + offsets[i], sources[i], sizes[i]);
+    for (size_t i = 0; i < total; ++i) {
+        status = ifn_vision_weights_copy(p, (unsigned char *)p->host_block_weights + offsets[i],
+                                         sources[i], source_sizes[i]);
+        if (status != IFN_OK) {
+            p->allocator.release(p->allocator.context, p->host_block_stage);
+            p->allocator.release(p->allocator.context, p->host_block_weights);
+            p->host_block_stage = p->host_block_weights = NULL;
+            return status;
+        }
+    }
     for (unsigned i = 0; i < 16; ++i)
         p->block_frequencies[i] = 1.0f / powf(10000.0f, (float)i / 16.0f);
     memcpy((unsigned char *)p->host_block_weights + frequency_offset, p->block_frequencies,
@@ -189,8 +201,8 @@ static ifn_status ifn_vision_block_execute(ifn_vision_patch_owner *p, size_t row
     size_t tokens, positions, needed;
     if (!p || !input || !rows || !cols || !ifn_size_mul(rows, cols, &tokens) ||
         tokens > p->max_tokens || !ifn_size_mul(tokens, 4, &positions) ||
-        !ifn_size_add(positions, 1, &positions) || !ifn_size_mul(positions, 1024 * 2, &needed) ||
-        bytes != needed)
+        !ifn_size_add(positions, 1, &positions) ||
+        !ifn_size_mul(positions, 1024 * p->element_bytes, &needed) || bytes != needed)
         return IFN_INVALID_ARGUMENT;
     if (!p->block_ready || p->poisoned)
         return IFN_GPU_ERROR;
@@ -200,10 +212,17 @@ static ifn_status ifn_vision_block_execute(ifn_vision_patch_owner *p, size_t row
         return IFN_CANCELLED;
     if (!device_input) {
         memcpy(p->host_block_stage, input, bytes);
-        const uint16_t *values = p->host_block_stage;
-        for (size_t i = 0; i < bytes / 2; ++i)
-            if ((values[i] & 0x7f80u) == 0x7f80u)
-                return IFN_INVALID_ARGUMENT;
+        if (p->profile == IFN_VISION_FP32) {
+            const float *values = p->host_block_stage;
+            for (size_t i = 0; i < bytes / sizeof(float); ++i)
+                if (!isfinite(values[i]))
+                    return IFN_INVALID_ARGUMENT;
+        } else {
+            const uint16_t *values = p->host_block_stage;
+            for (size_t i = 0; i < bytes / 2; ++i)
+                if ((values[i] & 0x7f80u) == 0x7f80u)
+                    return IFN_INVALID_ARGUMENT;
+        }
         input = p->host_block_stage;
     }
     p->block.rows = (int32_t)rows;
@@ -246,8 +265,9 @@ static ifn_status ifn_vision_block_execute(ifn_vision_patch_owner *p, size_t row
     status = ifn_vision_patch_leave(p, scope, status);
     if (status == IFN_OK) {
         for (size_t i = 0; i <= IFN_VB_OUTPUT; ++i)
-            p->block_lengths[i] =
-                positions * ((i == IFN_VB_UP || i == IFN_VB_ACTIVATED) ? 4096 : 1024) * 2;
+            p->block_lengths[i] = positions *
+                                  ((i == IFN_VB_UP || i == IFN_VB_ACTIVATED) ? 4096 : 1024) *
+                                  p->element_bytes;
         p->block_result = true;
     }
     return status;
@@ -258,7 +278,7 @@ ifn_status ifn_vision_block_run(ifn_vision_patch_owner *p, bool (*cancel)(void *
         return IFN_INVALID_ARGUMENT;
     size_t positions = (size_t)p->io.rows * p->io.cols * 4 + 1;
     return ifn_vision_block_forward(p, 0, (size_t)p->io.rows, (size_t)p->io.cols, p->io.normalized,
-                                    positions * 1024 * 2, cancel, context);
+                                    positions * 1024 * p->element_bytes, cancel, context);
 }
 
 ifn_status ifn_vision_block_probe(ifn_vision_patch_owner *p, size_t rows, size_t cols,

@@ -70,7 +70,7 @@ ifn_status ifn_vision_encoder_forward(ifn_vision_patch_owner *p, size_t rows, si
         return IFN_INVALID_ARGUMENT;
     if (p->poisoned || p->block_count != IFN_VISION_LAYERS || !p->projector.output)
         return IFN_GPU_ERROR;
-    size_t positions = tokens * 4 + 1, bytes = positions * 1024 * 2;
+    size_t positions = tokens * 4 + 1, bytes = positions * 1024 * p->element_bytes;
     ifn_status status =
         ifn_vision_encoder_emit(p, trace, trace_context, (unsigned)first_layer, input, bytes);
     for (size_t layer = first_layer; layer < IFN_VISION_LAYERS && status == IFN_OK; ++layer) {
@@ -85,10 +85,10 @@ ifn_status ifn_vision_encoder_forward(ifn_vision_patch_owner *p, size_t rows, si
         return status;
     /* Single image, class token at row zero; patches already cell-major in groups of four.
      * This is a reshape/view, not another shuffle or a host round trip. */
-    p->projector.input = (const unsigned char *)input + 1024 * 2;
+    p->projector.input = (const unsigned char *)input + 1024 * p->element_bytes;
     p->projector.tokens = (int32_t)tokens;
-    status =
-        ifn_vision_encoder_emit(p, trace, trace_context, 24, p->projector.input, tokens * 4096 * 2);
+    status = ifn_vision_encoder_emit(p, trace, trace_context, 24, p->projector.input,
+                                     tokens * 4096 * p->element_bytes);
     for (int stage = 0; stage < 3 && status == IFN_OK; ++stage) {
         if (cancel && cancel(context)) {
             status = IFN_CANCELLED;
@@ -108,7 +108,7 @@ ifn_status ifn_vision_encoder_forward(ifn_vision_patch_owner *p, size_t rows, si
         if (status == IFN_OK) {
             const void *buffers[] = {p->projector.hidden, p->projector.activated,
                                      p->projector.output};
-            size_t length = tokens * (stage == 2 ? 2304 : 4096) * 2;
+            size_t length = tokens * (stage == 2 ? 2304 : 4096) * p->element_bytes;
             status = ifn_vision_encoder_emit(p, trace, trace_context, 25u + (unsigned)stage,
                                              buffers[stage], length);
         }
@@ -116,7 +116,7 @@ ifn_status ifn_vision_encoder_forward(ifn_vision_patch_owner *p, size_t rows, si
     if (status == IFN_OK && cancel && cancel(context))
         status = IFN_CANCELLED;
     if (status == IFN_OK) {
-        p->encoder_feature_bytes = tokens * 2304 * 2;
+        p->encoder_feature_bytes = tokens * 2304 * p->element_bytes;
         p->encoder_result = true;
     }
     return status;

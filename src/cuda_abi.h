@@ -193,6 +193,9 @@ void ifn_launch_prefill_moe_down_h(const ifn_cuda_c_expert_bank * w2, const void
 int32_t ifn_vision_patch_stage(int32_t stage, const ifn_cuda_c_vision_patch * io, void * blas, void * stream);
 int32_t ifn_vision_block_stage(int32_t stage, const ifn_cuda_c_vision_block * io, void * blas, void * stream, int32_t head, int32_t first, int32_t count);
 int32_t ifn_vision_projector_stage(int32_t stage, const ifn_cuda_c_vision_projector * io, void * blas, void * stream);
+int32_t ifn_vision_fp32_patch_stage(int32_t stage, const ifn_cuda_c_vision_patch * io, void * blas, void * stream);
+int32_t ifn_vision_fp32_block_stage(int32_t stage, const ifn_cuda_c_vision_block * io, void * blas, void * stream, int32_t head, int32_t first, int32_t count);
+int32_t ifn_vision_fp32_projector_stage(int32_t stage, const ifn_cuda_c_vision_projector * io, void * blas, void * stream);
 #ifdef __cplusplus
 }
 #endif

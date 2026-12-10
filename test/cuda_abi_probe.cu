@@ -6,6 +6,7 @@
 #include "../cuda/cuda_abi.cu"
 #include "../cuda/vision_patch.cu"
 #include "../cuda/vision_block.cu"
+#include "../cuda/vision_fp32.cu"
 using ifn_cuda_c_sample_config = ifn_cuda::ifn_cuda_sample_config;
 using ifn_cuda_c_loop_cd_config = ifn_cuda::ifn_cuda_loop_cd_config;
 using ifn_cuda_c_vision_patch = ifn_cuda_vision_patch;
@@ -236,6 +237,6 @@ int main() {
             return 1;
         }
     }
-    std::printf("CUDA ABI: 79 prototypes, 10 records, %zu layout checks passed\n", count);
+    std::printf("CUDA ABI: 82 prototypes, 10 records, %zu layout checks passed\n", count);
     return 0;
 }

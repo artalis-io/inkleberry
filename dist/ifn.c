@@ -489,6 +489,9 @@ void ifn_launch_prefill_moe_down_h(const ifn_cuda_c_expert_bank * w2, const void
 int32_t ifn_vision_patch_stage(int32_t stage, const ifn_cuda_c_vision_patch * io, void * blas, void * stream);
 int32_t ifn_vision_block_stage(int32_t stage, const ifn_cuda_c_vision_block * io, void * blas, void * stream, int32_t head, int32_t first, int32_t count);
 int32_t ifn_vision_projector_stage(int32_t stage, const ifn_cuda_c_vision_projector * io, void * blas, void * stream);
+int32_t ifn_vision_fp32_patch_stage(int32_t stage, const ifn_cuda_c_vision_patch * io, void * blas, void * stream);
+int32_t ifn_vision_fp32_block_stage(int32_t stage, const ifn_cuda_c_vision_block * io, void * blas, void * stream, int32_t head, int32_t first, int32_t count);
+int32_t ifn_vision_fp32_projector_stage(int32_t stage, const ifn_cuda_c_vision_projector * io, void * blas, void * stream);
 #ifdef __cplusplus
 }
 #endif
@@ -1817,6 +1820,8 @@ enum {
  * its existing executor lock. Qualification clients own the device exclusively. */
 typedef struct ifn_vision_patch_owner ifn_vision_patch_owner;
 
+typedef enum { IFN_VISION_BF16 = 0, IFN_VISION_FP32 = 1 } ifn_vision_profile;
+
 typedef struct {
     ifn_weight_backend memory;
     int (*blas_create)(void **, void *);
@@ -1826,6 +1831,7 @@ typedef struct {
     int32_t (*block_stage)(int32_t, const ifn_cuda_c_vision_block *, void *, void *, int32_t,
                            int32_t, int32_t);
     int32_t (*projector_stage)(int32_t, const ifn_cuda_c_vision_projector *, void *, void *);
+    ifn_vision_profile profile; /* Immutable arithmetic/storage contract; zero retains BF16. */
 } ifn_vision_patch_backend;
 
 enum { IFN_VISION_PACKED, IFN_VISION_PROJECTED, IFN_VISION_EMBEDDINGS, IFN_VISION_NORMALIZED };
@@ -1833,6 +1839,11 @@ enum { IFN_VISION_PACKED, IFN_VISION_PROJECTED, IFN_VISION_EMBEDDINGS, IFN_VISIO
 /* create allocates host bookkeeping only; output is null on failure. */
 ifn_status ifn_vision_patch_create(size_t max_tokens, int device, const ifn_options *,
                                    const ifn_vision_patch_backend *, ifn_vision_patch_owner **);
+/* Explicit profile, fixed for the owner's lifetime; backend must match. */
+ifn_status ifn_vision_patch_create_profile(size_t, int, const ifn_options *,
+                                           const ifn_vision_patch_backend *, ifn_vision_profile,
+                                           ifn_vision_patch_owner **);
+ifn_vision_patch_backend ifn_vision_fp32_cuda_backend(void);
 /* Copies only the six first-stage roles after validating all 422. Does not borrow
  * the mapping after return. Failed preparation retains the owner for destroy. */
 ifn_status ifn_vision_patch_prepare(ifn_vision_patch_owner *, const ifn_safetensors *);
@@ -1840,7 +1851,7 @@ ifn_status ifn_vision_patch_prepare(ifn_vision_patch_owner *, const ifn_safetens
  * operators. Input is canonical FP32 [rows*cols,40,40,3], borrowed until return. */
 ifn_status ifn_vision_patch_run(ifn_vision_patch_owner *, size_t rows, size_t cols, const float *,
                                 size_t count, bool (*cancel)(void *), void *);
-/* BF16 snapshots of the last successful run only, exact byte counts required. */
+/* Profile-typed snapshots of the last successful run only, exact byte counts required. */
 ifn_status ifn_vision_patch_read(ifn_vision_patch_owner *, unsigned buffer, void *, size_t bytes);
 /* Never frees pending work. Partial sync/free/BLAS/context cleanup retains the
  * handle and failed resources for explicit retry. No device reset. */
@@ -1865,7 +1876,7 @@ ifn_status ifn_vision_block_frequencies(ifn_vision_patch_owner *, float out[16])
  * No public provider feature, decoder hook, codecs, HTTP or scheduler policy. */
 ifn_status ifn_vision_encoder_prepare(ifn_vision_patch_owner *, const ifn_safetensors *,
                                       size_t query_rows);
-/* Diagnostic trace only: borrowed BF16 host span, valid until callback returns.
+/* Diagnostic trace only: borrowed profile-typed host span, valid until callback returns.
  * Callback must return promptly and must not reenter the owner. Non-OK aborts
  * publication. Boundaries: 0 pre-norm; 1..23 block outputs; 24 merged patch view;
  * 25 projection-in; 26 GELU; 27 final features. Runs with no trace do no D2H. */
@@ -1873,7 +1884,7 @@ typedef ifn_status (*ifn_vision_encoder_trace)(void *, unsigned, const void *, s
 ifn_status ifn_vision_encoder_run(ifn_vision_patch_owner *, size_t rows, size_t cols, const float *,
                                   size_t count, bool (*cancel)(void *), void *,
                                   ifn_vision_encoder_trace, void *);
-/* Exact N*2304 BF16 bytes; only a complete successful encoder run is readable. */
+/* Exact N*2304*(profile element bytes); only a complete successful encoder run is readable. */
 ifn_status ifn_vision_encoder_read(ifn_vision_patch_owner *, void *, size_t bytes);
 #endif
 
@@ -1888,6 +1899,8 @@ struct ifn_vision_patch_owner {
     ifn_options allocator;
     ifn_vision_patch_backend backend;
     int device;
+    ifn_vision_profile profile;
+    size_t element_bytes;
     size_t max_tokens, arena_bytes, offsets[5], lengths[4];
     void *arena, *weights, *stream, *blas;
     void *host_weights;
@@ -1906,6 +1919,8 @@ struct ifn_vision_patch_owner {
     bool encoder_result;
 };
 
+/* Copies original BF16 bytes, or lifts them exactly into owned FP32 storage. */
+ifn_status ifn_vision_weights_copy(ifn_vision_patch_owner *, void *, const void *, size_t);
 ifn_status ifn_vision_patch_error(int);
 ifn_status ifn_vision_patch_leave(ifn_vision_patch_owner *, ifn_device_scope, ifn_status);
 ifn_status ifn_vision_patch_enter(ifn_vision_patch_owner *, ifn_device_scope *);
@@ -6551,7 +6566,7 @@ ifn_status ifn_vision_encoder_forward(ifn_vision_patch_owner *p, size_t rows, si
         return IFN_INVALID_ARGUMENT;
     if (p->poisoned || p->block_count != IFN_VISION_LAYERS || !p->projector.output)
         return IFN_GPU_ERROR;
-    size_t positions = tokens * 4 + 1, bytes = positions * 1024 * 2;
+    size_t positions = tokens * 4 + 1, bytes = positions * 1024 * p->element_bytes;
     ifn_status status =
         ifn_am_engine_vision_encoder_ifn_vision_encoder_emit(p, trace, trace_context, (unsigned)first_layer, input, bytes);
     for (size_t layer = first_layer; layer < IFN_VISION_LAYERS && status == IFN_OK; ++layer) {
@@ -6566,10 +6581,10 @@ ifn_status ifn_vision_encoder_forward(ifn_vision_patch_owner *p, size_t rows, si
         return status;
     /* Single image, class token at row zero; patches already cell-major in groups of four.
      * This is a reshape/view, not another shuffle or a host round trip. */
-    p->projector.input = (const unsigned char *)input + 1024 * 2;
+    p->projector.input = (const unsigned char *)input + 1024 * p->element_bytes;
     p->projector.tokens = (int32_t)tokens;
-    status =
-        ifn_am_engine_vision_encoder_ifn_vision_encoder_emit(p, trace, trace_context, 24, p->projector.input, tokens * 4096 * 2);
+    status = ifn_am_engine_vision_encoder_ifn_vision_encoder_emit(p, trace, trace_context, 24, p->projector.input,
+                                     tokens * 4096 * p->element_bytes);
     for (int stage = 0; stage < 3 && status == IFN_OK; ++stage) {
         if (cancel && cancel(context)) {
             status = IFN_CANCELLED;
@@ -6589,7 +6604,7 @@ ifn_status ifn_vision_encoder_forward(ifn_vision_patch_owner *p, size_t rows, si
         if (status == IFN_OK) {
             const void *buffers[] = {p->projector.hidden, p->projector.activated,
                                      p->projector.output};
-            size_t length = tokens * (stage == 2 ? 2304 : 4096) * 2;
+            size_t length = tokens * (stage == 2 ? 2304 : 4096) * p->element_bytes;
             status = ifn_am_engine_vision_encoder_ifn_vision_encoder_emit(p, trace, trace_context, 25u + (unsigned)stage,
                                              buffers[stage], length);
         }
@@ -6597,7 +6612,7 @@ ifn_status ifn_vision_encoder_forward(ifn_vision_patch_owner *p, size_t rows, si
     if (status == IFN_OK && cancel && cancel(context))
         status = IFN_CANCELLED;
     if (status == IFN_OK) {
-        p->encoder_feature_bytes = tokens * 2304 * 2;
+        p->encoder_feature_bytes = tokens * 2304 * p->element_bytes;
         p->encoder_result = true;
     }
     return status;
@@ -6657,6 +6672,7 @@ ifn_status ifn_vision_blocks_prepare(ifn_vision_patch_owner *p, const ifn_safete
     const void *sources[IFN_VISION_LAYERS * IFN_VB_WEIGHTS + 2];
     size_t sizes[IFN_VISION_LAYERS * IFN_VB_WEIGHTS + 2];
     size_t offsets[IFN_VISION_LAYERS * IFN_VB_WEIGHTS + 2], weight_bytes = 0;
+    size_t source_sizes[IFN_VISION_LAYERS * IFN_VB_WEIGHTS + 2];
     for (size_t i = 0; i < total; ++i) {
         char name[128];
         int n;
@@ -6671,6 +6687,9 @@ ifn_status ifn_vision_blocks_prepare(ifn_vision_patch_owner *p, const ifn_safete
         status = ifn_safetensors_named_data(file, name, &sources[i], &sizes[i]);
         if (status != IFN_OK)
             return status;
+        source_sizes[i] = sizes[i];
+        if (!ifn_size_mul(sizes[i] / 2, p->element_bytes, &sizes[i]))
+            return IFN_LIMIT;
         size_t aligned;
         offsets[i] = weight_bytes;
         if (!ifn_size_align(sizes[i], 256, &aligned) ||
@@ -6688,7 +6707,7 @@ ifn_status ifn_vision_blocks_prepare(ifn_vision_patch_owner *p, const ifn_safete
     for (size_t i = 0; i < IFN_VB_BUFFERS; ++i) {
         size_t count,
             width = (i == IFN_VB_UP || i == IFN_VB_ACTIVATED || i == IFN_VB_WORK_F32) ? 4096 : 1024;
-        size_t element = i == IFN_VB_WORK_F32 ? sizeof(float) : 2;
+        size_t element = i == IFN_VB_WORK_F32 ? sizeof(float) : p->element_bytes;
         if (i == IFN_VB_SCORES || i == IFN_VB_PROBABILITIES) {
             if (!ifn_size_mul(tile, positions, &count))
                 return IFN_LIMIT;
@@ -6705,7 +6724,7 @@ ifn_status ifn_vision_blocks_prepare(ifn_vision_patch_owner *p, const ifn_safete
     size_t feature_offset = arena_bytes;
     if (full) {
         size_t aligned;
-        if (!ifn_size_mul(p->max_tokens, 2304 * 2, &p->encoder_feature_capacity) ||
+        if (!ifn_size_mul(p->max_tokens, 2304 * p->element_bytes, &p->encoder_feature_capacity) ||
             !ifn_size_align(p->encoder_feature_capacity, 256, &aligned) ||
             !ifn_size_add(arena_bytes, aligned, &arena_bytes))
             return IFN_LIMIT;
@@ -6720,8 +6739,16 @@ ifn_status ifn_vision_blocks_prepare(ifn_vision_patch_owner *p, const ifn_safete
         return IFN_OUT_OF_MEMORY;
     }
     memset(p->host_block_weights, 0, weight_bytes);
-    for (size_t i = 0; i < total; ++i)
-        memcpy((unsigned char *)p->host_block_weights + offsets[i], sources[i], sizes[i]);
+    for (size_t i = 0; i < total; ++i) {
+        status = ifn_vision_weights_copy(p, (unsigned char *)p->host_block_weights + offsets[i],
+                                         sources[i], source_sizes[i]);
+        if (status != IFN_OK) {
+            p->allocator.release(p->allocator.context, p->host_block_stage);
+            p->allocator.release(p->allocator.context, p->host_block_weights);
+            p->host_block_stage = p->host_block_weights = NULL;
+            return status;
+        }
+    }
     for (unsigned i = 0; i < 16; ++i)
         p->block_frequencies[i] = 1.0f / powf(10000.0f, (float)i / 16.0f);
     memcpy((unsigned char *)p->host_block_weights + frequency_offset, p->block_frequencies,
@@ -6805,8 +6832,8 @@ static ifn_status ifn_am_engine_vision_block_ifn_vision_block_execute(ifn_vision
     size_t tokens, positions, needed;
     if (!p || !input || !rows || !cols || !ifn_size_mul(rows, cols, &tokens) ||
         tokens > p->max_tokens || !ifn_size_mul(tokens, 4, &positions) ||
-        !ifn_size_add(positions, 1, &positions) || !ifn_size_mul(positions, 1024 * 2, &needed) ||
-        bytes != needed)
+        !ifn_size_add(positions, 1, &positions) ||
+        !ifn_size_mul(positions, 1024 * p->element_bytes, &needed) || bytes != needed)
         return IFN_INVALID_ARGUMENT;
     if (!p->block_ready || p->poisoned)
         return IFN_GPU_ERROR;
@@ -6816,10 +6843,17 @@ static ifn_status ifn_am_engine_vision_block_ifn_vision_block_execute(ifn_vision
         return IFN_CANCELLED;
     if (!device_input) {
         memcpy(p->host_block_stage, input, bytes);
-        const uint16_t *values = p->host_block_stage;
-        for (size_t i = 0; i < bytes / 2; ++i)
-            if ((values[i] & 0x7f80u) == 0x7f80u)
-                return IFN_INVALID_ARGUMENT;
+        if (p->profile == IFN_VISION_FP32) {
+            const float *values = p->host_block_stage;
+            for (size_t i = 0; i < bytes / sizeof(float); ++i)
+                if (!isfinite(values[i]))
+                    return IFN_INVALID_ARGUMENT;
+        } else {
+            const uint16_t *values = p->host_block_stage;
+            for (size_t i = 0; i < bytes / 2; ++i)
+                if ((values[i] & 0x7f80u) == 0x7f80u)
+                    return IFN_INVALID_ARGUMENT;
+        }
         input = p->host_block_stage;
     }
     p->block.rows = (int32_t)rows;
@@ -6862,8 +6896,9 @@ static ifn_status ifn_am_engine_vision_block_ifn_vision_block_execute(ifn_vision
     status = ifn_vision_patch_leave(p, scope, status);
     if (status == IFN_OK) {
         for (size_t i = 0; i <= IFN_VB_OUTPUT; ++i)
-            p->block_lengths[i] =
-                positions * ((i == IFN_VB_UP || i == IFN_VB_ACTIVATED) ? 4096 : 1024) * 2;
+            p->block_lengths[i] = positions *
+                                  ((i == IFN_VB_UP || i == IFN_VB_ACTIVATED) ? 4096 : 1024) *
+                                  p->element_bytes;
         p->block_result = true;
     }
     return status;
@@ -6874,7 +6909,7 @@ ifn_status ifn_vision_block_run(ifn_vision_patch_owner *p, bool (*cancel)(void *
         return IFN_INVALID_ARGUMENT;
     size_t positions = (size_t)p->io.rows * p->io.cols * 4 + 1;
     return ifn_vision_block_forward(p, 0, (size_t)p->io.rows, (size_t)p->io.cols, p->io.normalized,
-                                    positions * 1024 * 2, cancel, context);
+                                    positions * 1024 * p->element_bytes, cancel, context);
 }
 
 ifn_status ifn_vision_block_probe(ifn_vision_patch_owner *p, size_t rows, size_t cols,
@@ -6938,6 +6973,23 @@ ifn_status ifn_vision_block_forward(ifn_vision_patch_owner *p, size_t layer, siz
 #include <math.h>
 #include <string.h>
 
+ifn_status ifn_vision_weights_copy(ifn_vision_patch_owner *p, void *out, const void *input,
+                                   size_t bytes) {
+    if (p->profile == IFN_VISION_BF16) {
+        memcpy(out, input, bytes);
+        return IFN_OK;
+    }
+    const unsigned char *src = input;
+    float *dst = out;
+    for (size_t i = 0; i < bytes / 2; ++i) {
+        uint32_t bits = ((uint32_t)src[2 * i] | ((uint32_t)src[2 * i + 1] << 8)) << 16;
+        if ((bits & 0x7f800000u) == 0x7f800000u)
+            return IFN_FORMAT;
+        memcpy(dst + i, &bits, sizeof bits);
+    }
+    return IFN_OK;
+}
+
 ifn_status ifn_vision_patch_error(int code) {
     return ifn_native_error(code == 2 || code == 10003 ? IFN_OUT_OF_MEMORY : IFN_GPU_ERROR, code,
                             "vision patch backend operation failed");
@@ -6969,12 +7021,20 @@ ifn_status ifn_vision_patch_sync(ifn_vision_patch_owner *p) {
 ifn_status ifn_vision_patch_create(size_t tokens, int device, const ifn_options *options,
                                    const ifn_vision_patch_backend *b,
                                    ifn_vision_patch_owner **out) {
+    return ifn_vision_patch_create_profile(tokens, device, options, b, IFN_VISION_BF16, out);
+}
+
+ifn_status ifn_vision_patch_create_profile(size_t tokens, int device, const ifn_options *options,
+                                           const ifn_vision_patch_backend *b,
+                                           ifn_vision_profile profile,
+                                           ifn_vision_patch_owner **out) {
     if (out)
         *out = NULL;
     if (!out || !tokens || tokens > (size_t)INT_MAX / (4 * 1200) || device < 0 || !b ||
         !b->memory.enter || !b->memory.leave || !b->memory.allocate || !b->memory.release ||
         !b->memory.stream_create || !b->memory.stream_destroy || !b->memory.sync ||
-        !b->memory.copy || !b->blas_create || !b->blas_destroy || !b->stage)
+        !b->memory.copy || !b->blas_create || !b->blas_destroy || !b->stage ||
+        (profile != IFN_VISION_BF16 && profile != IFN_VISION_FP32) || b->profile != profile)
         return IFN_INVALID_ARGUMENT;
     ifn_options a;
     ifn_status status = ifn_options_resolve(options, &a);
@@ -6985,12 +7045,14 @@ ifn_status ifn_vision_patch_create(size_t tokens, int device, const ifn_options 
     p.backend = *b;
     p.max_tokens = tokens;
     p.device = device;
+    p.profile = profile;
+    p.element_bytes = profile == IFN_VISION_FP32 ? sizeof(float) : 2;
     size_t positions, sizes[5];
     if (!ifn_size_mul(tokens, 4, &positions) || !ifn_size_add(positions, 1, &positions) ||
         !ifn_size_mul(tokens, 4800 * sizeof(float), &sizes[0]) ||
-        !ifn_size_mul(tokens, 4800 * 2, &sizes[1]) ||
-        !ifn_size_mul(tokens, 4 * 1024 * 2, &sizes[2]) ||
-        !ifn_size_mul(positions, 1024 * 2, &sizes[3]))
+        !ifn_size_mul(tokens, 4800 * p.element_bytes, &sizes[1]) ||
+        !ifn_size_mul(tokens, 4 * 1024 * p.element_bytes, &sizes[2]) ||
+        !ifn_size_mul(positions, 1024 * p.element_bytes, &sizes[3]))
         return IFN_LIMIT;
     sizes[4] = sizes[3];
     for (size_t i = 0; i < 5; ++i) {
@@ -7004,7 +7066,8 @@ ifn_status ifn_vision_patch_create(size_t tokens, int device, const ifn_options 
     if (!owned)
         return IFN_OUT_OF_MEMORY;
     *owned = p;
-    owned->host_pixels = a.allocate(a.context, sizes[0]);
+    size_t staging = sizes[0] > sizes[3] ? sizes[0] : sizes[3];
+    owned->host_pixels = a.allocate(a.context, staging);
     if (!owned->host_pixels) {
         a.release(a.context, owned);
         return IFN_OUT_OF_MEMORY;
@@ -7030,11 +7093,14 @@ ifn_status ifn_vision_patch_prepare(ifn_vision_patch_owner *p, const ifn_safeten
                                         "model.visual.backbone.ln_pre.weight",
                                         "model.visual.backbone.ln_pre.bias"};
     const void *sources[6];
-    size_t sizes[6], offsets[6], total = 0;
+    size_t sizes[6], source_sizes[6], offsets[6], total = 0;
     for (size_t i = 0; i < 6; ++i) {
         status = ifn_safetensors_named_data(file, roles[i], &sources[i], &sizes[i]);
         if (status != IFN_OK)
             return status;
+        source_sizes[i] = sizes[i];
+        if (!ifn_size_mul(sizes[i] / 2, p->element_bytes, &sizes[i]))
+            return IFN_LIMIT;
         size_t aligned;
         offsets[i] = total;
         if (!ifn_size_align(sizes[i], 256, &aligned) || !ifn_size_add(total, aligned, &total))
@@ -7043,8 +7109,15 @@ ifn_status ifn_vision_patch_prepare(ifn_vision_patch_owner *p, const ifn_safeten
     p->host_weights = p->allocator.allocate(p->allocator.context, total);
     if (!p->host_weights)
         return IFN_OUT_OF_MEMORY;
-    for (size_t i = 0; i < 6; ++i)
-        memcpy((unsigned char *)p->host_weights + offsets[i], sources[i], sizes[i]);
+    for (size_t i = 0; i < 6; ++i) {
+        status = ifn_vision_weights_copy(p, (unsigned char *)p->host_weights + offsets[i],
+                                         sources[i], source_sizes[i]);
+        if (status != IFN_OK) {
+            p->allocator.release(p->allocator.context, p->host_weights);
+            p->host_weights = NULL;
+            return status;
+        }
+    }
     p->started = true;
     ifn_device_scope scope = {-1, NULL};
     status = ifn_vision_patch_enter(p, &scope);
@@ -7139,9 +7212,9 @@ ifn_status ifn_vision_patch_run(ifn_vision_patch_owner *p, size_t rows, size_t c
         status = IFN_CANCELLED;
     status = ifn_vision_patch_leave(p, scope, status);
     if (status == IFN_OK) {
-        p->lengths[0] = tokens * 4800 * 2;
-        p->lengths[1] = tokens * 4 * 1024 * 2;
-        p->lengths[2] = p->lengths[3] = (tokens * 4 + 1) * 1024 * 2;
+        p->lengths[0] = tokens * 4800 * p->element_bytes;
+        p->lengths[1] = tokens * 4 * 1024 * p->element_bytes;
+        p->lengths[2] = p->lengths[3] = (tokens * 4 + 1) * 1024 * p->element_bytes;
         p->result = true;
     }
     return status;
@@ -7232,6 +7305,15 @@ ifn_vision_patch_backend ifn_vision_patch_cuda_backend(void) {
     backend.stage = ifn_vision_patch_stage;
     backend.block_stage = ifn_vision_block_stage;
     backend.projector_stage = ifn_vision_projector_stage;
+    return backend;
+}
+
+ifn_vision_patch_backend ifn_vision_fp32_cuda_backend(void) {
+    ifn_vision_patch_backend backend = ifn_vision_patch_cuda_backend();
+    backend.stage = ifn_vision_fp32_patch_stage;
+    backend.block_stage = ifn_vision_fp32_block_stage;
+    backend.projector_stage = ifn_vision_fp32_projector_stage;
+    backend.profile = IFN_VISION_FP32;
     return backend;
 }
 
