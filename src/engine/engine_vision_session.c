@@ -10,8 +10,11 @@ struct ifn_vision_attachment {
     ifn_vision_span span;
     size_t injected;
     bool pending;
-    float features[];
+    float *features;
 };
+
+_Static_assert(sizeof(struct ifn_vision_attachment) % _Alignof(float) == 0,
+               "image attachment tail must preserve float alignment");
 
 ifn_status ifn_vision_bf16_features(float *data, size_t count) {
     if (!data || !count)
@@ -59,11 +62,12 @@ static bool ifn_vision_session_cancel(void *context) {
 ifn_status ifn_vision_session_begin(ifn_session *s, const ifn_vision_request *r) {
     size_t bytes, allocation;
     if (!ifn_size_mul(r->span.count, 2304 * sizeof(float), &bytes) ||
-        !ifn_size_add(offsetof(struct ifn_vision_attachment, features), bytes, &allocation))
+        !ifn_size_add(sizeof(struct ifn_vision_attachment), bytes, &allocation))
         return IFN_LIMIT;
     struct ifn_vision_attachment *a = s->allocator.allocate(s->allocator.context, allocation);
     if (!a)
         return IFN_OUT_OF_MEMORY;
+    a->features = (float *)(void *)(a + 1);
     a->span = r->span;
     a->injected = 0;
     a->pending = false;
