@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #define _POSIX_C_SOURCE 200809L
 #include <serving/ifn_http.h>
+#include <ifn_infer_vision.h>
 #include <yyjson.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -21,6 +22,7 @@ typedef struct {
     ifn_infer_message_v1 messages[IFN_HTTP_MESSAGES];
     ifn_infer_bytes stops[IFN_HTTP_STOPS];
     const ifn_tool_api *tool_api;
+    const ifn_tool_image_api *image_api;
     ifn_tool_turn *tool;
     size_t tool_bytes;
     size_t used, capacity;
@@ -29,7 +31,7 @@ typedef struct {
 
 typedef struct {
     bool used, closed, streaming, usage, begun, terminal, finishing, retired, collected, armed,
-        role_sent, tool_finished, failed, aborted;
+        role_sent, tool_finished, failed, aborted, image;
     char completion_id[64];
     ifn_transport_id connection;
     ifn_serving_id job;
@@ -476,6 +478,17 @@ static ifn_status ifn_http_prepare_tools(void *context, ifn_infer_error_v1 *erro
         error->status = status;
         return status;
     }
+    if (o->image_api) {
+        status = o->image_api->decode(o->tool);
+        if (!status)
+            status = o->image_api->extensions(o->tool, &o->request.extensions);
+        if (status) {
+            if (status == IFN_FORMAT)
+                status = IFN_INVALID_ARGUMENT;
+            error->status = status;
+            return status;
+        }
+    }
     o->input = *o->tool_api->input(o->tool);
     return IFN_OK;
 }
@@ -563,6 +576,14 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
     }
     bool raw = counting && yyjson_obj_get(root, "prompt") != NULL;
     bool tooling = yyjson_obj_get(root, "tools") != NULL;
+    bool imaging = false;
+    yyjson_val *image_messages = yyjson_obj_get(root, "messages");
+    for (size_t i = 0; i < yyjson_arr_size(image_messages); i++) {
+        yyjson_val *parts = yyjson_obj_get(yyjson_arr_get(image_messages, i), "content");
+        for (size_t j = 0; j < yyjson_arr_size(parts); j++)
+            if (yyjson_equals_str(yyjson_obj_get(yyjson_arr_get(parts, j), "type"), "image_url"))
+                imaging = true;
+    }
     if (raw) {
         if (tooling || yyjson_obj_get(root, "messages") ||
             yyjson_obj_get(root, "add_generation_prompt") ||
@@ -570,10 +591,14 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
             !ifn_http_copy_string(o, yyjson_obj_get(root, "prompt"), &o->input.text))
             goto invalid;
         o->input.kind = IFN_INPUT_RAW_TEXT;
-    } else if (tooling) {
+    } else if (tooling || imaging) {
         if (counting && (!s->config.count_codec.encode || !s->config.count_codec.decode)) {
             *http = 503;
             *error = "Counting codec unavailable";
+            goto invalid;
+        }
+        if (imaging && (!s->config.images || tooling)) {
+            *error = "Image input is disabled or combined with tools";
             goto invalid;
         }
         if (!s->config.tools) {
@@ -585,11 +610,20 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
             goto invalid;
         }
         o->tool_api = s->config.tools;
-        ifn_status status = s->config.tools->create(
-            counting ? &s->config.count_codec : &s->config.tools_codec, o->allocator, req->body,
-            o->request.output_flags, &o->tool, &o->tool_bytes);
+        const ifn_tool_codec *codec = counting ? &s->config.count_codec : &s->config.tools_codec;
+        ifn_status status;
+        if (imaging) {
+            o->image_api = s->config.images;
+            status = o->image_api->create(codec, o->allocator, req->body, o->request.output_flags,
+                                          s->config.image_tokens, &o->tool, &o->tool_bytes);
+        } else
+            status = s->config.tools->create(codec, o->allocator, req->body,
+                                             o->request.output_flags, &o->tool, &o->tool_bytes);
         if (status) {
-            *http = status == IFN_OUT_OF_MEMORY ? 503 : 400;
+            *http = status == IFN_OUT_OF_MEMORY            ? 503
+                    : imaging && status == IFN_LIMIT       ? 413
+                    : imaging && status == IFN_UNSUPPORTED ? 415
+                                                           : 400;
             *error = "Invalid tools/history (function tools; auto/none; strict=false; matched "
                      "result IDs)";
             goto invalid;
@@ -598,6 +632,8 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
         o->input = *o->tool_api->input(o->tool);
         o->request.output_kind = IFN_OUTPUT_RAW_TOKENS;
         o->request.required_features |= IFN_INFER_CAP_RAW_TOKEN_IO;
+        if (imaging)
+            o->request.required_features |= IFN_INFER_CAP_IMAGE_INPUT;
         o->request.max_event_bytes = sizeof(int32_t);
     } else {
         if (yyjson_obj_get(root, "tool_choice"))
@@ -690,7 +726,7 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
         o->request.max_output_tokens = yyjson_get_uint(a ? a : b);
     v = yyjson_obj_get(root, "stop");
     if (v) {
-        if (tooling) {
+        if (tooling || imaging) {
             *error = "Stop strings are unsupported for tool turns";
             goto invalid;
         }
@@ -919,6 +955,7 @@ static void ifn_http_request(void *context, ifn_transport_id id, const ifn_trans
     job->observation = observation;
     job->arrival_ns = arrival;
     job->tool = owner->tool;
+    job->image = owner->image_api != NULL;
     job->streaming = stream;
     job->usage = usage;
     job->connection = id;
@@ -1229,12 +1266,19 @@ static void ifn_http_pump(void *context) {
             (result.reason || result.native_status != IFN_OK || result.close_status)) {
             bool context_limit = result.reason == IFN_SERVING_REASON_REJECTED &&
                                  result.native_status == IFN_INFER_CONTEXT_LIMIT;
+            bool image_invalid = j->image && result.native_status == IFN_INVALID_ARGUMENT;
+            bool image_memory = j->image && result.native_status == IFN_OUT_OF_MEMORY;
+            bool image_limit = j->image && result.native_status == IFN_LIMIT;
             ifn_http_fail(
                 s, j,
-                result.reason == IFN_SERVING_REASON_DEADLINE   ? 504
+                image_invalid                                  ? 400
+                : image_memory                                 ? 503
+                : image_limit                                  ? 413
+                : result.reason == IFN_SERVING_REASON_DEADLINE ? 504
                 : result.reason == IFN_SERVING_REASON_REJECTED ? 400
                                                                : 503,
-                context_limit                                  ? IFN_HTTP_ERROR_CONTEXT_LIMIT
+                image_invalid                                  ? IFN_HTTP_ERROR_INVALID_REQUEST
+                : context_limit                                ? IFN_HTTP_ERROR_CONTEXT_LIMIT
                 : result.reason == IFN_SERVING_REASON_DEADLINE ? IFN_HTTP_ERROR_DEADLINE
                 : result.reason == IFN_SERVING_REASON_REJECTED ? IFN_HTTP_ERROR_INVALID_REQUEST
                                                                : IFN_HTTP_ERROR_BACKEND,
@@ -1424,6 +1468,12 @@ ifn_serving_status ifn_http_create(const ifn_http_config *c, ifn_http_server **o
     if (out)
         *out = NULL;
     if (!out || !c || c->struct_size != sizeof *c)
+        return IFN_SERVING_INVALID;
+    if (c->images &&
+        (c->images->struct_size < sizeof *c->images || c->images->base != c->tools ||
+         !c->images->create || !c->images->decode || !c->images->extensions || !c->image_tokens ||
+         c->image_tokens > 512 || c->serving.prefix_cache ||
+         c->serving.policy == IFN_SERVING_THROUGHPUT || c->request_defaults.extensions.count))
         return IFN_SERVING_INVALID;
     if (c->tools && (c->tools->struct_size < sizeof *c->tools || !c->tools->create ||
                      !c->tools->input || !c->tools->prepare || !c->tools->push || !c->tools->next ||

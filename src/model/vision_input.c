@@ -17,8 +17,23 @@ ifn_status ifn_vision_plan_pixels(const ifn_vision_pixels *p, size_t max_tokens,
         return IFN_LIMIT;
     if (p->stride < row_bytes || p->bytes < v.input_extent)
         return IFN_INVALID_ARGUMENT;
-    v.rows = p->height / IFN_VISION_CELL + (p->height % IFN_VISION_CELL != 0);
-    v.cols = p->width / IFN_VISION_CELL + (p->width % IFN_VISION_CELL != 0);
+    ifn_vision_plan dimensions = {0};
+    ifn_status rc = ifn_vision_plan_dimensions(p->width, p->height, max_tokens, &dimensions);
+    if (rc)
+        return rc;
+    dimensions.input_extent = v.input_extent;
+    v = dimensions;
+    *out = v;
+    return IFN_OK;
+}
+
+ifn_status ifn_vision_plan_dimensions(size_t width, size_t height, size_t max_tokens,
+                                      ifn_vision_plan *out) {
+    if (!width || !height || !max_tokens || !out)
+        return IFN_INVALID_ARGUMENT;
+    ifn_vision_plan v = {0};
+    v.rows = height / IFN_VISION_CELL + (height % IFN_VISION_CELL != 0);
+    v.cols = width / IFN_VISION_CELL + (width % IFN_VISION_CELL != 0);
     if (!ifn_size_mul(v.rows, v.cols, &v.tokens) || v.tokens > max_tokens ||
         !ifn_size_mul(v.tokens, 4, &v.positions) || !ifn_size_add(v.positions, 1, &v.positions) ||
         !ifn_size_mul(v.tokens, 40 * 40 * 3, &v.floats) ||

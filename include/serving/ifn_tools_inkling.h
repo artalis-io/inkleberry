@@ -2,10 +2,12 @@
 #ifndef IFN_TOOLS_INKLING_H
 #define IFN_TOOLS_INKLING_H
 #include <serving/ifn_tools.h>
+#include <serving/ifn_tools_images.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
 const ifn_tool_api *ifn_inkling_tools_api(void);
+const ifn_tool_image_api *ifn_inkling_images_api(void);
 #ifdef __cplusplus
 }
 #endif

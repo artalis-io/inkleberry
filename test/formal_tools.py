@@ -119,7 +119,7 @@ class Tools(unittest.TestCase):
                 proof.MODEL = old
 
     def test_compiled_mutations(self):
-        source=(ROOT/'src/serving/tools/inkling.c').read_text()
+        source=(ROOT/'src/serving/tools/inkling.c').read_text().replace('../media/image.h', str(ROOT/'src/serving/media/image.h'))
         driver=(ROOT/'test/formal_tools.c').read_text()
         changes=[('correct',source,None)]
         for name,old,new,failure in [
@@ -134,6 +134,10 @@ class Tools(unittest.TestCase):
             changes.append((name,source.replace(old,new,1),failure))
         with tempfile.TemporaryDirectory(prefix='ifn-tools-mutants-') as folder:
             folder=Path(folder)
+            media=folder/'image.o'
+            proof.require(proof.run(CC+FLAGS+['-std=c11','-O1','-fwrapv','-I'+str(ROOT/'include'),
+                '-I'+str(ROOT/'src/model'),'-I'+str(ROOT/'vendor/stb'),'-c',
+                ROOT/'src/serving/media/image.c','-o',media]))
             for name,text,failure in changes:
                 core=folder/(name+'.c');core.write_text(text)
                 test=folder/('driver-'+name+'.c')
@@ -141,7 +145,7 @@ class Tools(unittest.TestCase):
                 binary=folder/name
                 command=CC+FLAGS+['-std=c11','-O1','-Wall','-Wextra','-Werror','-pthread']
                 command+=['-I'+str(ROOT/p) for p in ['include','src','src/core','src/model','src/infer','src/platform','src/engine','test','vendor/yyjson']]
-                proof.require(proof.run(command+[test,JSON_OBJECT,HOST,'-lm','-o',binary]))
+                proof.require(proof.run(command+[test,media,JSON_OBJECT,HOST,'-lm','-o',binary]))
                 result=proof.run([binary,'--export']);proof.require(result)
                 data=json.loads(result.stdout)
                 if failure:

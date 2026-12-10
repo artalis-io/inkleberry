@@ -219,6 +219,42 @@ class Service(unittest.TestCase):
                         server.wait(timeout=10)
                         self.assertEqual(server.returncode,0)
 
+    def test_vision_requires_explicit_compatible_policy(self):
+        self.assertEqual(self.check(INKLEBERRY_SERVE_VISION='1').returncode, 0)
+        for extra in [dict(INKLEBERRY_SERVE_VISION='yes'),
+                      dict(INKLEBERRY_SERVE_TOOLS='1'),
+                      dict(INKLEBERRY_SERVE_PREFIX_CACHE='1',INKLEBERRY_SERVE_HOST_BUDGET_MIB='2048'),
+                      dict(INKLEBERRY_SERVE_PROFILE='fixed',INKLEBERRY_MTP_SHA256='2'*64),
+                      dict(INKLEBERRY_SERVE_POLICY='throughput')]:
+            with self.subTest(extra=extra):
+                env=dict(INKLEBERRY_SERVE_VISION='1');env.update(extra)
+                self.assertNotEqual(self.check(**env).returncode,0)
+
+    @unittest.skipUnless(sys.platform=='linux','Packaged service composition is Linux-only')
+    def test_packaged_vision_bootstrap_uses_initialized_extension(self):
+        bundle=self.root/'vision-bundle';(bundle/'bin').mkdir(parents=True);(bundle/'lib').mkdir()
+        shutil.copy2(SERVER,bundle/'bin/inkleberry-serve')
+        shutil.copy2(PROVIDER,bundle/'lib/libinkleberry_backend.so.1')
+        with socket.socket() as free:
+            free.bind(('127.0.0.1',0));port=free.getsockname()[1]
+        env=dict(self.env,INKLEBERRY_SERVE_VISION='1',INKLEBERRY_SERVE_PORT=str(port))
+        with (self.root/'vision-stderr').open('w+') as errors:
+            server=subprocess.Popen([str(bundle/'bin/inkleberry-serve'),'--serve'],env=env,stdout=subprocess.DEVNULL,stderr=errors)
+            try:
+                for attempt in range(100):
+                    self.assertIsNone(server.poll(),'Vision bootstrap exited before readiness')
+                    try:
+                        c=http.client.HTTPConnection('127.0.0.1',port,timeout=1)
+                        c.request('GET','/health/ready');r=c.getresponse();r.read();c.close()
+                        if r.status==200:break
+                    except OSError:pass
+                    time.sleep(.02)
+                else:self.fail('Vision bootstrap never became ready')
+            finally:
+                if server.poll() is None:server.send_signal(signal.SIGTERM)
+                server.wait(timeout=10)
+                self.assertEqual(server.returncode,0)
+
     def test_systemd_credential_directory_without_environment_specifier(self):
         folder=self.root/'credentials';folder.mkdir()
         key=folder/'api-key';key.write_text('fixture-secret\n');key.chmod(0o600)

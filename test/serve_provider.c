@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * Public ABI double for packaged-process lifecycle tests. Never GPU evidence. */
 #include "serving_provider.h"
+#include <ifn_infer_vision.h>
+static bool ifn_service_vision;
 static ifn_serving_test ifn_service_test;
 
 static ifn_status ifn_service_defaults(uint32_t kind, void *record, ifn_infer_error_v1 *error) {
@@ -26,8 +28,15 @@ static ifn_status ifn_service_defaults(uint32_t kind, void *record, ifn_infer_er
 
 static ifn_status ifn_service_model_create(const ifn_infer_model_config_v1 *c,
                                            ifn_infer_model **out, ifn_infer_error_v1 *error) {
-    (void)c;
     (void)error;
+    ifn_service_vision = (c->required_features & IFN_INFER_CAP_IMAGE_INPUT) != 0;
+    if (ifn_service_vision) {
+        assert(c->extensions.count == 2);
+        const ifn_infer_extension_v1 *ext = c->extensions.data;
+        assert(ext[1].id == IFN_INFER_EXT_VISION_MODEL);
+        const ifn_infer_vision_model_v1 *v = ext[1].payload;
+        assert(v->hdr.struct_size == sizeof *v && v->max_images == 1 && v->max_image_tokens == 512);
+    }
     ifn_serving_test_init(&ifn_service_test);
     *out = &ifn_service_test.model;
     return IFN_OK;
@@ -45,8 +54,10 @@ static ifn_status ifn_service_session_create(ifn_infer_model *m,
                                              const ifn_infer_session_config_v1 *c,
                                              ifn_infer_session **out, ifn_infer_error_v1 *e) {
     (void)m;
-    (void)c;
     (void)e;
+    if (ifn_service_vision)
+        assert(c->execution_profile.bytes == 9 &&
+               !memcmp(c->execution_profile.data, "fp8-eager", 9));
     *out = &ifn_service_test.session;
     return IFN_OK;
 }
@@ -116,6 +127,28 @@ static ifn_status ifn_service_request_run(ifn_infer_request *r, ifn_infer_emit_f
     return r->result.status;
 }
 
+static ifn_status ifn_service_vision_defaults(ifn_infer_vision_model_v1 *v, ifn_infer_error_v1 *e) {
+    (void)e;
+    if (!v || v->hdr.struct_size != sizeof *v || v->hdr.flags != 0)
+        return IFN_INVALID_ARGUMENT;
+    IFN_INFER_INIT(*v);
+    v->max_images = 1;
+    v->max_image_tokens = 512;
+    return IFN_OK;
+}
+
+static ifn_status ifn_service_query(uint64_t id, uint32_t version, const void **out,
+                                    ifn_infer_error_v1 *e) {
+    (void)e;
+    static const ifn_infer_vision_api_v1 v = {
+        .struct_size = sizeof v, .version = 1, .defaults = ifn_service_vision_defaults};
+    *out = NULL;
+    if (id != IFN_INFER_EXT_VISION_API || version > 1)
+        return IFN_UNSUPPORTED;
+    *out = &v;
+    return IFN_OK;
+}
+
 IFN_API ifn_status IFN_INFER_CALL ifn_infer_get_api(uint32_t major, uint32_t minor,
                                                     const void **out) {
     if (!out)
@@ -132,6 +165,7 @@ IFN_API ifn_status IFN_INFER_CALL ifn_infer_get_api(uint32_t major, uint32_t min
     api.session_create = ifn_service_session_create;
     api.session_prepare = ifn_service_prepare;
     api.session_close = ifn_service_session_close;
+    api.query_extension = ifn_service_query;
     api.request_create = ifn_service_request_create;
     api.request_run = ifn_service_request_run;
     *out = &api;

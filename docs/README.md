@@ -103,3 +103,5 @@ Continuous batching: [lifecycle coverage and remaining limits](formal-continuous
 - [Vision block CUDA safety and scale](vision-block-scale.md): larger-geometry evidence and measured boundaries.
 
 - [Complete private vision encoder](vision-encoder.md): implementation, safety evidence and failed composed numerical gate.
+
+- [Inline PNG/JPEG serving](serving-vision.md): explicit image profile, bounds and tests.

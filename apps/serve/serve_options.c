@@ -157,6 +157,9 @@ int ifn_serve_options_policy(ifn_serve_options *o) {
         return ifn_serve_option_error("throughput requires ar or mtp1 and disabled prefix cache");
     if (!strcmp(o->profile, "mtp1") && (!o->throughput || o->refill || o->prefill_slices))
         return ifn_serve_option_error("mtp1 requires fixed throughput without refill or slices");
+    if (o->vision && (strcmp(o->profile, "ar") || o->throughput || o->prefix_cache || o->refill ||
+                      o->prefill_slices || o->tools))
+        return ifn_serve_option_error("vision requires ar, latency, no prefix/refill/tools");
     return 0;
 }
 
@@ -185,29 +188,13 @@ static int ifn_serve_option_mode(ifn_serve_options *o) {
 }
 
 int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
-    static const char *const names[] = {"CONTEXT_TOKENS",
-                                        "TOOLS",
-                                        "MODEL",
-                                        "PROFILE",
-                                        "PORT",
-                                        "CONNECTIONS",
-                                        "RETAINED",
-                                        "QUEUED",
-                                        "PER_PRINCIPAL",
-                                        "QUEUE_MS",
-                                        "DEADLINE_MS",
-                                        "STALL_MS",
-                                        "SHUTDOWN_MS",
-                                        "BUILD_ID",
-                                        "PREFIX_CACHE",
-                                        "HOST_BUDGET_MIB",
-                                        "POLICY",
-                                        "COHORT_WAIT_MS",
-                                        "REFILL",
-                                        "PREFILL_SLICES",
-                                        "MODE",
-                                        "BIND_ADDRESS",
-                                        NULL};
+    static const char *const names[] = {
+        "CONTEXT_TOKENS",  "TOOLS",         "VISION",         "MODEL",
+        "PROFILE",         "PORT",          "CONNECTIONS",    "RETAINED",
+        "QUEUED",          "PER_PRINCIPAL", "QUEUE_MS",       "DEADLINE_MS",
+        "STALL_MS",        "SHUTDOWN_MS",   "BUILD_ID",       "PREFIX_CACHE",
+        "HOST_BUDGET_MIB", "POLICY",        "COHORT_WAIT_MS", "REFILL",
+        "PREFILL_SLICES",  "MODE",          "BIND_ADDRESS",   NULL};
     const char prefix[] = "INKLEBERRY_SERVE_";
     for (char **entry = environ; *entry; entry++) {
         if (strncmp(*entry, prefix, sizeof prefix - 1))
@@ -232,6 +219,10 @@ int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
                 return ifn_serve_option_error("INKLEBERRY_SERVE_BUILD_ID");
         }
     }
+    const char *vision = getenv("INKLEBERRY_SERVE_VISION");
+    if (vision && strcmp(vision, "0") && strcmp(vision, "1"))
+        return ifn_serve_option_error("INKLEBERRY_SERVE_VISION");
+    o->vision = vision && !strcmp(vision, "1");
     const char *tools = getenv("INKLEBERRY_SERVE_TOOLS");
     if (tools && strcmp(tools, "0") && strcmp(tools, "1"))
         return ifn_serve_option_error("INKLEBERRY_SERVE_TOOLS");

@@ -2,6 +2,7 @@
  * Inkling framing adapter, outside inference and all network implementations. */
 #include <serving/ifn_tools_inkling.h>
 #include <yyjson.h>
+#include "../media/image.h"
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -64,6 +65,13 @@ struct ifn_tool_turn {
     ifn_tool_call calls[IFN_TOOL_CALLS];
     char frame[IFN_TOOL_FRAME], message[524288];
     unsigned char parse_pool[IFN_TOOL_TEXT * 12 + 1024];
+    ifn_media_image *image_asset;
+    ifn_status image_status;
+    uint64_t image_limit;
+    ifn_infer_image_v1 image;
+    ifn_infer_image_span_v1 image_span;
+    ifn_infer_image_input_v1 image_input;
+    ifn_infer_extension_v1 image_extension;
     unsigned char pool[];
 };
 
@@ -394,28 +402,81 @@ static bool ifn_tool_prompt(ifn_tool_turn *t) {
                t, "<|message_system|><|content_text|>Thinking effort level: 0<|end_message|>");
 }
 
-static void ifn_tool_destroy(ifn_tool_turn *t) {
-    if (t)
-        t->allocator.release(t->allocator.context, t);
+static bool ifn_tool_image_prompt(ifn_tool_turn *t) {
+    if (yyjson_obj_get(t->root, "tools") || yyjson_obj_get(t->root, "tool_choice"))
+        return false;
+    yyjson_val *messages = yyjson_obj_get(t->root, "messages");
+    if (!yyjson_is_arr(messages) || yyjson_arr_size(messages) != 1)
+        return false;
+    yyjson_val *m = yyjson_arr_get(messages, 0);
+    static const char *const keys[] = {"role", "content", NULL};
+    if (!ifn_tool_keys(m, keys) || !yyjson_equals_str(yyjson_obj_get(m, "role"), "user"))
+        return false;
+    yyjson_val *content = yyjson_obj_get(m, "content");
+    if (!yyjson_is_arr(content) || !yyjson_arr_size(content) || yyjson_arr_size(content) > 128)
+        return false;
+    if (!ifn_tool_tag(t,
+                      "<|message_system|><|content_text|>Thinking effort level: 0<|end_message|>"))
+        return false;
+    for (size_t i = 0; i < yyjson_arr_size(content); ++i) {
+        yyjson_val *part = yyjson_arr_get(content, i), *type = yyjson_obj_get(part, "type");
+        if (yyjson_equals_str(type, "text")) {
+            static const char *const text_keys[] = {"type", "text", NULL};
+            if (!ifn_tool_keys(part, text_keys) ||
+                !ifn_tool_text_message(t, "<|message_user|>", NULL, yyjson_obj_get(part, "text")))
+                return false;
+        } else if (yyjson_equals_str(type, "image_url")) {
+            static const char *const image_keys[] = {"type", "image_url", NULL};
+            static const char *const url_keys[] = {"url", "detail", NULL};
+            yyjson_val *url = yyjson_obj_get(part, "image_url"),
+                       *value = yyjson_obj_get(url, "url"), *detail = yyjson_obj_get(url, "detail");
+            if (t->image_asset || !ifn_tool_keys(part, image_keys) ||
+                !ifn_tool_keys(url, url_keys) || !yyjson_is_str(value) ||
+                (detail && !yyjson_equals_str(detail, "auto")))
+                return false;
+            ifn_infer_bytes data = {yyjson_get_str(value), yyjson_get_len(value)};
+            t->image_status =
+                ifn_media_image_open(t->allocator, data, (size_t)t->image_limit, &t->image_asset);
+            if (t->image_status)
+                return false;
+            if (!ifn_tool_tag(t, "<|message_user|><|content_image|>") ||
+                !ifn_tool_part_add(t, NULL, ifn_media_image_tokens(t->image_asset), 2) ||
+                !ifn_tool_tag(t, "<|end_message|>"))
+                return false;
+        } else
+            return false;
+    }
+    return t->image_asset != NULL;
 }
 
-static ifn_status ifn_tool_create(const ifn_tool_codec *codec, ifn_infer_allocator a,
-                                  ifn_infer_bytes body, uint32_t flags, ifn_tool_turn **out,
-                                  size_t *owned) {
+static void ifn_tool_destroy(ifn_tool_turn *t) {
+    if (t) {
+        ifn_media_image_close(t->image_asset);
+        t->allocator.release(t->allocator.context, t);
+    }
+}
+
+static ifn_status ifn_tool_create_mode(const ifn_tool_codec *codec, ifn_infer_allocator a,
+                                       ifn_infer_bytes body, uint32_t flags, uint64_t image_limit,
+                                       ifn_tool_turn **out, size_t *owned) {
     if (!out || !owned)
         return IFN_INVALID_ARGUMENT;
     *out = NULL;
     *owned = 0;
     if (!codec || !codec->encode || !codec->decode || !a.allocate || !a.release || !body.data ||
-        !body.bytes || body.bytes > 65536)
+        !body.bytes || body.bytes > (image_limit ? 5u * 1024u * 1024u : 65536u) ||
+        image_limit > 512)
         return IFN_INVALID_ARGUMENT;
-    size_t pool =
-        yyjson_read_max_memory_usage((size_t)body.bytes, 0) * 2 + (size_t)body.bytes * 4 + 65536;
+    size_t parsed = yyjson_read_max_memory_usage((size_t)body.bytes, 0);
+    if (!parsed || parsed > 64u * 1024u * 1024u)
+        return IFN_LIMIT;
+    size_t pool = image_limit ? parsed + 65536 : parsed * 2 + (size_t)body.bytes * 4 + 65536;
     ifn_tool_turn *t = a.allocate(a.context, sizeof *t + pool);
     if (!t)
         return IFN_OUT_OF_MEMORY;
     memset(t, 0, sizeof *t);
     t->allocator = a;
+    t->image_limit = image_limit;
     t->codec = *codec;
     t->emit_reasoning = (flags & IFN_INFER_OUTPUT_REASONING) != 0;
     t->allocation = sizeof *t + pool;
@@ -425,12 +486,14 @@ static ifn_status ifn_tool_create(const ifn_tool_codec *codec, ifn_infer_allocat
     IFN_INFER_INIT(t->input);
     t->input.kind = IFN_INPUT_TOKENS;
     t->input.tokens = t->tokens;
-    if (!t->root || !ifn_tool_unique(t->root, 0) || !ifn_tool_prompt(t)) {
+    if (!t->root || !ifn_tool_unique(t->root, 0) ||
+        !(image_limit ? ifn_tool_image_prompt(t) : ifn_tool_prompt(t))) {
+        ifn_status status = t->image_status ? t->image_status : IFN_INVALID_ARGUMENT;
         ifn_tool_destroy(t);
-        return IFN_INVALID_ARGUMENT;
+        return status;
     }
     *out = t;
-    *owned = t->allocation;
+    *owned = t->allocation + ifn_media_image_reservation(t->image_asset);
     return IFN_OK;
 }
 
@@ -464,12 +527,34 @@ static ifn_status ifn_tool_prepare(ifn_tool_turn *t) {
             n != 1 || id[0] != tags[i].id)
             return IFN_UNSUPPORTED;
     }
+    if (t->image_asset) {
+        int32_t id[2];
+        size_t n = 0;
+        if (t->codec.encode(t->codec.context, "<|content_image|>", sizeof "<|content_image|>" - 1,
+                            1, id, 2, &n) ||
+            n != 1 || id[0] != 200005 ||
+            t->codec.encode(t->codec.context, "<|unused_200054|>", sizeof "<|unused_200054|>" - 1,
+                            1, id, 2, &n) ||
+            n != 1 || id[0] != 200054)
+            return IFN_UNSUPPORTED;
+    }
     t->token_count = 0;
     char ordinary[131072];
     for (size_t i = 0; i < t->parts;) {
         const char *data = t->part[i].data;
         size_t bytes = t->part[i].bytes;
         uint32_t special = t->part[i].special;
+        if (special == 2) {
+            if (bytes > IFN_TOOL_TOKENS - t->token_count)
+                return IFN_LIMIT;
+            IFN_INFER_INIT(t->image_span);
+            t->image_span.first_token = t->token_count;
+            t->image_span.token_count = bytes;
+            for (size_t j = 0; j < bytes; ++j)
+                t->tokens[t->token_count++] = 200054;
+            ++i;
+            continue;
+        }
         if (!special) {
             bytes = 0;
             do {
@@ -799,10 +884,44 @@ static unsigned ifn_tool_calls(ifn_tool_turn *t) {
     return t ? t->call_count : 0;
 }
 
+static ifn_status ifn_tool_create(const ifn_tool_codec *c, ifn_infer_allocator a, ifn_infer_bytes b,
+                                  uint32_t flags, ifn_tool_turn **out, size_t *owned) {
+    return ifn_tool_create_mode(c, a, b, flags, 0, out, owned);
+}
+
+static ifn_status ifn_tool_image_decode(ifn_tool_turn *t) {
+    return t && t->image_asset ? ifn_media_image_decode(t->image_asset) : IFN_INVALID_ARGUMENT;
+}
+
+static ifn_status ifn_tool_image_extensions(ifn_tool_turn *t, ifn_infer_array *out) {
+    if (!t || !out || !t->image_asset || !t->token_count)
+        return IFN_INVALID_ARGUMENT;
+    ifn_status rc = ifn_media_image_pixels(t->image_asset, &t->image);
+    if (rc)
+        return rc;
+    IFN_INFER_INIT(t->image_input);
+    t->image_input.images = (ifn_infer_array){&t->image, 1, sizeof t->image, 0};
+    t->image_input.spans = (ifn_infer_array){&t->image_span, 1, sizeof t->image_span, 0};
+    IFN_INFER_INIT(t->image_extension);
+    t->image_extension.id = IFN_INFER_EXT_IMAGE_INPUT;
+    t->image_extension.version = 1;
+    t->image_extension.payload = &t->image_input;
+    t->image_extension.payload_bytes = sizeof t->image_input;
+    *out = (ifn_infer_array){&t->image_extension, 1, sizeof t->image_extension, 0};
+    return IFN_OK;
+}
+
+static const ifn_tool_api ifn_tool_base_api = {
+    sizeof(ifn_tool_api), ifn_tool_create, ifn_tool_input,   ifn_tool_prepare, ifn_tool_push,
+    ifn_tool_next,        ifn_tool_finish, ifn_tool_message, ifn_tool_calls,   ifn_tool_destroy};
+
 const ifn_tool_api *ifn_inkling_tools_api(void) {
-    static const ifn_tool_api api = {sizeof(ifn_tool_api), ifn_tool_create,  ifn_tool_input,
-                                     ifn_tool_prepare,     ifn_tool_push,    ifn_tool_next,
-                                     ifn_tool_finish,      ifn_tool_message, ifn_tool_calls,
-                                     ifn_tool_destroy};
+    return &ifn_tool_base_api;
+}
+
+const ifn_tool_image_api *ifn_inkling_images_api(void) {
+    static const ifn_tool_image_api api = {sizeof(ifn_tool_image_api), &ifn_tool_base_api,
+                                           ifn_tool_create_mode, ifn_tool_image_decode,
+                                           ifn_tool_image_extensions};
     return &api;
 }
