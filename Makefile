@@ -215,7 +215,7 @@ clean:
 gpu: generated-check $(GPU_STATIC)
 $(BUILD_DIR)/checked-weights.cuda.o: src/cuda/checked_weights.cu src/cuda/capability.h src/engine/checked_cuda.h cuda/cuda_abi.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) -c $< -o $@
-$(GPU_STATIC): $(BUILD_DIR)/engine_vision_encoder.o $(BUILD_DIR)/engine_vision_block.o $(BUILD_DIR)/vision-fp32.cuda.o $(BUILD_DIR)/vision-block.cuda.o $(BUILD_DIR)/engine_vision_patch.o $(BUILD_DIR)/engine_vision_cuda.o $(BUILD_DIR)/vision-patch.cuda.o $(BUILD_DIR)/engine_batch.o $(BUILD_DIR)/engine_batch_forward.o $(BUILD_DIR)/checked-prefill.cuda.o $(BUILD_DIR)/engine_bind.o $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_forward.o $(BUILD_DIR)/engine_spec.o $(BUILD_DIR)/engine_adaptive.o $(BUILD_DIR)/engine_prefix.o $(BUILD_DIR)/engine_prefill.o $(BUILD_DIR)/engine_runtime.o $(BUILD_DIR)/gpu_cuda.o $(BUILD_DIR)/checked-weights.cuda.o $(filter-out $(BUILD_DIR)/kernels_prefill.cuda.o,$(CUDA_OBJECTS))
+$(GPU_STATIC): $(BUILD_DIR)/engine_vision_session.o $(BUILD_DIR)/engine_vision_encoder.o $(BUILD_DIR)/engine_vision_block.o $(BUILD_DIR)/vision-fp32.cuda.o $(BUILD_DIR)/vision-block.cuda.o $(BUILD_DIR)/engine_vision_patch.o $(BUILD_DIR)/engine_vision_cuda.o $(BUILD_DIR)/vision-patch.cuda.o $(BUILD_DIR)/engine_batch.o $(BUILD_DIR)/engine_batch_forward.o $(BUILD_DIR)/checked-prefill.cuda.o $(BUILD_DIR)/engine_bind.o $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_forward.o $(BUILD_DIR)/engine_spec.o $(BUILD_DIR)/engine_adaptive.o $(BUILD_DIR)/engine_prefix.o $(BUILD_DIR)/engine_prefill.o $(BUILD_DIR)/engine_runtime.o $(BUILD_DIR)/gpu_cuda.o $(BUILD_DIR)/checked-weights.cuda.o $(filter-out $(BUILD_DIR)/kernels_prefill.cuda.o,$(CUDA_OBJECTS))
 	rm -f $@
 	$(call ifn_archive,$@,$^)
 $(BUILD_DIR)/gpu-weight-compare.o: test/gpu_weights_compare.c include/ifn_gpu.h $(BUILD_DIR)/config
@@ -258,8 +258,8 @@ $(BUILD_DIR)/ar-compare.o: test/ar_compare.c include/ifn_engine.h $(BUILD_DIR)/c
 $(BUILD_DIR)/checked-prefill.cuda.o: src/cuda/checked_prefill.cu src/engine/checked_prefill.h cuda/kernels_prefill.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) -c $< -o $@
 
-$(BUILD_DIR)/engine-test$(EXE): test/engine.c test/mock_gpu.h $(BUILD_DIR)/engine_bind.o $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_runtime.o $(BUILD_DIR)/engine_adaptive.o $(BUILD_DIR)/engine_prefix.o $(HOST_STATIC) $(BUILD_DIR)/config
-	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/engine.c $(BUILD_DIR)/engine_bind.o $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_runtime.o $(BUILD_DIR)/engine_adaptive.o $(BUILD_DIR)/engine_prefix.o $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+$(BUILD_DIR)/engine-test$(EXE): test/engine.c test/mock_gpu.h $(BUILD_DIR)/engine_bind.o $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_runtime.o $(BUILD_DIR)/engine_vision_session.o $(BUILD_DIR)/engine_vision_encoder.o $(BUILD_DIR)/engine_vision_block.o $(BUILD_DIR)/engine_vision_patch.o $(BUILD_DIR)/engine_adaptive.o $(BUILD_DIR)/engine_prefix.o $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/engine.c $(BUILD_DIR)/engine_bind.o $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_runtime.o $(BUILD_DIR)/engine_vision_session.o $(BUILD_DIR)/engine_vision_encoder.o $(BUILD_DIR)/engine_vision_block.o $(BUILD_DIR)/engine_vision_patch.o $(BUILD_DIR)/engine_adaptive.o $(BUILD_DIR)/engine_prefix.o $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 
 $(BUILD_DIR)/session-context.o: test/session_context.cu include/ifn_engine.h $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) -Iinclude -c $< -o $@

@@ -1,0 +1,18 @@
+{
+  "format_version": 1,
+  "vision_profile": "inkling2-vision-fp32-v1",
+  "handoff": "bf16-rne-as-fp32",
+  "same_input_cases": [[0, 2], [1, 3]],
+  "same_input_gate": "Bit-exact sampled embeddings, first-layer states, final norms, teacher-forced logits and greedy head; native pipeline versus established test-only post-normalization replay of identical native features.",
+  "cpu_feature_cases": [[0, 4], [1, 5]],
+  "cpu_feature_gate": "Report diagnostics separately: the two decoders receive different BF16-rounded inputs. This is not a full-model HF parity or exact-token claim.",
+  "prompt_tokens": 2065,
+  "spans": [2047, 2061],
+  "image_tokens": 4,
+  "teacher_forced": [40, 12, 309, 17],
+  "golden_checks": 14,
+  "cancellation_stages": 3,
+  "semantic_tasks": {"name": ["inkleberry", "finn"], "hat": ["hat"], "water": ["water"]},
+  "semantic_budget": 96,
+  "basis": "Frozen before native V2 execution; keep same-input seam correctness distinct from feature-rounding sensitivity and task quality. No provider/HTTP, graphs, prefix reuse, batching or speculation."
+}

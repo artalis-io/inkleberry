@@ -1,9 +1,34 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "engine_vision_internal.h"
+#include "engine_internal.h"
 #include <math.h>
 #include "mock_gpu.h"
 #define IFN_CHECK IFN_MOCK_GPU_LOCAL_CHECK
 static int ifn_encoder_test_fault = -1;
+static float *ifn_encoder_test_copy_target;
+
+static int ifn_encoder_test_copy(void *context, void *to, const void *from, size_t bytes, int kind,
+                                 void *stream) {
+    int code = ifn_mock_gpu_local_copy(context, to, from, bytes, kind, stream);
+    if (!code && kind == 1)
+        memset(to, 0, bytes); /* Mock device pages are deliberately inaccessible. */
+    if (!code && kind == 0 && ifn_encoder_test_copy_target &&
+        to == ifn_encoder_test_copy_target + 2304)
+        memcpy(to, from, bytes);
+    return code;
+}
+
+void ifn_ar_check(ifn_session *s, int code, const char *operation) {
+    (void)operation;
+    if (code && s->status == IFN_OK)
+        s->status = IFN_GPU_ERROR;
+}
+
+static bool ifn_encoder_test_always_cancel(void *context) {
+    (void)context;
+    return true;
+}
+
 static unsigned ifn_encoder_test_qcount, ifn_encoder_test_projectors;
 static const void *ifn_encoder_test_qweights[23];
 
@@ -86,6 +111,14 @@ int main(int argc, char **argv) {
     float lifted[3] = {0};
     IFN_CHECK(ifn_vision_weights_copy(&conversion, lifted, original, sizeof original) == IFN_OK);
     IFN_CHECK(lifted[0] == 1.0f && lifted[1] == -2.0f && lifted[2] == 0x1p-133f);
+    float round_values[4];
+    const uint32_t round_bits[] = {0x3f808000u, 0x3f818000u, 0xbf808000u, 0x80000000u};
+    const uint32_t round_expected[] = {0x3f800000u, 0x3f820000u, 0xbf800000u, 0x80000000u};
+    memcpy(round_values, round_bits, sizeof round_bits);
+    IFN_CHECK(ifn_vision_bf16_features(round_values, 4) == IFN_OK);
+    IFN_CHECK(!memcmp(round_values, round_expected, sizeof round_expected));
+    round_values[0] = NAN;
+    IFN_CHECK(ifn_vision_bf16_features(round_values, 4) == IFN_FORMAT);
     const unsigned char nonfinite[] = {0x80, 0x7f};
     IFN_CHECK(ifn_vision_weights_copy(&conversion, lifted, nonfinite, sizeof nonfinite) ==
               IFN_FORMAT);
@@ -97,6 +130,7 @@ int main(int argc, char **argv) {
             ifn_mock_gpu_local_reset(&m);
             ifn_vision_patch_backend backend = {0};
             backend.memory = ifn_mock_gpu_local_backend(&m);
+            backend.memory.copy = ifn_encoder_test_copy;
             backend.profile = profile;
             backend.blas_create = ifn_encoder_test_blas;
             backend.blas_destroy = ifn_encoder_test_destroy;
@@ -164,6 +198,52 @@ int main(int argc, char **argv) {
                                                  NULL) == IFN_INVALID_ARGUMENT);
                 IFN_CHECK(ifn_vision_encoder_read(owner, features, feature_bytes) ==
                           IFN_INVALID_ARGUMENT);
+                if (profile == IFN_VISION_FP32) {
+                    ifn_gpu_weights weights = {0};
+                    weights.backend = backend.memory;
+                    ifn_session session = {0};
+                    session.weights = &weights;
+                    session.allocator = owner->allocator;
+                    session.stream = owner->stream;
+                    atomic_init(&session.cancelled, false);
+                    const int32_t tokens[] = {40, IFN_VISION_PLACEHOLDER, 40};
+                    ifn_vision_request request = {owner, pixels, 1, 1, 4800, {1, 1, 0}};
+                    ifn_decode_options options = IFN_DECODE_OPTIONS_INIT;
+                    IFN_CHECK(ifn_vision_session_validate(&session, &request, tokens, 3,
+                                                          &options) == IFN_OK);
+                    session.config.use_graphs = 1;
+                    IFN_CHECK(ifn_vision_session_validate(&session, &request, tokens, 3,
+                                                          &options) == IFN_UNSUPPORTED);
+                    session.config.use_graphs = 0;
+                    request.span.first = 0;
+                    IFN_CHECK(ifn_vision_session_validate(&session, &request, tokens, 3,
+                                                          &options) == IFN_INVALID_ARGUMENT);
+                    request.span.first = 1;
+                    ifn_run_control control = {ifn_encoder_test_always_cancel, NULL, NULL};
+                    session.request_control = &control;
+                    IFN_CHECK(ifn_vision_session_begin(&session, &request) == IFN_CANCELLED &&
+                              !session.vision);
+                    session.request_control = NULL;
+                    IFN_CHECK(ifn_vision_session_begin(&session, &request) == IFN_OK &&
+                              session.vision);
+                    float block[2 * 2304];
+                    for (size_t j = 0; j < 2 * 2304; ++j)
+                        block[j] = -7.0f;
+                    ifn_encoder_test_copy_target = block;
+                    ifn_vision_session_apply(&session, 0, 2, block);
+                    ifn_encoder_test_copy_target = NULL;
+                    IFN_CHECK(session.status == IFN_OK && ifn_vision_session_complete(&session));
+                    IFN_CHECK(block[0] == -7.0f && block[2304] == 0.0f);
+                    m.fail_op = SYNC;
+                    m.persistent = true;
+                    ifn_vision_session_retire(&session);
+                    IFN_CHECK(session.vision && session.poisoned &&
+                              session.status == IFN_GPU_ERROR);
+                    m.fail_op = -1;
+                    m.persistent = false;
+                    ifn_vision_session_retire(&session);
+                    IFN_CHECK(!session.vision);
+                }
                 size_t live = m.live, frees = m.calls[IFN_MOCK_GPU_LOCAL_FREE];
                 m.fail_op = SYNC;
                 m.persistent = true;

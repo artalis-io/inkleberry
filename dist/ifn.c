@@ -550,6 +550,296 @@ typedef struct {
 #endif
 
 
+
+/* src/engine/engine_vision_session.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_ENGINE_VISION_SESSION_H
+#define IFN_ENGINE_VISION_SESSION_H
+
+/* src/engine/engine_vision_encoder.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_ENGINE_VISION_ENCODER_H
+#define IFN_ENGINE_VISION_ENCODER_H
+
+/* src/engine/engine_vision_patch.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_ENGINE_VISION_PATCH_H
+#define IFN_ENGINE_VISION_PATCH_H
+
+
+/* src/model/vision_model.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_VISION_MODEL_H
+#define IFN_VISION_MODEL_H
+
+/* src/model/inkling.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_INKLING_H
+#define IFN_INKLING_H
+
+typedef struct {
+    char name[128];
+    ifn_dtype dtype;
+    uint32_t rank;
+    uint64_t shape[3];
+    uint32_t source;
+} ifn_inkling_spec;
+
+typedef ifn_status (*ifn_spec_fn)(void *context, const ifn_inkling_spec *spec);
+ifn_status ifn_inkling_visit_specs(uint32_t include_mtp, ifn_spec_fn visit, void *context);
+ifn_status ifn_inkling_check_descriptor(const ifn_tensor_info *tensor,
+                                        const ifn_inkling_spec *spec);
+#endif
+
+
+/* Private pinned Mini vision schema. No automatic loading, upload or enablement. */
+#define IFN_VISION_TENSORS 422u
+#define IFN_VISION_LAYERS 23u
+#define IFN_VISION_HIDDEN 1024u
+#define IFN_VISION_HEADS 16u
+#define IFN_VISION_MLP 4096u
+
+typedef struct {
+    /* Borrowed metadata; the immutable mapping must outlive this view. */
+    const ifn_tensor_info *tensors[IFN_VISION_TENSORS];
+    size_t bytes;
+} ifn_vision_weights;
+
+ifn_status ifn_vision_visit_specs(ifn_spec_fn, void *);
+/* Requires every known visual role, with no additional visual roles. Unrelated
+ * text/MTP roles are ignored. On failure out is unchanged. No allocation. */
+ifn_status ifn_vision_bind_weights(const ifn_safetensors *, ifn_vision_weights *);
+
+/* Named BF16/FP32 buffers for the first query-tiled encoder baseline. All sizes
+ * are checked; separate buffers avoid unproved lifetime aliasing. Not a complete
+ * session estimate: excludes weights, decoder, input copies and unknown vendor
+ * workspaces. No shipping token cap or latency guarantee follows from this. */
+typedef struct {
+    size_t positions, query_rows;
+    size_t hidden_bytes, qkv_bytes, mlp_bytes, score_bytes;
+    size_t merged_bytes, projector_bytes, feature_bytes, total_bytes;
+} ifn_vision_workspace;
+
+ifn_status ifn_vision_plan_workspace(size_t image_tokens, size_t query_rows,
+                                     ifn_vision_workspace *);
+#endif
+
+
+
+
+/* src/model/vision_block_layout.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_VISION_BLOCK_LAYOUT_H
+#define IFN_VISION_BLOCK_LAYOUT_H
+/* Private fixed Mini geometry/roles shared by C orchestration and CUDA. */
+#define IFN_VISION_BLOCK_WIDTH 1024
+#define IFN_VISION_BLOCK_HEADS 16
+#define IFN_VISION_BLOCK_HEAD_DIM 64
+#define IFN_VISION_BLOCK_MLP 4096
+
+enum {
+    IFN_VB_LN1_W,
+    IFN_VB_LN1_B,
+    IFN_VB_LN2_W,
+    IFN_VB_LN2_B,
+    IFN_VB_SCALE1,
+    IFN_VB_SCALE2,
+    IFN_VB_Q_W,
+    IFN_VB_Q_B,
+    IFN_VB_K_W,
+    IFN_VB_K_B,
+    IFN_VB_V_W,
+    IFN_VB_V_B,
+    IFN_VB_O_W,
+    IFN_VB_O_B,
+    IFN_VB_UP_W,
+    IFN_VB_UP_B,
+    IFN_VB_DOWN_W,
+    IFN_VB_DOWN_B,
+    IFN_VB_WEIGHTS
+};
+
+enum {
+    IFN_VB_INPUT,
+    IFN_VB_NORM1,
+    IFN_VB_Q,
+    IFN_VB_K,
+    IFN_VB_V,
+    IFN_VB_Q_ROTATED,
+    IFN_VB_K_ROTATED,
+    IFN_VB_CONTEXT,
+    IFN_VB_PROJECTED,
+    IFN_VB_RESIDUAL,
+    IFN_VB_NORM2,
+    IFN_VB_UP,
+    IFN_VB_ACTIVATED,
+    IFN_VB_DOWN,
+    IFN_VB_OUTPUT,
+    IFN_VB_WORK_F32,
+    IFN_VB_SCORES,
+    IFN_VB_PROBABILITIES,
+    IFN_VB_BUFFERS
+};
+
+enum {
+    IFN_VB_PROJECT_Q,
+    IFN_VB_PROJECT_K,
+    IFN_VB_PROJECT_V,
+    IFN_VB_ROTATE,
+    IFN_VB_ATTEND,
+    IFN_VB_PROJECT_OUT,
+    IFN_VB_ADD_ATTENTION,
+    IFN_VB_PROJECT_UP,
+    IFN_VB_GELU,
+    IFN_VB_PROJECT_DOWN,
+    IFN_VB_ADD_MLP
+};
+#endif
+
+
+/* Private first-stage owner, not a second inference session or public API.
+ * Calls require exclusive access. Cancellation is a nonblocking borrowed poll.
+ * No global GPU owner is acquired: the eventual decoder must invoke this under
+ * its existing executor lock. Qualification clients own the device exclusively. */
+typedef struct ifn_vision_patch_owner ifn_vision_patch_owner;
+
+typedef enum { IFN_VISION_BF16 = 0, IFN_VISION_FP32 = 1 } ifn_vision_profile;
+
+typedef struct {
+    ifn_weight_backend memory;
+    int (*blas_create)(void **, void *);
+    int (*blas_destroy)(void *);
+    int32_t (*stage)(int32_t, const ifn_cuda_c_vision_patch *, void *, void *);
+    /* Optional single-block probe; absent backends retain patch-only support. */
+    int32_t (*block_stage)(int32_t, const ifn_cuda_c_vision_block *, void *, void *, int32_t,
+                           int32_t, int32_t);
+    int32_t (*projector_stage)(int32_t, const ifn_cuda_c_vision_projector *, void *, void *);
+    ifn_vision_profile profile; /* Immutable arithmetic/storage contract; zero retains BF16. */
+} ifn_vision_patch_backend;
+
+enum { IFN_VISION_PACKED, IFN_VISION_PROJECTED, IFN_VISION_EMBEDDINGS, IFN_VISION_NORMALIZED };
+
+/* create allocates host bookkeeping only; output is null on failure. */
+ifn_status ifn_vision_patch_create(size_t max_tokens, int device, const ifn_options *,
+                                   const ifn_vision_patch_backend *, ifn_vision_patch_owner **);
+/* Explicit profile, fixed for the owner's lifetime; backend must match. */
+ifn_status ifn_vision_patch_create_profile(size_t, int, const ifn_options *,
+                                           const ifn_vision_patch_backend *, ifn_vision_profile,
+                                           ifn_vision_patch_owner **);
+ifn_vision_patch_backend ifn_vision_fp32_cuda_backend(void);
+/* Copies only the six first-stage roles after validating all 422. Does not borrow
+ * the mapping after return. Failed preparation retains the owner for destroy. */
+ifn_status ifn_vision_patch_prepare(ifn_vision_patch_owner *, const ifn_safetensors *);
+/* Synchronous execution with synchronization/cancellation between the four
+ * operators. Input is canonical FP32 [rows*cols,40,40,3], borrowed until return. */
+ifn_status ifn_vision_patch_run(ifn_vision_patch_owner *, size_t rows, size_t cols, const float *,
+                                size_t count, bool (*cancel)(void *), void *);
+/* Profile-typed snapshots of the last successful run only, exact byte counts required. */
+ifn_status ifn_vision_patch_read(ifn_vision_patch_owner *, unsigned buffer, void *, size_t bytes);
+/* Never frees pending work. Partial sync/free/BLAS/context cleanup retains the
+ * handle and failed resources for explicit retry. No device reset. */
+ifn_status ifn_vision_patch_destroy(ifn_vision_patch_owner **);
+ifn_vision_patch_backend ifn_vision_patch_cuda_backend(void);
+/* Optional layer-zero preparation shares this owner's stream/BLAS and retirement.
+ * First block only, fixed pinned Mini geometry (theta=10000, exact GELU). */
+ifn_status ifn_vision_block_prepare(ifn_vision_patch_owner *, const ifn_safetensors *,
+                                    size_t query_rows);
+/* Native path consumes the last successful patch normalization directly on GPU. */
+ifn_status ifn_vision_block_run(ifn_vision_patch_owner *, bool (*cancel)(void *), void *);
+/* Diagnostic host input, copied into owned staging before CUDA can borrow it. */
+ifn_status ifn_vision_block_probe(ifn_vision_patch_owner *, size_t rows, size_t cols, const void *,
+                                  size_t bytes, bool (*cancel)(void *), void *);
+ifn_status ifn_vision_block_read(ifn_vision_patch_owner *, unsigned buffer, void *, size_t bytes);
+ifn_status ifn_vision_block_frequencies(ifn_vision_patch_owner *, float out[16]);
+#endif
+
+
+/* Private, single-image encoder. Same exclusive owner/retirement contract.
+ * prepare copies all 422 original BF16 tensors; mapping is not retained.
+ * No public provider feature, decoder hook, codecs, HTTP or scheduler policy. */
+ifn_status ifn_vision_encoder_prepare(ifn_vision_patch_owner *, const ifn_safetensors *,
+                                      size_t query_rows);
+/* Diagnostic trace only: borrowed profile-typed host span, valid until callback returns.
+ * Callback must return promptly and must not reenter the owner. Non-OK aborts
+ * publication. Boundaries: 0 pre-norm; 1..23 block outputs; 24 merged patch view;
+ * 25 projection-in; 26 GELU; 27 final features. Runs with no trace do no D2H. */
+typedef ifn_status (*ifn_vision_encoder_trace)(void *, unsigned, const void *, size_t);
+ifn_status ifn_vision_encoder_run(ifn_vision_patch_owner *, size_t rows, size_t cols, const float *,
+                                  size_t count, bool (*cancel)(void *), void *,
+                                  ifn_vision_encoder_trace, void *);
+/* Exact N*2304*(profile element bytes); only a complete successful encoder run is readable. */
+ifn_status ifn_vision_encoder_read(ifn_vision_patch_owner *, void *, size_t bytes);
+#endif
+
+
+
+/* src/model/vision_input.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_VISION_INPUT_H
+#define IFN_VISION_INPUT_H
+
+/* Private V0 CPU contract. No codec, allocator, model enablement or public ABI.
+ * Input is already oriented RGB8/RGBA8, top-left origin, positive byte stride.
+ * Output is caller-owned FP32 [cells,40,40,3], non-overlapping with input.
+ * Limits are explicit caller policy; no shipping image-token cap is selected. */
+#define IFN_VISION_PLACEHOLDER 200054
+#define IFN_VISION_CELL 40
+
+typedef struct {
+    const unsigned char *data;
+    size_t bytes, width, height, stride;
+    unsigned channels;
+} ifn_vision_pixels;
+
+typedef struct {
+    size_t rows, cols, tokens, positions;
+    size_t input_extent, floats, pixel_bytes, bf16_bytes, feature_bytes;
+} ifn_vision_plan;
+
+typedef struct {
+    size_t first, count, image;
+} ifn_vision_span;
+
+/* On failure outputs remain unchanged. Byte totals describe named buffers only,
+ * NOT total encoder/decoder VRAM, attention scratch or vendor workspace. */
+ifn_status ifn_vision_plan_pixels(const ifn_vision_pixels *, size_t max_tokens, ifn_vision_plan *);
+ifn_status ifn_vision_preprocess(const ifn_vision_pixels *, size_t max_tokens, float *,
+                                 size_t capacity);
+/* Each image occurs exactly once, in sorted nonoverlapping spans of its planned
+ * token count. Placeholder coverage is bidirectional over the entire prompt. */
+ifn_status ifn_vision_validate_spans(const int32_t *, size_t token_count, const ifn_vision_span *,
+                                     size_t span_count, const size_t *image_tokens,
+                                     size_t image_count);
+/* Checked overlap used to test prompt chunk/scalar-tail placement. Relative
+ * offsets refer to the current block and to the image feature rows. */
+ifn_status ifn_vision_span_overlap(ifn_vision_span, size_t block_first, size_t block_count,
+                                   size_t *block_offset, size_t *image_offset, size_t *count);
+#endif
+
+
+
+/* Private V2 single-image request. Canonical pixels and prepared FP32 encoder
+ * are exclusively borrowed until return. The decoder execution lease also
+ * covers encoding. No provider/HTTP, graphs, speculation or prefix reuse yet. */
+typedef struct {
+    ifn_vision_patch_owner *encoder;
+    const float *pixels;
+    size_t rows, cols, count;
+    ifn_vision_span span;
+} ifn_vision_request;
+
+ifn_status ifn_session_generate_image(ifn_session *, const int32_t *, size_t, size_t,
+                                      const ifn_decode_options *, const ifn_vision_request *,
+                                      int32_t *, size_t, ifn_token_callback, void *,
+                                      ifn_decode_stats *, const ifn_run_control *);
+/* Explicit RNE BF16 handoff represented as FP32 for the existing decoder.
+ * In-place, finite inputs/outputs required; not another embedding normalization. */
+ifn_status ifn_vision_bf16_features(float *, size_t);
+#endif
+
+
+struct ifn_vision_attachment;
+
 typedef struct {
     void *attn_norm;
     void *q_in_norm;
@@ -602,6 +892,7 @@ struct ifn_session {
     atomic_bool cancelled;
     const ifn_run_control *request_control;
     bool poisoned, ready, retained;
+    struct ifn_vision_attachment *vision;
     int32_t position;
     void *arena, *stream, *graph, *blas;
     void *spec_graph[8];
@@ -703,6 +994,12 @@ ifn_status ifn_session_generate_owned_options(ifn_session *, const int32_t *, si
  * bound. One existing prompt invocation, synchronized, no scope/lease release. */
 ifn_status ifn_session_prefill_slice_owned(ifn_session *, ifn_prefill_cursor *, const int32_t *,
                                            size_t, int32_t *, const ifn_run_control *);
+ifn_status ifn_vision_session_validate(ifn_session *, const ifn_vision_request *, const int32_t *,
+                                       size_t, const ifn_decode_options *);
+ifn_status ifn_vision_session_begin(ifn_session *, const ifn_vision_request *);
+void ifn_vision_session_apply(ifn_session *, int32_t, int32_t, float *);
+bool ifn_vision_session_complete(const ifn_session *);
+void ifn_vision_session_retire(ifn_session *);
 void ifn_ar_check(ifn_session *, int, const char *);
 #endif
 
@@ -1145,6 +1442,8 @@ static inline void ifn_forward_begin(ifn_session *s, int32_t batch, ifn_forward_
     *state = (ifn_forward_state){0};
     ifn_launch_embed_norm(s->model.embed, s->model.embed_norm, s->d_tokens, s->hidden, batch,
                           s->stream);
+    if (s->vision)
+        ifn_vision_session_apply(s, s->position, batch, s->hidden);
     IFN_NUMERIC_TAP(0, "embedding", s->hidden, 2304);
 }
 
@@ -1673,222 +1972,6 @@ int ifn_batch_spec_verify(ifn_batch_executor *);
 #endif
 
 
-/* src/engine/engine_vision_encoder.h */
-/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#ifndef IFN_ENGINE_VISION_ENCODER_H
-#define IFN_ENGINE_VISION_ENCODER_H
-
-/* src/engine/engine_vision_patch.h */
-/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#ifndef IFN_ENGINE_VISION_PATCH_H
-#define IFN_ENGINE_VISION_PATCH_H
-
-
-/* src/model/vision_model.h */
-/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#ifndef IFN_VISION_MODEL_H
-#define IFN_VISION_MODEL_H
-
-/* src/model/inkling.h */
-/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#ifndef IFN_INKLING_H
-#define IFN_INKLING_H
-
-typedef struct {
-    char name[128];
-    ifn_dtype dtype;
-    uint32_t rank;
-    uint64_t shape[3];
-    uint32_t source;
-} ifn_inkling_spec;
-
-typedef ifn_status (*ifn_spec_fn)(void *context, const ifn_inkling_spec *spec);
-ifn_status ifn_inkling_visit_specs(uint32_t include_mtp, ifn_spec_fn visit, void *context);
-ifn_status ifn_inkling_check_descriptor(const ifn_tensor_info *tensor,
-                                        const ifn_inkling_spec *spec);
-#endif
-
-
-/* Private pinned Mini vision schema. No automatic loading, upload or enablement. */
-#define IFN_VISION_TENSORS 422u
-#define IFN_VISION_LAYERS 23u
-#define IFN_VISION_HIDDEN 1024u
-#define IFN_VISION_HEADS 16u
-#define IFN_VISION_MLP 4096u
-
-typedef struct {
-    /* Borrowed metadata; the immutable mapping must outlive this view. */
-    const ifn_tensor_info *tensors[IFN_VISION_TENSORS];
-    size_t bytes;
-} ifn_vision_weights;
-
-ifn_status ifn_vision_visit_specs(ifn_spec_fn, void *);
-/* Requires every known visual role, with no additional visual roles. Unrelated
- * text/MTP roles are ignored. On failure out is unchanged. No allocation. */
-ifn_status ifn_vision_bind_weights(const ifn_safetensors *, ifn_vision_weights *);
-
-/* Named BF16/FP32 buffers for the first query-tiled encoder baseline. All sizes
- * are checked; separate buffers avoid unproved lifetime aliasing. Not a complete
- * session estimate: excludes weights, decoder, input copies and unknown vendor
- * workspaces. No shipping token cap or latency guarantee follows from this. */
-typedef struct {
-    size_t positions, query_rows;
-    size_t hidden_bytes, qkv_bytes, mlp_bytes, score_bytes;
-    size_t merged_bytes, projector_bytes, feature_bytes, total_bytes;
-} ifn_vision_workspace;
-
-ifn_status ifn_vision_plan_workspace(size_t image_tokens, size_t query_rows,
-                                     ifn_vision_workspace *);
-#endif
-
-
-
-
-/* src/model/vision_block_layout.h */
-/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#ifndef IFN_VISION_BLOCK_LAYOUT_H
-#define IFN_VISION_BLOCK_LAYOUT_H
-/* Private fixed Mini geometry/roles shared by C orchestration and CUDA. */
-#define IFN_VISION_BLOCK_WIDTH 1024
-#define IFN_VISION_BLOCK_HEADS 16
-#define IFN_VISION_BLOCK_HEAD_DIM 64
-#define IFN_VISION_BLOCK_MLP 4096
-
-enum {
-    IFN_VB_LN1_W,
-    IFN_VB_LN1_B,
-    IFN_VB_LN2_W,
-    IFN_VB_LN2_B,
-    IFN_VB_SCALE1,
-    IFN_VB_SCALE2,
-    IFN_VB_Q_W,
-    IFN_VB_Q_B,
-    IFN_VB_K_W,
-    IFN_VB_K_B,
-    IFN_VB_V_W,
-    IFN_VB_V_B,
-    IFN_VB_O_W,
-    IFN_VB_O_B,
-    IFN_VB_UP_W,
-    IFN_VB_UP_B,
-    IFN_VB_DOWN_W,
-    IFN_VB_DOWN_B,
-    IFN_VB_WEIGHTS
-};
-
-enum {
-    IFN_VB_INPUT,
-    IFN_VB_NORM1,
-    IFN_VB_Q,
-    IFN_VB_K,
-    IFN_VB_V,
-    IFN_VB_Q_ROTATED,
-    IFN_VB_K_ROTATED,
-    IFN_VB_CONTEXT,
-    IFN_VB_PROJECTED,
-    IFN_VB_RESIDUAL,
-    IFN_VB_NORM2,
-    IFN_VB_UP,
-    IFN_VB_ACTIVATED,
-    IFN_VB_DOWN,
-    IFN_VB_OUTPUT,
-    IFN_VB_WORK_F32,
-    IFN_VB_SCORES,
-    IFN_VB_PROBABILITIES,
-    IFN_VB_BUFFERS
-};
-
-enum {
-    IFN_VB_PROJECT_Q,
-    IFN_VB_PROJECT_K,
-    IFN_VB_PROJECT_V,
-    IFN_VB_ROTATE,
-    IFN_VB_ATTEND,
-    IFN_VB_PROJECT_OUT,
-    IFN_VB_ADD_ATTENTION,
-    IFN_VB_PROJECT_UP,
-    IFN_VB_GELU,
-    IFN_VB_PROJECT_DOWN,
-    IFN_VB_ADD_MLP
-};
-#endif
-
-
-/* Private first-stage owner, not a second inference session or public API.
- * Calls require exclusive access. Cancellation is a nonblocking borrowed poll.
- * No global GPU owner is acquired: the eventual decoder must invoke this under
- * its existing executor lock. Qualification clients own the device exclusively. */
-typedef struct ifn_vision_patch_owner ifn_vision_patch_owner;
-
-typedef enum { IFN_VISION_BF16 = 0, IFN_VISION_FP32 = 1 } ifn_vision_profile;
-
-typedef struct {
-    ifn_weight_backend memory;
-    int (*blas_create)(void **, void *);
-    int (*blas_destroy)(void *);
-    int32_t (*stage)(int32_t, const ifn_cuda_c_vision_patch *, void *, void *);
-    /* Optional single-block probe; absent backends retain patch-only support. */
-    int32_t (*block_stage)(int32_t, const ifn_cuda_c_vision_block *, void *, void *, int32_t,
-                           int32_t, int32_t);
-    int32_t (*projector_stage)(int32_t, const ifn_cuda_c_vision_projector *, void *, void *);
-    ifn_vision_profile profile; /* Immutable arithmetic/storage contract; zero retains BF16. */
-} ifn_vision_patch_backend;
-
-enum { IFN_VISION_PACKED, IFN_VISION_PROJECTED, IFN_VISION_EMBEDDINGS, IFN_VISION_NORMALIZED };
-
-/* create allocates host bookkeeping only; output is null on failure. */
-ifn_status ifn_vision_patch_create(size_t max_tokens, int device, const ifn_options *,
-                                   const ifn_vision_patch_backend *, ifn_vision_patch_owner **);
-/* Explicit profile, fixed for the owner's lifetime; backend must match. */
-ifn_status ifn_vision_patch_create_profile(size_t, int, const ifn_options *,
-                                           const ifn_vision_patch_backend *, ifn_vision_profile,
-                                           ifn_vision_patch_owner **);
-ifn_vision_patch_backend ifn_vision_fp32_cuda_backend(void);
-/* Copies only the six first-stage roles after validating all 422. Does not borrow
- * the mapping after return. Failed preparation retains the owner for destroy. */
-ifn_status ifn_vision_patch_prepare(ifn_vision_patch_owner *, const ifn_safetensors *);
-/* Synchronous execution with synchronization/cancellation between the four
- * operators. Input is canonical FP32 [rows*cols,40,40,3], borrowed until return. */
-ifn_status ifn_vision_patch_run(ifn_vision_patch_owner *, size_t rows, size_t cols, const float *,
-                                size_t count, bool (*cancel)(void *), void *);
-/* Profile-typed snapshots of the last successful run only, exact byte counts required. */
-ifn_status ifn_vision_patch_read(ifn_vision_patch_owner *, unsigned buffer, void *, size_t bytes);
-/* Never frees pending work. Partial sync/free/BLAS/context cleanup retains the
- * handle and failed resources for explicit retry. No device reset. */
-ifn_status ifn_vision_patch_destroy(ifn_vision_patch_owner **);
-ifn_vision_patch_backend ifn_vision_patch_cuda_backend(void);
-/* Optional layer-zero preparation shares this owner's stream/BLAS and retirement.
- * First block only, fixed pinned Mini geometry (theta=10000, exact GELU). */
-ifn_status ifn_vision_block_prepare(ifn_vision_patch_owner *, const ifn_safetensors *,
-                                    size_t query_rows);
-/* Native path consumes the last successful patch normalization directly on GPU. */
-ifn_status ifn_vision_block_run(ifn_vision_patch_owner *, bool (*cancel)(void *), void *);
-/* Diagnostic host input, copied into owned staging before CUDA can borrow it. */
-ifn_status ifn_vision_block_probe(ifn_vision_patch_owner *, size_t rows, size_t cols, const void *,
-                                  size_t bytes, bool (*cancel)(void *), void *);
-ifn_status ifn_vision_block_read(ifn_vision_patch_owner *, unsigned buffer, void *, size_t bytes);
-ifn_status ifn_vision_block_frequencies(ifn_vision_patch_owner *, float out[16]);
-#endif
-
-
-/* Private, single-image encoder. Same exclusive owner/retirement contract.
- * prepare copies all 422 original BF16 tensors; mapping is not retained.
- * No public provider feature, decoder hook, codecs, HTTP or scheduler policy. */
-ifn_status ifn_vision_encoder_prepare(ifn_vision_patch_owner *, const ifn_safetensors *,
-                                      size_t query_rows);
-/* Diagnostic trace only: borrowed profile-typed host span, valid until callback returns.
- * Callback must return promptly and must not reenter the owner. Non-OK aborts
- * publication. Boundaries: 0 pre-norm; 1..23 block outputs; 24 merged patch view;
- * 25 projection-in; 26 GELU; 27 final features. Runs with no trace do no D2H. */
-typedef ifn_status (*ifn_vision_encoder_trace)(void *, unsigned, const void *, size_t);
-ifn_status ifn_vision_encoder_run(ifn_vision_patch_owner *, size_t rows, size_t cols, const float *,
-                                  size_t count, bool (*cancel)(void *), void *,
-                                  ifn_vision_encoder_trace, void *);
-/* Exact N*2304*(profile element bytes); only a complete successful encoder run is readable. */
-ifn_status ifn_vision_encoder_read(ifn_vision_patch_owner *, void *, size_t bytes);
-#endif
-
-
 /* src/engine/engine_vision_internal.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_ENGINE_VISION_INTERNAL_H
@@ -2235,50 +2318,6 @@ bool ifn_utf8_next(const unsigned char *text, size_t bytes, size_t *pos, uint32_
     "]*|\\\\s*[\\\\r\\\\n]+|\\\\s+(?!\\\\S)|\\\\s+\"},\"behavior\":\"Isolated\",\"invert\":false}" \
     ",{\"type\":\"ByteLevel\",\"add_prefix_space\":false,\"trim_offsets\":true,\"use_regex\":"     \
     "false}]}"
-#endif
-
-
-/* src/model/vision_input.h */
-/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#ifndef IFN_VISION_INPUT_H
-#define IFN_VISION_INPUT_H
-
-/* Private V0 CPU contract. No codec, allocator, model enablement or public ABI.
- * Input is already oriented RGB8/RGBA8, top-left origin, positive byte stride.
- * Output is caller-owned FP32 [cells,40,40,3], non-overlapping with input.
- * Limits are explicit caller policy; no shipping image-token cap is selected. */
-#define IFN_VISION_PLACEHOLDER 200054
-#define IFN_VISION_CELL 40
-
-typedef struct {
-    const unsigned char *data;
-    size_t bytes, width, height, stride;
-    unsigned channels;
-} ifn_vision_pixels;
-
-typedef struct {
-    size_t rows, cols, tokens, positions;
-    size_t input_extent, floats, pixel_bytes, bf16_bytes, feature_bytes;
-} ifn_vision_plan;
-
-typedef struct {
-    size_t first, count, image;
-} ifn_vision_span;
-
-/* On failure outputs remain unchanged. Byte totals describe named buffers only,
- * NOT total encoder/decoder VRAM, attention scratch or vendor workspace. */
-ifn_status ifn_vision_plan_pixels(const ifn_vision_pixels *, size_t max_tokens, ifn_vision_plan *);
-ifn_status ifn_vision_preprocess(const ifn_vision_pixels *, size_t max_tokens, float *,
-                                 size_t capacity);
-/* Each image occurs exactly once, in sorted nonoverlapping spans of its planned
- * token count. Placeholder coverage is bidirectional over the entire prompt. */
-ifn_status ifn_vision_validate_spans(const int32_t *, size_t token_count, const ifn_vision_span *,
-                                     size_t span_count, const size_t *image_tokens,
-                                     size_t image_count);
-/* Checked overlap used to test prompt chunk/scalar-tail placement. Relative
- * offsets refer to the current block and to the image feature rows. */
-ifn_status ifn_vision_span_overlap(ifn_vision_span, size_t block_first, size_t block_count,
-                                   size_t *block_offset, size_t *image_offset, size_t *count);
 #endif
 
 
@@ -6493,6 +6532,145 @@ ifn_status ifn_stream_destroy(ifn_stream **out) {
 
 #ifdef IFN_ENABLE_CUDA
 
+/* Module: src/engine/engine_vision_session.c */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+
+
+
+#include <math.h>
+#include <stddef.h>
+#include <string.h>
+
+struct ifn_vision_attachment {
+    ifn_vision_span span;
+    size_t injected;
+    bool pending;
+    float features[];
+};
+
+ifn_status ifn_vision_bf16_features(float *data, size_t count) {
+    if (!data || !count)
+        return IFN_INVALID_ARGUMENT;
+    for (size_t i = 0; i < count; ++i) {
+        uint32_t bits;
+        memcpy(&bits, data + i, sizeof bits);
+        if ((bits & 0x7f800000u) == 0x7f800000u)
+            return IFN_FORMAT;
+        bits = (bits + 0x7fffu + ((bits >> 16) & 1u)) & 0xffff0000u;
+        if ((bits & 0x7f800000u) == 0x7f800000u)
+            return IFN_FORMAT;
+        memcpy(data + i, &bits, sizeof bits);
+    }
+    return IFN_OK;
+}
+
+ifn_status ifn_vision_session_validate(ifn_session *s, const ifn_vision_request *r,
+                                       const int32_t *tokens, size_t count,
+                                       const ifn_decode_options *options) {
+    size_t total, floats;
+    if (!s || !r || !r->encoder || !r->pixels || !r->rows || !r->cols ||
+        !ifn_size_mul(r->rows, r->cols, &total) || !ifn_size_mul(total, 4800, &floats) ||
+        r->count != floats || total > r->encoder->max_tokens ||
+        r->encoder->profile != IFN_VISION_FP32 || r->encoder->device != s->weights->config.device ||
+        r->span.image != 0)
+        return IFN_INVALID_ARGUMENT;
+    if (s->config.use_graphs || s->prefix.enabled || options->draft_tokens || options->adaptive)
+        return IFN_UNSUPPORTED;
+    if (!r->encoder->ready || !r->encoder->block_ready ||
+        r->encoder->block_count != IFN_VISION_LAYERS || r->encoder->poisoned)
+        return IFN_GPU_ERROR;
+    for (size_t i = 0; i < floats; ++i)
+        if (!isfinite(r->pixels[i]))
+            return IFN_INVALID_ARGUMENT;
+    return ifn_vision_validate_spans(tokens, count, &r->span, 1, &total, 1);
+}
+
+static bool ifn_am_engine_vision_session_ifn_vision_session_cancel(void *context) {
+    ifn_session *s = context;
+    return atomic_load_explicit(&s->cancelled, memory_order_acquire) ||
+           (s->request_control && s->request_control->cancelled(s->request_control->context));
+}
+
+ifn_status ifn_vision_session_begin(ifn_session *s, const ifn_vision_request *r) {
+    size_t bytes, allocation;
+    if (!ifn_size_mul(r->span.count, 2304 * sizeof(float), &bytes) ||
+        !ifn_size_add(offsetof(struct ifn_vision_attachment, features), bytes, &allocation))
+        return IFN_LIMIT;
+    struct ifn_vision_attachment *a = s->allocator.allocate(s->allocator.context, allocation);
+    if (!a)
+        return IFN_OUT_OF_MEMORY;
+    a->span = r->span;
+    a->injected = 0;
+    a->pending = false;
+    ifn_status rc = ifn_vision_encoder_run(r->encoder, r->rows, r->cols, r->pixels, r->count,
+                                           ifn_am_engine_vision_session_ifn_vision_session_cancel, s, NULL, NULL);
+    if (rc == IFN_OK)
+        rc = ifn_vision_encoder_read(r->encoder, a->features, bytes);
+    if (rc == IFN_OK)
+        rc = ifn_vision_bf16_features(a->features, bytes / sizeof(float));
+    if (rc != IFN_OK) {
+        s->allocator.release(s->allocator.context, a);
+        /* An uncertain encoder drain also stops this shared GPU executor. */
+        if (r->encoder->poisoned) {
+            s->status = IFN_GPU_ERROR;
+            s->poisoned = true;
+        }
+        return rc;
+    }
+    s->vision = a;
+    return IFN_OK;
+}
+
+void ifn_vision_session_apply(ifn_session *s, int32_t position, int32_t batch, float *device) {
+    if (!s->vision || s->status != IFN_OK)
+        return;
+    struct ifn_vision_attachment *a = s->vision;
+    size_t block, image, count;
+    ifn_status rc = !device || position < 0 || batch < 1 || batch > 2048
+                        ? IFN_INVALID_ARGUMENT
+                        : ifn_vision_span_overlap(a->span, (size_t)position, (size_t)batch, &block,
+                                                  &image, &count);
+    if (rc == IFN_OK && !count)
+        return;
+    if (rc != IFN_OK || image != a->injected || a->injected > a->span.count ||
+        count > a->span.count - a->injected) {
+        s->status = IFN_FORMAT;
+        return;
+    }
+    const ifn_weight_backend *b = &s->weights->backend;
+    a->pending = true; /* Even a failed async copy can retain its source. */
+    int code = b->copy(b->context, device + block * 2304, a->features + image * 2304,
+                       count * 2304 * sizeof(float), 0, s->stream);
+    ifn_ar_check(s, code, "copy image embedding override");
+    if (s->status == IFN_OK)
+        a->injected += count;
+}
+
+bool ifn_vision_session_complete(const ifn_session *s) {
+    return !s->vision || s->vision->injected == s->vision->span.count;
+}
+
+/* Called under the decoder lease/device scope, also on failed generation and
+ * close retry. Unknown completion keeps owned host bytes alive with the session. */
+void ifn_vision_session_retire(ifn_session *s) {
+    if (!s->vision)
+        return;
+    if (s->vision->pending) {
+        const ifn_weight_backend *b = &s->weights->backend;
+        int code = b->sync(b->context, s->stream);
+        if (code) {
+            if (s->status == IFN_CANCELLED)
+                s->status = IFN_OK;
+            ifn_ar_check(s, code, "retire image attachment");
+            s->poisoned = true;
+            return;
+        }
+    }
+    s->allocator.release(s->allocator.context, s->vision);
+    s->vision = NULL;
+}
+
+
 /* Module: src/engine/engine_vision_encoder.c */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 
@@ -9151,6 +9329,8 @@ void ifn_ar_prefill(ifn_session *s, const int32_t *tokens, int32_t n) {
     void *stream = s->stream;
     const ifn_ar_model *w = &s->model;
     ifn_launch_embed_norm(w->embed, w->embed_norm, s->p_tokens, s->p_hidden, n, stream);
+    if (s->vision)
+        ifn_vision_session_apply(s, s->position, n, s->p_hidden);
     IFN_PREFILL_NUMERIC_TAP(0, "embedding", s->p_hidden, 2304);
     int32_t blocks = 0;
     bool prior = false, pending = false;
@@ -9709,7 +9889,8 @@ static bool ifn_am_engine_runtime_ifn_engine_runtime_local_emit(ifn_session *s, 
 static ifn_status ifn_am_engine_runtime_ifn_engine_runtime_local_generate_impl(
     ifn_session *s, const int32_t *tokens, size_t n, size_t max_new,
     const ifn_decode_options *input, int32_t *out, size_t capacity, ifn_token_callback callback,
-    void *context, ifn_decode_stats *detail, const ifn_run_control *control, bool owned) {
+    void *context, ifn_decode_stats *detail, const ifn_run_control *control, bool owned,
+    const ifn_vision_request *vision) {
     if (detail)
         memset(detail, 0, sizeof *detail);
     ifn_decode_options options;
@@ -9724,6 +9905,8 @@ static ifn_status ifn_am_engine_runtime_ifn_engine_runtime_local_generate_impl(
         return ifn_error(IFN_UNSUPPORTED, "adaptive decoding requires CUDA graphs");
     if (options.draft_tokens && !s->model.dspark.loaded)
         return ifn_error(IFN_UNSUPPORTED, "DSpark requires MTP weights; load them explicitly");
+    if (vision && owned)
+        return IFN_UNSUPPORTED;
     ifn_device_scope scope;
     if (owned) {
         /* Internal batch owner already holds busy and the parent lifetime. */
@@ -9734,6 +9917,15 @@ static ifn_status ifn_am_engine_runtime_ifn_engine_runtime_local_generate_impl(
         rc = ifn_am_engine_runtime_ifn_engine_runtime_local_begin(s, &scope);
     if (rc != IFN_OK)
         return rc;
+    if (vision) {
+        if (s->status != IFN_OK)
+            return ifn_am_engine_runtime_ifn_engine_runtime_local_end(s, &scope);
+        rc = ifn_vision_session_validate(s, vision, tokens, n, &options);
+        if (rc != IFN_OK) {
+            ifn_status ended = ifn_am_engine_runtime_ifn_engine_runtime_local_end(s, &scope);
+            return ended == IFN_OK ? rc : ended;
+        }
+    }
     s->request_control = control;
     if (ifn_am_engine_runtime_ifn_engine_runtime_local_cancelled(s)) {
         ifn_prefix_invalidate(s);
@@ -9744,6 +9936,14 @@ static ifn_status ifn_am_engine_runtime_ifn_engine_runtime_local_generate_impl(
         s->request_control = NULL;
         return owned ? ifn_am_engine_runtime_ifn_engine_runtime_local_leave(s, &scope)
                      : ifn_am_engine_runtime_ifn_engine_runtime_local_end(s, &scope);
+    }
+    if (vision) {
+        rc = ifn_vision_session_begin(s, vision);
+        if (rc != IFN_OK) {
+            s->request_control = NULL;
+            ifn_status ended = ifn_am_engine_runtime_ifn_engine_runtime_local_end(s, &scope);
+            return ended == IFN_OK ? rc : ended;
+        }
     }
     uint32_t start_pos =
         ifn_prefix_begin(s, tokens, (uint32_t)n, (uint32_t)max_new, options.draft_tokens != 0);
@@ -9815,6 +10015,9 @@ static ifn_status ifn_am_engine_runtime_ifn_engine_runtime_local_generate_impl(
         }
         ifn_am_engine_runtime_ifn_engine_runtime_local_prefilled(s, i);
     }
+    if (s->status == IFN_OK && !ifn_am_engine_runtime_ifn_engine_runtime_local_cancelled(s) && s->vision &&
+        !ifn_vision_session_complete(s))
+        s->status = IFN_FORMAT;
     if (!ifn_am_engine_runtime_ifn_engine_runtime_local_cancelled(s))
         ifn_prefix_prompt(s, tokens, (uint32_t)n, options.draft_tokens != 0);
     int32_t token = -1;
@@ -9928,6 +10131,8 @@ static ifn_status ifn_am_engine_runtime_ifn_engine_runtime_local_generate_impl(
         stats->finish_reason = IFN_FINISH_CANCELLED;
         ifn_am_engine_runtime_ifn_engine_runtime_local_cancel_result(s);
     }
+    if (s->vision)
+        ifn_vision_session_retire(s);
     s->request_control = NULL;
     return owned ? ifn_am_engine_runtime_ifn_engine_runtime_local_leave(s, &scope)
                  : ifn_am_engine_runtime_ifn_engine_runtime_local_end(s, &scope);
@@ -9938,7 +10143,19 @@ ifn_status ifn_session_generate_ex(ifn_session *s, const int32_t *tokens, size_t
                                    ifn_token_callback callback, void *context,
                                    ifn_decode_stats *detail) {
     return ifn_am_engine_runtime_ifn_engine_runtime_local_generate_impl(s, tokens, n, max_new, input, out, capacity,
-                                                  callback, context, detail, NULL, false);
+                                                  callback, context, detail, NULL, false, NULL);
+}
+
+ifn_status ifn_session_generate_image(ifn_session *s, const int32_t *tokens, size_t n,
+                                      size_t max_new, const ifn_decode_options *options,
+                                      const ifn_vision_request *vision, int32_t *out,
+                                      size_t capacity, ifn_token_callback callback, void *context,
+                                      ifn_decode_stats *detail, const ifn_run_control *control) {
+    if (!vision || (control && !control->cancelled) || (out && max_new > capacity))
+        return IFN_INVALID_ARGUMENT;
+    return ifn_am_engine_runtime_ifn_engine_runtime_local_generate_impl(s, tokens, n, max_new, options, out, capacity,
+                                                  callback, context, detail, control, false,
+                                                  vision);
 }
 
 ifn_status ifn_session_generate_controlled(ifn_session *s, const int32_t *tokens, size_t n,
@@ -9949,7 +10166,7 @@ ifn_status ifn_session_generate_controlled(ifn_session *s, const int32_t *tokens
     if (!control || !control->cancelled)
         return ifn_error(IFN_INVALID_ARGUMENT, "missing request cancellation control");
     return ifn_am_engine_runtime_ifn_engine_runtime_local_generate_impl(s, tokens, n, max_new, input, NULL, 0, callback,
-                                                  context, detail, control, false);
+                                                  context, detail, control, false, NULL);
 }
 
 /* One-token prefill handoff for a caller already owning the session lease.
@@ -9958,7 +10175,7 @@ ifn_status ifn_session_generate_owned(ifn_session *s, const int32_t *tokens, siz
                                       int32_t *first, const ifn_run_control *control) {
     ifn_decode_stats detail = {0};
     return ifn_am_engine_runtime_ifn_engine_runtime_local_generate_impl(s, tokens, count, 1, NULL, first, 1, NULL, NULL,
-                                                  &detail, control, true);
+                                                  &detail, control, true, NULL);
 }
 
 /* Private owner entry for explicit numerical/execution profiles. Existing
@@ -9968,7 +10185,7 @@ ifn_status ifn_session_generate_owned_options(ifn_session *s, const int32_t *tok
                                               const ifn_run_control *control) {
     ifn_decode_stats detail = {0};
     return ifn_am_engine_runtime_ifn_engine_runtime_local_generate_impl(s, tokens, count, 1, options, first, 1, NULL,
-                                                  NULL, &detail, control, true);
+                                                  NULL, &detail, control, true, NULL);
 }
 
 /* Explicit private cursor; the released singleton generation loop is unchanged.
@@ -10142,11 +10359,13 @@ ifn_status ifn_session_destroy(ifn_session **handle) {
     s->backend_error = 0;
     s->failure[0] = 0;
     if (s->arena || s->stream || ifn_am_engine_runtime_ifn_engine_runtime_local_has_graphs(s) || s->blas ||
-        s->adaptive_state || s->pinned || s->done_event) {
+        s->adaptive_state || s->pinned || s->done_event || s->vision) {
         ifn_device_scope scope = ifn_am_engine_runtime_ifn_engine_runtime_local_enter(s);
         if (s->status == IFN_OK) {
             if (s->stream)
                 ifn_am_engine_runtime_ifn_engine_runtime_local_sync(s);
+            if (s->status == IFN_OK)
+                ifn_vision_session_retire(s);
             if (s->adaptive_state) {
                 int e = ifn_adaptive_cleanup(s->adaptive_state);
                 if (!e) {
@@ -10201,7 +10420,7 @@ ifn_status ifn_session_destroy(ifn_session **handle) {
                 ifn_ar_check(s, e, "destroy adaptive completion event");
             }
             if (s->stream && !s->arena && !ifn_am_engine_runtime_ifn_engine_runtime_local_has_graphs(s) && !s->blas &&
-                !s->pinned && !s->done_event) {
+                !s->pinned && !s->done_event && !s->vision) {
                 int e = b->stream_destroy(b->context, s->stream);
                 if (!e)
                     s->stream = NULL;
@@ -10212,7 +10431,7 @@ ifn_status ifn_session_destroy(ifn_session **handle) {
     }
     ifn_status rc = ifn_am_engine_runtime_ifn_engine_runtime_local_result(s);
     if (s->arena || s->stream || ifn_am_engine_runtime_ifn_engine_runtime_local_has_graphs(s) || s->blas ||
-        s->adaptive_state || s->pinned || s->done_event) {
+        s->adaptive_state || s->pinned || s->done_event || s->vision) {
         ifn_am_engine_runtime_ifn_engine_runtime_local_unlock(s);
         return rc;
     }

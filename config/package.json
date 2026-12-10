@@ -1660,6 +1660,10 @@
     "docs/validation/vision-v0-2026-12-09.md",
     "test/vision_override.h",
     "test/vision_handoff.c",
+    "test/vision_native_handoff.c",
+    "tools/vision_native_prompts.py",
+    "tools/compare_vision_native_handoff.py",
+    "test/fixtures/vision-native-handoff-policy.json",
     "test/vision_handoff_host.c",
     "test/vision_handoff_reference.py",
     "tools/vision_handoff_reference.py",
@@ -1714,6 +1718,8 @@
     "docs/vision-block-scale.md",
     "docs/validation/vision-block-scale-2026-12-09.json",
     "src/engine/engine_vision_encoder.c",
+    "src/engine/engine_vision_session.c",
+    "src/engine/engine_vision_session.h",
     "src/engine/engine_vision_encoder.h",
     "test/fixtures/vision-encoder-policy.json",
     "test/fixtures/vision-encoder-fp32-policy.json",
@@ -1732,7 +1738,9 @@
     "docs/vision-encoder.md",
     "docs/validation/vision-encoder-2026-12-10.json",
     "docs/validation/vision-parity-2026-12-10.json",
-    "docs/validation/vision-fp32-2026-12-10.json"
+    "docs/validation/vision-fp32-2026-12-10.json",
+    "test/vision_native_handoff_qualification.py",
+    "docs/vision-native-handoff.md"
   ],
   "public_headers": [
     "include/ifn.h",

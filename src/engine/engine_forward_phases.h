@@ -26,6 +26,8 @@ static inline void ifn_forward_begin(ifn_session *s, int32_t batch, ifn_forward_
     *state = (ifn_forward_state){0};
     ifn_launch_embed_norm(s->model.embed, s->model.embed_norm, s->d_tokens, s->hidden, batch,
                           s->stream);
+    if (s->vision)
+        ifn_vision_session_apply(s, s->position, batch, s->hidden);
     IFN_NUMERIC_TAP(0, "embedding", s->hidden, 2304);
 }
 
