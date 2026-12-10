@@ -6,12 +6,12 @@ import subprocess
 import os
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from amalgamate import TOKEN
+from amalgamate import TOKEN, sources
 from native_namespace import kernel_names
 
 root = Path(__file__).resolve().parents[1]
 headers = sorted((root / 'include').glob('*.h'))
-assert len(headers) == 10
+assert headers == sorted(root / p for p in sources(root)['PUBLIC_HEADERS'])
 for header in headers + [root / 'dist/ifn.h']:
     assert header.name.startswith('ifn')
     text = header.read_text()
