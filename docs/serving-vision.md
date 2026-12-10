@@ -1,0 +1,90 @@
+# Inline image serving (V4)
+
+The optional image adapter accepts one inline PNG/JPEG in a single user message.
+The provider owns typed pixels and spans; codecs, Base64, MIME and chat rendering
+stay in serving. No network/image fetch, filesystem input, tool execution, extra
+HTTP worker or changes to Keel are introduced.
+
+## Explicit deployment profile
+
+Set `INKLEBERRY_SERVE_VISION=1` with `INKLEBERRY_SERVE_PROFILE=ar` and
+`INKLEBERRY_SERVE_POLICY=latency`. This opt-in selects the qualified
+`inkling2-vision-fp32-v1` encoder and `fp8-eager` decoder execution. Default text
+servers keep their existing graph/session profile and do not load vision weights.
+Vision refuses tools, throughput, prefix cache, refill and sliced prefill rather
+than silently changing request arithmetic. Standalone API-key authentication and
+explicit gateway-managed loopback policy retain their normal behavior.
+
+The same pinned model includes the encoder/projector. Whole-checkpoint SHA256 and
+CPU tokenizer verification remain mandatory in the composition root. The provider
+also checks pinned model/processor/template metadata before loading vision roles.
+
+```json
+{
+  "model": "inkling-mini",
+  "messages": [{"role": "user", "content": [
+    {"type": "image_url", "image_url": {"url": "data:image/png;base64,..."}},
+    {"type": "text", "text": "What is shown?"}
+  ]}],
+  "max_tokens": 256,
+  "stream": false
+}
+```
+
+Use `/v1/chat/completions` for JSON or SSE (`stream=true`). `/tokenize` accepts the
+same model/messages without generation options; its count includes every image
+cell and exact template tokens. Counting probes compressed metadata and renders
+placeholders but does not decode pixels, admit a generation or touch the GPU.
+
+Only `data:image/png;base64,` and `data:image/jpeg;base64,` are accepted. Base64
+must be canonical padded encoding. PNG supports 8-bit RGB/RGBA; JPEG supports RGB.
+Inputs are interpreted top-left as decoded; EXIF rotation is not applied. Prepare
+upright images before upload. Remote URLs, other formats, multiple images,
+system/history/tool-result image turns, non-auto `detail`, and stop strings are
+rejected. User text resembling an image marker is encoded as ordinary text and
+cannot manufacture image spans.
+
+## Bounds and lifecycle
+
+The provisional cap is 512 cells of 40x40 source pixels, with shared integer
+geometry and no implicit resize/crop. For example, 1280x640 uses 512 cells;
+1920x1080 exceeds this first milestone. This cap is separate from the model's
+text context and the privately qualified 2048-cell encoder case.
+
+Inline URLs are bounded to 4 MiB, request bodies to 5 MiB. The serving codec uses
+an injected 32 MiB arena with no fallback allocation. The retained envelope counts
+compressed input, turn storage, decode arena and provider attachment reservation;
+the vision composition ceiling is 256 MiB per admitted envelope. Existing retained,
+queued and per-principal limits still bound concurrent ownership. JSON metadata
+parsing is serialized on the loop; full decoding and native encoding run on the
+single inference worker after admission. Image work can delay queued text work;
+this is not concurrent image/text GPU execution.
+
+Malformed Base64/headers return 400, unsupported image encodings 415, declared
+image/codec bounds 413 and exhausted allocation 503. Decode failure is a request
+rejection, not session poison. The existing deadline/cancel/disconnect lifecycle
+and cleanup-gated retirement govern the image request. Decode itself is bounded
+CPU work; native encoder cancellation retains its existing block/query-tile
+checkpoints. An HTTP disconnect never frees pixels still borrowed by a worker.
+
+The narrow image companion table leaves the existing text/tools table unchanged.
+The parser selects it explicitly; its base table is the same output parser for
+regular/SSE raw tokens. No codec types enter the provider, model math or public
+core ABI. Installed serving SDK consumers must rebuild for the extended HTTP
+configuration struct; core provider ABI 1.x layouts remain unchanged.
+
+## Reproduction and tests
+
+`make serving-http-check serving-http-install-check service-package-check` runs
+text and image real-socket regressions, including the installed SDK consumer.
+`make image-fuzz-smoke` exercises bounded codec allocation, malformed compressed
+bytes and allocation failure with ASan/UBSan. `make lint release-check` checks
+pins, source membership, formatting and package contents. `stb_image` is pinned
+in `config/serving-dependencies.json`, compiled only for PNG/JPEG, and distributed
+under its retained MIT notice. No runtime image codec package is installed.
+
+Native packaged qualification is recorded separately from these CPU/double tests.
+It must verify the exact model/source/package, screenshot answers, count/usage,
+JSON/SSE, authentication, disconnect recovery and server restart. Passing fake
+HTTP tests alone does not establish image understanding or native resource safety.
+Tool-result images and larger-image latency/admission policy remain later gates.

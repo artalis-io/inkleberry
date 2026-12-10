@@ -1750,7 +1750,16 @@
     "test/infer_vision_consumer.c",
     "test/infer_vision_native.c",
     "docs/provider-vision.md",
-    "docs/validation/vision-provider-2026-12-10.json"
+    "docs/validation/vision-provider-2026-12-10.json",
+    "include/serving/ifn_tools_images.h",
+    "src/serving/media/image.c",
+    "src/serving/media/image.h",
+    "test/serving_images.py",
+    "vendor/stb/LICENSE",
+    "vendor/stb/stb_image.h",
+    "fuzz/fuzz_image.c",
+    "test/image_corpus.py",
+    "docs/serving-vision.md"
   ],
   "public_headers": [
     "include/ifn.h",

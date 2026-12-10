@@ -11,6 +11,7 @@ static const struct {
 } ifn_tool_test_tags[] = {
     {"<|message_user|>", 200000},     {"<|message_model|>", 200001},
     {"<|message_system|>", 200002},   {"<|message_tool|>", 200003},
+    {"<|content_image|>", 200005},    {"<|unused_200054|>", 200054},
     {"<|content_text|>", 200004},     {"<|content_model_end_sampling|>", 200006},
     {"<|content_thinking|>", 200008}, {"<|end_message|>", 200010},
     {"<|content_xml|>", 200024},      {"<|content_invoke_tool_json|>", 200049}};

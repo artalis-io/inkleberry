@@ -9,7 +9,7 @@ typedef struct {
     const char *model, *provider, *profile, *key, *build_id, *bind_address;
     uint32_t gateway_managed;
     char credential[257];
-    uint32_t tools, context_tokens, prefix_cache, host_budget_mib;
+    uint32_t vision, tools, context_tokens, prefix_cache, host_budget_mib;
     uint32_t throughput, cohort_wait_ms, refill, prefill_slices;
     uint32_t port, connections, retained, queued, per_principal;
     uint32_t queue_ms, deadline_ms, stall_ms, shutdown_ms;

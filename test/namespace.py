@@ -69,6 +69,8 @@ for directory in ['src', 'cuda', 'include', 'cli', 'examples', 'test', 'fuzz']:
             if path == root/'test/formal_cancel.c' and name == 'atomic_compare_exchange_weak_explicit':
                 assert binding.strip() == 'ifn_test_cas', (path, name, binding)
                 continue
+            if path == root/'src/serving/media/image.c' and (name.startswith('STBI_') or name in ('STB_IMAGE_STATIC', 'STB_IMAGE_IMPLEMENTATION', 'STBIDEF')):
+                continue  # private, pinned codec configuration; no SDK symbols
             assert name.startswith(('IFN_', '_')), (path, name)
         for name in re.findall(r'^(?:struct|class|namespace)\s+(\w+)', code, re.M):
             assert name.startswith('ifn_'), (path, name)

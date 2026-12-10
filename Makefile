@@ -725,6 +725,8 @@ $(BUILD_DIR)/serving-http.o: $(SERVING_HTTP) $(SERVING_HTTP_HEADERS) $(SERVING_H
 	$(call ifn_compile,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude -Ivendor/yyjson,$<,$@)
 $(BUILD_DIR)/serving-yyjson.o: vendor/yyjson/yyjson.c vendor/yyjson/yyjson.h $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CFLAGS) -std=c11 -Ivendor/yyjson,$<,$@)
+$(BUILD_DIR)/serving-media.o: $(SERVING_MEDIA) src/serving/media/image.h vendor/stb/stb_image.h src/model/vision_input.h $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude -Isrc/model -Ivendor/stb,$<,$@)
 $(BUILD_DIR)/serving-tools.o: $(SERVING_TOOLS) $(SERVING_TOOLS_HEADERS) vendor/yyjson/yyjson.h $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude -Ivendor/yyjson,$<,$@)
 $(BUILD_DIR)/libinkleberry-serving-http.a: $(BUILD_DIR)/serving-http.o $(BUILD_DIR)/serving-yyjson.o
@@ -744,6 +746,7 @@ serving-http-check: $(BUILD_DIR)/serving-http-host$(EXE) $(BUILD_DIR)/serve-toke
 	$(PYTHON) test/http_client.py
 	$(PYTHON) test/serve_tokenizer.py $(BUILD_DIR)/serve-tokenizer$(EXE) $(BUILD_DIR)/chat-fixture.json
 	$(PYTHON) test/serving_http.py $(BUILD_DIR)/serving-http-host$(EXE)
+	$(PYTHON) test/serving_images.py $(BUILD_DIR)/serving-http-host$(EXE)
 	$(PYTHON) test/http_qualification.py $(BUILD_DIR)/serving-http-host$(EXE)
 	$(BUILD_DIR)/serving-http-fake$(EXE)
 	$(BUILD_DIR)/serving-http-oom$(EXE)
@@ -774,6 +777,7 @@ serving-http-install-check: PREFIX = /usr/local
 serving-http-install-check: install-serving-http install-serving-tools
 	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include,test/serving_http_host.c apps/serve/serve_log.c $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-serving-http.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-transport-keel.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-serving-keel-dependency.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-serving.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-tools.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$(BUILD_DIR)/serving-http-installed$(EXE))
 	$(PYTHON) test/serving_http.py $(BUILD_DIR)/serving-http-installed$(EXE)
+	$(PYTHON) test/serving_images.py $(BUILD_DIR)/serving-http-installed$(EXE)
 	$(CXX) $(CXX_WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include -x c++ -fsyntax-only $(BUILD_DIR)/stage/usr/local/include/serving/ifn_http.h $(BUILD_DIR)/stage/usr/local/include/serving/ifn_transport_keel.h
 install-check: serving-http-install-check
 uninstall-serving-http:
@@ -815,7 +819,7 @@ check: service-package-check
 endif
 
 ifneq ($(IFN_WINDOWS),1)
-$(BUILD_DIR)/libinkleberry-tools.a: $(BUILD_DIR)/serving-tools.o
+$(BUILD_DIR)/libinkleberry-tools.a: $(BUILD_DIR)/serving-tools.o $(BUILD_DIR)/serving-media.o $(BUILD_DIR)/vision_input.o $(BUILD_DIR)/foundation.o
 	$(AR) rcs $@ $^
 endif
 

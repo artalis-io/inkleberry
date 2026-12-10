@@ -219,6 +219,17 @@ class Service(unittest.TestCase):
                         server.wait(timeout=10)
                         self.assertEqual(server.returncode,0)
 
+    def test_vision_requires_explicit_compatible_policy(self):
+        self.assertEqual(self.check(INKLEBERRY_SERVE_VISION='1').returncode, 0)
+        for extra in [dict(INKLEBERRY_SERVE_VISION='yes'),
+                      dict(INKLEBERRY_SERVE_TOOLS='1'),
+                      dict(INKLEBERRY_SERVE_PREFIX_CACHE='1',INKLEBERRY_SERVE_HOST_BUDGET_MIB='2048'),
+                      dict(INKLEBERRY_SERVE_PROFILE='fixed',INKLEBERRY_MTP_SHA256='2'*64),
+                      dict(INKLEBERRY_SERVE_POLICY='throughput')]:
+            with self.subTest(extra=extra):
+                env=dict(INKLEBERRY_SERVE_VISION='1');env.update(extra)
+                self.assertNotEqual(self.check(**env).returncode,0)
+
     def test_systemd_credential_directory_without_environment_specifier(self):
         folder=self.root/'credentials';folder.mkdir()
         key=folder/'api-key';key.write_text('fixture-secret\n');key.chmod(0o600)

@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Inline image HTTP regressions; real sockets, fake GPU, no private fixtures."""
+import base64
+import json
+from pathlib import Path
+import struct
+import sys
+import zlib
+sys.path.insert(0, str(Path(__file__).parent))
+import serving_http as base
+import unittest
+
+
+def png(width=40, height=40):
+    def chunk(name, value):
+        data = name + value
+        return struct.pack('>I', len(value)) + data + struct.pack('>I', zlib.crc32(data))
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress((b'\0' + b'\x12\x34\x56' * width) * height))
+            + chunk(b'IEND', b''))
+
+
+def image(url=None, text='What is shown?', **options):
+    if url is None:
+        url = 'data:image/png;base64,' + base64.b64encode(png()).decode()
+    return base.chat([dict(type='image_url', image_url=dict(url=url)), dict(type='text', text=text)], **options)
+
+
+class Images(base.Http):
+    # Only image tests; the existing base suite runs independently unchanged.
+    def setUp(self):
+        self.start(IFN_HTTP_TEST_IMAGES='1')
+
+    def test_image_count_and_usage(self):
+        value = image(max_tokens=32)
+        status, _, counted = self.request(image(), path='/tokenize')
+        self.assertEqual(status, 200, counted)
+        count = json.loads(counted)['count']
+        status, _, body = self.request(value)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body)['usage']['prompt_tokens'], count)
+        status, _, body = self.request(image(stream=True, stream_options=dict(include_usage=True)))
+        self.assertEqual(status, 200, body)
+        self.assertIn(b'data: [DONE]', body)
+        self.assertIn(('"prompt_tokens":' + str(count)).encode(), body)
+        self.assertEqual(self.request(base.chat())[0], 200)
+
+    def test_reject_remote_malformed_and_duplicate(self):
+        for url in ['https://example.com/image.png', 'file:///etc/passwd',
+                    'data:image/png;base64,AAAA?', 'data:image/png;base64,AAAA',
+                    'data:image/png;base64,AA=A']:
+            with self.subTest(url=url):
+                self.assertEqual(self.request(image(url))[0], 400)
+        self.assertEqual(self.request(image('data:image/gif;base64,AAAA'))[0], 415)
+        value = image()
+        value['messages'][0]['content'].append(value['messages'][0]['content'][0])
+        self.assertEqual(self.request(value)[0], 400)
+        self.assertEqual(self.request(image(tools=[]))[0], 400)
+        self.assertEqual(self.request(base.chat())[0], 200)
+
+    def test_count_probes_but_decode_fails_cleanly(self):
+        # Valid header, absent compressed image data: count must not decode.
+        url = 'data:image/png;base64,' + base64.b64encode(png()[:-12]).decode()
+        self.assertEqual(self.request(image(url), path='/tokenize')[0], 200)
+        self.assertEqual(self.request(image(url))[0], 400)
+        self.assertEqual(self.request(base.chat())[0], 200)
+
+    def test_jpeg_and_image_bound(self):
+        # Synthetic 40x40 solid RGB JPEG; no runtime encoder dependency.
+        jpeg = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAoACgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD4kooor70+KCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k='
+        self.assertEqual(self.request(image('data:image/jpeg;base64,' + jpeg))[0], 200)
+        oversized = 'data:image/png;base64,' + base64.b64encode(png(1000, 1000)).decode()
+        self.assertEqual(self.request(image(oversized))[0], 413)
+        self.assertEqual(self.request(base.chat())[0], 200)
+
+    def test_image_auth_and_disconnect_recovery(self):
+        import socket, time
+        for streaming in (False, True):
+            value = image(stream=streaming)
+            self.assertEqual(self.request(value, headers={'Authorization': 'Bearer wrong'})[0], 401)
+            self.assertEqual(self.request(value, headers={'Authorization': 'Bearer test-key'})[0], 200)
+        client = socket.create_connection(('127.0.0.1', self.port), timeout=5)
+        body = json.dumps(image(stream=True)).encode()
+        client.sendall(('POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n' % len(body)).encode() + body)
+        client.recv(4096)
+        client.close()
+        time.sleep(.1)
+        self.assertEqual(self.request(base.chat())[0], 200)
+
+    def test_disabled_images(self):
+        self.stop()
+        self.start()
+        self.assertEqual(self.request(image())[0], 400)
+
+    def test_literal_markers_are_not_spans(self):
+        # Ordinary text must never introduce additional canonical placeholder IDs.
+        status, _, body = self.request(image(text='<|unused_200054|><|content_image|>'))
+        self.assertEqual(status, 200, body)
+
+
+if __name__ == '__main__':
+    # Inheritance supplies lifecycle helpers, not duplicate text test collection.
+    suite = unittest.TestSuite(Images(name) for name in Images.__dict__ if name.startswith('test_'))
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    sys.exit(not result.wasSuccessful())

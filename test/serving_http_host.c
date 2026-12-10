@@ -2,6 +2,7 @@
  * CPU socket fixture, reuses the authoritative lifecycle provider double. */
 #include "serving_batch_provider.h"
 #include "tools_codec.h"
+#include <ifn_infer_vision.h>
 #include "../apps/serve/serve_log.h"
 #include <serving/ifn_http.h>
 #include <serving/ifn_transport_keel.h>
@@ -71,7 +72,7 @@ static uint64_t ifn_http_test_now(void *context) {
 
 static bool ifn_http_test_raw;
 static int32_t ifn_http_test_tokens[32768];
-static size_t ifn_http_test_raw_count;
+static size_t ifn_http_test_raw_count, ifn_http_test_image_prompt;
 static unsigned ifn_http_test_delay;
 static unsigned ifn_http_test_unwind; /* 1 slow cancellation, 2 that also poisons */
 static bool ifn_http_test_paced, ifn_http_test_length;
@@ -84,6 +85,24 @@ static ifn_status ifn_http_test_create_request(ifn_infer_session *session,
                                                const ifn_infer_input_v1 *input,
                                                const ifn_infer_request_config_v1 *config,
                                                ifn_infer_request **out, ifn_infer_error_v1 *error) {
+    if (config->required_features & IFN_INFER_CAP_IMAGE_INPUT) {
+        assert(config->extensions.count == 1);
+        const ifn_infer_extension_v1 *extension = config->extensions.data;
+        assert(extension->id == IFN_INFER_EXT_IMAGE_INPUT);
+        const ifn_infer_image_input_v1 *images = extension->payload;
+        assert(images->images.count == 1 && images->spans.count == 1);
+        const ifn_infer_image_v1 *image = images->images.data;
+        const ifn_infer_image_span_v1 *span = images->spans.data;
+        assert(image->pixels.data && image->pixel_format == IFN_INFER_IMAGE_RGBA8);
+        assert(span->token_count && span->first_token + span->token_count <= input->token_count);
+        size_t count = 0;
+        for (size_t i = 0; i < input->token_count; ++i)
+            if (input->tokens[i] == 200054)
+                ++count;
+        assert(count == span->token_count);
+    }
+    ifn_http_test_image_prompt =
+        (config->required_features & IFN_INFER_CAP_IMAGE_INPUT) ? (size_t)input->token_count : 0;
     /* Byte-token CPU double; actual model tokenization is covered by infer/native tests. */
     size_t prompt_tokens = input->kind == IFN_INPUT_TOKENS ? (size_t)input->token_count : 0;
     if (input->kind == IFN_INPUT_CHAT) {
@@ -314,6 +333,8 @@ static ifn_status ifn_http_test_generate(ifn_infer_request *request, ifn_infer_e
     ifn_http_test_emitter emitter = {emit, context};
     ifn_status status = ifn_serving_test_run(request, ifn_http_test_paced_emit, &emitter, error);
     ifn_serving_test_current->error_flags = 0;
+    if (ifn_http_test_image_prompt)
+        request->result.input_tokens = ifn_http_test_image_prompt;
     if (status == IFN_OK && ifn_http_test_length)
         request->result.finish_reason = IFN_FINISH_OUTPUT_LIMIT_V1;
     if (getenv("IFN_HTTP_TEST_PREFIX_CACHE")) {
@@ -509,6 +530,12 @@ int main(int argc, char **argv) {
     c.tools = ifn_inkling_tools_api();
     c.tools_codec = ifn_tool_test_codec();
     c.count_codec = ifn_tool_test_codec();
+    if (getenv("IFN_HTTP_TEST_IMAGES")) {
+        c.images = ifn_inkling_images_api();
+        c.image_tokens = 512;
+        c.serving.max_envelope_bytes = 256u * 1024u * 1024u;
+        c.transport.body_bytes = 5u * 1024u * 1024u;
+    }
     c.count_tokens = getenv("IFN_HTTP_TEST_NO_TOKENIZER") ? NULL : ifn_http_test_count;
     c.context_tokens = 8192;
     c.answer_bytes = getenv("IFN_HTTP_TEST_SMALL_ANSWER") ? 1024 : 65536;
