@@ -1766,6 +1766,7 @@
     "tools/qualify_vision_http.py",
     "docs/validation/vision-http-2026-12-10.json",
     "docs/validation/vision-mixed-latency-2026-12-10.json",
+    "docs/validation/pi-latest-screenshot.json",
     "docs/validation/vision-tool-result-2026-12-10.json",
     "docs/validation/pi-image-followup.json"
   ],

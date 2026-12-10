@@ -152,3 +152,10 @@ The same selection applies to token counting and streamed or collected
 responses. Earlier attachments must use the permitted inline data URL envelope.
 Only the retained image is decoded. The request size and 512-cell bounds still
 apply. The default `strict` policy rejects requests with multiple images.
+
+Stock Pi 0.73.1 made two successive screenshot tool calls on the packaged
+RTX server. It read “Inkleberry Finn” from the first screenshot and identified
+the second as red while Pi still sent both images. Median text queue time was
+651.3 ms with automatic selection and 650.9 ms with a single image and an
+explicit history marker. Each arm ran five times with the same rendered prompt.
+[Pi and latency evidence](validation/pi-latest-screenshot.json)
