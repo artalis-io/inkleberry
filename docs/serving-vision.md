@@ -127,3 +127,9 @@ tool message with the matched function name. The existing one-image and 512-cell
 limits apply to the entire request. Unknown and duplicate tool results are
 rejected before provider execution. The same history works with `/tokenize`,
 JSON completions, and SSE.
+
+On RTX PRO 6000, the extracted package called `take_screenshot`, accepted the
+512-cell screenshot with the generated call ID, and read “Inkleberry Finn” from
+the image. The rendered reference, tokenizer endpoint, JSON usage and SSE usage
+all counted 652 prompt tokens. JSON and SSE returned the same answer.
+[Qualification record](validation/vision-tool-result-2026-12-10.json)

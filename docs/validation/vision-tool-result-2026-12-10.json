@@ -1,0 +1,47 @@
+{
+  "source_revision": "81fb113e6c61983e13fc58a6dae962b57efad974",
+  "package_sha256": "cf1e699ee1792c1bd06fb00ea7a9b3007d3d3f178c33d33e94898b867ac09c8c",
+  "server_sha256": "2d42b4c6ef7a5ac094c16b464cc303c1db9a35d354ddedcd86b877eca6824c50",
+  "package": "/data/scratch/ifn-vision-http-20261210/packages-tool/inkleberry-runtime-0.3.0-linux-x86_64-cuda-sm120a-serving-81fb113e6c61.tar.gz",
+  "launch": {
+    "INKLEBERRY_SERVE_MODEL": "/data/models/safetensors/inkling-2-mini-c9d028302cd0",
+    "INKLEBERRY_SERVE_TOOLS": "1",
+    "INKLEBERRY_SERVE_VISION": "1",
+    "INKLEBERRY_SERVE_PROFILE": "ar",
+    "INKLEBERRY_SERVE_POLICY": "latency",
+    "INKLEBERRY_SERVE_PORT": "18089",
+    "INKLEBERRY_SERVE_CONTEXT_TOKENS": "8192",
+    "INKLEBERRY_SERVE_QUEUE_MS": "120000",
+    "INKLEBERRY_SERVE_DEADLINE_MS": "120000"
+  },
+  "steps": [
+    {
+      "repetition": 1,
+      "client_exit": 0,
+      "elapsed_seconds": 2.667996644973755,
+      "host_memory": [
+        "VmHWM:\t20755620 kB",
+        "VmRSS:\t 2039684 kB"
+      ],
+      "gpu_snapshot": "17804, 6, 184.66, 54.38"
+    }
+  ],
+  "server_exits": [
+    0
+  ],
+  "passed": true,
+  "device": "RTX PRO 6000 Blackwell Max-Q, sm120a",
+  "result": {
+    "tool_call": "take_screenshot",
+    "answer": "Inkleberry Finn",
+    "usage": {
+      "prompt_tokens": 652,
+      "completion_tokens": 95,
+      "total_tokens": 747
+    },
+    "reference_prompt_tokens": 652,
+    "json_sse_equal": true
+  },
+  "reference": "Pinned checkpoint chat template rendered with Jinja, assistant masking annotations ignored. Tokenizer JSON encoded the rendered prompt with 512 placeholder tokens.",
+  "scope": "Real model-selected tool call, inline PNG returned with its call ID, native answer, count parity, JSON/SSE parity, clean server shutdown. JPEG covered by socket tests."
+}
