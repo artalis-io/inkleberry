@@ -144,3 +144,11 @@ It called the screenshot tool, read “Inkleberry Finn” from the image, then
 answered “A straw hat with a red band” in a follow-up that retained the same
 image in conversation history. All three requests returned HTTP 200.
 [Pi qualification record](validation/pi-image-followup.json)
+
+Set `INKLEBERRY_SERVE_VISION_HISTORY=latest` with vision enabled to retain the
+newest screenshot in a tool-enabled conversation. Earlier image positions
+become “[Earlier screenshot omitted]” text in their original message roles.
+The same selection applies to token counting and streamed or collected
+responses. Earlier attachments must use the permitted inline data URL envelope.
+Only the retained image is decoded. The request size and 512-cell bounds still
+apply. The default `strict` policy rejects requests with multiple images.

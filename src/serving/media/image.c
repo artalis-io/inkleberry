@@ -97,12 +97,9 @@ static int ifn_media_digit(unsigned char c) {
     return -1;
 }
 
-ifn_status ifn_media_image_open(ifn_infer_allocator a, ifn_infer_bytes input, size_t limit,
-                                ifn_media_image **out) {
-    if (!out)
-        return IFN_INVALID_ARGUMENT;
-    *out = NULL;
-    if (!a.allocate || !a.release || !input.data || !input.bytes || !limit || limit > 512)
+/* Validate the data URL envelope without allocating or inspecting compressed pixels. */
+static ifn_status ifn_media_inline(ifn_infer_bytes input, size_t *offset, int *png_format) {
+    if (!input.data || !input.bytes)
         return IFN_INVALID_ARGUMENT;
     if (input.bytes > IFN_MEDIA_URL_MAX)
         return IFN_LIMIT;
@@ -121,6 +118,31 @@ ifn_status ifn_media_image_open(ifn_infer_allocator a, ifn_infer_bytes input, si
     p += prefix;
     if (!n || n % 4)
         return IFN_FORMAT;
+    *offset = prefix;
+    *png_format = is_png;
+    return IFN_OK;
+}
+
+ifn_status ifn_media_image_envelope(ifn_infer_bytes input) {
+    size_t offset;
+    int png;
+    return ifn_media_inline(input, &offset, &png);
+}
+
+ifn_status ifn_media_image_open(ifn_infer_allocator a, ifn_infer_bytes input, size_t limit,
+                                ifn_media_image **out) {
+    if (!out)
+        return IFN_INVALID_ARGUMENT;
+    *out = NULL;
+    if (!a.allocate || !a.release || !input.data || !input.bytes || !limit || limit > 512)
+        return IFN_INVALID_ARGUMENT;
+    size_t prefix;
+    int is_png;
+    ifn_status envelope = ifn_media_inline(input, &prefix, &is_png);
+    if (envelope)
+        return envelope;
+    const unsigned char *p = (const unsigned char *)input.data + prefix;
+    size_t n = (size_t)input.bytes - prefix;
     size_t bytes = n / 4 * 3;
     if (p[n - 1] == '=')
         --bytes;

@@ -188,13 +188,31 @@ static int ifn_serve_option_mode(ifn_serve_options *o) {
 }
 
 int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
-    static const char *const names[] = {
-        "CONTEXT_TOKENS",  "TOOLS",         "VISION",         "MODEL",
-        "PROFILE",         "PORT",          "CONNECTIONS",    "RETAINED",
-        "QUEUED",          "PER_PRINCIPAL", "QUEUE_MS",       "DEADLINE_MS",
-        "STALL_MS",        "SHUTDOWN_MS",   "BUILD_ID",       "PREFIX_CACHE",
-        "HOST_BUDGET_MIB", "POLICY",        "COHORT_WAIT_MS", "REFILL",
-        "PREFILL_SLICES",  "MODE",          "BIND_ADDRESS",   NULL};
+    static const char *const names[] = {"CONTEXT_TOKENS",
+                                        "TOOLS",
+                                        "VISION",
+                                        "VISION_HISTORY",
+                                        "MODEL",
+                                        "PROFILE",
+                                        "PORT",
+                                        "CONNECTIONS",
+                                        "RETAINED",
+                                        "QUEUED",
+                                        "PER_PRINCIPAL",
+                                        "QUEUE_MS",
+                                        "DEADLINE_MS",
+                                        "STALL_MS",
+                                        "SHUTDOWN_MS",
+                                        "BUILD_ID",
+                                        "PREFIX_CACHE",
+                                        "HOST_BUDGET_MIB",
+                                        "POLICY",
+                                        "COHORT_WAIT_MS",
+                                        "REFILL",
+                                        "PREFILL_SLICES",
+                                        "MODE",
+                                        "BIND_ADDRESS",
+                                        NULL};
     const char prefix[] = "INKLEBERRY_SERVE_";
     for (char **entry = environ; *entry; entry++) {
         if (strncmp(*entry, prefix, sizeof prefix - 1))
@@ -223,6 +241,10 @@ int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
     if (vision && strcmp(vision, "0") && strcmp(vision, "1"))
         return ifn_serve_option_error("INKLEBERRY_SERVE_VISION");
     o->vision = vision && !strcmp(vision, "1");
+    const char *history = getenv("INKLEBERRY_SERVE_VISION_HISTORY");
+    if (history && strcmp(history, "strict") && (!o->vision || strcmp(history, "latest")))
+        return ifn_serve_option_error("INKLEBERRY_SERVE_VISION_HISTORY");
+    o->latest_image = history && !strcmp(history, "latest");
     const char *tools = getenv("INKLEBERRY_SERVE_TOOLS");
     if (tools && strcmp(tools, "0") && strcmp(tools, "1"))
         return ifn_serve_option_error("INKLEBERRY_SERVE_TOOLS");

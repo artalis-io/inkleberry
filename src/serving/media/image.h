@@ -5,6 +5,7 @@
 typedef struct ifn_media_image ifn_media_image;
 /* Inline PNG/JPEG only. Open copies compressed bytes and probes bounded metadata;
  * full decoding belongs to the worker. No URL fetch, files or GPU operations. */
+ifn_status ifn_media_image_envelope(ifn_infer_bytes);
 ifn_status ifn_media_image_open(ifn_infer_allocator, ifn_infer_bytes, size_t, ifn_media_image **);
 size_t ifn_media_image_tokens(const ifn_media_image *);
 size_t ifn_media_image_reservation(const ifn_media_image *);

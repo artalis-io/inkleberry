@@ -142,6 +142,46 @@ class Images(base.Http):
         attachment['content'].append(attachment['content'][0])
         self.assertEqual(self.request(value)[0], 400, 'Only one image may be admitted')
 
+    def test_latest_image_matches_explicit_history_marker(self):
+        self.stop()
+        self.start(IFN_HTTP_TEST_IMAGES='1', IFN_HTTP_TEST_LATEST_IMAGE='1')
+        value = base.chat('Use the calculator.', tools=[dict(type='function',
+            function=dict(name='calculator', parameters=dict(type='object')))])
+        status, _, first = self.request(value)
+        self.assertEqual(status, 200, first)
+        assistant = json.loads(first)['choices'][0]['message']
+        call = assistant['tool_calls'][0]
+        older = image()['messages'][0]
+        latest = image('data:image/png;base64,' + base64.b64encode(png(80, 40)).decode())['messages'][0]
+        result = dict(role='tool', tool_call_id=call['id'], content='(see attached image)')
+        value['messages'].extend([assistant, result, older, latest])
+        status, _, count = self.request(value, path='/tokenize')
+        self.assertEqual(status, 200, count)
+        expected = json.loads(count)['count']
+        original = older['content'][0]
+        older['content'][0] = dict(type='text', text='[Earlier screenshot omitted]')
+        status, _, explicit = self.request(value, path='/tokenize')
+        self.assertEqual(status, 200, explicit)
+        self.assertEqual(json.loads(explicit)['count'], expected)
+        older['content'][0] = original
+        status, _, answer = self.request(value)
+        self.assertEqual(status, 200, answer)
+        self.assertEqual(json.loads(answer)['usage']['prompt_tokens'], expected)
+        status, _, stream = self.request(dict(value, stream=True,
+                                               stream_options=dict(include_usage=True)))
+        self.assertEqual(status, 200, stream)
+        self.assertIn(b'data: [DONE]', stream)
+        self.assertIn(('"prompt_tokens":' + str(expected)).encode(), stream)
+        result['tool_call_id'] = 'missing'
+        self.assertEqual(self.request(value)[0], 400)
+        result['tool_call_id'] = call['id']
+        original['image_url']['url'] = 'https://example.invalid/a.png'
+        self.assertEqual(self.request(value)[0], 400)
+        original['image_url']['url'] = 'data:image/png;base64,AAAA'
+        self.assertEqual(self.request(value)[0], 200, 'Older compressed pixels are never decoded')
+        latest['content'][0]['image_url']['url'] = 'data:image/png;base64,AAAA'
+        self.assertEqual(self.request(value)[0], 400, 'Selected image must decode')
+
     def test_disabled_images(self):
         self.stop()
         self.start()
