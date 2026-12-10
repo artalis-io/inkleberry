@@ -375,7 +375,8 @@ static bool ifn_engine_runtime_local_emit(ifn_session *s, int32_t token, int32_t
 static ifn_status ifn_engine_runtime_local_generate_impl(
     ifn_session *s, const int32_t *tokens, size_t n, size_t max_new,
     const ifn_decode_options *input, int32_t *out, size_t capacity, ifn_token_callback callback,
-    void *context, ifn_decode_stats *detail, const ifn_run_control *control, bool owned) {
+    void *context, ifn_decode_stats *detail, const ifn_run_control *control, bool owned,
+    const ifn_vision_request *vision) {
     if (detail)
         memset(detail, 0, sizeof *detail);
     ifn_decode_options options;
@@ -390,6 +391,8 @@ static ifn_status ifn_engine_runtime_local_generate_impl(
         return ifn_error(IFN_UNSUPPORTED, "adaptive decoding requires CUDA graphs");
     if (options.draft_tokens && !s->model.dspark.loaded)
         return ifn_error(IFN_UNSUPPORTED, "DSpark requires MTP weights; load them explicitly");
+    if (vision && owned)
+        return IFN_UNSUPPORTED;
     ifn_device_scope scope;
     if (owned) {
         /* Internal batch owner already holds busy and the parent lifetime. */
@@ -400,6 +403,15 @@ static ifn_status ifn_engine_runtime_local_generate_impl(
         rc = ifn_engine_runtime_local_begin(s, &scope);
     if (rc != IFN_OK)
         return rc;
+    if (vision) {
+        if (s->status != IFN_OK)
+            return ifn_engine_runtime_local_end(s, &scope);
+        rc = ifn_vision_session_validate(s, vision, tokens, n, &options);
+        if (rc != IFN_OK) {
+            ifn_status ended = ifn_engine_runtime_local_end(s, &scope);
+            return ended == IFN_OK ? rc : ended;
+        }
+    }
     s->request_control = control;
     if (ifn_engine_runtime_local_cancelled(s)) {
         ifn_prefix_invalidate(s);
@@ -410,6 +422,14 @@ static ifn_status ifn_engine_runtime_local_generate_impl(
         s->request_control = NULL;
         return owned ? ifn_engine_runtime_local_leave(s, &scope)
                      : ifn_engine_runtime_local_end(s, &scope);
+    }
+    if (vision) {
+        rc = ifn_vision_session_begin(s, vision);
+        if (rc != IFN_OK) {
+            s->request_control = NULL;
+            ifn_status ended = ifn_engine_runtime_local_end(s, &scope);
+            return ended == IFN_OK ? rc : ended;
+        }
     }
     uint32_t start_pos =
         ifn_prefix_begin(s, tokens, (uint32_t)n, (uint32_t)max_new, options.draft_tokens != 0);
@@ -481,6 +501,9 @@ static ifn_status ifn_engine_runtime_local_generate_impl(
         }
         ifn_engine_runtime_local_prefilled(s, i);
     }
+    if (s->status == IFN_OK && !ifn_engine_runtime_local_cancelled(s) && s->vision &&
+        !ifn_vision_session_complete(s))
+        s->status = IFN_FORMAT;
     if (!ifn_engine_runtime_local_cancelled(s))
         ifn_prefix_prompt(s, tokens, (uint32_t)n, options.draft_tokens != 0);
     int32_t token = -1;
@@ -594,6 +617,8 @@ static ifn_status ifn_engine_runtime_local_generate_impl(
         stats->finish_reason = IFN_FINISH_CANCELLED;
         ifn_engine_runtime_local_cancel_result(s);
     }
+    if (s->vision)
+        ifn_vision_session_retire(s);
     s->request_control = NULL;
     return owned ? ifn_engine_runtime_local_leave(s, &scope)
                  : ifn_engine_runtime_local_end(s, &scope);
@@ -604,7 +629,19 @@ ifn_status ifn_session_generate_ex(ifn_session *s, const int32_t *tokens, size_t
                                    ifn_token_callback callback, void *context,
                                    ifn_decode_stats *detail) {
     return ifn_engine_runtime_local_generate_impl(s, tokens, n, max_new, input, out, capacity,
-                                                  callback, context, detail, NULL, false);
+                                                  callback, context, detail, NULL, false, NULL);
+}
+
+ifn_status ifn_session_generate_image(ifn_session *s, const int32_t *tokens, size_t n,
+                                      size_t max_new, const ifn_decode_options *options,
+                                      const ifn_vision_request *vision, int32_t *out,
+                                      size_t capacity, ifn_token_callback callback, void *context,
+                                      ifn_decode_stats *detail, const ifn_run_control *control) {
+    if (!vision || (control && !control->cancelled) || (out && max_new > capacity))
+        return IFN_INVALID_ARGUMENT;
+    return ifn_engine_runtime_local_generate_impl(s, tokens, n, max_new, options, out, capacity,
+                                                  callback, context, detail, control, false,
+                                                  vision);
 }
 
 ifn_status ifn_session_generate_controlled(ifn_session *s, const int32_t *tokens, size_t n,
@@ -615,7 +652,7 @@ ifn_status ifn_session_generate_controlled(ifn_session *s, const int32_t *tokens
     if (!control || !control->cancelled)
         return ifn_error(IFN_INVALID_ARGUMENT, "missing request cancellation control");
     return ifn_engine_runtime_local_generate_impl(s, tokens, n, max_new, input, NULL, 0, callback,
-                                                  context, detail, control, false);
+                                                  context, detail, control, false, NULL);
 }
 
 /* One-token prefill handoff for a caller already owning the session lease.
@@ -624,7 +661,7 @@ ifn_status ifn_session_generate_owned(ifn_session *s, const int32_t *tokens, siz
                                       int32_t *first, const ifn_run_control *control) {
     ifn_decode_stats detail = {0};
     return ifn_engine_runtime_local_generate_impl(s, tokens, count, 1, NULL, first, 1, NULL, NULL,
-                                                  &detail, control, true);
+                                                  &detail, control, true, NULL);
 }
 
 /* Private owner entry for explicit numerical/execution profiles. Existing
@@ -634,7 +671,7 @@ ifn_status ifn_session_generate_owned_options(ifn_session *s, const int32_t *tok
                                               const ifn_run_control *control) {
     ifn_decode_stats detail = {0};
     return ifn_engine_runtime_local_generate_impl(s, tokens, count, 1, options, first, 1, NULL,
-                                                  NULL, &detail, control, true);
+                                                  NULL, &detail, control, true, NULL);
 }
 
 /* Explicit private cursor; the released singleton generation loop is unchanged.
@@ -808,11 +845,13 @@ ifn_status ifn_session_destroy(ifn_session **handle) {
     s->backend_error = 0;
     s->failure[0] = 0;
     if (s->arena || s->stream || ifn_engine_runtime_local_has_graphs(s) || s->blas ||
-        s->adaptive_state || s->pinned || s->done_event) {
+        s->adaptive_state || s->pinned || s->done_event || s->vision) {
         ifn_device_scope scope = ifn_engine_runtime_local_enter(s);
         if (s->status == IFN_OK) {
             if (s->stream)
                 ifn_engine_runtime_local_sync(s);
+            if (s->status == IFN_OK)
+                ifn_vision_session_retire(s);
             if (s->adaptive_state) {
                 int e = ifn_adaptive_cleanup(s->adaptive_state);
                 if (!e) {
@@ -867,7 +906,7 @@ ifn_status ifn_session_destroy(ifn_session **handle) {
                 ifn_ar_check(s, e, "destroy adaptive completion event");
             }
             if (s->stream && !s->arena && !ifn_engine_runtime_local_has_graphs(s) && !s->blas &&
-                !s->pinned && !s->done_event) {
+                !s->pinned && !s->done_event && !s->vision) {
                 int e = b->stream_destroy(b->context, s->stream);
                 if (!e)
                     s->stream = NULL;
@@ -878,7 +917,7 @@ ifn_status ifn_session_destroy(ifn_session **handle) {
     }
     ifn_status rc = ifn_engine_runtime_local_result(s);
     if (s->arena || s->stream || ifn_engine_runtime_local_has_graphs(s) || s->blas ||
-        s->adaptive_state || s->pinned || s->done_event) {
+        s->adaptive_state || s->pinned || s->done_event || s->vision) {
         ifn_engine_runtime_local_unlock(s);
         return rc;
     }

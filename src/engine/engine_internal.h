@@ -11,6 +11,8 @@
 #include "cuda_abi.h"
 #include "lookup.h"
 #include "prefix.h"
+#include "engine_vision_session.h"
+struct ifn_vision_attachment;
 
 typedef struct {
     void *attn_norm;
@@ -64,6 +66,7 @@ struct ifn_session {
     atomic_bool cancelled;
     const ifn_run_control *request_control;
     bool poisoned, ready, retained;
+    struct ifn_vision_attachment *vision;
     int32_t position;
     void *arena, *stream, *graph, *blas;
     void *spec_graph[8];
@@ -165,5 +168,11 @@ ifn_status ifn_session_generate_owned_options(ifn_session *, const int32_t *, si
  * bound. One existing prompt invocation, synchronized, no scope/lease release. */
 ifn_status ifn_session_prefill_slice_owned(ifn_session *, ifn_prefill_cursor *, const int32_t *,
                                            size_t, int32_t *, const ifn_run_control *);
+ifn_status ifn_vision_session_validate(ifn_session *, const ifn_vision_request *, const int32_t *,
+                                       size_t, const ifn_decode_options *);
+ifn_status ifn_vision_session_begin(ifn_session *, const ifn_vision_request *);
+void ifn_vision_session_apply(ifn_session *, int32_t, int32_t, float *);
+bool ifn_vision_session_complete(const ifn_session *);
+void ifn_vision_session_retire(ifn_session *);
 void ifn_ar_check(ifn_session *, int, const char *);
 #endif

@@ -53,6 +53,8 @@ void ifn_ar_prefill(ifn_session *s, const int32_t *tokens, int32_t n) {
     void *stream = s->stream;
     const ifn_ar_model *w = &s->model;
     ifn_launch_embed_norm(w->embed, w->embed_norm, s->p_tokens, s->p_hidden, n, stream);
+    if (s->vision)
+        ifn_vision_session_apply(s, s->position, n, s->p_hidden);
     IFN_PREFILL_NUMERIC_TAP(0, "embedding", s->p_hidden, 2304);
     int32_t blocks = 0;
     bool prior = false, pending = false;

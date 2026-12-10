@@ -26,6 +26,7 @@ source = fixture.read_text() + (ROOT / 'src/engine/engine_forward_phases.h').rea
 called = set(re.findall(r'\b(ifn_launch_\w+|ifn_cuda_memcpy_d2d_async)\s*\(', source))
 stubs = '''#include "engine_internal.h"
 #include <assert.h>
+#include <stdlib.h>
 #include <string.h>
 unsigned char ifn_test_forward_bytes[2][1048576];
 size_t ifn_test_forward_sizes[2];
@@ -35,6 +36,7 @@ static void ifn_trace_append(const void *p, size_t n) {
  assert(n <= 1048576 - *size);
  memcpy(ifn_test_forward_bytes[ifn_test_forward_side] + *size, p, n); *size += n;
 }
+void ifn_vision_session_apply(ifn_session *s, int32_t p, int32_t n, float *d) {(void)s;(void)p;(void)n;(void)d;abort();}
 void ifn_ar_check(ifn_session *s, int rc, const char *op) {(void)s; (void)rc; (void)op;}
 void ifn_spec_commit(ifn_session *s, const float *taps, int32_t batch, const int32_t *pos) {
  (void)s; ifn_trace_append("spec",5); ifn_trace_append(&taps,sizeof taps);

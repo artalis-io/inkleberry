@@ -908,7 +908,7 @@ $(BUILD_DIR)/vision-encoder-native$(EXE): $(BUILD_DIR)/vision-encoder-native.o $
 	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
 check: $(BUILD_DIR)/vision-encoder-native.o
 
-$(BUILD_DIR)/vision-encoder-owner$(EXE): test/vision_encoder_owner.c test/mock_gpu.h $(BUILD_DIR)/engine_vision_encoder.o $(BUILD_DIR)/engine_vision_block.o $(BUILD_DIR)/engine_vision_patch.o $(HOST_STATIC) $(BUILD_DIR)/config
+$(BUILD_DIR)/vision-encoder-owner$(EXE): test/vision_encoder_owner.c test/mock_gpu.h $(BUILD_DIR)/engine_vision_session.o $(BUILD_DIR)/engine_vision_encoder.o $(BUILD_DIR)/engine_vision_block.o $(BUILD_DIR)/engine_vision_patch.o $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$(filter-out %.h $(BUILD_DIR)/config,$^),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 .PHONY: vision-encoder-owner-check
 vision-encoder-owner-check: $(BUILD_DIR)/vision-model$(EXE) $(BUILD_DIR)/vision-encoder-owner$(EXE)
@@ -924,3 +924,14 @@ $(BUILD_DIR)/vision-encoder-replay.o: test/vision_encoder_replay.c $(IFN_HEADER_
 $(BUILD_DIR)/vision-encoder-replay$(EXE): $(BUILD_DIR)/vision-encoder-replay.o $(GPU_STATIC) $(HOST_STATIC)
 	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
 check: $(BUILD_DIR)/vision-encoder-replay.o
+
+$(BUILD_DIR)/vision-native-handoff.o: test/vision_native_handoff.c test/vision_override.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
+$(BUILD_DIR)/vision-native-handoff$(EXE): $(BUILD_DIR)/vision-native-handoff.o $(BUILD_DIR)/numerical-forward.o $(BUILD_DIR)/numerical-prefill.o $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+check: $(BUILD_DIR)/vision-native-handoff.o
+
+.PHONY: vision-native-handoff-check
+vision-native-handoff-check:
+	$(PYTHON) test/vision_native_handoff_qualification.py
+check: vision-native-handoff-check
