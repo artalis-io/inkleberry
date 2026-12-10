@@ -184,7 +184,7 @@ int main(int argc, char **argv) {
     float *logits = NULL;
     FILE *f = NULL;
     ifn_vision_test_attachment native = {0}, reference = {0};
-    unsigned mode, kv, prompt_count, golden_count, value;
+    unsigned mode = 0, kv = 0, prompt_count = 0, golden_count = 0, value = 0;
     int32_t prompt[4096], golden[64], ids[4096], output[128];
     char path[2048];
     IFN_TRY(ifn_vision_read(argv[2], "case-02.canonical.f32", tiny, sizeof tiny,
@@ -301,7 +301,7 @@ int main(int argc, char **argv) {
         snprintf(path, sizeof path, "%s/%s.tokens", argv[4], tasks[task]);
         f = fopen(path, "rb");
         IFN_TRY(!f);
-        unsigned n, first, count, budget;
+        unsigned n = 0, first = 0, count = 0, budget = 0;
         IFN_TRY(ifn_vision_unsigned(f, 4096, &n) || !n || ifn_vision_unsigned(f, 4096, &first) ||
                 ifn_vision_unsigned(f, 512, &count) || count != 512 ||
                 ifn_vision_unsigned(f, 128, &budget) || !budget);

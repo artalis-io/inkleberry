@@ -94,7 +94,7 @@ void ifn_vision_session_apply(ifn_session *s, int32_t position, int32_t batch, f
     if (!s->vision || s->status != IFN_OK)
         return;
     struct ifn_vision_attachment *a = s->vision;
-    size_t block, image, count;
+    size_t block = 0, image = 0, count = 0;
     ifn_status rc = !device || position < 0 || batch < 1 || batch > 2048
                         ? IFN_INVALID_ARGUMENT
                         : ifn_vision_span_overlap(a->span, (size_t)position, (size_t)batch, &block,
