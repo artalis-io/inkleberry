@@ -136,6 +136,11 @@ all counted 652 prompt tokens. JSON and SSE returned the same answer.
 
 Pi 0.73.1's OpenAI adapter sends the tool result text with its call ID and puts
 the screenshot in a separate user message. Inkleberry accepts that user image
-after the pending tool calls have
-closed and renders it with its user role. The same one-image cap applies to
-the full request history.
+after the pending tool calls have closed and renders it with its user role.
+The same one-image cap applies to the full request history.
+
+The extracted RTX package served an unmodified Pi 0.73.1 streaming client.
+It called the screenshot tool, read “Inkleberry Finn” from the image, then
+answered “A straw hat with a red band” in a follow-up that retained the same
+image in conversation history. All three requests returned HTTP 200.
+[Pi qualification record](validation/pi-image-followup.json)

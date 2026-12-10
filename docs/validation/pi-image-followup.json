@@ -1,0 +1,99 @@
+{
+  "source_revision": "bde04b8321e8b62ad87a900ecdfc96c959a1d3a5",
+  "package_sha256": "a0b534d254067bccd4b1b040acf6b8d6f12c497a51d7809a77727e60941d7bd3",
+  "server_sha256": "6d573e006116711c1e09031964d6bfa6d2cfa7d20b46c11bdacd75f4927bee61",
+  "package": "/data/scratch/ifn-vision-http-20261210/packages-pi-image/inkleberry-runtime-0.3.0-linux-x86_64-cuda-sm120a-serving-bde04b8321e8.tar.gz",
+  "launch": {
+    "INKLEBERRY_SERVE_MODEL": "/data/models/safetensors/inkling-2-mini-c9d028302cd0",
+    "INKLEBERRY_SERVE_TOOLS": "1",
+    "INKLEBERRY_SERVE_VISION": "1",
+    "INKLEBERRY_SERVE_PROFILE": "ar",
+    "INKLEBERRY_SERVE_POLICY": "latency",
+    "INKLEBERRY_SERVE_PORT": "18091",
+    "INKLEBERRY_SERVE_CONTEXT_TOKENS": "8192",
+    "INKLEBERRY_SERVE_QUEUE_MS": "120000",
+    "INKLEBERRY_SERVE_DEADLINE_MS": "120000"
+  },
+  "steps": [
+    {
+      "pi_exit": 0
+    }
+  ],
+  "server_exits": [
+    0
+  ],
+  "passed": true,
+  "device": "RTX PRO 6000 Blackwell Max-Q, sm120a",
+  "transport": "Standalone loopback listener via test SSH relay. Relay forwarded JSON and SSE without payload changes.",
+  "client_sha256": "a03c167f5831e733aee4a4ed1e91e5245162217f46892962c888a1bc7d823a8b",
+  "result": {
+    "version": "0.73.1",
+    "requests": [
+      {
+        "status": 200,
+        "messages": [
+          {
+            "role": "user",
+            "images": 0
+          }
+        ]
+      },
+      {
+        "status": 200,
+        "messages": [
+          {
+            "role": "user",
+            "images": 0
+          },
+          {
+            "role": "assistant",
+            "images": 0
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call_1_0",
+            "images": 0
+          },
+          {
+            "role": "user",
+            "images": 1
+          }
+        ]
+      },
+      {
+        "status": 200,
+        "messages": [
+          {
+            "role": "user",
+            "images": 0
+          },
+          {
+            "role": "assistant",
+            "images": 0
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call_1_0",
+            "images": 0
+          },
+          {
+            "role": "user",
+            "images": 1
+          },
+          {
+            "role": "assistant",
+            "images": 0
+          },
+          {
+            "role": "user",
+            "images": 0
+          }
+        ]
+      }
+    ],
+    "answer": "Inkleberry Finn",
+    "followup": "A straw hat with a red band.",
+    "promptTokens": 666,
+    "followupPromptTokens": 692
+  }
+}
