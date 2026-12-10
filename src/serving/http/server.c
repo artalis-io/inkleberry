@@ -601,8 +601,8 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
             *error = "Counting codec unavailable";
             goto invalid;
         }
-        if (imaging && (!s->config.images || tooling)) {
-            *error = "Image input is disabled or combined with tools";
+        if (imaging && !s->config.images) {
+            *error = "Image input is disabled";
             goto invalid;
         }
         if (!s->config.tools) {

@@ -158,8 +158,8 @@ int ifn_serve_options_policy(ifn_serve_options *o) {
     if (!strcmp(o->profile, "mtp1") && (!o->throughput || o->refill || o->prefill_slices))
         return ifn_serve_option_error("mtp1 requires fixed throughput without refill or slices");
     if (o->vision && (strcmp(o->profile, "ar") || o->throughput || o->prefix_cache || o->refill ||
-                      o->prefill_slices || o->tools))
-        return ifn_serve_option_error("vision requires ar, latency, no prefix/refill/tools");
+                      o->prefill_slices))
+        return ifn_serve_option_error("vision requires ar, latency, no prefix/refill");
     return 0;
 }
 

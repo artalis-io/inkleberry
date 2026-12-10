@@ -11,7 +11,7 @@ Set `INKLEBERRY_SERVE_VISION=1` with `INKLEBERRY_SERVE_PROFILE=ar` and
 `INKLEBERRY_SERVE_POLICY=latency`. This opt-in selects the qualified
 `inkling2-vision-fp32-v1` encoder and `fp8-eager` decoder execution. Default text
 servers keep their existing graph/session profile and do not load vision weights.
-Vision refuses tools, throughput, prefix cache, refill and sliced prefill rather
+Vision refuses throughput, prefix cache, refill and sliced prefill rather
 than silently changing request arithmetic. Standalone API-key authentication and
 explicit gateway-managed loopback policy retain their normal behavior.
 
@@ -40,7 +40,7 @@ Only `data:image/png;base64,` and `data:image/jpeg;base64,` are accepted. Base64
 must be canonical padded encoding. PNG supports 8-bit RGB/RGBA; JPEG supports RGB.
 Inputs are interpreted top-left as decoded; EXIF rotation is not applied. Prepare
 upright images before upload. Remote URLs, other formats, multiple images,
-system/history/tool-result image turns, non-auto `detail`, and stop strings are
+system image turns, non-auto `detail`, and stop strings are
 rejected. User text resembling an image marker is encoded as ordinary text and
 cannot manufacture image spans.
 
@@ -87,7 +87,7 @@ Native packaged qualification is recorded separately from these CPU/double tests
 It must verify the exact model/source/package, screenshot answers, count/usage,
 JSON/SSE, authentication, disconnect recovery and server restart. Passing fake
 HTTP tests alone does not establish image understanding or native resource safety.
-Tool-result images and larger-image latency/admission policy remain later gates.
+Larger-image admission is discussed below.
 
 Two fresh starts of the extracted Linux CUDA package on RTX PRO 6000 passed all
 three pinned screenshot questions, with matching JSON/SSE answers and token
@@ -117,3 +117,13 @@ measured 306, 641 and 1,429 ms at those three sizes. The experimental build
 raised the cap and decode arena in isolation. Keep the 512-cell serving cap for
 interactive use because larger images substantially increase the queued text
 delay on the singleton worker. [Raw samples](validation/vision-mixed-latency-2026-12-10.json)
+
+## Images returned by tools
+
+With vision enabled, declare a function tool and retain its assistant tool call
+in the conversation. Return a tool message with the same `tool_call_id` and an
+array of text and inline `image_url` parts. The template frames the image as a
+tool message with the matched function name. The existing one-image and 512-cell
+limits apply to the entire request. Unknown and duplicate tool results are
+rejected before provider execution. The same history works with `/tokenize`,
+JSON completions, and SSE.
