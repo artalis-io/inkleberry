@@ -89,3 +89,23 @@ isolated packaged serving are the next milestone; this extension does not enable
 an image HTTP endpoint by itself. Existing formal protocol models retain their
 prior scoped guarantees; their source mappings are reviewed without claiming new
 image numerical/DMA proofs.
+
+## Executed RTX qualification
+
+The installed public-ABI client passed on implementation `66f7d00a7dacbe4e7eba00a9d58dda38730e8044`:
+three image responses match the existing V2 token sequences exactly, input/output
+usage agrees, caller pixels/tokens/spans can be overwritten immediately after
+creation, and six same-worker text-golden checks plus pre-run/active cancellation
+pass. Both the normal and complete Compute Sanitizer run passed; zero GPU errors
+and zero leaked allocations. The ordinary public inference ABI also passed
+before and after this image client. Whole-checkpoint verification was enabled.
+
+See the [scalar receipt](validation/vision-provider-2026-12-10.json). Bulk inputs,
+outputs and logs remain external. hsctl restored the existing vLLM service. Its
+first verification SSH probe timed out; the original failure receipt is retained.
+A separate follow-up confirmed HTTP 200, active/running, zero restarts and the
+original allocations. No provider failure or production deployment occurred.
+
+CI initially found a test assuming exactly ten public headers. It now validates
+membership against the canonical SDK manifest, including the new header. This
+follow-up changes tests only; the native implementation above is unchanged.

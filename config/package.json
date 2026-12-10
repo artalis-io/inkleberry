@@ -1749,7 +1749,8 @@
     "test/infer_vision.c",
     "test/infer_vision_consumer.c",
     "test/infer_vision_native.c",
-    "docs/provider-vision.md"
+    "docs/provider-vision.md",
+    "docs/validation/vision-provider-2026-12-10.json"
   ],
   "public_headers": [
     "include/ifn.h",
