@@ -182,7 +182,7 @@ static bool ifn_tool_image_part(ifn_tool_turn *t, const char *marker, const char
 }
 
 static bool ifn_tool_content(ifn_tool_turn *t, const char *marker, const char *name, yyjson_val *v,
-                             bool tool_result) {
+                             bool image_role) {
     if (yyjson_is_str(v))
         return ifn_tool_text_message(t, marker, name, v);
     if (!yyjson_is_arr(v) || !yyjson_arr_size(v) || yyjson_arr_size(v) > 128)
@@ -192,7 +192,7 @@ static bool ifn_tool_content(ifn_tool_turn *t, const char *marker, const char *n
     static const char *const keys[] = {"type", "text", NULL};
     for (size_t i = 0; i < yyjson_arr_size(v); i++) {
         yyjson_val *part = yyjson_arr_get(v, i);
-        if (tool_result && yyjson_equals_str(yyjson_obj_get(part, "type"), "image_url")) {
+        if (image_role && yyjson_equals_str(yyjson_obj_get(part, "type"), "image_url")) {
             if (!ifn_tool_image_part(t, marker, name, part))
                 return false;
             continue;
@@ -407,7 +407,7 @@ static bool ifn_tool_prompt(ifn_tool_turn *t) {
         if (content && !yyjson_is_null(content) &&
             !(assistant && calls && yyjson_is_str(content) && !yyjson_get_len(content))) {
             if (!ifn_tool_content(t, marker, toolname ? toolname : yyjson_get_str(name), content,
-                                  tool))
+                                  tool || (user && t->history_count)))
                 return false;
         } else if (!assistant || !calls)
             return false;
