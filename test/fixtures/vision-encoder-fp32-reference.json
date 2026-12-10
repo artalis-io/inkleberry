@@ -1,0 +1,19 @@
+{
+  "format_version": 1,
+  "profile": "inkling2-vision-fp32-v1",
+  "policy_sha256": "d1287bee65e45c3c5ed083895b414fe4f5ac0d5e07969633f8123b0f4e1bcb10",
+  "reference_receipt_sha256": "2996af46846100c4fdf77c76c97e850a447bfabd91fac9ab6cdca99c1278b02a",
+  "artifact_count": 390,
+  "environment": {
+    "python": "3.12.3",
+    "packages": {
+      "torch": "2.13.0",
+      "numpy": "2.3.5",
+      "safetensors": "0.8.0"
+    },
+    "vision_dtype": "float32",
+    "matmul_precision": "highest",
+    "mkldnn_enabled": true
+  },
+  "basis": "Pins the original pre-native CPU FP32 export (reference-02); both independent exports matched all 390 artifacts. No feature vectors are included."
+}

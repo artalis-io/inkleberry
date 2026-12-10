@@ -12,6 +12,8 @@
  * its existing executor lock. Qualification clients own the device exclusively. */
 typedef struct ifn_vision_patch_owner ifn_vision_patch_owner;
 
+typedef enum { IFN_VISION_BF16 = 0, IFN_VISION_FP32 = 1 } ifn_vision_profile;
+
 typedef struct {
     ifn_weight_backend memory;
     int (*blas_create)(void **, void *);
@@ -20,6 +22,8 @@ typedef struct {
     /* Optional single-block probe; absent backends retain patch-only support. */
     int32_t (*block_stage)(int32_t, const ifn_cuda_c_vision_block *, void *, void *, int32_t,
                            int32_t, int32_t);
+    int32_t (*projector_stage)(int32_t, const ifn_cuda_c_vision_projector *, void *, void *);
+    ifn_vision_profile profile; /* Immutable arithmetic/storage contract; zero retains BF16. */
 } ifn_vision_patch_backend;
 
 enum { IFN_VISION_PACKED, IFN_VISION_PROJECTED, IFN_VISION_EMBEDDINGS, IFN_VISION_NORMALIZED };
@@ -27,6 +31,11 @@ enum { IFN_VISION_PACKED, IFN_VISION_PROJECTED, IFN_VISION_EMBEDDINGS, IFN_VISIO
 /* create allocates host bookkeeping only; output is null on failure. */
 ifn_status ifn_vision_patch_create(size_t max_tokens, int device, const ifn_options *,
                                    const ifn_vision_patch_backend *, ifn_vision_patch_owner **);
+/* Explicit profile, fixed for the owner's lifetime; backend must match. */
+ifn_status ifn_vision_patch_create_profile(size_t, int, const ifn_options *,
+                                           const ifn_vision_patch_backend *, ifn_vision_profile,
+                                           ifn_vision_patch_owner **);
+ifn_vision_patch_backend ifn_vision_fp32_cuda_backend(void);
 /* Copies only the six first-stage roles after validating all 422. Does not borrow
  * the mapping after return. Failed preparation retains the owner for destroy. */
 ifn_status ifn_vision_patch_prepare(ifn_vision_patch_owner *, const ifn_safetensors *);
@@ -34,7 +43,7 @@ ifn_status ifn_vision_patch_prepare(ifn_vision_patch_owner *, const ifn_safetens
  * operators. Input is canonical FP32 [rows*cols,40,40,3], borrowed until return. */
 ifn_status ifn_vision_patch_run(ifn_vision_patch_owner *, size_t rows, size_t cols, const float *,
                                 size_t count, bool (*cancel)(void *), void *);
-/* BF16 snapshots of the last successful run only, exact byte counts required. */
+/* Profile-typed snapshots of the last successful run only, exact byte counts required. */
 ifn_status ifn_vision_patch_read(ifn_vision_patch_owner *, unsigned buffer, void *, size_t bytes);
 /* Never frees pending work. Partial sync/free/BLAS/context cleanup retains the
  * handle and failed resources for explicit retry. No device reset. */

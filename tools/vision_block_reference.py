@@ -20,9 +20,10 @@ ROLES=['ln_1.weight','ln_1.bias','ln_2.weight','ln_2.bias','ls_1.gamma','ls_2.ga
 STAGES=['input','norm1','q','k','v','q_rotated','k_rotated','context','projected','residual','norm2','up','activated','down','output']
 
 
-def load_reference(transformers_source,checkpoint,v0):
+def load_reference(transformers_source,checkpoint,v0,full=False,cpu_only=True):
     """One pinned CPU loader shared by small and large block qualification."""
-    os.environ['CUDA_VISIBLE_DEVICES']='';os.environ['HF_HUB_OFFLINE']='1'
+    if cpu_only:os.environ['CUDA_VISIBLE_DEVICES']=''
+    os.environ['HF_HUB_OFFLINE']='1'
     pin=json.loads((ROOT/'docs/design/vision-reference.json').read_text());source=transformers_source/'src'
     for name,item in pin['reference_sources'].items():
         path=source/('/'.join(item['url'].split('/src/')[1].split('/')[:-1]))/name
@@ -36,7 +37,7 @@ def load_reference(transformers_source,checkpoint,v0):
     import torch
     import numpy as np
     from safetensors import safe_open
-    from transformers.models.inkling2.modeling_inkling2 import Inkling2VisionEncoderLayer,Inkling2VisionRotaryEmbedding,apply_rotary_pos_emb_vision,eager_attention_forward
+    from transformers.models.inkling2.modeling_inkling2 import Inkling2VisionEncoderLayer,Inkling2VisionModel,Inkling2VisionRotaryEmbedding,apply_rotary_pos_emb_vision,eager_attention_forward
     from transformers.models.inkling2.configuration_inkling2 import Inkling2VisionConfig
     from transformers.vision_utils import get_vision_position_ids
     torch.set_num_threads(8);torch.set_num_interop_threads(1)
@@ -45,13 +46,15 @@ def load_reference(transformers_source,checkpoint,v0):
     inventory=pinned_inventory(v0/'vision-tensors.json')
     tensors={};hashes=[]
     with safe_open(checkpoint/'model-00001-of-00001.safetensors',framework='pt',device='cpu') as f:
-        for role in ROLES:
-            name='model.visual.backbone.layers.0.'+role;value=f.get_tensor(name)
+        for name in (inventory if full else ['model.visual.backbone.layers.0.'+role for role in ROLES]):
+            value=f.get_tensor(name)
             raw=value.view(torch.uint16).numpy().astype('<u2').tobytes();sha=hashlib.sha256(raw).hexdigest()
             if value.dtype!=torch.bfloat16 or sha!=inventory[name]['sha256']:raise ValueError('block weight identity mismatch')
-            tensors[vision_key(name).removeprefix('layers.0.')]=value;hashes.append(sha)
-    with torch.device('meta'):layer=Inkling2VisionEncoderLayer(config)
+            tensors[vision_key(name) if full else vision_key(name).removeprefix('layers.0.')]=value;hashes.append(sha)
+    if full and (config.num_hidden_layers,config.projection_hidden_dim,config.text_hidden_size,config.projector_bias)!=(23,4096,2304,False):raise ValueError('unsupported complete encoder profile')
+    with torch.device('meta'):layer=Inkling2VisionModel(config) if full else Inkling2VisionEncoderLayer(config)
     layer.load_state_dict(tensors,strict=True,assign=True);layer.eval();rotary=Inkling2VisionRotaryEmbedding(config)
+    if full:layer.rotary_emb=rotary
     return torch,np,layer,rotary,apply_rotary_pos_emb_vision,eager_attention_forward,environment,hashes,tensors
 
 

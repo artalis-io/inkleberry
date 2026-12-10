@@ -192,7 +192,7 @@ install-check: install
 	$(INSTALLED_SHARED_PROGRAM)
 $(BUILD_DIR)/%.cuda.o: cuda/%.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) -c $< -o $@
-$(BUILD_DIR)/abi-probe.o: test/cuda_abi_probe.cu src/cuda_abi.h cuda/cuda_abi.cu cuda/vision_patch.cu cuda/vision_block.cu src/model/vision_block_layout.h $(CUDA_HEADERS) $(BUILD_DIR)/config
+$(BUILD_DIR)/abi-probe.o: test/cuda_abi_probe.cu src/cuda_abi.h cuda/cuda_abi.cu cuda/vision_patch.cu cuda/vision_block.cu cuda/vision_fp32.cu src/model/vision_block_layout.h $(CUDA_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) $(PRIVATE_CPPFLAGS) -c $< -o $@
 $(BUILD_DIR)/abi-c.o: test/cuda_abi_c.c src/cuda_abi.h $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
@@ -215,7 +215,7 @@ clean:
 gpu: generated-check $(GPU_STATIC)
 $(BUILD_DIR)/checked-weights.cuda.o: src/cuda/checked_weights.cu src/cuda/capability.h src/engine/checked_cuda.h cuda/cuda_abi.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) -c $< -o $@
-$(GPU_STATIC): $(BUILD_DIR)/engine_vision_block.o $(BUILD_DIR)/vision-block.cuda.o $(BUILD_DIR)/engine_vision_patch.o $(BUILD_DIR)/engine_vision_cuda.o $(BUILD_DIR)/vision-patch.cuda.o $(BUILD_DIR)/engine_batch.o $(BUILD_DIR)/engine_batch_forward.o $(BUILD_DIR)/checked-prefill.cuda.o $(BUILD_DIR)/engine_bind.o $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_forward.o $(BUILD_DIR)/engine_spec.o $(BUILD_DIR)/engine_adaptive.o $(BUILD_DIR)/engine_prefix.o $(BUILD_DIR)/engine_prefill.o $(BUILD_DIR)/engine_runtime.o $(BUILD_DIR)/gpu_cuda.o $(BUILD_DIR)/checked-weights.cuda.o $(filter-out $(BUILD_DIR)/kernels_prefill.cuda.o,$(CUDA_OBJECTS))
+$(GPU_STATIC): $(BUILD_DIR)/engine_vision_encoder.o $(BUILD_DIR)/engine_vision_block.o $(BUILD_DIR)/vision-fp32.cuda.o $(BUILD_DIR)/vision-block.cuda.o $(BUILD_DIR)/engine_vision_patch.o $(BUILD_DIR)/engine_vision_cuda.o $(BUILD_DIR)/vision-patch.cuda.o $(BUILD_DIR)/engine_batch.o $(BUILD_DIR)/engine_batch_forward.o $(BUILD_DIR)/checked-prefill.cuda.o $(BUILD_DIR)/engine_bind.o $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_forward.o $(BUILD_DIR)/engine_spec.o $(BUILD_DIR)/engine_adaptive.o $(BUILD_DIR)/engine_prefix.o $(BUILD_DIR)/engine_prefill.o $(BUILD_DIR)/engine_runtime.o $(BUILD_DIR)/gpu_cuda.o $(BUILD_DIR)/checked-weights.cuda.o $(filter-out $(BUILD_DIR)/kernels_prefill.cuda.o,$(CUDA_OBJECTS))
 	rm -f $@
 	$(call ifn_archive,$@,$^)
 $(BUILD_DIR)/gpu-weight-compare.o: test/gpu_weights_compare.c include/ifn_gpu.h $(BUILD_DIR)/config
@@ -328,7 +328,7 @@ infer-check: $(BUILD_DIR)/infer-test$(EXE) $(BUILD_DIR)/chat-fixture.json
 check: infer-check
 BACKEND_C = $(INFER) $(GPU_HOST)
 BACKEND_OBJ = $(addprefix $(BUILD_DIR)/backend-,$(notdir $(BACKEND_C:.c=.o)))
-BACKEND_CUDA = $(addprefix $(BUILD_DIR)/backend-,$(addsuffix .cuda.o,kernels_gemv kernels_inkling kernels_dspark)) $(BUILD_DIR)/backend-checked-weights.cuda.o $(BUILD_DIR)/backend-checked-prefill.cuda.o $(BUILD_DIR)/backend-vision-patch.cuda.o $(BUILD_DIR)/backend-vision-block.cuda.o
+BACKEND_CUDA = $(addprefix $(BUILD_DIR)/backend-,$(addsuffix .cuda.o,kernels_gemv kernels_inkling kernels_dspark)) $(BUILD_DIR)/backend-checked-weights.cuda.o $(BUILD_DIR)/backend-checked-prefill.cuda.o $(BUILD_DIR)/backend-vision-patch.cuda.o $(BUILD_DIR)/backend-vision-block.cuda.o $(BUILD_DIR)/backend-vision-fp32.cuda.o
 $(BUILD_DIR)/backend-%.o: %.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(PIC_FLAGS) $(HIDDEN_FLAGS) $(BACKEND_DEFS) $(DEPFLAGS),$<,$@)
 $(BUILD_DIR)/backend-%.cuda.o: cuda/%.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
@@ -421,7 +421,7 @@ mmap-check: $(BUILD_DIR)/mmap-test$(EXE)
 	$(BUILD_DIR)/mmap-test$(EXE) --large
 lint: amalgamation-check
 # CUDA-only archive supports the single C host without duplicate host objects.
-$(CUDA_STATIC): $(BUILD_DIR)/vision-block.cuda.o $(BUILD_DIR)/vision-patch.cuda.o $(BUILD_DIR)/checked-prefill.cuda.o $(BUILD_DIR)/checked-weights.cuda.o $(filter-out $(BUILD_DIR)/kernels_prefill.cuda.o,$(CUDA_OBJECTS))
+$(CUDA_STATIC): $(BUILD_DIR)/vision-fp32.cuda.o $(BUILD_DIR)/vision-block.cuda.o $(BUILD_DIR)/vision-patch.cuda.o $(BUILD_DIR)/checked-prefill.cuda.o $(BUILD_DIR)/checked-weights.cuda.o $(filter-out $(BUILD_DIR)/kernels_prefill.cuda.o,$(CUDA_OBJECTS))
 	$(call ifn_archive,$@,$^)
 $(BUILD_DIR)/infer-native-amalgam$(EXE): $(BUILD_DIR)/infer-native.o $(BUILD_DIR)/amalgam-gpu.o $(CUDA_STATIC)
 	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
@@ -854,4 +854,9 @@ $(BUILD_DIR)/backend-vision-patch.cuda.o: cuda/vision_patch.cu src/cuda_abi.h $(
 $(BUILD_DIR)/vision-block.cuda.o: cuda/vision_block.cu src/cuda_abi.h src/model/vision_block_layout.h $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) --fmad=false $(CUDA_TARGET_FLAGS) -Isrc -c $< -o $@
 $(BUILD_DIR)/backend-vision-block.cuda.o: cuda/vision_block.cu src/cuda_abi.h src/model/vision_block_layout.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) --fmad=false $(CUDA_TARGET_FLAGS) $(CUDA_PIC_FLAGS) -Isrc -c $< -o $@
+
+$(BUILD_DIR)/vision-fp32.cuda.o: cuda/vision_fp32.cu src/cuda_abi.h src/model/vision_block_layout.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) --fmad=false $(CUDA_TARGET_FLAGS) -Isrc -c $< -o $@
+$(BUILD_DIR)/backend-vision-fp32.cuda.o: cuda/vision_fp32.cu src/cuda_abi.h src/model/vision_block_layout.h $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) --fmad=false $(CUDA_TARGET_FLAGS) $(CUDA_PIC_FLAGS) -Isrc -c $< -o $@

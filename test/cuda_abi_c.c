@@ -99,6 +99,15 @@ const size_t *ifn_test_c_layout(size_t *count) {
         offsetof(ifn_cuda_c_vision_block, rows),
         offsetof(ifn_cuda_c_vision_block, cols),
         offsetof(ifn_cuda_c_vision_block, tile_rows),
+        sizeof(ifn_cuda_c_vision_projector),
+        _Alignof(ifn_cuda_c_vision_projector),
+        offsetof(ifn_cuda_c_vision_projector, in_weight),
+        offsetof(ifn_cuda_c_vision_projector, out_weight),
+        offsetof(ifn_cuda_c_vision_projector, input),
+        offsetof(ifn_cuda_c_vision_projector, hidden),
+        offsetof(ifn_cuda_c_vision_projector, activated),
+        offsetof(ifn_cuda_c_vision_projector, output),
+        offsetof(ifn_cuda_c_vision_projector, tokens),
     };
     *count = sizeof values / sizeof values[0];
     return values;

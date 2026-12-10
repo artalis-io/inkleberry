@@ -5,13 +5,13 @@
 #include <stdio.h>
 #include <string.h>
 
-ifn_status ifn_vision_block_prepare(ifn_vision_patch_owner *p, const ifn_safetensors *file,
-                                    size_t query_rows) {
+ifn_status ifn_vision_blocks_prepare(ifn_vision_patch_owner *p, const ifn_safetensors *file,
+                                     size_t query_rows, bool full) {
     if (!p || !file || !query_rows)
         return IFN_INVALID_ARGUMENT;
     if (!p->ready || p->poisoned || p->block_started)
         return IFN_BUSY;
-    if (!p->backend.block_stage)
+    if (!p->backend.block_stage || (full && !p->backend.projector_stage))
         return IFN_UNSUPPORTED;
     ifn_vision_weights validated;
     ifn_status status = ifn_vision_bind_weights(file, &validated);
@@ -36,16 +36,29 @@ ifn_status ifn_vision_block_prepare(ifn_vision_patch_owner *p, const ifn_safeten
                                         "mlp.c_proj.weight",
                                         "mlp.c_proj.bias"};
     _Static_assert(sizeof roles / sizeof roles[0] == IFN_VB_WEIGHTS, "block role count");
-    const void *sources[IFN_VB_WEIGHTS];
-    size_t sizes[IFN_VB_WEIGHTS], offsets[IFN_VB_WEIGHTS], weight_bytes = 0;
-    for (size_t i = 0; i < IFN_VB_WEIGHTS; ++i) {
+    const size_t layer_count = full ? IFN_VISION_LAYERS : 1;
+    const size_t total = layer_count * IFN_VB_WEIGHTS + (full ? 2 : 0);
+    const void *sources[IFN_VISION_LAYERS * IFN_VB_WEIGHTS + 2];
+    size_t sizes[IFN_VISION_LAYERS * IFN_VB_WEIGHTS + 2];
+    size_t offsets[IFN_VISION_LAYERS * IFN_VB_WEIGHTS + 2], weight_bytes = 0;
+    size_t source_sizes[IFN_VISION_LAYERS * IFN_VB_WEIGHTS + 2];
+    for (size_t i = 0; i < total; ++i) {
         char name[128];
-        int n = snprintf(name, sizeof name, "model.visual.backbone.layers.0.%s", roles[i]);
+        int n;
+        if (i < layer_count * IFN_VB_WEIGHTS)
+            n = snprintf(name, sizeof name, "model.visual.backbone.layers.%zu.%s",
+                         i / IFN_VB_WEIGHTS, roles[i % IFN_VB_WEIGHTS]);
+        else
+            n = snprintf(name, sizeof name, "model.visual.%s.weight",
+                         i == layer_count * IFN_VB_WEIGHTS ? "proj_in" : "proj_out");
         if (n < 0 || (size_t)n >= sizeof name)
             return IFN_LIMIT;
         status = ifn_safetensors_named_data(file, name, &sources[i], &sizes[i]);
         if (status != IFN_OK)
             return status;
+        source_sizes[i] = sizes[i];
+        if (!ifn_size_mul(sizes[i] / 2, p->element_bytes, &sizes[i]))
+            return IFN_LIMIT;
         size_t aligned;
         offsets[i] = weight_bytes;
         if (!ifn_size_align(sizes[i], 256, &aligned) ||
@@ -63,7 +76,7 @@ ifn_status ifn_vision_block_prepare(ifn_vision_patch_owner *p, const ifn_safeten
     for (size_t i = 0; i < IFN_VB_BUFFERS; ++i) {
         size_t count,
             width = (i == IFN_VB_UP || i == IFN_VB_ACTIVATED || i == IFN_VB_WORK_F32) ? 4096 : 1024;
-        size_t element = i == IFN_VB_WORK_F32 ? sizeof(float) : 2;
+        size_t element = i == IFN_VB_WORK_F32 ? sizeof(float) : p->element_bytes;
         if (i == IFN_VB_SCORES || i == IFN_VB_PROBABILITIES) {
             if (!ifn_size_mul(tile, positions, &count))
                 return IFN_LIMIT;
@@ -77,6 +90,14 @@ ifn_status ifn_vision_block_prepare(ifn_vision_patch_owner *p, const ifn_safeten
         if (!ifn_size_add(arena_bytes, aligned, &arena_bytes))
             return IFN_LIMIT;
     }
+    size_t feature_offset = arena_bytes;
+    if (full) {
+        size_t aligned;
+        if (!ifn_size_mul(p->max_tokens, 2304 * p->element_bytes, &p->encoder_feature_capacity) ||
+            !ifn_size_align(p->encoder_feature_capacity, 256, &aligned) ||
+            !ifn_size_add(arena_bytes, aligned, &arena_bytes))
+            return IFN_LIMIT;
+    }
     p->host_block_weights = p->allocator.allocate(p->allocator.context, weight_bytes);
     if (!p->host_block_weights)
         return IFN_OUT_OF_MEMORY;
@@ -87,8 +108,16 @@ ifn_status ifn_vision_block_prepare(ifn_vision_patch_owner *p, const ifn_safeten
         return IFN_OUT_OF_MEMORY;
     }
     memset(p->host_block_weights, 0, weight_bytes);
-    for (size_t i = 0; i < IFN_VB_WEIGHTS; ++i)
-        memcpy((unsigned char *)p->host_block_weights + offsets[i], sources[i], sizes[i]);
+    for (size_t i = 0; i < total; ++i) {
+        status = ifn_vision_weights_copy(p, (unsigned char *)p->host_block_weights + offsets[i],
+                                         sources[i], source_sizes[i]);
+        if (status != IFN_OK) {
+            p->allocator.release(p->allocator.context, p->host_block_stage);
+            p->allocator.release(p->allocator.context, p->host_block_weights);
+            p->host_block_stage = p->host_block_weights = NULL;
+            return status;
+        }
+    }
     for (unsigned i = 0; i < 16; ++i)
         p->block_frequencies[i] = 1.0f / powf(10000.0f, (float)i / 16.0f);
     memcpy((unsigned char *)p->host_block_weights + frequency_offset, p->block_frequencies,
@@ -113,13 +142,27 @@ ifn_status ifn_vision_block_prepare(ifn_vision_patch_owner *p, const ifn_safeten
             status = sync;
     }
     if (status == IFN_OK) {
+        for (size_t layer = 0; layer < layer_count; ++layer)
+            for (size_t i = 0; i < IFN_VB_WEIGHTS; ++i)
+                p->block_layers[layer][i] =
+                    (unsigned char *)p->block_weights + offsets[layer * IFN_VB_WEIGHTS + i];
         for (size_t i = 0; i < IFN_VB_WEIGHTS; ++i)
-            p->block.weights[i] = (unsigned char *)p->block_weights + offsets[i];
+            p->block.weights[i] = p->block_layers[0][i];
+        p->block_count = layer_count;
         for (size_t i = 0; i < IFN_VB_BUFFERS; ++i)
             p->block.buffers[i] = (unsigned char *)p->block_arena + buffer_offsets[i];
         p->block.inverse_frequencies =
             (float *)((unsigned char *)p->block_weights + frequency_offset);
         p->block.tile_rows = (int32_t)tile;
+        if (full) {
+            p->projector.in_weight =
+                (unsigned char *)p->block_weights + offsets[layer_count * IFN_VB_WEIGHTS];
+            p->projector.out_weight =
+                (unsigned char *)p->block_weights + offsets[layer_count * IFN_VB_WEIGHTS + 1];
+            p->projector.hidden = p->block.buffers[IFN_VB_UP];
+            p->projector.activated = p->block.buffers[IFN_VB_ACTIVATED];
+            p->projector.output = (unsigned char *)p->block_arena + feature_offset;
+        }
         p->block_ready = true;
     }
     return ifn_vision_patch_leave(p, scope, status);
@@ -158,20 +201,28 @@ static ifn_status ifn_vision_block_execute(ifn_vision_patch_owner *p, size_t row
     size_t tokens, positions, needed;
     if (!p || !input || !rows || !cols || !ifn_size_mul(rows, cols, &tokens) ||
         tokens > p->max_tokens || !ifn_size_mul(tokens, 4, &positions) ||
-        !ifn_size_add(positions, 1, &positions) || !ifn_size_mul(positions, 1024 * 2, &needed) ||
-        bytes != needed)
+        !ifn_size_add(positions, 1, &positions) ||
+        !ifn_size_mul(positions, 1024 * p->element_bytes, &needed) || bytes != needed)
         return IFN_INVALID_ARGUMENT;
     if (!p->block_ready || p->poisoned)
         return IFN_GPU_ERROR;
     p->block_result = false;
+    p->encoder_result = false;
     if (cancel && cancel(context))
         return IFN_CANCELLED;
     if (!device_input) {
         memcpy(p->host_block_stage, input, bytes);
-        const uint16_t *values = p->host_block_stage;
-        for (size_t i = 0; i < bytes / 2; ++i)
-            if ((values[i] & 0x7f80u) == 0x7f80u)
-                return IFN_INVALID_ARGUMENT;
+        if (p->profile == IFN_VISION_FP32) {
+            const float *values = p->host_block_stage;
+            for (size_t i = 0; i < bytes / sizeof(float); ++i)
+                if (!isfinite(values[i]))
+                    return IFN_INVALID_ARGUMENT;
+        } else {
+            const uint16_t *values = p->host_block_stage;
+            for (size_t i = 0; i < bytes / 2; ++i)
+                if ((values[i] & 0x7f80u) == 0x7f80u)
+                    return IFN_INVALID_ARGUMENT;
+        }
         input = p->host_block_stage;
     }
     p->block.rows = (int32_t)rows;
@@ -214,8 +265,9 @@ static ifn_status ifn_vision_block_execute(ifn_vision_patch_owner *p, size_t row
     status = ifn_vision_patch_leave(p, scope, status);
     if (status == IFN_OK) {
         for (size_t i = 0; i <= IFN_VB_OUTPUT; ++i)
-            p->block_lengths[i] =
-                positions * ((i == IFN_VB_UP || i == IFN_VB_ACTIVATED) ? 4096 : 1024) * 2;
+            p->block_lengths[i] = positions *
+                                  ((i == IFN_VB_UP || i == IFN_VB_ACTIVATED) ? 4096 : 1024) *
+                                  p->element_bytes;
         p->block_result = true;
     }
     return status;
@@ -225,13 +277,16 @@ ifn_status ifn_vision_block_run(ifn_vision_patch_owner *p, bool (*cancel)(void *
     if (!p || !p->result)
         return IFN_INVALID_ARGUMENT;
     size_t positions = (size_t)p->io.rows * p->io.cols * 4 + 1;
-    return ifn_vision_block_execute(p, (size_t)p->io.rows, (size_t)p->io.cols, p->io.normalized,
-                                    positions * 1024 * 2, true, cancel, context);
+    return ifn_vision_block_forward(p, 0, (size_t)p->io.rows, (size_t)p->io.cols, p->io.normalized,
+                                    positions * 1024 * p->element_bytes, cancel, context);
 }
 
 ifn_status ifn_vision_block_probe(ifn_vision_patch_owner *p, size_t rows, size_t cols,
                                   const void *input, size_t bytes, bool (*cancel)(void *),
                                   void *context) {
+    if (p && p->block_ready)
+        for (size_t i = 0; i < IFN_VB_WEIGHTS; ++i)
+            p->block.weights[i] = p->block_layers[0][i];
     return ifn_vision_block_execute(p, rows, cols, input, bytes, false, cancel, context);
 }
 
@@ -262,4 +317,19 @@ ifn_status ifn_vision_block_frequencies(ifn_vision_patch_owner *p, float out[16]
         return IFN_INVALID_ARGUMENT;
     memcpy(out, p->block_frequencies, sizeof p->block_frequencies);
     return IFN_OK;
+}
+
+ifn_status ifn_vision_block_prepare(ifn_vision_patch_owner *p, const ifn_safetensors *file,
+                                    size_t rows) {
+    return ifn_vision_blocks_prepare(p, file, rows, false);
+}
+
+ifn_status ifn_vision_block_forward(ifn_vision_patch_owner *p, size_t layer, size_t rows,
+                                    size_t cols, const void *input, size_t bytes,
+                                    bool (*cancel)(void *), void *context) {
+    if (!p || layer >= p->block_count)
+        return IFN_INVALID_ARGUMENT;
+    for (size_t i = 0; i < IFN_VB_WEIGHTS; ++i)
+        p->block.weights[i] = p->block_layers[layer][i];
+    return ifn_vision_block_execute(p, rows, cols, input, bytes, true, cancel, context);
 }

@@ -1,0 +1,88 @@
+{
+  "format_version": 1,
+  "profile": "inkling2-vision-fp32-v1",
+  "cases": [
+    [
+      1,
+      1,
+      3
+    ],
+    [
+      40,
+      40,
+      3
+    ],
+    [
+      41,
+      41,
+      3
+    ],
+    [
+      41,
+      39,
+      4
+    ],
+    [
+      9,
+      9,
+      4
+    ],
+    [
+      81,
+      41,
+      4
+    ],
+    [
+      641,
+      41,
+      3
+    ],
+    [
+      41,
+      641,
+      4
+    ],
+    [
+      320,
+      320,
+      3
+    ],
+    [
+      640,
+      640,
+      3
+    ],
+    [
+      1280,
+      1280,
+      3
+    ],
+    [
+      2560,
+      1280,
+      3
+    ],
+    [
+      1280,
+      640,
+      3
+    ]
+  ],
+  "public_logo_case": 12,
+  "public_logo_sha256": "4215ce4b9a0d9154ae49feffb1ac5f7fad2cebda9187d0edf5abcfd01f97a8c9",
+  "max_tokens": 2048,
+  "tile_rows": 64,
+  "warmup": 1,
+  "repetitions": 5,
+  "paired_layer_relative_rmse_max": 0.003,
+  "paired_layer_cosine_min": 0.99999,
+  "composed_feature_relative_rmse_max": 0.01,
+  "composed_feature_cosine_min": 0.99995,
+  "activation_ulps": 2,
+  "activation_absolute_floor": 1e-05,
+  "basis": "Separate explicitly authorized FP32 profile; frozen before its execution. Original BF16 policy and failed record remain unchanged. Final feature tolerances remain 1% row RMSE / cosine 0.99995.",
+  "dtype": "float32",
+  "input": "canonical FP32 pixels, no BF16 truncation",
+  "weights": "original BF16 checkpoint values lifted exactly to FP32",
+  "matmul": "strict FP32, no TF32 or reduced-precision accumulation"
+}

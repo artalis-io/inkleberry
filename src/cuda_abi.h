@@ -101,6 +101,15 @@ typedef struct ifn_cuda_c_vision_block {
     int32_t cols;
     int32_t tile_rows;
 } ifn_cuda_c_vision_block;
+typedef struct ifn_cuda_c_vision_projector {
+    const void * in_weight;
+    const void * out_weight;
+    const void * input;
+    void * hidden;
+    void * activated;
+    void * output;
+    int32_t tokens;
+} ifn_cuda_c_vision_projector;
 #endif
 #ifdef __cplusplus
 extern "C" {
@@ -183,6 +192,10 @@ void ifn_launch_prefill_moe_gate_up_h(const ifn_cuda_c_expert_bank * w13, const 
 void ifn_launch_prefill_moe_down_h(const ifn_cuda_c_expert_bank * w2, const void * act_h, const int32_t * expert_offsets, const int32_t * sorted_tok, const int32_t * sorted_slot, const float * sorted_w, float * out_slots, int32_t batch_size, void * stream);
 int32_t ifn_vision_patch_stage(int32_t stage, const ifn_cuda_c_vision_patch * io, void * blas, void * stream);
 int32_t ifn_vision_block_stage(int32_t stage, const ifn_cuda_c_vision_block * io, void * blas, void * stream, int32_t head, int32_t first, int32_t count);
+int32_t ifn_vision_projector_stage(int32_t stage, const ifn_cuda_c_vision_projector * io, void * blas, void * stream);
+int32_t ifn_vision_fp32_patch_stage(int32_t stage, const ifn_cuda_c_vision_patch * io, void * blas, void * stream);
+int32_t ifn_vision_fp32_block_stage(int32_t stage, const ifn_cuda_c_vision_block * io, void * blas, void * stream, int32_t head, int32_t first, int32_t count);
+int32_t ifn_vision_fp32_projector_stage(int32_t stage, const ifn_cuda_c_vision_projector * io, void * blas, void * stream);
 #ifdef __cplusplus
 }
 #endif

@@ -9,5 +9,15 @@ ifn_vision_patch_backend ifn_vision_patch_cuda_backend(void) {
     backend.blas_destroy = ifn_blas_destroy;
     backend.stage = ifn_vision_patch_stage;
     backend.block_stage = ifn_vision_block_stage;
+    backend.projector_stage = ifn_vision_projector_stage;
+    return backend;
+}
+
+ifn_vision_patch_backend ifn_vision_fp32_cuda_backend(void) {
+    ifn_vision_patch_backend backend = ifn_vision_patch_cuda_backend();
+    backend.stage = ifn_vision_fp32_patch_stage;
+    backend.block_stage = ifn_vision_fp32_block_stage;
+    backend.projector_stage = ifn_vision_fp32_projector_stage;
+    backend.profile = IFN_VISION_FP32;
     return backend;
 }

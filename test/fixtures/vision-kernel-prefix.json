@@ -1,0 +1,7 @@
+{
+  "format_version": 1,
+  "file": "cuda/vision_block.cu",
+  "bytes": 10628,
+  "sha256": "71d080b997feda48548822de07d4a67f97f0dfbac59ffedd49b2198b624ff15f",
+  "basis": "qualified block operators are an immutable prefix; projector entry points append only"
+}

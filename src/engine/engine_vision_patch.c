@@ -4,6 +4,23 @@
 #include <math.h>
 #include <string.h>
 
+ifn_status ifn_vision_weights_copy(ifn_vision_patch_owner *p, void *out, const void *input,
+                                   size_t bytes) {
+    if (p->profile == IFN_VISION_BF16) {
+        memcpy(out, input, bytes);
+        return IFN_OK;
+    }
+    const unsigned char *src = input;
+    float *dst = out;
+    for (size_t i = 0; i < bytes / 2; ++i) {
+        uint32_t bits = ((uint32_t)src[2 * i] | ((uint32_t)src[2 * i + 1] << 8)) << 16;
+        if ((bits & 0x7f800000u) == 0x7f800000u)
+            return IFN_FORMAT;
+        memcpy(dst + i, &bits, sizeof bits);
+    }
+    return IFN_OK;
+}
+
 ifn_status ifn_vision_patch_error(int code) {
     return ifn_native_error(code == 2 || code == 10003 ? IFN_OUT_OF_MEMORY : IFN_GPU_ERROR, code,
                             "vision patch backend operation failed");
@@ -35,12 +52,20 @@ ifn_status ifn_vision_patch_sync(ifn_vision_patch_owner *p) {
 ifn_status ifn_vision_patch_create(size_t tokens, int device, const ifn_options *options,
                                    const ifn_vision_patch_backend *b,
                                    ifn_vision_patch_owner **out) {
+    return ifn_vision_patch_create_profile(tokens, device, options, b, IFN_VISION_BF16, out);
+}
+
+ifn_status ifn_vision_patch_create_profile(size_t tokens, int device, const ifn_options *options,
+                                           const ifn_vision_patch_backend *b,
+                                           ifn_vision_profile profile,
+                                           ifn_vision_patch_owner **out) {
     if (out)
         *out = NULL;
     if (!out || !tokens || tokens > (size_t)INT_MAX / (4 * 1200) || device < 0 || !b ||
         !b->memory.enter || !b->memory.leave || !b->memory.allocate || !b->memory.release ||
         !b->memory.stream_create || !b->memory.stream_destroy || !b->memory.sync ||
-        !b->memory.copy || !b->blas_create || !b->blas_destroy || !b->stage)
+        !b->memory.copy || !b->blas_create || !b->blas_destroy || !b->stage ||
+        (profile != IFN_VISION_BF16 && profile != IFN_VISION_FP32) || b->profile != profile)
         return IFN_INVALID_ARGUMENT;
     ifn_options a;
     ifn_status status = ifn_options_resolve(options, &a);
@@ -51,12 +76,14 @@ ifn_status ifn_vision_patch_create(size_t tokens, int device, const ifn_options 
     p.backend = *b;
     p.max_tokens = tokens;
     p.device = device;
+    p.profile = profile;
+    p.element_bytes = profile == IFN_VISION_FP32 ? sizeof(float) : 2;
     size_t positions, sizes[5];
     if (!ifn_size_mul(tokens, 4, &positions) || !ifn_size_add(positions, 1, &positions) ||
         !ifn_size_mul(tokens, 4800 * sizeof(float), &sizes[0]) ||
-        !ifn_size_mul(tokens, 4800 * 2, &sizes[1]) ||
-        !ifn_size_mul(tokens, 4 * 1024 * 2, &sizes[2]) ||
-        !ifn_size_mul(positions, 1024 * 2, &sizes[3]))
+        !ifn_size_mul(tokens, 4800 * p.element_bytes, &sizes[1]) ||
+        !ifn_size_mul(tokens, 4 * 1024 * p.element_bytes, &sizes[2]) ||
+        !ifn_size_mul(positions, 1024 * p.element_bytes, &sizes[3]))
         return IFN_LIMIT;
     sizes[4] = sizes[3];
     for (size_t i = 0; i < 5; ++i) {
@@ -70,7 +97,8 @@ ifn_status ifn_vision_patch_create(size_t tokens, int device, const ifn_options 
     if (!owned)
         return IFN_OUT_OF_MEMORY;
     *owned = p;
-    owned->host_pixels = a.allocate(a.context, sizes[0]);
+    size_t staging = sizes[0] > sizes[3] ? sizes[0] : sizes[3];
+    owned->host_pixels = a.allocate(a.context, staging);
     if (!owned->host_pixels) {
         a.release(a.context, owned);
         return IFN_OUT_OF_MEMORY;
@@ -96,11 +124,14 @@ ifn_status ifn_vision_patch_prepare(ifn_vision_patch_owner *p, const ifn_safeten
                                         "model.visual.backbone.ln_pre.weight",
                                         "model.visual.backbone.ln_pre.bias"};
     const void *sources[6];
-    size_t sizes[6], offsets[6], total = 0;
+    size_t sizes[6], source_sizes[6], offsets[6], total = 0;
     for (size_t i = 0; i < 6; ++i) {
         status = ifn_safetensors_named_data(file, roles[i], &sources[i], &sizes[i]);
         if (status != IFN_OK)
             return status;
+        source_sizes[i] = sizes[i];
+        if (!ifn_size_mul(sizes[i] / 2, p->element_bytes, &sizes[i]))
+            return IFN_LIMIT;
         size_t aligned;
         offsets[i] = total;
         if (!ifn_size_align(sizes[i], 256, &aligned) || !ifn_size_add(total, aligned, &total))
@@ -109,8 +140,15 @@ ifn_status ifn_vision_patch_prepare(ifn_vision_patch_owner *p, const ifn_safeten
     p->host_weights = p->allocator.allocate(p->allocator.context, total);
     if (!p->host_weights)
         return IFN_OUT_OF_MEMORY;
-    for (size_t i = 0; i < 6; ++i)
-        memcpy((unsigned char *)p->host_weights + offsets[i], sources[i], sizes[i]);
+    for (size_t i = 0; i < 6; ++i) {
+        status = ifn_vision_weights_copy(p, (unsigned char *)p->host_weights + offsets[i],
+                                         sources[i], source_sizes[i]);
+        if (status != IFN_OK) {
+            p->allocator.release(p->allocator.context, p->host_weights);
+            p->host_weights = NULL;
+            return status;
+        }
+    }
     p->started = true;
     ifn_device_scope scope = {-1, NULL};
     status = ifn_vision_patch_enter(p, &scope);
@@ -166,6 +204,7 @@ ifn_status ifn_vision_patch_run(ifn_vision_patch_owner *p, size_t rows, size_t c
     if (!p->ready || p->poisoned)
         return IFN_GPU_ERROR;
     p->result = false;
+    p->encoder_result = false;
     for (size_t i = 0; i < count; ++i)
         if (!isfinite(pixels[i]))
             return IFN_INVALID_ARGUMENT;
@@ -204,9 +243,9 @@ ifn_status ifn_vision_patch_run(ifn_vision_patch_owner *p, size_t rows, size_t c
         status = IFN_CANCELLED;
     status = ifn_vision_patch_leave(p, scope, status);
     if (status == IFN_OK) {
-        p->lengths[0] = tokens * 4800 * 2;
-        p->lengths[1] = tokens * 4 * 1024 * 2;
-        p->lengths[2] = p->lengths[3] = (tokens * 4 + 1) * 1024 * 2;
+        p->lengths[0] = tokens * 4800 * p->element_bytes;
+        p->lengths[1] = tokens * 4 * 1024 * p->element_bytes;
+        p->lengths[2] = p->lengths[3] = (tokens * 4 + 1) * 1024 * p->element_bytes;
         p->result = true;
     }
     return status;

@@ -333,6 +333,9 @@ class Http(unittest.TestCase):
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
             results=list(pool.map(submit,range(4)))
         self.assertEqual(len({r[1] for r in results}),4)
+        # Response completion precedes physical retirement; observe free capacity
+        # before this independent disconnect probe instead of assuming timing.
+        self.idle_metrics(self.metrics()['ifn_serving_jobs_admitted_total'])
         # A disconnected request must still produce one final native retirement record.
         c=http.client.HTTPConnection('127.0.0.1',self.port,timeout=5)
         c.request('POST','/v1/chat/completions',json.dumps(chat('paced',stream=True)),{'Content-Type':'application/json'})

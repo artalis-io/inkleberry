@@ -10,4 +10,10 @@ struct ifn_cuda_vision_block {
     const float *inverse_frequencies;
     int32_t rows, cols, tile_rows;
 };
+
+struct ifn_cuda_vision_projector {
+    const void *in_weight, *out_weight, *input;
+    void *hidden, *activated, *output;
+    int32_t tokens;
+};
 #endif

@@ -208,3 +208,30 @@ extern "C" int32_t ifn_vision_block_stage(int32_t stage, const ifn_cuda_vision_b
     }
     return (int32_t)cudaGetLastError();
 }
+
+/* Single-image merger: its caller supplies the class-skipping contiguous view.
+ * These bias-free BF16 projections reuse the original exact GELU kernel above. */
+extern "C" int32_t ifn_vision_projector_stage(int32_t stage, const ifn_cuda_vision_projector *p,
+                                              void *blas, void *raw_stream) {
+    if (!p || p->tokens <= 0 || p->tokens > INT32_MAX / 4096)
+        return 1;
+    if (stage == 1) {
+        size_t count = (size_t)p->tokens * 4096;
+        ifn_vision_block_gelu_kernel<<<(unsigned)((count + 255) / 256), 256, 0,
+                                       static_cast<cudaStream_t>(raw_stream)>>>(
+            static_cast<const __nv_bfloat16 *>(p->hidden),
+            static_cast<__nv_bfloat16 *>(p->activated), count);
+        return (int32_t)cudaGetLastError();
+    }
+    if (stage != 0 && stage != 2)
+        return 1;
+    float alpha = 1.0f, beta = 0.0f;
+    int width = stage == 0 ? 4096 : 2304;
+    cublasStatus_t status =
+        cublasGemmEx(static_cast<cublasHandle_t>(blas), CUBLAS_OP_T, CUBLAS_OP_N, width, p->tokens,
+                     4096, &alpha, stage == 0 ? p->in_weight : p->out_weight, CUDA_R_16BF, 4096,
+                     stage == 0 ? p->input : p->activated, CUDA_R_16BF, 4096, &beta,
+                     stage == 0 ? p->hidden : p->output, CUDA_R_16BF, width, CUBLAS_COMPUTE_32F,
+                     CUBLAS_GEMM_DEFAULT);
+    return status == CUBLAS_STATUS_SUCCESS ? 0 : 10000 + (int32_t)status;
+}
