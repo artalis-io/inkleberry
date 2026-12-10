@@ -94,3 +94,26 @@ three pinned screenshot questions, with matching JSON/SSE answers and token
 usage. Authentication, disconnect recovery, text recovery and clean shutdown
 also passed on both starts. See [the qualification results](validation/vision-http-2026-12-10.json)
 for the source and artifact hashes, launch settings and timings.
+
+## Mixed image and text latency
+
+One RTX PRO 6000 Blackwell Max-Q served one image followed by one text request.
+For each size, five pairs measured text queue time while the image finished and
+five pairs measured disconnect-to-retirement time. The client disconnected 50 ms
+after observing an active image job. All cancelled requests reached cleanup and
+the text probe matched its baseline. Disconnect timing includes metrics polling
+and covers this early interruption point.
+
+| Serving build | Image cells | First native output | Text queue | Disconnect to retirement |
+| --- | ---: | ---: | ---: | ---: |
+| Packaged | 512 | 395 ms | 683 ms | 4.9 ms |
+| Experimental | 512 | 385 ms | 674 ms | 5.7 ms |
+| Experimental | 1,024 | 771 ms | 1,135 ms | 5.7 ms |
+| Experimental | 2,048 | 1,678 ms | 1,948 ms | 5.9 ms |
+
+Values are medians. First native output includes codec work, encoding and
+decoder prefill. The [encoder-only run](validation/vision-fp32-2026-12-10.json)
+measured 306, 641 and 1,429 ms at those three sizes. The experimental build
+raised the cap and decode arena in isolation. Keep the 512-cell serving cap for
+interactive use because larger images substantially increase the queued text
+delay on the singleton worker. [Raw samples](validation/vision-mixed-latency-2026-12-10.json)
