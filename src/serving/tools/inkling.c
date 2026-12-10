@@ -159,8 +159,30 @@ static bool ifn_tool_text_message(ifn_tool_turn *t, const char *marker, const ch
            ifn_tool_tag(t, "<|end_message|>");
 }
 
-static bool ifn_tool_content(ifn_tool_turn *t, const char *marker, const char *name,
-                             yyjson_val *v) {
+static bool ifn_tool_image_part(ifn_tool_turn *t, const char *marker, const char *name,
+                                yyjson_val *part) {
+    if (!t->image_limit)
+        return false;
+    static const char *const image_keys[] = {"type", "image_url", NULL};
+    static const char *const url_keys[] = {"url", "detail", NULL};
+    yyjson_val *url = yyjson_obj_get(part, "image_url"), *value = yyjson_obj_get(url, "url"),
+               *detail = yyjson_obj_get(url, "detail");
+    if (t->image_asset || !ifn_tool_keys(part, image_keys) || !ifn_tool_keys(url, url_keys) ||
+        !yyjson_is_str(value) || (detail && !yyjson_equals_str(detail, "auto")))
+        return false;
+    ifn_infer_bytes data = {yyjson_get_str(value), yyjson_get_len(value)};
+    t->image_status =
+        ifn_media_image_open(t->allocator, data, (size_t)t->image_limit, &t->image_asset);
+    if (t->image_status)
+        return false;
+    return ifn_tool_tag(t, marker) && (!name || ifn_tool_part_add(t, name, strlen(name), 0)) &&
+           ifn_tool_tag(t, "<|content_image|>") &&
+           ifn_tool_part_add(t, NULL, ifn_media_image_tokens(t->image_asset), 2) &&
+           ifn_tool_tag(t, "<|end_message|>");
+}
+
+static bool ifn_tool_content(ifn_tool_turn *t, const char *marker, const char *name, yyjson_val *v,
+                             bool tool_result) {
     if (yyjson_is_str(v))
         return ifn_tool_text_message(t, marker, name, v);
     if (!yyjson_is_arr(v) || !yyjson_arr_size(v) || yyjson_arr_size(v) > 128)
@@ -170,6 +192,11 @@ static bool ifn_tool_content(ifn_tool_turn *t, const char *marker, const char *n
     static const char *const keys[] = {"type", "text", NULL};
     for (size_t i = 0; i < yyjson_arr_size(v); i++) {
         yyjson_val *part = yyjson_arr_get(v, i);
+        if (tool_result && yyjson_equals_str(yyjson_obj_get(part, "type"), "image_url")) {
+            if (!ifn_tool_image_part(t, marker, name, part))
+                return false;
+            continue;
+        }
         if (!ifn_tool_keys(part, keys) ||
             !yyjson_equals_str(yyjson_obj_get(part, "type"), "text") ||
             !ifn_tool_text_message(t, marker, name, yyjson_obj_get(part, "text")))
@@ -379,7 +406,8 @@ static bool ifn_tool_prompt(ifn_tool_turn *t) {
         }
         if (content && !yyjson_is_null(content) &&
             !(assistant && calls && yyjson_is_str(content) && !yyjson_get_len(content))) {
-            if (!ifn_tool_content(t, marker, toolname ? toolname : yyjson_get_str(name), content))
+            if (!ifn_tool_content(t, marker, toolname ? toolname : yyjson_get_str(name), content,
+                                  tool))
                 return false;
         } else if (!assistant || !calls)
             return false;
@@ -426,22 +454,7 @@ static bool ifn_tool_image_prompt(ifn_tool_turn *t) {
                 !ifn_tool_text_message(t, "<|message_user|>", NULL, yyjson_obj_get(part, "text")))
                 return false;
         } else if (yyjson_equals_str(type, "image_url")) {
-            static const char *const image_keys[] = {"type", "image_url", NULL};
-            static const char *const url_keys[] = {"url", "detail", NULL};
-            yyjson_val *url = yyjson_obj_get(part, "image_url"),
-                       *value = yyjson_obj_get(url, "url"), *detail = yyjson_obj_get(url, "detail");
-            if (t->image_asset || !ifn_tool_keys(part, image_keys) ||
-                !ifn_tool_keys(url, url_keys) || !yyjson_is_str(value) ||
-                (detail && !yyjson_equals_str(detail, "auto")))
-                return false;
-            ifn_infer_bytes data = {yyjson_get_str(value), yyjson_get_len(value)};
-            t->image_status =
-                ifn_media_image_open(t->allocator, data, (size_t)t->image_limit, &t->image_asset);
-            if (t->image_status)
-                return false;
-            if (!ifn_tool_tag(t, "<|message_user|><|content_image|>") ||
-                !ifn_tool_part_add(t, NULL, ifn_media_image_tokens(t->image_asset), 2) ||
-                !ifn_tool_tag(t, "<|end_message|>"))
+            if (!ifn_tool_image_part(t, "<|message_user|>", NULL, part))
                 return false;
         } else
             return false;
@@ -487,7 +500,9 @@ static ifn_status ifn_tool_create_mode(const ifn_tool_codec *codec, ifn_infer_al
     t->input.kind = IFN_INPUT_TOKENS;
     t->input.tokens = t->tokens;
     if (!t->root || !ifn_tool_unique(t->root, 0) ||
-        !(image_limit ? ifn_tool_image_prompt(t) : ifn_tool_prompt(t))) {
+        !(image_limit && !yyjson_obj_get(t->root, "tools") ? ifn_tool_image_prompt(t)
+                                                           : ifn_tool_prompt(t)) ||
+        (image_limit && !t->image_asset)) {
         ifn_status status = t->image_status ? t->image_status : IFN_INVALID_ARGUMENT;
         ifn_tool_destroy(t);
         return status;

@@ -97,6 +97,29 @@ class Images(base.Http):
         self.assertEqual(self.request(image('data:image/png;base64,'+base64.b64encode(value).decode()))[0],200)
         self.assertEqual(self.request(base.chat())[0],200)
 
+    def test_image_tool_round_trip(self):
+        value = base.chat('Use the calculator.', tools=[dict(type='function',
+            function=dict(name='calculator', parameters=dict(type='object')))])
+        status, _, first = self.request(value)
+        self.assertEqual(status, 200, first)
+        assistant = json.loads(first)['choices'][0]['message']
+        call = assistant['tool_calls'][0]
+        result = dict(role='tool', tool_call_id=call['id'],
+                      content=image()['messages'][0]['content'])
+        value['messages'].extend([assistant, result])
+        status, _, count = self.request(value, path='/tokenize')
+        self.assertEqual(status, 200, count)
+        status, _, answer = self.request(value)
+        self.assertEqual(status, 200, answer)
+        self.assertEqual(json.loads(answer)['usage']['prompt_tokens'], json.loads(count)['count'])
+        self.assertIn('result is 4', json.loads(answer)['choices'][0]['message']['content'])
+        self.assertIn(b'data: [DONE]', self.request(dict(value, stream=True))[2])
+        result['tool_call_id'] = 'unmatched'
+        self.assertEqual(self.request(value)[0], 400)
+        result['tool_call_id'] = call['id']
+        value['messages'].append(result)
+        self.assertEqual(self.request(value)[0], 400)
+
     def test_disabled_images(self):
         self.stop()
         self.start()
