@@ -163,7 +163,8 @@ def package(kind, output, version=None, gpu=False, build_root=ROOT, cuda_profile
             add('share/inkleberry/' + name, ROOT / 'deploy' / name, name.endswith('.sh'))
         for target, path in [('Keel.LICENSE', 'vendor/keel/LICENSE'),
                              ('llhttp.LICENSE', 'vendor/serving-licenses/llhttp.LICENSE'),
-                             ('yyjson.LICENSE', 'vendor/yyjson/LICENSE')]:
+                             ('yyjson.LICENSE', 'vendor/yyjson/LICENSE'),
+                             ('stb_image.LICENSE', 'vendor/stb/LICENSE')]:
             add('share/inkleberry/licenses/' + target, ROOT / path)
         dependencies = json.loads(read_file(ROOT / 'config/serving-dependencies.json'))['dependencies']
         keel = next(item for item in dependencies if item['name'] == 'Keel')

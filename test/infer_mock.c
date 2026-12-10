@@ -455,3 +455,49 @@ ifn_status ifn_batch_executor_close(ifn_batch_executor **ptr) {
     *ptr = NULL;
     return IFN_OK;
 }
+
+/* Fake vision owner/execution for facade ownership tests only. Native GPU
+ * qualification uses the actual encoder and does not link this translation unit. */
+struct ifn_vision_patch_owner {
+    ifn_options allocator;
+};
+
+atomic_uint ifn_infer_mock_images;
+float ifn_infer_mock_first_pixel;
+
+ifn_status ifn_vision_session_encoder_create(const ifn_inkling_checkpoint *cp, size_t n, int device,
+                                             const ifn_options *a,
+                                             struct ifn_vision_patch_owner **out) {
+    (void)cp;
+    (void)n;
+    (void)device;
+    *out = ifn_infer_alloc(a, sizeof **out);
+    if (!*out)
+        return IFN_OUT_OF_MEMORY;
+    (*out)->allocator = *a;
+    return IFN_OK;
+}
+
+ifn_status ifn_vision_session_encoder_destroy(struct ifn_vision_patch_owner **p) {
+    if (*p) {
+        if (atomic_load(&ifn_infer_mock_close_fail))
+            return IFN_GPU_ERROR;
+        ifn_infer_free(&(*p)->allocator, *p);
+    }
+    *p = NULL;
+    return IFN_OK;
+}
+
+ifn_status ifn_session_generate_image(ifn_session *s, const int32_t *tokens, size_t n, size_t limit,
+                                      const ifn_decode_options *options,
+                                      const ifn_vision_request *v, int32_t *out, size_t capacity,
+                                      ifn_token_callback cb, void *ctx, ifn_decode_stats *stats,
+                                      const ifn_run_control *control) {
+    (void)out;
+    (void)capacity;
+    if (!v || !v->encoder || !v->pixels || !v->count)
+        return IFN_INVALID_ARGUMENT;
+    ifn_infer_mock_first_pixel = v->pixels[0];
+    atomic_fetch_add(&ifn_infer_mock_images, 1);
+    return ifn_session_generate_controlled(s, tokens, n, limit, options, cb, ctx, stats, control);
+}

@@ -325,7 +325,7 @@ static ifn_transport_status ifn_keel_create(const ifn_transport_config *c, ifn_t
         !c->allocator.allocate || !c->allocator.release || !c->connections ||
         c->connections > 1024 || !c->read_timeout_ms || c->read_timeout_ms > INT_MAX ||
         !c->request_timeout_ms || c->request_timeout_ms > INT_MAX || !c->tick_ms ||
-        c->tick_ms > 1000 || !c->body_bytes || c->body_bytes > 1024 * 1024 ||
+        c->tick_ms > 1000 || !c->body_bytes || c->body_bytes > 5u * 1024 * 1024 ||
         c->output_bytes < 1024 || c->output_bytes > 4 * 1024 * 1024 || !c->routes ||
         !c->route_count || c->route_count > 64 || !c->callbacks.request || !c->callbacks.closed ||
         !c->callbacks.writable || !c->callbacks.tick)

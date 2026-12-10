@@ -33,7 +33,7 @@ def sources(root=ROOT):
     required = {'HOST', 'GPU_HOST', 'INFER', 'PUBLIC_HEADERS'}
     optional = {'SERVING', 'SERVING_HEADERS'}
     transport = {'SERVING_HTTP', 'SERVING_HTTP_HEADERS', 'SERVING_KEEL', 'SERVING_KEEL_HEADERS'}
-    tools = {'SERVING_TOOLS', 'SERVING_TOOLS_HEADERS'}
+    tools = {'SERVING_TOOLS', 'SERVING_MEDIA', 'SERVING_TOOLS_HEADERS'}
     if set(result) not in (required, required | optional, required | optional | transport, required | optional | transport | tools):
         raise ValueError('Incomplete source manifest')
     return result

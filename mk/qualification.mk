@@ -355,8 +355,8 @@ serving-http-check: formal-extents-data-check
 endif
 
 ifneq ($(IFN_WINDOWS),1)
-$(BUILD_DIR)/formal-tools$(EXE): test/formal_tools.c test/tools_codec.h src/serving/tools/inkling.c $(BUILD_DIR)/serving-yyjson.o $(HOST_STATIC) $(BUILD_DIR)/config
-	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -Ivendor/yyjson,test/formal_tools.c $(BUILD_DIR)/serving-yyjson.o $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+$(BUILD_DIR)/formal-tools$(EXE): test/formal_tools.c test/tools_codec.h src/serving/tools/inkling.c $(BUILD_DIR)/serving-media.o $(BUILD_DIR)/serving-yyjson.o $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -Ivendor/yyjson,test/formal_tools.c $(BUILD_DIR)/serving-media.o $(BUILD_DIR)/serving-yyjson.o $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 .PHONY: formal-tools-data-check formal-tools-check
 formal-tools-data-check: $(BUILD_DIR)/formal-tools$(EXE) serving-tools-check
 	$(PYTHON) tools/formal/tools.py --driver $(BUILD_DIR)/formal-tools$(EXE)
@@ -935,3 +935,44 @@ check: $(BUILD_DIR)/vision-native-handoff.o
 vision-native-handoff-check:
 	$(PYTHON) test/vision_native_handoff_qualification.py
 check: vision-native-handoff-check
+
+$(BUILD_DIR)/infer-vision$(EXE): test/infer_vision.c test/infer_mock.c $(INFER_STATIC) $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$(filter-out $(BUILD_DIR)/config,$^),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: infer-vision-check
+infer-vision-check: $(BUILD_DIR)/infer-vision$(EXE)
+	$(BUILD_DIR)/infer-vision$(EXE)
+check: infer-vision-check
+
+$(BUILD_DIR)/infer-vision-consumer$(EXE): test/infer_vision_consumer.c test/infer_mock.c $(INFER_STATIC) $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$(filter-out $(BUILD_DIR)/config,$^),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: infer-vision-consumer-check
+infer-vision-consumer-check: $(BUILD_DIR)/infer-vision-consumer$(EXE)
+	$(BUILD_DIR)/infer-vision-consumer$(EXE)
+check: infer-vision-consumer-check
+.PHONY: infer-vision-installed-check
+infer-vision-installed-check: DESTDIR = $(CURDIR)/$(BUILD_DIR)/stage
+infer-vision-installed-check: PREFIX = /usr/local
+infer-vision-installed-check: install $(BUILD_DIR)/infer-mock.pic.o
+	$(call ifn_compile,$(CC),$(CFLAGS) $(WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include,test/infer_vision_consumer.c,$(BUILD_DIR)/infer-vision-installed.o)
+	$(call ifn_program,$(CC),,$(BUILD_DIR)/infer-vision-installed.o $(BUILD_DIR)/infer-mock.pic.o $(BUILD_DIR)/stage/usr/local/lib/$(notdir $(INFER_STATIC)) $(BUILD_DIR)/stage/usr/local/lib/$(notdir $(HOST_STATIC)),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$(BUILD_DIR)/infer-vision-installed$(EXE))
+	$(BUILD_DIR)/infer-vision-installed$(EXE)
+	$(call ifn_compile,$(CXX),$(CXX_WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include $(CXX_LANGUAGE),test/infer_vision_consumer.c,$(BUILD_DIR)/infer-vision-installed-cpp.o)
+	$(call ifn_program,$(CC),,$(BUILD_DIR)/infer-vision-installed-cpp.o $(BUILD_DIR)/infer-mock.pic.o $(BUILD_DIR)/stage/usr/local/lib/$(notdir $(INFER_STATIC)) $(BUILD_DIR)/stage/usr/local/lib/$(notdir $(HOST_STATIC)),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$(BUILD_DIR)/infer-vision-installed-cpp$(EXE))
+	$(BUILD_DIR)/infer-vision-installed-cpp$(EXE)
+install-check: infer-vision-installed-check
+
+$(BUILD_DIR)/infer-vision-native.o: test/infer_vision_native.c $(PUBLIC_HEADERS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
+$(BUILD_DIR)/infer-vision-native$(EXE): $(BUILD_DIR)/infer-vision-native.o $(INFER_STATIC) $(GPU_STATIC) $(HOST_STATIC)
+	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
+check: $(BUILD_DIR)/infer-vision-native.o
+
+# Codec fuzzing stays outside core/provider builds, using injected bounded arenas.
+ifneq ($(IFN_WINDOWS),1)
+.PHONY: image-fuzz-smoke
+image-fuzz-smoke: | $(BUILD_DIR)
+	$(SAN_CC) -O1 -g $(CPPFLAGS) -Ivendor/stb -std=c11 -fwrapv -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all src/serving/media/image.c src/model/vision_input.c src/core/foundation.c fuzz/fuzz_image.c -lm -o $(BUILD_DIR)/fuzz-image
+	$(PYTHON) test/image_corpus.py $(BUILD_DIR)/image-corpus
+	$(BUILD_DIR)/fuzz-image $(BUILD_DIR)/image-corpus -runs=3000 -max_len=65536
+fuzz-smoke: image-fuzz-smoke
+endif

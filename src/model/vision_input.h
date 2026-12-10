@@ -27,6 +27,8 @@ typedef struct {
 
 /* On failure outputs remain unchanged. Byte totals describe named buffers only,
  * NOT total encoder/decoder VRAM, attention scratch or vendor workspace. */
+/* Geometry-only planning shared with serving header probes. */
+ifn_status ifn_vision_plan_dimensions(size_t, size_t, size_t, ifn_vision_plan *);
 ifn_status ifn_vision_plan_pixels(const ifn_vision_pixels *, size_t max_tokens, ifn_vision_plan *);
 ifn_status ifn_vision_preprocess(const ifn_vision_pixels *, size_t max_tokens, float *,
                                  size_t capacity);

@@ -65,3 +65,22 @@ Neither dependency is linked into the inference runtime or amalgamation.
 Keel bundles llhttp 9.3.1 (MIT). Its upstream license is retained separately in
 `vendor/serving-licenses/llhttp.LICENSE`, with release provenance in the same
 dependency manifest; the Keel export itself remains unmodified.
+
+## Serving image codec
+
+`vendor/stb/stb_image.h` is stb_image 2.34, pinned to
+`nothings/stb@1da9ade1e66195252114f5da497f244704a6c58d`. The MIT alternative
+is selected; its notice is retained in the header and `vendor/stb/LICENSE`.
+A reviewed one-line adaptation skips zero-byte IDAT reads before pointer arithmetic;
+this preserves legal empty IDAT chunks and fixes a UBSan finding from the image
+fuzzer. The original upstream SHA256 and adapted bytes are recorded in the pin.
+Only the optional serving image adapter compiles PNG/JPEG, without stdio, HDR,
+linear output, SIMD or other formats. All allocation uses its bounded injected
+arena. The dependency checker verifies exact bytes. Core/provider have no codec
+dependency.
+
+The codec translation unit uses `-fwrapv` on GCC/Clang to define the wrapping
+32-bit arithmetic used by JPEG fixed-point IDCT on extreme compressed coefficients.
+The flag is local to the serving codec, its fuzz driver and mutation-test object;
+it never changes core, decoder, encoder or CUDA arithmetic. ASan/UBSan remain enabled
+for codec qualification, including malformed JPEG and allocation-failure inputs.

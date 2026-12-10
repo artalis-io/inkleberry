@@ -161,6 +161,14 @@ int main(int argc, char **argv) {
                       IFN_OK);
             IFN_CHECK(ifn_vision_patch_prepare(owner, file) == IFN_OK);
             IFN_CHECK(ifn_vision_encoder_prepare(owner, file, 64) == IFN_OK);
+            if (profile == IFN_VISION_FP32) {
+                size_t host = 0, device = 0, actual = 0;
+                IFN_CHECK(ifn_vision_plan_encoder(1, &host, &device) == IFN_OK);
+                for (unsigned slot = 0; slot < 8; ++slot)
+                    if (m.allocated[slot])
+                        actual += m.sizes[slot];
+                IFN_CHECK(device == actual && host > owner->encoder_feature_capacity);
+            }
             float pixels[4800] = {0};
             unsigned char features[2304 * 4];
             size_t feature_bytes = 2304 * element_bytes;

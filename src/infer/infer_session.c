@@ -133,6 +133,8 @@ ifn_status ifn_infer_session_info(ifn_infer_session *s, ifn_infer_session_info_v
     v.context_tokens = s->config.context_tokens;
     v.enabled_features =
         s->state == IFN_HANDLE_READY ? IFN_INFER_FEATURES & ~IFN_INFER_CAP_PREFIX_CACHE : 0;
+    if (!s->model->vision || s->config.use_graphs || ifn_infer_batch_profile_kind(s))
+        v.enabled_features &= ~IFN_INFER_CAP_IMAGE_INPUT;
     if (!s->model->weights_config.with_mtp)
         v.enabled_features &= ~IFN_INFER_CAP_SPECULATION;
     if (s->cache_scope_bytes)

@@ -7,6 +7,7 @@
 #include <ifn_infer_inkling.h>
 #include <ifn_core.h>
 #include <serving/ifn_tools_inkling.h>
+#include <ifn_infer_vision.h>
 #include <dlfcn.h>
 #include <ifn_version.h>
 #include "serve_options.h"
@@ -148,7 +149,30 @@ static void *ifn_serve_worker(void *context) {
     verification.version = 1;
     verification.payload = &manifest;
     verification.payload_bytes = sizeof manifest;
-    mc.extensions = (ifn_infer_array){&verification, 1, sizeof verification, 0};
+    ifn_infer_vision_model_v1 vision;
+    IFN_INFER_INIT(vision);
+    ifn_infer_extension_v1 model_extensions[2];
+    model_extensions[0] = verification;
+    mc.extensions = (ifn_infer_array){model_extensions, 1, sizeof model_extensions[0], 0};
+    if (h->options->vision && !status) {
+        const void *table = NULL;
+        status = a->query_extension
+                     ? a->query_extension(IFN_INFER_EXT_VISION_API, 1, &table, &error)
+                     : IFN_UNSUPPORTED;
+        const ifn_infer_vision_api_v1 *v = table;
+        if (!status && (!v || v->struct_size < sizeof *v || v->version != 1 || !v->defaults))
+            status = IFN_UNSUPPORTED;
+        if (!status)
+            status = v->defaults(&vision, &error);
+        IFN_INFER_INIT(model_extensions[1]);
+        model_extensions[1].id = IFN_INFER_EXT_VISION_MODEL;
+        model_extensions[1].version = 1;
+        model_extensions[1].payload = &vision;
+        model_extensions[1].payload_bytes = sizeof vision;
+        mc.extensions.count = 2;
+        mc.required_features |= IFN_INFER_CAP_IMAGE_INPUT;
+        sc.execution_profile = ifn_serve_bytes("fp8-eager");
+    }
     if (strcmp(h->profile, "ar")) {
         mc.weight_profile = ifn_serve_bytes("nvfp4-mtp");
         IFN_INFER_INIT(h->tuning);
@@ -412,7 +436,10 @@ int main(int argc, char **argv) {
         options.throughput ? (uint64_t)options.cohort_wait_ms * 1000000 : 0;
     config.serving.ring_slots = 64;
     config.serving.event_bytes = 4096;
-    config.serving.max_envelope_bytes = (options.tools ? 4u : 2u) * 1024 * 1024;
+    config.serving.max_envelope_bytes = (options.vision  ? 256u
+                                         : options.tools ? 4u
+                                                         : 2u) *
+                                        1024 * 1024;
     config.serving.queue_wait_ns = (uint64_t)options.queue_ms * 1000000;
     config.serving.allocator = (ifn_infer_allocator){NULL, ifn_serve_allocate, ifn_serve_release};
     config.serving.now_ns = ifn_serve_now;
@@ -422,7 +449,7 @@ int main(int argc, char **argv) {
     config.transport.bind_address = options.bind_address;
     config.transport.port = (uint16_t)options.port;
     config.transport.connections = options.connections;
-    config.transport.body_bytes = 1024 * 1024;
+    config.transport.body_bytes = (options.vision ? 5u : 1u) * 1024 * 1024;
     config.transport.output_bytes = 256 * 1024;
     config.transport.read_timeout_ms = 10000;
     config.transport.request_timeout_ms = options.deadline_ms;
@@ -438,9 +465,13 @@ int main(int argc, char **argv) {
         config.model_id = "unverified";
     config.observe = ifn_serve_log_observe;
     config.observation_context = log;
-    if (options.tools) {
+    if (options.tools || options.vision) {
         config.tools = ifn_inkling_tools_api();
         config.tools_codec = ifn_serve_tokenizer_codec(host.tokenizer, 1);
+    }
+    if (options.vision) {
+        config.images = ifn_inkling_images_api();
+        config.image_tokens = 512;
     }
     config.count_tokens = ifn_serve_tokenizer_count;
     config.tokenizer_context = host.tokenizer;

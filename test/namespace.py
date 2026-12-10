@@ -6,12 +6,12 @@ import subprocess
 import os
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from amalgamate import TOKEN
+from amalgamate import TOKEN, sources
 from native_namespace import kernel_names
 
 root = Path(__file__).resolve().parents[1]
 headers = sorted((root / 'include').glob('*.h'))
-assert len(headers) == 10
+assert headers == sorted(root / p for p in sources(root)['PUBLIC_HEADERS'])
 for header in headers + [root / 'dist/ifn.h']:
     assert header.name.startswith('ifn')
     text = header.read_text()
@@ -69,6 +69,8 @@ for directory in ['src', 'cuda', 'include', 'cli', 'examples', 'test', 'fuzz']:
             if path == root/'test/formal_cancel.c' and name == 'atomic_compare_exchange_weak_explicit':
                 assert binding.strip() == 'ifn_test_cas', (path, name, binding)
                 continue
+            if path == root/'src/serving/media/image.c' and (name.startswith('STBI_') or name in ('STB_IMAGE_STATIC', 'STB_IMAGE_IMPLEMENTATION', 'STBIDEF')):
+                continue  # private, pinned codec configuration; no SDK symbols
             assert name.startswith(('IFN_', '_')), (path, name)
         for name in re.findall(r'^(?:struct|class|namespace)\s+(\w+)', code, re.M):
             assert name.startswith('ifn_'), (path, name)

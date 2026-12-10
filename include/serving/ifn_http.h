@@ -4,6 +4,7 @@
 #include <serving/ifn_serving.h>
 #include <serving/ifn_transport.h>
 #include <serving/ifn_tools.h>
+#include <serving/ifn_tools_images.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -99,8 +100,10 @@ typedef struct {
     ifn_status (*count_tokens)(void *, const ifn_infer_input_v1 *,
                                const ifn_infer_request_config_v1 *, uint64_t *);
     void *tokenizer_context;
-    ifn_tool_codec count_codec; /* separate loop-owned tool-encoding scratch */
-    uint64_t context_tokens;    /* actual prepared worker capacity, not model marketing */
+    ifn_tool_codec count_codec;       /* separate loop-owned tool-encoding scratch */
+    const ifn_tool_image_api *images; /* optional; base must equal tools */
+    uint64_t image_tokens;            /* explicit 1..512 cell admission bound */
+    uint64_t context_tokens;          /* actual prepared worker capacity, not model marketing */
 
 } ifn_http_config;
 

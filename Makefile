@@ -215,7 +215,7 @@ clean:
 gpu: generated-check $(GPU_STATIC)
 $(BUILD_DIR)/checked-weights.cuda.o: src/cuda/checked_weights.cu src/cuda/capability.h src/engine/checked_cuda.h cuda/cuda_abi.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) -c $< -o $@
-$(GPU_STATIC): $(BUILD_DIR)/engine_vision_session.o $(BUILD_DIR)/engine_vision_encoder.o $(BUILD_DIR)/engine_vision_block.o $(BUILD_DIR)/vision-fp32.cuda.o $(BUILD_DIR)/vision-block.cuda.o $(BUILD_DIR)/engine_vision_patch.o $(BUILD_DIR)/engine_vision_cuda.o $(BUILD_DIR)/vision-patch.cuda.o $(BUILD_DIR)/engine_batch.o $(BUILD_DIR)/engine_batch_forward.o $(BUILD_DIR)/checked-prefill.cuda.o $(BUILD_DIR)/engine_bind.o $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_forward.o $(BUILD_DIR)/engine_spec.o $(BUILD_DIR)/engine_adaptive.o $(BUILD_DIR)/engine_prefix.o $(BUILD_DIR)/engine_prefill.o $(BUILD_DIR)/engine_runtime.o $(BUILD_DIR)/gpu_cuda.o $(BUILD_DIR)/checked-weights.cuda.o $(filter-out $(BUILD_DIR)/kernels_prefill.cuda.o,$(CUDA_OBJECTS))
+$(GPU_STATIC): $(BUILD_DIR)/engine_vision_provider.o $(BUILD_DIR)/engine_vision_session.o $(BUILD_DIR)/engine_vision_encoder.o $(BUILD_DIR)/engine_vision_block.o $(BUILD_DIR)/vision-fp32.cuda.o $(BUILD_DIR)/vision-block.cuda.o $(BUILD_DIR)/engine_vision_patch.o $(BUILD_DIR)/engine_vision_cuda.o $(BUILD_DIR)/vision-patch.cuda.o $(BUILD_DIR)/engine_batch.o $(BUILD_DIR)/engine_batch_forward.o $(BUILD_DIR)/checked-prefill.cuda.o $(BUILD_DIR)/engine_bind.o $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_forward.o $(BUILD_DIR)/engine_spec.o $(BUILD_DIR)/engine_adaptive.o $(BUILD_DIR)/engine_prefix.o $(BUILD_DIR)/engine_prefill.o $(BUILD_DIR)/engine_runtime.o $(BUILD_DIR)/gpu_cuda.o $(BUILD_DIR)/checked-weights.cuda.o $(filter-out $(BUILD_DIR)/kernels_prefill.cuda.o,$(CUDA_OBJECTS))
 	rm -f $@
 	$(call ifn_archive,$@,$^)
 $(BUILD_DIR)/gpu-weight-compare.o: test/gpu_weights_compare.c include/ifn_gpu.h $(BUILD_DIR)/config
@@ -725,6 +725,8 @@ $(BUILD_DIR)/serving-http.o: $(SERVING_HTTP) $(SERVING_HTTP_HEADERS) $(SERVING_H
 	$(call ifn_compile,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude -Ivendor/yyjson,$<,$@)
 $(BUILD_DIR)/serving-yyjson.o: vendor/yyjson/yyjson.c vendor/yyjson/yyjson.h $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CFLAGS) -std=c11 -Ivendor/yyjson,$<,$@)
+$(BUILD_DIR)/serving-media.o: $(SERVING_MEDIA) src/serving/media/image.h vendor/stb/stb_image.h src/model/vision_input.h $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CFLAGS) $(WARNFLAGS) -fwrapv -Iinclude -Isrc/model -Ivendor/stb,$<,$@)
 $(BUILD_DIR)/serving-tools.o: $(SERVING_TOOLS) $(SERVING_TOOLS_HEADERS) vendor/yyjson/yyjson.h $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude -Ivendor/yyjson,$<,$@)
 $(BUILD_DIR)/libinkleberry-serving-http.a: $(BUILD_DIR)/serving-http.o $(BUILD_DIR)/serving-yyjson.o
@@ -744,6 +746,7 @@ serving-http-check: $(BUILD_DIR)/serving-http-host$(EXE) $(BUILD_DIR)/serve-toke
 	$(PYTHON) test/http_client.py
 	$(PYTHON) test/serve_tokenizer.py $(BUILD_DIR)/serve-tokenizer$(EXE) $(BUILD_DIR)/chat-fixture.json
 	$(PYTHON) test/serving_http.py $(BUILD_DIR)/serving-http-host$(EXE)
+	$(PYTHON) test/serving_images.py $(BUILD_DIR)/serving-http-host$(EXE)
 	$(PYTHON) test/http_qualification.py $(BUILD_DIR)/serving-http-host$(EXE)
 	$(BUILD_DIR)/serving-http-fake$(EXE)
 	$(BUILD_DIR)/serving-http-oom$(EXE)
@@ -774,6 +777,7 @@ serving-http-install-check: PREFIX = /usr/local
 serving-http-install-check: install-serving-http install-serving-tools
 	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include,test/serving_http_host.c apps/serve/serve_log.c $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-serving-http.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-transport-keel.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-serving-keel-dependency.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-serving.a $(BUILD_DIR)/stage/usr/local/lib/libinkleberry-tools.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$(BUILD_DIR)/serving-http-installed$(EXE))
 	$(PYTHON) test/serving_http.py $(BUILD_DIR)/serving-http-installed$(EXE)
+	$(PYTHON) test/serving_images.py $(BUILD_DIR)/serving-http-installed$(EXE)
 	$(CXX) $(CXX_WARNFLAGS) -I$(BUILD_DIR)/stage/usr/local/include -x c++ -fsyntax-only $(BUILD_DIR)/stage/usr/local/include/serving/ifn_http.h $(BUILD_DIR)/stage/usr/local/include/serving/ifn_transport_keel.h
 install-check: serving-http-install-check
 uninstall-serving-http:
@@ -815,7 +819,7 @@ check: service-package-check
 endif
 
 ifneq ($(IFN_WINDOWS),1)
-$(BUILD_DIR)/libinkleberry-tools.a: $(BUILD_DIR)/serving-tools.o
+$(BUILD_DIR)/libinkleberry-tools.a: $(BUILD_DIR)/serving-tools.o $(BUILD_DIR)/serving-media.o $(BUILD_DIR)/vision_input.o $(BUILD_DIR)/foundation.o
 	$(AR) rcs $@ $^
 endif
 

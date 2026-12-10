@@ -1,0 +1,92 @@
+{
+  "source_revision": "db9824809a6f9905e88efbcae6cdb649cc0fb7c2",
+  "package_sha256": "7053d43932167b7848fa07d7353750883b04a64e65df6f560d47f7c7693b120e",
+  "server_sha256": "85cdbc0ec240162b5761826a91cdbf03174d6b78c5bd8f31b31c8d030e15f02f",
+  "package": "/data/scratch/ifn-vision-http-20261210/packages-04/inkleberry-runtime-0.3.0-linux-x86_64-cuda-sm120a-serving-db9824809a6f.tar.gz",
+  "launch": {
+    "INKLEBERRY_SERVE_MODEL": "/data/models/safetensors/inkling-2-mini-c9d028302cd0",
+    "INKLEBERRY_SERVE_VISION": "1",
+    "INKLEBERRY_SERVE_PROFILE": "ar",
+    "INKLEBERRY_SERVE_POLICY": "latency",
+    "INKLEBERRY_SERVE_PORT": "18089",
+    "INKLEBERRY_SERVE_CONTEXT_TOKENS": "8192",
+    "INKLEBERRY_SERVE_QUEUE_MS": "120000",
+    "INKLEBERRY_SERVE_DEADLINE_MS": "120000"
+  },
+  "steps": [
+    {
+      "repetition": 1,
+      "client_exit": 0,
+      "elapsed_seconds": 5.422119617462158,
+      "host_memory": [
+        "VmHWM:\t20743188 kB",
+        "VmRSS:\t 2042716 kB"
+      ],
+      "gpu_snapshot": "17804, 99, 187.72, 40.13"
+    },
+    {
+      "repetition": 2,
+      "client_exit": 0,
+      "elapsed_seconds": 5.3726747035980225,
+      "host_memory": [
+        "VmHWM:\t20752176 kB",
+        "VmRSS:\t 2019692 kB"
+      ],
+      "gpu_snapshot": "17804, 99, 191.03, 42.43"
+    }
+  ],
+  "server_exits": [
+    0,
+    0
+  ],
+  "passed": true,
+  "device": "RTX PRO 6000 Blackwell Max-Q, sm120a",
+  "representative_run": {
+    "format_version": 1,
+    "png_sha256": "dad7bdc37a6ae87510455e81615014bc2742278eb1000b6d4a87d904995016aa",
+    "tasks": [
+      {
+        "name": "name",
+        "content": "Inkleberry Finn",
+        "usage": {
+          "prompt_tokens": 540,
+          "completion_tokens": 81,
+          "total_tokens": 621
+        },
+        "json_seconds": 0.8380738589912653,
+        "sse_seconds": 0.7465304888319224
+      },
+      {
+        "name": "hat",
+        "content": "A straw hat.",
+        "usage": {
+          "prompt_tokens": 540,
+          "completion_tokens": 55,
+          "total_tokens": 595
+        },
+        "json_seconds": 0.6331469828728586,
+        "sse_seconds": 0.6346469069831073
+      },
+      {
+        "name": "water",
+        "content": "On water.",
+        "usage": {
+          "prompt_tokens": 541,
+          "completion_tokens": 68,
+          "total_tokens": 609
+        },
+        "json_seconds": 0.6908203221391886,
+        "sse_seconds": 0.6899292590096593
+      }
+    ],
+    "checks": {
+      "count_usage": true,
+      "json_sse_equivalent": true,
+      "authentication": true,
+      "text_recovery": true,
+      "disconnect_recovery": true
+    }
+  },
+  "codec_fuzz_iterations": 100000,
+  "native_http_scope": "Two fresh packaged server starts with PNG. JPEG is covered by CPU socket tests and codec fuzzing."
+}
