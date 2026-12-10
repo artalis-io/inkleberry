@@ -206,7 +206,10 @@ static ifn_transport_status ifn_shutdown_run(ifn_transport *n) {
         ifn_flow_close(0, 0);
     for (unsigned i = 0; i < 4 && !n->stopped; i++)
         ifn_flow_tick();
-    assert(n->stopped && !n->server->failed && n->finished == 2);
+    /* A failed close leaves the core unhealthy for good: the loop reports
+     * failure so the process is replaced, even after the retry. */
+    assert(n->stopped && n->server->failed == (x->failures != 0) && n->finished == 2);
+    assert(ifn_http_unusable(n->server) == (x->failures != 0));
     return IFN_TRANSPORT_OK;
 }
 
@@ -241,7 +244,8 @@ static void ifn_shutdown_scenario(unsigned pause, unsigned failures, bool timeou
     assert(!pthread_mutex_unlock(&x.gate));
     ifn_transport *n = ifn_flow_network;
     ifn_http_server *s = n->server;
-    assert(ifn_http_run(s) == (timeout ? IFN_SERVING_PROVIDER_ERROR : IFN_SERVING_OK));
+    ifn_serving_status want = timeout || failures ? IFN_SERVING_PROVIDER_ERROR : IFN_SERVING_OK;
+    assert(ifn_http_run(s) == want);
     if (timeout) {
         ifn_shutdown_busy(&x); /* loop exit is not worker cleanup */
         ifn_shutdown_busy(&x);
@@ -327,6 +331,58 @@ static void ifn_shutdown_export(void) {
         assert(ifn_serving_worker_unbind(t.server) == IFN_SERVING_OK);
         ifn_serving_test_end(&t);
     }
+    /* The coordinator's drain, from one admitted, not yet dispatched job. Bits:
+     * 1 first stop, 2 second stop, 4 drain limit reached, 8 unusable session.
+     * Outputs: admission closed, the job dispatched, the job cancelled by the
+     * drain (shutdown or provider reason; a deadline is not the drain's). */
+    static const char *const drain_keys[] = {"drain_close", "drain_dispatch", "drain_cancel"};
+    unsigned drain[16][3];
+    for (unsigned state = 0; state < 16; state++) {
+        ifn_serving_test t;
+        ifn_flow_start(&t);
+        ifn_transport *n = ifn_flow_network;
+        ifn_http_server *s = n->server;
+        n->export_mode = true;
+        atomic_store(&t.server->worker_busy, true); /* admit without dispatching */
+        ifn_flow_request(0);
+        atomic_store(&t.server->worker_busy, false);
+        ifn_http_job *job = ifn_http_lookup(s, ifn_flow_id(0));
+        assert(job && n->dispatches == 0);
+        if (state & 1)
+            ifn_http_stop(s);
+        if (state & 2)
+            ifn_http_stop(s);
+        if (state & 8)
+            atomic_store(&t.server->healthy, false);
+        ifn_flow_tick();
+        if (state & 4) {
+            atomic_fetch_add(&t.now, s->config.shutdown_ns);
+            ifn_flow_tick();
+        }
+        unsigned reason = atomic_load(&t.server->jobs[job->job.slot].reason);
+        drain[state][0] = s->closing;
+        drain[state][1] = n->dispatches != 0;
+        bool drained = reason == IFN_SERVING_REASON_SHUTDOWN;
+        drained |= reason == IFN_SERVING_REASON_PROVIDER;
+        drain[state][2] = drained;
+        /* Finish the job on this thread, then retire and tear down. */
+        if (atomic_load(&t.server->active))
+            (void)ifn_serving_worker_step(t.server);
+        for (unsigned i = 0; i < 4; i++)
+            ifn_flow_tick();
+        if (n->clients[0].live)
+            ifn_flow_close(0, 1);
+        for (unsigned i = 0; i < 4 && job->used; i++)
+            ifn_flow_tick();
+        assert(!job->used);
+        ifn_flow_end(&t);
+    }
+    for (unsigned k = 0; k < 3; k++) {
+        printf("],\"%s_domain\":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15],\"%s\":[", drain_keys[k],
+               drain_keys[k]);
+        for (unsigned state = 0; state < 16; state++)
+            printf("%s[%u,%u]", state ? "," : "", state, drain[state][k]);
+    }
     printf("],\"admission_domain\":[0,1,2,3],\"admission\":[");
     for (unsigned state = 0; state < 4; state++) {
         ifn_serving_test t;
@@ -362,6 +418,6 @@ int main(int argc, char **argv) {
     ifn_shutdown_scenario(IFN_TEST_CLOSE, 1, false, true);
     ifn_shutdown_scenario(IFN_TEST_RUN, 0, true, true);
     puts("shutdown: admission freeze, queued cancellation, cleanup retry, deadline retention, "
-         "worker join, BUSY/repeated destroy and callback ownership passed");
+         "unusable exit, worker join, BUSY/repeated destroy and callback ownership passed");
     return 0;
 }

@@ -270,7 +270,12 @@ int main(void) {
         t.server = ifn_http_core(ifn_fake_server);
         assert(ifn_serving_worker_bind(t.server, &ifn_serving_test_api, &t.model, &t.session) ==
                IFN_SERVING_OK);
-        assert(ifn_http_run(ifn_fake_server) == IFN_SERVING_OK);
+        /* The GPU failure leaves the session unusable: once its response is
+         * retired the loop ends with a failure, so the process is replaced. */
+        bool unusable = ifn_fake_mode == IFN_FAKE_STALLED_ERROR_REPLY;
+        assert(ifn_http_run(ifn_fake_server) ==
+               (unusable ? IFN_SERVING_PROVIDER_ERROR : IFN_SERVING_OK));
+        assert(ifn_http_unusable(ifn_fake_server) == unusable);
         assert(ifn_serving_worker_unbind(t.server) == IFN_SERVING_OK);
         assert(ifn_http_destroy(&ifn_fake_server) == IFN_SERVING_OK);
         t.server = NULL;

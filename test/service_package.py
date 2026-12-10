@@ -275,15 +275,60 @@ class Service(unittest.TestCase):
                 c.request('POST','/v1/chat/completions',json.dumps(dict(model='inkling-mini',messages=[dict(role='user',content='fault')])),
                     {'Content-Type':'application/json','Authorization':'Bearer fixture-secret'})
                 response=c.getresponse();self.assertEqual(response.status,503);response.read();c.close()
-                listener.settimeout(.3)
-                # Discard already queued healthy pulses; then unready must stop acknowledgements.
-                while True:
-                    try:listener.recv(1024)
-                    except socket.timeout:break
-                with self.assertRaises(socket.timeout):listener.recv(1024)
+                # An unusable session withdraws the pulse, retires its responses and
+                # exits 1 by itself, so Restart=on-failure replaces the process.
+                server.wait(timeout=5);self.assertEqual(server.returncode,1)
+                errors.seek(0)
+                self.assertIn('Provider session unusable; exiting so the process is restarted',errors.read())
+            finally:
+                if server.poll() is None:server.kill();server.wait(timeout=5)
+                listener.close()
+
+    @unittest.skipUnless(sys.platform=='linux','Packaged systemd composition is Linux-only')
+    def test_sigterm_finishes_admitted_work_and_second_signal_cancels(self):
+        bundle=self.root/'bundle';(bundle/'bin').mkdir(parents=True);(bundle/'lib').mkdir()
+        shutil.copy2(SERVER,bundle/'bin/inkleberry-serve')
+        shutil.copy2(PROVIDER,bundle/'lib/libinkleberry_backend.so.1')
+        with socket.socket() as free:
+            free.bind(('127.0.0.1',0));port=free.getsockname()[1]
+        notify=self.root/'notify';listener=socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM)
+        listener.bind(str(notify));listener.settimeout(3)
+        env=dict(self.env,INKLEBERRY_SERVE_PORT=str(port),NOTIFY_SOCKET=str(notify))
+        def notified(text):
+            while True:
+                message=listener.recv(1024)
+                if text in message:return message
+        def event(response):  # next SSE data line, skipping blank separators
+            while True:
+                line=response.readline()
+                if not line or line.strip():return line
+        with (self.root/'stderr').open('w+') as errors:
+            server=subprocess.Popen([str(bundle/'bin/inkleberry-serve'),'--serve'],env=env,stdout=subprocess.DEVNULL,stderr=errors)
+            try:
+                notified(b'READY=1')
+                c=http.client.HTTPConnection('127.0.0.1',port,timeout=10)
+                c.request('POST','/v1/chat/completions',json.dumps(dict(model='inkling-mini',
+                    messages=[dict(role='user',content='slow')],max_tokens=1024,stream=True)),
+                    {'Content-Type':'application/json','Authorization':'Bearer fixture-secret'})
+                response=c.getresponse();self.assertEqual(response.status,200)
+                self.assertTrue(event(response).startswith(b'data: '))
+                # The first signal closes admission only; the stream keeps going.
                 server.send_signal(signal.SIGTERM)
-                self.assertIn(b'STOPPING=1',listener.recv(1024))
-                server.wait(timeout=5);self.assertEqual(server.returncode,0)
+                self.assertIn(b'Finishing admitted requests',notified(b'STOPPING=1'))
+                h=http.client.HTTPConnection('127.0.0.1',port,timeout=5)
+                h.request('GET','/health/ready');r=h.getresponse()
+                self.assertEqual((r.status,json.loads(r.read())),(503,{'status':'draining'}));h.close()
+                self.assertTrue(event(response).startswith(b'data: '))
+                self.assertIsNone(server.poll())
+                # A second signal cancels it: the stream ends without [DONE].
+                server.send_signal(signal.SIGTERM)
+                notified(b'Cancelling active requests')
+                try:rest=response.read()
+                except http.client.IncompleteRead as error:rest=error.partial
+                except ConnectionResetError:rest=b''
+                self.assertNotIn(b'data: [DONE]',rest)
+                c.close()
+                server.wait(timeout=10);self.assertEqual(server.returncode,0)
             finally:
                 if server.poll() is None:server.kill();server.wait(timeout=5)
                 listener.close()

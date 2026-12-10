@@ -79,7 +79,12 @@ After poison, queued jobs fail closed when the loop ticks/polls. A caller may un
 only after active work ends; recovery must reinitialize/verify the pinned native
 handles explicitly. Rebinding is not evidence that a broken GPU context recovered.
 
-`shutdown` stops admission and cancels queued/active work. Continue loop pumping,
+`shutdown` stops admission and cancels queued/active work. The HTTP coordinator
+calls it only when its drain cancels (the drain limit or a second stop); until
+then a stop closes admission at the HTTP layer and admitted work keeps
+dispatching. An unusable session is not shut down: the core fails what it holds
+with reason `provider`, and `ifn_serving_failed` (bound and not healthy) lets the
+coordinator end its loop for a process restart. Continue loop pumping,
 worker cleanup and notification retirement, then join/unbind the worker, retire all
 jobs, acknowledge hints and destroy. Never force-free a live request/session or
 cancel a native thread. A process supervisor owns the finite cleanup grace; the

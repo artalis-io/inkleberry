@@ -25,7 +25,7 @@
 typedef struct {
     pthread_mutex_t gate;
     pthread_cond_t changed;
-    bool booted, published, bound, work, stop;
+    bool booted, published, bound, work, stop, finished;
     ifn_status status;
     const ifn_infer_api_v1 *api;
     const char *directory, *profile, *key;
@@ -81,10 +81,10 @@ static void ifn_serve_listening(void *context, uint16_t port) {
     fflush(stdout);
 }
 
-static void ifn_serve_pulse(void *context, int ready) {
+static void ifn_serve_pulse(void *context, int live) {
     ifn_serve_host *h = context;
     ifn_serve_options *o = h->options;
-    if (!h->service || !ready || !o->watchdog_ns)
+    if (!h->service || !live || !o->watchdog_ns)
         return;
     uint64_t now = ifn_serve_now(NULL);
     if (now - o->notified_at >= o->watchdog_ns) {
@@ -244,9 +244,17 @@ static void *ifn_serve_signals(void *context) {
     sigaddset(&set, SIGTERM);
     sigaddset(&set, SIGINT);
     int signal_number;
-    if (!sigwait(&set, &signal_number)) {
+    /* The first signal closes admission and lets admitted requests finish;
+     * a second cancels them. main wakes this thread once the loop has ended. */
+    for (unsigned received = 0; received < 2 && !sigwait(&set, &signal_number); received++) {
+        pthread_mutex_lock(&h->gate);
+        bool finished = h->finished;
+        pthread_mutex_unlock(&h->gate);
+        if (finished)
+            break;
         if (h->service)
-            (void)ifn_serve_notify("STOPPING=1\nSTATUS=Retiring active requests");
+            (void)ifn_serve_notify(received ? "STATUS=Cancelling active requests"
+                                            : "STOPPING=1\nSTATUS=Finishing admitted requests");
         ifn_http_stop(h->http);
     }
     return NULL;
@@ -470,11 +478,16 @@ int main(int argc, char **argv) {
     }
     status = ifn_http_run(host.http);
     if (status != IFN_SERVING_OK) {
-        fputs("Serving stopped with incomplete/failed lifecycle; process restart required\n",
+        fputs(ifn_http_unusable(host.http)
+                  ? "Provider session unusable; exiting so the process is restarted\n"
+                  : "Serving stopped with incomplete/failed lifecycle; process restart required\n",
               stderr);
         (void)ifn_serve_log_stop(&log);
         return 1;
     }
+    pthread_mutex_lock(&host.gate);
+    host.finished = true;
+    pthread_mutex_unlock(&host.gate);
     pthread_kill(signal_thread, SIGTERM);
     pthread_join(signal_thread, NULL);
     pthread_mutex_lock(&host.gate);

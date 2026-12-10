@@ -43,7 +43,7 @@ usage for the exact policy, context and workload, with headroom.
 | `QUEUE_MS` | 30000 | 1..600000, <= total deadline; waiting does not refresh the request budget. |
 | `DEADLINE_MS` | 120000 | 1..3600000, total request budget including queue/prefill. Cancellation is cooperative. |
 | `STALL_MS` | 5000 | 1..600000; pending output without progress, not prefill without output. |
-| `SHUTDOWN_MS` | 30000 | 1..60000; native graceful-drain budget, separate from supervisor escalation. |
+| `SHUTDOWN_MS` | 30000 | 1..60000; after SIGTERM, how long admitted requests may run before the rest is cancelled (cancelled work then gets up to 5 s more); separate from supervisor escalation. |
 | `COHORT_WAIT_MS` | 2 | 1..100; throughput only, also subject to event-loop tick granularity. |
 
 The CLI also sets fixed bounds: 1 MiB request body, 1 MiB assembled answer,
@@ -154,7 +154,11 @@ systemctl --user start "inkleberry@$instance.service"
 "$OLD_RELEASE/share/inkleberry/activate.sh" "$instance" "$OLD_RELEASE" "$OLD_EXPECTED_SUMS"
 ```
 
-SIGTERM freezes admission and cancels/drains owned work. A clean stop stays stopped.
+SIGTERM freezes admission and lets admitted running and queued requests finish
+within `SHUTDOWN_MS`; what remains is then cancelled, and a second SIGTERM
+cancels at once. Size `SHUTDOWN_MS` for the queue you allow, or stop routing to
+the instance first. An unusable provider session makes the server exit 1 after
+answering its remaining requests. A clean stop stays stopped.
 The supplied unit restarts failures after 5 s with three starts per 10 minutes,
 uses a 30 s watchdog and a 75 s stop timeout with control-group termination.
 Configuration errors exit 2 and are not restarted. Watchdog/stop escalation is

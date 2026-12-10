@@ -146,6 +146,8 @@ ifn_serving_status ifn_serving_create(const ifn_serving_config *, ifn_serving **
  * Failure keeps the object alive. Caller retires external watcher callbacks. */
 ifn_serving_status ifn_serving_destroy(ifn_serving **);
 int ifn_serving_ready(const ifn_serving *);
+/* Nonzero once a bound worker's session is unusable; there is no recovery. */
+int ifn_serving_failed(const ifn_serving *);
 ifn_serving_status ifn_serving_submit(ifn_serving *, const ifn_serving_envelope *,
                                       ifn_serving_id *);
 ifn_serving_status ifn_serving_dispatch(ifn_serving *, ifn_serving_id *);
