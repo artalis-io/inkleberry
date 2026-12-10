@@ -24,6 +24,12 @@ void ifn_ar_check(ifn_session *s, int code, const char *operation) {
         s->status = IFN_GPU_ERROR;
 }
 
+static void *ifn_encoder_test_no_memory(void *context, size_t bytes) {
+    (void)context;
+    (void)bytes;
+    return NULL;
+}
+
 static bool ifn_encoder_test_always_cancel(void *context) {
     (void)context;
     return true;
@@ -224,6 +230,10 @@ int main(int argc, char **argv) {
                     IFN_CHECK(ifn_vision_session_begin(&session, &request) == IFN_CANCELLED &&
                               !session.vision);
                     session.request_control = NULL;
+                    session.allocator.allocate = ifn_encoder_test_no_memory;
+                    IFN_CHECK(ifn_vision_session_begin(&session, &request) == IFN_OUT_OF_MEMORY &&
+                              !session.vision && !owner->poisoned);
+                    session.allocator = owner->allocator;
                     IFN_CHECK(ifn_vision_session_begin(&session, &request) == IFN_OK &&
                               session.vision);
                     float block[2 * 2304];
@@ -239,6 +249,21 @@ int main(int argc, char **argv) {
                     ifn_vision_session_retire(&session);
                     IFN_CHECK(session.vision && session.poisoned &&
                               session.status == IFN_GPU_ERROR);
+                    m.fail_op = -1;
+                    m.persistent = false;
+                    ifn_vision_session_retire(&session);
+                    IFN_CHECK(!session.vision);
+                    session.status = IFN_OK;
+                    session.poisoned = false;
+                    IFN_CHECK(ifn_vision_session_begin(&session, &request) == IFN_OK);
+                    m.fail_op = IFN_MOCK_GPU_LOCAL_COPY;
+                    m.fail_nth = m.calls[IFN_MOCK_GPU_LOCAL_COPY] + 1;
+                    ifn_vision_session_apply(&session, 0, 2, block);
+                    IFN_CHECK(session.status == IFN_GPU_ERROR && session.vision);
+                    m.fail_op = SYNC;
+                    m.persistent = true;
+                    ifn_vision_session_retire(&session);
+                    IFN_CHECK(session.vision && session.poisoned);
                     m.fail_op = -1;
                     m.persistent = false;
                     ifn_vision_session_retire(&session);
