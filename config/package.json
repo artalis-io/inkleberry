@@ -1742,7 +1742,14 @@
     "test/vision_native_handoff_qualification.py",
     "docs/vision-native-handoff.md",
     "docs/validation/vision-native-handoff-2026-12-10.md",
-    "docs/validation/vision-native-handoff-2026-12-10.json"
+    "docs/validation/vision-native-handoff-2026-12-10.json",
+    "include/ifn_infer_vision.h",
+    "src/infer/infer_vision.c",
+    "src/engine/engine_vision_provider.c",
+    "test/infer_vision.c",
+    "test/infer_vision_consumer.c",
+    "test/infer_vision_native.c",
+    "docs/provider-vision.md"
   ],
   "public_headers": [
     "include/ifn.h",

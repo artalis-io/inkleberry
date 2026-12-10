@@ -1,14 +1,15 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "infer_internal.h"
+#include "vision_model.h"
 #include <stdio.h>
 
 static ifn_status ifn_infer_model_local_extensions(ifn_infer_array array,
                                                    ifn_infer_logger_v1 *logger,
                                                    ifn_infer_artifact_manifest_v1 *manifest,
-                                                   bool *verify) {
+                                                   bool *verify, size_t *vision_tokens) {
     if (!array.count)
         return ifn_infer_no_extensions(array);
-    if (array.count > 2 || !array.data || array.reserved ||
+    if (array.count > 3 || !array.data || array.reserved ||
         array.stride < sizeof(ifn_infer_extension_v1) || array.stride > IFN_INFER_RECORD_MAX_BYTES)
         return IFN_INVALID_ARGUMENT;
     bool logged = false;
@@ -23,7 +24,8 @@ static ifn_status ifn_infer_model_local_extensions(ifn_infer_array array,
             return rc;
         size_t known = ext.id == IFN_INFER_EXT_LOGGER              ? sizeof *logger
                        : ext.id == IFN_INFER_EXT_ARTIFACT_MANIFEST ? sizeof *manifest
-                                                                   : 0;
+                       : ext.id == IFN_INFER_EXT_VISION_MODEL ? sizeof(ifn_infer_vision_model_v1)
+                                                              : 0;
         if (!known)
             return IFN_UNSUPPORTED;
         if (ext.version != 1 || !ext.payload || ext.payload_bytes < known ||
@@ -43,6 +45,14 @@ static ifn_status ifn_infer_model_local_extensions(ifn_infer_array array,
             if (!logger->callback)
                 return IFN_INVALID_ARGUMENT;
             logged = true;
+        } else if (ext.id == IFN_INFER_EXT_VISION_MODEL) {
+            if (*vision_tokens)
+                return IFN_INVALID_ARGUMENT;
+            ifn_infer_vision_model_v1 v;
+            memcpy(&v, ext.payload, sizeof v);
+            rc = ifn_infer_vision_options(&v, vision_tokens);
+            if (rc)
+                return rc;
         } else {
             if (*verify)
                 return IFN_INVALID_ARGUMENT;
@@ -57,6 +67,8 @@ static uint64_t ifn_infer_model_local_features(const ifn_infer_model *m) {
     uint64_t features = m->weights_config.with_mtp
                             ? IFN_INFER_FEATURES
                             : IFN_INFER_FEATURES & ~IFN_INFER_CAP_SPECULATION;
+    if (!m->vision_tokens)
+        features &= ~IFN_INFER_CAP_IMAGE_INPUT;
     return m->verify_artifacts ? features : features & ~IFN_INFER_CAP_ARTIFACT_VERIFY;
 }
 
@@ -90,8 +102,11 @@ ifn_status ifn_infer_model_create(const ifn_infer_model_config_v1 *c, ifn_infer_
     ifn_infer_logger_v1 logger = {0};
     ifn_infer_artifact_manifest_v1 manifest = {0};
     bool verify = false;
-    rc = ifn_infer_model_local_extensions(c->extensions, &logger, &manifest, &verify);
-    if (rc || (c->required_features & ~IFN_INFER_FEATURES))
+    size_t vision_tokens = 0;
+    rc = ifn_infer_model_local_extensions(c->extensions, &logger, &manifest, &verify,
+                                          &vision_tokens);
+    if (rc || (c->required_features & ~IFN_INFER_FEATURES) ||
+        ((c->required_features & IFN_INFER_CAP_IMAGE_INPUT) && !vision_tokens))
         return ifn_infer_error(e, rc ? rc : IFN_UNSUPPORTED, IFN_STAGE_VALIDATE,
                                "unsupported model features");
     ifn_options a = IFN_OPTIONS_INIT;
@@ -160,6 +175,7 @@ ifn_status ifn_infer_model_create(const ifn_infer_model_config_v1 *c, ifn_infer_
     ifn_infer_budget_init(&m->budget, &a, c->max_owned_host_bytes - sizeof *m, &m->allocator);
     atomic_flag_clear(&m->busy);
     (void)snprintf(m->device_id, sizeof m->device_id, "%u", device);
+    m->vision_tokens = vision_tokens;
     m->verify_artifacts = verify;
     memcpy(m->expected_sha256, hashes, sizeof hashes);
     m->log = logger.callback;
@@ -183,11 +199,18 @@ ifn_status ifn_infer_model_plan(ifn_infer_model *m, const ifn_infer_source_v1 *s
     ifn_weight_plan plan = {0};
     if (!rc)
         rc = ifn_weights_plan(&m->weights_config, &m->allocator, &plan);
+    size_t vision_host = 0, vision_device = 0;
+    if (!rc && m->vision_tokens)
+        rc = ifn_vision_plan_encoder(m->vision_tokens, &vision_host, &vision_device);
+    if (!rc && (plan.arena_bytes > UINT64_MAX - vision_device ||
+                plan.peak_device_bytes > UINT64_MAX - vision_device))
+        rc = IFN_LIMIT;
     if (!rc) {
         ifn_infer_memory_plan_v1 v = {0};
-        v.owned_host_bytes = sizeof *m + atomic_load(&m->budget.live);
-        v.owned_device_bytes = plan.arena_bytes;
-        v.peak_owned_device_bytes = plan.peak_device_bytes;
+        v.owned_host_bytes =
+            sizeof *m + atomic_load(&m->budget.live) + (m->vision ? 0 : vision_host);
+        v.owned_device_bytes = plan.arena_bytes + vision_device;
+        v.peak_owned_device_bytes = plan.peak_device_bytes + vision_device;
         /* Tokenizer/maps and vendor allocations are not known before loading. */
         v.unknown_fields = UINT64_C(3) | IFN_INFER_UNKNOWN_VENDOR;
         rc = ifn_infer_output(out, &v, sizeof v);
@@ -209,7 +232,15 @@ ifn_status ifn_infer_model_load(ifn_infer_model *m, const ifn_infer_source_v1 *s
     ifn_weight_plan plan = {0};
     if (!rc)
         rc = ifn_weights_plan(&m->weights_config, &m->allocator, &plan);
-    if (!rc && plan.peak_device_bytes > m->device_budget)
+    size_t vision_host = 0, vision_device = 0;
+    if (!rc && m->vision_tokens)
+        rc = ifn_vision_plan_encoder(m->vision_tokens, &vision_host, &vision_device);
+    if (!rc && vision_host > m->budget.limit - atomic_load(&m->budget.live))
+        rc = IFN_LIMIT;
+    if (!rc && m->vision_tokens)
+        rc = ifn_infer_vision_verify(s, &m->allocator);
+    if (!rc && (plan.peak_device_bytes > m->device_budget ||
+                vision_device > m->device_budget - plan.peak_device_bytes))
         rc = IFN_LIMIT;
     if (rc) {
         ifn_infer_unlock(&m->busy);
@@ -235,14 +266,23 @@ ifn_status ifn_infer_model_load(ifn_infer_model *m, const ifn_infer_source_v1 *s
             (void)ifn_sha256_update(&identity, "ifn-artifacts-v1", 16);
             for (unsigned i = 0; i < (m->weights_config.with_mtp ? 3u : 2u); i++)
                 (void)ifn_sha256_update(&identity, m->expected_sha256[i], 32);
+            if (m->vision_tokens)
+                ifn_infer_vision_identity(&identity);
             ifn_sha256_final(&identity, digest);
             ifn_sha256_hex(digest, m->artifact_fingerprint);
         }
+    }
+    if (!rc && m->vision_tokens) {
+        ifn_vision_weights binding;
+        rc = ifn_vision_bind_weights(ifn_inkling_main_file(m->checkpoint), &binding);
     }
     if (!rc)
         rc = ifn_gpu_weights_create(&m->weights_config, &m->allocator, &m->weights);
     if (!rc)
         rc = ifn_gpu_weights_load(m->weights, m->checkpoint);
+    if (!rc && m->vision_tokens)
+        rc = ifn_vision_session_encoder_create(m->checkpoint, m->vision_tokens,
+                                               m->weights_config.device, &m->allocator, &m->vision);
     if (!rc) {
         ifn_inkling_checkpoint_close(m->checkpoint);
         m->checkpoint = NULL;
@@ -299,7 +339,9 @@ ifn_status ifn_infer_model_close(ifn_infer_model **ptr, ifn_infer_error_v1 *e) {
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_CLOSE, "model has sessions");
     }
     m->state = IFN_HANDLE_CLOSING;
-    ifn_status rc = ifn_gpu_weights_destroy(&m->weights);
+    ifn_status rc = ifn_vision_session_encoder_destroy(&m->vision);
+    if (!rc)
+        rc = ifn_gpu_weights_destroy(&m->weights);
     if (rc) {
         ifn_infer_unlock(&m->busy);
         return ifn_infer_model_native_error(m, e, rc, IFN_STAGE_CLOSE);

@@ -332,3 +332,7 @@ ifn_status ifn_inkling_sha256(const ifn_inkling_checkpoint *checkpoint, uint32_t
         return ifn_error(IFN_INVALID_ARGUMENT, "missing checkpoint source");
     return ifn_safetensors_sha256(checkpoint->files[source], out);
 }
+
+const ifn_safetensors *ifn_inkling_main_file(const ifn_inkling_checkpoint *c) {
+    return c ? c->files[0] : NULL;
+}

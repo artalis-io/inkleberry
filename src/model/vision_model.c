@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "vision_model.h"
 #include "inkling_geometry.h"
+#include "vision_block_layout.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -137,4 +138,50 @@ ifn_status ifn_vision_plan_workspace(size_t tokens, size_t query_rows, ifn_visio
     }
     *out = p;
     return IFN_OK;
+}
+
+/* Shared schema/role and buffer enums determine the reservation. Host bookkeeping
+ * includes a bounded 64 KiB allowance; vendor workspace remains explicitly unknown. */
+static ifn_status ifn_vision_plan_weight(void *context, const ifn_inkling_spec *s) {
+    size_t *bytes = context, n = 4;
+    for (unsigned i = 0; i < s->rank; ++i)
+        if (s->shape[i] > SIZE_MAX || !ifn_size_mul(n, (size_t)s->shape[i], &n))
+            return IFN_LIMIT;
+    return ifn_size_align(n, 256, &n) && ifn_size_add(*bytes, n, bytes) ? IFN_OK : IFN_LIMIT;
+}
+
+ifn_status ifn_vision_plan_encoder(size_t tokens, size_t *host, size_t *device) {
+    if (!host || !device || !tokens || tokens > 512)
+        return IFN_INVALID_ARGUMENT;
+    size_t weights = 256, arena = 0, positions = tokens * 4 + 1;
+    ifn_status rc = ifn_vision_visit_specs(ifn_vision_plan_weight, &weights);
+    if (rc)
+        return rc;
+    size_t patch[] = {tokens * 4800 * 4, tokens * 4800 * 4, tokens * 4 * 1024 * 4,
+                      positions * 1024 * 4, positions * 1024 * 4};
+    for (size_t i = 0; i < 5; ++i) {
+        size_t n;
+        if (!ifn_size_align(patch[i], 256, &n) || !ifn_size_add(arena, n, &arena))
+            return IFN_LIMIT;
+    }
+    for (unsigned i = 0; i < IFN_VB_BUFFERS; ++i) {
+        size_t n;
+        if (i == IFN_VB_SCORES || i == IFN_VB_PROBABILITIES)
+            n = (positions < 64 ? positions : 64) * positions * 4;
+        else
+            n = positions *
+                ((i == IFN_VB_UP || i == IFN_VB_ACTIVATED || i == IFN_VB_WORK_F32) ? 4096 : 1024) *
+                4;
+        if (!ifn_size_align(n, 256, &n) || !ifn_size_add(arena, n, &arena))
+            return IFN_LIMIT;
+    }
+    size_t features = tokens * 2304 * 4;
+    if (!ifn_size_align(features, 256, &features) || !ifn_size_add(arena, features, &arena) ||
+        !ifn_size_add(arena, weights, device))
+        return IFN_LIMIT;
+    size_t pixels = patch[0] > patch[3] ? patch[0] : patch[3];
+    return ifn_size_add(weights, pixels, host) && ifn_size_add(*host, positions * 4096 * 4, host) &&
+                   ifn_size_add(*host, 65536, host)
+               ? IFN_OK
+               : IFN_LIMIT;
 }

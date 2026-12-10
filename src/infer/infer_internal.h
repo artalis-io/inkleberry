@@ -4,17 +4,20 @@
 #include "ifn_infer.h"
 #include "ifn_infer_inkling.h"
 #include "ifn_infer_batch.h"
+#include "ifn_infer_vision.h"
+#include "engine_vision_session.h"
 #include "engine_batch.h"
 #include "ifn_chat.h"
 #include "engine_control.h"
 #include "internal.h"
+#include "sha256.h"
 #include <stdatomic.h>
 #include <string.h>
 #define IFN_INFER_FEATURES                                                                         \
     (IFN_INFER_CAP_TEXT_CHAT | IFN_INFER_CAP_RAW_TEXT | IFN_INFER_CAP_RAW_TOKEN_IO |               \
      IFN_INFER_CAP_REASONING_OUTPUT | IFN_INFER_CAP_REASONING_HISTORY |                            \
      IFN_INFER_CAP_PREFIX_CACHE | IFN_INFER_CAP_SPECULATION | IFN_INFER_CAP_MEMORY_PLAN |          \
-     IFN_INFER_CAP_ARTIFACT_VERIFY | IFN_INFER_CAP_PREFILL_PROGRESS)
+     IFN_INFER_CAP_ARTIFACT_VERIFY | IFN_INFER_CAP_PREFILL_PROGRESS | IFN_INFER_CAP_IMAGE_INPUT)
 #define IFN_INFER_CANCEL 1u
 #define IFN_INFER_SEALED 2u
 #define IFN_INFER_MAX_INPUT (32u * 1024u * 1024u)
@@ -43,6 +46,8 @@ struct ifn_infer_model {
     ifn_tokenizer *tokenizer;
     ifn_inkling_checkpoint *checkpoint;
     uint64_t required, device_budget;
+    size_t vision_tokens;
+    struct ifn_vision_patch_owner *vision;
 };
 
 struct ifn_infer_session {
@@ -71,6 +76,9 @@ struct ifn_infer_request {
     int32_t *tokens;
     size_t token_count;
     ifn_decode_options decode;
+    bool has_image;
+    ifn_vision_request vision;
+    float *vision_pixels;
     ifn_infer_request_config_v1 config;
     unsigned char scope[64];
     size_t scope_bytes;
@@ -120,6 +128,8 @@ ifn_status ifn_infer_session_info(ifn_infer_session *, ifn_infer_session_info_v1
                                   ifn_infer_error_v1 *);
 ifn_status ifn_infer_session_clear(ifn_infer_session *, ifn_infer_error_v1 *);
 ifn_status ifn_infer_session_close(ifn_infer_session **, ifn_infer_error_v1 *);
+ifn_status ifn_infer_request_options(ifn_infer_request *, const ifn_infer_request_config_v1 *,
+                                     ifn_chat_options *);
 ifn_status ifn_infer_request_create(ifn_infer_session *, const ifn_infer_input_v1 *,
                                     const ifn_infer_request_config_v1 *, ifn_infer_request **,
                                     ifn_infer_error_v1 *);
@@ -131,6 +141,12 @@ ifn_status ifn_infer_request_progress(const ifn_infer_request *, ifn_infer_progr
 ifn_status ifn_infer_request_result(const ifn_infer_request *, ifn_infer_result_v1 *,
                                     ifn_infer_error_v1 *);
 ifn_status ifn_infer_request_close(ifn_infer_request **, ifn_infer_error_v1 *);
+extern const ifn_infer_vision_api_v1 ifn_infer_vision_api;
+ifn_status ifn_infer_vision_options(const ifn_infer_vision_model_v1 *, size_t *);
+void ifn_infer_vision_identity(ifn_sha256 *);
+ifn_status ifn_infer_vision_verify(const ifn_infer_source_v1 *, const ifn_options *);
+ifn_status ifn_infer_vision_create(ifn_infer_request *, const ifn_infer_input_v1 *,
+                                   const ifn_infer_request_config_v1 *);
 extern const ifn_infer_batch_api_v1 ifn_infer_batch_api;
 extern const ifn_infer_batch_lifecycle_api_v1 ifn_infer_batch_lifecycle_api;
 extern const ifn_infer_batch_refill_api_v1 ifn_infer_batch_refill_api;

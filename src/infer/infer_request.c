@@ -22,13 +22,14 @@ static ifn_status ifn_infer_request_local_array_valid(ifn_infer_array a, size_t 
     return IFN_OK;
 }
 
-static ifn_status ifn_infer_request_local_request_options(ifn_infer_request *r,
-                                                          const ifn_infer_request_config_v1 *c,
-                                                          ifn_chat_options *chat) {
+ifn_status ifn_infer_request_options(ifn_infer_request *r, const ifn_infer_request_config_v1 *c,
+                                     ifn_chat_options *chat) {
     ifn_status rc = ifn_infer_input(c, sizeof *c);
     if (rc)
         return rc;
     uint64_t supported = IFN_INFER_FEATURES;
+    if (!r->session->model->vision_tokens)
+        supported &= ~IFN_INFER_CAP_IMAGE_INPUT;
     if (!r->session->model->weights_config.with_mtp)
         supported &= ~IFN_INFER_CAP_SPECULATION;
     if (!r->session->model->verify_artifacts)
@@ -66,6 +67,12 @@ static ifn_status ifn_infer_request_local_request_options(ifn_infer_request *r,
         rc = ifn_infer_input(p, sizeof ext);
         if (rc)
             return rc;
+        if (ext.id == IFN_INFER_EXT_IMAGE_INPUT) {
+            if (seen & 4)
+                return IFN_INVALID_ARGUMENT;
+            seen |= 4;
+            continue; /* Companion typed validation/copy follows token encoding. */
+        }
         if (ext.id == IFN_INFER_EXT_BATCH_REQUEST) {
             if ((seen & 2) || ext.version != 1 || !ext.payload ||
                 ext.payload_bytes < sizeof(ifn_infer_batch_request_v1) ||
@@ -339,6 +346,7 @@ int ifn_infer_request_token_event(void *context, int32_t token) {
 
 static void ifn_infer_request_local_release_request(ifn_infer_request *r) {
     (void)ifn_stream_destroy(&r->stream);
+    ifn_infer_free(&r->allocator, r->vision_pixels);
     ifn_infer_free(&r->allocator, r->tokens);
     ifn_options a = r->allocator;
     ifn_infer_free(&a, r);
@@ -374,9 +382,11 @@ ifn_status ifn_infer_request_create(ifn_infer_session *s, const ifn_infer_input_
     atomic_init(&r->processed, 0);
     IFN_INFER_INIT(r->terminal_error);
     ifn_chat_options chat;
-    ifn_status rc = ifn_infer_request_local_request_options(r, config, &chat);
+    ifn_status rc = ifn_infer_request_options(r, config, &chat);
     if (!rc)
         rc = ifn_infer_request_local_encode(r, input, &chat);
+    if (!rc)
+        rc = ifn_infer_vision_create(r, input, config);
     ifn_text_span stops[8];
     if (!rc)
         rc = ifn_infer_request_local_array_valid(config->stops, sizeof(ifn_infer_bytes), 8);
@@ -576,9 +586,15 @@ ifn_status ifn_infer_request_run(ifn_infer_request *r, ifn_infer_emit_fn emit, v
         rc = ifn_infer_request_local_scope_begin(r);
     if (!rc && !ifn_infer_request_cancelled(r)) {
         ifn_run_control control = {ifn_infer_request_cancelled, r, ifn_infer_request_prefilled};
-        rc = ifn_session_generate_controlled(s->native, r->tokens, r->token_count,
-                                             (size_t)r->config.max_output_tokens, &r->decode,
-                                             ifn_infer_request_token_event, r, &stats, &control);
+        if (r->has_image)
+            rc = ifn_session_generate_image(s->native, r->tokens, r->token_count,
+                                            (size_t)r->config.max_output_tokens, &r->decode,
+                                            &r->vision, NULL, 0, ifn_infer_request_token_event, r,
+                                            &stats, &control);
+        else
+            rc = ifn_session_generate_controlled(
+                s->native, r->tokens, r->token_count, (size_t)r->config.max_output_tokens,
+                &r->decode, ifn_infer_request_token_event, r, &stats, &control);
         if (rc && rc != IFN_CANCELLED)
             s->state = IFN_HANDLE_POISONED;
         if (!rc || rc == IFN_CANCELLED) {

@@ -33,4 +33,7 @@ typedef struct {
 
 ifn_status ifn_vision_plan_workspace(size_t image_tokens, size_t query_rows,
                                      ifn_vision_workspace *);
+/* FP32 named-buffer reservation, <=512 cells, fixed query tile 64.
+ * Host includes 64 KiB bookkeeping allowance; vendor workspace remains unknown. */
+ifn_status ifn_vision_plan_encoder(size_t, size_t *, size_t *);
 #endif
