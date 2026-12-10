@@ -159,3 +159,93 @@ and deterministic extracted-release checks passed. MSVC CI identified const
 qualification warnings in pointer-array `memcpy`; explicit pointer assignments
 replace those copies without changing values or arithmetic. Hosted CI reruns
 that portability fix independently of the still-failed numerical gate.
+
+## Follow-up: unchanged 13-image gate
+
+The [follow-up report](validation/vision-parity-2026-12-10.json) preserves the
+failed gate. No production numerical change was adopted. Native source and
+frozen policies/goldens remain unchanged; new code is diagnostic/test tooling.
+
+| Complete comparison against pinned CPU BF16 | Passed images |
+| --- | ---: |
+| Original native encoder | 5/13 |
+| Pinned Transformers CUDA BF16 | 5/13 |
+| Native with explicit pedantic cuBLAS accumulation | 5/13 |
+| Pedantic accumulation plus CPU-style layernorm affine ordering | 5/13 |
+
+Both experimental native variants completed all execution/lifecycle checks but
+failed the same final-feature cases. Pedantic accumulation raised the largest
+image's median from about 1.05 s to 15.26 s; it is not a shipping fix.
+
+A paired probe fed **54 blocks** the exact pinned CPU checkpoint at their input
+and captured all 15 operators (**810 comparisons**). Residual/layer-scale
+operations were bit-exact. The largest paired operator relative RMSE was
+0.000376, below the existing local 0.003 budget. These comparisons do not prove
+23-layer composition or semantic quality. The first 1×1 image Q discrepancy is
+near a BF16 rounding midpoint: native −1.15625, CPU −1.1640625, independent FP64
+−1.1601561531133484. Native is closer in that example. Across all differing
+projection elements in this probe, CPU was closer in 54,292, native in 5,778,
+and one was tied. Neither implementation is an exact-arithmetic oracle.
+
+An additional independent control computes linear/normalization/GELU/attention
+operations in FP64 but **retains every BF16 tensor boundary**, original model
+bytes and reference FP32 position/RoPE helpers. It also exceeds the original
+feature budget on diagnostic cases 0, 2, 7 and 12 (worst row RMSE respectively
+1.47%, 2.11%, 7.54%, 15.33%). This is different from the earlier all-FP64-activation
+control, which removed those BF16 boundaries. Neither is a replacement golden.
+The maintained control reproduced the exploratory control's four outputs exactly.
+
+The evidence does not establish a native defect whose correction will make the
+CPU BF16 gate pass. It also does not prove that exact CPU compatibility is
+impossible. Continuing requires distinguishing implementation-specific CPU BF16
+compatibility from an independently qualified higher-precision profile. The
+current gate remains failed while that numerical contract is reviewed.
+
+### Repeating the new diagnosis
+
+`vision-encoder-replay` retains the earlier checkpoint mode and adds
+`--operators` for diagnostic cases 0, 2, 7 and 12. It reuses the actual prepared
+owner and forward implementation; it is not a second encoder. Each output folder
+must be newly created. It captures all 23 blocks, each starting from the CPU
+checkpoint, and cannot produce a complete-encoder qualification receipt.
+
+```sh
+# On an explicitly reserved idle device, after the normal build:
+# REF is the unchanged complete CPU reference; RUN is a new external evidence root.
+for case in 0 2 7 12; do
+  mkdir "$RUN/operators-$case"
+  python3 tools/run_cuda_smoke.py /usr/local/cuda/lib64 \
+    .build/vision-encoder-replay "$CHECKPOINT/model-00001-of-00001.safetensors" \
+    "$REF" "$case" "$RUN/operators-$case" --operators
+done
+"$REFERENCE_PYTHON" tools/vision_encoder_operators.py \
+  --transformers-source "$TRANSFORMERS_SOURCE" --checkpoint "$CHECKPOINT" \
+  --v0 "$V0" --reference "$REF" --native "$RUN" --output "$RUN/operators.json"
+"$REFERENCE_PYTHON" tools/vision_encoder_precision.py \
+  --transformers-source "$TRANSFORMERS_SOURCE" --checkpoint "$CHECKPOINT" \
+  --v0 "$V0" --reference "$REF" --native "$ORIGINAL_NATIVE" \
+  --mode bf16-operators --cases 0 2 7 12 --output "$RUN/rounded"
+```
+
+The reference Python/PYTHONPATH are the pinned environment above. Both Python
+commands are offline CPU diagnostics; they cannot qualify/promote an encoder.
+`--mode bf16-linear` isolates FP64 linear operations; the default precision-tool
+mode preserves the earlier FP64-activation control. Native client output now
+explicitly labels its passes as lifecycle checks, with parity checked separately.
+
+New bulk artifacts and exact experimental sources/commands remain at
+`core:/data/scratch/ifn-vision-parity-20261210/`; scalar evidence is copied to
+`~/artalis.io/data/ifn-vision-parity-20261210/`. Two cuBLAS/kernel-order experiments
+were external copies, not changes to maintained CUDA files. The first exploratory
+FP64 script completed its linear cases but rejected a function assigned to a
+PyTorch child module; a proper module wrapper and the maintained tool completed
+the all-operator control. The failed attempt is retained.
+
+The empty-queue hsctl reservation was restored at **2026-12-10 01:12:32 UTC**:
+HTTP 200, active/running, zero restarts, original 87,286/87,310 MiB GPU allocations.
+No service configurations, driver settings, original references or model payloads were modified.
+
+Host/install/contract checks, focused owner/qualification tests, lint,
+reference-free checks and deterministic extracted-release checks passed after
+the diagnostic additions. No experimental CUDA change was adopted, and no new
+GPU sanitizer or text-GPU campaign is claimed for those rejected variants.

@@ -1,0 +1,466 @@
+{
+  "format_version": 1,
+  "status": "NOT_QUALIFIED",
+  "source_base": "d0e9860",
+  "scope": "complete encoder BF16 numerical investigation; no public provider/decoder integration or deployment",
+  "gate_unchanged": {
+    "worst_feature_row_relative_rmse_max": 0.01,
+    "minimum_feature_row_cosine": 0.99995
+  },
+  "native_profiles": [
+    {
+      "profile": "pedantic",
+      "results": [
+        {
+          "case": 0,
+          "worst_row_relative_rmse": 0.01632672645633623,
+          "minimum_row_cosine": 0.999867476647601,
+          "passed": false
+        },
+        {
+          "case": 1,
+          "worst_row_relative_rmse": 0.005614165270700639,
+          "minimum_row_cosine": 0.9999844914945829,
+          "passed": true
+        },
+        {
+          "case": 2,
+          "worst_row_relative_rmse": 0.017396921734901614,
+          "minimum_row_cosine": 0.9998487821518209,
+          "passed": false
+        },
+        {
+          "case": 3,
+          "worst_row_relative_rmse": 0.014123895001494307,
+          "minimum_row_cosine": 0.9999077103782289,
+          "passed": false
+        },
+        {
+          "case": 4,
+          "worst_row_relative_rmse": 0.01995937118965591,
+          "minimum_row_cosine": 0.999805309507946,
+          "passed": false
+        },
+        {
+          "case": 5,
+          "worst_row_relative_rmse": 0.03966037280170379,
+          "minimum_row_cosine": 0.9992913597660343,
+          "passed": false
+        },
+        {
+          "case": 6,
+          "worst_row_relative_rmse": 0.04348457352178636,
+          "minimum_row_cosine": 0.9990752880322668,
+          "passed": false
+        },
+        {
+          "case": 7,
+          "worst_row_relative_rmse": 0.0934211211651291,
+          "minimum_row_cosine": 0.9956675757888727,
+          "passed": false
+        },
+        {
+          "case": 8,
+          "worst_row_relative_rmse": 0.006024221802064928,
+          "minimum_row_cosine": 0.9999818695314202,
+          "passed": true
+        },
+        {
+          "case": 9,
+          "worst_row_relative_rmse": 0.00598303891828756,
+          "minimum_row_cosine": 0.9999821941530016,
+          "passed": true
+        },
+        {
+          "case": 10,
+          "worst_row_relative_rmse": 0.0059091355674282175,
+          "minimum_row_cosine": 0.9999827165329302,
+          "passed": true
+        },
+        {
+          "case": 11,
+          "worst_row_relative_rmse": 0.006041497514693937,
+          "minimum_row_cosine": 0.9999818835304166,
+          "passed": true
+        },
+        {
+          "case": 12,
+          "worst_row_relative_rmse": 0.31181055626354137,
+          "minimum_row_cosine": 0.9568609637238483,
+          "passed": false
+        }
+      ],
+      "passed_cases": 5,
+      "median_largest_ms": 15255.255974
+    },
+    {
+      "profile": "pedantic-affine",
+      "results": [
+        {
+          "case": 0,
+          "worst_row_relative_rmse": 0.014013751075435444,
+          "minimum_row_cosine": 0.9999021051125165,
+          "passed": false
+        },
+        {
+          "case": 1,
+          "worst_row_relative_rmse": 0.005727468884497756,
+          "minimum_row_cosine": 0.9999836340185879,
+          "passed": true
+        },
+        {
+          "case": 2,
+          "worst_row_relative_rmse": 0.020574369666684307,
+          "minimum_row_cosine": 0.9997883351230266,
+          "passed": false
+        },
+        {
+          "case": 3,
+          "worst_row_relative_rmse": 0.01622457008690053,
+          "minimum_row_cosine": 0.9998766622366265,
+          "passed": false
+        },
+        {
+          "case": 4,
+          "worst_row_relative_rmse": 0.01803707366081839,
+          "minimum_row_cosine": 0.9998391301237984,
+          "passed": false
+        },
+        {
+          "case": 5,
+          "worst_row_relative_rmse": 0.026711021163995725,
+          "minimum_row_cosine": 0.999675613868462,
+          "passed": false
+        },
+        {
+          "case": 6,
+          "worst_row_relative_rmse": 0.05426955270410836,
+          "minimum_row_cosine": 0.9985945345672816,
+          "passed": false
+        },
+        {
+          "case": 7,
+          "worst_row_relative_rmse": 0.07541837658090711,
+          "minimum_row_cosine": 0.9971520953902112,
+          "passed": false
+        },
+        {
+          "case": 8,
+          "worst_row_relative_rmse": 0.006267603802653754,
+          "minimum_row_cosine": 0.9999803738221801,
+          "passed": true
+        },
+        {
+          "case": 9,
+          "worst_row_relative_rmse": 0.006168097048970229,
+          "minimum_row_cosine": 0.9999811279274763,
+          "passed": true
+        },
+        {
+          "case": 10,
+          "worst_row_relative_rmse": 0.005907787443602159,
+          "minimum_row_cosine": 0.9999826744464005,
+          "passed": true
+        },
+        {
+          "case": 11,
+          "worst_row_relative_rmse": 0.005958663964759948,
+          "minimum_row_cosine": 0.9999822507508872,
+          "passed": true
+        },
+        {
+          "case": 12,
+          "worst_row_relative_rmse": 0.14219892629201014,
+          "minimum_row_cosine": 0.9916290798658379,
+          "passed": false
+        }
+      ],
+      "passed_cases": 5,
+      "median_largest_ms": 15253.661001
+    }
+  ],
+  "transformers_cpu_vs_cuda": [
+    {
+      "case": 0,
+      "worst_row_relative_rmse": 0.014426583547343524,
+      "minimum_row_cosine": 0.9998963095693127,
+      "relative_rmse": 0.014426583547343524
+    },
+    {
+      "case": 1,
+      "worst_row_relative_rmse": 0.00613823644151375,
+      "minimum_row_cosine": 0.9999814397048317,
+      "relative_rmse": 0.00613823644151375
+    },
+    {
+      "case": 2,
+      "worst_row_relative_rmse": 0.021329926293407294,
+      "minimum_row_cosine": 0.999777182932344,
+      "relative_rmse": 0.006814346226354769
+    },
+    {
+      "case": 3,
+      "worst_row_relative_rmse": 0.017988272349524676,
+      "minimum_row_cosine": 0.9998387102444148,
+      "relative_rmse": 0.015313880615559506
+    },
+    {
+      "case": 4,
+      "worst_row_relative_rmse": 0.016413914185897403,
+      "minimum_row_cosine": 0.999865306103956,
+      "relative_rmse": 0.016413914185897403
+    },
+    {
+      "case": 5,
+      "worst_row_relative_rmse": 0.02596506969764537,
+      "minimum_row_cosine": 0.9996642790968545,
+      "relative_rmse": 0.0178808528862974
+    },
+    {
+      "case": 6,
+      "worst_row_relative_rmse": 0.04355262728122467,
+      "minimum_row_cosine": 0.9990552591882426,
+      "relative_rmse": 0.0060222610250448
+    },
+    {
+      "case": 7,
+      "worst_row_relative_rmse": 0.07651571360619981,
+      "minimum_row_cosine": 0.9974397520457435,
+      "relative_rmse": 0.03286759843534572
+    },
+    {
+      "case": 8,
+      "worst_row_relative_rmse": 0.006362660314648693,
+      "minimum_row_cosine": 0.9999797601213669,
+      "relative_rmse": 0.00560593446048958
+    },
+    {
+      "case": 9,
+      "worst_row_relative_rmse": 0.006079206713444273,
+      "minimum_row_cosine": 0.9999816213042837,
+      "relative_rmse": 0.00545484889831467
+    },
+    {
+      "case": 10,
+      "worst_row_relative_rmse": 0.006052357069404254,
+      "minimum_row_cosine": 0.9999816844230741,
+      "relative_rmse": 0.005301964060459661
+    },
+    {
+      "case": 11,
+      "worst_row_relative_rmse": 0.006331595258158828,
+      "minimum_row_cosine": 0.9999799557969028,
+      "relative_rmse": 0.005219048998835874
+    },
+    {
+      "case": 12,
+      "worst_row_relative_rmse": 0.18068667449926948,
+      "minimum_row_cosine": 0.9837481099780677,
+      "relative_rmse": 0.02953350389772596
+    }
+  ],
+  "paired_operator_diagnosis": {
+    "blocks": 54,
+    "operator_comparisons": 810,
+    "aggregates": {
+      "input": {
+        "differing": 0,
+        "count": 9472000,
+        "worst_relative_rmse": 0.0,
+        "blocks_with_differences": 0
+      },
+      "norm1": {
+        "differing": 387,
+        "count": 9472000,
+        "worst_relative_rmse": 7.669866083165718e-05,
+        "blocks_with_differences": 26
+      },
+      "q": {
+        "differing": 4959,
+        "count": 9472000,
+        "worst_relative_rmse": 7.260597897970087e-05,
+        "blocks_with_differences": 38
+      },
+      "k": {
+        "differing": 5031,
+        "count": 9472000,
+        "worst_relative_rmse": 7.191228496938019e-05,
+        "blocks_with_differences": 44
+      },
+      "v": {
+        "differing": 5263,
+        "count": 9472000,
+        "worst_relative_rmse": 8.018677875440853e-05,
+        "blocks_with_differences": 44
+      },
+      "q_rotated": {
+        "differing": 83,
+        "count": 9472000,
+        "worst_relative_rmse": 7.0200482963072066e-06,
+        "blocks_with_differences": 5
+      },
+      "k_rotated": {
+        "differing": 95,
+        "count": 9472000,
+        "worst_relative_rmse": 4.7030833097478714e-05,
+        "blocks_with_differences": 13
+      },
+      "context": {
+        "differing": 3856,
+        "count": 9472000,
+        "worst_relative_rmse": 0.0003757641388254035,
+        "blocks_with_differences": 14
+      },
+      "projected": {
+        "differing": 5897,
+        "count": 9472000,
+        "worst_relative_rmse": 0.00012333429277765605,
+        "blocks_with_differences": 47
+      },
+      "residual": {
+        "differing": 0,
+        "count": 9472000,
+        "worst_relative_rmse": 0.0,
+        "blocks_with_differences": 0
+      },
+      "norm2": {
+        "differing": 373,
+        "count": 9472000,
+        "worst_relative_rmse": 5.0465161652878114e-05,
+        "blocks_with_differences": 26
+      },
+      "up": {
+        "differing": 19432,
+        "count": 37888000,
+        "worst_relative_rmse": 7.53284977240202e-05,
+        "blocks_with_differences": 53
+      },
+      "activated": {
+        "differing": 198672,
+        "count": 37888000,
+        "worst_relative_rmse": 2.6522051699926593e-06,
+        "blocks_with_differences": 51
+      },
+      "down": {
+        "differing": 19489,
+        "count": 9472000,
+        "worst_relative_rmse": 0.00015915606402668983,
+        "blocks_with_differences": 50
+      },
+      "output": {
+        "differing": 0,
+        "count": 9472000,
+        "worst_relative_rmse": 0.0,
+        "blocks_with_differences": 0
+      }
+    },
+    "projections_fp64": {
+      "native_closer": 5778,
+      "reference_closer": 54292,
+      "equal_error": 1
+    },
+    "first_divergent_q": {
+      "row": 4,
+      "channel": 677,
+      "native": -1.15625,
+      "reference": -1.1640625,
+      "fp64": -1.1601561531133484
+    }
+  },
+  "bf16_boundary_fp64_control": {
+    "format_version": 1,
+    "scope": "diagnostic only; FP64 operator control retains BF16 boundaries; no qualification or replacement goldens",
+    "environment": {
+      "python": "3.12.3",
+      "packages": {
+        "torch": "2.13.0",
+        "numpy": "2.3.5",
+        "safetensors": "0.8.0"
+      }
+    },
+    "results": [
+      {
+        "case": 0,
+        "output_sha256": "d1daac34f960643742cf7db5d855b8b44fe68632dcc036ba41a33cbe95ac23b7",
+        "versus_pinned_cpu_bf16": {
+          "worst_row_relative_rmse": 0.01472343041395916,
+          "minimum_row_cosine": 0.9998916332291758,
+          "relative_rmse": 0.01472343041395916
+        }
+      },
+      {
+        "case": 2,
+        "output_sha256": "71f2afb810441e41e3d78163e98781cd53c38469b4340741fed2a0f32c2bc13f",
+        "versus_pinned_cpu_bf16": {
+          "worst_row_relative_rmse": 0.021065927613125906,
+          "minimum_row_cosine": 0.9997800199685724,
+          "relative_rmse": 0.006500933356572157
+        }
+      },
+      {
+        "case": 7,
+        "output_sha256": "3f81a453bf8884d895ad301977b5b1933a29c1ba8bc665e10d6f4fb41398bf4a",
+        "versus_pinned_cpu_bf16": {
+          "worst_row_relative_rmse": 0.07543797535835511,
+          "minimum_row_cosine": 0.9974383368918528,
+          "relative_rmse": 0.03223473046178446
+        }
+      },
+      {
+        "case": 12,
+        "output_sha256": "d5689a13689e0d0fb3560db2651d72fda7fa24eed798aabc93dcd8c606ce153a",
+        "versus_pinned_cpu_bf16": {
+          "worst_row_relative_rmse": 0.15330148603051016,
+          "minimum_row_cosine": 0.9894585972540292,
+          "relative_rmse": 0.028501684887402585
+        }
+      }
+    ],
+    "mode": "bf16-operators",
+    "passed": null
+  },
+  "restoration": {
+    "diagnostic_only": true,
+    "started_utc": "2026-12-10T01:02:42.748942+00:00",
+    "source_revision": "d0e9860",
+    "node": "rtx-85b4",
+    "service": "ds41-1017-rig",
+    "gateway_initial": "inactive/disabled; preserved",
+    "native_exit": 0,
+    "restored": true,
+    "stop_completed": true,
+    "native_command": "python3 /data/scratch/ifn-vision-parity-20261210/run_native.py",
+    "restore_exit": 0,
+    "http_readiness": 200,
+    "finished_utc": "2026-12-10T01:12:32.744146+00:00"
+  },
+  "diagnostic_artifacts": {
+    "source/test/vision_encoder_replay.c": "1be9a571067b25882d8a386422137ccd7387709623bd5927ac328b09077d6f0e",
+    "source/tools/vision_encoder_operators.py": "80a2a3b25a3ca3792d7f5cae9bcb6c98ca67431f1af25484672895f1cbf5cb5d",
+    "source/tools/vision_encoder_precision.py": "22fbeaa1ac07c38220905104a8d85b5b6528caa110e9ee710a9a26bf06b2348f",
+    "source/.build/vision-encoder-replay": "fb09095cb8e7e338e925b239b78cd155d9edffec3caf8203151a5c0dd68f4e64",
+    "build_profiles.py": "0a8c094d8926278a467d311eb58f3c2274dec6b7f7db806263bcd51abb507d39",
+    "run_native.py": "cad13a2094b514b9c9a94ef3ebfaab655358fddeb569b91586f26414a3c12dbf",
+    "run_operators.py": "75318c90907c2d7136b8bdfc109a0561940901407810b7fba2acd819af487781",
+    "score_profiles.py": "ad02a0a28a96f493b098472d144941d5a1e62c55fb22697898a71bcffc04ee73",
+    "correct_rounded.py": "956484b63bc86deeb2260595d15a6912f22c97f31de8cd440fd2ff01be5bc0cc",
+    "correct_rounded_all.py": "d44b2c10e1233ea53595a7bcb92fa4a0508122abcde691fed87bc5b74acf200c"
+  },
+  "evidence_sha256": {
+    "operators.json": "dd7f7507f2150e6977dce3900fc0858f1135aaae21a5f5fb6dcb901c907e1746",
+    "variants.json": "b2bbdb9d94c70d0f0415b05e922ff0e9b7475b88a61d2f0b4c0de97acc2265cd",
+    "steps.json": "e90e255f08552c18acc8c3342388a00be7dcc20179f76c184bbc2f594373ec41",
+    "profile-scores.json": "a61e784d73fdedb962e81cbbf2505bce9a67aafadc68b1e50a39bee519dd377b",
+    "maintained-rounded-01/diagnostic.json": "404d3100e477579f077eb1c59b47a36f3c429200c6f78e351dee402ed8bd4725"
+  },
+  "decision": "No numerical changes adopted. BF16 CPU compatibility remains failed; an alternative numerical profile requires an explicit contract decision.",
+  "bf16_boundary_control_reproduces_exploration_exactly": true,
+  "validation": {
+    "local_host": "make -j4 check install-check install-contract-check passed",
+    "focused": "vision-encoder-owner-check and vision-encoder-qualification-check passed",
+    "lint": "clang-format 18 and lint passed",
+    "source_distribution": "reference-free-check and extracted deterministic release-check passed",
+    "gpu": "two complete 13-image experimental lifecycle runs; four 23-block paired probes; all diagnostic clients exited 0; numerical gates remain failed",
+    "not_repeated": "No fresh sanitizer or text-GPU campaign for experimental variants; no experimental CUDA changes were adopted."
+  }
+}

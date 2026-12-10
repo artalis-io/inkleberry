@@ -222,7 +222,8 @@ int main(int argc, char **argv) {
         canonical = NULL;
         free(features);
         features = NULL;
-        printf("complete native encoder case %u: %zu tokens passed\n", k, test->tokens);
+        printf("native encoder lifecycle case %u: %zu tokens passed; parity checked separately\n",
+               k, test->tokens);
         fflush(stdout);
     }
     IFN_CHECK(ifn_vision_patch_destroy(&owner) == IFN_OK && !owner);

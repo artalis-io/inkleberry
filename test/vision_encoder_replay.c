@@ -29,10 +29,15 @@ static int ifn_vision_replay_file(const char *folder, const char *name, void *da
 }
 
 int main(int argc, char **argv) {
-    if (argc != 5 || (strcmp(argv[3], "7") && strcmp(argv[3], "12")))
+    bool operators = argc == 6 && !strcmp(argv[5], "--operators");
+    if ((argc != 5 && !operators) || (strcmp(argv[3], "0") && strcmp(argv[3], "2") &&
+                                      strcmp(argv[3], "7") && strcmp(argv[3], "12")))
         return 2;
-    unsigned index = !strcmp(argv[3], "7") ? 7 : 12;
-    size_t rows = index == 7 ? 17 : 16, cols = index == 7 ? 2 : 32, tokens = rows * cols,
+    unsigned index = (unsigned)strtoul(argv[3], NULL, 10);
+    if (!operators && index != 7 && index != 12)
+        return 2;
+    size_t rows = index == 0 ? 1 : (index == 2 ? 2 : (index == 7 ? 17 : 16)),
+           cols = index == 0 ? 1 : (index == 12 ? 32 : 2), tokens = rows * cols,
            bytes = (tokens * 4 + 1) * 2048;
     ifn_safetensors *file = NULL;
     ifn_vision_patch_owner *owner = NULL;
@@ -44,11 +49,11 @@ int main(int argc, char **argv) {
     IFN_CHECK(ifn_vision_encoder_prepare(owner, file, 64) == IFN_OK);
     ifn_safetensors_close(file);
     file = NULL;
-    out = malloc(tokens * 2304 * 2);
+    out = malloc(4 * bytes);
     IFN_CHECK(out);
     const unsigned checkpoints[] = {0, 4, 8, 12, 16, 20, 23};
-    for (size_t i = 0; i < sizeof checkpoints / sizeof checkpoints[0]; ++i) {
-        unsigned checkpoint = checkpoints[i];
+    for (size_t i = 0; i < (operators ? 23u : sizeof checkpoints / sizeof checkpoints[0]); ++i) {
+        unsigned checkpoint = operators ? (unsigned)i : checkpoints[i];
         char name[128];
         (void)snprintf(name, sizeof name, "case-%02u-stage-%02u.bf16", index, checkpoint);
         IFN_CHECK(ifn_vision_replay_file(argv[2], name, owner->host_block_stage, bytes, false));
@@ -66,6 +71,19 @@ int main(int argc, char **argv) {
         }
         status = ifn_vision_patch_leave(owner, scope, status);
         IFN_CHECK(status == IFN_OK);
+        if (operators) {
+            IFN_CHECK(ifn_vision_block_forward(owner, checkpoint, rows, cols, owner->io.normalized,
+                                               bytes, NULL, NULL) == IFN_OK);
+            for (unsigned buffer = IFN_VB_INPUT; buffer <= IFN_VB_OUTPUT; ++buffer) {
+                size_t length =
+                    bytes * ((buffer == IFN_VB_UP || buffer == IFN_VB_ACTIVATED) ? 4u : 1u);
+                IFN_CHECK(ifn_vision_block_read(owner, buffer, out, length) == IFN_OK);
+                (void)snprintf(name, sizeof name, "case-%02u-layer-%02u-buffer-%02u.bf16", index,
+                               checkpoint, buffer);
+                IFN_CHECK(ifn_vision_replay_file(argv[4], name, out, length, true));
+            }
+            continue;
+        }
         IFN_CHECK(ifn_vision_encoder_forward(owner, rows, cols, checkpoint, owner->io.normalized,
                                              NULL, NULL, NULL, NULL) == IFN_OK);
         IFN_CHECK(ifn_vision_encoder_read(owner, out, tokens * 2304 * 2) == IFN_OK);
