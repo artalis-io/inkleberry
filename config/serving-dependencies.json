@@ -466,9 +466,11 @@
       "root": "vendor/stb",
       "license": "MIT",
       "files": {
-        "vendor/stb/stb_image.h": "dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020",
+        "vendor/stb/stb_image.h": "c53fb5db5323f34a46d799bf7400080794dfe6d92af3f699af0f5a0b04071877",
         "vendor/stb/LICENSE": "7169810d8b6cf25c9bc0d1067ecce30bbff74a1ccafdfe37ccbe1ee7849d5c36"
-      }
+      },
+      "upstream_stb_image_sha256": "dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020",
+      "adaptation": "Guard zero-length PNG IDAT reads before null pointer arithmetic; no codec numeric changes."
     }
   ]
 }

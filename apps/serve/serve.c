@@ -150,14 +150,17 @@ static void *ifn_serve_worker(void *context) {
     verification.payload = &manifest;
     verification.payload_bytes = sizeof manifest;
     ifn_infer_vision_model_v1 vision;
+    IFN_INFER_INIT(vision);
     ifn_infer_extension_v1 model_extensions[2];
     model_extensions[0] = verification;
     mc.extensions = (ifn_infer_array){model_extensions, 1, sizeof model_extensions[0], 0};
     if (h->options->vision && !status) {
         const void *table = NULL;
-        status = a->query_extension(IFN_INFER_EXT_VISION_API, 1, &table, &error);
+        status = a->query_extension
+                     ? a->query_extension(IFN_INFER_EXT_VISION_API, 1, &table, &error)
+                     : IFN_UNSUPPORTED;
         const ifn_infer_vision_api_v1 *v = table;
-        if (!status && (!v || v->struct_size < sizeof *v))
+        if (!status && (!v || v->struct_size < sizeof *v || v->version != 1 || !v->defaults))
             status = IFN_UNSUPPORTED;
         if (!status)
             status = v->defaults(&vision, &error);
@@ -167,6 +170,7 @@ static void *ifn_serve_worker(void *context) {
         model_extensions[1].payload = &vision;
         model_extensions[1].payload_bytes = sizeof vision;
         mc.extensions.count = 2;
+        mc.required_features |= IFN_INFER_CAP_IMAGE_INPUT;
         sc.execution_profile = ifn_serve_bytes("fp8-eager");
     }
     if (strcmp(h->profile, "ar")) {

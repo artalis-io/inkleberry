@@ -68,9 +68,12 @@ dependency manifest; the Keel export itself remains unmodified.
 
 ## Serving image codec
 
-`vendor/stb/stb_image.h` is unmodified stb_image 2.34, pinned to
+`vendor/stb/stb_image.h` is stb_image 2.34, pinned to
 `nothings/stb@1da9ade1e66195252114f5da497f244704a6c58d`. The MIT alternative
 is selected; its notice is retained in the header and `vendor/stb/LICENSE`.
+A reviewed one-line adaptation skips zero-byte IDAT reads before pointer arithmetic;
+this preserves legal empty IDAT chunks and fixes a UBSan finding from the image
+fuzzer. The original upstream SHA256 and adapted bytes are recorded in the pin.
 Only the optional serving image adapter compiles PNG/JPEG, without stdio, HDR,
 linear output, SIMD or other formats. All allocation uses its bounded injected
 arena. The dependency checker verifies exact bytes. Core/provider have no codec
