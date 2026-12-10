@@ -103,7 +103,8 @@ int main(int argc, char **argv) {
         ifn_encoder_test_qcount = ifn_encoder_test_projectors = 0;
         ifn_status result =
             ifn_vision_encoder_run(owner, 1, 1, pixels, 4800, NULL, NULL, NULL, NULL);
-        IFN_CHECK(result == (fault < 0 ? IFN_OK : IFN_GPU_ERROR));
+        ifn_status expected = fault < 0 ? IFN_OK : IFN_GPU_ERROR;
+        IFN_CHECK(result == expected);
         IFN_CHECK(ifn_encoder_test_qcount == 23 &&
                   ifn_encoder_test_projectors == (unsigned)(fault < 0 ? 3 : fault + 1));
         for (unsigned i = 0; i < 23; ++i)
