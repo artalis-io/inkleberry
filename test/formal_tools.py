@@ -135,7 +135,7 @@ class Tools(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='ifn-tools-mutants-') as folder:
             folder=Path(folder)
             media=folder/'image.o'
-            proof.require(proof.run(CC+FLAGS+['-std=c11','-O1','-I'+str(ROOT/'include'),
+            proof.require(proof.run(CC+FLAGS+['-std=c11','-O1','-fwrapv','-I'+str(ROOT/'include'),
                 '-I'+str(ROOT/'src/model'),'-I'+str(ROOT/'vendor/stb'),'-c',
                 ROOT/'src/serving/media/image.c','-o',media]))
             for name,text,failure in changes:

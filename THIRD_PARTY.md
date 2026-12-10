@@ -78,3 +78,9 @@ Only the optional serving image adapter compiles PNG/JPEG, without stdio, HDR,
 linear output, SIMD or other formats. All allocation uses its bounded injected
 arena. The dependency checker verifies exact bytes. Core/provider have no codec
 dependency.
+
+The codec translation unit uses `-fwrapv` on GCC/Clang to define the wrapping
+32-bit arithmetic used by JPEG fixed-point IDCT on extreme compressed coefficients.
+The flag is local to the serving codec, its fuzz driver and mutation-test object;
+it never changes core, decoder, encoder or CUDA arithmetic. ASan/UBSan remain enabled
+for codec qualification, including malformed JPEG and allocation-failure inputs.

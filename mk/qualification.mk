@@ -971,7 +971,7 @@ check: $(BUILD_DIR)/infer-vision-native.o
 ifneq ($(IFN_WINDOWS),1)
 .PHONY: image-fuzz-smoke
 image-fuzz-smoke: | $(BUILD_DIR)
-	$(SAN_CC) -O1 -g $(CPPFLAGS) -Ivendor/stb -std=c11 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all src/serving/media/image.c src/model/vision_input.c src/core/foundation.c fuzz/fuzz_image.c -lm -o $(BUILD_DIR)/fuzz-image
+	$(SAN_CC) -O1 -g $(CPPFLAGS) -Ivendor/stb -std=c11 -fwrapv -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all src/serving/media/image.c src/model/vision_input.c src/core/foundation.c fuzz/fuzz_image.c -lm -o $(BUILD_DIR)/fuzz-image
 	$(PYTHON) test/image_corpus.py $(BUILD_DIR)/image-corpus
 	$(BUILD_DIR)/fuzz-image $(BUILD_DIR)/image-corpus -runs=3000 -max_len=65536
 fuzz-smoke: image-fuzz-smoke
