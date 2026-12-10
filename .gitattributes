@@ -6,3 +6,4 @@
 vendor/keel/** -text linguist-vendored
 vendor/yyjson/** -text linguist-vendored
 vendor/serving-licenses/** -text linguist-vendored
+vendor/stb/** -text linguist-vendored

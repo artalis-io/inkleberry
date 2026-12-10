@@ -1759,7 +1759,8 @@
     "vendor/stb/stb_image.h",
     "fuzz/fuzz_image.c",
     "test/image_corpus.py",
-    "docs/serving-vision.md"
+    "docs/serving-vision.md",
+    "tools/qualify_vision_http.py"
   ],
   "public_headers": [
     "include/ifn.h",

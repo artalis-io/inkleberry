@@ -51,6 +51,8 @@ static void *ifn_media_reallocate(void *old, size_t bytes) {
 
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
+/* Disable the public GIF declaration before stb processes ONLY_* internally. */
+#define STBI_NO_GIF
 #define STBI_NO_STDIO
 #define STBI_NO_HDR
 #define STBI_NO_LINEAR
