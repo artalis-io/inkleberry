@@ -1,0 +1,281 @@
+{
+  "format_version": 1,
+  "scope": "Private V2 native FP32 vision -> NVFP4/FP8-KV singleton decoder; no public provider/HTTP images",
+  "environment": {
+    "source_revision": "e2ad662894d1057e0648e727f358c03054b8520f",
+    "gpu": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 620.70.10, 97887, 300.00",
+    "cuda": "nvcc: NVIDIA (R) Cuda compiler driver\nCopyright (c) 2005-2026 NVIDIA Corporation\nBuilt on Mon_Oct_12_19:25:48_PDT_2026\nCuda compilation tools, release 13.5, V13.5.37\nBuild cuda_13.5.r13.5/compiler.39125733_0\n",
+    "golden_sha256": "acc28a18df02bd9ee99f4e118026c344921cd02a332ea0c900691ba8336624a4",
+    "reference_receipt_sha256": "2996af46846100c4fdf77c76c97e850a447bfabd91fac9ab6cdca99c1278b02a",
+    "binary_sha256": "1246b609ddbfcbef9b414d6c472c52b6afddf27e0697ac677fdd29c850ac7a42"
+  },
+  "checkpoint": {
+    "revision": "c9d028302cd0f035fdf8e7e91f089a4ce94d2195",
+    "bytes": 19526019168,
+    "sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1"
+  },
+  "native_receipt": {
+    "format_version": 1,
+    "vision_profile": "inkling2-vision-fp32-v1",
+    "handoff": "bf16-rne-as-fp32",
+    "mode": 2,
+    "kv_format": 1,
+    "cases": 7,
+    "teacher_forced": [
+      40,
+      12,
+      309,
+      17
+    ],
+    "greedy_heads": [
+      40,
+      198,
+      40,
+      198,
+      40,
+      198,
+      40
+    ],
+    "golden_checks": 14,
+    "cancellation_stages": 3,
+    "semantic_tasks": 3,
+    "cleanup": true
+  },
+  "captures": 476,
+  "exact_replay": [
+    {
+      "native": 0,
+      "replay": 2,
+      "matched": 68,
+      "total": 68
+    },
+    {
+      "native": 1,
+      "replay": 3,
+      "matched": 68,
+      "total": 68
+    }
+  ],
+  "portable_replay": {
+    "first_revision": "6a3fecf9d41ff79a4eac6586a6b0f1725c3e7f21",
+    "portable_revision": "e2ad662894d1057e0648e727f358c03054b8520f",
+    "captures": 476,
+    "bit_exact": 476,
+    "greedy_heads": true
+  },
+  "semantic": [
+    {
+      "name": "name",
+      "text": "The user wants the exact name written in the image. Looking at the image, the text reads \"Inkleberry Finn\" in large red letters. Need answer briefly. Ensure exact spelling: \"Inkleberry Finn\". Let's verify letters: I n k l e b e r r y   F i n n. Yes.Inkleberry Finn",
+      "tokens": 81,
+      "elapsed_ns": 738297609,
+      "passed": true
+    },
+    {
+      "name": "hat",
+      "text": "The user is asking what the character is wearing on its head. Looking at the image, the character (an octopus-like figure) is wearing a straw hat with a red band. I should answer briefly.A straw hat.",
+      "tokens": 55,
+      "elapsed_ns": 610961609,
+      "passed": true
+    },
+    {
+      "name": "water",
+      "text": "The user is asking whether the character is on water or on a road. Looking at the image, the character (an octopus-like figure) is on a paddle/board that is floating on water with waves around it. So the answer is water. Need answer briefly.On water.",
+      "tokens": 68,
+      "elapsed_ns": 667666327,
+      "passed": true
+    }
+  ],
+  "cpu_feature_diagnostics": [
+    {
+      "native": 0,
+      "cpu_feature": 4,
+      "maximum_relative_rmse": {
+        "attention_input": 0.00011682236930471387,
+        "embedding": 0.00010639270918400501,
+        "final_norm": 0.11252938905203709,
+        "key_projection": 9.660779093774847e-05,
+        "logits": 0.05691250188626318
+      },
+      "logit_top1_matches": 4,
+      "logit_rows": 4
+    },
+    {
+      "native": 1,
+      "cpu_feature": 5,
+      "maximum_relative_rmse": {
+        "attention_input": 0.00011682236930471387,
+        "embedding": 0.00010639270918400501,
+        "final_norm": 0.07511345248541743,
+        "key_projection": 9.660690672316673e-05,
+        "logits": 0.036474721855509595
+      },
+      "logit_top1_matches": 4,
+      "logit_rows": 4
+    }
+  ],
+  "memcheck": {
+    "errors": 0,
+    "leaked_bytes": 0,
+    "qualification_passed": true,
+    "exact_replay": [
+      {
+        "native": 0,
+        "replay": 2,
+        "matched": 68,
+        "total": 68
+      },
+      {
+        "native": 1,
+        "replay": 3,
+        "matched": 68,
+        "total": 68
+      }
+    ],
+    "semantic_passes": 3
+  },
+  "steps": [
+    {
+      "name": "abi-before-02",
+      "command": [
+        "python3",
+        "tools/run_cuda_smoke.py",
+        "/usr/local/cuda/lib64",
+        "/usr/bin/time",
+        "-v",
+        "-o",
+        "/data/scratch/ifn-vision-native-handoff-20261210/abi-before-02/resources.txt",
+        ".build/infer-native",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0"
+      ],
+      "started": 1796896266.8188255,
+      "peak_sampled_vram_mib": 16662,
+      "exit_code": 0,
+      "finished": 1796896273.2560668
+    },
+    {
+      "name": "native-02",
+      "command": [
+        "python3",
+        "tools/run_cuda_smoke.py",
+        "/usr/local/cuda/lib64",
+        "/usr/bin/time",
+        "-v",
+        "-o",
+        "/data/scratch/ifn-vision-native-handoff-20261210/native-02/resources.txt",
+        ".build/vision-native-handoff",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0",
+        "/data/scratch/ifn-vision-fp32-20261210/reference-02",
+        "/data/scratch/ifn-vision-decoder-controls-20261209/golden-0-ar.txt",
+        "/data/scratch/ifn-vision-native-handoff-20261210/prompts-02",
+        "/data/scratch/ifn-vision-native-handoff-20261210/native-02"
+      ],
+      "started": 1796896273.256455,
+      "peak_sampled_vram_mib": 17804,
+      "exit_code": 0,
+      "finished": 1796896282.8823245
+    },
+    {
+      "name": "memcheck-02",
+      "command": [
+        "python3",
+        "tools/run_cuda_smoke.py",
+        "/usr/local/cuda/lib64",
+        "/usr/bin/time",
+        "-v",
+        "-o",
+        "/data/scratch/ifn-vision-native-handoff-20261210/memcheck-02/resources.txt",
+        "/usr/local/cuda-13.5/compute-sanitizer/compute-sanitizer",
+        "--tool",
+        "memcheck",
+        "--leak-check",
+        "full",
+        "--error-exitcode",
+        "86",
+        "--log-file",
+        "/data/scratch/ifn-vision-native-handoff-20261210/memcheck-02.log",
+        ".build/vision-native-handoff",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0",
+        "/data/scratch/ifn-vision-fp32-20261210/reference-02",
+        "/data/scratch/ifn-vision-decoder-controls-20261209/golden-0-ar.txt",
+        "/data/scratch/ifn-vision-native-handoff-20261210/prompts-02",
+        "/data/scratch/ifn-vision-native-handoff-20261210/memcheck-02"
+      ],
+      "started": 1796896286.1018522,
+      "peak_sampled_vram_mib": 18354,
+      "exit_code": 0,
+      "finished": 1796896649.5084033
+    },
+    {
+      "name": "abi-after-02",
+      "command": [
+        "python3",
+        "tools/run_cuda_smoke.py",
+        "/usr/local/cuda/lib64",
+        "/usr/bin/time",
+        "-v",
+        "-o",
+        "/data/scratch/ifn-vision-native-handoff-20261210/abi-after-02/resources.txt",
+        ".build/infer-native",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0"
+      ],
+      "started": 1796896649.509131,
+      "peak_sampled_vram_mib": 16662,
+      "exit_code": 0,
+      "finished": 1796896653.2449563
+    }
+  ],
+  "evidence_root": "core:/data/scratch/ifn-vision-native-handoff-20261210",
+  "bulk_vectors": "External only",
+  "not_qualified": [
+    "Provider/HTTP image handling",
+    "Queued-text responsiveness",
+    "Image graphs/prefix/batching/speculation",
+    "Full quantization-matched HF decoder parity",
+    "Dedicated default-text throughput comparison"
+  ],
+  "reservation": {
+    "diagnostic_only": true,
+    "started_utc": "2026-12-10T09:50:42.773301+00:00",
+    "source_revision": "e2ad662894d1057e0648e727f358c03054b8520f",
+    "node": "rtx-85b4",
+    "service": "ds41-1017-rig",
+    "native_exit": 0,
+    "restored": true,
+    "stop_completed": true,
+    "native_command": "python3 /data/scratch/ifn-vision-native-handoff-20261210/run_native_02.py",
+    "restore_exit": 0,
+    "http_readiness": 200,
+    "finished_utc": "2026-12-10T10:01:26.061314+00:00"
+  },
+  "validation": {
+    "host": "make check: passed on final implementation; install/install-contract targets passed",
+    "linux_owner": "ASan/UBSan final implementation passed",
+    "linux_full_sanitizer": "Full sanitizer campaign at c9a5278 passed, with final attachment rechecked separately",
+    "fuzz": "Modular and amalgamated smoke passed at c9a5278",
+    "proof": "Hosted TLC/Lean passed on e2ad662; text/cohort scope unchanged"
+  },
+  "final_service_verification": {
+    "checked_utc": "2026-12-10T10:03:29.484403+00:00",
+    "unit": "hs-infer-ds41-1017-rig.service",
+    "state": {
+      "NRestarts": "0",
+      "ActiveState": "active",
+      "SubState": "running"
+    },
+    "http_status": 200,
+    "gpu_allocations": "0, 87286, 0\n1, 87310, 0"
+  },
+  "policy_sha256": "791b4556580a01aa484c9f0df16fbac3f6ad5b1f4d2eb161c3f661cef142e430",
+  "hosted_ci": {
+    "revision": "e2ad662894d1057e0648e727f358c03054b8520f",
+    "main": {
+      "url": "https://github.com/artalis-io/inkleberry/actions/runs/48518660043",
+      "status": "success"
+    },
+    "formal": {
+      "url": "https://github.com/artalis-io/inkleberry/actions/runs/48518659991",
+      "status": "success"
+    }
+  }
+}

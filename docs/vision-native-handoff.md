@@ -61,14 +61,15 @@ available; bulk arrays, model weights and generated output stay outside Git.
 
 ## Reproduction
 
-Use the pinned checkpoint/reference environment from [FP32 encoder qualification]
-(vision-encoder.md), with an empty new output directory for each run:
+Use the pinned checkpoint/reference environment from
+[FP32 encoder qualification](vision-encoder.md), with a new output directory for each run:
 
 ```sh
 make -j8 CUDA_ARCH=120a .build/vision-native-handoff
 "$REFERENCE_PYTHON" tools/vision_native_prompts.py \
   --transformers-source "$TRANSFORMERS_SOURCE" --checkpoint "$CHECKPOINT" \
   --v0 "$V0" --output "$NEW_PROMPTS"
+mkdir "$NEW_NATIVE_OUTPUT"
 INKLEBERRY_TEST_GPU_UUID="$RESERVED_RTX_UUID" \
   INKLEBERRY_TEST_TIMEOUT_SECONDS=1800 \
   python3 tools/run_cuda_smoke.py /usr/local/cuda/lib64 \
@@ -85,3 +86,9 @@ approved colocated service, verify its queue is empty first, and restore it in a
 controller `finally` block even if qualification fails. Keep failed attempts.
 Public codecs, payload admission, provider ownership and queued-text fairness
 are later milestones; this private native test does not qualify those contracts.
+
+## Executed evidence
+
+See the [10 December native qualification](validation/vision-native-handoff-2026-12-10.md)
+for exact replay, task results, cancellation/recovery, sanitizer evidence and
+remaining public-integration gates.

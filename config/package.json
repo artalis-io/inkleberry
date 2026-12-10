@@ -1740,7 +1740,9 @@
     "docs/validation/vision-parity-2026-12-10.json",
     "docs/validation/vision-fp32-2026-12-10.json",
     "test/vision_native_handoff_qualification.py",
-    "docs/vision-native-handoff.md"
+    "docs/vision-native-handoff.md",
+    "docs/validation/vision-native-handoff-2026-12-10.md",
+    "docs/validation/vision-native-handoff-2026-12-10.json"
   ],
   "public_headers": [
     "include/ifn.h",

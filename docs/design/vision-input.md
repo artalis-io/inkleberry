@@ -489,4 +489,5 @@ is V0, not CUDA fusion or production rollout.
 - [Reference-feature decoder controls](../validation/vision-decoder-controls-2026-12-09.md), including remaining numerical limits.
 - [V1 model contract](../vision-model.md): strict roles and bounded scratch planning only; no native encoder execution or public enablement.
 
-- [Complete private encoder candidate](../vision-encoder.md): all 23 blocks and projector implemented; composed numerical qualification failed, public vision remains disabled.
+- [Complete private encoder](../vision-encoder.md): all 23 blocks and projector implemented. The explicit FP32 profile passes 13/13 frozen encoder cases; the original BF16 profile remains 5/13. Public vision remains disabled.
+- [Private native decoder integration](../vision-native-handoff.md): explicit BF16-RNE handoff, both prefill paths, owned attachment retirement, same-input replay, image tasks and text recovery. Provider/HTTP integration is the next separate milestone.
