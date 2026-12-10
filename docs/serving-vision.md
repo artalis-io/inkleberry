@@ -133,3 +133,9 @@ On RTX PRO 6000, the extracted package called `take_screenshot`, accepted the
 the image. The rendered reference, tokenizer endpoint, JSON usage and SSE usage
 all counted 652 prompt tokens. JSON and SSE returned the same answer.
 [Qualification record](validation/vision-tool-result-2026-12-10.json)
+
+Pi 0.73.1's OpenAI adapter sends the tool result text with its call ID and puts
+the screenshot in a separate user message. Inkleberry accepts that user image
+after the pending tool calls have
+closed and renders it with its user role. The same one-image cap applies to
+the full request history.

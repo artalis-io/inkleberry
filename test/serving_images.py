@@ -120,6 +120,28 @@ class Images(base.Http):
         value['messages'].append(result)
         self.assertEqual(self.request(value)[0], 400)
 
+    def test_pi_style_user_image_after_tool_result(self):
+        value = base.chat('Use the calculator.', tools=[dict(type='function',
+            function=dict(name='calculator', parameters=dict(type='object')))])
+        status, _, first = self.request(value)
+        self.assertEqual(status, 200, first)
+        assistant = json.loads(first)['choices'][0]['message']
+        call = assistant['tool_calls'][0]
+        attachment = image(text='Attached image(s) from tool result:')['messages'][0]
+        result = dict(role='tool', tool_call_id=call['id'], content='(see attached image)')
+        value['messages'].extend([assistant, result, attachment])
+        status, _, count = self.request(value, path='/tokenize')
+        self.assertEqual(status, 200, count)
+        status, _, answer = self.request(value)
+        self.assertEqual(status, 200, answer)
+        self.assertEqual(json.loads(answer)['usage']['prompt_tokens'], json.loads(count)['count'])
+        self.assertIn(b'data: [DONE]', self.request(dict(value, stream=True))[2])
+        value['messages'].pop(-2)
+        self.assertEqual(self.request(value)[0], 400, 'Unresolved calls must block a user image')
+        value['messages'].insert(-1, result)
+        attachment['content'].append(attachment['content'][0])
+        self.assertEqual(self.request(value)[0], 400, 'Only one image may be admitted')
+
     def test_disabled_images(self):
         self.stop()
         self.start()
