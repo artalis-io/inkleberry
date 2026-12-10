@@ -88,3 +88,9 @@ It must verify the exact model/source/package, screenshot answers, count/usage,
 JSON/SSE, authentication, disconnect recovery and server restart. Passing fake
 HTTP tests alone does not establish image understanding or native resource safety.
 Tool-result images and larger-image latency/admission policy remain later gates.
+
+Two fresh starts of the extracted Linux CUDA package on RTX PRO 6000 passed all
+three pinned screenshot questions, with matching JSON/SSE answers and token
+usage. Authentication, disconnect recovery, text recovery and clean shutdown
+also passed on both starts. See [the qualification results](validation/vision-http-2026-12-10.json)
+for the source and artifact hashes, launch settings and timings.
