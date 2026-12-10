@@ -231,6 +231,10 @@ ifn_status ifn_infer_backend_info(ifn_infer_backend_info_v1 *out, ifn_infer_erro
 
 static ifn_status ifn_infer_local_query_extension(uint64_t id, uint32_t version, const void **out,
                                                   ifn_infer_error_v1 *e) {
+    if (out && id == IFN_INFER_EXT_VISION_API && version <= 1) {
+        *out = &ifn_infer_vision_api;
+        return ifn_infer_error(e, IFN_OK, 0, NULL);
+    }
     if (out && id == IFN_INFER_EXT_BATCH_API && version <= 1) {
         *out = &ifn_infer_batch_api;
         return ifn_infer_error(e, IFN_OK, 0, NULL);

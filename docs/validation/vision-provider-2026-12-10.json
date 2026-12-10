@@ -1,0 +1,132 @@
+{
+  "format_version": 1,
+  "scope": "V3 installed public image provider API, RTX only",
+  "implementation": {
+    "source_revision": "66f7d00a7dacbe4e7eba00a9d58dda38730e8044",
+    "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "provider_sha256": "8e126f9da0f617ed2a641a4aab1fe6011ab67c6577a5b0b95639657172c884c1",
+    "client_sha256": "5da9d6dcd9eedf79a120ecf69d746a1362a611065e49e0becd068c5c33467959",
+    "gpu": "GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 620.70.10, 97887"
+  },
+  "steps": [
+    {
+      "name": "text-before-01",
+      "command": [
+        "python3",
+        "tools/run_cuda_smoke.py",
+        "/usr/local/cuda/lib64",
+        "/usr/bin/time",
+        "-v",
+        "-o",
+        "/data/scratch/ifn-vision-provider-20261210/text-before-01/resources.txt",
+        ".build/infer-native",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 6.125197410583496
+    },
+    {
+      "name": "native-01",
+      "command": [
+        "python3",
+        "tools/run_cuda_smoke.py",
+        "/usr/local/cuda/lib64",
+        "/usr/bin/time",
+        "-v",
+        "-o",
+        "/data/scratch/ifn-vision-provider-20261210/native-01/resources.txt",
+        ".build/infer-vision-installed-native",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0",
+        "/data/scratch/ifn-vision-fp32-20261210/reference-02",
+        "/data/scratch/ifn-vision-native-handoff-20261210/prompts-02",
+        "/data/scratch/ifn-vision-native-handoff-20261210/native-02",
+        "/data/scratch/ifn-vision-decoder-controls-20261209/golden-0-ar.txt",
+        "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+        "/data/scratch/ifn-vision-provider-20261210/native-01"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 54.80450963973999
+    },
+    {
+      "name": "memcheck-01",
+      "command": [
+        "python3",
+        "tools/run_cuda_smoke.py",
+        "/usr/local/cuda/lib64",
+        "/usr/bin/time",
+        "-v",
+        "-o",
+        "/data/scratch/ifn-vision-provider-20261210/memcheck-01/resources.txt",
+        "/usr/local/cuda-13.5/compute-sanitizer/compute-sanitizer",
+        "--tool",
+        "memcheck",
+        "--leak-check",
+        "full",
+        "--error-exitcode",
+        "86",
+        "--log-file",
+        "/data/scratch/ifn-vision-provider-20261210/memcheck.log",
+        ".build/infer-vision-installed-native",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0",
+        "/data/scratch/ifn-vision-fp32-20261210/reference-02",
+        "/data/scratch/ifn-vision-native-handoff-20261210/prompts-02",
+        "/data/scratch/ifn-vision-native-handoff-20261210/native-02",
+        "/data/scratch/ifn-vision-decoder-controls-20261209/golden-0-ar.txt",
+        "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+        "/data/scratch/ifn-vision-provider-20261210/memcheck-01"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 222.38248109817505
+    },
+    {
+      "name": "text-after-01",
+      "command": [
+        "python3",
+        "tools/run_cuda_smoke.py",
+        "/usr/local/cuda/lib64",
+        "/usr/bin/time",
+        "-v",
+        "-o",
+        "/data/scratch/ifn-vision-provider-20261210/text-after-01/resources.txt",
+        ".build/infer-native",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 3.9701833724975586
+    }
+  ],
+  "native": {
+    "tasks": 3,
+    "exact_v2": 3,
+    "copied_inputs": true,
+    "golden_checks": 6,
+    "cancellation": 2,
+    "cleanup": true
+  },
+  "memcheck": {
+    "errors": 0,
+    "leaked_bytes": 0,
+    "exact_v2": 3,
+    "golden_checks": 6,
+    "cancellation": 2,
+    "cleanup": true
+  },
+  "recovery": {
+    "checked_utc": "2026-12-10T11:23:32.355086+00:00",
+    "http_status": 200,
+    "state": {
+      "NRestarts": "0",
+      "ActiveState": "active",
+      "SubState": "running"
+    },
+    "allocations": "0, 87286, 0\n1, 87310, 0",
+    "restored": true,
+    "original_controller_probe": "SSH timeout; original receipt retained"
+  },
+  "evidence_root": "core:/data/scratch/ifn-vision-provider-20261210",
+  "limits": [
+    "One image, <=512 cells, RGB/RGBA",
+    "Eager AR only; no prefix/batch/speculation",
+    "No HTTP images yet"
+  ]
+}
