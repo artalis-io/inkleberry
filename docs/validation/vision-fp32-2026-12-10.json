@@ -1,0 +1,610 @@
+{
+  "format_version": 1,
+  "status": "FP32_NUMERICAL_AND_GPU_SAFETY_PASSED",
+  "profile": "inkling2-vision-fp32-v1",
+  "source_revision": "74a734e65242c3c40934a3d9e17c3b7f49e05d7a",
+  "scope": "Private complete single-image encoder on Linux AMD64 RTX PRO 6000 Blackwell; no public provider/HTTP/decoder integration",
+  "policy": {
+    "format_version": 1,
+    "profile": "inkling2-vision-fp32-v1",
+    "cases": [
+      [
+        1,
+        1,
+        3
+      ],
+      [
+        40,
+        40,
+        3
+      ],
+      [
+        41,
+        41,
+        3
+      ],
+      [
+        41,
+        39,
+        4
+      ],
+      [
+        9,
+        9,
+        4
+      ],
+      [
+        81,
+        41,
+        4
+      ],
+      [
+        641,
+        41,
+        3
+      ],
+      [
+        41,
+        641,
+        4
+      ],
+      [
+        320,
+        320,
+        3
+      ],
+      [
+        640,
+        640,
+        3
+      ],
+      [
+        1280,
+        1280,
+        3
+      ],
+      [
+        2560,
+        1280,
+        3
+      ],
+      [
+        1280,
+        640,
+        3
+      ]
+    ],
+    "public_logo_case": 12,
+    "public_logo_sha256": "4215ce4b9a0d9154ae49feffb1ac5f7fad2cebda9187d0edf5abcfd01f97a8c9",
+    "max_tokens": 2048,
+    "tile_rows": 64,
+    "warmup": 1,
+    "repetitions": 5,
+    "paired_layer_relative_rmse_max": 0.003,
+    "paired_layer_cosine_min": 0.99999,
+    "composed_feature_relative_rmse_max": 0.01,
+    "composed_feature_cosine_min": 0.99995,
+    "activation_ulps": 2,
+    "activation_absolute_floor": 1e-05,
+    "basis": "Separate explicitly authorized FP32 profile; frozen before its execution. Original BF16 policy and failed record remain unchanged. Final feature tolerances remain 1% row RMSE / cosine 0.99995.",
+    "dtype": "float32",
+    "input": "canonical FP32 pixels, no BF16 truncation",
+    "weights": "original BF16 checkpoint values lifted exactly to FP32",
+    "matmul": "strict FP32, no TF32 or reduced-precision accumulation"
+  },
+  "environment": {
+    "python": "3.12.3",
+    "packages": {
+      "torch": "2.13.0",
+      "numpy": "2.3.5",
+      "safetensors": "0.8.0"
+    }
+  },
+  "source_provenance": {
+    "source_revision": "74a734e",
+    "files": {
+      "src/engine/engine_vision_patch.c": "2ef7f8d5aeaec6f6c9295465a5d974944fa4c4d767888b3544940ab06e8d4d1e",
+      "src/engine/engine_vision_block.c": "dc57abd3b8b3332562c9c6a2712722df56ef78e5bb968383bdc4a98cafd38f4e",
+      "src/engine/engine_vision_encoder.c": "26832c99ae8d86767ef4216cc716d670168a755261f06433341c7f3fd62af970",
+      "src/engine/engine_vision_internal.h": "1bd10de82e2f851018753e42ac56b09ece41c878e78487cf9d1ebeb354621d26",
+      "src/engine/engine_vision_cuda.c": "521ac6ecc894944bf9223b1b3afb8539dc188dc3a7a8b511b5a4245bcd9e713e",
+      "src/engine/engine_vision_patch.h": "6275f7599d556b2863fcaa9ecd05ee3a3e502496e5f849879c8048c196a8e8ac",
+      "cuda/vision_fp32.cu": "50e8402b50ad7540de4248b34a10a0cb9b3752c116fe6d3a1cc4ab2a23bf476e",
+      "cuda/vision_patch.cu": "47431223588d8bc8200572496e1a54619587ceccd2e7177c3a6a3e6b764e6676",
+      "cuda/vision_block.cu": "f6b725f89fa0f992164b5427225ae3b8058818cf20b2bc5fa03b506862780c9a",
+      "abi/cuda.json": "6e8f6706678fc5eabc300d46d7a1b189a8bcb0715320683c016fd4b2f4f55310",
+      "test/vision_encoder_native.c": "242180bf0ccc74feee361481f31f6c9fc51ff783fccdf596a4478f15808604ae",
+      "tools/vision_encoder_reference.py": "27d6747839e7c25826bba19ac7d8fce99f7528179a8504722b0ebc20f5095e2e",
+      "tools/compare_vision_encoder_fp32.py": "2d0b4778fae97734c90fc63ba7528a3368cc2be467348729c4c416100e1f517f",
+      "test/fixtures/vision-encoder-fp32-policy.json": "d1287bee65e45c3c5ed083895b414fe4f5ac0d5e07969633f8123b0f4e1bcb10",
+      "Makefile": "195f850227e69aada8b436588c8eef0250f2d71975fb5acfccc24ccd428bd467"
+    },
+    "executables": {
+      "vision-encoder-native": "91fb925f7d8d861336804dffa8ad1738419eebcd94583649309def1bb3747d0e",
+      "vision-block-native": "dfa7155332dc2a3fb02895f2178a4ea64a8e32786b26beb23e52530192167dd1",
+      "vision-handoff": "d7182cf74c7c54b3af12c25f00f5729b091afa5c53425cde7ddf184d223dbf2a",
+      "abi-probe": "17bc125bd8dc13978421161980755e18a62cc0b6099840d233af5270ad947d06"
+    },
+    "hardware": "0, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05, 620.70.10, 97887 MiB\n1, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, GPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a, 620.70.10, 97887 MiB\n",
+    "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver\nCopyright (c) 2005-2026 NVIDIA Corporation\nBuilt on Mon_Oct_12_19:25:48_PDT_2026\nCuda compilation tools, release 13.5, V13.5.37\nBuild cuda_13.5.r13.5/compiler.39125733_0\n"
+  },
+  "qualification": {
+    "passed": true,
+    "images": 13,
+    "boundary_comparisons": 364,
+    "worst_feature_row_relative_rmse": 3.2550069209358e-05,
+    "minimum_feature_row_cosine": 0.9999999995107174,
+    "worst_boundary_aggregate_relative_rmse": 4.485517120656313e-06,
+    "projector_fp64_bound_checks": 26,
+    "gelu_checks": 13,
+    "exact_class_exclusion_checks": 13
+  },
+  "results": [
+    {
+      "case": 0,
+      "tokens": 1,
+      "final": {
+        "relative_rmse": 1.5070055169085053e-06,
+        "worst_row_relative_rmse": 1.5070055169085053e-06,
+        "minimum_row_cosine": 0.9999999999988924,
+        "maximum_absolute_error": 8.530914783477783e-07
+      },
+      "latency_ms": {
+        "samples": [
+          7.995117,
+          7.915556,
+          7.934705,
+          7.883557,
+          7.916727
+        ],
+        "median": 7.916727,
+        "minimum": 7.883557,
+        "maximum": 7.995117
+      }
+    },
+    {
+      "case": 1,
+      "tokens": 1,
+      "final": {
+        "relative_rmse": 6.159929660723846e-07,
+        "worst_row_relative_rmse": 6.159929660723846e-07,
+        "minimum_row_cosine": 0.9999999999998105,
+        "maximum_absolute_error": 4.76837158203125e-06
+      },
+      "latency_ms": {
+        "samples": [
+          7.896526,
+          7.881163,
+          7.881714,
+          7.8925,
+          7.89214
+        ],
+        "median": 7.89214,
+        "minimum": 7.881163,
+        "maximum": 7.896526
+      }
+    },
+    {
+      "case": 2,
+      "tokens": 4,
+      "final": {
+        "relative_rmse": 4.691175552299878e-07,
+        "worst_row_relative_rmse": 1.6596226842309214e-06,
+        "minimum_row_cosine": 0.9999999999986231,
+        "maximum_absolute_error": 2.1457672119140625e-06
+      },
+      "latency_ms": {
+        "samples": [
+          9.371969,
+          9.359821,
+          9.34588,
+          9.352991,
+          9.357076
+        ],
+        "median": 9.357076,
+        "minimum": 9.34588,
+        "maximum": 9.371969
+      }
+    },
+    {
+      "case": 3,
+      "tokens": 2,
+      "final": {
+        "relative_rmse": 1.230494305285773e-06,
+        "worst_row_relative_rmse": 1.392692166666994e-06,
+        "minimum_row_cosine": 0.9999999999990641,
+        "maximum_absolute_error": 1.1324882507324219e-06
+      },
+      "latency_ms": {
+        "samples": [
+          8.223516,
+          8.228814,
+          8.229705,
+          8.217887,
+          8.22621
+        ],
+        "median": 8.22621,
+        "minimum": 8.217887,
+        "maximum": 8.229705
+      }
+    },
+    {
+      "case": 4,
+      "tokens": 1,
+      "final": {
+        "relative_rmse": 1.2131179919750292e-06,
+        "worst_row_relative_rmse": 1.2131179919750292e-06,
+        "minimum_row_cosine": 0.9999999999992644,
+        "maximum_absolute_error": 8.419156074523926e-07
+      },
+      "latency_ms": {
+        "samples": [
+          7.890447,
+          7.889086,
+          7.893161,
+          7.883477,
+          7.875094
+        ],
+        "median": 7.889086,
+        "minimum": 7.875094,
+        "maximum": 7.893161
+      }
+    },
+    {
+      "case": 5,
+      "tokens": 6,
+      "final": {
+        "relative_rmse": 1.6291713136387912e-06,
+        "worst_row_relative_rmse": 3.3300289506047113e-06,
+        "minimum_row_cosine": 0.9999999999954191,
+        "maximum_absolute_error": 2.205371856689453e-06
+      },
+      "latency_ms": {
+        "samples": [
+          9.575841,
+          9.52992,
+          9.540847,
+          9.526465,
+          9.528478
+        ],
+        "median": 9.52992,
+        "minimum": 9.526465,
+        "maximum": 9.575841
+      }
+    },
+    {
+      "case": 6,
+      "tokens": 34,
+      "final": {
+        "relative_rmse": 5.723028103006116e-07,
+        "worst_row_relative_rmse": 8.241644257766454e-06,
+        "minimum_row_cosine": 0.999999999971396,
+        "maximum_absolute_error": 4.159286618232727e-06
+      },
+      "latency_ms": {
+        "samples": [
+          26.680206,
+          26.679064,
+          26.672223,
+          26.692325,
+          26.639444
+        ],
+        "median": 26.679064,
+        "minimum": 26.639444,
+        "maximum": 26.692325
+      }
+    },
+    {
+      "case": 7,
+      "tokens": 34,
+      "final": {
+        "relative_rmse": 3.34970260075715e-06,
+        "worst_row_relative_rmse": 1.144510872798217e-05,
+        "minimum_row_cosine": 0.9999999999358381,
+        "maximum_absolute_error": 4.060566425323486e-06
+      },
+      "latency_ms": {
+        "samples": [
+          26.691684,
+          26.648477,
+          26.624842,
+          26.609317,
+          26.666485
+        ],
+        "median": 26.648477,
+        "minimum": 26.609317,
+        "maximum": 26.691684
+      }
+    },
+    {
+      "case": 8,
+      "tokens": 64,
+      "final": {
+        "relative_rmse": 5.120799715962118e-07,
+        "worst_row_relative_rmse": 5.462504882635674e-07,
+        "minimum_row_cosine": 0.9999999999998518,
+        "maximum_absolute_error": 3.814697265625e-06
+      },
+      "latency_ms": {
+        "samples": [
+          51.131889,
+          51.271362,
+          51.107983,
+          51.159932,
+          51.151158
+        ],
+        "median": 51.151158,
+        "minimum": 51.107983,
+        "maximum": 51.271362
+      }
+    },
+    {
+      "case": 9,
+      "tokens": 256,
+      "final": {
+        "relative_rmse": 4.919718346964328e-07,
+        "worst_row_relative_rmse": 5.507567013356298e-07,
+        "minimum_row_cosine": 0.9999999999998496,
+        "maximum_absolute_error": 4.76837158203125e-06
+      },
+      "latency_ms": {
+        "samples": [
+          146.963737,
+          146.976137,
+          146.97195,
+          146.907592,
+          146.7621
+        ],
+        "median": 146.963737,
+        "minimum": 146.7621,
+        "maximum": 146.976137
+      }
+    },
+    {
+      "case": 10,
+      "tokens": 1024,
+      "final": {
+        "relative_rmse": 7.51956921346933e-07,
+        "worst_row_relative_rmse": 8.452784805980988e-07,
+        "minimum_row_cosine": 0.9999999999996573,
+        "maximum_absolute_error": 9.5367431640625e-06
+      },
+      "latency_ms": {
+        "samples": [
+          641.77157,
+          641.754815,
+          641.173938,
+          641.135149,
+          641.485003
+        ],
+        "median": 641.485003,
+        "minimum": 641.135149,
+        "maximum": 641.77157
+      }
+    },
+    {
+      "case": 11,
+      "tokens": 2048,
+      "final": {
+        "relative_rmse": 6.525533071920577e-07,
+        "worst_row_relative_rmse": 7.520342127880248e-07,
+        "minimum_row_cosine": 0.9999999999997511,
+        "maximum_absolute_error": 1.049041748046875e-05
+      },
+      "latency_ms": {
+        "samples": [
+          1430.011942,
+          1429.018064,
+          1429.487051,
+          1429.32251,
+          1428.999226
+        ],
+        "median": 1429.32251,
+        "minimum": 1428.999226,
+        "maximum": 1430.011942
+      }
+    },
+    {
+      "case": 12,
+      "tokens": 512,
+      "final": {
+        "relative_rmse": 3.366623394042163e-06,
+        "worst_row_relative_rmse": 3.2550069209358e-05,
+        "minimum_row_cosine": 0.9999999995107174,
+        "maximum_absolute_error": 1.1485069990158081e-05
+      },
+      "latency_ms": {
+        "samples": [
+          306.146341,
+          306.097487,
+          305.917952,
+          305.905192,
+          305.983823
+        ],
+        "median": 305.983823,
+        "minimum": 305.905192,
+        "maximum": 306.146341
+      }
+    }
+  ],
+  "controls": {
+    "original_bf16_verdict": "5/13; unchanged and not replaced",
+    "bf16_capture_hashes_repeated": 364,
+    "reference_files_repeated_exactly": 390,
+    "repeat_exact": true,
+    "cancellation_recovery": true,
+    "shape_recovery": true,
+    "decoder_before": {
+      "format_version": 2,
+      "mode": 2,
+      "kv_format": 1,
+      "graphs": false,
+      "mtp": false,
+      "seed": 42,
+      "prompt_tokens": 2065,
+      "spans": [
+        2047,
+        2061
+      ],
+      "teacher_forced": [
+        40,
+        12,
+        309,
+        17
+      ],
+      "golden_checks": 4,
+      "text_control": true,
+      "first_layer_trace": true,
+      "native_checks_passed": true,
+      "reference_comparison": "PENDING"
+    },
+    "decoder_after": {
+      "format_version": 2,
+      "mode": 2,
+      "kv_format": 1,
+      "graphs": false,
+      "mtp": false,
+      "seed": 42,
+      "prompt_tokens": 2065,
+      "spans": [
+        2047,
+        2061
+      ],
+      "teacher_forced": [
+        40,
+        12,
+        309,
+        17
+      ],
+      "golden_checks": 4,
+      "text_control": true,
+      "first_layer_trace": true,
+      "native_checks_passed": true,
+      "reference_comparison": "PENDING"
+    },
+    "decoder_scope": "Separate frozen-reference controls only; no native FP32 image-conditioned decoder integration"
+  },
+  "gpu_safety": {
+    "memcheck": "largest 8193-position complete FP32 encoder: 0 errors, 0 leaked bytes/allocations",
+    "initcheck": "complete 17-position encoder: 0 errors",
+    "racecheck": "complete 17-position encoder: 0 hazards/errors/warnings"
+  },
+  "host_safety": "Focused Linux ASan/UBSan ownership/precision-conversion tests passed for both profiles",
+  "native_steps": [
+    {
+      "name": "legacy-block-01",
+      "command": [
+        "python3",
+        "tools/run_cuda_smoke.py",
+        "/usr/local/cuda/lib64",
+        "/usr/bin/time",
+        "-v",
+        "-o",
+        "/data/scratch/ifn-vision-fp32-20261210/legacy-block-01/resources.txt",
+        ".build/vision-block-native",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0/model-00001-of-00001.safetensors",
+        "/data/scratch/ifn-vision-block-one-20261209/reference-01",
+        "/data/scratch/ifn-vision-fp32-20261210/legacy-block-01"
+      ],
+      "started": 1796880950.1081154,
+      "peak_sampled_vram_mib": 680,
+      "exit_code": 0,
+      "finished": 1796880951.160961
+    },
+    {
+      "name": "bf16-regression-01",
+      "command": [
+        "python3",
+        "tools/run_cuda_smoke.py",
+        "/usr/local/cuda/lib64",
+        "/usr/bin/time",
+        "-v",
+        "-o",
+        "/data/scratch/ifn-vision-fp32-20261210/bf16-regression-01/resources.txt",
+        ".build/vision-encoder-native",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0/model-00001-of-00001.safetensors",
+        "/data/scratch/ifn-vision-complete-20261210/reference-01",
+        "/data/scratch/ifn-vision-fp32-20261210/bf16-regression-01"
+      ],
+      "started": 1796880951.161443,
+      "peak_sampled_vram_mib": 1822,
+      "exit_code": 0,
+      "finished": 1796880972.0082505
+    },
+    {
+      "name": "native-01",
+      "command": [
+        "python3",
+        "tools/run_cuda_smoke.py",
+        "/usr/local/cuda/lib64",
+        "/usr/bin/time",
+        "-v",
+        "-o",
+        "/data/scratch/ifn-vision-fp32-20261210/native-01/resources.txt",
+        "/data/scratch/ifn-vision-fp32-20261210/fp32-native",
+        "/data/models/safetensors/inkling-2-mini-c9d028302cd0/model-00001-of-00001.safetensors",
+        "/data/scratch/ifn-vision-fp32-20261210/reference-02",
+        "/data/scratch/ifn-vision-fp32-20261210/native-01"
+      ],
+      "started": 1796880972.0089762,
+      "peak_sampled_vram_mib": 2840,
+      "exit_code": 0,
+      "finished": 1796881000.8675663
+    }
+  ],
+  "restoration": {
+    "controller": {
+      "diagnostic_only": true,
+      "started_utc": "2026-12-10T05:35:21.873686+00:00",
+      "source_revision": "74a734e65242c3c40934a3d9e17c3b7f49e05d7a",
+      "node": "rtx-85b4",
+      "service": "ds41-1017-rig",
+      "gateway_initial": "inactive/disabled; preserved",
+      "native_exit": 0,
+      "restored": true,
+      "stop_completed": true,
+      "native_command": "python3 /data/scratch/ifn-vision-fp32-20261210/run_native.py",
+      "restore_exit": 0,
+      "http_readiness": 200,
+      "finished_utc": "2026-12-10T05:45:53.078031+00:00"
+    },
+    "post_check": {
+      "utc": "2026-12-10T05:46:37.064686+00:00",
+      "http_status": 200,
+      "service": [
+        "NRestarts=0",
+        "ActiveState=active",
+        "SubState=running"
+      ],
+      "gpus": [
+        "0, GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05, 87286 MiB, 0 %",
+        "1, GPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a, 87310 MiB, 0 %"
+      ]
+    }
+  },
+  "evidence_sha256": {
+    "comparison-02.json": "5e2e4be86c04b62ab1f848250d3acf06b6454a789adee3a151ede7ac229867f8",
+    "reference-02/reference.json": "2996af46846100c4fdf77c76c97e850a447bfabd91fac9ab6cdca99c1278b02a",
+    "native-01/native.json": "08510a9111c1c0be5924339b459b576a610e54cada529f355480c5dc7b6e9788",
+    "memcheck.log": "be43266a7d902f3876c503fc344bb7ca8b0dc750da7ca06ce64389b6b8a019db",
+    "initcheck.log": "a9d061cee538182f762e132abeea7bac7bddb844338f25751bbbb043f242c425",
+    "racecheck.log": "91dbb142f8feb8786cd6fde6ac035e816b67db14e4b7b400a01386ec106b75c4",
+    "host-sanitizer.log": "1e5ed9f2ae8432be16462786d0d9b148a9833dd2ffcc44afef91c91ce090b3f1",
+    "run_native.py": "25baf5126d1699e0fbad2afb32473ece859338fc228d1b9c765ed6e43a9a2de8"
+  },
+  "validation": {
+    "host": "make -j4 check install-check install-contract-check passed",
+    "lint": "clang-format 18, generated checks and source lint passed",
+    "source_distribution": "reference-free-check and deterministic extracted release-check passed",
+    "linux_sanitizers": "focused ASan/UBSan for both precision owners passed",
+    "abi": "82 prototypes, 10 records, 104 C/C++ layout checks passed",
+    "http_regression": "Separate test-only retirement synchronization; ten focused real-socket repetitions passed",
+    "hosted_ci": "On 8dc27d2 both hosted TSan jobs passed after the retirement-wait fix; final reference-pin/evidence update triggers fresh CI. No all-green claim."
+  },
+  "qualification_verifier": {
+    "source_sha256": "32922ede6ea24d6b08a61017436b25b35862213470805e711b171d8316ad4eb2",
+    "reference_pin_sha256": "97e28af80f645d39ba7b5701054e4f90a328c8744d504e3096d6a67aea6eb8e4",
+    "pinned_report_sha256": "5e2e4be86c04b62ab1f848250d3acf06b6454a789adee3a151ede7ac229867f8",
+    "pinned_report_matches_original": true
+  }
+}

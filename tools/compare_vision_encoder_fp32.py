@@ -19,6 +19,11 @@ def fp32_metadata(n, r, policy, policy_sha256):
         raise ValueError('unpinned FP32 reference profile')
 
 
+def fp32_reference_pin(data, policy_sha256, pin):
+    if pin.get('format_version') != 1 or pin.get('profile') != 'inkling2-vision-fp32-v1' or pin.get('policy_sha256') != policy_sha256 or pin.get('reference_receipt_sha256') != hashlib.sha256(data).hexdigest():
+        raise ValueError('FP32 reference receipt differs from the checked-in pin')
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     for key in ['transformers-source', 'checkpoint', 'v0', 'native', 'reference', 'output']:
@@ -28,7 +33,10 @@ def main():
     policy_path = ROOT / 'test/fixtures/vision-encoder-fp32-policy.json'
     policy = json.loads(policy_path.read_text())
     n = json.loads((a.native / 'native.json').read_text())
-    r = json.loads((a.reference / 'reference.json').read_text())
+    reference_data=(a.reference / 'reference.json').read_bytes()
+    reference_pin=json.loads((ROOT/'test/fixtures/vision-encoder-fp32-reference.json').read_text())
+    fp32_reference_pin(reference_data,hashlib.sha256(policy_path.read_bytes()).hexdigest(),reference_pin)
+    r = json.loads(reference_data)
     fp32_metadata(n, r, policy, hashlib.sha256(policy_path.read_bytes()).hexdigest())
     if n['weight_sha256'] != {k: v['sha256'] for k, v in pinned_inventory(a.v0 / 'vision-tensors.json').items()}:
         raise ValueError('wrong original checkpoint weights')

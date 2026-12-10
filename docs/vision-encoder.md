@@ -1,9 +1,10 @@
 # Complete vision encoder — private V1 candidate
 
-**Status: implemented; complete numerical qualification has not passed.**
+**Status: the explicit FP32 profile passed 13/13 encoder cases on the RTX.
+The original BF16 profile remains 5/13.**
 The encoder remains private and opt-in. There is no public image provider or HTTP
 endpoint, no deployment, no image-cap promotion and no change to default text
-execution. The frozen feature gate is preserved; no goldens were replaced.
+execution. Both profiles retain their frozen feature gates; no BF16 goldens were replaced.
 
 ## Implementation
 
@@ -24,7 +25,8 @@ arena. No final normalization or extra text scaling is inserted.
 The previously qualified block CUDA operators are an immutable byte prefix of
 `cuda/vision_block.cu`; `test/fixtures/vision-kernel-prefix.json` enforces this.
 Projector entry points append to that file and reuse its GELU kernel. The additive
-internal bridge has 79 prototypes, 10 records and 104 independent layout checks.
+BF16 implementation added three bridge functions; with the separate FP32 entries,
+the internal bridge has 82 prototypes, 10 records and 104 independent layout checks.
 Public ABI, quantization, decoder mathematics, Keel and serving policy are unchanged.
 
 Cancellation is polled between synchronized operators/attention tiles. Partial
@@ -39,7 +41,7 @@ entry used by diagnosis. It is not a second forward implementation or public
 feature-input API. The extraction reproduced all 364 existing complete captures
 byte-for-byte. The existing single-block path reproduced its 120 frozen captures.
 
-## Executed qualification — 10 December 2026
+## Executed BF16 qualification — 10 December 2026
 
 RTX PRO 6000 Blackwell Max-Q, sm_120a; CUDA 13.5.37; driver 620.70.10. The checkpoint
 is `c9d028302cd0f035fdf8e7e91f089a4ce94d2195`; pinned Transformers source is
@@ -250,7 +252,7 @@ reference-free checks and deterministic extracted-release checks passed after
 the diagnostic additions. No experimental CUDA change was adopted, and no new
 GPU sanitizer or text-GPU campaign is claimed for those rejected variants.
 
-## Explicit FP32 profile (qualification pending)
+## Explicit FP32 profile — 13/13 encoder cases passed
 
 The separately selected `IFN_VISION_FP32` profile is private and is immutable for
 an owner's lifetime. `ifn_vision_patch_create` still selects BF16; FP32 requires
@@ -278,3 +280,82 @@ The native client selects FP32 with `--fp32`; the reference exporter also requir
 `--fp32`. `tools/compare_vision_encoder_fp32.py` checks all 364 boundary captures,
 original tensor hashes, the frozen policy hash, final rows, FP64 projector bounds,
 GELU and exact class-exclusion layout. This is not a public image-serving feature.
+
+### FP32 qualification evidence
+
+The [machine-readable FP32 report](validation/vision-fp32-2026-12-10.json) records
+all 13 image results and exact source/executable/reference identities. The same
+pinned checkpoint, Transformers revision, CPU environment, images and final-row
+limits are used under the explicitly different FP32 contract.
+
+- **13/13 final feature gates passed**; worst row RMSE 0.00003255 (0.003255%),
+  minimum row cosine 0.99999999951. Limits remain 0.01 and 0.99995.
+- All **364** boundary comparisons passed their aggregate budget. All 26 FP64
+  projector bounds, 13 GELU checks and 13 exact class-exclusion checks passed.
+- Two independent reference exports reproduced all **390** artifact hashes.
+  The reference receipt binds the frozen FP32 policy SHA256; the checked-in
+  `test/fixtures/vision-encoder-fp32-reference.json` pins that exact receipt.
+  Substituted references fail even if their claimed profile matches. The
+  stricter pinned-receipt checker reproduced the identical 13/13 report.
+- Five repeated native executions per image were bit-exact. Cancellation hides
+  partial features, recovery and intervening shape changes reproduce the output.
+- Largest-geometry memcheck: zero errors and zero leaked allocations/bytes;
+  small complete-encoder initcheck: zero errors; racecheck: zero hazards/warnings.
+- Linux ASan/UBSan exercised both profile owners, exact BF16→FP32 conversion,
+  nonfinite-weight rejection, backend/profile mismatch, cancellation/trace faults,
+  profile-dependent read sizes and retained cleanup.
+- All **364 BF16 captures** remained bit-exact after the shared host changes.
+  Before/after frozen-reference decoder controls each retained four golden checks.
+  Native FP32 feature injection into the decoder is still unqualified.
+
+| Image tokens | Median FP32 encoder ms |
+| ---: | ---: |
+| 1 | 7.92 |
+| 4 | 9.36 |
+| 64 | 51.15 |
+| 256 | 146.96 |
+| 512 (public logo) | 305.98 |
+| 1024 | 641.49 |
+| 2048 | 1429.32 |
+
+Timings exclude preparation/upload, CPU preprocessing, trace/D2H and decoding.
+One prepared owner, one warmup, five timed repetitions per image; the full report
+contains all samples. Maximum sampled allocation was **2840 MiB**, excluding the
+separate sanitizer run and any decoder/KV reservation. This is not HTTP latency,
+queued-text responsiveness or a shipping image-cap decision.
+
+The explicitly selected native command is:
+
+```sh
+python3 tools/run_cuda_smoke.py /usr/local/cuda/lib64 \
+  .build/vision-encoder-native "$CHECKPOINT/model-00001-of-00001.safetensors" \
+  "$FP32_REF" "$NEW_NATIVE_OUTPUT" --fp32
+"$REFERENCE_PYTHON" tools/compare_vision_encoder_fp32.py \
+  --transformers-source "$TRANSFORMERS_SOURCE" --checkpoint "$CHECKPOINT" \
+  --v0 "$V0" --reference "$FP32_REF" --native "$NEW_NATIVE_OUTPUT" \
+  --output "$NEW_QUALIFICATION_REPORT"
+```
+
+Generate `FP32_REF` using the existing complete exporter with `--fp32` and a new
+output directory. Unchanged BF16 references cannot satisfy this profile check.
+All bulk captures remain external at
+`core:/data/scratch/ifn-vision-fp32-20261210/`; scalar evidence is copied to
+`~/artalis.io/data/ifn-vision-fp32-20261210/`. The source files used for native and
+reference execution match the recorded implementation commit exactly.
+
+The hsctl-controlled reservation finished successfully at **2026-12-10 05:45:53
+UTC**. Independent follow-up verified HTTP 200 on 8086, active/running, zero
+restarts and the original 87,286/87,310 MiB allocations on both cards. All model
+and bulk evidence stays outside Git. No public image endpoint was enabled.
+
+Host/install/contract, lint, focused Linux ownership ASan/UBSan and deterministic
+extracted-release checks passed. One hosted HTTP test assumed a completed
+response implied physical retirement and saw 429 under TSan; a separate test-only
+commit now uses the existing quiescence wait before its independent disconnect
+probe. Ten real-socket repetitions passed without changing serving or Keel code.
+Hosted CI reruns that synchronization fix separately from the passed GPU profile.
+
+To repeat qualification, preserve the original reference receipt and vectors (or
+reproduce their exact pin in the matching reference environment). A different
+reference export requires an explicit reviewed pin update; the qualifier has no
+bypass flag. Both hosted TSan jobs passed on the retirement-wait fix revision.

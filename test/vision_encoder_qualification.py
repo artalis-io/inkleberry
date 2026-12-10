@@ -11,6 +11,16 @@ class Qualification(unittest.TestCase):
     def test_qualified_kernel_prefix(self):
         p=json.loads((ROOT/'test/fixtures/vision-kernel-prefix.json').read_text())
         self.assertEqual(hashlib.sha256((ROOT/p['file']).read_bytes()[:p['bytes']]).hexdigest(),p['sha256'])
+    def test_fp32_reference_pin_cannot_be_substituted(self):
+        from compare_vision_encoder_fp32 import fp32_reference_pin
+        data=b'original reference receipt'
+        pin=dict(format_version=1,profile='inkling2-vision-fp32-v1',policy_sha256='a'*64,reference_receipt_sha256=hashlib.sha256(data).hexdigest())
+        fp32_reference_pin(data,'a'*64,pin)
+        with self.assertRaises(ValueError):fp32_reference_pin(data+b'changed','a'*64,pin)
+        with self.assertRaises(ValueError):fp32_reference_pin(data,'b'*64,pin)
+        bad=dict(pin,profile='inkling2-vision-bf16-v1')
+        with self.assertRaises(ValueError):fp32_reference_pin(data,'a'*64,bad)
+
     def test_fp32_profile_is_explicit(self):
         from compare_vision_encoder_fp32 import fp32_metadata
         path=ROOT/'test/fixtures/vision-encoder-fp32-policy.json'
