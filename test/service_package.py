@@ -366,9 +366,22 @@ class Service(unittest.TestCase):
                 # The first signal closes admission only; the stream keeps going.
                 server.send_signal(signal.SIGTERM)
                 self.assertIn(b'Finishing admitted requests',notified(b'STOPPING=1'))
-                h=http.client.HTTPConnection('127.0.0.1',port,timeout=5)
-                h.request('GET','/health/ready');r=h.getresponse()
-                self.assertEqual((r.status,json.loads(r.read())),(503,{'status':'draining'}));h.close()
+                # The signal thread notifies systemd before the HTTP loop
+                # consumes the stop request. Wait for the loop's transition.
+                deadline=time.monotonic()+2
+                while True:
+                    h=http.client.HTTPConnection('127.0.0.1',port,timeout=2)
+                    try:
+                        h.request('GET','/health/ready')
+                        r=h.getresponse()
+                        readiness=(r.status,json.loads(r.read()))
+                    finally:
+                        h.close()
+                    if readiness==(503,{'status':'draining'}):
+                        break
+                    self.assertEqual(readiness,(200,{'status':'ready'}))
+                    self.assertLess(time.monotonic(),deadline,'HTTP loop did not enter draining')
+                    time.sleep(.01)
                 self.assertTrue(event(response).startswith(b'data: '))
                 self.assertIsNone(server.poll())
                 # A second signal cancels it: the stream ends without [DONE].
