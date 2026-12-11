@@ -539,7 +539,8 @@ int main(int argc, char **argv) {
     c.tools_codec = ifn_tool_test_codec();
     c.count_codec = ifn_tool_test_codec();
     if (getenv("IFN_HTTP_TEST_IMAGES")) {
-        c.images = ifn_inkling_images_api();
+        c.images = getenv("IFN_HTTP_TEST_LATEST_IMAGE") ? ifn_inkling_latest_image_api()
+                                                        : ifn_inkling_images_api();
         c.image_tokens = 512;
         c.serving.max_envelope_bytes = 256u * 1024u * 1024u;
         c.transport.body_bytes = 5u * 1024u * 1024u;

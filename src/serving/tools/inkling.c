@@ -68,6 +68,9 @@ struct ifn_tool_turn {
     ifn_media_image *image_asset;
     ifn_status image_status;
     uint64_t image_limit;
+    bool latest_image;
+    size_t image_part;
+    ifn_infer_bytes image_url;
     ifn_infer_image_v1 image;
     ifn_infer_image_span_v1 image_span;
     ifn_infer_image_input_v1 image_input;
@@ -167,18 +170,26 @@ static bool ifn_tool_image_part(ifn_tool_turn *t, const char *marker, const char
     static const char *const url_keys[] = {"url", "detail", NULL};
     yyjson_val *url = yyjson_obj_get(part, "image_url"), *value = yyjson_obj_get(url, "url"),
                *detail = yyjson_obj_get(url, "detail");
-    if (t->image_asset || !ifn_tool_keys(part, image_keys) || !ifn_tool_keys(url, url_keys) ||
-        !yyjson_is_str(value) || (detail && !yyjson_equals_str(detail, "auto")))
+    if ((!t->latest_image && t->image_url.data) || !ifn_tool_keys(part, image_keys) ||
+        !ifn_tool_keys(url, url_keys) || !yyjson_is_str(value) ||
+        (detail && !yyjson_equals_str(detail, "auto")))
         return false;
     ifn_infer_bytes data = {yyjson_get_str(value), yyjson_get_len(value)};
-    t->image_status =
-        ifn_media_image_open(t->allocator, data, (size_t)t->image_limit, &t->image_asset);
+    t->image_status = ifn_media_image_envelope(data);
     if (t->image_status)
         return false;
-    return ifn_tool_tag(t, marker) && (!name || ifn_tool_part_add(t, name, strlen(name), 0)) &&
-           ifn_tool_tag(t, "<|content_image|>") &&
-           ifn_tool_part_add(t, NULL, ifn_media_image_tokens(t->image_asset), 2) &&
-           ifn_tool_tag(t, "<|end_message|>");
+    if (t->image_url.data) {
+        static const char omitted[] = "[Earlier screenshot omitted]";
+        static const char text_tag[] = "<|content_text|>";
+        t->part[t->image_part - 1] = (ifn_tool_part){text_tag, sizeof text_tag - 1, 1};
+        t->part[t->image_part] = (ifn_tool_part){omitted, sizeof omitted - 1, 0};
+    }
+    if (!ifn_tool_tag(t, marker) || (name && !ifn_tool_part_add(t, name, strlen(name), 0)) ||
+        !ifn_tool_tag(t, "<|content_image|>"))
+        return false;
+    t->image_url = data;
+    t->image_part = t->parts;
+    return ifn_tool_part_add(t, NULL, 1, 2) && ifn_tool_tag(t, "<|end_message|>");
 }
 
 static bool ifn_tool_content(ifn_tool_turn *t, const char *marker, const char *name, yyjson_val *v,
@@ -459,7 +470,7 @@ static bool ifn_tool_image_prompt(ifn_tool_turn *t) {
         } else
             return false;
     }
-    return t->image_asset != NULL;
+    return t->image_url.data != NULL;
 }
 
 static void ifn_tool_destroy(ifn_tool_turn *t) {
@@ -471,7 +482,7 @@ static void ifn_tool_destroy(ifn_tool_turn *t) {
 
 static ifn_status ifn_tool_create_mode(const ifn_tool_codec *codec, ifn_infer_allocator a,
                                        ifn_infer_bytes body, uint32_t flags, uint64_t image_limit,
-                                       ifn_tool_turn **out, size_t *owned) {
+                                       bool latest_image, ifn_tool_turn **out, size_t *owned) {
     if (!out || !owned)
         return IFN_INVALID_ARGUMENT;
     *out = NULL;
@@ -490,6 +501,7 @@ static ifn_status ifn_tool_create_mode(const ifn_tool_codec *codec, ifn_infer_al
     memset(t, 0, sizeof *t);
     t->allocator = a;
     t->image_limit = image_limit;
+    t->latest_image = latest_image;
     t->codec = *codec;
     t->emit_reasoning = (flags & IFN_INFER_OUTPUT_REASONING) != 0;
     t->allocation = sizeof *t + pool;
@@ -499,13 +511,23 @@ static ifn_status ifn_tool_create_mode(const ifn_tool_codec *codec, ifn_infer_al
     IFN_INFER_INIT(t->input);
     t->input.kind = IFN_INPUT_TOKENS;
     t->input.tokens = t->tokens;
+    t->latest_image = t->latest_image && yyjson_obj_get(t->root, "tools");
     if (!t->root || !ifn_tool_unique(t->root, 0) ||
         !(image_limit && !yyjson_obj_get(t->root, "tools") ? ifn_tool_image_prompt(t)
                                                            : ifn_tool_prompt(t)) ||
-        (image_limit && !t->image_asset)) {
+        (image_limit && !t->image_url.data)) {
         ifn_status status = t->image_status ? t->image_status : IFN_INVALID_ARGUMENT;
         ifn_tool_destroy(t);
         return status;
+    }
+    if (t->image_url.data) {
+        ifn_status status =
+            ifn_media_image_open(a, t->image_url, (size_t)image_limit, &t->image_asset);
+        if (status) {
+            ifn_tool_destroy(t);
+            return status;
+        }
+        t->part[t->image_part].bytes = ifn_media_image_tokens(t->image_asset);
     }
     *out = t;
     *owned = t->allocation + ifn_media_image_reservation(t->image_asset);
@@ -901,7 +923,7 @@ static unsigned ifn_tool_calls(ifn_tool_turn *t) {
 
 static ifn_status ifn_tool_create(const ifn_tool_codec *c, ifn_infer_allocator a, ifn_infer_bytes b,
                                   uint32_t flags, ifn_tool_turn **out, size_t *owned) {
-    return ifn_tool_create_mode(c, a, b, flags, 0, out, owned);
+    return ifn_tool_create_mode(c, a, b, flags, 0, false, out, owned);
 }
 
 static ifn_status ifn_tool_image_decode(ifn_tool_turn *t) {
@@ -934,9 +956,28 @@ const ifn_tool_api *ifn_inkling_tools_api(void) {
     return &ifn_tool_base_api;
 }
 
+static ifn_status ifn_tool_create_image(const ifn_tool_codec *c, ifn_infer_allocator a,
+                                        ifn_infer_bytes b, uint32_t flags, uint64_t limit,
+                                        ifn_tool_turn **out, size_t *owned) {
+    return ifn_tool_create_mode(c, a, b, flags, limit, false, out, owned);
+}
+
+static ifn_status ifn_tool_create_latest(const ifn_tool_codec *c, ifn_infer_allocator a,
+                                         ifn_infer_bytes b, uint32_t flags, uint64_t limit,
+                                         ifn_tool_turn **out, size_t *owned) {
+    return ifn_tool_create_mode(c, a, b, flags, limit, true, out, owned);
+}
+
 const ifn_tool_image_api *ifn_inkling_images_api(void) {
     static const ifn_tool_image_api api = {sizeof(ifn_tool_image_api), &ifn_tool_base_api,
-                                           ifn_tool_create_mode, ifn_tool_image_decode,
+                                           ifn_tool_create_image, ifn_tool_image_decode,
+                                           ifn_tool_image_extensions};
+    return &api;
+}
+
+const ifn_tool_image_api *ifn_inkling_latest_image_api(void) {
+    static const ifn_tool_image_api api = {sizeof(ifn_tool_image_api), &ifn_tool_base_api,
+                                           ifn_tool_create_latest, ifn_tool_image_decode,
                                            ifn_tool_image_extensions};
     return &api;
 }

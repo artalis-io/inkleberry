@@ -470,7 +470,8 @@ int main(int argc, char **argv) {
         config.tools_codec = ifn_serve_tokenizer_codec(host.tokenizer, 1);
     }
     if (options.vision) {
-        config.images = ifn_inkling_images_api();
+        config.images =
+            options.latest_image ? ifn_inkling_latest_image_api() : ifn_inkling_images_api();
         config.image_tokens = 512;
     }
     config.count_tokens = ifn_serve_tokenizer_count;

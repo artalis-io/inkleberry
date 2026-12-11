@@ -1,0 +1,213 @@
+{
+  "source_revision": "1d6e5c1af8e916dbe0cad3856ffbc06d208d5805",
+  "package_sha256": "c62aca9880e089287f2468d0c18fac954996555514f2817ce06e75a70521f677",
+  "server_sha256": "c195d3a56a0c35d85dd1bd82273446f0acafc5c30d361c395da8b38093c4b7c3",
+  "package": "/data/scratch/ifn-vision-http-20261210/packages-latest/inkleberry-runtime-0.3.0-linux-x86_64-cuda-sm120a-serving-1d6e5c1af8e9.tar.gz",
+  "launch": {
+    "INKLEBERRY_SERVE_MODEL": "/data/models/safetensors/inkling-2-mini-c9d028302cd0",
+    "INKLEBERRY_SERVE_TOOLS": "1",
+    "INKLEBERRY_SERVE_VISION": "1",
+    "INKLEBERRY_SERVE_VISION_HISTORY": "latest",
+    "INKLEBERRY_SERVE_PROFILE": "ar",
+    "INKLEBERRY_SERVE_POLICY": "latency",
+    "INKLEBERRY_SERVE_PORT": "18093",
+    "INKLEBERRY_SERVE_CONTEXT_TOKENS": "8192",
+    "INKLEBERRY_SERVE_QUEUE_MS": "120000",
+    "INKLEBERRY_SERVE_DEADLINE_MS": "120000"
+  },
+  "steps": [
+    {
+      "pi_exit": 0
+    }
+  ],
+  "server_exits": [
+    0
+  ],
+  "passed": true,
+  "device": "RTX PRO 6000 Blackwell Max-Q, sm120a",
+  "comparison": "Five interleaved pairs per arm with an identical rendered prompt and a 512-cell newest image. The compact arm sends an explicit marker in place of the old image, and the latest arm submits both PNGs. Text is submitted over loopback after observing the image worker active.",
+  "pi": {
+    "version": "0.73.1",
+    "requests": [
+      {
+        "status": 200,
+        "messages": [
+          {
+            "role": "user",
+            "images": 0
+          }
+        ]
+      },
+      {
+        "status": 200,
+        "messages": [
+          {
+            "role": "user",
+            "images": 0
+          },
+          {
+            "role": "assistant",
+            "images": 0
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call_1_0",
+            "images": 0
+          },
+          {
+            "role": "user",
+            "images": 1
+          }
+        ]
+      },
+      {
+        "status": 200,
+        "messages": [
+          {
+            "role": "user",
+            "images": 0
+          },
+          {
+            "role": "assistant",
+            "images": 0
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call_1_0",
+            "images": 0
+          },
+          {
+            "role": "user",
+            "images": 1
+          },
+          {
+            "role": "assistant",
+            "images": 0
+          },
+          {
+            "role": "user",
+            "images": 0
+          }
+        ]
+      },
+      {
+        "status": 200,
+        "messages": [
+          {
+            "role": "user",
+            "images": 0
+          },
+          {
+            "role": "assistant",
+            "images": 0
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call_1_0",
+            "images": 0
+          },
+          {
+            "role": "user",
+            "images": 1
+          },
+          {
+            "role": "assistant",
+            "images": 0
+          },
+          {
+            "role": "user",
+            "images": 0
+          },
+          {
+            "role": "assistant",
+            "images": 0
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call_3_0",
+            "images": 0
+          },
+          {
+            "role": "user",
+            "images": 1
+          }
+        ]
+      }
+    ],
+    "first": "Inkleberry Finn",
+    "second": "red",
+    "promptTokens": 753,
+    "queuePairs": [
+      {
+        "mode": "compact",
+        "image": "req-e45d4a0e7bf336d4a8522d583ae85d30-5",
+        "text": "req-e45d4a0e7bf336d4a8522d583ae85d30-6",
+        "queue_ms": 654.858805,
+        "image_first_output_ms": 404.43124
+      },
+      {
+        "mode": "latest",
+        "image": "req-e45d4a0e7bf336d4a8522d583ae85d30-7",
+        "text": "req-e45d4a0e7bf336d4a8522d583ae85d30-8",
+        "queue_ms": 651.546888,
+        "image_first_output_ms": 401.997132
+      },
+      {
+        "mode": "compact",
+        "image": "req-e45d4a0e7bf336d4a8522d583ae85d30-9",
+        "text": "req-e45d4a0e7bf336d4a8522d583ae85d30-10",
+        "queue_ms": 649.299025,
+        "image_first_output_ms": 401.759199
+      },
+      {
+        "mode": "latest",
+        "image": "req-e45d4a0e7bf336d4a8522d583ae85d30-11",
+        "text": "req-e45d4a0e7bf336d4a8522d583ae85d30-12",
+        "queue_ms": 651.234491,
+        "image_first_output_ms": 401.612885
+      },
+      {
+        "mode": "compact",
+        "image": "req-e45d4a0e7bf336d4a8522d583ae85d30-13",
+        "text": "req-e45d4a0e7bf336d4a8522d583ae85d30-14",
+        "queue_ms": 653.154282,
+        "image_first_output_ms": 401.271945
+      },
+      {
+        "mode": "latest",
+        "image": "req-e45d4a0e7bf336d4a8522d583ae85d30-15",
+        "text": "req-e45d4a0e7bf336d4a8522d583ae85d30-16",
+        "queue_ms": 654.432865,
+        "image_first_output_ms": 401.895347
+      },
+      {
+        "mode": "compact",
+        "image": "req-e45d4a0e7bf336d4a8522d583ae85d30-17",
+        "text": "req-e45d4a0e7bf336d4a8522d583ae85d30-18",
+        "queue_ms": 650.864576,
+        "image_first_output_ms": 401.294269
+      },
+      {
+        "mode": "latest",
+        "image": "req-e45d4a0e7bf336d4a8522d583ae85d30-19",
+        "text": "req-e45d4a0e7bf336d4a8522d583ae85d30-20",
+        "queue_ms": 651.309335,
+        "image_first_output_ms": 401.856197
+      },
+      {
+        "mode": "compact",
+        "image": "req-e45d4a0e7bf336d4a8522d583ae85d30-21",
+        "text": "req-e45d4a0e7bf336d4a8522d583ae85d30-22",
+        "queue_ms": 648.434294,
+        "image_first_output_ms": 400.793795
+      },
+      {
+        "mode": "latest",
+        "image": "req-e45d4a0e7bf336d4a8522d583ae85d30-23",
+        "text": "req-e45d4a0e7bf336d4a8522d583ae85d30-24",
+        "queue_ms": 650.695437,
+        "image_first_output_ms": 402.185731
+      }
+    ]
+  }
+}
