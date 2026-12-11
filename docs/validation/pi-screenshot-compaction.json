@@ -1,0 +1,328 @@
+{
+  "format_version": 1,
+  "pi": "0.73.1",
+  "device": "RTX PRO 6000 Blackwell Max-Q",
+  "native_scope": "Real first tool call. Subsequent tool calls are scripted with unique IDs. Unmodified Pi transport with the extension hook. Alternating 512-cell PNGs on the standalone packaged strict-mode server via the test SSH relay.",
+  "native_package": {
+    "source_revision": "1d6e5c1af8e916dbe0cad3856ffbc06d208d5805",
+    "package_sha256": "c62aca9880e089287f2468d0c18fac954996555514f2817ce06e75a70521f677",
+    "server_sha256": "c195d3a56a0c35d85dd1bd82273446f0acafc5c30d361c395da8b38093c4b7c3",
+    "package": "/data/scratch/ifn-vision-http-20261210/packages-latest/inkleberry-runtime-0.3.0-linux-x86_64-cuda-sm120a-serving-1d6e5c1af8e9.tar.gz",
+    "launch": {
+      "INKLEBERRY_SERVE_MODEL": "/data/models/safetensors/inkling-2-mini-c9d028302cd0",
+      "INKLEBERRY_SERVE_TOOLS": "1",
+      "INKLEBERRY_SERVE_VISION": "1",
+      "INKLEBERRY_SERVE_VISION_HISTORY": "strict",
+      "INKLEBERRY_SERVE_PROFILE": "ar",
+      "INKLEBERRY_SERVE_POLICY": "latency",
+      "INKLEBERRY_SERVE_PORT": "18095",
+      "INKLEBERRY_SERVE_CONTEXT_TOKENS": "8192",
+      "INKLEBERRY_SERVE_QUEUE_MS": "120000",
+      "INKLEBERRY_SERVE_DEADLINE_MS": "120000"
+    },
+    "steps": [
+      {
+        "pi_exit": 0
+      }
+    ],
+    "server_exits": [
+      0
+    ],
+    "passed": true
+  },
+  "native_client": {
+    "version": "0.73.1",
+    "results": [
+      {
+        "turn": 1,
+        "answer": "Inkleberry Finn",
+        "bytes": 1488116,
+        "messages": 4,
+        "promptTokens": 666
+      },
+      {
+        "turn": 2,
+        "answer": "Red",
+        "bytes": 6490,
+        "messages": 9,
+        "promptTokens": 747
+      },
+      {
+        "turn": 3,
+        "answer": "Inkleberry Finn",
+        "bytes": 1489125,
+        "messages": 14,
+        "promptTokens": 825
+      },
+      {
+        "turn": 4,
+        "answer": "Red",
+        "bytes": 7499,
+        "messages": 19,
+        "promptTokens": 906
+      },
+      {
+        "turn": 5,
+        "answer": "Inkleberry Finn",
+        "bytes": 1490134,
+        "messages": 24,
+        "promptTokens": 984
+      },
+      {
+        "turn": 6,
+        "answer": "Red",
+        "bytes": 8508,
+        "messages": 29,
+        "promptTokens": 1065
+      },
+      {
+        "turn": 7,
+        "answer": "Inkleberry Finn",
+        "bytes": 1491143,
+        "messages": 34,
+        "promptTokens": 1143
+      },
+      {
+        "turn": 8,
+        "answer": "Red",
+        "bytes": 9517,
+        "messages": 39,
+        "promptTokens": 1224
+      },
+      {
+        "turn": 9,
+        "answer": "Inkleberry Finn",
+        "bytes": 1492152,
+        "messages": 44,
+        "promptTokens": 1302
+      },
+      {
+        "turn": 10,
+        "answer": "Red",
+        "bytes": 10528,
+        "messages": 49,
+        "promptTokens": 1383
+      },
+      {
+        "turn": 11,
+        "answer": "Inkleberry Finn",
+        "bytes": 1493165,
+        "messages": 54,
+        "promptTokens": 1461
+      },
+      {
+        "turn": 12,
+        "answer": "Red",
+        "bytes": 11541,
+        "messages": 59,
+        "promptTokens": 1542
+      },
+      {
+        "turn": 13,
+        "answer": "Inkleberry Finn",
+        "bytes": 1494178,
+        "messages": 64,
+        "promptTokens": 1620
+      },
+      {
+        "turn": 14,
+        "answer": "Red",
+        "bytes": 12000,
+        "messages": 64,
+        "promptTokens": 1611
+      },
+      {
+        "turn": 15,
+        "answer": "Inkleberry Finn",
+        "bytes": 1494139,
+        "messages": 64,
+        "promptTokens": 1611
+      },
+      {
+        "turn": 16,
+        "answer": "Red",
+        "bytes": 12004,
+        "messages": 64,
+        "promptTokens": 1611
+      },
+      {
+        "turn": 17,
+        "answer": "Inkleberry Finn",
+        "bytes": 1494143,
+        "messages": 64,
+        "promptTokens": 1611
+      },
+      {
+        "turn": 18,
+        "answer": "Red",
+        "bytes": 12008,
+        "messages": 64,
+        "promptTokens": 1611
+      },
+      {
+        "turn": 19,
+        "answer": "Inkleberry Finn",
+        "bytes": 1494147,
+        "messages": 64,
+        "promptTokens": 1611
+      },
+      {
+        "turn": 20,
+        "answer": "Red",
+        "bytes": 12012,
+        "messages": 64,
+        "promptTokens": 1611
+      }
+    ]
+  },
+  "socket_scope": "Real Pi adapter and HTTP parser with CPU test model. Delay fixture cancelled while active, server cancellation counter advanced, then a fresh text request completed.",
+  "socket_client": {
+    "version": "0.73.1",
+    "results": [
+      {
+        "turn": 1,
+        "status": 200,
+        "bytes": 1488081,
+        "images": 1
+      },
+      {
+        "turn": 2,
+        "status": 200,
+        "bytes": 1488512,
+        "images": 1
+      },
+      {
+        "turn": 3,
+        "status": 200,
+        "bytes": 1488943,
+        "images": 1
+      },
+      {
+        "turn": 4,
+        "status": 200,
+        "bytes": 1489374,
+        "images": 1
+      },
+      {
+        "turn": 5,
+        "status": 200,
+        "bytes": 1489805,
+        "images": 1
+      },
+      {
+        "turn": 6,
+        "status": 200,
+        "bytes": 1490354,
+        "images": 1
+      },
+      {
+        "turn": 7,
+        "status": 200,
+        "bytes": 1490785,
+        "images": 1
+      },
+      {
+        "turn": 8,
+        "status": 200,
+        "bytes": 1491216,
+        "images": 1
+      },
+      {
+        "turn": 9,
+        "status": 200,
+        "bytes": 1491647,
+        "images": 1
+      },
+      {
+        "turn": 10,
+        "status": 200,
+        "bytes": 1492080,
+        "images": 1
+      },
+      {
+        "turn": 11,
+        "status": 200,
+        "bytes": 1492631,
+        "images": 1
+      },
+      {
+        "turn": 12,
+        "status": 200,
+        "bytes": 1493064,
+        "images": 1
+      },
+      {
+        "turn": 13,
+        "status": 200,
+        "bytes": 1493497,
+        "images": 1
+      },
+      {
+        "turn": 14,
+        "status": 200,
+        "bytes": 1493930,
+        "images": 1
+      },
+      {
+        "turn": 15,
+        "status": 200,
+        "bytes": 1494363,
+        "images": 1
+      },
+      {
+        "turn": 16,
+        "status": 200,
+        "bytes": 1492687,
+        "images": 1
+      },
+      {
+        "turn": 17,
+        "status": 200,
+        "bytes": 1493120,
+        "images": 1
+      },
+      {
+        "turn": 18,
+        "status": 200,
+        "bytes": 1493553,
+        "images": 1
+      },
+      {
+        "turn": 19,
+        "status": 200,
+        "bytes": 1493986,
+        "images": 1
+      },
+      {
+        "turn": 20,
+        "status": 200,
+        "bytes": 1492144,
+        "images": 1
+      }
+    ],
+    "followups": [
+      {
+        "after": 5,
+        "status": 200,
+        "messages": 22
+      },
+      {
+        "after": 10,
+        "status": 200,
+        "messages": 44
+      },
+      {
+        "after": 15,
+        "status": 200,
+        "messages": 45
+      },
+      {
+        "after": 20,
+        "status": 200,
+        "messages": 45
+      }
+    ],
+    "serverCancellation": true,
+    "recovery": "stop"
+  }
+}

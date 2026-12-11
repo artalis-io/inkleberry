@@ -175,3 +175,9 @@ To replay the 20-screenshot socket qualification, run
 `tools/pi/qualify_screenshot_compaction.mjs` with the same loopback fixture
 and environment as `repeat_screenshot.mjs`. This client installs the extension's
 request hook via Pi's SDK and uses the fixture's `test-key`.
+
+The packaged RTX server answered all 20 alternating screenshot turns with
+strict mode enabled and the Pi extension installed on the client. The
+loopback fixture also passed four intervening text turns and a server-recorded
+cancellation followed by a successful text request.
+[Compaction qualification](validation/pi-screenshot-compaction.json)
