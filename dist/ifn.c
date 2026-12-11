@@ -4857,6 +4857,7 @@ ifn_status ifn_vision_span_overlap(ifn_vision_span s, size_t first, size_t n, si
 
 
 
+
 #include <stdio.h>
 #include <string.h>
 
@@ -5006,7 +5007,7 @@ static ifn_status ifn_am_vision_model_ifn_vision_plan_weight(void *context, cons
 }
 
 ifn_status ifn_vision_plan_encoder(size_t tokens, size_t *host, size_t *device) {
-    if (!host || !device || !tokens || tokens > 512)
+    if (!host || !device || !tokens || tokens > IFN_INFER_VISION_MAX_CELLS)
         return IFN_INVALID_ARGUMENT;
     size_t weights = 256, arena = 0, positions = tokens * 4 + 1;
     ifn_status rc = ifn_vision_visit_specs(ifn_am_vision_model_ifn_vision_plan_weight, &weights);

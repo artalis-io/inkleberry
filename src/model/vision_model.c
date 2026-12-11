@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "vision_model.h"
+#include "ifn_infer_vision.h"
 #include "inkling_geometry.h"
 #include "vision_block_layout.h"
 #include <stdio.h>
@@ -151,7 +152,7 @@ static ifn_status ifn_vision_plan_weight(void *context, const ifn_inkling_spec *
 }
 
 ifn_status ifn_vision_plan_encoder(size_t tokens, size_t *host, size_t *device) {
-    if (!host || !device || !tokens || tokens > 512)
+    if (!host || !device || !tokens || tokens > IFN_INFER_VISION_MAX_CELLS)
         return IFN_INVALID_ARGUMENT;
     size_t weights = 256, arena = 0, positions = tokens * 4 + 1;
     ifn_status rc = ifn_vision_visit_specs(ifn_vision_plan_weight, &weights);

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "vision_model.h"
+#include "ifn_infer_vision.h"
 #include <stdio.h>
 #include <string.h>
 #define IFN_CHECK(x)                                                                               \
@@ -41,6 +42,12 @@ static ifn_status ifn_vision_test_stop(void *context, const ifn_inkling_spec *s)
 }
 
 int main(int argc, char **argv) {
+    size_t uhd_host = 0, uhd_device = 0;
+    IFN_CHECK(ifn_vision_plan_encoder(IFN_INFER_VISION_MAX_CELLS, &uhd_host, &uhd_device) ==
+                  IFN_OK &&
+              uhd_host && uhd_device);
+    IFN_CHECK(ifn_vision_plan_encoder(IFN_INFER_VISION_MAX_CELLS + 1, &uhd_host, &uhd_device) ==
+              IFN_INVALID_ARGUMENT);
     if (argc > 1 && strcmp(argv[1], "--schema")) {
         bool invalid = argc == 3 && !strcmp(argv[1], "--invalid");
         const char *path = argv[invalid ? 2 : 1];
