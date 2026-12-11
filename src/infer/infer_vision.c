@@ -123,8 +123,8 @@ static ifn_status ifn_infer_vision_validate(ifn_infer_session *s, const ifn_infe
     layout->count = (size_t)v->images.count;
     size_t cells[IFN_VISION_REQUEST_IMAGES];
     for (size_t i = 0; i < layout->count; ++i) {
-        ifn_infer_image_v1 image;
-        ifn_infer_image_span_v1 place;
+        ifn_infer_image_v1 image = {0};
+        ifn_infer_image_span_v1 place = {0};
         rc = ifn_infer_vision_record(v->images, i, &image, sizeof image);
         if (!rc)
             rc = ifn_infer_vision_record(v->spans, i, &place, sizeof place);
