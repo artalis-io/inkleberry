@@ -552,8 +552,9 @@ int main(int argc, char **argv) {
                                                         : ifn_inkling_images_api();
         if (getenv("IFN_HTTP_TEST_COMPARE_IMAGES"))
             c.images = ifn_inkling_compare_images_api();
-        c.image_tokens = 512;
-        c.serving.max_envelope_bytes = 256u * 1024u * 1024u;
+        c.image_tokens = getenv("IFN_HTTP_TEST_UHD") ? IFN_INFER_VISION_MAX_CELLS
+                                                     : IFN_INFER_VISION_DEFAULT_CELLS;
+        c.serving.max_envelope_bytes = (getenv("IFN_HTTP_TEST_UHD") ? 448u : 256u) * 1024u * 1024u;
         c.transport.body_bytes = 5u * 1024u * 1024u;
     }
     c.count_tokens = getenv("IFN_HTTP_TEST_NO_TOKENIZER") ? NULL : ifn_http_test_count;

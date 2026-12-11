@@ -2,8 +2,8 @@
   "scope": "Shutdown/drain, cleanup, worker quiescence/join and HTTP/core/module teardown. Joining and provider/module ownership are caller preconditions, not hidden API guards.",
   "files": {
     "src/serving/core.c": "7de3760d55ba7282556d58d6a88a286a507936d69b6b69c7b15a85855c7e9820",
-    "src/serving/http/server.c": "ddb351a05852333b99b59ee8aab1717bc4685cb5fb539e126d9cf5cb59304497",
-    "apps/serve/serve.c": "de1f3a7fd9b216d9297ce49f5381c8109d202254df2bc981cfe50a2553c9d384",
+    "src/serving/http/server.c": "2ff781aad2fe0ab5dc383bf56ea7776430c7ecde65f3162241b78dca7889cddb",
+    "apps/serve/serve.c": "fdcae63604e56b905c42d3c5eafad240bee6c45d3eb78319afdfad48f67d4e3e",
     "include/serving/ifn_serving.h": "65d0f3a132da50da15ddc5a72c1697d00368b33049882a9b064a1c7ab9e15496",
     "include/serving/ifn_http.h": "828c70c4befcaa60c31b2c1632d966ea8101529358d2eb2ffe6cc3d44cdb9c71",
     "include/serving/ifn_transport.h": "1a9bdb4891c650dd74fd25097dc4f93887678b11b5eca04804b492ea84d6a0c8",

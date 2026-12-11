@@ -76,7 +76,7 @@ static void *ifn_media_reallocate(void *old, size_t bytes) {
 #endif
 struct ifn_media_image {
     ifn_infer_allocator allocator;
-    size_t bytes, cells;
+    size_t bytes, cells, arena_bytes;
     int width, height;
     void *arena;
     unsigned char *pixels;
@@ -134,7 +134,8 @@ ifn_status ifn_media_image_open(ifn_infer_allocator a, ifn_infer_bytes input, si
     if (!out)
         return IFN_INVALID_ARGUMENT;
     *out = NULL;
-    if (!a.allocate || !a.release || !input.data || !input.bytes || !limit || limit > 512)
+    if (!a.allocate || !a.release || !input.data || !input.bytes || !limit ||
+        limit > IFN_INFER_VISION_MAX_CELLS)
         return IFN_INVALID_ARGUMENT;
     size_t prefix;
     int is_png;
@@ -212,6 +213,11 @@ ifn_status ifn_media_image_open(ifn_infer_allocator a, ifn_infer_bytes input, si
             status = ifn_vision_plan_dimensions((size_t)image->width, (size_t)image->height, limit,
                                                 &plan);
             image->cells = plan.tokens;
+            /* Preserve the small-image budget. Larger images need room for
+             * inflate scratch and intermediate RGB/RGBA buffers as well as output. */
+            image->arena_bytes = IFN_MEDIA_ARENA;
+            if (plan.tokens > IFN_INFER_VISION_DEFAULT_CELLS)
+                image->arena_bytes += plan.tokens * 24u * 1024u;
         }
     }
     if (status) {
@@ -227,7 +233,7 @@ size_t ifn_media_image_tokens(const ifn_media_image *p) {
 }
 
 size_t ifn_media_image_reservation(const ifn_media_image *p) {
-    return p ? sizeof *p + p->bytes + IFN_MEDIA_ARENA + p->cells * (4800 + 2304) * sizeof(float) +
+    return p ? sizeof *p + p->bytes + p->arena_bytes + p->cells * (4800 + 2304) * sizeof(float) +
                    256
              : 0;
 }
@@ -239,10 +245,10 @@ ifn_status ifn_media_image_decode(ifn_media_image *p) {
         return IFN_OK;
     if (p->arena)
         return IFN_INFER_INVALID_STATE;
-    p->arena = p->allocator.allocate(p->allocator.context, IFN_MEDIA_ARENA);
+    p->arena = p->allocator.allocate(p->allocator.context, p->arena_bytes);
     if (!p->arena)
         return IFN_OUT_OF_MEMORY;
-    ifn_media_arena arena = {p->arena, 0, IFN_MEDIA_ARENA, 0};
+    ifn_media_arena arena = {p->arena, 0, p->arena_bytes, 0};
     ifn_media_arena *previous = ifn_media_current;
     ifn_media_current = &arena;
     int w = 0, h = 0, components = 0;

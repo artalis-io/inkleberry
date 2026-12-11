@@ -227,6 +227,15 @@ class Service(unittest.TestCase):
             self.assertEqual(self.check(INKLEBERRY_SERVE_VISION='1',
                                         INKLEBERRY_SERVE_VISION_HISTORY=history).returncode, 0)
             self.assertNotEqual(self.check(INKLEBERRY_SERVE_VISION_HISTORY=history).returncode, 0)
+        self.assertEqual(self.check(INKLEBERRY_SERVE_VISION='1',
+                                    INKLEBERRY_SERVE_VISION_CELLS='5184').returncode, 0)
+        self.assertNotEqual(self.check(INKLEBERRY_SERVE_VISION_CELLS='5184').returncode, 0)
+        for cells in ('0', '5185', '4k'):
+            self.assertNotEqual(self.check(INKLEBERRY_SERVE_VISION='1',
+                                           INKLEBERRY_SERVE_VISION_CELLS=cells).returncode, 0)
+        self.assertNotEqual(self.check(INKLEBERRY_SERVE_VISION='1',
+                                       INKLEBERRY_SERVE_VISION_CELLS='5184',
+                                       INKLEBERRY_SERVE_CONTEXT_TOKENS='4096').returncode, 0)
         for extra in [dict(INKLEBERRY_SERVE_VISION='yes'),
                       dict(INKLEBERRY_SERVE_VISION_HISTORY='unknown'),
                       dict(INKLEBERRY_SERVE_PREFIX_CACHE='1',INKLEBERRY_SERVE_HOST_BUDGET_MIB='2048'),

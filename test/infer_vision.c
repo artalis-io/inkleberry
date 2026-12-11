@@ -65,7 +65,7 @@ int main(void) {
     options.max_images = 3;
     IFN_CHECK(api->model_create(&mc, &m, NULL) == IFN_INVALID_ARGUMENT && !m);
     options.max_images = 1;
-    options.max_image_tokens = 513;
+    options.max_image_tokens = IFN_INFER_VISION_MAX_CELLS + 1;
     IFN_CHECK(api->model_create(&mc, &m, NULL) == IFN_INVALID_ARGUMENT && !m);
     options.max_image_tokens = 512;
     options.template_sha256 = ifn_infer_text("wrong");

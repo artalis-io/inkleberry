@@ -222,3 +222,22 @@ fit. Pi sends both images and their labels in one separate, authenticated
 request and displays the completed answer. Ordinary turns still use the
 compaction extension separately. The comparison images and answer stay out
 of Pi's conversation history.
+
+## Native 4K UHD
+
+The default remains 512 cells. On a dedicated vision server, set
+`INKLEBERRY_SERVE_VISION_CELLS=5184` to admit one native 3840×2160 image.
+The server processes the original pixels. It computes
+`ceil(width/40) × ceil(height/40)` cells and requires the configured text
+context to exceed the image budget. Leave room for chat framing, the prompt,
+and generated tokens. The default 8,192-token context fits one UHD image and
+a short conversation.
+
+The cell limit covers the entire request, including in comparison mode.
+Two full UHD images exceed 5,184 cells. The 4 MiB inline data URL and
+5 MiB request-body limits still apply. If an image exceeds the byte limit,
+use a more compact PNG or JPEG without changing its dimensions.
+
+Larger inputs reserve more decoder and codec memory and can delay text on
+the same worker. Keep the 512-cell default for interactive workloads that
+share a worker with vision.

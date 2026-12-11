@@ -11,7 +11,8 @@ numerical profiles retain their behavior.
 Query `IFN_INFER_EXT_VISION_API` (backend query ID8), version 1. Check the returned
 table extent/version as with other optional tables. `defaults` initializes a
 `ifn_infer_vision_model_v1` with the FP32 numerical profile, pinned RGB/RGBA
-processor identity, one image and a provisional maximum of 512 image cells.
+processor identity, one image and a default maximum of 512 image cells.
+The model option accepts up to 5,184 aggregate cells for native UHD input.
 These are cell tokens, not pixels. It does not resize images. The 2,048-cell
 private encoder qualification does not promote the initial provider admission cap.
 

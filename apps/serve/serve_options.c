@@ -4,6 +4,7 @@
 #endif
 #define _POSIX_C_SOURCE 200809L
 #include "serve_options.h"
+#include "ifn_infer_vision.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -22,6 +23,7 @@ void ifn_serve_options_defaults(ifn_serve_options *o) {
                              .port = 8080,
                              .cohort_wait_ms = 2,
                              .context_tokens = 8192,
+                             .vision_cells = IFN_INFER_VISION_DEFAULT_CELLS,
                              .connections = 64,
                              .retained = 16,
                              .queued = 8,
@@ -60,6 +62,8 @@ int ifn_serve_options_context(ifn_serve_options *o) {
     if (ifn_serve_option_number("INKLEBERRY_SERVE_CONTEXT_TOKENS", &o->context_tokens, 1048576) ||
         o->context_tokens < 64)
         return ifn_serve_option_error("INKLEBERRY_SERVE_CONTEXT_TOKENS");
+    if (o->vision_cells > IFN_INFER_VISION_DEFAULT_CELLS && o->vision_cells >= o->context_tokens)
+        return ifn_serve_option_error("INKLEBERRY_SERVE_CONTEXT_TOKENS must exceed VISION_CELLS");
     return 0;
 }
 
@@ -188,31 +192,19 @@ static int ifn_serve_option_mode(ifn_serve_options *o) {
 }
 
 int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
-    static const char *const names[] = {"CONTEXT_TOKENS",
-                                        "TOOLS",
-                                        "VISION",
-                                        "VISION_HISTORY",
-                                        "MODEL",
-                                        "PROFILE",
-                                        "PORT",
-                                        "CONNECTIONS",
-                                        "RETAINED",
-                                        "QUEUED",
-                                        "PER_PRINCIPAL",
-                                        "QUEUE_MS",
-                                        "DEADLINE_MS",
-                                        "STALL_MS",
-                                        "SHUTDOWN_MS",
-                                        "BUILD_ID",
-                                        "PREFIX_CACHE",
-                                        "HOST_BUDGET_MIB",
-                                        "POLICY",
-                                        "COHORT_WAIT_MS",
-                                        "REFILL",
-                                        "PREFILL_SLICES",
-                                        "MODE",
-                                        "BIND_ADDRESS",
-                                        NULL};
+    static const char *const names[] = {"CONTEXT_TOKENS",  "TOOLS",
+                                        "VISION",          "VISION_HISTORY",
+                                        "VISION_CELLS",    "MODEL",
+                                        "PROFILE",         "PORT",
+                                        "CONNECTIONS",     "RETAINED",
+                                        "QUEUED",          "PER_PRINCIPAL",
+                                        "QUEUE_MS",        "DEADLINE_MS",
+                                        "STALL_MS",        "SHUTDOWN_MS",
+                                        "BUILD_ID",        "PREFIX_CACHE",
+                                        "HOST_BUDGET_MIB", "POLICY",
+                                        "COHORT_WAIT_MS",  "REFILL",
+                                        "PREFILL_SLICES",  "MODE",
+                                        "BIND_ADDRESS",    NULL};
     const char prefix[] = "INKLEBERRY_SERVE_";
     for (char **entry = environ; *entry; entry++) {
         if (strncmp(*entry, prefix, sizeof prefix - 1))
@@ -241,6 +233,12 @@ int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
     if (vision && strcmp(vision, "0") && strcmp(vision, "1"))
         return ifn_serve_option_error("INKLEBERRY_SERVE_VISION");
     o->vision = vision && !strcmp(vision, "1");
+    const char *vision_cells = getenv("INKLEBERRY_SERVE_VISION_CELLS");
+    if (vision_cells && (!o->vision ||
+                         ifn_serve_option_number("INKLEBERRY_SERVE_VISION_CELLS", &o->vision_cells,
+                                                 IFN_INFER_VISION_MAX_CELLS) ||
+                         !o->vision_cells))
+        return ifn_serve_option_error("INKLEBERRY_SERVE_VISION_CELLS");
     const char *history = getenv("INKLEBERRY_SERVE_VISION_HISTORY");
     if (history && strcmp(history, "strict") &&
         (!o->vision || (strcmp(history, "latest") && strcmp(history, "compare"))))

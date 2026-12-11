@@ -492,7 +492,7 @@ static ifn_status ifn_tool_create_mode(const ifn_tool_codec *codec, ifn_infer_al
     *owned = 0;
     if (!codec || !codec->encode || !codec->decode || !a.allocate || !a.release || !body.data ||
         !body.bytes || body.bytes > (image_limit ? 5u * 1024u * 1024u : 65536u) ||
-        image_limit > 512)
+        image_limit > IFN_INFER_VISION_MAX_CELLS)
         return IFN_INVALID_ARGUMENT;
     size_t parsed = yyjson_read_max_memory_usage((size_t)body.bytes, 0);
     if (!parsed || parsed > 64u * 1024u * 1024u)

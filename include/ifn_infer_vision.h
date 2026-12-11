@@ -13,6 +13,9 @@ extern "C" {
 #define IFN_INFER_VISION_FP32_V1 "inkling2-vision-fp32-v1"
 #define IFN_INFER_VISION_PROCESSOR_V1 "inkling2-rgb-rgba-v1"
 
+#define IFN_INFER_VISION_DEFAULT_CELLS 512u
+#define IFN_INFER_VISION_MAX_CELLS 5184u
+
 enum { IFN_INFER_IMAGE_RGB8 = 3, IFN_INFER_IMAGE_RGBA8 = 4 };
 
 typedef struct {
@@ -55,7 +58,7 @@ typedef struct {
 } ifn_infer_vision_plan_v1;
 
 /* Enable explicitly with the model extension. Accepts one image by default or two with
- * max_images=2. Raw-token prompt, eager AR, <=512 aggregate cells, RGB/RGBA
+ * max_images=2. Raw-token prompt, eager AR, bounded aggregate cells, RGB/RGBA
  * top-left oriented host pixels.
  * Spans cover every canonical placeholder and nothing else. Creation owns a
  * canonical copy before returning; all caller buffers may then be released.

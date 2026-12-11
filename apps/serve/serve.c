@@ -164,8 +164,11 @@ static void *ifn_serve_worker(void *context) {
             status = IFN_UNSUPPORTED;
         if (!status)
             status = v->defaults(&vision, &error);
-        if (!status && h->options->compare_images)
-            vision.max_images = 2;
+        if (!status) {
+            vision.max_image_tokens = h->options->vision_cells;
+            if (h->options->compare_images)
+                vision.max_images = 2;
+        }
         IFN_INFER_INIT(model_extensions[1]);
         model_extensions[1].id = IFN_INFER_EXT_VISION_MODEL;
         model_extensions[1].version = 1;
@@ -438,10 +441,11 @@ int main(int argc, char **argv) {
         options.throughput ? (uint64_t)options.cohort_wait_ms * 1000000 : 0;
     config.serving.ring_slots = 64;
     config.serving.event_bytes = 4096;
-    config.serving.max_envelope_bytes = (options.vision  ? 256u
-                                         : options.tools ? 4u
-                                                         : 2u) *
-                                        1024 * 1024;
+    config.serving.max_envelope_bytes =
+        (options.vision  ? (options.vision_cells > IFN_INFER_VISION_DEFAULT_CELLS ? 448u : 256u)
+         : options.tools ? 4u
+                         : 2u) *
+        1024 * 1024;
     config.serving.queue_wait_ns = (uint64_t)options.queue_ms * 1000000;
     config.serving.allocator = (ifn_infer_allocator){NULL, ifn_serve_allocate, ifn_serve_release};
     config.serving.now_ns = ifn_serve_now;
@@ -475,7 +479,7 @@ int main(int argc, char **argv) {
         config.images = options.compare_images ? ifn_inkling_compare_images_api()
                         : options.latest_image ? ifn_inkling_latest_image_api()
                                                : ifn_inkling_images_api();
-        config.image_tokens = 512;
+        config.image_tokens = options.vision_cells;
     }
     config.count_tokens = ifn_serve_tokenizer_count;
     config.tokenizer_context = host.tokenizer;

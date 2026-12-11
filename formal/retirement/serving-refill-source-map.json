@@ -3,7 +3,7 @@
   "files": {
     "include/serving/ifn_serving.h": "65d0f3a132da50da15ddc5a72c1697d00368b33049882a9b064a1c7ab9e15496",
     "src/serving/core.c": "7de3760d55ba7282556d58d6a88a286a507936d69b6b69c7b15a85855c7e9820",
-    "src/serving/http/server.c": "ddb351a05852333b99b59ee8aab1717bc4685cb5fb539e126d9cf5cb59304497",
+    "src/serving/http/server.c": "2ff781aad2fe0ab5dc383bf56ea7776430c7ecde65f3162241b78dca7889cddb",
     "test/serving_refill.c": "e18c1da432f870e5e64eef08bed70a3bde0fb438d1f0d2271c342737ce5faa23",
     "test/serving_refill_http.py": "f9247b22fee208d8dc1352335ceae635b907e33ec398bde232d04974e8ea7ba5",
     "test/serving_batch_provider.h": "a32d8cb8e9a5b4f7104b451f15a52a1e947704d2e08911474bada38aaaaf121e"
