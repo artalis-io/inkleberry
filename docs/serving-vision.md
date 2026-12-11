@@ -202,3 +202,23 @@ the pinned checkpoint template. Across five repetitions per arm, median text
 queue time was 550 ms for two 256-cell images and 644 ms for one 512-cell
 image. These timings describe the tested prompts and output budget.
 [Qualification record](validation/vision-comparison-2026-12-11.json)
+
+### Compare screenshots from Pi
+
+Load the opt-in command extension in Pi 0.73.1:
+
+```sh
+pi -e /path/to/inkleberry/tools/pi/screenshot_compare.js \
+   -e /path/to/inkleberry/tools/pi/screenshot_compaction.js
+```
+
+Select the image-capable `inkleberry` provider's `inkling-mini` model pointed
+at a server running the `compare` policy. Enter `/compare-screenshots` and
+provide the before and after file paths when prompted. A question can follow
+the command, for example `/compare-screenshots Which controls moved?`.
+Relative paths resolve from Pi's working directory. PNG and JPEG are
+supported, and the same shared 512-cell limit applies. Two 640×640 files
+fit. Pi sends both images and their labels in one separate, authenticated
+request and displays the completed answer. Ordinary turns still use the
+compaction extension separately. The comparison images and answer stay out
+of Pi's conversation history.
