@@ -241,3 +241,29 @@ use a more compact PNG or JPEG without changing its dimensions.
 Larger inputs reserve more decoder and codec memory and can delay text on
 the same worker. Keep the 512-cell default for interactive workloads that
 share a worker with vision.
+
+## Client-independent vision evaluation
+
+Run the exact-answer suite against an isolated, authenticated Inkleberry
+listener. Fixture generation uses Chrome or Chromium and ImageMagick 7.
+The generator makes two synthetic browser dashboards and pins every PNG by
+SHA-256 in the manifest. The dense-table variants preserve the original UHD
+frame, downscale to 1080p, or crop the relevant region at native resolution.
+The abstention cases ask for a missing row, a field absent from the table, or
+a banner outside the crop.
+
+```sh
+python3 tools/vision_eval_fixtures.py --chrome /path/to/chrome --output /tmp/ifn-vision-suite
+python3 tools/qualify_vision_http.py \
+  --url http://127.0.0.1:8080 --key-file /path/to/test.key \
+  --suite /tmp/ifn-vision-suite/suite.json --output /tmp/ifn-vision-results.json
+```
+
+Use the 5,184-cell opt-in to run every resolution in the generated suite.
+The tool checks usage against `/tokenize`, scores the final answer exactly
+with case, whitespace and trailing sentence punctuation normalized, and
+records output limits separately from wrong answers. It checks text recovery
+and returns a nonzero exit code when a case fails, preserving the report.
+The tool accepts one or two checksum-pinned inline images per case, and the
+manifest can reference other authorized local screenshots. Keep private
+fixtures and reports outside source distributions.

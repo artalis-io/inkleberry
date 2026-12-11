@@ -1,10 +1,10 @@
 name: Evaluation harness (CPU only)
 on:
   pull_request:
-    paths: ['eval/**', 'include/ifn_*.h', 'config/package.json', '.github/workflows/eval.yml']
+    paths: ['eval/**', 'tools/qualify_vision_http.py', 'tools/vision_eval_fixtures.py', 'test/vision_http_eval.py', 'include/ifn_*.h', 'config/package.json', '.github/workflows/eval.yml']
   push:
     branches: [main]
-    paths: ['eval/**', 'include/ifn_*.h', 'config/package.json', '.github/workflows/eval.yml']
+    paths: ['eval/**', 'tools/qualify_vision_http.py', 'tools/vision_eval_fixtures.py', 'test/vision_http_eval.py', 'include/ifn_*.h', 'config/package.json', '.github/workflows/eval.yml']
 permissions:
   contents: read
 jobs:
@@ -13,4 +13,5 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - run: make -C eval check
+      - run: python3 test/vision_http_eval.py
 # No model, reserve, Docker code execution or GPU work is dispatched by this workflow.
