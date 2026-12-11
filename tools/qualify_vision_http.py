@@ -81,6 +81,8 @@ def score_suite(cases, request, max_tokens):
                 result.update(error='count_http_error', status=status)
             else:
                 count = json.loads(body)['count']
+                if type(count) is not int or count < 1:
+                    raise ValueError('Invalid prompt count')
                 status, body, elapsed = request('/v1/chat/completions', payload)
                 result.update(http_status=status, elapsed_seconds=elapsed, counted_tokens=count)
                 if status != 200:
@@ -88,11 +90,15 @@ def score_suite(cases, request, max_tokens):
                 else:
                     response = json.loads(body)
                     choice = response['choices'][0]
-                    text = choice['message']['content'] or ''
+                    text = choice['message']['content']
+                    if text is None:
+                        text = ''
+                    if not isinstance(text, str):
+                        raise ValueError('Invalid answer content')
                     finish = choice['finish_reason']
                     usage = response['usage']['prompt_tokens']
                     result.update(answer=text, finish=finish, prompt_tokens=usage)
-                    if count != usage:
+                    if type(usage) is not int or count != usage:
                         result['error'] = 'usage_mismatch'
                     elif finish != 'stop':
                         result['error'] = 'output_limit' if finish == 'length' else 'incomplete'

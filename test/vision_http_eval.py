@@ -45,6 +45,7 @@ class Suite(unittest.TestCase):
                 (self.request('I think it is unknown'), 'wrong_answer'),
                 (self.request('UNKNOWN', finish='length'), 'output_limit'),
                 (self.request('UNKNOWN', usage=13), 'usage_mismatch'),
+                (self.request(42), 'invalid_or_unavailable_response'),
             ]:
                 result = score_suite(cases, request, 512)[0]
                 self.assertFalse(result['passed'])
