@@ -36,6 +36,11 @@ static bool ifn_encoder_test_always_cancel(void *context) {
 }
 
 static unsigned ifn_encoder_test_qcount, ifn_encoder_test_projectors;
+
+static bool ifn_encoder_test_cancel_at_layer(void *context) {
+    return ifn_encoder_test_qcount >= *(const unsigned *)context;
+}
+
 static const void *ifn_encoder_test_qweights[23];
 
 static int ifn_encoder_test_blas(void **out, void *stream) {
@@ -297,6 +302,30 @@ int main(int argc, char **argv) {
                     ifn_vision_session_apply(&session, 2, 2, block);
                     ifn_encoder_test_copy_target = NULL;
                     IFN_CHECK(ifn_vision_session_complete(&session) && block[2304] == 0.0f);
+                    ifn_vision_session_retire(&session);
+                    IFN_CHECK(!session.vision);
+                    unsigned cancel_at = ifn_encoder_test_qcount + IFN_VISION_LAYERS + 1;
+                    ifn_run_control cancel_second = {.cancelled = ifn_encoder_test_cancel_at_layer,
+                                                     .context = &cancel_at};
+                    session.request_control = &cancel_second;
+                    IFN_CHECK(ifn_vision_session_begin(&session, &request) == IFN_CANCELLED &&
+                              ifn_encoder_test_qcount >= cancel_at && !session.vision &&
+                              !session.poisoned);
+                    session.request_control = NULL;
+                    IFN_CHECK(ifn_vision_session_begin(&session, &request) == IFN_OK);
+                    float pair_block[4 * 2304];
+                    pair_block[3 * 2304] = -7.0f;
+                    ifn_encoder_test_copy_target = pair_block + 2 * 2304;
+                    ifn_vision_session_apply(&session, 0, 4, pair_block);
+                    ifn_encoder_test_copy_target = NULL;
+                    IFN_CHECK(ifn_vision_session_complete(&session) &&
+                              pair_block[3 * 2304] == 0.0f);
+                    m.fail_op = SYNC;
+                    m.persistent = true;
+                    ifn_vision_session_retire(&session);
+                    IFN_CHECK(session.vision && session.poisoned);
+                    m.fail_op = -1;
+                    m.persistent = false;
                     ifn_vision_session_retire(&session);
                     IFN_CHECK(!session.vision);
                     owner->max_tokens = 1;
