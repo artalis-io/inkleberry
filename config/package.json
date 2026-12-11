@@ -787,6 +787,8 @@
     "tools/pi/package.json",
     "tools/pi/qualify.mjs",
     "tools/pi/repeat_screenshot.mjs",
+    "tools/pi/screenshot_compaction.js",
+    "tools/pi/qualify_screenshot_compaction.mjs",
     "tools/pi/ssh_relay.py",
     "tools/qualify_pi.py",
     "docs/pi-reliability.md",

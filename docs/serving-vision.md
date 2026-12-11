@@ -159,3 +159,19 @@ the second as red while Pi still sent both images. Median text queue time was
 651.3 ms with automatic selection and 650.9 ms with a single image and an
 explicit history marker. Each arm ran five times with the same rendered prompt.
 [Pi and latency evidence](validation/pi-latest-screenshot.json)
+
+For long Pi 0.73.1 sessions, load the optional extension with
+`pi -e /path/to/inkleberry/tools/pi/screenshot_compaction.js`. It applies to
+the `inkleberry` provider's `inkling-mini` model using OpenAI Chat Completions.
+The extension replaces older screenshots before serialization to HTTP and
+keeps the original Pi conversation on disk. A request may lose older turns
+when it reaches the 64-message or 5 MiB limit. It drops a prefix only at a user
+turn boundary with no outstanding tool calls, preserving the initial
+instructions, the newest image, and its tool history. If those cannot fit,
+the normal server limits still apply. The server may also reject an image
+that exceeds 512 cells or a prompt that exceeds model context.
+
+To replay the 20-screenshot socket qualification, run
+`tools/pi/qualify_screenshot_compaction.mjs` with the same loopback fixture
+and environment as `repeat_screenshot.mjs`. This client installs the extension's
+request hook via Pi's SDK and uses the fixture's `test-key`.
