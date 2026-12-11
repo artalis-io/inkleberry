@@ -176,7 +176,9 @@ static int ifn_vision_cancel_decode(void *p, int32_t token) {
 
 /* The wrapper observes entry to the second projector using the real CUDA
  * backend. Its next normal cancellation checkpoint retires the request. */
-static int32_t (*ifn_pair_project)(int32_t, const ifn_cuda_c_vision_projector *, void *, void *);
+typedef int32_t (*ifn_pair_project_fn)(int32_t, const ifn_cuda_c_vision_projector *, void *,
+                                       void *);
+static ifn_pair_project_fn ifn_pair_project;
 static unsigned ifn_pair_projects;
 static uint64_t ifn_pair_cancel_at;
 
