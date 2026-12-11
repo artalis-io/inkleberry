@@ -56,7 +56,7 @@ function endpoint(baseUrl) {
 function requestError(status) {
   if (status === 400) return 'Comparison rejected. Check both image files and enable compare mode on the server.';
   if (status === 401 || status === 403) return 'Comparison was unauthorized. Check the selected model credentials.';
-  if (status === 413) return 'The screenshots exceed the server limit. Use at most 512 image cells across both images.';
+  if (status === 413) return 'The screenshots exceed the configured server limit. Crop or resize one of the images.';
   if (status === 415) return 'The server could not decode one of the screenshots as PNG or JPEG.';
   return `Comparison failed (HTTP ${status}).`;
 }
