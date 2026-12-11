@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.4.0 — 11 December 2026
+
+- Add the opt-in FP32 vision encoder and typed image input for Inkling-2-Mini.
+- Serve inline PNG/JPEG images over JSON and SSE with canonical token counting.
+- Support screenshot tool results, Pi screenshot compaction, and explicit two-image comparison.
+- Preserve the existing text serving defaults and ABI major 1.
+
+See [release notes](docs/release-notes-v040.md).
+
 ## v0.3.0 — 9 December 2026
 
 - Add opt-in fixed B=2 batched speculation (`grouped-mma-mtp1-v1`) through the

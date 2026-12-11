@@ -6,12 +6,12 @@
 
 **A C11 inference runtime and HTTP serving stack for Inkling-2-Mini.**
 
-Current release: [**v0.3.0**](https://github.com/artalis-io/inkleberry/releases/tag/v0.3.0).
-Opt-in B=2 autoregressive or one-proposal speculative serving complements the
-singleton fast path. Canonical token counting and explicit HS gateway-managed
-loopback mode support integration without coupling inference to a network stack.
-Latency serving and AR remain the defaults; numerical profiles stay explicit.
-[Release notes](docs/release-notes-v030.md) · [Changelog](CHANGELOG.md) · [Qualification record](https://github.com/artalis-io/inkleberry/releases/download/v0.3.0/qualification.json).
+Current release: [**v0.4.0**](https://github.com/artalis-io/inkleberry/releases/tag/v0.4.0).
+Opt-in FP32 vision supports inline PNG/JPEG screenshots, Pi screenshot history
+and labeled before-and-after comparisons within a shared 512-cell budget.
+The existing text serving modes include singleton latency and opt-in B=2
+autoregressive or one-proposal speculative throughput.
+[Release notes](docs/release-notes-v040.md) · [Changelog](CHANGELOG.md) · [Qualification record](https://github.com/artalis-io/inkleberry/releases/download/v0.4.0/qualification.json).
 
 The source-pinned [MTP1 eight-hour run](docs/validation/mtp-fixed-soak-2026-12-08.md)
 passed with **11,007 admitted/retired**, **579 active cancellations**, **579 deadlines**

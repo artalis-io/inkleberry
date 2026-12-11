@@ -1,0 +1,288 @@
+{
+  "piVersion": "0.73.1",
+  "results": [
+    {
+      "name": "label",
+      "images": [
+        "base",
+        "label"
+      ],
+      "question": "Read the large Approval state value. What does it say in Image A and then Image B? Give exactly the two values in order.",
+      "expected": [
+        "ready",
+        "blocked"
+      ],
+      "answer": "READY, BLOCKED",
+      "type": "info",
+      "passed": true,
+      "request": {
+        "status": 200,
+        "id": "req-06d7b95407ae910588f4c8d79e1af909-2",
+        "messageRoles": [
+          "user"
+        ],
+        "tools": 0,
+        "images": [
+          "b84c1292cbc62600baffbdc604e618464ff58c9e8969eefd25397cc90a72a97e",
+          "5cfc63806dfe97cf72d2591c5932de36512754d479de26f5aa76762d72e4008d"
+        ]
+      },
+      "server_timing": {
+        "prompt_tokens": 577,
+        "generated_tokens": 56,
+        "first_native_output_ms": 515.68,
+        "elapsed_ms": 760.0
+      }
+    },
+    {
+      "name": "label-reversed",
+      "images": [
+        "label",
+        "base"
+      ],
+      "question": "Read the large Approval state value. What does it say in Image A and then Image B? Give exactly the two values in order.",
+      "expected": [
+        "blocked",
+        "ready"
+      ],
+      "answer": "BLOCKED, READY",
+      "type": "info",
+      "passed": true,
+      "request": {
+        "status": 200,
+        "id": "req-06d7b95407ae910588f4c8d79e1af909-3",
+        "messageRoles": [
+          "user"
+        ],
+        "tools": 0,
+        "images": [
+          "5cfc63806dfe97cf72d2591c5932de36512754d479de26f5aa76762d72e4008d",
+          "b84c1292cbc62600baffbdc604e618464ff58c9e8969eefd25397cc90a72a97e"
+        ]
+      },
+      "server_timing": {
+        "prompt_tokens": 577,
+        "generated_tokens": 56,
+        "first_native_output_ms": 389.93,
+        "elapsed_ms": 632.18
+      }
+    },
+    {
+      "name": "layout",
+      "images": [
+        "base",
+        "layout"
+      ],
+      "question": "Look at the blue EXPORT button in the Actions card. Is it on the left or right side in Image A, and then Image B? Give exactly the two side words in order.",
+      "expected": [
+        "left",
+        "right"
+      ],
+      "answer": "left right",
+      "type": "info",
+      "passed": true,
+      "request": {
+        "status": 200,
+        "id": "req-06d7b95407ae910588f4c8d79e1af909-4",
+        "messageRoles": [
+          "user"
+        ],
+        "tools": 0,
+        "images": [
+          "b84c1292cbc62600baffbdc604e618464ff58c9e8969eefd25397cc90a72a97e",
+          "d29a668e46f86ba6331211f2773811e610c3626dbb9ede8a4cc77cd505765c42"
+        ]
+      },
+      "server_timing": {
+        "prompt_tokens": 587,
+        "generated_tokens": 76,
+        "first_native_output_ms": 390.37,
+        "elapsed_ms": 722.35
+      }
+    },
+    {
+      "name": "layout-reversed",
+      "images": [
+        "layout",
+        "base"
+      ],
+      "question": "Look at the blue EXPORT button in the Actions card. Is it on the left or right side in Image A, and then Image B? Give exactly the two side words in order.",
+      "expected": [
+        "right",
+        "left"
+      ],
+      "answer": "right left",
+      "type": "info",
+      "passed": true,
+      "request": {
+        "status": 200,
+        "id": "req-06d7b95407ae910588f4c8d79e1af909-5",
+        "messageRoles": [
+          "user"
+        ],
+        "tools": 0,
+        "images": [
+          "d29a668e46f86ba6331211f2773811e610c3626dbb9ede8a4cc77cd505765c42",
+          "b84c1292cbc62600baffbdc604e618464ff58c9e8969eefd25397cc90a72a97e"
+        ]
+      },
+      "server_timing": {
+        "prompt_tokens": 587,
+        "generated_tokens": 75,
+        "first_native_output_ms": 389.43,
+        "elapsed_ms": 715.64
+      }
+    },
+    {
+      "name": "sync",
+      "images": [
+        "base",
+        "sync"
+      ],
+      "question": "Read the small last-sync label at the right of the Last sync row. What does the label say in Image A and then Image B? Give exactly the two values in order.",
+      "expected": [
+        "synced",
+        "queued"
+      ],
+      "answer": "SYNCED, QUEUED",
+      "type": "info",
+      "passed": true,
+      "request": {
+        "status": 200,
+        "id": "req-06d7b95407ae910588f4c8d79e1af909-6",
+        "messageRoles": [
+          "user"
+        ],
+        "tools": 0,
+        "images": [
+          "b84c1292cbc62600baffbdc604e618464ff58c9e8969eefd25397cc90a72a97e",
+          "6c9f00d0778dcdaa6deff80c6cad9ad967627c710a98b7df6deecd7847f1d3ec"
+        ]
+      },
+      "server_timing": {
+        "prompt_tokens": 586,
+        "generated_tokens": 92,
+        "first_native_output_ms": 387.27,
+        "elapsed_ms": 788.35
+      }
+    },
+    {
+      "name": "sync-reversed",
+      "images": [
+        "sync",
+        "base"
+      ],
+      "question": "Read the small last-sync label at the right of the Last sync row. What does the label say in Image A and then Image B? Give exactly the two values in order.",
+      "expected": [
+        "queued",
+        "synced"
+      ],
+      "answer": "QUEUED, SYNCED",
+      "type": "info",
+      "passed": true,
+      "request": {
+        "status": 200,
+        "id": "req-06d7b95407ae910588f4c8d79e1af909-7",
+        "messageRoles": [
+          "user"
+        ],
+        "tools": 0,
+        "images": [
+          "6c9f00d0778dcdaa6deff80c6cad9ad967627c710a98b7df6deecd7847f1d3ec",
+          "b84c1292cbc62600baffbdc604e618464ff58c9e8969eefd25397cc90a72a97e"
+        ]
+      },
+      "server_timing": {
+        "prompt_tokens": 586,
+        "generated_tokens": 92,
+        "first_native_output_ms": 387.32,
+        "elapsed_ms": 786.35
+      }
+    },
+    {
+      "name": "unchanged",
+      "images": [
+        "base",
+        "base"
+      ],
+      "question": "Are these screenshots identical or different? Answer exactly IDENTICAL or DIFFERENT.",
+      "expected": [
+        "identical"
+      ],
+      "answer": "IDENTICAL",
+      "type": "info",
+      "passed": true,
+      "request": {
+        "status": 200,
+        "id": "req-06d7b95407ae910588f4c8d79e1af909-8",
+        "messageRoles": [
+          "user"
+        ],
+        "tools": 0,
+        "images": [
+          "b84c1292cbc62600baffbdc604e618464ff58c9e8969eefd25397cc90a72a97e",
+          "b84c1292cbc62600baffbdc604e618464ff58c9e8969eefd25397cc90a72a97e"
+        ]
+      },
+      "server_timing": {
+        "prompt_tokens": 566,
+        "generated_tokens": 118,
+        "first_native_output_ms": 389.11,
+        "elapsed_ms": 901.47
+      }
+    }
+  ],
+  "ordinary": {
+    "check": "text baseline and native tool-history compaction",
+    "request": {
+      "status": 200,
+      "id": "req-06d7b95407ae910588f4c8d79e1af909-10",
+      "messageRoles": [
+        "user",
+        "assistant",
+        "tool",
+        "user"
+      ],
+      "tools": 1,
+      "images": [
+        "5cfc63806dfe97cf72d2591c5932de36512754d479de26f5aa76762d72e4008d"
+      ]
+    },
+    "passed": true
+  },
+  "passed": true,
+  "pi_revision": "d6c4d5872e41b0e2504adfd215696d9ec82e75fe",
+  "server": {
+    "source_revision": "daa8ad360153f4799a2b6a59fbb173b92e266b77",
+    "package_sha256": "c8b10a94e0dcb4903cc5afcb6f2f7d40bbd4b97d451a6a2d892fd59bee1b9a93",
+    "server_sha256": "b592090e9f3de4185ab6e388199d2c8e1eff5c4a919f532ff752140e85fb411a",
+    "package": "inkleberry-runtime-0.3.0-linux-x86_64-cuda-sm120a-serving-daa8ad360153.tar.gz",
+    "launch": {
+      "INKLEBERRY_SERVE_MODEL": "inkling-2-mini-c9d028302cd0",
+      "INKLEBERRY_SERVE_TOOLS": "1",
+      "INKLEBERRY_SERVE_VISION": "1",
+      "INKLEBERRY_SERVE_VISION_HISTORY": "compare",
+      "INKLEBERRY_SERVE_PROFILE": "ar",
+      "INKLEBERRY_SERVE_POLICY": "latency",
+      "INKLEBERRY_SERVE_PORT": "18137",
+      "INKLEBERRY_SERVE_CONTEXT_TOKENS": "8192",
+      "INKLEBERRY_SERVE_QUEUE_MS": "120000",
+      "INKLEBERRY_SERVE_DEADLINE_MS": "120000"
+    },
+    "steps": [
+      {
+        "pi_exit": 0
+      }
+    ],
+    "server_exits": [
+      0
+    ],
+    "passed": true
+  },
+  "device": "NVIDIA RTX PRO 6000 Blackwell Max-Q",
+  "image_shape": [
+    640,
+    640
+  ],
+  "total_image_cells": 512
+}
