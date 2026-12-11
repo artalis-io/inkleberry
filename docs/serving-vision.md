@@ -241,3 +241,18 @@ use a more compact PNG or JPEG without changing its dimensions.
 Larger inputs reserve more decoder and codec memory and can delay text on
 the same worker. Keep the 512-cell default for interactive workloads that
 share a worker with vision.
+
+### Select a region in Pi
+
+The same extension also registers `/ask-screenshot-region [question]`
+and `/compare-screenshot-region [question]`. The crop commands use
+ImageMagick 7 (`magick` on PATH). Enter the file paths and then the rectangle
+as `x, y, width, height` in original image pixels, measured from the top left.
+Comparison applies the same rectangle to both images and requires it to fit
+both. Use `/compare-screenshots` for full-frame comparison.
+
+Pi crops locally at native resolution and sends just the new PNG or PNG pair.
+Source screenshots stay on disk and unedited. One 1280×640 crop fits the
+default 512-cell limit. For a comparison under that limit, two 640×640 crops
+use 256 cells each. The server still enforces the configured cell and byte
+limits. Use a smaller region if it rejects the request.
