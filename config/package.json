@@ -787,6 +787,8 @@
     "tools/pi/package.json",
     "tools/pi/qualify.mjs",
     "tools/pi/repeat_screenshot.mjs",
+    "tools/pi/screenshot_compaction.js",
+    "tools/pi/qualify_screenshot_compaction.mjs",
     "tools/pi/ssh_relay.py",
     "tools/qualify_pi.py",
     "docs/pi-reliability.md",
@@ -1767,6 +1769,7 @@
     "docs/validation/vision-http-2026-12-10.json",
     "docs/validation/vision-mixed-latency-2026-12-10.json",
     "docs/validation/pi-latest-screenshot.json",
+    "docs/validation/pi-screenshot-compaction.json",
     "docs/validation/vision-tool-result-2026-12-10.json",
     "docs/validation/pi-image-followup.json"
   ],
