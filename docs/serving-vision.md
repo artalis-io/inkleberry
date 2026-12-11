@@ -1,6 +1,7 @@
 # Inline image serving (V4)
 
-The optional image adapter accepts one inline PNG/JPEG in a single user message.
+The optional image adapter accepts an inline PNG/JPEG in a single user message.
+The explicit comparison policy accepts a pair under the same total cell budget.
 The provider owns typed pixels and spans; codecs, Base64, MIME and chat rendering
 stay in serving. No network/image fetch, filesystem input, tool execution, extra
 HTTP worker or changes to Keel are introduced.
@@ -39,9 +40,8 @@ placeholders but does not decode pixels, admit a generation or touch the GPU.
 Only `data:image/png;base64,` and `data:image/jpeg;base64,` are accepted. Base64
 must be canonical padded encoding. PNG supports 8-bit RGB/RGBA; JPEG supports RGB.
 Inputs are interpreted top-left as decoded; EXIF rotation is not applied. Prepare
-upright images before upload. Remote URLs, other formats, multiple images,
-system image turns, non-auto `detail`, and stop strings are
-rejected. User text resembling an image marker is encoded as ordinary text and
+upright images before upload. Remote URLs, other formats, system image turns, non-auto `detail`, and stop
+strings are rejected. Image count is governed by the selected history policy. User text resembling an image marker is encoded as ordinary text and
 cannot manufacture image spans.
 
 ## Bounds and lifecycle
@@ -137,7 +137,7 @@ all counted 652 prompt tokens. JSON and SSE returned the same answer.
 Pi 0.73.1's OpenAI adapter sends the tool result text with its call ID and puts
 the screenshot in a separate user message. Inkleberry accepts that user image
 after the pending tool calls have closed and renders it with its user role.
-The same one-image cap applies to the full request history.
+Strict mode applies its one-image cap to the full request history.
 
 The extracted RTX package served an unmodified Pi 0.73.1 streaming client.
 It called the screenshot tool, read “Inkleberry Finn” from the image, then
@@ -181,3 +181,24 @@ strict mode enabled and the Pi extension installed on the client. The
 loopback fixture also passed four intervening text turns and a server-recorded
 cancellation followed by a successful text request.
 [Compaction qualification](validation/pi-screenshot-compaction.json)
+
+## Before-and-after screenshots
+
+Set `INKLEBERRY_SERVE_VISION_HISTORY=compare` with vision enabled. Put both
+inline PNG or JPEG screenshots in one user message, surrounded by ordinary
+text identifying the before and after images. Inkleberry preserves their order.
+The pair shares the 512-cell limit. Two 640×640 screenshots use 256 cells each.
+`/tokenize` counts both images, and JSON and streaming completions report the
+same prompt usage. Pi's standard latest-screenshot workflow continues to use
+its separate latest policy.
+
+See [the comparison design](design/two-image-comparison.md) for admission,
+feature ownership and qualification.
+
+On RTX PRO 6000, the extracted package returned “red blue” and “blue red” when
+the same two synthetic panels were reversed. Both responses matched across
+JSON and SSE and used 578 prompt tokens, with exact token IDs verified against
+the pinned checkpoint template. Across five repetitions per arm, median text
+queue time was 550 ms for two 256-cell images and 644 ms for one 512-cell
+image. These timings describe the tested prompts and output budget.
+[Qualification record](validation/vision-comparison-2026-12-11.json)

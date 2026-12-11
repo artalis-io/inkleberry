@@ -4,7 +4,7 @@
     "src/serving/core.c": "7de3760d55ba7282556d58d6a88a286a507936d69b6b69c7b15a85855c7e9820",
     "include/serving/ifn_serving.h": "65d0f3a132da50da15ddc5a72c1697d00368b33049882a9b064a1c7ab9e15496",
     "src/serving/http/server.c": "ddb351a05852333b99b59ee8aab1717bc4685cb5fb539e126d9cf5cb59304497",
-    "apps/serve/serve.c": "fcbed400209de29e0c2918ae4d41538719dd5a9f656d58437b39001895bf3377",
+    "apps/serve/serve.c": "de1f3a7fd9b216d9297ce49f5381c8109d202254df2bc981cfe50a2553c9d384",
     "test/serving_batch.c": "1e5cfce8e32a9a4d4b23bcf287616bd344f397b372c9d9f4d09ec0f9e2d20de7",
     "test/serving_batch_provider.h": "a32d8cb8e9a5b4f7104b451f15a52a1e947704d2e08911474bada38aaaaf121e",
     "test/serving_batch_http.py": "eec17d2ec900b44f6f9e09506b9c117758b74e54b24159f9592096d1f0d632c8"

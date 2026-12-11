@@ -30,11 +30,63 @@ def task_inputs(directory,policy):
   if any(t<0 or t>200057 or (t==200054)!=(first<=i<first+count) for i,t in enumerate(ids)):raise ValueError('invalid placeholder coverage')
  return tasks
 
+def paired_replay(directory):
+    """Compare native attachments with diagnostic replay, then quantify FP32 feature drift."""
+    captures = {}
+    widths = {'embedding': 2304, 'attention_input': 2304, 'key_projection': 1024,
+              'final_norm': 2304}
+    positions = [0, *range(2046, 2052), *range(2060, 2069)]
+    for case in range(6):
+        expected = [(pos, stage, width) for pos in positions for stage, width in widths.items()]
+        expected += [(pos, 'logits', 200058) for pos in range(2065, 2069)]
+        for pos, stage, width in expected:
+            path = directory / f'case-{case}-p{pos}-{stage}.f32'
+            raw = path.read_bytes()
+            if len(raw) != 4 * width or not all(math.isfinite(x[0]) for x in struct.iter_unpack('<f', raw)):
+                raise ValueError(f'invalid capture {path}')
+            captures[case, pos, stage] = raw
+
+    for left_start, right_start, size in ((2047, 2061, 4), (2063, 2047, 2)):
+        for offset in range(size):
+            if captures[0, left_start + offset, 'embedding'] != captures[3, right_start + offset, 'embedding']:
+                raise ValueError('image feature rows changed when the image order was swapped')
+
+    orders = []
+    for native, replay, reference in ((0, 1, 2), (3, 4, 5)):
+        matched = exact_replay(captures, native, replay)
+        if matched != 68:
+            raise ValueError(f'paired same-input replay {native}/{replay}: {matched}/68')
+        max_rmse = dict.fromkeys((*widths, 'logits'), 0.0)
+        top1 = 0
+        for (case, pos, stage), raw in captures.items():
+            if case != native:
+                continue
+            actual = struct.unpack('<' + 'f' * (len(raw) // 4), raw)
+            expected = struct.unpack('<' + 'f' * len(actual), captures[reference, pos, stage])
+            squared_error = math.fsum((x-y)**2 for x, y in zip(actual, expected))
+            energy = math.fsum(y*y for y in expected)
+            max_rmse[stage] = max(max_rmse[stage], math.sqrt(squared_error / max(energy, 1e-30)))
+            if stage == 'logits':
+                top1 += max(range(len(actual)), key=actual.__getitem__) == max(
+                    range(len(expected)), key=expected.__getitem__)
+        orders.append(dict(order='2x2 then 1x2' if native == 0 else '1x2 then 2x2',
+                           exact=matched, total=68, cpu_feature_logit_top1_matches=top1,
+                           teacher_forced_steps=4, cpu_feature_max_relative_rmse=max_rmse))
+    return {'format_version': 1, 'swapped_feature_rows_exact': 6, 'orders': orders}
+
+
 def main():
  p=argparse.ArgumentParser(description=__doc__)
- for key in ['native','checkpoint','transformers-source','prompts','output']:p.add_argument('--'+key,type=Path,required=True)
+ for key in ['native','output']:p.add_argument('--'+key,type=Path,required=True)
+ for key in ['checkpoint','transformers-source','prompts']:p.add_argument('--'+key,type=Path)
+ p.add_argument('--pair',action='store_true',help='check paired native handoff captures')
  a=p.parse_args()
  if a.output.exists():p.error('preserve existing report')
+ if a.pair:
+  a.output.write_text(json.dumps(paired_replay(a.native),indent=2)+'\n')
+  return
+ if not all([a.checkpoint,a.transformers_source,a.prompts]):
+  p.error('single-image comparison requires --checkpoint, --transformers-source and --prompts')
  policy=json.loads((ROOT/'test/fixtures/vision-native-handoff-policy.json').read_text());n=json.loads((a.native/'native.json').read_text());receipt(n,policy)
  expected=set();captures={}
  positions=[0]+list(range(2046,2052))+list(range(2060,2069))

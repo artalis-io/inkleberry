@@ -36,6 +36,11 @@ static bool ifn_encoder_test_always_cancel(void *context) {
 }
 
 static unsigned ifn_encoder_test_qcount, ifn_encoder_test_projectors;
+
+static bool ifn_encoder_test_cancel_at_layer(void *context) {
+    return ifn_encoder_test_qcount >= *(const unsigned *)context;
+}
+
 static const void *ifn_encoder_test_qweights[23];
 
 static int ifn_encoder_test_blas(void **out, void *stream) {
@@ -221,7 +226,7 @@ int main(int argc, char **argv) {
                     session.stream = owner->stream;
                     atomic_init(&session.cancelled, false);
                     const int32_t tokens[] = {40, IFN_VISION_PLACEHOLDER, 40};
-                    ifn_vision_request request = {owner, pixels, 1, 1, 4800, {1, 1, 0}};
+                    ifn_vision_request request = {owner, 1, {{pixels, 1, 1, 4800, {1, 1, 0}}}};
                     ifn_decode_options options = IFN_DECODE_OPTIONS_INIT;
                     IFN_CHECK(ifn_vision_session_validate(&session, &request, tokens, 3,
                                                           &options) == IFN_OK);
@@ -229,10 +234,10 @@ int main(int argc, char **argv) {
                     IFN_CHECK(ifn_vision_session_validate(&session, &request, tokens, 3,
                                                           &options) == IFN_UNSUPPORTED);
                     session.config.use_graphs = 0;
-                    request.span.first = 0;
+                    request.images[0].span.first = 0;
                     IFN_CHECK(ifn_vision_session_validate(&session, &request, tokens, 3,
                                                           &options) == IFN_INVALID_ARGUMENT);
-                    request.span.first = 1;
+                    request.images[0].span.first = 1;
                     ifn_run_control control = {ifn_encoder_test_always_cancel, NULL, NULL};
                     session.request_control = &control;
                     IFN_CHECK(ifn_vision_session_begin(&session, &request) == IFN_CANCELLED &&
@@ -276,6 +281,54 @@ int main(int argc, char **argv) {
                     m.persistent = false;
                     ifn_vision_session_retire(&session);
                     IFN_CHECK(!session.vision);
+                    session.status = IFN_OK;
+                    session.poisoned = false;
+                    request.image_count = 2;
+                    request.images[1] = (ifn_vision_request_image){pixels, 1, 1, 4800, {3, 1, 1}};
+                    const int32_t paired[] = {40, IFN_VISION_PLACEHOLDER, 40,
+                                              IFN_VISION_PLACEHOLDER};
+                    /* Both one-cell encodes reuse the original one-cell workspace. */
+                    IFN_CHECK(ifn_vision_session_validate(&session, &request, paired, 4,
+                                                          &options) == IFN_INVALID_ARGUMENT);
+                    owner->max_tokens = 2;
+                    IFN_CHECK(ifn_vision_session_validate(&session, &request, paired, 4,
+                                                          &options) == IFN_OK);
+                    IFN_CHECK(ifn_vision_session_begin(&session, &request) == IFN_OK);
+                    block[2304] = -7.0f;
+                    ifn_encoder_test_copy_target = block;
+                    ifn_vision_session_apply(&session, 0, 2, block);
+                    IFN_CHECK(!ifn_vision_session_complete(&session) && block[2304] == 0.0f);
+                    block[2304] = -7.0f;
+                    ifn_vision_session_apply(&session, 2, 2, block);
+                    ifn_encoder_test_copy_target = NULL;
+                    IFN_CHECK(ifn_vision_session_complete(&session) && block[2304] == 0.0f);
+                    ifn_vision_session_retire(&session);
+                    IFN_CHECK(!session.vision);
+                    unsigned cancel_at = ifn_encoder_test_qcount + IFN_VISION_LAYERS + 1;
+                    ifn_run_control cancel_second = {.cancelled = ifn_encoder_test_cancel_at_layer,
+                                                     .context = &cancel_at};
+                    session.request_control = &cancel_second;
+                    IFN_CHECK(ifn_vision_session_begin(&session, &request) == IFN_CANCELLED &&
+                              ifn_encoder_test_qcount >= cancel_at && !session.vision &&
+                              !session.poisoned);
+                    session.request_control = NULL;
+                    IFN_CHECK(ifn_vision_session_begin(&session, &request) == IFN_OK);
+                    float pair_block[4 * 2304];
+                    pair_block[3 * 2304] = -7.0f;
+                    ifn_encoder_test_copy_target = pair_block + 2 * 2304;
+                    ifn_vision_session_apply(&session, 0, 4, pair_block);
+                    ifn_encoder_test_copy_target = NULL;
+                    IFN_CHECK(ifn_vision_session_complete(&session) &&
+                              pair_block[3 * 2304] == 0.0f);
+                    m.fail_op = SYNC;
+                    m.persistent = true;
+                    ifn_vision_session_retire(&session);
+                    IFN_CHECK(session.vision && session.poisoned);
+                    m.fail_op = -1;
+                    m.persistent = false;
+                    ifn_vision_session_retire(&session);
+                    IFN_CHECK(!session.vision);
+                    owner->max_tokens = 1;
                 }
                 size_t live = m.live, frees = m.calls[IFN_MOCK_GPU_LOCAL_FREE];
                 m.fail_op = SYNC;

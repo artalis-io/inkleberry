@@ -1,0 +1,170 @@
+{
+  "source_revision": "daa8ad360153f4799a2b6a59fbb173b92e266b77",
+  "package_sha256": "c8b10a94e0dcb4903cc5afcb6f2f7d40bbd4b97d451a6a2d892fd59bee1b9a93",
+  "server_sha256": "b592090e9f3de4185ab6e388199d2c8e1eff5c4a919f532ff752140e85fb411a",
+  "package": "/data/scratch/ifn-vision-http-20261210/packages-compare-final/inkleberry-runtime-0.3.0-linux-x86_64-cuda-sm120a-serving-daa8ad360153.tar.gz",
+  "launch": {
+    "INKLEBERRY_SERVE_MODEL": "/data/models/safetensors/inkling-2-mini-c9d028302cd0",
+    "INKLEBERRY_SERVE_TOOLS": "1",
+    "INKLEBERRY_SERVE_VISION": "1",
+    "INKLEBERRY_SERVE_VISION_HISTORY": "compare",
+    "INKLEBERRY_SERVE_PROFILE": "ar",
+    "INKLEBERRY_SERVE_POLICY": "latency",
+    "INKLEBERRY_SERVE_PORT": "18097",
+    "INKLEBERRY_SERVE_CONTEXT_TOKENS": "8192",
+    "INKLEBERRY_SERVE_QUEUE_MS": "120000",
+    "INKLEBERRY_SERVE_DEADLINE_MS": "120000"
+  },
+  "steps": [
+    {
+      "http_compare_exit": 0
+    }
+  ],
+  "server_exits": [
+    0
+  ],
+  "passed": true,
+  "device": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (sm_120a)",
+  "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+  "build_commands": [
+    "PATH=/usr/local/cuda/bin:$PATH make -j12 gpu-build serving-native",
+    "python3 tools/release.py runtime --gpu --serving --build-root . --cuda-profile .build/cuda-profile.json --serve-binary \"$PWD/.build/inkleberry-serve\" --source-revision \"$REV\" --source-manifest ../source-manifest-compare-final.json --out ../packages-compare-final",
+    "python3 tools/run_cuda_smoke.py /usr/local/cuda/lib64 /usr/bin/true",
+    "bin/inkleberry-serve --serve"
+  ],
+  "reference_tokens": {
+    "count": 578,
+    "exact_matches": 578,
+    "image_cells": 512,
+    "span_starts": [
+      21,
+      289
+    ],
+    "template_sha256": "53a9035f3255945704b5857657cfb00c1165090c0641c4f782a0cbf268cc16dc",
+    "tokenizer_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+    "method": "Render checkpoint Jinja with reasoning effort 0 and generation prompt. Encode with the pinned tokenizer, expand each placeholder to 256 copies, and compare the entire token array from the native comparison adapter."
+  },
+  "order_checks": [
+    {
+      "expected": [
+        "red",
+        "blue"
+      ],
+      "actual": [
+        "red",
+        "blue"
+      ],
+      "response": "red blue",
+      "count": 578,
+      "stream": "red blue"
+    },
+    {
+      "expected": [
+        "blue",
+        "red"
+      ],
+      "actual": [
+        "blue",
+        "red"
+      ],
+      "response": "blue red",
+      "count": 578,
+      "stream": "blue red"
+    }
+  ],
+  "single_image_regression": "Passed, one 256-cell red panel",
+  "text_regression": "Identical greedy text answer before vision, after vision, while queued, and after disconnect",
+  "latency_method": "Five interleaved repetitions per arm, greedy, generation limit 80. Submit the same text probe once an image job is observed active. Two 640x640 panels versus one 640x1280 panel.",
+  "latency_samples": [
+    {
+      "mode": "pair",
+      "image_first_output_ns": 383629072,
+      "text_queue_ns": 549714763,
+      "text_first_output_ns": 577145462,
+      "image_output_tokens": 41,
+      "text_output_tokens": 4
+    },
+    {
+      "mode": "single",
+      "image_first_output_ns": 449363151,
+      "text_queue_ns": 701120449,
+      "text_first_output_ns": 728375999,
+      "image_output_tokens": 60,
+      "text_output_tokens": 4
+    },
+    {
+      "mode": "pair",
+      "image_first_output_ns": 383694332,
+      "text_queue_ns": 550055294,
+      "text_first_output_ns": 577473854,
+      "image_output_tokens": 41,
+      "text_output_tokens": 4
+    },
+    {
+      "mode": "single",
+      "image_first_output_ns": 395875764,
+      "text_queue_ns": 643495132,
+      "text_first_output_ns": 670777834,
+      "image_output_tokens": 60,
+      "text_output_tokens": 4
+    },
+    {
+      "mode": "pair",
+      "image_first_output_ns": 383865493,
+      "text_queue_ns": 547172923,
+      "text_first_output_ns": 574605363,
+      "image_output_tokens": 41,
+      "text_output_tokens": 4
+    },
+    {
+      "mode": "single",
+      "image_first_output_ns": 395886099,
+      "text_queue_ns": 645508145,
+      "text_first_output_ns": 672768363,
+      "image_output_tokens": 60,
+      "text_output_tokens": 4
+    },
+    {
+      "mode": "pair",
+      "image_first_output_ns": 383350777,
+      "text_queue_ns": 547602228,
+      "text_first_output_ns": 575024814,
+      "image_output_tokens": 41,
+      "text_output_tokens": 4
+    },
+    {
+      "mode": "single",
+      "image_first_output_ns": 395923737,
+      "text_queue_ns": 644379372,
+      "text_first_output_ns": 671612348,
+      "image_output_tokens": 60,
+      "text_output_tokens": 4
+    },
+    {
+      "mode": "pair",
+      "image_first_output_ns": 383464231,
+      "text_queue_ns": 549817170,
+      "text_first_output_ns": 577077098,
+      "image_output_tokens": 41,
+      "text_output_tokens": 4
+    },
+    {
+      "mode": "single",
+      "image_first_output_ns": 395714297,
+      "text_queue_ns": 644254581,
+      "text_first_output_ns": 671692360,
+      "image_output_tokens": 60,
+      "text_output_tokens": 4
+    }
+  ],
+  "disconnect": {
+    "retirement_upper_bound_ms": 9.627262130379677,
+    "native_called": false,
+    "cleanup_complete": true,
+    "note": "Disconnect occurred before native execution. Second-encode cancellation was tested with the mock GPU."
+  },
+  "unexecuted": [
+    "Two-image teacher-forced decoder states and logits against the pinned reference",
+    "Native instrumented interruption during each vision encode"
+  ]
+}

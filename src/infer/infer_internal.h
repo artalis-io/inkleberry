@@ -46,7 +46,7 @@ struct ifn_infer_model {
     ifn_tokenizer *tokenizer;
     ifn_inkling_checkpoint *checkpoint;
     uint64_t required, device_budget;
-    size_t vision_tokens;
+    size_t vision_tokens, vision_images;
     struct ifn_vision_patch_owner *vision;
 };
 

@@ -6,7 +6,8 @@
 static ifn_status ifn_infer_model_local_extensions(ifn_infer_array array,
                                                    ifn_infer_logger_v1 *logger,
                                                    ifn_infer_artifact_manifest_v1 *manifest,
-                                                   bool *verify, size_t *vision_tokens) {
+                                                   bool *verify, size_t *vision_tokens,
+                                                   size_t *vision_images) {
     if (!array.count)
         return ifn_infer_no_extensions(array);
     if (array.count > 3 || !array.data || array.reserved ||
@@ -51,6 +52,7 @@ static ifn_status ifn_infer_model_local_extensions(ifn_infer_array array,
             ifn_infer_vision_model_v1 v;
             memcpy(&v, ext.payload, sizeof v);
             rc = ifn_infer_vision_options(&v, vision_tokens);
+            *vision_images = v.max_images;
             if (rc)
                 return rc;
         } else {
@@ -102,9 +104,9 @@ ifn_status ifn_infer_model_create(const ifn_infer_model_config_v1 *c, ifn_infer_
     ifn_infer_logger_v1 logger = {0};
     ifn_infer_artifact_manifest_v1 manifest = {0};
     bool verify = false;
-    size_t vision_tokens = 0;
+    size_t vision_tokens = 0, vision_images = 0;
     rc = ifn_infer_model_local_extensions(c->extensions, &logger, &manifest, &verify,
-                                          &vision_tokens);
+                                          &vision_tokens, &vision_images);
     if (rc || (c->required_features & ~IFN_INFER_FEATURES) ||
         ((c->required_features & IFN_INFER_CAP_IMAGE_INPUT) && !vision_tokens))
         return ifn_infer_error(e, rc ? rc : IFN_UNSUPPORTED, IFN_STAGE_VALIDATE,
@@ -176,6 +178,7 @@ ifn_status ifn_infer_model_create(const ifn_infer_model_config_v1 *c, ifn_infer_
     atomic_flag_clear(&m->busy);
     (void)snprintf(m->device_id, sizeof m->device_id, "%u", device);
     m->vision_tokens = vision_tokens;
+    m->vision_images = vision_images;
     m->verify_artifacts = verify;
     memcpy(m->expected_sha256, hashes, sizeof hashes);
     m->log = logger.callback;

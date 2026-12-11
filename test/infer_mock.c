@@ -495,9 +495,9 @@ ifn_status ifn_session_generate_image(ifn_session *s, const int32_t *tokens, siz
                                       const ifn_run_control *control) {
     (void)out;
     (void)capacity;
-    if (!v || !v->encoder || !v->pixels || !v->count)
+    if (!v || !v->encoder || !v->image_count || !v->images[0].pixels || !v->images[0].count)
         return IFN_INVALID_ARGUMENT;
-    ifn_infer_mock_first_pixel = v->pixels[0];
+    ifn_infer_mock_first_pixel = v->images[0].pixels[0];
     atomic_fetch_add(&ifn_infer_mock_images, 1);
     return ifn_session_generate_controlled(s, tokens, n, limit, options, cb, ctx, stats, control);
 }

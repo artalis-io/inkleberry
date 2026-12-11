@@ -18,12 +18,12 @@ typedef struct {
 static ifn_status ifn_vision_test_inject(ifn_vision_test_attachment *a, size_t position,
                                          size_t batch, float *device, ifn_vision_test_copy copy) {
     size_t block, image, count;
-    if (!a || !device || !copy || !batch || batch > 2048 || a->span.count != 4)
+    if (!a || !device || !copy || !batch || batch > 2048 || !a->span.count || a->span.count > 4)
         return IFN_INVALID_ARGUMENT;
     ifn_status status = ifn_vision_span_overlap(a->span, position, batch, &block, &image, &count);
     if (status != IFN_OK || !count)
         return status;
-    if (image > 4 || count > 4 - image || image != a->injected || a->injected > 4 - count)
+    if (image > a->span.count || count > a->span.count - image || image != a->injected)
         return IFN_INVALID_ARGUMENT;
     for (size_t i = image * 2304; i < (image + count) * 2304; ++i)
         if (!isfinite(a->features[i]))

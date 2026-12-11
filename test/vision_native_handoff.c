@@ -10,8 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 #define IFN_VISION_PROMPT 2065u
-static ifn_vision_test_attachment *ifn_vision_active;
-static ifn_vision_test_attachment ifn_vision_oracle;
+static ifn_vision_test_attachment *ifn_vision_active, *ifn_vision_second;
+static ifn_vision_test_attachment ifn_vision_oracle, ifn_vision_second_oracle;
 static const char *ifn_vision_directory;
 static unsigned ifn_vision_case;
 static int32_t ifn_vision_heads[7];
@@ -45,9 +45,14 @@ void ifn_test_numeric_trace(ifn_session *s, int32_t batch, unsigned visit, const
         s->status = IFN_GPU_ERROR;
         return;
     }
-    if (embedding && ifn_vision_active->span.count) {
+    ifn_vision_test_attachment *active[] = {ifn_vision_active, ifn_vision_second};
+    ifn_vision_test_attachment *oracle[] = {&ifn_vision_oracle, &ifn_vision_second_oracle};
+    for (unsigned slot = 0; embedding && slot < 2; ++slot) {
+        ifn_vision_test_attachment *image_attachment = active[slot];
+        if (!image_attachment || !image_attachment->span.count)
+            continue;
         size_t block, image, count;
-        if (ifn_vision_span_overlap(ifn_vision_active->span, (size_t)s->position, (size_t)batch,
+        if (ifn_vision_span_overlap(image_attachment->span, (size_t)s->position, (size_t)batch,
                                     &block, &image, &count) != IFN_OK) {
             s->status = IFN_FORMAT;
             return;
@@ -55,18 +60,18 @@ void ifn_test_numeric_trace(ifn_session *s, int32_t batch, unsigned visit, const
         float row[2304];
         for (size_t i = 0; !ifn_vision_oracle_mode && i < count; ++i) {
             if (ifn_cuda_memcpy_d2h(row, data + (block + i) * 2304, sizeof row) ||
-                memcmp(row, ifn_vision_active->features + (image + i) * 2304, sizeof row)) {
+                memcmp(row, image_attachment->features + (image + i) * 2304, sizeof row)) {
                 s->status = IFN_FORMAT;
                 return;
             }
         }
         if (count) {
-            ifn_vision_active->injected += count;
-            ifn_vision_active->paths |= batch > 8 ? 1u : batch > 1 ? 2u : 4u;
+            image_attachment->injected += count;
+            image_attachment->paths |= batch > 8 ? 1u : batch > 1 ? 2u : 4u;
         }
         if (ifn_vision_oracle_mode &&
-            ifn_vision_test_inject(&ifn_vision_oracle, (size_t)s->position, (size_t)batch,
-                                   (float *)data, ifn_cuda_memcpy_h2d) != IFN_OK) {
+            ifn_vision_test_inject(oracle[slot], (size_t)s->position, (size_t)batch, (float *)data,
+                                   ifn_cuda_memcpy_h2d) != IFN_OK) {
             s->status = IFN_GPU_ERROR;
             return;
         }
@@ -169,8 +174,113 @@ static int ifn_vision_cancel_decode(void *p, int32_t token) {
     return 1;
 }
 
+/* The wrapper observes entry to the second projector using the real CUDA
+ * backend. Its next normal cancellation checkpoint retires the request. */
+typedef int32_t (*ifn_pair_project_fn)(int32_t, const ifn_cuda_c_vision_projector *, void *,
+                                       void *);
+static ifn_pair_project_fn ifn_pair_project;
+static unsigned ifn_pair_projects;
+static uint64_t ifn_pair_cancel_at;
+
+static int32_t ifn_pair_project_trace(int32_t stage, const ifn_cuda_c_vision_projector *io,
+                                      void *blas, void *stream) {
+    int32_t rc = ifn_pair_project(stage, io, blas, stream);
+    if (!rc && ++ifn_pair_projects == 4)
+        ifn_pair_cancel_at = ifn_host_now_ns();
+    return rc;
+}
+
+static bool ifn_pair_cancel(void *unused) {
+    (void)unused;
+    return ifn_pair_cancel_at != 0;
+}
+
+static int ifn_vision_pair(ifn_session *s, ifn_vision_patch_owner *encoder, const char *folder,
+                           const float *tiny, ifn_vision_test_attachment native,
+                           ifn_vision_test_attachment reference, const int32_t *prompt,
+                           unsigned prompt_count, const int32_t *golden, unsigned golden_count,
+                           float *logits) {
+    float wide[2 * 4800];
+    ifn_vision_test_attachment other = {0}, other_reference = {0}, active[2];
+    int32_t ids[IFN_VISION_PROMPT], output[8];
+    ifn_decode_stats stats = {0};
+    IFN_TRY(ifn_vision_read(folder, "case-03.canonical.f32", wide, sizeof wide,
+                            "9cf27c5c0df64fe3b6ec8ef11e046167bb680aaca56f17fddb43fe9088a03852"));
+    IFN_TRY(ifn_vision_read(folder, "case-03-stage-27.f32", other_reference.features,
+                            2 * 2304 * sizeof(float),
+                            "53845befd5d365f5a47f36e176907048ffb03f6b1bae1f98c9c967f2df6dd978"));
+    IFN_TRY(ifn_vision_bf16_features(other_reference.features, 2 * 2304));
+    IFN_TRY(ifn_vision_encoder_run(encoder, 1, 2, wide, 2 * 4800, NULL, NULL, NULL, NULL));
+    IFN_TRY(ifn_vision_encoder_read(encoder, other.features, 2 * 2304 * sizeof(float)));
+    IFN_TRY(ifn_vision_bf16_features(other.features, 2 * 2304));
+
+    ifn_vision_request request = {encoder, 2, {{0}}};
+    for (ifn_vision_case = 0; ifn_vision_case < 6; ++ifn_vision_case) {
+        bool swap = ifn_vision_case >= 3;
+        active[0] = swap ? other : native;
+        active[1] = swap ? native : other;
+        active[0].span = (ifn_vision_span){2047, swap ? 2 : 4, 0};
+        active[1].span = (ifn_vision_span){IFN_VISION_PROMPT - (swap ? 4 : 2), swap ? 4 : 2, 1};
+        ifn_vision_oracle =
+            ifn_vision_case % 3 == 2 ? (swap ? other_reference : reference) : active[0];
+        ifn_vision_second_oracle =
+            ifn_vision_case % 3 == 2 ? (swap ? reference : other_reference) : active[1];
+        ifn_vision_oracle.span = active[0].span;
+        ifn_vision_second_oracle.span = active[1].span;
+        request.images[0] = (ifn_vision_request_image){swap ? wide : tiny, swap ? 1 : 2, 2,
+                                                       active[0].span.count * 4800, active[0].span};
+        request.images[1] = (ifn_vision_request_image){swap ? tiny : wide, swap ? 2 : 1, 2,
+                                                       active[1].span.count * 4800, active[1].span};
+        for (size_t i = 0; i < IFN_VISION_PROMPT; ++i)
+            ids[i] = 40;
+        for (unsigned slot = 0; slot < 2; ++slot)
+            for (size_t i = 0; i < active[slot].span.count; ++i)
+                ids[active[slot].span.first + i] = IFN_VISION_PLACEHOLDER;
+        ifn_vision_active = &active[0];
+        ifn_vision_second = &active[1];
+        ifn_vision_capture = true;
+        ifn_vision_oracle_mode = ifn_vision_case % 3 != 0;
+        IFN_TRY(ifn_vision_oracle_mode
+                    ? ifn_session_generate_ex(s, ids, IFN_VISION_PROMPT, 1, NULL, output, 8, NULL,
+                                              NULL, &stats)
+                    : ifn_session_generate_image(s, ids, IFN_VISION_PROMPT, 1, NULL, &request,
+                                                 output, 8, NULL, NULL, &stats, NULL));
+        IFN_TRY(s->vision || active[0].injected != active[0].span.count ||
+                active[1].injected != active[1].span.count);
+        const int32_t forced[] = {40, 12, 309, 17};
+        for (unsigned i = 0; i < 4; ++i) {
+            IFN_TRY(ifn_session_logits(s, forced + i, 1, 0, logits, 200058));
+            IFN_TRY(
+                ifn_vision_write("logits", IFN_VISION_PROMPT + i, logits, 200058 * sizeof(float)));
+        }
+        ifn_vision_active = NULL;
+        ifn_vision_second = NULL;
+        ifn_vision_capture = false;
+        IFN_TRY(ifn_vision_golden(s, prompt, prompt_count, golden, golden_count));
+    }
+
+    ifn_pair_project = encoder->backend.projector_stage;
+    encoder->backend.projector_stage = ifn_pair_project_trace;
+    ifn_run_control control = {.cancelled = ifn_pair_cancel};
+    ifn_status status = ifn_session_generate_image(s, ids, IFN_VISION_PROMPT, 1, NULL, &request,
+                                                   output, 8, NULL, NULL, &stats, &control);
+    uint64_t retired = ifn_host_now_ns();
+    encoder->backend.projector_stage = ifn_pair_project;
+    IFN_TRY(status != IFN_CANCELLED || ifn_pair_projects != 4 || !ifn_pair_cancel_at ||
+            retired < ifn_pair_cancel_at || s->vision || s->poisoned);
+    IFN_TRY(ifn_vision_golden(s, prompt, prompt_count, golden, golden_count));
+    printf("second_projector_cancel_to_return_ns=%llu\n",
+           (unsigned long long)(retired - ifn_pair_cancel_at));
+    return 0;
+done:
+    ifn_vision_active = NULL;
+    ifn_vision_second = NULL;
+    ifn_vision_capture = false;
+    return 1;
+}
+
 int main(int argc, char **argv) {
-    if (argc != 6)
+    if (argc != 6 && (argc != 7 || strcmp(argv[6], "--pair")))
         return 2; /* MODEL FP32_REFERENCE GOLDEN PROMPTS NEW_EMPTY_OUTPUT */
     ifn_vision_directory = argv[5];
     int failed = 1;
@@ -234,6 +344,11 @@ int main(int argc, char **argv) {
     IFN_TRY(ifn_vision_golden(s, prompt, prompt_count, golden, golden_count));
     logits = malloc(200058 * sizeof(float));
     IFN_TRY(!logits);
+    if (argc == 7) {
+        failed = ifn_vision_pair(s, encoder, argv[2], tiny, native, reference, prompt, prompt_count,
+                                 golden, golden_count, logits);
+        goto done;
+    }
     for (ifn_vision_case = 0; ifn_vision_case < 7; ++ifn_vision_case) {
         for (unsigned i = 0; i < IFN_VISION_PROMPT; ++i)
             ids[i] = 40;
@@ -254,7 +369,7 @@ int main(int argc, char **argv) {
         ifn_decode_options opt = IFN_DECODE_OPTIONS_INIT;
         opt.seed = 42;
         ifn_decode_stats stats = {0};
-        ifn_vision_request request = {encoder, tiny, 2, 2, 4 * 4800, native.span};
+        ifn_vision_request request = {encoder, 1, {{tiny, 2, 2, 4 * 4800, native.span}}};
         IFN_TRY(ifn_vision_case < 2
                     ? ifn_session_generate_image(s, ids, IFN_VISION_PROMPT, 1, &opt, &request,
                                                  output, 128, NULL, NULL, &stats, NULL)
@@ -279,7 +394,7 @@ int main(int argc, char **argv) {
         ids[i] = 40;
     for (unsigned i = 0; i < 4; ++i)
         ids[2047 + i] = IFN_VISION_PLACEHOLDER;
-    ifn_vision_request request = {encoder, tiny, 2, 2, 4 * 4800, {2047, 4, 0}};
+    ifn_vision_request request = {encoder, 1, {{tiny, 2, 2, 4 * 4800, {2047, 4, 0}}}};
     for (unsigned which = 0; which < 3; ++which) {
         ifn_vision_cancel_state state = {0};
         ifn_run_control control = {which == 0 ? ifn_vision_cancel_encoder : ifn_vision_poll, &state,
@@ -311,7 +426,7 @@ int main(int argc, char **argv) {
         }
         IFN_TRY(fclose(f));
         f = NULL;
-        ifn_vision_request visual = {encoder, logo, 16, 32, 512 * 4800, {first, 512, 0}};
+        ifn_vision_request visual = {encoder, 1, {{logo, 16, 32, 512 * 4800, {first, 512, 0}}}};
         ifn_decode_stats stats = {0};
         uint64_t start = ifn_host_now_ns();
         IFN_TRY(ifn_session_generate_image(s, ids, n, budget, NULL, &visual, output, 128, NULL,
@@ -344,6 +459,8 @@ done:
         failed = 1;
     if (failed)
         return 1;
+    if (argc == 7)
+        return 0;
     snprintf(path, sizeof path, "%s/native.json", argv[5]);
     f = fopen(path, "wbx");
     if (!f)

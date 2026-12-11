@@ -98,16 +98,25 @@ static ifn_status ifn_http_test_create_request(ifn_infer_session *session,
         const ifn_infer_extension_v1 *extension = config->extensions.data;
         assert(extension->id == IFN_INFER_EXT_IMAGE_INPUT);
         const ifn_infer_image_input_v1 *images = extension->payload;
-        assert(images->images.count == 1 && images->spans.count == 1);
+        assert(images->images.count >= 1 && images->images.count <= 2);
+        assert(images->spans.count == images->images.count);
         const ifn_infer_image_v1 *image = images->images.data;
         const ifn_infer_image_span_v1 *span = images->spans.data;
-        assert(image->pixels.data && image->pixel_format == IFN_INFER_IMAGE_RGBA8);
-        assert(span->token_count && span->first_token + span->token_count <= input->token_count);
+        size_t expected = 0, end = 0;
+        for (size_t i = 0; i < images->images.count; ++i) {
+            assert(image[i].pixels.data && image[i].pixel_format == IFN_INFER_IMAGE_RGBA8);
+            assert(span[i].image_index == i && span[i].first_token >= end);
+            end = span[i].first_token + span[i].token_count;
+            assert(span[i].token_count && end <= input->token_count);
+            for (size_t j = span[i].first_token; j < end; ++j)
+                assert(input->tokens[j] == 200054);
+            expected += span[i].token_count;
+        }
         size_t count = 0;
         for (size_t i = 0; i < input->token_count; ++i)
             if (input->tokens[i] == 200054)
                 ++count;
-        assert(count == span->token_count);
+        assert(count == expected);
     }
     ifn_http_test_image_prompt =
         (config->required_features & IFN_INFER_CAP_IMAGE_INPUT) ? (size_t)input->token_count : 0;
@@ -541,6 +550,8 @@ int main(int argc, char **argv) {
     if (getenv("IFN_HTTP_TEST_IMAGES")) {
         c.images = getenv("IFN_HTTP_TEST_LATEST_IMAGE") ? ifn_inkling_latest_image_api()
                                                         : ifn_inkling_images_api();
+        if (getenv("IFN_HTTP_TEST_COMPARE_IMAGES"))
+            c.images = ifn_inkling_compare_images_api();
         c.image_tokens = 512;
         c.serving.max_envelope_bytes = 256u * 1024u * 1024u;
         c.transport.body_bytes = 5u * 1024u * 1024u;

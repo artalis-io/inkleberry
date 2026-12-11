@@ -182,6 +182,35 @@ class Images(base.Http):
         latest['content'][0]['image_url']['url'] = 'data:image/png;base64,AAAA'
         self.assertEqual(self.request(value)[0], 400, 'Selected image must decode')
 
+    def test_compare_pair_budget_and_usage(self):
+        self.stop()
+        self.start(IFN_HTTP_TEST_IMAGES='1', IFN_HTTP_TEST_COMPARE_IMAGES='1')
+
+        def part(width, height):
+            url = 'data:image/png;base64,' + base64.b64encode(png(width, height)).decode()
+            return dict(type='image_url', image_url=dict(url=url))
+
+        parts = [dict(type='text', text='Image A'), part(640, 640),
+                 dict(type='text', text='Image B'), part(640, 640)]
+        value = base.chat(parts)
+        status, _, counted = self.request(value, path='/tokenize')
+        self.assertEqual(status, 200, counted)
+        expected = json.loads(counted)['count']
+        status, _, body = self.request(value)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body)['usage']['prompt_tokens'], expected)
+        status, _, body = self.request(dict(value, stream=True,
+                                           stream_options=dict(include_usage=True)))
+        self.assertEqual(status, 200, body)
+        self.assertIn(b'data: [DONE]', body)
+        self.assertIn(('"prompt_tokens":' + str(expected)).encode(), body)
+        self.assertEqual(self.request(base.chat(parts + [part(40, 40)]))[0], 400)
+        parts[3] = part(680, 640)
+        self.assertEqual(self.request(base.chat(parts))[0], 413)
+        parts[3] = part(80, 40)
+        self.assertEqual(self.request(base.chat(parts))[0], 200)
+        self.assertEqual(self.request(base.chat())[0], 200)
+
     def test_disabled_images(self):
         self.stop()
         self.start()

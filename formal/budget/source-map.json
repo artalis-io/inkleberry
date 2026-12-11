@@ -2,7 +2,7 @@
   "scope": "Header-inclusive scalar allocator reservation/CAS, upstream failure rollback, release ordering and nested budgets. Valid pointers released once; allocator owners remain alive.",
   "files": {
     "src/infer/infer.c": "d2c3091da25ef6b1f6db1c7ed8f0bb678d74c985699bcac3b124c46434d1279f",
-    "src/infer/infer_internal.h": "bd153dab9bc62b77a7329e637de06fb54c40c8bc9352748216208593cf048042",
+    "src/infer/infer_internal.h": "9b3c18dab115ed9305435b1e2c4afebe0959f2a9517a070a665e7bcc69ac88ce",
     "src/core/allocation_alignment.h": "fec04d9804d5865d4016673e835074271c91b983cc9045f78887e4497b2f74be",
     "src/core/foundation.c": "efb2790e2a9df19e1afd794710a5fb7c18a974f9262f468c25b3c8f716063a60",
     "include/ifn_infer.h": "850fdcf643b761b404feca6159d64062f8319b2bcf9ec6717da2b6a6b221096a",
