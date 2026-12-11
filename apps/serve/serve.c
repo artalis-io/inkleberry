@@ -164,6 +164,8 @@ static void *ifn_serve_worker(void *context) {
             status = IFN_UNSUPPORTED;
         if (!status)
             status = v->defaults(&vision, &error);
+        if (!status && h->options->compare_images)
+            vision.max_images = 2;
         IFN_INFER_INIT(model_extensions[1]);
         model_extensions[1].id = IFN_INFER_EXT_VISION_MODEL;
         model_extensions[1].version = 1;
@@ -470,8 +472,9 @@ int main(int argc, char **argv) {
         config.tools_codec = ifn_serve_tokenizer_codec(host.tokenizer, 1);
     }
     if (options.vision) {
-        config.images =
-            options.latest_image ? ifn_inkling_latest_image_api() : ifn_inkling_images_api();
+        config.images = options.compare_images ? ifn_inkling_compare_images_api()
+                        : options.latest_image ? ifn_inkling_latest_image_api()
+                                               : ifn_inkling_images_api();
         config.image_tokens = 512;
     }
     config.count_tokens = ifn_serve_tokenizer_count;

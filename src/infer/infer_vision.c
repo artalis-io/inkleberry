@@ -37,7 +37,8 @@ ifn_status ifn_infer_vision_options(const ifn_infer_vision_model_v1 *v, size_t *
     ifn_status rc = ifn_infer_input(v, sizeof *v);
     if (rc)
         return rc;
-    if (v->reserved || v->max_images != 1 || !v->max_image_tokens || v->max_image_tokens > 512)
+    if (v->reserved || (!v->max_images || v->max_images > IFN_VISION_REQUEST_IMAGES) ||
+        !v->max_image_tokens || v->max_image_tokens > 512)
         return IFN_INVALID_ARGUMENT;
     if (!ifn_infer_equal(v->numerical_profile, IFN_INFER_VISION_FP32_V1) ||
         !ifn_infer_equal(v->processor_profile, IFN_INFER_VISION_PROCESSOR_V1))
@@ -76,25 +77,32 @@ ifn_status ifn_infer_vision_verify(const ifn_infer_source_v1 *source, const ifn_
 }
 
 /* Extents are validated before memcpy, including strided future-sized records. */
-static ifn_status ifn_infer_vision_record(ifn_infer_array a, void *out, size_t n) {
-    if (a.count != 1 || !a.data || a.reserved || a.stride < n ||
+static ifn_status ifn_infer_vision_record(ifn_infer_array a, size_t index, void *out, size_t n) {
+    if (index >= a.count || !a.data || a.reserved || a.stride < n ||
         a.stride > IFN_INFER_RECORD_MAX_BYTES)
         return IFN_INVALID_ARGUMENT;
+    const unsigned char *row = (const unsigned char *)a.data + index * a.stride;
     ifn_infer_in h;
-    memcpy(&h, a.data, sizeof h);
+    memcpy(&h, row, sizeof h);
     if (h.struct_size > a.stride)
         return IFN_INVALID_ARGUMENT;
-    ifn_status rc = ifn_infer_input(a.data, n);
+    ifn_status rc = ifn_infer_input(row, n);
     if (!rc)
-        memcpy(out, a.data, n);
+        memcpy(out, row, n);
     return rc;
 }
+
+typedef struct {
+    ifn_vision_pixels pixels[IFN_VISION_REQUEST_IMAGES];
+    ifn_vision_plan plans[IFN_VISION_REQUEST_IMAGES];
+    ifn_vision_span spans[IFN_VISION_REQUEST_IMAGES];
+    size_t count, tokens, bytes;
+} ifn_infer_vision_layout;
 
 static ifn_status ifn_infer_vision_validate(ifn_infer_session *s, const ifn_infer_input_v1 *in,
                                             const ifn_infer_request_config_v1 *c,
                                             const ifn_infer_image_input_v1 *v,
-                                            ifn_vision_pixels *pixels, ifn_vision_plan *plan,
-                                            ifn_vision_span *span) {
+                                            ifn_infer_vision_layout *layout) {
     ifn_status rc = ifn_infer_input(v, sizeof *v);
     if (rc)
         return rc;
@@ -109,31 +117,48 @@ static ifn_status ifn_infer_vision_validate(ifn_infer_session *s, const ifn_infe
         ifn_infer_no_extensions(in->messages) || !in->tokens || !in->token_count ||
         c->output_kind == IFN_OUTPUT_TEXT)
         return IFN_INVALID_ARGUMENT;
-    ifn_infer_image_v1 image = {0};
-    ifn_infer_image_span_v1 place = {0};
-    rc = ifn_infer_vision_record(v->images, &image, sizeof image);
-    if (!rc)
-        rc = ifn_infer_vision_record(v->spans, &place, sizeof place);
-    if (rc)
-        return rc;
-    if (image.reserved || place.reserved || place.image_index || image.pixels.bytes > SIZE_MAX ||
-        image.row_stride > SIZE_MAX || place.first_token > SIZE_MAX || place.token_count > SIZE_MAX)
+    if (!v->images.count || v->images.count > s->model->vision_images ||
+        v->images.count != v->spans.count)
         return IFN_INVALID_ARGUMENT;
-    *pixels =
-        (ifn_vision_pixels){image.pixels.data, (size_t)image.pixels.bytes, image.width,
-                            image.height,      (size_t)image.row_stride,   image.pixel_format};
-    rc = ifn_vision_plan_pixels(pixels, s->model->vision_tokens, plan);
-    if (rc)
-        return rc;
-    *span = (ifn_vision_span){(size_t)place.first_token, (size_t)place.token_count, 0};
+    layout->count = (size_t)v->images.count;
+    size_t cells[IFN_VISION_REQUEST_IMAGES];
+    for (size_t i = 0; i < layout->count; ++i) {
+        ifn_infer_image_v1 image;
+        ifn_infer_image_span_v1 place;
+        rc = ifn_infer_vision_record(v->images, i, &image, sizeof image);
+        if (!rc)
+            rc = ifn_infer_vision_record(v->spans, i, &place, sizeof place);
+        if (rc)
+            return rc;
+        if (image.reserved || place.reserved || place.image_index >= layout->count ||
+            image.pixels.bytes > SIZE_MAX || image.row_stride > SIZE_MAX ||
+            place.first_token > SIZE_MAX || place.token_count > SIZE_MAX)
+            return IFN_INVALID_ARGUMENT;
+        layout->pixels[i] =
+            (ifn_vision_pixels){image.pixels.data, (size_t)image.pixels.bytes, image.width,
+                                image.height,      (size_t)image.row_stride,   image.pixel_format};
+        ifn_vision_plan *plan = &layout->plans[i];
+        if (layout->tokens == s->model->vision_tokens)
+            return IFN_LIMIT;
+        rc = ifn_vision_plan_pixels(&layout->pixels[i], s->model->vision_tokens - layout->tokens,
+                                    plan);
+        if (rc)
+            return rc;
+        cells[i] = plan->tokens;
+        layout->tokens += plan->tokens;
+        if (!ifn_size_add(layout->bytes, plan->pixel_bytes, &layout->bytes))
+            return IFN_LIMIT;
+        layout->spans[i] = (ifn_vision_span){(size_t)place.first_token, (size_t)place.token_count,
+                                             place.image_index};
+    }
     if (in->token_count > s->config.context_tokens ||
         c->max_output_tokens > s->config.context_tokens - in->token_count)
         return IFN_INFER_CONTEXT_LIMIT;
     for (size_t i = 0; i < in->token_count; ++i)
         if (in->tokens[i] < 0 || in->tokens[i] >= 200058)
             return IFN_INVALID_ARGUMENT;
-    return ifn_vision_validate_spans(in->tokens, (size_t)in->token_count, span, 1, &plan->tokens,
-                                     1);
+    return ifn_vision_validate_spans(in->tokens, (size_t)in->token_count, layout->spans,
+                                     layout->count, cells, layout->count);
 }
 
 static ifn_status ifn_infer_vision_find(const ifn_infer_request_config_v1 *c,
@@ -180,23 +205,29 @@ ifn_status ifn_infer_vision_create(ifn_infer_request *r, const ifn_infer_input_v
     }
     if (r->decode.draft_tokens || r->decode.adaptive || r->decode.prompt_lookup || r->batch_profile)
         return IFN_UNSUPPORTED;
-    ifn_vision_pixels pixels = {0};
-    ifn_vision_plan plan = {0};
-    ifn_vision_span span = {0};
-    rc = ifn_infer_vision_validate(r->session, in, c, v, &pixels, &plan, &span);
+    ifn_infer_vision_layout layout = {0};
+    rc = ifn_infer_vision_validate(r->session, in, c, v, &layout);
     if (rc)
         return rc;
-    r->vision_pixels = ifn_infer_alloc(&r->allocator, plan.pixel_bytes);
+    r->vision_pixels = ifn_infer_alloc(&r->allocator, layout.bytes);
     if (!r->vision_pixels)
         return IFN_OUT_OF_MEMORY;
-    rc = ifn_vision_preprocess(&pixels, r->session->model->vision_tokens, r->vision_pixels,
-                               plan.floats);
-    if (!rc) {
-        r->has_image = true;
-        r->vision = (ifn_vision_request){
-            r->session->model->vision, r->vision_pixels, plan.rows, plan.cols, plan.floats, span};
+    r->vision.encoder = r->session->model->vision;
+    r->vision.image_count = layout.count;
+    float *pixels = r->vision_pixels;
+    for (size_t i = 0; i < layout.count; ++i) {
+        ifn_vision_span span = layout.spans[i];
+        const ifn_vision_plan *plan = &layout.plans[span.image];
+        rc = ifn_vision_preprocess(&layout.pixels[span.image], plan->tokens, pixels, plan->floats);
+        if (rc)
+            return rc;
+        span.image = i;
+        r->vision.images[i] =
+            (ifn_vision_request_image){pixels, plan->rows, plan->cols, plan->floats, span};
+        pixels += plan->floats;
     }
-    return rc;
+    r->has_image = true;
+    return IFN_OK;
 }
 
 static ifn_status ifn_infer_vision_capabilities(ifn_infer_session *s,
@@ -209,7 +240,7 @@ static ifn_status ifn_infer_vision_capabilities(ifn_infer_session *s,
     ifn_infer_vision_capabilities_v1 v = {0};
     v.enabled = s->state == IFN_HANDLE_READY && s->model->vision && !s->config.use_graphs &&
                 !ifn_infer_batch_profile_kind(s);
-    v.max_images = v.enabled ? 1 : 0;
+    v.max_images = v.enabled ? (uint32_t)s->model->vision_images : 0;
     v.max_image_tokens = v.enabled ? s->model->vision_tokens : 0;
     v.pixel_formats = (1u << IFN_INFER_IMAGE_RGB8) | (1u << IFN_INFER_IMAGE_RGBA8);
     v.context_tokens = s->config.context_tokens;
@@ -240,20 +271,17 @@ static ifn_status ifn_infer_vision_plan(ifn_infer_session *s, const ifn_infer_in
     const ifn_infer_image_input_v1 *v = NULL;
     if (!rc)
         rc = ifn_infer_vision_find(c, &v);
-    ifn_vision_pixels pixels = {0};
-    ifn_vision_plan plan = {0};
-    ifn_vision_span span = {0};
+    ifn_infer_vision_layout layout = {0};
     if (!rc)
-        rc = v ? ifn_infer_vision_validate(s, in, c, v, &pixels, &plan, &span)
-               : IFN_INVALID_ARGUMENT;
+        rc = v ? ifn_infer_vision_validate(s, in, c, v, &layout) : IFN_INVALID_ARGUMENT;
     ifn_infer_vision_plan_v1 result = {0};
     if (!rc) {
-        result.image_tokens = plan.tokens;
+        result.image_tokens = layout.tokens;
         result.prompt_tokens = in->token_count;
-        result.canonical_pixel_bytes = plan.pixel_bytes;
+        result.canonical_pixel_bytes = layout.bytes;
         /* Request-owned canonical pixels + runtime's owned feature attachment.
          * Normal request/token/ring budget stays in the existing session plan. */
-        result.additional_owned_host_bytes = plan.pixel_bytes + plan.tokens * 2304 * 4 + 256;
+        result.additional_owned_host_bytes = layout.bytes + layout.tokens * 2304 * 4 + 256;
         rc = ifn_infer_output(out, &result, sizeof result);
     }
     ifn_infer_unlock(&s->busy);

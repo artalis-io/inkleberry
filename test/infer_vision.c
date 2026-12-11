@@ -62,7 +62,7 @@ int main(void) {
     ext.payload = &options;
     ext.payload_bytes = sizeof options;
     mc.extensions = (ifn_infer_array){&ext, 1, sizeof ext, 0};
-    options.max_images = 2;
+    options.max_images = 3;
     IFN_CHECK(api->model_create(&mc, &m, NULL) == IFN_INVALID_ARGUMENT && !m);
     options.max_images = 1;
     options.max_image_tokens = 513;
@@ -213,6 +213,45 @@ int main(void) {
     IFN_CHECK(api->model_close(&m, NULL) == IFN_GPU_ERROR && m && m->vision);
     atomic_store(&ifn_infer_mock_close_fail, 0);
     IFN_CHECK(api->model_close(&m, NULL) == IFN_OK && !m);
+    ext.id = IFN_INFER_EXT_VISION_MODEL;
+    ext.payload = &options;
+    ext.payload_bytes = sizeof options;
+    options.max_images = 2;
+    options.max_image_tokens = 2;
+    IFN_CHECK(api->model_create(&mc, &m, NULL) == IFN_OK);
+    IFN_CHECK(ifn_gpu_weights_create(&m->weights_config, &m->allocator, &m->weights) == IFN_OK);
+    IFN_CHECK(ifn_vision_session_encoder_create(NULL, 2, 0, &m->allocator, &m->vision) == IFN_OK);
+    m->state = IFN_HANDLE_READY;
+    IFN_CHECK(api->session_create(m, &sc, &s, NULL) == IFN_OK);
+    IFN_CHECK(api->session_prepare(s, NULL) == IFN_OK);
+    IFN_CHECK(vision->capabilities(s, &cap, NULL) == IFN_OK && cap.max_images == 2);
+    unsigned char black[] = {0, 0, 0, 255};
+    ifn_infer_image_v1 pair[] = {image, image};
+    pair[0].pixels.data = black;
+    int32_t prompt[] = {IFN_VISION_PLACEHOLDER, 65, IFN_VISION_PLACEHOLDER};
+    ifn_infer_image_span_v1 spans[] = {span, span};
+    spans[0].image_index = 1;
+    spans[1].first_token = 2;
+    payload.images = (ifn_infer_array){pair, 2, sizeof pair[0], 0};
+    payload.spans = (ifn_infer_array){spans, 2, sizeof spans[0], 0};
+    ext.id = IFN_INFER_EXT_IMAGE_INPUT;
+    ext.payload = &payload;
+    ext.payload_bytes = sizeof payload;
+    c.required_features = IFN_INFER_CAP_IMAGE_INPUT;
+    c.extensions = (ifn_infer_array){&ext, 1, sizeof ext, 0};
+    in.tokens = prompt;
+    in.token_count = 3;
+    IFN_CHECK(vision->plan(s, &in, &c, &plan, NULL) == IFN_OK && plan.image_tokens == 2);
+    spans[1].image_index = 1;
+    IFN_CHECK(api->request_create(s, &in, &c, &r, NULL) == IFN_INVALID_ARGUMENT && !r);
+    spans[1].image_index = 0;
+    IFN_CHECK(api->request_create(s, &in, &c, &r, NULL) == IFN_OK);
+    events = 0;
+    IFN_CHECK(api->request_run(r, ifn_vision_collect, &events, NULL) == IFN_OK && events == 4 &&
+              ifn_infer_mock_first_pixel == 1.0f);
+    IFN_CHECK(api->request_close(&r, NULL) == IFN_OK);
+    IFN_CHECK(api->session_close(&s, NULL) == IFN_OK);
+    IFN_CHECK(api->model_close(&m, NULL) == IFN_OK);
     /* Failed allocation attempts have no matching release. */
     IFN_CHECK(ifn_vision_allocations == ifn_vision_frees + failures);
     puts("vision provider: copied pixels/spans, planning, validation, allocation faults, "

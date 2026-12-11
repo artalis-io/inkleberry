@@ -3,7 +3,7 @@
   "files": {
     "src/infer/infer_request.c": "6b39020bfe6aac4be0e7b99fa7275c95689d184bab41912026328e9d8116cded",
     "src/infer/infer_session.c": "f09e155902604441fa13d1ce35d25ffb59d1c650bdb7ed60f5365ee62506f169",
-    "src/infer/infer_internal.h": "bd153dab9bc62b77a7329e637de06fb54c40c8bc9352748216208593cf048042",
+    "src/infer/infer_internal.h": "9b3c18dab115ed9305435b1e2c4afebe0959f2a9517a070a665e7bcc69ac88ce",
     "src/serving/core.c": "7de3760d55ba7282556d58d6a88a286a507936d69b6b69c7b15a85855c7e9820",
     "include/ifn_infer.h": "850fdcf643b761b404feca6159d64062f8319b2bcf9ec6717da2b6a6b221096a",
     "docs/inference-abi.md": "f06d8bd7042cbc9ceaed5014d68af0a1cbe751e2ba346fbd19ff882c508ba66e",

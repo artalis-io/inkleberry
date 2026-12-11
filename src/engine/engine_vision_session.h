@@ -6,14 +6,20 @@ struct ifn_vision_patch_owner;
 #include "vision_input.h"
 #include "engine_control.h"
 
-/* Private V2 single-image request. Canonical pixels and prepared FP32 encoder
- * are exclusively borrowed until return. The decoder execution lease also
- * covers encoding. No provider/HTTP, graphs, speculation or prefix reuse yet. */
+#define IFN_VISION_REQUEST_IMAGES 2u
+
 typedef struct {
-    struct ifn_vision_patch_owner *encoder;
     const float *pixels;
     size_t rows, cols, count;
     ifn_vision_span span;
+} ifn_vision_request_image;
+
+/* Canonical pixels and the prepared encoder are borrowed under the decoder lease.
+ * Descriptors are supplied in prompt order with sequential image indices. */
+typedef struct {
+    struct ifn_vision_patch_owner *encoder;
+    size_t image_count;
+    ifn_vision_request_image images[IFN_VISION_REQUEST_IMAGES];
 } ifn_vision_request;
 
 /* Checked FP32 composition; failed preparation retains a nonnull owner for close

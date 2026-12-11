@@ -254,7 +254,7 @@ int main(int argc, char **argv) {
         ifn_decode_options opt = IFN_DECODE_OPTIONS_INIT;
         opt.seed = 42;
         ifn_decode_stats stats = {0};
-        ifn_vision_request request = {encoder, tiny, 2, 2, 4 * 4800, native.span};
+        ifn_vision_request request = {encoder, 1, {{tiny, 2, 2, 4 * 4800, native.span}}};
         IFN_TRY(ifn_vision_case < 2
                     ? ifn_session_generate_image(s, ids, IFN_VISION_PROMPT, 1, &opt, &request,
                                                  output, 128, NULL, NULL, &stats, NULL)
@@ -279,7 +279,7 @@ int main(int argc, char **argv) {
         ids[i] = 40;
     for (unsigned i = 0; i < 4; ++i)
         ids[2047 + i] = IFN_VISION_PLACEHOLDER;
-    ifn_vision_request request = {encoder, tiny, 2, 2, 4 * 4800, {2047, 4, 0}};
+    ifn_vision_request request = {encoder, 1, {{tiny, 2, 2, 4 * 4800, {2047, 4, 0}}}};
     for (unsigned which = 0; which < 3; ++which) {
         ifn_vision_cancel_state state = {0};
         ifn_run_control control = {which == 0 ? ifn_vision_cancel_encoder : ifn_vision_poll, &state,
@@ -311,7 +311,7 @@ int main(int argc, char **argv) {
         }
         IFN_TRY(fclose(f));
         f = NULL;
-        ifn_vision_request visual = {encoder, logo, 16, 32, 512 * 4800, {first, 512, 0}};
+        ifn_vision_request visual = {encoder, 1, {{logo, 16, 32, 512 * 4800, {first, 512, 0}}}};
         ifn_decode_stats stats = {0};
         uint64_t start = ifn_host_now_ns();
         IFN_TRY(ifn_session_generate_image(s, ids, n, budget, NULL, &visual, output, 128, NULL,

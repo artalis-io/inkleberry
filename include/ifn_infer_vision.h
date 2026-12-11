@@ -54,8 +54,9 @@ typedef struct {
     uint64_t additional_owned_host_bytes, unknown_fields;
 } ifn_infer_vision_plan_v1;
 
-/* Enable explicitly with the model extension. Initial contract: one image in a
- * raw-token prompt, eager AR, <=512 cells, RGB/RGBA top-left oriented host pixels.
+/* Enable explicitly with the model extension. Accepts one image by default or two with
+ * max_images=2. Raw-token prompt, eager AR, <=512 aggregate cells, RGB/RGBA
+ * top-left oriented host pixels.
  * Spans cover every canonical placeholder and nothing else. Creation owns a
  * canonical copy before returning; all caller buffers may then be released.
  * Existing create/run/cancel/progress/result/close and terminal ownership apply.

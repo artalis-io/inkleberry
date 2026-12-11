@@ -242,8 +242,10 @@ int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
         return ifn_serve_option_error("INKLEBERRY_SERVE_VISION");
     o->vision = vision && !strcmp(vision, "1");
     const char *history = getenv("INKLEBERRY_SERVE_VISION_HISTORY");
-    if (history && strcmp(history, "strict") && (!o->vision || strcmp(history, "latest")))
+    if (history && strcmp(history, "strict") &&
+        (!o->vision || (strcmp(history, "latest") && strcmp(history, "compare"))))
         return ifn_serve_option_error("INKLEBERRY_SERVE_VISION_HISTORY");
+    o->compare_images = history && !strcmp(history, "compare");
     o->latest_image = history && !strcmp(history, "latest");
     const char *tools = getenv("INKLEBERRY_SERVE_TOOLS");
     if (tools && strcmp(tools, "0") && strcmp(tools, "1"))

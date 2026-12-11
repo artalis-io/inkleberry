@@ -7,7 +7,7 @@
     "src/engine/engine_batch.c": "91b20ae51df0370a0eed5b8c4dfc94c198dcb7d6deab5ee11858c63a4e4e4eba",
     "src/engine/engine_batch.h": "e411f9095600504d62c25b465dad433b7653700d4919d0a02d6dff216606c1dc",
     "test/infer_batch.c": "8344c0fb737de85c4a1fed3d76bd1f8c4ff23deab3c2ffb59eef6bd970fc21ee",
-    "test/infer_mock.c": "e765755dd6d48bdc8c49bca20c2955b22daa108ab078f154de3884834f3d5c87",
+    "test/infer_mock.c": "d6ef261cfa4e40a00abe110984feac44a1ac3062f7a68cd2b9919a4d52cb4fe1",
     "test/infer_batch_native.c": "d1bfe5b725520577b4a604cf6e3e54771e74c937a0ccc50be3828532f3a43421",
     "test/infer_batch_consumer.c": "1a8a6baea37826451b1f5981105766a54c013ff927bd2907d246412b4064e2bf"
   },

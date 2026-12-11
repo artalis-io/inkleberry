@@ -181,3 +181,17 @@ strict mode enabled and the Pi extension installed on the client. The
 loopback fixture also passed four intervening text turns and a server-recorded
 cancellation followed by a successful text request.
 [Compaction qualification](validation/pi-screenshot-compaction.json)
+
+
+### Before-and-after screenshots
+
+Set `INKLEBERRY_SERVE_VISION_HISTORY=compare` with vision enabled. Put both
+inline PNG or JPEG screenshots in one user message, surrounded by ordinary
+text identifying the before and after images. Inkleberry preserves their order.
+The pair shares the 512-cell limit. Two 640×640 screenshots use 256 cells each.
+`/tokenize` counts both images, and JSON and streaming completions report the
+same prompt usage. Pi's standard latest-screenshot workflow continues to use
+its separate latest policy.
+
+See [the comparison design](design/two-image-comparison.md) for admission,
+feature ownership and qualification.

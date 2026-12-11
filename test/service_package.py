@@ -223,9 +223,10 @@ class Service(unittest.TestCase):
         self.assertEqual(self.check(INKLEBERRY_SERVE_VISION='1').returncode, 0)
         self.assertEqual(self.check(INKLEBERRY_SERVE_VISION='1',
                                     INKLEBERRY_SERVE_TOOLS='1').returncode, 0)
-        self.assertEqual(self.check(INKLEBERRY_SERVE_VISION='1',
-                                    INKLEBERRY_SERVE_VISION_HISTORY='latest').returncode, 0)
-        self.assertNotEqual(self.check(INKLEBERRY_SERVE_VISION_HISTORY='latest').returncode, 0)
+        for history in ('latest', 'compare'):
+            self.assertEqual(self.check(INKLEBERRY_SERVE_VISION='1',
+                                        INKLEBERRY_SERVE_VISION_HISTORY=history).returncode, 0)
+            self.assertNotEqual(self.check(INKLEBERRY_SERVE_VISION_HISTORY=history).returncode, 0)
         for extra in [dict(INKLEBERRY_SERVE_VISION='yes'),
                       dict(INKLEBERRY_SERVE_VISION_HISTORY='unknown'),
                       dict(INKLEBERRY_SERVE_PREFIX_CACHE='1',INKLEBERRY_SERVE_HOST_BUDGET_MIB='2048'),
