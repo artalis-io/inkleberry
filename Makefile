@@ -808,8 +808,8 @@ serving-package: all $(GENERATE) infer-shared $(CUDA_STATIC) $(GPU_STATIC) $(INF
 endif
 
 ifneq ($(IFN_WINDOWS),1)
-$(BUILD_DIR)/serve-options-test$(EXE): test/serve_options.c apps/serve/serve_options.c apps/serve/serve_options.h $(BUILD_DIR)/config
-	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS),test/serve_options.c apps/serve/serve_options.c,$(LDFLAGS),$@)
+$(BUILD_DIR)/serve-options-test$(EXE): test/serve_options.c apps/serve/serve_options.c apps/serve/serve_options.h $(PUBLIC_HEADERS) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serve_options.c apps/serve/serve_options.c,$(LDFLAGS),$@)
 $(BUILD_DIR)/serve-provider.so: test/serve_provider.c test/serving_provider.h $(PUBLIC_HEADERS) $(SERVING_HEADERS) $(BUILD_DIR)/config
 	$(CC) $(CFLAGS) $(WARNFLAGS) -Iinclude -fPIC $(PLAIN_SHARED_FLAGS) test/serve_provider.c $(THREAD_LIBS) $(LDFLAGS) -o $@
 .PHONY: service-package-check

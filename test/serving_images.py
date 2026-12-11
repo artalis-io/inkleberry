@@ -211,6 +211,24 @@ class Images(base.Http):
         self.assertEqual(self.request(base.chat(parts))[0], 200)
         self.assertEqual(self.request(base.chat())[0], 200)
 
+    def test_native_uhd_admission_decode_and_budget(self):
+        value = image('data:image/png;base64,' + base64.b64encode(png(3840, 2160)).decode())
+        self.assertEqual(self.request(value, path='/tokenize')[0], 413)
+        self.stop()
+        self.start(IFN_HTTP_TEST_IMAGES='1', IFN_HTTP_TEST_UHD='1',
+                   IFN_HTTP_TEST_COMPARE_IMAGES='1')
+        status, _, counted = self.request(value, path='/tokenize')
+        self.assertEqual(status, 200, counted)
+        expected = json.loads(counted)['count']
+        small = json.loads(self.request(image(), path='/tokenize')[2])['count']
+        self.assertEqual(expected - small, 5183)
+        status, _, body = self.request(value)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body)['usage']['prompt_tokens'], expected)
+        value['messages'][0]['content'].append(image()['messages'][0]['content'][0])
+        self.assertEqual(self.request(value)[0], 413, 'The pair shares the UHD budget')
+        self.assertEqual(self.request(base.chat())[0], 200)
+
     def test_disabled_images(self):
         self.stop()
         self.start()

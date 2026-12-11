@@ -88,7 +88,7 @@ test('wrong model, cancellation, unreadable file and excess body avoid HTTP', as
 });
 
 test('strict or over-budget server errors never retry with one image', async t => {
-  for (const [status, message] of [[400, /enable compare mode/], [413, /512 image cells/]]) {
+  for (const [status, message] of [[400, /enable compare mode/], [413, /configured server limit/]]) {
     const f = await fixture(t, status);
     await f.run();
     assert.equal(f.requests.length, 1);

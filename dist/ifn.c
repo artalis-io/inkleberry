@@ -4857,6 +4857,7 @@ ifn_status ifn_vision_span_overlap(ifn_vision_span s, size_t first, size_t n, si
 
 
 
+
 #include <stdio.h>
 #include <string.h>
 
@@ -5006,7 +5007,7 @@ static ifn_status ifn_am_vision_model_ifn_vision_plan_weight(void *context, cons
 }
 
 ifn_status ifn_vision_plan_encoder(size_t tokens, size_t *host, size_t *device) {
-    if (!host || !device || !tokens || tokens > 512)
+    if (!host || !device || !tokens || tokens > IFN_INFER_VISION_MAX_CELLS)
         return IFN_INVALID_ARGUMENT;
     size_t weights = 256, arena = 0, positions = tokens * 4 + 1;
     ifn_status rc = ifn_vision_visit_specs(ifn_am_vision_model_ifn_vision_plan_weight, &weights);
@@ -10777,7 +10778,7 @@ static ifn_status ifn_am_infer_vision_ifn_infer_vision_defaults(ifn_infer_vision
     IFN_INFER_INIT(*out);
     out->hdr.struct_size = capacity;
     out->max_images = 1;
-    out->max_image_tokens = 512;
+    out->max_image_tokens = IFN_INFER_VISION_DEFAULT_CELLS;
     out->numerical_profile = ifn_infer_text(IFN_INFER_VISION_FP32_V1);
     out->processor_profile = ifn_infer_text(IFN_INFER_VISION_PROCESSOR_V1);
     out->config_sha256 = ifn_infer_text(ifn_am_infer_vision_ifn_infer_vision_hashes[0]);
@@ -10791,7 +10792,7 @@ ifn_status ifn_infer_vision_options(const ifn_infer_vision_model_v1 *v, size_t *
     if (rc)
         return rc;
     if (v->reserved || (!v->max_images || v->max_images > IFN_VISION_REQUEST_IMAGES) ||
-        !v->max_image_tokens || v->max_image_tokens > 512)
+        !v->max_image_tokens || v->max_image_tokens > IFN_INFER_VISION_MAX_CELLS)
         return IFN_INVALID_ARGUMENT;
     if (!ifn_infer_equal(v->numerical_profile, IFN_INFER_VISION_FP32_V1) ||
         !ifn_infer_equal(v->processor_profile, IFN_INFER_VISION_PROCESSOR_V1))

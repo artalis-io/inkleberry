@@ -1,10 +1,10 @@
 {
   "scope": "Single-owner tool framing/finish/fragment/ID policy and caller drain obligations; no tool execution, full JSON-parser proof or native numerical claim.",
   "files": {
-    "src/serving/tools/inkling.c": "530e3547b711a2d5682d623c844a89c40cf3791fa27a57c2ac0268c8a1135cc2",
+    "src/serving/tools/inkling.c": "00eec62ab7fee8d731e7bcbad95c17c626fd7fac42dc38689a8ea0e5703592a3",
     "include/serving/ifn_tools.h": "1b9fc2295feef2e17c9a74db93e7240a80d689a39b4fdf04f6af9f5cc2426fc0",
     "include/serving/ifn_tools_inkling.h": "6edccc1a0b10001f476c94ad2c80cd66be8e8c2256483d1e4e3ee417bf559209",
-    "src/serving/http/server.c": "ddb351a05852333b99b59ee8aab1717bc4685cb5fb539e126d9cf5cb59304497",
+    "src/serving/http/server.c": "2ff781aad2fe0ab5dc383bf56ea7776430c7ecde65f3162241b78dca7889cddb",
     "vendor/yyjson/yyjson.c": "d2d58ef0a3b2267862dc363832c4f3185fd375aea933d5d3419d1a940d6ece2e",
     "vendor/yyjson/yyjson.h": "ef803cda5c06b8962face6dfa39c3284b3bcf3e73f4d7317664690cc779679ca",
     "docs/long-context-tools.md": "df605e67bd47dd22adae90f28f442bcf2d2f735db6438176cc9e1aca3c069260"

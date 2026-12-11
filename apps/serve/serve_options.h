@@ -10,7 +10,7 @@ typedef struct {
     uint32_t gateway_managed;
     char credential[257];
     uint32_t compare_images, latest_image, vision, tools, context_tokens, prefix_cache,
-        host_budget_mib;
+        host_budget_mib, vision_cells;
     uint32_t throughput, cohort_wait_ms, refill, prefill_slices;
     uint32_t port, connections, retained, queued, per_principal;
     uint32_t queue_ms, deadline_ms, stall_ms, shutdown_ms;
