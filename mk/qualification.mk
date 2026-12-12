@@ -990,6 +990,12 @@ cpu-reference-check: $(BUILD_DIR)/cpu-weight-decode$(EXE) $(BUILD_DIR)/cpu-proje
 check: cpu-reference-check
 
 IFN_CPU_SDK = $(BUILD_DIR)/cpu-sdk
+IFN_CPU_STAGED_MODULE = $(abspath $(IFN_CPU_SDK)/lib/$(notdir $(IFN_CPU_MODULE)))
+ifeq ($(IFN_WINDOWS),1)
+IFN_CPU_CONSUMER_MODULE = "$$(cygpath -aw '$(IFN_CPU_STAGED_MODULE)')"
+else
+IFN_CPU_CONSUMER_MODULE = "$(IFN_CPU_STAGED_MODULE)"
+endif
 ifeq ($(IFN_NATIVE_MSVC),)
 ifeq ($(shell uname -s),Linux)
 IFN_CPU_LOADER_LIBS = -ldl
@@ -999,7 +1005,7 @@ endif
 cpu-provider-check: $(IFN_CPU_MODULE)
 	$(MAKE) cpu-provider-install DESTDIR=$(abspath $(IFN_CPU_SDK)) LIBDIR=/lib INCLUDEDIR=/include
 	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -I$(IFN_CPU_SDK)/include,test/cpu_provider.c,$(LDFLAGS) $(IFN_CPU_LOADER_LIBS),$(BUILD_DIR)/cpu-provider-consumer$(EXE))
-	$(BUILD_DIR)/cpu-provider-consumer$(EXE) $(abspath $(IFN_CPU_SDK)/lib/$(notdir $(IFN_CPU_MODULE)))
+	$(BUILD_DIR)/cpu-provider-consumer$(EXE) $(IFN_CPU_CONSUMER_MODULE)
 cpu-provider-model-check: cpu-provider-check
-	$(BUILD_DIR)/cpu-provider-consumer$(EXE) $(abspath $(IFN_CPU_SDK)/lib/$(notdir $(IFN_CPU_MODULE))) "$(IFN_CPU_MODEL_DIR)"
+	$(BUILD_DIR)/cpu-provider-consumer$(EXE) $(IFN_CPU_CONSUMER_MODULE) "$(IFN_CPU_MODEL_DIR)"
 check: cpu-provider-check

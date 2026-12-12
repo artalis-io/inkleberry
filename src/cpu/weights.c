@@ -52,7 +52,7 @@ ifn_status ifn_cpu_expert_bind(const ifn_inkling_checkpoint *checkpoint, unsigne
     if (!status)
         status = ifn_cpu_expert_tensor(file, stem, "_scale", view.scale_bytes, &view.scales);
     if (!status && view.nvfp4) {
-        const uint8_t *denominator;
+        const uint8_t *denominator = NULL;
         view.amax_bytes = view.experts * 4;
         status = ifn_cpu_expert_tensor(file, stem, "_amax", view.amax_bytes, &view.amax);
         if (!status)
