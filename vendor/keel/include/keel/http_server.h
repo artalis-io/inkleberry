@@ -498,7 +498,14 @@ void kl_http_server_stop(KlHttpServer *s);
  */
 int  kl_http_server_draining(const KlHttpServer *s);
 
-/** @brief Free all server resources (pool, router, event loop). */
+/**
+ * @brief Free all server resources (pool, router, event loop).
+ *
+ * Suspended ops are cancelled first (on_cancel once each). While that pass runs, an
+ * on_cancel may suspend another connection of this server that is handling a request
+ * (kl_async_suspend needs no frame of it there), and the same pass then cancels that
+ * suspension too, exactly once. Nothing the free runs after that pass may suspend.
+ */
 void kl_http_server_free(KlHttpServer *s);
 
 /** @brief Server load statistics: read-only snapshot for load-shedding decisions. */
@@ -653,14 +660,18 @@ const KlSockAddr *kl_http_request_peer_sockaddr(const KlHttpRequest *req);
  * `out->verified` reports whether the certificate passed CA-chain validation.
  * A certificate can be *present* but *unverified* when the server is configured
  * for optional client auth; always check `verified` before trusting the
- * identity. `out->der` points into connection-owned memory valid only until the
- * request completes; copy it if you need it longer.
+ * identity. On success, `out->der` points to backend-owned bytes of the
+ * connection's TLS session. Its address and contents remain valid and unchanged
+ * until the request completes, including across later calls; copy the bytes if
+ * you need them longer. If the peer certificate has changed since an earlier
+ * successful call in this session, this returns -1.
  *
  * @param req  The request.
  * @param out  Caller-provided struct to populate (zeroed on entry).
  * @return 0 if a certificate was present and @p out filled, -1 otherwise
- *         (plaintext connection, no client certificate, or a TLS backend
- *         without client-certificate support).
+ *         (plaintext connection, no client certificate, a TLS backend
+ *         without client-certificate support, or if the peer certificate has
+ *         changed since an earlier successful call in this session).
  */
 int kl_http_request_peer_cert(const KlHttpRequest *req, KlPeerCert *out);
 

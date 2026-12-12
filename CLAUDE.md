@@ -32,7 +32,7 @@ canonical headers and build rules before editing.
   executor own numerical execution and GPU retirement. Keep model geometry,
   quantization, CUDA kernels, and transport orthogonal.
 - Use the generic transport v-table. The supplied Keel backend is pinned at
-  3.6.0 and concrete network types belong in its adapter. Model-specific tool
+  3.6.4 and concrete network types belong in its adapter. Model-specific tool
   framing stays in its own adapter. [Project map](docs/project-structure.md)
 - Use the `ifn_` / `IFN_` namespace for project-owned native symbols. Use
   injected allocators, checked arithmetic, and recoverable errors.
