@@ -1,0 +1,26 @@
+default_model = "inkling-mini"
+max_input_bytes = 65536
+max_output_bytes = 16384
+max_output_tokens = 2048
+max_timeout_ms = 60000
+max_inflight = 4
+
+[models.inkling-mini]
+endpoint = "local"
+upstream_model = "inkling-mini"
+description = "Inkling 2 Mini running on the local machine."
+
+[endpoints.local]
+base_url = "http://127.0.0.1:8080/v1"
+api_key_env = "INKLEBERRY_LOCAL_API_KEY"
+concurrency = 2
+
+# Optional second model alias served through Herding Sparks.
+# [models.inkling-mini-sparks]
+# endpoint = "sparks"
+# upstream_model = "deployment-model-alias"
+#
+# [endpoints.sparks]
+# base_url = "https://gateway.example/v1"
+# api_key_env = "HS_API_KEY"
+# concurrency = 2
