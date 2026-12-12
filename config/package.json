@@ -1666,6 +1666,8 @@
     "src/cpu/weight_decode.h",
     "src/cpu/weights.c",
     "src/cpu/weights.h",
+    "src/cpu/forward.c",
+    "src/cpu/forward.h",
     "test/cpu_projection.c",
     "test/cpu_weight_decode.c",
     "docs/design/cpu-reference-backend.md",

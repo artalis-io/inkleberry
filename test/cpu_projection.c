@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "cpu/weights.h"
+#include "cpu/forward.h"
+#include "inkling_geometry.h"
 
 #include <assert.h>
 #include <math.h>
@@ -97,14 +99,77 @@ static void ifn_test_checkpoint(const char *file) {
     ifn_inkling_checkpoint_close(checkpoint);
 }
 
+static void ifn_test_forward_ops(void) {
+    const uint8_t gain[] = {0, 0x40, 0, 0xbf, 0x80, 0x3f};
+    float input[] = {-3, 0, 4};
+    double scale = 1.0 / sqrt(25.0 / 3.0 + 1e-6);
+    assert(ifn_cpu_rmsnorm(input, gain, 3, input) == IFN_OK);
+    assert(fabs((double)input[0] + 6 * scale) < 3e-7);
+    assert(input[1] == 0.0f);
+    assert(fabs((double)input[2] - 4 * scale) < 3e-7);
+
+    /* Each channel has different taps. Check the first steps and several
+     * wraparounds against unbounded history instead of another ring. */
+    const uint8_t taps[] = {0x80, 0x3f, 0, 0x40, 0x80, 0x40, 0, 0x41,
+                            0x80, 0xbf, 0, 0xc0, 0x80, 0xc0, 0, 0xc1};
+    const double coefficients[] = {9, 4, 2, 1};
+    double sequence[12][2];
+    float history[6];
+    float out[2];
+    for (size_t pos = 0; pos < 12; ++pos) {
+        float current[] = {(float)(pos + 1), -0.5f * (float)(pos + 2)};
+        for (size_t c = 0; c < 2; ++c)
+            sequence[pos][c] = current[c];
+        assert(ifn_cpu_static_conv(taps, sizeof taps, history, 6, current, 2, pos, out) == IFN_OK);
+        for (size_t c = 0; c < 2; ++c) {
+            double expected = 0.0;
+            for (size_t lag = 0; lag < 4 && lag <= pos; ++lag) {
+                double coefficient =
+                    c == 0 ? coefficients[lag] : (lag == 0 ? -7 : -coefficients[lag]);
+                expected += coefficient * sequence[pos - lag][c];
+            }
+            assert(fabs((double)out[c] - expected / sqrt(5.0)) < 8e-6);
+        }
+    }
+    float saved[6];
+    memcpy(saved, history, sizeof saved);
+    const float malformed[] = {1, NAN};
+    assert(ifn_cpu_static_conv(taps, sizeof taps, history, 6, malformed, 2, 12, out) == IFN_FORMAT);
+    assert(memcmp(saved, history, sizeof saved) == 0);
+}
+
+static void ifn_test_checkpoint_forward(const char *file) {
+    ifn_inkling_checkpoint *checkpoint = NULL;
+    assert(ifn_inkling_checkpoint_open(file, NULL, NULL, &checkpoint) == IFN_OK);
+    ifn_cpu_text_weights weights;
+    assert(ifn_cpu_text_bind(checkpoint, &weights) == IFN_OK);
+    float hidden[IFN_INKLING_HIDDEN], scratch[IFN_INKLING_HIDDEN];
+    static float logits[IFN_INKLING_VOCAB];
+    assert(ifn_cpu_text_embed(&weights, IFN_INKLING_VOCAB, hidden) == IFN_INVALID_ARGUMENT);
+    assert(ifn_cpu_text_embed(&weights, 42, hidden) == IFN_OK);
+    assert(ifn_cpu_text_readout(&weights, hidden, scratch, logits) == IFN_OK);
+    const size_t indices[] = {0, 1, 42, 127, 4095, IFN_INKLING_VOCAB - 1};
+    for (size_t i = 0; i < sizeof indices / sizeof indices[0]; ++i) {
+        uint32_t bits;
+        memcpy(&bits, &logits[indices[i]], sizeof bits);
+        printf("%zu %08lx\n", indices[i], (unsigned long)bits);
+    }
+    ifn_inkling_checkpoint_close(checkpoint);
+}
+
 int main(int argc, char **argv) {
     if (argc == 2) {
         ifn_test_checkpoint(argv[1]);
         return 0;
     }
+    if (argc == 3 && strcmp(argv[1], "--forward") == 0) {
+        ifn_test_checkpoint_forward(argv[2]);
+        return 0;
+    }
     assert(argc == 1);
     ifn_test_bf16();
     ifn_test_expert();
+    ifn_test_forward_ops();
     puts("CPU projections: FP32 dot order, expert row addressing, extents and failure passed");
     return 0;
 }

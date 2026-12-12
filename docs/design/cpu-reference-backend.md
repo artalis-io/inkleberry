@@ -174,8 +174,19 @@ checks, and ordered FP32 dot products for BF16, NVFP4 and MXFP8. On the
 same checkpoint, 32 complete expert row projections, spanning the
 first and last experts and rows in each sampled bank, matched an
 independent ordered FP32 calculation bit-for-bit on Linux x86-64
-and AArch64. The next step is composing the scalar forward pass for
-prefill and decode.
+and AArch64.
+
+The private scalar forward code now binds token embeddings, final
+normalization and the LM head. It also implements the four-tap static
+short convolution with caller-owned history for each lane and layer visit.
+Synthetic checks compare RMS normalization and convolution with FP64
+calculations, including history wraparound and failure without history
+mutation. On both Linux architectures, the CPU code evaluated all 200,058
+logical vocabulary rows using an embedding-derived test vector. Six
+sampled readout values matched a separate ordered-FP32 checkpoint calculation
+bit-for-bit. This directly exercises the embedding and readout stages.
+Attention, controllers, MoE composition and the full token advance
+remain to be integrated.
 
 ## Related contracts
 
