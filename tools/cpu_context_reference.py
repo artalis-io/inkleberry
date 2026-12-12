@@ -70,12 +70,18 @@ def capture(args):
 
 
 def compare(args):
-    ref, solo, cohort = [path.read_bytes() for path in (args.reference, args.singleton, args.cohort)]
-    if {len(ref), len(solo), len(cohort)} != {10 * VOCAB * 4}:
+    ref = args.reference.read_bytes()
+    native = args.native.read_bytes()
+    peer = args.peer.read_bytes() if args.peer else None
+    expected_size = sum(map(len, PROBES)) * VOCAB * 4
+    if len(ref) != expected_size or len(native) != expected_size or (
+        peer is not None and len(peer) != expected_size
+    ):
         raise SystemExit("Expected ten full vocabulary rows from each execution mode")
+    bitwise_peer = native == peer if peer is not None else None
     a, b = array("f"), array("f")
     a.frombytes(ref)
-    b.frombytes(solo)
+    b.frombytes(native)
     evidence = []
     for row, (lane, pos) in enumerate((i, p) for i, probes in enumerate(PROBES) for p in probes):
         x = a[row * VOCAB:(row + 1) * VOCAB]
@@ -88,9 +94,9 @@ def compare(args):
                              native_top=native_top, rms=rms, max_abs=maximum,
                              passed=math.isfinite(rms) and rms <= RMS_LIMIT and maximum <= MAX_LIMIT
                              and reference_top == native_top))
-    passed = solo == cohort and all(row["passed"] for row in evidence)
+    passed = bitwise_peer is not False and all(row["passed"] for row in evidence)
     print(json.dumps(dict(reference=REVISION, weights=WEIGHTS_SHA256, rms_limit=RMS_LIMIT,
-                          max_limit=MAX_LIMIT, batch_bitwise=(solo == cohort), passed=passed,
+                          max_limit=MAX_LIMIT, bitwise_peer=bitwise_peer, passed=passed,
                           probes=evidence), indent=2))
     return 0 if passed else 1
 
@@ -105,8 +111,9 @@ def main():
         collector.add_argument(f"--{name}", type=Path, required=True)
     collector.add_argument("--threads", type=int, default=8, choices=range(1, 17))
     verifier = modes.add_parser("compare")
-    for name in ("reference", "singleton", "cohort"):
-        verifier.add_argument(f"--{name}", type=Path, required=True)
+    verifier.add_argument("--reference", type=Path, required=True)
+    verifier.add_argument("--native", "--singleton", type=Path, required=True)
+    verifier.add_argument("--peer", "--cohort", type=Path)
     args = parser.parse_args()
     return capture(args) if args.mode == "capture" else compare(args)
 

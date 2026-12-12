@@ -298,6 +298,27 @@ Use `cpu-neon-fp32-v1` on ARM64. For complete-vocabulary comparisons,
 profile. Compare the scalar and SIMD files on the same host with `cmp`.
 The long-context driver accepts the profile after its logits output path.
 
+In the short checkpoint run all four captured logits rows were bit-identical
+to scalar on the same host for both SIMD profiles. The installed-provider
+B=2 tests passed with both profiles, including cancellation and budget
+refusal. One diagnostic timing on each host gave these process user times
+for the short capture workload.
+
+| Host and profile | Scalar | SIMD |
+| --- | ---: | ---: |
+| `core` x86-64, AVX2 | 186.25 s | 47.06 s |
+| `spark-7468` ARM64, NEON | 70.84 s | 53.82 s |
+
+The short tests, native MSVC and clang-cl host checks, and focused Linux
+sanitizer runs cover the vector kernels and the unchanged CPU provider ABI.
+The diagnostic timings include short singleton and cohort probes. They
+are single runs and should not be read as sustained throughput.
+
+For a separate ISA's long capture, pass `--native` to the comparison
+tool without a peer. This checks against the reference without making a
+bitwise cross-architecture claim. Pass `--peer` for two captures that are
+expected to be bit-identical.
+
 ## Related contracts
 
 [Provider ABI](../inference-abi.md) · [Provider B=2](../provider-batching.md) ·
