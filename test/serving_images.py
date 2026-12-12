@@ -34,6 +34,27 @@ class Images(base.Http):
     def setUp(self):
         self.start(IFN_HTTP_TEST_IMAGES='1')
 
+    def test_anthropic_image_count_and_stream(self):
+        headers = {'x-api-key': 'test-key', 'anthropic-version': '2023-06-01'}
+        body = base.chat([dict(type='image', source=dict(type='base64', media_type='image/png',
+                          data=base64.b64encode(png()).decode())), dict(type='text', text='What is shown?')])
+        status, _, raw = self.request(body, '/v1/messages/count_tokens', headers=headers)
+        self.assertEqual(status, 200, raw)
+        count = json.loads(raw)['input_tokens']
+        status, _, raw = self.request(dict(body, max_tokens=32), '/v1/messages', headers=headers)
+        self.assertEqual(status, 200, raw)
+        message = json.loads(raw)
+        self.assertEqual(message['usage']['input_tokens'], count)
+        status, _, raw = self.request(dict(body, max_tokens=32, stream=True), '/v1/messages', headers=headers)
+        self.assertEqual(status, 200, raw)
+        events = [json.loads(line[6:]) for line in raw.decode().splitlines() if line.startswith('data: ')]
+        self.assertEqual(events[0]['message']['usage']['input_tokens'], count)
+        self.assertEqual(events[-1]['type'], 'message_stop')
+        text = ''.join(e['delta']['text'] for e in events if e['type'] == 'content_block_delta')
+        self.assertEqual(message['content'], [{'type': 'text', 'text': text}])
+        body['messages'][0]['content'][0]['source'] = dict(type='url', url='https://example.com/image.png')
+        self.assertEqual(self.request(dict(body, max_tokens=32), '/v1/messages', headers=headers)[0], 400)
+
     def test_image_count_and_usage(self):
         value = image(max_tokens=32)
         status, _, counted = self.request(image(), path='/tokenize')

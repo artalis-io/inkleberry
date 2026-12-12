@@ -4,13 +4,13 @@
   <img src="logo.png" alt="Inkleberry Finn" width="520">
 </p>
 
-**A native CUDA inference engine and OpenAI-compatible server for Inkling-2-Mini.**
+**A native CUDA inference engine with OpenAI- and Anthropic-compatible serving for Inkling-2-Mini.**
 Run an interactive coding agent on the fast single-stream path, serve two
 concurrent requests with batched decoding, or send a screenshot and ask the
 model what it sees. Use the Linux server or embed the C11 provider in your own
 application.
 
-[Download v0.4.1](https://github.com/artalis-io/inkleberry/releases/tag/v0.4.1) ·
+[Download v0.5.0](https://github.com/artalis-io/inkleberry/releases/tag/v0.5.0) ·
 [Quickstart](#quickstart) · [Vision](#ask-about-a-screenshot) ·
 [Benchmarks](#measured-performance) · [C SDK](#embed-in-your-application)
 
@@ -22,17 +22,18 @@ application.
 | **Concurrent text clients** | The opt-in throughput policy batches up to two independent requests. Choose grouped autoregressive decoding with optional FIFO lane refill and bounded prompt slices, or fixed-cohort MTP1 speculative decoding. Each request streams and can be cancelled independently. |
 | **Screenshots and visual tool results** | Enable the FP32 vision encoder to send inline PNG or JPEG alongside a prompt and receive text. The 512-cell default suits crops. Opt into 5,184 cells for a full 3840 × 2160 frame. Pi integration supports screenshot tool results, history compaction, and labeled before-and-after comparisons. |
 
-The HTTP API provides streamed and collected chat completions, tool calls,
+The OpenAI Chat Completions and Anthropic Messages APIs provide streamed and collected responses, tool calls,
 canonical token counting, readiness, and metrics. It supports standalone API-key
 authentication and an explicit gateway-managed loopback mode for colocated
 Herding Sparks deployments. [HTTP API and limits](docs/serving-transport.md) ·
+[Anthropic Messages](docs/anthropic-messages.md) ·
 [Serving profiles](docs/fixed-cohort-serving.md) ·
 [Gateway mode](docs/gateway-managed-serving.md)
 
 ## Quickstart
 
 Pick the packaged CUDA server for your hardware from the
-[v0.4.1 release](https://github.com/artalis-io/inkleberry/releases/tag/v0.4.1).
+[v0.5.0 release](https://github.com/artalis-io/inkleberry/releases/tag/v0.5.0).
 
 | Hardware | Linux serving archive |
 | --- | --- |
@@ -126,10 +127,11 @@ separate text GPU reduced median response time during UHD requests from
   deadlines, and zero dropped observations. Separate runs cover AR lane refill
   and bounded prompt slicing. [MTP1 soak](docs/validation/mtp-fixed-soak-2026-12-08.md) ·
   [AR serving qualification](docs/validation/http-prefill-2026-12-06.md)
-- **Release artifacts.** v0.4.1 passed native CUDA build, linkage, extracted
-  package, and UHD configuration checks on Linux AMD64 and ARM64. The dated
-  model-backed results above identify their own builds and profiles.
-  [Release qualification](https://github.com/artalis-io/inkleberry/releases/download/v0.4.1/qualification.json)
+- **Release artifacts.** v0.5.0 packages target Linux AMD64 and ARM64. The
+  release qualification records native CUDA build, linkage, extracted package,
+  and configuration checks. The dated model-backed results identify their own
+  builds and profiles.
+  [Release qualification](https://github.com/artalis-io/inkleberry/releases/download/v0.5.0/qualification.json)
 - **Host and lifecycle.** Linux CI covers GCC, Clang, sanitizers, fuzzing,
   and TLA+/Lean lifecycle checks. Windows MSVC and clang-cl have host/SDK checks,
   with experimental Ampere inference on RTX 3090 Ti. macOS ARM64 has host-library
@@ -182,7 +184,7 @@ reference/        Historical design and evidence
 </details>
 
 [Documentation](docs/README.md) · [Changelog](CHANGELOG.md) ·
-[Engineering guide](AGENTS.md) · [Release notes](docs/release-notes-v041.md)
+[Engineering guide](AGENTS.md) · [Release notes](docs/release-notes-v050.md)
 
 ## License
 

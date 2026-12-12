@@ -115,6 +115,99 @@ class Http(unittest.TestCase):
             time.sleep(.005)
         self.fail('Jobs did not retire: ' + repr(values))
 
+    def test_anthropic_messages_and_stream(self):
+        headers = {'x-api-key': 'test-key', 'anthropic-version': '2023-06-01'}
+        body = chat([dict(type='text', text='hel'), dict(type='text', text='lo')])
+        count_status, _, count = self.request(body, '/v1/messages/count_tokens', headers=headers)
+        self.assertEqual(count_status, 200, count)
+        self.assertEqual(json.loads(count), {'input_tokens': 11})
+        self.assertEqual(self.metrics()['ifn_serving_jobs_admitted_total'], 0)
+        body['max_tokens'] = 128
+        status, wire_headers, raw = self.request(body, '/v1/messages', headers=headers)
+        self.assertEqual(status, 200, raw)
+        self.assertIn('request-id', {key.lower() for key in wire_headers})
+        message = json.loads(raw)
+        self.assertTrue(message['id'].startswith('msg-'))
+        self.assertEqual(message['type'], 'message')
+        self.assertEqual(message['role'], 'assistant')
+        self.assertEqual(message['stop_reason'], 'end_turn')
+        self.assertEqual(message['usage'], {'input_tokens': 12, 'output_tokens': 3})
+
+        status, wire_headers, raw = self.request(dict(body, stream=True), '/v1/messages',
+                                                  headers=headers)
+        self.assertEqual(status, 200, raw)
+        events = []
+        for record in raw.decode().strip().split('\n\n'):
+            event, data = record.split('\n', 1)
+            event = event.removeprefix('event: ')
+            value = json.loads(data.removeprefix('data: '))
+            self.assertEqual(event, value['type'])
+            events.append(value)
+        self.assertEqual([x['type'] for x in events[:2]], ['message_start', 'content_block_start'])
+        self.assertEqual([x['type'] for x in events[-3:]],
+                         ['content_block_stop', 'message_delta', 'message_stop'])
+        self.assertEqual(events[0]['message']['usage']['input_tokens'], 11)
+        self.assertEqual(events[-2]['usage']['output_tokens'], 3)
+        text = ''.join(x['delta']['text'] for x in events if x['type'] == 'content_block_delta')
+        self.assertEqual(message['content'], [{'type': 'text', 'text': text}])
+        self.assertEqual(self.request(chat())[0], 200)
+
+    def test_anthropic_tools_and_results(self):
+        headers = {'x-api-key': 'test-key', 'anthropic-version': '2023-06-01'}
+        body = chat('calculate', max_tokens=128, tools=[
+            dict(name='calculator', input_schema=dict(type='object',
+                properties=dict(expression=dict(type='string'))))])
+        status, _, raw = self.request(body, '/v1/messages', headers=headers)
+        self.assertEqual(status, 200, raw)
+        result = json.loads(raw)
+        self.assertEqual(result['stop_reason'], 'tool_use')
+        tool = next(block for block in result['content'] if block['type'] == 'tool_use')
+        self.assertEqual(tool['input'], {'expression': '2+2'})
+        followup = dict(body, messages=body['messages'] + [
+            dict(role='assistant', content=result['content']),
+            dict(role='user', content=[dict(type='tool_result', tool_use_id=tool['id'], content='4')])])
+        status, _, raw = self.request(followup, '/v1/messages', headers=headers)
+        self.assertEqual(status, 200, raw)
+        self.assertEqual(json.loads(raw)['content'], [{'type': 'text', 'text': 'The result is 4.'}])
+        followup['messages'][-1]['content'][0]['tool_use_id'] = 'mismatched-id'
+        self.assertEqual(self.request(followup, '/v1/messages', headers=headers)[0], 400)
+
+        body['messages'][0]['content'] = 'two-calls'
+        status, _, raw = self.request(dict(body, stream=True), '/v1/messages', headers=headers)
+        self.assertEqual(status, 200, raw)
+        events = [json.loads(line[6:]) for line in raw.decode().splitlines() if line.startswith('data: ')]
+        calls = {}
+        for event in events:
+            if event['type'] == 'content_block_start' and event['content_block']['type'] == 'tool_use':
+                calls[event['index']] = ['', event['content_block']['id']]
+            if event['type'] == 'content_block_delta' and event['delta']['type'] == 'input_json_delta':
+                calls[event['index']][0] += event['delta']['partial_json']
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len({record[1] for record in calls.values()}), 2)
+        self.assertTrue(all(isinstance(json.loads(record[0]), dict) for record in calls.values()))
+        self.assertEqual(events[-2]['delta']['stop_reason'], 'tool_use')
+        self.assertEqual(events[-1]['type'], 'message_stop')
+
+    def test_anthropic_validation(self):
+        headers = {'x-api-key': 'test-key', 'anthropic-version': '2023-06-01'}
+        body = chat(max_tokens=32)
+        for payload, request_headers, expected in [
+            (body, dict(headers, **{'x-api-key': 'wrong-key'}), 401),
+            (body, dict(headers, Authorization='Bearer test-key'), 401),
+            (body, dict(headers, **{'anthropic-version': '1999-01-01'}), 400),
+            (chat(), headers, 400),
+            (dict(body, tools=[]), headers, 400),
+        ]:
+            with self.subTest(expected=expected, payload=payload):
+                status, _, raw = self.request(payload, '/v1/messages', headers=request_headers)
+                self.assertEqual(status, expected, raw)
+                self.assertEqual(json.loads(raw)['type'], 'error')
+                self.assertNotIn(b'wrong-key', raw)
+        count = chat(system=[dict(type='text', text='rules')])
+        status, _, raw = self.request(count, '/v1/messages/count_tokens', headers=headers)
+        self.assertEqual(status, 200, raw)
+        self.assertEqual(json.loads(raw), {'input_tokens': 19})
+
     def test_tokenize_gateway_contract(self):
         auth = {'Authorization': 'Bearer test-key'}
         status, _, body = self.request(chat(), path='/tokenize', headers={'Authorization': 'Bearer wrong-key'})

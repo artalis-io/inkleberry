@@ -33,7 +33,8 @@ canonical headers and build rules before editing.
   quantization, CUDA kernels, and transport orthogonal.
 - Use the generic transport v-table. The supplied Keel backend is pinned at
   3.6.4 and concrete network types belong in its adapter. Model-specific tool
-  framing stays in its own adapter. [Project map](docs/project-structure.md)
+  framing stays in its own adapter. OpenAI and Anthropic wire formatting share
+  the same serving lifecycle. [Project map](docs/project-structure.md)
 - Use the `ifn_` / `IFN_` namespace for project-owned native symbols. Use
   injected allocators, checked arithmetic, and recoverable errors.
 - Edit modular sources. Regenerate `dist/ifn.h` and `dist/ifn.c` with
@@ -50,7 +51,7 @@ soak. AMD64 RTX and Linux ARM64 DGX Spark GB10 (`sm_121a`) both passed all six
 native 4K screenshot cases on the pinned vision run. The two-Spark isolated
 vision/text trial is evidence for separate GPUs. The v0.4.1 archives have
 separate build, linkage, and extracted-configuration checks.
-[Release evidence](docs/release-notes-v041.md) · [Readiness matrix](docs/release-readiness.md)
+[Release evidence](docs/release-notes-v050.md) · [Readiness matrix](docs/release-readiness.md)
 
 Run relevant checks from AGENTS.md, including installed C/C++ consumers when
 changing public contracts. Host tests and compiler checks cover their stated

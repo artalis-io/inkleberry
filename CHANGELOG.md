@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.5.0 — 12 December 2026
+
+- Add Anthropic Messages and token counting alongside the OpenAI API.
+- Support Messages JSON/SSE, client tools, and inline PNG/JPEG inputs.
+- Upgrade the bundled Keel adapter dependency to v3.6.4.
+
+See [release notes](docs/release-notes-v050.md).
+
 ## v0.4.1 — 12 December 2026
 
 - Add opt-in native 4K UHD screenshot input with a 5,184-cell budget.

@@ -38,6 +38,8 @@ typedef struct {
 typedef struct {
     ifn_infer_bytes method, path, content_type, authorization, body;
     uint64_t started_ns; /* server clock at request head, before body reading */
+    /* Present for transports advertising minor >= 1. Borrowed through request(). */
+    ifn_infer_bytes api_key, api_version;
 } ifn_transport_request;
 
 typedef struct {

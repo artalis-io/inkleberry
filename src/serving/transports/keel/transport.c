@@ -6,15 +6,16 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <limits.h>
-#if KL_VERSION_NUMBER != 30600
-#error "This adapter is qualified against pinned Keel 3.6.0"
+#if KL_VERSION_NUMBER != 30604
+#error "This adapter is qualified against pinned Keel 3.6.4"
 #endif
 #include <string.h>
 
 typedef struct {
     KlHttpBodyReader base;
     KlAllocator *allocator;
-    char method[16], path[512], content_type[128], authorization[512];
+    char method[16], path[512], content_type[128], authorization[512], api_key[512],
+        api_version[64];
     unsigned char *data;
     size_t bytes, capacity, maximum;
     uint64_t started_ns;
@@ -153,13 +154,17 @@ static KlHttpBodyReader *ifn_keel_body_create(KlAllocator *allocator, const KlHt
     b->started_ns = t->config.now_ns(t->config.clock_context);
     b->base = (KlHttpBodyReader){ifn_keel_body_data, ifn_keel_body_end, ifn_keel_body_end,
                                  ifn_keel_body_destroy};
-    size_t ct_bytes = 0, auth_bytes = 0;
+    size_t ct_bytes = 0, auth_bytes = 0, key_bytes = 0, version_bytes = 0;
     const char *ct = kl_http_request_header_len(req, "Content-Type", &ct_bytes);
     const char *auth = kl_http_request_header_len(req, "Authorization", &auth_bytes);
+    const char *key = kl_http_request_header_len(req, "x-api-key", &key_bytes);
+    const char *version = kl_http_request_header_len(req, "anthropic-version", &version_bytes);
     if (ifn_keel_copy(b->method, sizeof b->method, req->method, req->method_len) ||
         ifn_keel_copy(b->path, sizeof b->path, req->path, req->path_len) ||
         ifn_keel_copy(b->content_type, sizeof b->content_type, ct, ct_bytes) ||
-        ifn_keel_copy(b->authorization, sizeof b->authorization, auth, auth_bytes)) {
+        ifn_keel_copy(b->authorization, sizeof b->authorization, auth, auth_bytes) ||
+        ifn_keel_copy(b->api_key, sizeof b->api_key, key, key_bytes) ||
+        ifn_keel_copy(b->api_version, sizeof b->api_version, version, version_bytes)) {
         ifn_keel_body_destroy(&b->base);
         return NULL;
     }
@@ -198,6 +203,8 @@ static void ifn_keel_request(KlHttpRequest *req, KlHttpResponse *res, void *cont
         request.path = ifn_keel_string(b->path);
         request.content_type = ifn_keel_string(b->content_type);
         request.authorization = ifn_keel_string(b->authorization);
+        request.api_key = ifn_keel_string(b->api_key);
+        request.api_version = ifn_keel_string(b->api_version);
         request.body = (ifn_infer_bytes){b->data, b->bytes};
     } else {
         request.method = (ifn_infer_bytes){req->method, req->method_len};
@@ -208,6 +215,12 @@ static void ifn_keel_request(KlHttpRequest *req, KlHttpResponse *res, void *cont
         bytes = 0;
         s = kl_http_request_header_len(req, "Authorization", &bytes);
         request.authorization = (ifn_infer_bytes){s, bytes};
+        bytes = 0;
+        s = kl_http_request_header_len(req, "x-api-key", &bytes);
+        request.api_key = (ifn_infer_bytes){s, bytes};
+        bytes = 0;
+        s = kl_http_request_header_len(req, "anthropic-version", &bytes);
+        request.api_version = (ifn_infer_bytes){s, bytes};
     }
     /* The safety timer is sampled after the request timestamp, including the
      * no-body path. It must not turn a serving deadline into generic disconnect. */
@@ -500,7 +513,7 @@ static void ifn_keel_stop(ifn_transport *t) {
 const ifn_transport_api_v1 *ifn_transport_keel_api(void) {
     static const ifn_transport_api_v1 api = {.struct_size = sizeof api,
                                              .major = 1,
-                                             .minor = 0,
+                                             .minor = 1,
                                              .backend = "artalis.keel",
                                              .version = "3.6.4",
                                              .create = ifn_keel_create,
