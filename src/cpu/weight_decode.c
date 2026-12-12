@@ -36,14 +36,22 @@ ifn_status ifn_cpu_nvfp4_outer_scale(float amax, float denominator, float *out) 
     return IFN_OK;
 }
 
+ifn_status ifn_cpu_nvfp4_block_scale(uint8_t scale, float outer, float *out) {
+    if (!ifn_cpu_e4m3_finite(scale) || (scale & 0x80u) || !isfinite(outer) || signbit(outer))
+        return IFN_FORMAT;
+    *out = ifn_cpu_e4m3(scale);
+    return IFN_OK;
+}
+
 ifn_status ifn_cpu_decode_nvfp4(const uint8_t input[IFN_CPU_NVFP4_BYTES], uint8_t scale,
                                 float outer, float out[IFN_CPU_NVFP4_BLOCK]) {
     static const float e2m1[] = {0.0f, 0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 6.0f};
     if (!input || !out)
         return IFN_INVALID_ARGUMENT;
-    if (!ifn_cpu_e4m3_finite(scale) || (scale & 0x80u) || !isfinite(outer) || signbit(outer))
-        return IFN_FORMAT;
-    float block = ifn_cpu_e4m3(scale);
+    float block = 0.0f;
+    ifn_status status = ifn_cpu_nvfp4_block_scale(scale, outer, &block);
+    if (status)
+        return status;
     float decoded[IFN_CPU_NVFP4_BLOCK];
     for (unsigned i = 0; i < IFN_CPU_NVFP4_BLOCK; i++) {
         unsigned nibble = ((unsigned)input[i / 2] >> ((i % 2) * 4)) & 15u;

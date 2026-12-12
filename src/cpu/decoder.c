@@ -6,6 +6,7 @@
 
 struct ifn_cpu_lane {
     const ifn_cpu_model *model;
+    const ifn_cpu_profile *profile;
     ifn_options allocator;
     size_t position, capacity;
     bool failed;
@@ -50,8 +51,9 @@ ifn_status ifn_cpu_lane_bytes(size_t capacity, size_t *out) {
 }
 
 ifn_status ifn_cpu_lane_create(const ifn_cpu_model *model, size_t capacity,
-                               const ifn_options *options, ifn_cpu_lane **out) {
-    if (!model || !out)
+                               const ifn_options *options, const ifn_cpu_profile *profile,
+                               ifn_cpu_lane **out) {
+    if (!model || !out || !profile)
         return IFN_INVALID_ARGUMENT;
     *out = NULL;
     size_t bytes;
@@ -66,6 +68,7 @@ ifn_status ifn_cpu_lane_create(const ifn_cpu_model *model, size_t capacity,
     if (!lane)
         return IFN_OUT_OF_MEMORY;
     lane->model = model;
+    lane->profile = profile;
     lane->allocator = allocator;
     lane->capacity = capacity;
     ifn_cpu_lane_reset(lane);
@@ -128,7 +131,8 @@ static ifn_status ifn_cpu_layer_advance(ifn_cpu_lane *lane, unsigned visit,
             const uint8_t *query =
                 i == 0 ? lane->model->cross + 2 * local * 4 * IFN_CPU_H
                        : lane->model->cross_kv + (2 * local + i - 1) * 4 * IFN_CPU_H;
-            status = ifn_cpu_control(&layer->controllers[i], query, previous, attn[i]);
+            status = ifn_cpu_control(lane->profile->bf16, &layer->controllers[i], query, previous,
+                                     attn[i]);
         }
         if (!status)
             status = ifn_cpu_rmsnorm(attn[i], layer->norm[i], IFN_CPU_H, attn[i]);
@@ -138,8 +142,8 @@ static ifn_status ifn_cpu_layer_advance(ifn_cpu_lane *lane, unsigned visit,
     }
     if (distinct == 1)
         inputs[1] = inputs[2] = inputs[0];
-    ifn_status status =
-        ifn_cpu_attention(layer, history, lane->position, inputs, lane->scores, projected);
+    ifn_status status = ifn_cpu_attention(lane->profile->bf16, layer, history, lane->position,
+                                          inputs, lane->scores, projected);
     if (!status)
         status = ifn_cpu_static_conv(layer->attn_taps, 8 * IFN_CPU_H, history->attn_conv,
                                      3 * IFN_CPU_H, projected, IFN_CPU_H, lane->position, residual);
@@ -156,13 +160,13 @@ static ifn_status ifn_cpu_layer_advance(ifn_cpu_lane *lane, unsigned visit,
     depth[state->block_count] = residual;
     status = ifn_cpu_depth(layer->mlp_query, depth, state->block_count + 1, attn[0]);
     if (!status && messages)
-        status = ifn_cpu_control(&layer->controllers[3],
+        status = ifn_cpu_control(lane->profile->bf16, &layer->controllers[3],
                                  lane->model->cross + (2 * local + 1) * 4 * IFN_CPU_H, previous,
                                  attn[0]);
     if (!status)
         status = ifn_cpu_rmsnorm(attn[0], layer->mlp_norm, IFN_CPU_H, attn[0]);
     if (!status)
-        status = ifn_cpu_moe(layer, attn[0], projected);
+        status = ifn_cpu_moe(lane->profile, layer, attn[0], projected);
     if (!status)
         status =
             ifn_cpu_static_conv(layer->mlp_taps, 8 * IFN_CPU_H, history->mlp_conv, 3 * IFN_CPU_H,
@@ -208,7 +212,8 @@ static ifn_status ifn_cpu_token_forward(ifn_cpu_lane *lane, uint32_t token, floa
     float result[IFN_CPU_H], scratch[IFN_CPU_H];
     status = ifn_cpu_depth(lane->model->output_query, depth, 5, result);
     if (!status)
-        status = ifn_cpu_text_readout(&lane->model->text, result, scratch, logits);
+        status =
+            ifn_cpu_text_readout(lane->profile->bf16, &lane->model->text, result, scratch, logits);
     if (!status) {
         for (size_t i = 0; i < IFN_INKLING_VOCAB; ++i)
             logits[i] = 30.0f * tanhf(logits[i] / 30.0f);

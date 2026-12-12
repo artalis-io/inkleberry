@@ -1,0 +1,152 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#include "cpu/decoder.h"
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#define IFN_CONTEXT_TOKENS (IFN_CPU_WINDOW + 5)
+#define IFN_CONTEXT_PEER 17
+
+static bool ifn_test_capture(size_t lane, size_t position) {
+    return lane == 0 ? position >= IFN_CPU_WINDOW - 2 : position >= IFN_CONTEXT_PEER - 1;
+}
+
+static int ifn_test_window_sign(size_t position) {
+    const int signs[] = {1, 1, -1, 1, -1, -1, 1};
+    return signs[position % (sizeof signs / sizeof *signs)];
+}
+
+static void ifn_test_window_fixture(size_t capacity, size_t start) {
+
+    static uint8_t zero[2 * IFN_INKLING_QUERY * IFN_CPU_H];
+    static uint8_t value_weights[2 * IFN_INKLING_KV * IFN_CPU_H];
+    static uint8_t output_weights[2 * IFN_CPU_H * IFN_INKLING_QUERY];
+    value_weights[0] = output_weights[0] = 0x80;
+    value_weights[1] = output_weights[1] = 0x3f;
+    ifn_cpu_layer layer = {.q = zero,
+                           .k = zero,
+                           .v = value_weights,
+                           .relative = zero,
+                           .gate = zero,
+                           .sink = zero,
+                           .o = output_weights,
+                           .q_scale = zero,
+                           .rel_scale = zero,
+                           .bias_table = zero,
+                           .key_taps = zero,
+                           .value_taps = zero};
+    static float keys[IFN_CPU_WINDOW * IFN_INKLING_KV], values[IFN_CPU_WINDOW * IFN_INKLING_KV];
+    ifn_cpu_visit_state history = {.keys = keys, .values = values, .capacity = capacity};
+    float input[IFN_CPU_H] = {0}, scores[IFN_CPU_WINDOW], output[IFN_CPU_H];
+    const float *inputs[] = {input, input, input};
+    const double amplitude = 1.0 / sqrt(5.0) / sqrt(1.0 / (5.0 * IFN_CPU_HEAD) + 1e-6);
+    /* Prime the known cache directly so the production window boundary
+     * is exercised in the fast host suite as well as by full-model prefill. */
+    for (size_t pos = 0; pos < start; ++pos) {
+        values[(pos % capacity) * IFN_INKLING_KV] = (float)(amplitude * ifn_test_window_sign(pos));
+        history.value_conv[(pos % 3) * IFN_INKLING_KV] = (float)ifn_test_window_sign(pos);
+    }
+    for (size_t position = start; position < start + 7; ++position) {
+        input[0] = (float)ifn_test_window_sign(position);
+        assert(ifn_cpu_attention(ifn_cpu_bf16_dot, &layer, &history, position, inputs, scores,
+                                 output) == IFN_OK);
+        size_t first = position < capacity ? 0 : position + 1 - capacity;
+        int sum = 0;
+        for (size_t i = first; i <= position; ++i)
+            sum += ifn_test_window_sign(i);
+        /* Uniform attention includes a zero-valued sink. With zero gate
+         * logits, the output projection sees one half of the weighted sum. */
+        const double expected = 0.5 * amplitude * sum / (double)(position + 2 - first);
+        assert(fabs((double)output[0] - expected) < 2e-4);
+        for (size_t i = 1; i < IFN_CPU_H; ++i)
+            assert(output[i] == 0.0f);
+    }
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--window-fixture")) {
+        ifn_test_window_fixture(3, 0);
+        ifn_test_window_fixture(IFN_CPU_WINDOW, IFN_CPU_WINDOW - 2);
+        puts("CPU attention: partial, full and wrapped local windows match the rolling reference");
+        return 0;
+    }
+    if ((argc != 5 && argc != 6) || (strcmp(argv[1], "singleton") && strcmp(argv[1], "cohort"))) {
+        fputs("usage: cpu-context singleton|cohort CHECKPOINT TOKEN_IDS LOGITS [PROFILE]\n",
+              stderr);
+        return 2;
+    }
+    const bool cohort = !strcmp(argv[1], "cohort");
+    const char *name = argc == 6 ? argv[5] : IFN_CPU_SCALAR_PROFILE;
+    const ifn_cpu_profile *profile = ifn_cpu_profile_find(name, strlen(name));
+    if (!profile) {
+        fputs("CPU profile is unavailable on this build or host\n", stderr);
+        return 2;
+    }
+    static uint32_t first[IFN_CONTEXT_TOKENS], second[IFN_CONTEXT_PEER + 2];
+    const size_t lengths[] = {sizeof first / sizeof *first, sizeof second / sizeof *second};
+    uint32_t *tokens[] = {first, second};
+    FILE *fixture = fopen(argv[3], "r");
+    assert(fixture);
+    for (size_t lane = 0; lane < 2; ++lane) {
+        for (size_t i = 0; i < lengths[lane]; ++i) {
+            unsigned token;
+            assert(fscanf(fixture, "%u", &token) == 1 && token < IFN_INKLING_VOCAB);
+            tokens[lane][i] = token;
+        }
+    }
+    char extra;
+    assert(fscanf(fixture, " %c", &extra) == EOF && !ferror(fixture));
+    assert(!fclose(fixture));
+    FILE *capture = fopen(argv[4], "wbx");
+    assert(capture);
+    ifn_inkling_checkpoint *checkpoint = NULL;
+    assert(ifn_inkling_checkpoint_open(argv[2], NULL, NULL, &checkpoint) == IFN_OK);
+    ifn_cpu_model model;
+    assert(ifn_cpu_model_bind(checkpoint, &model) == IFN_OK);
+    /* Rows are emitted in stable lane-major order in both modes. */
+    static float long_rows[7][IFN_INKLING_VOCAB], short_rows[3][IFN_INKLING_VOCAB];
+    float(*rows[])[IFN_INKLING_VOCAB] = {long_rows, short_rows};
+    size_t written[2] = {0, 0};
+    ifn_cpu_lane *lanes[2] = {NULL, NULL};
+    for (size_t i = 0; i < 2; ++i)
+        assert(ifn_cpu_lane_create(&model, lengths[i], NULL, profile, &lanes[i]) == IFN_OK);
+    if (!cohort) {
+        for (size_t i = 0; i < 2; ++i) {
+            for (size_t pos = 0; pos < lengths[i]; ++pos) {
+                float *logits = ifn_test_capture(i, pos) ? rows[i][written[i]++] : NULL;
+                assert(ifn_cpu_lane_advance(lanes[i], tokens[i][pos], logits) == IFN_OK);
+                if ((pos + 1) % 64 == 0)
+                    fprintf(stderr, "singleton lane %zu completed %zu/%zu positions\n", i, pos + 1,
+                            lengths[i]);
+            }
+        }
+    } else {
+        for (size_t pos = 0; pos < lengths[0]; ++pos) {
+            ifn_cpu_lane *active[2] = {lanes[0], pos < lengths[1] ? lanes[1] : NULL};
+            uint32_t input[2] = {first[pos], active[1] ? second[pos] : 0};
+            float *logits[2] = {NULL, NULL};
+            for (size_t i = 0; i < 2; ++i)
+                if (active[i] && ifn_test_capture(i, pos))
+                    logits[i] = rows[i][written[i]++];
+            ifn_status status[2];
+            assert(ifn_cpu_lane_batch_advance(active, input, logits, status) == IFN_OK);
+            assert(status[0] == IFN_OK && status[1] == IFN_OK);
+            if ((pos + 1) % 64 == 0)
+                fprintf(stderr, "cohort completed %zu/%zu positions\n", pos + 1, lengths[0]);
+        }
+    }
+    assert(written[0] == 7 && written[1] == 3);
+    for (size_t i = 0; i < 2; ++i) {
+        for (size_t row = 0; row < written[i]; ++row) {
+            for (size_t j = 0; j < IFN_INKLING_VOCAB; ++j)
+                assert(isfinite(rows[i][row][j]));
+            assert(fwrite(rows[i][row], sizeof(float), IFN_INKLING_VOCAB, capture) ==
+                   IFN_INKLING_VOCAB);
+        }
+        ifn_cpu_lane_destroy(lanes[i]);
+    }
+    assert(!fclose(capture));
+    ifn_inkling_checkpoint_close(checkpoint);
+    return 0;
+}

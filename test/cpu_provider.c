@@ -31,7 +31,8 @@ static uint32_t IFN_INFER_CALL ifn_test_emit(void *context, const ifn_infer_even
 }
 
 static ifn_infer_request *ifn_test_request(const ifn_infer_api_v1 *api, ifn_infer_session *session,
-                                           const int32_t *tokens, size_t count, bool batch) {
+                                           const int32_t *tokens, size_t count,
+                                           const char *batch_profile) {
     ifn_infer_input_v1 input;
     IFN_INFER_INIT(input);
     input.kind = IFN_INPUT_TOKENS;
@@ -43,14 +44,14 @@ static ifn_infer_request *ifn_test_request(const ifn_infer_api_v1 *api, ifn_infe
     config.max_output_tokens = 2;
     ifn_infer_batch_request_v1 profile;
     IFN_INFER_INIT(profile);
-    profile.execution_profile = ifn_test_text("cpu-scalar-fp32-v1");
+    profile.execution_profile = ifn_test_text(batch_profile ? batch_profile : "");
     ifn_infer_extension_v1 extension;
     IFN_INFER_INIT(extension);
     extension.id = IFN_INFER_EXT_BATCH_REQUEST;
     extension.version = 1;
     extension.payload = &profile;
     extension.payload_bytes = sizeof profile;
-    if (batch)
+    if (batch_profile)
         config.extensions = (ifn_infer_array){&extension, 1, sizeof extension, 0};
     ifn_infer_request *request;
     assert(!api->request_create(session, &input, &config, &request, NULL));
@@ -78,7 +79,7 @@ static ifn_infer_batch *ifn_test_batch(const ifn_infer_batch_api_v1 *api, ifn_in
 }
 
 static void ifn_test_model(const ifn_infer_api_v1 *api, const ifn_infer_batch_api_v1 *batch_api,
-                           ifn_infer_model *model, const char *path) {
+                           ifn_infer_model *model, const char *path, const char *profile) {
     ifn_infer_source_v1 source;
     IFN_INFER_INIT(source);
     source.directory = ifn_test_text(path);
@@ -88,12 +89,18 @@ static void ifn_test_model(const ifn_infer_api_v1 *api, const ifn_infer_batch_ap
     IFN_INFER_INIT(config);
     assert(!api->defaults(IFN_DEFAULT_SESSION, &config, NULL));
     config.context_tokens = 4;
+    config.execution_profile = ifn_test_text(profile);
     ifn_infer_session *session;
     config.max_owned_host_bytes = 1;
     assert(api->session_create(model, &config, &session, NULL) == IFN_LIMIT && !session);
     config.max_owned_host_bytes = UINT64_MAX;
     assert(!api->session_create(model, &config, &session, NULL));
     assert(!api->session_prepare(session, NULL));
+    ifn_infer_session_info_v1 session_info;
+    IFN_INFER_INIT(session_info);
+    assert(!api->session_info(session, &session_info, NULL));
+    assert(session_info.resolved_execution_profile.bytes == strlen(profile) &&
+           !memcmp(session_info.resolved_execution_profile.data, profile, strlen(profile)));
     assert(api->model_close(&model, NULL) == IFN_BUSY);
     ifn_infer_memory_plan_v1 plan;
     IFN_INFER_INIT(plan);
@@ -105,12 +112,12 @@ static void ifn_test_model(const ifn_infer_api_v1 *api, const ifn_infer_batch_ap
     ifn_infer_request *requests[2];
     const int32_t reference[2][2] = {{28, 16}, {90, 30}};
     for (size_t i = 0; i < 2; ++i) {
-        requests[i] = ifn_test_request(api, session, i ? peer : tokens, i ? 1 : 2, false);
+        requests[i] = ifn_test_request(api, session, i ? peer : tokens, i ? 1 : 2, NULL);
         assert(!api->request_run(requests[i], ifn_test_emit, &solo[i], NULL));
         assert(solo[i].count == 2 &&
                memcmp(solo[i].tokens, reference[i], sizeof reference[i]) == 0);
         assert(!api->request_close(&requests[i], NULL));
-        requests[i] = ifn_test_request(api, session, i ? peer : tokens, i ? 1 : 2, true);
+        requests[i] = ifn_test_request(api, session, i ? peer : tokens, i ? 1 : 2, profile);
     }
     puts("CPU provider singleton: both prefill/decode sequences match pinned FP32 reference");
     fflush(stdout);
@@ -139,8 +146,8 @@ static void ifn_test_model(const ifn_infer_api_v1 *api, const ifn_infer_batch_ap
     for (size_t i = 0; i < 2; ++i)
         assert(!api->request_close(&requests[i], NULL));
 
-    requests[0] = ifn_test_request(api, session, tokens, 2, true);
-    requests[1] = ifn_test_request(api, session, peer, 1, true);
+    requests[0] = ifn_test_request(api, session, tokens, 2, profile);
+    requests[1] = ifn_test_request(api, session, peer, 1, profile);
     uint32_t disposition;
     assert(!api->request_cancel(requests[0], &disposition, NULL) &&
            disposition == IFN_CANCEL_ACCEPTED);
@@ -163,7 +170,7 @@ static void ifn_test_model(const ifn_infer_api_v1 *api, const ifn_infer_batch_ap
 }
 
 int main(int argc, char **argv) {
-    assert(argc == 2 || argc == 3);
+    assert(argc >= 2 && argc <= 4);
 #ifdef _WIN32
     HMODULE module = LoadLibraryA(argv[1]);
     assert(module);
@@ -201,8 +208,15 @@ int main(int argc, char **argv) {
     assert(api->model_create(&cfg, &model, NULL) == IFN_UNSUPPORTED && !model);
     assert(!api->defaults(IFN_DEFAULT_MODEL, &cfg, NULL));
     assert(!api->model_create(&cfg, &model, NULL));
-    if (argc == 3)
-        ifn_test_model(api, batch_api, model, argv[2]);
+    ifn_infer_session_config_v1 unsupported;
+    IFN_INFER_INIT(unsupported);
+    assert(!api->defaults(IFN_DEFAULT_SESSION, &unsupported, NULL));
+    unsupported.execution_profile = ifn_test_text("cpu-invalid-fp32-v1");
+    ifn_infer_session *invalid_session;
+    assert(api->session_create(model, &unsupported, &invalid_session, NULL) == IFN_UNSUPPORTED &&
+           !invalid_session);
+    if (argc >= 3)
+        ifn_test_model(api, batch_api, model, argv[2], argc == 4 ? argv[3] : "cpu-scalar-fp32-v1");
     assert(!api->model_close(&model, NULL));
 #ifdef _WIN32
     assert(FreeLibrary(module));

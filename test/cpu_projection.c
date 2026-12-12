@@ -148,7 +148,7 @@ static void ifn_test_checkpoint_forward(const char *file) {
     static float logits[IFN_INKLING_VOCAB];
     assert(ifn_cpu_text_embed(&weights, IFN_INKLING_VOCAB, hidden) == IFN_INVALID_ARGUMENT);
     assert(ifn_cpu_text_embed(&weights, 42, hidden) == IFN_OK);
-    assert(ifn_cpu_text_readout(&weights, hidden, scratch, logits) == IFN_OK);
+    assert(ifn_cpu_text_readout(ifn_cpu_bf16_dot, &weights, hidden, scratch, logits) == IFN_OK);
     const size_t indices[] = {0, 1, 42, 127, 4095, IFN_INKLING_VOCAB - 1};
     for (size_t i = 0; i < sizeof indices / sizeof indices[0]; ++i) {
         uint32_t bits;
@@ -178,7 +178,8 @@ static void ifn_test_capture_logits(FILE *file, const float *logits) {
         assert(fwrite(logits, sizeof *logits, IFN_INKLING_VOCAB, file) == IFN_INKLING_VOCAB);
 }
 
-static void ifn_test_checkpoint_decoder(const char *file, const char *capture) {
+static void ifn_test_checkpoint_decoder(const char *file, const char *capture,
+                                        const ifn_cpu_profile *profile) {
     FILE *logits_file = capture ? fopen(capture, "wb") : NULL;
     assert(!capture || logits_file);
     ifn_inkling_checkpoint *checkpoint = NULL;
@@ -186,8 +187,8 @@ static void ifn_test_checkpoint_decoder(const char *file, const char *capture) {
     ifn_cpu_model model;
     assert(ifn_cpu_model_bind(checkpoint, &model) == IFN_OK);
     ifn_cpu_lane *a, *b;
-    assert(ifn_cpu_lane_create(&model, 3, NULL, &a) == IFN_OK);
-    assert(ifn_cpu_lane_create(&model, 3, NULL, &b) == IFN_OK);
+    assert(ifn_cpu_lane_create(&model, 3, NULL, profile, &a) == IFN_OK);
+    assert(ifn_cpu_lane_create(&model, 3, NULL, profile, &b) == IFN_OK);
     static float expected_a[IFN_INKLING_VOCAB], expected_b[IFN_INKLING_VOCAB];
     static float actual_a[IFN_INKLING_VOCAB], actual_b[IFN_INKLING_VOCAB];
     const uint32_t prompt[] = {42, 127};
@@ -252,8 +253,12 @@ int main(int argc, char **argv) {
         ifn_test_checkpoint_forward(argv[2]);
         return 0;
     }
-    if ((argc == 3 || argc == 4) && strcmp(argv[1], "--decoder") == 0) {
-        ifn_test_checkpoint_decoder(argv[2], argc == 4 ? argv[3] : NULL);
+    if (argc >= 3 && argc <= 5 && strcmp(argv[1], "--decoder") == 0) {
+        const char *name = argc == 5 ? argv[4] : IFN_CPU_SCALAR_PROFILE;
+        const ifn_cpu_profile *profile = ifn_cpu_profile_find(name, strlen(name));
+        if (!profile)
+            return 2;
+        ifn_test_checkpoint_decoder(argv[2], argc >= 4 ? argv[3] : NULL, profile);
         return 0;
     }
     assert(argc == 1);

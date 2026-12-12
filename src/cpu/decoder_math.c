@@ -4,11 +4,10 @@
 #include <math.h>
 #include <string.h>
 
-ifn_status ifn_cpu_linear(const uint8_t *weights, size_t rows, const float *input, size_t cols,
-                          float *out) {
+ifn_status ifn_cpu_linear(ifn_cpu_bf16_dot_fn dot, const uint8_t *weights, size_t rows,
+                          const float *input, size_t cols, float *out) {
     for (size_t row = 0; row < rows; ++row) {
-        ifn_status status =
-            ifn_cpu_bf16_dot(weights + row * cols * 2, cols * 2, input, cols, out + row);
+        ifn_status status = dot(weights + row * cols * 2, cols * 2, input, cols, out + row);
         if (status)
             return status;
     }
@@ -27,9 +26,11 @@ float ifn_cpu_sigmoid(float x) {
     return x >= 0.0f ? 1.0f / (1.0f + e) : e / (1.0f + e);
 }
 
-ifn_status ifn_cpu_moe(const ifn_cpu_layer *layer, const float *input, float *out) {
+ifn_status ifn_cpu_moe(const ifn_cpu_profile *profile, const ifn_cpu_layer *layer,
+                       const float *input, float *out) {
     float rank[IFN_INKLING_EXPERTS], raw[IFN_INKLING_EXPERTS];
-    ifn_status status = ifn_cpu_linear(layer->router, IFN_INKLING_EXPERTS, input, IFN_CPU_H, raw);
+    ifn_status status =
+        ifn_cpu_linear(profile->bf16, layer->router, IFN_INKLING_EXPERTS, input, IFN_CPU_H, raw);
     if (status)
         return status;
     for (size_t i = 0; i < IFN_INKLING_EXPERTS; ++i) {
@@ -59,9 +60,11 @@ ifn_status ifn_cpu_moe(const ifn_cpu_layer *layer, const float *input, float *ou
         for (size_t i = 0; i < IFN_INKLING_INTERMEDIATE; ++i) {
             float gate, up = 0.0f;
             /* The checkpoint stores adjacent gate/up rows per channel. */
-            status = ifn_cpu_expert_dot(&layer->w13, expert, 2 * i, input, IFN_CPU_H, &gate);
+            status = ifn_cpu_expert_dot_profile(profile->nvfp4, &layer->w13, expert, 2 * i, input,
+                                                IFN_CPU_H, &gate);
             if (!status)
-                status = ifn_cpu_expert_dot(&layer->w13, expert, 2 * i + 1, input, IFN_CPU_H, &up);
+                status = ifn_cpu_expert_dot_profile(profile->nvfp4, &layer->w13, expert, 2 * i + 1,
+                                                    input, IFN_CPU_H, &up);
             if (status)
                 return status;
             activation[i] =
@@ -70,8 +73,8 @@ ifn_status ifn_cpu_moe(const ifn_cpu_layer *layer, const float *input, float *ou
         float weight = raw[expert] * scale;
         for (size_t i = 0; i < IFN_CPU_H; ++i) {
             float down;
-            status = ifn_cpu_expert_dot(&layer->w2, expert, i, activation, IFN_INKLING_INTERMEDIATE,
-                                        &down);
+            status = ifn_cpu_expert_dot_profile(profile->nvfp4, &layer->w2, expert, i, activation,
+                                                IFN_INKLING_INTERMEDIATE, &down);
             if (status)
                 return status;
             out[i] += weight * down;
@@ -111,8 +114,8 @@ ifn_status ifn_cpu_depth(const uint8_t *query, const float *const *states, size_
     return IFN_OK;
 }
 
-ifn_status ifn_cpu_control(const ifn_cpu_controller *ctrl, const uint8_t *query,
-                           const float *const previous[2], float *input) {
+ifn_status ifn_cpu_control(ifn_cpu_bf16_dot_fn dot, const ifn_cpu_controller *ctrl,
+                           const uint8_t *query, const float *const previous[2], float *input) {
     float message[IFN_CPU_H], normalized[2 * IFN_CPU_H], projected[64];
     ifn_status status = ifn_cpu_depth(query, previous, 2, message);
     if (!status)
@@ -120,14 +123,14 @@ ifn_status ifn_cpu_control(const ifn_cpu_controller *ctrl, const uint8_t *query,
     if (!status)
         status = ifn_cpu_rmsnorm(message, NULL, IFN_CPU_H, normalized + IFN_CPU_H);
     if (!status)
-        status = ifn_cpu_linear(ctrl->down, 64, normalized, 2 * IFN_CPU_H, projected);
+        status = ifn_cpu_linear(dot, ctrl->down, 64, normalized, 2 * IFN_CPU_H, projected);
     if (status)
         return status;
     for (size_t i = 0; i < IFN_CPU_H; ++i) {
         float forget, gain = 0.0f;
-        status = ifn_cpu_bf16_dot(ctrl->forget + i * 128, 128, projected, 64, &forget);
+        status = dot(ctrl->forget + i * 128, 128, projected, 64, &forget);
         if (!status)
-            status = ifn_cpu_bf16_dot(ctrl->gain + i * 128, 128, projected, 64, &gain);
+            status = dot(ctrl->gain + i * 128, 128, projected, 64, &gain);
         if (status)
             return status;
         input[i] = (1.0f - tanhf(forget)) * input[i] + tanhf(gain) * message[i];

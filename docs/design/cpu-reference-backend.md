@@ -231,6 +231,122 @@ preparing a second lane. The Spark executor test also compared all
 for each decoded lane. It exercised an inactive lane, unequal prompt
 lengths, and reset after an injected cancellation between layer visits.
 
+## Sliding-window qualification
+
+The model-backed driver uses public, synthetic field logs and the checkpoint's
+tokenizer. It prefills 1,027 tokens for the long lane and 17 for its peer, then
+feeds the next two fixture tokens to each lane under teacher forcing. Both
+runs capture the same ten vocabulary rows. The long-lane captures include
+positions 1,022 through 1,028 (zero-based), covering a partial local cache, a
+full local cache, the first eviction, and continuation. In cohort mode the
+short lane retires early. The singleton driver completes each lane independently.
+
+Use a fresh output directory and keep the checkpoint external.
+
+```sh
+make -j4 inkleberry cpu-context-driver
+python3 tools/cpu_context_fixture.py --cli ./inkleberry \
+  --tokenizer "$MODEL/tokenizer.json" > "$WORK/tokens.txt"
+for mode in singleton cohort; do
+  /usr/bin/time -v .build/cpu-context "$mode" \
+    "$MODEL/model-00001-of-00001.safetensors" "$WORK/tokens.txt" "$WORK/$mode.bin"
+done
+HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES='' PYTHONDONTWRITEBYTECODE=1 \
+  PYTHONPATH="$TRANSFORMERS/src" /existing/torch-env/bin/python \
+  tools/cpu_context_reference.py capture --model "$MODEL" \
+  --transformers "$TRANSFORMERS" --tokens "$WORK/tokens.txt" --output "$WORK/reference.bin"
+python3 tools/cpu_context_reference.py compare --reference "$WORK/reference.bin" \
+  --singleton "$WORK/singleton.bin" --cohort "$WORK/cohort.bin"
+```
+
+The numerical gate checks all logits against the pinned FP32 reference with
+the short-case tolerances, requires all greedy decisions to agree, and
+requires bitwise singleton/cohort equality on the same host. Record toolchain,
+wall time and peak RSS for both native runs. The driver uses one scalar CPU
+thread per process and can take hours. The fixture and captures also serve as
+controls for future SIMD qualification.
+
+## SIMD qualification
+
+The opt-in `cpu-avx2-fp32-v1` and `cpu-neon-fp32-v1` profiles select a
+private CPU operator table during session creation. ISA flags are scoped to
+the corresponding translation unit. AVX2 checks CPU and OS vector support.
+AArch64 Linux checks ASIMD in the OS capability word. A request or cohort
+never changes profiles in response to its membership.
+
+A short Spark profile of real checkpoint inference timed 18.93 seconds in
+BF16 row projections, 40.45 seconds in NVFP4 expert projections, and 14.57
+seconds in MXFP8 expert projections. The timings come from process CPU
+clocks around the scalar row functions, with separate sampling used to
+identify hot functions. The instrumentation adds overhead and the short run
+does not measure long-context attention cost. BF16 widening and NVFP4
+unpacking were chosen for the first vector kernels.
+
+`make cpu-reference-check` compares SIMD and scalar arithmetic over BF16
+encodings, unaligned rows and tails, and all NVFP4 byte and scale encodings
+with selected outer scales. `make cpu-context-check` uses an independent
+rolling-window calculation to check attention before and after a local
+cache wraps. The fast test includes both a three-position window and a
+seeded 1,024-position window. The model-backed provider test also takes an explicit profile.
+
+```sh
+make cpu-provider-model-check IFN_CPU_MODEL_DIR="$MODEL" \
+  IFN_CPU_TEST_PROFILE=cpu-avx2-fp32-v1
+```
+
+Use `cpu-neon-fp32-v1` on ARM64. For complete-vocabulary comparisons,
+`cpu-projection --decoder` takes the checkpoint, output file and optional
+profile. Compare the scalar and SIMD files on the same host with `cmp`.
+The long-context driver accepts the profile after its logits output path.
+
+In the short checkpoint run all four captured logits rows were bit-identical
+to scalar on the same host for both SIMD profiles. The installed-provider
+B=2 tests passed with both profiles, including cancellation and budget
+refusal. One diagnostic timing on each host gave these process user times
+for the short capture workload.
+
+| Host and profile | Scalar | SIMD |
+| --- | ---: | ---: |
+| `core` x86-64, AVX2 | 186.25 s | 47.06 s |
+| `spark-7468` ARM64, NEON | 70.84 s | 53.82 s |
+
+The short tests, native MSVC and clang-cl host checks, and focused Linux
+sanitizer runs cover the vector kernels and the unchanged CPU provider ABI.
+The diagnostic timings include short singleton and cohort probes. They
+are single runs and should not be read as sustained throughput.
+
+For a separate ISA's long capture, pass `--native` to the comparison
+tool without a peer. This checks against the reference without making a
+bitwise cross-architecture claim. Pass `--peer` for two captures that are
+expected to be bit-identical.
+
+## Long-context results
+
+The 1,027-token prompt and its 17-token peer completed both continuation
+steps on the pinned Inkling 2 Mini checkpoint. All ten greedy decisions
+matched the pinned Transformers FP32 reference. The Spark scalar singleton,
+scalar cohort and NEON cohort produced identical capture hashes across
+2,000,580 logits. AVX2 also passed the independent reference comparison.
+
+| Host and execution | Wall time | Peak process RSS | Maximum absolute error | Maximum per-row RMS error |
+| --- | ---: | ---: | ---: | ---: |
+| `spark-7468` scalar singleton | 1:44:40 | 15.42 GiB | 2.6572e-4 | 1.1380e-4 |
+| `spark-7468` scalar B=2 | 1:47:31 | 15.34 GiB | 2.6572e-4 | 1.1380e-4 |
+| `spark-7468` NEON B=2 | 1:23:55 | 15.44 GiB | 2.6572e-4 | 1.1380e-4 |
+| `core` AVX2 B=2 | 1:15:12 | 15.61 GiB | 1.6379e-4 | 7.6396e-5 |
+
+These are single real-model qualification runs. Each native process used
+one CPU thread. Runs overlapped on Spark and RSS includes pages from the
+shared checkpoint mapping. The independent eager reference used eight
+CPU threads. The native toolchain on both hosts was GCC 13.3 with
+`-O2 -fno-fast-math -ffp-contract=off`. The two scalar runs used the
+frozen executor from `fd2f0e1`.
+
+Token fixture SHA-256
+`62c7353e0148358a3720ae0a81a75460613833916db01c37afad4ea772af39b7`.
+The shared Spark capture SHA-256 was
+`e34644f976c00c1c1455b564df0f74f6cdb04c3d8bb1cb783344c05697e11a14`.
+
 ## Related contracts
 
 [Provider ABI](../inference-abi.md) · [Provider B=2](../provider-batching.md) ·

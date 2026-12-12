@@ -67,8 +67,9 @@ ifn_status ifn_cpu_expert_bind(const ifn_inkling_checkpoint *checkpoint, unsigne
     return status;
 }
 
-ifn_status ifn_cpu_expert_dot(const ifn_cpu_expert_view *view, size_t expert, size_t row,
-                              const float *input, size_t count, float *out) {
+ifn_status ifn_cpu_expert_dot_profile(ifn_cpu_nvfp4_fn decode, const ifn_cpu_expert_view *view,
+                                      size_t expert, size_t row, const float *input, size_t count,
+                                      float *out) {
     if (!view || !view->weights || !view->scales || !input || !out || !count ||
         count != view->columns || expert >= view->experts || row >= view->rows)
         return IFN_INVALID_ARGUMENT;
@@ -98,9 +99,9 @@ ifn_status ifn_cpu_expert_dot(const ifn_cpu_expert_view *view, size_t expert, si
     float sum = 0.0f;
     for (size_t i = 0; i < count; i += width) {
         float decoded[IFN_CPU_MXFP8_BLOCK];
-        ifn_status status =
-            view->nvfp4 ? ifn_cpu_decode_nvfp4(weights + i / 2, scales[i / width], outer, decoded)
-                        : ifn_cpu_decode_mxfp8(weights + i, scales[i / width], decoded);
+        ifn_status status = view->nvfp4
+                                ? decode(weights + i / 2, scales[i / width], outer, decoded)
+                                : ifn_cpu_decode_mxfp8(weights + i, scales[i / width], decoded);
         if (status)
             return status;
         for (size_t j = 0; j < width; ++j)
@@ -110,6 +111,11 @@ ifn_status ifn_cpu_expert_dot(const ifn_cpu_expert_view *view, size_t expert, si
         return IFN_FORMAT;
     *out = sum;
     return IFN_OK;
+}
+
+ifn_status ifn_cpu_expert_dot(const ifn_cpu_expert_view *view, size_t expert, size_t row,
+                              const float *input, size_t count, float *out) {
+    return ifn_cpu_expert_dot_profile(ifn_cpu_decode_nvfp4, view, expert, row, input, count, out);
 }
 
 ifn_status ifn_cpu_bf16_dot(const uint8_t *weights, size_t bytes, const float *input, size_t count,

@@ -9,7 +9,6 @@
 
 #include <stdatomic.h>
 
-#define IFN_CPU_PROFILE "cpu-scalar-fp32-v1"
 #define IFN_CPU_FEATURES                                                                           \
     (IFN_INFER_CAP_RAW_TOKEN_IO | IFN_INFER_CAP_MEMORY_PLAN | IFN_INFER_CAP_PREFILL_PROGRESS)
 #define IFN_CPU_EOS 200006
@@ -30,6 +29,7 @@ struct ifn_infer_model {
 struct ifn_infer_session {
     ifn_infer_model *model;
     ifn_cpu_lane *lane;
+    const ifn_cpu_profile *profile;
     ifn_infer_batch *batch;
     size_t context, plan, requests, request_bytes;
     uint64_t host_limit;

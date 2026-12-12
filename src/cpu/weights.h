@@ -2,7 +2,7 @@
 #ifndef IFN_CPU_WEIGHTS_H
 #define IFN_CPU_WEIGHTS_H
 
-#include <ifn_core.h>
+#include "weight_decode.h"
 #include <stdbool.h>
 
 typedef enum { IFN_CPU_EXPERT_W13, IFN_CPU_EXPERT_W2 } ifn_cpu_expert_bank;
@@ -22,6 +22,8 @@ ifn_status ifn_cpu_expert_bind(const ifn_inkling_checkpoint *, unsigned layer, i
 
 /* One output row. Products and accumulation follow logical column order,
  * with no contraction. The output is unchanged on failure. */
+ifn_status ifn_cpu_expert_dot_profile(ifn_cpu_nvfp4_fn, const ifn_cpu_expert_view *, size_t expert,
+                                      size_t row, const float *, size_t, float *);
 ifn_status ifn_cpu_expert_dot(const ifn_cpu_expert_view *, size_t expert, size_t row,
                               const float *input, size_t count, float *out);
 ifn_status ifn_cpu_bf16_dot(const uint8_t *weights, size_t bytes, const float *input, size_t count,

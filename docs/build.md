@@ -33,7 +33,7 @@ make install-infer-backend DESTDIR=/staging/path PREFIX=/usr/local
 and `libinkleberry_backend.so.1` the versioned provider. `libinkleberry-cuda.a` supplies only the
 CUDA implementation for the amalgamated C host. Keep model files external.
 
-## Scalar CPU provider
+## CPU reference provider
 
 Build or stage the CPU module without a CUDA SDK or driver.
 
@@ -55,9 +55,19 @@ independent FP32 K/V and convolution history. One caller thread advances
 the lanes serially. Cancellation is observed between CPU layer visits and
 at request boundaries.
 
+The scalar profile is the default. To select a vector BF16 projection, set
+the session execution profile to `cpu-avx2-fp32-v1` on x86-64 or
+`cpu-neon-fp32-v1` on ARM64. The provider rejects an unavailable profile
+and reports the selected profile in session and batch metadata. Use the same
+profile in the explicit batch request extension. The SIMD implementations
+widen BF16 values and multiply lanes in parallel, then accumulate products in
+scalar order. They also accelerate NVFP4 block decoding without changing
+rounding points. MXFP8 decoding and the attention and recurrence algorithms
+use the scalar implementation.
+
 The model-backed test uses the external pinned checkpoint and verifies the
 installed provider, singleton prefill/decode, B=2 agreement, cancellation,
-and budget refusal. See the [CPU backend design and qualification](design/cpu-reference-backend.md).
+and budget refusal. Pass `IFN_CPU_TEST_PROFILE` to exercise a SIMD profile. See the [CPU backend design and qualification](design/cpu-reference-backend.md).
 
 ## GPU validation
 

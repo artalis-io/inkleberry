@@ -67,7 +67,7 @@ void ifn_cpu_abi_free(const ifn_infer_model *model, void *value) {
 static ifn_status ifn_cpu_abi_backend(ifn_infer_backend_info_v1 *out, ifn_infer_error_v1 *err) {
     ifn_infer_backend_info_v1 value = {0};
     value.backend_id = ifn_cpu_abi_text("artalis.inkleberry.cpu");
-    value.engine_revision = ifn_cpu_abi_text(IFN_CPU_PROFILE);
+    value.engine_revision = ifn_cpu_abi_text(IFN_CPU_SCALAR_PROFILE);
     value.compiled_features = IFN_CPU_FEATURES;
     value.pointer_bits = 64;
     value.limit_scope = IFN_LIMIT_PROVIDER_PROCESS;
@@ -81,12 +81,12 @@ static ifn_status ifn_cpu_abi_backend(ifn_infer_backend_info_v1 *out, ifn_infer_
 static ifn_status ifn_cpu_abi_defaults(uint32_t kind, void *out, ifn_infer_error_v1 *err) {
     const ifn_infer_model_config_v1 model = {
         .device_id = {"cpu", 3},
-        .weight_profile = {IFN_CPU_PROFILE, sizeof IFN_CPU_PROFILE - 1},
+        .weight_profile = {IFN_CPU_SCALAR_PROFILE, sizeof IFN_CPU_SCALAR_PROFILE - 1},
         .max_owned_host_bytes = UINT64_MAX};
     const ifn_infer_session_config_v1 session = {
         .context_tokens = 128,
         .max_owned_host_bytes = UINT64_MAX,
-        .execution_profile = {IFN_CPU_PROFILE, sizeof IFN_CPU_PROFILE - 1}};
+        .execution_profile = {IFN_CPU_SCALAR_PROFILE, sizeof IFN_CPU_SCALAR_PROFILE - 1}};
     const ifn_infer_request_config_v1 request = {
         .max_output_tokens = 16, .top_p = 1.0f, .output_kind = IFN_OUTPUT_RAW_TOKENS};
     const void *value = kind == IFN_DEFAULT_MODEL     ? (const void *)&model
@@ -144,7 +144,7 @@ static ifn_status ifn_cpu_abi_model_create(const ifn_infer_model_config_v1 *cfg,
     if (!cfg || !ifn_cpu_abi_input(&cfg->hdr, sizeof *cfg))
         return ifn_cpu_abi_status(err, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE);
     if (!ifn_cpu_abi_equal(cfg->device_id, "cpu") ||
-        !ifn_cpu_abi_equal(cfg->weight_profile, IFN_CPU_PROFILE) ||
+        !ifn_cpu_abi_equal(cfg->weight_profile, IFN_CPU_SCALAR_PROFILE) ||
         (cfg->required_features & ~IFN_CPU_FEATURES) || !ifn_cpu_abi_empty(cfg->extensions))
         return ifn_cpu_abi_status(err, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE);
     if (cfg->max_owned_host_bytes < sizeof(ifn_infer_model))
@@ -236,7 +236,7 @@ static ifn_status ifn_cpu_abi_model_info(ifn_infer_model *model, ifn_infer_model
     value.max_input_bytes = 1048576 * sizeof(uint32_t);
     value.max_event_bytes = sizeof(int32_t);
     value.model_id = ifn_cpu_abi_text("inkling-2-mini");
-    value.resolved_weight_profile = ifn_cpu_abi_text(IFN_CPU_PROFILE);
+    value.resolved_weight_profile = ifn_cpu_abi_text(IFN_CPU_SCALAR_PROFILE);
     value.resolved_device_id = ifn_cpu_abi_text("cpu");
     ifn_status status = ifn_cpu_abi_copy(out ? &out->hdr : NULL, &value.hdr, sizeof value);
     ifn_cpu_abi_unlock(&model->lock);
@@ -269,8 +269,12 @@ static ifn_status ifn_cpu_abi_session_create(ifn_infer_model *model,
     *out = NULL;
     if (!model || !cfg || !ifn_cpu_abi_input(&cfg->hdr, sizeof *cfg))
         return ifn_cpu_abi_status(err, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE);
-    if (!ifn_cpu_abi_equal(cfg->execution_profile, IFN_CPU_PROFILE) ||
-        !ifn_cpu_abi_empty(cfg->extensions))
+    const ifn_cpu_profile *profile =
+        cfg->execution_profile.bytes > SIZE_MAX
+            ? NULL
+            : ifn_cpu_profile_find(cfg->execution_profile.data,
+                                   (size_t)cfg->execution_profile.bytes);
+    if (!profile || !ifn_cpu_abi_empty(cfg->extensions))
         return ifn_cpu_abi_status(err, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE);
     size_t plan = 0;
     ifn_status status = cfg->context_tokens > SIZE_MAX
@@ -299,6 +303,7 @@ static ifn_status ifn_cpu_abi_session_create(ifn_infer_model *model,
             *session = (ifn_infer_session){.model = model,
                                            .context = (size_t)cfg->context_tokens,
                                            .plan = plan,
+                                           .profile = profile,
                                            .host_limit = cfg->max_owned_host_bytes};
             atomic_flag_clear(&session->lock);
             ++model->sessions;
@@ -328,7 +333,7 @@ static ifn_status ifn_cpu_abi_session_prepare(ifn_infer_session *s, ifn_infer_er
     if (!status) {
         s->logits = ifn_cpu_abi_alloc(s->model, IFN_INKLING_VOCAB * sizeof(float));
         status = s->logits ? ifn_cpu_lane_create(&s->model->weights, s->context, &s->model->alloc,
-                                                 &s->lane)
+                                                 s->profile, &s->lane)
                            : IFN_OUT_OF_MEMORY;
         if (status) {
             ifn_cpu_abi_free(s->model, s->logits);
@@ -345,12 +350,12 @@ static ifn_status ifn_cpu_abi_session_info(ifn_infer_session *s, ifn_infer_sessi
         return ifn_cpu_abi_status(err, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE);
     if (!ifn_cpu_abi_lock(&s->lock))
         return ifn_cpu_abi_status(err, IFN_BUSY, IFN_STAGE_VALIDATE);
-    ifn_infer_session_info_v1 value = {
-        .state = s->lane ? IFN_HANDLE_READY : IFN_HANDLE_CREATED,
-        .max_active_runs = 1,
-        .context_tokens = s->context,
-        .enabled_features = IFN_CPU_FEATURES,
-        .resolved_execution_profile = {IFN_CPU_PROFILE, sizeof IFN_CPU_PROFILE - 1}};
+    ifn_infer_session_info_v1 value = {.state = s->lane ? IFN_HANDLE_READY : IFN_HANDLE_CREATED,
+                                       .max_active_runs = 1,
+                                       .context_tokens = s->context,
+                                       .enabled_features = IFN_CPU_FEATURES,
+                                       .resolved_execution_profile =
+                                           ifn_cpu_abi_text(s->profile->name)};
     ifn_status status = ifn_cpu_abi_copy(out ? &out->hdr : NULL, &value.hdr, sizeof value);
     ifn_cpu_abi_unlock(&s->lock);
     return ifn_cpu_abi_status(err, status, IFN_STAGE_VALIDATE);

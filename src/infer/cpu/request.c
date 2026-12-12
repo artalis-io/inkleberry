@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "provider.h"
 
-static bool ifn_cpu_abi_request_profile(ifn_infer_array ext) {
+static bool ifn_cpu_abi_request_profile(ifn_infer_array ext, const char *profile) {
     if (ifn_cpu_abi_empty(ext))
         return true;
     if (ext.count != 1 || ext.stride < sizeof(ifn_infer_extension_v1) || !ext.data || ext.reserved)
@@ -16,7 +16,7 @@ static bool ifn_cpu_abi_request_profile(ifn_infer_array ext) {
     memcpy(&request, item.payload, sizeof request);
     return ifn_cpu_abi_input(&request.hdr, sizeof request) &&
            request.hdr.struct_size <= item.payload_bytes &&
-           ifn_cpu_abi_equal(request.execution_profile, IFN_CPU_PROFILE);
+           ifn_cpu_abi_equal(request.execution_profile, profile);
 }
 
 ifn_status ifn_cpu_abi_request_create(ifn_infer_session *s, const ifn_infer_input_v1 *input,
@@ -33,7 +33,7 @@ ifn_status ifn_cpu_abi_request_create(ifn_infer_session *s, const ifn_infer_inpu
         (cfg->output_kind != IFN_OUTPUT_RAW_TOKENS && cfg->output_kind != IFN_OUTPUT_DISCARD) ||
         cfg->output_flags || (cfg->required_features & ~IFN_CPU_FEATURES) || cfg->history_policy ||
         cfg->cache_scope.bytes || !ifn_cpu_abi_empty(cfg->stops) ||
-        !ifn_cpu_abi_request_profile(cfg->extensions))
+        !ifn_cpu_abi_request_profile(cfg->extensions, s->profile->name))
         return ifn_cpu_abi_status(err, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE);
     if (!input->token_count || !input->tokens || !cfg->max_output_tokens || input->text.bytes ||
         !ifn_cpu_abi_empty(input->messages))
@@ -88,7 +88,7 @@ static void ifn_cpu_abi_finish(ifn_infer_request *r, ifn_status status, uint32_t
         status = IFN_CANCELLED;
         reason = IFN_FINISH_CANCELLED_V1;
     }
-    r->result.resolved_execution_profile = ifn_cpu_abi_text(IFN_CPU_PROFILE);
+    r->result.resolved_execution_profile = ifn_cpu_abi_text(r->parent->profile->name);
     r->result.status = status;
     r->result.finish_reason = reason;
     r->result.cancel_requested = (flags & IFN_CPU_CANCEL) != 0;
