@@ -203,6 +203,11 @@ class Http(unittest.TestCase):
                 self.assertEqual(status, expected, raw)
                 self.assertEqual(json.loads(raw)['type'], 'error')
                 self.assertNotIn(b'wrong-key', raw)
+        modern = dict(headers, **{'anthropic-version': '2026-10-21'})
+        self.assertEqual(self.request(body, '/v1/messages', headers=modern)[0], 200)
+        for option in ({'temperature': 0}, {'top_p': 1}, {'top_k': 1}):
+            self.assertEqual(self.request(dict(body, **option), '/v1/messages', headers=modern)[0], 400)
+            self.assertEqual(self.request(dict(body, **option), '/v1/messages', headers=headers)[0], 200)
         count = chat(system=[dict(type='text', text='rules')])
         status, _, raw = self.request(count, '/v1/messages/count_tokens', headers=headers)
         self.assertEqual(status, 200, raw)

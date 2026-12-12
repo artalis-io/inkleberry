@@ -12,7 +12,7 @@ operator key and model alias as the OpenAI API.
 ```sh
 curl --fail-with-body http://127.0.0.1:8080/v1/messages \
   -H "x-api-key: $(cat "$INKLEBERRY_API_KEY_FILE")" \
-  -H 'anthropic-version: 2023-06-01' \
+  -H 'anthropic-version: 2026-10-21' \
   -H 'content-type: application/json' \
   -d '{"model":"inkling-mini","max_tokens":128,"messages":[{"role":"user","content":"Hello"}]}'
 ```
@@ -23,7 +23,7 @@ optional tool declarations, omitting generation options. It returns
 `{"input_tokens": …}` without admitting a generation.
 
 The server accepts either `x-api-key` or `Authorization: Bearer …` in
-standalone mode. Supply one credential and the `2023-06-01` API version.
+standalone mode. Supply one credential and API version `2026-10-21` or `2023-06-01`.
 In gateway-managed mode, the loopback backend expects the version and no
 client credential. The gateway must enforce its own client policy and strip
 both authentication headers before forwarding.
@@ -31,8 +31,8 @@ both authentication headers before forwarding.
 ## Supported features
 
 - Collected text and named SSE events, with native stop reason and token usage.
-- System strings or ordered text blocks, user/assistant turns, temperature,
-  top-p, and required max output tokens.
+- System strings or ordered text blocks, user/assistant turns, and required max
+  output tokens. The older API version also accepts temperature, top-p and top-k.
 - Client tools and correlated tool results using the existing tool adapter.
   Enable `INKLEBERRY_SERVE_TOOLS=1`; tool choice supports `auto` and `none`.
   Clients execute tools and return their results.

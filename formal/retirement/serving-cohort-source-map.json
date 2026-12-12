@@ -3,7 +3,7 @@
   "files": {
     "src/serving/core.c": "7de3760d55ba7282556d58d6a88a286a507936d69b6b69c7b15a85855c7e9820",
     "include/serving/ifn_serving.h": "65d0f3a132da50da15ddc5a72c1697d00368b33049882a9b064a1c7ab9e15496",
-    "src/serving/http/server.c": "5e81a3528230d504a4f43779f4faf82de8d744b93bc4c188b91c33b997f20ab5",
+    "src/serving/http/server.c": "d686e87820f8b0ab98e30c1453fb56f0f0c0573cfa28bdb7d718883623144e1c",
     "apps/serve/serve.c": "fdcae63604e56b905c42d3c5eafad240bee6c45d3eb78319afdfad48f67d4e3e",
     "test/serving_batch.c": "1e5cfce8e32a9a4d4b23bcf287616bd344f397b372c9d9f4d09ec0f9e2d20de7",
     "test/serving_batch_provider.h": "a32d8cb8e9a5b4f7104b451f15a52a1e947704d2e08911474bada38aaaaf121e",

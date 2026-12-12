@@ -4,7 +4,7 @@
     "src/serving/tools/inkling.c": "00eec62ab7fee8d731e7bcbad95c17c626fd7fac42dc38689a8ea0e5703592a3",
     "include/serving/ifn_tools.h": "1b9fc2295feef2e17c9a74db93e7240a80d689a39b4fdf04f6af9f5cc2426fc0",
     "include/serving/ifn_tools_inkling.h": "6edccc1a0b10001f476c94ad2c80cd66be8e8c2256483d1e4e3ee417bf559209",
-    "src/serving/http/server.c": "5e81a3528230d504a4f43779f4faf82de8d744b93bc4c188b91c33b997f20ab5",
+    "src/serving/http/server.c": "d686e87820f8b0ab98e30c1453fb56f0f0c0573cfa28bdb7d718883623144e1c",
     "vendor/yyjson/yyjson.c": "d2d58ef0a3b2267862dc363832c4f3185fd375aea933d5d3419d1a940d6ece2e",
     "vendor/yyjson/yyjson.h": "ef803cda5c06b8962face6dfa39c3284b3bcf3e73f4d7317664690cc779679ca",
     "docs/long-context-tools.md": "df605e67bd47dd22adae90f28f442bcf2d2f735db6438176cc9e1aca3c069260"

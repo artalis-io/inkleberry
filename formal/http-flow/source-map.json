@@ -1,7 +1,7 @@
 {
   "scope": "HTTP write/backpressure/disconnect and cleanup-gated retirement. Serialized loop; native cleanup independent; transport contract assumed.",
   "files": {
-    "src/serving/http/server.c": "5e81a3528230d504a4f43779f4faf82de8d744b93bc4c188b91c33b997f20ab5",
+    "src/serving/http/server.c": "d686e87820f8b0ab98e30c1453fb56f0f0c0573cfa28bdb7d718883623144e1c",
     "src/serving/core.c": "7de3760d55ba7282556d58d6a88a286a507936d69b6b69c7b15a85855c7e9820",
     "include/serving/ifn_http.h": "830c89b0c9e50d7045d38509ef8b9bbf34cc463a4f8a1b66f7822127c21adf52",
     "include/serving/ifn_transport.h": "2139779194e65fe34960e757a7a97ef313ed4d76d602abad7129a84b04ae1097",

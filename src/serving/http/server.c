@@ -809,9 +809,9 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
                                                 "continue_final_message",
                                                 "add_special_tokens",
                                                 NULL};
-    static const char *const messages_allowed[] = {"model",       "system", "messages",   "stream",
-                                                   "temperature", "top_p",  "max_tokens", "tools",
-                                                   "tool_choice", NULL};
+    static const char *const messages_allowed[] = {
+        "model", "system",     "messages", "stream",      "temperature", "top_p",
+        "top_k", "max_tokens", "tools",    "tool_choice", "metadata",    NULL};
     static const char *const messages_count_allowed[] = {"model", "system",      "messages",
                                                          "tools", "tool_choice", NULL};
     const char *const *request_keys = anthropic
@@ -819,6 +819,20 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
                                           : (counting ? count_allowed : allowed);
     if (!ifn_http_keys(root, request_keys))
         goto done;
+    if (anthropic) {
+        static const char *const metadata_keys[] = {"user_id", NULL};
+        yyjson_val *meta = yyjson_obj_get(root, "metadata");
+        if (meta &&
+            (!ifn_http_keys(meta, metadata_keys) ||
+             (yyjson_obj_get(meta, "user_id") && !yyjson_is_str(yyjson_obj_get(meta, "user_id")))))
+            goto done;
+        if (s->config.network->minor >= 1 && ifn_http_equal(req->api_version, "2026-10-21") &&
+            (yyjson_obj_get(root, "temperature") || yyjson_obj_get(root, "top_p") ||
+             yyjson_obj_get(root, "top_k"))) {
+            *error = "Sampling parameters require anthropic-version: 2023-06-01";
+            goto done;
+        }
+    }
     v = yyjson_obj_get(root, "model");
     if (!yyjson_equals_str(v, s->alias)) {
         *error = "Unknown model alias";
@@ -1067,6 +1081,12 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
             goto invalid;
         o->request.top_p = (float)d;
     }
+    v = yyjson_obj_get(root, "top_k");
+    if (v) {
+        if (!yyjson_is_uint(v) || yyjson_get_uint(v) > 200058)
+            goto invalid;
+        o->request.top_k = (int32_t)yyjson_get_uint(v);
+    }
     v = yyjson_obj_get(root, "seed");
     if (v) {
         if (!yyjson_is_uint(v))
@@ -1210,9 +1230,10 @@ static void ifn_http_request(void *context, ifn_transport_id id, const ifn_trans
     char bearer[7 + 256];
     ifn_infer_bytes authorization = req->authorization;
     if (anthropic && s->config.network->minor >= 1) {
-        if (!ifn_http_equal(req->api_version, "2023-06-01")) {
+        if (!ifn_http_equal(req->api_version, "2023-06-01") &&
+            !ifn_http_equal(req->api_version, "2026-10-21")) {
             ifn_http_reject(s, id, &observation, req->started_ns, anthropic, 400,
-                            "Use anthropic-version: 2023-06-01");
+                            "Use anthropic-version: 2023-06-01 or 2026-10-21");
             return;
         }
         if (req->api_key.bytes) {

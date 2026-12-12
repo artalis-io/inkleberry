@@ -5,7 +5,7 @@
     "include/serving/ifn_serving.h": "65d0f3a132da50da15ddc5a72c1697d00368b33049882a9b064a1c7ab9e15496",
     "include/ifn_infer.h": "850fdcf643b761b404feca6159d64062f8319b2bcf9ec6717da2b6a6b221096a",
     "docs/serving-lifecycle.md": "16d57192d91ed967fd1b4ca8c5c0880ef2adc47a00134fde901193525b3572ec",
-    "src/serving/http/server.c": "5e81a3528230d504a4f43779f4faf82de8d744b93bc4c188b91c33b997f20ab5",
+    "src/serving/http/server.c": "d686e87820f8b0ab98e30c1453fb56f0f0c0573cfa28bdb7d718883623144e1c",
     "src/serving/transports/keel/transport.c": "9ccdc168a8c085abbf467e22ffa044c9eb6343fdfbb1cb097afdcbdf243b929a",
     "src/serving/transports/keel/deadline.h": "ea452e44718b96805b2b0ccd8278c6bed7dcbe11a4dcbf9d91feaab2c05c6a5b",
     "apps/serve/serve.c": "fdcae63604e56b905c42d3c5eafad240bee6c45d3eb78319afdfad48f67d4e3e",
