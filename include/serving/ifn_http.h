@@ -102,7 +102,7 @@ typedef struct {
     void *tokenizer_context;
     ifn_tool_codec count_codec;       /* separate loop-owned tool-encoding scratch */
     const ifn_tool_image_api *images; /* optional; base must equal tools */
-    uint64_t image_tokens;            /* explicit 1..512 cell admission bound */
+    uint64_t image_tokens;            /* 1..5184 cells when enabled; packaged default 512 */
     uint64_t context_tokens;          /* actual prepared worker capacity, not model marketing */
 
 } ifn_http_config;

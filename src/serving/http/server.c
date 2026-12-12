@@ -1501,7 +1501,7 @@ ifn_serving_status ifn_http_create(const ifn_http_config *c, ifn_http_server **o
     if (!out || !c || c->struct_size != sizeof *c)
         return IFN_SERVING_INVALID;
     if (c->images &&
-        (c->images->struct_size < sizeof *c->images || c->images->base != c->tools ||
+        (!c->tools || c->images->struct_size < sizeof *c->images || c->images->base != c->tools ||
          !c->images->create || !c->images->decode || !c->images->extensions || !c->image_tokens ||
          c->image_tokens > IFN_INFER_VISION_MAX_CELLS || c->serving.prefix_cache ||
          c->serving.policy == IFN_SERVING_THROUGHPUT || c->request_defaults.extensions.count))

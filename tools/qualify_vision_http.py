@@ -139,15 +139,19 @@ def http_client(url, headers):
     return request
 
 
+class ProbeError(ValueError):
+    """A probe failure whose message can safely be written to a report."""
+
+
 def text_probe(request):
     status, body, elapsed = request('/v1/chat/completions', dict(model='inkling-mini',
         messages=[dict(role='user', content='What is two plus two? Give only the numeral.')],
         temperature=0, max_tokens=128))
     if status != 200:
-        raise ValueError(f'Text probe returned HTTP {status}')
+        raise ProbeError(f'Text probe returned HTTP {status}')
     choice = json.loads(body)['choices'][0]
     if choice['finish_reason'] != 'stop' or exact_answer(choice['message']['content'] or '') != '4':
-        raise ValueError('Text probe did not finish with the expected answer')
+        raise ProbeError('Text probe did not finish with the expected answer')
     return elapsed
 
 
@@ -155,12 +159,11 @@ def active_jobs(request):
     status, body, _ = request('/metrics')
     match = re.search(rb'^ifn_serving_active_jobs (\d+)$', body, re.M)
     if status != 200 or not match:
-        raise ValueError('Vision listener did not expose serving activity')
+        raise ProbeError('Vision listener did not expose serving activity')
     return int(match[1])
 
 
 def score_with_text_probe(cases, vision, peer, max_tokens):
-    idle_seconds = text_probe(peer)
     scores = []
     with ThreadPoolExecutor(max_workers=1) as pool:
         for case in cases:
@@ -171,7 +174,7 @@ def score_with_text_probe(cases, vision, peer, max_tokens):
                 image = None
                 try:
                     if active_jobs(vision) != 0:
-                        raise ValueError('Vision listener was not idle before the case')
+                        raise ProbeError('Vision listener was not idle before the case')
                     image = pool.submit(vision, path, payload)
                     deadline = time.monotonic() + 10
                     while not image.done() and time.monotonic() < deadline:
@@ -181,17 +184,17 @@ def score_with_text_probe(cases, vision, peer, max_tokens):
                             break
                         time.sleep(0.02)
                     if not probe['observed_overlap']:
-                        raise ValueError('Image activity was not observed')
+                        raise ProbeError('Image activity was not observed')
                 except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError,
                         AttributeError, IndexError) as error:
-                    probe['error'] = str(error)
+                    probe['error'] = str(error) if isinstance(error, ProbeError) else type(error).__name__
                     if image is None:
                         raise
                 return image.result()
             row = score_suite([case], request, max_tokens)[0]
             row['concurrent_text'] = probe
             scores.append(row)
-    return scores, idle_seconds
+    return scores
 
 
 def main():
@@ -237,7 +240,8 @@ def main():
         status, body, _ = request('/v1/chat/completions', dict(model='inkling-mini',
             messages=[dict(role='user', content='What is 2 + 2? Answer briefly.')],
             temperature=0, max_tokens=256))
-        assert status == 200, (status, body[:300])
+        if status != 200:
+            raise ProbeError(f'Text baseline returned HTTP {status}')
         result = json.loads(body)
         return result['choices'][0]['message'], result['usage']
 
@@ -246,16 +250,34 @@ def main():
             cases = load_suite(a.suite)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             p.error(f'Invalid suite: {error}')
-        assert request('/health/ready')[0] == 200
-        baseline = text()
-        if a.probe_text:
-            results, idle_seconds = score_with_text_probe(cases, request, peer, a.max_tokens)
-        else:
-            results = score_suite(cases, request, a.max_tokens)
+        results = []
+        idle_seconds = None
+        recovery = False
+        failure = None
+        phase = 'vision_readiness'
+        probe_errors = (OSError, http.client.HTTPException, ValueError, KeyError, TypeError,
+                        AttributeError, IndexError)
         try:
-            recovery = text() == baseline
-        except (AssertionError, OSError, http.client.HTTPException, KeyError, ValueError):
-            recovery = False
+            status, _, _ = request('/health/ready')
+            if status != 200:
+                raise ProbeError(f'Vision listener readiness returned HTTP {status}')
+            phase = 'vision_text_baseline'
+            baseline = text()
+            if a.probe_text:
+                phase = 'idle_text_probe'
+                idle_seconds = text_probe(peer)
+        except probe_errors as error:
+            failure = dict(phase=phase, reason=str(error) if isinstance(error, ProbeError)
+                           else type(error).__name__)
+        else:
+            if a.probe_text:
+                results = score_with_text_probe(cases, request, peer, a.max_tokens)
+            else:
+                results = score_suite(cases, request, a.max_tokens)
+            try:
+                recovery = text() == baseline
+            except probe_errors:
+                recovery = False
         categories = {}
         for row in results:
             scored = categories.setdefault(row['category'], dict(cases=0, correct=0))
@@ -265,8 +287,10 @@ def main():
                       max_output_tokens=a.max_tokens, temperature=0, cases=results, categories=categories,
                       text_recovery=recovery,
                       passed=all(row['passed'] for row in results) and recovery)
+        if failure:
+            report['failure'] = failure
         if a.probe_text:
-            probes_ok = all('text_seconds' in row['concurrent_text'] for row in results)
+            probes_ok = bool(results) and all('text_seconds' in row['concurrent_text'] for row in results)
             report['text_probe'] = dict(separate_listener=bool(peer_url), idle_seconds=idle_seconds,
                                         passed=probes_ok)
             report['passed'] = report['passed'] and probes_ok

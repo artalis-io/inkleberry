@@ -8,9 +8,10 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from qualify_vision_http import load_suite, score_suite, score_with_text_probe
+from qualify_vision_http import load_suite, main, score_suite, score_with_text_probe
 
 
 class Suite(unittest.TestCase):
@@ -76,8 +77,7 @@ class Suite(unittest.TestCase):
                     return 200, json.dumps(response), 0.125
 
                 cases = load_suite(self.manifest(Path(path)))
-                rows, baseline = score_with_text_probe(cases, vision, peer, 512)
-                self.assertEqual(baseline, 0.125)
+                rows = score_with_text_probe(cases, vision, peer, 512)
                 self.assertTrue(rows[0]['passed'])
                 probe = rows[0]['concurrent_text']
                 self.assertTrue(probe['observed_overlap'])
@@ -96,10 +96,45 @@ class Suite(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as path:
             cases = load_suite(self.manifest(Path(path)))
-            rows, _ = score_with_text_probe(cases, vision, peer, 512)
+            rows = score_with_text_probe(cases, vision, peer, 512)
         self.assertFalse(rows[0]['passed'])
         self.assertFalse(rows[0]['concurrent_text']['observed_overlap'])
         self.assertIn('was not idle', rows[0]['concurrent_text']['error'])
+
+    def test_preflight_failure_writes_suite_receipt(self):
+        for phase in ('vision_readiness', 'vision_text_baseline', 'idle_text_probe'):
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as path:
+                root = Path(path)
+                manifest = self.manifest(root)
+                key = root / 'key'
+                key.write_text('fixture')
+                report = root / 'result.json'
+                args = ['qualify', '--url', 'http://127.0.0.1:8080', '--key-file', str(key),
+                        '--suite', str(manifest), '--probe-text', '--text-url',
+                        'http://127.0.0.1:8081', '--text-key-file', str(key),
+                        '--output', str(report)]
+
+                def vision(endpoint, payload=None):
+                    if endpoint == '/health/ready':
+                        return (503 if phase == 'vision_readiness' else 200), b'{}', 0
+                    self.assertEqual(endpoint, '/v1/chat/completions')
+                    return (503 if phase == 'vision_text_baseline' else 200), (
+                        b'{"choices":[{"message":{"content":"4"}}],"usage":{}}'), 0
+
+                def peer(endpoint, payload):
+                    self.assertEqual(phase, 'idle_text_probe')
+                    return 503, b'{}', 0
+
+                with patch('sys.argv', args), patch('qualify_vision_http.http_client',
+                                                    side_effect=[vision, peer]), patch('builtins.print'):
+                    self.assertEqual(main(), 1)
+                result = json.loads(report.read_text())
+                self.assertEqual(result['failure']['phase'], phase)
+                self.assertIn('HTTP 503', result['failure']['reason'])
+                self.assertFalse(result['passed'])
+                self.assertFalse(result['text_probe']['passed'])
+                self.assertIsNone(result['text_probe']['idle_seconds'])
+                self.assertEqual(result['cases'], [])
 
     def test_changed_asset_and_duplicate_id_are_rejected(self):
         with tempfile.TemporaryDirectory() as path:
