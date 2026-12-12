@@ -272,7 +272,7 @@ static ifn_status ifn_cpu_abi_session_create(ifn_infer_model *model,
     if (!ifn_cpu_abi_equal(cfg->execution_profile, IFN_CPU_PROFILE) ||
         !ifn_cpu_abi_empty(cfg->extensions))
         return ifn_cpu_abi_status(err, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE);
-    size_t plan;
+    size_t plan = 0;
     ifn_status status = cfg->context_tokens > SIZE_MAX
                             ? IFN_LIMIT
                             : ifn_cpu_lane_bytes((size_t)cfg->context_tokens, &plan);

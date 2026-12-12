@@ -57,7 +57,7 @@ ifn_status ifn_cpu_moe(const ifn_cpu_layer *layer, const float *input, float *ou
         const size_t expert = chosen[slot];
         float activation[IFN_INKLING_INTERMEDIATE];
         for (size_t i = 0; i < IFN_INKLING_INTERMEDIATE; ++i) {
-            float gate, up;
+            float gate, up = 0.0f;
             /* The checkpoint stores adjacent gate/up rows per channel. */
             status = ifn_cpu_expert_dot(&layer->w13, expert, 2 * i, input, IFN_CPU_H, &gate);
             if (!status)
@@ -124,7 +124,7 @@ ifn_status ifn_cpu_control(const ifn_cpu_controller *ctrl, const uint8_t *query,
     if (status)
         return status;
     for (size_t i = 0; i < IFN_CPU_H; ++i) {
-        float forget, gain;
+        float forget, gain = 0.0f;
         status = ifn_cpu_bf16_dot(ctrl->forget + i * 128, 128, projected, 64, &forget);
         if (!status)
             status = ifn_cpu_bf16_dot(ctrl->gain + i * 128, 128, projected, 64, &gain);

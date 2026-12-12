@@ -58,6 +58,7 @@ ifn_status ifn_cpu_abi_request_create(ifn_infer_session *s, const ifn_infer_inpu
         else {
             *r = (ifn_infer_request){
                 .parent = s, .count = count, .limit = (size_t)cfg->max_output_tokens};
+            r->tokens = (uint32_t *)(r + 1);
             r->discard = cfg->output_kind == IFN_OUTPUT_DISCARD;
             r->batch_profile = cfg->extensions.count != 0;
             r->charge = charge;

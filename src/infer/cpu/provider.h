@@ -45,7 +45,7 @@ struct ifn_infer_request {
     size_t count, limit, charge;
     bool discard, batch_profile;
     ifn_infer_result_v1 result;
-    uint32_t tokens[];
+    uint32_t *tokens;
 };
 
 struct ifn_infer_batch {

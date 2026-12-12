@@ -104,7 +104,7 @@ static ifn_status ifn_cpu_abi_batch_plan(ifn_infer_batch *batch,
                                          ifn_infer_error_v1 *err) {
     if (!batch)
         return ifn_cpu_abi_status(err, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE);
-    size_t bytes;
+    size_t bytes = 0;
     ifn_status status = ifn_cpu_abi_batch_bytes(batch, &bytes);
     if (!status) {
         ifn_infer_batch_memory_plan_v1 value = {.additional_owned_host_bytes = bytes,
@@ -137,7 +137,7 @@ static ifn_status ifn_cpu_abi_batch_prepare(ifn_infer_batch *batch, ifn_infer_er
     ifn_infer_session *s = batch->parent;
     if (!ifn_cpu_abi_lock(&s->lock))
         return ifn_cpu_abi_status(err, IFN_BUSY, IFN_STAGE_PREPARE);
-    size_t bytes;
+    size_t bytes = 0;
     ifn_status status = batch->state == IFN_BATCH_CREATED ? ifn_cpu_abi_batch_bytes(batch, &bytes)
                                                           : IFN_INFER_INVALID_STATE;
     if (!status && bytes > batch->host_limit)
