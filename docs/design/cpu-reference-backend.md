@@ -320,6 +320,33 @@ tool without a peer. This checks against the reference without making a
 bitwise cross-architecture claim. Pass `--peer` for two captures that are
 expected to be bit-identical.
 
+## Long-context results
+
+The 1,027-token prompt and its 17-token peer completed both continuation
+steps on the pinned Inkling 2 Mini checkpoint. All ten greedy decisions
+matched the pinned Transformers FP32 reference. The Spark scalar singleton,
+scalar cohort and NEON cohort produced identical capture hashes across
+2,000,580 logits. AVX2 also passed the independent reference comparison.
+
+| Host and execution | Wall time | Peak process RSS | Maximum absolute error | Maximum per-row RMS error |
+| --- | ---: | ---: | ---: | ---: |
+| `spark-7468` scalar singleton | 1:44:40 | 15.42 GiB | 2.6572e-4 | 1.1380e-4 |
+| `spark-7468` scalar B=2 | 1:47:31 | 15.34 GiB | 2.6572e-4 | 1.1380e-4 |
+| `spark-7468` NEON B=2 | 1:23:55 | 15.44 GiB | 2.6572e-4 | 1.1380e-4 |
+| `core` AVX2 B=2 | 1:15:12 | 15.61 GiB | 1.6379e-4 | 7.6396e-5 |
+
+These are single real-model qualification runs. Each native process used
+one CPU thread. Runs overlapped on Spark and RSS includes pages from the
+shared checkpoint mapping. The independent eager reference used eight
+CPU threads. The native toolchain on both hosts was GCC 13.3 with
+`-O2 -fno-fast-math -ffp-contract=off`. The two scalar runs used the
+frozen executor from `fd2f0e1`.
+
+Token fixture SHA-256
+`62c7353e0148358a3720ae0a81a75460613833916db01c37afad4ea772af39b7`.
+The shared Spark capture SHA-256 was
+`e34644f976c00c1c1455b564df0f74f6cdb04c3d8bb1cb783344c05697e11a14`.
+
 ## Related contracts
 
 [Provider ABI](../inference-abi.md) · [Provider B=2](../provider-batching.md) ·
