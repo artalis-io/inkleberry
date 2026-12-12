@@ -52,6 +52,32 @@ static void ifn_test_mxfp8(void) {
     assert(out[5] == FLT_MIN * 128);
 }
 
+static void ifn_test_mxfp8_all_encodings(void) {
+    for (unsigned scale = 0; scale <= UINT8_MAX; ++scale) {
+        for (unsigned code = 0; code <= UINT8_MAX; ++code) {
+            uint8_t input[IFN_CPU_MXFP8_BLOCK];
+            memset(input, (int)code, sizeof input);
+            float actual[IFN_CPU_MXFP8_BLOCK] = {23.0f};
+            float expected[IFN_CPU_MXFP8_BLOCK] = {23.0f};
+            ifn_status status = IFN_FORMAT;
+            if (scale != UINT8_MAX && (code & 0x7fu) != 0x7fu) {
+                unsigned mantissa = code & 7u;
+                int exponent = (int)((code >> 3) & 15u);
+                float magnitude = exponent ? ldexpf((float)(8u + mantissa), exponent - 10)
+                                           : ldexpf((float)mantissa, -9);
+                float value = ldexpf((code & 128u) ? -magnitude : magnitude, (int)scale - 127);
+                if (isfinite(value)) {
+                    status = IFN_OK;
+                    for (size_t i = 0; i < IFN_CPU_MXFP8_BLOCK; ++i)
+                        expected[i] = value;
+                }
+            }
+            assert(ifn_cpu_decode_mxfp8(input, (uint8_t)scale, actual) == status);
+            assert(memcmp(actual, expected, sizeof actual) == 0);
+        }
+    }
+}
+
 static void ifn_test_checkpoint_floats(void) {
     const uint8_t bf16[] = {0x80, 0x3f}, f32[] = {0, 0, 0x60, 0xc0};
     const uint8_t bf16_inf[] = {0x80, 0x7f}, f32_nan[] = {0, 0, 0xc0, 0x7f};
@@ -69,7 +95,9 @@ static void ifn_test_checkpoint_floats(void) {
 int main(void) {
     ifn_test_nvfp4();
     ifn_test_mxfp8();
+    ifn_test_mxfp8_all_encodings();
     ifn_test_checkpoint_floats();
-    puts("CPU reference weights: nibble order, checkpoint floats, scales and finite output passed");
+    puts("CPU reference weights: nibble order, all 65,536 MXFP8 encodings, checkpoint floats and "
+         "finite output passed");
     return 0;
 }

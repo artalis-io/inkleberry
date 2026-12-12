@@ -70,12 +70,29 @@ ifn_status ifn_cpu_decode_mxfp8(const uint8_t input[IFN_CPU_MXFP8_BLOCK], uint8_
         return IFN_INVALID_ARGUMENT;
     if (scale == 255u)
         return IFN_FORMAT;
+    /* For nonzero E8M0 codes the exact power of two is a normal binary32
+     * value. Keep code zero on ldexpf so a subnormal multiplier is never
+     * interpreted as zero on a host that enables denormals-are-zero mode. */
+    uint32_t scale_bits = (uint32_t)scale << 23;
+    float power;
+    memcpy(&power, &scale_bits, sizeof power);
     float decoded[IFN_CPU_MXFP8_BLOCK];
-    for (unsigned i = 0; i < IFN_CPU_MXFP8_BLOCK; i++) {
-        if (!ifn_cpu_e4m3_finite(input[i]))
+    for (unsigned i = 0; i < IFN_CPU_MXFP8_BLOCK; ++i) {
+        uint8_t code = input[i];
+        if (!ifn_cpu_e4m3_finite(code))
             return IFN_FORMAT;
-        /* E8M0 is an unsigned power of two, including 2^-127 at code 0. */
-        decoded[i] = ldexpf(ifn_cpu_e4m3(input[i]), (int)scale - 127);
+        uint32_t mantissa = code & 7u;
+        uint32_t exponent = (code >> 3) & 15u;
+        float magnitude;
+        if (exponent) {
+            /* The E4M3FN exponent bias is 7, versus 127 for binary32. */
+            uint32_t bits = ((exponent + 120u) << 23) | (mantissa << 20);
+            memcpy(&magnitude, &bits, sizeof magnitude);
+        } else {
+            magnitude = (float)mantissa * (1.0f / 512.0f);
+        }
+        float value = code & 128u ? -magnitude : magnitude;
+        decoded[i] = scale ? value * power : ldexpf(value, -127);
         if (!isfinite(decoded[i]))
             return IFN_FORMAT;
     }
