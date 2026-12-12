@@ -154,6 +154,25 @@ larger cohorts and dynamic admission are follow-up candidates. Start with
 real batching evidence and a memory/performance profile before broadening
 the first CPU release.
 
+## Implementation evidence
+
+The initial private CPU weight primitives decode NVFP4 (E2M1 with E4M3FN
+block scales and an outer scale), MXFP8 (E4M3FN with E8M0 block scales),
+and checkpoint BF16/F32. The pinned checkpoint header confirms NVFP4
+for expert layers 0–19 and MXFP8 for layers 20–23. The CPU reference uses
+a binary32 division for the outer scale, with a separate check for malformed
+or non-finite metadata.
+
+`make cpu-reference-check` runs hand-calculated format fixtures as part of
+the host suite. On 12 December 2026, 64 actual expert blocks from both
+projection banks and layers 0, 19, 20, and 23 matched an independent
+Python calculation bit-for-bit on Linux x86-64 and AArch64. The sampled
+checkpoint SHA-256 was
+`65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1`.
+These results cover weight loading arithmetic at the block level. The
+next implementation step is validated expert-row views and scalar
+projections, followed by the composed forward pass.
+
 ## Related contracts
 
 [Provider ABI](../inference-abi.md) · [Provider B=2](../provider-batching.md) ·

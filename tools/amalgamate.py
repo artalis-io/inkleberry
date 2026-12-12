@@ -34,7 +34,12 @@ def sources(root=ROOT):
     optional = {'SERVING', 'SERVING_HEADERS'}
     transport = {'SERVING_HTTP', 'SERVING_HTTP_HEADERS', 'SERVING_KEEL', 'SERVING_KEEL_HEADERS'}
     tools = {'SERVING_TOOLS', 'SERVING_MEDIA', 'SERVING_TOOLS_HEADERS'}
-    if set(result) not in (required, required | optional, required | optional | transport, required | optional | transport | tools):
+    cpu = {'CPU_REFERENCE', 'CPU_REFERENCE_HEADERS'}
+    names = set(result)
+    if (names & cpu) not in (set(), cpu):
+        raise ValueError('Incomplete CPU reference source group')
+    if names - cpu not in (required, required | optional, required | optional | transport,
+                           required | optional | transport | tools):
         raise ValueError('Incomplete source manifest')
     return result
 

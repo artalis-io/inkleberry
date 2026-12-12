@@ -976,3 +976,17 @@ image-fuzz-smoke: | $(BUILD_DIR)
 	$(BUILD_DIR)/fuzz-image $(BUILD_DIR)/image-corpus -runs=3000 -max_len=65536
 fuzz-smoke: image-fuzz-smoke
 endif
+
+
+# CPU reference: packed checkpoint conversions, with strict FP32 flags.
+ifeq ($(IFN_WINDOWS),1)
+IFN_CPU_REFERENCE_FP = /fp:strict
+else
+IFN_CPU_REFERENCE_FP = -fno-fast-math -ffp-contract=off
+endif
+$(BUILD_DIR)/cpu-weight-decode$(EXE): test/cpu_weight_decode.c $(CPU_REFERENCE) $(CPU_REFERENCE_HEADERS) $(PUBLIC_HEADERS) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(CPU_REFERENCE),$(LDFLAGS) $(LDLIBS),$@)
+.PHONY: cpu-reference-check
+cpu-reference-check: $(BUILD_DIR)/cpu-weight-decode$(EXE)
+	$(BUILD_DIR)/cpu-weight-decode$(EXE)
+check: cpu-reference-check
