@@ -232,6 +232,30 @@ static void ifn_fake_dispatch(void *context) {
     (void)ifn_serving_worker_step(t->server);
 }
 
+static ifn_status ifn_fake_image_create(const ifn_tool_codec *codec, ifn_infer_allocator allocator,
+                                        ifn_infer_bytes body, uint32_t flags, uint64_t limit,
+                                        ifn_tool_turn **turn, size_t *owned) {
+    (void)codec;
+    (void)allocator;
+    (void)body;
+    (void)flags;
+    (void)limit;
+    (void)turn;
+    (void)owned;
+    return IFN_UNSUPPORTED;
+}
+
+static ifn_status ifn_fake_image_decode(ifn_tool_turn *turn) {
+    (void)turn;
+    return IFN_UNSUPPORTED;
+}
+
+static ifn_status ifn_fake_image_extensions(ifn_tool_turn *turn, ifn_infer_array *extensions) {
+    (void)turn;
+    (void)extensions;
+    return IFN_UNSUPPORTED;
+}
+
 int main(void) {
     for (ifn_fake_mode = 0; ifn_fake_mode < 8; ifn_fake_mode++) {
         ifn_serving_test t;
@@ -266,6 +290,14 @@ int main(void) {
         assert(ifn_http_create(&config, &ifn_fake_server) == IFN_SERVING_INVALID);
         assert(!ifn_fake_server); /* no verified identity policy */
         config.serving.prefix_cache = 0;
+        const ifn_tool_image_api images = {sizeof images, NULL, ifn_fake_image_create,
+                                           ifn_fake_image_decode, ifn_fake_image_extensions};
+        config.images = &images;
+        config.image_tokens = 512;
+        assert(ifn_http_create(&config, &ifn_fake_server) == IFN_SERVING_INVALID);
+        assert(!ifn_fake_server);
+        config.images = NULL;
+        config.image_tokens = 0;
         assert(ifn_http_create(&config, &ifn_fake_server) == IFN_SERVING_OK);
         t.server = ifn_http_core(ifn_fake_server);
         assert(ifn_serving_worker_bind(t.server, &ifn_serving_test_api, &t.model, &t.session) ==
