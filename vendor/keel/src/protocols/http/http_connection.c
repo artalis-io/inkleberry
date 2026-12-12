@@ -10,6 +10,7 @@
 #include <keel/proxy_protocol.h>
 #include "http_conn_internal.h"
 #include "http1_chunked_internal.h"   /* kl_http1_chunked_decode_used: where a body ended */
+#include "http_body_complete_internal.h"   /* kl_http_request_body_complete: the parser's end */
 #include "http_proto_hooks.h"        /* ws/h2 upgrade seam: core never names ws/h2 directly */
 #include "http_router_internal.h"     /* post-body middleware: match at header time, run after */
 #include "http_response_internal.h"   /* kl_http_response_build_iovec: a buffered response's length */
@@ -102,6 +103,7 @@ int kl_http_conn_pool_init(KlHttpConnPool *pool, int capacity, KlAllocator *allo
         pool->conns[i].next_free = (i < capacity - 1) ? &pool->conns[i + 1] : NULL;
         pool->conns[i].state = KL_HTTP_CONN_CLOSED;
         pool->conns[i].stream.alloc = alloc;
+        pool->conns[i].frame_anchor = &pool->conns[0];   /* the pool's innermost frame */
     }
 
     return 0;
@@ -148,6 +150,9 @@ static void conn_comp_tlsq_reset(KlHttpConn *c) {
 static void conn_request_body_reset(KlHttpConn *c) {
     c->request_body_received = 0;
     c->request_body_complete = 0;
+    c->body_error            = 0;
+    c->body_error_status     = 0;
+    c->await_refused         = 0;
     c->request_overrun       = 0;
     c->reject_discard        = 0;
     c->reject_input_done     = 0;
@@ -158,7 +163,141 @@ static void conn_request_body_reset(KlHttpConn *c) {
     c->drain_framing_usable  = 0;
     c->drain_unframed        = 0;
     c->body_kept             = 0;   /* kept body bytes belong to the request that read them */
+    c->body_complete_owed    = 0;   /* so does an owed on_complete: its reader is destroyed */
     c->stream.read_paused    = 0;   /* a pause belongs to the request that asked for it */
+}
+
+/* The server refused the body as it read it (the chunked decoder or the parser refused it, or the
+ * reader's on_data did; a 100 Continue or the copy of the head failed): the reader's one on_error.
+ * The body is marked as ended in an error before the call, so nothing called from that on_error, or
+ * from anything it resumes, awaits the body (kl_http_request_await_body): a later resume can never read
+ * the body again and deliver a second on_error. Body processing ends here; the request does not: a
+ * response on_data selected before it refused the body, one on_error selects with
+ * kl_http_request_send_response where a handler is driving the request, or one made after a
+ * suspension from on_error still stands, and the caller honours it as before. */
+static void conn_body_error(KlHttpConn *c, int status) {
+    c->body_error = 1;
+    c->body_error_status = status;
+    c->body_complete_owed = 0;           /* on_error instead: never both */
+    if (c->req.body_reader) c->req.body_reader->on_error(c->req.body_reader);
+}
+
+/* Whether a feed of body bytes to the reader goes on is this layer's decision, not the decoder's:
+ * the feed began with the connection in `state` (READING_BODY, or the head phase for a body read
+ * with its head) and the read not paused; once a reader callback has changed either (it suspended,
+ * selected an answer, closed, or paused the read), nothing more of the bytes in hand reaches the
+ * reader. The chunked decoder asks after each on_data (KlHttp1ChunkedStopFn). */
+typedef struct {
+    const KlHttpConn *c;
+    KlHttpConnState state;
+} ConnBodyFeed;
+
+/* cppcheck-suppress constParameterCallback ; KlHttp1ChunkedStopFn's signature: the decoder passes its caller's context through */
+static int conn_body_feed_stop(void *ctx) {
+    const ConnBodyFeed *f = ctx;
+    return f->c->state != f->state || f->c->stream.read_paused;
+}
+
+/* Keep `n` body bytes no reader callback has had yet (the rest of a feed that stopped, or input that
+ * arrived while the read was paused) at the front of read_buf, in order, for the resume that awaits
+ * the body or the un-pause (kl_http_conn_resume_body): they go to the body core before anything more
+ * is read. They are already accounted (request_body_received). The request head must not live in
+ * read_buf any more (conn_preserve_head) when `tail` is behind it. n == 0 leaves an empty window. */
+static void conn_keep_body(KlHttpConn *c, const char *tail, size_t n) {
+    if (n > 0 && tail != c->stream.read_buf) memmove(c->stream.read_buf, tail, n);
+    c->stream.read_len = n;
+    c->body_kept = n;
+}
+
+/* The body's framing ended: the reader's on_complete, unless a reader callback has stopped body
+ * delivery (the read is paused, or the connection is suspended, answering or closed): then it is
+ * owed (body_complete_owed) and conn_deliver_owed runs it on the resume. 1 if it ran (or there is no
+ * reader), 0 if owed. */
+static int conn_body_complete(KlHttpConn *c) {
+    KlHttpBodyReader *br = c->req.body_reader;
+    if (!br) return 1;
+    if (c->stream.read_paused || c->state == KL_HTTP_CONN_SUSPENDED ||
+        c->state == KL_HTTP_CONN_SENDING || c->state == KL_HTTP_CONN_CLOSED ||
+        c->state == KL_HTTP_CONN_DRAINING) {
+        c->body_complete_owed = 1;
+        return 0;
+    }
+    br->on_complete(br);
+    return 1;
+}
+
+void kl_http_request_body_complete(KlHttpRequest *req) {
+    KlHttpConn *c = kl_http_request_conn(req);
+    if (!c) {                            /* a parser driven without a connection */
+        if (req->body_reader) req->body_reader->on_complete(req->body_reader);
+        return;
+    }
+    (void)conn_body_complete(c);
+}
+
+static KlHttpConnState conn_run_post_middleware_and_handle(KlHttpConn *c, KlHttpRouter *router);
+static int conn_head_committed(const KlHttpConn *c);
+static void conn_end_keepalive(KlHttpConn *c);
+
+/* Deliver an owed on_complete, once, in a frame of the connection: only while it reads its body,
+ * not paused, and not while the server's free cancels its ops. A plain route's post-body middleware
+ * and handler, which waited for it, run then. */
+KlHttpConnState kl_http_conn_deliver_owed(KlHttpConn *c) {
+    if (!c->body_complete_owed || c->state != KL_HTTP_CONN_READING_BODY || c->stream.read_paused ||
+        c->free_cancel_pass)
+        return c->state;
+    c->body_complete_owed = 0;
+    KlHttpConn *outer = kl_http_conn_frame_enter(c);
+    if (c->req.body_reader) c->req.body_reader->on_complete(c->req.body_reader);
+    KlHttpConnState st = c->state;
+    if (!(c->route && c->route->streaming_handler) && c->state == KL_HTTP_CONN_READING_BODY)
+        st = conn_run_post_middleware_and_handle(c, c->router);
+    kl_http_conn_frame_leave(c, outer);
+    return st;
+}
+
+/* An answer a reader callback selected before the body was read (or before its end was delivered)
+ * ends the connection after it: the head, if not yet begun, says Connection: close, so a client
+ * that would reuse the connection does not race its close. */
+static void conn_end_keepalive_answered(KlHttpConn *c) {
+    conn_end_keepalive(c);
+    if (!conn_head_committed(c)) c->res.close_notice = 1;
+}
+
+/* Kept body bytes the application will no longer have (its answer is going out without awaiting
+ * them): the chunked decoder still frames them, so a drain that follows continues from where the
+ * wire is. Returns the decoder's verdict (0 when nothing was kept or the body is not chunked). */
+static int conn_kept_to_framing(KlHttpConn *c) {
+    int rc = 0;
+    if (c->body_kept) {
+        if (c->req.chunked) {
+            rc = kl_http1_chunked_decode(&c->chunked_dec, c->stream.read_buf, c->body_kept, NULL);
+            if (rc > 0) c->request_body_complete = 1;
+        }
+        c->body_kept = 0;
+    }
+    return rc;
+}
+
+/* A request whose body the server refused, resumed (kl_async_complete) by an on_resume that asked for
+ * the body (kl_http_request_await_body, refused: await_refused) and left the response as the
+ * connection initialised it (status 200, no header, no body, nothing sent). Answer it with the status
+ * the server sends where no suspension is involved (413, or 500 for a head copy that failed) rather
+ * than with an empty 200 for a body it refused. Only that case: a resume that did not ask for the body
+ * is sent as it stands (a status the application selected, a bare 200 included, or the initial
+ * response, as before), and so is any response that resume set beyond the initial one. The body was
+ * not read to its end: keep-alive ends. */
+static void conn_end_keepalive(KlHttpConn *c);
+
+void kl_http_conn_answer_refused_body(KlHttpConn *c) {
+    if (!c->await_refused || !c->body_error || c->body_error_status == 0) return;
+    const KlHttpResponse *r = &c->res;
+    if (r->headers_sent || r->body_mode != KL_HTTP_BODY_NONE || r->status != 200 || r->hdr_len != 0)
+        return;
+    (void)kl_http_response_error(&c->res, c->body_error_status,
+                                 c->body_error_status == 413 ? "Payload Too Large"
+                                                             : "Internal Server Error");
+    conn_end_keepalive(c);
 }
 
 KlHttpConn *kl_http_conn_acquire(KlHttpConnPool *pool, KlSocketHandle fd) {
@@ -501,9 +640,9 @@ static KlHttpConnState conn_process(KlHttpConn *c) {
     c->state = KL_HTTP_CONN_PROCESSING;
 
     if (c->route_result == 200 && c->route) {
-        c->dispatch_depth++;
+        KlHttpConn *outer = kl_http_conn_frame_enter(c);
         c->route->handler(&c->req, &c->res, c->route->user_data);
-        c->dispatch_depth--;
+        kl_http_conn_frame_leave(c, outer);
     } else if (c->route_result == 405) {
         kl_http_response_error(&c->res, 405, "Method Not Allowed");
     } else {
@@ -566,9 +705,9 @@ static KlHttpConnState conn_invoke_streaming_handler(KlHttpConn *c) {
         return c->state;
     }
     c->state = KL_HTTP_CONN_PROCESSING;
-    c->dispatch_depth++;
+    KlHttpConn *outer = kl_http_conn_frame_enter(c);
     c->route->handler(&c->req, &c->res, c->route->user_data);
-    c->dispatch_depth--;
+    kl_http_conn_frame_leave(c, outer);
 
     /* Yields keep the conn alive without transitioning to SENDING. */
     if (c->state == KL_HTTP_CONN_SUSPENDED) return KL_HTTP_CONN_SUSPENDED;
@@ -742,9 +881,9 @@ static KlHttpConnState conn_dispatch_request_body(KlHttpConn *c, KlHttpRouter *r
 static KlHttpConnState conn_dispatch_request(KlHttpConn *c, KlHttpRouter *router,
                                           const char *leftover_buf,
                                           size_t leftover_len) {
-    c->dispatch_depth++;
+    KlHttpConn *outer = kl_http_conn_frame_enter(c);
     KlHttpConnState st = conn_dispatch_request_body(c, router, leftover_buf, leftover_len);
-    c->dispatch_depth--;
+    kl_http_conn_frame_leave(c, outer);
     return st;
 }
 
@@ -857,7 +996,7 @@ static KlHttpConnState conn_dispatch_request_body(KlHttpConn *c, KlHttpRouter *r
             /* Not written in full: part of it may be on the wire, or (TLS) a record the engine
              * still holds would go out ahead of the next write. The stream cannot carry a response
              * any more: close, telling the reader its body will not come. */
-            if (c->req.body_reader) c->req.body_reader->on_error(c->req.body_reader);
+            conn_body_error(c, 0);
             conn_end_keepalive(c);
             c->state = KL_HTTP_CONN_CLOSED;
             return c->state;
@@ -881,7 +1020,11 @@ static KlHttpConnState conn_dispatch_request_body(KlHttpConn *c, KlHttpRouter *r
              * head its request still points at. Nothing has reached the reader yet, so a failed
              * copy can still end it the documented way. */
             if (conn_preserve_head(c) < 0) {
-                c->req.body_reader->on_error(c->req.body_reader);
+                conn_body_error(c, 500);
+                /* No handler has run yet: the request is not being handled, so its on_error can
+                 * neither answer it (kl_http_request_send_response) nor suspend it
+                 * (kl_async_suspend), and the connection is still reading its head. The server
+                 * answers. */
                 return kl_http_conn_reject_final(c, kl_500_response, sizeof(kl_500_response) - 1);
             }
             /* The body phase starts here, for a handler that suspends as much as for one that
@@ -896,9 +1039,7 @@ static KlHttpConnState conn_dispatch_request_body(KlHttpConn *c, KlHttpRouter *r
                  * that awaits the body feeds them before reading on (kl_http_conn_resume_body).
                  * With none, the body window is empty: a receive the resume posts lands at
                  * read_buf[0], not behind the request head. */
-                if (leftover_len > 0) memmove(c->stream.read_buf, leftover_buf, leftover_len);
-                c->stream.read_len = leftover_len;
-                c->body_kept = leftover_len;
+                conn_keep_body(c, leftover_buf, leftover_len);
             }
             if (s != KL_HTTP_CONN_READING_BODY) {
                 /* Handler completed synchronously (sent a response,
@@ -919,17 +1060,31 @@ static KlHttpConnState conn_dispatch_request_body(KlHttpConn *c, KlHttpRouter *r
              * which will resume it via the body reader's on_data. */
         }
 
+        /* Body bytes read with the head that no reader callback has had: the read was paused before
+         * the feed (a factory or a parked handler paused it), or a callback stopped the feed. They
+         * are kept behind the head until the body phase starts, then at read_buf[0]. */
+        const char *kept_buf = NULL;
+        size_t kept_len = 0;
+
         /* Parse leftover body data in-place (no memmove) */
-        if (c->req.chunked) {
-            kl_http1_chunked_init(&c->chunked_dec);
+        if (c->req.chunked) kl_http1_chunked_init(&c->chunked_dec);
+        if (leftover_len > 0 && c->stream.read_paused) {
+            kept_buf = leftover_buf;
+            kept_len = leftover_len;
+        } else if (c->req.chunked) {
             if (leftover_len > 0) {
                 size_t used = leftover_len;
+                ConnBodyFeed feed = { c, c->state };
                 int rc = kl_http1_chunked_decode_used(&c->chunked_dec,
                             leftover_buf, leftover_len,
-                            c->req.body_reader, &used);
+                            c->req.body_reader, &used, conn_body_feed_stop, &feed);
                 if (rc == 1) conn_note_overrun(c, leftover_buf + used, leftover_len - used);
+                if (rc == KL_HTTP1_CHUNKED_STOPPED) {
+                    kept_buf = leftover_buf + used;
+                    kept_len = leftover_len - used;
+                }
                 if (rc < 0) {
-                    c->req.body_reader->on_error(c->req.body_reader);
+                    conn_body_error(c, 413);
                     /* v2.1.2/v2.2.0: honor streaming handler's
                      * response if the on_error chain resumed it
                      * (see READING_BODY paths below for the twin). */
@@ -946,17 +1101,19 @@ static KlHttpConnState conn_dispatch_request_body(KlHttpConn *c, KlHttpRouter *r
                 }
                 if (rc == 1) {
                     c->request_body_complete = 1;   /* terminal chunk in the leftover */
-                    c->req.body_reader->on_complete(c->req.body_reader);
-                    if (c->route->streaming_handler) {
-                        /* For streaming_async: handler was invoked
-                         * above and may have completed during the
-                         * on_data + on_complete chain; return its
-                         * state. Otherwise: invoke now (legacy). */
-                        if (c->route->streaming_async)
-                            return c->state;
-                        return conn_invoke_streaming_handler(c);
+                    if (conn_body_complete(c)) {
+                        if (c->route->streaming_handler) {
+                            /* For streaming_async: handler was invoked
+                             * above and may have completed during the
+                             * on_data + on_complete chain; return its
+                             * state. Otherwise: invoke now (legacy). */
+                            if (c->route->streaming_async)
+                                return c->state;
+                            return conn_invoke_streaming_handler(c);
+                        }
+                        return conn_run_post_middleware_and_handle(c, router);
                     }
-                    return conn_run_post_middleware_and_handle(c, router);
+                    /* on_complete owed: the body phase below waits for the resume that delivers it */
                 }
             }
         } else if (leftover_len > 0) {
@@ -969,7 +1126,7 @@ static KlHttpConnState conn_dispatch_request_body(KlHttpConn *c, KlHttpRouter *r
                 conn_note_overrun(c, leftover_buf + body_consumed, leftover_len - body_consumed);
 
             if (bpr == KL_HTTP1_PARSE_ERROR) {
-                c->req.body_reader->on_error(c->req.body_reader);
+                conn_body_error(c, 413);
                 /* v2.1.2/v2.2.0: same handler-state-honoring as the
                  * chunked path. */
                 if (c->route->streaming_handler &&
@@ -984,12 +1141,16 @@ static KlHttpConnState conn_dispatch_request_body(KlHttpConn *c, KlHttpRouter *r
             }
             if (bpr == KL_HTTP1_PARSE_OK) {
                 c->request_body_complete = 1;       /* the leftover held the whole body */
-                if (c->route->streaming_handler) {
-                    if (c->route->streaming_async)
-                        return c->state;
-                    return conn_invoke_streaming_handler(c);
+                if (!c->body_complete_owed) {
+                    if (c->route->streaming_handler) {
+                        if (c->route->streaming_async)
+                            return c->state;
+                        return conn_invoke_streaming_handler(c);
+                    }
+                    return conn_run_post_middleware_and_handle(c, router);
                 }
-                return conn_run_post_middleware_and_handle(c, router);
+                /* on_complete owed (the on_data that ended the body stopped delivery): the body
+                 * phase below waits for the resume that delivers it */
             }
             /* INCOMPLETE: need more body data */
         }
@@ -1001,21 +1162,26 @@ static KlHttpConnState conn_dispatch_request_body(KlHttpConn *c, KlHttpRouter *r
          * pumping on_data. Async routes already invoked above. */
         if (c->route->streaming_handler && !c->route->streaming_async) {
             KlHttpConnState s = conn_invoke_streaming_handler(c);
-            if (s != KL_HTTP_CONN_READING_BODY)
+            if (s != KL_HTTP_CONN_READING_BODY) {
+                /* Answered without the kept bytes: keep them for the drain's framing. */
+                if (kept_len > 0 && conn_preserve_head(c) == 0) conn_keep_body(c, kept_buf, kept_len);
                 return s;
+            }
         }
         /* An async handler resumed by on_data during the leftover feed chose its own state (it
          * suspended, sent, or its op was cancelled): honour it, as conn_ingest_body does for
          * later reads, rather than overwrite it with READING_BODY. */
         if (c->route->streaming_async) {
             if (c->state == KL_HTTP_CONN_SUSPENDED) {
-                /* Every byte read with the headers went to the reader (the head is preserved):
-                 * the body window a resume reads into starts empty. */
-                c->stream.read_len = 0;
+                /* The bytes read with the headers that the reader has not had (the feed stopped
+                 * when it suspended) start the body window a resume reads into (the head is
+                 * preserved); with none, it starts empty. */
+                conn_keep_body(c, kept_buf, kept_len);
                 return c->state;
             }
             if (c->state == KL_HTTP_CONN_SENDING || c->state == KL_HTTP_CONN_CLOSED) {
-                conn_end_keepalive(c);
+                conn_keep_body(c, kept_buf, kept_len);   /* for the drain's framing */
+                conn_end_keepalive_answered(c);
                 return c->state;
             }
         }
@@ -1023,7 +1189,7 @@ static KlHttpConnState conn_dispatch_request_body(KlHttpConn *c, KlHttpRouter *r
         if (conn_preserve_head(c) < 0) {      /* the body is about to reuse read_buf */
             /* The reader (and a legacy streaming handler parked on it) ends with on_error, as on
              * any other failure mid-body, not with only destroy at release. */
-            c->req.body_reader->on_error(c->req.body_reader);
+            conn_body_error(c, 500);
             /* The on_error chain may have resumed that handler into a response of its own (or into
              * an async op): keep it (as every other on_error site does) rather than write a second
              * response after it. */
@@ -1035,9 +1201,14 @@ static KlHttpConnState conn_dispatch_request_body(KlHttpConn *c, KlHttpRouter *r
             }
             return kl_http_conn_reject_final(c, kl_500_response, sizeof(kl_500_response) - 1);
         }
-        c->stream.read_len = 0;
+        conn_keep_body(c, kept_buf, kept_len);   /* the body window: the kept bytes, or empty */
         c->body_start_ms = kl_monotonic_ms();
         c->state = KL_HTTP_CONN_READING_BODY;
+        /* A legacy streaming handler that ran after the feed stopped may have un-paused the read:
+         * nothing else would feed the kept bytes, or deliver an owed on_complete (no receive comes
+         * for bytes already read). */
+        if ((c->body_kept || c->body_complete_owed) && !c->stream.read_paused)
+            return kl_http_conn_resume_body(c);
         return c->state;
 
     } else if (!has_body) {
@@ -1066,7 +1237,7 @@ static KlHttpConnState conn_dispatch_request_body(KlHttpConn *c, KlHttpRouter *r
             if (leftover_len > 0) {
                 size_t used = leftover_len;
                 int rc = kl_http1_chunked_decode_used(&c->chunked_dec,
-                            leftover_buf, leftover_len, NULL, &used);
+                            leftover_buf, leftover_len, NULL, &used, NULL, NULL);
                 if (rc == 1) conn_note_overrun(c, leftover_buf + used, leftover_len - used);
                 if (rc < 0) {
                     /* Bytes that came with the headers fail as they would in a later read: 413,
@@ -1113,6 +1284,8 @@ static KlHttpConnState conn_dispatch_request_body(KlHttpConn *c, KlHttpRouter *r
 KlHttp1ParseResult kl_http_conn_parse_headers(KlHttpConn *c, const char **rest, size_t *rest_len) {
     *rest = NULL;
     *rest_len = 0;
+    /* A head is read only between requests: in any other state the bytes are not the next one's. */
+    if (c->state != KL_HTTP_CONN_READING) return KL_HTTP1_PARSE_ERROR;
     /* A count larger than the buffer means read_buf was reset without the parser: never feed the
      * parser from a stale offset, start the header parse over instead. */
     if (c->hdr_parsed > c->stream.read_len) {
@@ -1156,8 +1329,10 @@ KlHttp1ParseResult kl_http_conn_parse_headers(KlHttpConn *c, const char **rest, 
 int kl_http_conn_tls_body_pending(const KlHttpConn *c, KlHttpConnState st) {
     /* Paused or not: the pause takes hold at the record boundary (http_request.h), as in the body
      * read loop, which drains while pending() > 0 and then stops. */
-    return st == KL_HTTP_CONN_READING_BODY && c->state == KL_HTTP_CONN_READING_BODY && c->tls &&
-           c->tls->pending(c->tls) > 0;
+    /* Not over kept body bytes: they go to the body core first (kl_http_conn_resume_body), and a
+     * read lands at read_buf[0]. */
+    return st == KL_HTTP_CONN_READING_BODY && c->state == KL_HTTP_CONN_READING_BODY &&
+           !kl_http_conn_body_complete(c) && !c->body_kept && c->tls && c->tls->pending(c->tls) > 0;
 }
 
 void kl_http_conn_note_head_bytes(KlHttpConn *c, uint64_t now) {
@@ -1284,6 +1459,55 @@ read_more_headers: ;
         return c->state;
 
     } else if (c->state == KL_HTTP_CONN_READING_BODY) {
+        if (kl_http_conn_body_complete(c))
+            return c->state;                /* its answer is pending: nothing is read for it */
+        /* Kept body bytes go to the body core before anything is read over them. While the read is
+         * paused they wait, and a report (a reset, which a registration with no interest still
+         * gives, or a report captured before the pause took hold) is read behind them: received,
+         * kept, delivered to no callback, so a reset is still seen at once and the body ended. (The
+         * end of input, a FIN, is not reported while paused: the read deadline ends that.) */
+        if (c->body_kept) {
+            if (!c->stream.read_paused) return kl_http_conn_resume_body(c);
+            size_t room = c->stream.read_cap - c->body_kept;
+            kl_ssize_t nk;
+            if (room == 0) {
+                /* No room behind them: look at the connection without taking anything, so a reset
+                 * (which a registration with no interest still reports, on every wait) ends it now
+                 * instead of being reported again and again; an end of input found here ends it too. */
+                uint8_t probe;
+                kl_ssize_t pk = kl_sock_recv_peek(conn_sp(c), c->stream.fd, &probe, 1);
+                /* Input waiting behind them (the un-pause reads it), unless the connection has
+                 * failed under it: a reset leaves its error pending with the input still queued. */
+                int so_err = 0;
+                if (pk > 0 && (kl_sock_get_so_error(conn_sp(c), c->stream.fd, &so_err) != 0 || so_err == 0))
+                    return c->state;
+                if (pk < 0) {
+                    KlIoStatus ps = kl_sock_io_status(conn_sp(c));
+                    if (ps == KL_IO_WOULD_BLOCK || ps == KL_IO_INTERRUPTED) return c->state;
+                }
+                nk = -1;                           /* end of input, a reset, a failed peek */
+            } else {
+                nk = conn_read(c, c->stream.read_buf + c->body_kept, room);
+                if (nk < 0 && !c->tls) {
+                    KlIoStatus ks = kl_stream_io_status(&c->stream);
+                    if (ks == KL_IO_WOULD_BLOCK || ks == KL_IO_INTERRUPTED) return c->state;
+                }
+                if (nk == 0 && c->tls) return c->state;   /* TLS WANT_READ */
+            }
+            if (nk <= 0) {                         /* as for any body read that ends, below */
+                if (c->req.body_reader) {
+                    KlHttpConn *outer = kl_http_conn_frame_enter(c);
+                    c->req.body_reader->on_error(c->req.body_reader);
+                    kl_http_conn_frame_leave(c, outer);
+                }
+                c->state = KL_HTTP_CONN_CLOSED;
+                return c->state;
+            }
+            c->request_body_received += (uint64_t)nk;
+            c->body_kept += (size_t)nk;
+            c->stream.read_len = c->body_kept;
+            return c->state;
+        }
         int body_drains = 0;
 read_more_body: ;
         /* Transport: sliding window read into the start of the buffer, then feed
@@ -1299,9 +1523,9 @@ read_more_body: ;
             return c->state;   /* TLS WANT_READ: part of a record arrived; wait for the rest */
         if (nr <= 0) {
             if (c->req.body_reader) {
-                c->dispatch_depth++;            /* on_error may end an async op: closed below */
+                KlHttpConn *outer = kl_http_conn_frame_enter(c);   /* on_error may end an op */
                 c->req.body_reader->on_error(c->req.body_reader);
-                c->dispatch_depth--;
+                kl_http_conn_frame_leave(c, outer);
             }
             c->state = KL_HTTP_CONN_CLOSED;
             return c->state;
@@ -1309,8 +1533,7 @@ read_more_body: ;
         KlHttpConnState bst = kl_http_conn_ingest_body(c, (size_t)nr);
         /* Drain the decrypted record even when on_data paused: the socket will not signal these bytes
          * again, so the pause takes hold at the record boundary (http_request.h, pause semantics). */
-        if (bst == KL_HTTP_CONN_READING_BODY && c->tls && c->tls->pending(c->tls) > 0
-            && ++body_drains < KL_TLS_DRAIN_MAX)
+        if (kl_http_conn_tls_body_pending(c, bst) && ++body_drains < KL_TLS_DRAIN_MAX)
             goto read_more_body;
         return bst;
     }
@@ -1385,6 +1608,11 @@ static KlHttpConnState conn_send_complete(KlHttpConn *c) {
         kl_drain_pending(&c->res.drain)) {
         conn_end_keepalive(c);
     }
+    /* Another request only once this one's message has ended: a request answered before all of its
+     * body was read (a suspended request answered without awaiting the rest) ends with its
+     * connection, through the drain below. */
+    if (!kl_http_conn_message_ended(c))
+        conn_end_keepalive(c);
     /* A response begun before a graceful drain started still ends its connection. */
     if (conn_server_draining(c))
         c->req.keep_alive = 0;
@@ -1620,14 +1848,7 @@ KlHttpConnState kl_http_conn_begin_drain(KlHttpConn *c) {
      * body) are already accounted, but the chunked decoder has not seen them: feed them first, so
      * the drain's framing oracle continues from where the wire is rather than from a chunk-size
      * line it never read. */
-    int kept_rc = 0;
-    if (c->body_kept) {
-        if (c->req.chunked) {
-            kept_rc = kl_http1_chunked_decode(&c->chunked_dec, c->stream.read_buf, c->body_kept, NULL);
-            if (kept_rc > 0) c->request_body_complete = 1;
-        }
-        c->body_kept = 0;
-    }
+    int kept_rc = conn_kept_to_framing(c);
 
     size_t cap = c->reject_drain_max_bytes;
     uint32_t ms = c->reject_drain_timeout_ms;
@@ -1857,11 +2078,13 @@ KlHttpConnState kl_http_conn_reject_final(KlHttpConn *c, const char *resp, size_
          * the drain is disabled, nothing is read, as before. */
         if (c->reject_drain_max_bytes > 0 && c->reject_drain_timeout_ms > 0 &&
             kl_handle_valid(c->stream.fd) && conn_preserve_head(c) == 0) {
+            /* Kept body bytes are framed first: the reads below reuse read_buf. */
+            int kept_rc = conn_kept_to_framing(c);
             c->reject_discard = 1;
             c->reject_input_done = 0;
             c->drain_budget = c->reject_drain_max_bytes;
             c->drain_deadline_ms = kl_monotonic_ms() + (uint64_t)c->reject_drain_timeout_ms;
-            c->drain_framing_usable = 1;
+            c->drain_framing_usable = (kept_rc >= 0);
             c->stream.read_len = 0;
         }
         c->state = KL_HTTP_CONN_SENDING;
@@ -1882,9 +2105,9 @@ static KlHttpConnState conn_ingest_body(KlHttpConn *c, size_t nread);
 /* The body reader's on_data may resume a streaming-async handler, which may end an op: this frame
  * then drives or closes the connection (see dispatch_depth). */
 KlHttpConnState kl_http_conn_ingest_body(KlHttpConn *c, size_t nread) {
-    c->dispatch_depth++;
+    KlHttpConn *outer = kl_http_conn_frame_enter(c);
     KlHttpConnState st = conn_ingest_body(c, nread);
-    c->dispatch_depth--;
+    kl_http_conn_frame_leave(c, outer);
     return st;
 }
 
@@ -1892,27 +2115,55 @@ KlHttpConnState kl_http_conn_resume_body(KlHttpConn *c) {
     if (c->state != KL_HTTP_CONN_READING_BODY) return c->state;
     c->last_active_ms = kl_monotonic_ms();   /* a suspension is exempt from the idle timeout */
     size_t n = c->body_kept;
-    if (n == 0) return c->state;
+    if (n == 0) return kl_http_conn_deliver_owed(c);   /* an owed on_complete, if any */
     c->body_kept = 0;
     /* The dispatch already accounted these bytes; the body core accounts what it is fed. */
     c->request_body_received -= (c->request_body_received >= n) ? (uint64_t)n : c->request_body_received;
     c->stream.read_len = n;
-    return kl_http_conn_ingest_body(c, n);
+    KlHttpConnState st = kl_http_conn_ingest_body(c, n);
+    if (st == KL_HTTP_CONN_READING_BODY && !c->body_kept) st = kl_http_conn_deliver_owed(c);   /* after them */
+    return st;
 }
 
 static KlHttpConnState conn_ingest_body(KlHttpConn *c, size_t nread) {
+    /* Nothing after the body's end is this body's. Every driver stops reading there
+     * (kl_http_conn_body_read_stopped), so nothing is expected here; whatever was taken off the
+     * connection all the same ends keep-alive, as when more than the body comes in the read that
+     * ends it. The answer the request still waits for is sent. */
+    if (kl_http_conn_body_complete(c)) {
+        conn_note_overrun(c, c->stream.read_buf, nread);
+        return c->state;
+    }
+    /* A completion loop's receive, posted while the body was read, that completed once the connection
+     * was suspended, or is answered: its bytes wait at read_buf[0] (a resume that awaits the body, or
+     * the drain, takes them), and an answer sent with the body unread ends keep-alive. */
+    if (c->state != KL_HTTP_CONN_READING_BODY) {
+        c->body_kept = c->stream.read_len;     /* behind any bytes kept before (read_buf[0..]) */
+        c->request_body_received += (uint64_t)nread;
+        if (c->state != KL_HTTP_CONN_SUSPENDED) conn_end_keepalive(c);
+        return c->state;
+    }
     /* Account the bytes entering the body phase, so a drain that starts later (#278) knows where the
      * framing already is. For Content-Length this is the framing; for chunked the decoder below is,
      * and request_body_complete is set from ITS verdict, not from this tally. */
     c->request_body_received += (uint64_t)nread;
+    /* Paused: what was received anyway (the rest of a TLS record, a receive already posted, kept
+     * bytes fed by a resume) is kept for the un-pause, in order, and no reader callback runs. */
+    if (c->stream.read_paused) {
+        conn_keep_body(c, c->stream.read_buf, nread);
+        return c->state;
+    }
     if (c->req.chunked) {
         size_t used = nread;
+        ConnBodyFeed feed = { c, KL_HTTP_CONN_READING_BODY };
         int rc = kl_http1_chunked_decode_used(&c->chunked_dec, c->stream.read_buf, nread,
-                                              c->req.body_reader, &used);
+                                              c->req.body_reader, &used, conn_body_feed_stop, &feed);
         if (rc == 1) conn_note_overrun(c, c->stream.read_buf + used, nread - used);
+        /* A reader callback stopped the feed: the rest waits, in order, for the resume. */
+        if (rc == KL_HTTP1_CHUNKED_STOPPED)
+            conn_keep_body(c, c->stream.read_buf + used, nread - used);
         if (rc < 0) {
-            if (c->req.body_reader)
-                c->req.body_reader->on_error(c->req.body_reader);
+            conn_body_error(c, 413);
             /* Streaming routes: honor a response the on_error chain already set
              * instead of clobbering it with 413. Force keep-alive off (unread body
              * would bleed into the next request). */
@@ -1931,8 +2182,11 @@ static KlHttpConnState conn_ingest_body(KlHttpConn *c, size_t nread) {
         }
         if (rc == 1) {
             c->request_body_complete = 1;   /* terminal chunk: framing done (#278) */
-            if (c->req.body_reader)
-                c->req.body_reader->on_complete(c->req.body_reader);
+            if (!conn_body_complete(c)) {   /* owed: delivered on the resume */
+                if (c->state == KL_HTTP_CONN_SENDING || c->state == KL_HTTP_CONN_CLOSED)
+                    conn_end_keepalive_answered(c);
+                return c->state;
+            }
             /* c->router (not a param): READING_BODY is a continuation of the
              * request whose router was saved during the headers phase. */
             if (c->route && c->route->streaming_handler)
@@ -1944,7 +2198,7 @@ static KlHttpConnState conn_ingest_body(KlHttpConn *c, size_t nread) {
             if (c->state == KL_HTTP_CONN_SUSPENDED)
                 return c->state;
             if (c->state == KL_HTTP_CONN_SENDING || c->state == KL_HTTP_CONN_CLOSED) {
-                conn_end_keepalive(c);
+                conn_end_keepalive_answered(c);
                 return c->state;
             }
         }
@@ -1956,8 +2210,7 @@ static KlHttpConnState conn_ingest_body(KlHttpConn *c, size_t nread) {
     KlHttp1ParseResult pr = c->parser->parse(c->parser, &c->req,
                                         c->stream.read_buf, nread, &consumed);
     if (pr == KL_HTTP1_PARSE_ERROR) {
-        if (c->req.body_reader)
-            c->req.body_reader->on_error(c->req.body_reader);
+        conn_body_error(c, 413);
         if (c->route && c->route->streaming_handler &&
             (c->state == KL_HTTP_CONN_SENDING || c->state == KL_HTTP_CONN_CLOSED ||
              c->state == KL_HTTP_CONN_SUSPENDED)) {
@@ -1969,6 +2222,13 @@ static KlHttpConnState conn_ingest_body(KlHttpConn *c, size_t nread) {
     if (pr == KL_HTTP1_PARSE_OK) {
         if (consumed < nread) conn_note_overrun(c, c->stream.read_buf + consumed, nread - consumed);
         c->request_body_complete = 1;   /* declared length reached: framing done (#278) */
+        if (c->body_complete_owed) {   /* delivered (and handled) on the resume */
+            /* An answer selected by the on_data that ended the body ends body processing: the
+             * connection is not reused, as for every other framing (the dispatch path above). */
+            if (c->state == KL_HTTP_CONN_SENDING || c->state == KL_HTTP_CONN_CLOSED)
+                conn_end_keepalive_answered(c);
+            return c->state;
+        }
         if (c->route && c->route->streaming_handler)
             return c->state;
         return conn_run_post_middleware_and_handle(c, c->router);
@@ -1977,7 +2237,7 @@ static KlHttpConnState conn_ingest_body(KlHttpConn *c, size_t nread) {
         if (c->state == KL_HTTP_CONN_SUSPENDED)
             return c->state;
         if (c->state == KL_HTTP_CONN_SENDING || c->state == KL_HTTP_CONN_CLOSED) {
-            conn_end_keepalive(c);
+            conn_end_keepalive_answered(c);
             return c->state;
         }
     }
@@ -2075,3 +2335,8 @@ KlHttpConnState kl_http_conn_drain_hangup(KlHttpConn *c, KlEventMask ready) {
     c->drain_budget = SIZE_MAX;
     return c->state;
 }
+
+/* Every object type this file places in memory obtained from a KlAllocator. Kept at the end of
+ * the file, with its include, so no line above moves (line numbers reach the code via assert). */
+#include "../../alloc_align_internal.h"
+KL_ALLOC_ALIGN_ASSERT_(KlHttpConn);

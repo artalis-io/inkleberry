@@ -27,20 +27,22 @@ typedef struct {
     const ifn_tool_image_api *image_api;
     ifn_tool_turn *tool;
     size_t tool_bytes;
+    uint64_t counted_tokens;
     size_t used, capacity;
     char text[];
 } ifn_http_owner;
 
 typedef struct {
     bool used, closed, streaming, usage, begun, terminal, finishing, retired, collected, armed,
-        role_sent, tool_finished, failed, aborted, image;
+        role_sent, tool_finished, failed, aborted, image, anthropic, block_open, tool_block;
+    unsigned block_index;
     char completion_id[64];
     ifn_transport_id connection;
     ifn_serving_id job;
     ifn_tool_turn *tool;
     char *memory, *frame, *content, *reasoning, *answer;
     size_t frame_bytes, content_bytes, reasoning_bytes, answer_bytes, offset;
-    uint64_t stamp, progress, created;
+    uint64_t stamp, progress, created, input_tokens;
     size_t last_pending;
     uint64_t arrival_ns;
     ifn_http_observation observation;
@@ -99,9 +101,9 @@ const char *ifn_http_error_name(uint32_t value) {
 
 static ifn_http_job *ifn_http_lookup(ifn_http_server *, ifn_transport_id); /* defined below */
 static const ifn_transport_route ifn_http_routes[] = {
-    {"GET", "/health"},    {"GET", "/health/live"}, {"GET", "/health/ready"},
-    {"GET", "/v1/models"}, {"GET", "/metrics"},     {"POST", "/v1/chat/completions"},
-    {"POST", "/tokenize"}};
+    {"GET", "/health"},    {"GET", "/health/live"},  {"GET", "/health/ready"},
+    {"GET", "/v1/models"}, {"GET", "/metrics"},      {"POST", "/v1/chat/completions"},
+    {"POST", "/tokenize"}, {"POST", "/v1/messages"}, {"POST", "/v1/messages/count_tokens"}};
 
 static void *ifn_http_alloc(ifn_http_server *s, size_t bytes) {
     return s->config.serving.allocator.allocate(s->config.serving.allocator.context, bytes);
@@ -138,14 +140,16 @@ static bool ifn_http_equal(ifn_infer_bytes b, const char *text) {
 }
 
 static void ifn_http_reply_identified(ifn_http_server *s, ifn_transport_id id, unsigned status,
-                                      const char *type, const char *body, const char *request_id) {
+                                      const char *type, const char *body, const char *request_id,
+                                      bool anthropic) {
     const ifn_transport_api_v1 *n = s->config.network;
     ifn_transport_header headers[3] = {{"Cache-Control", "no-store"}};
     size_t count = 1;
     if (status == 429 || status == 503)
         headers[count++] = (ifn_transport_header){"Retry-After", "1"};
     if (request_id && request_id[0])
-        headers[count++] = (ifn_transport_header){"X-Request-ID", request_id};
+        headers[count++] =
+            (ifn_transport_header){anthropic ? "request-id" : "X-Request-ID", request_id};
     if (n->begin(s->transport, id, status, type, headers, count) != IFN_TRANSPORT_OK ||
         n->write(s->transport, id, body, strlen(body)) != IFN_TRANSPORT_OK ||
         n->finish(s->transport, id) != IFN_TRANSPORT_OK)
@@ -157,7 +161,8 @@ static void ifn_http_reply_type(ifn_http_server *s, ifn_transport_id id, unsigne
     ifn_http_job *job = ifn_http_lookup(s, id);
     if (job && !job->begun)
         job->observation.http_status = status;
-    ifn_http_reply_identified(s, id, status, type, body, job ? job->observation.request_id : NULL);
+    ifn_http_reply_identified(s, id, status, type, body, job ? job->observation.request_id : NULL,
+                              job && job->anthropic);
 }
 
 static void ifn_http_reply(ifn_http_server *s, ifn_transport_id id, unsigned status,
@@ -304,20 +309,25 @@ failed:
 }
 
 static void ifn_http_error_identified(ifn_http_server *s, ifn_transport_id id, unsigned status,
-                                      const char *message, uint32_t code, const char *request_id) {
+                                      const char *message, uint32_t code, const char *request_id,
+                                      bool anthropic) {
     for (unsigned i = 0; i < sizeof ifn_http_error_codes / sizeof *ifn_http_error_codes; i++)
         if (ifn_http_error_codes[i] == status)
             ifn_http_increment(&s->errors[i]);
     char body[512];
-    int bytes = snprintf(body, sizeof body,
-                         "{\"error\":{\"message\":\"%s\",\"code\":\"%s\",\"type\":\"%s\"}}",
-                         message, ifn_http_error_name(code),
-                         status >= 500   ? "server_error"
-                         : status == 429 ? "rate_limit_error"
-                         : status == 401 ? "authentication_error"
-                                         : "invalid_request_error");
+    const char *type = status == 401   ? "authentication_error"
+                       : status == 429 ? "rate_limit_error"
+                       : status >= 500 ? (anthropic ? "api_error" : "server_error")
+                                       : "invalid_request_error";
+    int bytes =
+        anthropic ? snprintf(body, sizeof body,
+                             "{\"type\":\"error\",\"error\":{\"type\":\"%s\",\"message\":\"%s\"}}",
+                             type, message)
+                  : snprintf(body, sizeof body,
+                             "{\"error\":{\"message\":\"%s\",\"code\":\"%s\",\"type\":\"%s\"}}",
+                             message, ifn_http_error_name(code), type);
     if (bytes > 0 && (size_t)bytes < sizeof body)
-        ifn_http_reply_identified(s, id, status, "application/json", body, request_id);
+        ifn_http_reply_identified(s, id, status, "application/json", body, request_id, anthropic);
     else
         (void)s->config.network->abort_response(s->transport, id);
 }
@@ -343,7 +353,7 @@ static void ifn_http_error(ifn_http_server *s, ifn_transport_id id, unsigned sta
             job->observation.http_status = status;
     }
     ifn_http_error_identified(s, id, status, message, code,
-                              job ? job->observation.request_id : NULL);
+                              job ? job->observation.request_id : NULL, job && job->anthropic);
 }
 
 static void ifn_http_observe(ifn_http_server *s, const ifn_http_observation *record) {
@@ -418,7 +428,7 @@ static void ifn_http_retired(void *context, ifn_serving_id id, const ifn_serving
 }
 
 static void ifn_http_reject(ifn_http_server *s, ifn_transport_id id, ifn_http_observation *o,
-                            uint64_t start, unsigned status, const char *message) {
+                            uint64_t start, bool anthropic, unsigned status, const char *message) {
     o->event = IFN_HTTP_REJECTED;
     o->http_status = status;
     o->error_code = ifn_http_status_code(status);
@@ -426,7 +436,7 @@ static void ifn_http_reject(ifn_http_server *s, ifn_transport_id id, ifn_http_ob
     uint64_t now = ifn_http_now(s);
     o->elapsed_valid = start && now >= start;
     o->elapsed_ns = o->elapsed_valid ? now - start : 0;
-    ifn_http_error_identified(s, id, status, message, o->error_code, o->request_id);
+    ifn_http_error_identified(s, id, status, message, o->error_code, o->request_id, anthropic);
     if (o->request_id[0])
         ifn_http_observe(s, o);
 }
@@ -473,6 +483,257 @@ static bool ifn_http_copy_string(ifn_http_owner *o, yyjson_val *value, ifn_infer
     return true;
 }
 
+/* Messages text blocks make up one logical message. Preserve byte order and
+ * the native template's single role boundary even when clients split blocks. */
+static bool ifn_http_anthropic_text(ifn_http_owner *o, yyjson_val *v, ifn_infer_bytes *out) {
+    if (yyjson_is_str(v))
+        return ifn_http_copy_string(o, v, out);
+    if (!yyjson_is_arr(v) || !yyjson_arr_size(v) || yyjson_arr_size(v) > 128)
+        return false;
+    static const char *const keys[] = {"type", "text", NULL};
+    size_t start = o->used, index, count;
+    yyjson_val *block;
+    yyjson_arr_foreach(v, index, count, block) {
+        ifn_infer_bytes part;
+        if (!ifn_http_keys(block, keys) ||
+            !yyjson_equals_str(yyjson_obj_get(block, "type"), "text") ||
+            !ifn_http_copy_string(o, yyjson_obj_get(block, "text"), &part))
+            return false;
+    }
+    *out = (ifn_infer_bytes){o->text + start, o->used - start};
+    return true;
+}
+
+static bool ifn_http_json_copy(yyjson_mut_doc *doc, yyjson_mut_val *to, const char *key,
+                               yyjson_val *from) {
+    return from && yyjson_mut_obj_add_val(doc, to, key, yyjson_val_mut_copy(doc, from));
+}
+
+static bool ifn_http_anthropic_parts(ifn_http_server *s, yyjson_mut_doc *doc, yyjson_mut_val *out,
+                                     yyjson_val *block, bool *imaging) {
+    static const char *const text_keys[] = {"type", "text", NULL};
+    static const char *const image_keys[] = {"type", "source", NULL};
+    static const char *const source_keys[] = {"type", "media_type", "data", NULL};
+    yyjson_val *type = yyjson_obj_get(block, "type");
+    if (yyjson_equals_str(type, "text"))
+        return ifn_http_keys(block, text_keys) && yyjson_is_str(yyjson_obj_get(block, "text")) &&
+               yyjson_mut_arr_append(out, yyjson_val_mut_copy(doc, block));
+    yyjson_val *source = yyjson_obj_get(block, "source");
+    if (!yyjson_equals_str(type, "image") || !ifn_http_keys(block, image_keys) ||
+        !ifn_http_keys(source, source_keys) ||
+        !yyjson_equals_str(yyjson_obj_get(source, "type"), "base64"))
+        return false;
+    yyjson_val *mime = yyjson_obj_get(source, "media_type"), *data = yyjson_obj_get(source, "data");
+    const char *prefix = yyjson_equals_str(mime, "image/png")    ? "data:image/png;base64,"
+                         : yyjson_equals_str(mime, "image/jpeg") ? "data:image/jpeg;base64,"
+                                                                 : NULL;
+    if (!prefix || !yyjson_is_str(data))
+        return false;
+    size_t base = strlen(prefix), bytes = yyjson_get_len(data);
+    if (bytes > 4u * 1024u * 1024u - base)
+        return false;
+    char *url = ifn_http_alloc(s, base + bytes);
+    if (!url)
+        return false;
+    memcpy(url, prefix, base);
+    memcpy(url + base, yyjson_get_str(data), bytes);
+    yyjson_mut_val *part = yyjson_mut_obj(doc);
+    yyjson_mut_val *link = part ? yyjson_mut_obj_add_obj(doc, part, "image_url") : NULL;
+    *imaging = true;
+    bool ok = link && yyjson_mut_obj_add_str(doc, part, "type", "image_url") &&
+              yyjson_mut_obj_add_strncpy(doc, link, "url", url, base + bytes) &&
+              yyjson_mut_arr_append(out, part);
+    ifn_http_free(s, url);
+    return ok;
+}
+
+static yyjson_mut_val *ifn_http_anthropic_message(yyjson_mut_doc *doc, yyjson_mut_val *messages,
+                                                  const char *role) {
+    yyjson_mut_val *m = yyjson_mut_obj(doc);
+    return m && yyjson_mut_obj_add_str(doc, m, "role", role) && yyjson_mut_arr_append(messages, m)
+               ? m
+               : NULL;
+}
+
+static bool ifn_http_anthropic_history(ifn_http_server *s, yyjson_mut_doc *doc,
+                                       yyjson_mut_val *messages, yyjson_val *input,
+                                       yyjson_alc *allocator, bool *imaging) {
+    static const char *const message_keys[] = {"role", "content", NULL};
+    static const char *const call_keys[] = {"type", "id", "name", "input", NULL};
+    static const char *const result_keys[] = {"type", "tool_use_id", "content", "is_error", NULL};
+    yyjson_val *role = yyjson_obj_get(input, "role"), *content = yyjson_obj_get(input, "content");
+    bool user = yyjson_equals_str(role, "user");
+    if (!ifn_http_keys(input, message_keys) || (!user && !yyjson_equals_str(role, "assistant")))
+        return false;
+    const char *role_name = user ? "user" : "assistant";
+    if (yyjson_is_str(content)) {
+        yyjson_mut_val *m = ifn_http_anthropic_message(doc, messages, role_name);
+        return m && ifn_http_json_copy(doc, m, "content", content);
+    }
+    if (!yyjson_is_arr(content) || !yyjson_arr_size(content) || yyjson_arr_size(content) > 128)
+        return false;
+    yyjson_mut_val *parts = yyjson_mut_arr(doc), *calls = yyjson_mut_arr(doc);
+    if (!parts || !calls)
+        return false;
+    size_t index, count;
+    yyjson_val *block;
+    yyjson_arr_foreach(content, index, count, block) {
+        yyjson_val *type = yyjson_obj_get(block, "type");
+        if (user && yyjson_equals_str(type, "tool_result")) {
+            yyjson_val *payload = yyjson_obj_get(block, "content"),
+                       *error = yyjson_obj_get(block, "is_error");
+            if (yyjson_mut_arr_size(parts) || !ifn_http_keys(block, result_keys) ||
+                (error && !yyjson_is_bool(error)))
+                return false;
+            yyjson_mut_val *m = ifn_http_anthropic_message(doc, messages, "tool");
+            if (!m ||
+                !ifn_http_json_copy(doc, m, "tool_call_id", yyjson_obj_get(block, "tool_use_id")))
+                return false;
+            if (yyjson_is_str(payload)) {
+                if (!ifn_http_json_copy(doc, m, "content", payload))
+                    return false;
+            } else if (yyjson_is_arr(payload) && yyjson_arr_size(payload) &&
+                       yyjson_arr_size(payload) <= 128) {
+                yyjson_mut_val *items = yyjson_mut_obj_add_arr(doc, m, "content");
+                size_t j, length;
+                yyjson_val *item;
+                yyjson_arr_foreach(payload, j, length, item) {
+                    if (!items || !ifn_http_anthropic_parts(s, doc, items, item, imaging))
+                        return false;
+                }
+            } else
+                return false;
+            /* The runtime treats tool output as caller-owned text. Add an explicit
+             * semantic label for failed tools without changing successful output. */
+            if (yyjson_get_bool(error)) {
+                yyjson_mut_val *value = yyjson_mut_obj_get(m, "content");
+                yyjson_mut_val *marked = yyjson_mut_arr(doc), *label = yyjson_mut_obj(doc);
+                if (!marked || !label || !yyjson_mut_obj_add_str(doc, label, "type", "text") ||
+                    !yyjson_mut_obj_add_str(doc, label, "text", "[Tool returned an error]") ||
+                    !yyjson_mut_arr_append(marked, label))
+                    return false;
+                if (yyjson_mut_is_arr(value)) {
+                    while (yyjson_mut_arr_size(value))
+                        if (!yyjson_mut_arr_append(marked, yyjson_mut_arr_remove_first(value)))
+                            return false;
+                } else {
+                    yyjson_mut_val *text = yyjson_mut_obj(doc);
+                    if (!text || !yyjson_mut_obj_add_str(doc, text, "type", "text") ||
+                        !yyjson_mut_obj_add_strn(doc, text, "text", yyjson_mut_get_str(value),
+                                                 yyjson_mut_get_len(value)) ||
+                        !yyjson_mut_arr_append(marked, text))
+                        return false;
+                }
+                if (!yyjson_mut_obj_put(m, yyjson_mut_str(doc, "content"), marked))
+                    return false;
+            }
+        } else if (!user && yyjson_equals_str(type, "tool_use")) {
+            yyjson_val *args = yyjson_obj_get(block, "input");
+            if (!ifn_http_keys(block, call_keys) || !yyjson_is_obj(args))
+                return false;
+            size_t bytes;
+            const char *serialized = yyjson_val_write_opts(args, 0, allocator, &bytes, NULL);
+            yyjson_mut_val *entry = yyjson_mut_obj(doc);
+            yyjson_mut_val *fn = entry ? yyjson_mut_obj_add_obj(doc, entry, "function") : NULL;
+            if (!serialized || !fn || !yyjson_mut_obj_add_str(doc, entry, "type", "function") ||
+                !ifn_http_json_copy(doc, entry, "id", yyjson_obj_get(block, "id")) ||
+                !ifn_http_json_copy(doc, fn, "name", yyjson_obj_get(block, "name")) ||
+                !yyjson_mut_obj_add_strn(doc, fn, "arguments", serialized, bytes) ||
+                !yyjson_mut_arr_append(calls, entry))
+                return false;
+        } else if (yyjson_mut_arr_size(calls) ||
+                   !ifn_http_anthropic_parts(s, doc, parts, block, imaging))
+            return false;
+    }
+    if (!yyjson_mut_arr_size(parts) && !yyjson_mut_arr_size(calls))
+        return true; /* results are already independent messages */
+    yyjson_mut_val *m = ifn_http_anthropic_message(doc, messages, role_name);
+    return m && (!yyjson_mut_arr_size(parts) || yyjson_mut_obj_add_val(doc, m, "content", parts)) &&
+           (!yyjson_mut_arr_size(calls) || yyjson_mut_obj_add_val(doc, m, "tool_calls", calls));
+}
+
+static bool ifn_http_anthropic_has_media(yyjson_val *messages) {
+    for (size_t i = 0; i < yyjson_arr_size(messages); ++i) {
+        yyjson_val *parts = yyjson_obj_get(yyjson_arr_get(messages, i), "content");
+        for (size_t j = 0; j < yyjson_arr_size(parts); ++j)
+            if (yyjson_equals_str(yyjson_obj_get(yyjson_arr_get(parts, j), "type"), "image"))
+                return true;
+    }
+    return false;
+}
+
+static bool ifn_http_anthropic_depth(yyjson_val *v, unsigned depth) {
+    if (depth > 32)
+        return false;
+    size_t i, n;
+    yyjson_val *key, *child;
+    if (yyjson_is_obj(v)) {
+        yyjson_obj_foreach(v, i, n, key,
+                           child) if (!ifn_http_anthropic_depth(child, depth + 1)) return false;
+    } else if (yyjson_is_arr(v)) {
+        yyjson_arr_foreach(v, i, n,
+                           child) if (!ifn_http_anthropic_depth(child, depth + 1)) return false;
+    }
+    return true;
+}
+
+static ifn_infer_bytes ifn_http_anthropic_convert(ifn_http_server *s, yyjson_val *root,
+                                                  yyjson_alc *allocator, bool *imaging) {
+    static const char *const tool_keys[] = {"name", "description", "input_schema", NULL};
+    static const char *const choice_keys[] = {"type", NULL};
+    if (!ifn_http_anthropic_depth(root, 0))
+        return (ifn_infer_bytes){0};
+    yyjson_mut_doc *doc = yyjson_mut_doc_new(allocator);
+    yyjson_mut_val *normalized = doc ? yyjson_mut_obj(doc) : NULL;
+    yyjson_mut_val *messages =
+        normalized ? yyjson_mut_obj_add_arr(doc, normalized, "messages") : NULL;
+    yyjson_val *system = yyjson_obj_get(root, "system"), *tools = yyjson_obj_get(root, "tools"),
+               *choice = yyjson_obj_get(root, "tool_choice"),
+               *input = yyjson_obj_get(root, "messages");
+    if (!messages || !ifn_http_json_copy(doc, normalized, "model", yyjson_obj_get(root, "model")) ||
+        !yyjson_is_arr(input) || !yyjson_arr_size(input) ||
+        yyjson_arr_size(input) > IFN_HTTP_MESSAGES)
+        return (ifn_infer_bytes){0};
+    if (system) {
+        yyjson_mut_val *m = ifn_http_anthropic_message(doc, messages, "system");
+        if (!m || !ifn_http_json_copy(doc, m, "content", system))
+            return (ifn_infer_bytes){0};
+    }
+    size_t i, count;
+    yyjson_val *item;
+    yyjson_arr_foreach(input, i, count, item) {
+        if (!ifn_http_anthropic_history(s, doc, messages, item, allocator, imaging))
+            return (ifn_infer_bytes){0};
+    }
+    if (tools) {
+        if (!yyjson_is_arr(tools) || !yyjson_arr_size(tools) || yyjson_arr_size(tools) > 32)
+            return (ifn_infer_bytes){0};
+        yyjson_mut_val *list = yyjson_mut_obj_add_arr(doc, normalized, "tools");
+        yyjson_arr_foreach(tools, i, count, item) {
+            yyjson_mut_val *tool = yyjson_mut_obj(doc);
+            yyjson_mut_val *fn = tool ? yyjson_mut_obj_add_obj(doc, tool, "function") : NULL;
+            yyjson_val *description = yyjson_obj_get(item, "description");
+            if (!list || !fn || !ifn_http_keys(item, tool_keys) ||
+                !yyjson_mut_obj_add_str(doc, tool, "type", "function") ||
+                !ifn_http_json_copy(doc, fn, "name", yyjson_obj_get(item, "name")) ||
+                !ifn_http_json_copy(doc, fn, "parameters", yyjson_obj_get(item, "input_schema")) ||
+                (description && !ifn_http_json_copy(doc, fn, "description", description)) ||
+                !yyjson_mut_arr_append(list, tool))
+                return (ifn_infer_bytes){0};
+        }
+    }
+    if (choice) {
+        yyjson_val *type = yyjson_obj_get(choice, "type");
+        if (!tools || !ifn_http_keys(choice, choice_keys) ||
+            (!yyjson_equals_str(type, "auto") && !yyjson_equals_str(type, "none")) ||
+            !ifn_http_json_copy(doc, normalized, "tool_choice", type))
+            return (ifn_infer_bytes){0};
+    }
+    size_t bytes = 0;
+    const char *encoded = yyjson_mut_val_write_opts(normalized, 0, allocator, &bytes, NULL);
+    return (ifn_infer_bytes){encoded, bytes};
+}
+
 static ifn_status ifn_http_prepare_tools(void *context, ifn_infer_error_v1 *error) {
     ifn_http_owner *o = context;
     ifn_status status = o->tool_api->prepare(o->tool);
@@ -498,8 +759,8 @@ static ifn_status ifn_http_prepare_tools(void *context, ifn_infer_error_v1 *erro
 }
 
 static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_request *req,
-                                      bool counting, bool *stream, bool *usage, const char **error,
-                                      unsigned *http) {
+                                      bool counting, bool anthropic, bool *stream, bool *usage,
+                                      const char **error, unsigned *http) {
     static const char *const allowed[] = {"model",
                                           "messages",
                                           "tools",
@@ -535,6 +796,7 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
     yyjson_doc *doc =
         yyjson_read_opts((char *)req->body.data, (size_t)req->body.bytes, 0, &allocator, NULL);
     ifn_http_owner *o = NULL;
+    void *conversion = NULL;
     if (!doc)
         goto done;
     yyjson_val *root = yyjson_doc_get_root(doc), *v;
@@ -547,8 +809,30 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
                                                 "continue_final_message",
                                                 "add_special_tokens",
                                                 NULL};
-    if (!ifn_http_keys(root, counting ? count_allowed : allowed))
+    static const char *const messages_allowed[] = {
+        "model", "system",     "messages", "stream",      "temperature", "top_p",
+        "top_k", "max_tokens", "tools",    "tool_choice", "metadata",    NULL};
+    static const char *const messages_count_allowed[] = {"model", "system",      "messages",
+                                                         "tools", "tool_choice", NULL};
+    const char *const *request_keys = anthropic
+                                          ? (counting ? messages_count_allowed : messages_allowed)
+                                          : (counting ? count_allowed : allowed);
+    if (!ifn_http_keys(root, request_keys))
         goto done;
+    if (anthropic) {
+        static const char *const metadata_keys[] = {"user_id", NULL};
+        yyjson_val *meta = yyjson_obj_get(root, "metadata");
+        if (meta &&
+            (!ifn_http_keys(meta, metadata_keys) ||
+             (yyjson_obj_get(meta, "user_id") && !yyjson_is_str(yyjson_obj_get(meta, "user_id")))))
+            goto done;
+        if (s->config.network->minor >= 1 && ifn_http_equal(req->api_version, "2026-10-21") &&
+            (yyjson_obj_get(root, "temperature") || yyjson_obj_get(root, "top_p") ||
+             yyjson_obj_get(root, "top_k"))) {
+            *error = "Sampling parameters require anthropic-version: 2023-06-01";
+            goto done;
+        }
+    }
     v = yyjson_obj_get(root, "model");
     if (!yyjson_equals_str(v, s->alias)) {
         *error = "Unknown model alias";
@@ -582,13 +866,67 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
     bool tooling = yyjson_obj_get(root, "tools") != NULL;
     bool imaging = false;
     yyjson_val *image_messages = yyjson_obj_get(root, "messages");
-    for (size_t i = 0; i < yyjson_arr_size(image_messages); i++) {
+    for (size_t i = 0; !anthropic && i < yyjson_arr_size(image_messages); i++) {
         yyjson_val *parts = yyjson_obj_get(yyjson_arr_get(image_messages, i), "content");
         for (size_t j = 0; j < yyjson_arr_size(parts); j++)
             if (yyjson_equals_str(yyjson_obj_get(yyjson_arr_get(parts, j), "type"), "image_url"))
                 imaging = true;
     }
-    if (raw) {
+    ifn_infer_bytes tool_body = req->body;
+    if (anthropic) {
+        o->request.output_flags &= ~IFN_INFER_OUTPUT_REASONING;
+        if (!counting && !yyjson_obj_get(root, "max_tokens"))
+            goto invalid;
+        if (tooling || yyjson_obj_get(root, "tool_choice") ||
+            ifn_http_anthropic_has_media(image_messages)) {
+            size_t bytes = (size_t)req->body.bytes * 8 + 128 * 1024;
+            if (bytes > 64u * 1024u * 1024u)
+                goto invalid;
+            conversion = ifn_http_alloc(s, bytes);
+            if (!conversion) {
+                *http = 503;
+                *error = "JSON conversion budget unavailable";
+                goto invalid;
+            }
+            yyjson_alc conversion_allocator;
+            yyjson_alc_pool_init(&conversion_allocator, conversion, bytes);
+            tool_body = ifn_http_anthropic_convert(s, root, &conversion_allocator, &imaging);
+            if (!tool_body.data || tool_body.bytes > s->config.transport.body_bytes)
+                goto invalid;
+        }
+    }
+    if (anthropic && !tooling && !imaging) {
+        static const char *const message_keys[] = {"role", "content", NULL};
+        yyjson_val *system = yyjson_obj_get(root, "system");
+        size_t used = 0;
+        size_t count = yyjson_arr_size(image_messages);
+        if (!count || count > IFN_HTTP_MESSAGES - (system != NULL))
+            goto invalid;
+        if (system) {
+            ifn_infer_message_v1 *m = &o->messages[used++];
+            IFN_INFER_INIT(*m);
+            m->role = IFN_ROLE_SYSTEM;
+            m->content_present = 1;
+            if (!ifn_http_anthropic_text(o, system, &m->content))
+                goto invalid;
+        }
+        for (size_t i = 0; i < count; ++i) {
+            yyjson_val *input = yyjson_arr_get(image_messages, i);
+            if (!ifn_http_keys(input, message_keys))
+                goto invalid;
+            ifn_infer_message_v1 *m = &o->messages[used++];
+            IFN_INFER_INIT(*m);
+            yyjson_val *role = yyjson_obj_get(input, "role");
+            m->role = yyjson_equals_str(role, "user")        ? IFN_ROLE_USER
+                      : yyjson_equals_str(role, "assistant") ? IFN_ROLE_ASSISTANT
+                                                             : 0;
+            m->content_present = 1;
+            if (!m->role ||
+                !ifn_http_anthropic_text(o, yyjson_obj_get(input, "content"), &m->content))
+                goto invalid;
+        }
+        o->input.messages = (ifn_infer_array){o->messages, used, sizeof o->messages[0], 0};
+    } else if (raw) {
         if (tooling || yyjson_obj_get(root, "messages") ||
             yyjson_obj_get(root, "add_generation_prompt") ||
             yyjson_obj_get(root, "continue_final_message") ||
@@ -618,10 +956,10 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
         ifn_status status;
         if (imaging) {
             o->image_api = s->config.images;
-            status = o->image_api->create(codec, o->allocator, req->body, o->request.output_flags,
+            status = o->image_api->create(codec, o->allocator, tool_body, o->request.output_flags,
                                           s->config.image_tokens, &o->tool, &o->tool_bytes);
         } else
-            status = s->config.tools->create(codec, o->allocator, req->body,
+            status = s->config.tools->create(codec, o->allocator, tool_body,
                                              o->request.output_flags, &o->tool, &o->tool_bytes);
         if (status) {
             *http = status == IFN_OUT_OF_MEMORY            ? 503
@@ -639,6 +977,35 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
         if (imaging)
             o->request.required_features |= IFN_INFER_CAP_IMAGE_INPUT;
         o->request.max_event_bytes = sizeof(int32_t);
+        if (anthropic && !counting && yyjson_get_bool(yyjson_obj_get(root, "stream"))) {
+            ifn_tool_turn *turn = NULL;
+            size_t owned = 0;
+            const ifn_tool_codec *count_codec = &s->config.count_codec;
+            if (!s->config.count_tokens || !count_codec->encode || !count_codec->decode) {
+                *http = 503;
+                *error = "Counting codec unavailable";
+                goto invalid;
+            }
+            status = imaging ? o->image_api->create(count_codec, o->allocator, tool_body,
+                                                    o->request.output_flags, s->config.image_tokens,
+                                                    &turn, &owned)
+                             : o->tool_api->create(count_codec, o->allocator, tool_body,
+                                                   o->request.output_flags, &turn, &owned);
+            if (!status)
+                status = o->tool_api->prepare(turn);
+            if (!status)
+                status =
+                    s->config.count_tokens(s->config.tokenizer_context, o->tool_api->input(turn),
+                                           &o->request, &o->counted_tokens);
+            if (turn)
+                o->tool_api->destroy(turn);
+            if (status) {
+                *http = status == IFN_OUT_OF_MEMORY ? 503 : 400;
+                *error = "Cannot count prompt for stream";
+                goto invalid;
+            }
+        }
+
     } else {
         if (yyjson_obj_get(root, "tool_choice"))
             goto invalid;
@@ -699,7 +1066,7 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
     v = yyjson_obj_get(root, "temperature");
     if (v) {
         double d = yyjson_get_num(v);
-        if (!yyjson_is_num(v) || !isfinite(d) || d < 0 || d > 2)
+        if (!yyjson_is_num(v) || !isfinite(d) || d < 0 || d > (anthropic ? 1 : 2))
             goto invalid;
         if (s->config.serving.policy == IFN_SERVING_THROUGHPUT && d != 0) {
             *error = "Throughput policy requires greedy sampling (temperature=0)";
@@ -713,6 +1080,12 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
         if (!yyjson_is_num(v) || !isfinite(d) || d <= 0 || d > 1)
             goto invalid;
         o->request.top_p = (float)d;
+    }
+    v = yyjson_obj_get(root, "top_k");
+    if (v) {
+        if (!yyjson_is_uint(v) || yyjson_get_uint(v) > 200058)
+            goto invalid;
+        o->request.top_k = (int32_t)yyjson_get_uint(v);
     }
     v = yyjson_obj_get(root, "seed");
     if (v) {
@@ -751,6 +1124,7 @@ invalid:
 done:
     if (doc)
         yyjson_doc_free(doc);
+    ifn_http_free(s, conversion);
     ifn_http_free(s, pool);
     return o;
 }
@@ -837,10 +1211,13 @@ static void ifn_http_request(void *context, ifn_transport_id id, const ifn_trans
                                   : "{\"status\":\"unready\"}");
         return;
     }
+    bool messages = ifn_http_equal(req->path, "/v1/messages");
+    bool messages_count = ifn_http_equal(req->path, "/v1/messages/count_tokens");
+    bool anthropic = messages || messages_count;
     ifn_http_observation observation = {0};
-    if (ifn_http_equal(req->path, "/v1/chat/completions")) {
+    if (messages || ifn_http_equal(req->path, "/v1/chat/completions")) {
         if (s->chat_requests == UINT64_MAX) {
-            ifn_http_reject(s, id, &observation, req->started_ns, 503,
+            ifn_http_reject(s, id, &observation, req->started_ns, anthropic, 503,
                             "Request identity space exhausted");
             return;
         }
@@ -850,8 +1227,28 @@ static void ifn_http_request(void *context, ifn_transport_id id, const ifn_trans
         memcpy(observation.build_id, s->build_id, sizeof observation.build_id);
         memcpy(observation.model_id, s->model_id, sizeof observation.model_id);
     }
-    if (s->config.serving.prefix_cache && !req->authorization.bytes) {
-        ifn_http_reject(s, id, &observation, req->started_ns, 401,
+    char bearer[7 + 256];
+    ifn_infer_bytes authorization = req->authorization;
+    if (anthropic && s->config.network->minor >= 1) {
+        if (!ifn_http_equal(req->api_version, "2023-06-01") &&
+            !ifn_http_equal(req->api_version, "2026-10-21")) {
+            ifn_http_reject(s, id, &observation, req->started_ns, anthropic, 400,
+                            "Use anthropic-version: 2023-06-01 or 2026-10-21");
+            return;
+        }
+        if (req->api_key.bytes) {
+            if (authorization.bytes || req->api_key.bytes > sizeof bearer - 7) {
+                ifn_http_reject(s, id, &observation, req->started_ns, anthropic, 401,
+                                "Supply one valid credential");
+                return;
+            }
+            memcpy(bearer, "Bearer ", 7);
+            memcpy(bearer + 7, req->api_key.data, (size_t)req->api_key.bytes);
+            authorization = (ifn_infer_bytes){bearer, 7 + req->api_key.bytes};
+        }
+    }
+    if (s->config.serving.prefix_cache && !authorization.bytes) {
+        ifn_http_reject(s, id, &observation, req->started_ns, anthropic, 401,
                         "Credentials required for prefix reuse");
         return;
     }
@@ -859,14 +1256,14 @@ static void ifn_http_request(void *context, ifn_transport_id id, const ifn_trans
     size_t principal_bytes = 8;
     if (s->config.authorize) {
         principal_bytes = 0;
-        if (!s->config.authorize(s->config.authorization_context, req->authorization, principal,
+        if (!s->config.authorize(s->config.authorization_context, authorization, principal,
                                  sizeof principal, &principal_bytes) ||
             !principal_bytes || principal_bytes > sizeof principal) {
-            ifn_http_reject(s, id, &observation, req->started_ns, 401, "Unauthorized");
+            ifn_http_reject(s, id, &observation, req->started_ns, anthropic, 401, "Unauthorized");
             return;
         }
-    } else if (req->authorization.bytes) {
-        ifn_http_reject(s, id, &observation, req->started_ns, 401,
+    } else if (authorization.bytes) {
+        ifn_http_reject(s, id, &observation, req->started_ns, anthropic, 401,
                         "Authentication is not configured");
         return;
     }
@@ -884,26 +1281,29 @@ static void ifn_http_request(void *context, ifn_transport_id id, const ifn_trans
         return;
     }
     if (s->closing) {
-        ifn_http_reject(s, id, &observation, req->started_ns, 503,
+        ifn_http_reject(s, id, &observation, req->started_ns, anthropic, 503,
                         s->unusable ? "Worker not ready" : "Server draining");
         return;
     }
     if (req->content_type.bytes < 16 || memcmp(req->content_type.data, "application/json", 16) ||
         (req->content_type.bytes > 16 && ((const char *)req->content_type.data)[16] != ';')) {
-        ifn_http_reject(s, id, &observation, req->started_ns, 415, "Use application/json");
+        ifn_http_reject(s, id, &observation, req->started_ns, anthropic, 415,
+                        "Use application/json");
         return;
     }
-    if (ifn_http_equal(req->path, "/tokenize")) {
+    if (messages_count || ifn_http_equal(req->path, "/tokenize")) {
         if (!s->config.count_tokens || !s->config.context_tokens) {
-            ifn_http_reject(s, id, &observation, req->started_ns, 503, "Tokenizer unavailable");
+            ifn_http_reject(s, id, &observation, req->started_ns, anthropic, 503,
+                            "Tokenizer unavailable");
             return;
         }
         bool stream, usage;
         const char *error;
         unsigned code;
-        ifn_http_owner *owner = ifn_http_parse(s, req, true, &stream, &usage, &error, &code);
+        ifn_http_owner *owner =
+            ifn_http_parse(s, req, true, anthropic, &stream, &usage, &error, &code);
         if (!owner) {
-            ifn_http_reject(s, id, &observation, req->started_ns, code, error);
+            ifn_http_reject(s, id, &observation, req->started_ns, anthropic, code, error);
             return;
         }
         uint64_t count = 0;
@@ -918,13 +1318,15 @@ static void ifn_http_request(void *context, ifn_transport_id id, const ifn_trans
                                             &owner->request, &count);
         ifn_http_owner_free(NULL, owner);
         if (status) {
-            ifn_http_reject(s, id, &observation, req->started_ns,
+            ifn_http_reject(s, id, &observation, req->started_ns, anthropic,
                             status == IFN_OUT_OF_MEMORY ? 503 : 400, "Cannot count prompt");
             return;
         }
         char body[160];
         snprintf(body, sizeof body, "{\"count\":%" PRIu64 ",\"max_model_len\":%" PRIu64 "}", count,
                  s->config.context_tokens);
+        if (messages_count)
+            snprintf(body, sizeof body, "{\"input_tokens\":%" PRIu64 "}", count);
         ifn_http_reply(s, id, 200, body);
         return;
     }
@@ -935,29 +1337,42 @@ static void ifn_http_request(void *context, ifn_transport_id id, const ifn_trans
             break;
         }
     if (!job) {
-        ifn_http_reject(s, id, &observation, req->started_ns, 503,
+        ifn_http_reject(s, id, &observation, req->started_ns, anthropic, 503,
                         "Retained response limit reached");
         return;
     }
     uint64_t arrival = req->started_ns;
     if (!arrival || arrival > ifn_http_now(s) || s->config.deadline_ns > UINT64_MAX - arrival ||
         ifn_http_now(s) >= arrival + s->config.deadline_ns) {
-        ifn_http_reject(s, id, &observation, req->started_ns, 504, "Request deadline expired");
+        ifn_http_reject(s, id, &observation, req->started_ns, anthropic, 504,
+                        "Request deadline expired");
         return;
     }
     bool stream, usage;
     const char *error;
     unsigned code;
-    ifn_http_owner *owner = ifn_http_parse(s, req, false, &stream, &usage, &error, &code);
+    ifn_http_owner *owner =
+        ifn_http_parse(s, req, false, anthropic, &stream, &usage, &error, &code);
     if (!owner) {
-        ifn_http_reject(s, id, &observation, req->started_ns, code, error);
+        ifn_http_reject(s, id, &observation, req->started_ns, anthropic, code, error);
+        return;
+    }
+    uint64_t input_tokens = owner->counted_tokens;
+    if (messages && stream && !owner->tool &&
+        (!s->config.count_tokens ||
+         s->config.count_tokens(s->config.tokenizer_context, &owner->input, &owner->request,
+                                &input_tokens) != IFN_OK)) {
+        ifn_http_owner_free(owner, owner);
+        ifn_http_reject(s, id, &observation, req->started_ns, anthropic, 503,
+                        "Cannot count prompt for stream");
         return;
     }
     size_t memory = IFN_HTTP_FRAME + (stream ? 0 : 3 * s->config.answer_bytes + 1024);
     char *buffer = ifn_http_alloc(s, memory);
     if (!buffer) {
         ifn_http_owner_free(owner, owner);
-        ifn_http_reject(s, id, &observation, req->started_ns, 503, "Response budget unavailable");
+        ifn_http_reject(s, id, &observation, req->started_ns, anthropic, 503,
+                        "Response budget unavailable");
         return;
     }
     memset(job, 0, sizeof *job);
@@ -967,6 +1382,8 @@ static void ifn_http_request(void *context, ifn_transport_id id, const ifn_trans
     job->tool = owner->tool;
     job->image = owner->image_api != NULL;
     job->streaming = stream;
+    job->anthropic = anthropic;
+    job->input_tokens = input_tokens;
     job->usage = usage;
     job->connection = id;
     job->memory = job->frame = buffer;
@@ -989,7 +1406,7 @@ static void ifn_http_request(void *context, ifn_transport_id id, const ifn_trans
         job->used = false;
         ifn_http_free(s, buffer);
         ifn_http_owner_free(owner, owner);
-        ifn_http_reject(s, id, &observation, req->started_ns,
+        ifn_http_reject(s, id, &observation, req->started_ns, anthropic,
                         ifn_http_now(s) >= envelope.deadline_ns ? 504
                         : status == IFN_SERVING_PRINCIPAL_FULL  ? 429
                                                                 : 503,
@@ -998,8 +1415,8 @@ static void ifn_http_request(void *context, ifn_transport_id id, const ifn_trans
     }
     /* Validated namespace <= 32 bytes, uint64 generation <= 20 decimal digits:
      * at most 62 bytes plus NUL. Keep one ID for all response forms and frames. */
-    (void)snprintf(job->completion_id, sizeof job->completion_id, "chatcmpl-%s-%" PRIu64,
-                   s->request_namespace, job->job.generation);
+    (void)snprintf(job->completion_id, sizeof job->completion_id, "%s-%s-%" PRIu64,
+                   anthropic ? "msg" : "chatcmpl", s->request_namespace, job->job.generation);
     job->observation.event = IFN_HTTP_ADMITTED;
     job->observation.outcome = IFN_HTTP_PENDING;
     uint64_t accepted = ifn_http_now(s);
@@ -1018,7 +1435,7 @@ static bool ifn_http_headers(ifn_http_server *s, ifn_http_job *j) {
     j->observation.http_status = 200;
     const ifn_transport_header headers[] = {
         {"Cache-Control", "no-store"},
-        {"X-Request-ID", j->observation.request_id},
+        {j->anthropic ? "request-id" : "X-Request-ID", j->observation.request_id},
         {"X-Inkleberry-Execution-Profile", s->config.serving.execution_profile},
         {"X-Accel-Buffering", "no"}};
     ifn_transport_header selected[4];
@@ -1034,8 +1451,220 @@ static bool ifn_http_headers(ifn_http_server *s, ifn_http_job *j) {
                                     selected, count) == IFN_TRANSPORT_OK;
 }
 
+static bool ifn_http_anthropic_start(ifn_http_server *s, ifn_http_job *j, size_t *used) {
+    if (j->role_sent)
+        return true;
+    int n = snprintf(j->frame, IFN_HTTP_FRAME,
+                     "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{"
+                     "\"id\":\"%s\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"%s\","
+                     "\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,"
+                     "\"usage\":{\"input_tokens\":%" PRIu64 ",\"output_tokens\":0}}}\n\n",
+                     j->completion_id, s->alias, j->input_tokens);
+    if (n < 0 || (size_t)n >= IFN_HTTP_FRAME)
+        return false;
+    *used = (size_t)n;
+    j->role_sent = true;
+    return true;
+}
+
+static bool ifn_http_anthropic_close_block(ifn_http_job *j, size_t *used) {
+    if (!j->block_open)
+        return true;
+    int n = snprintf(j->frame + *used, IFN_HTTP_FRAME - *used,
+                     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\","
+                     "\"index\":%u}\n\n",
+                     j->block_index);
+    if (n < 0 || (size_t)n >= IFN_HTTP_FRAME - *used)
+        return false;
+    *used += (size_t)n;
+    j->block_open = false;
+    ++j->block_index;
+    return true;
+}
+
+static bool ifn_http_anthropic_block(ifn_http_job *j, size_t *used, yyjson_val *id,
+                                     yyjson_val *name) {
+    if (!ifn_http_anthropic_close_block(j, used))
+        return false;
+    int n = snprintf(j->frame + *used, IFN_HTTP_FRAME - *used,
+                     "event: content_block_start\ndata: {\"type\":\"content_block_start\","
+                     "\"index\":%u,\"content_block\":{",
+                     j->block_index);
+    if (n < 0 || (size_t)n >= IFN_HTTP_FRAME - *used)
+        return false;
+    *used += (size_t)n;
+    if (id) {
+        if (!yyjson_is_str(id) || !yyjson_is_str(name) ||
+            !ifn_http_append(j->frame, IFN_HTTP_FRAME, used, "\"type\":\"tool_use\",\"id\":\"") ||
+            !ifn_http_escape(j->frame, IFN_HTTP_FRAME, used, yyjson_get_str(id),
+                             yyjson_get_len(id)) ||
+            !ifn_http_append(j->frame, IFN_HTTP_FRAME, used, "\",\"name\":\"") ||
+            !ifn_http_escape(j->frame, IFN_HTTP_FRAME, used, yyjson_get_str(name),
+                             yyjson_get_len(name)) ||
+            !ifn_http_append(j->frame, IFN_HTTP_FRAME, used, "\",\"input\":{}}}\n\n"))
+            return false;
+    } else if (!ifn_http_append(j->frame, IFN_HTTP_FRAME, used,
+                                "\"type\":\"text\",\"text\":\"\"}}\n\n"))
+        return false;
+    j->block_open = true;
+    j->tool_block = id != NULL;
+    return true;
+}
+
+static bool ifn_http_anthropic_delta(ifn_http_job *j, size_t used, const char *type,
+                                     const char *key, const char *value, size_t bytes) {
+    int n = snprintf(j->frame + used, IFN_HTTP_FRAME - used,
+                     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\","
+                     "\"index\":%u,\"delta\":{\"type\":\"%s\",\"%s\":\"",
+                     j->block_index, type, key);
+    if (n < 0 || (size_t)n >= IFN_HTTP_FRAME - used)
+        return false;
+    used += (size_t)n;
+    if (!ifn_http_escape(j->frame, IFN_HTTP_FRAME, &used, value, bytes) ||
+        !ifn_http_append(j->frame, IFN_HTTP_FRAME, &used, "\"}}\n\n"))
+        return false;
+    j->frame_bytes = used;
+    return true;
+}
+
+static bool ifn_http_anthropic_chunk(ifn_http_server *s, ifn_http_job *j, const char *text,
+                                     size_t bytes) {
+    size_t used = 0;
+    return ifn_http_anthropic_start(s, j, &used) &&
+           ((j->block_open && !j->tool_block) || ifn_http_anthropic_block(j, &used, NULL, NULL)) &&
+           ifn_http_anthropic_delta(j, used, "text_delta", "text", text, bytes);
+}
+
+static bool ifn_http_anthropic_tool_chunk(ifn_http_server *s, ifn_http_job *j,
+                                          ifn_infer_bytes delta) {
+    /* The existing adapter emits bounded, already validated fragments. Parse into
+     * stack storage so an SSE fragment does not allocate per generated token. */
+    union {
+        max_align_t alignment;
+        unsigned char bytes[32768];
+    } scratch;
+
+    yyjson_alc allocator;
+    yyjson_alc_pool_init(&allocator, scratch.bytes, sizeof scratch.bytes);
+    yyjson_doc *doc =
+        yyjson_read_opts((char *)delta.data, (size_t)delta.bytes, 0, &allocator, NULL);
+    if (!doc)
+        return false;
+    yyjson_val *root = yyjson_doc_get_root(doc), *content = yyjson_obj_get(root, "content");
+    if (yyjson_is_str(content))
+        return ifn_http_anthropic_chunk(s, j, yyjson_get_str(content), yyjson_get_len(content));
+    yyjson_val *calls = yyjson_obj_get(root, "tool_calls");
+    yyjson_val *call = yyjson_arr_get(calls, 0), *id = yyjson_obj_get(call, "id");
+    yyjson_val *fn = yyjson_obj_get(call, "function"), *args = yyjson_obj_get(fn, "arguments");
+    size_t used = 0;
+    return yyjson_arr_size(calls) == 1 && yyjson_is_str(args) &&
+           ifn_http_anthropic_start(s, j, &used) &&
+           (id ? ifn_http_anthropic_block(j, &used, id, yyjson_obj_get(fn, "name"))
+               : j->block_open && j->tool_block) &&
+           ifn_http_anthropic_delta(j, used, "input_json_delta", "partial_json",
+                                    yyjson_get_str(args), yyjson_get_len(args));
+}
+
+static bool ifn_http_anthropic_content(ifn_http_server *s, ifn_http_job *j, size_t cap,
+                                       size_t *used) {
+    if (!j->tool) {
+        if (!j->content_bytes)
+            return true;
+        if (!ifn_http_append(j->answer, cap, used, "{\"type\":\"text\",\"text\":\"") ||
+            j->content_bytes > cap - *used)
+            return false;
+        memcpy(j->answer + *used, j->content, j->content_bytes);
+        *used += j->content_bytes;
+        return ifn_http_append(j->answer, cap, used, "\"}");
+    }
+    ifn_infer_bytes message;
+    if (s->config.tools->message(j->tool, j->job.generation, &message) || message.bytes > cap)
+        return false;
+    size_t bytes = yyjson_read_max_memory_usage((size_t)message.bytes, 0);
+    void *pool = bytes ? ifn_http_alloc(s, bytes) : NULL;
+    if (!pool)
+        return false;
+    yyjson_alc allocator;
+    yyjson_alc_pool_init(&allocator, pool, bytes);
+    yyjson_doc *doc =
+        yyjson_read_opts((char *)message.data, (size_t)message.bytes, 0, &allocator, NULL);
+    yyjson_val *root = doc ? yyjson_doc_get_root(doc) : NULL,
+               *text = yyjson_obj_get(root, "content"), *calls = yyjson_obj_get(root, "tool_calls");
+    bool ok = yyjson_is_str(text);
+    bool have_text = yyjson_get_len(text) != 0;
+    if (ok && have_text)
+        ok = ifn_http_append(j->answer, cap, used, "{\"type\":\"text\",\"text\":\"") &&
+             ifn_http_escape(j->answer, cap, used, yyjson_get_str(text), yyjson_get_len(text)) &&
+             ifn_http_append(j->answer, cap, used, "\"}");
+    for (size_t i = 0; ok && i < yyjson_arr_size(calls); ++i) {
+        yyjson_val *call = yyjson_arr_get(calls, i), *fn = yyjson_obj_get(call, "function");
+        yyjson_val *id = yyjson_obj_get(call, "id"), *name = yyjson_obj_get(fn, "name"),
+                   *args = yyjson_obj_get(fn, "arguments");
+        ok = yyjson_is_str(id) && yyjson_is_str(name) && yyjson_is_str(args) &&
+             (!(i || have_text) || ifn_http_append(j->answer, cap, used, ",")) &&
+             ifn_http_append(j->answer, cap, used, "{\"type\":\"tool_use\",\"id\":\"") &&
+             ifn_http_escape(j->answer, cap, used, yyjson_get_str(id), yyjson_get_len(id)) &&
+             ifn_http_append(j->answer, cap, used, "\",\"name\":\"") &&
+             ifn_http_escape(j->answer, cap, used, yyjson_get_str(name), yyjson_get_len(name)) &&
+             ifn_http_append(j->answer, cap, used, "\",\"input\":") &&
+             yyjson_get_len(args) < cap - *used;
+        if (ok) {
+            /* The tool adapter validates each invocation as a complete JSON object
+             * before publishing its arguments. The same bytes back the SSE delta. */
+            memcpy(j->answer + *used, yyjson_get_str(args), yyjson_get_len(args));
+            *used += yyjson_get_len(args);
+            ok = ifn_http_append(j->answer, cap, used, "}");
+        }
+    }
+    ifn_http_free(s, pool);
+    return ok;
+}
+
+static bool ifn_http_anthropic_final(ifn_http_server *s, ifn_http_job *j,
+                                     const ifn_serving_result *r) {
+    const char *reason = j->tool && s->config.tools->calls(j->tool)       ? "tool_use"
+                         : r->native_finish == IFN_FINISH_OUTPUT_LIMIT_V1 ? "max_tokens"
+                                                                          : "end_turn";
+    if (j->streaming) {
+        size_t used = 0;
+        if (!ifn_http_anthropic_start(s, j, &used) || !ifn_http_anthropic_close_block(j, &used))
+            return false;
+        int n = snprintf(j->frame + used, IFN_HTTP_FRAME - used,
+                         "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{"
+                         "\"stop_reason\":\"%s\",\"stop_sequence\":null},"
+                         "\"usage\":{\"output_tokens\":%" PRIu64 "}}\n\n"
+                         "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+                         reason, r->generated_tokens);
+        if (n < 0 || (size_t)n >= IFN_HTTP_FRAME - used)
+            return false;
+        j->frame_bytes = used + (size_t)n;
+        return true;
+    }
+    size_t cap = s->config.answer_bytes + 1024;
+    int n = snprintf(j->answer, cap,
+                     "{\"id\":\"%s\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"%s\","
+                     "\"content\":[",
+                     j->completion_id, s->alias);
+    if (n < 0 || (size_t)n >= cap)
+        return false;
+    size_t used = (size_t)n;
+    if (!ifn_http_anthropic_content(s, j, cap, &used))
+        return false;
+    n = snprintf(j->answer + used, cap - used,
+                 "],\"stop_reason\":\"%s\",\"stop_sequence\":null,\"usage\":{"
+                 "\"input_tokens\":%" PRIu64 ",\"output_tokens\":%" PRIu64 "}}",
+                 reason, r->input_tokens, r->generated_tokens);
+    if (n < 0 || (size_t)n >= cap - used)
+        return false;
+    j->answer_bytes = used + (size_t)n;
+    j->collected = true;
+    return true;
+}
+
 static bool ifn_http_chunk(ifn_http_server *s, ifn_http_job *j, uint32_t kind, const char *text,
                            size_t bytes) {
+    if (j->anthropic)
+        return ifn_http_anthropic_chunk(s, j, text, bytes);
     size_t used = 0;
     int n = snprintf(j->frame, IFN_HTTP_FRAME,
                      "data: {\"id\":\"%s"
@@ -1056,6 +1685,8 @@ static bool ifn_http_chunk(ifn_http_server *s, ifn_http_job *j, uint32_t kind, c
 }
 
 static bool ifn_http_tool_chunk(ifn_http_server *s, ifn_http_job *j, ifn_infer_bytes delta) {
+    if (j->anthropic)
+        return ifn_http_anthropic_tool_chunk(s, j, delta);
     int n = snprintf(
         j->frame, IFN_HTTP_FRAME,
         "data: {\"id\":\"%s"
@@ -1081,6 +1712,8 @@ static bool ifn_http_final(ifn_http_server *s, ifn_http_job *j, const ifn_servin
         return false;
     if (r->native_finish == IFN_FINISH_OUTPUT_LIMIT_V1)
         ifn_http_increment(&s->output_limits);
+    if (j->anthropic)
+        return ifn_http_anthropic_final(s, j, r);
     const char *finish = j->tool && s->config.tools->calls(j->tool)       ? "tool_calls"
                          : r->native_finish == IFN_FINISH_OUTPUT_LIMIT_V1 ? "length"
                                                                           : "stop";
@@ -1209,6 +1842,27 @@ static void ifn_http_incomplete(ifn_http_server *s, ifn_http_job *j) {
     ifn_http_increment(&s->output_limits);
     ifn_http_increment(&s->incomplete_generations);
     j->observation.error_code = IFN_HTTP_ERROR_INCOMPLETE_GENERATION;
+    if (j->anthropic) {
+        const char message[] =
+            "Output token limit reached before a valid assistant turn was complete";
+        if (!j->begun) {
+            ifn_http_error(s, j->connection, 422, message);
+            j->begun = j->terminal = j->finishing = true;
+        } else {
+            int n = snprintf(j->frame, IFN_HTTP_FRAME,
+                             "event: error\ndata: {\"type\":\"error\",\"error\":{"
+                             "\"type\":\"invalid_request_error\",\"message\":\"%s\"}}\n\n",
+                             message);
+            if (n < 0 || (size_t)n >= IFN_HTTP_FRAME) {
+                ifn_http_fail(s, j, 503, IFN_HTTP_ERROR_UNAVAILABLE,
+                              "Cannot format output-limit error");
+                return;
+            }
+            j->frame_bytes = (size_t)n;
+            j->terminal = true;
+        }
+        return;
+    }
     if (!j->begun) {
         for (unsigned i = 0; i < sizeof ifn_http_error_codes / sizeof *ifn_http_error_codes; i++)
             if (ifn_http_error_codes[i] == 422)
@@ -1399,6 +2053,8 @@ static void ifn_http_pump(void *context) {
                     }
                     continue;
                 }
+                if (j->anthropic && kind == IFN_EVENT_REASONING)
+                    continue;
                 if (kind == IFN_EVENT_REASONING &&
                     !(s->config.request_defaults.output_flags & IFN_INFER_OUTPUT_REASONING)) {
                     ifn_http_fail(s, j, 503, IFN_HTTP_ERROR_INVALID_OUTPUT,

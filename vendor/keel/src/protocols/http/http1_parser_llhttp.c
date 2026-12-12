@@ -1,6 +1,7 @@
 #include <keel/http1_parser.h>
 #include <keel/http_body_reader.h>
 #include "../../allocator_validate.h"
+#include "http_body_complete_internal.h"   /* the connection layer decides when on_complete runs */
 #include <stdint.h>
 #include <string.h>
 #include "llhttp.h"
@@ -173,7 +174,7 @@ static int on_message_complete(llhttp_t *p) {
     lp->complete = 1;
 
     if (req->body_reader)
-        req->body_reader->on_complete(req->body_reader);
+        kl_http_request_body_complete(req);   /* on_complete, now or once body delivery resumes */
 
     return HPE_PAUSED;  /* pause to return control */
 }
@@ -270,3 +271,8 @@ KlHttp1RequestParser *kl_http1_request_parser_llhttp(KlAllocator *alloc) {
 
     return &lp->base;
 }
+
+/* Every object type this file places in memory obtained from a KlAllocator. Kept at the end of
+ * the file, with its include, so no line above moves (line numbers reach the code via assert). */
+#include "../../alloc_align_internal.h"
+KL_ALLOC_ALIGN_ASSERT_(LlhttpParser);
