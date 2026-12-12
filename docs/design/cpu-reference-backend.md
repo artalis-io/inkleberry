@@ -1,0 +1,161 @@
+# CPU reference backend for Inkling 2 Mini
+
+**Design for review.** The deliverable is an installable CPU inference
+provider with scalar C11, x86-64 AVX2, and AArch64 NEON 128 execution. All
+three support text prefill, singleton autoregressive decode, and fixed
+cohorts of two independent requests. Scalar qualifies first. SIMD throughput
+work follows scalar correctness. The existing CUDA provider and goldens are
+the baseline for CUDA compatibility.
+
+## Provider and backend boundary
+
+| Owner | Contract |
+| --- | --- |
+| Shared host and model code | Verified safetensors mapping, tensor roles and logical dimensions, tokenizer, chat rendering, sampling and output filtering where the policy agrees. Reuse these contracts from the canonical source groups. |
+| CPU provider | Its own installable module with the existing `ifn_infer_get_api` discovery symbol and a distinct backend identity. It owns CPU model/session handles, memory plans, capability reporting and request retirement. |
+| CPU executor | Owns CPU weight views, FP32 history, recurrent state, scratch and forward execution. A private CPU operator table selects scalar, AVX2 or NEON for the whole prepared session. |
+| CUDA provider and executor | Retain their current module, numerical profiles, CUDA arenas, kernels, streams and graphs. |
+| Clients and serving | Embed through the public inference tables. A later serving configuration can explicitly select the CPU provider. Existing routing, HTTP adapters and cohort scheduling stay above inference. |
+
+Today the model facade parses a CUDA device ordinal and the session defaults
+to `fp8-graph`. `src/engine/` contains the CUDA-specific execution state.
+Keep those implementations intact. Use a separate CPU provider and reuse
+small, genuinely backend-neutral utilities where both providers already need
+the same contract. The existing public ABI is the seam between CPU and CUDA.
+There is no need for a cross-device operator table or a shared device arena.
+
+Proposed source homes are `src/cpu/` for the executor and kernels and
+`src/infer/cpu/` for provider composition. Use `config/sources.mk` for the
+optional CPU build, with a CPU SDK/package target. A CPU-only build and
+installed consumer must work without the NVIDIA SDK, driver or CUDA libraries.
+A loader opens the desired provider explicitly. Prepared handles belong to
+that provider instance and stay there for their full lifetime.
+
+Expose a distinct CPU FP32 execution profile and report the resolved ISA.
+An explicit scalar request stays scalar. An unsupported explicit SIMD request
+returns a capability error. An optional automatic selection resolves once
+during preparation and records the result. For AVX2, check both hardware and
+OS vector-state support from baseline code. Compile SIMD in separate
+translation units with target-specific flags and check the emitted baseline
+binary for accidental SIMD dependencies. FMA changes rounding and needs its
+own evidence if introduced. The first SIMD paths use the same FP32 policy
+with independently qualified reduction order.
+
+## Weights, mathematics and memory
+
+- Use the existing pinned Inkling 2 Mini checkpoint and tokenizer. Validate
+  the complete artifact identity, tensor roles, extents and scale metadata
+  before execution. The checkpoint uses several tensor encodings. Inventory
+  the actual NVFP4, MXFP8 and other roles from the checkpoint and shared model
+  contracts before defining an unpacker.
+- Unpack the original stored values to FP32 using explicit nibble order, block
+  scale and outer-scale rules. Keep validated packed data mapped and immutable.
+  Decode bounded tiles or selected expert rows into reusable CPU scratch.
+  Whole-model FP32 expansion is neither an admission dependency nor an
+  operator default. Build an independent small fixture for each source
+  encoding, including signed zero and rejected nonfinite or malformed scales.
+- Use FP32 activations, accumulators and K/V, with explicit rounding and
+  reduction order in scalar C. Disable contraction and fast-math in that
+  profile. Record the floating-point environment and check special handling
+  for subnormals, infinities and NaNs at the applicable interfaces. Use an
+  independent higher-precision fixture for dot products, normalization,
+  softmax and other reductions. The scalar provider has FP32 execution
+  semantics even when the fixture uses FP64.
+- Model the full forward pass, including the verified position and masking
+  rules, recurrent state, repeated layer visits, dense/controller projections,
+  MoE routing and accumulation, and the LM head. Record exact index, routing
+  order, and tie-breaking rules. A reference checkpoint loader or forward
+  implementation must establish these from the artifact and model semantics.
+- Independently budget mapped input, owned model/session memory, private
+  lane state, scratch and peak allocations. Compute sizes with checked
+  arithmetic before preparing the session or cohort. Report CPU allocations
+  as host bytes; CPU device bytes are zero. Remain explicit about mapped pages
+  and observed RSS because the host budget is not a measurement of both.
+  Reject insufficient budgets before mutation, including in B=2.
+
+## Prefill and decode
+
+Define a token advance that takes a session lane, one declared token, and its
+position. It returns logits and advances that lane's state under the provider
+lease. Use this advance for scalar prefill and decode so a token has the same
+state transition in either phase. Score prompt logits on demand for
+qualification. Prefill handles actual causal and recurrent state through the
+last prompt position; it must hand off exactly the state used for first decode.
+
+A CPU cohort has two private lanes with independent history, recurrent
+state, position, sampling state, output, cancellation and terminal result.
+It shares immutable model weights and execution policy. Start with sequential
+prefill and a fixed-cohort loop that advances each active lane. This qualifies
+the B=2 lifecycle. It makes no grouped throughput claim. Include unequal
+prompt lengths and an inactive lane in the first gate. Group shared
+projections or expert work across lanes only after isolated reference
+equivalence. Prioritize a correct grouped prefill and decode experiment after
+the serial B=2 gate, with real input and occupancy measurements.
+
+Negotiate the existing optional B=2 provider tables with a CPU-specific
+execution profile. The public layouts already carry the profile as a byte
+span. Current CUDA gates recognize MMA profile IDs; verify the CPU provider
+and installed clients can compose through the public tables before changing
+any serving selector. Reuse the existing caller ownership and cancellation
+contract. A cancelled lane stops at a documented work boundary, publishes
+one terminal outcome, and leaves the peer's state intact. Its input, result
+and scratch remain valid until native retirement. Static cohort membership in
+this milestone keeps rebind and refill out of the CPU executor. Preserve the
+same arithmetic profile for a request regardless of cohort occupancy.
+
+## Qualification
+
+| Gate | Evidence required |
+| --- | --- |
+| Model and unpacking | Compare byte offsets, shapes, extents, logical orientation, exact unpacked values for hand-calculated fixtures, and independent checkpoint slice exports. |
+| Scalar operators | Verify analytic fixtures and an independent FP64 or pinned external implementation. Include tails, unaligned data, edge contexts, tied expert scores, zero scales and rejection of invalid input. |
+| Scalar model | Check teacher-forced states and logits on a pinned prompt/prefix grid. Compare real prefill to repeated token advance and test the prefill/decode boundary, recurrent state and MoE choices. Run semantic tasks separately. |
+| AVX2 and NEON 128 | Qualify both against scalar and independent fixtures with operation-specific absolute/relative bounds, RMS where useful, and finite outputs. Select bounds and fixture coverage before looking at acceptance results. Test tails and baseline dispatch, including unsupported requests, on real x86-64 and AArch64. |
+| Independent sequences | Compare singleton and B=2 lane-by-lane on identical inputs, across both lane orders, reused sessions, unequal lengths, one inactive lane, cancellation and budget/OOM faults. Repeat with deliberately different inputs so cross-lane contamination is detectable. |
+| CUDA comparison | Feed the same teacher-forced tokens into both. Compare the first differing operator and top-token margins under the actual CUDA precision and layout. Preserve CUDA goldens and test results. |
+| Installed artifact | Exercise existing C/C++ consumers, capability detection, actual competing backend loads, host-only dependency checks, ASan/UBSan, and thread/retirement tests. Validate failure, cancellation, reentry and deterministic run metadata before HTTP composition. |
+
+Keep exact invariants for packing, token and lane positions, masks, and
+ownership. For floating-point comparison, record the error budget for each
+stage and identify the first failing operator. With a maximum per-logit error
+of epsilon, a reference top-two gap exceeding twice epsilon should preserve the
+top token. Investigate near-ties using teacher forcing before drawing
+conclusions from natural generation. A different CUDA numerical profile may
+produce different tokens. Native correctness requires both independent
+arithmetic evidence and end-to-end task quality.
+
+Report singleton and aggregate decode throughput, prefill throughput, p95
+per-request token intervals, peak RSS and workload identity separately. Run
+real prefixes and record the ISA, compiler flags, thread count/affinity,
+model hashes and context. Count only live generated tokens in B=2 throughput.
+The initial correctness gate has no minimum speedup. SIMD promotion requires
+measured results against scalar on the same host. Grouped throughput claims
+require actual shared execution and comparable latency/quality evidence.
+
+## Implementation order
+
+1. **CPU contracts and fixtures.** Inventory the pinned model and checkpoint
+   encodings. Agree on per-operator reference budgets and define CPU build,
+   capability and memory contracts.
+2. **Scalar singleton.** Bring up the independent forward pass, real prefill,
+   decode and an installed provider. Qualify against pinned checkpoints and
+   independent references.
+3. **Scalar B=2.** Qualify serial cohort ownership, prefill/decode consistency,
+   batch plans, retirement and cancellation. Expose the optional batch tables.
+4. **AVX2 and NEON 128.** Add each implementation independently, qualify
+   operations and full model execution, then measure grouped work with
+   frozen singleton and B=2 baselines.
+5. **Serving and release.** Add explicit backend selection at the composition
+   root with package receipts, lifecycle regressions and profile-specific
+   performance evidence.
+
+Packed CPU KV, strict scalar-order SIMD, vision, speculation, prefix reuse,
+larger cohorts and dynamic admission are follow-up candidates. Start with
+real batching evidence and a memory/performance profile before broadening
+the first CPU release.
+
+## Related contracts
+
+[Provider ABI](../inference-abi.md) · [Provider B=2](../provider-batching.md) ·
+[Source ownership](../project-structure.md) ·
+[Numerical qualification](architecture-and-numerical-consistency.md)
