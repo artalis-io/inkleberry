@@ -286,7 +286,8 @@ unpacking were chosen for the first vector kernels.
 encodings, unaligned rows and tails, and all NVFP4 byte and scale encodings
 with selected outer scales. `make cpu-context-check` uses an independent
 rolling-window calculation to check attention before and after a local
-cache wraps. The model-backed provider test also takes an explicit profile.
+cache wraps. The fast test includes both a three-position window and a
+seeded 1,024-position window. The model-backed provider test also takes an explicit profile.
 
 ```sh
 make cpu-provider-model-check IFN_CPU_MODEL_DIR="$MODEL" \

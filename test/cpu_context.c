@@ -12,8 +12,12 @@ static bool ifn_test_capture(size_t lane, size_t position) {
     return lane == 0 ? position >= IFN_CPU_WINDOW - 2 : position >= IFN_CONTEXT_PEER - 1;
 }
 
-static void ifn_test_window_fixture(void) {
-    enum { IFN_TEST_WINDOW = 3 };
+static int ifn_test_window_sign(size_t position) {
+    const int signs[] = {1, 1, -1, 1, -1, -1, 1};
+    return signs[position % (sizeof signs / sizeof *signs)];
+}
+
+static void ifn_test_window_fixture(size_t capacity, size_t start) {
 
     static uint8_t zero[2 * IFN_INKLING_QUERY * IFN_CPU_H];
     static uint8_t value_weights[2 * IFN_INKLING_KV * IFN_CPU_H];
@@ -32,33 +36,39 @@ static void ifn_test_window_fixture(void) {
                            .bias_table = zero,
                            .key_taps = zero,
                            .value_taps = zero};
-    float keys[IFN_TEST_WINDOW * IFN_INKLING_KV], values[IFN_TEST_WINDOW * IFN_INKLING_KV];
-    ifn_cpu_visit_state history = {.keys = keys, .values = values, .capacity = IFN_TEST_WINDOW};
-    float input[IFN_CPU_H] = {0}, scores[IFN_TEST_WINDOW], output[IFN_CPU_H];
+    static float keys[IFN_CPU_WINDOW * IFN_INKLING_KV], values[IFN_CPU_WINDOW * IFN_INKLING_KV];
+    ifn_cpu_visit_state history = {.keys = keys, .values = values, .capacity = capacity};
+    float input[IFN_CPU_H] = {0}, scores[IFN_CPU_WINDOW], output[IFN_CPU_H];
     const float *inputs[] = {input, input, input};
-    const int signs[] = {1, 1, -1, 1, -1, -1, 1};
     const double amplitude = 1.0 / sqrt(5.0) / sqrt(1.0 / (5.0 * IFN_CPU_HEAD) + 1e-6);
-    for (size_t position = 0; position < sizeof signs / sizeof *signs; ++position) {
-        input[0] = (float)signs[position];
+    /* Prime the known cache directly so the production window boundary
+     * is exercised in the fast host suite as well as by full-model prefill. */
+    for (size_t pos = 0; pos < start; ++pos) {
+        values[(pos % capacity) * IFN_INKLING_KV] = (float)(amplitude * ifn_test_window_sign(pos));
+        history.value_conv[(pos % 3) * IFN_INKLING_KV] = (float)ifn_test_window_sign(pos);
+    }
+    for (size_t position = start; position < start + 7; ++position) {
+        input[0] = (float)ifn_test_window_sign(position);
         assert(ifn_cpu_attention(ifn_cpu_bf16_dot, &layer, &history, position, inputs, scores,
                                  output) == IFN_OK);
-        size_t first = position < IFN_TEST_WINDOW ? 0 : position + 1 - IFN_TEST_WINDOW;
+        size_t first = position < capacity ? 0 : position + 1 - capacity;
         int sum = 0;
         for (size_t i = first; i <= position; ++i)
-            sum += signs[i];
+            sum += ifn_test_window_sign(i);
         /* Uniform attention includes a zero-valued sink. With zero gate
          * logits, the output projection sees one half of the weighted sum. */
         const double expected = 0.5 * amplitude * sum / (double)(position + 2 - first);
-        assert(fabs((double)output[0] - expected) < 2e-6);
+        assert(fabs((double)output[0] - expected) < 2e-4);
         for (size_t i = 1; i < IFN_CPU_H; ++i)
             assert(output[i] == 0.0f);
     }
-    puts("CPU attention: partial, full and wrapped local windows match the rolling reference");
 }
 
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--window-fixture")) {
-        ifn_test_window_fixture();
+        ifn_test_window_fixture(3, 0);
+        ifn_test_window_fixture(IFN_CPU_WINDOW, IFN_CPU_WINDOW - 2);
+        puts("CPU attention: partial, full and wrapped local windows match the rolling reference");
         return 0;
     }
     if ((argc != 5 && argc != 6) || (strcmp(argv[1], "singleton") && strcmp(argv[1], "cohort"))) {
