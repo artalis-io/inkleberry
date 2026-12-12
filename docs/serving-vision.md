@@ -267,3 +267,46 @@ and returns a nonzero exit code when a case fails, preserving the report.
 The tool accepts one or two checksum-pinned inline images per case, and the
 manifest can reference other authorized local screenshots. Keep private
 fixtures and reports outside source distributions.
+
+## Keep interactive text responsive
+
+Use the default 512-cell budget on a shared interactive vision listener.
+Crop to the relevant region at native resolution when the question concerns
+a small table, panel or dialog. Route full-resolution image requests explicitly
+to a dedicated vision instance when the whole frame matters. Assign its
+service instance a separate port, key and GPU UUID using the existing
+[service package](serving-package.md). On a single-GPU Spark, use a separate
+host for dedicated UHD if interactive text must stay responsive. Two ports on
+one GPU still contend for device resources.
+
+The GB10 package at revision `ab865f7` answered 21/21 synthetic screenshot
+questions, including 6/6 at each of 512, 1,296 and 5,184 cells and 3/3 expected
+abstentions. With a 512-token generation limit, median native first output was
+0.73 s, 2.00 s and 17.24 s, respectively. Median text queue wait on the shared
+worker was 1.59 s, 4.75 s and 20.03 s. One active UHD stream disconnected
+before first output, retired in about 31 ms and left the next text probe
+healthy. The results characterize this workload and device.
+
+Add `--probe-text` to the suite command to record an idle text baseline and
+per-case text response time. The probe starts after the vision listener
+reports an active job. Use otherwise idle test listeners. Run once against
+the shared listener, then repeat against the same vision setup with
+`--text-url http://127.0.0.1:8081 --text-key-file /path/to/text.key` for a
+separate text listener (use a loopback SSH forward if needed). Use a new
+report path each time. These client-side measurements include queueing and
+text generation. Compare like workloads and check that image scores stay
+intact. An unobserved overlap or an incorrect text response fails the probe.
+
+A two-Spark run of the same packaged `ab865f7` build and pinned checkpoint
+kept vision on one Spark across both trials. The other Spark served text in
+the dedicated trial. All 21 image cases and all 21 overlapping text probes
+passed in each trial. Client-side medians through loopback SSH forwards were:
+
+| Image input | Shared text response | Dedicated text response | Shared image response | Dedicated image response |
+| --- | ---: | ---: | ---: | ---: |
+| 512-cell crop | 1.73 s | 0.23 s | 1.72 s | 1.76 s |
+| 1,296-cell 1080p | 4.89 s | 0.24 s | 4.92 s | 5.26 s |
+| 5,184-cell 4K | 20.51 s | 0.23 s | 21.00 s | 20.75 s |
+
+The dedicated text listener's idle probe took 0.26 s. This test sent one
+text probe per image and used distinct physical GPUs.

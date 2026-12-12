@@ -6,10 +6,11 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from qualify_vision_http import load_suite, score_suite
+from qualify_vision_http import load_suite, score_suite, score_with_text_probe
 
 
 class Suite(unittest.TestCase):
@@ -50,6 +51,55 @@ class Suite(unittest.TestCase):
                 result = score_suite(cases, request, 512)[0]
                 self.assertFalse(result['passed'])
                 self.assertEqual(result['error'], error)
+
+    def test_concurrent_text_probe_and_answer_failure(self):
+        for answer in ('4', '5'):
+            with self.subTest(answer=answer), tempfile.TemporaryDirectory() as path:
+                running = threading.Event()
+                released = threading.Event()
+                send = self.request('UNKNOWN')
+
+                def vision(endpoint, payload=None):
+                    if endpoint == '/metrics':
+                        return 200, f'ifn_serving_active_jobs {int(running.is_set())}\n'.encode(), 0
+                    if endpoint == '/v1/chat/completions':
+                        running.set()
+                        self.assertTrue(released.wait(2))
+                    return send(endpoint, payload)
+
+                def peer(endpoint, payload):
+                    if running.is_set():
+                        self.assertFalse(released.is_set())
+                        released.set()
+                    content = answer if running.is_set() else '4'
+                    response = dict(choices=[dict(message=dict(content=content), finish_reason='stop')])
+                    return 200, json.dumps(response), 0.125
+
+                cases = load_suite(self.manifest(Path(path)))
+                rows, baseline = score_with_text_probe(cases, vision, peer, 512)
+                self.assertEqual(baseline, 0.125)
+                self.assertTrue(rows[0]['passed'])
+                probe = rows[0]['concurrent_text']
+                self.assertTrue(probe['observed_overlap'])
+                self.assertEqual('text_seconds' in probe, answer == '4')
+                self.assertEqual('error' in probe, answer != '4')
+
+    def test_busy_vision_listener_never_receives_an_image(self):
+        def vision(endpoint, payload=None):
+            if endpoint == '/metrics':
+                return 200, b'ifn_serving_active_jobs 1\n', 0
+            self.assertEqual(endpoint, '/tokenize')
+            return 200, b'{"count":12}', 0
+
+        def peer(endpoint, payload):
+            return 200, b'{"choices":[{"message":{"content":"4"},"finish_reason":"stop"}]}', 0.1
+
+        with tempfile.TemporaryDirectory() as path:
+            cases = load_suite(self.manifest(Path(path)))
+            rows, _ = score_with_text_probe(cases, vision, peer, 512)
+        self.assertFalse(rows[0]['passed'])
+        self.assertFalse(rows[0]['concurrent_text']['observed_overlap'])
+        self.assertIn('was not idle', rows[0]['concurrent_text']['error'])
 
     def test_changed_asset_and_duplicate_id_are_rejected(self):
         with tempfile.TemporaryDirectory() as path:
