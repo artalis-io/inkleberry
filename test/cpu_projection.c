@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "cpu/weights.h"
+#include "cpu/decoder.h"
 #include "cpu/forward.h"
 #include "inkling_geometry.h"
 
@@ -157,6 +158,91 @@ static void ifn_test_checkpoint_forward(const char *file) {
     ifn_inkling_checkpoint_close(checkpoint);
 }
 
+static uint32_t ifn_test_greedy(const float *logits) {
+    uint32_t best = 0;
+    for (uint32_t i = 0; i < IFN_INKLING_VOCAB; ++i) {
+        assert(isfinite(logits[i]));
+        if (logits[i] > logits[best])
+            best = i;
+    }
+    return best;
+}
+
+static bool ifn_test_cancel_visit(void *context) {
+    unsigned *checks = context;
+    return ++*checks == 4;
+}
+
+static void ifn_test_capture_logits(FILE *file, const float *logits) {
+    if (file)
+        assert(fwrite(logits, sizeof *logits, IFN_INKLING_VOCAB, file) == IFN_INKLING_VOCAB);
+}
+
+static void ifn_test_checkpoint_decoder(const char *file, const char *capture) {
+    FILE *logits_file = capture ? fopen(capture, "wb") : NULL;
+    assert(!capture || logits_file);
+    ifn_inkling_checkpoint *checkpoint = NULL;
+    assert(ifn_inkling_checkpoint_open(file, NULL, NULL, &checkpoint) == IFN_OK);
+    ifn_cpu_model model;
+    assert(ifn_cpu_model_bind(checkpoint, &model) == IFN_OK);
+    ifn_cpu_lane *a, *b;
+    assert(ifn_cpu_lane_create(&model, 3, NULL, &a) == IFN_OK);
+    assert(ifn_cpu_lane_create(&model, 3, NULL, &b) == IFN_OK);
+    static float expected_a[IFN_INKLING_VOCAB], expected_b[IFN_INKLING_VOCAB];
+    static float actual_a[IFN_INKLING_VOCAB], actual_b[IFN_INKLING_VOCAB];
+    const uint32_t prompt[] = {42, 127};
+    const uint32_t wrong[] = {42, IFN_INKLING_VOCAB};
+    assert(ifn_cpu_lane_prefill(a, wrong, 2, NULL) == IFN_INVALID_ARGUMENT);
+    assert(ifn_cpu_lane_prefill(a, prompt, 2, actual_a) == IFN_OK);
+    ifn_test_capture_logits(logits_file, actual_a);
+    uint32_t next_a = ifn_test_greedy(actual_a);
+    printf("prompt A greedy %u\n", next_a);
+    fflush(stdout);
+    assert(ifn_cpu_lane_advance(a, next_a, expected_a) == IFN_OK);
+    ifn_test_capture_logits(logits_file, expected_a);
+    assert(ifn_cpu_lane_advance(a, next_a, NULL) == IFN_LIMIT);
+    assert(ifn_cpu_lane_advance(b, 61, actual_b) == IFN_OK);
+    ifn_test_capture_logits(logits_file, actual_b);
+    uint32_t next_b = ifn_test_greedy(actual_b);
+    assert(ifn_cpu_lane_advance(b, next_b, expected_b) == IFN_OK);
+    ifn_test_capture_logits(logits_file, expected_b);
+    if (logits_file)
+        assert(fclose(logits_file) == 0);
+    printf("singleton decode greedy %u %u\n", ifn_test_greedy(expected_a),
+           ifn_test_greedy(expected_b));
+    fflush(stdout);
+
+    ifn_cpu_lane_reset(a);
+    unsigned checks = 0;
+    assert(ifn_cpu_lane_advance_controlled(a, 42, NULL, ifn_test_cancel_visit, &checks) ==
+           IFN_CANCELLED);
+    assert(checks == 4 && ifn_cpu_lane_advance(a, 42, NULL) == IFN_FORMAT);
+    ifn_cpu_lane_reset(a);
+    ifn_cpu_lane_reset(b);
+    ifn_status results[2];
+    ifn_cpu_lane *both[] = {a, b}, *solo[] = {a, NULL};
+    float *output[] = {NULL, NULL};
+    assert(ifn_cpu_lane_batch_advance(solo, prompt, output, results) == IFN_OK);
+    assert(results[0] == IFN_OK);
+    const uint32_t prefill[] = {prompt[1], 61};
+    assert(ifn_cpu_lane_batch_advance(both, prefill, output, results) == IFN_OK);
+    assert(results[0] == IFN_OK && results[1] == IFN_OK);
+    const uint32_t decode[] = {next_a, next_b};
+    output[0] = actual_a;
+    output[1] = actual_b;
+    assert(ifn_cpu_lane_batch_advance(both, decode, output, results) == IFN_OK);
+    assert(results[0] == IFN_OK && results[1] == IFN_OK);
+    assert(memcmp(expected_a, actual_a, sizeof expected_a) == 0);
+    assert(memcmp(expected_b, actual_b, sizeof expected_b) == 0);
+    assert(ifn_cpu_lane_batch_advance(both, decode, output, results) == IFN_OK);
+    assert(results[0] == IFN_LIMIT && results[1] == IFN_OK);
+    puts("CPU decoder: prefill-to-decode, unequal lengths, inactive lane, reset and B=2 logits "
+         "match");
+    ifn_cpu_lane_destroy(b);
+    ifn_cpu_lane_destroy(a);
+    ifn_inkling_checkpoint_close(checkpoint);
+}
+
 int main(int argc, char **argv) {
     if (argc == 2) {
         ifn_test_checkpoint(argv[1]);
@@ -164,6 +250,10 @@ int main(int argc, char **argv) {
     }
     if (argc == 3 && strcmp(argv[1], "--forward") == 0) {
         ifn_test_checkpoint_forward(argv[2]);
+        return 0;
+    }
+    if ((argc == 3 || argc == 4) && strcmp(argv[1], "--decoder") == 0) {
+        ifn_test_checkpoint_decoder(argv[2], argc == 4 ? argv[3] : NULL);
         return 0;
     }
     assert(argc == 1);

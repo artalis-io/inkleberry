@@ -1,6 +1,6 @@
 # CPU reference backend for Inkling 2 Mini
 
-**Design for review.** The deliverable is an installable CPU inference
+The roadmap covers an installable CPU inference
 provider with scalar C11, x86-64 AVX2, and AArch64 NEON 128 execution. All
 three support text prefill, singleton autoregressive decode, and fixed
 cohorts of two independent requests. Scalar qualifies first. SIMD throughput
@@ -185,8 +185,51 @@ mutation. On both Linux architectures, the CPU code evaluated all 200,058
 logical vocabulary rows using an embedding-derived test vector. Six
 sampled readout values matched a separate ordered-FP32 checkpoint calculation
 bit-for-bit. This directly exercises the embedding and readout stages.
-Attention, controllers, MoE composition and the full token advance
-remain to be integrated.
+The scalar token advance now runs local and global causal attention,
+relative bias and sinks, static and dynamic short convolution, repeated-layer
+controllers, top-eight MoE, and the final vocabulary readout. Prefill calls
+the same advance as decode and can skip intermediate vocabulary projections.
+Each cohort lane owns its own history. The scalar fixed-cohort loop advances
+active requests serially and establishes the reference for future grouped work.
+
+The separately installable CPU provider implements greedy token-ID input and
+output on the v1 ABI and exposes the fixed-cohort v1 table. Session and batch
+plans report separately owned heap allocations and zero device allocations.
+Checkpoint mappings and thread stack are outside the heap budgets. Sampling,
+text formatting, and tokenization can be composed by the caller. SIMD, HTTP
+composition, cache reuse, vision, speculation, and incremental cohort tables
+remain outside this qualification.
+
+Use `make cpu-provider-model-check IFN_CPU_MODEL_DIR=/external/inkling-2-mini`
+to run the installed-provider regression with the pinned checkpoint. A separate
+numerical check captures four complete logits rows for two fixed prompts and a
+teacher-forced continuation for each.
+
+```sh
+make cpu-reference-check
+.build/cpu-projection --decoder \
+  /external/inkling-2-mini/model-00001-of-00001.safetensors /external/scalar-logits.bin
+HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES='' PYTHONDONTWRITEBYTECODE=1 \
+  PYTHONPATH=/external/pinned-transformers/src /existing/torch-env/bin/python \
+  tools/cpu_reference_logits.py --model /external/inkling-2-mini \
+  --transformers /external/pinned-transformers --native /external/scalar-logits.bin
+```
+
+Against the clean Transformers revision
+`b62646bbda836d467060b7e3d64028202079b77d`, the Spark scalar run
+matched the greedy token in all four comparisons. The maximum absolute
+logit error across the 800,232 values was `5.73e-5` and the largest
+per-row RMS error was `1.63e-5`. The two independent short prompts
+exercise initial prefill and continuation. Longer-context qualification
+remains open.
+
+The installed ABI consumer passed on Linux ARM64 (`spark-7468`) and x86-64
+(`core`). On each host it reproduced the reference singleton token sequences
+in B=2, verified independent cancellation and checked memory refusal before
+preparing a second lane. The Spark executor test also compared all
+200,058 logits bit-for-bit between independent singleton and cohort runs
+for each decoded lane. It exercised an inactive lane, unequal prompt
+lengths, and reset after an injected cancellation between layer visits.
 
 ## Related contracts
 
