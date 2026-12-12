@@ -6,12 +6,11 @@
 
 **A C11 inference runtime and HTTP serving stack for Inkling-2-Mini.**
 
-Current release: [**v0.4.0**](https://github.com/artalis-io/inkleberry/releases/tag/v0.4.0).
+Current release: [**v0.4.1**](https://github.com/artalis-io/inkleberry/releases/tag/v0.4.1).
 Opt-in FP32 vision supports inline PNG/JPEG screenshots, Pi screenshot history
-and labeled before-and-after comparisons within a shared 512-cell budget.
-The existing text serving modes include singleton latency and opt-in B=2
-autoregressive or one-proposal speculative throughput.
-[Release notes](docs/release-notes-v040.md) · [Changelog](CHANGELOG.md) · [Qualification record](https://github.com/artalis-io/inkleberry/releases/download/v0.4.0/qualification.json).
+and labeled comparisons. Shared workers default to 512 cells. Dedicated vision
+workers can opt into native 4K UHD at 5,184 cells.
+[Release notes](docs/release-notes-v041.md) · [Changelog](CHANGELOG.md) · [Qualification record](https://github.com/artalis-io/inkleberry/releases/download/v0.4.1/qualification.json).
 
 The source-pinned [MTP1 eight-hour run](docs/validation/mtp-fixed-soak-2026-12-08.md)
 passed with **11,007 admitted/retired**, **579 active cancellations**, **579 deadlines**

@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.4.1 — 12 December 2026
+
+- Add opt-in native 4K UHD screenshot input with a 5,184-cell budget.
+- Add a client-independent vision suite and a concurrent text probe.
+- Document ARM64 DGX Spark vision qualification and dedicated-GPU text latency.
+- Reject incomplete image adapter configuration at startup and preserve failed vision preflight reports.
+
+See [release notes](docs/release-notes-v041.md).
+
 ## v0.4.0 — 11 December 2026
 
 - Add the opt-in FP32 vision encoder and typed image input for Inkling-2-Mini.
