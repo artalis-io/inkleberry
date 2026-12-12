@@ -22,11 +22,11 @@ static ifn_status ifn_cpu_clip(float *x, const uint8_t *scales, size_t count, fl
     return IFN_OK;
 }
 
-static ifn_status ifn_cpu_dynamic_conv(const uint8_t *taps, const uint8_t *project,
-                                       const float *input, float *history, const float *values,
-                                       size_t position, float *out) {
+static ifn_status ifn_cpu_dynamic_conv(ifn_cpu_bf16_dot_fn dot, const uint8_t *taps,
+                                       const uint8_t *project, const float *input, float *history,
+                                       const float *values, size_t position, float *out) {
     float dynamic[32];
-    ifn_status status = ifn_cpu_linear(project, 32, input, IFN_CPU_H, dynamic);
+    ifn_status status = ifn_cpu_linear(dot, project, 32, input, IFN_CPU_H, dynamic);
     if (status)
         return status;
     const size_t width = IFN_INKLING_KV;
@@ -48,8 +48,9 @@ static ifn_status ifn_cpu_dynamic_conv(const uint8_t *taps, const uint8_t *proje
     return IFN_OK;
 }
 
-static ifn_status ifn_cpu_make_kv(const ifn_cpu_layer *layer, ifn_cpu_visit_state *state,
-                                  size_t position, const float *const inputs[3]) {
+static ifn_status ifn_cpu_make_kv(ifn_cpu_bf16_dot_fn dot, const ifn_cpu_layer *layer,
+                                  ifn_cpu_visit_state *state, size_t position,
+                                  const float *const inputs[3]) {
     const size_t width = IFN_INKLING_KV;
     float projected[IFN_INKLING_KV];
     float *key = state->keys + (position % state->capacity) * width;
@@ -60,11 +61,12 @@ static ifn_status ifn_cpu_make_kv(const ifn_cpu_layer *layer, ifn_cpu_visit_stat
     float *histories[] = {state->key_conv, state->value_conv};
     float *dest[] = {key, value};
     for (size_t i = 0; i < 2; ++i) {
-        ifn_status status = ifn_cpu_linear(matrices[i], width, inputs[i + 1], IFN_CPU_H, projected);
+        ifn_status status =
+            ifn_cpu_linear(dot, matrices[i], width, inputs[i + 1], IFN_CPU_H, projected);
         if (status)
             return status;
         if (dynamic[i])
-            status = ifn_cpu_dynamic_conv(taps[i], dynamic[i], inputs[i + 1], histories[i],
+            status = ifn_cpu_dynamic_conv(dot, taps[i], dynamic[i], inputs[i + 1], histories[i],
                                           projected, position, dest[i]);
         else
             status = ifn_cpu_static_conv(taps[i], 8 * width, histories[i], 3 * width, projected,
@@ -82,21 +84,21 @@ static ifn_status ifn_cpu_make_kv(const ifn_cpu_layer *layer, ifn_cpu_visit_stat
     return IFN_OK;
 }
 
-ifn_status ifn_cpu_attention(const ifn_cpu_layer *layer, ifn_cpu_visit_state *state,
-                             size_t position, const float *const inputs[3], float *scores,
-                             float *out) {
+ifn_status ifn_cpu_attention(ifn_cpu_bf16_dot_fn dot, const ifn_cpu_layer *layer,
+                             ifn_cpu_visit_state *state, size_t position,
+                             const float *const inputs[3], float *scores, float *out) {
     float query[IFN_INKLING_QUERY], relative[IFN_INKLING_RELATIVE], gate[IFN_INKLING_QUERY];
     float sink[IFN_CPU_HEADS], combined[IFN_INKLING_QUERY];
-    ifn_status status = ifn_cpu_make_kv(layer, state, position, inputs);
+    ifn_status status = ifn_cpu_make_kv(dot, layer, state, position, inputs);
     if (!status)
-        status = ifn_cpu_linear(layer->q, IFN_INKLING_QUERY, inputs[0], IFN_CPU_H, query);
+        status = ifn_cpu_linear(dot, layer->q, IFN_INKLING_QUERY, inputs[0], IFN_CPU_H, query);
     if (!status)
-        status =
-            ifn_cpu_linear(layer->relative, IFN_INKLING_RELATIVE, inputs[0], IFN_CPU_H, relative);
+        status = ifn_cpu_linear(dot, layer->relative, IFN_INKLING_RELATIVE, inputs[0], IFN_CPU_H,
+                                relative);
     if (!status)
-        status = ifn_cpu_linear(layer->gate, IFN_INKLING_QUERY, inputs[0], IFN_CPU_H, gate);
+        status = ifn_cpu_linear(dot, layer->gate, IFN_INKLING_QUERY, inputs[0], IFN_CPU_H, gate);
     if (!status)
-        status = ifn_cpu_linear(layer->sink, IFN_CPU_HEADS, inputs[0], IFN_CPU_H, sink);
+        status = ifn_cpu_linear(dot, layer->sink, IFN_CPU_HEADS, inputs[0], IFN_CPU_H, sink);
     if (status)
         return status;
 
@@ -148,5 +150,5 @@ ifn_status ifn_cpu_attention(const ifn_cpu_layer *layer, ifn_cpu_visit_state *st
         for (size_t d = 0; d < IFN_CPU_HEAD; ++d)
             result[d] *= ifn_cpu_sigmoid(gate[head * IFN_CPU_HEAD + d]);
     }
-    return ifn_cpu_linear(layer->o, IFN_CPU_H, combined, IFN_INKLING_QUERY, out);
+    return ifn_cpu_linear(dot, layer->o, IFN_CPU_H, combined, IFN_INKLING_QUERY, out);
 }

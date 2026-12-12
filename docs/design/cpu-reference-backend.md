@@ -231,6 +231,73 @@ preparing a second lane. The Spark executor test also compared all
 for each decoded lane. It exercised an inactive lane, unequal prompt
 lengths, and reset after an injected cancellation between layer visits.
 
+## Sliding-window qualification
+
+The model-backed driver uses public, synthetic field logs and the checkpoint's
+tokenizer. It prefills 1,027 tokens for the long lane and 17 for its peer, then
+feeds the next two fixture tokens to each lane under teacher forcing. Both
+runs capture the same ten vocabulary rows. The long-lane captures include
+positions 1,022 through 1,028 (zero-based), covering a partial local cache, a
+full local cache, the first eviction, and continuation. In cohort mode the
+short lane retires early. The singleton driver completes each lane independently.
+
+Use a fresh output directory and keep the checkpoint external.
+
+```sh
+make -j4 inkleberry cpu-context-driver
+python3 tools/cpu_context_fixture.py --cli ./inkleberry \
+  --tokenizer "$MODEL/tokenizer.json" > "$WORK/tokens.txt"
+for mode in singleton cohort; do
+  /usr/bin/time -v .build/cpu-context "$mode" \
+    "$MODEL/model-00001-of-00001.safetensors" "$WORK/tokens.txt" "$WORK/$mode.bin"
+done
+HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES='' PYTHONDONTWRITEBYTECODE=1 \
+  PYTHONPATH="$TRANSFORMERS/src" /existing/torch-env/bin/python \
+  tools/cpu_context_reference.py capture --model "$MODEL" \
+  --transformers "$TRANSFORMERS" --tokens "$WORK/tokens.txt" --output "$WORK/reference.bin"
+python3 tools/cpu_context_reference.py compare --reference "$WORK/reference.bin" \
+  --singleton "$WORK/singleton.bin" --cohort "$WORK/cohort.bin"
+```
+
+The numerical gate checks all logits against the pinned FP32 reference with
+the short-case tolerances, requires all greedy decisions to agree, and
+requires bitwise singleton/cohort equality on the same host. Record toolchain,
+wall time and peak RSS for both native runs. The driver uses one scalar CPU
+thread per process and can take hours. The fixture and captures also serve as
+controls for future SIMD qualification.
+
+## SIMD qualification
+
+The opt-in `cpu-avx2-fp32-v1` and `cpu-neon-fp32-v1` profiles select a
+private CPU operator table during session creation. ISA flags are scoped to
+the corresponding translation unit. AVX2 checks CPU and OS vector support.
+AArch64 Linux checks ASIMD in the OS capability word. A request or cohort
+never changes profiles in response to its membership.
+
+A short Spark profile of real checkpoint inference timed 18.93 seconds in
+BF16 row projections, 40.45 seconds in NVFP4 expert projections, and 14.57
+seconds in MXFP8 expert projections. The timings come from process CPU
+clocks around the scalar row functions, with separate sampling used to
+identify hot functions. The instrumentation adds overhead and the short run
+does not measure long-context attention cost. BF16 widening and NVFP4
+unpacking were chosen for the first vector kernels.
+
+`make cpu-reference-check` compares SIMD and scalar arithmetic over BF16
+encodings, unaligned rows and tails, and all NVFP4 byte and scale encodings
+with selected outer scales. `make cpu-context-check` uses an independent
+rolling-window calculation to check attention before and after a local
+cache wraps. The model-backed provider test also takes an explicit profile.
+
+```sh
+make cpu-provider-model-check IFN_CPU_MODEL_DIR="$MODEL" \
+  IFN_CPU_TEST_PROFILE=cpu-avx2-fp32-v1
+```
+
+Use `cpu-neon-fp32-v1` on ARM64. For complete-vocabulary comparisons,
+`cpu-projection --decoder` takes the checkpoint, output file and optional
+profile. Compare the scalar and SIMD files on the same host with `cmp`.
+The long-context driver accepts the profile after its logits output path.
+
 ## Related contracts
 
 [Provider ABI](../inference-abi.md) · [Provider B=2](../provider-batching.md) ·

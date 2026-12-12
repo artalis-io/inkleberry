@@ -37,7 +37,7 @@ typedef struct ifn_cpu_lane ifn_cpu_lane;
 ifn_status ifn_cpu_model_bind(const ifn_inkling_checkpoint *, ifn_cpu_model *);
 ifn_status ifn_cpu_lane_bytes(size_t capacity, size_t *);
 ifn_status ifn_cpu_lane_create(const ifn_cpu_model *, size_t capacity, const ifn_options *,
-                               ifn_cpu_lane **);
+                               const ifn_cpu_profile *, ifn_cpu_lane **);
 void ifn_cpu_lane_destroy(ifn_cpu_lane *);
 void ifn_cpu_lane_reset(ifn_cpu_lane *);
 typedef bool (*ifn_cpu_cancel_fn)(void *);
@@ -48,11 +48,12 @@ ifn_status ifn_cpu_lane_prefill(ifn_cpu_lane *, const uint32_t *, size_t, float 
 ifn_status ifn_cpu_lane_batch_advance(ifn_cpu_lane *const lanes[2], const uint32_t tokens[2],
                                       float *const logits[2], ifn_status results[2]);
 
-ifn_status ifn_cpu_linear(const uint8_t *, size_t rows, const float *, size_t cols, float *);
+ifn_status ifn_cpu_linear(ifn_cpu_bf16_dot_fn dot, const uint8_t *, size_t rows, const float *,
+                          size_t cols, float *);
 float ifn_cpu_dot(const float *, const float *, size_t);
 float ifn_cpu_sigmoid(float);
 ifn_status ifn_cpu_depth(const uint8_t *, const float *const *, size_t, float *);
-ifn_status ifn_cpu_control(const ifn_cpu_controller *, const uint8_t *,
+ifn_status ifn_cpu_control(ifn_cpu_bf16_dot_fn dot, const ifn_cpu_controller *, const uint8_t *,
                            const float *const previous[2], float *);
 
 typedef struct {
@@ -62,7 +63,8 @@ typedef struct {
     float attn_conv[3 * IFN_CPU_H], mlp_conv[3 * IFN_CPU_H];
 } ifn_cpu_visit_state;
 
-ifn_status ifn_cpu_attention(const ifn_cpu_layer *, ifn_cpu_visit_state *, size_t position,
-                             const float *const inputs[3], float *scores, float *out);
-ifn_status ifn_cpu_moe(const ifn_cpu_layer *, const float *, float *);
+ifn_status ifn_cpu_attention(ifn_cpu_bf16_dot_fn dot, const ifn_cpu_layer *, ifn_cpu_visit_state *,
+                             size_t position, const float *const inputs[3], float *scores,
+                             float *out);
+ifn_status ifn_cpu_moe(const ifn_cpu_profile *, const ifn_cpu_layer *, const float *, float *);
 #endif

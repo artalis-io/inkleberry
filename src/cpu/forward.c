@@ -66,8 +66,8 @@ ifn_status ifn_cpu_text_embed(const ifn_cpu_text_weights *weights, uint32_t toke
     return ifn_cpu_rmsnorm(hidden, weights->embed_norm, IFN_INKLING_HIDDEN, hidden);
 }
 
-ifn_status ifn_cpu_text_readout(const ifn_cpu_text_weights *weights, const float *hidden,
-                                float *scratch, float *logits) {
+ifn_status ifn_cpu_text_readout(ifn_cpu_bf16_dot_fn dot, const ifn_cpu_text_weights *weights,
+                                const float *hidden, float *scratch, float *logits) {
     if (!weights || !weights->final_norm || !weights->unembed || !logits)
         return IFN_INVALID_ARGUMENT;
     ifn_status status = ifn_cpu_rmsnorm(hidden, weights->final_norm, IFN_INKLING_HIDDEN, scratch);
@@ -75,8 +75,8 @@ ifn_status ifn_cpu_text_readout(const ifn_cpu_text_weights *weights, const float
         return status;
     const size_t row_bytes = 2 * IFN_INKLING_HIDDEN;
     for (size_t i = 0; i < IFN_INKLING_VOCAB; ++i) {
-        status = ifn_cpu_bf16_dot(weights->unembed + i * row_bytes, row_bytes, scratch,
-                                  IFN_INKLING_HIDDEN, logits + i);
+        status = dot(weights->unembed + i * row_bytes, row_bytes, scratch, IFN_INKLING_HIDDEN,
+                     logits + i);
         if (status)
             return status;
     }

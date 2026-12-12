@@ -852,7 +852,7 @@ IFN_CPU_REFERENCE_FP = /fp:strict
 else
 IFN_CPU_REFERENCE_FP = -fno-fast-math -ffp-contract=off
 endif
-# Optional scalar provider. The CUDA provider keeps its own discovery symbol,
+# Optional CPU provider. The CUDA provider keeps its own discovery symbol,
 # source graph and installation path. Only the public discovery symbol exports.
 ifneq ($(IFN_NATIVE_MSVC),)
 IFN_CPU_MODULE = $(BUILD_DIR)/inkleberry_cpu-1.dll
@@ -864,9 +864,29 @@ else
 IFN_CPU_MODULE = $(BUILD_DIR)/libinkleberry_cpu.so.1
 IFN_CPU_EXPORT = -Wl,--version-script=src/infer/infer.exports
 endif
-IFN_CPU_MODULE_OBJ = $(addprefix $(BUILD_DIR)/cpu-module-,$(notdir $(CPU_REFERENCE:.c=.o) $(CPU_PROVIDER:.c=.o)))
-$(addprefix $(BUILD_DIR)/cpu-module-,$(notdir $(CPU_REFERENCE:.c=.o))): $(BUILD_DIR)/cpu-module-%.o: src/cpu/%.c $(CPU_REFERENCE_HEADERS) $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
-	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(PIC_FLAGS) $(HIDDEN_FLAGS) $(IFN_CPU_REFERENCE_FP) $(DEPFLAGS),$<,$@)
+# ISA flags are confined to the optional projection translation unit.
+IFN_CPU_ARCH := $(shell uname -m)
+ifneq ($(filter x86_64 amd64,$(IFN_CPU_ARCH)),)
+IFN_CPU_SIMD_SRC = src/cpu/avx2.c
+IFN_CPU_SELECTOR_FLAGS = -DIFN_CPU_HAVE_AVX2
+ifneq ($(IFN_NATIVE_MSVC),)
+IFN_CPU_SIMD_FLAGS = /arch:AVX2
+else
+IFN_CPU_SIMD_FLAGS = -mavx2
+endif
+else ifneq ($(filter aarch64 arm64,$(IFN_CPU_ARCH)),)
+IFN_CPU_SIMD_SRC = src/cpu/neon.c
+IFN_CPU_SELECTOR_FLAGS = -DIFN_CPU_HAVE_NEON
+endif
+ifneq ($(IFN_CPU_SIMD_SRC),)
+IFN_CPU_SIMD_OBJ = $(BUILD_DIR)/cpu-module-$(notdir $(IFN_CPU_SIMD_SRC:.c=.o))
+$(IFN_CPU_SIMD_OBJ): $(IFN_CPU_SIMD_SRC) $(CPU_REFERENCE_HEADERS) $(BUILD_DIR)/config Makefile
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(PIC_FLAGS) $(HIDDEN_FLAGS) $(IFN_CPU_REFERENCE_FP) $(IFN_CPU_SIMD_FLAGS) $(DEPFLAGS),$<,$@)
+endif
+$(BUILD_DIR)/cpu-module-simd.o: IFN_CPU_LOCAL_FLAGS = $(IFN_CPU_SELECTOR_FLAGS)
+IFN_CPU_MODULE_OBJ = $(addprefix $(BUILD_DIR)/cpu-module-,$(notdir $(CPU_REFERENCE:.c=.o) $(CPU_PROVIDER:.c=.o))) $(IFN_CPU_SIMD_OBJ)
+$(addprefix $(BUILD_DIR)/cpu-module-,$(notdir $(CPU_REFERENCE:.c=.o))): $(BUILD_DIR)/cpu-module-%.o: src/cpu/%.c $(CPU_REFERENCE_HEADERS) $(IFN_HEADER_DEPS) $(BUILD_DIR)/config Makefile
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(PIC_FLAGS) $(HIDDEN_FLAGS) $(IFN_CPU_REFERENCE_FP) $(IFN_CPU_LOCAL_FLAGS) $(DEPFLAGS),$<,$@)
 $(addprefix $(BUILD_DIR)/cpu-module-,$(notdir $(CPU_PROVIDER:.c=.o))): $(BUILD_DIR)/cpu-module-%.o: src/infer/cpu/%.c $(CPU_REFERENCE_HEADERS) $(CPU_PROVIDER_HEADERS) $(IFN_HEADER_DEPS) $(BUILD_DIR)/config Makefile
 	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(PIC_FLAGS) $(HIDDEN_FLAGS) $(BACKEND_DEFS) $(IFN_CPU_REFERENCE_FP) $(DEPFLAGS),$<,$@)
 $(IFN_CPU_MODULE): $(IFN_CPU_MODULE_OBJ) $(PROVIDER_HOST) src/infer/infer.def src/infer/infer.exports

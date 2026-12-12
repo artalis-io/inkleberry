@@ -6,13 +6,13 @@ static ifn_status ifn_cpu_abi_batch_capabilities(ifn_infer_session *s,
                                                  ifn_infer_error_v1 *err) {
     if (!s)
         return ifn_cpu_abi_status(err, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE);
-    ifn_infer_batch_capabilities_v1 value = {
-        .min_members = 1,
-        .max_members = 2,
-        .physical_width = 2,
-        .max_active_runs = 1,
-        .context_tokens = s->context,
-        .execution_profile = {IFN_CPU_PROFILE, sizeof IFN_CPU_PROFILE - 1}};
+    ifn_infer_batch_capabilities_v1 value = {.min_members = 1,
+                                             .max_members = 2,
+                                             .physical_width = 2,
+                                             .max_active_runs = 1,
+                                             .context_tokens = s->context,
+                                             .execution_profile =
+                                                 ifn_cpu_abi_text(s->profile->name)};
     return ifn_cpu_abi_status(err,
                               ifn_cpu_abi_copy(out ? &out->hdr : NULL, &value.hdr, sizeof value),
                               IFN_STAGE_VALIDATE);
@@ -121,11 +121,11 @@ static ifn_status ifn_cpu_abi_batch_info(ifn_infer_batch *batch, ifn_infer_batch
         return ifn_cpu_abi_status(err, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE);
     if (!ifn_cpu_abi_lock(&batch->parent->lock))
         return ifn_cpu_abi_status(err, IFN_BUSY, IFN_STAGE_VALIDATE);
-    ifn_infer_batch_info_v1 value = {
-        .state = batch->state,
-        .member_count = (uint32_t)batch->count,
-        .physical_width = 2,
-        .execution_profile = {IFN_CPU_PROFILE, sizeof IFN_CPU_PROFILE - 1}};
+    ifn_infer_batch_info_v1 value = {.state = batch->state,
+                                     .member_count = (uint32_t)batch->count,
+                                     .physical_width = 2,
+                                     .execution_profile =
+                                         ifn_cpu_abi_text(batch->parent->profile->name)};
     ifn_status status = ifn_cpu_abi_copy(out ? &out->hdr : NULL, &value.hdr, sizeof value);
     ifn_cpu_abi_unlock(&batch->parent->lock);
     return ifn_cpu_abi_status(err, status, IFN_STAGE_VALIDATE);
@@ -145,7 +145,7 @@ static ifn_status ifn_cpu_abi_batch_prepare(ifn_infer_batch *batch, ifn_infer_er
     if (!status && batch->count == 2) {
         batch->logits = ifn_cpu_abi_alloc(s->model, IFN_INKLING_VOCAB * sizeof(float));
         status = batch->logits ? ifn_cpu_lane_create(&s->model->weights, s->context,
-                                                     &s->model->alloc, &batch->second)
+                                                     &s->model->alloc, s->profile, &batch->second)
                                : IFN_OUT_OF_MEMORY;
         if (status) {
             ifn_cpu_abi_free(s->model, batch->logits);

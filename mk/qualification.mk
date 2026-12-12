@@ -981,12 +981,13 @@ endif
 # CPU reference: packed checkpoint conversions, with strict FP32 flags.
 $(BUILD_DIR)/cpu-weight-decode$(EXE): test/cpu_weight_decode.c src/cpu/weight_decode.c $(CPU_REFERENCE_HEADERS) $(PUBLIC_HEADERS) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< src/cpu/weight_decode.c,$(LDFLAGS) $(LDLIBS),$@)
-$(BUILD_DIR)/cpu-projection$(EXE): test/cpu_projection.c $(CPU_REFERENCE) $(CPU_REFERENCE_HEADERS) $(HOST_STATIC) $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
-	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(CPU_REFERENCE) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+$(BUILD_DIR)/cpu-projection$(EXE): test/cpu_projection.c $(CPU_REFERENCE) $(CPU_REFERENCE_HEADERS) $(HOST_STATIC) $(IFN_HEADER_DEPS) $(BUILD_DIR)/config $(IFN_CPU_SIMD_OBJ)
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(IFN_CPU_SELECTOR_FLAGS),$< $(CPU_REFERENCE) $(IFN_CPU_SIMD_OBJ) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
 .PHONY: cpu-reference-check
-cpu-reference-check: $(BUILD_DIR)/cpu-weight-decode$(EXE) $(BUILD_DIR)/cpu-projection$(EXE)
+cpu-reference-check: $(BUILD_DIR)/cpu-weight-decode$(EXE) $(BUILD_DIR)/cpu-projection$(EXE) $(BUILD_DIR)/cpu-simd$(EXE)
 	$(BUILD_DIR)/cpu-weight-decode$(EXE)
 	$(BUILD_DIR)/cpu-projection$(EXE)
+	$(BUILD_DIR)/cpu-simd$(EXE)
 check: cpu-reference-check
 
 IFN_CPU_SDK = $(BUILD_DIR)/cpu-sdk
@@ -1006,6 +1007,18 @@ cpu-provider-check: $(IFN_CPU_MODULE)
 	$(MAKE) cpu-provider-install DESTDIR=$(abspath $(IFN_CPU_SDK)) LIBDIR=/lib INCLUDEDIR=/include
 	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -I$(IFN_CPU_SDK)/include,test/cpu_provider.c,$(LDFLAGS) $(IFN_CPU_LOADER_LIBS),$(BUILD_DIR)/cpu-provider-consumer$(EXE))
 	$(BUILD_DIR)/cpu-provider-consumer$(EXE) $(IFN_CPU_CONSUMER_MODULE)
+IFN_CPU_TEST_PROFILE ?= cpu-scalar-fp32-v1
 cpu-provider-model-check: cpu-provider-check
-	$(BUILD_DIR)/cpu-provider-consumer$(EXE) $(IFN_CPU_CONSUMER_MODULE) "$(IFN_CPU_MODEL_DIR)"
+	$(BUILD_DIR)/cpu-provider-consumer$(EXE) $(IFN_CPU_CONSUMER_MODULE) "$(IFN_CPU_MODEL_DIR)" "$(IFN_CPU_TEST_PROFILE)"
 check: cpu-provider-check
+
+$(BUILD_DIR)/cpu-context$(EXE): test/cpu_context.c $(CPU_REFERENCE) $(CPU_REFERENCE_HEADERS) $(HOST_STATIC) $(IFN_HEADER_DEPS) $(BUILD_DIR)/config $(IFN_CPU_SIMD_OBJ)
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(IFN_CPU_SELECTOR_FLAGS),$< $(CPU_REFERENCE) $(IFN_CPU_SIMD_OBJ) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+.PHONY: cpu-context-driver cpu-context-check
+cpu-context-driver: $(BUILD_DIR)/cpu-context$(EXE)
+cpu-context-check: cpu-context-driver
+	$(BUILD_DIR)/cpu-context$(EXE) --window-fixture
+check: cpu-context-check
+
+$(BUILD_DIR)/cpu-simd$(EXE): test/cpu_simd.c src/cpu/simd.c src/cpu/weights.c src/cpu/weight_decode.c $(CPU_REFERENCE_HEADERS) $(IFN_CPU_SIMD_OBJ) $(HOST_STATIC) $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(IFN_CPU_SELECTOR_FLAGS),$< src/cpu/simd.c src/cpu/weights.c src/cpu/weight_decode.c $(IFN_CPU_SIMD_OBJ) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
