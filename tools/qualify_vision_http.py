@@ -6,6 +6,7 @@ packaged server launch, reservation and restoration. Never logs the API key.
 """
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import http.client
 import json
@@ -112,6 +113,87 @@ def score_suite(cases, request, max_tokens):
     return results
 
 
+def loopback_url(value):
+    url = urlsplit(value)
+    if (url.scheme != 'http' or url.hostname not in ('127.0.0.1', '::1') or
+            url.username or url.password or url.path not in ('', '/') or
+            url.query or url.fragment):
+        raise ValueError('Use an isolated explicit loopback HTTP endpoint')
+    return url
+
+
+def http_client(url, headers):
+    def request(path, value=None, auth=True):
+        conn = http.client.HTTPConnection(url.hostname, url.port, timeout=180)
+        h = dict(headers)
+        if not auth:
+            h.pop('Authorization')
+        start = time.monotonic()
+        try:
+            conn.request('GET' if value is None else 'POST', path,
+                         None if value is None else json.dumps(value).encode(), h)
+            response = conn.getresponse()
+            return response.status, response.read(), time.monotonic() - start
+        finally:
+            conn.close()
+    return request
+
+
+def text_probe(request):
+    status, body, elapsed = request('/v1/chat/completions', dict(model='inkling-mini',
+        messages=[dict(role='user', content='What is two plus two? Give only the numeral.')],
+        temperature=0, max_tokens=128))
+    if status != 200:
+        raise ValueError(f'Text probe returned HTTP {status}')
+    choice = json.loads(body)['choices'][0]
+    if choice['finish_reason'] != 'stop' or exact_answer(choice['message']['content'] or '') != '4':
+        raise ValueError('Text probe did not finish with the expected answer')
+    return elapsed
+
+
+def active_jobs(request):
+    status, body, _ = request('/metrics')
+    match = re.search(rb'^ifn_serving_active_jobs (\d+)$', body, re.M)
+    if status != 200 or not match:
+        raise ValueError('Vision listener did not expose serving activity')
+    return int(match[1])
+
+
+def score_with_text_probe(cases, vision, peer, max_tokens):
+    idle_seconds = text_probe(peer)
+    scores = []
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        for case in cases:
+            probe = dict(observed_overlap=False)
+            def request(path, payload):
+                if path == '/tokenize':
+                    return vision(path, payload)
+                image = None
+                try:
+                    if active_jobs(vision) != 0:
+                        raise ValueError('Vision listener was not idle before the case')
+                    image = pool.submit(vision, path, payload)
+                    deadline = time.monotonic() + 10
+                    while not image.done() and time.monotonic() < deadline:
+                        if active_jobs(vision) == 1 and not image.done():
+                            probe['observed_overlap'] = True
+                            probe['text_seconds'] = text_probe(peer)
+                            break
+                        time.sleep(0.02)
+                    if not probe['observed_overlap']:
+                        raise ValueError('Image activity was not observed')
+                except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError,
+                        AttributeError, IndexError) as error:
+                    probe['error'] = str(error)
+                    if image is None:
+                        raise
+                return image.result()
+            row = score_suite([case], request, max_tokens)[0]
+            row['concurrent_text'] = probe
+            scores.append(row)
+    return scores, idle_seconds
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--url', required=True)
@@ -120,6 +202,9 @@ def main():
     p.add_argument('--prompts', type=Path)
     p.add_argument('--suite', type=Path, help='Run a checksum-pinned exact-answer manifest')
     p.add_argument('--max-tokens', type=int, default=512, help='Output limit for suite mode')
+    p.add_argument('--probe-text', action='store_true', help='Measure text during each image case')
+    p.add_argument('--text-url', help='Separate text listener for an isolation comparison')
+    p.add_argument('--text-key-file', type=Path, help='API key for the separate text listener')
     p.add_argument('--output', type=Path, required=True)
     a = p.parse_args()
     if not ((a.suite and not a.png and not a.prompts) or
@@ -129,21 +214,24 @@ def main():
         p.error('--max-tokens must be between 1 and 4096')
     if a.output.exists():
         p.error('Preserve the previous report; select a new output file')
-    u = urlsplit(a.url)
-    if u.scheme != 'http' or u.hostname not in ('127.0.0.1', '::1') or u.username or u.password:
-        p.error('Use an isolated explicit loopback HTTP endpoint')
+    if a.probe_text and not a.suite:
+        p.error('--probe-text requires --suite')
+    if bool(a.text_url) != bool(a.text_key_file) or (a.text_url and not a.probe_text):
+        p.error('Use --text-url and --text-key-file together with --probe-text')
+    try:
+        u = loopback_url(a.url)
+        peer_url = loopback_url(a.text_url) if a.text_url else None
+        if peer_url and (peer_url.hostname, peer_url.port or 80) == (u.hostname, u.port or 80):
+            raise ValueError('Use a distinct listener for --text-url')
+    except ValueError as error:
+        p.error(str(error))
     key = a.key_file.read_text().strip()
     headers = {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key}
-    def request(path, value=None, auth=True):
-        c = http.client.HTTPConnection(u.hostname, u.port, timeout=180)
-        h = dict(headers)
-        if not auth: h.pop('Authorization')
-        start = time.monotonic()
-        c.request('GET' if value is None else 'POST', path,
-                  None if value is None else json.dumps(value).encode(), h)
-        r = c.getresponse(); body = r.read(); status = r.status
-        c.close()
-        return status, body, time.monotonic() - start
+    request = http_client(u, headers)
+    peer = request
+    if peer_url:
+        peer = http_client(peer_url, dict(headers, Authorization='Bearer ' +
+                                          a.text_key_file.read_text().strip()))
 
     def text():
         status, body, _ = request('/v1/chat/completions', dict(model='inkling-mini',
@@ -160,7 +248,10 @@ def main():
             p.error(f'Invalid suite: {error}')
         assert request('/health/ready')[0] == 200
         baseline = text()
-        results = score_suite(cases, request, a.max_tokens)
+        if a.probe_text:
+            results, idle_seconds = score_with_text_probe(cases, request, peer, a.max_tokens)
+        else:
+            results = score_suite(cases, request, a.max_tokens)
         try:
             recovery = text() == baseline
         except (AssertionError, OSError, http.client.HTTPException, KeyError, ValueError):
@@ -174,6 +265,11 @@ def main():
                       max_output_tokens=a.max_tokens, temperature=0, cases=results, categories=categories,
                       text_recovery=recovery,
                       passed=all(row['passed'] for row in results) and recovery)
+        if a.probe_text:
+            probes_ok = all('text_seconds' in row['concurrent_text'] for row in results)
+            report['text_probe'] = dict(separate_listener=bool(peer_url), idle_seconds=idle_seconds,
+                                        passed=probes_ok)
+            report['passed'] = report['passed'] and probes_ok
         with a.output.open('x') as out:
             json.dump(report, out, indent=2)
             out.write('\n')
