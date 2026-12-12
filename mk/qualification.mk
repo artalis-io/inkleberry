@@ -984,9 +984,12 @@ IFN_CPU_REFERENCE_FP = /fp:strict
 else
 IFN_CPU_REFERENCE_FP = -fno-fast-math -ffp-contract=off
 endif
-$(BUILD_DIR)/cpu-weight-decode$(EXE): test/cpu_weight_decode.c $(CPU_REFERENCE) $(CPU_REFERENCE_HEADERS) $(PUBLIC_HEADERS) $(BUILD_DIR)/config
-	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(CPU_REFERENCE),$(LDFLAGS) $(LDLIBS),$@)
+$(BUILD_DIR)/cpu-weight-decode$(EXE): test/cpu_weight_decode.c src/cpu/weight_decode.c $(CPU_REFERENCE_HEADERS) $(PUBLIC_HEADERS) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< src/cpu/weight_decode.c,$(LDFLAGS) $(LDLIBS),$@)
+$(BUILD_DIR)/cpu-projection$(EXE): test/cpu_projection.c $(CPU_REFERENCE) $(CPU_REFERENCE_HEADERS) $(HOST_STATIC) $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(CPU_REFERENCE) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
 .PHONY: cpu-reference-check
-cpu-reference-check: $(BUILD_DIR)/cpu-weight-decode$(EXE)
+cpu-reference-check: $(BUILD_DIR)/cpu-weight-decode$(EXE) $(BUILD_DIR)/cpu-projection$(EXE)
 	$(BUILD_DIR)/cpu-weight-decode$(EXE)
+	$(BUILD_DIR)/cpu-projection$(EXE)
 check: cpu-reference-check

@@ -169,9 +169,13 @@ projection banks and layers 0, 19, 20, and 23 matched an independent
 Python calculation bit-for-bit on Linux x86-64 and AArch64. The sampled
 checkpoint SHA-256 was
 `65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1`.
-These results cover weight loading arithmetic at the block level. The
-next implementation step is validated expert-row views and scalar
-projections, followed by the composed forward pass.
+The scalar projection tests cover mapped expert row addressing, bounds
+checks, and ordered FP32 dot products for BF16, NVFP4 and MXFP8. On the
+same checkpoint, 32 complete expert row projections, spanning the
+first and last experts and rows in each sampled bank, matched an
+independent ordered FP32 calculation bit-for-bit on Linux x86-64
+and AArch64. The next step is composing the scalar forward pass for
+prefill and decode.
 
 ## Related contracts
 
