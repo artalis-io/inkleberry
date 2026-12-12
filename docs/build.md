@@ -33,6 +33,32 @@ make install-infer-backend DESTDIR=/staging/path PREFIX=/usr/local
 and `libinkleberry_backend.so.1` the versioned provider. `libinkleberry-cuda.a` supplies only the
 CUDA implementation for the amalgamated C host. Keep model files external.
 
+## Scalar CPU provider
+
+Build or stage the CPU module without a CUDA SDK or driver.
+
+```sh
+make -j4 cpu-provider
+make cpu-provider-install DESTDIR="$PWD/.build/cpu-stage" LIBDIR=/lib INCLUDEDIR=/include
+make cpu-provider-check
+make cpu-provider-model-check IFN_CPU_MODEL_DIR=/external/inkling-2-mini
+```
+
+Open the staged module and call its `ifn_infer_get_api`. The backend ID is
+`artalis.inkleberry.cpu`, with device `cpu` and execution profile
+`cpu-scalar-fp32-v1`. Use the provider's defaults, load the checkpoint
+directory with format `inkling-safetensors`, and submit token IDs through the
+public API. The provider accepts greedy generation and emits raw token IDs.
+The fixed-cohort extension accepts up to two requests carrying the same
+explicit CPU profile. The lanes share the checkpoint mapping and keep
+independent FP32 K/V and convolution history. One caller thread advances
+the lanes serially. Cancellation is observed between CPU layer visits and
+at request boundaries.
+
+The model-backed test uses the external pinned checkpoint and verifies the
+installed provider, singleton prefill/decode, B=2 agreement, cancellation,
+and budget refusal. See the [CPU backend design and qualification](design/cpu-reference-backend.md).
+
 ## GPU validation
 
 Reserve the selected device; the test guard is a point-in-time idle check, not a

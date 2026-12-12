@@ -847,6 +847,37 @@ check: serving-tools-check
 endif
 
 # Qualification and diagnostic targets retain their existing names and recipes.
+ifneq ($(IFN_NATIVE_MSVC),)
+IFN_CPU_REFERENCE_FP = /fp:strict
+else
+IFN_CPU_REFERENCE_FP = -fno-fast-math -ffp-contract=off
+endif
+# Optional scalar provider. The CUDA provider keeps its own discovery symbol,
+# source graph and installation path. Only the public discovery symbol exports.
+ifneq ($(IFN_NATIVE_MSVC),)
+IFN_CPU_MODULE = $(BUILD_DIR)/inkleberry_cpu-1.dll
+IFN_CPU_EXPORT = /DEF:src/infer/infer.def
+else ifeq ($(shell uname -s),Darwin)
+IFN_CPU_MODULE = $(BUILD_DIR)/libinkleberry_cpu.1.dylib
+IFN_CPU_EXPORT = -Wl,-exported_symbol,_ifn_infer_get_api
+else
+IFN_CPU_MODULE = $(BUILD_DIR)/libinkleberry_cpu.so.1
+IFN_CPU_EXPORT = -Wl,--version-script=src/infer/infer.exports
+endif
+IFN_CPU_MODULE_OBJ = $(addprefix $(BUILD_DIR)/cpu-module-,$(notdir $(CPU_REFERENCE:.c=.o) $(CPU_PROVIDER:.c=.o)))
+$(addprefix $(BUILD_DIR)/cpu-module-,$(notdir $(CPU_REFERENCE:.c=.o))): $(BUILD_DIR)/cpu-module-%.o: src/cpu/%.c $(CPU_REFERENCE_HEADERS) $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(PIC_FLAGS) $(HIDDEN_FLAGS) $(IFN_CPU_REFERENCE_FP) $(DEPFLAGS),$<,$@)
+$(addprefix $(BUILD_DIR)/cpu-module-,$(notdir $(CPU_PROVIDER:.c=.o))): $(BUILD_DIR)/cpu-module-%.o: src/infer/cpu/%.c $(CPU_REFERENCE_HEADERS) $(CPU_PROVIDER_HEADERS) $(IFN_HEADER_DEPS) $(BUILD_DIR)/config Makefile
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(PIC_FLAGS) $(HIDDEN_FLAGS) $(BACKEND_DEFS) $(IFN_CPU_REFERENCE_FP) $(DEPFLAGS),$<,$@)
+$(IFN_CPU_MODULE): $(IFN_CPU_MODULE_OBJ) $(PROVIDER_HOST) src/infer/infer.def src/infer/infer.exports
+	$(call ifn_shared,$(CC),,$(IFN_CPU_MODULE_OBJ) $(PROVIDER_HOST),$(PLAIN_SHARED_FLAGS) $(IFN_CPU_EXPORT) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: cpu-provider cpu-provider-install
+cpu-provider: $(IFN_CPU_MODULE)
+cpu-provider-install: $(IFN_CPU_MODULE)
+	mkdir -p $(DESTDIR)$(LIBDIR) $(DESTDIR)$(INCLUDEDIR)
+	cp $(IFN_CPU_MODULE) $(DESTDIR)$(LIBDIR)/
+	cp include/ifn_version.h include/ifn_core.h include/ifn_infer.h include/ifn_infer_batch.h $(DESTDIR)$(INCLUDEDIR)/
+
 include mk/qualification.mk
 
 # Project-owned vision operators have explicit arithmetic; no retained-kernel flags.
