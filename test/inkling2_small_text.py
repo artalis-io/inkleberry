@@ -9,6 +9,7 @@ import argparse
 from collections import OrderedDict
 from contextlib import ExitStack, contextmanager
 import ctypes as C
+import hashlib
 import json
 import math
 import mmap
@@ -762,11 +763,8 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
             if isinstance(token, list):
                 if predict or not 1 <= len(token) <= args.prefill_width or capacity == 1:
                     raise ValueError("Invalid prefill chunk")
-                prefill = library.ifn_small_text_prefill
-                prefill.argtypes = library.ifn_small_text_step.argtypes[:5] + [
-                    C.c_size_t, C.c_void_p, C.c_size_t, C.c_void_p]
-                if loader.step(prefill, lane, rows(token), loader.load_layer, loader.load_expert,
-                               ops, len(token), scratch, C.sizeof(scratch), finals):
+                if loader.step(library.ifn_small_text_prefill, lane, rows(token), loader.load_layer,
+                               loader.load_expert, ops, len(token), scratch, C.sizeof(scratch), finals):
                     raise loader.error or RuntimeError("Small prefill failed")
                 return None
             embed, _ = shards.read(text, "embed.weight", "BF16", (PADDED_VOCAB, HIDDEN), token)
@@ -845,8 +843,9 @@ def generate(args, library, loader, profile, caches):
         prompt = (args.alternate_prompt_ids
                   if run % 2 and args.alternate_prompt_ids else args.prompt_ids)
         before = [cache.report() for cache in caches]
+        digest = hashlib.sha256() if args.logit_digest else None
         with (loader.lane(library, len(prompt) + args.generate, profile, args.layer_cut) as lane,
-              token_step(args, library, loader, lane) as step):
+              token_step(args, library, loader, lane, inspect=digest.update if digest else None) as step):
             start = time.monotonic()
             prefill(step, prompt, args.prefill_width)
             tokens = [step(prompt[-1], True)]
@@ -866,6 +865,8 @@ def generate(args, library, loader, profile, caches):
             ]
             results.append(dict(tokens=tokens, prefill_seconds=ttft, decode_seconds=latencies,
                                 expert_tiers=tiers))
+            if digest:
+                results[-1]["logits_sha256"] = digest.hexdigest()
             print(f"Generation {run + 1}: {len(tokens)} output tokens, {sum(latencies):.3f}s decode", flush=True)
     (args.output / "generation.json").write_text(json.dumps(
         dict(PROVENANCE, prompt_ids=args.prompt_ids, alternate_prompt_ids=args.alternate_prompt_ids,
@@ -894,6 +895,9 @@ def run(args):
     library.ifn_small_text_step.argtypes = [C.c_void_p, C.POINTER(TextWeights), LoadLayer,
                                             LoadExpert, C.POINTER(ProjectionOps), Observe, C.c_void_p] + [C.c_void_p] * 3
 
+    if args.prefill_width > 1:
+        library.ifn_small_text_prefill.argtypes = library.ifn_small_text_step.argtypes[:5] + [
+            C.c_size_t, C.c_void_p, C.c_size_t, C.c_void_p]
     profile = args.profile.encode("ascii")
     cases = trace_cases(args.trace_cases) if args.trace_cases else None
     args.output.mkdir()
@@ -1086,9 +1090,13 @@ if __name__ == "__main__":
     parser.add_argument("--prompt-ids", type=int, nargs="+")
     parser.add_argument("--alternate-prompt-ids", type=int, nargs="+")
     parser.add_argument("--verify-mtp", type=Path, help="CUDA draft library for verification")
+    parser.add_argument("--logit-digest", action="store_true",
+                        help="Hash all post-softcap predictions for independent/pipeline comparison")
     parser.add_argument("--prefill-width", type=int, choices=range(1, 5), default=1,
                         help="CUDA prompt chunk size before the last prompt token")
     experiment = parser.add_mutually_exclusive_group()
+    experiment.add_argument("--compare-prefill", action="store_true",
+                            help="Interleave single-row controls around pipeline prompt chunks")
     experiment.add_argument("--draft-prefix", action="store_true",
                             help="Compute only draft predictions consumed by each target block")
     experiment.add_argument("--compare-draft", action="store_true",
@@ -1135,7 +1143,11 @@ if __name__ == "__main__":
         if args.trace_cases or any(not prompt or len(prompt) + args.generate > context_limit
                                    or any(not 0 <= t < VOCAB for t in prompt) for prompt in prompts):
             parser.error(f"Generation requires valid prompt IDs and at most {context_limit} positions")
-    if args.prefill_width > 1 and (not args.generate or not args.cuda_attention or args.pipeline
+    if args.compare_prefill and (not args.pipeline or args.prefill_width == 1 or not args.logit_digest):
+        parser.error("--compare-prefill requires pipeline chunks and --logit-digest")
+    if args.logit_digest and (not args.generate or args.verify_mtp):
+        parser.error("--logit-digest requires ordinary generation or pipeline mode")
+    if args.prefill_width > 1 and (not args.generate or not args.cuda_attention
                                   or max(map(len, prompts)) > 1024):
         parser.error("Chunked prompts require CUDA generation up to 1024 prompt positions")
     if (args.compare_dense or args.compare_draft or args.draft_prefix) and args.target_width == 1:

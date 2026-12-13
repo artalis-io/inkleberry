@@ -1977,8 +1977,9 @@ provider interface changes.
 For plain greedy generation, add `--prefill-width 4` to process up to
 four prompt positions together, leaving the last one on the ordinary
 prediction path. The default is one. Chunked prompt ingestion is
-limited to 1,024 prompt tokens and single-sequence runs. The MTP
-fixture retains its stricter 128-position limit.
+limited to 1,024 prompt tokens per lane. The two-request pipeline also
+supports chunks. MTP verification remains single-sequence with its
+stricter 128-position limit.
 
 To reproduce the projection comparison, use the previous two-GPU
 command with a fresh output directory and these options.
@@ -2096,3 +2097,67 @@ warm greedy by 7.5% and 11.2% on these prompts. Measurements include
 host copies of layer states, logits and diagnostic hashing. The local
 reference archive contains `mtp-prefix.hg76i4` with run configuration,
 source and library hashes, captures and timing analysis.
+
+### Concurrent prompt chunks on core-1, 2026-12-13/14
+
+The two-stage Small pipeline can now process a prompt chunk on each
+GPU concurrently. Dense projections share weights across consecutive
+positions within a lane. The two requests retain separate histories,
+activation frames and cursors. Each stage owns one GPU and one expert
+RAM bank. The first stage releases its lock only after copying the last
+frame of a chunk. A short or extra handoff fails the lane. The last
+prompt token and all generated tokens continue to run one at a time
+per lane. This experiment measures pipelined concurrency across two
+GPUs. It does not group independent requests in the same projection.
+
+Use the same 25-token code and 27-token prose prompts, 24/24 split,
+80 GiB expert VRAM per GPU, 192 GiB expert RAM, resident dense weights,
+resident routers, device routing and device head as the mixed scheduling
+run above. Include `--generate 16 --logit-digest` in all commands.
+First capture two independent generations with `--repeat 2` and no
+pipeline option. For each combination of `--pipeline overlap` or
+`--pipeline mixed` and `--prefill-width 2` or `--prefill-width 4`,
+use a fresh directory with `--repeat 7 --compare-prefill`.
+Each repetition runs single-row, chunked and single-row again with
+new lanes on the same loaded model. Check each directory with
+
+```sh
+python3 -B test/inkling2_small_pipeline.py "$SOLO/generation.json" \
+  "$PAIR/before.json" "$PAIR/pipeline.json" "$PAIR/after.json"
+```
+
+All 84 pairs matched both independent runs for every emitted token
+and the SHA-256 over all FP32 post-softcap predictions in each lane.
+The independent runs also reproduced the previous 16-token sequences.
+Discard the first triple of each configuration. The six remaining
+triples had zero additional expert misses. Wall rates count 32
+outputs over the whole request pair including prefill. The intervals
+below use 10,000 paired bootstrap resamples of the ratio of medians
+against the controls immediately before and after the candidate.
+
+| Schedule | Rows | Before tok/s | Chunked tok/s median [range] | After tok/s | Ratio 95% intervals before / after |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Overlap | 2 | 16.82 | 17.92 [17.51–17.94] | 16.88 | 1.050–1.068 / 1.056–1.063 |
+| Overlap | 4 | 16.80 | 18.28 [18.21–18.32] | 16.85 | 1.079–1.113 / 1.081–1.088 |
+| Mixed | 2 | 16.86 | 18.02 [17.98–18.07] | 16.93 | 1.063–1.082 / 1.060–1.067 |
+| Mixed | 4 | 16.97 | 18.52 [18.31–18.56] | 17.03 | 1.083–1.099 / 1.079–1.099 |
+
+Overlap waits for both first tokens. Aggregate prefill (52 tokens)
+improved from 40.57 / 40.75 tok/s to 46.02 with four rows. Two rows
+reached 44.64 tok/s. Aggregate decode (30 subsequent tokens) stayed
+near 48.2 tok/s. Both widths' decode intervals included parity with
+both controls. Mixed scheduling has no separate decode barrier.
+
+| Mixed schedule | Median TTFT code / prose ms | Median first gap ms | p95 all gaps ms |
+| --- | ---: | ---: | ---: |
+| Single row before four | 1,198 / 1,292 | 37 / 40 | 41 / 42 |
+| Four rows | 1,058 / 1,128 | 51 / 41 | 50 / 42 |
+| Single row after four | 1,193 / 1,285 | 36 / 40 | 41 / 41 |
+| Two rows | 1,101 / 1,173 | 51 / 41 | 51 / 41 |
+
+Four rows gave the best wall throughput on this short prompt pair.
+The shorter lane received its first token sooner but waited about
+14 ms longer for its second token. Two rows did not recover that gap.
+Keep one row as default until asymmetric workloads qualify the
+scheduling trade-off. The archive `pair-chunks.QjjrDK` contains the
+captures, analysis, launch commands, hashes and sampled GPU telemetry.

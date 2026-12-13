@@ -3,6 +3,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import ctypes as C
+import hashlib
+from itertools import product
 import json
 from threading import Lock
 from time import monotonic
@@ -11,7 +13,9 @@ from time import monotonic
 class Lane:
     """The native frame is already host-visible at the layer cut."""
 
-    def __init__(self, locks, banks):
+    def __init__(self, locks, banks, prefill_width=1):
+        self.prefill_width = prefill_width
+        self.remaining = 0
         self.locks = locks
         self.banks = banks
         self.stage = None
@@ -30,17 +34,25 @@ class Lane:
         self.locks[stage].release()
 
     def copy(self, source, target, size):
-        if self.stage != 0:
+        if self.stage != 0 or self.remaining < 1:
             raise RuntimeError("Unexpected Small pipeline handoff")
         C.memmove(target, source, size)
+        # Native stage one hands off one private frame per temporal row.
+        # Switch both the device lock and borrowed expert bank exactly once.
+        self.remaining -= 1
+        if self.remaining:
+            return
         self.release()
         self.acquire(1)
 
     def advance(self, token, predict):
+        self.remaining = len(token) if isinstance(token, list) else 1
+        if not 1 <= self.remaining <= self.prefill_width:
+            raise ValueError("Invalid pipeline chunk width")
         self.acquire(0)
         try:
             result = self.step(token, predict)
-            if self.stage != 1:
+            if self.remaining or self.stage != 1:
                 raise RuntimeError("Incomplete Small pipeline handoff")
             return result
         finally:
@@ -48,8 +60,9 @@ class Lane:
                 self.release()
 
     def prefill(self, prompt):
-        for token in prompt[:-1]:
-            self.advance(token, False)
+        from inkling2_small_verify import prefill
+
+        prefill(self.advance, prompt, self.prefill_width)
         self.tokens = [self.advance(prompt[-1], True)]
         self.emitted = monotonic()
         return self.emitted
@@ -116,24 +129,30 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
     eos = json.loads((args.model / "config.json").read_text()).get("eos_token_id", [])
     if isinstance(eos, int):
         eos = [eos]
-    runs = []
+    widths = {"pipeline": args.prefill_width}
+    if args.compare_prefill:
+        widths = {"before": 1, **widths, "after": 1}
+    runs = {name: [] for name in widths}
     with ExitStack() as stack:
         # Distinct LRUs avoid sharing borrowed RAM expert views between stages.
         banks = [ExpertRAM(args.expert_ram_mib << 19) for _ in attention]
         for bank in banks:
             stack.callback(bank.files.close)
         locks = [Lock() for _ in attention]
-        lanes = [Lane(locks, banks) for _ in prompts]
+        lanes = [Lane(locks, banks, args.prefill_width) for _ in prompts]
         other = [CudaAttention(args.cuda_attention, a.gpu, a.first, a.end) for a in attention]
         for lane, states in zip(lanes, (attention, other), strict=True):
             lane.loader = bind(args, shards, None, cuda, states, caches, lane)
             stack.callback(lane.loader.layer_files.close)
-        for iteration in range(args.repeat):
+        for iteration, name in product(range(args.repeat), widths):
             with ExitStack() as cohort:
-                for lane, prompt in zip(lanes, prompts, strict=True):
+                digests = [hashlib.sha256() for _ in lanes] if args.logit_digest else [None] * len(lanes)
+                for lane, prompt, digest in zip(lanes, prompts, digests, strict=True):
+                    lane.prefill_width = widths[name]
                     native = cohort.enter_context(lane.loader.lane(
                         library, len(prompt) + args.generate, profile, args.layer_cut))
-                    lane.step = cohort.enter_context(token_step(args, library, lane.loader, native))
+                    lane.step = cohort.enter_context(token_step(
+                        args, library, lane.loader, native, inspect=digest.update if digest else None))
                 for owner, child in zip(attention, other, strict=True):
                     share = owner.lib.ifn_small_cuda_sequence_share_dense
                     share.argtypes = [C.c_void_p, C.c_void_p]
@@ -142,14 +161,18 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                 pool = (cohort.enter_context(ThreadPoolExecutor(max_workers=2))
                         if args.pipeline != "serial" else None)
                 run = run_pair(pool, lanes, prompts, args.generate, eos, args.pipeline == "mixed")
+                if args.logit_digest:
+                    run["logits_sha256"] = [digest.hexdigest() for digest in digests]
                 run["tiers"] = [cache.report() for cache in caches]
-                runs.append(run)
+                runs[name].append(run)
                 wall = run["wall"]
-                print(f"Pair {iteration + 1}: {wall['tokens']} outputs in {wall['seconds']:.3f}s",
+                print(f"{name} pair {iteration + 1}: {wall['tokens']} outputs in {wall['seconds']:.3f}s",
                       flush=True)
-    (args.output / "pipeline.json").write_text(json.dumps(dict(
-        mode=args.pipeline, prompts=prompts, layer_cut=args.layer_cut, profile=args.profile,
-        device_route=args.device_route, refill_group=args.refill_group, runs=runs), indent=2) + "\n")
+    for name, width in widths.items():
+        report = dict(mode=args.pipeline, prompts=prompts, layer_cut=args.layer_cut, profile=args.profile,
+                      prefill_width=width, device_route=args.device_route, refill_group=args.refill_group,
+                      runs=runs[name])
+        (args.output / f"{name}.json").write_text(json.dumps(report, indent=2) + "\n")
 
 
 def qualify(solo, pair):
@@ -161,6 +184,11 @@ def qualify(solo, pair):
     expected = [r["tokens"] for r in solo["runs"]]
     if len(expected) != 2 or any(len(ids) < 2 for ids in expected) or len(pair["runs"]) < 2:
         raise ValueError("Need two independent decode sequences and a warm pair")
+    digests = [r.get("logits_sha256") for r in solo["runs"]]
+    if any(d is not None for d in digests) and not all(
+            isinstance(d, str) and len(d) == 64 and all(c in "0123456789abcdef" for c in d)
+            for d in digests):
+        raise ValueError("Incomplete independent logit digests")
     totals = {"prefill": sum(map(len, prompts)), "decode": sum(map(len, expected)) - 2}
     if pair["mode"] == "mixed":
         totals.clear()  # No disjoint phase durations under mixed scheduling.
@@ -170,6 +198,8 @@ def qualify(solo, pair):
     for i, run in enumerate(pair["runs"]):
         if run["tokens"] != expected:
             raise ValueError(f"Different greedy tokens for pair {i + 1}")
+        if run.get("logits_sha256") != (digests if digests[0] else None):
+            raise ValueError(f"Different or missing logit digest for pair {i + 1}")
         if ("wall" in run) != ("wall" in totals):
             raise ValueError("Inconsistent wall timing")
         for name, count in totals.items():

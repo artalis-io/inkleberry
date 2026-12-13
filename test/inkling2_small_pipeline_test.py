@@ -48,6 +48,67 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(results, [[1, 2], [11, 12, 13, 14]])
         self.assertTrue(all(not lock.locked() for lock in self.locks))
 
+    def test_chunk_handoff_waits_for_last_private_frame(self):
+        for width in (2, 3, 4):
+            observed = [[], []]
+
+            def setup(i, lane):
+                lane.prefill_width = width
+
+                def step(token, predict):
+                    rows = [token] if predict else token
+                    self.assertLessEqual(len(rows), width)
+                    for index, value in enumerate(rows):
+                        self.assertEqual(lane.stage, 0)
+                        self.assertIs(lane.loader.expert_ram, self.banks[0])
+                        src, dst = C.c_int(value), C.c_int()
+                        lane.copy(C.byref(src), C.byref(dst), C.sizeof(src))
+                        self.assertEqual(lane.stage, int(index + 1 == len(rows)))
+                        observed[i].append(dst.value)
+                    self.assertIs(lane.loader.expert_ram, self.banks[1])
+                    return dst.value + 1 if predict else None
+
+                lane.step = step
+
+            prompts = [list(range(8)), list(range(10, 16))]
+            for i, lane in enumerate(self.lanes):
+                setup(i, lane)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                run = run_pair(pool, self.lanes, prompts, 3, [9], True)
+            self.assertEqual(run["tokens"], [[8, 9], [16, 17, 18]])
+            self.assertEqual(observed, [prompts[0] + [8], prompts[1] + [16, 17]])
+            self.assertFalse(any(lock.locked() for lock in self.locks))
+
+    def test_bad_frame_count_releases_both_locks(self):
+        lane = self.lanes[0]
+        lane.prefill_width = 4
+        for copies in (0, 1, 3, 5):
+            def step(token, predict):
+                src, dst = C.c_int(), C.c_int()
+                for _ in range(copies):
+                    lane.copy(C.byref(src), C.byref(dst), C.sizeof(src))
+
+            lane.step = step
+            with self.assertRaisesRegex(RuntimeError, "handoff"):
+                lane.advance([1, 2, 3, 4], False)
+            self.assertFalse(any(lock.locked() for lock in self.locks))
+            self.assertIsNone(lane.stage)
+
+    def test_logit_drift_with_unchanged_token_ids(self):
+        solo = dict(prompt_ids=[1], alternate_prompt_ids=[2], layer_cut=24,
+                    runs=[dict(tokens=[1, 2], logits_sha256="a" * 64),
+                          dict(tokens=[3, 4], logits_sha256="b" * 64)])
+        run = dict(tokens=[[1, 2], [3, 4]], intervals=[[.2], [.1]],
+                   wall=dict(tokens=4, seconds=2, overlap_lower_seconds=.3, ttft=[.2, 1]))
+        pair = dict(mode="mixed", prompts=[[1], [2]], layer_cut=24, runs=[run, run])
+        with self.assertRaisesRegex(ValueError, "logit"):
+            qualify(solo, pair)
+        run["logits_sha256"] = ["a" * 64, "b" * 64]
+        self.assertEqual(qualify(solo, pair), dict(wall=[2]))
+        run["logits_sha256"][1] = "c" * 64
+        with self.assertRaisesRegex(ValueError, "logit"):
+            qualify(solo, pair)
+
     def test_replay_rejects_drift_and_missing_overlap(self):
         solo = dict(prompt_ids=[1], alternate_prompt_ids=[2, 3], layer_cut=24,
                     runs=[dict(tokens=[10, 11]), dict(tokens=[20, 21, 22])])
