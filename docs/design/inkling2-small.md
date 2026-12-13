@@ -2225,3 +2225,68 @@ during warm measurements. Peak sampled GPU usage across the experiment
 was 76,910 / 82,114 MiB at one-second resolution. The archive
 `pair-decode.2EU3yp` contains launch commands, hashes, captures,
 telemetry and the analysis script.
+
+### Four different requests with cache turnover
+
+At `dd5574e`, tokenize the `code`, `prose` and `document` prompts in
+`test/fixtures/inkling2-small-route-workloads.json` and `sql` in
+`test/fixtures/inkling2-small-route-holdout.json` with the pinned
+`tools/tokenize_small_routes.py` command above. Use just the prompt IDs,
+in that order (25, 27, 38 and 28 inputs). Generate 64 greedy outputs per
+request. The supplied continuations play no role in this experiment.
+
+Use the 24/24 split and resident CUDA options from the preceding test.
+Keep 80 GiB of expert VRAM per GPU and reserve 8 GiB per GPU. Set the
+RAM cache to 256 GiB total (128 GiB per pipeline stage). With the
+token IDs in Bash arrays and the paths below set to the model,
+verified identity and compiled libraries, run from the project root.
+
+```bash
+common=(--expert-vram-mib 81920 --expert-ram-mib 262144 --generate 64 --logit-digest
+        --prompt-ids "${code[@]}" --alternate-prompt-ids "${prose[@]}"
+        --extra-prompt-ids "${document[@]}" --extra-prompt-ids "${sql[@]}")
+driver=(python3 -B test/inkling2_small_text.py "$MODEL" "$VERIFIED" "$NATIVE")
+gpu=(--profile cpu-avx2-fp32-v1 --layer-cut 24 --cuda-projections "$CUDA"
+     --cuda-attention "$CUDA" --cuda-gpu 0 --second-gpu 1 --reserve-vram-mib 8192
+     --resident-dense --device-head --resident-router --resident-group --device-route)
+"${driver[@]}" "$WORK/solo" "${gpu[@]}" "${common[@]}" --repeat 4
+"${driver[@]}" "$WORK/distinct" "${gpu[@]}" "${common[@]}" --repeat 7 \
+    --pipeline overlap --prefill-width 4 --compare-decode --pipeline-requests 4
+python3 -B test/inkling2_small_pipeline.py "$WORK/solo/generation.json" \
+    "$WORK/distinct/"{before,pipeline,after}.json
+```
+
+The driver samples expert counters when both stages are quiescent.
+The upload counter measures expert payloads sent to the GPUs.
+The pread counter measures bytes read through the file interface,
+including reads served from the OS page cache. Physical SSD traffic
+cannot be inferred from that counter alone.
+
+All 84 lane runs across seven triples matched their solo controls for
+all 5,376 emitted tokens and the full FP32 logit digests. Both schedules
+used four-row prefill throughout. Only decode pairing changed. One
+triple warmed the caches. The six remaining triples include a period
+of host memory pressure with another large CPU workload. Host swap
+usage reached 19 GiB during the final triple. Retain all samples and
+treat the throughput numbers as shared-host observations.
+
+| Phase | Before median tok/s | Paired median [range] | After median tok/s | Ratio 95% intervals before / after |
+| --- | ---: | ---: | ---: | --- |
+| Prefill | 13.81 | 14.34 [8.03–14.75] | 13.62 | 0.840–1.078 / 1.020–1.528 |
+| Decode | 14.70 | 14.08 [8.21–15.21] | 14.24 | 0.896–1.000 / 0.948–1.048 |
+| Wall | 10.02 | 9.75 [5.64–10.41] | 9.71 | 0.916–1.015 / 0.974–1.192 |
+
+Each measured paired run had identical traffic counts. Across 118
+prompt positions the device hit rate was 88.33%, with 99.05 GiB of
+expert uploads and 13.72 GiB of file reads. Across 252 subsequent
+decode positions the GPUs served 85,136 of 96,768 expert selections.
+RAM served 10,622 of the 11,632 misses. This left 1,010 file lookups
+and 21.61 GiB read through the file interface. Decode uploaded
+218.06 GiB (0.865 GiB per token), versus 217.91 GiB for each control.
+
+Median paired TTFT was 7.05 / 7.56 / 8.23 / 7.80 seconds. Per-lane
+p95 token gaps including the barrier were 537 / 537 / 527 / 578 ms,
+versus 502 / 521 / 465 / 533 ms before and 542 / 534 / 515 / 547 ms
+after. Pairing did not reproduce its warm-cache throughput gain. Leave
+it opt-in. The archive `distinct-decode.hh5hm4` contains the exact
+inputs, telemetry, hashes, captures and paired analysis.
