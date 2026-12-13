@@ -123,7 +123,7 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                       flush=True)
     (args.output / "pipeline.json").write_text(json.dumps(dict(
         mode=args.pipeline, prompts=prompts, layer_cut=args.layer_cut, profile=args.profile,
-        device_route=args.device_route, runs=runs), indent=2) + "\n")
+        device_route=args.device_route, refill_group=args.refill_group, runs=runs), indent=2) + "\n")
 
 
 def qualify(solo, pair):

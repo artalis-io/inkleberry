@@ -58,7 +58,7 @@ class VerifyTest(unittest.TestCase):
                 "inkling2_small_cuda_draft.proposer", return_value=nullcontext(predict)):
             path = Path(directory)
             (path / "config.json").write_text("{}")
-            args = SimpleNamespace(model=path, output=path, verify_mtp=None, repeat=1,
+            args = SimpleNamespace(model=path, output=path, verify_mtp=None, refill_group=False, repeat=1,
                                    prompt_ids=[2, 3, 4], generate=9, layer_cut=24)
             loader = SimpleNamespace(shards=None, lane=lambda *args: nullcontext())
             qualify(args, None, loader, None, stepper)

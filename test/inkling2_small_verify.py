@@ -92,4 +92,4 @@ def qualify(args, library, loader, profile, token_step):
                     print(i, mode, len(tokens), sum(b["accepted"] for b in blocks),
                           len(blocks), round(elapsed, 3), flush=True)
     (args.output / "verification.json").write_text(json.dumps(
-        dict(target=PIN["revision"], mtp=MTP_SHA256, runs=runs), indent=2) + "\n")
+        dict(target=PIN["revision"], mtp=MTP_SHA256, refill_group=args.refill_group, runs=runs), indent=2) + "\n")

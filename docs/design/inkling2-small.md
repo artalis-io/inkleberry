@@ -1729,3 +1729,54 @@ The expanded draft passed both pinned three-position CUDA comparisons
 on core-1. The model-free tests exercise rejection at each offset, full
 agreement, EOS, truncation and a changed non-winning target score.
 Live multi-block acceptance and extended PyTorch replay are pending.
+
+### Expert reuse across target positions
+
+Replay six pinned AVX2 teacher-forced traces in the order code, document,
+prose, calendar, dispatch and SQL. There are 190 prompt positions and
+237 continuation positions. Split layers at 24 and give each device an
+80 GiB expert LRU. Start cold and repeat once without clearing the caches.
+
+```sh
+python3 tools/inkling2_small_blocks.py \
+  "$ROUTES"/avx2-fixed-{code,document,prose} \
+  "$HOLDOUT"/holdout-{calendar,dispatch,sql} --vram-gib 80 80 --width 1 2 4 8
+python3 -B test/inkling2_small_route_replay.py
+python3 -B test/inkling2_small_refill.py
+```
+
+Group consecutive positions within a phase and request, then visit layers
+in order and rows in causal order within each layer. Count each selected
+expert once per layer per block to estimate how much repeated weight
+traffic a fused kernel could avoid. Independently simulate every LRU
+access in execution order, including repeated selections. GPU payloads
+exclude the two NVFP4 FP32 denominators held on the host.
+
+| Width | Repeated prompt bytes | Repeated continuation bytes | Second-pass prompt uploads GiB | Second-pass continuation uploads GiB |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 0% | 0% | 185.19 | 155.39 |
+| 2 | 16.42% | 13.89% | 185.21 | 155.19 |
+| 4 | 29.80% | 26.19% | 185.83 | 155.22 |
+| 8 | 41.22% | 38.99% | 185.18 | 155.43 |
+
+Repeated weight selections give a potential reduction in GPU reads.
+Changing visit order alone barely moves host-to-device traffic. The
+continuation replay assumes known inputs. It does not account for
+discarded speculative rows or measure kernel bandwidth.
+
+At width one, all eight experts were resident at entry for just 38.05%
+of prompt groups and 51.95% of continuation groups on the second pass.
+The experimental `--device-route --refill-group` path resolves the group
+in scalar LRU order, then retries the existing GPU route and grid once.
+It checks IDs and coefficients byte for byte and rejects a remaining miss.
+A group that exceeds the budget or available memory takes the original
+fallback. Initial misses remain in `route_misses`, with successful retries
+reported separately in `refilled_groups`. A full hit still needs one pass.
+
+A host simulation of the CUDA calls exercised the actual cache driver
+over both passes. All 23,409 initial misses out of 40,992 groups could
+refill. Total uploads matched the LRU model at 827,069,792,256 bytes,
+as did hit and eviction counts and final order. This excludes real
+allocation pressure, CUDA arithmetic and timing. Keep refill disabled
+by default until a miss-heavy CUDA A/B/A compares outputs, counters and
+wall time. A fully warm working set cannot measure this change.

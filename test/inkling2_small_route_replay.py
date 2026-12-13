@@ -9,9 +9,36 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from analyze_small_routes import Reuse, expert_bytes, replay, schedule
 from compare_small_admission import Adaptive, compare
+from inkling2_small_blocks import replay_blocks, resident_bytes
 
 
 class ReplayTest(unittest.TestCase):
+    def test_temporal_blocks_preserve_phase_and_lane_boundaries(self):
+        token = [(layer, slot) for layer in range(48) for slot in range(8)]
+        rows = [("prompt", token)] * 3 + [("continuation", token)]
+        cases = {"a": rows, "b": rows}
+        cold, warm = replay_blocks(cases, 2, [1 << 40, 1 << 40])
+        payload = sum(resident_bytes(layer) * 8 for layer in range(48))
+        self.assertEqual(cold["prompt"]["blocks"], 4)
+        self.assertEqual(cold["prompt"]["distinct_bytes"], 4 * payload)
+        self.assertEqual(cold["prompt"]["selected_bytes"], 6 * payload)
+        self.assertEqual(cold["continuation"]["distinct_bytes"], 2 * payload)
+        self.assertEqual(cold["prompt"]["upload_bytes"], payload)
+        self.assertEqual(warm["prompt"]["upload_bytes"], 0)
+        self.assertEqual(warm["prompt"]["resident"], 48 * 6)
+
+    def test_temporal_order_changes_cache_reuse_under_pressure(self):
+        token = [(layer, slot) for layer in range(48) for slot in range(8)]
+        cases = {"a": [("prompt", token)] * 2}
+        budgets = [8 * resident_bytes(0), 0]
+        serial = next(replay_blocks(cases, 1, budgets))["prompt"]
+        pair = next(replay_blocks(cases, 2, budgets))["prompt"]
+        self.assertEqual(serial["resident"], 0)
+        self.assertEqual(pair["resident"], 24)
+        self.assertEqual(serial["upload_bytes"] - pair["upload_bytes"], 24 * budgets[0])
+        with self.assertRaises(ValueError):
+            next(replay_blocks(cases, 0, budgets))
+
     def test_weighted_reuse_matches_distinct_set_oracle(self):
         random_source = random.Random(12)
         items = [(random_source.choice((1, 41)), random_source.randrange(13)) for _ in range(1000)]

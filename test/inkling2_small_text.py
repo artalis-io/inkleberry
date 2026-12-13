@@ -153,7 +153,7 @@ class CudaProjections:
 
 
 class DeviceExperts:
-    def __init__(self, projections, budget, reserve, cleanup, device_route=False):
+    def __init__(self, projections, budget, reserve, cleanup, device_route=False, refill_group=False):
         self.projections = projections
         self.budget = budget
         self.reserve = reserve
@@ -161,7 +161,8 @@ class DeviceExperts:
         self.resident = self.peak = self.hits = self.misses = self.evictions = self.uploaded = 0
         self.group_hits = 0
         self.device_route = device_route
-        self.route_misses = 0
+        self.refill_group = refill_group
+        self.refilled = self.route_misses = 0
         if device_route:
             lib = projections.lib
             lib.ifn_small_cuda_routes_enable.argtypes = [C.c_void_p]
@@ -189,7 +190,7 @@ class DeviceExperts:
         while self.entries:
             self.evict()
 
-    def project(self, loader, layer, expert, source, result):
+    def access(self, loader, layer, expert):
         key = (layer, expert)
         if key in self.entries:
             self.hits += 1
@@ -213,8 +214,7 @@ class DeviceExperts:
                     self.projections.gpu, C.byref(info)))
             self.uploaded += size
             if size > self.budget or info.value < self.reserve + size + (2 << 20):
-                self.projections.project(views, source, result)
-                return
+                return views
             pointer = C.c_void_p()
             self.projections.check(self.projections.lib.ifn_small_cuda_cache_upload(
                 self.projections.gpu, (C.c_void_p * 4)(*addresses), (C.c_size_t * 4)(*sizes),
@@ -226,7 +226,14 @@ class DeviceExperts:
             self.peak = max(self.peak, self.resident)
             if self.device_route:
                 self.update_route(key, C.byref(self.descriptor(key)))
-        pointer, _, offsets, factors, nvfp4 = self.entries[key]
+        return None
+
+    def project(self, loader, layer, expert, source, result):
+        transient = self.access(loader, layer, expert)
+        if transient is not None:
+            self.projections.project(transient, source, result)
+            return
+        pointer, _, offsets, factors, nvfp4 = self.entries[layer, expert]
         up, up_scale, down, down_scale = [pointer + offset for offset in offsets]
         self.projections.check(self.projections.lib.ifn_small_cuda_expert_resident(
             self.projections.work, up, up_scale, factors[0], down, down_scale, factors[1],
@@ -240,6 +247,25 @@ class DeviceExperts:
         self.projections.check(self.projections.lib.ifn_small_cuda_route_update(
             self.projections.work, *key, descriptor))
 
+    def refill(self, loader, layer, route):
+        # Resolve all slots in the same order as scalar fallback. Inserting a
+        # missing expert can evict a later slot even if it was initially hot.
+        banks = expert_extents(loader.shards, layer, route.ids[0])
+        required = TOP_K * sum(length for _, parts in banks for _, _, length in parts[:2])
+        if required > self.budget:
+            return False
+        free = C.c_size_t()
+        gpu = self.projections
+        gpu.check(gpu.lib.ifn_small_cuda_cache_info(gpu.gpu, C.byref(free)))
+        if free.value + self.resident < self.reserve + required + (2 << 20):
+            return False
+        for expert in route.ids:
+            if self.access(loader, layer, expert) is not None:
+                raise RuntimeError("Device capacity changed during Small group refill")
+        if any((layer, expert) not in self.entries for expert in route.ids):
+            raise RuntimeError("Incomplete Small group refill")
+        return True
+
     def select(self, loader, layer, weights, bias, source, logits, ids, coefficients, output, grouped):
         route = Route()
         gpu = self.projections
@@ -250,6 +276,19 @@ class DeviceExperts:
             ids[i], coefficients[i] = route.ids[i], route.coefficients[i]
         if route.missing:
             self.route_misses += 1
+            if not self.refill_group or not self.refill(loader, layer, route):
+                return
+            # Reuse the qualified grid, including its device-side missing-slot
+            # guard. The stage owner holds the cache until completion.
+            retry = Route()
+            gpu.check(gpu.lib.ifn_small_cuda_route_group(
+                gpu.work, layer, gpu.router_address(layer, weights), bias, source,
+                C.byref(retry), None, output))
+            if retry.missing or bytes(retry.ids) != bytes(route.ids) or (
+                    bytes(retry.coefficients) != bytes(route.coefficients)):
+                raise RuntimeError("Small expert route changed after refill")
+            self.refilled += 1
+            grouped[0] = 1
         else:
             self.record_group(loader, [(layer, expert) for expert in route.ids])
             grouped[0] = 1
@@ -280,7 +319,7 @@ class DeviceExperts:
         return dict(gpu=self.projections.gpu, budget_bytes=self.budget, peak_bytes=self.peak,
                     hits=self.hits, misses=self.misses, evictions=self.evictions,
                     expert_upload_bytes=self.uploaded, group_hits=self.group_hits,
-                    route_misses=self.route_misses)
+                    route_misses=self.route_misses, refilled_groups=self.refilled)
 
 
 class CudaHandoff:
@@ -741,7 +780,8 @@ def generate(args, library, loader, profile, caches):
                 latencies.append(time.monotonic() - start)
             tiers = [
                 dict(gpu=now["gpu"], **{key: now[key] - previous[key] for key in
-                      ("hits", "misses", "evictions", "expert_upload_bytes", "group_hits", "route_misses")})
+                      ("hits", "misses", "evictions", "expert_upload_bytes", "group_hits",
+                       "route_misses", "refilled_groups")})
                 for now, previous in zip((cache.report() for cache in caches), before)
             ]
             results.append(dict(tokens=tokens, prefill_seconds=prefill, decode_seconds=latencies,
@@ -751,7 +791,7 @@ def generate(args, library, loader, profile, caches):
         dict(PROVENANCE, prompt_ids=args.prompt_ids, alternate_prompt_ids=args.alternate_prompt_ids,
              layer_cut=args.layer_cut,
              resident_dense=args.resident_dense, resident_router=args.resident_router, device_route=args.device_route,
-             device_head=args.device_head, runs=results),
+             device_head=args.device_head, refill_group=args.refill_group, runs=results),
         indent=2) + "\n")
 
 
@@ -790,7 +830,7 @@ def run(args):
         budgets = [args.expert_vram_mib, (args.expert_vram_mib if args.second_vram_mib is None
                                          else args.second_vram_mib)]
         reserve = args.reserve_vram_mib << 20
-        caches = [DeviceExperts(p, budget << 20, reserve, cleanup, args.device_route)
+        caches = [DeviceExperts(p, budget << 20, reserve, cleanup, args.device_route, args.refill_group)
                   for p, budget in zip(projections, budgets) if args.expert_vram_mib is not None]
         if args.pipeline:
             from inkling2_small_pipeline import benchmark
@@ -952,6 +992,7 @@ if __name__ == "__main__":
     parser.add_argument("--second-vram-mib", type=int)
     parser.add_argument("--reserve-vram-mib", type=int, default=8192)
     parser.add_argument("--device-route", action="store_true")
+    parser.add_argument("--refill-group", action="store_true")
     parser.add_argument("--resident-router", action="store_true")
     parser.add_argument("--resident-group", action="store_true")
     parser.add_argument("--resident-dense", action="store_true")
@@ -980,6 +1021,8 @@ if __name__ == "__main__":
         parser.error("Requested device residency requires the corresponding CUDA library")
     if args.resident_router and not (args.cuda_attention and args.cuda_projections):
         parser.error("--resident-router requires CUDA attention and projections")
+    if args.refill_group and not args.device_route:
+        parser.error("--refill-group requires --device-route")
     if args.device_route and not (args.resident_router and args.expert_vram_mib is not None):
         parser.error("--device-route requires resident routers and a device expert cache")
     if args.resident_group and args.expert_vram_mib is None:

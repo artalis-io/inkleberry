@@ -19,7 +19,8 @@ def expert_bytes(layer):
 
 
 class Cache:
-    def __init__(self, budget):
+    def __init__(self, budget, payload=expert_bytes):
+        self.payload = payload
         self.budget = budget
         self.entries = OrderedDict()
         self.bytes = self.hits = self.miss_bytes = self.evictions = 0
@@ -29,7 +30,7 @@ class Cache:
             self.entries.move_to_end(expert)
             self.hits += 1
             return
-        size = expert_bytes(expert[0])
+        size = self.payload(expert[0])
         self.miss_bytes += size
         if size > self.budget:
             return
