@@ -881,8 +881,7 @@ def generate(args, library, loader, profile, caches):
     if isinstance(eos, int):
         eos = [eos]
     for run in range(args.repeat):
-        prompt = (args.alternate_prompt_ids
-                  if run % 2 and args.alternate_prompt_ids else args.prompt_ids)
+        prompt = args.prompts[run % len(args.prompts)]
         before = [cache.report() for cache in caches]
         digest = hashlib.sha256() if args.logit_digest else None
         with (loader.lane(library, len(prompt) + args.generate, profile, args.layer_cut) as lane,
@@ -911,6 +910,7 @@ def generate(args, library, loader, profile, caches):
             print(f"Generation {run + 1}: {len(tokens)} output tokens, {sum(latencies):.3f}s decode", flush=True)
     (args.output / "generation.json").write_text(json.dumps(
         dict(PROVENANCE, prompt_ids=args.prompt_ids, alternate_prompt_ids=args.alternate_prompt_ids,
+             prompts=args.prompts,
              layer_cut=args.layer_cut, prefill_width=args.prefill_width,
              resident_dense=args.resident_dense, resident_router=args.resident_router, device_route=args.device_route,
              device_head=args.device_head, refill_group=args.refill_group, runs=results),
@@ -1130,6 +1130,8 @@ if __name__ == "__main__":
     parser.add_argument("--generate", type=int, default=0)
     parser.add_argument("--prompt-ids", type=int, nargs="+")
     parser.add_argument("--alternate-prompt-ids", type=int, nargs="+")
+    parser.add_argument("--extra-prompt-ids", type=int, nargs="+", action="append", default=[],
+                        help="Supply twice for four distinct inputs in solo or pipeline mode")
     parser.add_argument("--verify-mtp", type=Path, help="CUDA draft library for verification")
     parser.add_argument("--logit-digest", action="store_true",
                         help="Hash all post-softcap predictions for independent/pipeline comparison")
@@ -1180,10 +1182,17 @@ if __name__ == "__main__":
     context_limit = 4096 if args.cuda_attention else 1024
     if args.alternate_prompt_ids and not args.generate:
         parser.error("--alternate-prompt-ids requires generation")
+    if args.extra_prompt_ids and (not args.generate or not args.alternate_prompt_ids
+                                  or len(args.extra_prompt_ids) != 2 or args.verify_mtp
+                                  or (args.pipeline and args.pipeline_requests != 4)
+                                  or (not args.pipeline and args.repeat < 4)):
+        parser.error("Two extra prompts require four pipeline requests or four solo generations")
     if args.generate:
         prompts = [args.prompt_ids]
         if args.alternate_prompt_ids:
             prompts.append(args.alternate_prompt_ids)
+        prompts.extend(args.extra_prompt_ids)
+        args.prompts = prompts
         if args.trace_cases or any(not prompt or len(prompt) + args.generate > context_limit
                                    or any(not 0 <= t < VOCAB for t in prompt) for prompt in prompts):
             parser.error(f"Generation requires valid prompt IDs and at most {context_limit} positions")

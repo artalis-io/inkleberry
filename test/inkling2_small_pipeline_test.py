@@ -8,7 +8,7 @@ from threading import Event, Lock
 from types import SimpleNamespace
 import unittest
 
-from inkling2_small_pipeline import Lane, phase, qualify, run_pair
+from inkling2_small_pipeline import Lane, expert_counters, phase, qualify, run_pair
 
 
 class PipelineTest(unittest.TestCase):
@@ -97,11 +97,40 @@ class PipelineTest(unittest.TestCase):
         left.paired = pair
         for stop in (2, 12):
             with ThreadPoolExecutor(max_workers=2) as pool:
-                run = run_pair(pool, self.lanes, [[0], [10]], 4, [stop], False, paired=True)
+                snapshots = iter([dict(misses=n) for n in (30, 34, 41)])
+                run = run_pair(pool, self.lanes, [[0], [10]], 4, [stop], False,
+                               paired=True, counters=lambda: next(snapshots))
+            self.assertEqual([run[k]["experts"]["misses"] for k in ("prefill", "decode", "wall")],
+                             [4, 7, 11])
             expected = [[1, 2], [11, 12, 13, 14]] if stop == 2 else [[1, 2, 3, 4], [11, 12]]
             self.assertEqual(run["tokens"], expected)
             self.assertEqual(run["decode"]["tokens"], 4)
             self.assertFalse(any(lock.locked() for lock in self.locks))
+
+    def test_expert_traffic_separates_ram_and_device(self):
+        cache = SimpleNamespace(hits=5, misses=3, uploaded=600)
+        bank = SimpleNamespace(hits=2, misses=1, read_bytes=200)
+        self.assertEqual(expert_counters([cache, cache], [bank, bank]),
+                         dict(hits=10, misses=6, upload_bytes=1200,
+                              ram_hits=4, ram_misses=2, pread_bytes=400))
+
+    def test_four_distinct_controls(self):
+        prompts = [[i] for i in range(4)]
+        solo = dict(prompt_ids=[0], alternate_prompt_ids=[1], prompts=prompts, layer_cut=24,
+                    runs=[dict(tokens=[10 + i, 20 + i], logits_sha256=str(i) * 64)
+                          for i in range(4)])
+        run = dict(tokens=[r["tokens"] for r in solo["runs"]],
+                   logits_sha256=[r["logits_sha256"] for r in solo["runs"]],
+                   prefill=dict(seconds=1, tokens=4, overlap_lower_seconds=.3),
+                   decode=dict(seconds=.5, tokens=4, overlap_lower_seconds=.2))
+        pair = dict(mode="overlap", prompts=prompts, paired_decode=True,
+                    layer_cut=24, runs=[run, run])
+        self.assertEqual(qualify(solo, pair), dict(prefill=[4], decode=[8]))
+        with self.assertRaisesRegex(ValueError, "control"):
+            qualify(solo, dict(pair, prompts=[[0], [1], [1], [0]]))
+        run["logits_sha256"][3] = run["logits_sha256"][0]
+        with self.assertRaisesRegex(ValueError, "logit"):
+            qualify(solo, pair)
 
     def test_pair_failure_releases_stage(self):
         left, right = self.lanes

@@ -113,7 +113,15 @@ def phase(pool, lanes, work, stride=1):
     return dict(seconds=elapsed, overlap_lower_seconds=max(0, busy - elapsed)), results, start
 
 
-def run_pair(pool, lanes, prompts, limit, eos, mixed, paired=False):
+def expert_counters(caches, banks):
+    """Cumulative traffic at a phase boundary, with both stages quiescent."""
+    return dict(hits=sum(c.hits for c in caches), misses=sum(c.misses for c in caches),
+                upload_bytes=sum(c.uploaded for c in caches),
+                ram_hits=sum(b.hits for b in banks), ram_misses=sum(b.misses for b in banks),
+                pread_bytes=sum(b.read_bytes for b in banks))
+
+
+def run_pair(pool, lanes, prompts, limit, eos, mixed, paired=False, counters=None):
     """Time a cohort from dispatch to completion, including any barrier."""
     if paired and (mixed or len(lanes) % 2):
         raise ValueError("Paired decode requires an even cohort and completed prefills")
@@ -124,11 +132,13 @@ def run_pair(pool, lanes, prompts, limit, eos, mixed, paired=False):
             lane.decode(limit, eos)
         return ready
 
+    initial = counters() if counters else None
     first, ready, start = phase(pool, lanes, generate)
     run = {}
     if mixed:
         wall = first
     else:
+        boundary = counters() if counters else None
         if paired:
             decode, _, _ = phase(pool, lanes, lambda i, lane: lane.decode_with(lanes[i + 1], limit, eos), 2)
         else:
@@ -138,6 +148,14 @@ def run_pair(pool, lanes, prompts, limit, eos, mixed, paired=False):
         first["tokens"] = sum(map(len, prompts))
         decode["tokens"] = sum(len(lane.intervals) for lane in lanes)
         run.update(prefill=first, decode=decode)
+    if counters:
+        end = counters()
+        def delta(a, b):
+            return {k: b[k] - a[k] for k in a}
+        wall["experts"] = delta(initial, end)
+        if not mixed:
+            first["experts"] = delta(initial, boundary)
+            decode["experts"] = delta(boundary, end)
     wall["tokens"] = sum(len(lane.tokens) for lane in lanes)
     wall["ttft"] = [t - start for t in ready]
     if not mixed:
@@ -150,8 +168,8 @@ def run_pair(pool, lanes, prompts, limit, eos, mixed, paired=False):
 def benchmark(args, library, profile, shards, cuda, attention, caches, bind, token_step):
     from inkling2_small_text import CudaAttention, ExpertRAM
 
-    prompts = [args.prompt_ids, args.alternate_prompt_ids]
-    if args.pipeline_requests == 4:
+    prompts = list(args.prompts)
+    if args.pipeline_requests == 4 and len(prompts) == 2:
         prompts += prompts[::-1]
     eos = json.loads((args.model / "config.json").read_text()).get("eos_token_id", [])
     if isinstance(eos, int):
@@ -202,7 +220,8 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                 # Join all workers before closing any mapping, lane or CUDA buffer.
                 pool = (cohort.enter_context(ThreadPoolExecutor(max_workers=len(lanes)))
                         if args.pipeline != "serial" else None)
-                run = run_pair(pool, lanes, prompts, args.generate, eos, args.pipeline == "mixed", paired)
+                run = run_pair(pool, lanes, prompts, args.generate, eos, args.pipeline == "mixed",
+                               paired, lambda: expert_counters(caches, banks))
                 if args.logit_digest:
                     run["logits_sha256"] = [digest.hexdigest() for digest in digests]
                 run["tiers"] = [cache.report() for cache in caches]
@@ -219,15 +238,19 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
 
 
 def qualify(solo, pair):
-    """Compare a captured cohort to two independent greedy requests."""
-    prompts = [solo["prompt_ids"], solo["alternate_prompt_ids"]]
-    order = [0, 1, 1, 0] if len(pair["prompts"]) == 4 else [0, 1]
+    """Compare each cohort lane to its independent greedy request."""
+    prompts = solo.get("prompts", [solo["prompt_ids"], solo["alternate_prompt_ids"]])
+    if len(prompts) not in (2, 4):
+        raise ValueError("Expected two or four solo prompts")
+    order = list(range(len(prompts)))
+    if len(prompts) == 2 and len(pair["prompts"]) == 4:
+        order += order[::-1]
     if (pair["prompts"] != [prompts[i] for i in order] or pair["layer_cut"] != solo["layer_cut"]
             or pair["mode"] not in ("serial", "overlap", "mixed")):
         raise ValueError("Mismatched Small pipeline control")
     expected = [r["tokens"] for r in solo["runs"]]
-    if len(expected) != 2 or any(len(ids) < 2 for ids in expected) or len(pair["runs"]) < 2:
-        raise ValueError("Need two independent decode sequences and a warm pair")
+    if len(expected) != len(prompts) or any(len(ids) < 2 for ids in expected) or len(pair["runs"]) < 2:
+        raise ValueError("Need one independent decode per prompt and a warm cohort")
     digests = [r.get("logits_sha256") for r in solo["runs"]]
     if any(d is not None for d in digests) and not all(
             isinstance(d, str) and len(d) == 64 and all(c in "0123456789abcdef" for c in d)
