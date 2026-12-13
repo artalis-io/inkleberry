@@ -1369,3 +1369,55 @@ to the existing loader. Keep ordered accumulation through device
 completion and exercise eviction while the table is active. Once the
 metadata lifetimes and miss path are qualified, capture a stable layer
 group in a CUDA graph and measure its incremental gain.
+
+### GPU top-k with a stream-ordered expert table
+
+The standalone CUDA probe exposes `--device-route` with resident router
+weights and a bounded device expert cache. It computes the existing BF16
+router GEMV and FP32 sigmoid, bias, top-k and coefficient normalization
+on the owning device. Selection uses the same tie rule as the CPU
+reference. Expert accumulation runs in ascending ID order. A captured
+row includes router logits for comparison. Generation returns selected
+IDs, coefficients and a miss mask while keeping the MLP input on-device.
+
+The table contains descriptors for the 384 experts of each layer.
+The host owns residency and LRU order. It publishes a descriptor after
+the upload completes. It clears the descriptor on the owning stream
+and waits before freeing the weight allocation. The all-hit path uses
+the table directly. The miss path runs the existing synchronous expert
+loop, using the existing RAM and backing-file cache for entries that
+are absent from VRAM.
+
+The first version reads a compact route packet before launching the
+all-hit group. This avoids launching a full expert group on a miss and
+keeps the existing cache policy testable. It leaves one host decision
+per layer even when all experts are resident. A conditional CUDA graph
+can move that decision onto the GPU later while preserving the explicit
+miss and eviction protocol.
+
+On core-1, all 882 pinned comparisons passed with identical expert
+route lists. The maximum absolute logit difference against the pinned
+reference was 6.94e-5. The 2 GiB expert-cache qualification forced
+misses and eviction on both devices.
+
+| Run order | Warm decode median | Min–max |
+| --- | ---: | ---: |
+| Host routing before | 21.925 tok/s | 21.871–21.963 |
+| Device routing and lookup | 19.557 tok/s | 19.521–19.588 |
+| Host routing after | 21.952 tok/s | 21.876–21.977 |
+
+All 18 timed warm runs agreed on the complete 48-token output. The
+device route is 10.9% slower against the faster control and stays
+opt-in. This A/B changes both route selection and descriptor lookup.
+It does not attribute the regression to an individual kernel or API
+call. The default probe keeps the host-ranked path.
+
+The mixed code/prose replay used 48 GiB of expert VRAM per GPU and
+matched all 192 output tokens. Host and device routing reported
+identical expert hit, miss, eviction, and upload counts for every
+request. The device arm took the resident path for 988–1,176 groups
+and the fallback for 2,325–2,468 groups per request. Mixed wall times
+varied, so this run qualifies behavior rather than throughput.
+
+Raw timings, cache counters, reference comparison, and reproduction
+commands are in `device-route-ab` in the reference evidence directory.

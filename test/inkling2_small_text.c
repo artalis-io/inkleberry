@@ -58,6 +58,9 @@ typedef ifn_status (*ifn_small_conv_fn)(void *, const uint8_t *, const float *, 
 typedef ifn_status (*ifn_small_routed_fn)(void *, size_t, size_t, const float *, float *);
 typedef ifn_status (*ifn_small_resident_group_fn)(void *, size_t, const size_t *, const float *,
                                                    const float *, float *, int *);
+typedef ifn_status (*ifn_small_device_route_fn)(void *, size_t, const uint8_t *, const uint8_t *,
+                                                 const float *, float *, size_t *, float *,
+                                                 float *, int *);
 typedef ifn_status (*ifn_small_head_fn)(void *, const uint8_t *, size_t, const float *, float *);
 typedef ifn_status (*ifn_small_handoff_fn)(void *, const void *, void *, size_t);
 
@@ -70,6 +73,7 @@ typedef struct {
     ifn_small_head_fn head;
     ifn_small_handoff_fn handoff;
     ifn_small_resident_group_fn resident_group;
+    ifn_small_device_route_fn device_route;
 } ifn_small_projection_ops;
 
 typedef ifn_status (*ifn_small_observe_fn)(void *, const float *, const float *, const size_t *,
@@ -230,32 +234,40 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
 
     float router[IFN_SMALL_EXPERTS], route_weights[IFN_SMALL_TOP];
     size_t expert_ids[IFN_SMALL_TOP];
-    if (ops && ops->linear) {
-        status = ops->linear(ctx, layer.router, IFN_SMALL_EXPERTS, mlp, IFN_SMALL_WIDTH, router);
-        if (!status)
-            status = ifn_small_probe_rank(w[23], router, expert_ids, route_weights);
-    } else {
-        status = ifn_small_probe_route(layer.router, w[23], mlp, router, expert_ids, route_weights);
-    }
-    if (status)
-        return status;
-    for (size_t slot = 0; slot < IFN_SMALL_TOP; ++slot) {
-        size_t first = slot;
-        for (size_t i = slot + 1; i < IFN_SMALL_TOP; ++i)
-            if (expert_ids[i] < expert_ids[first])
-                first = i;
-        size_t expert = expert_ids[first];
-        expert_ids[first] = expert_ids[slot];
-        expert_ids[slot] = expert;
-        float weight = route_weights[first];
-        route_weights[first] = route_weights[slot];
-        route_weights[slot] = weight;
-    }
     int grouped = 0;
-    if (ops && ops->resident_group) {
-        status = ops->resident_group(ctx, index, expert_ids, route_weights, mlp, projected, &grouped);
+    if (ops && ops->device_route) {
+        status = ops->device_route(ctx, index, layer.router, w[23], mlp,
+                                   observe ? router : NULL, expert_ids, route_weights,
+                                   projected, &grouped);
         if (status)
             return status;
+    } else {
+        if (ops && ops->linear) {
+            status = ops->linear(ctx, layer.router, IFN_SMALL_EXPERTS, mlp, IFN_SMALL_WIDTH, router);
+            if (!status)
+                status = ifn_small_probe_rank(w[23], router, expert_ids, route_weights);
+        } else {
+            status = ifn_small_probe_route(layer.router, w[23], mlp, router, expert_ids, route_weights);
+        }
+        if (status)
+            return status;
+        for (size_t slot = 0; slot < IFN_SMALL_TOP; ++slot) {
+            size_t first = slot;
+            for (size_t i = slot + 1; i < IFN_SMALL_TOP; ++i)
+                if (expert_ids[i] < expert_ids[first])
+                    first = i;
+            size_t expert = expert_ids[first];
+            expert_ids[first] = expert_ids[slot];
+            expert_ids[slot] = expert;
+            float weight = route_weights[first];
+            route_weights[first] = route_weights[slot];
+            route_weights[slot] = weight;
+        }
+        if (ops && ops->resident_group) {
+            status = ops->resident_group(ctx, index, expert_ids, route_weights, mlp, projected, &grouped);
+            if (status)
+                return status;
+        }
     }
     if (!grouped)
         memset(projected, 0, sizeof projected);

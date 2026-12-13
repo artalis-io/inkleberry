@@ -50,6 +50,9 @@ DeviceConv = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p, C.c_void_p, C.c_size_t
 RoutedExpert = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_size_t, C.c_size_t, C.c_void_p, C.c_void_p)
 ResidentGroup = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_size_t, C.POINTER(C.c_size_t),
                             C.c_void_p, C.c_void_p, C.c_void_p, C.POINTER(C.c_int))
+DeviceRoute = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_size_t, C.c_void_p, C.c_void_p,
+                         C.c_void_p, C.c_void_p, C.POINTER(C.c_size_t), C.POINTER(C.c_float),
+                         C.c_void_p, C.POINTER(C.c_int))
 DeviceHead = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p, C.c_size_t, C.c_void_p, C.c_void_p)
 DeviceHandoff = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p, C.c_void_p, C.c_size_t)
 
@@ -58,7 +61,7 @@ class ProjectionOps(C.Structure):
     _fields_ = [("expert", ProjectExpert), ("linear", ProjectLinear),
                 ("attention", DeviceAttention), ("convolution", DeviceConv),
                 ("routed", RoutedExpert), ("head", DeviceHead), ("handoff", DeviceHandoff),
-                ("resident_group", ResidentGroup)]
+                ("resident_group", ResidentGroup), ("device_route", DeviceRoute)]
 
 
 Observe = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p, C.c_void_p,
@@ -69,6 +72,10 @@ class ResidentWeights(C.Structure):
     _fields_ = [(name, C.c_void_p) for name in ("up", "up_scales", "down", "down_scales")] + [
         ("up_outer", C.c_float), ("down_outer", C.c_float), ("nvfp4", C.c_int),
     ]
+
+
+class Route(C.Structure):
+    _fields_ = [("ids", C.c_int * 8), ("coefficients", C.c_float * 8), ("missing", C.c_uint)]
 
 
 class CudaProjections:
@@ -107,19 +114,22 @@ class CudaProjections:
     def linear(self, weights, rows, source, cols, result):
         self.check(self.lib.ifn_small_cuda_linear(self.work, weights, rows, source, cols, result))
 
-    def resident_router(self, layer, weights, rows, source, cols, result):
-        if rows != EXPERTS or cols != HIDDEN:
-            raise RuntimeError("Unexpected Small router geometry")
+    def router_address(self, layer, weights):
         if layer not in self.routers:
             address = C.c_void_p()
             self.check(self.lib.ifn_small_cuda_cache_upload(
-                self.gpu, (C.c_void_p * 1)(weights), (C.c_size_t * 1)(2 * rows * cols),
+                self.gpu, (C.c_void_p * 1)(weights), (C.c_size_t * 1)(2 * EXPERTS * HIDDEN),
                 1, C.byref(address)))
             self.cleanup.callback(self.free_router, address)
             self.routers[layer] = address
+        return self.routers[layer]
+
+    def resident_router(self, layer, weights, rows, source, cols, result):
+        if rows != EXPERTS or cols != HIDDEN:
+            raise RuntimeError("Unexpected Small router geometry")
         linear = self.lib.ifn_small_cuda_linear_resident
         linear.argtypes = self.lib.ifn_small_cuda_linear.argtypes
-        self.check(linear(self.work, self.routers[layer], rows, source, cols, result))
+        self.check(linear(self.work, self.router_address(layer, weights), rows, source, cols, result))
 
     def free_router(self, address):
         self.check(self.lib.ifn_small_cuda_cache_free(self.gpu, address))
@@ -143,18 +153,35 @@ class CudaProjections:
 
 
 class DeviceExperts:
-    def __init__(self, projections, budget, reserve, cleanup):
+    def __init__(self, projections, budget, reserve, cleanup, device_route=False):
         self.projections = projections
         self.budget = budget
         self.reserve = reserve
         self.entries = OrderedDict()
         self.resident = self.peak = self.hits = self.misses = self.evictions = self.uploaded = 0
         self.group_hits = 0
+        self.device_route = device_route
+        self.route_misses = 0
+        if device_route:
+            lib = projections.lib
+            lib.ifn_small_cuda_routes_enable.argtypes = [C.c_void_p]
+            lib.ifn_small_cuda_route_update.argtypes = [
+                C.c_void_p, C.c_int, C.c_int, C.POINTER(ResidentWeights),
+            ]
+            lib.ifn_small_cuda_route_group.argtypes = [
+                C.c_void_p, C.c_int, C.c_void_p, C.c_void_p, C.c_void_p,
+                C.POINTER(Route), C.c_void_p, C.c_void_p,
+            ]
+            projections.check(lib.ifn_small_cuda_routes_enable(projections.work))
         cleanup.callback(self.close)
 
     def evict(self):
-        _, (pointer, size, _, _, _) = self.entries.popitem(last=False)
+        key = next(iter(self.entries))
+        pointer, size, _, _, _ = self.entries[key]
+        if self.device_route:
+            self.update_route(key, None)
         self.projections.check(self.projections.lib.ifn_small_cuda_cache_free(self.projections.gpu, pointer))
+        del self.entries[key]
         self.resident -= size
         self.evictions += 1
 
@@ -197,39 +224,63 @@ class DeviceExperts:
                                  views[0].nvfp4)
             self.resident += size
             self.peak = max(self.peak, self.resident)
+            if self.device_route:
+                self.update_route(key, C.byref(self.descriptor(key)))
         pointer, _, offsets, factors, nvfp4 = self.entries[key]
         up, up_scale, down, down_scale = [pointer + offset for offset in offsets]
         self.projections.check(self.projections.lib.ifn_small_cuda_expert_resident(
             self.projections.work, up, up_scale, factors[0], down, down_scale, factors[1],
             int(nvfp4), source, result))
 
+    def descriptor(self, key):
+        pointer, _, offsets, factors, nvfp4 = self.entries[key]
+        return ResidentWeights(*(pointer + offset for offset in offsets), *factors, nvfp4)
+
+    def update_route(self, key, descriptor):
+        self.projections.check(self.projections.lib.ifn_small_cuda_route_update(
+            self.projections.work, *key, descriptor))
+
+    def select(self, loader, layer, weights, bias, source, logits, ids, coefficients, output, grouped):
+        route = Route()
+        gpu = self.projections
+        gpu.check(gpu.lib.ifn_small_cuda_route_group(
+            gpu.work, layer, gpu.router_address(layer, weights), bias, source,
+            C.byref(route), logits, output))
+        for i in range(8):
+            ids[i], coefficients[i] = route.ids[i], route.coefficients[i]
+        if route.missing:
+            self.route_misses += 1
+        else:
+            self.record_group(loader, [(layer, expert) for expert in route.ids])
+            grouped[0] = 1
+
     def group(self, loader, layer, experts, weights, source, output, grouped):
         keys = [(layer, experts[i]) for i in range(8)]
         if any(key not in self.entries for key in keys):
             return
-        descriptors = []
-        for key in keys:
-            pointer, _, offsets, factors, nvfp4 = self.entries[key]
-            descriptors.append(ResidentWeights(*(pointer + offset for offset in offsets),
-                                               *factors, nvfp4))
+        descriptors = [self.descriptor(key) for key in keys]
         lib = self.projections.lib
         lib.ifn_small_cuda_expert_group.argtypes = [
             C.c_void_p, C.POINTER(ResidentWeights), C.c_void_p, C.c_void_p, C.c_void_p,
         ]
         self.projections.check(lib.ifn_small_cuda_expert_group(
             self.projections.work, (ResidentWeights * 8)(*descriptors), weights, source, output))
+        self.record_group(loader, keys)
+        grouped[0] = 1
+
+    def record_group(self, loader, keys):
         self.group_hits += 1
         self.hits += len(keys)
         for key in keys:
             self.entries.move_to_end(key)
             if loader.expert_ram is not None and key in loader.expert_ram.entries:
                 loader.expert_ram.entries.move_to_end(key)
-        grouped[0] = 1
 
     def report(self):
         return dict(gpu=self.projections.gpu, budget_bytes=self.budget, peak_bytes=self.peak,
                     hits=self.hits, misses=self.misses, evictions=self.evictions,
-                    expert_upload_bytes=self.uploaded, group_hits=self.group_hits)
+                    expert_upload_bytes=self.uploaded, group_hits=self.group_hits,
+                    route_misses=self.route_misses)
 
 
 class CudaHandoff:
@@ -657,7 +708,7 @@ def generate(args, library, loader, profile, caches):
                     latencies.append(time.monotonic() - start)
                 tiers = [
                     dict(gpu=now["gpu"], **{key: now[key] - previous[key] for key in
-                          ("hits", "misses", "evictions", "expert_upload_bytes", "group_hits")})
+                          ("hits", "misses", "evictions", "expert_upload_bytes", "group_hits", "route_misses")})
                     for now, previous in zip((cache.report() for cache in caches), before)
                 ]
                 results.append(dict(tokens=tokens, prefill_seconds=prefill, decode_seconds=latencies,
@@ -666,7 +717,7 @@ def generate(args, library, loader, profile, caches):
     (args.output / "generation.json").write_text(json.dumps(
         dict(PROVENANCE, prompt_ids=args.prompt_ids, alternate_prompt_ids=args.alternate_prompt_ids,
              layer_cut=args.layer_cut,
-             resident_dense=args.resident_dense, resident_router=args.resident_router,
+             resident_dense=args.resident_dense, resident_router=args.resident_router, device_route=args.device_route,
              device_head=args.device_head, runs=results),
         indent=2) + "\n")
 
@@ -706,7 +757,7 @@ def run(args):
         budgets = [args.expert_vram_mib, (args.expert_vram_mib if args.second_vram_mib is None
                                          else args.second_vram_mib)]
         reserve = args.reserve_vram_mib << 20
-        caches = [DeviceExperts(p, budget << 20, reserve, cleanup)
+        caches = [DeviceExperts(p, budget << 20, reserve, cleanup, args.device_route)
                   for p, budget in zip(projections, budgets) if args.expert_vram_mib is not None]
         handoff = CudaHandoff(args.cuda_attention, *gpu_ids, cleanup) if args.second_gpu is not None else None
         capture(args, identity, shards, library, profile, cases, ram, projections, attention, caches, handoff)
@@ -738,6 +789,10 @@ def capture(args, identity, shards, library, profile, cases, ram, cuda, attentio
     def resident_group(layer, experts, weights, source, output, grouped):
         caches[owner(layer)].group(loader, layer, experts, weights, source, output, grouped)
 
+    def device_route(layer, weights, bias, source, logits, ids, coefficients, output, grouped):
+        caches[owner(layer)].select(loader, layer, weights, bias, source, logits, ids,
+                                    coefficients, output, grouped)
+
     loader.projection_ops = (ProjectionOps(
         ProjectExpert(loader.checked(cuda[0].project)) if cuda else ProjectExpert(),
         ProjectLinear(loader.checked(linear)) if cuda else ProjectLinear(),
@@ -747,6 +802,7 @@ def capture(args, identity, shards, library, profile, cases, ram, cuda, attentio
         DeviceHead(loader.checked(cuda[-1].head)) if args.device_head else DeviceHead(),
         DeviceHandoff(loader.checked(handoff.copy)) if handoff else DeviceHandoff(),
         ResidentGroup(loader.checked(resident_group)) if args.resident_group else ResidentGroup(),
+        DeviceRoute(loader.checked(device_route)) if args.device_route else DeviceRoute(),
     ) if cuda or attention else None)
     producer = ("inkleberry-small-cuda-split-fixture" if handoff else
                 "inkleberry-small-cuda-attention-fixture" if attention else
@@ -847,6 +903,7 @@ if __name__ == "__main__":
     parser.add_argument("--second-gpu", type=int)
     parser.add_argument("--second-vram-mib", type=int)
     parser.add_argument("--reserve-vram-mib", type=int, default=8192)
+    parser.add_argument("--device-route", action="store_true")
     parser.add_argument("--resident-router", action="store_true")
     parser.add_argument("--resident-group", action="store_true")
     parser.add_argument("--resident-dense", action="store_true")
@@ -873,6 +930,8 @@ if __name__ == "__main__":
         parser.error("Requested device residency requires the corresponding CUDA library")
     if args.resident_router and not (args.cuda_attention and args.cuda_projections):
         parser.error("--resident-router requires CUDA attention and projections")
+    if args.device_route and not (args.resident_router and args.expert_vram_mib is not None):
+        parser.error("--device-route requires resident routers and a device expert cache")
     if args.resident_group and args.expert_vram_mib is None:
         parser.error("--resident-group requires a device expert cache")
     if args.generate < 0 or args.repeat < 1:
