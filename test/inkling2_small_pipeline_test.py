@@ -3,11 +3,12 @@
 
 from concurrent.futures import ThreadPoolExecutor
 import ctypes as C
+from unittest.mock import patch
 from threading import Event, Lock
 from types import SimpleNamespace
 import unittest
 
-from inkling2_small_pipeline import Lane, phase, qualify
+from inkling2_small_pipeline import Lane, phase, qualify, run_pair
 
 
 class PipelineTest(unittest.TestCase):
@@ -61,6 +62,67 @@ class PipelineTest(unittest.TestCase):
         pair["runs"][1] = dict(run, decode=dict(run["decode"], overlap_lower_seconds=0))
         with self.assertRaisesRegex(ValueError, "overlap"):
             qualify(solo, pair)
+
+    def test_mixed_decode_advances_before_other_prefill_completes(self):
+        short, long = self.lanes
+        ready, long_in_second, decoding = Event(), Event(), Event()
+
+        def move(lane, token):
+            src, dst = C.c_int(token), C.c_int()
+            lane.copy(C.byref(src), C.byref(dst), C.sizeof(src))
+            return dst.value + 1
+
+        def short_step(token, predict):
+            if token == 2:
+                decoding.set()
+            return move(short, token)
+
+        def long_step(token, predict):
+            result = move(long, token)
+            if token == 10:
+                long_in_second.set()
+                self.assertTrue(decoding.wait(5))
+            return result
+
+        def decode(limit, eos):
+            ready.set()
+            self.assertTrue(long_in_second.wait(5))
+            Lane.decode(short, limit, eos)
+
+        def prefill(prompt):
+            self.assertTrue(ready.wait(5))
+            return Lane.prefill(long, prompt)
+
+        short.step, short.decode = short_step, decode
+        long.step, long.prefill = long_step, prefill
+        prompts = [[1], [10, 11, 12]]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            run = run_pair(pool, self.lanes, prompts, 4, [3], True)
+        self.assertEqual(run["tokens"], [[2, 3], [13, 14, 15, 16]])
+        self.assertNotIn("decode", run)
+        self.assertNotIn("prefill", run)
+        self.assertEqual(run["wall"]["tokens"], 6)
+        self.assertTrue(all(not lock.locked() for lock in self.locks))
+
+    def test_first_interval_includes_barrier(self):
+        lane = self.lanes[0]
+        lane.advance = lambda token, predict: token + 1
+        with patch("inkling2_small_pipeline.monotonic", side_effect=[1, 5, 6]):
+            lane.prefill([4])
+            lane.decode(3, [])
+        self.assertEqual(lane.intervals, [4, 1])
+
+    def test_mixed_replay_requires_complete_timelines(self):
+        solo = dict(prompt_ids=[1], alternate_prompt_ids=[2], layer_cut=24,
+                    runs=[dict(tokens=[10, 11]), dict(tokens=[20, 21, 22])])
+        run = dict(tokens=[[10, 11], [20, 21, 22]], intervals=[[.3], [.2, .4]],
+                   wall=dict(tokens=5, seconds=2, overlap_lower_seconds=.3, ttft=[.2, 1]))
+        pair = dict(mode="mixed", prompts=[[1], [2]], layer_cut=24, runs=[run, run])
+        self.assertEqual(qualify(solo, pair), dict(wall=[2.5]))
+        for bad in ([.1], [.2, float("nan")], [.2, .9]):
+            run["intervals"][1] = bad
+            with self.assertRaisesRegex(ValueError, "timeline"):
+                qualify(solo, pair)
 
     def test_stage_failure_returns_ownership(self):
         lane = self.lanes[0]

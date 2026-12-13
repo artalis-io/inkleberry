@@ -1001,7 +1001,7 @@ if __name__ == "__main__":
     parser.add_argument("--prompt-ids", type=int, nargs="+")
     parser.add_argument("--alternate-prompt-ids", type=int, nargs="+")
     parser.add_argument("--verify-mtp", type=Path, help="CUDA draft library for serial verification")
-    parser.add_argument("--pipeline", choices=("serial", "overlap"))
+    parser.add_argument("--pipeline", choices=("serial", "overlap", "mixed"))
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--layer-cut", type=int, choices=range(6, 49, 6), default=48)
     args = parser.parse_args()

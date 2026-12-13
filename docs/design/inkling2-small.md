@@ -1780,3 +1780,35 @@ as did hit and eviction counts and final order. This excludes real
 allocation pressure, CUDA arithmetic and timing. Keep refill disabled
 by default until a miss-heavy CUDA A/B/A compares outputs, counters and
 wall time. A fully warm working set cannot measure this change.
+
+### Mixed prefill and decode qualification
+
+The original paired runs above measured decode once both prompts were
+ready. Their interval timer started at the beginning of each decode
+step. Replaying the six warm GPU-routed overlap pairs shows the faster
+lane waited a median 79.47 ms between its first prediction and the end
+of the prefill phase. The median lower bound on its first output gap
+was 113.17 ms, including the first decode step. These values come from
+the per-run prefill duration minus that lane's TTFT, then adding its
+first step duration before taking the second median. The earlier p95
+step durations exclude this stall.
+
+Use `--pipeline mixed` with the same two prompts and cache settings.
+Each lane starts decoding after its own first token. The stage locks,
+shared weights, private sequence histories and cohort teardown remain
+unchanged. No lane is replaced during the run. The two barrier modes
+still report separate prefill and decode rates. Mixed execution has
+no disjoint phases, so it only reports end-to-end throughput.
+
+New captures record `wall.seconds` from dispatch through both completions
+and count both first outputs in `wall.tokens`. Each lane's intervals now
+measure consecutive emissions, including scheduling waits. Compare
+`overlap → mixed → overlap` on wall throughput, both TTFTs, first gaps
+and subsequent per-lane intervals. Require exact standalone outputs and
+verify the complete timelines with `test/inkling2_small_pipeline.py`.
+Use fresh captures for all three arms. Legacy files lack wall timing.
+
+The host regression holds the longer prompt on stage two until the
+other lane begins decoding on stage one. It exercises unequal output
+lengths and EOS. GPU performance and numerical qualification of this
+mode remain pending.

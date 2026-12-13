@@ -51,16 +51,18 @@ class Lane:
         for token in prompt[:-1]:
             self.advance(token, False)
         self.tokens = [self.advance(prompt[-1], True)]
-        return monotonic()
+        self.emitted = monotonic()
+        return self.emitted
 
     def decode(self, limit, eos):
         self.intervals = []
         for _ in range(1, limit):
             if self.tokens[-1] in eos:
                 break
-            start = monotonic()
             self.tokens.append(self.advance(self.tokens[-1], True))
-            self.intervals.append(monotonic() - start)
+            now = monotonic()
+            self.intervals.append(now - self.emitted)
+            self.emitted = now
 
 
 def phase(pool, lanes, work):
@@ -77,6 +79,34 @@ def phase(pool, lanes, work):
     # on concurrent ownership makes no claim about overlapping GPU kernels.
     busy = sum(end - begin for lane in lanes for _, begin, end in lane.spans)
     return dict(seconds=elapsed, overlap_lower_seconds=max(0, busy - elapsed)), results, start
+
+
+def run_pair(pool, lanes, prompts, limit, eos, mixed):
+    """Time both requests from dispatch to completion, including any barrier."""
+    def generate(i, lane):
+        ready = lane.prefill(prompts[i])
+        if mixed:
+            lane.decode(limit, eos)
+        return ready
+
+    first, ready, start = phase(pool, lanes, generate)
+    run = {}
+    if mixed:
+        wall = first
+    else:
+        decode, _, _ = phase(pool, lanes, lambda i, lane: lane.decode(limit, eos))
+        wall = dict(seconds=monotonic() - start,
+                    overlap_lower_seconds=first["overlap_lower_seconds"] + decode["overlap_lower_seconds"])
+        first["tokens"] = sum(map(len, prompts))
+        decode["tokens"] = sum(len(lane.intervals) for lane in lanes)
+        run.update(prefill=first, decode=decode)
+    wall["tokens"] = sum(len(lane.tokens) for lane in lanes)
+    wall["ttft"] = [t - start for t in ready]
+    if not mixed:
+        first["ttft"] = wall["ttft"]
+    run.update(wall=wall, tokens=[lane.tokens for lane in lanes],
+               intervals=[lane.intervals for lane in lanes])
+    return run
 
 
 def benchmark(args, library, profile, shards, cuda, attention, caches, bind, token_step):
@@ -110,16 +140,12 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                     owner.check(share(child.sequence, owner.sequence))
                 # Join both workers before closing any mapping, lane or CUDA buffer.
                 pool = (cohort.enter_context(ThreadPoolExecutor(max_workers=2))
-                        if args.pipeline == "overlap" else None)
-                prefill, ready, start = phase(pool, lanes, lambda i, lane: lane.prefill(prompts[i]))
-                decode, _, _ = phase(pool, lanes, lambda i, lane: lane.decode(args.generate, eos))
-                prefill["ttft"] = [t - start for t in ready]
-                prefill["tokens"] = sum(map(len, prompts))
-                decode["tokens"] = sum(len(lane.intervals) for lane in lanes)
-                runs.append(dict(prefill=prefill, decode=decode, tokens=[l.tokens for l in lanes],
-                                 intervals=[l.intervals for l in lanes],
-                                 tiers=[cache.report() for cache in caches]))
-                print(f"Pair {iteration + 1}: {decode['tokens']} tokens in {decode['seconds']:.3f}s",
+                        if args.pipeline != "serial" else None)
+                run = run_pair(pool, lanes, prompts, args.generate, eos, args.pipeline == "mixed")
+                run["tiers"] = [cache.report() for cache in caches]
+                runs.append(run)
+                wall = run["wall"]
+                print(f"Pair {iteration + 1}: {wall['tokens']} outputs in {wall['seconds']:.3f}s",
                       flush=True)
     (args.output / "pipeline.json").write_text(json.dumps(dict(
         mode=args.pipeline, prompts=prompts, layer_cut=args.layer_cut, profile=args.profile,
@@ -130,23 +156,35 @@ def qualify(solo, pair):
     """Compare a captured cohort to two independent greedy requests."""
     prompts = [solo["prompt_ids"], solo["alternate_prompt_ids"]]
     if (pair["prompts"] != prompts or pair["layer_cut"] != solo["layer_cut"]
-            or pair["mode"] not in ("serial", "overlap")):
+            or pair["mode"] not in ("serial", "overlap", "mixed")):
         raise ValueError("Mismatched Small pipeline control")
     expected = [r["tokens"] for r in solo["runs"]]
     if len(expected) != 2 or any(len(ids) < 2 for ids in expected) or len(pair["runs"]) < 2:
         raise ValueError("Need two independent decode sequences and a warm pair")
     totals = {"prefill": sum(map(len, prompts)), "decode": sum(map(len, expected)) - 2}
+    if pair["mode"] == "mixed":
+        totals.clear()  # No disjoint phase durations under mixed scheduling.
+    if pair["mode"] == "mixed" or "wall" in pair["runs"][0]:
+        totals["wall"] = sum(map(len, expected))
     rates = {name: [] for name in totals}
     for i, run in enumerate(pair["runs"]):
         if run["tokens"] != expected:
             raise ValueError(f"Different greedy tokens for pair {i + 1}")
+        if ("wall" in run) != ("wall" in totals):
+            raise ValueError("Inconsistent wall timing")
         for name, count in totals.items():
             phase_result = run[name]
             seconds = phase_result["seconds"]
             if phase_result["tokens"] != count or not 0 < seconds < float("inf"):
                 raise ValueError(f"Invalid {name} timing for pair {i + 1}")
-            if pair["mode"] == "overlap" and not phase_result["overlap_lower_seconds"] > 0:
+            if pair["mode"] != "serial" and not 0 < phase_result["overlap_lower_seconds"] <= seconds:
                 raise ValueError(f"No measured {name} overlap for pair {i + 1}")
+            if name == "wall":
+                for ids, ttft, intervals in zip(expected, phase_result["ttft"], run["intervals"], strict=True):
+                    if (len(intervals) != len(ids) - 1 or not 0 < ttft <= seconds
+                            or any(not 0 < t <= seconds for t in intervals)
+                            or ttft + sum(intervals) > seconds + 1e-8):
+                        raise ValueError("Invalid request timeline")
             if i:
                 rates[name].append(count / seconds)
     return rates
