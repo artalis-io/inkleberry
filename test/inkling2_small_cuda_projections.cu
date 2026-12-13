@@ -289,32 +289,49 @@ __global__ void ifn_small_select_resident(const float *logits, const float *bias
     for (int i = threadIdx.x; i < ifn_small_width; i += blockDim.x)
         sum[i] = 0.0f;
     __syncthreads();
-    if (threadIdx.x)
+    // One warp ranks the experts. Every lane sees each winner, so the
+    // normalizer still adds exactly eight scores in the original order.
+    if (threadIdx.x >= 32)
         return;
-
+    const int lane = threadIdx.x;
     float total = 0.0f;
+    int id = 0;
     for (int slot = 0; slot < ifn_small_router_top; ++slot) {
-        int best = 0;
-        for (int i = 1; i < ifn_small_router_experts; ++i)
-            if (rank[i] > rank[best])
+        int best = lane;
+        float value = rank[best];
+        for (int i = lane + 32; i < ifn_small_router_experts; i += 32) {
+            if (rank[i] > value) {
                 best = i;
-        route->ids[slot] = best;
-        rank[best] = -INFINITY;
+                value = rank[i];
+            }
+        }
+        for (int delta = 16; delta; delta /= 2) {
+            const float other = __shfl_xor_sync(0xffffffffu, value, delta);
+            const int index = __shfl_xor_sync(0xffffffffu, best, delta);
+            if (other > value || (other == value && index < best)) {
+                value = other;
+                best = index;
+            }
+        }
+        __syncwarp();
+        if (lane == slot) {
+            id = best;
+            rank[best] = -INFINITY;
+        }
+        __syncwarp();
         total += scores[best];
     }
-    // Normalize in rank order, then accumulate in ascending expert ID order.
-    route->missing = 0;
-    for (int slot = 0; slot < ifn_small_router_top; ++slot) {
-        int first = slot;
-        for (int i = slot + 1; i < ifn_small_router_top; ++i)
-            if (route->ids[i] < route->ids[first])
-                first = i;
-        const int id = route->ids[first];
-        route->ids[first] = route->ids[slot];
+    // Scatter into ascending expert ID order, preserving the reduction.
+    constexpr unsigned mask = (1u << ifn_small_router_top) - 1;
+    if (lane < ifn_small_router_top) {
+        int slot = 0;
+        for (int i = 0; i < ifn_small_router_top; ++i)
+            slot += __shfl_sync(mask, id, i) < id;
         route->ids[slot] = id;
         route->coefficients[slot] = (scores[id] / (total + 1e-20f)) * 8.0f;
-        if (!table[id].up)
-            route->missing |= 1u << slot;
+        const unsigned missing = __reduce_or_sync(mask, table[id].up ? 0u : 1u << slot);
+        if (!lane)
+            route->missing = missing;
     }
 }
 

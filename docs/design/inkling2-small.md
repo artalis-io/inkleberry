@@ -1421,3 +1421,78 @@ varied, so this run qualifies behavior rather than throughput.
 
 Raw timings, cache counters, reference comparison, and reproduction
 commands are in `device-route-ab` in the reference evidence directory.
+
+### Parallel expert selection on the Small CUDA probe
+
+The optional device route now uses one warp to select the eight experts
+from 384 candidates. Each lane examines twelve candidates. The reduction
+compares rank first and breaks ties by lower expert ID. All lanes add the
+winning sigmoid scores in rank order, then the eight winners scatter to
+ascending expert IDs. Bias affects rank alone. The driver still waits for
+the route packet before dispatch and owns eviction. There is no change
+to Mini, the public provider or the default Small routing policy.
+
+Run the checkpoint-free tie and empty-table regression with the
+projection library above on a reserved idle GPU.
+
+```sh
+python3 tools/run_cuda_smoke.py "$CUDA_HOME/lib64" python3 -B \
+  test/inkling2_small_cuda_route.py "$WORK/cuda-projections.so"
+```
+
+The two RTX PRO 6000 Max-Q GPUs on core-1 ran the same pinned model
+with layer cut 24, 192 GiB expert RAM, 80 GiB expert VRAM per GPU and
+8 GiB reserve per GPU. Both arms used resident dense projections,
+router and expert groups, device attention and the device head. The
+serial selector came from `c9b0e1e`. Both builds used CUDA 13.5 for
+`sm_120a` with `--fmad=false`. The pinned comparison with a smaller
+2 GiB expert budget passed all 882 rows, with zero route differences
+and maximum absolute logit error 6.94e-5.
+
+Each Nsight Systems capture covers the second generation's 47 decode
+steps, excluding prefill and the first output token. All times below
+are summed milliseconds over 2,256 layer visits.
+
+| Region | Serial selection | Warp selection |
+| --- | ---: | ---: |
+| Selection, ordered scatter and residency lookup | 169.871 | 9.405 |
+| Device transfer of 68-byte route packets | 1.363 | 1.357 |
+| Host time in route copy API, including waits | 194.339 | 43.209 |
+| Explicit stream sync after route copies | 0.873 | 0.885 |
+| Expert linear kernels including descriptor access | 693.990 | 693.079 |
+
+Host and device times overlap. The selector fell from 75.30 to
+4.17 microseconds per layer. The copy call still waits for preceding
+work. The trace cannot separate pointer lookup from the surrounding
+kernel arithmetic. A conditional graph could remove the host decision
+on hits, but its maximum benefit depends on how much waiting overlaps
+with useful GPU work.
+
+The unprofiled runs used a 25-token code prompt and 48 greedy output
+tokens. The first run warmed the weight caches in each process. The six
+measured requests each started a new sequence. TTFT includes setting up
+lane-local weights during execution and predicting the first token.
+Decode excludes that token. p95 pools the remaining 282 intervals per arm.
+
+| Routing in run order | Median tok/s | Range | p95 ms | Median TTFT s |
+| --- | ---: | ---: | ---: | ---: |
+| Host | 21.516 | 21.479–21.712 | 46.97 | 1.594 |
+| Serial device | 19.196 | 19.073–19.220 | 52.64 | 1.732 |
+| Warp device | 20.560 | 20.488–20.593 | 49.31 | 1.644 |
+| Serial device | 19.106 | 19.074–19.151 | 52.91 | 1.736 |
+| Host | 21.199 | 21.189–21.218 | 47.76 | 1.609 |
+
+All 30 warm generations agreed on all 48 tokens. Warp selection improved
+decode by 7.1% against the faster serial device control. The bootstrap
+95% interval for the median rate ratio was 1.067–1.075 (10,000 resamples,
+seed 384). Both host controls remained faster. Keep host ranking as the
+default. These numbers characterize a short, warm, fully resident working
+set. They do not measure throughput under sustained expert misses.
+
+At 48 GiB of expert VRAM per GPU the alternating code and prose
+replay matched all 192 generated tokens and per-device hit, miss,
+eviction and upload counters. Sampled GPU memory across the profile
+and timing runs peaked at 66,540 and 65,222 MiB. The raw traces remain
+on core-1 under `warp-route-ab.iO4QOv` in the CUDA expert workspace.
+The local reference evidence directory contains `warp-route-ab` with
+the commands, summaries, timing samples, GPU telemetry and library hashes.
