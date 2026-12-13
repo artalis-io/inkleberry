@@ -1644,3 +1644,46 @@ overlap pair spent 31.99 seconds through both first tokens and another
 6.19 seconds on decode. First use includes expert admission. Replaying
 two prompts measures a favorable working set and cannot predict sustained
 performance on changing prompts or concurrent serving latency.
+### Small MTP proposal qualification
+
+Use the complete one-token-prompt capture for this test. Each step needs
+all committed positions. The other fixture omits an earlier prompt row.
+The CPU oracle uses PyTorch 2.11.0+cu130 on CPU and safetensors 0.7.0.
+Its inputs are the pinned Transformers capture, the BF16 MTP checkpoint
+checked by `inkling2_small_mtp.py` and the target embedding and head.
+The CUDA probe reuses Inkleberry's BF16 projection and RMS primitives.
+The draft topology and recurrent update were cross-checked against
+[Maya's draft description](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/src/ik2/ik2_draft.hpp)
+and [state update](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/src/ik2/ik2_kernels.cu#L5881).
+
+```sh
+python3 test/inkling2_small_draft.py "$MODEL" "$VERIFIED" "$REFERENCE" "$WORK/draft"
+/usr/local/cuda-13.5/bin/nvcc -std=c++20 -O3 --Werror all-warnings --fmad=false \
+  -gencode arch=compute_120a,code=sm_120a -Xcompiler=-fPIC -shared \
+  -Itest -Icuda -Isrc test/inkling2_small_cuda_draft.cu cuda/kernels_inkling.cu \
+  test/inkling2_small_cuda_projections.cu cuda/kernels_gemv.cu -o "$WORK/draft.so"
+for source in "$REFERENCE" "$NATIVE_CAPTURE"; do
+  python3 test/inkling2_small_cuda_draft.py "$MODEL" "$VERIFIED" "$source" \
+    "$WORK/draft" "$WORK/draft.so" || exit 1
+done
+```
+
+The first comparison fixes the target rows and varies draft arithmetic.
+The second also includes drift from the CUDA target. Each compares
+three anchors (90, 30, 92) at committed lengths one through three, five
+eight-row hidden tensors and seven raw vocabulary vectors per anchor.
+Require RMS error at most 0.001, maximum absolute error at most 0.02 and
+exact greedy proposals. This test assumes the same draft topology in
+both implementations. It cannot independently establish the model
+author's intended semantics or the target's acceptance rate.
+
+| Inputs on core-1 | Tensors passed | Proposals matched | Worst RMS | Worst absolute |
+| --- | ---: | ---: | ---: | ---: |
+| Transformers target | 36/36 | 21/21 | 8.52e-6 | 1.23e-4 |
+| CUDA grid target | 36/36 | 21/21 | 1.94e-5 | 2.14e-4 |
+
+The CUDA probe permits at most eight committed positions, reuploads
+context and copies full logits for comparison. No serving changes or
+speculative throughput claims follow from these short captures. Next
+check committed history, rejection at every offset, EOS and correction
+tokens against ordinary greedy target execution before timing a live loop.
