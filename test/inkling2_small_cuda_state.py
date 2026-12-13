@@ -44,6 +44,27 @@ def attention_isolation(first, second, share=None):
     if any(abs(a - b) > 2e-6 for a, b in zip(observed, expected)):
         raise AssertionError(f"Device KV histories crossed: {observed}")
 
+    # Early queries must not read later keys from a projected chunk.
+    signs = [1, -1, 1, 1, -1, -1, 1, -1, 1]
+    with first.lane(len(signs)):
+        scalar = [advance(first, i, sign) for i, sign in enumerate(signs)]
+    with first.lane(len(signs)):
+        start = 0
+        for count in (2, 4, 3):
+            batch = vector * count
+            source, result = batch(), batch()
+            for row in range(count):
+                source[row][0] = signs[start + row]
+            inputs = (C.c_void_p * 3)(*[C.addressof(source)] * 3)
+            first.attention_rows(weights, inputs, 0, start, result, count)
+            if [x[0] for x in result] != scalar[start:start + count]:
+                raise AssertionError("Grouped attention lost causality")
+            start += count
+        rows = first.lib.ifn_small_cuda_attention_rows
+        for pos, count in ((start, 1), (0, 3), (start, 0), (start, 5)):
+            if rows(first.sequence, weights, inputs, 0, pos, result, count) != 1:
+                raise AssertionError("Invalid grouped attention accepted")
+
 
 def run(library, gpu):
     first = CudaAttention(library, gpu)

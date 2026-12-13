@@ -211,7 +211,7 @@ __global__ void ifn_small_attention_state(float *query, float *relative, const f
 #endif
 
 cudaError_t ifn_small_device_bf16(ifn_small_cuda_sequence *s, const uint8_t *weights, int rows,
-                                  const float *input, int cols, float *out, int layer, int slot) {
+                                  const float *input, int cols, float *out, int layer, int slot, int count) {
     const size_t bytes = size_t(rows) * cols * 2;
     __nv_bfloat16 *matrix = s->matrix;
     if (s->dense) {
@@ -226,7 +226,7 @@ cudaError_t ifn_small_device_bf16(ifn_small_cuda_sequence *s, const uint8_t *wei
         IFN_SMALL_CUDA_TRY(
             cudaMemcpyAsync(matrix, weights, bytes, cudaMemcpyHostToDevice, s->stream));
     }
-    ifn_cuda::ifn_cuda_launch_bf16_linear(matrix, input, out, 1, rows, cols, s->stream);
+    ifn_cuda::ifn_cuda_launch_bf16_linear(matrix, input, out, count, rows, cols, s->stream);
     return cudaGetLastError();
 }
 } // namespace
@@ -297,8 +297,9 @@ ifn_small_cuda_sequence_create_range(int gpu, int capacity, int first, int end, 
         s->kv_capacity[layer] = slots;
         kv_elements += size_t(2) * slots * ifn_small_kv;
     }
-    const size_t scratch = 2 * IFN_SMALL_WIDTH + 3 * ifn_small_q + ifn_small_heads * ifn_small_rel +
-                           ifn_small_heads + ifn_small_kv + 32 + size_t(ifn_small_heads) * capacity;
+    const size_t row = 2 * IFN_SMALL_WIDTH + 3 * ifn_small_q + ifn_small_heads * ifn_small_rel +
+                       ifn_small_heads + ifn_small_kv + 32;
+    const size_t scratch = IFN_SMALL_TEMPORAL_ROWS * row + size_t(ifn_small_heads) * capacity;
     const cudaError_t status = [&] {
         IFN_SMALL_CUDA_TRY(cudaStreamCreateWithFlags(&s->stream, cudaStreamNonBlocking));
         IFN_SMALL_CUDA_TRY(cudaMalloc(&s->kv, sizeof(float) * kv_elements));
@@ -355,54 +356,65 @@ ifn_small_cuda_sequence_commit(ifn_small_cuda_sequence *s, int end, int keep) {
 }
 
 extern "C" __attribute__((visibility("default"))) int
-ifn_small_cuda_attention_step(ifn_small_cuda_sequence *s, const uint8_t *const *w,
-                              const float *const *inputs, int layer, int position, float *output) {
+ifn_small_cuda_attention_rows(ifn_small_cuda_sequence *s, const uint8_t *const *w,
+                              const float *const *inputs, int layer, int position, float *output,
+                              int count) {
+    // All keys are written before the first query. Do not evict a live window row.
     if (!s || s->failed || (s->dense && s->dense->failed) || !w || !inputs || !output ||
-        layer < s->first || layer >= s->end || position < 0 || position >= s->capacity ||
+        layer < s->first || layer >= s->end || position < 0 ||
+        count < 1 || count > IFN_SMALL_TEMPORAL_ROWS || position > s->capacity - count ||
+        (count > 1 && position > s->kv_capacity[layer] - count) ||
         s->next_attention[layer] != position)
         return cudaErrorInvalidValue;
     IFN_SMALL_CUDA_TRY(cudaSetDevice(s->gpu));
     const bool dynamic = w[12] != nullptr;
-    float *input = s->scratch, *result = input + IFN_SMALL_WIDTH;
-    float *query = result + IFN_SMALL_WIDTH, *gate = query + ifn_small_q;
-    float *combined = gate + ifn_small_q, *relative = combined + ifn_small_q;
-    float *sink = relative + ifn_small_heads * ifn_small_rel, *projected = sink + ifn_small_heads;
-    float *taps = projected + ifn_small_kv, *scores = taps + 32;
+    const size_t bytes = count * IFN_SMALL_WIDTH * sizeof(float);
+    const int rel = ifn_small_heads * ifn_small_rel;
+    float *input = s->scratch, *result = input + count * IFN_SMALL_WIDTH;
+    float *query = result + count * IFN_SMALL_WIDTH, *gate = query + count * ifn_small_q;
+    float *combined = gate + count * ifn_small_q, *relative = combined + count * ifn_small_q;
+    float *sink = relative + count * rel, *projected = sink + count * ifn_small_heads;
+    float *taps = projected + count * ifn_small_kv, *scores = taps + count * 32;
     const int capacity = s->kv_capacity[layer];
     const size_t history_stride = size_t(capacity) * ifn_small_kv;
     float *keys = s->kv + s->kv_offset[layer], *values = keys + history_stride;
-    float *slots[] = {keys + (position % capacity) * ifn_small_kv,
-                      values + (position % capacity) * ifn_small_kv};
+    auto slot = [&](int bank, int row) {
+        return (bank ? values : keys) + ((position + row) % capacity) * ifn_small_kv;
+    };
     const cudaError_t status = [&] {
         for (int i = 0; i < 2; ++i) {
-            IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(input, inputs[i + 1],
-                                               IFN_SMALL_WIDTH * sizeof(float),
+            IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(input, inputs[i + 1], bytes,
                                                cudaMemcpyHostToDevice, s->stream));
             IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[i + 1], ifn_small_kv, input,
-                                                     IFN_SMALL_WIDTH, projected, layer, i + 1));
+                                                     IFN_SMALL_WIDTH, projected, layer, i + 1, count));
             if (dynamic)
                 IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[12 + i], 32, input, IFN_SMALL_WIDTH,
-                                                         taps, layer, 12 + i));
+                                                         taps, layer, 12 + i, count));
             IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(s->matrix, w[10 + i], 8 * ifn_small_kv,
                                                cudaMemcpyHostToDevice, s->stream));
-            ifn_small_state_conv<<<ifn_small_kv / 128, 128, 0, s->stream>>>(
-                projected, s->matrix, dynamic ? taps : nullptr,
-                s->kv_conv + (2 * (layer - s->first) + i) * ifn_small_history_slots * ifn_small_kv, slots[i],
-                ifn_small_kv, position);
+            float *history = s->kv_conv + (2 * (layer - s->first) + i) *
+                                              ifn_small_history_slots * ifn_small_kv;
+            for (int row = 0; row < count; ++row) {
+                ifn_small_state_conv<<<ifn_small_kv / 128, 128, 0, s->stream>>>(
+                    projected + row * ifn_small_kv, s->matrix, dynamic ? taps + row * 32 : nullptr,
+                    history, slot(i, row), ifn_small_kv, position + row);
+                IFN_SMALL_CUDA_TRY(cudaGetLastError());
+            }
+        }
+        for (int row = 0; row < count; ++row) {
+            ifn_small_prepare_kv<<<1, ifn_small_kv_heads, 0, s->stream>>>(slot(0, row), slot(1, row));
             IFN_SMALL_CUDA_TRY(cudaGetLastError());
         }
-        ifn_small_prepare_kv<<<1, ifn_small_kv_heads, 0, s->stream>>>(slots[0], slots[1]);
-        IFN_SMALL_CUDA_TRY(cudaGetLastError());
-        IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(input, inputs[0], IFN_SMALL_WIDTH * sizeof(float),
+        IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(input, inputs[0], bytes,
                                            cudaMemcpyHostToDevice, s->stream));
         IFN_SMALL_CUDA_TRY(
-            ifn_small_device_bf16(s, w[0], ifn_small_q, input, IFN_SMALL_WIDTH, query, layer, 0));
+            ifn_small_device_bf16(s, w[0], ifn_small_q, input, IFN_SMALL_WIDTH, query, layer, 0, count));
         IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[3], ifn_small_heads * ifn_small_rel, input,
-                                                 IFN_SMALL_WIDTH, relative, layer, 3));
+                                                 IFN_SMALL_WIDTH, relative, layer, 3, count));
         IFN_SMALL_CUDA_TRY(
-            ifn_small_device_bf16(s, w[4], ifn_small_q, input, IFN_SMALL_WIDTH, gate, layer, 4));
+            ifn_small_device_bf16(s, w[4], ifn_small_q, input, IFN_SMALL_WIDTH, gate, layer, 4, count));
         IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[5], ifn_small_heads, input, IFN_SMALL_WIDTH,
-                                                 sink, layer, 5));
+                                                 sink, layer, 5, count));
         IFN_SMALL_CUDA_TRY(
             cudaMemcpyAsync(s->clip, w[7], 2 * ifn_small_q, cudaMemcpyHostToDevice, s->stream));
         IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(s->clip + ifn_small_q, w[8],
@@ -415,13 +427,16 @@ ifn_small_cuda_attention_step(ifn_small_cuda_sequence *s, const uint8_t *const *
 #else
         constexpr dim3 grid(ifn_small_heads), block(ifn_small_head);
 #endif
-        ifn_small_attention_state<<<grid, block, 0, s->stream>>>(
-            query, relative, gate, sink, keys, values, s->clip, s->bias, capacity, position,
-            dynamic, scores, combined);
-        IFN_SMALL_CUDA_TRY(cudaGetLastError());
+        for (int row = 0; row < count; ++row) {
+            ifn_small_attention_state<<<grid, block, 0, s->stream>>>(
+                query + row * ifn_small_q, relative + row * rel, gate + row * ifn_small_q,
+                sink + row * ifn_small_heads, keys, values, s->clip, s->bias, capacity,
+                position + row, dynamic, scores, combined + row * ifn_small_q);
+            IFN_SMALL_CUDA_TRY(cudaGetLastError());
+        }
         IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[6], IFN_SMALL_WIDTH, combined, ifn_small_q,
-                                                 result, layer, 6));
-        return cudaMemcpyAsync(output, result, IFN_SMALL_WIDTH * sizeof(float),
+                                                 result, layer, 6, count));
+        return cudaMemcpyAsync(output, result, bytes,
                                cudaMemcpyDeviceToHost, s->stream);
     }();
     const cudaError_t completion = cudaStreamSynchronize(s->stream);
@@ -429,8 +444,14 @@ ifn_small_cuda_attention_step(ifn_small_cuda_sequence *s, const uint8_t *const *
     if (s->failed && s->dense)
         s->dense->failed = true;
     if (!s->failed)
-        ++s->next_attention[layer];
+        s->next_attention[layer] += count;
     return status == cudaSuccess ? completion : status;
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_attention_step(ifn_small_cuda_sequence *s, const uint8_t *const *w,
+                              const float *const *inputs, int layer, int position, float *output) {
+    return ifn_small_cuda_attention_rows(s, w, inputs, layer, position, output, 1);
 }
 
 extern "C" __attribute__((visibility("default"))) int

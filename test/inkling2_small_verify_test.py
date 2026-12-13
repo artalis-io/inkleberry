@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from inkling2_small_verify import grouped, qualify, verify
+from inkling2_small_verify import grouped, prefill, qualify, verify
 
 
 class VerifyTest(unittest.TestCase):
@@ -36,6 +36,58 @@ class VerifyTest(unittest.TestCase):
         self.assertEqual(history, tokens[:-1])
         self.assertTrue(all(anchor < length - 1 for anchor in anchors))
         return blocks, anchors
+
+    def test_prompt_chunks_leave_anchor_for_scalar_prediction(self):
+        for width in range(1, 5):
+            for length in range(1, 17):
+                prompt = list(range(length))
+                seen = []
+
+                def consume(item, predict):
+                    self.assertFalse(predict)
+                    chunk = [item] if width == 1 else item
+                    self.assertTrue(1 <= len(chunk) <= width)
+                    seen.extend(chunk)
+
+                prefill(consume, prompt, width)
+                self.assertEqual(seen, prompt[:-1])
+
+    def test_dense_comparison_preserves_draft_and_controls(self):
+        calls = []
+        change = False
+
+        @contextmanager
+        def stepper(args, library, loader, lane, *, taps, inspect, dense_rows):
+            calls.append(dense_rows)
+
+            def step(token, predict):
+                if predict:
+                    inspect(b"score")
+                    return 1
+
+            def commit(end, keep, retained):
+                self.assertEqual(end, keep)
+                inspect(b"score" * retained)
+
+            yield step if taps is None else (step, lambda xs: [1] * len(xs), commit)
+
+        def predict(positions, taps, anchor):
+            # A change in the unused suffix is invisible to target logits.
+            return None, None, [1] * 6 + [int(change and calls[-1])]
+
+        with TemporaryDirectory() as directory, patch(
+                "inkling2_small_cuda_draft.proposer", return_value=nullcontext(predict)):
+            path = Path(directory)
+            (path / "config.json").write_text("{}")
+            args = SimpleNamespace(model=path, output=path, verify_mtp=None, refill_group=False,
+                                   repeat=1, prompt_ids=[2, 3, 4], generate=6, layer_cut=24,
+                                   compare_dense=True, target_width=2, prefill_width=4)
+            loader = SimpleNamespace(shards=None, lane=lambda *args: nullcontext())
+            qualify(args, None, loader, None, stepper)
+            self.assertEqual(calls, [False, False, False, True, False, False])
+            change = True
+            with self.assertRaisesRegex(RuntimeError, "Draft drift"):
+                qualify(args, None, loader, None, stepper)
 
     def test_temporal_blocks(self):
         for width in range(2, 5):
@@ -75,7 +127,7 @@ class VerifyTest(unittest.TestCase):
         drift = False
 
         @contextmanager
-        def stepper(args, library, loader, lane, *, taps, inspect):
+        def stepper(args, library, loader, lane, *, taps, inspect, dense_rows):
             def step(token, predict):
                 if predict:
                     # Identical winning ID even when a non-winning score changes.

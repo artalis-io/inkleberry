@@ -64,7 +64,13 @@ def grouped(anchor, limit, eos, width, evaluate, commit, propose):
     return tokens, blocks
 
 
-def qualify(args, library, loader, profile, token_step):
+def prefill(step, prompt, width):
+    for start in range(0, len(prompt) - 1, width):
+        end = min(start + width, len(prompt) - 1)
+        step(prompt[start] if width == 1 else prompt[start:end], False)
+
+
+def qualify(args, library, loader, profile, token_step, caches=()):
     from inkling2_small_cuda_draft import HIDDEN, proposer
     from inkling2_small_mtp import MTP_SHA256, PIN
 
@@ -72,6 +78,10 @@ def qualify(args, library, loader, profile, token_step):
     if isinstance(eos, int):
         eos = [eos]
     width = getattr(args, "target_width", 1)
+    compare = getattr(args, "compare_dense", False)
+    chunk = getattr(args, "prefill_width", 1)
+    modes = ("control", "prime", "verify", "dense", "verify-repeat", "repeat") if compare else (
+        "control", "verify", "repeat")
     runs = []
     with proposer(args.model, loader.shards, args.verify_mtp) as predict:
         for i in range(args.repeat):
@@ -79,11 +89,15 @@ def qualify(args, library, loader, profile, token_step):
                       else args.prompt_ids)
             capacity = len(prompt) + args.generate
             expected = None
-            for mode in ("control", "verify", "repeat"):
-                taps = (C.c_float * (capacity * 8 * HIDDEN))() if mode == "verify" else None
+            proposals = None
+            for mode in modes:
+                trial = mode not in ("control", "repeat")
+                taps = (C.c_float * (capacity * 8 * HIDDEN))() if trial else None
+                dense = mode == "dense" or (trial and not compare and chunk > 1)
                 digest = hashlib.sha256()
                 with (loader.lane(library, capacity, profile, args.layer_cut) as lane,
-                      token_step(args, library, loader, lane, taps=taps, inspect=digest.update) as step):
+                      token_step(args, library, loader, lane, taps=taps, inspect=digest.update,
+                                 dense_rows=dense) as step):
                     positions = 0
                     if taps is not None and width > 1:
                         step, evaluate, seal = step
@@ -101,18 +115,18 @@ def qualify(args, library, loader, profile, token_step):
 
                     def propose(anchor):
                         _, _, ids = predict(positions, taps, anchor)
-                        if positions == len(prompt) and i < 2:
+                        if positions == len(prompt) and i < 2 and mode == "verify":
                             # Retain exactly one full prompt per case for independent replay.
                             (args.output / f"prompt-{i}.f32").write_bytes(
                                 memoryview(taps).cast("B")[:positions * 8 * HIDDEN * 4])
                         return ids
 
                     start = monotonic()
-                    for token in prompt[:-1]:
-                        step(token, False)
-                        positions += 1
+                    prefill(step, prompt, chunk if trial else 1)
+                    positions = len(prompt) - 1
                     anchor = advance(prompt[-1])
                     ready = monotonic()
+                    before = [c.report()["expert_upload_bytes"] for c in caches]
                     if taps is not None and width > 1:
                         seal(positions, positions, 0)
                         tokens, blocks = grouped(anchor, args.generate, eos, width,
@@ -130,10 +144,17 @@ def qualify(args, library, loader, profile, token_step):
                     if expected is not None and observed != expected:
                         raise RuntimeError(f"Target drift in {mode} run {i}")
                     expected = observed
+                    if trial:
+                        draft = [b["proposals"] for b in blocks]
+                        if proposals is not None and proposals != draft:
+                            raise RuntimeError(f"Draft drift in {mode} run {i}")
+                        proposals = draft
+                    uploads = [c.report()["expert_upload_bytes"] - n for c, n in zip(caches, before)]
                     runs.append(dict(case=i, mode=mode, prompt=prompt, tokens=tokens, blocks=blocks,
+                                     dense_rows=dense, decode_upload_bytes=uploads,
                                      logits_sha256=observed[1], prefill=ready-start, decode=elapsed))
                     print(i, mode, len(tokens), sum(b["accepted"] for b in blocks),
                           len(blocks), round(elapsed, 3), flush=True)
     (args.output / "verification.json").write_text(json.dumps(
-        dict(target_width=width, target=PIN["revision"], mtp=MTP_SHA256,
+        dict(target_width=width, prefill_width=chunk, target=PIN["revision"], mtp=MTP_SHA256,
              refill_group=args.refill_group, runs=runs), indent=2) + "\n")

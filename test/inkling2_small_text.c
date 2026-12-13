@@ -40,6 +40,7 @@ typedef struct {
     size_t capacity, position, committed;
     bool failed, device_attention;
     float *taps;
+    float *attention_rows;
 } ifn_small_text_lane;
 
 typedef struct {
@@ -53,6 +54,8 @@ typedef ifn_status (*ifn_small_project_expert_fn)(void *, const ifn_cpu_expert_v
 
 typedef ifn_status (*ifn_small_attention_fn)(void *, const uint8_t *const *, const float *const *,
                                              size_t, size_t, float *);
+typedef ifn_status (*ifn_small_attention_rows_fn)(void *, const uint8_t *const *, const float *const *,
+                                                  size_t, size_t, float *, size_t);
 typedef ifn_status (*ifn_small_conv_fn)(void *, const uint8_t *, const float *, size_t, size_t,
                                         size_t, float *);
 
@@ -75,6 +78,7 @@ typedef struct {
     ifn_small_handoff_fn handoff;
     ifn_small_resident_group_fn resident_group;
     ifn_small_device_route_fn device_route;
+    ifn_small_attention_rows_fn attention_rows;
 } ifn_small_projection_ops;
 
 typedef ifn_status (*ifn_small_observe_fn)(void *, const float *, const float *, const size_t *,
@@ -107,6 +111,7 @@ __attribute__((visibility("default"))) void ifn_small_text_destroy(ifn_small_tex
         free(lane->stages[i].kv);
         free(lane->stages[i].history);
     }
+    free(lane->attention_rows);
     free(lane);
 }
 
@@ -143,13 +148,38 @@ static ifn_status ifn_small_depth(const uint8_t *query, const float *const *stat
                                   1.0f / sqrtf(IFN_SMALL_WIDTH), normalized, scores, decoded, out);
 }
 
+static ifn_status ifn_small_attention_inputs(const uint8_t *const *w, size_t index,
+                                              const ifn_small_frame *frame, float *out,
+                                              size_t stride) {
+    const size_t blocks = (index + IFN_SMALL_BLOCK - 1) / IFN_SMALL_BLOCK;
+    const float *depth[IFN_SMALL_BLOCKS + 1];
+    for (size_t i = 0; i < blocks; ++i)
+        depth[i] = frame->blocks[i];
+    depth[blocks] = frame->hidden;
+    for (size_t i = 0; i < (w[12] ? 3u : 1u); ++i) {
+        float *input = out + i * stride;
+        ifn_status status = IFN_OK;
+        if (w[14])
+            status = ifn_small_depth(w[14] + 4 * i * IFN_SMALL_WIDTH, depth, blocks + 1, input);
+        else
+            memcpy(input, frame->hidden, sizeof frame->hidden);
+        if (!status)
+            status = ifn_cpu_rmsnorm(input, w[15 + i], IFN_SMALL_WIDTH, input);
+        if (status)
+            return status;
+    }
+    return IFN_OK;
+}
+
 static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_history *history,
                                           size_t index, size_t position,
                                           const uint8_t *const w[IFN_SMALL_LAYER_WEIGHTS],
-                                          float *hidden, float blocks[][IFN_SMALL_WIDTH],
+                                          ifn_small_frame *frame, const float *prepared,
                                           ifn_small_load_expert_fn load_expert,
                                           const ifn_small_projection_ops *ops,
                                           ifn_small_observe_fn observe, void *ctx) {
+    float *hidden = frame->hidden;
+    float (*blocks)[IFN_SMALL_WIDTH] = frame->blocks;
     const ifn_cpu_layer layer = {
         .q = w[0],
         .k = w[1],
@@ -178,30 +208,24 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
     for (size_t i = 0; i < block_count; ++i)
         depth[i] = blocks[i];
     depth[block_count] = hidden;
-    float attention[3][IFN_SMALL_WIDTH], projected[IFN_SMALL_WIDTH], residual[IFN_SMALL_WIDTH];
+    float attention[3 * IFN_SMALL_WIDTH], projected[IFN_SMALL_WIDTH], residual[IFN_SMALL_WIDTH];
     float scores[IFN_SMALL_MAX_CONTEXT];
-    const size_t projections = layer.key_dynamic ? 3 : 1;
-    for (size_t i = 0; i < projections; ++i) {
-        ifn_status status = IFN_OK;
-        if (layer.attn_query)
-            status = ifn_small_depth(layer.attn_query + 4 * i * IFN_SMALL_WIDTH, depth,
-                                     block_count + 1, attention[i]);
-        else
-            memcpy(attention[i], hidden, sizeof attention[i]);
-        if (!status)
-            status = ifn_cpu_rmsnorm(attention[i], layer.norm[i], IFN_SMALL_WIDTH, attention[i]);
+    if (!prepared) {
+        ifn_status status = ifn_small_attention_inputs(w, index, frame, attention, IFN_SMALL_WIDTH);
         if (status)
             return status;
-        inputs[i] = attention[i];
+        for (size_t i = 0; i < 3; ++i)
+            inputs[i] = attention + (layer.key_dynamic ? i * IFN_SMALL_WIDTH : 0);
     }
-    if (projections == 1)
-        inputs[1] = inputs[2] = inputs[0];
     ifn_status status;
     if (lane->device_attention) {
-        status = ops->attention(ctx, w, inputs, index, position, projected);
-        if (!status)
-            status =
-                ops->convolution(ctx, layer.attn_taps, projected, index, position, 0, residual);
+        if (!prepared) {
+            status = ops->attention(ctx, w, inputs, index, position, projected);
+            if (status)
+                return status;
+            prepared = projected;
+        }
+        status = ops->convolution(ctx, layer.attn_taps, prepared, index, position, 0, residual);
     } else {
         status =
             ops && ops->linear
@@ -225,7 +249,7 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
             residual[i] += hidden[i];
     }
     depth[block_count] = residual;
-    float *mlp = attention[0];
+    float *mlp = attention;
     status = ifn_small_depth(layer.mlp_query, depth, block_count + 1, mlp);
     if (!status)
         status = ifn_cpu_rmsnorm(mlp, layer.mlp_norm, IFN_SMALL_WIDTH, mlp);
@@ -275,7 +299,7 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
     for (size_t slot = 0; !grouped && slot < IFN_SMALL_TOP; ++slot) {
         const size_t expert = expert_ids[slot];
         const float weight = route_weights[slot];
-        float *result = attention[1];
+        float *result = attention + IFN_SMALL_WIDTH;
         if (ops && ops->routed) {
             status = ops->routed(ctx, index, expert, mlp, result);
         } else {
@@ -328,6 +352,26 @@ static ifn_status ifn_small_stage_forward(ifn_small_text_lane *lane, ifn_small_s
         ifn_status status = load_layer(ctx, index, weights);
         if (status)
             return status;
+        float *prepared = NULL;
+        if (count > 1 && ops && ops->attention_rows) {
+            const size_t stride = count * IFN_SMALL_WIDTH;
+            float *base = lane->attention_rows;
+            const float *inputs[3] = {base, base, base};
+            if (weights[12]) {
+                inputs[1] += stride;
+                inputs[2] += 2 * stride;
+            }
+            for (size_t row = 0; row < count; ++row) {
+                status = ifn_small_attention_inputs(weights, index, frames + row,
+                                                    base + row * IFN_SMALL_WIDTH, stride);
+                if (status)
+                    return status;
+            }
+            prepared = base + 3 * stride;
+            status = ops->attention_rows(ctx, weights, inputs, index, lane->position, prepared, count);
+            if (status)
+                return status;
+        }
         for (size_t row = 0; row < count; ++row) {
             ifn_small_frame *frame = frames + row;
             const size_t position = lane->position + row;
@@ -337,7 +381,8 @@ static ifn_status ifn_small_stage_forward(ifn_small_text_lane *lane, ifn_small_s
                        frame->hidden, sizeof frame->hidden);
             status = ifn_small_layer_forward(
                 lane, stage->history ? &stage->history[index - stage->first] : NULL, index,
-                position, weights, frame->hidden, frame->blocks, load_expert, ops, observe, ctx);
+                position, weights, frame, prepared ? prepared + row * IFN_SMALL_WIDTH : NULL,
+                load_expert, ops, observe, ctx);
             if (status)
                 return status;
         }
@@ -358,6 +403,11 @@ static ifn_status ifn_small_text_forward(ifn_small_text_lane *lane, const ifn_sm
         return IFN_INVALID_ARGUMENT;
     if (count > lane->capacity - lane->position)
         return IFN_LIMIT;
+    if (count > 1 && ops && ops->attention_rows && !lane->attention_rows) {
+        lane->attention_rows = malloc(4 * IFN_SMALL_TEMPORAL_ROWS * IFN_SMALL_WIDTH * sizeof(float));
+        if (!lane->attention_rows)
+            return IFN_LIMIT;
+    }
     lane->failed = true;
     ifn_status status;
     for (size_t row = 0; row < count; ++row) {
@@ -441,6 +491,24 @@ ifn_small_text_step(ifn_small_text_lane *lane, const ifn_small_text_weights *tex
                                   final, logits, 1, &first, &second, NULL);
 }
 
+/* Prompt rows are always committed. Keep the final prompt token on the regular step. */
+__attribute__((visibility("default"))) ifn_status
+ifn_small_text_prefill(ifn_small_text_lane *lane, const ifn_small_text_weights *text,
+                       ifn_small_load_layer_fn load_layer, ifn_small_load_expert_fn load_expert,
+                       const ifn_small_projection_ops *ops, size_t count,
+                       ifn_small_frame *scratch, size_t bytes, float *final) {
+    if (!lane || !lane->device_attention || !final || !count || count > IFN_SMALL_TEMPORAL_ROWS ||
+        !scratch || bytes < 2 * count * sizeof(*scratch) || lane->position + count > 1024 ||
+        lane->committed != lane->position)
+        return IFN_INVALID_ARGUMENT;
+    ifn_status status = ifn_small_text_forward(lane, text, load_layer, load_expert, ops, NULL,
+                                               NULL, NULL, final, NULL, count, scratch,
+                                               scratch + count, NULL);
+    if (!status)
+        lane->committed = lane->position;
+    return status;
+}
+
 /* One outstanding temporal block. Caller owns 2 * count frames of scratch. */
 __attribute__((visibility("default"))) ifn_status
 ifn_small_text_verify(ifn_small_text_lane *lane, const ifn_small_text_weights *text,
@@ -448,7 +516,7 @@ ifn_small_text_verify(ifn_small_text_lane *lane, const ifn_small_text_weights *t
                       const ifn_small_projection_ops *ops, ifn_small_heads_fn heads, size_t count,
                       ifn_small_frame *scratch, size_t bytes, float *final, float *logits) {
     if (!lane || !lane->taps || !lane->device_attention || !heads || !logits || !final ||
-        !count || count > 4 || !scratch || bytes < 2 * count * sizeof(*scratch) ||
+        !count || count > IFN_SMALL_TEMPORAL_ROWS || !scratch || bytes < 2 * count * sizeof(*scratch) ||
         lane->committed != lane->position || lane->capacity > 128)
         return IFN_INVALID_ARGUMENT;
     return ifn_small_text_forward(lane, text, load_layer, load_expert, ops, NULL, NULL, NULL,

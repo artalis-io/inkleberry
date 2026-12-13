@@ -1961,3 +1961,90 @@ After capture the host launcher dropped a redundant width check after
 the same argument had already been validated. The rebuilt CUDA library
 had identical device instruction lines under cuobjdump. Only the
 original build ran the full GPU sweep.
+
+## Sharing dense projections across prompt and verification rows
+
+Rebuild the Small CUDA and text fixtures together. The Small driver
+now packs normalized inputs by projection and then by time. It reuses
+the BF16 kernel for Q, K, V, dynamic taps, relative position, gate,
+sink and output projections. Each attention query uses its own causal
+position. Convolution updates and expert evaluation stay ordered.
+For a windowed layer, a chunk writing beyond the window could evict
+keys needed by the first query. Reject it before advancing any cursor.
+The four-row scratch belongs to one lane. No Mini kernel or public
+provider interface changes.
+
+For plain greedy generation, add `--prefill-width 4` to process up to
+four prompt positions together, leaving the last one on the ordinary
+prediction path. The default is one. Chunked prompt ingestion is
+limited to 1,024 prompt tokens and single-sequence runs. The MTP
+fixture retains its stricter 128-position limit.
+
+To reproduce the projection comparison, use the previous two-GPU
+command with a fresh output directory and these options.
+
+```sh
+--generate 48 --repeat 14 --verify-mtp "$WORK/draft.so" \
+  --target-width 2 --prefill-width 4 --compare-dense
+```
+
+Each trial runs six fresh lanes against the same loaded weights.
+
+1. Greedy with scalar prompt ingestion after the prompt switch.
+2. MTP with per-row projections to prime the expert working set.
+3. MTP with per-row projections.
+4. MTP with shared projections.
+5. Repeat the per-row MTP control.
+6. Repeat greedy with scalar prompt ingestion.
+
+Steps 3–5 keep the same layer order, prompt chunks, temporal target
+width, output head, and proposal generator. Record per-device expert
+upload bytes during decode and require all draft IDs to agree, even
+those discarded after a correction. Compare committed token IDs and
+post-softcap logit digests with both greedy controls. Without
+`--compare-dense`, a prefill width above one selects shared projections
+for both prompt chunks and any grouped targets.
+
+### Measured on core-1, 2026-12-13
+
+Same hardware and configuration as the temporal sweep above. All 84
+runs matched the previous committed outputs and FP32 score digests.
+Every MTP arm agreed on all seven proposals per block. The separate
+device test compared scalar attention with consecutive chunks of two,
+four and three mixed-sign inputs. Invalid lengths, positions and
+capacity overruns were rejected.
+
+Discard one trial per prompt. For the six remaining trials per prompt,
+the three MTP measurement arms and the last greedy control recorded zero
+expert uploads during decode. The priming MTP pass uploaded 2,571 MiB
+on code and 3,844 MiB on prose during decode. Exclude that pass from
+the comparison. The table shows median rates and the grouped range.
+
+| Workload | Per-row before | Shared dense [min–max] | Per-row after | Warm greedy |
+| --- | ---: | ---: | ---: | ---: |
+| Code decode tok/s | 21.11 | 23.54 [22.27–23.56] | 21.06 | 29.52 |
+| Prose decode tok/s | 20.32 | 22.65 [21.71–22.68] | 20.30 | 29.55 |
+| Code prompt tok/s | 22.37 | 25.91 [25.69–25.99] | 22.35 | 22.33 |
+| Prose prompt tok/s | 22.95 | 26.57 [26.55–26.62] | 22.93 | 22.95 |
+
+Prompt throughput divides 25 or 27 actual prompt tokens by time to
+first token with fresh sequence state and warm weights. Shared dense
+TTFT was 965 ms on code and 1,016 ms on prose. Decode counts 47
+subsequent committed tokens. Paired bootstrap 95% intervals for the
+ratio of medians (10,000 resamples) against the preceding and following
+MTP controls were 1.079–1.122 and 1.083–1.140 on code, 1.091–1.119
+and 1.093–1.117 on prose. All four corresponding prompt interval
+lower bounds exceeded 1.15.
+
+The target portion of the grouped verifier took 1.46 / 1.52 seconds
+for code / prose, compared with about 1.55 seconds of native target
+work in warm greedy. Drafting still took 0.49 / 0.51 seconds, so greedy
+remains faster overall. The two-row verifier consumes only the first
+proposal. A follow-up can limit the recurrent correction and vocabulary
+projection to the requested proposal count while retaining all eight
+mutually attending draft rows. Keep full capture as the reference.
+
+The local reference archive contains the measurements, hashes, run
+script and analysis in `mtp-dense.IVIp7C`. This comparison covers short
+single-sequence prompts with a warm expert cache. It does not measure
+concurrent throughput, long prompts or a cold expert working set.

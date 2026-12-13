@@ -5,6 +5,7 @@
 #include <stddef.h>
 
 enum {
+    IFN_SMALL_TEMPORAL_ROWS = 4,
     IFN_SMALL_WIDTH = 4608,
     IFN_SMALL_MAX_DEVICE_CONTEXT = 4096,
     IFN_SMALL_LAYERS = 48,

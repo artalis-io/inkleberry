@@ -44,6 +44,7 @@ ProjectLinear = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p, C.c_size_t, C.c_voi
 
 DeviceAttention = C.CFUNCTYPE(C.c_int, C.c_void_p, C.POINTER(C.c_void_p), C.POINTER(C.c_void_p),
                              C.c_size_t, C.c_size_t, C.c_void_p)
+DeviceRows = C.CFUNCTYPE(C.c_int, *DeviceAttention._argtypes_, C.c_size_t)
 DeviceConv = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p, C.c_void_p, C.c_size_t, C.c_size_t,
                         C.c_size_t, C.c_void_p)
 
@@ -61,7 +62,8 @@ class ProjectionOps(C.Structure):
     _fields_ = [("expert", ProjectExpert), ("linear", ProjectLinear),
                 ("attention", DeviceAttention), ("convolution", DeviceConv),
                 ("routed", RoutedExpert), ("head", DeviceHead), ("handoff", DeviceHandoff),
-                ("resident_group", ResidentGroup), ("device_route", DeviceRoute)]
+                ("resident_group", ResidentGroup), ("device_route", DeviceRoute),
+                ("attention_rows", DeviceRows)]
 
 
 Observe = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p, C.c_void_p,
@@ -378,6 +380,11 @@ class CudaAttention:
     def attention(self, weights, inputs, layer, position, output):
         self.check(self.lib.ifn_small_cuda_attention_step(
             self.sequence, weights, inputs, layer, position, output))
+
+    def attention_rows(self, weights, inputs, layer, position, output, count):
+        rows = self.lib.ifn_small_cuda_attention_rows
+        rows.argtypes = self.lib.ifn_small_cuda_attention_step.argtypes + [C.c_int]
+        self.check(rows(self.sequence, weights, inputs, layer, position, output, count))
 
     def convolution(self, taps, source, layer, position, branch, output):
         self.check(self.lib.ifn_small_cuda_conv_step(
@@ -715,7 +722,9 @@ def record_routes(cases, library, loader, profile, cut):
 
 
 @contextmanager
-def token_step(args, library, loader, lane, *, taps=None, inspect=None):
+def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_rows=None):
+    if dense_rows is None:
+        dense_rows = args.prefill_width > 1
     if taps is not None:
         attach = library.ifn_small_text_attach_taps
         attach.argtypes = [C.c_void_p, C.c_void_p, C.c_size_t]
@@ -733,7 +742,33 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None):
         query, _ = shards.read(text, "attn_res.output_query", "F32", (HIDDEN,))
         final_norm, _ = shards.read(text, "norm.weight", "BF16", (HIDDEN,))
 
+        capacity = max(args.target_width, args.prefill_width)
+        if capacity > 1:
+            scratch = (C.c_float * (2 * capacity * 9 * HIDDEN))()
+            finals = (C.c_float * (capacity * HIDDEN))()
+            # Copy the callback table per lane. Its loader retains every callback.
+            ops = ProjectionOps.from_buffer_copy(loader.projection_ops)
+            if not dense_rows:
+                ops.attention_rows = DeviceRows()
+
+        def rows(inputs):
+            weights = (TextWeights * len(inputs))()
+            for i, token in enumerate(inputs):
+                embed, _ = shards.read(text, "embed.weight", "BF16", (PADDED_VOCAB, HIDDEN), token)
+                weights[i] = TextWeights(embed, norm, query, final_norm, head)
+            return weights
+
         def step(token, predict):
+            if isinstance(token, list):
+                if predict or not 1 <= len(token) <= args.prefill_width or capacity == 1:
+                    raise ValueError("Invalid prefill chunk")
+                prefill = library.ifn_small_text_prefill
+                prefill.argtypes = library.ifn_small_text_step.argtypes[:5] + [
+                    C.c_size_t, C.c_void_p, C.c_size_t, C.c_void_p]
+                if loader.step(prefill, lane, rows(token), loader.load_layer, loader.load_expert,
+                               ops, len(token), scratch, C.sizeof(scratch), finals):
+                    raise loader.error or RuntimeError("Small prefill failed")
+                return None
             embed, _ = shards.read(text, "embed.weight", "BF16", (PADDED_VOCAB, HIDDEN), token)
             weights = TextWeights(embed, norm, query, final_norm, head)
             status = loader.step(library.ifn_small_text_step, lane, C.byref(weights), loader.load_layer,
@@ -757,8 +792,6 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None):
             return
 
         width = args.target_width
-        scratch = (C.c_float * (2 * width * 9 * HIDDEN))()
-        finals = (C.c_float * (width * HIDDEN))()
         scores = ((C.c_float * VOCAB) * width)()
         device = loader.head_device
         heads = device.lib.ifn_small_cuda_head_rows
@@ -778,12 +811,8 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None):
         def evaluate(inputs):
             if not 1 <= len(inputs) <= width:
                 raise ValueError("Invalid target width")
-            weights = (TextWeights * len(inputs))()
-            for i, token in enumerate(inputs):
-                embed, _ = shards.read(text, "embed.weight", "BF16", (PADDED_VOCAB, HIDDEN), token)
-                weights[i] = TextWeights(embed, norm, query, final_norm, head)
-            if loader.step(run, lane, weights, loader.load_layer, loader.load_expert,
-                           loader.projection_ops, project, len(inputs), scratch, C.sizeof(scratch),
+            if loader.step(run, lane, rows(inputs), loader.load_layer, loader.load_expert,
+                           ops, project, len(inputs), scratch, C.sizeof(scratch),
                            finals, scores):
                 raise loader.error or RuntimeError("Grouped target failed")
             ids = [library.ifn_small_text_greedy(scores[i]) for i in range(len(inputs))]
@@ -806,6 +835,8 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None):
 
 
 def generate(args, library, loader, profile, caches):
+    from inkling2_small_verify import prefill
+
     results = []
     eos = json.loads((args.model / "config.json").read_text()).get("eos_token_id", [])
     if isinstance(eos, int):
@@ -817,10 +848,9 @@ def generate(args, library, loader, profile, caches):
         with (loader.lane(library, len(prompt) + args.generate, profile, args.layer_cut) as lane,
               token_step(args, library, loader, lane) as step):
             start = time.monotonic()
-            for token in prompt[:-1]:
-                step(token, False)
+            prefill(step, prompt, args.prefill_width)
             tokens = [step(prompt[-1], True)]
-            prefill = time.monotonic() - start
+            ttft = time.monotonic() - start
             latencies = []
             for _ in range(1, args.generate):
                 if tokens[-1] in eos:
@@ -834,12 +864,12 @@ def generate(args, library, loader, profile, caches):
                        "route_misses", "refilled_groups")})
                 for now, previous in zip((cache.report() for cache in caches), before)
             ]
-            results.append(dict(tokens=tokens, prefill_seconds=prefill, decode_seconds=latencies,
+            results.append(dict(tokens=tokens, prefill_seconds=ttft, decode_seconds=latencies,
                                 expert_tiers=tiers))
             print(f"Generation {run + 1}: {len(tokens)} output tokens, {sum(latencies):.3f}s decode", flush=True)
     (args.output / "generation.json").write_text(json.dumps(
         dict(PROVENANCE, prompt_ids=args.prompt_ids, alternate_prompt_ids=args.alternate_prompt_ids,
-             layer_cut=args.layer_cut,
+             layer_cut=args.layer_cut, prefill_width=args.prefill_width,
              resident_dense=args.resident_dense, resident_router=args.resident_router, device_route=args.device_route,
              device_head=args.device_head, refill_group=args.refill_group, runs=results),
         indent=2) + "\n")
@@ -910,6 +940,9 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
     def device_attention(weights, inputs, layer, position, output):
         attention[owner(layer)].attention(weights, inputs, layer, position, output)
 
+    def device_rows(weights, inputs, layer, position, output, count):
+        attention[owner(layer)].attention_rows(weights, inputs, layer, position, output, count)
+
     def device_convolution(taps, source, layer, position, branch, output):
         attention[owner(layer)].convolution(taps, source, layer, position, branch, output)
 
@@ -933,6 +966,7 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
         DeviceHandoff(loader.checked(handoff.copy)) if handoff else DeviceHandoff(),
         ResidentGroup(loader.checked(resident_group)) if args.resident_group else ResidentGroup(),
         DeviceRoute(loader.checked(device_route)) if args.device_route else DeviceRoute(),
+        DeviceRows(loader.checked(device_rows)) if attention else DeviceRows(),
     ) if cuda or attention else None)
     return loader
 
@@ -955,7 +989,7 @@ def capture(args, identity, shards, library, profile, cases, ram, cuda, attentio
         try:
             if args.verify_mtp:
                 from inkling2_small_verify import qualify
-                qualify(args, library, loader, profile, token_step)
+                qualify(args, library, loader, profile, token_step, caches)
             else:
                 generate(args, library, loader, profile, caches)
         finally:
@@ -1052,6 +1086,10 @@ if __name__ == "__main__":
     parser.add_argument("--prompt-ids", type=int, nargs="+")
     parser.add_argument("--alternate-prompt-ids", type=int, nargs="+")
     parser.add_argument("--verify-mtp", type=Path, help="CUDA draft library for verification")
+    parser.add_argument("--prefill-width", type=int, choices=range(1, 5), default=1,
+                        help="CUDA prompt chunk size before the last prompt token")
+    parser.add_argument("--compare-dense", action="store_true",
+                        help="Bracket shared temporal projections with per-row MTP controls")
     parser.add_argument("--target-width", type=int, choices=range(1, 5), default=1,
                         help="Temporal verification rows including the anchor (1 = serial oracle)")
     parser.add_argument("--pipeline", choices=("serial", "overlap", "mixed"))
@@ -1092,6 +1130,11 @@ if __name__ == "__main__":
         if args.trace_cases or any(not prompt or len(prompt) + args.generate > context_limit
                                    or any(not 0 <= t < VOCAB for t in prompt) for prompt in prompts):
             parser.error(f"Generation requires valid prompt IDs and at most {context_limit} positions")
+    if args.prefill_width > 1 and (not args.generate or not args.cuda_attention or args.pipeline
+                                  or max(map(len, prompts)) > 1024):
+        parser.error("Chunked prompts require CUDA generation up to 1024 prompt positions")
+    if args.compare_dense and args.target_width == 1:
+        parser.error("--compare-dense requires grouped targets")
     if args.target_width > 1 and not (args.verify_mtp and args.device_head):
         parser.error("Grouped targets require --verify-mtp and --device-head")
     if args.verify_mtp and (args.pipeline or not args.cuda_attention or args.cuda_gpu != 0
