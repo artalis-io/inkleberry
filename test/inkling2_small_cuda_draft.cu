@@ -22,11 +22,14 @@ struct ifn_draft_model {
     ifn_weight embed_norm, head;
 };
 
+constexpr int ifn_context = 128;
 struct ifn_draft_scratch {
-    float taps[8 * ifn_rows * ifn_h], alpha[6 * 8];
-    float mixed[6][ifn_rows * ifn_h], context[ifn_rows * ifn_h];
+    float taps[8 * ifn_context * ifn_h], alpha[6 * 8];
+    float mixed[6][ifn_context * ifn_h], context[ifn_rows * ifn_h];
     float residual[ifn_rows * ifn_h], normalized[ifn_rows * ifn_h];
-    float q[ifn_rows * ifn_q], k[2 * ifn_rows * ifn_k], v[2 * ifn_rows * ifn_k];
+    float q[ifn_rows * ifn_q], k[(ifn_context + ifn_rows) * ifn_k], v[(ifn_context + ifn_rows) * ifn_k];
+    // The full rotated key matrix temporarily occupies up before the MLP.
+    static_assert((ifn_context + ifn_rows) * ifn_k <= ifn_rows * ifn_ff);
     float attended[ifn_rows * ifn_q], gate[ifn_rows * ifn_ff], up[ifn_rows * ifn_ff];
     float features[2 * (ifn_rank + ifn_h)], projection[3 * ifn_rank], latent[ifn_rank];
     float delta[ifn_h], logits[ifn_vocab];
@@ -60,7 +63,7 @@ __global__ void ifn_draft_attention(const float *q, const float *k, const float 
                                      int length, float *output) {
     const int lane = threadIdx.x, row = blockIdx.x;
     const int group = (row % 48) / 6;
-    float scores[2 * ifn_rows];
+    float scores[ifn_context + ifn_rows];
     float maximum = -INFINITY;
     for (int j = 0; j < length; ++j) {
         float dot = 0;
@@ -123,21 +126,25 @@ void ifn_draft_linear(ifn_weight matrix, const float *x, float *y, int batch, in
 }
 
 void ifn_draft_block(ifn_draft_scratch *s, const ifn_draft_layer &w, int layer, int positions) {
-    ifn_draft_norm(s->mixed[layer], w.context_norm, s->context, positions);
-    ifn_draft_linear(w.ctx_k, s->context, s->k, positions, ifn_k);
-    ifn_draft_linear(w.ctx_v, s->context, s->v, positions, ifn_k);
+    // Existing linear kernels accept at most eight rows per launch.
+    for (int first = 0; first < positions; first += ifn_rows) {
+        const int count = min(ifn_rows, positions - first);
+        ifn_draft_norm(s->mixed[layer] + first * ifn_h, w.context_norm, s->context, count);
+        ifn_draft_linear(w.ctx_k, s->context, s->k + first * ifn_k, count, ifn_k);
+        ifn_draft_linear(w.ctx_v, s->context, s->v + first * ifn_k, count, ifn_k);
+    }
     ifn_draft_norm(s->residual, w.input_norm, s->normalized, ifn_rows);
     ifn_draft_linear(w.q, s->normalized, s->q, ifn_rows, ifn_q);
     ifn_draft_linear(w.k, s->normalized, s->k + positions * ifn_k, ifn_rows, ifn_k);
     ifn_draft_linear(w.v, s->normalized, s->v + positions * ifn_k, ifn_rows, ifn_k);
     // RMSNorm uses distinct input and output buffers.
     ifn_draft_norm(s->q, w.q_norm, s->attended, ifn_rows * 48, 128);
-    ifn_draft_norm(s->k, w.ctx_k_norm, s->gate, positions * 8, 128);
-    ifn_draft_norm(s->k + positions * ifn_k, w.k_norm, s->gate + positions * ifn_k,
+    ifn_draft_norm(s->k, w.ctx_k_norm, s->up, positions * 8, 128);
+    ifn_draft_norm(s->k + positions * ifn_k, w.k_norm, s->up + positions * ifn_k,
                    ifn_rows * 8, 128);
     ifn_draft_rotate<<<dim3(48, ifn_rows), 64>>>(s->attended, positions);
-    ifn_draft_rotate<<<dim3(8, positions + ifn_rows), 64>>>(s->gate, 0);
-    ifn_draft_attention<<<ifn_rows * 48, 32>>>(s->attended, s->gate, s->v, positions + ifn_rows, s->q);
+    ifn_draft_rotate<<<dim3(8, positions + ifn_rows), 64>>>(s->up, 0);
+    ifn_draft_attention<<<ifn_rows * 48, 32>>>(s->attended, s->up, s->v, positions + ifn_rows, s->q);
     ifn_draft_linear(w.o, s->q, s->residual, ifn_rows, ifn_h, ifn_q, true);
     ifn_draft_norm(s->residual, w.post_norm, s->normalized, ifn_rows);
     ifn_draft_linear(w.gate, s->normalized, s->gate, ifn_rows, ifn_ff);
@@ -154,8 +161,16 @@ ifn_small_draft_capture(const ifn_draft_model *model, int positions, const float
                          const float *alpha, const float *embedding, int anchor, float *layers,
                          float *logits, int *tokens) {
     if (!model || !taps || !alpha || !embedding || !layers || !logits || !tokens ||
-        positions < 1 || positions > ifn_rows || anchor < 0 || anchor >= ifn_vocab)
+        positions < 1 || positions > ifn_context || anchor < 0 || anchor >= ifn_vocab)
         return cudaErrorInvalidValue;
+    // A preceding target step can leave another GPU current.
+    cudaPointerAttributes attributes{};
+    cudaError_t selected = cudaPointerGetAttributes(&attributes, model->head);
+    if (selected != cudaSuccess || attributes.type != cudaMemoryTypeDevice)
+        return cudaErrorInvalidValue;
+    selected = cudaSetDevice(attributes.device);
+    if (selected != cudaSuccess)
+        return selected;
     ifn_draft_scratch *s = nullptr;
     cudaError_t result = cudaMalloc(&s, sizeof(*s));
     if (result != cudaSuccess)

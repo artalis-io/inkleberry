@@ -676,7 +676,12 @@ def record_routes(cases, library, loader, profile, cut):
 
 
 @contextmanager
-def token_step(args, library, loader, lane):
+def token_step(args, library, loader, lane, *, taps=None, inspect=None):
+    if taps is not None:
+        attach = library.ifn_small_text_attach_taps
+        attach.argtypes = [C.c_void_p, C.c_void_p, C.c_size_t]
+        if attach(lane, taps, len(taps)):
+            raise RuntimeError("Cannot attach target history")
     library.ifn_small_text_greedy.argtypes = [C.POINTER(C.c_float)]
     library.ifn_small_text_greedy.restype = C.c_int
     logits = (C.c_float * VOCAB)()
@@ -694,13 +699,15 @@ def token_step(args, library, loader, lane):
             weights = TextWeights(embed, norm, query, final_norm, head)
             status = loader.step(library.ifn_small_text_step, lane, C.byref(weights), loader.load_layer,
                                  loader.load_expert, loader.projection_ops, Observe(), None,
-                                 None, final if predict else None, logits if predict else None)
+                                 None, final if predict or taps is not None else None, logits if predict else None)
             if status:
                 if loader.error:
                     raise loader.error
                 raise RuntimeError(f"Native Small generation failed: {status}")
             if not predict:
                 return None
+            if inspect is not None:
+                inspect(logits)
             token_id = library.ifn_small_text_greedy(logits)
             if not 0 <= token_id < VOCAB:
                 raise RuntimeError("Invalid Small logits")
@@ -855,7 +862,11 @@ def capture(args, identity, shards, library, profile, cases, ram, cuda, attentio
 
     if args.generate:
         try:
-            generate(args, library, loader, profile, caches)
+            if args.verify_mtp:
+                from inkling2_small_verify import qualify
+                qualify(args, library, loader, profile, token_step)
+            else:
+                generate(args, library, loader, profile, caches)
         finally:
             loader.layer_files.close()
         if checkpoint_identity(args.model) != identity:
@@ -948,6 +959,7 @@ if __name__ == "__main__":
     parser.add_argument("--generate", type=int, default=0)
     parser.add_argument("--prompt-ids", type=int, nargs="+")
     parser.add_argument("--alternate-prompt-ids", type=int, nargs="+")
+    parser.add_argument("--verify-mtp", type=Path, help="CUDA draft library for serial verification")
     parser.add_argument("--pipeline", choices=("serial", "overlap"))
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--layer-cut", type=int, choices=range(6, 49, 6), default=48)
@@ -984,6 +996,10 @@ if __name__ == "__main__":
         if args.trace_cases or any(not prompt or len(prompt) + args.generate > context_limit
                                    or any(not 0 <= t < VOCAB for t in prompt) for prompt in prompts):
             parser.error(f"Generation requires valid prompt IDs and at most {context_limit} positions")
+    if args.verify_mtp and (args.pipeline or not args.cuda_attention or args.cuda_gpu != 0
+                            or args.generate < 2 or not args.prompt_ids
+                            or max(map(len, prompts)) + args.generate > 128):
+        parser.error("MTP verification requires CUDA GPU 0, 2+ outputs and at most 128 positions")
     if args.pipeline and not (args.second_gpu is not None and args.alternate_prompt_ids
                               and args.generate >= 2 and args.resident_dense and args.device_head
                               and args.expert_ram_mib is not None):

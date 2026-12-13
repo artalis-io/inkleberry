@@ -3,7 +3,7 @@
 
 import argparse
 from array import array
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import ctypes as C
 import json
 import math
@@ -58,20 +58,10 @@ def compare(values, path):
     return dict(name=path.name, rms=rms, max_abs=max(errors), passed=rms <= .001 and max(errors) <= .02)
 
 
-def run(model, receipt, source, reference, library):
-    if sys.byteorder != "little":
-        raise ValueError("Little-endian checkpoint required")
-    identity = checkpoint_identity(model)
-    if json.loads(receipt.read_text()) != dict(sha256=PIN["sha256"], files=identity):
-        raise ValueError("Unverified target checkpoint")
-    validate_manifest(json.loads((source / "manifest.json").read_text()))
-    ref = json.loads((reference / "manifest.json").read_text())
-    phases = ["prefill", "decode-1", "decode-2"]
-    if (ref["mtp"] != MTP_SHA256 or ref["target"] != PIN["revision"] or
-            [r["phase"] for r in ref["results"]] != phases):
-        raise ValueError("Incompatible MTP reference")
+
+@contextmanager
+def proposer(model, shards, library):
     alpha = (C.c_float * 48)(*(a for _, row, _, _ in parameters(model) for a in row))
-    shards, rows, results = Shards(model), [], []
     with ExitStack() as stack:
         maps = Maps(stack)
         device = CudaProjections(library, 0, stack)
@@ -86,6 +76,34 @@ def run(model, receipt, source, reference, library):
             return result.value
 
         weights = load(model, shards, maps, upload)
+
+        def predict(positions, history, anchor):
+            pointer, _ = shards.read(maps, "embed.weight", "BF16", (PADDED_VOCAB, HIDDEN), anchor)
+            embed = (C.c_uint32 * HIDDEN)(*(x << 16 for x in (C.c_uint16 * HIDDEN).from_address(pointer)))
+            states = ((C.c_float * (8 * HIDDEN)) * 5)()
+            logits = ((C.c_float * VOCAB) * 7)()
+            ids = (C.c_int * 7)()
+            device.check(capture(weights, positions, history, alpha, embed, anchor,
+                                 states, logits, ids))
+            return states, logits, list(ids)
+
+        yield predict
+
+
+def run(model, receipt, source, reference, library):
+    if sys.byteorder != "little":
+        raise ValueError("Little-endian checkpoint required")
+    identity = checkpoint_identity(model)
+    if json.loads(receipt.read_text()) != dict(sha256=PIN["sha256"], files=identity):
+        raise ValueError("Unverified target checkpoint")
+    validate_manifest(json.loads((source / "manifest.json").read_text()))
+    ref = json.loads((reference / "manifest.json").read_text())
+    phases = ["prefill", "decode-1", "decode-2"]
+    if (ref["mtp"] != MTP_SHA256 or ref["target"] != PIN["revision"] or
+            [r["phase"] for r in ref["results"]] != phases):
+        raise ValueError("Incompatible MTP reference")
+    rows, results = [], []
+    with proposer(model, Shards(model), library) as predict:
         history = array("f")
         for i, record in enumerate(ref["results"]):
             phase = record["phase"]
@@ -97,13 +115,7 @@ def run(model, receipt, source, reference, library):
             anchor = max(range(VOCAB), key=target.__getitem__)
             if anchor != record["anchor"]:
                 raise ValueError("Different target token")
-            pointer, _ = shards.read(maps, "embed.weight", "BF16", (PADDED_VOCAB, HIDDEN), anchor)
-            embed = (C.c_uint32 * HIDDEN)(*(x << 16 for x in (C.c_uint16 * HIDDEN).from_address(pointer)))
-            states = ((C.c_float * (8 * HIDDEN)) * 5)()
-            logits = ((C.c_float * VOCAB) * 7)()
-            ids = (C.c_int * 7)()
-            device.check(capture(weights, i + 1, history.buffer_info()[0], alpha, embed, anchor,
-                                 states, logits, ids))
+            states, logits, ids = predict(i + 1, history.buffer_info()[0], anchor)
             for label, tensors in (("layer", states), ("draft", logits)):
                 for index, values in enumerate(tensors):
                     rows.append(compare(values, reference / f"{phase}.{label}-{index}.f32"))

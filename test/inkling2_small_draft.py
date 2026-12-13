@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent FP32 Small MTP block reference for the complete one-token fixture.
+"""Independent FP32 Small MTP reference for pinned captures and live prompt replay.
 
 PyTorch and safetensors are test-only. No model code is downloaded or imported.
 """
@@ -91,15 +91,16 @@ def propose(weights, cfg, taps, anchor, embed, embed_norm, head):
 
 
 @torch.inference_mode()
-def capture(model, receipt, source, output):
+def capture(model, receipt, source, output, replay=False):
     identity = checkpoint_identity(model)
     if json.loads(receipt.read_text()) != dict(sha256=PIN["sha256"], files=identity):
         raise ValueError("Target checkpoint identity mismatch")
-    manifest = json.loads((source / "manifest.json").read_text())
-    validate_manifest(manifest)
-    if (manifest.get("producer"), manifest.get("transformer_revision"), manifest.get("dtype")) != (
-            "huggingface-transformers", PIN["transformers"], "float32"):
-        raise ValueError("Expected the pinned Transformers capture")
+    if not replay:
+        manifest = json.loads((source / "manifest.json").read_text())
+        validate_manifest(manifest)
+        if (manifest.get("producer"), manifest.get("transformer_revision"), manifest.get("dtype")) != (
+                "huggingface-transformers", PIN["transformers"], "float32"):
+            raise ValueError("Expected the pinned Transformers capture")
     list(parameters(model))  # Verify the separate draft file before mapping its tensors.
     cfg = json.loads((model / "config.json").read_text())["mtp_config"]
     index = json.loads((model / "model.safetensors.index.json").read_text())["weight_map"]
@@ -113,6 +114,28 @@ def capture(model, receipt, source, output):
         weights = {k: f.get_tensor(k) for k in f.keys()}
     embed, embed_norm = target("embed"), target("embed_norm").float()
     head = target("unembed")[:VOCAB].float()
+    if replay:
+        report = json.loads((source / "verification.json").read_text())
+        if report["target"] != PIN["revision"] or report["mtp"] != MTP_SHA256:
+            raise ValueError("Unexpected verification checkpoint")
+        results = []
+        for run in report["runs"]:
+            if run["mode"] != "verify" or run["case"] >= 2 or not run["blocks"]:
+                continue
+            path = source / f"prompt-{run['case']}.f32"
+            length = len(run["prompt"])
+            data = torch.frombuffer(bytearray(path.read_bytes()), dtype=torch.float32)
+            taps = data.view(length, len(TAPS), HIDDEN)
+            proposals, _ = propose(weights, cfg, taps, run["tokens"][0], embed, embed_norm, head)
+            if proposals != run["blocks"][0]["proposals"]:
+                raise ValueError(f"Different proposals at length {length}")
+            results.append(dict(length=length, proposals=proposals))
+        if not results or checkpoint_identity(model) != identity:
+            raise ValueError("Missing replay or changed checkpoint")
+        output.mkdir()
+        (output / "replay.json").write_text(json.dumps(results, indent=2) + "\n")
+        print(json.dumps(results))
+        return
     output.mkdir()
     history, results = [], []
     # The two-token prefill fixture only captured its last row.
@@ -136,5 +159,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("model", "receipt", "source", "output"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--replay", action="store_true", help="Replay live prompt captures")
     torch.set_num_threads(4)
     capture(**vars(parser.parse_args()))

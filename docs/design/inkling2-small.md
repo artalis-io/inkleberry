@@ -1687,3 +1687,45 @@ context and copies full logits for comparison. No serving changes or
 speculative throughput claims follow from these short captures. Next
 check committed history, rejection at every offset, EOS and correction
 tokens against ordinary greedy target execution before timing a live loop.
+
+### Live greedy verification probe
+
+The standalone target now supports an optional caller-owned archive of the
+eight draft inputs per committed position. Each lane captures the seven
+visit inputs before their layers execute and the last row after final
+normalization. A prompt position needs no vocabulary projection unless it
+predicts the first output. Rebuild both fixture libraries. The CUDA draft
+accepts up to 128 committed positions with context projections tiled into
+at most eight rows. The target and draft can leave different CUDA devices
+current, so the draft selects its own weight device at each call.
+
+Use the two-GPU generation command with `--verify-mtp "$WORK/draft.so"`,
+`--generate 48 --repeat 14` and the two prompt arrays above. Omit
+`--pipeline`. Keep prompt plus generation within 128 positions. The
+output directory must be new. After the run, check the first blocks
+against the CPU reference with:
+
+```sh
+python3 -B test/inkling2_small_verify_test.py
+python3 test/inkling2_small_draft.py "$MODEL" "$VERIFIED" "$NATIVE_CAPTURE" \
+  "$WORK/live-replay" --replay
+```
+
+Each repetition brackets verification with two fresh greedy controls.
+Compare the output sequence and a SHA-256 digest covering all post-softcap
+target logit vectors. Only the target's confirmed token can advance the
+lane. A mismatch discards the suffix and the target correction anchors
+the next draft. Full agreement earns one extra target prediction when
+the budget and EOS permit. No tentative token enters KV or convolution
+state. A future parallel target verifier must separately qualify rollback.
+
+This serial oracle still pays for every target step plus draft execution,
+host logit copies and hashing. Its purpose is to measure acceptance and
+bound the speedup available to a grouped verifier. Each block contains
+seven proposals. A rejection censors later positions, and the final
+block may be truncated by EOS or the output budget.
+
+The expanded draft passed both pinned three-position CUDA comparisons
+on core-1. The model-free tests exercise rejection at each offset, full
+agreement, EOS, truncation and a changed non-winning target score.
+Live multi-block acceptance and extended PyTorch replay are pending.

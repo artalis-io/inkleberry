@@ -39,6 +39,7 @@ typedef struct {
     const ifn_cpu_profile *profile;
     size_t capacity, position;
     bool failed, device_attention;
+    float *taps;
 } ifn_small_text_lane;
 
 typedef struct {
@@ -306,6 +307,17 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
     return observe ? observe(ctx, hidden, router, expert_ids, route_weights, index) : IFN_OK;
 }
 
+/* Optional caller-owned tap archive, valid until the lane is destroyed.
+ * Only positions below lane->position have committed. */
+__attribute__((visibility("default"))) ifn_status
+ifn_small_text_attach_taps(ifn_small_text_lane *lane, float *rows, size_t elements) {
+    if (!lane || !rows || lane->position || lane->failed || lane->taps ||
+        elements != lane->capacity * 8 * IFN_SMALL_WIDTH)
+        return IFN_INVALID_ARGUMENT;
+    lane->taps = rows;
+    return IFN_OK;
+}
+
 static ifn_status ifn_small_stage_forward(ifn_small_text_lane *lane, ifn_small_stage *stage,
                                           ifn_small_frame *frame,
                                           ifn_small_load_layer_fn load_layer,
@@ -314,6 +326,10 @@ static ifn_status ifn_small_stage_forward(ifn_small_text_lane *lane, ifn_small_s
                                           ifn_small_observe_fn observe, void *ctx) {
     for (size_t index = stage->first; index < stage->end; ++index) {
         const uint8_t *weights[IFN_SMALL_LAYER_WEIGHTS];
+        // The seven intermediate draft inputs precede visits 5, 11, ..., 41.
+        if (lane->taps && index % 6 == 5 && index < 47)
+            memcpy(lane->taps + (lane->position * 8 + index / 6) * IFN_SMALL_WIDTH,
+                   frame->hidden, sizeof frame->hidden);
         ifn_status status = load_layer(ctx, index, weights);
         if (!status)
             status = ifn_small_layer_forward(
@@ -369,7 +385,9 @@ ifn_small_text_step(ifn_small_text_lane *lane, const ifn_small_text_weights *tex
         if (status)
             return status;
     }
-    if (logits) {
+    if (logits || lane->taps) {
+        if (!final)
+            return IFN_INVALID_ARGUMENT;
         const float *states[IFN_SMALL_BLOCKS + 1];
         for (size_t i = 0; i < IFN_SMALL_BLOCKS; ++i)
             states[i] = frame->blocks[i];
@@ -377,9 +395,16 @@ ifn_small_text_step(ifn_small_text_lane *lane, const ifn_small_text_weights *tex
         status = ifn_small_depth(text->final_query, states, IFN_SMALL_BLOCKS + 1, final);
         if (!status)
             status = ifn_cpu_rmsnorm(final, text->final_norm, IFN_SMALL_WIDTH, final);
-        if (!status && ops && ops->head)
+        if (status)
+            return status;
+        if (lane->taps)
+            memcpy(lane->taps + (lane->position * 8 + 7) * IFN_SMALL_WIDTH, final,
+                   sizeof frame->hidden);
+    }
+    if (logits) {
+        if (ops && ops->head)
             status = ops->head(ctx, text->unembed, IFN_SMALL_VOCAB, final, logits);
-        else if (!status)
+        else
             status = ifn_cpu_linear(lane->profile->bf16, text->unembed, IFN_SMALL_VOCAB, final,
                                     IFN_SMALL_WIDTH, logits);
         if (status)
