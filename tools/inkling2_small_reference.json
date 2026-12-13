@@ -1,0 +1,83 @@
+{
+  "checkpoint": "thinkingmachines/Inkling-2-Small",
+  "revision": "885d78bfca61a7e9a498e33cfa7ad35850533b8c",
+  "transformers": "b62646bbda836d467060b7e3d64028202079b77d",
+  "sha256": {
+    "config.json": "58211cb34baf5e71ef4cc12c2f17466775a0bfb2c23d5abae9ecc3bd44f770fb",
+    "model-00001-of-00024.safetensors": "d5e2ab13b8f433da7b2221191c6e254836bd93d9fd3f1ea2cadec1d4a002b69b",
+    "model-00002-of-00024.safetensors": "4c0dc50628685b3a06ae6eb14ece99e566604c7246dacd69a888e09f859ec0a2",
+    "model-00003-of-00024.safetensors": "421810dbc6ecc342c903260c32b72adb6f770f91a9cadf7105f36527ab140b9d",
+    "model-00004-of-00024.safetensors": "8ccab80fac89922589bb6a36748503cb0939670880d8340b49821b885f67befa",
+    "model-00005-of-00024.safetensors": "9fc06229959a9ef8cd089b5e54502c2c58511f14b8b40869e8513917d08c2d3c",
+    "model-00006-of-00024.safetensors": "5ef349a9c63fb41cdab91da11ae093c3ca9020e3c3c3f3e8a4e985b9c3eea199",
+    "model-00007-of-00024.safetensors": "57e6f2ce0848ce421458d44415d1e6c804f081f131d749c8cee29c7dbe06ed89",
+    "model-00008-of-00024.safetensors": "9c5426ed76df2b17c810eb46afb7107af1e325eaa3bc5dd5f4749f90cb5d3f43",
+    "model-00009-of-00024.safetensors": "409be1eef555bdbfa0c54eba2c83096fce03bef42825fc46ba8ae75c9b203578",
+    "model-00010-of-00024.safetensors": "0cbd6f5fccfb21cd92d8acd8df1047591267a126b143a06893c3def70e1dd729",
+    "model-00011-of-00024.safetensors": "5e32b1cb814decd3bd976c912304556eae78f051bfee32b46b80f42c23516469",
+    "model-00012-of-00024.safetensors": "e83d3b4c0695e3fd98336240eb22d8846282c132a197c3d48c498b03515f7c58",
+    "model-00013-of-00024.safetensors": "4fa4f049c92c0ee80c8d0548858a0597e22c94a848c55cd0c1a5f4fdb5a95d25",
+    "model-00014-of-00024.safetensors": "e31830dac4ab557a80d848ebdcc741214ac41c80118e0c57b86d5cb443b3b2c1",
+    "model-00015-of-00024.safetensors": "d3726dda84e3e6f9a51144b927548538350fe19306531ad7c469d096f217dc04",
+    "model-00016-of-00024.safetensors": "dd52ccc4699846d9b676028ecb5215f231caf6e43716396d29a74f6b84b7bf98",
+    "model-00017-of-00024.safetensors": "314e216a559fcc20f4afadb150d0fbffad2bcef06706b5da5cd88b6ca34de160",
+    "model-00018-of-00024.safetensors": "a169b5dc19632a96847e88008ed8cbb81bad48f9ecb529734be6a5f190c3953c",
+    "model-00019-of-00024.safetensors": "778358d2978c3a1d27cb6649799e309c46c98bfa508b6140ee34d678c62d2290",
+    "model-00020-of-00024.safetensors": "cc1c409dab27a3cc2dc67b64d6ebc409ac074d500235991b5bf363c74daea17a",
+    "model-00021-of-00024.safetensors": "d82eabc9d7d944b3a215a925f9f27539a2baf97608d987c3fbaf753688a3e7bc",
+    "model-00022-of-00024.safetensors": "88f9e567ea721cba6de8bd922d8ae0af9323a926d973d37077dd8ce88ee9fff4",
+    "model-00023-of-00024.safetensors": "4ad641cf6b8ebb3dae2cc7f896a6a1c1a96cb1f36f6dd70d0eb3ae24374a0681",
+    "model-00024-of-00024.safetensors": "ed5f05298ba5605db2cb957866d08024fa708de8c0d45e7268e4f7da9b58dfed",
+    "model.safetensors.index.json": "380049228e9932948bcb1e45b99834d2153fce4dc85df6d5eeeb74a92cbc0bb4",
+    "tokenizer.json": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6"
+  },
+  "cases": [
+    {
+      "name": "two_token_prompt",
+      "prompt": [
+        42,
+        127
+      ],
+      "continuation": [
+        28,
+        61
+      ]
+    },
+    {
+      "name": "one_token_prompt",
+      "prompt": [
+        61
+      ],
+      "continuation": [
+        90,
+        127
+      ]
+    }
+  ],
+  "shard_sizes": {
+    "model-00001-of-00024.safetensors": 16210440824,
+    "model-00002-of-00024.safetensors": 18746427716,
+    "model-00003-of-00024.safetensors": 16652544868,
+    "model-00004-of-00024.safetensors": 18746409068,
+    "model-00005-of-00024.safetensors": 16652563500,
+    "model-00006-of-00024.safetensors": 18745818988,
+    "model-00007-of-00024.safetensors": 16653153588,
+    "model-00008-of-00024.safetensors": 18745819004,
+    "model-00009-of-00024.safetensors": 16653134932,
+    "model-00010-of-00024.safetensors": 18745837620,
+    "model-00011-of-00024.safetensors": 16652544868,
+    "model-00012-of-00024.safetensors": 18746409068,
+    "model-00013-of-00024.safetensors": 16652563516,
+    "model-00014-of-00024.safetensors": 18745818980,
+    "model-00015-of-00024.safetensors": 15306547892,
+    "model-00016-of-00024.safetensors": 12812777160,
+    "model-00017-of-00024.safetensors": 12812758520,
+    "model-00018-of-00024.safetensors": 12812758520,
+    "model-00019-of-00024.safetensors": 12812758520,
+    "model-00020-of-00024.safetensors": 12812758520,
+    "model-00021-of-00024.safetensors": 12813348576,
+    "model-00022-of-00024.safetensors": 19893058608,
+    "model-00023-of-00024.safetensors": 18745818948,
+    "model-00024-of-00024.safetensors": 11884582916
+  }
+}
