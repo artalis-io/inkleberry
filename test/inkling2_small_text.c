@@ -341,12 +341,25 @@ ifn_small_text_attach_taps(ifn_small_text_lane *lane, float *rows, size_t elemen
     return IFN_OK;
 }
 
+typedef ifn_status (*ifn_small_pair_attention_fn)(void *, const uint8_t *const *,
+                                                  const float *const *, size_t, size_t, size_t,
+                                                  float *);
+
+// The leader supplies immutable weights, stage caches and shared scratch.
+// Only the peer's cursors and stateful callbacks belong to the second row.
+typedef struct {
+    ifn_small_text_lane *lane;
+    ifn_small_pair_attention_fn attention;
+    ifn_small_projection_ops ops;
+} ifn_small_peer;
+
 static ifn_status ifn_small_stage_forward(ifn_small_text_lane *lane, ifn_small_stage *stage,
                                           ifn_small_frame *frames, size_t count,
                                           ifn_small_load_layer_fn load_layer,
                                           ifn_small_load_expert_fn load_expert,
                                           const ifn_small_projection_ops *ops,
-                                          ifn_small_observe_fn observe, void *ctx) {
+                                          ifn_small_observe_fn observe, void *ctx,
+                                          const ifn_small_peer *peer) {
     for (size_t index = stage->first; index < stage->end; ++index) {
         const uint8_t *weights[IFN_SMALL_LAYER_WEIGHTS];
         ifn_status status = load_layer(ctx, index, weights);
@@ -368,13 +381,18 @@ static ifn_status ifn_small_stage_forward(ifn_small_text_lane *lane, ifn_small_s
                     return status;
             }
             prepared = base + 3 * stride;
-            status = ops->attention_rows(ctx, weights, inputs, index, lane->position, prepared, count);
+            if (peer)
+                status = peer->attention(ctx, weights, inputs, index, lane->position,
+                                         peer->lane->position, prepared);
+            else
+                status = ops->attention_rows(ctx, weights, inputs, index, lane->position, prepared, count);
             if (status)
                 return status;
         }
         for (size_t row = 0; row < count; ++row) {
             ifn_small_frame *frame = frames + row;
-            const size_t position = lane->position + row;
+            const bool other = peer && row;
+            const size_t position = other ? peer->lane->position : lane->position + row;
             // The seven intermediate draft inputs precede visits 5, 11, ..., 41.
             if (lane->taps && index % 6 == 5 && index < 47)
                 memcpy(lane->taps + (position * 8 + index / 6) * IFN_SMALL_WIDTH,
@@ -382,7 +400,7 @@ static ifn_status ifn_small_stage_forward(ifn_small_text_lane *lane, ifn_small_s
             status = ifn_small_layer_forward(
                 lane, stage->history ? &stage->history[index - stage->first] : NULL, index,
                 position, weights, frame, prepared ? prepared + row * IFN_SMALL_WIDTH : NULL,
-                load_expert, ops, observe, ctx);
+                load_expert, other ? &peer->ops : ops, observe, ctx);
             if (status)
                 return status;
         }
@@ -397,17 +415,20 @@ static ifn_status ifn_small_text_forward(ifn_small_text_lane *lane, const ifn_sm
                     ifn_small_load_layer_fn load_layer, ifn_small_load_expert_fn load_expert,
                     const ifn_small_projection_ops *ops, ifn_small_observe_fn observe, void *ctx,
                     float *embedding, float *final, float *logits, size_t count,
-                    ifn_small_frame *first, ifn_small_frame *second, ifn_small_heads_fn heads) {
+                    ifn_small_frame *first, ifn_small_frame *second, ifn_small_heads_fn heads,
+                    const ifn_small_peer *peer) {
     if (!lane || !text || !load_layer || !load_expert || lane->failed ||
         (lane->device_attention != (ops && ops->attention && ops->convolution)))
         return IFN_INVALID_ARGUMENT;
-    if (count > lane->capacity - lane->position)
+    if ((peer ? 1 : count) > lane->capacity - lane->position)
         return IFN_LIMIT;
     if (count > 1 && ops && ops->attention_rows && !lane->attention_rows) {
         lane->attention_rows = malloc(4 * IFN_SMALL_TEMPORAL_ROWS * IFN_SMALL_WIDTH * sizeof(float));
         if (!lane->attention_rows)
             return IFN_LIMIT;
     }
+    if (peer)
+        peer->lane->failed = true;
     lane->failed = true;
     ifn_status status;
     for (size_t row = 0; row < count; ++row) {
@@ -424,7 +445,7 @@ static ifn_status ifn_small_text_forward(ifn_small_text_lane *lane, const ifn_sm
     if (embedding)
         memcpy(embedding, first->hidden, sizeof first->hidden);
     status = ifn_small_stage_forward(lane, &lane->stages[0], first, count, load_layer, load_expert,
-                                     ops, observe, ctx);
+                                     ops, observe, ctx, peer);
     if (status)
         return status;
     if (lane->stages[1].first < lane->stages[1].end) {
@@ -440,7 +461,7 @@ static ifn_status ifn_small_text_forward(ifn_small_text_lane *lane, const ifn_sm
         }
         first = second;
         status = ifn_small_stage_forward(lane, &lane->stages[1], first, count, load_layer,
-                                         load_expert, ops, observe, ctx);
+                                         load_expert, ops, observe, ctx, peer);
         if (status)
             return status;
     }
@@ -475,7 +496,11 @@ static ifn_status ifn_small_text_forward(ifn_small_text_lane *lane, const ifn_sm
         for (size_t i = 0; i < count * IFN_SMALL_VOCAB; ++i)
             logits[i] = 30.0f * tanhf(logits[i] / 30.0f);
     }
-    lane->position += count;
+    if (peer) {
+        ++peer->lane->position;
+        peer->lane->failed = false;
+    }
+    lane->position += peer ? 1 : count;
     lane->failed = false;
     return IFN_OK;
 }
@@ -488,7 +513,7 @@ ifn_small_text_step(ifn_small_text_lane *lane, const ifn_small_text_weights *tex
                     float *embedding, float *final, float *logits) {
     ifn_small_frame first, second;
     return ifn_small_text_forward(lane, text, load_layer, load_expert, ops, observe, ctx, embedding,
-                                  final, logits, 1, &first, &second, NULL);
+                                  final, logits, 1, &first, &second, NULL, NULL);
 }
 
 /* Prompt rows are always committed. Keep the final prompt token on the regular step. */
@@ -503,10 +528,31 @@ ifn_small_text_prefill(ifn_small_text_lane *lane, const ifn_small_text_weights *
         return IFN_INVALID_ARGUMENT;
     ifn_status status = ifn_small_text_forward(lane, text, load_layer, load_expert, ops, NULL,
                                                NULL, NULL, final, NULL, count, scratch,
-                                               scratch + count, NULL);
+                                               scratch + count, NULL, NULL);
     if (!status)
         lane->committed = lane->position;
     return status;
+}
+
+/* Two independent greedy requests. Their positions need not be equal.
+ * The scheduler grants exclusive stage access to both until return. */
+__attribute__((visibility("default"))) ifn_status
+ifn_small_text_pair(ifn_small_text_lane *lane, const ifn_small_text_weights *text,
+                    ifn_small_load_layer_fn load_layer, ifn_small_load_expert_fn load_expert,
+                    const ifn_small_projection_ops *ops, ifn_small_heads_fn heads,
+                    ifn_small_text_lane *other, ifn_small_pair_attention_fn attention,
+                    ifn_small_conv_fn convolution, ifn_small_frame *scratch, size_t bytes,
+                    float *final, float *logits) {
+    if (!lane || !other || lane == other || !lane->device_attention || !other->device_attention ||
+        lane->taps || other->taps || other->failed || other->position >= other->capacity ||
+        lane->profile != other->profile || lane->stages[0].end != other->stages[0].end ||
+        !ops || !ops->attention_rows || !heads || !attention || !convolution ||
+        !scratch || bytes < 4 * sizeof(*scratch) || !final || !logits)
+        return IFN_INVALID_ARGUMENT;
+    ifn_small_peer peer = {other, attention, *ops};
+    peer.ops.convolution = convolution;
+    return ifn_small_text_forward(lane, text, load_layer, load_expert, ops, NULL, NULL, NULL,
+                                  final, logits, 2, scratch, scratch + 2, heads, &peer);
 }
 
 /* One outstanding temporal block. Caller owns 2 * count frames of scratch. */
@@ -520,7 +566,7 @@ ifn_small_text_verify(ifn_small_text_lane *lane, const ifn_small_text_weights *t
         lane->committed != lane->position || lane->capacity > 128)
         return IFN_INVALID_ARGUMENT;
     return ifn_small_text_forward(lane, text, load_layer, load_expert, ops, NULL, NULL, NULL,
-                                  final, logits, count, scratch, scratch + count, heads);
+                                  final, logits, count, scratch, scratch + count, heads, NULL);
 }
 
 __attribute__((visibility("default"))) ifn_status

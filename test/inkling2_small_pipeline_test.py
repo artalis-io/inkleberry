@@ -79,6 +79,45 @@ class PipelineTest(unittest.TestCase):
             self.assertEqual(observed, [prompts[0] + [8], prompts[1] + [16, 17]])
             self.assertFalse(any(lock.locked() for lock in self.locks))
 
+    def test_paired_decode_one_lane_stops_then_other_continues(self):
+        left, right = self.lanes
+        for lane in self.lanes:
+            def scalar(token, predict, owner=lane):
+                value = C.c_int(token)
+                owner.copy(C.byref(value), C.byref(value), C.sizeof(value))
+                return value.value + 1
+            lane.step = scalar
+
+        def pair(a, b):
+            for token in (a, b):
+                value = C.c_int(token)
+                left.copy(C.byref(value), C.byref(value), C.sizeof(value))
+            return a + 1, b + 1
+
+        left.paired = pair
+        for stop in (2, 12):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                run = run_pair(pool, self.lanes, [[0], [10]], 4, [stop], False, paired=True)
+            expected = [[1, 2], [11, 12, 13, 14]] if stop == 2 else [[1, 2, 3, 4], [11, 12]]
+            self.assertEqual(run["tokens"], expected)
+            self.assertEqual(run["decode"]["tokens"], 4)
+            self.assertFalse(any(lock.locked() for lock in self.locks))
+
+    def test_pair_failure_releases_stage(self):
+        left, right = self.lanes
+        left.tokens, right.tokens = [1], [2]
+
+        def fail(a, b):
+            value = C.c_int()
+            left.copy(C.byref(value), C.byref(value), C.sizeof(value))
+            raise RuntimeError("Injected paired failure")
+
+        left.paired = fail
+        with self.assertRaisesRegex(RuntimeError, "Injected"):
+            left.decode_with(right, 3, [])
+        self.assertEqual([left.tokens, right.tokens], [[1], [2]])
+        self.assertFalse(any(lock.locked() for lock in self.locks))
+
     def test_bad_frame_count_releases_both_locks(self):
         lane = self.lanes[0]
         lane.prefill_width = 4
@@ -123,6 +162,27 @@ class PipelineTest(unittest.TestCase):
         pair["runs"][1] = dict(run, decode=dict(run["decode"], overlap_lower_seconds=0))
         with self.assertRaisesRegex(ValueError, "overlap"):
             qualify(solo, pair)
+
+    def test_pair_overlap_needs_two_groups_and_both_logit_digests(self):
+        solo = dict(prompt_ids=[1], alternate_prompt_ids=[2], layer_cut=24,
+                    runs=[dict(tokens=[10, 11], logits_sha256="a" * 64),
+                          dict(tokens=[20, 21], logits_sha256="b" * 64)])
+        for order in ([0, 1], [0, 1, 1, 0]):
+            n = len(order)
+            run = dict(tokens=[solo["runs"][i]["tokens"] for i in order],
+                       logits_sha256=[solo["runs"][i]["logits_sha256"] for i in order],
+                       prefill=dict(seconds=1, tokens=n, overlap_lower_seconds=.3),
+                       decode=dict(seconds=.5, tokens=n, overlap_lower_seconds=0 if n == 2 else .2))
+            pair = dict(mode="overlap", prompts=[[i + 1] for i in order], paired_decode=True,
+                        layer_cut=24, runs=[run, run])
+            self.assertEqual(qualify(solo, pair), dict(prefill=[n], decode=[2 * n]))
+            run["logits_sha256"][-1] = "c" * 64
+            with self.assertRaisesRegex(ValueError, "logit"):
+                qualify(solo, pair)
+            run["logits_sha256"][-1] = solo["runs"][order[-1]]["logits_sha256"]
+            run["decode"]["overlap_lower_seconds"] = .1 if n == 2 else 0
+            with self.assertRaisesRegex(ValueError, "overlap"):
+                qualify(solo, pair)
 
     def test_mixed_decode_advances_before_other_prefill_completes(self):
         short, long = self.lanes

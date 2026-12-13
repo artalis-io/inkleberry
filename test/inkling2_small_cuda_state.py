@@ -44,6 +44,33 @@ def attention_isolation(first, second, share=None):
     if any(abs(a - b) > 2e-6 for a, b in zip(observed, expected)):
         raise AssertionError(f"Device KV histories crossed: {observed}")
 
+    if share:
+        # Distinct capacities, different positions and reversed row order.
+        with first.lane(3), second.lane(5):
+            first.check(share(second.sequence, first.sequence))
+            advance(first, 0, 1)
+            advance(second, 0, -1)
+            advance(second, 1, -1)
+            source, result = (vector * 2)(), (vector * 2)()
+            inputs = (C.c_void_p * 3)(*[C.addressof(source)] * 3)
+            for left, right, pos, other in ((first, first, 1, 1), (first, second, 1, 0)):
+                try:
+                    left.attention_pair(right, weights, inputs, 0, pos, other, result)
+                except RuntimeError as err:
+                    if not str(err).endswith("error 1"):
+                        raise
+                else:
+                    raise AssertionError("Invalid decode pair advanced")
+            source[0][0], source[1][0] = 1, -1
+            first.attention_pair(second, weights, inputs, 0, 1, 2, result)
+            if abs(result[0][0] - 1 / 3) > 2e-6 or abs(result[1][0] + 3 / 8) > 2e-6:
+                raise AssertionError("Pair attention mixed lane histories")
+            second.attention_pair(first, weights, inputs, 0, 3, 2, result)
+            if abs(result[0][0] + 1 / 5) > 2e-6 or abs(result[1][0] - 1 / 8) > 2e-6:
+                raise AssertionError("Swapped pair attention mixed lane histories")
+            if abs(advance(second, 4, 1) + 1 / 12) > 2e-6:
+                raise AssertionError("Independent continuation lost paired state")
+
     # Early queries must not read later keys from a projected chunk.
     signs = [1, -1, 1, 1, -1, -1, 1, -1, 1]
     with first.lane(len(signs)):

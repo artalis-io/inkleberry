@@ -46,6 +46,8 @@ ProjectLinear = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p, C.c_size_t, C.c_voi
 DeviceAttention = C.CFUNCTYPE(C.c_int, C.c_void_p, C.POINTER(C.c_void_p), C.POINTER(C.c_void_p),
                              C.c_size_t, C.c_size_t, C.c_void_p)
 DeviceRows = C.CFUNCTYPE(C.c_int, *DeviceAttention._argtypes_, C.c_size_t)
+DevicePair = C.CFUNCTYPE(C.c_int, C.c_void_p, C.POINTER(C.c_void_p), C.POINTER(C.c_void_p),
+                         C.c_size_t, C.c_size_t, C.c_size_t, C.c_void_p)
 DeviceConv = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p, C.c_void_p, C.c_size_t, C.c_size_t,
                         C.c_size_t, C.c_void_p)
 
@@ -387,6 +389,12 @@ class CudaAttention:
         rows.argtypes = self.lib.ifn_small_cuda_attention_step.argtypes + [C.c_int]
         self.check(rows(self.sequence, weights, inputs, layer, position, output, count))
 
+    def attention_pair(self, peer, weights, inputs, layer, position, other, output):
+        pair = self.lib.ifn_small_cuda_attention_pair
+        pair.argtypes = [C.c_void_p, C.c_void_p, C.POINTER(C.c_void_p), C.POINTER(C.c_void_p),
+                         C.c_int, C.c_int, C.c_int, C.c_void_p]
+        self.check(pair(self.sequence, peer.sequence, weights, inputs, layer, position, other, output))
+
     def convolution(self, taps, source, layer, position, branch, output):
         self.check(self.lib.ifn_small_cuda_conv_step(
             self.sequence, taps, source, layer, position, branch, output))
@@ -723,7 +731,7 @@ def record_routes(cases, library, loader, profile, cut):
 
 
 @contextmanager
-def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_rows=None):
+def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_rows=None, peer=None):
     if dense_rows is None:
         dense_rows = args.prefill_width > 1
     if taps is not None:
@@ -743,7 +751,7 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
         query, _ = shards.read(text, "attn_res.output_query", "F32", (HIDDEN,))
         final_norm, _ = shards.read(text, "norm.weight", "BF16", (HIDDEN,))
 
-        capacity = max(args.target_width, args.prefill_width)
+        capacity = max(args.target_width, args.prefill_width, 2 if peer else 1)
         if capacity > 1:
             scratch = (C.c_float * (2 * capacity * 9 * HIDDEN))()
             finals = (C.c_float * (capacity * HIDDEN))()
@@ -785,11 +793,11 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
                 raise RuntimeError("Invalid Small logits")
             return token_id
 
-        if taps is None or args.target_width == 1:
+        if peer is None and (taps is None or args.target_width == 1):
             yield step
             return
 
-        width = args.target_width
+        width = 2 if peer else args.target_width
         scores = ((C.c_float * VOCAB) * width)()
         device = loader.head_device
         heads = device.lib.ifn_small_cuda_head_rows
@@ -799,6 +807,42 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
         @head_type
         def project(_ctx, weights, rows, source, result, count):
             return heads(device.work, weights, rows, source, result, count)
+
+        def winners(count):
+            ids = [library.ifn_small_text_greedy(scores[i]) for i in range(count)]
+            if any(not 0 <= t < VOCAB for t in ids):
+                raise RuntimeError("Invalid grouped logits")
+            return ids
+
+        if peer:
+            other, other_loader, other_inspect = peer
+
+            def attention(weights, inputs, layer, position, peer_position, output):
+                stage = int(layer >= args.layer_cut)
+                loader.cuda_attention[stage].attention_pair(
+                    other_loader.cuda_attention[stage], weights, inputs, layer, position,
+                    peer_position, output)
+
+            paired = DevicePair(loader.checked(attention))
+            run = library.ifn_small_text_pair
+            run.argtypes = library.ifn_small_text_step.argtypes[:5] + [
+                head_type, C.c_void_p, DevicePair, DeviceConv, C.c_void_p,
+                C.c_size_t, C.c_void_p, C.c_void_p]
+
+            def decode_pair(left, right):
+                if loader.step(run, lane, rows((left, right)), loader.load_layer, loader.load_expert,
+                               loader.projection_ops, project, other, paired,
+                               other_loader.projection_ops.convolution, scratch, C.sizeof(scratch),
+                               finals, scores):
+                    raise loader.error or other_loader.error or RuntimeError("Small decode pair failed")
+                if inspect:
+                    inspect(scores[0])
+                if other_inspect:
+                    other_inspect(scores[1])
+                return winners(2)
+
+            yield step, decode_pair
+            return
 
         run = library.ifn_small_text_verify
         run.argtypes = library.ifn_small_text_step.argtypes[:5] + [
@@ -813,10 +857,7 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
                            ops, project, len(inputs), scratch, C.sizeof(scratch),
                            finals, scores):
                 raise loader.error or RuntimeError("Grouped target failed")
-            ids = [library.ifn_small_text_greedy(scores[i]) for i in range(len(inputs))]
-            if any(not 0 <= t < VOCAB for t in ids):
-                raise RuntimeError("Invalid grouped logits")
-            return ids
+            return winners(len(inputs))
 
         def commit(end, keep, retained):
             # A failed commit aborts this lane on every stage. Never resume a partial commit.
@@ -1095,6 +1136,9 @@ if __name__ == "__main__":
     parser.add_argument("--prefill-width", type=int, choices=range(1, 5), default=1,
                         help="CUDA prompt chunk size before the last prompt token")
     experiment = parser.add_mutually_exclusive_group()
+    parser.add_argument("--pipeline-requests", type=int, choices=(2, 4), default=2)
+    experiment.add_argument("--compare-decode", action="store_true",
+                            help="Bracket independent paired decode with pipelined scalar controls")
     experiment.add_argument("--compare-prefill", action="store_true",
                             help="Interleave single-row controls around pipeline prompt chunks")
     experiment.add_argument("--draft-prefix", action="store_true",
@@ -1143,6 +1187,10 @@ if __name__ == "__main__":
         if args.trace_cases or any(not prompt or len(prompt) + args.generate > context_limit
                                    or any(not 0 <= t < VOCAB for t in prompt) for prompt in prompts):
             parser.error(f"Generation requires valid prompt IDs and at most {context_limit} positions")
+    if args.pipeline_requests != 2 and not args.pipeline:
+        parser.error("--pipeline-requests requires the pipeline")
+    if args.compare_decode and (args.pipeline != "overlap" or not args.logit_digest):
+        parser.error("--compare-decode requires --pipeline overlap and --logit-digest")
     if args.compare_prefill and (not args.pipeline or args.prefill_width == 1 or not args.logit_digest):
         parser.error("--compare-prefill requires pipeline chunks and --logit-digest")
     if args.logit_digest and (not args.generate or args.verify_mtp):

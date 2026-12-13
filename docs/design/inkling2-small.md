@@ -2161,3 +2161,67 @@ The shorter lane received its first token sooner but waited about
 Keep one row as default until asymmetric workloads qualify the
 scheduling trade-off. The archive `pair-chunks.QjjrDK` contains the
 captures, analysis, launch commands, hashes and sampled GPU telemetry.
+
+## Sharing dense projections between independent Small requests
+
+The two-stage CUDA experiment now supports `--compare-decode` with
+`--pipeline overlap --logit-digest --pipeline-requests 2` or
+`--pipeline-requests 4`. One pair advances one token per request.
+The requests share dense attention projections and the output head.
+Each keeps its own position, KV, convolution history and output digest.
+Each GPU stage processes one group at a time. When one request reaches
+EOS, the surviving request continues alone. The fixture leaves the
+Mini runtime and the serving scheduler unchanged.
+
+On core-1, use the same two RTX PRO 6000 Max-Q cards, 24/24 split,
+80 GiB expert budget per GPU and 192 GiB total RAM tier as the prompt
+experiment. Keep four-row prompt chunks fixed. Compare independent
+decode, paired decode and independent decode again in seven triples,
+discarding the first triple from timing. All requests finish prefill
+before decode. Two requests use the 25-token code and 27-token prose
+prompts. Four use those prompts again in reverse order for the second
+pair. This controls the working set while testing placement in both
+rows. It does not measure four distinct workloads.
+
+Rates below are aggregate tokens per second. Decode counts 15 tokens
+per request after the first token. Wall throughput counts all 16
+outputs per request including time spent on prefill. Intervals use
+10,000 paired bootstrap resamples of the ratio of medians against
+each neighboring control.
+
+| Requests | Phase | Before | Paired median [range] | After | Ratio 95% intervals before / after |
+| ---: | --- | ---: | ---: | ---: | --- |
+| 2 | Decode | 48.35 | 34.36 [33.89–34.40] | 48.26 | 0.705–0.711 / 0.703–0.714 |
+| 2 | Wall | 18.37 | 16.07 [15.85–16.08] | 18.39 | 0.869–0.876 / 0.865–0.878 |
+| 4 | Decode | 48.80 | 55.59 [55.03–55.81] | 48.64 | 1.131–1.147 / 1.134–1.151 |
+| 4 | Wall | 21.17 | 22.25 [21.52–22.32] | 21.15 | 1.024–1.055 / 1.033–1.057 |
+
+With two requests, one pair serializes the two GPU stages. Keep the
+requests independent. With four requests, two pairs can occupy different
+stages. Paired decode gained 14% over the independent pipeline and
+end-to-end throughput gained 5%. Median prompt throughput was essentially
+unchanged at 46.5 and 57.9 tok/s for two and four requests respectively.
+
+| Requests | Schedule | Median TTFT by lane (ms) | p95 token gap by lane (ms) | p95 excluding first gap (ms) |
+| ---: | --- | --- | --- | --- |
+| 2 | Independent before | 1057 / 1121 | 97 / 54 | 41 / 41 |
+| 2 | Paired | 1054 / 1118 | 122 / 59 | 59 / 59 |
+| 4 | Independent before | 1677 / 1774 / 1794 / 1754 | 150 / 82 / 82 / 134 | 82 / 82 / 82 / 82 |
+| 4 | Paired | 1679 / 1776 / 1795 / 1756 | 174 / 78 / 92 / 132 | 72 / 72 / 72 / 72 |
+
+The first gap includes waiting at the prefill barrier. At four requests
+the first lane's median first gap grew from 151 to 175 ms even as
+subsequent token intervals improved. Each lane contributes 90 intervals
+(84 after dropping the first gap of each run). Keep this opt-in until
+longer, distinct prompts and cache misses have been measured.
+
+All 126 request histories across 42 cohorts including warm-up reproduced
+the independent greedy tokens and SHA-256 digests of the full FP32
+post-softcap predictions. Synthetic CUDA cases covered different
+positions and capacities, swapped rows, invalid positions, alias rejection
+and independent continuation. Early EOS and handoff failure were tested
+in the host scheduler. Neither expert cache incurred further misses
+during warm measurements. Peak sampled GPU usage across the experiment
+was 76,910 / 82,114 MiB at one-second resolution. The archive
+`pair-decode.2EU3yp` contains launch commands, hashes, captures,
+telemetry and the analysis script.

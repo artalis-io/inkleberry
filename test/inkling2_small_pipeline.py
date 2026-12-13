@@ -37,7 +37,7 @@ class Lane:
         if self.stage != 0 or self.remaining < 1:
             raise RuntimeError("Unexpected Small pipeline handoff")
         C.memmove(target, source, size)
-        # Native stage one hands off one private frame per temporal row.
+        # Native stage one hands off one private frame per row.
         # Switch both the device lock and borrowed expert bank exactly once.
         self.remaining -= 1
         if self.remaining:
@@ -46,12 +46,16 @@ class Lane:
         self.acquire(1)
 
     def advance(self, token, predict):
-        self.remaining = len(token) if isinstance(token, list) else 1
-        if not 1 <= self.remaining <= self.prefill_width:
+        frames = len(token) if isinstance(token, list) else 1
+        if not 1 <= frames <= self.prefill_width:
             raise ValueError("Invalid pipeline chunk width")
+        return self.execute(frames, self.step, token, predict)
+
+    def execute(self, frames, step, *args):
+        self.remaining = frames
         self.acquire(0)
         try:
-            result = self.step(token, predict)
+            result = step(*args)
             if self.remaining or self.stage != 1:
                 raise RuntimeError("Incomplete Small pipeline handoff")
             return result
@@ -67,26 +71,41 @@ class Lane:
         self.emitted = monotonic()
         return self.emitted
 
+    def emit(self, token):
+        self.tokens.append(token)
+        now = monotonic()
+        self.intervals.append(now - self.emitted)
+        self.emitted = now
+
     def decode(self, limit, eos):
         self.intervals = []
-        for _ in range(1, limit):
-            if self.tokens[-1] in eos:
-                break
-            self.tokens.append(self.advance(self.tokens[-1], True))
-            now = monotonic()
-            self.intervals.append(now - self.emitted)
-            self.emitted = now
+        self.finish(limit, eos)
+
+    def finish(self, limit, eos):
+        while len(self.tokens) < limit and self.tokens[-1] not in eos:
+            self.emit(self.advance(self.tokens[-1], True))
+
+    def decode_with(self, peer, limit, eos):
+        self.intervals, peer.intervals = [], []
+        while (len(self.tokens) < limit and len(peer.tokens) < limit and
+               self.tokens[-1] not in eos and peer.tokens[-1] not in eos):
+            left, right = self.execute(2, self.paired, self.tokens[-1], peer.tokens[-1])
+            self.emit(left)
+            peer.emit(right)
+        # One request may have stopped. Never advance its state as padding.
+        self.finish(limit, eos)
+        peer.finish(limit, eos)
 
 
-def phase(pool, lanes, work):
+def phase(pool, lanes, work, stride=1):
     for lane in lanes:
         lane.spans.clear()
     start = monotonic()
     if pool:
-        futures = [pool.submit(work, i, lane) for i, lane in enumerate(lanes)]
+        futures = [pool.submit(work, i, lane) for i, lane in enumerate(lanes) if i % stride == 0]
         results = [f.result() for f in futures]
     else:
-        results = [work(i, lane) for i, lane in enumerate(lanes)]
+        results = [work(i, lane) for i, lane in enumerate(lanes) if i % stride == 0]
     elapsed = monotonic() - start
     # Stage ownership includes callbacks and transfers. This lower bound
     # on concurrent ownership makes no claim about overlapping GPU kernels.
@@ -94,8 +113,11 @@ def phase(pool, lanes, work):
     return dict(seconds=elapsed, overlap_lower_seconds=max(0, busy - elapsed)), results, start
 
 
-def run_pair(pool, lanes, prompts, limit, eos, mixed):
-    """Time both requests from dispatch to completion, including any barrier."""
+def run_pair(pool, lanes, prompts, limit, eos, mixed, paired=False):
+    """Time a cohort from dispatch to completion, including any barrier."""
+    if paired and (mixed or len(lanes) % 2):
+        raise ValueError("Paired decode requires an even cohort and completed prefills")
+
     def generate(i, lane):
         ready = lane.prefill(prompts[i])
         if mixed:
@@ -107,7 +129,10 @@ def run_pair(pool, lanes, prompts, limit, eos, mixed):
     if mixed:
         wall = first
     else:
-        decode, _, _ = phase(pool, lanes, lambda i, lane: lane.decode(limit, eos))
+        if paired:
+            decode, _, _ = phase(pool, lanes, lambda i, lane: lane.decode_with(lanes[i + 1], limit, eos), 2)
+        else:
+            decode, _, _ = phase(pool, lanes, lambda i, lane: lane.decode(limit, eos))
         wall = dict(seconds=monotonic() - start,
                     overlap_lower_seconds=first["overlap_lower_seconds"] + decode["overlap_lower_seconds"])
         first["tokens"] = sum(map(len, prompts))
@@ -126,12 +151,16 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
     from inkling2_small_text import CudaAttention, ExpertRAM
 
     prompts = [args.prompt_ids, args.alternate_prompt_ids]
+    if args.pipeline_requests == 4:
+        prompts += prompts[::-1]
     eos = json.loads((args.model / "config.json").read_text()).get("eos_token_id", [])
     if isinstance(eos, int):
         eos = [eos]
     widths = {"pipeline": args.prefill_width}
     if args.compare_prefill:
         widths = {"before": 1, **widths, "after": 1}
+    if args.compare_decode:
+        widths = dict.fromkeys(("before", "pipeline", "after"), args.prefill_width)
     runs = {name: [] for name in widths}
     with ExitStack() as stack:
         # Distinct LRUs avoid sharing borrowed RAM expert views between stages.
@@ -140,36 +169,50 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
             stack.callback(bank.files.close)
         locks = [Lock() for _ in attention]
         lanes = [Lane(locks, banks, args.prefill_width) for _ in prompts]
-        other = [CudaAttention(args.cuda_attention, a.gpu, a.first, a.end) for a in attention]
-        for lane, states in zip(lanes, (attention, other), strict=True):
+        devices = [attention] + [[CudaAttention(args.cuda_attention, a.gpu, a.first, a.end)
+                                  for a in attention] for _ in lanes[1:]]
+        for lane, states in zip(lanes, devices, strict=True):
             lane.loader = bind(args, shards, None, cuda, states, caches, lane)
             stack.callback(lane.loader.layer_files.close)
         for iteration, name in product(range(args.repeat), widths):
             with ExitStack() as cohort:
                 digests = [hashlib.sha256() for _ in lanes] if args.logit_digest else [None] * len(lanes)
-                for lane, prompt, digest in zip(lanes, prompts, digests, strict=True):
+                paired = args.compare_decode and name == "pipeline"
+                natives = [cohort.enter_context(lane.loader.lane(
+                    library, len(prompt) + args.generate, profile, args.layer_cut))
+                    for lane, prompt in zip(lanes, prompts, strict=True)]
+                for children in devices[1:]:
+                    for owner, child in zip(attention, children, strict=True):
+                        share = owner.lib.ifn_small_cuda_sequence_share_dense
+                        share.argtypes = [C.c_void_p, C.c_void_p]
+                        owner.check(share(child.sequence, owner.sequence))
+                for i, lane in enumerate(lanes):
                     lane.prefill_width = widths[name]
-                    native = cohort.enter_context(lane.loader.lane(
-                        library, len(prompt) + args.generate, profile, args.layer_cut))
-                    lane.step = cohort.enter_context(token_step(
-                        args, library, lane.loader, native, inspect=digest.update if digest else None))
-                for owner, child in zip(attention, other, strict=True):
-                    share = owner.lib.ifn_small_cuda_sequence_share_dense
-                    share.argtypes = [C.c_void_p, C.c_void_p]
-                    owner.check(share(child.sequence, owner.sequence))
-                # Join both workers before closing any mapping, lane or CUDA buffer.
-                pool = (cohort.enter_context(ThreadPoolExecutor(max_workers=2))
+                    peer = None
+                    if paired and i % 2 == 0:
+                        peer = (natives[i + 1], lanes[i + 1].loader, digests[i + 1].update)
+                    step = cohort.enter_context(token_step(
+                        args, library, lane.loader, natives[i], peer=peer,
+                        inspect=digests[i].update if digests[i] else None))
+                    if peer:
+                        lane.step, lane.paired = step
+                    else:
+                        lane.step = step
+                        lane.paired = None
+                # Join all workers before closing any mapping, lane or CUDA buffer.
+                pool = (cohort.enter_context(ThreadPoolExecutor(max_workers=len(lanes)))
                         if args.pipeline != "serial" else None)
-                run = run_pair(pool, lanes, prompts, args.generate, eos, args.pipeline == "mixed")
+                run = run_pair(pool, lanes, prompts, args.generate, eos, args.pipeline == "mixed", paired)
                 if args.logit_digest:
                     run["logits_sha256"] = [digest.hexdigest() for digest in digests]
                 run["tiers"] = [cache.report() for cache in caches]
                 runs[name].append(run)
                 wall = run["wall"]
-                print(f"{name} pair {iteration + 1}: {wall['tokens']} outputs in {wall['seconds']:.3f}s",
+                print(f"{name} cohort {iteration + 1}: {wall['tokens']} outputs in {wall['seconds']:.3f}s",
                       flush=True)
     for name, width in widths.items():
         report = dict(mode=args.pipeline, prompts=prompts, layer_cut=args.layer_cut, profile=args.profile,
+                      paired_decode=args.compare_decode and name == "pipeline",
                       prefill_width=width, device_route=args.device_route, refill_group=args.refill_group,
                       runs=runs[name])
         (args.output / f"{name}.json").write_text(json.dumps(report, indent=2) + "\n")
@@ -178,7 +221,8 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
 def qualify(solo, pair):
     """Compare a captured cohort to two independent greedy requests."""
     prompts = [solo["prompt_ids"], solo["alternate_prompt_ids"]]
-    if (pair["prompts"] != prompts or pair["layer_cut"] != solo["layer_cut"]
+    order = [0, 1, 1, 0] if len(pair["prompts"]) == 4 else [0, 1]
+    if (pair["prompts"] != [prompts[i] for i in order] or pair["layer_cut"] != solo["layer_cut"]
             or pair["mode"] not in ("serial", "overlap", "mixed")):
         raise ValueError("Mismatched Small pipeline control")
     expected = [r["tokens"] for r in solo["runs"]]
@@ -189,7 +233,11 @@ def qualify(solo, pair):
             isinstance(d, str) and len(d) == 64 and all(c in "0123456789abcdef" for c in d)
             for d in digests):
         raise ValueError("Incomplete independent logit digests")
-    totals = {"prefill": sum(map(len, prompts)), "decode": sum(map(len, expected)) - 2}
+    expected = [expected[i] for i in order]
+    digests = [digests[i] for i in order]
+    if pair.get("paired_decode") and (not digests[0] or pair["mode"] != "overlap"):
+        raise ValueError("Missing paired decode control")
+    totals = {"prefill": sum(map(len, pair["prompts"])), "decode": sum(map(len, expected)) - len(expected)}
     if pair["mode"] == "mixed":
         totals.clear()  # No disjoint phase durations under mixed scheduling.
     if pair["mode"] == "mixed" or "wall" in pair["runs"][0]:
@@ -207,7 +255,11 @@ def qualify(solo, pair):
             seconds = phase_result["seconds"]
             if phase_result["tokens"] != count or not 0 < seconds < float("inf"):
                 raise ValueError(f"Invalid {name} timing for pair {i + 1}")
-            if pair["mode"] != "serial" and not 0 < phase_result["overlap_lower_seconds"] <= seconds:
+            single_pair = name == "decode" and pair.get("paired_decode") and len(order) == 2
+            overlap = phase_result["overlap_lower_seconds"]
+            if single_pair and overlap != 0:
+                raise ValueError("A single decode pair cannot overlap stages")
+            if pair["mode"] != "serial" and not single_pair and not 0 < overlap <= seconds:
                 raise ValueError(f"No measured {name} overlap for pair {i + 1}")
             if name == "wall":
                 for ids, ttft, intervals in zip(expected, phase_result["ttft"], run["intervals"], strict=True):
