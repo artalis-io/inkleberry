@@ -93,6 +93,24 @@ class Maps:
         return C.addressof(C.c_ubyte.from_buffer(self.maps[path], offset))
 
 
+def expert_extents(shards, layer, expert):
+    nvfp4 = layer < 40
+    factor, block = (2, 16) if nvfp4 else (1, 32)
+    banks = []
+    for bank, columns in (("w13", HIDDEN), ("w2", 2304)):
+        stem = f"layers.{layer}.mlp.experts.{bank}_weight"
+        extents = [
+            shards.extent(stem, "U8" if nvfp4 else "F8_E4M3",
+                               (EXPERTS, HIDDEN, columns // factor), expert),
+            shards.extent(stem + "_scale", "F8_E4M3" if nvfp4 else "U8",
+                               (EXPERTS, HIDDEN, columns // block), expert),
+        ]
+        if nvfp4:
+            extents.append(shards.extent(stem + "_amax", "F32", (EXPERTS,), expert))
+        banks.append((columns, extents))
+    return banks
+
+
 class ExpertRAM:
     """One loader-owned LRU. Views are borrowed until the next expert request."""
 
@@ -244,20 +262,11 @@ class Loader:
             self.expert_views(banks, out, buffers)
 
     def expert_extents(self, layer, expert):
-        nvfp4 = layer < 40
-        factor, block = (2, 16) if nvfp4 else (1, 32)
         banks = []
-        for bank, columns in (("w13", HIDDEN), ("w2", 2304)):
-            stem = f"layers.{layer}.mlp.experts.{bank}_weight"
-            extents = [
-                self.shards.extent(stem, "U8" if nvfp4 else "F8_E4M3",
-                                   (EXPERTS, HIDDEN, columns // factor), expert),
-                self.shards.extent(stem + "_scale", "F8_E4M3" if nvfp4 else "U8",
-                                   (EXPERTS, HIDDEN, columns // block), expert),
-            ]
+        for bank, (columns, extents) in zip(("w13", "w2"), expert_extents(self.shards, layer, expert)):
             denominator = 0.0
-            if nvfp4:
-                extents.append(self.shards.extent(stem + "_amax", "F32", (EXPERTS,), expert))
+            if layer < 40:
+                stem = f"layers.{layer}.mlp.experts.{bank}_weight"
                 pointer, _ = self.shards.read(
                     self.layer_maps, stem + "_outer_scale_denominator", "F32", (1,))
                 denominator = struct.unpack("<f", C.string_at(pointer, 4))[0]
@@ -305,10 +314,10 @@ def trace_cases(path):
     return cases
 
 
-def record_routes(cases, library, loader, profile):
+def record_routes(cases, library, loader, profile, cut):
     for case, phases in cases.items():
         capacity = sum(map(len, phases.values()))
-        lane = library.ifn_small_text_create(capacity, profile)
+        lane = library.ifn_small_text_create(capacity, profile, cut)
         if not lane:
             raise RuntimeError(f"Could not allocate the native Small lane for {case}")
         routes = []
@@ -352,7 +361,7 @@ def run(args):
         raise RuntimeError("Expected the pinned, unchanged checkpoint verification receipt")
     shards = Shards(args.model)
     library = C.CDLL(str(args.library.resolve()))
-    library.ifn_small_text_create.argtypes = [C.c_size_t, C.c_char_p]
+    library.ifn_small_text_create.argtypes = [C.c_size_t, C.c_char_p, C.c_size_t]
     library.ifn_small_text_create.restype = C.c_void_p
     library.ifn_small_text_destroy.argtypes = [C.c_void_p]
     library.ifn_small_text_step.argtypes = [C.c_void_p, C.POINTER(TextWeights), LoadLayer,
@@ -375,21 +384,21 @@ def capture(args, identity, shards, library, profile, cases, ram):
         try:
             with (args.output / "routes.partial.jsonl").open("x") as trace:
                 loader.trace = trace
-                record_routes(cases, library, loader, profile)
+                record_routes(cases, library, loader, profile, args.layer_cut)
         finally:
             loader.layer_files.close()
         if checkpoint_identity(args.model) != identity:
             raise RuntimeError("Checkpoint changed during the native run")
         (args.output / "manifest.json").write_text(json.dumps(
             dict(PROVENANCE, producer="inkleberry-small-cpu-fixture",
-                 mode="teacher-forced-routing", profile=args.profile, cases=cases), indent=2) + "\n")
+                 mode="teacher-forced-routing", profile=args.profile, layer_cut=args.layer_cut, cases=cases), indent=2) + "\n")
         if ram is not None:
             (args.output / "expert-cache.json").write_text(json.dumps(ram.report(), indent=2) + "\n")
         (args.output / "routes.partial.jsonl").rename(args.output / "routes.jsonl")
         return
     try:
         for case in PIN["cases"]:
-            lane = library.ifn_small_text_create(4, profile)
+            lane = library.ifn_small_text_create(4, profile, args.layer_cut)
             if not lane:
                 raise RuntimeError("Could not allocate the native Small lane")
             try:
@@ -433,7 +442,7 @@ def capture(args, identity, shards, library, profile, cases, ram):
         (args.output / "expert-cache.json").write_text(json.dumps(ram.report(), indent=2) + "\n")
     with (args.output / "manifest.json").open("x") as target:
         json.dump(dict(PROVENANCE, schema_version=SCHEMA, experts=loader.routes,
-                       producer="inkleberry-small-cpu-fixture", mode="cached", dtype="float32", profile=args.profile),
+                       producer="inkleberry-small-cpu-fixture", mode="cached", dtype="float32", profile=args.profile, layer_cut=args.layer_cut),
                   target, indent=2)
         target.write("\n")
 
@@ -445,6 +454,7 @@ if __name__ == "__main__":
     parser.add_argument("--trace-cases", type=Path)
     parser.add_argument("--profile", default="cpu-scalar-fp32-v1")
     parser.add_argument("--expert-ram-mib", type=int)
+    parser.add_argument("--layer-cut", type=int, choices=range(6, 49, 6), default=48)
     args = parser.parse_args()
     if args.expert_ram_mib is not None and args.expert_ram_mib < 0:
         parser.error("--expert-ram-mib must be nonnegative")

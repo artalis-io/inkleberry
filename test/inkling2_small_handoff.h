@@ -1,0 +1,25 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_SMALL_HANDOFF_H
+#define IFN_SMALL_HANDOFF_H
+
+#include <stddef.h>
+
+enum {
+    IFN_SMALL_WIDTH = 4608,
+    IFN_SMALL_LAYERS = 48,
+    IFN_SMALL_BLOCK = 6,
+    IFN_SMALL_BLOCKS = IFN_SMALL_LAYERS / IFN_SMALL_BLOCK,
+    IFN_SMALL_HALF = IFN_SMALL_LAYERS / 2
+};
+
+typedef struct {
+    float hidden[IFN_SMALL_WIDTH];
+    float blocks[IFN_SMALL_BLOCKS][IFN_SMALL_WIDTH];
+} ifn_small_frame;
+
+/* Only the current activation and completed depth-residual rows are live. */
+static inline size_t ifn_small_handoff_bytes(size_t completed_layers) {
+    return sizeof(float) * IFN_SMALL_WIDTH * (1 + completed_layers / IFN_SMALL_BLOCK);
+}
+
+#endif

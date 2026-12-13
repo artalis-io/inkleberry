@@ -610,3 +610,237 @@ execution and uncontrolled filesystem page cache, so use the expert payload
 and hit counts for direct comparison. The Linux storage counters are
 observations for those runs. Artifacts are `ram-cache-4g`, `ram-cache-24g`,
 and their comparison JSON files in the reference evidence directory.
+
+### GPU expert-tier transport qualification
+
+The standalone trace client exercises three actual tiers without invoking
+Small's numerical GPU kernels. It serves a device hit from a CUDA allocation
+on one selected GPU, transfers a host hit from the pinned checkpoint's
+compressed byte representation in RAM, and loads a cold expert from the
+original SafeTensors extents with positional reads. RAM includes copies of
+device-resident entries, so the two configured budgets describe their
+respective tiers. It verifies a full byte-for-byte device round trip for
+each expert format. NVFP4 layer-wide outer-scale denominators remain in the
+checkpoint metadata, outside the per-expert allocations.
+
+On a reserved GPU, run:
+
+```sh
+python3 test/inkling2_small_tier_replay.py "$MODEL" "$VERIFIED" "$REPORT" \
+  "$WORK/trace-code" "$WORK/trace-prose" "$WORK/trace-document" \
+  --gpu 0 --vram-mib 98304 --ram-mib 196608 --reserve-mib 2048
+```
+
+The client clamps the requested device budget against CUDA-reported free
+memory after context creation. It also checks free memory before each
+allocation and leaves the configured reserve plus an allocation granularity
+guard. The process owns the CUDA context and releases device allocations
+when the context closes. The reserve is for this transfer-only test.
+A Small GPU runtime must budget shared weights, KV histories, activations
+and workspaces before deciding the production expert capacity.
+
+Per-position timings measure storage and transfer handling for an existing
+route trace. Linux process storage counters include all reads charged to
+the replay and reflect the filesystem cache state of the host.
+
+On core-1, `hsctl` stopped the idle vLLM service before qualification.
+Both RTX PRO 6000 cards were free of compute processes. GPU 0 had
+97,309 MiB free before CUDA context creation. The replay used GPU 0
+only, 192 GiB of expert RAM, and a 2 GiB device reserve.
+
+| Requested expert VRAM | Trace positions | Peak expert VRAM payload | VRAM hits | Host-to-device payload | SSD backing payload |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 48 GiB | 29 | 48.00 GiB | 5,952 / 11,136 | 99.14 GiB | 87.48 GiB |
+| 64 GiB | 29 | 64.00 GiB | 6,412 / 11,136 | 90.41 GiB | 87.48 GiB |
+| 96 GiB | 208 | 88.56 GiB | 55,468 / 79,872 | 459.82 GiB | 232.70 GiB |
+
+At the 96 GiB target, CUDA reported 95.03 GiB total and 94.48 GiB
+free after context creation. The 2 GiB reserve capped the configured
+payload budget at 92.48 GiB. Allocation granularity and the physical
+free-memory guard limited the observed peak to 88.56 GiB. The RAM tier
+served 12,093 of the 24,404 device misses, while 12,311 expert requests
+read from the checkpoint backing files. Peak cached RAM payload was
+192.00 GiB. Linux charged 44.77 GiB of process storage reads in that run.
+The replay took 90.75 seconds, with a median transfer-only step of
+278 ms. Both NVFP4 and MXFP8 passed the GPU round-trip check at every
+capacity. The first two rows use the same smoke trace. The maximum row
+uses the longer interleaved trace and has a different working set.
+
+The evidence directory `gpu-tier-replay` contains the exact-byte transfer
+reports, process timing, and paused GPU inventory.
+
+### Two-GPU placement and engine comparison
+
+[Strata's multi-GPU documentation](https://github.com/Niko1221/Strata/blob/main/docs/MULTI_GPU.md)
+describes layer splits and a host-resident expert complement that excludes
+device-cached experts. Its [second-GPU guide](https://github.com/Niko1221/Strata/blob/main/docs/SECOND_GPU.md)
+also describes peer and helper cache placement. Basalt, a Strata fork,
+exposes peer, layer-split and serving pool modes. It sizes the expert cache
+after weights, session buffers and device reserve. Its adaptive controls are
+model-specific. See [Basalt configuration](https://github.com/jesdga95/basalt/blob/main/docs/configuration/index.md).
+Both projects document Inkling 2 Mini. These mechanisms inform Small's
+design and their Mini results do not give Small throughput.
+
+The first Small GPU benchmark should pin the 10.67 GiB of dense layer and
+output-head weights, keep KV and convolution history on each layer's
+owning GPU, and split at the 24-layer block boundary. Carry Small's depth
+residual inputs across the boundary with the current activation. Keep
+the SafeTensors backing reader and host cache outside GPU execution, with
+unchanged routes and quantization.
+
+The 208-position interleaved replay used two separate 80 GiB expert LRUs
+and one shared 192 GiB inclusive host LRU. The cut is the number of layers
+on GPU 0.
+
+| Cut | GPU 0 transfers | GPU 1 transfers | Combined transfers |
+| ---: | ---: | ---: | ---: |
+| 24 | 120.20 GiB | 141.89 GiB | 262.10 GiB |
+| 25 | 126.71 GiB | 135.56 GiB | 262.27 GiB |
+| 26 | 134.94 GiB | 127.71 GiB | 262.65 GiB |
+| 30 | 169.66 GiB | 100.80 GiB | 270.46 GiB |
+
+At the measured single-device rate of about 23 GiB/s, the 24-layer cut
+implies an expert-transfer ceiling of about 18 positions/s with serialized
+copies and about 34 aggregate positions/s with ideal overlap at that rate
+per card. GPU compute, synchronization, peer transfers and SSD reads are
+outside these ceilings. The first hardware run should measure independent
+and concurrent PCIe bandwidth, handoff cost, and single-stream token latency
+before adding bounded transfer staging, prefetch, or a more compact
+host-resident complement.
+
+### Split boundary qualification
+
+The standalone text driver accepts `--layer-cut 24` to run split assembly
+on the CPU against the pinned checkpoint. Each stage allocates only its
+layer range's KV and convolution history. At the cut it copies one hidden
+row and four completed residual rows into a separate frame (92,160 bytes
+in FP32). Global layer IDs and position stay with the execution plan.
+No KV or convolution history crosses the boundary. The original invocation
+uses `--layer-cut 48` and runs a single stage.
+
+For the next GPU reservation, build the handoff probe on core-1:
+
+```sh
+cc -std=c11 -O2 -Wall -Wextra -Werror -I/usr/local/cuda/include \
+  test/inkling2_small_cuda_handoff.c -L/usr/local/cuda/lib64 \
+  -Wl,-rpath,/usr/local/cuda/lib64 -lcudart -o "$WORK/small-handoff"
+"$WORK/small-handoff" --p2p
+"$WORK/small-handoff" --staged
+```
+
+The probe times completed copies of the shared frame layout and compares
+the destination bytes. The staged mode uses pinned host memory so it
+can serve as a baseline if the direct path is unavailable. The driver
+reported peer-read capability in both directions on core-1.
+
+Use the same trace and checkpoint as the preceding replay for a two-card
+expert placement run:
+
+```sh
+python3 test/inkling2_small_tier_replay.py "$MODEL" "$VERIFIED" "$REPORT" \
+  "$WORK/trace-code" "$WORK/trace-prose" "$WORK/trace-document" \
+  --gpu 0 --second-gpu 1 --layer-cut 24 --vram-mib 81920 --ram-mib 196608
+```
+
+Each GPU has a separate context and expert cache. The RAM tier is shared
+and can evict a copy while an independent device cache still holds the
+expert. The report attributes exact transferred bytes to each GPU. This
+replay issues copies in trace order. A concurrent-copy bandwidth test
+and the native Small GPU operators are still required to measure
+two-GPU decode throughput.
+
+On core-1, the 24/24 CPU split matched all 882 pinned FP32 tensor checks
+and produced a byte-identical capture to single-stage AVX2, including
+routes and logits. The comparison is `cached-vs-split-24.json` in the
+reference evidence directory. The CUDA probe compiled and linked against
+CUDA 13. The mocked replay test verified context selection, cache hits,
+and teardown across both owners. vLLM stayed available throughout.
+The subsequent reserved-GPU run is reported below.
+
+### Live 24/24 transport results
+
+With both RTX PRO 6000 cards reserved on core-1, the 92,160-byte handoff
+passed byte-for-byte verification in both modes. The mean over 1,000
+completed copies was **8.106 µs direct peer-to-peer** and **13.327 µs
+through pinned host RAM**. The cards sit behind separate PCIe host
+bridges in the same NUMA node. A separate pinned 64 MiB asynchronous
+copy benchmark sustained 53.797 GiB/s on GPU 0, 53.564 GiB/s on GPU 1,
+and **107.087 GiB/s aggregate** with both streams active.
+
+The interleaved 208-position expert replay requested 80 GiB of expert
+VRAM per card, with 8 GiB device reserve per card and 192 GiB expert RAM
+shared. Both expert formats passed device round trips across the split.
+The hit and payload counts matched the independent cache replay exactly.
+
+| GPU | Peak expert VRAM | Expert hits | Host-to-device payload | Copy API wall time |
+| --- | ---: | ---: | ---: | ---: |
+| 0, layers 0–23 | 79.990 GiB | 32,732 | 120.202 GiB | 4.877 s |
+| 1, layers 24–47 | 79.999 GiB | 33,312 | 141.893 GiB | 5.837 s |
+
+Of 79,872 expert requests, 66,044 hit VRAM, 1,517 hit RAM after a VRAM
+miss, and 12,311 read from the backing files. The loader requested
+232.696 GiB using positional reads; Linux charged 106.52 GiB in process
+storage reads with the existing filesystem cache. Total replay took
+98.81 seconds. The same trace transferred 459.82 GiB to one GPU at its
+maximum tested budget, so this split moved 43.0% fewer bytes.
+The median transfer-and-lookup time for a continuation
+position was 187 ms, with a 648 ms p95.
+
+Using the measured per-card pinned bulk rates and each card's observed
+byte share gives copy-only ceilings of about 43 positions/s for serialized
+copies and 79 aggregate positions/s with full overlap. The replay itself
+uses pageable RAM and performs serialized copies and allocations, including
+SSD reads. Timing GPU inference requires integrating Small's native
+operators and measuring the complete execution path.
+
+The raw results are under `dual-gpu-replay` in the reference evidence
+directory. To repeat the bulk copy test, run `"$WORK/small-handoff"
+--bandwidth` during the same two-device reservation.
+
+### Configurable expert budgets
+
+Set GPU 0's expert budget with `--vram-mib` and independently override
+GPU 1 with `--second-vram-mib`. If omitted, GPU 1 uses the first GPU's
+requested budget. Each request is capped against its device's own free
+memory and reserve. Set the shared host retention budget with
+`--ram-mib`, including zero to exercise GPU plus SSD with transient host
+staging. Host retention is independent of the sum of the device budgets.
+
+Replaying the same 208 positions at 192, 224 and 256 GiB RAM requested
+232.696, 226.884 and 226.867 GiB from the backing files, respectively.
+The remaining 226.867 GiB at 256 GiB was all first touches. A full preload
+would need about 350.26 GiB of compressed expert payload plus metadata
+and host working memory. It would shift first-touch reads to startup,
+subject to the operator's host budget and the actual available memory.
+The previous token's top-eight routes covered 25.7% of the next token's
+experts for code, 34.5% for prose, and 25.8% for document extraction.
+These figures describe prediction before excluding experts already on
+device and motivate measuring prefetch utility before enabling it.
+
+### Bounded pinned expert staging
+
+Add `--staging-mib 32` to the expert tier replay command to enable two
+32 MiB page-locked slots and two independent copy streams per GPU.
+This adds 128 MiB of pinned host allocation in a two-GPU run, accounted
+for separately from `--ram-mib`. A 32 MiB slot fits the largest
+compressed expert in the pinned checkpoint. A larger payload fails
+before copying. Omitting the flag keeps the pageable baseline.
+
+Each slot waits before reuse, and eviction waits for the destination's
+pending copy before freeing it. Byte checks wait for the applicable
+upload. Both devices drain before the report is published. With staging
+enabled, individual position times cover enqueue and backpressure,
+while total elapsed time includes the final drain. Per-device staging
+wait counts and duration are recorded separately from copy API wall time.
+Allocation and eviction can still limit overlap. This is a demand-copy
+baseline for evaluating routing prefetch and longer traces.
+
+```sh
+python3 test/inkling2_small_tier_split.py
+```
+
+The test exercises two independent devices, an in-flight slot reuse,
+explicit destination retirement, size rejection, and teardown using
+deferred fake transfers. The CUDA entry points were checked on core-1
+with vLLM online. The staged path still needs a reserved-GPU comparison
+against the pageable replay.
