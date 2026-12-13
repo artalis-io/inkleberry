@@ -844,3 +844,36 @@ explicit destination retirement, size rejection, and teardown using
 deferred fake transfers. The CUDA entry points were checked on core-1
 with vLLM online. The staged path still needs a reserved-GPU comparison
 against the pageable replay.
+
+### Pageable versus pinned staging on core-1
+
+At source revision `b9d37ee`, the 24/24 split replay ran 208 interleaved
+positions in pageable, pinned, pinned, pageable order. All runs used
+80 GiB expert VRAM per GPU, an 8 GiB device reserve, and 192 GiB shared
+expert RAM. Pinned runs added two 32 MiB slots per GPU. Each run started
+with fresh application caches. The OS page cache was left in its normal
+state.
+
+| Run | Total replay | Process storage reads | Time in positional reads | Copy path API and packing time |
+| --- | ---: | ---: | ---: | ---: |
+| Pageable 1 | 96.19 s | 122.66 GiB | 44.56 s | 10.61 s |
+| Pinned 1 | 106.46 s | 106.27 GiB | 42.93 s | 13.22 s |
+| Pinned 2 | 109.99 s | 85.62 GiB | 47.15 s | 13.17 s |
+| Pageable 2 | 108.78 s | 89.75 GiB | 48.68 s | 11.18 s |
+
+All four runs matched in VRAM hits, RAM hits, backing payload, and
+device transfer bytes. Each copied 262.10 GiB to the GPUs and requested
+232.70 GiB from the backing files. Both expert formats passed byte
+round trips on every run. Total elapsed includes the final drain.
+Copy path timing includes different work for the two modes and is not
+a physical DMA duration. The pinned mean was 108.23 seconds, 5.6% above
+the pageable mean of 102.48 seconds. The differing physical storage
+counts and elapsed times limit causal attribution. Retain the pageable
+default.
+
+For the next loader experiment, isolate warm RAM-to-GPU transfer from
+storage reads and measure device allocation and eviction separately.
+Compare direct pageable upload and staged upload with the same reusable
+device buffers before adding routing-based prefetch. The external
+`pinned-staging-abba` evidence directory holds the raw reports and
+process timings.
