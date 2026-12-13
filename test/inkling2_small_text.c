@@ -11,7 +11,7 @@ enum {
     IFN_SMALL_BLOCK = 6,
     IFN_SMALL_BLOCKS = IFN_SMALL_LAYERS / IFN_SMALL_BLOCK,
     IFN_SMALL_VOCAB = IFN_INKLING_VOCAB,
-    IFN_SMALL_CONTEXT = 4,
+    IFN_SMALL_MAX_CONTEXT = 1024,
     IFN_SMALL_EXPERTS = 384,
     IFN_SMALL_TOP = 8,
     IFN_SMALL_LAYER_WEIGHTS = 24
@@ -24,8 +24,8 @@ ifn_status ifn_small_probe_expert(const ifn_cpu_expert_view *, const ifn_cpu_exp
 
 typedef struct {
     ifn_cpu_visit_state visits[IFN_SMALL_LAYERS];
-    float keys[IFN_SMALL_LAYERS][IFN_SMALL_CONTEXT * IFN_INKLING_KV];
-    float values[IFN_SMALL_LAYERS][IFN_SMALL_CONTEXT * IFN_INKLING_KV];
+    float *kv;
+    size_t capacity;
     float attn_conv[IFN_SMALL_LAYERS][3 * IFN_SMALL_WIDTH];
     float mlp_conv[IFN_SMALL_LAYERS][3 * IFN_SMALL_WIDTH];
     size_t position;
@@ -41,48 +41,39 @@ typedef ifn_status (*ifn_small_load_expert_fn)(void *, size_t, size_t, ifn_cpu_e
 typedef ifn_status (*ifn_small_observe_fn)(void *, const float *, const float *, const size_t *,
                                            const float *, size_t);
 
-__attribute__((visibility("default"))) ifn_small_text_lane *ifn_small_text_create(void) {
+__attribute__((visibility("default"))) ifn_small_text_lane *ifn_small_text_create(size_t capacity) {
+    if (!capacity || capacity > IFN_SMALL_MAX_CONTEXT)
+        return NULL;
     ifn_small_text_lane *lane = calloc(1, sizeof *lane);
     if (!lane)
         return NULL;
+    const size_t stride = capacity * IFN_INKLING_KV;
+    lane->kv = calloc(2 * IFN_SMALL_LAYERS * stride, sizeof *lane->kv);
+    if (!lane->kv) {
+        free(lane);
+        return NULL;
+    }
+    lane->capacity = capacity;
     for (size_t layer = 0; layer < IFN_SMALL_LAYERS; ++layer) {
-        lane->visits[layer].keys = lane->keys[layer];
-        lane->visits[layer].values = lane->values[layer];
-        lane->visits[layer].capacity = IFN_SMALL_CONTEXT;
+        lane->visits[layer].keys = lane->kv + 2 * layer * stride;
+        lane->visits[layer].values = lane->visits[layer].keys + stride;
+        lane->visits[layer].capacity = capacity;
     }
     return lane;
 }
 
 __attribute__((visibility("default"))) void ifn_small_text_destroy(ifn_small_text_lane *lane) {
+    if (lane)
+        free(lane->kv);
     free(lane);
 }
 
 static ifn_status ifn_small_depth(const uint8_t *query, const float *const *states, size_t count,
                                   float *out) {
-    float normalized[IFN_SMALL_BLOCKS + 1][IFN_SMALL_WIDTH], scores[IFN_SMALL_BLOCKS + 1];
-    float decoded[IFN_SMALL_WIDTH], peak = -INFINITY;
-    for (size_t i = 0; i < IFN_SMALL_WIDTH; ++i) {
-        ifn_status status = ifn_cpu_decode_f32(query + 4 * i, decoded + i);
-        if (status)
-            return status;
-    }
-    for (size_t i = 0; i < count; ++i) {
-        ifn_status status = ifn_cpu_rmsnorm(states[i], NULL, IFN_SMALL_WIDTH, normalized[i]);
-        if (status)
-            return status;
-        scores[i] = ifn_cpu_dot(decoded, normalized[i], IFN_SMALL_WIDTH) / sqrtf(IFN_SMALL_WIDTH);
-        peak = fmaxf(peak, scores[i]);
-    }
-    float total = 0;
-    for (size_t i = 0; i < count; ++i) {
-        scores[i] = expf(scores[i] - peak);
-        total += scores[i];
-    }
-    memset(out, 0, IFN_SMALL_WIDTH * sizeof *out);
-    for (size_t i = 0; i < count; ++i)
-        for (size_t j = 0; j < IFN_SMALL_WIDTH; ++j)
-            out[j] += (scores[i] / total) * normalized[i][j];
-    return IFN_OK;
+    float normalized[(IFN_SMALL_BLOCKS + 1) * IFN_SMALL_WIDTH];
+    float scores[IFN_SMALL_BLOCKS + 1], decoded[IFN_SMALL_WIDTH];
+    return ifn_cpu_depth_geometry(query, states, count, IFN_SMALL_WIDTH,
+                                  1.0f / sqrtf(IFN_SMALL_WIDTH), normalized, scores, decoded, out);
 }
 
 static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, size_t index,
@@ -121,7 +112,7 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, size_t inde
         depth[i] = blocks[i];
     depth[block_count] = hidden;
     float attention[3][IFN_SMALL_WIDTH], projected[IFN_SMALL_WIDTH], residual[IFN_SMALL_WIDTH];
-    float scores[IFN_SMALL_CONTEXT];
+    float scores[IFN_SMALL_MAX_CONTEXT];
     const size_t projections = layer.key_dynamic ? 3 : 1;
     for (size_t i = 0; i < projections; ++i) {
         ifn_status status = IFN_OK;
@@ -198,15 +189,14 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, size_t inde
     return observe ? observe(ctx, hidden, router, expert_ids, route_weights, index) : IFN_OK;
 }
 
-/* This driver is intentionally limited to the four-token CPU qualification
- * fixture. The loader owns borrowed pointers until the next loader call. */
+/* Qualification only. The loader owns borrowed pointers until the next loader call. */
 __attribute__((visibility("default"))) ifn_status ifn_small_text_step(
     ifn_small_text_lane *lane, const ifn_small_text_weights *text,
     ifn_small_load_layer_fn load_layer, ifn_small_load_expert_fn load_expert,
     ifn_small_observe_fn observe, void *ctx, float *embedding, float *final, float *logits) {
     if (!lane || !text || !load_layer || !load_expert || lane->failed)
         return IFN_INVALID_ARGUMENT;
-    if (lane->position == IFN_SMALL_CONTEXT)
+    if (lane->position == lane->capacity)
         return IFN_LIMIT;
     lane->failed = true;
     float hidden[IFN_SMALL_WIDTH], blocks[IFN_SMALL_BLOCKS][IFN_SMALL_WIDTH];

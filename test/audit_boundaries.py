@@ -77,6 +77,20 @@ class Boundaries(unittest.TestCase):
                 'ifn_session_cancel(void){return malloc(4)!=0;}'))
             self.assertTrue(any('ifn_session_cancel -> malloc' in s for s in a.audit(root)[0]))
 
+    def test_execution_backends_do_not_depend_on_each_other(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.fixture(root)
+            cpu = root / 'src/cpu'
+            gpu = root / 'cuda'
+            cpu.mkdir()
+            gpu.mkdir()
+            (cpu / 'math.c').write_text('#include "cuda/bridge.h"\n')
+            (gpu / 'math.cu').write_text('void ifn_launch(void) { ifn_cpu_depth(); }')
+            findings = a.audit(root)[0]
+            self.assertTrue(any('cpu backend depends on cuda' in s for s in findings))
+            self.assertTrue(any('cuda backend depends on cpu' in s for s in findings))
+
     def test_unbalanced_input_rejected(self):
         with self.assertRaises(ValueError):a.functions('int ifn_bad(void){')
         with self.assertRaises(ValueError):a.strip('/* unclosed')

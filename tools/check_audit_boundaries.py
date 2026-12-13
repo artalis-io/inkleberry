@@ -102,6 +102,29 @@ def audit(root):
         if file.name not in ('host_posix.c','host_win.c'):
             for m in re.finditer(r'\b('+'|'.join(sorted(OS_CALLS))+r')\s*\(',text):
                 findings.append(f'{file.relative_to(root)}:{text.count(chr(10),0,m.start())+1}: OS primitive outside platform layer: {m[1]}')
+    # Providers may share the public inference contract, but backend-private
+    # headers and entry points belong to their respective implementation.
+    backend_paths = {
+        'cpu': ('src/cpu', 'src/infer/cpu'),
+        'cuda': ('src/cuda', 'cuda', 'src/engine', 'src/infer'),
+    }
+    for backend, paths in backend_paths.items():
+        opposite = 'cuda' if backend == 'cpu' else 'cpu'
+        for path in paths:
+            for file in sorted((root / path).rglob('*')):
+                if file.suffix not in ('.c', '.h', '.cpp', '.cu', '.cuh'):
+                    continue
+                if backend == 'cuda' and 'cpu' in file.relative_to(root).parts:
+                    continue
+                text = file.read_text(encoding='utf-8')
+                headers = re.findall(r'^\s*#\s*include\s*[<"]([^>"\n]+)', text, re.M)
+                private = [h for h in headers if opposite in Path(h).parts or
+                           (backend == 'cpu' and Path(h).name.startswith(('cuda', 'cublas')))]
+                prefixes = ('ifn_cuda_', 'ifn_launch_', 'cuda', 'cublas') if backend == 'cpu' else ('ifn_cpu_',)
+                cross_calls = sorted(c for c in calls(strip(text)) if c.startswith(prefixes))
+                if private or cross_calls:
+                    findings.append(f'{file.relative_to(root)}: {backend} backend depends on '
+                                    f'{opposite}: {", ".join(private + cross_calls)}')
     hardware_calls = {c for callees in graph.values() for c in callees
                       if c.startswith(('ifn_cuda_', 'ifn_launch_', 'cuda', 'cublas'))}
     for name in sorted(CONTROL_ROOTS):

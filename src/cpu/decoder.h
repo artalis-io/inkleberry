@@ -54,6 +54,8 @@ ifn_status ifn_cpu_linear(ifn_cpu_bf16_dot_fn dot, const uint8_t *, size_t rows,
                           size_t cols, float *);
 float ifn_cpu_dot(const float *, const float *, size_t);
 float ifn_cpu_sigmoid(float);
+ifn_status ifn_cpu_depth_geometry(const uint8_t *, const float *const *, size_t, size_t, float,
+                                  float *, float *, float *, float *);
 ifn_status ifn_cpu_depth(const uint8_t *, const float *const *, size_t, float *);
 ifn_status ifn_cpu_control(ifn_cpu_bf16_dot_fn dot, const ifn_cpu_controller *, const uint8_t *,
                            const float *const previous[2], float *);
@@ -72,5 +74,9 @@ ifn_status ifn_cpu_attention(ifn_cpu_bf16_dot_fn dot, const ifn_cpu_layer *, ifn
 ifn_status ifn_cpu_small_attention(ifn_cpu_bf16_dot_fn dot, const ifn_cpu_layer *,
                                    ifn_cpu_visit_state *, size_t position,
                                    const float *const inputs[3], float *scores, float *out);
+void ifn_cpu_route_select(float *, size_t, size_t, size_t *);
+ifn_status ifn_cpu_expert_project(ifn_cpu_nvfp4_fn, const ifn_cpu_expert_view *,
+                                  const ifn_cpu_expert_view *, size_t, const float *, size_t,
+                                  size_t, float *, float *);
 ifn_status ifn_cpu_moe(const ifn_cpu_profile *, const ifn_cpu_layer *, const float *, float *);
 #endif

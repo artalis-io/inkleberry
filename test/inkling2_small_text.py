@@ -24,6 +24,7 @@ from inkling2_small_moe import View
 
 BYTES = {"BF16": 2, "F32": 4, "U8": 1, "F8_E4M3": 1}
 ABORTED = 1
+PADDED_VOCAB = 201024
 
 
 class TextWeights(C.Structure):
@@ -179,6 +180,59 @@ class Loader:
             self.save(f"{name}-{label}", address, count)
 
 
+def trace_cases(path):
+    cases = json.loads(path.read_text())
+    if not isinstance(cases, dict) or not cases:
+        raise ValueError("Expected a mapping from case names to prompt and continuation IDs")
+    for name, case in cases.items():
+        if not isinstance(case, dict) or set(case) != {"prompt", "continuation"}:
+            raise ValueError(f"{name}: expected prompt and continuation arrays")
+        for tokens in case.values():
+            if (not isinstance(tokens, list) or not tokens or
+                    any(type(token) is not int or not 0 <= token < VOCAB for token in tokens)):
+                raise ValueError(f"{name}: invalid token IDs")
+        if sum(map(len, case.values())) > 1024:
+            raise ValueError(f"{name}: more than 1024 positions")
+    return cases
+
+
+def record_routes(cases, library, loader):
+    for case, phases in cases.items():
+        capacity = sum(map(len, phases.values()))
+        lane = library.ifn_small_text_create(capacity)
+        if not lane:
+            raise RuntimeError(f"Could not allocate the native Small lane for {case}")
+        routes = []
+        observer = Observe(loader.checked(
+            lambda _hidden, _router, ids, _weights, layer: routes.append(
+                {"layer": layer, "experts": list(ids[:TOP_K])})))
+        position = 0
+        try:
+            for phase, tokens in (
+                ("prompt", phases["prompt"]), ("continuation", phases["continuation"])
+            ):
+                for token in tokens:
+                    routes.clear()
+                    with ExitStack() as stack:
+                        maps = Maps(stack)
+                        embed, _ = loader.shards.read(maps, "embed.weight", "BF16", (PADDED_VOCAB, HIDDEN), token)
+                        norm, _ = loader.shards.read(maps, "embed_norm.weight", "BF16", (HIDDEN,))
+                        text = TextWeights(embed, norm, None, None, None)
+                        status = library.ifn_small_text_step(
+                            lane, C.byref(text), loader.load_layer, loader.load_expert,
+                            observer, None, None, None, None)
+                    if status or len(routes) != 48:
+                        if loader.error:
+                            raise loader.error
+                        raise RuntimeError(f"{case} position {position}: incomplete routing, status {status}")
+                    print(json.dumps({"case": case, "phase": phase, "position": position,
+                                      "token": token, "layers": routes}, separators=(",", ":")),
+                          file=loader.trace, flush=True)
+                    position += 1
+        finally:
+            library.ifn_small_text_destroy(lane)
+
+
 def run(args):
     if sys.byteorder != "little":
         raise RuntimeError("The Small CPU fixture requires little endian")
@@ -189,16 +243,32 @@ def run(args):
         raise RuntimeError("Expected the pinned, unchanged checkpoint verification receipt")
     shards = Shards(args.model)
     library = C.CDLL(str(args.library.resolve()))
+    library.ifn_small_text_create.argtypes = [C.c_size_t]
     library.ifn_small_text_create.restype = C.c_void_p
     library.ifn_small_text_destroy.argtypes = [C.c_void_p]
     library.ifn_small_text_step.argtypes = [C.c_void_p, C.POINTER(TextWeights), LoadLayer,
                                             LoadExpert, Observe, C.c_void_p] + [C.c_void_p] * 3
 
+    cases = trace_cases(args.trace_cases) if args.trace_cases else None
     args.output.mkdir()
     loader = Loader(shards, args.output)
+    if cases is not None:
+        try:
+            with (args.output / "routes.partial.jsonl").open("x") as trace:
+                loader.trace = trace
+                record_routes(cases, library, loader)
+        finally:
+            loader.layer_files.close()
+        if checkpoint_identity(args.model) != identity:
+            raise RuntimeError("Checkpoint changed during the native run")
+        (args.output / "manifest.json").write_text(json.dumps(
+            dict(PROVENANCE, producer="inkleberry-small-cpu-fixture",
+                 mode="teacher-forced-routing", cases=cases), indent=2) + "\n")
+        (args.output / "routes.partial.jsonl").rename(args.output / "routes.jsonl")
+        return
     try:
         for case in PIN["cases"]:
-            lane = library.ifn_small_text_create()
+            lane = library.ifn_small_text_create(4)
             if not lane:
                 raise RuntimeError("Could not allocate the native Small lane")
             try:
@@ -211,11 +281,11 @@ def run(args):
                             loader.routes[probe] = {}
                         with ExitStack() as stack:
                             text = Maps(stack)
-                            embed, _ = shards.read(text, "embed.weight", "BF16", (201024, HIDDEN), token)
+                            embed, _ = shards.read(text, "embed.weight", "BF16", (PADDED_VOCAB, HIDDEN), token)
                             norm, _ = shards.read(text, "embed_norm.weight", "BF16", (HIDDEN,))
                             head = final_query = final_norm = 0
                             if capture:
-                                head, _ = shards.read(text, "unembed.weight", "BF16", (201024, HIDDEN))
+                                head, _ = shards.read(text, "unembed.weight", "BF16", (PADDED_VOCAB, HIDDEN))
                                 final_query, _ = shards.read(text, "attn_res.output_query", "F32", (HIDDEN,))
                                 final_norm, _ = shards.read(text, "norm.weight", "BF16", (HIDDEN,))
                             weights = TextWeights(embed, norm, final_query, final_norm, head)
@@ -249,4 +319,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("model", "verified", "library", "output"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--trace-cases", type=Path)
     run(parser.parse_args())

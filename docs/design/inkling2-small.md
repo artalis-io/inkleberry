@@ -262,7 +262,7 @@ Transformers environment and checkpoint as the streamed capture.
 cc -std=c11 -O2 -Wall -Wextra -Werror -fno-fast-math -ffp-contract=off \
   -fPIC -ffunction-sections -fdata-sections -fvisibility=hidden -shared \
   -Wl,--gc-sections -Wl,--no-undefined -Iinclude -Isrc -Isrc/core -Isrc/model \
-  test/inkling2_small_moe.c src/cpu/weights.c src/cpu/weight_decode.c \
+  test/inkling2_small_moe.c src/cpu/decoder_math.c src/cpu/weights.c src/cpu/weight_decode.c \
   src/core/foundation.c -lm -o "$WORK/small-moe.so"
 HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES='' PYTHONDONTWRITEBYTECODE=1 \
   PYTHONPATH="$TRANSFORMERS/src" /path/to/torch-env/bin/python \
@@ -389,3 +389,85 @@ Small owns its post-attention and post-MLP convolution histories at
 Small's hidden width. The first run exposed an overwrite on the second
 token when these buffers were sized for Mini. Both continuation cases
 passed after allocating width-correct Small histories.
+
+### Model assembly and backend boundaries
+
+Mini's CPU decoder and the standalone Small driver share the CPU attention,
+depth mixing, expert selection, expert projections, normalization, linear
+projection, and convolution operators. Geometry, checkpoint binding,
+residual block order, and expert weight-streaming policy are supplied by
+the model assembly. Mini keeps its existing expert accumulation order and
+routing-weight arithmetic. Small's driver retains its own accumulation order
+and routing-weight arithmetic for comparison with the pinned reference.
+The CUDA source and ABI have no dependency on the CPU implementation.
+Small's current execution evidence is for the CPU qualification driver.
+
+The architecture audit traced Mini from its CPU provider through the CPU
+decoder and traced Small from the standalone loader through the same CPU
+math. The CUDA path uses its own private bridge. The audit checks both
+backend source trees for private cross-backend includes or calls, with a
+mutation test in each direction. Run `make audit-boundary-check` alongside
+the CPU reference, context, and provider checks.
+
+After sharing depth and expert operators, the core-1 run again passed all
+882 tensor comparisons and matched all 288 expert selections and all six
+greedy token IDs. The largest vocabulary logit delta was `9.537e-5`.
+The AVX2 Mini replay yielded four byte-identical complete logit rows
+(SHA-256 `922b022e4f87193f34cb6c0185b71ba12c010f01bceb1ea8abe4c47829000d87`).
+The Small comparison report is `cached-vs-native-text-shared.json`.
+Local `make check` passed, including the architecture gate.
+
+### Routing traces and cache sizing
+
+Routing mode accepts explicit token IDs and holds one native sequence per
+case across prompt and continuation. Each record contains the case, phase,
+position, token ID and eight selected experts from each of the 48 layers.
+It supports up to 1,024 positions and omits the vocabulary head because
+continuation tokens are supplied by the workload. Only a completed trace is
+published as `routes.jsonl`. A partial run stays in `routes.partial.jsonl`.
+
+Use the same probe build above, then run:
+
+```sh
+ionice -c3 nice -n 19 python3 test/inkling2_small_text.py \
+  "$MODEL" "$VERIFIED" "$WORK/small-text.so" "$ROUTES" \
+  --trace-cases test/fixtures/inkling2-small-route-smoke.json
+python3 tools/analyze_small_routes.py "$ROUTES" \
+  --vram-gib 8 24 48 --ram-gib 48 96 192
+```
+
+The smoke fixture uses the SHA-256-pinned Small tokenizer with
+`tokenizers==0.22.1` and special-token insertion disabled. It encodes
+`def add(a, b):` followed by a newline and `    return a + b` plus a final
+newline, and `Why do roads freeze?` followed by
+` Water freezes when temperatures fall below zero.`. For each case,
+encode the prompt and the full text, verify the prompt IDs are a prefix
+of the full IDs, and use the remaining IDs as the continuation. A real
+workload capture should use diverse, substantially longer sequences and
+an arrival order representative of the intended serving workload.
+
+Replay simulates byte-bounded inclusive LRU for the two tiers. RAM hits
+include accesses also served from VRAM. A RAM miss estimates expert tensor
+payload fetched from backing storage. The calculation excludes OS page
+cache, read amplification, shared tensor overhead, and concurrency.
+These estimates describe the recorded access sequence. Cold-device disk
+I/O and production cache effectiveness require separate measurements.
+
+The core-1 smoke run captured 29 positions, including 16 continuation
+positions, across both cases. It recorded 11,136 expert accesses and
+4,587 distinct layer/expert pairs, with 87.48 GiB of unique expert payload.
+The two cases ran independently on CPU and completed in 16:16 and 15:14,
+respectively, each below 470 MiB peak RSS. The combined replay starts with
+empty caches and processes code followed by prose.
+
+| Expert VRAM | Expert RAM | Host-to-device payload | SSD payload |
+| ---: | ---: | ---: | ---: |
+| 8 GiB | 48 GiB | 142.51 GiB | 89.97 GiB |
+| 24 GiB | 96 GiB | 105.28 GiB | 87.48 GiB |
+| 48 GiB | 96 GiB | 89.97 GiB | 87.48 GiB |
+
+These figures come from the simulated cache replay in
+`routing-smoke-cache-replay.json`. Cache budgets exclude shared weights,
+KV, and workspace. Two short sequences establish the trace and replay
+pipeline. Production sizing requires a broader workload and sustained
+reuse measurements.
