@@ -1496,3 +1496,35 @@ and timing runs peaked at 66,540 and 65,222 MiB. The raw traces remain
 on core-1 under `warp-route-ab.iO4QOv` in the CUDA expert workspace.
 The local reference evidence directory contains `warp-route-ab` with
 the commands, summaries, timing samples, GPU telemetry and library hashes.
+
+### Small MTP target input sensitivity
+
+The separate `mtp.safetensors` on core-1 has SHA-256
+`3b265640ec84ba66e928a2844c4c022c94be731336b0f63755a20a247bfd2a36`.
+Pin it independently because the main shard index excludes this file.
+The Small configuration specifies five draft layers, an eight-position
+block, a rank-256 Markov head and eight target taps. Its BF16 fuse matrix
+has six rows and eight columns. Mini's CUDA kernel specializes four rows
+and four columns. Keep Mini's launch and layout unchanged.
+
+```sh
+python3 -B test/inkling2_small_mtp.py "$MODEL" "$CACHED_REFERENCE" "$NATIVE_CAPTURE"
+```
+
+This standalone test applies the same high-precision mix to the pinned
+Transformers target capture and the Small CUDA target capture. It assumes
+visit inputs at 5, 11, 17, 23, 29, 35 and 41 (outputs of zero-based layers
+4 through 40 at intervals of six), plus the final normalized state at 48.
+That assumption follows the visit-input convention used in Basalt's
+`src/models/inkling2/session_forward.cpp`. Each row uses softmax over
+taps followed by RMS normalization and the corresponding checkpoint
+scale. The existing target capture contains only the last position of
+each probe. It cannot reconstruct an entire draft KV history.
+
+Across six probes and six mixes all 36 comparisons passed. Maximum RMS
+error was 1.85e-5 and maximum absolute error was 7.26e-5 (rounded up).
+A corrupted draft file was rejected and substituting zeros for a layer-4
+row failed the comparison. This bounds the effect of target drift under
+the assumed formula. Independent draft traces must still establish tap
+placement, normalization, proposal logits and verification semantics before
+claiming MTP support.
