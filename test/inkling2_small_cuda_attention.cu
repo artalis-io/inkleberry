@@ -19,6 +19,8 @@ constexpr size_t ifn_small_matrix_bytes = size_t(ifn_small_q) * IFN_SMALL_WIDTH 
 
 struct ifn_small_cuda_sequence {
     int gpu = 0, capacity = 0, first = 0, end = 0;
+    size_t kv_offset[IFN_SMALL_LAYERS]{};
+    int kv_capacity[IFN_SMALL_LAYERS]{};
     bool resident_dense = false;
     __nv_bfloat16 *dense[IFN_SMALL_LAYERS][14]{};
     int next_attention[IFN_SMALL_LAYERS]{};
@@ -255,7 +257,7 @@ ifn_small_cuda_sequence_destroy(ifn_small_cuda_sequence *s) {
 extern "C" __attribute__((visibility("default"))) int
 ifn_small_cuda_sequence_create_range(int gpu, int capacity, int first, int end, int resident,
                                      ifn_small_cuda_sequence **out) {
-    if (!out || capacity < 1 || capacity > ifn_small_window || first < 0 || first >= end ||
+    if (!out || capacity < 1 || capacity > IFN_SMALL_MAX_DEVICE_CONTEXT || first < 0 || first >= end ||
         end > IFN_SMALL_LAYERS)
         return cudaErrorInvalidValue;
     *out = nullptr;
@@ -269,11 +271,18 @@ ifn_small_cuda_sequence_create_range(int gpu, int capacity, int first, int end, 
     s->end = end;
     s->resident_dense = resident != 0;
     const int count = end - first;
+    size_t kv_elements = 0;
+    for (int layer = first; layer < end; ++layer) {
+        const int slots = (layer + 1) % IFN_SMALL_BLOCK == 0 ? capacity : (capacity < ifn_small_window ? capacity : ifn_small_window);
+        s->kv_offset[layer] = kv_elements;
+        s->kv_capacity[layer] = slots;
+        kv_elements += size_t(2) * slots * ifn_small_kv;
+    }
     const size_t scratch = 2 * IFN_SMALL_WIDTH + 3 * ifn_small_q + ifn_small_heads * ifn_small_rel +
                            ifn_small_heads + ifn_small_kv + 32 + size_t(ifn_small_heads) * capacity;
     const cudaError_t status = [&] {
         IFN_SMALL_CUDA_TRY(cudaStreamCreateWithFlags(&s->stream, cudaStreamNonBlocking));
-        IFN_SMALL_CUDA_TRY(cudaMalloc(&s->kv, sizeof(float) * 2 * count * capacity * ifn_small_kv));
+        IFN_SMALL_CUDA_TRY(cudaMalloc(&s->kv, sizeof(float) * kv_elements));
         IFN_SMALL_CUDA_TRY(cudaMalloc(&s->kv_conv, sizeof(float) * 6 * count * ifn_small_kv));
         IFN_SMALL_CUDA_TRY(cudaMalloc(&s->post_conv, sizeof(float) * 6 * count * IFN_SMALL_WIDTH));
         IFN_SMALL_CUDA_TRY(cudaMalloc(&s->scratch, scratch * sizeof(float)));
@@ -306,10 +315,11 @@ ifn_small_cuda_attention_step(ifn_small_cuda_sequence *s, const uint8_t *const *
     float *combined = gate + ifn_small_q, *relative = combined + ifn_small_q;
     float *sink = relative + ifn_small_heads * ifn_small_rel, *projected = sink + ifn_small_heads;
     float *taps = projected + ifn_small_kv, *scores = taps + 32;
-    const size_t history_stride = size_t(s->capacity) * ifn_small_kv;
-    float *keys = s->kv + 2 * (layer - s->first) * history_stride, *values = keys + history_stride;
-    float *slots[] = {keys + (position % s->capacity) * ifn_small_kv,
-                      values + (position % s->capacity) * ifn_small_kv};
+    const int capacity = s->kv_capacity[layer];
+    const size_t history_stride = size_t(capacity) * ifn_small_kv;
+    float *keys = s->kv + s->kv_offset[layer], *values = keys + history_stride;
+    float *slots[] = {keys + (position % capacity) * ifn_small_kv,
+                      values + (position % capacity) * ifn_small_kv};
     const cudaError_t status = [&] {
         for (int i = 0; i < 2; ++i) {
             IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(input, inputs[i + 1],
@@ -353,7 +363,7 @@ ifn_small_cuda_attention_step(ifn_small_cuda_sequence *s, const uint8_t *const *
         constexpr dim3 grid(ifn_small_heads), block(ifn_small_head);
 #endif
         ifn_small_attention_state<<<grid, block, 0, s->stream>>>(
-            query, relative, gate, sink, keys, values, s->clip, s->bias, s->capacity, position,
+            query, relative, gate, sink, keys, values, s->clip, s->bias, capacity, position,
             dynamic, scores, combined);
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
         IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[6], IFN_SMALL_WIDTH, combined, ifn_small_q,

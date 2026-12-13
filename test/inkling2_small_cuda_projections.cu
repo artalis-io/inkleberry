@@ -21,6 +21,7 @@ struct ifn_small_cuda_work {
     float *up = nullptr;
     float *activation = nullptr;
     float *output = nullptr;
+    float *sum = nullptr;
     cudaStream_t stream = nullptr;
     int gpu = 0;
     uint8_t *head = nullptr;
@@ -102,7 +103,7 @@ ifn_small_cuda_expert_destroy(ifn_small_cuda_work *work) {
     for (void *buffer : {static_cast<void *>(work->weights), static_cast<void *>(work->scales),
                          static_cast<void *>(work->input), static_cast<void *>(work->up),
                          static_cast<void *>(work->activation), static_cast<void *>(work->output),
-                         static_cast<void *>(work->head), static_cast<void *>(work->logits)}) {
+                         static_cast<void *>(work->sum), static_cast<void *>(work->head), static_cast<void *>(work->logits)}) {
         if (buffer) {
             cudaError_t status = cudaFree(buffer);
             if (result == cudaSuccess)
@@ -198,6 +199,52 @@ ifn_small_cuda_expert_resident(ifn_small_cuda_work *work, const uint8_t *up,
     return status == cudaSuccess ? completion : status;
 }
 
+namespace {
+struct ifn_small_resident_weights {
+    const uint8_t *up, *up_scales, *down, *down_scales;
+    float up_outer, down_outer;
+    int nvfp4;
+};
+
+__global__ void ifn_small_accumulate_expert(float *sum, const float *out, float weight) {
+    const int channel = blockIdx.x * blockDim.x + threadIdx.x;
+    sum[channel] += out[channel] * weight;
+}
+} // namespace
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_expert_group(ifn_small_cuda_work *work, const ifn_small_resident_weights *weights,
+                           const float *coefficients, const float *input, float *output) {
+    if (!work || !weights || !coefficients || !input || !output)
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(cudaSetDevice(work->gpu));
+    if (!work->sum)
+        IFN_SMALL_CUDA_TRY(cudaMalloc(&work->sum, ifn_small_width * sizeof(float)));
+    const cudaError_t status = [&] {
+        IFN_SMALL_CUDA_TRY(cudaMemsetAsync(work->sum, 0, ifn_small_width * sizeof(float), work->stream));
+        IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(work->input, input, ifn_small_width * sizeof(float),
+                                           cudaMemcpyHostToDevice, work->stream));
+        for (int i = 0; i < 8; ++i) {
+            const auto &expert = weights[i];
+            IFN_SMALL_CUDA_TRY(ifn_small_matrix(work, expert.up, expert.up_scales, expert.up_outer,
+                                               expert.nvfp4, ifn_small_width, work->input, work->up));
+            ifn_small_expert_activation<<<(ifn_small_intermediate + 127) / 128, 128, 0, work->stream>>>(
+                work->up, work->activation);
+            IFN_SMALL_CUDA_TRY(cudaGetLastError());
+            IFN_SMALL_CUDA_TRY(ifn_small_matrix(work, expert.down, expert.down_scales,
+                                               expert.down_outer, expert.nvfp4, ifn_small_intermediate,
+                                               work->activation, work->output));
+            ifn_small_accumulate_expert<<<ifn_small_width / 128, 128, 0, work->stream>>>(
+                work->sum, work->output, coefficients[i]);
+            IFN_SMALL_CUDA_TRY(cudaGetLastError());
+        }
+        return cudaMemcpyAsync(output, work->sum, ifn_small_width * sizeof(float),
+                               cudaMemcpyDeviceToHost, work->stream);
+    }();
+    const cudaError_t completion = cudaStreamSynchronize(work->stream);
+    return status == cudaSuccess ? completion : status;
+}
+
 extern "C" __attribute__((visibility("default"))) int
 ifn_small_cuda_head(ifn_small_cuda_work *work, const uint8_t *weights, size_t rows,
                     const float *input, float *output) {
@@ -234,22 +281,24 @@ ifn_small_cuda_head(ifn_small_cuda_work *work, const uint8_t *weights, size_t ro
     return status == cudaSuccess ? completion : status;
 }
 
-extern "C" __attribute__((visibility("default"))) int
-ifn_small_cuda_linear(ifn_small_cuda_work *work, const uint8_t *weights, size_t rows,
-                      const float *input, size_t cols, float *output) {
+namespace {
+int ifn_small_cuda_linear_run(ifn_small_cuda_work *work, const uint8_t *weights, size_t rows,
+                      const float *input, size_t cols, float *output, bool resident) {
     if (!work || !weights || !input || !output || !rows || !cols || cols % 8 ||
         rows > ifn_small_projection_width || cols > ifn_small_projection_width ||
         sizeof(__nv_bfloat16) * cols * rows > ifn_small_weight_bytes)
         return cudaErrorInvalidValue;
     IFN_SMALL_CUDA_TRY(cudaSetDevice(work->gpu));
     cudaError_t status = [&] {
-        IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(work->weights, weights,
-                                           rows * cols * sizeof(__nv_bfloat16),
-                                           cudaMemcpyHostToDevice, work->stream));
+        if (!resident)
+            IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(work->weights, weights,
+                                               rows * cols * sizeof(__nv_bfloat16),
+                                               cudaMemcpyHostToDevice, work->stream));
+        const auto *matrix = reinterpret_cast<const __nv_bfloat16 *>(resident ? weights : work->weights);
         IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(work->input, input, cols * sizeof(float),
                                            cudaMemcpyHostToDevice, work->stream));
         ifn_cuda::ifn_cuda_launch_bf16_linear(
-            reinterpret_cast<const __nv_bfloat16 *>(work->weights), work->input, work->output, 1,
+            matrix, work->input, work->output, 1,
             int(rows), int(cols), work->stream);
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
         return cudaMemcpyAsync(output, work->output, rows * sizeof(float), cudaMemcpyDeviceToHost,
@@ -257,6 +306,20 @@ ifn_small_cuda_linear(ifn_small_cuda_work *work, const uint8_t *weights, size_t 
     }();
     cudaError_t completion = cudaStreamSynchronize(work->stream);
     return status == cudaSuccess ? completion : status;
+}
+
+} // namespace
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_linear(ifn_small_cuda_work *work, const uint8_t *weights, size_t rows,
+                      const float *input, size_t cols, float *output) {
+    return ifn_small_cuda_linear_run(work, weights, rows, input, cols, output, false);
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_linear_resident(ifn_small_cuda_work *work, const uint8_t *weights, size_t rows,
+                               const float *input, size_t cols, float *output) {
+    return ifn_small_cuda_linear_run(work, weights, rows, input, cols, output, true);
 }
 
 extern "C" __attribute__((visibility("default"))) int

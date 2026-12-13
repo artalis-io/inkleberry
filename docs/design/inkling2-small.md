@@ -1227,3 +1227,145 @@ cold-cache comparisons and post-change kernel attribution open.
 
 Capture manifests, raw generation timings, and comparison results are
 in `attention-parallel-ab` in the reference evidence directory.
+
+### Parallel attention follow-up trace
+
+The 25-token prompt and 47 timed decode steps from the previous profile
+were repeated after the parallel attention change. The trace matched the
+prior 48 output tokens. Traced wall time was 2.995 s.
+
+| Component | Total time across the trace |
+| --- | ---: |
+| Attention state kernel | 0.078 s |
+| Expert linear kernels | 0.573 s |
+| BF16 linear kernels | 0.391 s |
+| GPU copy engines | 0.370 s |
+| Neither GPU work nor CUDA runtime call active | 0.991 s |
+
+The trace still recorded 76,798 asynchronous copy calls and 8.88 GB of
+host-to-device traffic. The BF16 router matrix is re-uploaded in the
+generic projection path. At 384 × 4,608 BF16 values per layer and 2,256
+layer invocations, router matrices alone account for approximately
+7.98 GB of expected transfers. The CUDA API time includes time waiting
+for prior GPU work and overlaps the interval of device execution.
+
+The cache-hit experiment keeps the input, intermediate vectors and
+ordered FP32 expert sum on the GPU for the full selected group. Enable
+it in the qualification driver with `--resident-group`. The host
+continues to rank the route and own cache residency and eviction. Any
+missing expert keeps the complete group on the existing per-expert
+path. This isolates the synchronization and activation-transfer effect
+from a router or cache-policy change.
+
+The warm resident-group control/candidate/control run used six samples
+per group. The two controls measured 16.612 and 16.682 tok/s median,
+and the candidate measured 17.505 tok/s. Median per-request p95 token
+latency changed from 60.8 ms in the trailing control to 57.9 ms.
+All 18 runs matched all 48 output tokens. Each warm candidate request
+used the grouped path for every layer visit in prefill and decode
+(3,456 groups) and uploaded zero expert bytes. The paired controls
+used the same libraries and disabled only grouping.
+
+The existing qualification capture matched its scalar predecessor
+byte for byte and passed all 882 pinned numerical comparisons. This
+capture uses a smaller cache to exercise the fallback. The warm
+generation sample exercises the grouped path. Neither sample is a
+qualification of GPU top-k ranking or CUDA graph replay.
+
+The next device-residency experiment should keep router matrices
+resident while retaining host ranking. That separates weight-transfer
+savings from a numerical change to ranking. A graph for the expert
+group needs stream-ordered descriptor updates and cache pointers
+that remain live through replay completion. Capturing a graph per
+expert combination would couple graph lifetime to cache eviction.
+
+A code/prose/code/prose replay used 48 GiB of expert VRAM per GPU to
+exercise misses. Both modes matched all 192 generated tokens and
+uploaded the same expert bytes per request (111.86, 86.80, 84.40 and
+86.80 GiB, including prefill). The candidate used 988–1,176 resident
+groups per request and retained the fallback for the remaining visits.
+Decode wall time varied materially across the runs, so this replay
+qualifies mixed hit/miss behavior without a throughput claim.
+
+### Local window rollover and longer-context traces
+
+The diagnostic GPU path accepts up to 4,096 positions. Each local layer
+uses a ring capped at 1,024 positions. Every sixth layer keeps full FP32
+history for the request. The CPU diagnostic cap remains 1,024.
+The long prompts repeat the same code token fixture and execute real
+prefill followed by 47 timed decode steps.
+
+| Prompt tokens | Traced decode wall | Attention kernel time | GPU copy time | Expert uploads, prefill and decode |
+| ---: | ---: | ---: | ---: | ---: |
+| 25 | 2.995 s | 0.078 s | 0.370 s | 0 GiB |
+| 1,010 | 4.374 s | 1.131 s | 0.531 s | 113.37 GiB |
+| 2,048 | 4.634 s | 1.320 s | 0.563 s | 248.82 GiB |
+
+At 1,010 prompt tokens, the scalar comparison ran parallel attention
+through position 1007 and switched to scalar FP32 at position 1008.
+All 48 output tokens matched both parallel runs across the local
+window rollover. Both 2,048-token runs matched all 48 output tokens.
+These are greedy agreement checks for the fixed fixture. Long-context
+retrieval quality and the full 4,096-position cap were outside this run.
+
+The SQLite traces, qualification comparisons, raw timings and run
+commands are in `parallel-attention-reprofile` in the reference
+evidence directory.
+
+### Router residency and comparison with Strata and Basalt
+
+[Strata's Inkling CUDA runner](https://github.com/Niko1221/Strata/blob/68d642db54d4e41054f74ff09d9d173dbcaa446d/engine/src/inkling2/cuda/ink_runner.cuh)
+takes device pointers to the router weights and biases from its placed
+trunk. The CUDA router computes top-k on the device. Its peer path can
+send activations and routing metadata to the second device with stream
+events. The separate hybrid path uses a CPU work queue for experts
+outside device memory.
+
+[Basalt's Inkling session](https://github.com/jesdga95/basalt/blob/cd902c868f0fd4c909e325a3002ba929ee2e254a/src/models/inkling2/session_forward.cpp)
+keeps routing and expert planning on the device. The device plan
+uses a table of expert locations and can hand selected RAM experts
+to a CPU pool alongside GPU work. Its runner can also estimate
+the next visit's route on a separate stream for prefetch. Basalt's
+[Inkling notes](https://github.com/jesdga95/basalt/blob/cd902c868f0fd4c909e325a3002ba929ee2e254a/docs/models/inkling2.md)
+describe decode-window graphs and compact KV formats for Mini. These
+source observations cover engine structure. We did not benchmark
+either engine on this Small checkpoint.
+
+Small's `--resident-router` experiment keeps one immutable BF16
+matrix per layer on the assigned GPU. This adds 81 MiB per device
+for a 24/24 split. The existing GEMV, host ranking, cache policy,
+expert ordering, and FP32 KV are shared by both arms of the A/B.
+The router allocations live for the probe process and count toward
+the memory used alongside the expert cache.
+
+The A/B on core-1 used the same 25-token code prompt and 48 greedy
+output tokens as the resident expert group benchmark. All three arms
+enabled resident expert grouping. Each arm ran six warm samples after
+a cache-filling request.
+
+| Run order | Warm decode median | Min–max | Median per-run p95 token interval |
+| --- | ---: | ---: | ---: |
+| Router streamed before | 17.263 tok/s | 17.210–17.323 | 58.47 ms |
+| Router resident | 20.911 tok/s | 20.758–20.924 | 48.43 ms |
+| Router streamed after | 16.699 tok/s | 16.586–16.778 | 60.40 ms |
+
+Router residency improved decode by 21.1% against the faster control.
+The 18 warm samples and two traced samples matched every output token
+and uploaded zero expert bytes. The pinned layer, route and logit
+capture matched the earlier capture byte for byte and passed all 882
+reference comparisons. The paired traces each covered 47 decode steps.
+Host-to-device copies fell by 2,256 calls, from 8.589 GB to 0.605 GB.
+Summed device-side time for those copies fell from 392.8 ms to 33.1 ms.
+Device-to-host traffic stayed at 211.7 MB, reflecting the remaining
+host boundaries. Both traces recorded 104,575 kernel launches across
+47 token steps. The resident trace spent 230.8 ms in launch API calls
+and 1.103 s in asynchronous copy API calls. The latter includes waits
+for preceding GPU work. This result measures a short prompt with a
+warm expert cache.
+
+The next device change worth measuring is a router-to-expert path that
+reads an on-device residency table and returns only miss information
+to the existing loader. Keep ordered accumulation through device
+completion and exercise eviction while the table is active. Once the
+metadata lifetimes and miss path are qualified, capture a stable layer
+group in a CUDA graph and measure its incremental gain.

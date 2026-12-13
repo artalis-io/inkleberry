@@ -56,6 +56,8 @@ typedef ifn_status (*ifn_small_conv_fn)(void *, const uint8_t *, const float *, 
                                         size_t, float *);
 
 typedef ifn_status (*ifn_small_routed_fn)(void *, size_t, size_t, const float *, float *);
+typedef ifn_status (*ifn_small_resident_group_fn)(void *, size_t, const size_t *, const float *,
+                                                   const float *, float *, int *);
 typedef ifn_status (*ifn_small_head_fn)(void *, const uint8_t *, size_t, const float *, float *);
 typedef ifn_status (*ifn_small_handoff_fn)(void *, const void *, void *, size_t);
 
@@ -67,6 +69,7 @@ typedef struct {
     ifn_small_routed_fn routed;
     ifn_small_head_fn head;
     ifn_small_handoff_fn handoff;
+    ifn_small_resident_group_fn resident_group;
 } ifn_small_projection_ops;
 
 typedef ifn_status (*ifn_small_observe_fn)(void *, const float *, const float *, const size_t *,
@@ -105,7 +108,8 @@ __attribute__((visibility("default"))) void ifn_small_text_destroy(ifn_small_tex
 __attribute__((visibility("default"))) ifn_small_text_lane *
 ifn_small_text_create(size_t capacity, const char *profile_name, size_t cut,
                       bool device_attention) {
-    if (!profile_name || !capacity || capacity > IFN_SMALL_MAX_CONTEXT || !cut ||
+    if (!profile_name || !capacity || capacity > (device_attention ? IFN_SMALL_MAX_DEVICE_CONTEXT : IFN_SMALL_MAX_CONTEXT) ||
+        !cut ||
         cut > IFN_SMALL_LAYERS || cut % IFN_SMALL_BLOCK)
         return NULL;
     const ifn_cpu_profile *profile = ifn_cpu_profile_find(profile_name, strlen(profile_name));
@@ -235,8 +239,6 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
     }
     if (status)
         return status;
-    memset(projected, 0, sizeof projected);
-    float activation[IFN_SMALL_INTERMEDIATE];
     for (size_t slot = 0; slot < IFN_SMALL_TOP; ++slot) {
         size_t first = slot;
         for (size_t i = slot + 1; i < IFN_SMALL_TOP; ++i)
@@ -248,6 +250,19 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
         float weight = route_weights[first];
         route_weights[first] = route_weights[slot];
         route_weights[slot] = weight;
+    }
+    int grouped = 0;
+    if (ops && ops->resident_group) {
+        status = ops->resident_group(ctx, index, expert_ids, route_weights, mlp, projected, &grouped);
+        if (status)
+            return status;
+    }
+    if (!grouped)
+        memset(projected, 0, sizeof projected);
+    float activation[IFN_SMALL_INTERMEDIATE];
+    for (size_t slot = 0; !grouped && slot < IFN_SMALL_TOP; ++slot) {
+        const size_t expert = expert_ids[slot];
+        const float weight = route_weights[slot];
         float *result = attention[1];
         if (ops && ops->routed) {
             status = ops->routed(ctx, index, expert, mlp, result);
