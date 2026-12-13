@@ -89,8 +89,14 @@ static void ifn_keel_resume(KlAsyncOp *op, void *context) {
 static void ifn_keel_cancel(KlAsyncOp *op, void *context) {
     (void)op;
     ifn_keel_response *r = context;
+    /* A response already finished, ended and drained meets the completion
+     * test of ifn_keel_complete, which runs only on the next tick. On a
+     * completion backend the drain finishes asynchronously, so a client that
+     * read the answer and closed can be seen first: it is still complete
+     * (AX44-2; found and verified on Linux pollcomp in Jev Bush's copy). */
     if (r->used)
-        ifn_keel_retired(r, 0);
+        ifn_keel_retired(r, r->finishing && r->ended && r->response &&
+                                !kl_http_response_stream_pending(r->response));
 }
 
 static void ifn_keel_writable(void *context) {
