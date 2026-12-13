@@ -14,6 +14,8 @@ constexpr int ifn_small_kv_heads = 8;
 constexpr int ifn_small_kv = ifn_small_kv_heads * ifn_small_head;
 constexpr int ifn_small_q = ifn_small_heads * ifn_small_head;
 constexpr int ifn_small_rel = 16;
+// Three convolution lags plus up to three rejected target inputs.
+constexpr int ifn_small_history_slots = 6;
 constexpr int ifn_small_window = 1024;
 constexpr size_t ifn_small_matrix_bytes = size_t(ifn_small_q) * IFN_SMALL_WIDTH * 2;
 
@@ -26,6 +28,7 @@ struct ifn_small_dense_bank {
 };
 
 struct ifn_small_cuda_sequence {
+    int committed = 0;
     int gpu = 0, capacity = 0, first = 0, end = 0;
     size_t kv_offset[IFN_SMALL_LAYERS]{};
     int kv_capacity[IFN_SMALL_LAYERS]{};
@@ -57,7 +60,7 @@ __global__ void ifn_small_state_conv(const float *input, const __nv_bfloat16 *we
         for (int lag = 0; lag < 4; ++lag) {
             const float tap = __bfloat162float(weights[lag * width + c]);
             const float value = !lag              ? input[c]
-                                : position >= lag ? history[((position - lag) % 3) * width + c]
+                                : position >= lag ? history[((position - lag) % ifn_small_history_slots) * width + c]
                                                   : 0.0f;
             sum += (tap + dynamic[(c / ifn_small_head) * 4 + lag]) * value;
         }
@@ -66,13 +69,13 @@ __global__ void ifn_small_state_conv(const float *input, const __nv_bfloat16 *we
         for (int tap = 0; tap < 4; ++tap) {
             const int lag = 3 - tap;
             const float value = !lag              ? input[c]
-                                : position >= lag ? history[((position - lag) % 3) * width + c]
+                                : position >= lag ? history[((position - lag) % ifn_small_history_slots) * width + c]
                                                   : 0.0f;
             sum += __bfloat162float(weights[4 * c + tap]) * value;
         }
         out[c] = (sum + input[c]) * 0.44721359549995794f;
     }
-    history[(position % 3) * width + c] = input[c];
+    history[(position % ifn_small_history_slots) * width + c] = input[c];
 }
 
 __device__ void ifn_small_clip(float *x, const __nv_bfloat16 *weights, int width, float threshold,
@@ -299,8 +302,8 @@ ifn_small_cuda_sequence_create_range(int gpu, int capacity, int first, int end, 
     const cudaError_t status = [&] {
         IFN_SMALL_CUDA_TRY(cudaStreamCreateWithFlags(&s->stream, cudaStreamNonBlocking));
         IFN_SMALL_CUDA_TRY(cudaMalloc(&s->kv, sizeof(float) * kv_elements));
-        IFN_SMALL_CUDA_TRY(cudaMalloc(&s->kv_conv, sizeof(float) * 6 * count * ifn_small_kv));
-        IFN_SMALL_CUDA_TRY(cudaMalloc(&s->post_conv, sizeof(float) * 6 * count * IFN_SMALL_WIDTH));
+        IFN_SMALL_CUDA_TRY(cudaMalloc(&s->kv_conv, sizeof(float) * 2 * ifn_small_history_slots * count * ifn_small_kv));
+        IFN_SMALL_CUDA_TRY(cudaMalloc(&s->post_conv, sizeof(float) * 2 * ifn_small_history_slots * count * IFN_SMALL_WIDTH));
         IFN_SMALL_CUDA_TRY(cudaMalloc(&s->scratch, scratch * sizeof(float)));
         IFN_SMALL_CUDA_TRY(cudaMalloc(&s->matrix, ifn_small_matrix_bytes));
         IFN_SMALL_CUDA_TRY(cudaMalloc(&s->bias, 2 * ifn_small_rel * ifn_small_window));
@@ -332,6 +335,22 @@ ifn_small_cuda_sequence_share_dense(ifn_small_cuda_sequence *child,
             return cudaErrorInvalidValue;
     child->dense = owner->dense;
     ++child->dense->users;
+    return cudaSuccess;
+}
+
+// Steps synchronize before advancing. Before window rollover, rejected KV
+// rows are unreachable and overwritten on replay. Never rewind a sealed row.
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_sequence_commit(ifn_small_cuda_sequence *s, int end, int keep) {
+    if (!s || s->failed || (s->dense && s->dense->failed) || keep <= s->committed ||
+        keep > end || end > ifn_small_window || end - keep > ifn_small_history_slots - 3)
+        return cudaErrorInvalidValue;
+    for (int i = s->first; i < s->end; ++i)
+        if (s->next_attention[i] != end || s->next_conv[i][0] != end || s->next_conv[i][1] != end)
+            return cudaErrorInvalidValue;
+    for (int i = s->first; i < s->end; ++i)
+        s->next_attention[i] = s->next_conv[i][0] = s->next_conv[i][1] = keep;
+    s->committed = keep;
     return cudaSuccess;
 }
 
@@ -368,7 +387,7 @@ ifn_small_cuda_attention_step(ifn_small_cuda_sequence *s, const uint8_t *const *
                                                cudaMemcpyHostToDevice, s->stream));
             ifn_small_state_conv<<<ifn_small_kv / 128, 128, 0, s->stream>>>(
                 projected, s->matrix, dynamic ? taps : nullptr,
-                s->kv_conv + (2 * (layer - s->first) + i) * 3 * ifn_small_kv, slots[i],
+                s->kv_conv + (2 * (layer - s->first) + i) * ifn_small_history_slots * ifn_small_kv, slots[i],
                 ifn_small_kv, position);
             IFN_SMALL_CUDA_TRY(cudaGetLastError());
         }
@@ -430,7 +449,7 @@ ifn_small_cuda_conv_step(ifn_small_cuda_sequence *s, const uint8_t *taps, const 
                                            cudaMemcpyHostToDevice, s->stream));
         ifn_small_state_conv<<<(IFN_SMALL_WIDTH + 127) / 128, 128, 0, s->stream>>>(
             source, s->matrix, nullptr,
-            s->post_conv + (2 * (layer - s->first) + branch) * 3 * IFN_SMALL_WIDTH, result,
+            s->post_conv + (2 * (layer - s->first) + branch) * ifn_small_history_slots * IFN_SMALL_WIDTH, result,
             IFN_SMALL_WIDTH, position);
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
         return cudaMemcpyAsync(out, result, IFN_SMALL_WIDTH * sizeof(float), cudaMemcpyDeviceToHost,

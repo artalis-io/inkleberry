@@ -1,4 +1,4 @@
-"""Model-free coverage of the serial speculative acceptance contract."""
+"""Model-free coverage of the speculative acceptance contract."""
 
 from contextlib import contextmanager, nullcontext
 import ctypes as C
@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from inkling2_small_verify import qualify, verify
+from inkling2_small_verify import grouped, qualify, verify
 
 
 class VerifyTest(unittest.TestCase):
@@ -36,6 +36,40 @@ class VerifyTest(unittest.TestCase):
         self.assertEqual(history, tokens[:-1])
         self.assertTrue(all(anchor < length - 1 for anchor in anchors))
         return blocks, anchors
+
+    def test_temporal_blocks(self):
+        for width in range(2, 5):
+            for bad in range(width):
+                for stop in range(14):
+                    with self.subTest(width=width, bad=bad, stop=stop):
+                        history = []
+
+                        def propose(anchor):
+                            self.assertEqual(len(history), anchor)
+                            return [anchor + j + 1 if j < bad else 200 for j in range(7)]
+
+                        def evaluate(inputs):
+                            self.assertLessEqual(len(inputs), width)
+                            self.assertEqual(inputs[0], len(history))
+                            history.extend(inputs)
+                            return [t + 1 for t in inputs]
+
+                        def commit(count, keep):
+                            self.assertTrue(1 <= keep <= count)
+                            del history[len(history) - count + keep:]
+
+                        ids, blocks = grouped(0, 13, [stop], width, evaluate, commit, propose)
+                        self.assertEqual(ids, list(range(min(stop + 1, 13))))
+                        self.assertEqual(history, ids[:-1])
+                        self.assertEqual(sum(b["rows"] - b["discarded"] for b in blocks),
+                                         len(history))
+                        if stop > width:
+                            self.assertEqual(blocks[0]["discarded"], width - 1 - bad)
+                            self.assertEqual(blocks[0]["accepted"], bad)
+
+    def test_incomplete_block_never_commits(self):
+        with self.assertRaises(RuntimeError):
+            grouped(0, 5, [], 4, lambda _: [1, 2], self.fail, lambda _: list(range(7)))
 
     def test_trailing_control_and_silent_logit_drift(self):
         drift = False

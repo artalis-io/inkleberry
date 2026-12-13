@@ -752,7 +752,57 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None):
                 raise RuntimeError("Invalid Small logits")
             return token_id
 
-        yield step
+        if taps is None or args.target_width == 1:
+            yield step
+            return
+
+        width = args.target_width
+        scratch = (C.c_float * (2 * width * 9 * HIDDEN))()
+        finals = (C.c_float * (width * HIDDEN))()
+        scores = ((C.c_float * VOCAB) * width)()
+        device = loader.head_device
+        heads = device.lib.ifn_small_cuda_head_rows
+        heads.argtypes = device.lib.ifn_small_cuda_head.argtypes + [C.c_int]
+        head_type = C.CFUNCTYPE(C.c_int, *heads.argtypes)
+
+        @head_type
+        def project(_ctx, weights, rows, source, result, count):
+            return heads(device.work, weights, rows, source, result, count)
+
+        run = library.ifn_small_text_verify
+        run.argtypes = library.ifn_small_text_step.argtypes[:5] + [
+            head_type, C.c_size_t, C.c_void_p, C.c_size_t, C.c_void_p, C.c_void_p]
+        seal = library.ifn_small_text_commit
+        seal.argtypes = [C.c_void_p, C.c_size_t, C.c_size_t]
+
+        def evaluate(inputs):
+            if not 1 <= len(inputs) <= width:
+                raise ValueError("Invalid target width")
+            weights = (TextWeights * len(inputs))()
+            for i, token in enumerate(inputs):
+                embed, _ = shards.read(text, "embed.weight", "BF16", (PADDED_VOCAB, HIDDEN), token)
+                weights[i] = TextWeights(embed, norm, query, final_norm, head)
+            if loader.step(run, lane, weights, loader.load_layer, loader.load_expert,
+                           loader.projection_ops, project, len(inputs), scratch, C.sizeof(scratch),
+                           finals, scores):
+                raise loader.error or RuntimeError("Grouped target failed")
+            ids = [library.ifn_small_text_greedy(scores[i]) for i in range(len(inputs))]
+            if any(not 0 <= t < VOCAB for t in ids):
+                raise RuntimeError("Invalid grouped logits")
+            return ids
+
+        def commit(end, keep, retained):
+            # A failed commit aborts this lane on every stage. Never resume a partial commit.
+            for stage in loader.cuda_attention:
+                commit_device = stage.lib.ifn_small_cuda_sequence_commit
+                commit_device.argtypes = [C.c_void_p, C.c_int, C.c_int]
+                stage.check(commit_device(stage.sequence, end, keep))
+            if seal(lane, end, keep):
+                raise RuntimeError("Target commit failed")
+            for i in range(retained):
+                inspect(scores[i])
+
+        yield step, evaluate, commit
 
 
 def generate(args, library, loader, profile, caches):
@@ -845,6 +895,7 @@ def run(args):
 def bind(args, shards, ram, cuda, attention, caches, handoff):
     loader = Loader(shards, args.output, ram)
     loader.cuda_attention = attention
+    loader.head_device = cuda[-1] if args.device_head else None
 
     def owner(layer):
         return int(args.second_gpu is not None and layer >= args.layer_cut)
@@ -1000,7 +1051,9 @@ if __name__ == "__main__":
     parser.add_argument("--generate", type=int, default=0)
     parser.add_argument("--prompt-ids", type=int, nargs="+")
     parser.add_argument("--alternate-prompt-ids", type=int, nargs="+")
-    parser.add_argument("--verify-mtp", type=Path, help="CUDA draft library for serial verification")
+    parser.add_argument("--verify-mtp", type=Path, help="CUDA draft library for verification")
+    parser.add_argument("--target-width", type=int, choices=range(1, 5), default=1,
+                        help="Temporal verification rows including the anchor (1 = serial oracle)")
     parser.add_argument("--pipeline", choices=("serial", "overlap", "mixed"))
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--layer-cut", type=int, choices=range(6, 49, 6), default=48)
@@ -1039,6 +1092,8 @@ if __name__ == "__main__":
         if args.trace_cases or any(not prompt or len(prompt) + args.generate > context_limit
                                    or any(not 0 <= t < VOCAB for t in prompt) for prompt in prompts):
             parser.error(f"Generation requires valid prompt IDs and at most {context_limit} positions")
+    if args.target_width > 1 and not (args.verify_mtp and args.device_head):
+        parser.error("Grouped targets require --verify-mtp and --device-head")
     if args.verify_mtp and (args.pipeline or not args.cuda_attention or args.cuda_gpu != 0
                             or args.generate < 2 or not args.prompt_ids
                             or max(map(len, prompts)) + args.generate > 128):

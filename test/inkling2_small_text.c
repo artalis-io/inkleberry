@@ -37,7 +37,7 @@ typedef struct {
 typedef struct {
     ifn_small_stage stages[2];
     const ifn_cpu_profile *profile;
-    size_t capacity, position;
+    size_t capacity, position, committed;
     bool failed, device_attention;
     float *taps;
 } ifn_small_text_lane;
@@ -144,7 +144,7 @@ static ifn_status ifn_small_depth(const uint8_t *query, const float *const *stat
 }
 
 static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_history *history,
-                                          size_t index,
+                                          size_t index, size_t position,
                                           const uint8_t *const w[IFN_SMALL_LAYER_WEIGHTS],
                                           float *hidden, float blocks[][IFN_SMALL_WIDTH],
                                           ifn_small_load_expert_fn load_expert,
@@ -173,7 +173,6 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
         .mlp_taps = w[21],
         .router = w[22],
     };
-    const size_t position = lane->position;
     size_t block_count = (index + IFN_SMALL_BLOCK - 1) / IFN_SMALL_BLOCK;
     const float *depth[IFN_SMALL_BLOCKS + 1], *inputs[3];
     for (size_t i = 0; i < block_count; ++i)
@@ -319,25 +318,115 @@ ifn_small_text_attach_taps(ifn_small_text_lane *lane, float *rows, size_t elemen
 }
 
 static ifn_status ifn_small_stage_forward(ifn_small_text_lane *lane, ifn_small_stage *stage,
-                                          ifn_small_frame *frame,
+                                          ifn_small_frame *frames, size_t count,
                                           ifn_small_load_layer_fn load_layer,
                                           ifn_small_load_expert_fn load_expert,
                                           const ifn_small_projection_ops *ops,
                                           ifn_small_observe_fn observe, void *ctx) {
     for (size_t index = stage->first; index < stage->end; ++index) {
         const uint8_t *weights[IFN_SMALL_LAYER_WEIGHTS];
-        // The seven intermediate draft inputs precede visits 5, 11, ..., 41.
-        if (lane->taps && index % 6 == 5 && index < 47)
-            memcpy(lane->taps + (lane->position * 8 + index / 6) * IFN_SMALL_WIDTH,
-                   frame->hidden, sizeof frame->hidden);
         ifn_status status = load_layer(ctx, index, weights);
-        if (!status)
+        if (status)
+            return status;
+        for (size_t row = 0; row < count; ++row) {
+            ifn_small_frame *frame = frames + row;
+            const size_t position = lane->position + row;
+            // The seven intermediate draft inputs precede visits 5, 11, ..., 41.
+            if (lane->taps && index % 6 == 5 && index < 47)
+                memcpy(lane->taps + (position * 8 + index / 6) * IFN_SMALL_WIDTH,
+                       frame->hidden, sizeof frame->hidden);
             status = ifn_small_layer_forward(
-                lane, stage->history ? &stage->history[index - stage->first] : NULL, index, weights,
-                frame->hidden, frame->blocks, load_expert, ops, observe, ctx);
+                lane, stage->history ? &stage->history[index - stage->first] : NULL, index,
+                position, weights, frame->hidden, frame->blocks, load_expert, ops, observe, ctx);
+            if (status)
+                return status;
+        }
+    }
+    return IFN_OK;
+}
+
+typedef ifn_status (*ifn_small_heads_fn)(void *, const uint8_t *, size_t, const float *, float *,
+                                         int);
+
+static ifn_status ifn_small_text_forward(ifn_small_text_lane *lane, const ifn_small_text_weights *text,
+                    ifn_small_load_layer_fn load_layer, ifn_small_load_expert_fn load_expert,
+                    const ifn_small_projection_ops *ops, ifn_small_observe_fn observe, void *ctx,
+                    float *embedding, float *final, float *logits, size_t count,
+                    ifn_small_frame *first, ifn_small_frame *second, ifn_small_heads_fn heads) {
+    if (!lane || !text || !load_layer || !load_expert || lane->failed ||
+        (lane->device_attention != (ops && ops->attention && ops->convolution)))
+        return IFN_INVALID_ARGUMENT;
+    if (count > lane->capacity - lane->position)
+        return IFN_LIMIT;
+    lane->failed = true;
+    ifn_status status;
+    for (size_t row = 0; row < count; ++row) {
+        float *hidden = first[row].hidden;
+        for (size_t i = 0; i < IFN_SMALL_WIDTH; ++i) {
+            status = ifn_cpu_decode_bf16(text[row].embed_row + 2 * i, hidden + i);
+            if (status)
+                return status;
+        }
+        status = ifn_cpu_rmsnorm(hidden, text->embed_norm, IFN_SMALL_WIDTH, hidden);
         if (status)
             return status;
     }
+    if (embedding)
+        memcpy(embedding, first->hidden, sizeof first->hidden);
+    status = ifn_small_stage_forward(lane, &lane->stages[0], first, count, load_layer, load_expert,
+                                     ops, observe, ctx);
+    if (status)
+        return status;
+    if (lane->stages[1].first < lane->stages[1].end) {
+        const size_t bytes = ifn_small_handoff_bytes(lane->stages[1].first);
+        for (size_t row = 0; row < count; ++row) {
+            if (ops && ops->handoff) {
+                status = ops->handoff(ctx, first + row, second + row, bytes);
+                if (status)
+                    return status;
+            } else {
+                memcpy(second + row, first + row, bytes);
+            }
+        }
+        first = second;
+        status = ifn_small_stage_forward(lane, &lane->stages[1], first, count, load_layer,
+                                         load_expert, ops, observe, ctx);
+        if (status)
+            return status;
+    }
+    for (size_t row = 0; (logits || lane->taps) && row < count; ++row) {
+        if (!final)
+            return IFN_INVALID_ARGUMENT;
+        ifn_small_frame *frame = first + row;
+        float *output = final + row * IFN_SMALL_WIDTH;
+        const float *states[IFN_SMALL_BLOCKS + 1];
+        for (size_t i = 0; i < IFN_SMALL_BLOCKS; ++i)
+            states[i] = frame->blocks[i];
+        states[IFN_SMALL_BLOCKS] = frame->hidden;
+        status = ifn_small_depth(text->final_query, states, IFN_SMALL_BLOCKS + 1, output);
+        if (!status)
+            status = ifn_cpu_rmsnorm(output, text->final_norm, IFN_SMALL_WIDTH, output);
+        if (status)
+            return status;
+        if (lane->taps)
+            memcpy(lane->taps + ((lane->position + row) * 8 + 7) * IFN_SMALL_WIDTH, output,
+                   sizeof frame->hidden);
+    }
+    if (logits) {
+        if (heads)
+            status = heads(ctx, text->unembed, IFN_SMALL_VOCAB, final, logits, (int)count);
+        else if (ops && ops->head)
+            status = ops->head(ctx, text->unembed, IFN_SMALL_VOCAB, final, logits);
+        else
+            status = ifn_cpu_linear(lane->profile->bf16, text->unembed, IFN_SMALL_VOCAB, final,
+                                    IFN_SMALL_WIDTH, logits);
+        if (status)
+            return status;
+        for (size_t i = 0; i < count * IFN_SMALL_VOCAB; ++i)
+            logits[i] = 30.0f * tanhf(logits[i] / 30.0f);
+    }
+    lane->position += count;
+    lane->failed = false;
     return IFN_OK;
 }
 
@@ -347,73 +436,31 @@ ifn_small_text_step(ifn_small_text_lane *lane, const ifn_small_text_weights *tex
                     ifn_small_load_layer_fn load_layer, ifn_small_load_expert_fn load_expert,
                     const ifn_small_projection_ops *ops, ifn_small_observe_fn observe, void *ctx,
                     float *embedding, float *final, float *logits) {
-    if (!lane || !text || !load_layer || !load_expert || lane->failed ||
-        (lane->device_attention != (ops && ops->attention && ops->convolution)))
-        return IFN_INVALID_ARGUMENT;
-    if (lane->position == lane->capacity)
-        return IFN_LIMIT;
-    lane->failed = true;
     ifn_small_frame first, second;
-    ifn_small_frame *frame = &first;
-    for (size_t i = 0; i < IFN_SMALL_WIDTH; ++i) {
-        ifn_status status = ifn_cpu_decode_bf16(text->embed_row + 2 * i, frame->hidden + i);
-        if (status)
-            return status;
-    }
-    ifn_status status =
-        ifn_cpu_rmsnorm(frame->hidden, text->embed_norm, IFN_SMALL_WIDTH, frame->hidden);
-    if (status)
-        return status;
-    if (embedding)
-        memcpy(embedding, frame->hidden, sizeof frame->hidden);
-    status = ifn_small_stage_forward(lane, &lane->stages[0], frame, load_layer, load_expert, ops,
-                                     observe, ctx);
-    if (status)
-        return status;
-    if (lane->stages[1].first < lane->stages[1].end) {
-        const size_t bytes = ifn_small_handoff_bytes(lane->stages[1].first);
-        if (ops && ops->handoff) {
-            status = ops->handoff(ctx, &first, &second, bytes);
-            if (status)
-                return status;
-        } else {
-            memcpy(&second, &first, bytes);
-        }
-        frame = &second;
-        status = ifn_small_stage_forward(lane, &lane->stages[1], frame, load_layer, load_expert,
-                                         ops, observe, ctx);
-        if (status)
-            return status;
-    }
-    if (logits || lane->taps) {
-        if (!final)
-            return IFN_INVALID_ARGUMENT;
-        const float *states[IFN_SMALL_BLOCKS + 1];
-        for (size_t i = 0; i < IFN_SMALL_BLOCKS; ++i)
-            states[i] = frame->blocks[i];
-        states[IFN_SMALL_BLOCKS] = frame->hidden;
-        status = ifn_small_depth(text->final_query, states, IFN_SMALL_BLOCKS + 1, final);
-        if (!status)
-            status = ifn_cpu_rmsnorm(final, text->final_norm, IFN_SMALL_WIDTH, final);
-        if (status)
-            return status;
-        if (lane->taps)
-            memcpy(lane->taps + (lane->position * 8 + 7) * IFN_SMALL_WIDTH, final,
-                   sizeof frame->hidden);
-    }
-    if (logits) {
-        if (ops && ops->head)
-            status = ops->head(ctx, text->unembed, IFN_SMALL_VOCAB, final, logits);
-        else
-            status = ifn_cpu_linear(lane->profile->bf16, text->unembed, IFN_SMALL_VOCAB, final,
-                                    IFN_SMALL_WIDTH, logits);
-        if (status)
-            return status;
-        for (size_t i = 0; i < IFN_SMALL_VOCAB; ++i)
-            logits[i] = 30.0f * tanhf(logits[i] / 30.0f);
-    }
-    ++lane->position;
-    lane->failed = false;
+    return ifn_small_text_forward(lane, text, load_layer, load_expert, ops, observe, ctx, embedding,
+                                  final, logits, 1, &first, &second, NULL);
+}
+
+/* One outstanding temporal block. Caller owns 2 * count frames of scratch. */
+__attribute__((visibility("default"))) ifn_status
+ifn_small_text_verify(ifn_small_text_lane *lane, const ifn_small_text_weights *text,
+                      ifn_small_load_layer_fn load_layer, ifn_small_load_expert_fn load_expert,
+                      const ifn_small_projection_ops *ops, ifn_small_heads_fn heads, size_t count,
+                      ifn_small_frame *scratch, size_t bytes, float *final, float *logits) {
+    if (!lane || !lane->taps || !lane->device_attention || !heads || !logits || !final ||
+        !count || count > 4 || !scratch || bytes < 2 * count * sizeof(*scratch) ||
+        lane->committed != lane->position || lane->capacity > 128)
+        return IFN_INVALID_ARGUMENT;
+    return ifn_small_text_forward(lane, text, load_layer, load_expert, ops, NULL, NULL, NULL,
+                                  final, logits, count, scratch, scratch + count, heads);
+}
+
+__attribute__((visibility("default"))) ifn_status
+ifn_small_text_commit(ifn_small_text_lane *lane, size_t end, size_t keep) {
+    if (!lane || !lane->device_attention || !lane->taps || lane->failed || lane->capacity > 128 ||
+        end != lane->position || keep <= lane->committed || keep > end || end - keep > 3)
+        return IFN_INVALID_ARGUMENT;
+    lane->committed = lane->position = keep;
     return IFN_OK;
 }
 

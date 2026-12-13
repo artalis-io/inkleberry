@@ -1,4 +1,4 @@
-"""Small greedy MTP acceptance oracle. Never advance the target on a tentative ID."""
+"""Small greedy MTP verification with a serial oracle and bounded temporal blocks."""
 
 import ctypes as C
 import hashlib
@@ -33,6 +33,37 @@ def verify(anchor, limit, eos, advance, propose):
     return tokens, blocks
 
 
+def grouped(anchor, limit, eos, width, evaluate, commit, propose):
+    """Only accepted proposals, a correction or a bonus become visible."""
+    tokens, blocks = [anchor], []
+    while len(tokens) < limit and tokens[-1] not in eos:
+        start = monotonic()
+        candidates = propose(tokens[-1])
+        if len(candidates) != 7:
+            raise ValueError("Expected seven draft tokens")
+        count = min(width, limit - len(tokens))
+        block = dict(proposals=candidates, accepted=0, correction=None,
+                     seconds=monotonic() - start, rows=count)
+        outputs = evaluate([tokens[-1], *candidates[:count - 1]])
+        if len(outputs) != count:
+            raise RuntimeError("Incomplete target block")
+        for i, actual in enumerate(outputs):
+            if i == count - 1:
+                break  # bonus or budget tail
+            if actual != candidates[i]:
+                block["correction"] = actual
+                break
+            block["accepted"] += 1
+            if actual in eos:
+                break
+        retained = i + 1
+        commit(count, retained)
+        tokens.extend(outputs[:retained])
+        block["discarded"] = count - retained
+        blocks.append(block)
+    return tokens, blocks
+
+
 def qualify(args, library, loader, profile, token_step):
     from inkling2_small_cuda_draft import HIDDEN, proposer
     from inkling2_small_mtp import MTP_SHA256, PIN
@@ -40,6 +71,7 @@ def qualify(args, library, loader, profile, token_step):
     eos = json.loads((args.model / "config.json").read_text()).get("eos_token_id", [])
     if isinstance(eos, int):
         eos = [eos]
+    width = getattr(args, "target_width", 1)
     runs = []
     with proposer(args.model, loader.shards, args.verify_mtp) as predict:
         for i in range(args.repeat):
@@ -53,6 +85,13 @@ def qualify(args, library, loader, profile, token_step):
                 with (loader.lane(library, capacity, profile, args.layer_cut) as lane,
                       token_step(args, library, loader, lane, taps=taps, inspect=digest.update) as step):
                     positions = 0
+                    if taps is not None and width > 1:
+                        step, evaluate, seal = step
+
+                    def commit(count, retained):
+                        nonlocal positions
+                        seal(positions + count, positions + retained, retained)
+                        positions += retained
 
                     def advance(token):
                         nonlocal positions
@@ -74,7 +113,11 @@ def qualify(args, library, loader, profile, token_step):
                         positions += 1
                     anchor = advance(prompt[-1])
                     ready = monotonic()
-                    if taps is not None:
+                    if taps is not None and width > 1:
+                        seal(positions, positions, 0)
+                        tokens, blocks = grouped(anchor, args.generate, eos, width,
+                                                 evaluate, commit, propose)
+                    elif taps is not None:
                         tokens, blocks = verify(anchor, args.generate, eos, advance, propose)
                     else:
                         tokens, blocks = [anchor], []
@@ -92,4 +135,5 @@ def qualify(args, library, loader, profile, token_step):
                     print(i, mode, len(tokens), sum(b["accepted"] for b in blocks),
                           len(blocks), round(elapsed, 3), flush=True)
     (args.output / "verification.json").write_text(json.dumps(
-        dict(target=PIN["revision"], mtp=MTP_SHA256, refill_group=args.refill_group, runs=runs), indent=2) + "\n")
+        dict(target_width=width, target=PIN["revision"], mtp=MTP_SHA256,
+             refill_group=args.refill_group, runs=runs), indent=2) + "\n")

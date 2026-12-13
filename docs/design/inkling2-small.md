@@ -1714,8 +1714,8 @@ Compare the output sequence and a SHA-256 digest covering all post-softcap
 target logit vectors. Only the target's confirmed token can advance the
 lane. A mismatch discards the suffix and the target correction anchors
 the next draft. Full agreement earns one extra target prediction when
-the budget and EOS permit. No tentative token enters KV or convolution
-state. A future parallel target verifier must separately qualify rollback.
+the budget and EOS permit. In this serial oracle, no tentative token enters KV or convolution
+state. The temporal verifier below has a separate rollback contract.
 
 This serial oracle still pays for every target step plus draft execution,
 host logit copies and hashing. Its purpose is to measure acceptance and
@@ -1882,3 +1882,82 @@ intervals for median wall throughput ratios against the two controls
 were 0.911–1.042 and 0.934–1.187. Neither establishes a throughput gain.
 Keep this an option in the Small qualification driver. Two short prompts
 do not establish fairness under sustained or asymmetric load.
+
+
+## Temporal target verification for Small
+
+Use the serial verification command above with `--target-width 2`,
+`3` or `4` and a separate output directory for each width. Rebuild the
+Small text and CUDA fixtures together. The default width of one keeps
+the serial oracle. Width counts positions in **one sequence**. It has
+no effect on Mini, serving, or the two-request pipeline.
+
+Each block takes the last emitted token and up to width minus one
+proposed tokens. The native driver loads each layer once, advancing
+its rows in causal order before moving to the next layer. Each position
+has its own activation frame and depth residuals. Attention and expert
+math still run per row. The output head shares a BF16 weight read
+across rows using the existing CUDA projection kernel. FP32 softcap
+and greedy selection use the same code as the controls.
+
+A mismatch commits the input that predicted the correction. The
+correction itself becomes the next anchor. A fully accepted prefix
+earns the last target prediction as a bonus. EOS and the output budget
+truncate the block. The draft sees only committed taps. Hash only the
+committed logit vectors, including the anchor prediction from prefill.
+
+The fixture permits at most 128 positions, below the first KV window
+rollover. Replaying a rejected suffix overwrites its KV and tap rows.
+Both convolution branches and K/V retain six slots, enough for three
+live lags after discarding up to three tentative inputs. Each stage
+checks all layer cursors after synchronous completion. Commit advances
+a monotonic floor. Any failed stage commit aborts the entire lane.
+This does not qualify rollback across a sliding-window wrap.
+
+### Two-GPU qualification on core-1, 2026-12-13
+
+The same pinned Small checkpoint, CUDA draft, two RTX PRO 6000 cards,
+24/24 split, 80 GiB expert budget per GPU and 192 GiB host cache as the
+serial qualification. Device routing enabled, refill disabled. Each width
+started a fresh process. Fourteen trials alternated code and prose with
+fresh lanes in greedy → grouped → greedy order. All 42 triples matched
+the prior serial capture and both adjacent controls for all 48 output
+IDs and the digest of all committed FP32 score vectors. Width four
+exercised rejection of three tentative inputs in both workloads.
+
+Drop the first triple per prompt per width. The table shows six measured
+trials per row. Rates count 47 emitted tokens after the first token,
+including draft, verification, rollback, host copies and digest time.
+Rows count target inputs including discarded work. The last column
+uses 10,000 paired bootstrap resamples of the median rate ratio to
+the trailing greedy control. The leading control switches prompts
+and pays more cache misses, so using it alone exaggerates the gain.
+
+| Width | Prompt | Blocks | Rows | Leading greedy tok/s | Grouped tok/s median [range] | Trailing greedy tok/s | Relative rate 95% interval |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | Code | 26 | 52 | 14.68 | 19.57 [19.48–19.62] | 29.66 | 0.659–0.673 |
+| 2 | Prose | 27 | 54 | 14.26 | 18.26 [18.21–18.28] | 29.62 | 0.615–0.617 |
+| 3 | Code | 21 | 61 | 14.73 | 17.01 [16.30–17.04] | 29.67 | 0.572–0.586 |
+| 3 | Prose | 20 | 59 | 14.29 | 17.35 [14.22–17.45] | 29.57 | 0.518–0.595 |
+| 4 | Code | 18 | 72 | 14.73 | 14.62 [14.51–14.63] | 29.65 | 0.491–0.494 |
+| 4 | Prose | 19 | 76 | 14.31 | 12.38 [12.34–12.39] | 29.61 | 0.417–0.436 |
+
+Width two spent a median 1.86 / 2.01 seconds in native target calls
+and 0.49 / 0.52 seconds proposing tokens on code / prose. The warm
+greedy controls finished the entire decode in about 1.59 seconds.
+Even free proposals would leave this implementation behind. Increasing
+width to four cut proposal time to 0.34 / 0.37 seconds but raised target
+time to 2.82 / 3.37 seconds. Median verification TTFT stayed near
+1.12 / 1.18 seconds with unchanged serial prompt ingestion.
+
+Keep greedy as the performance baseline. Investigate sharing the
+per-layer dense projections across target rows before widening the
+verifier. Check expert traffic separately with per-arm counters.
+The existing upload counts span all three arms. Captures, hashes,
+commands and timing analysis are in `mtp-width.Dcteko` under the local
+reference archive. This is a short, single-sequence experiment.
+
+After capture the host launcher dropped a redundant width check after
+the same argument had already been validated. The rebuilt CUDA library
+had identical device instruction lines under cuobjdump. Only the
+original build ran the full GPU sweep.
