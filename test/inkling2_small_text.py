@@ -6,11 +6,14 @@ All model execution, including the 48-layer loop and cached positions, is C.
 """
 
 import argparse
+from collections import OrderedDict
 from contextlib import ExitStack
 import ctypes as C
 import json
 import math
 import mmap
+import os
+import time
 from pathlib import Path
 import struct
 import sys
@@ -61,7 +64,7 @@ class Shards:
         if set(index) != self.tensors.keys():
             raise RuntimeError("Checkpoint index and shard headers differ")
 
-    def read(self, cache, key, dtype, shape, index=None):
+    def extent(self, key, dtype, shape, index=None):
         path, offset, length, found_type, found_shape = self.tensors["model.llm." + key]
         if (found_type, found_shape, length) != (dtype, shape, math.prod(shape) * BYTES[dtype]):
             raise RuntimeError(f"Unexpected tensor layout: {key}")
@@ -70,6 +73,10 @@ class Shards:
                 raise RuntimeError(f"Tensor slice out of range: {key}")
             length //= shape[0]
             offset += index * length
+        return path, offset, length
+
+    def read(self, cache, key, dtype, shape, index=None):
+        path, offset, length = self.extent(key, dtype, shape, index)
         return cache.address(path, offset), length
 
 
@@ -86,17 +93,95 @@ class Maps:
         return C.addressof(C.c_ubyte.from_buffer(self.maps[path], offset))
 
 
+class ExpertRAM:
+    """One loader-owned LRU. Views are borrowed until the next expert request."""
+
+    def __init__(self, budget):
+        self.budget = budget
+        self.entries = OrderedDict()
+        self.current = None
+        self.resident = self.peak_resident = self.hits = self.misses = self.evictions = 0
+        self.read_bytes = self.read_ns = 0
+        self.step_seconds = []
+        self.files = ExitStack()
+        self.handles = {}
+        self.initial_io = self.storage_bytes()
+
+    @staticmethod
+    def storage_bytes():
+        path = Path("/proc/self/io")
+        if path.exists():
+            return int(dict(line.split(":") for line in path.read_text().splitlines())["read_bytes"])
+        return None
+
+    def read(self, path, offset, length):
+        if path not in self.handles:
+            self.handles[path] = self.files.enter_context(path.open("rb", buffering=0))
+        data = bytearray(length)
+        remaining = memoryview(data)
+        started = time.monotonic_ns()
+        try:
+            while remaining:
+                count = os.preadv(self.handles[path].fileno(), [remaining], offset)
+                if not count:
+                    raise RuntimeError(f"Short expert read: {path.name}")
+                self.read_bytes += count
+                offset += count
+                remaining = remaining[count:]
+        finally:
+            self.read_ns += time.monotonic_ns() - started
+        return data
+
+    def get(self, key, size, load):
+        self.current = None
+        if key in self.entries:
+            self.hits += 1
+            self.entries.move_to_end(key)
+            return self.entries[key][1]
+        self.misses += 1
+        if size <= self.budget:
+            while self.resident + size > self.budget:
+                _, (removed, _) = self.entries.popitem(last=False)
+                self.resident -= removed
+                self.evictions += 1
+        value = load()
+        if size <= self.budget:
+            self.entries[key] = (size, value)
+            self.resident += size
+            self.peak_resident = max(self.peak_resident, self.resident)
+        else:
+            self.current = value
+        return value
+
+    def report(self):
+        storage = self.storage_bytes()
+        return dict(budget_bytes=self.budget, hits=self.hits, misses=self.misses,
+                    evictions=self.evictions, peak_resident_payload_bytes=self.peak_resident,
+                    pread_payload_bytes=self.read_bytes, pread_seconds=self.read_ns / 1e9,
+                    native_step_seconds=self.step_seconds,
+                    process_storage_read_bytes=(None if storage is None else storage - self.initial_io))
+
+
 class Loader:
-    def __init__(self, shards, output):
+    def __init__(self, shards, output, expert_ram=None):
         self.shards = shards
         self.output = output
         self.error = None
+        self.expert_ram = expert_ram
         self.layer_files = ExitStack()
         self.routes = {}
         self.probe = None
         self.load_layer = LoadLayer(self.checked(self.layer))
         self.load_expert = LoadExpert(self.checked(self.expert))
         self.observe = Observe(self.checked(self.capture_layer))
+
+    def step(self, execute, *args):
+        if self.expert_ram is None:
+            return execute(*args)
+        started = time.monotonic_ns()
+        status = execute(*args)
+        self.expert_ram.step_seconds.append((time.monotonic_ns() - started) / 1e9)
+        return status
 
     def checked(self, function):
         def invoke(_ctx, *args):
@@ -147,26 +232,50 @@ class Loader:
     def expert(self, layer, expert, out):
         if layer != self.layer_index:
             raise RuntimeError("Expert requested outside the current layer")
+        banks = self.expert_extents(layer, expert)
+        if self.expert_ram is None:
+            self.expert_views(banks, out, None)
+        else:
+            size = sum(extent[2] for _, _, extents in banks for extent in extents)
+            buffers = self.expert_ram.get(
+                (layer, expert), size,
+                lambda: [[self.expert_ram.read(*extent) for extent in extents]
+                         for _, _, extents in banks])
+            self.expert_views(banks, out, buffers)
+
+    def expert_extents(self, layer, expert):
         nvfp4 = layer < 40
         factor, block = (2, 16) if nvfp4 else (1, 32)
-        for bank, columns, slot in (("w13", HIDDEN, 0), ("w2", 2304, 1)):
+        banks = []
+        for bank, columns in (("w13", HIDDEN), ("w2", 2304)):
             stem = f"layers.{layer}.mlp.experts.{bank}_weight"
-            weight, weight_bytes = self.shards.read(
-                self.layer_maps, stem, "U8" if nvfp4 else "F8_E4M3",
-                (EXPERTS, HIDDEN, columns // factor), expert)
-            scale, scale_bytes = self.shards.read(
-                self.layer_maps, stem + "_scale", "F8_E4M3" if nvfp4 else "U8",
-                (EXPERTS, HIDDEN, columns // block), expert)
-            amax = amax_bytes = 0
+            extents = [
+                self.shards.extent(stem, "U8" if nvfp4 else "F8_E4M3",
+                                   (EXPERTS, HIDDEN, columns // factor), expert),
+                self.shards.extent(stem + "_scale", "F8_E4M3" if nvfp4 else "U8",
+                                   (EXPERTS, HIDDEN, columns // block), expert),
+            ]
             denominator = 0.0
             if nvfp4:
-                amax, amax_bytes = self.shards.read(
-                    self.layer_maps, stem + "_amax", "F32", (EXPERTS,), expert)
+                extents.append(self.shards.extent(stem + "_amax", "F32", (EXPERTS,), expert))
                 pointer, _ = self.shards.read(
                     self.layer_maps, stem + "_outer_scale_denominator", "F32", (1,))
                 denominator = struct.unpack("<f", C.string_at(pointer, 4))[0]
-            out[slot] = View(weight, scale, amax, weight_bytes, scale_bytes, amax_bytes,
-                             1, HIDDEN, columns, denominator, nvfp4)
+            banks.append((columns, denominator, extents))
+        return banks
+
+    def expert_views(self, banks, out, buffers):
+        for slot, (columns, denominator, extents) in enumerate(banks):
+            if buffers is None:
+                addresses = [self.layer_maps.address(path, offset) for path, offset, _ in extents]
+            else:
+                addresses = [C.addressof(C.c_ubyte.from_buffer(data)) for data in buffers[slot]]
+            lengths = [extent[2] for extent in extents]
+            nvfp4 = len(extents) == 3
+            if not nvfp4:
+                addresses.append(0)
+                lengths.append(0)
+            out[slot] = View(*addresses, *lengths, 1, HIDDEN, columns, denominator, nvfp4)
 
     def save(self, name, address, count):
         with (self.output / f"{self.probe}.{name}.f32").open("xb") as target:
@@ -196,10 +305,10 @@ def trace_cases(path):
     return cases
 
 
-def record_routes(cases, library, loader):
+def record_routes(cases, library, loader, profile):
     for case, phases in cases.items():
         capacity = sum(map(len, phases.values()))
-        lane = library.ifn_small_text_create(capacity)
+        lane = library.ifn_small_text_create(capacity, profile)
         if not lane:
             raise RuntimeError(f"Could not allocate the native Small lane for {case}")
         routes = []
@@ -218,7 +327,7 @@ def record_routes(cases, library, loader):
                         embed, _ = loader.shards.read(maps, "embed.weight", "BF16", (PADDED_VOCAB, HIDDEN), token)
                         norm, _ = loader.shards.read(maps, "embed_norm.weight", "BF16", (HIDDEN,))
                         text = TextWeights(embed, norm, None, None, None)
-                        status = library.ifn_small_text_step(
+                        status = loader.step(library.ifn_small_text_step,
                             lane, C.byref(text), loader.load_layer, loader.load_expert,
                             observer, None, None, None, None)
                     if status or len(routes) != 48:
@@ -243,32 +352,44 @@ def run(args):
         raise RuntimeError("Expected the pinned, unchanged checkpoint verification receipt")
     shards = Shards(args.model)
     library = C.CDLL(str(args.library.resolve()))
-    library.ifn_small_text_create.argtypes = [C.c_size_t]
+    library.ifn_small_text_create.argtypes = [C.c_size_t, C.c_char_p]
     library.ifn_small_text_create.restype = C.c_void_p
     library.ifn_small_text_destroy.argtypes = [C.c_void_p]
     library.ifn_small_text_step.argtypes = [C.c_void_p, C.POINTER(TextWeights), LoadLayer,
                                             LoadExpert, Observe, C.c_void_p] + [C.c_void_p] * 3
 
+    profile = args.profile.encode("ascii")
     cases = trace_cases(args.trace_cases) if args.trace_cases else None
     args.output.mkdir()
-    loader = Loader(shards, args.output)
+    ram = ExpertRAM(args.expert_ram_mib << 20) if args.expert_ram_mib is not None else None
+    try:
+        capture(args, identity, shards, library, profile, cases, ram)
+    finally:
+        if ram is not None:
+            ram.files.close()
+
+
+def capture(args, identity, shards, library, profile, cases, ram):
+    loader = Loader(shards, args.output, ram)
     if cases is not None:
         try:
             with (args.output / "routes.partial.jsonl").open("x") as trace:
                 loader.trace = trace
-                record_routes(cases, library, loader)
+                record_routes(cases, library, loader, profile)
         finally:
             loader.layer_files.close()
         if checkpoint_identity(args.model) != identity:
             raise RuntimeError("Checkpoint changed during the native run")
         (args.output / "manifest.json").write_text(json.dumps(
             dict(PROVENANCE, producer="inkleberry-small-cpu-fixture",
-                 mode="teacher-forced-routing", cases=cases), indent=2) + "\n")
+                 mode="teacher-forced-routing", profile=args.profile, cases=cases), indent=2) + "\n")
+        if ram is not None:
+            (args.output / "expert-cache.json").write_text(json.dumps(ram.report(), indent=2) + "\n")
         (args.output / "routes.partial.jsonl").rename(args.output / "routes.jsonl")
         return
     try:
         for case in PIN["cases"]:
-            lane = library.ifn_small_text_create(4)
+            lane = library.ifn_small_text_create(4, profile)
             if not lane:
                 raise RuntimeError("Could not allocate the native Small lane")
             try:
@@ -291,7 +412,7 @@ def run(args):
                             weights = TextWeights(embed, norm, final_query, final_norm, head)
                             embedding, final, logits = (C.c_float * HIDDEN)(), (C.c_float * HIDDEN)(), (C.c_float * VOCAB)()
                             observer = loader.observe if capture else Observe()
-                            status = library.ifn_small_text_step(
+                            status = loader.step(library.ifn_small_text_step,
                                 lane, C.byref(weights), loader.load_layer, loader.load_expert, observer, None,
                                 embedding if capture else None, final if capture else None, logits if capture else None)
                         if status:
@@ -308,9 +429,11 @@ def run(args):
         loader.layer_files.close()
     if checkpoint_identity(args.model) != identity:
         raise RuntimeError("Checkpoint changed during the native run")
+    if ram is not None:
+        (args.output / "expert-cache.json").write_text(json.dumps(ram.report(), indent=2) + "\n")
     with (args.output / "manifest.json").open("x") as target:
         json.dump(dict(PROVENANCE, schema_version=SCHEMA, experts=loader.routes,
-                       producer="inkleberry-small-cpu-fixture", mode="cached", dtype="float32"),
+                       producer="inkleberry-small-cpu-fixture", mode="cached", dtype="float32", profile=args.profile),
                   target, indent=2)
         target.write("\n")
 
@@ -320,4 +443,9 @@ if __name__ == "__main__":
     for name in ("model", "verified", "library", "output"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--trace-cases", type=Path)
-    run(parser.parse_args())
+    parser.add_argument("--profile", default="cpu-scalar-fp32-v1")
+    parser.add_argument("--expert-ram-mib", type=int)
+    args = parser.parse_args()
+    if args.expert_ram_mib is not None and args.expert_ram_mib < 0:
+        parser.error("--expert-ram-mib must be nonnegative")
+    run(args)

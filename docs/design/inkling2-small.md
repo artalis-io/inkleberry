@@ -368,7 +368,7 @@ cc -std=c11 -O2 -Wall -Wextra -Werror -fno-fast-math -ffp-contract=off \
   -Wl,--gc-sections -Wl,--no-undefined -Iinclude -Isrc -Isrc/core -Isrc/model \
   test/inkling2_small_text.c test/inkling2_small_moe.c src/cpu/attention.c \
   src/cpu/decoder_math.c src/cpu/forward.c src/cpu/weights.c \
-  src/cpu/weight_decode.c src/core/foundation.c -lm -o "$WORK/small-text.so"
+  src/cpu/weight_decode.c src/cpu/simd.c src/core/foundation.c -lm -o "$WORK/small-text.so"
 ionice -c3 nice -n 19 python3 test/inkling2_small_text.py \
   "$MODEL" "$VERIFIED" "$WORK/small-text.so" "$NATIVE_CAPTURE"
 python3 tools/inkling2_small_reference.py compare "$CACHED_REFERENCE" "$NATIVE_CAPTURE" \
@@ -471,3 +471,142 @@ These figures come from the simulated cache replay in
 KV, and workspace. Two short sequences establish the trace and replay
 pipeline. Production sizing requires a broader workload and sustained
 reuse measurements.
+
+### Longer workloads and replay order
+
+The [workload fixture](../../test/fixtures/inkling2-small-route-workloads.json)
+contains controlled code, prose and document extraction cases. Each reference
+continuation is supplied as text and tokenized with the pinned Small tokenizer,
+so repeated traces see the same inputs. Capture continues from each prompt's
+native cache. To compare profiles and repeat the workload on a Linux AVX2 host,
+use the same standalone build above with this additional object:
+
+```sh
+cc -std=c11 -O2 -Wall -Wextra -Werror -fno-fast-math -ffp-contract=off \
+  -fPIC -mavx2 -Iinclude -Isrc -Isrc/core -Isrc/model \
+  -c src/cpu/avx2.c -o "$WORK/small-avx2.o"
+```
+
+Add `-DIFN_CPU_HAVE_AVX2` and `"$WORK/small-avx2.o"` to the standalone
+link command, and pass `--profile cpu-avx2-fp32-v1` to the diagnostic
+driver. It selects the existing CPU SIMD profile and keeps the model
+assembly, checked checkpoint reader and routing semantics shared with the
+scalar capture. Run the existing pinned comparison with the same profile
+before using its traces for sizing.
+
+With `tokenizers==0.22.1` installed in the qualification environment:
+
+```sh
+python3 tools/tokenize_small_routes.py "$MODEL/tokenizer.json" \
+  test/fixtures/inkling2-small-route-workloads.json "$WORK/token-ids"
+for workload in code prose document; do
+  ionice -c3 nice -n 19 python3 test/inkling2_small_text.py \
+    "$MODEL" "$VERIFIED" "$WORK/small-text.so" "$WORK/trace-$workload" \
+    --profile cpu-avx2-fp32-v1 --trace-cases "$WORK/token-ids/$workload.json"
+done
+python3 tools/analyze_small_routes.py "$WORK/trace-code" "$WORK/trace-prose" \
+  "$WORK/trace-document" --order both > "$WORK/workload-cache-replay.json"
+```
+
+Serial replay processes complete requests in the supplied order, starting with
+empty expert caches. Interleaved replay advances one token per active request
+per turn in the same initial order. The order of experts within each layer is
+the order the CPU loader actually requested them. There is no grouped execution
+or coalescing of expert loads in this simulation. Reuse distance counts the
+compressed payload of distinct experts touched since the previous access to the
+same layer/expert pair. The report separates estimated SSD payload per prompt
+and continuation token and reports cumulative RAM hits including VRAM hits.
+
+On core-1, the AVX2 profile passed all 882 pinned FP32 tensor comparisons,
+all 288 expert selections, and all six greedy token checks. The captured
+tensors are byte-identical to the previous native scalar capture. The first
+eight complete route records in each longer case also matched a separate
+scalar prefix capture byte for byte. The independent replay tests check
+weighted reuse against a distinct-set oracle and verify a schedule where
+interleaving causes evictions absent from the serial replay.
+
+```sh
+python3 test/inkling2_small_route_replay.py
+```
+
+The completed core-1 run captured 208 positions across code (25 prompt,
+49 continuation), prose (27 and 35), and document extraction (38 and 34).
+The three CPU captures took 18:05 to 21:32 in parallel. Across all cases,
+79,872 expert requests touched 12,010 distinct layer/expert pairs, totaling
+226.87 GiB of unique compressed expert payload. Median reuse distance rose
+from 17.19 GiB in serial replay to 33.61 GiB under interleaving. The 90th
+percentile rose from 87.70 to 114.72 GiB.
+
+| Replay order | Expert VRAM | Expert RAM | VRAM hit rate | RAM hit rate including VRAM | Host-to-device payload | SSD payload | SSD payload per continuation token |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Serial | 48 GiB | 192 GiB | 65.9% | 84.4% | 513.73 GiB | 235.11 GiB | 856 MiB |
+| Interleaved | 48 GiB | 128 GiB | 53.1% | 78.8% | 709.87 GiB | 318.61 GiB | 1,360 MiB |
+| Interleaved | 48 GiB | 192 GiB | 53.1% | 84.6% | 709.87 GiB | 232.70 GiB | 655 MiB |
+| Interleaved | 48 GiB | 256 GiB | 53.1% | 85.0% | 709.87 GiB | 226.87 GiB | 604 MiB |
+| Interleaved | 64 GiB | 192 GiB | 60.5% | 84.6% | 597.38 GiB | 232.70 GiB | 655 MiB |
+
+Start the cache prototype with configurable **48 GiB expert VRAM and
+192 GiB expert RAM**. The interleaved replay incurred only 5.83 GiB of SSD
+rereads at 192 GiB, compared with 91.74 GiB at 128 GiB. Keep 256 GiB as a
+cold-read control and test 64 GiB expert VRAM if the model's shared weights,
+KV, and workspace fit in the remaining device memory. The cold-start
+continuation estimates leave a substantial storage-bandwidth requirement.
+Measure physical SSD reads, host-to-device traffic, and token latency in
+the cache prototype before choosing a serving policy or production budget.
+Keep cache ownership and eviction in the loader.
+
+The external evidence directory is
+`ifn-inkling2-small-reference-20261213/workload-routing`. It includes the
+three completed traces, individual cold-cache replays, and
+`cache-replay.json` for the serial/interleaved sweep. These results cover
+three teacher-forced sequences and a simulated cache, with no measured
+GPU transfers or device-level SSD traffic.
+
+### First loader cache prototype
+
+The standalone Small weight loader can retain compressed expert payloads in
+a byte-bounded host RAM LRU. The layer and vocabulary weights keep their
+existing mappings. On an expert miss, the loader reads just the validated
+weight, scale and amax extents from the pinned shards with `preadv`. The C
+operators borrow those bytes until the next expert request. An expert
+larger than the configured capacity is served through one transient buffer
+and is ineligible for admission. The cache budget covers retained expert
+payload, excluding the transient buffer, Python metadata, layer mappings
+and filesystem page cache.
+
+Use the same pinned standalone build and add `--expert-ram-mib 24576` to
+exercise the 24 GiB qualification configuration. A value of zero uses
+bounded positional reads with no retained experts. Omitting the flag
+keeps the existing mmap path. The output's `expert-cache.json` distinguishes
+payload returned by `preadv` from process-level storage reads reported by
+Linux `/proc/self/io`. The latter includes reads elsewhere in the process
+and cannot establish cold-device behavior on a warm host. The report also
+records load time and each native step's wall time.
+
+```sh
+python3 test/inkling2_small_expert_ram.py
+```
+
+This prototype feeds the Small CPU qualification driver. Small GPU
+execution and VRAM cache qualification require a separate native loader
+integration and a reserved GPU. Both GPUs on core-1 had roughly 10 GiB
+free when running the host cache qualification. The existing GPU workloads
+continued during this check.
+
+Both core-1 cache runs passed all 882 pinned FP32 tensor comparisons and
+matched all 288 expert selections and all six greedy token IDs. Their
+complete tensor captures were byte-identical to the prior native AVX2
+capture that used mmap. The short qualification comprised seven native
+steps and 2,688 expert requests per run.
+
+| Expert RAM | Hits | Evictions | Expert payload read | Linux process storage reads | Elapsed |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 GiB | 0 | 2,502 | 51.08 GiB | 19.77 GiB | 2:13 |
+| 24 GiB | 1,161 (43.2%) | 270 | 29.28 GiB | 3.49 GiB | 2:05 |
+
+The 24 GiB run peaked at 25.93 GiB process RSS and its median native step
+was 17.69 seconds. The configurations ran on a shared host with overlapping
+execution and uncontrolled filesystem page cache, so use the expert payload
+and hit counts for direct comparison. The Linux storage counters are
+observations for those runs. Artifacts are `ram-cache-4g`, `ram-cache-24g`,
+and their comparison JSON files in the reference evidence directory.

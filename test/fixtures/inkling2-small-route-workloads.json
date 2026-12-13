@@ -1,0 +1,14 @@
+{
+  "code": {
+    "prompt": "Write a Python function that returns the first duplicate in a list, or None when all items are unique. Use one pass.",
+    "continuation": "\ndef first_duplicate(items):\n    seen = set()\n    for item in items:\n        if item in seen:\n            return item\n        seen.add(item)\n    return None\n"
+  },
+  "prose": {
+    "prompt": "Explain why a city feels warmer at night than the nearby countryside. Use plain language and give two ways to reduce the effect.",
+    "continuation": "\nBuildings and roads absorb heat during the day and release it slowly after sunset. Shade trees keep surfaces cooler, and pale roofs reflect more sunlight."
+  },
+  "document": {
+    "prompt": "Extract the owner, due date, and blocker as JSON. Meeting notes: Mira owns the shipment. Review is due April 18. The carrier has yet to confirm loading.",
+    "continuation": "\n{\"owner\":\"Mira\",\"due\":\"April 18\",\"blocker\":\"Carrier has not confirmed loading\"}"
+  }
+}

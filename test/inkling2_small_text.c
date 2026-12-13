@@ -7,6 +7,7 @@
 
 enum {
     IFN_SMALL_WIDTH = IFN_CPU_SMALL_HIDDEN,
+    IFN_SMALL_INTERMEDIATE = 2304,
     IFN_SMALL_LAYERS = 48,
     IFN_SMALL_BLOCK = 6,
     IFN_SMALL_BLOCKS = IFN_SMALL_LAYERS / IFN_SMALL_BLOCK,
@@ -19,11 +20,10 @@ enum {
 
 ifn_status ifn_small_probe_route(const uint8_t *, const uint8_t *, const float *, float *, size_t *,
                                  float *);
-ifn_status ifn_small_probe_expert(const ifn_cpu_expert_view *, const ifn_cpu_expert_view *,
-                                  const float *, float *);
 
 typedef struct {
     ifn_cpu_visit_state visits[IFN_SMALL_LAYERS];
+    const ifn_cpu_profile *profile;
     float *kv;
     size_t capacity;
     float attn_conv[IFN_SMALL_LAYERS][3 * IFN_SMALL_WIDTH];
@@ -41,8 +41,10 @@ typedef ifn_status (*ifn_small_load_expert_fn)(void *, size_t, size_t, ifn_cpu_e
 typedef ifn_status (*ifn_small_observe_fn)(void *, const float *, const float *, const size_t *,
                                            const float *, size_t);
 
-__attribute__((visibility("default"))) ifn_small_text_lane *ifn_small_text_create(size_t capacity) {
-    if (!capacity || capacity > IFN_SMALL_MAX_CONTEXT)
+__attribute__((visibility("default"))) ifn_small_text_lane *
+ifn_small_text_create(size_t capacity, const char *profile_name) {
+    const ifn_cpu_profile *profile = ifn_cpu_profile_find(profile_name, strlen(profile_name));
+    if (!profile || !capacity || capacity > IFN_SMALL_MAX_CONTEXT)
         return NULL;
     ifn_small_text_lane *lane = calloc(1, sizeof *lane);
     if (!lane)
@@ -54,6 +56,7 @@ __attribute__((visibility("default"))) ifn_small_text_lane *ifn_small_text_creat
         return NULL;
     }
     lane->capacity = capacity;
+    lane->profile = profile;
     for (size_t layer = 0; layer < IFN_SMALL_LAYERS; ++layer) {
         lane->visits[layer].keys = lane->kv + 2 * layer * stride;
         lane->visits[layer].values = lane->visits[layer].keys + stride;
@@ -129,8 +132,8 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, size_t inde
     }
     if (projections == 1)
         inputs[1] = inputs[2] = inputs[0];
-    ifn_status status = ifn_cpu_small_attention(ifn_cpu_bf16_dot, &layer, history, position, inputs,
-                                                scores, projected);
+    ifn_status status = ifn_cpu_small_attention(lane->profile->bf16, &layer, history, position,
+                                                inputs, scores, projected);
     if (!status)
         status = ifn_cpu_static_conv(layer.attn_taps, 8 * IFN_SMALL_WIDTH, lane->attn_conv[index],
                                      3 * IFN_SMALL_WIDTH, projected, IFN_SMALL_WIDTH, position,
@@ -159,6 +162,7 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, size_t inde
     if (status)
         return status;
     memset(projected, 0, sizeof projected);
+    float activation[IFN_SMALL_INTERMEDIATE];
     for (size_t slot = 0; slot < IFN_SMALL_TOP; ++slot) {
         size_t first = slot;
         for (size_t i = slot + 1; i < IFN_SMALL_TOP; ++i)
@@ -174,7 +178,9 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, size_t inde
         status = load_expert(ctx, index, expert, views);
         float *result = attention[1];
         if (!status)
-            status = ifn_small_probe_expert(views, views + 1, mlp, result);
+            status =
+                ifn_cpu_expert_project(lane->profile->nvfp4, views, views + 1, 0, mlp,
+                                       IFN_SMALL_WIDTH, IFN_SMALL_INTERMEDIATE, activation, result);
         if (status)
             return status;
         for (size_t i = 0; i < IFN_SMALL_WIDTH; ++i)
@@ -228,7 +234,7 @@ __attribute__((visibility("default"))) ifn_status ifn_small_text_step(
         if (!status)
             status = ifn_cpu_rmsnorm(final, text->final_norm, IFN_SMALL_WIDTH, final);
         if (!status)
-            status = ifn_cpu_linear(ifn_cpu_bf16_dot, text->unembed, IFN_SMALL_VOCAB, final,
+            status = ifn_cpu_linear(lane->profile->bf16, text->unembed, IFN_SMALL_VOCAB, final,
                                     IFN_SMALL_WIDTH, logits);
         if (status)
             return status;
