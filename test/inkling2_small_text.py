@@ -158,12 +158,18 @@ class CudaProjections:
 
 
 class DeviceExperts:
-    def __init__(self, projections, budget, reserve, cleanup, device_route=False, refill_group=False):
+    def __init__(self, projections, budget, reserve, cleanup, device_route=False,
+                 refill_group=False, reuse_slots=False):
         self.projections = projections
         self.budget = budget
         self.reserve = reserve
         self.entries = OrderedDict()
         self.resident = self.peak = self.hits = self.misses = self.evictions = self.uploaded = 0
+        self.reuse_slots = reuse_slots
+        self.reused = 0
+        if reuse_slots:
+            projections.lib.ifn_small_cuda_cache_overwrite.argtypes = [
+                C.c_int, C.c_void_p, C.c_size_t, C.POINTER(C.c_void_p), C.POINTER(C.c_size_t), C.c_size_t]
         self.group_hits = 0
         self.device_route = device_route
         self.refill_group = refill_group
@@ -181,15 +187,17 @@ class DeviceExperts:
             projections.check(lib.ifn_small_cuda_routes_enable(projections.work))
         cleanup.callback(self.close)
 
-    def evict(self):
+    def evict(self, reuse_bytes=0):
         key = next(iter(self.entries))
         pointer, size, _, _, _ = self.entries[key]
         if self.device_route:
             self.update_route(key, None)
-        self.projections.check(self.projections.lib.ifn_small_cuda_cache_free(self.projections.gpu, pointer))
+        if size != reuse_bytes:
+            self.projections.check(self.projections.lib.ifn_small_cuda_cache_free(self.projections.gpu, pointer))
         del self.entries[key]
         self.resident -= size
         self.evictions += 1
+        return pointer if size == reuse_bytes else None
 
     def close(self):
         while self.entries:
@@ -212,18 +220,35 @@ class DeviceExperts:
             info = C.c_size_t()
             self.projections.check(self.projections.lib.ifn_small_cuda_cache_info(
                 self.projections.gpu, C.byref(info)))
-            while self.entries and (self.resident + size > self.budget or
-                                    info.value < self.reserve + size + (2 << 20)):
-                self.evict()
+            recycled = None
+            minimum = self.reserve + (2 << 20)
+            chunks = (C.c_void_p * 4)(*addresses)
+            lengths = (C.c_size_t * 4)(*sizes)
+            while self.entries and (self.resident + size > self.budget or info.value < minimum + size):
+                # The same LRU victim would otherwise be freed and immediately
+                # reallocated. Never hold extra slots outside the byte budget.
+                reuse = self.reuse_slots and self.resident <= self.budget and info.value >= minimum
+                recycled = self.evict(size if reuse else 0)
+                if recycled is not None:
+                    break
                 self.projections.check(self.projections.lib.ifn_small_cuda_cache_info(
                     self.projections.gpu, C.byref(info)))
             self.uploaded += size
-            if size > self.budget or info.value < self.reserve + size + (2 << 20):
+            gpu = self.projections
+            pointer = C.c_void_p(recycled)
+            if recycled is not None:
+                try:
+                    gpu.check(gpu.lib.ifn_small_cuda_cache_overwrite(
+                        gpu.gpu, recycled, size, chunks, lengths, 4))
+                except BaseException:
+                    gpu.check(gpu.lib.ifn_small_cuda_cache_free(gpu.gpu, recycled))
+                    raise
+                self.reused += 1
+            elif size > self.budget or info.value < minimum + size:
                 return views
-            pointer = C.c_void_p()
-            self.projections.check(self.projections.lib.ifn_small_cuda_cache_upload(
-                self.projections.gpu, (C.c_void_p * 4)(*addresses), (C.c_size_t * 4)(*sizes),
-                4, C.byref(pointer)))
+            else:
+                gpu.check(gpu.lib.ifn_small_cuda_cache_upload(
+                    gpu.gpu, chunks, lengths, 4, C.byref(pointer)))
             offsets = (0, sizes[0], sizes[0] + sizes[1], sizes[0] + sizes[1] + sizes[2])
             self.entries[key] = (pointer.value, size, offsets, self.projections.factors(views),
                                  views[0].nvfp4)
@@ -324,7 +349,7 @@ class DeviceExperts:
         return dict(gpu=self.projections.gpu, budget_bytes=self.budget, peak_bytes=self.peak,
                     hits=self.hits, misses=self.misses, evictions=self.evictions,
                     expert_upload_bytes=self.uploaded, group_hits=self.group_hits,
-                    route_misses=self.route_misses, refilled_groups=self.refilled)
+                    route_misses=self.route_misses, refilled_groups=self.refilled, reused_slots=self.reused)
 
 
 class CudaHandoff:
@@ -900,7 +925,7 @@ def generate(args, library, loader, profile, caches):
             tiers = [
                 dict(gpu=now["gpu"], **{key: now[key] - previous[key] for key in
                       ("hits", "misses", "evictions", "expert_upload_bytes", "group_hits",
-                       "route_misses", "refilled_groups")})
+                       "route_misses", "refilled_groups", "reused_slots")})
                 for now, previous in zip((cache.report() for cache in caches), before)
             ]
             results.append(dict(tokens=tokens, prefill_seconds=ttft, decode_seconds=latencies,
@@ -913,7 +938,8 @@ def generate(args, library, loader, profile, caches):
              prompts=args.prompts,
              layer_cut=args.layer_cut, prefill_width=args.prefill_width,
              resident_dense=args.resident_dense, resident_router=args.resident_router, device_route=args.device_route,
-             device_head=args.device_head, refill_group=args.refill_group, runs=results),
+             device_head=args.device_head, refill_group=args.refill_group,
+             reuse_slots=args.reuse_slots, runs=results),
         indent=2) + "\n")
 
 
@@ -955,7 +981,8 @@ def run(args):
         budgets = [args.expert_vram_mib, (args.expert_vram_mib if args.second_vram_mib is None
                                          else args.second_vram_mib)]
         reserve = args.reserve_vram_mib << 20
-        caches = [DeviceExperts(p, budget << 20, reserve, cleanup, args.device_route, args.refill_group)
+        caches = [DeviceExperts(p, budget << 20, reserve, cleanup, args.device_route,
+                                args.refill_group, args.reuse_slots)
                   for p, budget in zip(projections, budgets) if args.expert_vram_mib is not None]
         if args.pipeline:
             from inkling2_small_pipeline import benchmark
@@ -1122,6 +1149,8 @@ if __name__ == "__main__":
     parser.add_argument("--second-vram-mib", type=int)
     parser.add_argument("--reserve-vram-mib", type=int, default=8192)
     parser.add_argument("--device-route", action="store_true")
+    parser.add_argument("--reuse-slots", action="store_true",
+                        help="Overwrite exact-size LRU victims after device retirement")
     parser.add_argument("--refill-group", action="store_true")
     parser.add_argument("--resident-router", action="store_true")
     parser.add_argument("--resident-group", action="store_true")
@@ -1171,6 +1200,8 @@ if __name__ == "__main__":
         parser.error("Requested device residency requires the corresponding CUDA library")
     if args.resident_router and not (args.cuda_attention and args.cuda_projections):
         parser.error("--resident-router requires CUDA attention and projections")
+    if args.reuse_slots and args.expert_vram_mib is None:
+        parser.error("--reuse-slots requires an expert VRAM budget")
     if args.refill_group and not args.device_route:
         parser.error("--refill-group requires --device-route")
     if args.device_route and not (args.resident_router and args.expert_vram_mib is not None):

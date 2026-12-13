@@ -2290,3 +2290,51 @@ versus 502 / 521 / 465 / 533 ms before and 542 / 534 / 515 / 547 ms
 after. Pairing did not reproduce its warm-cache throughput gain. Leave
 it opt-in. The archive `distinct-decode.hh5hm4` contains the exact
 inputs, telemetry, hashes, captures and paired analysis.
+
+### Reusing retired expert allocations
+
+The opt-in `--reuse-slots` experiment keeps the existing VRAM, RAM and
+file tiers, LRU order and expert arithmetic. Under eviction pressure the
+stage owner can reuse the oldest allocation if the incoming expert fits
+exactly and the free-space reserve remains available. It first clears
+the old device descriptor and waits for completion. It checks all four
+chunk sizes before copying and publishes the new descriptor only after
+the upload. Copy failure frees the retired allocation. Different sizes
+follow the original free/allocate path. No spare pool is reserved.
+
+On core-1 use the driver and GPU arrays from the previous section with
+the 25-token code prompt. This is a single-request stress test. Reducing
+the VRAM budget forces repeated replacement while the expert payloads
+fit in host RAM. Each arm starts a fresh process.
+
+```bash
+stress=(--expert-ram-mib 196608 --prompt-ids "${code[@]}" --generate 16
+        --logit-digest --expert-vram-mib 32768 --repeat 7)
+"${driver[@]}" "$WORK/before" "${gpu[@]}" "${stress[@]}"
+"${driver[@]}" "$WORK/recycled" "${gpu[@]}" "${stress[@]}" --reuse-slots
+"${driver[@]}" "$WORK/after" "${gpu[@]}" "${stress[@]}"
+```
+
+All 21 generations matched the earlier independent code reference for
+the 16 output IDs and the SHA-256 digest of every FP32 prediction.
+Per-GPU hit, miss, eviction, group and upload counters matched by run.
+Each measured generation uploaded 75,106,455,552 bytes. Reuse avoided
+2,909 of 3,738 free/allocate cycles (77.8%). Host tests check LRU order,
+invalidation before overwrite, cleanup after failure, unequal sizes
+and the memory reserve.
+
+| Phase | Before tok/s | Reuse median [range] | After tok/s | Ratio 95% intervals before / after |
+| --- | ---: | ---: | ---: | --- |
+| Prefill | 5.30 | 6.02 [5.93–6.25] | 5.65 | 1.104–1.162 / 1.058–1.083 |
+| Decode | 6.99 | 8.03 [7.91–8.20] | 7.36 | 1.126–1.180 / 1.068–1.108 |
+| Wall | 2.33 | 2.66 [2.63–2.74] | 2.48 | 1.114–1.166 / 1.060–1.088 |
+
+Exclude the first generation of each arm. Prefill counts 25 inputs
+through first prediction and decode counts the next 15 outputs. Wall
+counts 16 outputs over the sum of those durations. The p95 decode
+interval across 90 steps fell from 209 / 201 ms to 186 ms. Intervals
+use 10,000 paired bootstrap resamples by repetition index. Control
+drift is visible. Against the faster control the median gains were
+6.5% for prefill and 9.1% for decode. This measures allocation reuse
+at 32 GiB per GPU. Its impact on concurrent requests at 80 GiB per
+GPU remains open. See archive `reuse-decode.1EBMP2`.

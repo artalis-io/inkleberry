@@ -62,6 +62,55 @@ class RefillTest(unittest.TestCase):
                           route.coefficients, None, grouped)
         return grouped[0]
 
+    def test_reuse_retires_lru_before_overwrite(self):
+        cache = self.cache
+        cache.reuse_slots = True
+        cache.budget = 8
+        cache.access(self.loader, 0, 0)
+        cache.access(self.loader, 0, 1)
+        cache.access(self.loader, 0, 0)
+        def overwrite(gpu, pointer, size, chunks, lengths, count):
+            self.assertEqual(self.resident, {0})
+            self.assertEqual((gpu, pointer, size, count), (0, 200, 4, 4))
+        self.gpu.lib.ifn_small_cuda_cache_overwrite.side_effect = overwrite
+        cache.access(self.loader, 0, 2)
+        self.assertEqual(list(cache.entries), [(0, 0), (0, 2)])
+        self.assertEqual(cache.entries[0, 2][0], 200)
+        self.assertEqual(self.resident, {0, 2})
+        self.assertEqual((cache.reused, cache.resident, cache.uploaded), (1, 8, 12))
+        self.assertEqual((self.serial, cache.hits, cache.evictions), (2, 1, 1))
+        self.gpu.lib.ifn_small_cuda_cache_free.assert_not_called()
+
+    def test_reuse_error_leaves_no_descriptor(self):
+        cache = self.cache
+        cache.reuse_slots = True
+        cache.budget = 4
+        cache.access(self.loader, 0, 0)
+        self.gpu.lib.ifn_small_cuda_cache_overwrite.side_effect = RuntimeError("copy failed")
+        with self.assertRaisesRegex(RuntimeError, "copy failed"):
+            cache.access(self.loader, 0, 1)
+        self.assertFalse(self.resident)
+        self.assertFalse(cache.entries)
+        self.assertEqual((cache.resident, cache.evictions, cache.reused), (0, 1, 0))
+        cache.close()
+        self.gpu.lib.ifn_small_cuda_cache_free.assert_called_once_with(0, 100)
+
+    def test_reuse_rejects_size_change_or_low_memory(self):
+        cache = self.cache
+        cache.reuse_slots = True
+        cache.budget = 8
+        cache.access(self.loader, 0, 0)
+        def larger(layer, expert, views):
+            self.expert(layer, expert, views)
+            views[0].weight_bytes = 2
+        self.loader.expert = larger
+        cache.access(self.loader, 0, 1)
+        self.assertEqual((cache.resident, self.serial), (5, 2))
+        self.free = (2 << 20) - 1
+        self.assertIsNotNone(cache.access(self.loader, 0, 2))
+        self.assertFalse(self.resident)
+        self.gpu.lib.ifn_small_cuda_cache_overwrite.assert_not_called()
+
     def test_refill_rechecks_late_hits_after_eviction(self):
         for expert in range(1, 9):
             self.cache.access(self.loader, 0, expert)

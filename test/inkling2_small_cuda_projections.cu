@@ -539,6 +539,33 @@ extern "C" __attribute__((visibility("default"))) int ifn_small_cuda_cache_free(
     return cudaFree(memory);
 }
 
+static cudaError_t ifn_small_copy_chunks(uint8_t *memory, const void *const *chunks,
+                                         const size_t *sizes, size_t count) {
+    for (size_t i = 0; i < count; ++i) {
+        IFN_SMALL_CUDA_TRY(cudaMemcpy(memory, chunks[i], sizes[i], cudaMemcpyHostToDevice));
+        memory += sizes[i];
+    }
+    return cudaSuccess;
+}
+
+// Only the stage owner can overwrite a retired, unlinked allocation.
+// On any failure the owner frees it without publishing a new descriptor.
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_cache_overwrite(int gpu, void *memory, size_t bytes, const void *const *chunks,
+                               const size_t *sizes, size_t count) {
+    if (!memory || !chunks || !sizes || count != 4)
+        return cudaErrorInvalidValue;
+    for (size_t i = 0; i < count; ++i) {
+        if (!chunks[i] || !sizes[i] || sizes[i] > bytes)
+            return cudaErrorInvalidValue;
+        bytes -= sizes[i];
+    }
+    if (bytes)
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(cudaSetDevice(gpu));
+    return ifn_small_copy_chunks(static_cast<uint8_t *>(memory), chunks, sizes, count);
+}
+
 extern "C" __attribute__((visibility("default"))) int
 ifn_small_cuda_cache_upload(int gpu, const void *const *chunks, const size_t *sizes, size_t count,
                             void **out) {
@@ -549,15 +576,10 @@ ifn_small_cuda_cache_upload(int gpu, const void *const *chunks, const size_t *si
         bytes += sizes[i];
     uint8_t *memory = nullptr;
     IFN_SMALL_CUDA_TRY(cudaMalloc(&memory, bytes));
-    size_t offset = 0;
-    for (size_t i = 0; i < count; ++i) {
-        const cudaError_t status =
-            cudaMemcpy(memory + offset, chunks[i], sizes[i], cudaMemcpyHostToDevice);
-        if (status != cudaSuccess) {
-            cudaFree(memory);
-            return status;
-        }
-        offset += sizes[i];
+    const cudaError_t status = ifn_small_copy_chunks(memory, chunks, sizes, count);
+    if (status != cudaSuccess) {
+        cudaFree(memory);
+        return status;
     }
     *out = memory;
     return cudaSuccess;
