@@ -77,14 +77,21 @@ def proposer(model, shards, library):
 
         weights = load(model, shards, maps, upload)
 
-        def predict(positions, history, anchor):
+        def predict(positions, history, anchor, count=7):
+            if not 1 <= count <= 7:
+                raise ValueError("Invalid draft output count")
             pointer, _ = shards.read(maps, "embed.weight", "BF16", (PADDED_VOCAB, HIDDEN), anchor)
             embed = (C.c_uint32 * HIDDEN)(*(x << 16 for x in (C.c_uint16 * HIDDEN).from_address(pointer)))
             states = ((C.c_float * (8 * HIDDEN)) * 5)()
-            logits = ((C.c_float * VOCAB) * 7)()
-            ids = (C.c_int * 7)()
-            device.check(capture(weights, positions, history, alpha, embed, anchor,
-                                 states, logits, ids))
+            logits = ((C.c_float * VOCAB) * count)()
+            ids = (C.c_int * count)()
+            args = weights, positions, history, alpha, embed, anchor, states, logits, ids
+            if count == 7:
+                device.check(capture(*args))
+            else:
+                prefix = device.lib.ifn_small_draft_prefix
+                prefix.argtypes = capture.argtypes + [C.c_int]
+                device.check(prefix(*args, count))
             return states, logits, list(ids)
 
         yield predict
@@ -116,10 +123,16 @@ def run(model, receipt, source, reference, library):
             if anchor != record["anchor"]:
                 raise ValueError("Different target token")
             states, logits, ids = predict(i + 1, history.buffer_info()[0], anchor)
+            for count in range(1, 7):
+                hidden, scores, tokens = predict(i + 1, history.buffer_info()[0], anchor, count)
+                if (tokens != ids[:count] or bytes(hidden) != bytes(states) or
+                        bytes(scores) != memoryview(logits).cast("B")[:C.sizeof(scores)]):
+                    raise RuntimeError(f"Draft prefix drift in {phase} at length {count}")
             for label, tensors in (("layer", states), ("draft", logits)):
                 for index, values in enumerate(tensors):
                     rows.append(compare(values, reference / f"{phase}.{label}-{index}.f32"))
-            results.append(dict(phase=phase, proposals=list(ids), passed=list(ids) == record["proposals"]))
+            results.append(dict(phase=phase, proposals=list(ids), exact_prefixes=6,
+                                passed=list(ids) == record["proposals"]))
     if checkpoint_identity(model) != identity:
         raise ValueError("Target changed during capture")
     return dict(rows=rows, results=results, passed=all(row["passed"] for row in rows + results))

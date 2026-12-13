@@ -52,7 +52,7 @@ class VerifyTest(unittest.TestCase):
                 prefill(consume, prompt, width)
                 self.assertEqual(seen, prompt[:-1])
 
-    def test_dense_comparison_preserves_draft_and_controls(self):
+    def test_projection_and_prefix_comparisons_preserve_controls(self):
         calls = []
         change = False
 
@@ -71,9 +71,9 @@ class VerifyTest(unittest.TestCase):
 
             yield step if taps is None else (step, lambda xs: [1] * len(xs), commit)
 
-        def predict(positions, taps, anchor):
+        def predict(positions, taps, anchor, count):
             # A change in the unused suffix is invisible to target logits.
-            return None, None, [1] * 6 + [int(change and calls[-1])]
+            return None, None, ([1] * 6 + [int(change and calls[-1])])[:count]
 
         with TemporaryDirectory() as directory, patch(
                 "inkling2_small_cuda_draft.proposer", return_value=nullcontext(predict)):
@@ -88,6 +88,15 @@ class VerifyTest(unittest.TestCase):
             change = True
             with self.assertRaisesRegex(RuntimeError, "Draft drift"):
                 qualify(args, None, loader, None, stepper)
+
+            calls.clear()
+            change = False
+            args.compare_dense, args.compare_draft = False, True
+            qualify(args, None, loader, None, stepper)
+            self.assertEqual(calls, [False, True, True, True, True, False])
+            report = json.loads((path / "verification.json").read_text())
+            self.assertEqual([len(b["proposals"]) for b in report["runs"][3]["blocks"]], [1, 1, 0])
+            self.assertEqual([len(b["proposals"]) for b in report["runs"][4]["blocks"]], [7, 7, 7])
 
     def test_temporal_blocks(self):
         for width in range(2, 5):
@@ -119,6 +128,26 @@ class VerifyTest(unittest.TestCase):
                             self.assertEqual(blocks[0]["discarded"], width - 1 - bad)
                             self.assertEqual(blocks[0]["accepted"], bad)
 
+    def test_draft_prefix_budget_and_rejections(self):
+        for width in range(2, 5):
+            for limit in range(2, 14):
+                for rejected in range(width):
+                    def propose(anchor, count):
+                        self.assertEqual(count, min(limit - anchor - 2, width - 1))
+                        self.assertGreater(count, 0)
+                        return [anchor + j + 1 if j < rejected else 100 for j in range(count)]
+
+                    ids, blocks = grouped(0, limit, [], width, lambda xs: [x + 1 for x in xs],
+                                          lambda *_: None, propose, prefix=True)
+                    self.assertEqual(ids, list(range(limit)))
+                    for block in blocks:
+                        self.assertEqual(len(block["proposals"]), block["rows"] - 1)
+
+    def test_incorrect_draft_prefix_length_rejected_before_target(self):
+        for count in (0, 2, 7):
+            with self.assertRaisesRegex(ValueError, "Expected 1 draft"):
+                grouped(0, 3, [], 2, self.fail, self.fail, lambda *_: [1] * count, prefix=True)
+
     def test_incomplete_block_never_commits(self):
         with self.assertRaises(RuntimeError):
             grouped(0, 5, [], 4, lambda _: [1, 2], self.fail, lambda _: list(range(7)))
@@ -135,7 +164,7 @@ class VerifyTest(unittest.TestCase):
                     return 1
             yield step
 
-        def predict(positions, taps, anchor):
+        def predict(positions, taps, anchor, count):
             self.assertEqual((positions, anchor), (3, 1))
             self.assertIsNotNone(taps)
             return None, None, [1] * 7

@@ -2048,3 +2048,51 @@ The local reference archive contains the measurements, hashes, run
 script and analysis in `mtp-dense.IVIp7C`. This comparison covers short
 single-sequence prompts with a warm expert cache. It does not measure
 concurrent throughput, long prompts or a cold expert working set.
+
+### Bounded draft output on core-1, 2026-12-13
+
+The MTP transformer still computes all eight mutually attending rows
+in all five layers. Only the recurrent correction and vocabulary head
+can stop early. With `--draft-prefix`, the target verifier requests
+one fewer proposal than the number of input rows in the block. The
+first input is already the committed anchor. A one-row tail therefore
+runs the target alone. Full seven-output capture remains the default.
+
+Rebuild the CUDA draft library and run the two draft checks above.
+For each of three positions from each source, all prefix lengths from
+one to six matched the full CUDA draft byte for byte on every retained
+FP32 logit and all five hidden-state snapshots. Proposal IDs matched
+in all 36 comparisons. Both full captures also passed the independent
+reference checks.
+
+For the live A/B/A comparison, replace `--compare-dense` in the
+previous command with `--compare-draft`. Retain `--target-width 2`
+and `--prefill-width 4`. Both adjacent MTP controls compute seven
+outputs, the middle arm computes the requested prefix, and all MTP
+arms use shared dense projections. Keep separate greedy controls
+around the four MTP arms, including the priming arm.
+
+All 84 executions matched the previous token sequences and SHA-256
+digests over committed FP32 target scores. Prefix IDs, accepted lengths,
+corrections and discarded rows matched full drafting. Each prompt had
+six measured trials after warm-up, each with 47 timed output tokens.
+All three measured MTP arms and the last greedy control recorded zero
+expert uploads during decode.
+
+| Prompt | Full before tok/s | Prefix tok/s median [range] | Full after tok/s | Warm greedy tok/s | Draft seconds full → prefix |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Code | 23.39 | 27.22 [27.05–27.33] | 23.39 | 29.41 | 0.494 → 0.214 |
+| Prose | 22.47 | 26.12 [26.03–26.16] | 22.48 | 29.40 | 0.517 → 0.226 |
+
+Using the same paired bootstrap procedure, the 95% intervals for
+prefix throughput relative to the preceding and following full drafts
+were 1.159–1.164 and 1.160–1.165 on code, 1.161–1.164 and 1.159–1.164
+on prose. Median native target time stayed within 2 ms of both controls
+on each prompt. Prompt throughput was unchanged within measurement
+noise. Median prefix TTFT was 974 ms on code and 1,025 ms on prose.
+
+Keep greedy as the decode baseline. The shorter draft still trails
+warm greedy by 7.5% and 11.2% on these prompts. Measurements include
+host copies of layer states, logits and diagnostic hashing. The local
+reference archive contains `mtp-prefix.hg76i4` with run configuration,
+source and library hashes, captures and timing analysis.

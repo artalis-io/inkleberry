@@ -1088,8 +1088,13 @@ if __name__ == "__main__":
     parser.add_argument("--verify-mtp", type=Path, help="CUDA draft library for verification")
     parser.add_argument("--prefill-width", type=int, choices=range(1, 5), default=1,
                         help="CUDA prompt chunk size before the last prompt token")
-    parser.add_argument("--compare-dense", action="store_true",
-                        help="Bracket shared temporal projections with per-row MTP controls")
+    experiment = parser.add_mutually_exclusive_group()
+    experiment.add_argument("--draft-prefix", action="store_true",
+                            help="Compute only draft predictions consumed by each target block")
+    experiment.add_argument("--compare-draft", action="store_true",
+                            help="Bracket draft prefixes with full seven-output MTP controls")
+    experiment.add_argument("--compare-dense", action="store_true",
+                            help="Bracket shared temporal projections with per-row MTP controls")
     parser.add_argument("--target-width", type=int, choices=range(1, 5), default=1,
                         help="Temporal verification rows including the anchor (1 = serial oracle)")
     parser.add_argument("--pipeline", choices=("serial", "overlap", "mixed"))
@@ -1133,8 +1138,8 @@ if __name__ == "__main__":
     if args.prefill_width > 1 and (not args.generate or not args.cuda_attention or args.pipeline
                                   or max(map(len, prompts)) > 1024):
         parser.error("Chunked prompts require CUDA generation up to 1024 prompt positions")
-    if args.compare_dense and args.target_width == 1:
-        parser.error("--compare-dense requires grouped targets")
+    if (args.compare_dense or args.compare_draft or args.draft_prefix) and args.target_width == 1:
+        parser.error("Draft prefixes and projection comparisons require grouped targets")
     if args.target_width > 1 and not (args.verify_mtp and args.device_head):
         parser.error("Grouped targets require --verify-mtp and --device-head")
     if args.verify_mtp and (args.pipeline or not args.cuda_attention or args.cuda_gpu != 0

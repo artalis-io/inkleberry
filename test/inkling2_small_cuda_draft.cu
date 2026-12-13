@@ -157,10 +157,10 @@ void ifn_draft_block(ifn_draft_scratch *s, const ifn_draft_layer &w, int layer, 
 // Standalone capture only. The caller validates weights and owns device
 // pointers until this synchronous call finishes. Observations are on host.
 extern "C" __attribute__((visibility("default"))) int
-ifn_small_draft_capture(const ifn_draft_model *model, int positions, const float *taps,
+ifn_small_draft_prefix(const ifn_draft_model *model, int positions, const float *taps,
                          const float *alpha, const float *embedding, int anchor, float *layers,
-                         float *logits, int *tokens) {
-    if (!model || !taps || !alpha || !embedding || !layers || !logits || !tokens ||
+                         float *logits, int *tokens, int count) {
+    if (count < 1 || count >= ifn_rows || !model || !taps || !alpha || !embedding || !layers || !logits || !tokens ||
         positions < 1 || positions > ifn_context || anchor < 0 || anchor >= ifn_vocab)
         return cudaErrorInvalidValue;
     // A preceding target step can leave another GPU current.
@@ -196,7 +196,9 @@ ifn_small_draft_capture(const ifn_draft_model *model, int positions, const float
         ifn_draft_norm(s->mixed[5] + (positions - 1) * ifn_h, w.mix_norm,
                        s->features + 2 * ifn_rank + ifn_h, 1);
         int previous = anchor;
-        for (int step = 0; step < 7; ++step) {
+        // The transformer attends across all rows. Only the recurrent
+        // correction and vocabulary head have a causal, prefix-only dependency.
+        for (int step = 0; step < count; ++step) {
             auto *hidden = s->normalized + (step + 1) * ifn_h;
             ifn_draft_input<<<ifn_h / 256, 256>>>(s->features, w.token + previous * ifn_rank, hidden);
             ifn_draft_linear(w.rnn, s->features, s->projection, 1, 3 * ifn_rank, 2 * (ifn_rank + ifn_h));
@@ -221,4 +223,12 @@ ifn_small_draft_capture(const ifn_draft_model *model, int positions, const float
 #undef IFN_DRAFT_CHECK
     const cudaError_t cleanup = cudaFree(s);
     return result == cudaSuccess ? cleanup : result;
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_draft_capture(const ifn_draft_model *model, int positions, const float *taps,
+                         const float *alpha, const float *embedding, int anchor, float *layers,
+                         float *logits, int *tokens) {
+    return ifn_small_draft_prefix(model, positions, taps, alpha, embedding, anchor, layers,
+                                  logits, tokens, ifn_rows - 1);
 }
