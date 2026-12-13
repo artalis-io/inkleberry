@@ -1682,11 +1682,9 @@ author's intended semantics or the target's acceptance rate.
 | Transformers target | 36/36 | 21/21 | 8.52e-6 | 1.23e-4 |
 | CUDA grid target | 36/36 | 21/21 | 1.94e-5 | 2.14e-4 |
 
-The CUDA probe permits at most eight committed positions, reuploads
-context and copies full logits for comparison. No serving changes or
-speculative throughput claims follow from these short captures. Next
-check committed history, rejection at every offset, EOS and correction
-tokens against ordinary greedy target execution before timing a live loop.
+The original CUDA probe permitted eight committed positions. These
+short captures use full context uploads and host logit copies. The
+following section covers live verification with the expanded probe.
 
 ### Live greedy verification probe
 
@@ -1728,7 +1726,36 @@ block may be truncated by EOS or the output budget.
 The expanded draft passed both pinned three-position CUDA comparisons
 on core-1. The model-free tests exercise rejection at each offset, full
 agreement, EOS, truncation and a changed non-winning target score.
-Live multi-block acceptance and extended PyTorch replay are pending.
+On core-1 at `18c2d6b`, the live comparison used the 24/24 split,
+80 GiB expert VRAM per GPU, 192 GiB expert RAM, device routing and the
+existing parallel grids with refill disabled. Each of 14 trials started
+three new lanes in order, first greedy, then serial verification, then
+greedy again. Trials alternated code and prose. All 42 runs produced 48 tokens.
+Every prediction matched within its triple, including the SHA-256 over
+the complete post-softcap FP32 logit vectors. Both prompts matched the
+previous 16-token standalone runs. Code matched its earlier 48-token
+grid run. All seven first-block proposal IDs per prompt matched the
+independent FP32 PyTorch replay at 25 and 27 committed positions.
+
+| Prompt | Leading greedy tok/s | Serial verification tok/s | Trailing greedy tok/s | Median draft ms/block |
+| --- | ---: | ---: | ---: | ---: |
+| Code | 14.50 | 24.09 | 28.97 | 19.40 |
+| Prose | 14.05 | 23.98 | 28.93 | 19.54 |
+
+Medians cover six measured runs of each arm per prompt after discarding
+its first triple. Decode covers 47 steps after the initial prediction.
+The leading control pays for switching workloads. The trailing warm
+control is faster than verification. No speculative speedup is established.
+
+Each prompt consumed 17 proposal blocks, with 31 accepted IDs. Code
+needed 15 corrections and one bonus token, prose needed 16 corrections.
+Both final blocks ended at the token limit. Across the first 16 complete
+blocks per prompt, 22 of 32 matched the first proposal, 16 matched the
+first two and seven matched the first three. Only one matched all seven.
+These are repeated greedy sequences on two prompts. A target verifier
+should test short widths before paying for eight target rows. Shortening
+the block also changes the next anchor, so these counts cannot predict
+the performance of a new width.
 
 ### Expert reuse across target positions
 
@@ -1777,9 +1804,36 @@ A host simulation of the CUDA calls exercised the actual cache driver
 over both passes. All 23,409 initial misses out of 40,992 groups could
 refill. Total uploads matched the LRU model at 827,069,792,256 bytes,
 as did hit and eviction counts and final order. This excludes real
-allocation pressure, CUDA arithmetic and timing. Keep refill disabled
-by default until a miss-heavy CUDA A/B/A compares outputs, counters and
-wall time. A fully warm working set cannot measure this change.
+allocation pressure, CUDA arithmetic and timing. A fully warm working set cannot measure this change.
+
+#### CUDA refill decision on core-1
+
+Keep refill disabled by default. At `18c2d6b`, a 2 GiB expert budget
+per GPU with 16 GiB RAM forced all 336 route groups to miss. Both
+arms passed 882 pinned comparisons with zero route differences. Every
+captured FP32 file matched byte for byte. All 336 retries succeeded.
+
+For timing, use the same GPU grid generation setup and code prompt as
+above, with 32 GiB of expert VRAM per GPU and 192 GiB expert RAM.
+Run `--generate 16 --repeat 7` three times in fresh processes, adding
+`--refill-group` only to the middle arm. Each rate covers six runs
+after the first. Prefill counts 25 inputs through the first prediction,
+decode counts the remaining 15 outputs.
+
+| Arm | Prefill tok/s median [range] | Decode tok/s median [range] |
+| --- | ---: | ---: |
+| Fallback | 4.84 [4.60–4.93] | 6.93 [6.59–7.52] |
+| Refill | 5.16 [4.95–5.42] | 6.49 [6.03–7.64] |
+| Fallback repeat | 5.49 [5.44–5.51] | 7.30 [7.26–7.32] |
+
+All 21 generations matched their corresponding greedy controls and
+cache counts. Each measured run uploaded 69.95 GiB across both GPUs.
+All 1,593 missed groups per measured refill run used the grid. The
+prefill ratio intervals against the two controls were 1.034–1.122 and
+0.908–0.974, showing substantial control drift. Decode ratio intervals
+were 0.839–1.045 and 0.836–0.992. The retry adds another routing pass
+and leaves transfer volume unchanged. Neither phase cleared both controls.
+All reported ratio intervals use 10,000 bootstrap resamples at 95%.
 
 ### Mixed prefill and decode qualification
 
@@ -1810,5 +1864,21 @@ Use fresh captures for all three arms. Legacy files lack wall timing.
 
 The host regression holds the longer prompt on stage two until the
 other lane begins decoding on stage one. It exercises unequal output
-lengths and EOS. GPU performance and numerical qualification of this
-mode remain pending.
+lengths and EOS. On core-1 with the same two prompts, 24/24 split,
+80 GiB expert VRAM per GPU, device routing and refill off, all 21 pairs
+at `18c2d6b` matched both independent 16-token sequences. Each arm
+discards its first pair. The six remaining pairs had zero device misses.
+
+| Schedule | Wall tok/s median [range] | Median TTFT code / prose ms | Median first gap ms | p95 all gaps ms |
+| --- | ---: | ---: | ---: | ---: |
+| Overlap | 16.26 [15.96–16.69] | 1250 / 1330 | 116 / 56 | 115 / 55 |
+| Mixed | 16.28 [14.16–17.00] | 1254 / 1358 | 37 / 41 | 50 / 49 |
+| Overlap repeat | 15.77 [13.48–16.74] | 1285 / 1372 | 122 / 56 | 115 / 55 |
+
+Wall rates include both prompts and count 32 output tokens. First gap
+means the elapsed time between the first and second output of one lane.
+Mixed execution reduced this gap on both lanes. The 95% bootstrap
+intervals for median wall throughput ratios against the two controls
+were 0.911–1.042 and 0.934–1.187. Neither establishes a throughput gain.
+Keep this an option in the Small qualification driver. Two short prompts
+do not establish fairness under sustained or asymmetric load.
