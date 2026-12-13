@@ -22,7 +22,7 @@ class Cache:
     def __init__(self, budget):
         self.budget = budget
         self.entries = OrderedDict()
-        self.bytes = self.hits = self.miss_bytes = 0
+        self.bytes = self.hits = self.miss_bytes = self.evictions = 0
 
     def access(self, expert):
         if expert in self.entries:
@@ -36,6 +36,7 @@ class Cache:
         while self.bytes + size > self.budget:
             _, evicted = self.entries.popitem(last=False)
             self.bytes -= evicted
+            self.evictions += 1
         self.entries[expert] = size
         self.bytes += size
 
@@ -169,6 +170,24 @@ def replay(cases, order, vram, ram):
     }
 
 
+def load_cases(directories):
+    cases = {}
+    identity = None
+    for directory in directories:
+        manifest = json.loads((directory / "manifest.json").read_text())
+        model = (manifest["checkpoint"], manifest["revision"], manifest["sha256"],
+                 manifest.get("profile", "cpu-scalar-fp32-v1"))
+        if identity is not None and identity != model:
+            raise ValueError("All trace manifests must identify the same checkpoint and CPU profile")
+        identity = model
+        for name, positions in trace_cases(directory):
+            if name in cases or not positions:
+                raise ValueError(f"Duplicate or empty case: {name}")
+            cases[name] = positions
+    if not cases:
+        raise ValueError("No completed trace cases")
+    return cases, identity
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("trace", type=Path, nargs="+")
@@ -180,21 +199,10 @@ def main():
         parser.error("Cache budgets must be nonnegative")
     if min(args.vram_gib) > max(args.ram_gib):
         parser.error("At least one RAM budget must be at least as large as a VRAM budget")
-    cases = {}
-    identity = None
-    for directory in args.trace:
-        manifest = json.loads((directory / "manifest.json").read_text())
-        model = (manifest["checkpoint"], manifest["revision"], manifest["sha256"],
-                 manifest.get("profile", "cpu-scalar-fp32-v1"))
-        if identity is not None and identity != model:
-            parser.error("All trace manifests must identify the same checkpoint and CPU profile")
-        identity = model
-        for name, positions in trace_cases(directory):
-            if name in cases or not positions:
-                parser.error(f"Duplicate or empty case: {name}")
-            cases[name] = positions
-    if not cases:
-        parser.error("No completed trace cases")
+    try:
+        cases, identity = load_cases(args.trace)
+    except ValueError as error:
+        parser.error(str(error))
     orders = ("serial", "interleaved") if args.order == "both" else (args.order,)
     results = [replay(cases, order, args.vram_gib, args.ram_gib) for order in orders]
     for result in results:

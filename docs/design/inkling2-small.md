@@ -877,3 +877,152 @@ Compare direct pageable upload and staged upload with the same reusable
 device buffers before adding routing-based prefetch. The external
 `pinned-staging-abba` evidence directory holds the raw reports and
 process timings.
+
+### Warm RAM uploads into reusable allocations
+
+On the reserved core-1 GPUs, run:
+
+```sh
+python3 test/inkling2_small_warm_upload.py "$MODEL" "$VERIFIED" "$REPORT" --rounds 512
+```
+
+The benchmark reads four representative expert payloads before timing,
+two per GPU. GPU 0 alternates two NVFP4 experts and GPU 1 alternates
+NVFP4 and MXFP8. Both paths reuse two 32 MiB destinations per device.
+The staged path also uses two 32 MiB pinned sources per GPU. Each timed
+pass completes its queued copies before stopping the clock. Full
+destination bytes are compared afterward. SSD reads, CUDA allocation,
+and verification are outside the timed interval. The test reuses a
+small warm payload set, with one host thread supplying both cards.
+
+Three independent process runs each measured pageable, pinned, pinned,
+pageable on GPU 0, on GPU 1, and across both GPUs. There are six results
+per table cell.
+
+| Devices | Pageable median (min–max), GiB/s | Pinned staging median (min–max), GiB/s |
+| --- | ---: | ---: |
+| GPU 0 | 25.88 (25.47–26.15) | 21.43 (21.35–21.64) |
+| GPU 1 | 25.13 (24.72–25.56) | 19.68 (19.41–19.82) |
+| Both, aggregate | 23.34 (23.28–23.49) | 17.69 (17.61–17.70) |
+
+Retain pageable uploads for this loader. Pinned staging was about 24%
+slower in aggregate even after removing SSD and allocation from the
+timed interval. The staging measurement includes packing expert chunks
+into pinned slots and host submission. The earlier 107.09 GiB/s
+measurement used already-pinned contiguous buffers and is a separate
+copy-engine ceiling. A follow-up should compare already-pinned expert
+sources and independent per-GPU submission with the same payloads before
+adding routing prefetch. The external `warm-upload` evidence directory
+contains the three reports, timings, and GPU inventory.
+
+### Adaptive expert admission
+
+The qualification replayer compares two 80 GiB device caches using a
+24/24 split. Both consume the same routes in token order. LRU admits
+every expert. The adaptive policy reserves 10% for recent accesses
+and uses the remainder for frequency-based admission. When an expert
+leaves the recency window, the policy compares its recent frequency
+times bytes with that of all the protected entries it would displace.
+Both tiers within each device enforce their byte limits. Frequency
+counts decay by half every 8,192 or 32,768 accesses per device.
+
+The experiment compares cold starts, repeated arrival sequences, and
+a workload change after warming on the original code, prose and document
+cases. It counts bytes transferred, resident evictions, and p95 bytes
+per continuation position. The latter is a transfer-demand proxy.
+Observed stalls depend on storage state, upload scheduling and GPU
+execution. The adaptive policy has no access to future routes and no
+production cache policy is selected by the replayer.
+
+```sh
+python3 test/inkling2_small_route_replay.py
+python3 tools/compare_small_admission.py \
+  "$WORK/trace-code" "$WORK/trace-prose" "$WORK/trace-document" \
+  --epochs 20 --decay-every 32768
+```
+
+Generate independent inputs from
+`test/fixtures/inkling2-small-route-holdout.json` using the pinned
+tokenizer command above. Capture SQL, dispatch and calendar traces
+with the same CPU profile. To test a stream change, pass those three
+capture directories as positional arguments, then pass the original
+capture directories to `--warmup-trace` with `--warmup-epochs 5`.
+Warmup requests affect the cache state and their bytes are excluded
+from the measured holdout results.
+
+The three new core-1 CPU captures added 219 positions (75 SQL, 65
+dispatch, 79 calendar), giving 427 distinct positions across six
+requests. The CPU jobs ran in parallel for up to 22:47 and left vLLM
+online. The repeated stress run covered 8,540 positions by replaying
+those six requests 20 times and rotating their arrival priority.
+
+| Scenario | LRU mean MiB per continuation | Adaptive mean MiB, 8,192 decay | Adaptive mean MiB, 32,768 decay |
+| --- | ---: | ---: | ---: |
+| Fresh holdout, cold cache | 709.50 | 756.26 | 963.56 |
+| Fresh holdout, after five original epochs | 696.26 | 765.61 | 899.19 |
+| Original workload, repeated warm epochs | 893.34 | 914.80 | 557.73 |
+| Six-workload mix, repeated warm epochs | 894.33 | 893.40 | 792.91 |
+
+Warm rows exclude the first epoch. On the repeated six-workload mix,
+slow decay raised continuation hits from 88.14% to 89.50%, reduced
+transfer payload by 11.3%, and cut evictions per epoch by 17.2%.
+The median per-epoch p95 continuation payload declined from 1,600.38
+to 1,435.22 MiB. On the independent cold holdout, slow decay increased
+payload by 35.8%. It also increased payload by 29.1% after switching
+from the original workloads. Keep LRU as the default. Slow decay is
+a candidate for a stable, known workload after qualification with
+longer independent sequences and live transfer measurements.
+
+The raw captures and replay results are under `adaptive-admission`
+in the pinned reference evidence directory.
+
+### CUDA projection qualification
+
+The standalone split driver can use a separate CUDA projection library through
+its private, synchronous projection callbacks. It runs the attention and router
+BF16 matrix projections and the eight selected experts on GPU. The caller
+retains top-k ranking, expert accumulation, attention scores and convolution
+state, depth mixing, and the output head. The existing Mini BF16 projection and packed weight
+decode helpers are shared. Small's reference NVFP4 and MXFP8 expert
+matrices accumulate in FP32, with FP32 activations between the two
+matrices. Host scratch and device scratch stay local to the qualification
+process. Each expert currently uploads through a temporary device buffer.
+
+The initial use of Mini's general NVFP4 linear path kept expert choices
+and argmax tokens but exceeded the existing FP32 layer tolerances. That
+path converts activation terms to FP16 inside its dot products. The
+Small qualification path keeps the operations in FP32 and reuses the
+exact packed-format conversion primitives, with Mini's maintained path
+preserved.
+
+From the repo root, after building the standalone probe above:
+
+```sh
+/usr/local/cuda/bin/nvcc -std=c++20 -O3 \
+  -gencode arch=compute_120a,code=sm_120a -Xcompiler=-fPIC -shared \
+  -Icuda -Isrc test/inkling2_small_cuda_projections.cu cuda/kernels_gemv.cu \
+  -o "$WORK/cuda-projections.so"
+python3 test/inkling2_small_text.py "$MODEL" "$VERIFIED" "$WORK/small-text.so" \
+  "$NATIVE_CAPTURE" --layer-cut 24 --cuda-projections "$WORK/cuda-projections.so"
+python3 tools/inkling2_small_reference.py compare "$CACHED_REFERENCE" "$NATIVE_CAPTURE" \
+  --rms 0.001 --max-abs 0.02 > "$COMPARISON"
+```
+
+This gate exercises GPU projections across both layer ranges on one GPU. CUDA
+attention state, a device-resident frame across layer calls, and
+integration with the tiered loader are required for an end-to-end
+two-GPU decode benchmark.
+
+On core-1, the final GPU projection run passed all 882 pinned FP32 tensor
+checks, all 288 expert route lists, and all six greedy token checks.
+The worst vocabulary logit delta was 7.06e-5. The complete short
+qualification took 14.82 seconds, including host and checkpoint work.
+It is a teacher-forced fixture using a single GPU and does not measure
+serving throughput. The report is `cached-vs-cuda-projections.json`.
+The original approximate NVFP4 comparison is retained as
+`cached-vs-cuda-experts.json` in the same external evidence directory.
+
+The 29-position mixed CPU/CUDA route replay also matched all 1,392 CPU
+route lists. The standalone CPU-only rerun remained byte-identical to
+the prior split reference. These checks ran on core-1 with vLLM online,
+and the service health endpoint returned HTTP 200 after qualification.

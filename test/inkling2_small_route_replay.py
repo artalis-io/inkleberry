@@ -8,6 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from analyze_small_routes import Reuse, expert_bytes, replay, schedule
+from compare_small_admission import Adaptive, compare
 
 
 class ReplayTest(unittest.TestCase):
@@ -52,6 +53,57 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(serial["ram_hits_including_vram"], 80)
         self.assertEqual(interleaved["ram_hits_including_vram"], 0)
         self.assertEqual(interleaved["ssd_reread_payload_bytes"], 80 * expert_bytes(0))
+
+    def test_adaptive_keeps_reused_experts_through_a_scan(self):
+        size = expert_bytes(0)
+        cache = Adaptive(4 * size, 25, 1000)
+        hot = [(0, expert) for expert in range(3)]
+        for _ in range(8):
+            for key in hot:
+                cache.access(key)
+        for expert in range(3, 40):
+            cache.access((0, expert))
+            self.assertLessEqual(cache.window_bytes, size)
+            self.assertLessEqual(cache.protected_bytes, 3 * size)
+        before = cache.hits
+        for key in hot:
+            cache.access(key)
+        self.assertEqual(cache.hits - before, len(hot))
+        self.assertGreater(cache.rejections, 0)
+
+    def test_admission_accounts_for_every_displaced_expert(self):
+        small, large = expert_bytes(0), expert_bytes(40)
+        cache = Adaptive(4 * small, 50, 100)
+        one, two, candidate = (0, 0), (0, 1), (40, 0)
+        cache.frequency = {one: 2, two: 2, candidate: 2}
+        cache.admit(one, small)
+        cache.admit(two, small)
+        cache.admit(candidate, large)
+        self.assertEqual(list(cache.protected), [one, two])
+        cache.frequency[candidate] = 3
+        cache.admit(candidate, large)
+        self.assertEqual(list(cache.protected), [candidate])
+
+    def test_adaptation_ages_old_frequency(self):
+        size = expert_bytes(0)
+        cache = Adaptive(4 * size, 25, 4)
+        old, new = (0, 0), (0, 1)
+        for _ in range(32):
+            cache.access(old)
+        for _ in range(32):
+            cache.access(new)
+        self.assertNotIn(old, cache.frequency)
+        self.assertGreaterEqual(cache.frequency[new], 1)
+
+    def test_warmup_updates_residency_without_counting_its_cost(self):
+        expert = (0, 0)
+        warmup = {"warm": [("prompt", [expert])]}
+        heldout = {"heldout": [("continuation", [expert])]}
+        result = compare(heldout, 1 << 30, 24, 10, 64, 1, warmup, 1)
+        for rows in result.values():
+            self.assertEqual(rows[0]["accesses"], {"continuation": 1})
+            self.assertEqual(rows[0]["hits"], {"continuation": 1})
+            self.assertEqual(rows[0]["continuation_mean_bytes"], 0)
 
 
 if __name__ == "__main__":

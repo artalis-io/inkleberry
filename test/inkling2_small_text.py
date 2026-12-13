@@ -37,8 +37,56 @@ class TextWeights(C.Structure):
 
 LoadLayer = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_size_t, C.POINTER(C.c_void_p))
 LoadExpert = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_size_t, C.c_size_t, C.POINTER(View))
+ProjectExpert = C.CFUNCTYPE(C.c_int, C.c_void_p, C.POINTER(View), C.c_void_p, C.c_void_p)
+
+ProjectLinear = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p, C.c_size_t, C.c_void_p,
+                            C.c_size_t, C.c_void_p)
+
+
+class ProjectionOps(C.Structure):
+    _fields_ = [("expert", ProjectExpert), ("linear", ProjectLinear)]
+
+
 Observe = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p, C.c_void_p,
                      C.POINTER(C.c_size_t), C.c_void_p, C.c_size_t)
+
+
+class CudaProjections:
+    def __init__(self, path, gpu, cleanup):
+        self.lib = C.CDLL(str(path.resolve()))
+        self.work = C.c_void_p()
+        self.lib.ifn_small_cuda_expert_create.argtypes = [C.c_int, C.POINTER(C.c_void_p)]
+        self.lib.ifn_small_cuda_expert_destroy.argtypes = [C.c_void_p]
+        self.lib.ifn_small_cuda_expert_run.argtypes = [
+            C.c_void_p, C.c_void_p, C.c_void_p, C.c_float, C.c_void_p, C.c_void_p,
+            C.c_float, C.c_int, C.c_void_p, C.c_void_p,
+        ]
+        self.lib.ifn_small_cuda_linear.argtypes = [C.c_void_p, C.c_void_p, C.c_size_t,
+                                                  C.c_void_p, C.c_size_t, C.c_void_p]
+        self.check(self.lib.ifn_small_cuda_expert_create(gpu, C.byref(self.work)))
+        cleanup.callback(self.close)
+
+    @staticmethod
+    def check(code):
+        if code:
+            raise RuntimeError(f"CUDA expert projection failed: CUDA error {code}")
+
+    def close(self):
+        self.check(self.lib.ifn_small_cuda_expert_destroy(self.work))
+
+    def linear(self, weights, rows, source, cols, result):
+        self.check(self.lib.ifn_small_cuda_linear(self.work, weights, rows, source, cols, result))
+
+    def project(self, views, source, result):
+        first, second = views[0], views[1]
+        factors = [0.0, 0.0]
+        if first.nvfp4:
+            for i, view in enumerate((first, second)):
+                amax = struct.unpack("<f", C.string_at(view.amax, 4))[0]
+                factors[i] = amax / view.denominator
+        self.check(self.lib.ifn_small_cuda_expert_run(
+            self.work, first.weights, first.scales, factors[0],
+            second.weights, second.scales, factors[1], int(first.nvfp4), source, result))
 
 
 class Shards:
@@ -337,7 +385,7 @@ def record_routes(cases, library, loader, profile, cut):
                         norm, _ = loader.shards.read(maps, "embed_norm.weight", "BF16", (HIDDEN,))
                         text = TextWeights(embed, norm, None, None, None)
                         status = loader.step(library.ifn_small_text_step,
-                            lane, C.byref(text), loader.load_layer, loader.load_expert,
+                            lane, C.byref(text), loader.load_layer, loader.load_expert, loader.projection_ops,
                             observer, None, None, None, None)
                     if status or len(routes) != 48:
                         if loader.error:
@@ -365,21 +413,23 @@ def run(args):
     library.ifn_small_text_create.restype = C.c_void_p
     library.ifn_small_text_destroy.argtypes = [C.c_void_p]
     library.ifn_small_text_step.argtypes = [C.c_void_p, C.POINTER(TextWeights), LoadLayer,
-                                            LoadExpert, Observe, C.c_void_p] + [C.c_void_p] * 3
+                                            LoadExpert, C.POINTER(ProjectionOps), Observe, C.c_void_p] + [C.c_void_p] * 3
 
     profile = args.profile.encode("ascii")
     cases = trace_cases(args.trace_cases) if args.trace_cases else None
     args.output.mkdir()
     ram = ExpertRAM(args.expert_ram_mib << 20) if args.expert_ram_mib is not None else None
-    try:
-        capture(args, identity, shards, library, profile, cases, ram)
-    finally:
+    with ExitStack() as cleanup:
         if ram is not None:
-            ram.files.close()
+            cleanup.callback(ram.files.close)
+        cuda = CudaProjections(args.cuda_projections, args.cuda_gpu, cleanup) if args.cuda_projections else None
+        capture(args, identity, shards, library, profile, cases, ram, cuda)
 
 
-def capture(args, identity, shards, library, profile, cases, ram):
+def capture(args, identity, shards, library, profile, cases, ram, cuda):
     loader = Loader(shards, args.output, ram)
+    loader.projection_ops = (ProjectionOps(ProjectExpert(loader.checked(cuda.project)),
+                                          ProjectLinear(loader.checked(cuda.linear))) if cuda else None)
     if cases is not None:
         try:
             with (args.output / "routes.partial.jsonl").open("x") as trace:
@@ -390,7 +440,7 @@ def capture(args, identity, shards, library, profile, cases, ram):
         if checkpoint_identity(args.model) != identity:
             raise RuntimeError("Checkpoint changed during the native run")
         (args.output / "manifest.json").write_text(json.dumps(
-            dict(PROVENANCE, producer="inkleberry-small-cpu-fixture",
+            dict(PROVENANCE, producer="inkleberry-small-cuda-projections-fixture" if cuda else "inkleberry-small-cpu-fixture",
                  mode="teacher-forced-routing", profile=args.profile, layer_cut=args.layer_cut, cases=cases), indent=2) + "\n")
         if ram is not None:
             (args.output / "expert-cache.json").write_text(json.dumps(ram.report(), indent=2) + "\n")
@@ -422,7 +472,7 @@ def capture(args, identity, shards, library, profile, cases, ram):
                             embedding, final, logits = (C.c_float * HIDDEN)(), (C.c_float * HIDDEN)(), (C.c_float * VOCAB)()
                             observer = loader.observe if capture else Observe()
                             status = loader.step(library.ifn_small_text_step,
-                                lane, C.byref(weights), loader.load_layer, loader.load_expert, observer, None,
+                                lane, C.byref(weights), loader.load_layer, loader.load_expert, loader.projection_ops, observer, None,
                                 embedding if capture else None, final if capture else None, logits if capture else None)
                         if status:
                             if loader.error:
@@ -442,7 +492,7 @@ def capture(args, identity, shards, library, profile, cases, ram):
         (args.output / "expert-cache.json").write_text(json.dumps(ram.report(), indent=2) + "\n")
     with (args.output / "manifest.json").open("x") as target:
         json.dump(dict(PROVENANCE, schema_version=SCHEMA, experts=loader.routes,
-                       producer="inkleberry-small-cpu-fixture", mode="cached", dtype="float32", profile=args.profile, layer_cut=args.layer_cut),
+                       producer="inkleberry-small-cuda-projections-fixture" if cuda else "inkleberry-small-cpu-fixture", mode="cached", dtype="float32", profile=args.profile, layer_cut=args.layer_cut),
                   target, indent=2)
         target.write("\n")
 
@@ -453,6 +503,8 @@ if __name__ == "__main__":
         parser.add_argument(name, type=Path)
     parser.add_argument("--trace-cases", type=Path)
     parser.add_argument("--profile", default="cpu-scalar-fp32-v1")
+    parser.add_argument("--cuda-projections", type=Path, help="qualification CUDA projection library")
+    parser.add_argument("--cuda-gpu", type=int, default=0)
     parser.add_argument("--expert-ram-mib", type=int)
     parser.add_argument("--layer-cut", type=int, choices=range(6, 49, 6), default=48)
     args = parser.parse_args()

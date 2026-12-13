@@ -20,6 +20,8 @@ enum {
 ifn_status ifn_small_probe_route(const uint8_t *, const uint8_t *, const float *, float *, size_t *,
                                  float *);
 
+ifn_status ifn_small_probe_rank(const uint8_t *, const float *, size_t *, float *);
+
 typedef struct {
     ifn_cpu_visit_state attention;
     float attn_conv[3 * IFN_SMALL_WIDTH];
@@ -45,6 +47,14 @@ typedef struct {
 
 typedef ifn_status (*ifn_small_load_layer_fn)(void *, size_t, const uint8_t **);
 typedef ifn_status (*ifn_small_load_expert_fn)(void *, size_t, size_t, ifn_cpu_expert_view *);
+typedef ifn_status (*ifn_small_project_expert_fn)(void *, const ifn_cpu_expert_view *,
+                                                  const float *, float *);
+
+typedef struct {
+    ifn_small_project_expert_fn expert;
+    ifn_cpu_attention_linear_fn linear;
+} ifn_small_projection_ops;
+
 typedef ifn_status (*ifn_small_observe_fn)(void *, const float *, const float *, const size_t *,
                                            const float *, size_t);
 
@@ -112,6 +122,7 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
                                           const uint8_t *const w[IFN_SMALL_LAYER_WEIGHTS],
                                           float *hidden, float blocks[][IFN_SMALL_WIDTH],
                                           ifn_small_load_expert_fn load_expert,
+                                          const ifn_small_projection_ops *ops,
                                           ifn_small_observe_fn observe, void *ctx) {
     const ifn_cpu_layer layer = {
         .q = w[0],
@@ -160,8 +171,11 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
     }
     if (projections == 1)
         inputs[1] = inputs[2] = inputs[0];
-    ifn_status status = ifn_cpu_small_attention(lane->profile->bf16, &layer, &history->attention,
-                                                position, inputs, scores, projected);
+    ifn_status status =
+        ops ? ifn_cpu_small_attention_with_linear(ops->linear, ctx, &layer, &history->attention,
+                                                  position, inputs, scores, projected)
+            : ifn_cpu_small_attention(lane->profile->bf16, &layer, &history->attention, position,
+                                      inputs, scores, projected);
     if (!status)
         status = ifn_cpu_static_conv(layer.attn_taps, 8 * IFN_SMALL_WIDTH, history->attn_conv,
                                      3 * IFN_SMALL_WIDTH, projected, IFN_SMALL_WIDTH, position,
@@ -186,7 +200,13 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
 
     float router[IFN_SMALL_EXPERTS], route_weights[IFN_SMALL_TOP];
     size_t expert_ids[IFN_SMALL_TOP];
-    status = ifn_small_probe_route(layer.router, w[23], mlp, router, expert_ids, route_weights);
+    if (ops) {
+        status = ops->linear(ctx, layer.router, IFN_SMALL_EXPERTS, mlp, IFN_SMALL_WIDTH, router);
+        if (!status)
+            status = ifn_small_probe_rank(w[23], router, expert_ids, route_weights);
+    } else {
+        status = ifn_small_probe_route(layer.router, w[23], mlp, router, expert_ids, route_weights);
+    }
     if (status)
         return status;
     memset(projected, 0, sizeof projected);
@@ -205,7 +225,9 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
         ifn_cpu_expert_view views[2];
         status = load_expert(ctx, index, expert, views);
         float *result = attention[1];
-        if (!status)
+        if (!status && ops)
+            status = ops->expert(ctx, views, mlp, result);
+        else if (!status)
             status =
                 ifn_cpu_expert_project(lane->profile->nvfp4, views, views + 1, 0, mlp,
                                        IFN_SMALL_WIDTH, IFN_SMALL_INTERMEDIATE, activation, result);
@@ -227,14 +249,15 @@ static ifn_status ifn_small_stage_forward(ifn_small_text_lane *lane, ifn_small_s
                                           ifn_small_frame *frame,
                                           ifn_small_load_layer_fn load_layer,
                                           ifn_small_load_expert_fn load_expert,
+                                          const ifn_small_projection_ops *ops,
                                           ifn_small_observe_fn observe, void *ctx) {
     for (size_t index = stage->first; index < stage->end; ++index) {
         const uint8_t *weights[IFN_SMALL_LAYER_WEIGHTS];
         ifn_status status = load_layer(ctx, index, weights);
         if (!status)
-            status =
-                ifn_small_layer_forward(lane, &stage->history[index - stage->first], index, weights,
-                                        frame->hidden, frame->blocks, load_expert, observe, ctx);
+            status = ifn_small_layer_forward(lane, &stage->history[index - stage->first], index,
+                                             weights, frame->hidden, frame->blocks, load_expert,
+                                             ops, observe, ctx);
         if (status)
             return status;
     }
@@ -242,11 +265,13 @@ static ifn_status ifn_small_stage_forward(ifn_small_text_lane *lane, ifn_small_s
 }
 
 /* Qualification only. The loader owns borrowed pointers until the next loader call. */
-__attribute__((visibility("default"))) ifn_status ifn_small_text_step(
-    ifn_small_text_lane *lane, const ifn_small_text_weights *text,
-    ifn_small_load_layer_fn load_layer, ifn_small_load_expert_fn load_expert,
-    ifn_small_observe_fn observe, void *ctx, float *embedding, float *final, float *logits) {
-    if (!lane || !text || !load_layer || !load_expert || lane->failed)
+__attribute__((visibility("default"))) ifn_status
+ifn_small_text_step(ifn_small_text_lane *lane, const ifn_small_text_weights *text,
+                    ifn_small_load_layer_fn load_layer, ifn_small_load_expert_fn load_expert,
+                    const ifn_small_projection_ops *ops, ifn_small_observe_fn observe, void *ctx,
+                    float *embedding, float *final, float *logits) {
+    if (!lane || !text || !load_layer || !load_expert || lane->failed ||
+        (ops && (!ops->expert || !ops->linear)))
         return IFN_INVALID_ARGUMENT;
     if (lane->position == lane->capacity)
         return IFN_LIMIT;
@@ -264,7 +289,7 @@ __attribute__((visibility("default"))) ifn_status ifn_small_text_step(
         return status;
     if (embedding)
         memcpy(embedding, frame->hidden, sizeof frame->hidden);
-    status = ifn_small_stage_forward(lane, &lane->stages[0], frame, load_layer, load_expert,
+    status = ifn_small_stage_forward(lane, &lane->stages[0], frame, load_layer, load_expert, ops,
                                      observe, ctx);
     if (status)
         return status;
@@ -272,7 +297,7 @@ __attribute__((visibility("default"))) ifn_status ifn_small_text_step(
         memcpy(&second, &first, ifn_small_handoff_bytes(lane->stages[1].first));
         frame = &second;
         status = ifn_small_stage_forward(lane, &lane->stages[1], frame, load_layer, load_expert,
-                                         observe, ctx);
+                                         ops, observe, ctx);
         if (status)
             return status;
     }

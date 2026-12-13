@@ -7,19 +7,24 @@
 #define IFN_SMALL_INTERMEDIATE 2304
 #define IFN_SMALL_TOP 8
 
+ifn_status ifn_small_probe_rank(const uint8_t *, const float *, size_t *, float *);
+
 /* Qualification-only entry point. The caller supplies checkpoint-validated
  * extents and owns all storage for the duration of this call. */
 __attribute__((visibility("default"))) ifn_status
 ifn_small_probe_route(const uint8_t *router, const uint8_t *bias, const float *input, float *logits,
                       size_t *expert_ids, float *weights) {
+    ifn_status status = ifn_cpu_linear(ifn_cpu_bf16_dot, router, IFN_SMALL_EXPERTS, input,
+                                       IFN_SMALL_HIDDEN, logits);
+    return status ? status : ifn_small_probe_rank(bias, logits, expert_ids, weights);
+}
+
+ifn_status ifn_small_probe_rank(const uint8_t *bias, const float *logits, size_t *expert_ids,
+                                float *weights) {
     float scores[IFN_SMALL_EXPERTS], ranks[IFN_SMALL_EXPERTS];
     for (size_t i = 0; i < IFN_SMALL_EXPERTS; ++i) {
         float correction;
-        ifn_status status =
-            ifn_cpu_bf16_dot(router + i * IFN_SMALL_HIDDEN * 2, IFN_SMALL_HIDDEN * 2, input,
-                             IFN_SMALL_HIDDEN, logits + i);
-        if (!status)
-            status = ifn_cpu_decode_f32(bias + 4 * i, &correction);
+        ifn_status status = ifn_cpu_decode_f32(bias + 4 * i, &correction);
         if (status)
             return status;
         scores[i] = ifn_cpu_sigmoid(logits[i]);

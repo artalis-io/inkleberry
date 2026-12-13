@@ -71,6 +71,11 @@ ifn_status ifn_cpu_attention(ifn_cpu_bf16_dot_fn dot, const ifn_cpu_layer *, ifn
                              size_t position, const float *const inputs[3], float *scores,
                              float *out);
 /* Small qualification uses the same eight KV heads and history layout. */
+typedef ifn_status (*ifn_cpu_attention_linear_fn)(void *, const uint8_t *, size_t, const float *,
+                                                  size_t, float *);
+ifn_status ifn_cpu_small_attention_with_linear(ifn_cpu_attention_linear_fn, void *,
+                                               const ifn_cpu_layer *, ifn_cpu_visit_state *, size_t,
+                                               const float *const[3], float *, float *);
 ifn_status ifn_cpu_small_attention(ifn_cpu_bf16_dot_fn dot, const ifn_cpu_layer *,
                                    ifn_cpu_visit_state *, size_t position,
                                    const float *const inputs[3], float *scores, float *out);
