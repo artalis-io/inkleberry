@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Exercise isolation and bounds in the standalone CUDA sequence state."""
+
+import argparse
+import ctypes as C
+from pathlib import Path
+import math
+
+from inkling2_small_text import CudaAttention, HIDDEN
+
+
+def attention_isolation(first, second):
+    query_width, value_width = 6144, 1024
+    # Zero scores give each value and the sink equal weight. Only the
+    # first output coordinate reads an attended value.
+    zero = C.create_string_buffer(2 * query_width * HIDDEN)
+    value = C.create_string_buffer(2 * value_width * HIDDEN)
+    output = C.create_string_buffer(2 * HIDDEN * query_width)
+    bf16_one = bytes.fromhex("803f")
+    for row in range(value_width):
+        C.memmove(C.addressof(value) + 2 * row * HIDDEN, bf16_one, 2)
+    C.memmove(output, bf16_one, 2)
+    weights = (C.c_void_p * 24)(*[C.addressof(zero)] * 12)
+    weights[2], weights[6] = C.addressof(value), C.addressof(output)
+    vector = C.c_float * HIDDEN
+
+    def advance(sequence, position, sign):
+        source, result = vector(), vector()
+        source[0] = sign
+        inputs = (C.c_void_p * 3)(*[C.addressof(source)] * 3)
+        sequence.attention(weights, inputs, 0, position, result)
+        return result[0]
+
+    with first.lane(2), second.lane(2):
+        observed = [
+            advance(first, 0, 1), advance(second, 0, -1),
+            advance(first, 1, 1), advance(second, 1, 1),
+        ]
+    expected = [0.25, -0.25, 1 / 3, 0.0]
+    if any(abs(a - b) > 2e-6 for a, b in zip(observed, expected)):
+        raise AssertionError(f"Device KV histories crossed: {observed}")
+
+
+def run(library, gpu):
+    first = CudaAttention(library, gpu)
+    second = CudaAttention(library, gpu)
+    vector = C.c_float * HIDDEN
+    # Taps [lag3, lag2, lag1, current] in BF16.
+    taps = C.create_string_buffer(bytes.fromhex("00000000803f0000") * HIDDEN)
+
+    def advance(sequence, branch, position, value, previous):
+        source, out = vector(*([value] * HIDDEN)), vector()
+        sequence.convolution(taps, source, 0, position, branch, out)
+        expected = (value + previous) / math.sqrt(5)
+        if max(abs(x - expected) for x in out) > 1e-6:
+            raise AssertionError(f"Incorrect branch {branch} position {position}")
+
+    def reject(sequence, branch, position):
+        source, out = vector(), vector()
+        status = sequence.lib.ifn_small_cuda_conv_step(
+            sequence.sequence, taps, source, 0, position, branch, out)
+        if status != 1:  # cudaErrorInvalidValue
+            raise AssertionError(f"Expected invalid position or branch, got {status}")
+
+    with first.lane(2):
+        reject(first, 0, 1)
+        advance(first, 0, 0, 2, 0)
+        with second.lane(2):
+            advance(second, 0, 0, 7, 0)
+            advance(first, 1, 0, 5, 0)
+            advance(second, 0, 1, 11, 7)
+            reject(second, 0, 2)
+        advance(first, 0, 1, 3, 2)
+        advance(first, 1, 1, 13, 5)
+        reject(first, 0, 1)
+    with first.lane(1):
+        advance(first, 0, 0, 17, 0)
+        reject(first, 0, 1)
+    attention_isolation(first, second)
+    print("Device KV and convolution isolation, ordering, and reset passed")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("library", type=Path)
+    parser.add_argument("--gpu", type=int, default=0)
+    args = parser.parse_args()
+    run(args.library, args.gpu)

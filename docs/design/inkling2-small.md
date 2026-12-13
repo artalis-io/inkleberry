@@ -1026,3 +1026,204 @@ The 29-position mixed CPU/CUDA route replay also matched all 1,392 CPU
 route lists. The standalone CPU-only rerun remained byte-identical to
 the prior split reference. These checks ran on core-1 with vLLM online,
 and the service health endpoint returned HTTP 200 after qualification.
+
+### Device-resident attention and sequence state
+
+The standalone driver accepts `--cuda-attention` alongside the existing
+`--cuda-projections` flag. The device sequence handle owns FP32 K/V,
+key and value convolution rings, and the post-attention and post-MLP
+convolution rings for every layer. The corresponding host history
+allocations are skipped. The handle enforces position order and capacity
+per layer and per convolution branch, and the driver destroys it with
+its lane. A failed operation invalidates the device sequence.
+
+The reference CUDA attention path reuses Inkleberry's BF16 matrix
+projection. The Small-specific kernel applies query and relative
+clipping, grouped-query head mapping, the sink-normalized causal
+attention score, and the output gate against FP32 device state. It
+also handles static and dynamic key and value convolution. The
+qualification kernel favors clear numerical behavior over throughput.
+The existing CPU assembly still computes depth mixing, normalization,
+expert ranking and accumulation, and the vocabulary head. The device
+history stays on one selected GPU. The CPU 24/24 handoff still copies
+its activations on the host.
+
+On core-1, use the CUDA 13 toolkit and the same CPU and CUDA projection
+builds as above:
+
+```sh
+/usr/local/cuda/bin/nvcc -std=c++20 -O3 --fmad=false \
+  -gencode arch=compute_120a,code=sm_120a -Xcompiler=-fPIC -shared \
+  -Icuda -Isrc test/inkling2_small_cuda_attention.cu cuda/kernels_gemv.cu \
+  -o "$WORK/cuda-attention.so"
+python3 test/inkling2_small_cuda_state.py "$WORK/cuda-attention.so"
+python3 test/inkling2_small_text.py "$MODEL" "$VERIFIED" "$WORK/small-text.so" \
+  "$NATIVE_CAPTURE" --layer-cut 24 --cuda-projections "$WORK/cuda-projections.so" \
+  --cuda-attention "$WORK/cuda-attention.so"
+python3 tools/inkling2_small_reference.py compare "$CACHED_REFERENCE" "$NATIVE_CAPTURE" \
+  --rms 0.001 --max-abs 0.02 > "$COMPARISON"
+```
+
+The driver currently limits a sequence to the allocated capacity and
+a maximum of 1,024 positions. Long-context window rollover and native
+two-device execution require separate qualification.
+
+On core-1, the device-state capture passed all 882 pinned FP32 tensor
+checks, all 288 expert route lists, and all six greedy token checks.
+The maximum absolute logit difference was 7.82e-5. A separate
+29-position replay matched all 1,392 CPU route lists. The standalone
+CPU-only capture stayed byte-identical to the earlier split capture.
+The device test interleaved two live sequence handles and checked K/V
+isolation, independent convolution branches, position bounds,
+duplicate rejection and fresh state after recreation. vLLM stayed
+online and returned HTTP 200 after qualification. The comparison files
+are `cached-vs-cuda-attention.json` and
+`cuda-attention-route-comparison.json` in the reference evidence
+directory.
+
+### Live two-GPU tiered greedy decode
+
+The standalone driver can assign layer ranges to two physical GPUs and
+hold each range's K/V and convolution history on its owner. Attention
+projection matrices stay resident for the sequence with
+`--resident-dense`. `--device-head` keeps the BF16 output head resident
+on the second GPU. A per-device LRU retains compressed expert matrices
+and scales. Device misses consult the shared host LRU, then the pinned
+SafeTensors files. VRAM and RAM budgets remain independent and
+configurable. The device reserve protects free memory on insertions.
+
+The 24/24 handoff invokes an actual CUDA peer copy for the 90 KiB frame.
+The current driver still assembles the frame and performs depth mixing,
+normalization, routing top-k, expert accumulation, and greedy selection
+on the host. The handoff therefore includes upload and download around
+the peer copy. Expert weights continue to use their original quantization.
+
+Build the current standalone probe as above. Build the combined CUDA
+qualification library using the existing kernels and both Small adapter
+translation units:
+
+```sh
+/usr/local/cuda/bin/nvcc -std=c++20 -O3 --fmad=false \
+  -gencode arch=compute_120a,code=sm_120a -Xcompiler=-fPIC -shared \
+  -Icuda -Isrc test/inkling2_small_cuda_attention.cu \
+  test/inkling2_small_cuda_projections.cu cuda/kernels_gemv.cu \
+  -o "$WORK/cuda-tiered.so"
+python3 test/inkling2_small_text.py "$MODEL" "$VERIFIED" "$WORK/small-text.so" \
+  "$NATIVE_CAPTURE" --profile cpu-avx2-fp32-v1 --layer-cut 24 \
+  --cuda-projections "$WORK/cuda-tiered.so" --cuda-attention "$WORK/cuda-tiered.so" \
+  --cuda-gpu 0 --second-gpu 1 --resident-dense --device-head \
+  --expert-vram-mib 81920 --expert-ram-mib 196608 --reserve-vram-mib 8192
+```
+
+With no generation flags, this runs the two pinned reference cases.
+Use `--prompt-ids` with token IDs from the pinned tokenizer, plus
+`--generate 48 --repeat 2` to measure a greedy request and its repeat.
+The prefill interval includes the first generated token, attention
+matrix upload, and the first output-head use. Decode measures greedy
+tokens after the first token. The repeat starts with fresh sequence
+state and keeps expert caches and the output head. State and attention
+weights are reallocated for the new sequence. The JSON reports
+per-step latency and cache counters.
+
+The core-1 numerical gate used 2 GiB of expert VRAM per GPU and
+16 GiB of expert RAM to exercise eviction and reload. All 882 tensor
+checks, 288 expert route lists and six greedy token checks passed.
+The maximum logit delta was 6.32e-5. This run observed 861 RAM hits
+after device misses and 1,827 backing-file requests.
+
+The 80 GiB per-GPU, 192 GiB RAM generation run used a 25-token code
+prompt and produced the same 48 tokens twice. Each decode timing
+covers 47 tokens after prefill.
+
+| Request | Prefill including first token | Decode | Decode tok/s | p95 inter-token latency |
+| --- | ---: | ---: | ---: | ---: |
+| First, cold expert cache | 35.55 s | 24.50 s | 1.92 | 900 ms |
+| Repeated prompt, expert cache retained | 2.72 s | 5.40 s | 8.70 | 136 ms |
+
+The first request uploaded 111.27 GiB of compressed expert data and
+the host loader requested the same payload from the backing files.
+Linux charged 40.19 GiB of process storage reads and the loader spent
+18.96 seconds in positional reads across the run. The GPU expert
+payload peaked at 56.70 and 54.57 GiB on GPU 0 and GPU 1 respectively.
+The repeated prompt hit VRAM on every expert lookup. The comparison
+is a single-request benchmark with a specific cold and warm cache
+state. It does not characterize a new prompt on a warmed service or
+multi-request serving.
+
+The raw reports are under `tiered-split-decode` in the reference
+evidence directory.
+
+### Warm decode profile on core-1
+
+Nsight Systems 2026.5.2 captured 47 decode steps after prefill for the
+same 25-token code prompt. This used the same two GPUs, layer split and
+cache budgets as the generation run above. Six unprofiled warm repeats
+measured **9.02 tok/s median** (8.87–9.02). The traced repeat measured
+8.44 tok/s, 6.4% below the control median. All seven warm runs produced
+the same 48 tokens and uploaded zero expert bytes.
+
+| Trace component | Time | Share of traced decode |
+| --- | ---: | ---: |
+| Attention state kernel | 2.640 s | 47.4% |
+| Expert linear kernels | 0.574 s | 10.3% |
+| BF16 linear kernels | 0.391 s | 7.0% |
+| Other GPU kernels | 0.037 s | 0.7% |
+| GPU copy engines | 0.378 s | 6.8% |
+| Neither GPU work nor CUDA runtime call active | 0.994 s | 17.8% |
+
+Total traced wall time was 5.570 s. Either GPU was active for 4.020 s.
+The kernel and copy intervals did not overlap. The host spent
+4.552 s inside CUDA runtime calls, including 4.336 s in
+`cudaMemcpyAsync` and 0.012 s in explicit stream synchronization.
+Host API time overlaps device execution. The combined interval union
+was 4.576 s, so CUDA API time cannot be added to GPU time or taken
+as isolated transfer cost. The 0.994 s outside both intervals includes
+CPU work and possible scheduling gaps.
+
+The trace recorded 8.88 GB host-to-device, 0.50 GB device-to-host and
+4.33 MB peer-to-peer. The next experiment should parallelize the
+one-block attention state kernel while holding expert placement
+constant. A 2× speedup for that kernel alone would remove about 24%
+of this traced step time if the rest stays constant. Verify attention
+states, expert routes, logits and greedy output against the pinned
+reference before measuring speed with interleaved unprofiled controls.
+
+The control runs, annotated harness, SQLite trace, Nsight summaries
+and interval analysis are in `warm-decode-profile` in the reference
+evidence directory.
+
+### Parallel FP32 attention A/B on core-1
+
+The Small CUDA probe now uses Mini's head-wise block decomposition.
+Each block computes one attention head. Threads compute scores for
+different positions and accumulate different output channels. Each
+score dot product, softmax sum and per-channel value sum keeps its
+original FP32 accumulation order. KV stays FP32 and the probe is
+built with `--fmad=false`. Define `IFN_SMALL_SCALAR_ATTENTION` when
+building the CUDA qualification library to select the scalar control.
+
+The parallel capture matched the prior scalar capture byte for byte
+across the pinned tensors and had the same manifest. It also passed the
+882 comparisons against the pinned reference, matched all 288 expert
+route lists and all six greedy checks. Maximum absolute logit
+difference against the independent reference was 6.32e-5.
+
+The same 25-token prompt and 48-token output were used for each group.
+Each group loaded the expert cache once and measured six warm repeats
+with 47 timed decode steps. The CUDA projection and CPU libraries,
+layer split, and expert budgets stayed fixed.
+
+| Run order | Warm decode median | Min–max | Median per-run p95 token interval |
+| --- | ---: | ---: | ---: |
+| Scalar before | 9.078 tok/s | 9.073–9.084 | 131.57 ms |
+| Parallel | 16.738 tok/s | 16.709–16.787 | 60.30 ms |
+| Scalar after | 9.099 tok/s | 9.082–9.108 | 131.21 ms |
+
+Parallel decode was 84% faster against the faster scalar median.
+Every warm run produced the same 48 tokens with zero expert uploads.
+This tests short-context, warm-cache decode on two Blackwell GPUs.
+It leaves long context, window rollover on the parallel GPU path,
+cold-cache comparisons and post-change kernel attribution open.
+
+Capture manifests, raw generation timings, and comparison results are
+in `attention-parallel-ab` in the reference evidence directory.

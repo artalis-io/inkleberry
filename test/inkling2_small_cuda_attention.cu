@@ -1,0 +1,465 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
+ * FP32 attention and per-sequence state for the standalone Small probe. */
+#include "inkling2_small_handoff.h"
+#include "kernels.hpp"
+
+#include <cmath>
+#include <initializer_list>
+#include <new>
+
+namespace {
+constexpr int ifn_small_heads = 48;
+constexpr int ifn_small_head = 128;
+constexpr int ifn_small_kv_heads = 8;
+constexpr int ifn_small_kv = ifn_small_kv_heads * ifn_small_head;
+constexpr int ifn_small_q = ifn_small_heads * ifn_small_head;
+constexpr int ifn_small_rel = 16;
+constexpr int ifn_small_window = 1024;
+constexpr size_t ifn_small_matrix_bytes = size_t(ifn_small_q) * IFN_SMALL_WIDTH * 2;
+
+struct ifn_small_cuda_sequence {
+    int gpu = 0, capacity = 0, first = 0, end = 0;
+    bool resident_dense = false;
+    __nv_bfloat16 *dense[IFN_SMALL_LAYERS][14]{};
+    int next_attention[IFN_SMALL_LAYERS]{};
+    int next_conv[IFN_SMALL_LAYERS][2]{};
+    bool failed = false;
+    cudaStream_t stream = nullptr;
+    float *kv = nullptr, *kv_conv = nullptr, *post_conv = nullptr;
+    float *scratch = nullptr;
+    __nv_bfloat16 *matrix = nullptr, *bias = nullptr, *clip = nullptr;
+};
+
+#define IFN_SMALL_CUDA_TRY(operation)                                                              \
+    do {                                                                                           \
+        auto ifn_error = (operation);                                                              \
+        if (ifn_error != cudaSuccess)                                                              \
+            return ifn_error;                                                                      \
+    } while (0)
+
+__global__ void ifn_small_state_conv(const float *input, const __nv_bfloat16 *weights,
+                                     const float *dynamic, float *history, float *out, int width,
+                                     int position) {
+    const int c = blockIdx.x * blockDim.x + threadIdx.x;
+    if (c >= width)
+        return;
+    float sum = 0.0f;
+    if (dynamic) {
+        for (int lag = 0; lag < 4; ++lag) {
+            const float tap = __bfloat162float(weights[lag * width + c]);
+            const float value = !lag              ? input[c]
+                                : position >= lag ? history[((position - lag) % 3) * width + c]
+                                                  : 0.0f;
+            sum += (tap + dynamic[(c / ifn_small_head) * 4 + lag]) * value;
+        }
+        out[c] = (sum + input[c]) / 3.0f;
+    } else {
+        for (int tap = 0; tap < 4; ++tap) {
+            const int lag = 3 - tap;
+            const float value = !lag              ? input[c]
+                                : position >= lag ? history[((position - lag) % 3) * width + c]
+                                                  : 0.0f;
+            sum += __bfloat162float(weights[4 * c + tap]) * value;
+        }
+        out[c] = (sum + input[c]) * 0.44721359549995794f;
+    }
+    history[(position % 3) * width + c] = input[c];
+}
+
+__device__ void ifn_small_clip(float *x, const __nv_bfloat16 *weights, int width, float threshold,
+                               float multiplier) {
+    float sum = 0.0f;
+    for (int i = 0; i < width; ++i) {
+        if (weights)
+            x[i] *= __bfloat162float(weights[i]);
+        sum += x[i] * x[i];
+    }
+    const float scale = fminf(1.0f, threshold / (sqrtf(sum) + 1e-6f)) * multiplier;
+    for (int i = 0; i < width; ++i)
+        x[i] *= scale;
+}
+
+__global__ void ifn_small_prepare_kv(float *key, float *value) {
+    const int offset = threadIdx.x * ifn_small_head;
+    key += offset;
+    value += offset;
+    ifn_small_clip(key, nullptr, ifn_small_head, 22.627416997969522f, 1.0f);
+    float sum = 0.0f;
+    for (int i = 0; i < ifn_small_head; ++i)
+        sum += value[i] * value[i];
+    const float scale = 1.0f / sqrtf(sum / ifn_small_head + 1e-6f);
+    for (int i = 0; i < ifn_small_head; ++i)
+        value[i] *= scale;
+}
+
+__device__ float ifn_small_attention_score(const float *query, const float *relative,
+                                           const float *key, const __nv_bfloat16 *bias,
+                                           int distance) {
+    float product = 0.0f, bias_score = 0.0f;
+    for (int k = 0; k < ifn_small_head; ++k)
+        product += query[k] * key[k];
+    for (int r = 0; distance < ifn_small_window && r < ifn_small_rel; ++r)
+        bias_score += __bfloat162float(bias[r * ifn_small_window + distance]) * relative[r];
+    return product * 0.08838834764831845f + bias_score;
+}
+
+#ifdef IFN_SMALL_SCALAR_ATTENTION
+__global__ void ifn_small_attention_state(float *query, float *relative, const float *gate,
+                                          const float *sink, const float *keys, const float *values,
+                                          const __nv_bfloat16 *clip, const __nv_bfloat16 *bias,
+                                          int capacity, int position, bool dynamic, float *scores,
+                                          float *out) {
+    const int head = threadIdx.x;
+    const int start = head * ifn_small_head;
+    const int rel_start = head * ifn_small_rel;
+    const int kv_start = head / (ifn_small_heads / ifn_small_kv_heads) * ifn_small_head;
+    const int count = min(position + 1, capacity), first = position + 1 - count;
+    const float tau =
+        dynamic ? 1.0f + 0.1f * logf(fmaxf(float(position + 1) / 8192.0f, 1.0f)) : 1.0f;
+    query += start;
+    relative += rel_start;
+    scores += size_t(head) * capacity;
+    out += start;
+    ifn_small_clip(query, clip + start, ifn_small_head, 22.627416997969522f, tau);
+    ifn_small_clip(relative, clip + ifn_small_q + rel_start, ifn_small_rel, 8.0f, tau);
+    float max_score = sink[head];
+    for (int i = 0; i < count; ++i) {
+        const int distance = count - i - 1;
+        const float *key = keys + ((first + i) % capacity) * ifn_small_kv + kv_start;
+        scores[i] = ifn_small_attention_score(query, relative, key, bias, distance);
+        max_score = fmaxf(max_score, scores[i]);
+    }
+    float total = expf(sink[head] - max_score);
+    for (int i = 0; i < count; ++i) {
+        scores[i] = expf(scores[i] - max_score);
+        total += scores[i];
+    }
+    for (int k = 0; k < ifn_small_head; ++k)
+        out[k] = 0.0f;
+    for (int i = 0; i < count; ++i) {
+        const float *value = values + ((first + i) % capacity) * ifn_small_kv + kv_start;
+        const float weight = scores[i] / total;
+        for (int k = 0; k < ifn_small_head; ++k)
+            out[k] += weight * value[k];
+    }
+    for (int k = 0; k < ifn_small_head; ++k) {
+        const float x = gate[start + k], e = expf(-fabsf(x));
+        out[k] *= x >= 0.0f ? 1.0f / (1.0f + e) : e / (1.0f + e);
+    }
+}
+
+#else
+// As in Mini, distribute heads across blocks and channels across threads.
+// Keep the original accumulation order within each score, softmax and channel.
+__global__ void ifn_small_attention_state(float *query, float *relative, const float *gate,
+                                          const float *sink, const float *keys, const float *values,
+                                          const __nv_bfloat16 *clip, const __nv_bfloat16 *bias,
+                                          int capacity, int position, bool dynamic, float *scores,
+                                          float *out) {
+    const int head = blockIdx.x, channel = threadIdx.x;
+    const int start = head * ifn_small_head, rel_start = head * ifn_small_rel;
+    const int kv_start = head / (ifn_small_heads / ifn_small_kv_heads) * ifn_small_head;
+    const int count = min(position + 1, capacity), first = position + 1 - count;
+    query += start;
+    relative += rel_start;
+    scores += size_t(head) * capacity;
+    __shared__ float total;
+    if (channel == 0) {
+        const float tau =
+            dynamic ? 1.0f + 0.1f * logf(fmaxf(float(position + 1) / 8192.0f, 1.0f)) : 1.0f;
+        ifn_small_clip(query, clip + start, ifn_small_head, 22.627416997969522f, tau);
+        ifn_small_clip(relative, clip + ifn_small_q + rel_start, ifn_small_rel, 8.0f, tau);
+    }
+    __syncthreads();
+    for (int i = channel; i < count; i += ifn_small_head) {
+        const float *key = keys + ((first + i) % capacity) * ifn_small_kv + kv_start;
+        scores[i] = ifn_small_attention_score(query, relative, key, bias, count - i - 1);
+    }
+    __syncthreads();
+    if (channel == 0) {
+        float max_score = sink[head];
+        for (int i = 0; i < count; ++i)
+            max_score = fmaxf(max_score, scores[i]);
+        float sum = expf(sink[head] - max_score);
+        for (int i = 0; i < count; ++i) {
+            scores[i] = expf(scores[i] - max_score);
+            sum += scores[i];
+        }
+        total = sum;
+    }
+    __syncthreads();
+    float result = 0.0f;
+    for (int i = 0; i < count; ++i) {
+        const float *value = values + ((first + i) % capacity) * ifn_small_kv + kv_start;
+        result += (scores[i] / total) * value[channel];
+    }
+    const float x = gate[start + channel], e = expf(-fabsf(x));
+    out[start + channel] = result * (x >= 0.0f ? 1.0f / (1.0f + e) : e / (1.0f + e));
+}
+#endif
+
+cudaError_t ifn_small_device_bf16(ifn_small_cuda_sequence *s, const uint8_t *weights, int rows,
+                                  const float *input, int cols, float *out, int layer, int slot) {
+    const size_t bytes = size_t(rows) * cols * 2;
+    __nv_bfloat16 *matrix = s->matrix;
+    if (s->resident_dense) {
+        auto &resident = s->dense[layer][slot];
+        if (!resident) {
+            IFN_SMALL_CUDA_TRY(cudaMalloc(&resident, bytes));
+            IFN_SMALL_CUDA_TRY(
+                cudaMemcpyAsync(resident, weights, bytes, cudaMemcpyHostToDevice, s->stream));
+        }
+        matrix = resident;
+    } else {
+        IFN_SMALL_CUDA_TRY(
+            cudaMemcpyAsync(matrix, weights, bytes, cudaMemcpyHostToDevice, s->stream));
+    }
+    ifn_cuda::ifn_cuda_launch_bf16_linear(matrix, input, out, 1, rows, cols, s->stream);
+    return cudaGetLastError();
+}
+} // namespace
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_sequence_destroy(ifn_small_cuda_sequence *s) {
+    if (!s)
+        return cudaSuccess;
+    cudaError_t result = cudaSetDevice(s->gpu);
+    if (result == cudaSuccess && s->stream)
+        result = cudaStreamSynchronize(s->stream);
+    for (void *buffer : {static_cast<void *>(s->scratch), static_cast<void *>(s->kv),
+                         static_cast<void *>(s->kv_conv), static_cast<void *>(s->post_conv),
+                         static_cast<void *>(s->matrix), static_cast<void *>(s->bias),
+                         static_cast<void *>(s->clip)}) {
+        if (buffer) {
+            const cudaError_t status = cudaFree(buffer);
+            if (result == cudaSuccess)
+                result = status;
+        }
+    }
+    for (const auto &layer : s->dense)
+        for (auto *matrix : layer)
+            if (matrix) {
+                const cudaError_t status = cudaFree(matrix);
+                if (result == cudaSuccess)
+                    result = status;
+            }
+    if (s->stream) {
+        const cudaError_t status = cudaStreamDestroy(s->stream);
+        if (result == cudaSuccess)
+            result = status;
+    }
+    delete s;
+    return result;
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_sequence_create_range(int gpu, int capacity, int first, int end, int resident,
+                                     ifn_small_cuda_sequence **out) {
+    if (!out || capacity < 1 || capacity > ifn_small_window || first < 0 || first >= end ||
+        end > IFN_SMALL_LAYERS)
+        return cudaErrorInvalidValue;
+    *out = nullptr;
+    IFN_SMALL_CUDA_TRY(cudaSetDevice(gpu));
+    auto *s = new (std::nothrow) ifn_small_cuda_sequence;
+    if (!s)
+        return cudaErrorMemoryAllocation;
+    s->gpu = gpu;
+    s->capacity = capacity;
+    s->first = first;
+    s->end = end;
+    s->resident_dense = resident != 0;
+    const int count = end - first;
+    const size_t scratch = 2 * IFN_SMALL_WIDTH + 3 * ifn_small_q + ifn_small_heads * ifn_small_rel +
+                           ifn_small_heads + ifn_small_kv + 32 + size_t(ifn_small_heads) * capacity;
+    const cudaError_t status = [&] {
+        IFN_SMALL_CUDA_TRY(cudaStreamCreateWithFlags(&s->stream, cudaStreamNonBlocking));
+        IFN_SMALL_CUDA_TRY(cudaMalloc(&s->kv, sizeof(float) * 2 * count * capacity * ifn_small_kv));
+        IFN_SMALL_CUDA_TRY(cudaMalloc(&s->kv_conv, sizeof(float) * 6 * count * ifn_small_kv));
+        IFN_SMALL_CUDA_TRY(cudaMalloc(&s->post_conv, sizeof(float) * 6 * count * IFN_SMALL_WIDTH));
+        IFN_SMALL_CUDA_TRY(cudaMalloc(&s->scratch, scratch * sizeof(float)));
+        IFN_SMALL_CUDA_TRY(cudaMalloc(&s->matrix, ifn_small_matrix_bytes));
+        IFN_SMALL_CUDA_TRY(cudaMalloc(&s->bias, 2 * ifn_small_rel * ifn_small_window));
+        return cudaMalloc(&s->clip, 2 * (ifn_small_q + ifn_small_heads * ifn_small_rel));
+    }();
+    if (status != cudaSuccess)
+        ifn_small_cuda_sequence_destroy(s);
+    else
+        *out = s;
+    return status;
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_sequence_create(int gpu, int capacity, ifn_small_cuda_sequence **out) {
+    return ifn_small_cuda_sequence_create_range(gpu, capacity, 0, IFN_SMALL_LAYERS, 0, out);
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_attention_step(ifn_small_cuda_sequence *s, const uint8_t *const *w,
+                              const float *const *inputs, int layer, int position, float *output) {
+    if (!s || s->failed || !w || !inputs || !output || layer < s->first || layer >= s->end ||
+        position < 0 || position >= s->capacity || s->next_attention[layer] != position)
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(cudaSetDevice(s->gpu));
+    const bool dynamic = w[12] != nullptr;
+    float *input = s->scratch, *result = input + IFN_SMALL_WIDTH;
+    float *query = result + IFN_SMALL_WIDTH, *gate = query + ifn_small_q;
+    float *combined = gate + ifn_small_q, *relative = combined + ifn_small_q;
+    float *sink = relative + ifn_small_heads * ifn_small_rel, *projected = sink + ifn_small_heads;
+    float *taps = projected + ifn_small_kv, *scores = taps + 32;
+    const size_t history_stride = size_t(s->capacity) * ifn_small_kv;
+    float *keys = s->kv + 2 * (layer - s->first) * history_stride, *values = keys + history_stride;
+    float *slots[] = {keys + (position % s->capacity) * ifn_small_kv,
+                      values + (position % s->capacity) * ifn_small_kv};
+    const cudaError_t status = [&] {
+        for (int i = 0; i < 2; ++i) {
+            IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(input, inputs[i + 1],
+                                               IFN_SMALL_WIDTH * sizeof(float),
+                                               cudaMemcpyHostToDevice, s->stream));
+            IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[i + 1], ifn_small_kv, input,
+                                                     IFN_SMALL_WIDTH, projected, layer, i + 1));
+            if (dynamic)
+                IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[12 + i], 32, input, IFN_SMALL_WIDTH,
+                                                         taps, layer, 12 + i));
+            IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(s->matrix, w[10 + i], 8 * ifn_small_kv,
+                                               cudaMemcpyHostToDevice, s->stream));
+            ifn_small_state_conv<<<ifn_small_kv / 128, 128, 0, s->stream>>>(
+                projected, s->matrix, dynamic ? taps : nullptr,
+                s->kv_conv + (2 * (layer - s->first) + i) * 3 * ifn_small_kv, slots[i],
+                ifn_small_kv, position);
+            IFN_SMALL_CUDA_TRY(cudaGetLastError());
+        }
+        ifn_small_prepare_kv<<<1, ifn_small_kv_heads, 0, s->stream>>>(slots[0], slots[1]);
+        IFN_SMALL_CUDA_TRY(cudaGetLastError());
+        IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(input, inputs[0], IFN_SMALL_WIDTH * sizeof(float),
+                                           cudaMemcpyHostToDevice, s->stream));
+        IFN_SMALL_CUDA_TRY(
+            ifn_small_device_bf16(s, w[0], ifn_small_q, input, IFN_SMALL_WIDTH, query, layer, 0));
+        IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[3], ifn_small_heads * ifn_small_rel, input,
+                                                 IFN_SMALL_WIDTH, relative, layer, 3));
+        IFN_SMALL_CUDA_TRY(
+            ifn_small_device_bf16(s, w[4], ifn_small_q, input, IFN_SMALL_WIDTH, gate, layer, 4));
+        IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[5], ifn_small_heads, input, IFN_SMALL_WIDTH,
+                                                 sink, layer, 5));
+        IFN_SMALL_CUDA_TRY(
+            cudaMemcpyAsync(s->clip, w[7], 2 * ifn_small_q, cudaMemcpyHostToDevice, s->stream));
+        IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(s->clip + ifn_small_q, w[8],
+                                           2 * ifn_small_heads * ifn_small_rel,
+                                           cudaMemcpyHostToDevice, s->stream));
+        IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(s->bias, w[9], 2 * ifn_small_rel * ifn_small_window,
+                                           cudaMemcpyHostToDevice, s->stream));
+#ifdef IFN_SMALL_SCALAR_ATTENTION
+        constexpr dim3 grid(1), block(ifn_small_heads);
+#else
+        constexpr dim3 grid(ifn_small_heads), block(ifn_small_head);
+#endif
+        ifn_small_attention_state<<<grid, block, 0, s->stream>>>(
+            query, relative, gate, sink, keys, values, s->clip, s->bias, s->capacity, position,
+            dynamic, scores, combined);
+        IFN_SMALL_CUDA_TRY(cudaGetLastError());
+        IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[6], IFN_SMALL_WIDTH, combined, ifn_small_q,
+                                                 result, layer, 6));
+        return cudaMemcpyAsync(output, result, IFN_SMALL_WIDTH * sizeof(float),
+                               cudaMemcpyDeviceToHost, s->stream);
+    }();
+    const cudaError_t completion = cudaStreamSynchronize(s->stream);
+    s->failed = status != cudaSuccess || completion != cudaSuccess;
+    if (!s->failed)
+        ++s->next_attention[layer];
+    return status == cudaSuccess ? completion : status;
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_conv_step(ifn_small_cuda_sequence *s, const uint8_t *taps, const float *input,
+                         int layer, int position, int branch, float *out) {
+    if (!s || s->failed || !taps || !input || !out || layer < s->first || layer >= s->end ||
+        position < 0 || position >= s->capacity || branch < 0 || branch >= 2 ||
+        s->next_conv[layer][branch] != position)
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(cudaSetDevice(s->gpu));
+    float *source = s->scratch, *result = source + IFN_SMALL_WIDTH;
+    const cudaError_t status = [&] {
+        IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(source, input, IFN_SMALL_WIDTH * sizeof(float),
+                                           cudaMemcpyHostToDevice, s->stream));
+        IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(s->matrix, taps, 8 * IFN_SMALL_WIDTH,
+                                           cudaMemcpyHostToDevice, s->stream));
+        ifn_small_state_conv<<<(IFN_SMALL_WIDTH + 127) / 128, 128, 0, s->stream>>>(
+            source, s->matrix, nullptr,
+            s->post_conv + (2 * (layer - s->first) + branch) * 3 * IFN_SMALL_WIDTH, result,
+            IFN_SMALL_WIDTH, position);
+        IFN_SMALL_CUDA_TRY(cudaGetLastError());
+        return cudaMemcpyAsync(out, result, IFN_SMALL_WIDTH * sizeof(float), cudaMemcpyDeviceToHost,
+                               s->stream);
+    }();
+    const cudaError_t completion = cudaStreamSynchronize(s->stream);
+    s->failed = status != cudaSuccess || completion != cudaSuccess;
+    if (!s->failed)
+        ++s->next_conv[layer][branch];
+    return status == cudaSuccess ? completion : status;
+}
+
+namespace {
+struct ifn_small_peer_frame {
+    int from, to;
+    void *source = nullptr, *target = nullptr;
+};
+} // namespace
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_handoff_destroy(ifn_small_peer_frame *frame) {
+    if (!frame)
+        return cudaSuccess;
+    cudaError_t result = cudaSuccess;
+    for (int i = 0; i < 2; ++i) {
+        void *buffer = i ? frame->target : frame->source;
+        if (!buffer)
+            continue;
+        cudaError_t status = cudaSetDevice(i ? frame->to : frame->from);
+        if (status == cudaSuccess)
+            status = cudaFree(buffer);
+        if (result == cudaSuccess)
+            result = status;
+    }
+    delete frame;
+    return result;
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_handoff_create(int from, int to, ifn_small_peer_frame **out) {
+    *out = nullptr;
+    int peer = 0;
+    IFN_SMALL_CUDA_TRY(cudaDeviceCanAccessPeer(&peer, to, from));
+    if (!peer)
+        return cudaErrorPeerAccessUnsupported;
+    auto *frame = new (std::nothrow) ifn_small_peer_frame{from, to};
+    if (!frame)
+        return cudaErrorMemoryAllocation;
+    const cudaError_t status = [&] {
+        IFN_SMALL_CUDA_TRY(cudaSetDevice(from));
+        IFN_SMALL_CUDA_TRY(cudaMalloc(&frame->source, sizeof(ifn_small_frame)));
+        IFN_SMALL_CUDA_TRY(cudaSetDevice(to));
+        IFN_SMALL_CUDA_TRY(cudaMalloc(&frame->target, sizeof(ifn_small_frame)));
+        const auto enabled = cudaDeviceEnablePeerAccess(from, 0);
+        if (enabled == cudaErrorPeerAccessAlreadyEnabled) {
+            cudaGetLastError();
+            return cudaSuccess;
+        }
+        return enabled;
+    }();
+    if (status != cudaSuccess)
+        ifn_small_cuda_handoff_destroy(frame);
+    else
+        *out = frame;
+    return status;
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_handoff_copy(ifn_small_peer_frame *frame, const void *input, void *output,
+                            size_t bytes) {
+    if (!frame || !input || !output || bytes > sizeof(ifn_small_frame))
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(cudaSetDevice(frame->from));
+    IFN_SMALL_CUDA_TRY(cudaMemcpy(frame->source, input, bytes, cudaMemcpyHostToDevice));
+    IFN_SMALL_CUDA_TRY(cudaSetDevice(frame->to));
+    IFN_SMALL_CUDA_TRY(cudaMemcpyPeer(frame->target, frame->to, frame->source, frame->from, bytes));
+    return cudaMemcpy(output, frame->target, bytes, cudaMemcpyDeviceToHost);
+}

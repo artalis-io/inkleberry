@@ -7,7 +7,7 @@ All model execution, including the 48-layer loop and cached positions, is C.
 
 import argparse
 from collections import OrderedDict
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import ctypes as C
 import json
 import math
@@ -42,9 +42,20 @@ ProjectExpert = C.CFUNCTYPE(C.c_int, C.c_void_p, C.POINTER(View), C.c_void_p, C.
 ProjectLinear = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p, C.c_size_t, C.c_void_p,
                             C.c_size_t, C.c_void_p)
 
+DeviceAttention = C.CFUNCTYPE(C.c_int, C.c_void_p, C.POINTER(C.c_void_p), C.POINTER(C.c_void_p),
+                             C.c_size_t, C.c_size_t, C.c_void_p)
+DeviceConv = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p, C.c_void_p, C.c_size_t, C.c_size_t,
+                        C.c_size_t, C.c_void_p)
+
+RoutedExpert = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_size_t, C.c_size_t, C.c_void_p, C.c_void_p)
+DeviceHead = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p, C.c_size_t, C.c_void_p, C.c_void_p)
+DeviceHandoff = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p, C.c_void_p, C.c_size_t)
+
 
 class ProjectionOps(C.Structure):
-    _fields_ = [("expert", ProjectExpert), ("linear", ProjectLinear)]
+    _fields_ = [("expert", ProjectExpert), ("linear", ProjectLinear),
+                ("attention", DeviceAttention), ("convolution", DeviceConv),
+                ("routed", RoutedExpert), ("head", DeviceHead), ("handoff", DeviceHandoff)]
 
 
 Observe = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p, C.c_void_p,
@@ -54,6 +65,7 @@ Observe = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p, C.c_void_p,
 class CudaProjections:
     def __init__(self, path, gpu, cleanup):
         self.lib = C.CDLL(str(path.resolve()))
+        self.gpu = gpu
         self.work = C.c_void_p()
         self.lib.ifn_small_cuda_expert_create.argtypes = [C.c_int, C.POINTER(C.c_void_p)]
         self.lib.ifn_small_cuda_expert_destroy.argtypes = [C.c_void_p]
@@ -63,6 +75,13 @@ class CudaProjections:
         ]
         self.lib.ifn_small_cuda_linear.argtypes = [C.c_void_p, C.c_void_p, C.c_size_t,
                                                   C.c_void_p, C.c_size_t, C.c_void_p]
+        self.lib.ifn_small_cuda_expert_resident.argtypes = self.lib.ifn_small_cuda_expert_run.argtypes
+        self.lib.ifn_small_cuda_head.argtypes = [C.c_void_p, C.c_void_p, C.c_size_t, C.c_void_p, C.c_void_p]
+        self.lib.ifn_small_cuda_cache_info.argtypes = [C.c_int, C.POINTER(C.c_size_t)]
+        self.lib.ifn_small_cuda_cache_free.argtypes = [C.c_int, C.c_void_p]
+        self.lib.ifn_small_cuda_cache_upload.argtypes = [
+            C.c_int, C.POINTER(C.c_void_p), C.POINTER(C.c_size_t), C.c_size_t, C.POINTER(C.c_void_p),
+        ]
         self.check(self.lib.ifn_small_cuda_expert_create(gpu, C.byref(self.work)))
         cleanup.callback(self.close)
 
@@ -77,16 +96,150 @@ class CudaProjections:
     def linear(self, weights, rows, source, cols, result):
         self.check(self.lib.ifn_small_cuda_linear(self.work, weights, rows, source, cols, result))
 
+    def head(self, weights, rows, source, result):
+        self.check(self.lib.ifn_small_cuda_head(self.work, weights, rows, source, result))
+
+    @staticmethod
+    def factors(views):
+        return [
+            struct.unpack("<f", C.string_at(view.amax, 4))[0] / view.denominator
+            if view.nvfp4 else 0.0 for view in (views[0], views[1])
+        ]
+
     def project(self, views, source, result):
         first, second = views[0], views[1]
-        factors = [0.0, 0.0]
-        if first.nvfp4:
-            for i, view in enumerate((first, second)):
-                amax = struct.unpack("<f", C.string_at(view.amax, 4))[0]
-                factors[i] = amax / view.denominator
+        factors = self.factors(views)
         self.check(self.lib.ifn_small_cuda_expert_run(
             self.work, first.weights, first.scales, factors[0],
             second.weights, second.scales, factors[1], int(first.nvfp4), source, result))
+
+
+class DeviceExperts:
+    def __init__(self, projections, budget, reserve, cleanup):
+        self.projections = projections
+        self.budget = budget
+        self.reserve = reserve
+        self.entries = OrderedDict()
+        self.resident = self.peak = self.hits = self.misses = self.evictions = self.uploaded = 0
+        cleanup.callback(self.close)
+
+    def evict(self):
+        _, (pointer, size, _, _, _) = self.entries.popitem(last=False)
+        self.projections.check(self.projections.lib.ifn_small_cuda_cache_free(self.projections.gpu, pointer))
+        self.resident -= size
+        self.evictions += 1
+
+    def close(self):
+        while self.entries:
+            self.evict()
+
+    def project(self, loader, layer, expert, source, result):
+        key = (layer, expert)
+        if key in self.entries:
+            self.hits += 1
+            self.entries.move_to_end(key)
+            if loader.expert_ram is not None and key in loader.expert_ram.entries:
+                loader.expert_ram.entries.move_to_end(key)
+        else:
+            self.misses += 1
+            views = (View * 2)()
+            loader.expert(layer, expert, views)
+            addresses = [v for i in range(2) for v in (views[i].weights, views[i].scales)]
+            sizes = [v for i in range(2) for v in (views[i].weight_bytes, views[i].scale_bytes)]
+            size = sum(sizes)
+            info = C.c_size_t()
+            self.projections.check(self.projections.lib.ifn_small_cuda_cache_info(
+                self.projections.gpu, C.byref(info)))
+            while self.entries and (self.resident + size > self.budget or
+                                    info.value < self.reserve + size + (2 << 20)):
+                self.evict()
+                self.projections.check(self.projections.lib.ifn_small_cuda_cache_info(
+                    self.projections.gpu, C.byref(info)))
+            self.uploaded += size
+            if size > self.budget or info.value < self.reserve + size + (2 << 20):
+                self.projections.project(views, source, result)
+                return
+            pointer = C.c_void_p()
+            self.projections.check(self.projections.lib.ifn_small_cuda_cache_upload(
+                self.projections.gpu, (C.c_void_p * 4)(*addresses), (C.c_size_t * 4)(*sizes),
+                4, C.byref(pointer)))
+            offsets = (0, sizes[0], sizes[0] + sizes[1], sizes[0] + sizes[1] + sizes[2])
+            self.entries[key] = (pointer.value, size, offsets, self.projections.factors(views),
+                                 views[0].nvfp4)
+            self.resident += size
+            self.peak = max(self.peak, self.resident)
+        pointer, _, offsets, factors, nvfp4 = self.entries[key]
+        up, up_scale, down, down_scale = [pointer + offset for offset in offsets]
+        self.projections.check(self.projections.lib.ifn_small_cuda_expert_resident(
+            self.projections.work, up, up_scale, factors[0], down, down_scale, factors[1],
+            int(nvfp4), source, result))
+
+    def report(self):
+        return dict(gpu=self.projections.gpu, budget_bytes=self.budget, peak_bytes=self.peak,
+                    hits=self.hits, misses=self.misses, evictions=self.evictions,
+                    expert_upload_bytes=self.uploaded)
+
+
+class CudaHandoff:
+    def __init__(self, path, source_gpu, destination_gpu, cleanup):
+        self.lib = C.CDLL(str(path.resolve()))
+        self.handle = C.c_void_p()
+        self.calls = self.bytes = 0
+        self.lib.ifn_small_cuda_handoff_create.argtypes = [C.c_int, C.c_int, C.POINTER(C.c_void_p)]
+        self.lib.ifn_small_cuda_handoff_destroy.argtypes = [C.c_void_p]
+        self.lib.ifn_small_cuda_handoff_copy.argtypes = [C.c_void_p, C.c_void_p, C.c_void_p, C.c_size_t]
+        CudaProjections.check(self.lib.ifn_small_cuda_handoff_create(
+            source_gpu, destination_gpu, C.byref(self.handle)))
+        cleanup.callback(self.close)
+
+    def close(self):
+        CudaProjections.check(self.lib.ifn_small_cuda_handoff_destroy(self.handle))
+
+    def copy(self, source, target, size):
+        CudaProjections.check(self.lib.ifn_small_cuda_handoff_copy(self.handle, source, target, size))
+        self.calls += 1
+        self.bytes += size
+
+
+class CudaAttention:
+    def __init__(self, path, gpu, first=0, end=48, resident=False):
+        self.lib = C.CDLL(str(path.resolve()))
+        self.gpu = gpu
+        self.first, self.end, self.resident = first, end, resident
+        self.sequence = C.c_void_p()
+        self.lib.ifn_small_cuda_sequence_create_range.argtypes = [C.c_int] * 5 + [C.POINTER(C.c_void_p)]
+        self.lib.ifn_small_cuda_sequence_destroy.argtypes = [C.c_void_p]
+        self.lib.ifn_small_cuda_attention_step.argtypes = [
+            C.c_void_p, C.POINTER(C.c_void_p), C.POINTER(C.c_void_p), C.c_int, C.c_int, C.c_void_p,
+        ]
+        self.lib.ifn_small_cuda_conv_step.argtypes = [
+            C.c_void_p, C.c_void_p, C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_void_p,
+        ]
+
+    @staticmethod
+    def check(code):
+        if code:
+            raise RuntimeError(f"CUDA attention failed: CUDA error {code}")
+
+    @contextmanager
+    def lane(self, capacity):
+        if self.sequence:
+            raise RuntimeError("CUDA attention fixture supports one active sequence")
+        self.check(self.lib.ifn_small_cuda_sequence_create_range(
+            self.gpu, capacity, self.first, self.end, self.resident, C.byref(self.sequence)))
+        try:
+            yield
+        finally:
+            sequence, self.sequence = self.sequence, C.c_void_p()
+            self.check(self.lib.ifn_small_cuda_sequence_destroy(sequence))
+
+    def attention(self, weights, inputs, layer, position, output):
+        self.check(self.lib.ifn_small_cuda_attention_step(
+            self.sequence, weights, inputs, layer, position, output))
+
+    def convolution(self, taps, source, layer, position, branch, output):
+        self.check(self.lib.ifn_small_cuda_conv_step(
+            self.sequence, taps, source, layer, position, branch, output))
 
 
 class Shards:
@@ -234,12 +387,24 @@ class Loader:
         self.output = output
         self.error = None
         self.expert_ram = expert_ram
+        self.cuda_attention = []
         self.layer_files = ExitStack()
         self.routes = {}
         self.probe = None
         self.load_layer = LoadLayer(self.checked(self.layer))
         self.load_expert = LoadExpert(self.checked(self.expert))
         self.observe = Observe(self.checked(self.capture_layer))
+
+    @contextmanager
+    def lane(self, library, capacity, profile, cut):
+        with ExitStack() as cleanup:
+            for attention in self.cuda_attention:
+                cleanup.enter_context(attention.lane(capacity))
+            lane = library.ifn_small_text_create(capacity, profile, cut, bool(self.cuda_attention))
+            if not lane:
+                raise RuntimeError("Could not allocate the native Small lane")
+            cleanup.callback(library.ifn_small_text_destroy, lane)
+            yield lane
 
     def step(self, execute, *args):
         if self.expert_ram is None:
@@ -365,15 +530,12 @@ def trace_cases(path):
 def record_routes(cases, library, loader, profile, cut):
     for case, phases in cases.items():
         capacity = sum(map(len, phases.values()))
-        lane = library.ifn_small_text_create(capacity, profile, cut)
-        if not lane:
-            raise RuntimeError(f"Could not allocate the native Small lane for {case}")
         routes = []
         observer = Observe(loader.checked(
             lambda _hidden, _router, ids, _weights, layer: routes.append(
                 {"layer": layer, "experts": list(ids[:TOP_K])})))
         position = 0
-        try:
+        with loader.lane(library, capacity, profile, cut) as lane:
             for phase, tokens in (
                 ("prompt", phases["prompt"]), ("continuation", phases["continuation"])
             ):
@@ -395,21 +557,78 @@ def record_routes(cases, library, loader, profile, cut):
                                       "token": token, "layers": routes}, separators=(",", ":")),
                           file=loader.trace, flush=True)
                     position += 1
-        finally:
-            library.ifn_small_text_destroy(lane)
+
+
+def generate(args, library, loader, profile, caches):
+    results = []
+    logits = (C.c_float * VOCAB)()
+    final = (C.c_float * HIDDEN)()
+    eos = json.loads((args.model / "config.json").read_text()).get("eos_token_id", [])
+    if isinstance(eos, int):
+        eos = [eos]
+    with ExitStack() as stack:
+        text = Maps(stack)
+        shards = loader.shards
+        norm, _ = shards.read(text, "embed_norm.weight", "BF16", (HIDDEN,))
+        head, _ = shards.read(text, "unembed.weight", "BF16", (PADDED_VOCAB, HIDDEN))
+        query, _ = shards.read(text, "attn_res.output_query", "F32", (HIDDEN,))
+        final_norm, _ = shards.read(text, "norm.weight", "BF16", (HIDDEN,))
+
+        def step(lane, token, predict):
+            embed, _ = shards.read(text, "embed.weight", "BF16", (PADDED_VOCAB, HIDDEN), token)
+            weights = TextWeights(embed, norm, query, final_norm, head)
+            status = loader.step(library.ifn_small_text_step, lane, C.byref(weights), loader.load_layer,
+                                 loader.load_expert, loader.projection_ops, Observe(), None,
+                                 None, final if predict else None, logits if predict else None)
+            if status:
+                if loader.error:
+                    raise loader.error
+                raise RuntimeError(f"Native Small generation failed: {status}")
+            return max(range(VOCAB), key=logits.__getitem__) if predict else None
+
+        for run in range(args.repeat):
+            before = [cache.report() for cache in caches]
+            with loader.lane(library, len(args.prompt_ids) + args.generate, profile, args.layer_cut) as lane:
+                start = time.monotonic()
+                for token in args.prompt_ids[:-1]:
+                    step(lane, token, False)
+                tokens = [step(lane, args.prompt_ids[-1], True)]
+                prefill = time.monotonic() - start
+                latencies = []
+                for _ in range(1, args.generate):
+                    if tokens[-1] in eos:
+                        break
+                    start = time.monotonic()
+                    tokens.append(step(lane, tokens[-1], True))
+                    latencies.append(time.monotonic() - start)
+                tiers = [
+                    dict(gpu=now["gpu"], **{key: now[key] - previous[key] for key in
+                          ("hits", "misses", "evictions", "expert_upload_bytes")})
+                    for now, previous in zip((cache.report() for cache in caches), before)
+                ]
+                results.append(dict(tokens=tokens, prefill_seconds=prefill, decode_seconds=latencies,
+                                    expert_tiers=tiers))
+                print(f"Generation {run + 1}: {len(tokens)} output tokens, {sum(latencies):.3f}s decode", flush=True)
+    (args.output / "generation.json").write_text(json.dumps(
+        dict(PROVENANCE, prompt_ids=args.prompt_ids, layer_cut=args.layer_cut,
+             resident_dense=args.resident_dense, device_head=args.device_head, runs=results),
+        indent=2) + "\n")
 
 
 def run(args):
     if sys.byteorder != "little":
         raise RuntimeError("The Small CPU fixture requires little endian")
-    if host_memory() < 24 * 2**30:
+    available = host_memory()
+    if available < 24 * 2**30:
         raise RuntimeError("The Small CPU fixture requires 24 GiB available RAM")
+    if args.expert_ram_mib and args.expert_ram_mib << 20 > available:
+        raise RuntimeError("The expert RAM budget exceeds available host memory")
     identity = checkpoint_identity(args.model)
     if json.loads(args.verified.read_text()) != dict(sha256=PIN["sha256"], files=identity):
         raise RuntimeError("Expected the pinned, unchanged checkpoint verification receipt")
     shards = Shards(args.model)
     library = C.CDLL(str(args.library.resolve()))
-    library.ifn_small_text_create.argtypes = [C.c_size_t, C.c_char_p, C.c_size_t]
+    library.ifn_small_text_create.argtypes = [C.c_size_t, C.c_char_p, C.c_size_t, C.c_bool]
     library.ifn_small_text_create.restype = C.c_void_p
     library.ifn_small_text_destroy.argtypes = [C.c_void_p]
     library.ifn_small_text_step.argtypes = [C.c_void_p, C.POINTER(TextWeights), LoadLayer,
@@ -422,14 +641,70 @@ def run(args):
     with ExitStack() as cleanup:
         if ram is not None:
             cleanup.callback(ram.files.close)
-        cuda = CudaProjections(args.cuda_projections, args.cuda_gpu, cleanup) if args.cuda_projections else None
-        capture(args, identity, shards, library, profile, cases, ram, cuda)
+        gpu_ids = [args.cuda_gpu] if args.second_gpu is None else [args.cuda_gpu, args.second_gpu]
+        projections = [CudaProjections(args.cuda_projections, gpu, cleanup) for gpu in gpu_ids
+                       if args.cuda_projections]
+        ranges = [(0, 48)] if len(gpu_ids) == 1 else [(0, args.layer_cut), (args.layer_cut, 48)]
+        attention = [CudaAttention(args.cuda_attention, gpu, *owned, args.resident_dense)
+                     for gpu, owned in zip(gpu_ids, ranges) if args.cuda_attention]
+        budgets = [args.expert_vram_mib, (args.expert_vram_mib if args.second_vram_mib is None
+                                         else args.second_vram_mib)]
+        reserve = args.reserve_vram_mib << 20
+        caches = [DeviceExperts(p, budget << 20, reserve, cleanup)
+                  for p, budget in zip(projections, budgets) if args.expert_vram_mib is not None]
+        handoff = CudaHandoff(args.cuda_attention, *gpu_ids, cleanup) if args.second_gpu is not None else None
+        capture(args, identity, shards, library, profile, cases, ram, projections, attention, caches, handoff)
 
 
-def capture(args, identity, shards, library, profile, cases, ram, cuda):
+def capture(args, identity, shards, library, profile, cases, ram, cuda, attention, caches, handoff):
     loader = Loader(shards, args.output, ram)
-    loader.projection_ops = (ProjectionOps(ProjectExpert(loader.checked(cuda.project)),
-                                          ProjectLinear(loader.checked(cuda.linear))) if cuda else None)
+    loader.cuda_attention = attention
+
+    def owner(layer):
+        return int(args.second_gpu is not None and layer >= args.layer_cut)
+
+    def linear(weights, rows, source, cols, result):
+        cuda[owner(loader.layer_index)].linear(weights, rows, source, cols, result)
+
+    def device_attention(weights, inputs, layer, position, output):
+        attention[owner(layer)].attention(weights, inputs, layer, position, output)
+
+    def device_convolution(taps, source, layer, position, branch, output):
+        attention[owner(layer)].convolution(taps, source, layer, position, branch, output)
+
+    def routed(layer, expert, source, output):
+        caches[owner(layer)].project(loader, layer, expert, source, output)
+
+    loader.projection_ops = (ProjectionOps(
+        ProjectExpert(loader.checked(cuda[0].project)) if cuda else ProjectExpert(),
+        ProjectLinear(loader.checked(linear)) if cuda else ProjectLinear(),
+        DeviceAttention(loader.checked(device_attention)) if attention else DeviceAttention(),
+        DeviceConv(loader.checked(device_convolution)) if attention else DeviceConv(),
+        RoutedExpert(loader.checked(routed)) if caches else RoutedExpert(),
+        DeviceHead(loader.checked(cuda[-1].head)) if args.device_head else DeviceHead(),
+        DeviceHandoff(loader.checked(handoff.copy)) if handoff else DeviceHandoff(),
+    ) if cuda or attention else None)
+    producer = ("inkleberry-small-cuda-split-fixture" if handoff else
+                "inkleberry-small-cuda-attention-fixture" if attention else
+                "inkleberry-small-cuda-projections-fixture" if cuda else "inkleberry-small-cpu-fixture")
+
+    def report_tiers():
+        if caches or handoff:
+            (args.output / "device-tiers.json").write_text(json.dumps(
+                dict(experts=[cache.report() for cache in caches],
+                     ram=ram.report() if ram else None,
+                     handoff=dict(calls=handoff.calls, peer_bytes=handoff.bytes) if handoff else None),
+                indent=2) + "\n")
+
+    if args.generate:
+        try:
+            generate(args, library, loader, profile, caches)
+        finally:
+            loader.layer_files.close()
+        if checkpoint_identity(args.model) != identity:
+            raise RuntimeError("Checkpoint changed during the native run")
+        report_tiers()
+        return
     if cases is not None:
         try:
             with (args.output / "routes.partial.jsonl").open("x") as trace:
@@ -440,18 +715,16 @@ def capture(args, identity, shards, library, profile, cases, ram, cuda):
         if checkpoint_identity(args.model) != identity:
             raise RuntimeError("Checkpoint changed during the native run")
         (args.output / "manifest.json").write_text(json.dumps(
-            dict(PROVENANCE, producer="inkleberry-small-cuda-projections-fixture" if cuda else "inkleberry-small-cpu-fixture",
+            dict(PROVENANCE, producer=producer,
                  mode="teacher-forced-routing", profile=args.profile, layer_cut=args.layer_cut, cases=cases), indent=2) + "\n")
         if ram is not None:
             (args.output / "expert-cache.json").write_text(json.dumps(ram.report(), indent=2) + "\n")
+        report_tiers()
         (args.output / "routes.partial.jsonl").rename(args.output / "routes.jsonl")
         return
     try:
         for case in PIN["cases"]:
-            lane = library.ifn_small_text_create(4, profile, args.layer_cut)
-            if not lane:
-                raise RuntimeError("Could not allocate the native Small lane")
-            try:
+            with loader.lane(library, 4, profile, args.layer_cut) as lane:
                 for phase, tokens in probe_steps(case):
                     probe = f'{case["name"]}.{phase}'
                     for i, token in enumerate(tokens):
@@ -482,17 +755,16 @@ def capture(args, identity, shards, library, profile, cases, ram, cuda):
                             for name, values in (("embedding", embedding), ("final", final), ("logits", logits)):
                                 loader.save(name, C.addressof(values), len(values))
                             print(f"{probe}: top token {max(range(VOCAB), key=logits.__getitem__)}", flush=True)
-            finally:
-                library.ifn_small_text_destroy(lane)
     finally:
         loader.layer_files.close()
     if checkpoint_identity(args.model) != identity:
         raise RuntimeError("Checkpoint changed during the native run")
     if ram is not None:
         (args.output / "expert-cache.json").write_text(json.dumps(ram.report(), indent=2) + "\n")
+    report_tiers()
     with (args.output / "manifest.json").open("x") as target:
         json.dump(dict(PROVENANCE, schema_version=SCHEMA, experts=loader.routes,
-                       producer="inkleberry-small-cuda-projections-fixture" if cuda else "inkleberry-small-cpu-fixture", mode="cached", dtype="float32", profile=args.profile, layer_cut=args.layer_cut),
+                       producer=producer, mode="cached", dtype="float32", profile=args.profile, layer_cut=args.layer_cut),
                   target, indent=2)
         target.write("\n")
 
@@ -504,10 +776,38 @@ if __name__ == "__main__":
     parser.add_argument("--trace-cases", type=Path)
     parser.add_argument("--profile", default="cpu-scalar-fp32-v1")
     parser.add_argument("--cuda-projections", type=Path, help="qualification CUDA projection library")
+    parser.add_argument("--cuda-attention", type=Path, help="qualification CUDA sequence library")
     parser.add_argument("--cuda-gpu", type=int, default=0)
     parser.add_argument("--expert-ram-mib", type=int)
+    parser.add_argument("--expert-vram-mib", type=int)
+    parser.add_argument("--second-gpu", type=int)
+    parser.add_argument("--second-vram-mib", type=int)
+    parser.add_argument("--reserve-vram-mib", type=int, default=8192)
+    parser.add_argument("--resident-dense", action="store_true")
+    parser.add_argument("--device-head", action="store_true")
+    parser.add_argument("--generate", type=int, default=0)
+    parser.add_argument("--prompt-ids", type=int, nargs="+")
+    parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--layer-cut", type=int, choices=range(6, 49, 6), default=48)
     args = parser.parse_args()
     if args.expert_ram_mib is not None and args.expert_ram_mib < 0:
         parser.error("--expert-ram-mib must be nonnegative")
+    if (args.second_gpu is not None and
+            (args.second_gpu == args.cuda_gpu or args.layer_cut >= 48 or not args.cuda_attention
+             or not args.cuda_projections or args.expert_vram_mib is None)):
+        parser.error("Two GPUs require a real layer cut, CUDA attention/projections and a VRAM budget")
+    if args.second_vram_mib is not None and args.second_gpu is None:
+        parser.error("--second-vram-mib requires --second-gpu")
+    if any(n is not None and n < 0 for n in (args.expert_vram_mib, args.second_vram_mib,
+                                             args.reserve_vram_mib, args.cuda_gpu, args.second_gpu)):
+        parser.error("GPU indices and memory budgets must be nonnegative")
+    if ((args.device_head or args.expert_vram_mib is not None) and not args.cuda_projections) or (
+            args.resident_dense and not args.cuda_attention):
+        parser.error("Requested device residency requires the corresponding CUDA library")
+    if args.generate < 0 or args.repeat < 1:
+        parser.error("Expected nonnegative generation length and a positive repeat count")
+    if args.generate and (args.trace_cases or not args.prompt_ids
+                          or len(args.prompt_ids) + args.generate > 1024
+                          or any(not 0 <= t < VOCAB for t in args.prompt_ids)):
+        parser.error("Generation requires valid prompt IDs and a total context of at most 1024")
     run(args)
