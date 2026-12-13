@@ -2,10 +2,11 @@
 """Exercise the standalone Small loader's bounded expert cache."""
 
 from pathlib import Path
+import ctypes as C
 import tempfile
 import unittest
 
-from inkling2_small_text import ExpertRAM
+from inkling2_small_text import ExpertRAM, Loader
 
 
 class ExpertRAMTest(unittest.TestCase):
@@ -19,6 +20,33 @@ class ExpertRAMTest(unittest.TestCase):
 
     def get(self, key, start, size):
         return self.cache.get(key, size, lambda: self.cache.read(self.data, start, size))
+
+    def test_layer_views_respect_mapping_lifetime(self):
+        class Shards:
+            calls = 0
+
+            def read(inner, maps, name, dtype, shape):
+                inner.calls += 1
+                return maps.address(self.data, 0), 1
+
+        for ram in (None, self.cache):
+            shards = Shards()
+            loader = Loader(shards, None, ram)
+            out = (C.c_void_p * 24)()
+            try:
+                loader.layer(5, out)
+                cold = shards.calls
+                fields = [bool(p) for p in out]
+                loader.layer(0, out)
+                self.assertNotEqual(fields, [bool(p) for p in out])
+                before = shards.calls
+                loader.layer(5, out)
+                self.assertEqual(shards.calls - before, 0 if ram else cold)
+                self.assertEqual(fields, [bool(p) for p in out])
+                self.assertEqual(C.string_at(out[0], 1), b"a")
+                self.assertEqual(loader.layer_index, 5)
+            finally:
+                loader.layer_files.close()
 
     def test_reads_exact_ranges_and_evicts_least_recently_used(self):
         first = self.get("a", 1, 3)

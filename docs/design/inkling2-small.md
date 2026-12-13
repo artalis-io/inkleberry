@@ -1528,3 +1528,119 @@ row failed the comparison. This bounds the effect of target drift under
 the assumed formula. Independent draft traces must still establish tap
 placement, normalization, proposal logits and verification semantics before
 claiming MTP support.
+
+### Small generation driver and parallel expert grids
+
+Build the standalone probe with the AVX2 object and define above. Configure the
+CUDA build with both the attention and projection translation units, the
+shared BF16 kernels, `--fmad=false` and the target architecture. The generation
+driver takes the first maximum of the same post-softcap FP32 logits in C,
+rejects nonfinite values, and keeps validated layer views for the loader's
+lifetime when an explicit RAM tier handles the expert reads. Direct mapped
+experts retain the earlier per-layer mapping lifetime. Rebuild the fixture
+shared library together with the Python driver.
+
+With `--resident-router --resident-group --device-route`, one 2D grid now
+projects all eight selected experts. The second grid dimension indexes
+expert slots. Up projection, activation, down projection and reduction
+require four launches per resident group, down from 32. Each expert has
+private intermediate storage. The final FP32 sum still visits slots in
+ascending expert ID order. Any missing expert keeps the entire group on
+the existing fallback. The three scratch buffers grow from 51 to 360 KiB
+per GPU. This is parallelism within one token.
+
+The paired core-1 run used two RTX PRO 6000 Blackwell Max-Q GPUs, CUDA 13.5,
+`sm_120a`, a 24/24 split, 192 GiB expert RAM, 80 GiB expert VRAM per GPU,
+8 GiB reserve and resident dense weights, routers, expert groups and head.
+All arms used the same 25-token code prompt and a new lane per generation.
+First run discarded per process. Reported rates cover 47 tokens after
+the first output, six runs per arm. TTFT includes per-lane setup during
+prefill and the first prediction. These are native probe measurements,
+without HTTP or tokenization.
+
+| Run order | Median tok/s | Range | p95 interval ms | Median TTFT s |
+| --- | ---: | ---: | ---: | ---: |
+| Host baseline | 21.270 | 21.008–21.378 | 48.70 | 1.483 |
+| Native greedy | 23.741 | 23.727–23.771 | 42.64 | 1.488 |
+| Native greedy and cached views | 25.932 | 25.906–25.939 | 39.13 | 1.234 |
+| Native greedy | 23.751 | 23.736–23.772 | 42.62 | 1.486 |
+| Host baseline | 21.115 | 21.091–21.178 | 47.90 | 1.508 |
+| Both host changes, warp selector | 24.996 | 24.587–25.019 | 40.92 | 1.273 |
+| Same with parallel expert grids | 29.859 | 29.752–29.868 | 34.01 | 1.109 |
+| Both host changes, warp selector | 25.001 | 24.647–25.025 | 40.69 | 1.274 |
+
+The two driver changes improved decode 21.9% over the faster host baseline.
+The grid change improved decode 19.4% over the faster warp control (95%
+bootstrap ratio interval 1.192–1.207, 10,000 resamples). The combined
+device route was 15.1% faster than the improved host route. Keep it
+explicit while testing additional contexts and workloads.
+
+All 48 measured generations matched every token, expert hit, miss, group
+hit, eviction and upload count. The grid and warp captures each passed
+882 reference comparisons with identical routes and a maximum logit
+difference of 6.94e-5. All captured FP32 files matched byte for byte
+between arms. Just nine layer visits in that capture used a complete
+resident group. The generation runs exercise fully warm groups but
+compare tokens and counters only. A 32 GiB per-device budget was used
+for the short reference capture.
+
+### Two-request layer pipeline
+
+The Small qualification driver can advance one request through layers
+0–23 while a second request advances through 24–47. One lock per GPU
+protects the stage, including its expert cache, lazy weight uploads and
+scratch. The two sequences share a dense weight bank per device and keep
+separate attention, convolution and residual state. The first stage copies
+the host-visible frame before releasing its lock and acquiring the next.
+Both workers join before teardown. RAM is split evenly into two independent
+expert caches. This is pipeline parallelism across two requests. Neither
+the matrix row count nor the serving scheduler changes.
+
+Use the same dual-GPU command above with `--resident-router --resident-group`
+and these arguments in a fresh directory per run. Set `code` and `prose`
+to Bash arrays of pinned prompt IDs. Run once with `--repeat 2` and no
+pipeline option to obtain the independent greedy sequences.
+
+```sh
+--prompt-ids "${code[@]}" --alternate-prompt-ids "${prose[@]}" \
+--generate 16 --repeat 7 --pipeline overlap
+```
+
+Bracket overlap with two `--pipeline serial` controls using the same frame
+copy, weight sharing and fresh histories. Compare both token arrays from
+every pair against the two independent runs. The 25-token code and 27-token
+prose prompts produce 52 prefill tokens divided by elapsed time through
+both first predictions. A barrier starts the decode measurement covering
+30 subsequent tokens divided by wall time until both finish. Discard the
+first pair in each arm. Intervals below are per-request decode steps.
+Stage overlap measures simultaneous ownership, including host and transfer
+work. A GPU timeline would be required to infer concurrent kernel time.
+
+| Router and schedule | Median prefill tok/s | Median decode tok/s | Decode min–max | p95 code / prose ms |
+| --- | ---: | ---: | ---: | ---: |
+| Host serial | 23.58 | 26.18 | 26.07–26.21 | 38.35 / 38.70 |
+| Host overlap | 36.32 | 42.71 | 42.45–42.87 | 46.64 / 61.05 |
+| Host serial repeat | 23.88 | 26.08 | 26.02–26.17 | 38.86 / 38.68 |
+| Device grid serial | 27.03 | 29.72 | 29.61–29.80 | 33.81 / 34.26 |
+| Device grid overlap | 40.82 | 48.75 | 48.69–48.92 | 40.72 / 53.39 |
+| Device grid serial repeat | 26.95 | 29.70 | 29.65–29.72 | 33.86 / 34.03 |
+
+The last three arms add `--device-route`. Against the faster device serial
+control, overlap improved aggregate prefill by 51% and decode by 64%
+(95% bootstrap ratio intervals 1.507–1.547 and 1.635–1.645, respectively).
+It increased individual decode intervals. Median first predictions arrived
+at 1.19 and 1.27 seconds versus 1.12 and 1.92 in the first serial arm.
+All 42 pairs including the cold runs matched both independent sequences
+for all 16 outputs. Replay the checks with:
+
+```sh
+python3 -B test/inkling2_small_pipeline_test.py
+python3 -B test/inkling2_small_pipeline.py "$SOLO/generation.json" \
+  "$SERIAL/pipeline.json" "$OVERLAP/pipeline.json" "$REPEAT/pipeline.json"
+```
+
+All measured pairs had zero incremental expert misses. The cold device
+overlap pair spent 31.99 seconds through both first tokens and another
+6.19 seconds on decode. First use includes expert admission. Replaying
+two prompts measures a favorable working set and cannot predict sustained
+performance on changing prompts or concurrent serving latency.

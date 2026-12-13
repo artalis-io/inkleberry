@@ -391,3 +391,18 @@ ifn_small_text_step(ifn_small_text_lane *lane, const ifn_small_text_weights *tex
     lane->failed = false;
     return IFN_OK;
 }
+
+/* Greedy compatibility starts at the same post-softcap FP32 logits used by
+ * the reference capture. A strict comparison preserves first-index ties. */
+__attribute__((visibility("default"))) int ifn_small_text_greedy(const float *logits) {
+    if (!logits)
+        return -1;
+    int best = 0;
+    for (int i = 0; i < IFN_SMALL_VOCAB; ++i) {
+        if (!isfinite(logits[i]))
+            return -1;
+        if (logits[i] > logits[best])
+            best = i;
+    }
+    return best;
+}

@@ -9,7 +9,7 @@ import math
 from inkling2_small_text import CudaAttention, HIDDEN
 
 
-def attention_isolation(first, second):
+def attention_isolation(first, second, share=None):
     query_width, value_width = 6144, 1024
     # Zero scores give each value and the sink equal weight. Only the
     # first output coordinate reads an attended value.
@@ -32,6 +32,10 @@ def attention_isolation(first, second):
         return result[0]
 
     with first.lane(2), second.lane(2):
+        if share:
+            first.check(share(second.sequence, first.sequence))
+            if share(second.sequence, first.sequence) != 1:
+                raise AssertionError("Repeated dense bank attachment accepted")
         observed = [
             advance(first, 0, 1), advance(second, 0, -1),
             advance(first, 1, 1), advance(second, 1, 1),
@@ -77,6 +81,18 @@ def run(library, gpu):
         advance(first, 0, 0, 17, 0)
         reject(first, 0, 1)
     attention_isolation(first, second)
+    owner = CudaAttention(library, gpu, 0, 1, True)
+    child = CudaAttention(library, gpu, 0, 1)
+    share = owner.lib.ifn_small_cuda_sequence_share_dense
+    share.argtypes = [C.c_void_p, C.c_void_p]
+    attention_isolation(owner, child, share)
+    with owner.lane(1), first.lane(1):
+        if share(first.sequence, owner.sequence) != 1:
+            raise AssertionError("Mismatched layer ranges accepted")
+    with child.lane(1):
+        with owner.lane(1):
+            owner.check(share(child.sequence, owner.sequence))
+        advance(child, 0, 0, 5, 0)
     print("Device KV and convolution isolation, ordering, and reset passed")
 
 

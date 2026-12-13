@@ -54,11 +54,14 @@ __global__ void ifn_small_exact_expert_linear(const uint8_t *weights, const uint
                                               float outer,
                                               const ifn_small_resident_weights *table = nullptr,
                                               const ifn_small_route *route = nullptr,
-                                              int slot = 0, bool down = false) {
+                                              bool down = false) {
     if constexpr (Indirect) {
         if (route->missing)
             return;
-        const auto &expert = table[route->ids[slot]];
+        const auto &expert = table[route->ids[blockIdx.y]];
+        if (down)
+            input += blockIdx.y * ifn_small_intermediate;
+        output += blockIdx.y * ifn_small_width;
         weights = down ? expert.down : expert.up;
         scales = down ? expert.down_scales : expert.up_scales;
         if constexpr (NVFP4)
@@ -93,6 +96,8 @@ __global__ void ifn_small_expert_activation(const float *up, float *activation,
     const int index = blockIdx.x * blockDim.x + threadIdx.x;
     if (index >= ifn_small_intermediate)
         return;
+    up += blockIdx.y * ifn_small_width;
+    activation += blockIdx.y * ifn_small_intermediate;
     const float gate = up[2 * index], value = up[2 * index + 1];
     const float e = expf(-fabsf(gate));
     const float sigmoid = gate >= 0.0f ? 1.0f / (1.0f + e) : e / (1.0f + e);
@@ -169,9 +174,12 @@ ifn_small_cuda_expert_create(int gpu, ifn_small_cuda_work **out) {
         IFN_SMALL_CUDA_TRY(cudaMalloc(&work->weights, ifn_small_weight_bytes));
         IFN_SMALL_CUDA_TRY(cudaMalloc(&work->scales, ifn_small_weight_bytes / 16));
         IFN_SMALL_CUDA_TRY(cudaMalloc(&work->input, ifn_small_projection_width * sizeof(float)));
-        IFN_SMALL_CUDA_TRY(cudaMalloc(&work->up, ifn_small_width * sizeof(float)));
-        IFN_SMALL_CUDA_TRY(cudaMalloc(&work->activation, ifn_small_intermediate * sizeof(float)));
-        IFN_SMALL_CUDA_TRY(cudaMalloc(&work->output, ifn_small_projection_width * sizeof(float)));
+        constexpr size_t group_bytes = ifn_small_router_top * ifn_small_width * sizeof(float);
+        static_assert(ifn_small_router_top * ifn_small_width >= ifn_small_projection_width);
+        static_assert(2 * ifn_small_intermediate == ifn_small_width);
+        IFN_SMALL_CUDA_TRY(cudaMalloc(&work->up, group_bytes));
+        IFN_SMALL_CUDA_TRY(cudaMalloc(&work->activation, group_bytes / 2));
+        IFN_SMALL_CUDA_TRY(cudaMalloc(&work->output, group_bytes));
         return cudaSuccess;
     }();
     if (status != cudaSuccess)
@@ -279,15 +287,13 @@ ifn_small_cuda_expert_group(ifn_small_cuda_work *work, const ifn_small_resident_
 namespace {
 __global__ void ifn_small_select_resident(const float *logits, const float *bias,
                                          const ifn_small_resident_weights *table,
-                                         ifn_small_route *route, float *sum) {
+                                         ifn_small_route *route) {
     __shared__ float scores[ifn_small_router_experts], rank[ifn_small_router_experts];
     for (int i = threadIdx.x; i < ifn_small_router_experts; i += blockDim.x) {
         const float x = logits[i], e = expf(-fabsf(x));
         scores[i] = x >= 0.0f ? 1.0f / (1.0f + e) : e / (1.0f + e);
         rank[i] = scores[i] + bias[i];
     }
-    for (int i = threadIdx.x; i < ifn_small_width; i += blockDim.x)
-        sum[i] = 0.0f;
     __syncthreads();
     // One warp ranks the experts. Every lane sees each winner, so the
     // normalizer still adds exactly eight scores in the original order.
@@ -336,32 +342,34 @@ __global__ void ifn_small_select_resident(const float *logits, const float *bias
 }
 
 __global__ void ifn_small_accumulate_selected(float *sum, const float *out,
-                                              const ifn_small_route *route, int slot) {
-    if (!route->missing) {
-        const int channel = blockIdx.x * blockDim.x + threadIdx.x;
-        sum[channel] += out[channel] * route->coefficients[slot];
-    }
+                                              const ifn_small_route *route) {
+    const int channel = blockIdx.x * blockDim.x + threadIdx.x;
+    float value = 0.0f;
+    for (int slot = 0; slot < ifn_small_router_top; ++slot)
+        value += out[slot * ifn_small_width + channel] * route->coefficients[slot];
+    sum[channel] = value;
 }
 
 template <bool NVFP4>
 cudaError_t ifn_small_launch_selected(ifn_small_cuda_work *work,
                                       const ifn_small_resident_weights *table) {
-    for (int slot = 0; slot < ifn_small_router_top; ++slot) {
-        ifn_small_exact_expert_linear<NVFP4, true><<<ifn_small_width, 32, 0, work->stream>>>(
-            nullptr, nullptr, work->input, work->up, ifn_small_width, 0.0f, table, work->route, slot);
-        IFN_SMALL_CUDA_TRY(cudaGetLastError());
-        ifn_small_expert_activation<<<(ifn_small_intermediate + 127) / 128, 128, 0, work->stream>>>(
-            work->up, work->activation, work->route);
-        IFN_SMALL_CUDA_TRY(cudaGetLastError());
-        ifn_small_exact_expert_linear<NVFP4, true><<<ifn_small_width, 32, 0, work->stream>>>(
-            nullptr, nullptr, work->activation, work->output, ifn_small_intermediate, 0.0f, table,
-            work->route, slot, true);
-        IFN_SMALL_CUDA_TRY(cudaGetLastError());
-        ifn_small_accumulate_selected<<<ifn_small_width / 128, 128, 0, work->stream>>>(
-            work->sum, work->output, work->route, slot);
-        IFN_SMALL_CUDA_TRY(cudaGetLastError());
-    }
-    return cudaSuccess;
+    // All eight experts read the same input. Scratch is slot-major, with a
+    // separate ordered reduction so projection scheduling cannot change the sum.
+    const dim3 rows(ifn_small_width, ifn_small_router_top);
+    const dim3 activations((ifn_small_intermediate + 127) / 128, ifn_small_router_top);
+    ifn_small_exact_expert_linear<NVFP4, true><<<rows, 32, 0, work->stream>>>(
+        nullptr, nullptr, work->input, work->up, ifn_small_width, 0.0f, table, work->route);
+    IFN_SMALL_CUDA_TRY(cudaGetLastError());
+    ifn_small_expert_activation<<<activations, 128, 0, work->stream>>>(
+        work->up, work->activation, work->route);
+    IFN_SMALL_CUDA_TRY(cudaGetLastError());
+    ifn_small_exact_expert_linear<NVFP4, true><<<rows, 32, 0, work->stream>>>(
+        nullptr, nullptr, work->activation, work->output, ifn_small_intermediate, 0.0f, table,
+        work->route, true);
+    IFN_SMALL_CUDA_TRY(cudaGetLastError());
+    ifn_small_accumulate_selected<<<ifn_small_width / 128, 128, 0, work->stream>>>(
+        work->sum, work->output, work->route);
+    return cudaGetLastError();
 }
 } // namespace
 
@@ -414,7 +422,7 @@ ifn_small_cuda_route_group(ifn_small_cuda_work *work, int layer, const uint8_t *
             work->input, work->output, 1, ifn_small_router_experts, ifn_small_width, work->stream);
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
         ifn_small_select_resident<<<1, 128, 0, work->stream>>>(
-            work->output, work->router_bias, table, work->route, work->sum);
+            work->output, work->router_bias, table, work->route);
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
         if (logits)
             IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(logits, work->output,

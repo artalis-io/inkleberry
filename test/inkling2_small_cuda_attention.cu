@@ -17,12 +17,19 @@ constexpr int ifn_small_rel = 16;
 constexpr int ifn_small_window = 1024;
 constexpr size_t ifn_small_matrix_bytes = size_t(ifn_small_q) * IFN_SMALL_WIDTH * 2;
 
+// Shared only by lanes bound to the same checkpoint and stage owner.
+// Creation, lazy uploads, forwards and retirement are serialized per stage.
+struct ifn_small_dense_bank {
+    unsigned users = 1;
+    bool failed = false;
+    __nv_bfloat16 *matrix[IFN_SMALL_LAYERS][14]{};
+};
+
 struct ifn_small_cuda_sequence {
     int gpu = 0, capacity = 0, first = 0, end = 0;
     size_t kv_offset[IFN_SMALL_LAYERS]{};
     int kv_capacity[IFN_SMALL_LAYERS]{};
-    bool resident_dense = false;
-    __nv_bfloat16 *dense[IFN_SMALL_LAYERS][14]{};
+    ifn_small_dense_bank *dense = nullptr;
     int next_attention[IFN_SMALL_LAYERS]{};
     int next_conv[IFN_SMALL_LAYERS][2]{};
     bool failed = false;
@@ -204,8 +211,8 @@ cudaError_t ifn_small_device_bf16(ifn_small_cuda_sequence *s, const uint8_t *wei
                                   const float *input, int cols, float *out, int layer, int slot) {
     const size_t bytes = size_t(rows) * cols * 2;
     __nv_bfloat16 *matrix = s->matrix;
-    if (s->resident_dense) {
-        auto &resident = s->dense[layer][slot];
+    if (s->dense) {
+        auto &resident = s->dense->matrix[layer][slot];
         if (!resident) {
             IFN_SMALL_CUDA_TRY(cudaMalloc(&resident, bytes));
             IFN_SMALL_CUDA_TRY(
@@ -238,13 +245,16 @@ ifn_small_cuda_sequence_destroy(ifn_small_cuda_sequence *s) {
                 result = status;
         }
     }
-    for (const auto &layer : s->dense)
-        for (auto *matrix : layer)
-            if (matrix) {
-                const cudaError_t status = cudaFree(matrix);
-                if (result == cudaSuccess)
-                    result = status;
-            }
+    if (s->dense && --s->dense->users == 0) {
+        for (const auto &layer : s->dense->matrix)
+            for (auto *matrix : layer)
+                if (matrix) {
+                    const cudaError_t status = cudaFree(matrix);
+                    if (result == cudaSuccess)
+                        result = status;
+                }
+        delete s->dense;
+    }
     if (s->stream) {
         const cudaError_t status = cudaStreamDestroy(s->stream);
         if (result == cudaSuccess)
@@ -269,7 +279,13 @@ ifn_small_cuda_sequence_create_range(int gpu, int capacity, int first, int end, 
     s->capacity = capacity;
     s->first = first;
     s->end = end;
-    s->resident_dense = resident != 0;
+    if (resident) {
+        s->dense = new (std::nothrow) ifn_small_dense_bank;
+        if (!s->dense) {
+            delete s;
+            return cudaErrorMemoryAllocation;
+        }
+    }
     const int count = end - first;
     size_t kv_elements = 0;
     for (int layer = first; layer < end; ++layer) {
@@ -302,11 +318,29 @@ ifn_small_cuda_sequence_create(int gpu, int capacity, ifn_small_cuda_sequence **
     return ifn_small_cuda_sequence_create_range(gpu, capacity, 0, IFN_SMALL_LAYERS, 0, out);
 }
 
+// Attach an empty, nonresident sequence before either lane starts.
+// Sharing a bank never shares K/V, convolution history, streams or scratch.
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_sequence_share_dense(ifn_small_cuda_sequence *child,
+                                    ifn_small_cuda_sequence *owner) {
+    if (!child || !owner || child->failed || owner->failed || child->dense || !owner->dense ||
+        child->gpu != owner->gpu || child->first != owner->first || child->end != owner->end ||
+        owner->dense->users != 1 || owner->dense->failed)
+        return cudaErrorInvalidValue;
+    for (int i = child->first; i < child->end; ++i)
+        if (child->next_attention[i] || owner->next_attention[i])
+            return cudaErrorInvalidValue;
+    child->dense = owner->dense;
+    ++child->dense->users;
+    return cudaSuccess;
+}
+
 extern "C" __attribute__((visibility("default"))) int
 ifn_small_cuda_attention_step(ifn_small_cuda_sequence *s, const uint8_t *const *w,
                               const float *const *inputs, int layer, int position, float *output) {
-    if (!s || s->failed || !w || !inputs || !output || layer < s->first || layer >= s->end ||
-        position < 0 || position >= s->capacity || s->next_attention[layer] != position)
+    if (!s || s->failed || (s->dense && s->dense->failed) || !w || !inputs || !output ||
+        layer < s->first || layer >= s->end || position < 0 || position >= s->capacity ||
+        s->next_attention[layer] != position)
         return cudaErrorInvalidValue;
     IFN_SMALL_CUDA_TRY(cudaSetDevice(s->gpu));
     const bool dynamic = w[12] != nullptr;
@@ -373,6 +407,8 @@ ifn_small_cuda_attention_step(ifn_small_cuda_sequence *s, const uint8_t *const *
     }();
     const cudaError_t completion = cudaStreamSynchronize(s->stream);
     s->failed = status != cudaSuccess || completion != cudaSuccess;
+    if (s->failed && s->dense)
+        s->dense->failed = true;
     if (!s->failed)
         ++s->next_attention[layer];
     return status == cudaSuccess ? completion : status;

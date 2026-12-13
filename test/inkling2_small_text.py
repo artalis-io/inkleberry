@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Run the standalone Small CPU qualification decoder against pinned shards.
+"""Run the standalone Small CPU or CUDA qualification decoder against pinned shards.
 
-Python only resolves checked checkpoint byte ranges and writes trace rows.
-All model execution, including the 48-layer loop and cached positions, is C.
+Python controls checkpoint views, tier budgets, scheduling and capture.
+The 48-layer loop and cached positions execute in native code.
 """
 
 import argparse
@@ -492,6 +492,8 @@ class Loader:
         self.expert_ram = expert_ram
         self.cuda_attention = []
         self.layer_files = ExitStack()
+        self.layer_maps = Maps(self.layer_files)
+        self.layer_views = {}
         self.routes = {}
         self.probe = None
         self.load_layer = LoadLayer(self.checked(self.layer))
@@ -528,9 +530,17 @@ class Loader:
         return invoke
 
     def layer(self, layer, out):
-        self.layer_files.close()
-        self.layer_maps = Maps(self.layer_files)
         self.layer_index = layer
+        # With direct mapped experts, release old expert pages after each
+        # layer as before. The explicit RAM tier reads experts via preadv,
+        # so only immutable layer metadata and dense weights need mappings.
+        if self.expert_ram is None:
+            self.layer_files.close()
+            self.layer_maps = Maps(self.layer_files)
+        elif layer in self.layer_views:
+            views = self.layer_views[layer]
+            C.memmove(out, views, C.sizeof(views))
+            return
         base = f"layers.{layer}."
         dynamic = layer % 6 == 5
         tap = "static_w" if dynamic else "weight"
@@ -562,6 +572,9 @@ class Loader:
         ])
         for i, field in enumerate(fields):
             out[i] = self.shards.read(self.layer_maps, *field)[0] if field else None
+
+        if self.expert_ram is not None:
+            self.layer_views[layer] = (C.c_void_p * len(fields))(*out[:len(fields)])
 
     def expert(self, layer, expert, out):
         if layer != self.layer_index:
@@ -662,13 +675,12 @@ def record_routes(cases, library, loader, profile, cut):
                     position += 1
 
 
-def generate(args, library, loader, profile, caches):
-    results = []
+@contextmanager
+def token_step(args, library, loader, lane):
+    library.ifn_small_text_greedy.argtypes = [C.POINTER(C.c_float)]
+    library.ifn_small_text_greedy.restype = C.c_int
     logits = (C.c_float * VOCAB)()
     final = (C.c_float * HIDDEN)()
-    eos = json.loads((args.model / "config.json").read_text()).get("eos_token_id", [])
-    if isinstance(eos, int):
-        eos = [eos]
     with ExitStack() as stack:
         text = Maps(stack)
         shards = loader.shards
@@ -677,7 +689,7 @@ def generate(args, library, loader, profile, caches):
         query, _ = shards.read(text, "attn_res.output_query", "F32", (HIDDEN,))
         final_norm, _ = shards.read(text, "norm.weight", "BF16", (HIDDEN,))
 
-        def step(lane, token, predict):
+        def step(token, predict):
             embed, _ = shards.read(text, "embed.weight", "BF16", (PADDED_VOCAB, HIDDEN), token)
             weights = TextWeights(embed, norm, query, final_norm, head)
             status = loader.step(library.ifn_small_text_step, lane, C.byref(weights), loader.load_layer,
@@ -687,33 +699,47 @@ def generate(args, library, loader, profile, caches):
                 if loader.error:
                     raise loader.error
                 raise RuntimeError(f"Native Small generation failed: {status}")
-            return max(range(VOCAB), key=logits.__getitem__) if predict else None
+            if not predict:
+                return None
+            token_id = library.ifn_small_text_greedy(logits)
+            if not 0 <= token_id < VOCAB:
+                raise RuntimeError("Invalid Small logits")
+            return token_id
 
-        for run in range(args.repeat):
-            prompt = (args.alternate_prompt_ids
-                      if run % 2 and args.alternate_prompt_ids else args.prompt_ids)
-            before = [cache.report() for cache in caches]
-            with loader.lane(library, len(prompt) + args.generate, profile, args.layer_cut) as lane:
+        yield step
+
+
+def generate(args, library, loader, profile, caches):
+    results = []
+    eos = json.loads((args.model / "config.json").read_text()).get("eos_token_id", [])
+    if isinstance(eos, int):
+        eos = [eos]
+    for run in range(args.repeat):
+        prompt = (args.alternate_prompt_ids
+                  if run % 2 and args.alternate_prompt_ids else args.prompt_ids)
+        before = [cache.report() for cache in caches]
+        with (loader.lane(library, len(prompt) + args.generate, profile, args.layer_cut) as lane,
+              token_step(args, library, loader, lane) as step):
+            start = time.monotonic()
+            for token in prompt[:-1]:
+                step(token, False)
+            tokens = [step(prompt[-1], True)]
+            prefill = time.monotonic() - start
+            latencies = []
+            for _ in range(1, args.generate):
+                if tokens[-1] in eos:
+                    break
                 start = time.monotonic()
-                for token in prompt[:-1]:
-                    step(lane, token, False)
-                tokens = [step(lane, prompt[-1], True)]
-                prefill = time.monotonic() - start
-                latencies = []
-                for _ in range(1, args.generate):
-                    if tokens[-1] in eos:
-                        break
-                    start = time.monotonic()
-                    tokens.append(step(lane, tokens[-1], True))
-                    latencies.append(time.monotonic() - start)
-                tiers = [
-                    dict(gpu=now["gpu"], **{key: now[key] - previous[key] for key in
-                          ("hits", "misses", "evictions", "expert_upload_bytes", "group_hits", "route_misses")})
-                    for now, previous in zip((cache.report() for cache in caches), before)
-                ]
-                results.append(dict(tokens=tokens, prefill_seconds=prefill, decode_seconds=latencies,
-                                    expert_tiers=tiers))
-                print(f"Generation {run + 1}: {len(tokens)} output tokens, {sum(latencies):.3f}s decode", flush=True)
+                tokens.append(step(tokens[-1], True))
+                latencies.append(time.monotonic() - start)
+            tiers = [
+                dict(gpu=now["gpu"], **{key: now[key] - previous[key] for key in
+                      ("hits", "misses", "evictions", "expert_upload_bytes", "group_hits", "route_misses")})
+                for now, previous in zip((cache.report() for cache in caches), before)
+            ]
+            results.append(dict(tokens=tokens, prefill_seconds=prefill, decode_seconds=latencies,
+                                expert_tiers=tiers))
+            print(f"Generation {run + 1}: {len(tokens)} output tokens, {sum(latencies):.3f}s decode", flush=True)
     (args.output / "generation.json").write_text(json.dumps(
         dict(PROVENANCE, prompt_ids=args.prompt_ids, alternate_prompt_ids=args.alternate_prompt_ids,
              layer_cut=args.layer_cut,
@@ -744,7 +770,7 @@ def run(args):
     profile = args.profile.encode("ascii")
     cases = trace_cases(args.trace_cases) if args.trace_cases else None
     args.output.mkdir()
-    ram = ExpertRAM(args.expert_ram_mib << 20) if args.expert_ram_mib is not None else None
+    ram = None if args.pipeline or args.expert_ram_mib is None else ExpertRAM(args.expert_ram_mib << 20)
     with ExitStack() as cleanup:
         if ram is not None:
             cleanup.callback(ram.files.close)
@@ -759,11 +785,17 @@ def run(args):
         reserve = args.reserve_vram_mib << 20
         caches = [DeviceExperts(p, budget << 20, reserve, cleanup, args.device_route)
                   for p, budget in zip(projections, budgets) if args.expert_vram_mib is not None]
+        if args.pipeline:
+            from inkling2_small_pipeline import benchmark
+            benchmark(args, library, profile, shards, projections, attention, caches, bind, token_step)
+            if checkpoint_identity(args.model) != identity:
+                raise RuntimeError("Checkpoint changed during the pipeline run")
+            return
         handoff = CudaHandoff(args.cuda_attention, *gpu_ids, cleanup) if args.second_gpu is not None else None
         capture(args, identity, shards, library, profile, cases, ram, projections, attention, caches, handoff)
 
 
-def capture(args, identity, shards, library, profile, cases, ram, cuda, attention, caches, handoff):
+def bind(args, shards, ram, cuda, attention, caches, handoff):
     loader = Loader(shards, args.output, ram)
     loader.cuda_attention = attention
 
@@ -804,6 +836,11 @@ def capture(args, identity, shards, library, profile, cases, ram, cuda, attentio
         ResidentGroup(loader.checked(resident_group)) if args.resident_group else ResidentGroup(),
         DeviceRoute(loader.checked(device_route)) if args.device_route else DeviceRoute(),
     ) if cuda or attention else None)
+    return loader
+
+
+def capture(args, identity, shards, library, profile, cases, ram, cuda, attention, caches, handoff):
+    loader = bind(args, shards, ram, cuda, attention, caches, handoff)
     producer = ("inkleberry-small-cuda-split-fixture" if handoff else
                 "inkleberry-small-cuda-attention-fixture" if attention else
                 "inkleberry-small-cuda-projections-fixture" if cuda else "inkleberry-small-cpu-fixture")
@@ -911,6 +948,7 @@ if __name__ == "__main__":
     parser.add_argument("--generate", type=int, default=0)
     parser.add_argument("--prompt-ids", type=int, nargs="+")
     parser.add_argument("--alternate-prompt-ids", type=int, nargs="+")
+    parser.add_argument("--pipeline", choices=("serial", "overlap"))
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--layer-cut", type=int, choices=range(6, 49, 6), default=48)
     args = parser.parse_args()
@@ -946,4 +984,9 @@ if __name__ == "__main__":
         if args.trace_cases or any(not prompt or len(prompt) + args.generate > context_limit
                                    or any(not 0 <= t < VOCAB for t in prompt) for prompt in prompts):
             parser.error(f"Generation requires valid prompt IDs and at most {context_limit} positions")
+    if args.pipeline and not (args.second_gpu is not None and args.alternate_prompt_ids
+                              and args.generate >= 2 and args.resident_dense and args.device_head
+                              and args.expert_ram_mib is not None):
+        parser.error("Pipeline requires two GPUs, two prompts, resident dense weights, a device "
+                     "head, an expert RAM budget and at least two generated tokens")
     run(args)
