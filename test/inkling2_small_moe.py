@@ -84,6 +84,73 @@ class NativeMoe:
         return output
 
 
+def attention_probe(library, checkpoint, layer, index, hidden, blocks, kwargs):
+    import torch
+
+    observed = {}
+
+    def record_inputs(_module, _positional, named):
+        q = named["hidden_states"]
+        observed["inputs"] = (q, named.get("key_hidden_states", q), named.get("value_hidden_states", q))
+
+    def record(name):
+        def hook(_module, _inputs, output):
+            tensor = output[0] if name == "output" else output
+            observed[name] = tensor.detach().clone()
+        return hook
+
+    attention = layer.self_attn
+    with ExitStack() as stack:
+        stack.callback(attention.register_forward_pre_hook(record_inputs, with_kwargs=True).remove)
+        stack.callback(attention.register_forward_hook(record("output")).remove)
+        stack.callback(attention.k_proj.register_forward_hook(record("keys")).remove)
+        stack.callback(attention.v_proj.register_forward_hook(record("values")).remove)
+        layer(hidden, blocks, **kwargs)
+    output, keys, values = native_attention(library, checkpoint, index, not attention.is_sliding,
+                                            observed["inputs"])
+    return dict(layer=index, kind="local" if attention.is_sliding else "global",
+                output=compare(output, observed["output"]),
+                keys=compare(keys, observed["keys"][0].transpose(0, 1).reshape(3, 1024)),
+                values=compare(values, observed["values"][0].transpose(0, 1).reshape(3, 1024)))
+
+
+def native_attention(library, checkpoint, index, dynamic, inputs):
+    import torch
+
+    prefix = f"model.llm.layers.{index}.attn."
+    suffix = "static_w" if dynamic else "weight"
+    fields = [
+        "wq_du.weight", "wk_dv.weight", "wv_dv.weight", "wr_du.weight",
+        "gate_attn.weight", "attn_sink_proj.weight", "wo_ud.weight", "q_l2_clip.scale",
+        "rel_l2_clip.scale", "rel_logits_proj.proj", f"k_sconv.{suffix}", f"v_sconv.{suffix}",
+    ]
+    tensors = [checkpoint.read(prefix + name) for name in fields]
+    if dynamic:
+        tensors.extend(checkpoint.read(prefix + name)
+                       for name in ("k_sconv.weight_proj", "v_sconv.weight_proj"))
+    tap_shape = (4, 1024) if dynamic else (1024, 1, 4)
+    shapes = [(6144, 4608), (1024, 4608), (1024, 4608), (768, 4608), (6144, 4608),
+              (48, 4608), (4608, 6144), (48, 128), (48, 16), (16, 1024), tap_shape, tap_shape]
+    if dynamic:
+        shapes.extend([(32, 4608), (32, 4608)])
+    if any(t.dtype != torch.bfloat16 or tuple(t.shape) != shape
+           for t, shape in zip(tensors, shapes, strict=True)):
+        raise RuntimeError("Unexpected Small attention weight dtype or shape")
+    pointer_count = 14
+    pointers = (C.c_void_p * pointer_count)(*[value.data_ptr() for value in tensors])
+    inputs = [value.contiguous() for value in inputs]
+    count = inputs[0].shape[1]
+    if any(value.dtype != torch.float32 or tuple(value.shape) != (1, count, 4608)
+           for value in inputs):
+        raise RuntimeError("Expected one FP32 Small attention sequence")
+    keys, values = (torch.empty((count, 1024), dtype=torch.float32) for _ in range(2))
+    output = torch.empty_like(inputs[0])
+    if library.ifn_small_probe_attention(pointers, *(value.data_ptr() for value in inputs),
+                                         count, keys.data_ptr(), values.data_ptr(), output.data_ptr()):
+        raise RuntimeError("Native Small attention failed")
+    return output, keys, values
+
+
 def probe(args):
     import torch
     import transformers
@@ -108,8 +175,12 @@ def probe(args):
         config.mlp_up_softcap) != (4608, 2304, 384, 8, 8.0, 4.0, 25.0):
         raise RuntimeError("Unexpected Small MoE geometry")
     library = C.CDLL(str(args.library.resolve()))
-    library.ifn_small_probe_route.argtypes = [C.c_void_p] * 6
-    library.ifn_small_probe_expert.argtypes = [C.POINTER(View), C.POINTER(View), C.c_void_p, C.c_void_p]
+    if args.attention or args.all_native:
+        library.ifn_small_probe_attention.argtypes = ([C.POINTER(C.c_void_p)] + [C.c_void_p] * 3 +
+                                                       [C.c_size_t] + [C.c_void_p] * 3)
+    if not args.attention:
+        library.ifn_small_probe_route.argtypes = [C.c_void_p] * 6
+        library.ifn_small_probe_expert.argtypes = [C.POINTER(View), C.POINTER(View), C.c_void_p, C.c_void_p]
     position_ids = torch.arange(3)[None, :]
     probes = [f"one_token_prompt.{phase}" for phase in ("prefill", "decode-1", "decode-2")]
 
@@ -123,9 +194,9 @@ def probe(args):
     with ExitStack() as stack, torch.inference_mode():
         model = stream_model(args.model, config, stack).eval()
         checkpoint = Checkpoint(args.model)
-        if args.all_layers:
+        if args.all_layers or args.all_native:
             return full_text(model, checkpoint, library, args, reference_routes)
-        for index in (0, 40):
+        for index in ((0, 5) if args.attention else (0, 40)):
             layer = model.model.layers[index]
             hidden = rows("embedding" if index == 0 else f"layer-{index - 1:02d}")
             boundaries = [rows("embedding" if i == 0 else f"layer-{i - 1:02d}")
@@ -140,6 +211,9 @@ def probe(args):
                           relative_distance=get_relative_distance(hidden, None,
                                                                   layer.attention_type == "sliding_attention"),
                           cache=None, position_ids=position_ids)
+            if args.attention:
+                results.append(attention_probe(library, checkpoint, layer, index, hidden, blocks, kwargs))
+                continue
             oracle = layer(hidden, blocks, **kwargs)
             captured = rows(f"layer-{index:02d}")
             origin_error = compare(oracle, captured)
@@ -165,6 +239,11 @@ def probe(args):
             error = compare(actual, oracle)
             results.append(dict(layer=index, precision="NVFP4" if native.nvfp4 else "MXFP8",
                                 reference_replay=origin_error, layer_output=error, routing=route_rows))
+    if args.attention:
+        passed = all(row[item]["max_abs"] <= 0.001 and row[item]["rms"] <= 0.0001
+                     for row in results for item in ("output", "keys", "values"))
+        print(json.dumps(dict(passed=passed, layers=results), indent=2))
+        return 0 if passed else 1
     passed = all(row["layer_output"]["rms"] <= 0.001 and row["layer_output"]["max_abs"] <= 0.02
                  and all(item["router"]["max_abs"] <= 0.001 and item["weights"]["max_abs"] <= 0.001
                          for item in row["routing"])
@@ -201,8 +280,19 @@ def full_text(model, checkpoint, library, args, reference_routes):
                 errors.append(dict(probe=key, layer=index, kind="hidden", **compare(actual, reference)))
         return observe
 
+    def attention_forward(index, dynamic):
+        def forward(hidden_states, key_hidden_states=None, value_hidden_states=None, **_kwargs):
+            key = hidden_states if key_hidden_states is None else key_hidden_states
+            value = hidden_states if value_hidden_states is None else value_hidden_states
+            result, _, _ = native_attention(library, checkpoint, index, dynamic,
+                                             (hidden_states, key, value))
+            return result, None
+        return forward
+
     for index, layer in enumerate(model.model.layers):
         layer.mlp.forward = NativeMoe(checkpoint, library, index, observation(index)).forward
+        if args.all_native:
+            layer.self_attn.forward = attention_forward(index, not layer.self_attn.is_sliding)
         layer.register_forward_hook(hidden_hook(index))
     ids = torch.tensor([case["prompt"] + case["continuation"]])
     output = model(input_ids=ids, use_cache=False)
@@ -214,7 +304,7 @@ def full_text(model, checkpoint, library, args, reference_routes):
     passed = not differences and all(item["max_abs"] <= 0.02 and item["rms"] <= 0.001
                                      for item in errors + logits)
     passed &= all(item["reference_top"] == item["actual_top"] for item in logits)
-    print(json.dumps(dict(passed=passed, expert_differences=differences, intermediate=errors,
+    print(json.dumps(dict(passed=passed, native_attention=args.all_native, expert_differences=differences, intermediate=errors,
                           logits=logits), indent=2))
     return 0 if passed else 1
 
@@ -223,5 +313,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for argument in ("model", "transformers", "capture", "library"):
         parser.add_argument(argument, type=Path)
-    parser.add_argument("--all-layers", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--all-layers", action="store_true")
+    modes.add_argument("--attention", action="store_true")
+    modes.add_argument("--all-native", action="store_true", help="Replace attention and MoE in the reference harness")
     sys.exit(probe(parser.parse_args()))

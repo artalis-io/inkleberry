@@ -10,6 +10,8 @@
 #define IFN_CPU_REL 16
 #define IFN_CPU_WINDOW 1024
 #define IFN_CPU_H IFN_INKLING_HIDDEN
+#define IFN_CPU_SMALL_HIDDEN 4608
+#define IFN_CPU_SMALL_HEADS 48
 
 typedef struct {
     const uint8_t *down, *forget, *gain;
@@ -66,5 +68,9 @@ typedef struct {
 ifn_status ifn_cpu_attention(ifn_cpu_bf16_dot_fn dot, const ifn_cpu_layer *, ifn_cpu_visit_state *,
                              size_t position, const float *const inputs[3], float *scores,
                              float *out);
+/* Small qualification uses the same eight KV heads and history layout. */
+ifn_status ifn_cpu_small_attention(ifn_cpu_bf16_dot_fn dot, const ifn_cpu_layer *,
+                                   ifn_cpu_visit_state *, size_t position,
+                                   const float *const inputs[3], float *scores, float *out);
 ifn_status ifn_cpu_moe(const ifn_cpu_profile *, const ifn_cpu_layer *, const float *, float *);
 #endif

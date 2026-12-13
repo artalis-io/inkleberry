@@ -303,3 +303,89 @@ directory. This qualifies the C MoE path with reference attention and a
 bounded checkpoint reader. Standalone Inkleberry Small decoding, native
 attention, and the RAM/SSD production residency policy still need
 implementation and qualification.
+
+### Native C attention qualification
+
+The CPU attention implementation now accepts the Mini and Small hidden/head
+geometries. Both use eight KV heads and the same cache and convolution layout.
+The Small path groups six query heads per KV head. It shares the existing
+dense projection, causal convolution, relative bias, sink softmax and output
+gating implementations. The scalar provider continues to select Mini.
+
+Use the same Linux command as for the native MoE probe, adding
+`test/inkling2_small_attention.c src/cpu/attention.c src/cpu/decoder_math.c
+src/cpu/forward.c` to the build. Run `test/inkling2_small_moe.py` with
+`--attention` for the two-layer probe or `--all-native` to replace both
+attention and MoE in the full reference harness.
+
+| Probe | Maximum output error | Maximum key error | Maximum value error |
+| --- | ---: | ---: | ---: |
+| Layer 0, local | 5.484e-6 | 1.287e-5 | 1.192e-5 |
+| Layer 5, global | 3.696e-6 | 2.384e-5 | 5.960e-6 |
+
+The real-checkpoint test processes three positions sequentially in C. It
+compares each newly written key and value row to the pinned reference
+projections and compares each attention output to full causal attention.
+The host fixture crosses the 1,024-position window boundary and checks
+Small's query-to-KV head mapping against a rolling oracle. A fresh Mini
+AVX2 four-row capture on core-1 retained its exact SHA-256
+`922b022e4f87193f34cb6c0185b71ba12c010f01bceb1ea8abe4c47829000d87`.
+
+The combined replay with C attention and C MoE in all 48 layers passed on
+core-1. All 144 expert sets and all three greedy token IDs matched. Final
+vocabulary logits had maximum absolute error `6.247e-5`. It finished in
+**3:14.42** at **6,157,800 KiB peak RSS**. The report is
+`native-attention-and-moe.json` in the reference artifact directory.
+Transformers still supplies the outer layer orchestration and LM head.
+This evidence covers a short teacher-forced sequence and a separate
+synthetic rollover. The standalone result is below.
+
+### Standalone C text qualification driver
+
+The standalone driver executes all Small text math in C, including token
+embedding, residual block mixing, RMS normalization, the layer loop,
+attention and convolution history, routed experts, and the LM head.
+It feeds each prompt in token order, then advances the same lane for
+the fixed continuation IDs. Its four-position capacity is scoped to the
+pinned qualification cases. Python uses the standard library only and
+supplies mapped shard byte ranges and trace output through narrow
+callbacks. No PyTorch or Transformers code is loaded by the candidate.
+
+The loader checks the pinned receipt, shard index, tensor dtype, shape
+and slice bounds. It keeps mappings for one decoder layer, with the
+embedding and readout mappings scoped to a token. The C lane retains
+the K/V and convolution history until the case finishes. The fixture
+exercises layer-scoped file mappings and does not implement a production
+VRAM or RAM expert-cache policy.
+
+Build the standalone probe on Linux and run it using the same checkpoint
+and verification receipt as the reference. The candidate capture uses
+the existing comparison schema.
+
+```sh
+cc -std=c11 -O2 -Wall -Wextra -Werror -fno-fast-math -ffp-contract=off \
+  -fPIC -ffunction-sections -fdata-sections -fvisibility=hidden -shared \
+  -Wl,--gc-sections -Wl,--no-undefined -Iinclude -Isrc -Isrc/core -Isrc/model \
+  test/inkling2_small_text.c test/inkling2_small_moe.c src/cpu/attention.c \
+  src/cpu/decoder_math.c src/cpu/forward.c src/cpu/weights.c \
+  src/cpu/weight_decode.c src/core/foundation.c -lm -o "$WORK/small-text.so"
+ionice -c3 nice -n 19 python3 test/inkling2_small_text.py \
+  "$MODEL" "$VERIFIED" "$WORK/small-text.so" "$NATIVE_CAPTURE"
+python3 tools/inkling2_small_reference.py compare "$CACHED_REFERENCE" "$NATIVE_CAPTURE" \
+  --rms 0.001 --max-abs 0.02 > "$COMPARISON"
+```
+
+On core-1, the standalone C driver passed all 882 tensor comparisons over
+the two prompt cases and their cached continuations. All 288 layer/probe
+expert selections and all six greedy token IDs matched the pinned FP32
+reference. The worst absolute differences were `8.631e-5` for vocabulary
+logits, `1.801e-3` for post-layer states, and `2.003e-5` for expert weights.
+The run took **7:21** and peaked at **2,284,088 KiB RSS**. The report is
+`cached-vs-native-text.json` in the reference artifact directory. The run
+recorded zero filesystem input blocks, so it provides no cold-storage
+throughput measurement.
+
+Small owns its post-attention and post-MLP convolution histories at
+Small's hidden width. The first run exposed an overwrite on the second
+token when these buffers were sized for Mini. Both continuation cases
+passed after allocating width-correct Small histories.

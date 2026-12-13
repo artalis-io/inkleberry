@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""Run the standalone Small CPU qualification decoder against pinned shards.
+
+Python only resolves checked checkpoint byte ranges and writes trace rows.
+All model execution, including the 48-layer loop and cached positions, is C.
+"""
+
+import argparse
+from contextlib import ExitStack
+import ctypes as C
+import json
+import math
+import mmap
+from pathlib import Path
+import struct
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from inkling2_small_reference import (
+    EXPERTS, HIDDEN, PIN, PROVENANCE, SCHEMA, TOP_K, VOCAB,
+    checkpoint_identity, host_memory, probe_steps,
+)
+from inkling2_small_moe import View
+
+BYTES = {"BF16": 2, "F32": 4, "U8": 1, "F8_E4M3": 1}
+ABORTED = 1
+
+
+class TextWeights(C.Structure):
+    _fields_ = [(name, C.c_void_p) for name in
+                ("embed_row", "embed_norm", "final_query", "final_norm", "unembed")]
+
+
+LoadLayer = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_size_t, C.POINTER(C.c_void_p))
+LoadExpert = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_size_t, C.c_size_t, C.POINTER(View))
+Observe = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p, C.c_void_p,
+                     C.POINTER(C.c_size_t), C.c_void_p, C.c_size_t)
+
+
+class Shards:
+    def __init__(self, directory):
+        index = json.loads((directory / "model.safetensors.index.json").read_text())["weight_map"]
+        self.tensors = {}
+        for name in PIN["shard_sizes"]:
+            path = directory / name
+            with path.open("rb") as source:
+                header_size = struct.unpack("<Q", source.read(8))[0]
+                if header_size > 16_000_000:
+                    raise RuntimeError(f"Oversized shard header: {name}")
+                header = json.loads(source.read(header_size))
+            base = 8 + header_size
+            size = path.stat().st_size
+            for key, row in header.items():
+                if key == "__metadata__":
+                    continue
+                start, end = row["data_offsets"]
+                if not 0 <= start <= end <= size - base or key in self.tensors or index.get(key) != name:
+                    raise RuntimeError(f"Invalid shard extent for {key}")
+                self.tensors[key] = (path, base + start, end - start, row["dtype"], tuple(row["shape"]))
+        if set(index) != self.tensors.keys():
+            raise RuntimeError("Checkpoint index and shard headers differ")
+
+    def read(self, cache, key, dtype, shape, index=None):
+        path, offset, length, found_type, found_shape = self.tensors["model.llm." + key]
+        if (found_type, found_shape, length) != (dtype, shape, math.prod(shape) * BYTES[dtype]):
+            raise RuntimeError(f"Unexpected tensor layout: {key}")
+        if index is not None:
+            if not 0 <= index < shape[0]:
+                raise RuntimeError(f"Tensor slice out of range: {key}")
+            length //= shape[0]
+            offset += index * length
+        return cache.address(path, offset), length
+
+
+class Maps:
+    def __init__(self, stack):
+        self.stack = stack
+        self.maps = {}
+
+    def address(self, path, offset):
+        if path not in self.maps:
+            with path.open("rb") as source:
+                mapped = self.stack.enter_context(mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_COPY))
+            self.maps[path] = mapped
+        return C.addressof(C.c_ubyte.from_buffer(self.maps[path], offset))
+
+
+class Loader:
+    def __init__(self, shards, output):
+        self.shards = shards
+        self.output = output
+        self.error = None
+        self.layer_files = ExitStack()
+        self.routes = {}
+        self.probe = None
+        self.load_layer = LoadLayer(self.checked(self.layer))
+        self.load_expert = LoadExpert(self.checked(self.expert))
+        self.observe = Observe(self.checked(self.capture_layer))
+
+    def checked(self, function):
+        def invoke(_ctx, *args):
+            try:
+                function(*args)
+                return 0
+            except Exception as error:
+                self.error = error
+                return ABORTED
+        return invoke
+
+    def layer(self, layer, out):
+        self.layer_files.close()
+        self.layer_maps = Maps(self.layer_files)
+        self.layer_index = layer
+        base = f"layers.{layer}."
+        dynamic = layer % 6 == 5
+        tap = "static_w" if dynamic else "weight"
+        tap_shape = (4, 1024) if dynamic else (1024, 1, 4)
+        attention = [
+            ("wq_du.weight", (6144, HIDDEN)), ("wk_dv.weight", (1024, HIDDEN)),
+            ("wv_dv.weight", (1024, HIDDEN)), ("wr_du.weight", (768, HIDDEN)),
+            ("gate_attn.weight", (6144, HIDDEN)), ("attn_sink_proj.weight", (48, HIDDEN)),
+            ("wo_ud.weight", (HIDDEN, 6144)), ("q_l2_clip.scale", (48, 128)),
+            ("rel_l2_clip.scale", (48, 16)), ("rel_logits_proj.proj", (16, 1024)),
+            (f"k_sconv.{tap}", tap_shape), (f"v_sconv.{tap}", tap_shape),
+            ("k_sconv.weight_proj", (32, HIDDEN)) if dynamic else None,
+            ("v_sconv.weight_proj", (32, HIDDEN)) if dynamic else None,
+        ]
+        fields = [(base + "attn." + item[0], "BF16", item[1]) if item else None for item in attention]
+        fields.append((f"attn_res.attn_queries.{layer - 1}", "F32",
+                       (3, HIDDEN) if dynamic else (HIDDEN,)) if layer else None)
+        norms = ("q_input_norm", "k_input_norm", "v_input_norm") if dynamic else ("attn_norm",)
+        fields.extend((base + norm + ".weight", "BF16", (HIDDEN,)) for norm in norms)
+        if not dynamic:
+            fields.extend((None, None))
+        fields.extend([
+            (base + "attn_sconv.weight", "BF16", (HIDDEN, 1, 4)),
+            (f"attn_res.mlp_queries.{layer}", "F32", (HIDDEN,)),
+            (base + "mlp_norm.weight", "BF16", (HIDDEN,)),
+            (base + "mlp_sconv.weight", "BF16", (HIDDEN, 1, 4)),
+            (base + "mlp.gate.weight", "BF16", (EXPERTS, HIDDEN)),
+            (base + "mlp.gate.bias", "F32", (EXPERTS,)),
+        ])
+        for i, field in enumerate(fields):
+            out[i] = self.shards.read(self.layer_maps, *field)[0] if field else None
+
+    def expert(self, layer, expert, out):
+        if layer != self.layer_index:
+            raise RuntimeError("Expert requested outside the current layer")
+        nvfp4 = layer < 40
+        factor, block = (2, 16) if nvfp4 else (1, 32)
+        for bank, columns, slot in (("w13", HIDDEN, 0), ("w2", 2304, 1)):
+            stem = f"layers.{layer}.mlp.experts.{bank}_weight"
+            weight, weight_bytes = self.shards.read(
+                self.layer_maps, stem, "U8" if nvfp4 else "F8_E4M3",
+                (EXPERTS, HIDDEN, columns // factor), expert)
+            scale, scale_bytes = self.shards.read(
+                self.layer_maps, stem + "_scale", "F8_E4M3" if nvfp4 else "U8",
+                (EXPERTS, HIDDEN, columns // block), expert)
+            amax = amax_bytes = 0
+            denominator = 0.0
+            if nvfp4:
+                amax, amax_bytes = self.shards.read(
+                    self.layer_maps, stem + "_amax", "F32", (EXPERTS,), expert)
+                pointer, _ = self.shards.read(
+                    self.layer_maps, stem + "_outer_scale_denominator", "F32", (1,))
+                denominator = struct.unpack("<f", C.string_at(pointer, 4))[0]
+            out[slot] = View(weight, scale, amax, weight_bytes, scale_bytes, amax_bytes,
+                             1, HIDDEN, columns, denominator, nvfp4)
+
+    def save(self, name, address, count):
+        with (self.output / f"{self.probe}.{name}.f32").open("xb") as target:
+            target.write(C.string_at(address, 4 * count))
+
+    def capture_layer(self, hidden, router, ids, weights, layer):
+        label = f"{layer:02d}"
+        self.routes[self.probe][label] = list(ids[:TOP_K])
+        for name, address, count in (("layer", hidden, HIDDEN), ("router", router, EXPERTS),
+                                     ("weights", weights, TOP_K)):
+            self.save(f"{name}-{label}", address, count)
+
+
+def run(args):
+    if sys.byteorder != "little":
+        raise RuntimeError("The Small CPU fixture requires little endian")
+    if host_memory() < 24 * 2**30:
+        raise RuntimeError("The Small CPU fixture requires 24 GiB available RAM")
+    identity = checkpoint_identity(args.model)
+    if json.loads(args.verified.read_text()) != dict(sha256=PIN["sha256"], files=identity):
+        raise RuntimeError("Expected the pinned, unchanged checkpoint verification receipt")
+    shards = Shards(args.model)
+    library = C.CDLL(str(args.library.resolve()))
+    library.ifn_small_text_create.restype = C.c_void_p
+    library.ifn_small_text_destroy.argtypes = [C.c_void_p]
+    library.ifn_small_text_step.argtypes = [C.c_void_p, C.POINTER(TextWeights), LoadLayer,
+                                            LoadExpert, Observe, C.c_void_p] + [C.c_void_p] * 3
+
+    args.output.mkdir()
+    loader = Loader(shards, args.output)
+    try:
+        for case in PIN["cases"]:
+            lane = library.ifn_small_text_create()
+            if not lane:
+                raise RuntimeError("Could not allocate the native Small lane")
+            try:
+                for phase, tokens in probe_steps(case):
+                    probe = f'{case["name"]}.{phase}'
+                    for i, token in enumerate(tokens):
+                        capture = i == len(tokens) - 1
+                        loader.probe = probe if capture else None
+                        if capture:
+                            loader.routes[probe] = {}
+                        with ExitStack() as stack:
+                            text = Maps(stack)
+                            embed, _ = shards.read(text, "embed.weight", "BF16", (201024, HIDDEN), token)
+                            norm, _ = shards.read(text, "embed_norm.weight", "BF16", (HIDDEN,))
+                            head = final_query = final_norm = 0
+                            if capture:
+                                head, _ = shards.read(text, "unembed.weight", "BF16", (201024, HIDDEN))
+                                final_query, _ = shards.read(text, "attn_res.output_query", "F32", (HIDDEN,))
+                                final_norm, _ = shards.read(text, "norm.weight", "BF16", (HIDDEN,))
+                            weights = TextWeights(embed, norm, final_query, final_norm, head)
+                            embedding, final, logits = (C.c_float * HIDDEN)(), (C.c_float * HIDDEN)(), (C.c_float * VOCAB)()
+                            observer = loader.observe if capture else Observe()
+                            status = library.ifn_small_text_step(
+                                lane, C.byref(weights), loader.load_layer, loader.load_expert, observer, None,
+                                embedding if capture else None, final if capture else None, logits if capture else None)
+                        if status:
+                            if loader.error:
+                                raise loader.error
+                            raise RuntimeError(f"Native Small step failed: {probe}, status {status}")
+                        if capture:
+                            for name, values in (("embedding", embedding), ("final", final), ("logits", logits)):
+                                loader.save(name, C.addressof(values), len(values))
+                            print(f"{probe}: top token {max(range(VOCAB), key=logits.__getitem__)}", flush=True)
+            finally:
+                library.ifn_small_text_destroy(lane)
+    finally:
+        loader.layer_files.close()
+    if checkpoint_identity(args.model) != identity:
+        raise RuntimeError("Checkpoint changed during the native run")
+    with (args.output / "manifest.json").open("x") as target:
+        json.dump(dict(PROVENANCE, schema_version=SCHEMA, experts=loader.routes,
+                       producer="inkleberry-small-cpu-fixture", mode="cached", dtype="float32"),
+                  target, indent=2)
+        target.write("\n")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("model", "verified", "library", "output"):
+        parser.add_argument(name, type=Path)
+    run(parser.parse_args())
