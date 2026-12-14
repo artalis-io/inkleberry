@@ -5481,3 +5481,84 @@ Alternate which path runs first, discard three warm-up pairs and
 retain 12 pairs per cell. Bootstrap each cell's paired ratios with
 10,000 resampled medians (Python Random seed 87 in table order,
 2.5th and 97.5th percentiles). At matched shapes use a multiplier of 1.
+
+### Small tensor-core gate/up experiment
+
+The [resident control](#matched-resident-experts) attributed about 65% of
+expert time to gate/up. Eliminating that stage entirely would cap the
+expert-only speedup near 2.9×. The earlier real decode trace spent about
+7 ms of a 33 ms step in experts. A 20% expert time reduction would
+therefore save roughly 1.4 ms per token if everything else stayed fixed.
+
+Test-only switch `-DIFN_SMALL_MMA_UP` in the Small projection translation
+unit. Omit the separate `cuda/kernels_gemv.cu` compile argument in that
+build only. The experiment includes that translation unit to reuse its
+private weight loaders, decoders and MMA fragments without changing Mini
+or exporting new symbols. Extract shared fragment helpers into a private
+header before production integration. Keep the FP32 build as the default.
+
+Nine warps each cover four 128-column slices. Each block projects 16
+channels for one, two or four rows from one expert. Each row has an
+independent FP32 accumulator and the same warp reduction order across
+tile sizes. NVFP4 uses FP16 operands and applies the outer scale after
+the reduction. MXFP8 uses BF16 operands. Activation, down projection
+and ordered reduction stay FP32. Direct, refill, hit and prompt paths
+use the same gate/up arithmetic. No model parameters changed.
+
+Evidence `bench.dUOHCc`, core-1 GPU 0, same protocol as the matched
+control. Expert-stage µs, medians of 12 warm samples per arm with candidate range.
+The last column normalizes the candidate against the Mini control in
+the same process. All analytical checks passed.
+
+| Format | Rows / sharing | FP32 before | MMA [min, max] | FP32 after | Relative to Mini |
+|---|---:|---:|---:|---:|---:|
+| NVFP4 | 1 / 1 | 139.5 | 112.1 [111.8, 112.3] | 140.4 | 83.0% |
+| NVFP4 | 8 / 1 | 1359.7 | 955.2 [926.3, 964.3] | 1393.9 | 70.1% |
+| NVFP4 | 8 / 2 | 855.3 | 587.7 [573.7, 594.1] | 876.9 | 62.4% |
+| NVFP4 | 8 / 4 | 615.4 | 474.3 [466.4, 476.6] | 625.3 | 44.4% |
+| NVFP4 | 8 / 8 | 584.5 | 455.9 [448.7, 458.0] | 589.7 | 30.4% |
+| MXFP8 | 1 / 1 | 286.5 | 234.0 [232.5, 237.7] | 293.1 | 75.9% |
+| MXFP8 | 8 / 1 | 2204.3 | 1795.5 [1785.3, 1799.4] | 2262.5 | 73.0% |
+| MXFP8 | 8 / 2 | 1285.3 | 967.7 [963.1, 973.7] | 1315.7 | 72.1% |
+| MXFP8 | 8 / 4 | 824.0 | 597.3 [573.2, 606.3] | 845.8 | 64.2% |
+| MXFP8 | 8 / 8 | 755.5 | 564.6 [547.4, 571.7] | 771.0 | 40.5% |
+
+Teacher forcing with the pinned Small checkpoint, two stages cut at
+layer 24, 64 GiB expert VRAM per GPU, 80 GiB expert RAM, device routing
+and `--refill-group` exercised 327 refilled and nine resident groups.
+Evidence `mmaup.3HjFF4` and `mmaup.4bJJAA`. Both captures agreed on
+all six top tokens and 288 ordered selections with the FP32 control.
+Compared with the pinned Transformers full-prefix reference, the largest
+absolute logit error increased from 0.000075 to 0.01873. Peak relative
+L2 error increased from 0.0000022 to 0.000616. Differences appear in
+layer zero. Treat this as a distinct experimental numerical profile.
+
+The split-window test passed at layers 0 and 40 with overlap and
+four-row reuse. Evidence `mmaup.bSPLJ4` compared serial refill against
+16-row grouped prefill with prompt and decode overlap, one cold and
+one warm pass each. All four 16-token generations had identical logit
+digests within MMA. The grouped runs exercised single, pair and quad
+tiles. This is a short intra-profile check. Longer prompts, independent
+requests, speculative verification and task accuracy remain open.
+
+Full-model bracket `mmaup.ZG6KCo`. Same placement and budgets with
+`--generate 16 --repeat 8 --logit-digest --prompt-moe --prefill-width 16
+--prompt-reuse 4 --prompt-overlap --decode-overlap` in place of
+`--refill-group`. Both builds used `IFN_SMALL_WIDE_PROMPT`. Input IDs
+were `145056 198288 146476 12 4487 12 88051 25 166704 12 17 13 15 26
+159476 196976`. All 24 runs produced the same 16 tokens. Logit digests
+were repeatable within each profile and differed between profiles.
+Drop the first request per process. All 21 warm runs had zero expert
+misses. Rates are medians [min, max] across seven requests.
+
+| Metric | FP32 before | MMA | FP32 after |
+|---|---:|---:|---:|
+| Prefill tok/s through first prediction | 23.96 [23.93, 23.97] | 24.63 [24.55, 24.64] | 23.93 [23.90, 23.94] |
+| Decode tok/s, 15 subsequent steps | 31.85 [31.81, 31.86] | 32.81 [32.67, 32.84] | 31.85 [31.82, 31.89] |
+| Pooled p95 token interval ms | 31.62 | 30.71 | 31.61 |
+
+Paired prefill ratios were 1.028 [1.027, 1.028] and 1.029 [1.029,
+1.030]. Both decode ratios rounded to 1.030 [1.029, 1.030] with
+10,000 paired median bootstrap samples (seed 89). These intervals
+describe warm repeatability on one prompt. Compare only within this
+bracket as dense retention and other settings vary across experiments.

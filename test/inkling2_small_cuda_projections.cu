@@ -174,9 +174,29 @@ __global__ void ifn_small_expert_activation(const float *up, float *activation,
             return ifn_error;                                                                      \
     } while (0)
 
+#ifdef IFN_SMALL_MMA_UP
+} // namespace
+#include "inkling2_small_mma_up.cuh"
+namespace {
+#endif
+
 cudaError_t ifn_small_matrix(ifn_small_cuda_work *work, const uint8_t *weights,
                              const uint8_t *scales, float outer, bool nvfp4, int cols,
                              const float *input, float *output) {
+#ifdef IFN_SMALL_MMA_UP
+    // A cold slot must use the same arithmetic as a resident hit.
+    if (cols == ifn_small_width) {
+        const ifn_small_resident_weights direct{weights, scales, nullptr, nullptr, outer, 0.f, nvfp4};
+        const dim3 grid(ifn_small_width / 16);
+        if (nvfp4)
+            ifn_small_mma_up<true, 1, true><<<grid, ifn_small_up_warps * 32, 0, work->stream>>>(
+                input, output, nullptr, nullptr, nullptr, direct);
+        else
+            ifn_small_mma_up<false, 1, true><<<grid, ifn_small_up_warps * 32, 0, work->stream>>>(
+                input, output, nullptr, nullptr, nullptr, direct);
+        return cudaGetLastError();
+    }
+#endif
     if (nvfp4)
         ifn_small_exact_expert_linear<true>
             <<<ifn_small_width, 32, 0, work->stream>>>(weights, scales, input, output, cols, outer);
@@ -427,8 +447,14 @@ cudaError_t ifn_small_launch_selected(ifn_small_cuda_work *work,
     const dim3 rows(ifn_small_width / ifn_small_expert_warps, ifn_small_router_top);
     const dim3 threads(32, ifn_small_expert_warps);
     const dim3 activations((ifn_small_intermediate + 127) / 128, ifn_small_router_top);
+#ifdef IFN_SMALL_MMA_UP
+    ifn_small_mma_up<NVFP4, 1><<<dim3(ifn_small_width / 16, ifn_small_router_top),
+                                 ifn_small_up_warps * 32, 0, work->stream>>>(
+        work->input, work->up, table, work->route, nullptr);
+#else
     ifn_small_exact_expert_linear<NVFP4, true><<<rows, threads, 0, work->stream>>>(
         nullptr, nullptr, work->input, work->up, ifn_small_width, 0.0f, table, work->route);
+#endif
     IFN_SMALL_CUDA_TRY(cudaGetLastError());
     ifn_small_expert_activation<<<activations, 128, 0, work->stream>>>(
         work->up, work->activation, work->route);
@@ -616,6 +642,14 @@ cudaError_t ifn_small_prompt_linear(ifn_small_prompt_work *p, const ifn_small_re
                                     const int *order, int tiles, bool down, cudaStream_t stream) {
     if (!tiles)
         return cudaSuccess;
+#ifdef IFN_SMALL_MMA_UP
+    if (!down) {
+        ifn_small_mma_up<NVFP4, Rows><<<dim3(ifn_small_width / 16, tiles),
+                                       ifn_small_up_warps * 32, 0, stream>>>(
+            p->input, p->up, table, p->routes, order);
+        return cudaGetLastError();
+    }
+#endif
     ifn_small_exact_expert_linear<NVFP4, true, true, Rows>
         <<<dim3(ifn_small_width / ifn_small_expert_warps, tiles),
            dim3(32, ifn_small_expert_warps), 0, stream>>>(

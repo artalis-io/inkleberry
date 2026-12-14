@@ -55,11 +55,13 @@ confirmed a gap even at identical shapes. With native shapes, Small
 reaches 62–67% on one row and 24–30% on eight fully shared rows.
 Gate/up accounts for about two thirds of Small’s expert time.
 
-Next, prototype one shape-safe tensor-core gate/up projection in the
-Small test driver. Keep Mini unchanged and retain the FP32 control.
-Compare both formats on identical inputs, then qualify real layer
-outputs, routes and logits before integrating a new arithmetic profile.
-Measure BF16 dense work and host gaps independently. Repeat the wide
+The [gate/up MMA prototype](inkling2-small.md#small-tensor-core-gateup-experiment)
+raises one-row efficiency to 76–83% and fully shared eight-row
+efficiency to 30–41%. Warm 16/16 decode improves 3% end to end.
+Keep the candidate opt-in. The first six greedy predictions and
+routes match but the logits differ. Next isolate BF16 dense work
+and host gaps, then compare the remaining expert down projection
+and wider reuse against the same controls. Repeat the wide
 prefill test on unequal paired requests before changing any defaults.
 
 ## Work in order
