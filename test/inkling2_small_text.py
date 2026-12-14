@@ -261,6 +261,9 @@ class DeviceExperts:
         if reuse_slots:
             projections.lib.ifn_small_cuda_cache_overwrite.argtypes = [
                 C.c_int, C.c_void_p, C.c_size_t, C.POINTER(C.c_void_p), C.POINTER(C.c_size_t), C.c_size_t]
+        # Host intervals. Early resident projection may overlap cache staging.
+        self.prompt_route_ns = self.prompt_stage_ns = self.prompt_project_ns = 0
+        self.prompt_copy_ns = self.prompt_windows = 0
         self.prompt_reuse = prompt_reuse
         if prompt_reuse != 1:
             if not device_route or prompt_reuse not in (2, 4):
@@ -349,7 +352,7 @@ class DeviceExperts:
         if ram is not None and key in ram.entries:
             ram.entries.move_to_end(key)
 
-    def access(self, loader, layer, expert):
+    def access(self, loader, layer, expert, *, prompt=False):
         key = (layer, expert)
         if key in self.entries:
             self.hits += 1
@@ -384,6 +387,8 @@ class DeviceExperts:
                 self.pinned_uploads += size
             gpu = self.projections
             pointer = C.c_void_p(recycled)
+            if prompt:
+                copy_start = time.monotonic_ns()
             if pending:
                 pointer.value = self.lookahead.consume(key, addresses[0], size)
                 self.reused += 1
@@ -401,6 +406,8 @@ class DeviceExperts:
             else:
                 gpu.check(gpu.lib.ifn_small_cuda_cache_upload(
                     gpu.gpu, chunks, lengths, 4, C.byref(pointer)))
+            if prompt:
+                self.prompt_copy_ns += time.monotonic_ns() - copy_start
             offsets = (0, sizes[0], sizes[0] + sizes[1], sizes[0] + sizes[1] + sizes[2])
             self.entries[key] = (pointer.value, size, offsets, self.projections.factors(views),
                                  views[0].nvfp4)
@@ -465,6 +472,7 @@ class DeviceExperts:
 
     def prompt(self, loader, layer, weights, bias, rows, count):
         gpu = self.projections
+        start = time.monotonic_ns()
         routes = (Route * count)()
         select = (gpu.lib.ifn_small_cuda_prompt_overlap if self.prompt_overlap
                   else gpu.lib.ifn_small_cuda_prompt_routes)
@@ -472,7 +480,12 @@ class DeviceExperts:
                            C.POINTER(Route), C.c_int]
         try:
             gpu.check(select(gpu.work, layer, gpu.router_address(layer, weights), bias, rows, routes, count))
-            self.project_prompt(loader, layer, rows, routes)
+            selected = time.monotonic_ns()
+            staged = self.project_prompt(loader, layer, rows, routes)
+            self.prompt_project_ns += time.monotonic_ns() - staged
+            self.prompt_stage_ns += staged - selected
+            self.prompt_route_ns += selected - start
+            self.prompt_windows += 1
         except BaseException:
             if self.prompt_overlap:
                 gpu.check(gpu.lib.ifn_small_cuda_prompt_abort(gpu.work))
@@ -488,7 +501,7 @@ class DeviceExperts:
             if list(route.ids) != sorted(set(route.ids)) or not 0 <= route.ids[0] <= route.ids[-1] < EXPERTS:
                 raise RuntimeError("Invalid Small prompt route")
             for expert in route.ids:
-                if self.access(loader, layer, expert) is not None:
+                if self.access(loader, layer, expert, prompt=True) is not None:
                     raise RuntimeError("Small prompt expert exceeds device budget")
                 picks.append(expert)
         if any((layer, expert) not in self.entries for expert in picks):
@@ -503,7 +516,9 @@ class DeviceExperts:
             order = (C.c_int * len(picks))(*sorted(range(len(picks)), key=picks.__getitem__))
         project = gpu.lib.ifn_small_cuda_prompt_project
         project.argtypes = [C.c_void_p, C.c_int, C.POINTER(C.c_int), C.c_void_p, C.c_int]
+        staged = time.monotonic_ns()
         gpu.check(project(gpu.work, layer, order, rows, count))
+        return staged
 
     def select(self, loader, layer, weights, bias, source, logits, ids, coefficients, output, grouped):
         route = Route()
@@ -563,7 +578,10 @@ class DeviceExperts:
             counters = (C.c_ulonglong * 3)()
             gpu.check(gpu.lib.ifn_small_cuda_prompt_counts(gpu.work, counters))
             tiles = dict(zip(("single", "pair", "quad"), counters))
-        return dict(prompt_tiles=tiles, split_windows=self.split_windows, early_picks=self.early_picks, busy_refills=busy,
+        return dict(prompt_windows=self.prompt_windows, prompt_route_ns=self.prompt_route_ns,
+                    prompt_stage_ns=self.prompt_stage_ns, prompt_copy_ns=self.prompt_copy_ns,
+                    prompt_project_ns=self.prompt_project_ns,
+                    prompt_tiles=tiles, split_windows=self.split_windows, early_picks=self.early_picks, busy_refills=busy,
                     gpu=self.projections.gpu, budget_bytes=self.budget, peak_bytes=self.peak,
                     protected_budget_bytes=self.segments.limit if self.segments else 0,
                     slot_window=self.slot_window, prefer_pinned=self.victims is not None,
@@ -1197,7 +1215,8 @@ def expert_traffic(start, end):
     """Difference cumulative stage counters at two quiescent boundaries."""
     fields = ("hits", "misses", "evictions", "expert_upload_bytes", "group_hits",
               "route_misses", "refilled_groups", "reused_slots", "pinned_upload_bytes",
-              "lookahead_bytes", "pinned_victims")
+              "lookahead_bytes", "pinned_victims", "prompt_windows", "prompt_route_ns",
+              "prompt_stage_ns", "prompt_copy_ns", "prompt_project_ns")
     result = []
     for before, after in zip(start, end, strict=True):
         delta = {key: after[key] - before[key] for key in fields}

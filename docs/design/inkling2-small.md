@@ -3967,3 +3967,70 @@ on longer real prompts, separating exposed refill time, host dispatch
 and GPU work. A larger expert sweep could amortize misses across more
 rows without changing attention tiles. Measure its effect on first
 token latency and verify exact predictions before extending the window.
+
+### Longer prompts and the LRU working set
+
+On the same dual RTX configuration, widen only the expert sweep from
+64 to 128 and back. Use the same binaries as the prompt reuse experiment
+and `--prompt-moe --prompt-overlap --prompt-reuse 4 --generate 16
+--logit-digest --repeat 8`. Rotate two raw prompts from revision
+`75f4cc0` using the pinned checkpoint tokenizer without special tokens.
+Take the leading tokens of each file, reserving room for the separately
+encoded suffix including two leading newlines and a trailing newline.
+
+| Source in test/ | Total tokens | Suffix text |
+|---|---:|---|
+| inkling2_small_text.c | 257 | Explain how these data types organize model state and write an example in C. |
+| inkling2_small_pipeline.py | 385 | Summarize how these pipeline functions work and list the important checks in order. |
+
+Each fresh process discards one rotation for timing and keeps three.
+All 24 requests, including warm-up, matched the initial 64-row control
+for their prompt across all 384 predictions and corresponding logit
+digests. This is cross-width consistency on two inputs. The prior MTP
+fixture has a separate 128-position limit and was excluded.
+
+| Warm median [min, max] | 64 before | 128 | 64 after |
+|---|---:|---:|---:|
+| Prefill tok/s | 21.89 [19.08, 22.04] | 17.45 [17.14, 17.81] | 21.81 [21.77, 21.85] |
+| First token s, 257 tokens | 11.75 | 14.96 | 11.77 |
+| First token s, 385 tokens | 17.58 | 21.71 | 17.68 |
+| Decode tok/s | 15.39 [13.68, 17.12] | 14.02 [11.28, 16.78] | 15.42 [13.73, 17.11] |
+| End-to-end output tok/s | 0.99 [0.86, 1.28] | 0.85 [0.69, 1.01] | 1.06 [0.85, 1.27] |
+
+Paired prefill ratios were 0.797 [0.794, 0.853] and 0.800
+[0.799, 0.802] using the same stratified bootstrap as above. These
+intervals capture repetition noise on this panel only.
+
+| Totals over 1,926 warm input tokens | 64 before | 128 | 64 after |
+|---|---:|---:|---:|
+| Expert misses | 57,207 | 84,378 | 57,207 |
+| Prompt uploads GiB | 1,079.33 | 1,601.65 | 1,079.33 |
+| Decode uploads GiB | 40.94 | 60.03 | 40.94 |
+| Route and early submission s | 0.66 | 0.66 | 0.67 |
+| Upload and overwrite calls s | 44.48 | 62.93 | 44.70 |
+| Remaining staging s | 9.92 | 10.27 | 10.15 |
+| Projection completion s | 2.71 | 5.91 | 2.71 |
+| Outside grouped expert callback s | 31.89 | 30.21 | 30.12 |
+| Total prefill through first prediction s | 89.65 | 109.99 | 88.34 |
+
+The probe records host monotonic intervals per stage. Subtract
+`prompt_copy_ns` from `prompt_stage_ns` before adding the rows.
+Upload calls include allocation for fresh slots and any waits inside
+the calls. Early GPU work can overlap staging. Completion includes
+ordered reduction and output transfer. The residual includes attention,
+dense operations, the scalar final token and other host work. These
+numbers do not establish device busy time or PCIe saturation.
+
+Keep 64 rows for this budget. Sweeping twice as many rows changes
+the order in which the global LRU visits layers. Both GPUs suffered
+more misses on both inputs despite fewer sweeps. The 48% increase in
+prompt bytes coincided with 18 additional seconds inside copy calls
+and more subsequent decode transfers. All three processes loaded
+13,890 experts into RAM without evictions. Peak sampled GPU memory
+was 85,416 and 90,864 MiB. Evidence directory `wide.hP5Cs8` includes
+the prompt generator, hashes, run script, reports and analysis.
+
+The next cache experiment should replay the same routes with a
+bounded working area for infrequently used experts, measuring how
+much of the decode working set survives prefill. Keep transfer counts,
+first-token latency and subsequent decode speed as separate gates.
