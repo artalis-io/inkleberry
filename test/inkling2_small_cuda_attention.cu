@@ -23,6 +23,8 @@ constexpr size_t ifn_small_matrix_bytes = size_t(ifn_small_q) * IFN_SMALL_WIDTH 
 // Creation, lazy uploads, forwards and retirement are serialized per stage.
 struct ifn_small_dense_bank {
     unsigned users = 1;
+    bool retained = false;
+    int gpu = 0, first = 0, end = 0;
     bool failed = false;
     __nv_bfloat16 *matrix[IFN_SMALL_LAYERS][14]{};
 };
@@ -231,6 +233,60 @@ cudaError_t ifn_small_device_bf16(ifn_small_cuda_sequence *s, const uint8_t *wei
 }
 } // namespace
 
+// A retained bank belongs to one stage of one checkpoint. A cohort
+// borrows it only through its first lane, then uses ordinary lane sharing.
+static cudaError_t ifn_small_dense_free(ifn_small_dense_bank *bank) {
+    cudaError_t result = cudaSuccess;
+    for (const auto &layer : bank->matrix)
+        for (auto *matrix : layer)
+            if (matrix) {
+                const cudaError_t status = cudaFree(matrix);
+                if (result == cudaSuccess)
+                    result = status;
+            }
+    delete bank;
+    return result;
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_dense_bind(ifn_small_cuda_sequence *s, ifn_small_dense_bank **slot) {
+    if (!s || !slot || s->failed || s->dense)
+        return cudaErrorInvalidValue;
+    for (int i = s->first; i < s->end; ++i)
+        if (s->next_attention[i])
+            return cudaErrorInvalidValue;
+    auto *bank = *slot;
+    if (bank) {
+        if (!bank->retained || bank->users || bank->failed || bank->gpu != s->gpu ||
+            bank->first != s->first || bank->end != s->end)
+            return cudaErrorInvalidValue;
+        ++bank->users;
+    } else {
+        bank = new (std::nothrow) ifn_small_dense_bank;
+        if (!bank)
+            return cudaErrorMemoryAllocation;
+        bank->retained = true;
+        bank->gpu = s->gpu;
+        bank->first = s->first;
+        bank->end = s->end;
+        *slot = bank;
+    }
+    s->dense = bank;
+    return cudaSuccess;
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_dense_release(ifn_small_dense_bank **slot) {
+    if (!slot || !*slot)
+        return cudaSuccess;
+    auto *bank = *slot;
+    if (!bank->retained || bank->users)
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(cudaSetDevice(bank->gpu));
+    *slot = nullptr;
+    return ifn_small_dense_free(bank);
+}
+
 extern "C" __attribute__((visibility("default"))) int
 ifn_small_cuda_sequence_destroy(ifn_small_cuda_sequence *s) {
     if (!s)
@@ -248,15 +304,14 @@ ifn_small_cuda_sequence_destroy(ifn_small_cuda_sequence *s) {
                 result = status;
         }
     }
-    if (s->dense && --s->dense->users == 0) {
-        for (const auto &layer : s->dense->matrix)
-            for (auto *matrix : layer)
-                if (matrix) {
-                    const cudaError_t status = cudaFree(matrix);
-                    if (result == cudaSuccess)
-                        result = status;
-                }
-        delete s->dense;
+    if (s->dense) {
+        if (result != cudaSuccess)
+            s->dense->failed = true;
+        if (--s->dense->users == 0 && !s->dense->retained) {
+            const cudaError_t status = ifn_small_dense_free(s->dense);
+            if (result == cudaSuccess)
+                result = status;
+        }
     }
     if (s->stream) {
         const cudaError_t status = cudaStreamDestroy(s->stream);

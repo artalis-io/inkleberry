@@ -678,6 +678,7 @@ class CudaAttention:
         self.lib = C.CDLL(str(path.resolve()))
         self.gpu = gpu
         self.first, self.end, self.resident = first, end, resident
+        self.bank = None
         self.sequence = C.c_void_p()
         self.lib.ifn_small_cuda_sequence_create_range.argtypes = [C.c_int] * 5 + [C.POINTER(C.c_void_p)]
         self.lib.ifn_small_cuda_sequence_destroy.argtypes = [C.c_void_p]
@@ -694,12 +695,27 @@ class CudaAttention:
             raise RuntimeError(f"CUDA attention failed: CUDA error {code}")
 
     @contextmanager
+    def retain_dense(self):
+        if not self.resident or self.sequence or self.bank is not None:
+            raise RuntimeError("Retain dense weights only on an idle resident stage")
+        self.lib.ifn_small_cuda_dense_bind.argtypes = [C.c_void_p, C.POINTER(C.c_void_p)]
+        self.lib.ifn_small_cuda_dense_release.argtypes = [C.POINTER(C.c_void_p)]
+        self.bank = C.c_void_p()
+        try:
+            yield
+        finally:
+            self.check(self.lib.ifn_small_cuda_dense_release(C.byref(self.bank)))
+            self.bank = None
+
+    @contextmanager
     def lane(self, capacity):
         if self.sequence:
             raise RuntimeError("CUDA attention fixture supports one active sequence")
         self.check(self.lib.ifn_small_cuda_sequence_create_range(
-            self.gpu, capacity, self.first, self.end, self.resident, C.byref(self.sequence)))
+            self.gpu, capacity, self.first, self.end, self.resident and self.bank is None, C.byref(self.sequence)))
         try:
+            if self.bank is not None:
+                self.check(self.lib.ifn_small_cuda_dense_bind(self.sequence, C.byref(self.bank)))
             yield
         finally:
             sequence, self.sequence = self.sequence, C.c_void_p()
@@ -1366,6 +1382,9 @@ def run(args):
         ranges = [(0, 48)] if len(gpu_ids) == 1 else [(0, args.layer_cut), (args.layer_cut, 48)]
         attention = [CudaAttention(args.cuda_attention, gpu, *owned, args.resident_dense)
                      for gpu, owned in zip(gpu_ids, ranges) if args.cuda_attention]
+        if args.retain_dense:
+            for stage in attention:
+                cleanup.enter_context(stage.retain_dense())
         budgets = [args.expert_vram_mib, (args.expert_vram_mib if args.second_vram_mib is None
                                          else args.second_vram_mib)]
         reserve = args.reserve_vram_mib << 20
@@ -1580,6 +1599,8 @@ if __name__ == "__main__":
     parser.add_argument("--resident-router", action="store_true")
     parser.add_argument("--resident-group", action="store_true")
     parser.add_argument("--resident-dense", action="store_true")
+    parser.add_argument("--retain-dense", action="store_true",
+                        help="Keep immutable attention matrices across generation requests")
     parser.add_argument("--device-head", action="store_true")
     parser.add_argument("--generate", type=int, default=0)
     parser.add_argument("--prompt-ids", type=int, nargs="+")
@@ -1629,6 +1650,8 @@ if __name__ == "__main__":
     if ((args.device_head or args.expert_vram_mib is not None) and not args.cuda_projections) or (
             args.resident_dense and not args.cuda_attention):
         parser.error("Requested device residency requires the corresponding CUDA library")
+    if args.retain_dense and (not args.resident_dense or not args.generate or args.compare_dense):
+        parser.error("--retain-dense requires --resident-dense and generation without dense comparison")
     if args.resident_router and not (args.cuda_attention and args.cuda_projections):
         parser.error("--resident-router requires CUDA attention and projections")
     if args.expert_pinned_mib and (args.expert_vram_mib is None or

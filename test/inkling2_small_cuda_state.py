@@ -71,6 +71,15 @@ def attention_isolation(first, second, share=None):
             if abs(advance(second, 4, 1) + 1 / 12) > 2e-6:
                 raise AssertionError("Independent continuation lost paired state")
 
+    if first.bank is not None:
+        # Force a different host address. Only a bank surviving lane destruction
+        # can still supply the nonzero projection to the fresh KV history.
+        weights[6] = C.addressof(zero)
+        with first.lane(1):
+            if abs(advance(first, 0, -1) + 0.25) > 2e-6:
+                raise AssertionError("Lost retained matrix or reused sequence history")
+        weights[6] = C.addressof(output)
+
     # Early queries must not read later keys from a projected chunk.
     signs = [1, -1, 1, 1, -1, -1, 1, -1, 1]
     with first.lane(len(signs)):
@@ -141,6 +150,25 @@ def run(library, gpu):
         with owner.lane(1):
             owner.check(share(child.sequence, owner.sequence))
         advance(child, 0, 0, 5, 0)
+    with owner.retain_dense():
+        attention_isolation(owner, child, share)
+        slot = C.byref(owner.bank)
+        with first.lane(1):
+            if owner.lib.ifn_small_cuda_dense_bind(first.sequence, slot) != 1:
+                raise AssertionError("Retained bank crossed stage boundaries")
+        with child.lane(1):
+            with owner.lane(1):
+                owner.check(share(child.sequence, owner.sequence))
+            if owner.lib.ifn_small_cuda_dense_release(slot) != 1:
+                raise AssertionError("Released bank while a child still owned it")
+            try:
+                with owner.lane(1):
+                    raise AssertionError("Admitted a new cohort before retirement")
+            except RuntimeError as err:
+                if not str(err).endswith("error 1"):
+                    raise
+        with owner.lane(1):
+            advance(owner, 0, 0, 5, 0)
     print("Device KV and convolution isolation, ordering, and reset passed")
 
 

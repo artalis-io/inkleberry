@@ -4319,3 +4319,135 @@ and retirement on a GPU timeline. Evidence `stripetest.xbR9T8`
 contains the staged probe, script, reports, hashes and analysis.
 The `freq` directory label denotes the middle arm only. Frequency
 eviction was disabled throughout.
+
+### Where the GPUs wait under turnover
+
+On core-1, repeat the direct-copy singleton control above using
+Nsight Systems 2026.5.2. Start CUDA profiler capture inside request
+14, after creating the new lane. End collection after the last
+prediction. Separate NVTX ranges cover 96 prompt tokens through the
+first prediction and 127 subsequent steps. All 1,792 predictions
+matched the control's tokens and logit digests. The profiler increased
+elapsed times from 5.56/8.81 to 5.88/9.58 seconds on this request.
+
+| Union of device intervals across both cards, seconds | Prefill | Decode |
+|---|---:|---:|
+| Kernel only | 0.827 | 3.032 |
+| Copy only | 2.374 | 2.721 |
+| Copy and kernel simultaneously | 0.137 | 0.000 |
+| Neither active, inside a traced CUDA API | 1.140 | 1.953 |
+| Outside both sets of intervals | 1.402 | 1.872 |
+
+Clip each event to its phase, split at every start and end, and
+count each interval once. Only 0.002 s of prefill and 0.003 s of
+decode had simultaneous GPU activity across the two devices. The
+singleton splits layers in sequence. The last row includes CPU work,
+file access, scheduling and profiler overhead. Kernel intervals do
+not measure SM occupancy. The trace cannot establish link saturation.
+
+Within the CUDA API gaps, bulk host uploads (at least 256 KiB)
+account for 505/706 ms. Allocation, free and free-space queries
+account for 408/404 ms. The 48-byte descriptor-sized host copies
+account for only 16/16 ms of gaps. All explicit stream waits together
+account for 23/41 ms. These measurements shift priority to avoiding
+repeated large transfers and allocation churn.
+
+Two clues from this trace and the unprofiled panel:
+
+- The 24/24 split puts both expert sizes on the second card.
+  Over 913 measured prompt tokens, GPU 0 reused a slot for all
+  21,792 misses. GPU 1 reused only 6,584 slots in 18,156 misses.
+- Prefill transferred 144 matrices of 56,623,104 bytes each,
+  7.59 GiB for these three projections per layer alone.
+  The attention bank is shared within a cohort but normally dies
+  with its last sequence. The next request pays again.
+
+Evidence `timeline.EwuGqh` includes the capture, range annotations,
+source hashes, reports and interval analysis.
+
+### Allocation reuse with changing prompts
+
+Repeat the striped experiment's direct-copy controls with
+`--slot-window 32` in the middle arm. Count fresh expert allocations
+as misses minus reused slots, excluding two singleton requests or
+one pair. A longer victim search substantially reduced fresh decode
+allocations. Prefill still encountered long runs of mismatched sizes.
+
+| Measured phase | Fresh allocations, control → 32 | Median tok/s before / 32 / after |
+|---|---:|---:|
+| Singleton prefill | 11,572 → 9,483 | 13.83 / 14.05 / 13.99 |
+| Singleton decode | 8,981 → 4,300 | 13.67 / 13.66 / 13.58 |
+| Pair aggregate prefill | 10,476 → 8,983 | 15.82 / 15.28 / 15.19 |
+| Pair aggregate decode | 14,269 → 6,054 | 17.41 / 17.66 / 17.05 |
+
+Singleton output including prefill was 8.21 / 8.23 / 8.14 tok/s.
+Paired output was 10.50 / 10.50 / 10.14 tok/s. Against the faster
+control, end-to-end bootstrap ratios were 1.003 [0.981, 1.024]
+and 1.000 [0.960, 1.016]. Prefill upload volume increased by
+2.33 GiB for singletons and 3.35 GiB for pairs. Keep strict LRU
+as the default. All 10,752 predictions matched including logit
+digests. Peak GPU usage was 85,484 and 89,300 MiB. Evidence
+`turnslot.4SAShg`.
+
+### Reusing immutable attention matrices across requests
+
+For the standalone Small probe, add `--retain-dense` alongside
+`--resident-dense`. The stage owns one lazily populated matrix bank
+for the lifetime of the loaded checkpoint. Each request still creates
+and destroys its own KV, convolution state, scratch and CUDA stream.
+The first lane borrows the bank and can share it with its cohort as
+before. A subsequent cohort cannot borrow it until every lane has
+retired. A failed bank cannot be rebound. No other model or checkpoint
+uses the bank. Omit the option for the original per-cohort lifetime.
+
+Build with the cohort library command above and run
+`python3 -B test/inkling2_small_cuda_state.py "$WORK/cohort.so"`.
+The isolation fixture changes the supplied host projection after
+teardown to distinguish actual weight reuse from re-upload, checks
+position zero against a fresh history, and rejects range mismatch,
+early release and admission while a child still owns the bank.
+When using independent MTP controls, the greedy report must use
+the same dense lifetime.
+
+Use the same turnover protocol, strict LRU, 61,432 MiB pin budget
+and a single rebuilt CUDA binary for all arms. Toggle only
+`--retain-dense` off / on / off. The first request still uploads the
+bank. First predictions for the cold 61-token request took 48.49 /
+51.63 / 51.37 s. Exclude the first two requests or first pair.
+Medians and ranges below count the same 12 distinct warm requests.
+
+| Metric | Before | Retained [min, max] | After |
+|---|---:|---:|---:|
+| Singleton prefill tok/s | 15.13 | 16.56 [9.25, 19.20] | 14.94 |
+| Singleton first token s | 5.27 | 4.93 [3.23, 8.10] | 5.26 |
+| Singleton decode tok/s | 14.49 | 14.51 [10.76, 17.51] | 14.49 |
+| Singleton output including prefill tok/s | 8.78 | 9.03 [6.43, 11.59] | 8.84 |
+| Pair aggregate prefill tok/s | 16.71 | 17.57 [10.87, 21.55] | 16.74 |
+| Pair median first token s | 9.22 | 8.66 [6.27, 13.04] | 9.16 |
+| Pair aggregate decode tok/s | 18.48 | 18.02 [13.58, 22.41] | 18.05 |
+| Pair output including prefill tok/s | 11.06 | 11.13 [8.06, 13.40] | 11.07 |
+
+Singleton prefill bootstrap ratios were 1.095 [1.056, 1.161] and
+1.109 [1.062, 1.165]. Pair prefill ratios were 1.052 [1.029, 1.086]
+and 1.049 [1.030, 1.066]. Pair end-to-end ratios were 1.006
+[0.992, 1.027] and 1.006 [1.003, 1.023]. Both pair decode
+intervals include parity. Pooled pair p95 intervals were
+192/195/194 ms. Prefill expert uploads increased from 762.08
+to 766.78 GiB for singletons and 754.97 to 759.32 GiB for pairs.
+The dense lifetime affects the free-space check on expert admission.
+
+All 10,752 predictions matched the independent reference, including
+logit digests. Both stage budgets passed and peak GPU samples reached
+85,484 and 89,296 MiB. No swap was observed in process samples.
+Evidence `retained.6sPFTd`. Keep retention opt-in for loaded-worker
+experiments. It improves warm time to first token on this panel.
+There is no established paired end-to-end speedup.
+
+Repeat the independent four-prompt MTP verification above with
+`--retain-dense` in both processes, 31 outputs and 12 requests
+per process. The greedy control matched the earlier rotation.
+MTP matched all 372 committed tokens and full logit digests.
+It accepted 92 draft predictions over the eight warm requests.
+Warm median decode was 19.06 tok/s greedy and 15.68 tok/s MTP.
+This single comparison checks integration only. Keep greedy as the
+default. Evidence `densemtp.PWRPBv`.

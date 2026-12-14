@@ -81,6 +81,8 @@ def cache_settings(args):
               "pin_after_mib", "slot_window", "protected_percent", "prefer_pinned_victim",
               "resident_group", "cuda_gpu", "second_gpu")
     settings = {name: getattr(args, name) for name in fields}
+    if getattr(args, "retain_dense", False):
+        settings["retain_dense"] = True
     settings["prompt_moe"] = getattr(args, "prompt_moe", False)
     if getattr(args, "prompt_reuse", 1) != 1:
         settings["prompt_reuse"] = args.prompt_reuse
@@ -212,7 +214,7 @@ def qualify(args, library, loader, profile, token_step, caches=()):
                           len(blocks), round(elapsed, 3), flush=True)
     (args.output / "verification.json").write_text(json.dumps(
         dict(target_width=width, prefill_width=chunk, target=PIN["revision"], mtp=MTP_SHA256,
-             prompt_reuse=getattr(args, "prompt_reuse", 1),
+             retain_dense=getattr(args, "retain_dense", False), prompt_reuse=getattr(args, "prompt_reuse", 1),
              frequency_cache=getattr(args, "frequency_cache", False),
              frequency_prefill_only=getattr(args, "frequency_prefill_only", False),
              independent_greedy=reference is not None, prompt_overlap=getattr(args, "prompt_overlap", False),
