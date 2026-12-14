@@ -9,16 +9,23 @@ from pathlib import Path
 from inkling2_small_text import CudaProjections, DeviceExperts, EXPERTS, HIDDEN, ResidentWeights, Route, TOP_K
 
 
-def split_window(device, address, cleanup, reuse):
+def split_window(device, address, cleanup, reuse, layer):
     # Tied rows select slots 0..7. The first is the only nonzero expert.
     # Retire its descriptor and overwrite its weights immediately after
     # submission. Its original contribution must survive the late pass.
     lib, work = device.lib, device.work
-    size = HIDDEN * HIDDEN // 2
+    nvfp4 = layer == 0
+    size = HIDDEN * HIDDEN // (2 if nvfp4 else 1)
 
-    def allocate(value):
+    def allocate(value, alternate=None):
         data = (C.c_ubyte * size)()
         C.memset(data, value, size)
+        if alternate is not None:
+            # Distinct neighboring down-projection channels catch warps
+            # that overwrite the same result or read the same row.
+            stride = size // (2 * HIDDEN)
+            for i in range(1, HIDDEN, 2):
+                C.memset(C.addressof(data) + i * stride, alternate, stride)
         pointer = C.c_void_p()
         device.check(lib.ifn_small_cuda_cache_upload(
             device.gpu, (C.c_void_p * 1)(C.addressof(data)), (C.c_size_t * 1)(size),
@@ -26,13 +33,14 @@ def split_window(device, address, cleanup, reuse):
         cleanup.callback(device.free_router, pointer)
         return pointer
 
-    values, scales, zero = allocate(0x22), allocate(0x38), allocate(0)
-    active = ResidentWeights(values, scales, values, scales, 0.001, 0.001, 1)
-    empty = ResidentWeights(zero, scales, zero, scales, 0.001, 0.001, 1)
+    values = allocate(0x22, 0x33) if nvfp4 else allocate(0x38, 0x40)
+    scales, zero = allocate(0x38 if nvfp4 else 117), allocate(0)
+    active = ResidentWeights(values, scales, values, scales, 0.001, 0.001, nvfp4)
+    empty = ResidentWeights(zero, scales, zero, scales, 0.001, 0.001, nvfp4)
 
     def update(slot, descriptor):
         device.check(lib.ifn_small_cuda_route_update(
-            work, 0, slot, C.byref(descriptor) if descriptor else None))
+            work, layer, slot, C.byref(descriptor) if descriptor else None))
 
     for slot in range(TOP_K):
         update(slot, active if slot == 0 else empty)
@@ -44,7 +52,13 @@ def split_window(device, address, cleanup, reuse):
     reference = (vector * count)()
     for x, y in zip(inputs, reference):
         device.check(lib.ifn_small_cuda_route_group(
-            work, 0, address, bias, x, C.byref(Route()), None, y))
+            work, layer, address, bias, x, C.byref(Route()), None, y))
+        # Only slot zero contributes, with coefficient one. Use the
+        # independent single-warp direct launch as the bitwise oracle.
+        direct = vector()
+        device.check(lib.ifn_small_cuda_expert_resident(
+            work, values, scales, active.up_outer, values, scales, active.down_outer, nvfp4, x, direct))
+        assert direct[0] != direct[1] and bytes(y) == bytes(direct)
     assert len({y[0] for y in reference}) == count
     update(7, None)
 
@@ -67,7 +81,7 @@ def split_window(device, address, cleanup, reuse):
     route = Route()
 
     def scalar(missing):
-        device.check(split(work, 0, address, bias, inputs[0], C.byref(route), None, output[0]))
+        device.check(split(work, layer, address, bias, inputs[0], C.byref(route), None, output[0]))
         assert route.missing == missing
 
     try:
@@ -77,25 +91,25 @@ def split_window(device, address, cleanup, reuse):
                 update(i, None if mask & (1 << i) else (active if i == 0 else empty))
             scalar(mask)
             if mask == 255:
-                assert project(work, 0, None, output, 1) == 1
+                assert project(work, layer, None, output, 1) == 1
                 continue
             if mask:
-                assert split(work, 0, address, bias, inputs[0], C.byref(route), None, output[0]) == 1
-                assert project(work, 0, None, output, 1) == 1
+                assert split(work, layer, address, bias, inputs[0], C.byref(route), None, output[0]) == 1
+                assert project(work, layer, None, output, 1) == 1
                 scalar(mask)
                 device.check(abort(work))
                 scalar(mask)
                 for i in range(TOP_K):
                     if mask & (1 << i):
                         update(i, active if i == 0 else empty)
-                device.check(project(work, 0, None, output, 1))
+                device.check(project(work, layer, None, output, 1))
             assert bytes(output[0]) == bytes(reference[0])
         update(7, None)
         scalar(128)
         update(0, None)
         update(0, empty)
         update(7, empty)
-        device.check(project(work, 0, None, output, 1))
+        device.check(project(work, layer, None, output, 1))
         assert bytes(output[0]) == bytes(reference[0])
         update(0, active)
         update(7, None)
@@ -103,14 +117,14 @@ def split_window(device, address, cleanup, reuse):
         device.check(abort(work))
 
     try:
-        device.check(begin(work, 0, address, bias, inputs, routes, count))
+        device.check(begin(work, layer, address, bias, inputs, routes, count))
         assert all(r.missing == 128 for r in routes)
         device.check(abort(work))
-        device.check(begin(work, 0, address, bias, inputs, routes, count))
-        assert project(work, 0, None, output, count) == 1  # missing slot
+        device.check(begin(work, layer, address, bias, inputs, routes, count))
+        assert project(work, layer, None, output, count) == 1  # missing slot
         if reuse > 1:
             before = counters()
-        device.check(begin(work, 0, address, bias, inputs, routes, count))
+        device.check(begin(work, layer, address, bias, inputs, routes, count))
         update(0, None)
         overwrite = lib.ifn_small_cuda_cache_overwrite
         overwrite.argtypes = [C.c_int, C.c_void_p, C.c_size_t, C.POINTER(C.c_void_p),
@@ -120,14 +134,14 @@ def split_window(device, address, cleanup, reuse):
                                (C.c_size_t * 4)(*([size // 4] * 4)), 4))
         update(0, empty)
         update(7, empty)
-        device.check(project(work, 0, None, output, count))
+        device.check(project(work, layer, None, output, count))
         assert bytes(output) == bytes(reference)
         if reuse > 1:
             delta = [y - x for x, y in zip(before, counters())]
             assert delta == ([8, 8, 120] if reuse == 4 else [8, 248, 0]), delta
     finally:
         device.check(abort(work))
-    print("Small split-window abort, incomplete refill and in-flight retirement passed")
+    print(f"Small layer {layer} split-window abort, incomplete refill and in-flight retirement passed")
 
 
 def run(library, gpu, overlap=False, reuse=1):
@@ -152,7 +166,8 @@ def run(library, gpu, overlap=False, reuse=1):
             if route.missing != (1 << TOP_K) - 1 or output[0] != 17:
                 raise AssertionError("Incomplete route used resident expert output")
         if overlap:
-            split_window(device, address, cleanup, reuse)
+            for layer in (0, 40):
+                split_window(device, address, cleanup, reuse, layer)
     print("Small CUDA ties, uncorrected coefficients and missing slots passed")
 
 

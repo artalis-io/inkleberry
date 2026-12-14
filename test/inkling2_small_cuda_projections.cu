@@ -82,6 +82,11 @@ struct ifn_small_cuda_work {
     float *logits = nullptr;
 };
 
+// One warp per output channel. Packing two independent channels per
+// block lifts the resident-block ceiling without changing the reduction.
+constexpr int ifn_small_expert_warps = 2;
+static_assert(ifn_small_width % ifn_small_expert_warps == 0);
+
 template <bool NVFP4, bool Indirect = false, bool Prompt = false, int Rows = 1>
 __global__ void ifn_small_exact_expert_linear(const uint8_t *weights, const uint8_t *scales,
                                               const float *input, float *output, int cols,
@@ -112,7 +117,8 @@ __global__ void ifn_small_exact_expert_linear(const uint8_t *weights, const uint
         if constexpr (NVFP4)
             outer = down ? expert.down_outer : expert.up_outer;
     }
-    const size_t base = size_t(blockIdx.x) * cols;
+    const int channel = Indirect ? blockIdx.x * ifn_small_expert_warps + threadIdx.y : blockIdx.x;
+    const size_t base = size_t(channel) * cols;
     float sum[Rows] = {};
     if constexpr (NVFP4) {
         for (int k = 2 * threadIdx.x; k < cols; k += 64) {
@@ -140,7 +146,7 @@ __global__ void ifn_small_exact_expert_linear(const uint8_t *weights, const uint
     for (int i = 0; i < Rows; ++i) {
         const float total = ifn_cuda::ifn_cuda_warp_sum(sum[i]);
         if (!threadIdx.x)
-            out[i][blockIdx.x] = total;
+            out[i][channel] = total;
     }
 }
 
@@ -418,15 +424,16 @@ cudaError_t ifn_small_launch_selected(ifn_small_cuda_work *work,
                                       const ifn_small_resident_weights *table) {
     // All eight experts read the same input. Scratch is slot-major, with a
     // separate ordered reduction so projection scheduling cannot change the sum.
-    const dim3 rows(ifn_small_width, ifn_small_router_top);
+    const dim3 rows(ifn_small_width / ifn_small_expert_warps, ifn_small_router_top);
+    const dim3 threads(32, ifn_small_expert_warps);
     const dim3 activations((ifn_small_intermediate + 127) / 128, ifn_small_router_top);
-    ifn_small_exact_expert_linear<NVFP4, true><<<rows, 32, 0, work->stream>>>(
+    ifn_small_exact_expert_linear<NVFP4, true><<<rows, threads, 0, work->stream>>>(
         nullptr, nullptr, work->input, work->up, ifn_small_width, 0.0f, table, work->route);
     IFN_SMALL_CUDA_TRY(cudaGetLastError());
     ifn_small_expert_activation<<<activations, 128, 0, work->stream>>>(
         work->up, work->activation, work->route);
     IFN_SMALL_CUDA_TRY(cudaGetLastError());
-    ifn_small_exact_expert_linear<NVFP4, true><<<rows, 32, 0, work->stream>>>(
+    ifn_small_exact_expert_linear<NVFP4, true><<<rows, threads, 0, work->stream>>>(
         nullptr, nullptr, work->activation, work->output, ifn_small_intermediate, 0.0f, table,
         work->route, true);
     IFN_SMALL_CUDA_TRY(cudaGetLastError());
@@ -610,7 +617,8 @@ cudaError_t ifn_small_prompt_linear(ifn_small_prompt_work *p, const ifn_small_re
     if (!tiles)
         return cudaSuccess;
     ifn_small_exact_expert_linear<NVFP4, true, true, Rows>
-        <<<dim3(ifn_small_width, tiles), 32, 0, stream>>>(
+        <<<dim3(ifn_small_width / ifn_small_expert_warps, tiles),
+           dim3(32, ifn_small_expert_warps), 0, stream>>>(
             nullptr, nullptr, down ? p->activation : p->input, down ? p->output : p->up,
             down ? ifn_small_intermediate : ifn_small_width, 0.0f, table, p->routes, down, order);
     return cudaGetLastError();

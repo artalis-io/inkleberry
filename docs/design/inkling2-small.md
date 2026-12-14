@@ -4898,3 +4898,98 @@ Greedy decode reached 21.01 [18.81, 22.71] tok/s and MTP reached
 17.05 [13.48, 18.11] with 92 accepted proposals. This checks history
 across prompt chunks, misses and speculative tails. It does not isolate
 a throughput change on the rotating workload. Evidence `mlpmtp.K0gSUF`.
+
+### Pack independent expert channels into two-warp blocks (core-1, 2026-12-14)
+
+The resident expert path originally scheduled one warp per block and
+one output channel per warp. On the RTX PRO 6000 Max-Q, the CUDA
+occupancy API reported a limit of 24 resident warps per SM. A block
+of two warps gives a limit of 48 for scalar, single and paired picks,
+40 for four picks. These are resource ceilings, not achieved occupancy.
+At the previous ~140 ms of expert work in 15 traced decode steps,
+even a 20% reduction saves only about 1.9 ms per token. The roughly
+7.3 GiB of packed expert data per token alone takes about 4.4 ms at
+1,792 GB/s without cache reuse.
+
+Screened one, two, four and eight warps per block with device events.
+Eight selected experts for decode, 32 tiles for prompt projection,
+one/two/four picks per tile. Six warm launches then 12 interleaved
+samples of ten launches per configuration, rotating the starting
+configuration. Outputs compared byte for byte with the one-warp case.
+The synthetic data exercises launch cost and projection geometry,
+without a host refill or an end-to-end accuracy claim. For example,
+the median single-pick NVFP4 prompt down projection took 314 / 236 /
+243 / 242 microseconds respectively. The four-pick FP8 up projection
+slowed from 1,094 to 1,126 microseconds at two warps. Use the same
+two-warp layout across formats to test the net effect on real requests.
+
+Map threadIdx.y to consecutive output channels. Each channel still
+has all 32 x lanes and the original FP32 accumulation order. Retain the
+single-warp direct projection as the CUDA regression oracle. Only the
+Small qualification driver changes. No change to Mini, CPU math, host
+cache policy or workspace size.
+
+Repeat the previous 16 / 16 panel pinned to cores 16–23. Keep both
+`--prompt-post` and `--resident-constants` enabled throughout. Switch
+only the CUDA library between the one-warp control at b7b8d39 and the
+two-warp candidate. Both use the same host library. Each arm ran once
+with empty application caches, then 12 times with all requested experts
+resident. All 1,872 predictions and full logit digests matched the
+independent controls. Evidence `twowarp.Te9Q5v`, with synthetic screening
+under `profile-src/warp-1797262335864`.
+
+| Warm metric | Before | Two warps | After |
+|---|---:|---:|---:|
+| Solo prefill tok/s | 50.91 [50.71, 50.97] | 55.47 [55.25, 55.54] | 50.89 [50.67, 50.97] |
+| Solo decode tok/s | 30.21 [30.09, 30.24] | 32.38 [32.35, 32.39] | 30.21 [30.17, 30.26] |
+| Solo including prefill tok/s | 19.74 [19.67, 19.74] | 21.28 [21.24, 21.29] | 19.74 [19.69, 19.75] |
+| Pair prefill tok/s | 65.69 [63.87, 65.88] | 71.88 [65.34, 72.10] | 65.83 [60.60, 66.03] |
+| Pair decode tok/s | 47.82 [47.44, 48.05] | 50.99 [49.84, 51.19] | 47.88 [47.28, 48.12] |
+| Pair including prefill tok/s | 28.70 [28.43, 28.81] | 30.96 [29.31, 31.05] | 28.74 [27.52, 28.88] |
+| Solo median first token ms | 314.3 | 288.5 | 314.4 |
+| Pair median time to both first tokens ms | 487.1 | 445.2 | 486.1 |
+| Solo p95 interval ms | 33.5 | 31.3 | 33.4 |
+| Pair pooled p95 interval ms | 53.3 | 49.9 | 53.1 |
+
+Rates are median [min, max]. Paired bootstrap 95% intervals for the
+ratio of medians against each neighbor follow. The unit of resampling
+is an entire request or pair at the same repetition index.
+
+| Rate | Versus before | Versus after |
+|---|---:|---:|
+| Solo prefill | 1.0895 [1.0884, 1.0905] | 1.0899 [1.0886, 1.0907] |
+| Solo decode | 1.0716 [1.0711, 1.0732] | 1.0719 [1.0708, 1.0722] |
+| Pair prefill | 1.0942 [1.0921, 1.0982] | 1.0919 [1.0886, 1.0954] |
+| Pair decode | 1.0662 [1.0613, 1.0696] | 1.0650 [1.0624, 1.0683] |
+
+Cold first-request prefill in run order was 0.90 / 1.10 / 1.10 tok/s
+solo and 1.26 / 1.26 / 1.29 paired. The same 66.94 / 122.11 GiB per
+request / pair had to reach the GPUs in each arm. The launch change
+does not address loading or cache replacement.
+
+Nsight `warptrace.GgVNr6` versus `mlptrace.ar3Ee7` shows where the
+time went. Across the two traced warm requests, expert projection
+kernel time fell from 111.46–111.49 to 83.28–83.35 ms per prefill and
+from 139.75–139.77 to 103.24–103.27 ms per 15 decode steps. Dense
+BF16 stayed around 45.8 ms and 125.5 ms respectively. The same copies,
+synchronizations and launch counts remain. All 21 profiler requests
+matched tokens and logit digests. A separate synthetic loop-unrolling
+sweep gave mixed results across formats and tile sizes. Keep compiler
+defaults for now.
+
+With expert turnover, repeat the preceding four-prompt MTP qualification.
+All 12 greedy requests matched the original control. MTP committed the
+same 372 tokens and full logit digests, including 92 accepted proposals
+in the last eight requests. Those eight had median [min, max] greedy
+prefill 30.06 [23.42, 32.68] tok/s, greedy decode 21.57 [19.47, 23.79]
+and MTP decode 17.90 [13.99, 18.84]. Median greedy uploads were 49.62 GiB
+per request. Keep greedy as the faster option here. These are consistency
+checks, without paired speedup estimates. Evidence `warpmtp.N5itnq`.
+
+Run `test/inkling2_small_cuda_route.py LIB --overlap --reuse N` for
+N = 1, 2 and 4 against both libraries. All six passed. The fixture
+alternates adjacent down-projection channels and compares the direct
+projection with resident selection, then exercises split windows and
+slot retirement for NVFP4 layer 0 and MXFP8 layer 40.
+CUDA Compute Sanitizer memcheck reported zero errors for the candidate
+with overlap and reuse 4. The full model ran outside the sanitizer.
