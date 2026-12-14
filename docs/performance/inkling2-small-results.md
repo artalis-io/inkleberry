@@ -1,0 +1,123 @@
+# Small measurement ledger on core-1
+
+[Assessment](inkling2-small-competitive-assessment.md) · [Experiment contract](../design/inkling2-small-optimization.md#experiment-contract)
+
+## Reproduction
+
+Use an isolated checkout of `d1da89672e8137ad8211f2d59dd04294c85afea3`
+for the original trials. It adds tooling to engine `ab71c28`. Replays with
+NVTX markers use `8e6c7e136a53171df1e853e7fd57788f199b3613`.
+Both use the same compiled libraries. Additional control modes and the
+trace reader can be run from this branch. Host vLLM was already inactive.
+Acquire the operator reservation before any test, verify both UUIDs
+and restore the previous service state on exit. The local advisory
+lock only serializes cooperating experiments.
+
+Raw root on core-1 is
+`/data/scratch/ifn-small-cuda-expert.w5A5zpgX/profile-src/campaign-1797288641400`.
+Controller copies of small receipts are outside Git under
+`~/artalis.io/data/ifn-small-research.ieWWwZaf`. Maya build and logs
+are in `/data/scratch/ifn-maya.1LqhQOpv`. Keep profiler captures off Git.
+Within each run directory see `hashes`, `*.cmd`, `*.time`, `gpu.csv`,
+`*/generation.json`, `*/device-tiers.json` or `*/pipeline.json`.
+Raw reports include all repetitions, token IDs, intervals and logit hashes.
+The launch scripts check for idle GPUs, at least 432 GiB available RAM
+and a 60 GiB pin allowance. Do not drop host page caches.
+
+```bash
+set -euo pipefail
+export PATH=/usr/local/cuda-13.5/bin:$PATH
+export MODEL=/data/models/safetensors/inkling-2-small-885d78bfca61 VERIFIED=/data/scratch/ifn-small-stream.ZItDaVgo/verified-identity.json HOST=$PWD/layerhost.so CUDA=$PWD/fp-tile-linked.so GPU0=GPU-5a215cb3-57b0-0a6e-d511-e90bb05c0e05 GPU1=GPU-e5f713d1-46ae-9f99-c16d-65de9e9df32a
+# Reuse a verified receipt only on the same files. Otherwise run once.
+if [[ ! -f $VERIFIED ]]; then
+    python3 -B tools/inkling2_small_reference.py verify "$MODEL" "$VERIFIED" --throughput-mib 768
+fi
+# Use tokenizers==0.22.1 in an isolated environment for preparation.
+for suite in dev held; do
+    python3 -B tools/benchmark_small_campaign.py prepare "$MODEL" "$suite" "$suite" 8192
+done
+cc -std=c11 -O2 -Wall -Wextra -Werror -fno-fast-math -ffp-contract=off -fPIC -mavx2 \
+  -Iinclude -Isrc -Isrc/core -Isrc/model -c src/cpu/avx2.c -o small-avx2.o
+set -eu
+cc -DIFN_SMALL_LONG_PROMPT -DIFN_SMALL_WIDE_PROMPT -DIFN_SMALL_WIDE_DENSE -std=c11 -O2 -flto -DIFN_SMALL_PARALLEL_ROWS -fopenmp -Wall -Wextra -Werror -fno-fast-math -ffp-contract=off -DIFN_CPU_HAVE_AVX2 \
+  -fPIC -ffunction-sections -fdata-sections -fvisibility=hidden -shared \
+  -Wl,--gc-sections -Wl,--no-undefined -Iinclude -Isrc -Isrc/core -Isrc/model \
+  -DIFN_SMALL_ROW_LIMIT=8 test/inkling2_small_text.c test/inkling2_small_moe.c src/cpu/attention.c \
+  src/cpu/decoder_math.c src/cpu/forward.c src/cpu/weights.c \
+  src/cpu/weight_decode.c src/cpu/simd.c src/core/foundation.c small-avx2.o -lm -o layerhost.so
+/usr/local/cuda-13.5/bin/nvcc -DIFN_SMALL_WIDE_PROMPT -DIFN_SMALL_WIDE_DENSE -DIFN_SMALL_GROUP_STATE -std=c++20 -O3 --Werror all-warnings --fmad=false \
+  -gencode arch=compute_120a,code=sm_120a -Xcompiler=-fPIC -shared \
+  -Itest -Icuda -Isrc test/inkling2_small_cuda_attention.cu \
+  test/inkling2_small_cuda_projections.cu cuda/kernels_gemv.cu -Xlinker=--no-undefined -o fp-tile-linked.so
+/usr/local/cuda-13.5/bin/nvcc -DIFN_SMALL_LONG_PROMPT -DIFN_SMALL_WIDE_PROMPT -DIFN_SMALL_WIDE_DENSE -DIFN_SMALL_GROUP_STATE -std=c++20 -O3 --Werror all-warnings --fmad=false \
+  -gencode arch=compute_120a,code=sm_120a -Xcompiler=-fPIC -shared \
+  -Itest -Icuda -Isrc test/inkling2_small_cuda_attention.cu \
+  test/inkling2_small_cuda_projections.cu cuda/kernels_gemv.cu -Xlinker=--no-undefined -o long-fp-linked.so
+bench=tools/benchmark_small_campaign.sh
+OUT=$PWD/fast1 bash "$bench" 2>&1 | tee fast1.log
+CUDA=$PWD/long-fp-linked.so OUT=$PWD/long1 bash "$bench" long 2>&1 | tee long1.log
+LENGTH=512 GENERATE=512 OUT=$PWD/solo512 bash "$bench" solo
+OUT=$PWD/nsfast bash "$bench" profile
+CUDA=$PWD/long-fp-linked.so OUT=$PWD/nslong bash "$bench" profile-long
+OUT=$PWD/serial1 bash "$bench" serial
+python3 -B test/inkling2_small_pipeline.py fast1/reference2/generation.json serial1/serial/pipeline.json
+SUITE=held OUT=$PWD/held1 bash "$bench" rotation
+OUT=$PWD/agent1 bash "$bench" agent
+python3 -B tools/benchmark_small_campaign.py summarize fast1/{solo/generation,pair/pipeline,four/pipeline}.json
+for n in solo pair; do python3 -B tools/analyze_small_campaign.py nsfast/$n.sqlite fast1/$n; done
+for n in long2048 long8192; do python3 -B tools/analyze_small_campaign.py nslong/$n.sqlite long1/$n; done
+```
+
+Early builds `fast` and `long` omitted the GEMV translation unit and
+failed dynamic linking before measurement. Retain the no-undefined check.
+The host, short CUDA and long CUDA SHA-256 values are respectively
+
+```
+05194e55ccd52ea3d0659ce5ca044247cd0a433333eb3f84c4a4d9236c1f380c
+02198782ea496f6da759ee53f504af8ec78c2627ca46df944bb76ecaeb47c342
+195ba68c08d8e0a85c7b88e5910ec88b7cb1d21e51f60041cae934fba879e63e
+```
+
+## Measurement boundaries
+
+- Fresh process with empty application caches on repetition 1. Linux
+  may still hold pages. Device and RAM caches fill lazily during the
+  timed calls. No separate eager checkpoint load exists. The first
+  prediction timer starts with a prepared lane and includes lazy reads,
+  target logits and hashing. Process launch, indexing and setup are
+  outside that timer. The time utility covers the entire process.
+- Ordinary prefill rate divides total input by wall time through the
+  last first prediction. Long diagnostics additionally report body
+  time up to the head callback. Decode divides the **actual** sum of
+  outputs after each first prediction by decode phase time. Solo
+  duration sums measured calls. Cohort duration includes the barrier
+  and bookkeeping. Per-lane ITL begins at first emission so the second
+  token can incur a substantial wait for peers. Medians use repetitions,
+  pooled ITL uses nearest ranks. Do not add host calls to GPU durations.
+- All runs are greedy. Every request starts with empty sequence state.
+  No prompt KV reuse. Only expert and constant residency persists.
+  The count hit rate uses 384 routed picks per position. Byte avoidance
+  compares expert upload bytes with demand if every pick needed a copy.
+  Linux process read bytes include filesystem readahead and exclude
+  page-cache hits. The 500 ms GPU samples can miss transient peaks.
+- Quick check uses `solo` at 128/128. Development compares the full
+  short panel and the long diagnostic. Numbered raw continuation
+  templates exercise workload shapes. They cannot establish semantic
+  quality or production traffic representativeness. Reserve held prompts
+  for qualification. Release runs should include all supported lengths,
+  EOS-aware 128/512/2048 output budgets, multiple fresh processes,
+  workload transitions, serial controls and mixed-length cohorts.
+  Mark unsupported cells rather than extrapolating them.
+
+## Promotion gates
+
+For fresh 8K–32K prefill aim for 500 / 1,500 / 3,000+ tok/s. For
+independent B=1/2/4/8 decode the first gates are 40/65/90/120 tok/s,
+the strong gates 50/80/130/180 and stretch gates 60/100/180/250.
+Always publish per-lane latency and useful output counts. Compare
+like precision, cache state, request IDs, power and output budgets.
+Retain existing pins and tolerances. Gate a candidate on exact paired
+and independent predictions and full logit digests within its profile,
+the pinned tensor oracle, cancellation, rollback, memory guards and
+boundary tests before promoting. Between profiles require separate
+numerical review. Keep LRU and the existing 24/24 control.

@@ -1,0 +1,407 @@
+# Inkling 2 Small on core-1 · competitive assessment
+
+Phase 0 baseline, 14–15 December 2026. Runtime and qualification sources
+at [ab71c28](https://github.com/artalis-io/inkleberry/tree/ab71c28e81e50ab3d6dd935cb06456b4a9509024).
+The [campaign tools](../../tools/benchmark_small_campaign.sh) are separate
+from the engine. A prompt-softmax candidate already in flight at the
+start of the campaign is excluded. No Mini or serving changes.
+
+## What we can compare
+
+| Evidence | Inputs and execution | Reported rate | What it establishes |
+|---|---|---:|---|
+| Inkleberry historical solo, `groupagain.ZNVwWN/mix` | 128 input, 16 output, retained weights, dual-MMA experts | 178.65 prefill, 36.08 decode | The last 15 intervals had zero expert uploads. |
+| Inkleberry historical pair, `grouppair.P4QNxt/mix` | Two distinct 16-in/16-out prompts, FP32 expert path, two pipeline stages | 146.80 prefill, 59.86 aggregate decode | 32 input and 30 post-first tokens. Median TTFT 140/218 ms. |
+| Inkleberry long replay, `layers126.W92iAV/mix` | Repeated 8,192-token code prefix, sequence reset, frequency policy, dual MMA | 88.56 cold / 143.58 warm body | First prediction only. 333 GiB warm expert reloads, FP32 KV. |
+| [Project Maya §6.1](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/docs/INKLING2.md#61-measured) | Two RTX PRO 6000, PCIe 5, UD-Q4_K_XL GGUF, FP16 KV, pinned experts, EP | 42 decode, 21.8K in 7.25–7.8 s (about 2,795–3,007 prefill) | Published. Exact input IDs, starting caches, power and decode length unavailable. |
+| [2fast2inkling](https://github.com/thepiglab/2fast2inkling/tree/15202d56414d0bc84ef1c755672d3a6f4d6af9a7) | Eight 96 GB cards, TP8/EP8, 341 active requests | ~4,200 decode at 81 ms per step | About 12.35 tokens per active stream per second under equal progress. Their full text workload averages 1,963 generated tok/s. |
+
+The historical numbers come from different workload sizes **and different
+expert arithmetic**. Dividing 59.86 by 36.08 is not a scaling experiment.
+The cited prefill gap also crosses a 170-fold difference in prompt length.
+See the [original experiment log](../design/inkling2-small.md#group-temporal-convolution-and-kv-preparation)
+and [raw summarized long-prompt evidence](../validation/inkling2-small-layer-major-2026-12-14.json).
+
+## Machine and sources
+
+SSH alias `core` resolves to `rtx-85b4`. Pop!_OS 24.04, kernel
+7.2.15-76070215-generic, Threadripper 9980X, 64 cores / 128 threads,
+TRX50 AERO D, one NUMA node. Linux reports 502 GiB of RAM, around
+463 GiB available between processes. DIMM speed and ECC operation
+were not independently established. Two RTX PRO 6000 Blackwell Max-Q
+Workstation cards each expose 97,887 MiB at 300 W. Both negotiated
+Gen5 ×16 under load, topology NODE, CPU affinity 0–127. Observed
+2,272/2,287 MHz SM, 13,365 MHz memory, max SM 3,090 MHz. Driver
+620.70.10, CUDA 13.5.37, GCC 13.3. NVMe0 CT4000T710SSD8 is Gen5 ×4.
+The model is on NVMe1, Samsung 9100 PRO 8 TB negotiated **Gen4 ×4**,
+2.7 TiB free on /data. Clocks, power and driver were unchanged.
+
+Inventory commands on core-1 include `lscpu`, `free -h`, `lsblk -d -o NAME,MODEL,SIZE,ROTA`,
+`df -h /data`, `cat /sys/class/nvme/nvme?/device/current_link*`,
+`nvidia-smi topo -m`, `nvidia-smi -q` and `/usr/local/cuda-13.5/bin/nvcc -V`.
+The inference unit was already inactive. Preserve its initial state.
+Use the UUID checks and an exclusive operator reservation. The controller's
+HS status request returned HTTP 302, so direct systemd checks establish
+the local unit state only.
+
+## Pipeline inventory
+
+[Checkpoint hashes and formats](../design/inkling2-small.md#checkpoint-and-hardware-evidence)
+were checked against the local Small directory ending in `885d78bfca61`.
+A fresh safetensors header inventory gives the following layout.
+
+| Zero-based layers | Expert storage | Packed bytes per expert | Packed bytes per layer | Active bytes per layer per token |
+|---|---|---:|---:|---:|
+| 0–39 | NVFP4 U8 packs and E4M3 scales | 17,915,904 | 6,879,707,136 | 143,327,232 |
+| 40–47 | MXFP8 E4M3 values and U8 scales | 32,845,824 | 12,612,796,416 | 262,766,592 |
+
+Each layer selects 8 of 384 experts. Each selected pair of matrices
+has 31,850,496 coefficients. With the two additional NVFP4 scalars
+in host backing, expert payload totals 350.26 GiB. Other text tensors
+occupy 12.40 GiB, vision 0.61 GiB, independent MTP 3.19 GiB. Embedding
+and unembedding are BF16, each 1,852,637,184 padded bytes. Q, O and
+attention gate each account for 2,717,908,992 BF16 bytes, K and V
+452,984,832 each, relative projection 339,738,624 and routers
+169,869,312. 40 local layers and 8 global layers are interleaved
+independently of expert precision.
+
+- [Host assembly](../../test/inkling2_small_text.c) in
+  `ifn_small_stage_forward` assigns layers 0–23 to GPU0 and 24–47 to
+  GPU1. Within each stage a layer sees consecutive windows of at most
+  1,024 positions. A long span retains activations across windows.
+  The owner prepares each row's embedding, depth mixture, normalization
+  and residuals on the CPU. OpenMP can parallelize independent rows.
+  Every row still crosses the cut individually. The ordinary driver
+  uses a 90 KiB host → GPU0 → GPU1 → host handoff. The pipeline uses
+  a host memmove and switches the stage lock after the final frame.
+- [Attention](../../test/inkling2_small_cuda_attention.cu) has a
+  nonblocking stream per stage and lane. BF16 projections use 32-row
+  callbacks and 16×16 tiled products with FP32 arithmetic. KV preparation
+  and short convolutions group positions, preserving ordered histories,
+  static/dynamic taps and six rewind slots. FP32 causal attention uses
+  one block per head and query. Each key dot and value-channel sum is
+  ordered. One thread handles clipping and softmax per block. Compact
+  rings require a scalar fallback where grouped writes could overwrite
+  live history. The long probe uses distinct positions. A synchronized
+  download returns the result for CPU MLP preparation.
+- [Expert dispatch](../../test/inkling2_small_cuda_projections.cu)
+  groups eight router inputs per launch. Each token returns 8 IDs,
+  coefficients and a miss mask. [DeviceExperts](../../test/inkling2_small_text.py)
+  stages selected weights, updates device pointers and protects picks
+  during the window. Ready projections can overlap missing-weight copies.
+  Expert sorting and scatter operate on the current window. Repeat visits
+  in another window may reload weights. Scalar decode uses one active row
+  per request. In the opt-in MMA build the compressed weights expand to
+  FP16 or BF16 for m16n8k16 instructions with FP32 accumulation. This is
+  a separate numerical profile. The campaign FP32 build omits both MMA
+  macros. Neither profile measures native Blackwell FP4 peak throughput.
+- The GPU combines in routing order, updates post-convolution history,
+  and returns rows to host frames. The vocabulary projection consumes
+  just the final prompt position in greedy mode. Logits return to the
+  host for validation, digest and greedy selection on each prediction.
+  The Python qualification driver owns checkpoint access, expert caches
+  and dispatch. The C11 forward and CUDA kernels are native. Small does
+  not yet have the shipped Mini service lifecycle.
+- [MTP](../../test/inkling2_small_verify.py) proposes up to seven
+  tokens from one sequence. The target evaluates a bounded block and
+  commits the agreeing prefix with a correction or bonus where available.
+  The driver caps verification at 128 total positions. Accepted proposals
+  and useful emitted tokens per target call have different denominators.
+
+## Concurrency
+
+[Lane.execute, run_pair and qualify](../../test/inkling2_small_pipeline.py)
+give each request a private history and token stream. Nonblocking streams
+do not remove the single owner lock on each stage. The ordinary overlap
+mode interleaves separate forwards. A barrier precedes decode. The
+optional `--compare-decode` arm instead uses `decode_with` for two
+independent model rows, with scalar retirement tails. The `mixed` mode
+has no common phase barrier. Neither is MTP. With four requests the
+pipeline can repeat the two prompts in reverse order unless four distinct
+prompts are supplied. The campaign supplies four. Eight lanes, dynamic
+admission, slot recycling and prefix reuse are unavailable in this driver.
+The Mini service's published B=2 cohort contract does not qualify Small.
+
+## External source audit
+
+Clones are external to this worktree. Pin by SHA before inspecting or building.
+No source, dependencies, weights or license text were imported. The license
+inventory below records provenance for research. Check the exact file and
+its dependencies separately before any future adaptation.
+
+### Project Maya
+
+- [Inspected tree](https://github.com/mw00/project-maya/tree/58ad9406b09306780e809c23f8ec70463f398b73)
+  at `58ad9406b09306780e809c23f8ec70463f398b73`. The [implementation](https://github.com/mw00/project-maya/commit/1b31f77707cf3b24ddf4a733d769e27a196a53d3)
+  introduced the two-GPU path. [Measurement publication](https://github.com/mw00/project-maya/commit/ef17e5a72d8a4435b59d478e23581a5132f50cf5)
+  left `src/ik2` identical. The document does not identify a benchmark
+  binary hash. Current HEAD has additional paths and gates the legacy
+  two-GPU EP mode behind `IK2_UNSUPPORTED=1`. Its current Small setup
+  offers smaller IQ mixes. Substituting those would change the experiment.
+- [License map](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/LICENSES.md)
+  and MIT root. The separate Qwen4 terms do not govern the ik2 path.
+  No separate license marker found in the inspected ik2 main, kernel,
+  tier, lane and draft files. Vendor tables and dependencies need
+  individual review before reuse.
+- [ik2_main.cu](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/src/ik2/ik2_main.cu#L12357)
+  `forward_prefill_sup` preserves an entire pass of normalized activations
+  across consecutive causal attention subchunks. The router sees the
+  full pass. Selection returns to the host with one synchronized route
+  copy. `run_prefill_moe` groups rows by expert, gathers the permutation
+  and chooses row or matrix paths by shape/format. Its FP16 GEMM path
+  decodes weights into scratch. Weighted contributions can be scattered
+  in expert order using a T×C accumulator. Events gate access to staged
+  weights. This separates attention workspace, route union and expert
+  tile sizes. Inspect the cache path separately from GPU1 offload and
+  looped Mini branches.
+- Automatic pass sizes are 4,096 to 16,384, limited by scratch and
+  context. `ExpertCache` tracks size-specific pools, positions, recent
+  evictions and a separate scan policy. `prefetch_layer` uses selection
+  statistics. The report found deeper prefetch and premature copies
+  counterproductive. Profile-based EP assigns experts within each layer
+  across links while GPU0 owns attention/KV. The historical split needs
+  approximately 323 GiB of pinned backing. Core's current shell limit
+  is 65,928,864 KiB (62.9 GiB). No pin-limit or host changes attempted.
+  Optional CPU work can consume a cold NVFP4 selection while the GPU
+  works. A measured CPU/copy crossover is required here.
+- [ik2_kernels.cu](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/src/ik2/ik2_kernels.cu#L1010)
+  has fused prompt attention with FP16 operands and FP32 accumulation,
+  relative terms, sink and window handling. It also has packed E2M1
+  decoding and specialized expert kernels. Packed NVFP4 storage alone
+  does not establish a native FP4 hardware instruction. Maya's
+  register-decode and FP16-limb paths are distinct from an FP4 activation
+  contract. Short convolution history survives chunks. Attention
+  residual block states live in the pass workspace. Optional long KV
+  streaming to host is distinct from SSD expert streaming.
+- The [drafter](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/src/ik2/ik2_draft.cu)
+  and block verification are single-sequence speculation. The historical
+  run reported 2.4–2.7 tokens per step at roughly 260 ms for verification.
+  Do not assign Mini's fast all-resident graphs, the DS4 SSD store or
+  concurrent decoding to this Small result. Conversation slots and fair
+  service slices do not demonstrate joint request GEMM.
+
+### 2fast2inkling
+
+[15202d56414d0bc84ef1c755672d3a6f4d6af9a7](https://github.com/thepiglab/2fast2inkling/tree/15202d56414d0bc84ef1c755672d3a6f4d6af9a7/patches/sm120)
+is Apache-2.0 with third-party notices. Six diffs patch SGLang. The
+scheduler, admission and expert execution machinery come from the base
+image. `srt_models_inkling2.diff` replicates the output head to remove a
+logit all-gather. `srt_models_inkling_common_inkling2_moe.diff` changes the
+reduction group and offers BF16 combination. The attention patch adjusts
+output dtype dispatch. PCIe IPC helps frequent small decode reductions.
+The winning serving configuration budgets 0.88 static memory, 0.2
+sliding/full ratio, 0.15 recurrent/full ratio, 384 admitted requests.
+More KV capacity changed concurrency and retractions. Per-step throughput
+and end-to-end goodput differ. On our 24/24 split there is no TP logits
+all-gather to eliminate. Replication consumes expert space. Reject BF16
+combination and any dtype relaxation for the current numerical contract.
+Test memory-aware admission and shape-specific dispatch independently.
+
+### StreamLX and other engines
+
+[StreamLX 0c07c7f1ffa28ccac21e3951ca6b5936bd37adff](https://github.com/srcterm/streamlx/tree/0c07c7f1ffa28ccac21e3951ca6b5936bd37adff/streamlx)
+is MIT. In `pool.py`, `StreamingSwitchMLP` protects selected slots,
+submits slab reads, and can rank cold candidates by router ordering.
+It checks that logits predict the routed set. `pipeline.py` separates
+read completion, evaluation and speculative state snapshots. Its
+`PipelinedDecoder` overlaps ready work with pending I/O. `session.py`
+chunks prefill and `kvcache.py` implements persistent prompt pages.
+Transfer the lifetime rules and trace-replay methodology. MLX unified
+memory does not model PCIe copies. Keep LRU until rotating and unseen
+prompts also win. Never use persistent prefix pages to inflate ordinary
+prefill throughput.
+
+The [official checkpoint](https://huggingface.co/thinkingmachines/Inkling-2-Small)
+and [vLLM implementation report](https://vllm.ai/blog/2026/11/12/inkling2-small)
+are additional numerical references. vLLM's high speculative rate uses
+TP4 GB200. Its fused attention, launch overlap and draft acceptance
+measurements suggest experiments, without a matching hardware result.
+[llama.cpp PR 32187](https://github.com/ggml-org/llama.cpp/pull/32187)
+is relevant for GGUF interoperability. The [dual Max-Q TensorFold deployment](https://github.com/ZReich/Inkling-2-Small-Blackwell-TensorFold)
+uses 2.15 bpw EXL3 and changes residency. None supplies a matched original
+checkpoint, equal-cache dual-card result for this comparison.
+
+## Reproducing the external build
+
+On core-1 use a fresh path. An archive of the inspected Git revision was
+transferred without Git metadata. The system `/usr/bin/nvcc` mixed toolkit
+components and failed on sm_52. Pinning the compiler fixed configuration.
+
+```sh
+export PATH=/usr/local/cuda-13.5/bin:$PATH
+cmake -S src -B build135 -DCMAKE_CUDA_COMPILER=/usr/local/cuda-13.5/bin/nvcc \
+  -DCUDAToolkit_ROOT=/usr/local/cuda-13.5 -DCMAKE_BUILD_TYPE=Release \
+  -DMAYA_ENABLE_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=120 \
+  -DMAYA_NATIVE_EXPERTS=OFF -DMAYA_BUILD_TESTS=OFF -DFETCHCONTENT_FULLY_DISCONNECTED=ON
+cmake --build build135 --target maya-ik2 -j4
+cmake -S src -B build135 -DMAYA_BUILD_TESTS=ON
+cmake --build build135 --target ik2_kernels_test -j2
+```
+
+The optional ggml-cpu dependency is disabled. The ik2-specific kernels
+still build. Binary SHA-256 `296fbe8a490cb7c1c47b9603788b3e65ae87a2763ec094e8dbcc695f22f7fc0f`.
+No Small GGUF in the accessible model inventory. Available safetensors
+are about 367 GiB on disk. A matching nine-shard UD-Q4_K_XL conversion
+would requantize tensors. The vendor-layout converter in section 9
+addresses a looped 24-layer model. No evidence of a numerically lossless
+loader for our Small checkpoint was found in the inspected Maya engine.
+No large download, conversion or end-to-end Maya measurement.
+
+## Rerun on core-1
+
+[Build commands and raw results](inkling2-small-results.md). The reference
+here is the strict FP32 path on the original packed checkpoint. Expert
+LRU budgets 74/80 GiB, host budget 352 GiB including up to 61,432 MiB
+of pinned payload. No frequency admission, MTP or prefix reuse.
+
+### Real independent requests
+
+128 input and 128 generated tokens **per request**. C, then add English,
+then TypeScript and JSON. Identical short and long weights, different
+prompt scratch and output-head placement. Every repetition uses fresh
+sequence state. The first trial fills empty application caches. Brackets
+give min and max across the six subsequent trials. Rates are tokens/s.
+
+| Requests | Cold TTFT by lane, s | Cold prefill / decode | Repeat prefill | Repeat decode | Repeat wall, s |
+|---|---|---|---|---|---:|
+| 1 | 27.74 | 4.61 / 8.64 | 41.24 [41.12–41.39] | 21.59 [21.55–21.60] | 8.99 |
+| 2 | 26.56 / 32.82 | 7.80 / 15.94 | 29.25 [29.22–29.45] | 23.66 [23.65–23.72] | 19.49 |
+| 4 | 29.83 / 38.99 / 33.09 / 42.44 | 12.06 / 17.58 | 36.49 [36.29–36.58] | 20.33 [20.29–20.42] | 39.02 |
+
+| Requests | Repeat TTFT by lane, s | Per-lane output rate after first emission | ITL p50 / p95 / p99, ms | Worst gap, s |
+|---|---|---|---|---:|
+| 1 | 3.10 | 21.59 | 44.8 / 62.6 / 72.9 | <0.1 |
+| 2 | 4.57 / 8.75 | 8.54 / 11.83 | 82 / 108 / 147 | 4.34 |
+| 4 | 5.13 / 9.81 / 12.12 / 14.03 | 3.77 / 4.36 / 4.73 / 5.09 | 194 / 238 / 275 | 9.11 |
+
+A cohort returns 256 or 512 real output tokens. Aggregate decode counts
+254 or 508 tokens after the barrier. A user's clock keeps running while
+other prompts finish. A pooled p99 misses multi-second second-token stalls.
+The end-to-end output rates of the repeated cohorts are 13.14 and 13.12.
+The independent control rotation C → English → TypeScript → JSON produced
+TTFTs of 25.49, 9.05, 5.94 and 4.85 s and decode of 9.35, 15.35, 19.74
+and 19.00 tok/s. That is one sample per transition. All seven pipeline
+cohorts at each width matched independent greedy outputs and complete
+logit digests (1,792 + 3,584 tokens). The forward checks cover these
+inputs, without proving semantic quality or a stable tail under load.
+
+### Memory and utilization
+
+Medians over repeats for cache ratios and traffic. Sampled GPU peaks
+and mean utilization cover whole processes including setup and teardown.
+RSS covers resident mappings too. CPU is expressed in units of one core.
+
+| B | GPU hits by count / bytes | Expert upload prefill / decode GiB | Expert host / locked GiB peak | RSS GiB / CPU | GPU0 / GPU1 MiB peak | GPU0 / GPU1 mean busy % |
+|---|---|---|---|---|---|---|
+| 1 | 94.97% / 94.75% | 56.80 / 40.83 | 177.90 / 59.98 | 189.06 / 133% | 85,726 / 89,108 | 14.4 / 23.7 |
+| 2 | 90.48% / 90.17% | 186.41 / 179.58 | 244.03 / 59.97 | 254.72 / 172% | 85,840 / 89,108 | 22.4 / 35.7 |
+| 4 | 89.54% / 89.32% | 332.28 / 462.93 | 281.74 / 59.97 | 288.21 / 180% | 86,068 / 90,856 | 27.0 / 39.1 |
+
+The first sample charged 94.35 / 65.00 / 149.44 GiB of process storage
+reads respectively. Repeat medians were zero. Expert uploads per useful
+decode token rose from 0.322 to 0.707 to 0.911 GiB. Workload diversity,
+order, the cache split and scheduling are confounded. The table cannot
+isolate the price of one more lane. A serial control with the same prompts
+and two stage banks is needed for a speedup claim.
+
+Solo expert peaks are 73.98/78.32 GiB. Each device owns approximately
+5.06 GiB of dense attention matrices and 81 MiB of routers. The BF16
+head (1.73 GiB padded) belongs to GPU1 in ordinary runs and GPU0 in long
+runs. There are also constant buffers, transient expert groups, CUDA
+context, history and scratch. Sampled process totals cannot isolate
+each allocator. Per lane KV payload is 8,192 bytes per layer-position
+(8 heads × 128 channels × two FP32 vectors). With capacity C, ordinary
+execution needs 8,192 × (40 min(C,1024) + 8C) bytes. Long mode uses
+all 48C positions to prevent aliasing during grouped writes, about 3 GiB
+at 8K. Two nine-vector host frame arrays add 324 KiB per prompt token,
+plus 18 KiB for the final vector. History cannot alias across lanes.
+
+## What is actually batched
+
+The path is already layer-major. Replacing a loop of singleton forwards
+does not describe the remaining work. These are three different widths.
+
+1. `ifn_small_device_bf16` uses genuine 16-row tiled products for aligned
+   BF16 projections, two tiles per 32-position callback. A residual tile
+   goes through the shared BF16 linear launcher. KV, causal attention and
+   convolution are device operations. Each channel advances convolution
+   taps in order. Relative projection, sink and dynamic temperature are
+   part of the attention contract. Softmax and channel accumulations
+   are still ordered within each query.
+2. `ifn_small_begin_split` performs a stable host counting sort by
+   availability and expert. `ifn_small_pack_tiles` and
+   `ifn_small_project_prompt` issue separate 4, 2 and 1-row products
+   in FP32, even when hundreds of tokens want one expert. Miss handling
+   protects at most 1,024 positions. The prepared range overlaps refill
+   on another stream. Output slots are disjoint until
+   `ifn_small_accumulate_selected`. The current grouping saves copies
+   but does not exploit a whole prompt as a GEMM dimension.
+3. The two-stage pipeline overlaps requests under separate locks.
+   The regular arm shares no expert product across requests. GPU-resident
+   routing still synchronizes with the host for the expert table.
+   Per-row mapped embedding reads, depth normalization, residual math,
+   CPU-visible cut frames, returned projections, sampling and the
+   per-miss memory check remain. An entirely device-resident hit path
+   would require a new ownership protocol for the cache and a native
+   stage boundary. Attention and convolution histories can stay on
+   device under the current model.
+
+## Bounds and confidence
+
+Use [work(n)](../../tools/analyze_small_prefill.py) for useful matrix and
+causal FLOPs. Count two operations per multiply-add. 4.713B dense, 0.085B
+router and 12.231B selected expert coefficients give 17.028B per body
+position before attention, excluding normalization, convolution and the
+final-only head. The packed expert demand before reuse is 7,835,222,016
+bytes per position. At 8K the body needs about 35.88 GFLOP/position.
+500, 1,500 and 3,000 tok/s require respective sustained useful rates of
+17.94, 53.81 and 107.63 TFLOP/s plus overhead. At 21.8K the requirement
+rises to 37.26 GFLOP/position. A peak low-precision tensor-core rate
+cannot certify any of those rates under FP32 semantics.
+
+The earlier 8K [layer-major trace](../design/inkling2-small-prefill.md)
+has 23.09 s attention, 4.79 s dense and 4.62 s expert MMA. Replaying
+the interval union from `ltr126.dej9NC/trace8192.sqlite` gives 21.74 s
+of GPU0 activity, 23.30 s of GPU1 activity and **zero** simultaneous
+kernel/copy activity between GPUs. Even hiding all copies and eliminating
+all gaps at fixed serialized kernel cost gives about 238 tok/s.
+Attention alone exceeds the entire 16.38 s budget for 500 tok/s. This
+ceiling applies to that MMA workload. The strict FP32 baseline needs
+independent attribution.
+
+With 40.83 GiB per 127 decode intervals, an ideal single 53.6 GiB/s link
+needs 0.762 s just for uploads. At 28 GB/s pageable, about 1.57 s.
+Actual generation took 5.88 s. A 40 tok/s target has 25 ms per step, of
+which payload alone takes at least 6.0 ms at the pinned rate. Overlap
+can hide part of that service time. A longer-context working set can
+change it dramatically. Never add cumulative host API waits to GPU time.
+The 107.1 GiB/s concurrent ceiling requires actual independent traffic.
+Physical DRAM and tensor-pipe counters remain unverified. Device counters
+require additional privileges on this host and passwordless sudo was
+unavailable. The kernel trace does not measure either hardware counter.
+
+## Decisions for the next experiment
+
+- High confidence in real pipeline concurrency and exact matches on
+  this panel. Low confidence in any cross-engine multiplier. The 42
+  published vs 36.08 historical comparison implies 1.16×. The new
+  21.59 result implies 1.95×. These ratios mix cache states, prompts,
+  arithmetic and hardware settings. Neither estimates an engine effect.
+- No matched 21.8K run in the current tree. The 8K diagnostic has a
+  static shared-memory assertion on the per-query score buffer, a
+  host context cap and an explicit one-prediction contract. Simply
+  increasing a CLI constant would not make it safe. The next comparison
+  requires bounded score scratch and an extended qualification probe.
+- First address the long attention critical path, preserving relative
+  logits, clipping, temperature, sink, ordered accumulation and history.
+  Second decouple per-layer expert lifetime from the projection tile
+  and test scan-resistant residency on fresh and rotating inputs.
+  Third use wider groups for shared expert math with measured routing
+  histograms. Treat joint request grouping and simultaneous two-link
+  expert ownership as architectural decisions requiring evidence.
+  Retain private histories and a fixed numerical profile per request.
+- Adopt Maya's independent pass and workspace dimensions, StreamLX's
+  explicit lifetime management and 2fast2inkling's admission accounting.
+  Avoid assuming that replication or speculative verification is free.
+  Measurements must separate layer scheduling from reductions, cache
+  policy, attention precision and kernel changes.
