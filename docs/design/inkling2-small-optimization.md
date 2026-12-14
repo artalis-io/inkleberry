@@ -120,11 +120,19 @@ positions per callback this improved the 128-token replay from
 The 32-position result is opt-in. The wider attention path also
 matched the historical FP32 greedy and MTP digests on a short prompt.
 
-Refresh the profile at 32 positions. Separate GPU kernels, copies,
-stage synchronization and host work. Measure the per-row KV and
-post-convolution launches before parallelizing them. Keep ordered
-history updates and wrap boundaries explicit. Repeat with prompt
-turnover and unequal concurrent requests before changing defaults.
+[Grouped state updates](inkling2-small.md#group-temporal-convolution-and-kv-preparation)
+cut 30,720 KV preparation and convolution launches to 816. Warm
+solo prefill rose from 167 to 179 tok/s. Solo decode fell about
+0.7%. Paired FP32 prefill rose from 140 to 147 tok/s. Keep the
+flag experimental. Check whether specializing scalar launches
+recovers the small decode loss.
+
+In the 128-token trace, 153 ms of GPU gaps fell between activation
+downloads and uploads for consecutive attention and MLP calls.
+Attribute these gaps to host row preparation, submission and waits
+before moving any more work to CUDA. A further 237 ms was spent
+on exposed copies. Test changing prompts, unequal concurrent lanes
+and longer contexts before changing defaults.
 
 ## Resident speed targets
 

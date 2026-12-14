@@ -6733,3 +6733,119 @@ Paired prefill ratios were 1.0555 [1.0399, 1.0569] and 1.0576
 throughput gain. The first paired request still required 35–38 s.
 These short repeated inputs do not qualify rotating prompts,
 long contexts or a production serving policy.
+
+## Group temporal convolution and KV preparation
+
+At 128 prompt positions over 48 layers the wide projection profile
+still issued five state kernels per position per layer. Mini keeps
+a short rolling convolution per channel. Small needs six retained
+positions to reconstruct three lags after up to three speculative
+rejections. In the Small qualification driver, add
+`-DIFN_SMALL_GROUP_STATE` to the CUDA build. Each channel advances
+in order and writes only the final six positions into its own ring.
+Static filters keep oldest-first accumulation. Dynamic filters use
+the current row's taps in newest-first order. KV normalization runs
+one block per input position after both convolutions. A grouped
+tile must fit contiguous KV slots. Independent decode lanes keep
+separate launches, cursors and histories.
+
+The CUDA state fixture now rejects a four-row rewind and exercises
+a three-row rewind after filling the ring several times. Replay with
+changed inputs must agree with a separate scalar lane, including the
+oldest retained tap. Run the existing state test with `--wide-dense`
+for a 32-position tile. Its default fixture uses eight positions.
+
+### Device trace
+
+On core-1 run the layer-filtered dual-MMA recipe with 32-position
+attention and six generations. Profile CUDA with Nsight Systems,
+sampling and CPU context switches disabled. The two captures have
+no NVTX ranges. Bound the last prefill from the first of its 1,408
+dense tile kernels to the end of the next vocabulary projection
+(grid X above 40,000). This excludes initial input processing.
+The 47.46 ms of state kernels and 13.72 ms of gaps between adjacent
+same-kind state launches put the direct opportunity at about 61 ms
+before paying for the grouped replacements.
+
+| Last prefill interval | `profkv.jA6Nb0` | `profafter.vu3m7c` |
+|---|---:|---:|
+| Convolution launches | 24,576 | 624 |
+| KV preparation launches | 6,144 | 192 |
+| Convolution GPU ms | 20.69 | 5.90 |
+| KV preparation GPU ms | 26.77 | 0.90 |
+| Union of kernel intervals ms | 296.86 | 255.35 |
+| Copy intervals outside kernels ms | 237.24 | 236.97 |
+| Neither kernels nor copies ms | 242.30 | 248.14 |
+| Traced interval ms | 776.40 | 740.45 |
+
+The 624 convolution launches comprise K, V and attention post across
+four tiles plus one MLP post per layer. In the grouped trace, gaps
+from 32-row attention downloads to the next attention or full MLP
+upload total 59.06 + 55.38 ms. Another 38.71 ms falls between
+128-row MLP downloads and 32-row attention uploads. These are elapsed
+gaps across both devices. CPU work, Python transitions, copies being
+submitted and synchronization need separate attribution before
+selecting the next optimization.
+
+### FP32 expert checks
+
+`groupmtp.sq8wqk` reproduced all 256 tokens and logit hashes from
+`exactmtp.MzgH4f` in greedy and independent MTP runs. With six accepted
+proposals per request, MTP decode took 424 ms [423, 426] versus
+388 ms [387, 388] greedy over the last twelve runs. No change to
+the speculation policy.
+
+`grouppair.P4QNxt` uses the same FP32 expert pipeline protocol as
+`exactpair.fixHuU` with 32-position attention in all arms. Compare
+the final eight of twelve two-request cohorts per arm. All 1,152
+tokens and logit hashes matched the independent solo references.
+Aggregate rates divide phase tokens by elapsed phase wall time.
+
+| Warm metric | Previous | Grouped | Previous |
+|---|---:|---:|---:|
+| Prefill tok/s | 139.62 [137.91, 141.44] | 146.80 [144.69, 149.59] | 139.72 [139.10, 141.39] |
+| Decode tok/s | 57.94 [57.72, 60.24] | 59.86 [57.42, 61.10] | 58.47 [57.34, 61.20] |
+| End-to-end output tok/s | 42.80 | 44.48 | 43.09 |
+| Median TTFT per lane ms | 147 / 229 | 140 / 218 | 147 / 229 |
+| Token interval p95 ms | 44.57 | 43.91 | 44.41 |
+
+Paired prefill ratios were 1.0471 [1.0389, 1.0736] and 1.0502
+[1.0330, 1.0607]. Decode ratios were 1.0181 [0.9977, 1.0334] and
+0.9999 [0.9965, 1.0296]. The paired end-to-end ratios were 1.0302
+[1.0091, 1.0388] and 1.0150 [1.0073, 1.0420]. No reliable decode gain.
+
+### Solo dual-MMA check
+
+Keep the 128-input, 16-output layer-filtered configuration from
+`dense32.xjiE2m` with 32-position attention throughout. Only the
+grouped build changes. Exclude `groupkv.teTfVO` from timing because
+a separate CPU workload started during the candidate. A repeat
+`groupidle.uDDRYh` gave 165.89 / 178.96 / 163.09 warm prefill tok/s
+but background activity appeared during the first control. Both
+sweeps passed the prediction and logit comparisons. Repeat again
+with host activity recorded every two seconds.
+
+`groupagain.ZNVwWN` had no competing Java process in any of 66
+samples. Use the final six of ten generations per fresh process.
+The grouped CUDA binary SHA-256 was
+`37803e100f0afcac244da78ef83e92e60d914ab6e218a716032993ca84e1ca11`.
+
+| Warm metric | Previous | Grouped | Previous |
+|---|---:|---:|---:|
+| Prefill tok/s | 167.23 [151.64, 169.57] | 178.65 [160.22, 180.51] | 167.21 [151.81, 169.84] |
+| Decode tok/s | 36.34 [36.16, 36.36] | 36.08 [34.90, 36.25] | 36.33 [36.13, 36.39] |
+| Decode interval p95 ms | 27.86 | 28.07 | 27.89 |
+| Prefill time ms | 765.4 | 716.5 | 765.5 |
+| Expert copy calls ms | 244.6 | 244.6 | 244.6 |
+
+Paired prefill ratios were 1.0655 [1.0577, 1.0704] and 1.0629
+[1.0581, 1.0938]. Decode ratios were 0.9930 [0.9752, 0.9998] and
+0.9928 [0.9777, 0.9974]. These and the pipeline intervals above
+use the same 10,000 paired bootstrap resamples, seed 91. All three
+arms uploaded 12.44 GiB median in warm prefill, zero in decode and
+had no warm RAM misses. Every arm accounted for 491,520 expert
+selections. All 480 predictions and logit hashes matched the retained
+dual-MMA reference. The small solo decode regression warrants keeping
+this opt-in while separating prompt launches from the scalar path.
+This only measures repeated inputs. Neither trace nor sweep qualifies
+unseen prompts, longer contexts or a deployment default.

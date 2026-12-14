@@ -83,6 +83,9 @@ def attention_isolation(first, second, share=None, global_layer=None, wide=False
             if abs(advance(second, 4, 1) + 1 / 12) > 2e-6:
                 raise AssertionError("Independent continuation lost paired state")
 
+    if first.resident and first.end == 1 and first.bank is None:
+        rewind_tile(first, weights, 32 if wide else 8)
+
     if first.bank is not None:
         # Force a different host address. Only a bank surviving lane destruction
         # can still supply the nonzero projection to the fresh KV history.
@@ -181,6 +184,48 @@ def attention_isolation(first, second, share=None, global_layer=None, wide=False
                 raise AssertionError("Pair post-convolution history crossed lanes")
             if abs(advance(second, 1, 1) + 0.25 / math.sqrt(5)) > 2e-6:
                 raise AssertionError("Lost paired history on scalar continuation")
+
+
+def rewind_tile(stage, original, width):
+    """Reject three rows and replay with changed inputs at the oldest live lag."""
+    vector = C.c_float * HIDDEN
+    lag3 = C.create_string_buffer(bytes.fromhex("803f000000000000") * HIDDEN)
+    weights = (C.c_void_p * 24)(*original)
+    weights[11] = weights[18] = C.addressof(lag3)
+    commit = stage.lib.ifn_small_cuda_sequence_commit
+    commit.argtypes = [C.c_void_p, C.c_int, C.c_int]
+    keep = width - 3
+
+    def execute(rewind):
+        observed = []
+        with stage.lane(width + 1, attention_post=True):
+            def step(start, count, sign):
+                source, result = (vector * count)(), (vector * count)()
+                for i in range(count):
+                    source[i][0] = sign * (start + i + 1) * (-1 if (start + i) % 3 == 1 else 1)
+                inputs = (C.c_void_p * 3)(*[C.addressof(source)] * 3)
+                stage.attention_rows(weights, inputs, 0, start, result, count)
+                post = vector()
+                for i in range(count):
+                    stage.convolution(lag3, result[i], 0, start + i, 1, post)
+                    observed.append((result[i][0], post[0]))
+
+            if rewind:
+                step(0, width, 1)
+                if commit(stage.sequence, width, keep - 1) != 1:
+                    raise AssertionError("Rewound beyond retained history")
+                stage.check(commit(stage.sequence, width, keep))
+                del observed[keep:]
+            else:
+                for i in range(keep):
+                    step(i, 1, 1)
+            for i in range(keep, width + 1):
+                step(i, 1, -1)
+        return observed
+
+    expected = execute(False)
+    if len(set(expected[keep:])) < 2 or execute(True) != expected:
+        raise AssertionError("Grouped history diverged after three rejected rows")
 
 
 def run(library, gpu, wide=False):
