@@ -1,10 +1,12 @@
 """Small CUDA cache scheduling checks with host stand-ins for allocations and launches."""
 
+from collections import OrderedDict
 from contextlib import ExitStack
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
+from inkling2_small_lookahead import Lookahead
 from inkling2_small_text import DeviceExperts, Route, TOP_K
 
 
@@ -136,6 +138,114 @@ class RefillTest(unittest.TestCase):
         self.cache.budget = 0
         self.cache.project(self.loader, 0, 3, None, None)
         self.gpu.project.assert_called_once()
+
+    def setup_lookahead(self, initial=(8, 0, 1, 2, 3, 4, 5, 6)):
+        cache = self.cache
+        cache.reuse_slots = True
+        cache.refill_group = False
+        for expert in initial:
+            cache.access(self.loader, 0, expert)
+        runtime = Mock()
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        cache.lookahead = Lookahead(self.gpu, stack, runtime)
+        self.loader.expert_ram = SimpleNamespace(entries=OrderedDict({(0, 7): True}), pinned={(0, 7): (50, 4)})
+        def expert(layer, index, views):
+            self.expert(layer, index, views)
+            views[0].weights = 50
+        self.loader.expert = expert
+        self.assertEqual(self.select(), 0)
+        return runtime
+
+    def test_publish_only_after_completion(self):
+        runtime = self.setup_lookahead()
+        for i in range(7):
+            self.cache.project(self.loader, 0, i, None, None)
+            self.assertNotIn(7, self.resident)
+            self.assertNotIn(8, self.resident)
+            self.assertEqual(self.cache.resident + self.cache.lookahead.pending[3], 32)
+        runtime.cudaMemcpyAsync.assert_called_once()
+        runtime.cudaStreamSynchronize.assert_not_called()
+        runtime.cudaStreamSynchronize.side_effect = lambda _: self.assertNotIn(7, self.resident)
+        self.cache.project(self.loader, 0, 7, None, None)
+        runtime.cudaStreamSynchronize.assert_called_once()
+        self.assertEqual(self.resident, set(range(8)))
+        self.assertEqual(list(self.cache.entries), [(0, i) for i in range(8)])
+        self.assertEqual((self.cache.reused, self.cache.lookahead_bytes), (1, 4))
+        self.assertEqual(self.select(), 1)
+
+    def test_lookahead_preserves_intervening_hits(self):
+        runtime = self.setup_lookahead()
+        self.cache.entries.move_to_end((0, 8))
+        for i in range(6):
+            self.cache.project(self.loader, 0, i, None, None)
+            runtime.cudaMemcpyAsync.assert_not_called()
+        # Touching slot six finally makes the unrelated slot eight oldest.
+        self.cache.project(self.loader, 0, 6, None, None)
+        runtime.cudaMemcpyAsync.assert_called_once()
+        self.cache.project(self.loader, 0, 7, None, None)
+        self.assertEqual(self.resident, set(range(8)))
+        self.assertEqual(self.cache.lookahead_bytes, 4)
+
+    def test_late_eviction_rechecked_in_order(self):
+        # The next miss (slot 1) can evict a member of its own group (slot 6).
+        runtime = self.setup_lookahead((6, 8, 0, 2, 3, 4, 5, 7))
+        ram = self.loader.expert_ram
+        ram.pinned = {(0, i): (50, 4) for i in (1, 6)}
+        ram.entries = OrderedDict(ram.pinned)
+        for i in range(8):
+            self.cache.project(self.loader, 0, i, None, None)
+        self.assertEqual(self.resident, set(range(8)))
+        self.assertEqual(list(self.cache.entries), [(0, i) for i in range(8)])
+        self.assertEqual(self.cache.lookahead_bytes, 8)
+        self.assertEqual(runtime.cudaStreamSynchronize.call_count, 2)
+
+    def test_copy_failure_never_publishes(self):
+        runtime = self.setup_lookahead()
+        runtime.cudaMemcpyAsync.side_effect = RuntimeError("submission failed")
+        with self.assertRaisesRegex(RuntimeError, "submission failed"):
+            self.cache.project(self.loader, 0, 0, None, None)
+        runtime.cudaStreamSynchronize.assert_called_once()
+        self.gpu.lib.ifn_small_cuda_cache_free.assert_called_once_with(0, 100)
+        self.assertNotIn(7, self.resident)
+        self.assertIsNone(self.cache.lookahead.pending)
+
+    def test_completion_failure_never_publishes(self):
+        runtime = self.setup_lookahead()
+        runtime.cudaStreamSynchronize.side_effect = [RuntimeError("completion failed"), 0]
+        with self.assertRaisesRegex(RuntimeError, "completion failed"):
+            for i in range(8):
+                self.cache.project(self.loader, 0, i, None, None)
+        self.gpu.lib.ifn_small_cuda_cache_free.assert_called_once_with(0, 100)
+        self.assertNotIn(7, self.resident)
+        self.assertIsNone(self.cache.lookahead.pending)
+
+    def test_lookahead_under_reserve_pressure(self):
+        runtime = self.setup_lookahead()
+        self.cache.budget = 64
+        self.free = (2 << 20) + 4
+        self.cache.project(self.loader, 0, 0, None, None)
+        runtime.cudaMemcpyAsync.assert_not_called()
+        self.free = (2 << 20) - 1
+        self.cache.project(self.loader, 0, 1, None, None)
+        runtime.cudaMemcpyAsync.assert_not_called()
+        self.free = (2 << 20) + 3
+        self.cache.project(self.loader, 0, 2, None, None)
+        runtime.cudaMemcpyAsync.assert_called_once()
+        for i in range(3, 8):
+            self.cache.project(self.loader, 0, i, None, None)
+        self.assertEqual(self.cache.resident, 32)
+        self.assertEqual(self.cache.lookahead_bytes, 4)
+
+    def test_projection_failure_drains_pending_upload(self):
+        runtime = self.setup_lookahead()
+        self.gpu.lib.ifn_small_cuda_expert_resident.side_effect = RuntimeError("projection failed")
+        with self.assertRaisesRegex(RuntimeError, "projection failed"):
+            self.cache.project(self.loader, 0, 0, None, None)
+        runtime.cudaStreamSynchronize.assert_called_once()
+        self.gpu.lib.ifn_small_cuda_cache_free.assert_called_once_with(0, 100)
+        self.assertIsNone(self.cache.lookahead.pending)
+        self.assertNotIn(7, self.resident)
 
     def test_changed_retry_fails_closed(self):
         self.alter = True

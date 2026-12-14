@@ -2756,3 +2756,77 @@ slot. Preserve the existing all-resident grouped kernel and compare
 the mixed path with normal decoding before enabling it.
 Local evidence bundle `overlap.iNguDX` includes the source hashes,
 launch command, timing samples, bootstrap and trace analysis.
+
+### Mixed-residency lookahead in real Small generation
+
+Use `--expert-lookahead` in the CUDA qualification driver with
+`--device-route --reuse-slots --expert-pinned-mib 61440 --logit-digest`.
+Leave `--refill-group` off. This experiment loads `libcudart.so` on
+Linux. No change to Mini, public serving, numerical kernels or the
+all-resident grouped projection is required.
+
+After resolving the current expert, scan ahead to the next missing
+expert in the router's ascending order. Only start a copy when that
+source is already pinned and the usual eviction check calls for
+replacement. The oldest slot must have the same size, be safe to
+recycle above the free-memory reserve, and be unused by the current
+projection and any hits before the target. Unlink the old descriptor
+before submission. The slot stays charged to the same physical
+allocation. Only one copy per GPU can be pending. No new scratch
+allocation or extra host packing is needed.
+
+The stage lock protects the borrowed source. Intervening hits only
+update recency. The next miss must match the pending key and source
+extent. Wait for the nonblocking copy stream before publishing the new
+descriptor. Rescan residency after each projection, since the oldest
+slot can belong to a later expert in the same group. On failure drain
+the copy and discard its unpublished destination before releasing RAM.
+Run `python3 -B test/inkling2_small_refill.py` for adversarial schedules.
+
+The first concurrent experiment submitted zero bytes ahead. Physical
+free memory reached the safety reserve before the nominal 80 GiB cap,
+and the initial eligibility test considered only the cap. Discard
+those timings. Both paths now share the same eviction predicate.
+Require positive lookahead traffic in every warm candidate run for
+this pressure workload and zero in both controls. In pipeline mode
+check prefill and decode separately. Other workloads can legitimately
+remain fully resident.
+
+Repeat the larger directly pinned experiment with 60 GiB in **all**
+arms. Run control, lookahead and control in separate processes with
+the same arguments except the lookahead flag in the middle. Reuse
+the earlier four solo reference digests. As before use six warm
+repetitions after one cold generation per arm, with paired 95% ratio
+intervals from 10,000 bootstrap resamples.
+
+| Requests | Phase | Before tok/s | Lookahead median [range] | After tok/s | Ratio 95% intervals before / after |
+| ---: | --- | ---: | ---: | ---: | --- |
+| 1 | Prefill | 9.09 | 9.76 [9.42–9.78] | 9.24 | 1.062–1.098 / 1.037–1.059 |
+| 1 | Decode | 9.14 | 9.21 [9.15–9.23] | 9.26 | 1.004–1.022 / 0.990–0.998 |
+| 1 | Wall | 3.63 | 3.82 [3.74–3.82] | 3.70 | 1.041–1.063 / 1.022–1.034 |
+| 4 | Prefill | 21.27 | 21.32 [21.06–21.53] | 21.13 | 0.992–1.013 / 0.994–1.027 |
+| 4 | Decode | 18.39 | 18.21 [18.09–18.53] | 18.11 | 0.977–1.048 / 0.987–1.026 |
+| 4 | Wall | 7.23 | 7.24 [7.18–7.32] | 7.21 | 0.991–1.019 / 0.996–1.027 |
+
+All 21 singleton runs preserved greedy tokens, full FP32 logit digests
+and cache counters other than the new transfer attribution. Lookahead
+covered 27,787,567,104 of 75,106,455,552 uploaded bytes per warm
+request. Relative to the faster control, prefill improved 5.6% and wall
+throughput improved 3.2%. Decode fell between the controls.
+
+All 84 concurrent lane runs matched solo tokens and logit digests.
+Lookahead covered a median 11.2% of prefill and 10.5% of decode upload
+bytes. All three arms uploaded a median 141.94 GiB per warm cohort
+without expert shard reads. Median first-token times for the candidate
+were 4.61, 5.04, 5.54 and 5.20 s. Per-lane p95 token intervals were
+1025, 672, 265 and 605 ms. Every concurrent throughput interval spans
+parity. Traffic attributed to lookahead counts bytes submitted ahead,
+regardless of how much copy time overlapped computation.
+
+Keep this qualification switch off by default. The short repeated
+singleton prefill under forced eviction benefited. The operator gains
+did not translate into a reliable decode or four-request improvement.
+Before investing in deeper prefetch, measure the remaining synchronous
+miss path, including route retries, residency bookkeeping and projection
+launches. Local evidence `reserve-lookahead.Mfl6FI` contains the corrected
+run script, hashes, GPU samples, reports and analysis.

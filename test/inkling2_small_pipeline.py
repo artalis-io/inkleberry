@@ -117,6 +117,7 @@ def expert_counters(caches, banks):
     """Cumulative traffic at a phase boundary, with both stages quiescent."""
     return dict(hits=sum(c.hits for c in caches), misses=sum(c.misses for c in caches),
                 upload_bytes=sum(c.uploaded for c in caches),
+                lookahead_bytes=sum(c.lookahead_bytes for c in caches),
                 pinned_upload_bytes=sum(c.pinned_uploads for c in caches),
                 evictions=sum(c.evictions for c in caches), reused_slots=sum(c.reused for c in caches),
                 ram_hits=sum(b.hits for b in banks), ram_misses=sum(b.misses for b in banks),
@@ -188,6 +189,9 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                  for gpu in cuda]
         for bank in banks:
             stack.callback(bank.files.close)
+        if args.expert_lookahead:
+            for cache in caches:
+                cache.enable_lookahead(stack)
         locks = [Lock() for _ in attention]
         lanes = [Lane(locks, banks, args.prefill_width) for _ in prompts]
         devices = [attention] + [[CudaAttention(args.cuda_attention, a.gpu, a.first, a.end)
@@ -240,7 +244,7 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
     for name, width in widths.items():
         report = dict(mode=args.pipeline, prompts=prompts, layer_cut=args.layer_cut, profile=args.profile,
                       paired_decode=args.compare_decode and name == "pipeline",
-                      expert_pinned_mib=args.expert_pinned_mib,
+                      expert_pinned_mib=args.expert_pinned_mib, expert_lookahead=args.expert_lookahead,
                       reuse_slots=args.reuse_slots or (args.compare_reuse and name == "pipeline"),
                       prefill_width=width, device_route=args.device_route, refill_group=args.refill_group,
                       runs=runs[name])
@@ -253,6 +257,8 @@ def check_traffic(run, reuse):
             "ram_hits", "ram_misses", "pread_bytes")
     if "pinned_upload_bytes" in run["wall"].get("experts", {}):
         keys += ("pinned_upload_bytes",)
+    if "lookahead_bytes" in run["wall"].get("experts", {}):
+        keys += ("lookahead_bytes",)
     phases = ("prefill", "decode", "wall") if "prefill" in run else ("wall",)
     for name in phases:
         counts = run[name].get("experts", {})
@@ -261,6 +267,8 @@ def check_traffic(run, reuse):
         pinned = counts.get("pinned_upload_bytes", 0)
         if type(pinned) is not int or not 0 <= pinned <= counts["upload_bytes"]:
             raise ValueError("Invalid pinned upload traffic")
+        if counts.get("lookahead_bytes", 0) > pinned:
+            raise ValueError("Invalid lookahead traffic")
         if counts["reused_slots"] > counts["evictions"] or (counts["reused_slots"] and not reuse):
             raise ValueError("Invalid slot reuse")
         if counts["misses"] != counts["ram_hits"] + counts["ram_misses"]:

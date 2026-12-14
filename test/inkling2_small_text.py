@@ -178,7 +178,8 @@ class DeviceExperts:
         self.entries = OrderedDict()
         self.resident = self.peak = self.hits = self.misses = self.evictions = self.uploaded = 0
         self.reuse_slots = reuse_slots
-        self.reused = self.pinned_uploads = 0
+        self.reused = self.pinned_uploads = self.lookahead_bytes = 0
+        self.lookahead = None
         if reuse_slots:
             projections.lib.ifn_small_cuda_cache_overwrite.argtypes = [
                 C.c_int, C.c_void_p, C.c_size_t, C.POINTER(C.c_void_p), C.POINTER(C.c_size_t), C.c_size_t]
@@ -198,6 +199,13 @@ class DeviceExperts:
             ]
             projections.check(lib.ifn_small_cuda_routes_enable(projections.work))
         cleanup.callback(self.close)
+
+    def enable_lookahead(self, cleanup):
+        from inkling2_small_lookahead import Lookahead
+        self.lookahead = Lookahead(self.projections, cleanup)
+
+    def needs_eviction(self, size, free):
+        return self.resident + size > self.budget or free < self.reserve + (2 << 20) + size
 
     def evict(self, reuse_bytes=0):
         key = next(iter(self.entries))
@@ -224,6 +232,9 @@ class DeviceExperts:
                 loader.expert_ram.entries.move_to_end(key)
         else:
             self.misses += 1
+            pending = self.lookahead and self.lookahead.pending
+            if pending and (pending[0] != key or key not in loader.expert_ram.entries):
+                raise RuntimeError("Small lookahead crossed another RAM lookup")
             views = (View * 2)()
             loader.expert(layer, expert, views)
             addresses = [v for i in range(2) for v in (views[i].weights, views[i].scales)]
@@ -236,7 +247,7 @@ class DeviceExperts:
             minimum = self.reserve + (2 << 20)
             chunks = (C.c_void_p * 4)(*addresses)
             lengths = (C.c_size_t * 4)(*sizes)
-            while self.entries and (self.resident + size > self.budget or info.value < minimum + size):
+            while not pending and self.entries and self.needs_eviction(size, info.value):
                 # The same LRU victim would otherwise be freed and immediately
                 # reallocated. Never hold extra slots outside the byte budget.
                 reuse = self.reuse_slots and self.resident <= self.budget and info.value >= minimum
@@ -250,7 +261,11 @@ class DeviceExperts:
                 self.pinned_uploads += size
             gpu = self.projections
             pointer = C.c_void_p(recycled)
-            if recycled is not None:
+            if pending:
+                pointer.value = self.lookahead.consume(key, addresses[0], size)
+                self.reused += 1
+                self.lookahead_bytes += size
+            elif recycled is not None:
                 try:
                     gpu.check(gpu.lib.ifn_small_cuda_cache_overwrite(
                         gpu.gpu, recycled, size, chunks, lengths, 4))
@@ -273,7 +288,18 @@ class DeviceExperts:
         return None
 
     def project(self, loader, layer, expert, source, result):
+        if self.lookahead:
+            try:
+                return self.project_slot(loader, layer, expert, source, result)
+            except BaseException:
+                self.lookahead.discard()
+                raise
+        return self.project_slot(loader, layer, expert, source, result)
+
+    def project_slot(self, loader, layer, expert, source, result):
         transient = self.access(loader, layer, expert)
+        if self.lookahead:
+            self.lookahead.stage(self, loader.expert_ram, (layer, expert))
         if transient is not None:
             self.projections.project(transient, source, result)
             return
@@ -320,6 +346,9 @@ class DeviceExperts:
             ids[i], coefficients[i] = route.ids[i], route.coefficients[i]
         if route.missing:
             self.route_misses += 1
+            if self.lookahead:
+                self.lookahead.begin(layer, route.ids)
+                return
             if not self.refill_group or not self.refill(loader, layer, route):
                 return
             # Reuse the qualified grid, including its device-side missing-slot
@@ -363,7 +392,7 @@ class DeviceExperts:
         return dict(gpu=self.projections.gpu, budget_bytes=self.budget, peak_bytes=self.peak,
                     hits=self.hits, misses=self.misses, evictions=self.evictions,
                     expert_upload_bytes=self.uploaded, pinned_upload_bytes=self.pinned_uploads,
-                    group_hits=self.group_hits,
+                    lookahead_bytes=self.lookahead_bytes, group_hits=self.group_hits,
                     route_misses=self.route_misses, refilled_groups=self.refilled, reused_slots=self.reused)
 
 
@@ -996,7 +1025,7 @@ def generate(args, library, loader, profile, caches):
             tiers = [
                 dict(gpu=now["gpu"], **{key: now[key] - previous[key] for key in
                       ("hits", "misses", "evictions", "expert_upload_bytes", "group_hits",
-                       "route_misses", "refilled_groups", "reused_slots", "pinned_upload_bytes")})
+                       "route_misses", "refilled_groups", "reused_slots", "pinned_upload_bytes", "lookahead_bytes")})
                 for now, previous in zip((cache.report() for cache in caches), before)
             ]
             results.append(dict(tokens=tokens, prefill_seconds=ttft, decode_seconds=latencies,
@@ -1010,6 +1039,7 @@ def generate(args, library, loader, profile, caches):
              layer_cut=args.layer_cut, prefill_width=args.prefill_width,
              resident_dense=args.resident_dense, resident_router=args.resident_router, device_route=args.device_route,
              device_head=args.device_head, refill_group=args.refill_group,
+             expert_lookahead=args.expert_lookahead,
              reuse_slots=args.reuse_slots, expert_pinned_mib=args.expert_pinned_mib, runs=results),
         indent=2) + "\n")
 
@@ -1063,6 +1093,9 @@ def run(args):
             ram = ExpertRAM(args.expert_ram_mib << 20, args.expert_pinned_mib << 20,
                             projections[0] if args.expert_pinned_mib else None)
             cleanup.callback(ram.files.close)
+        if args.expert_lookahead:
+            for cache in caches:
+                cache.enable_lookahead(cleanup)
         handoff = CudaHandoff(args.cuda_attention, *gpu_ids, cleanup) if args.second_gpu is not None else None
         capture(args, identity, shards, library, profile, cases, ram, projections, attention, caches, handoff)
 
@@ -1226,6 +1259,8 @@ if __name__ == "__main__":
     parser.add_argument("--device-route", action="store_true")
     parser.add_argument("--reuse-slots", action="store_true",
                         help="Overwrite exact-size LRU victims after device retirement")
+    parser.add_argument("--expert-lookahead", action="store_true",
+                        help="Overlap the next pinned route miss with resident projections")
     parser.add_argument("--refill-group", action="store_true")
     parser.add_argument("--resident-router", action="store_true")
     parser.add_argument("--resident-group", action="store_true")
@@ -1282,6 +1317,9 @@ if __name__ == "__main__":
         parser.error("Pinned expert sources require a VRAM cache and must fit the RAM budget")
     if args.reuse_slots and args.expert_vram_mib is None:
         parser.error("--reuse-slots requires an expert VRAM budget")
+    if args.expert_lookahead and not (args.device_route and args.reuse_slots and args.expert_pinned_mib
+                                      and args.logit_digest and not args.refill_group):
+        parser.error("Lookahead needs device routing, reused slots, pinned RAM, logit digests and no group refill")
     if args.refill_group and not args.device_route:
         parser.error("--refill-group requires --device-route")
     if args.device_route and not (args.resident_router and args.expert_vram_mib is not None):
