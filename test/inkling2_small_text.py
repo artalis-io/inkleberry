@@ -59,6 +59,8 @@ ResidentGroup = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_size_t, C.POINTER(C.c_size_
 DeviceRoute = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_size_t, C.c_void_p, C.c_void_p,
                          C.c_void_p, C.c_void_p, C.POINTER(C.c_size_t), C.POINTER(C.c_float),
                          C.c_void_p, C.POINTER(C.c_int))
+DecodePost = C.CFUNCTYPE(C.c_int, *DeviceRoute._argtypes_[:5], *DeviceRoute._argtypes_[6:],
+                         C.c_void_p, C.c_size_t)
 PromptMoE = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_size_t, C.c_void_p, C.c_void_p, C.c_void_p,
                          C.c_size_t)
 PromptPost = C.CFUNCTYPE(C.c_int, *PromptMoE._argtypes_, C.c_void_p, C.c_size_t)
@@ -623,14 +625,23 @@ class DeviceExperts:
         gpu.check(project(gpu.work, layer, order, rows, count, *extra))
         return staged
 
-    def select(self, loader, layer, weights, bias, source, logits, ids, coefficients, output, grouped):
+    def select(self, loader, layer, weights, bias, source, logits, ids, coefficients, output, grouped, post=None):
         route = Route()
         gpu = self.projections
         select = (gpu.lib.ifn_small_cuda_decode_overlap if self.decode_overlap
                   else gpu.lib.ifn_small_cuda_route_group)
+        extra = ()
+        project = gpu.lib.ifn_small_cuda_prompt_project if self.decode_overlap else None
+        if post is not None:
+            if not self.decode_overlap:
+                raise ValueError("Decode post requires overlap")
+            sequence, taps, position = post
+            extra = (sequence.lib.ifn_small_cuda_mlp_post, sequence.sequence, position, taps)
+            select = gpu.lib.ifn_small_cuda_decode_post
+            project = gpu.lib.ifn_small_cuda_prompt_project_post
         try:
             gpu.check(select(gpu.work, layer, gpu.router_address(layer, weights), bias, source,
-                             C.byref(route), logits, output))
+                             C.byref(route), logits, output, *extra))
             for i in range(TOP_K):
                 ids[i], coefficients[i] = route.ids[i], route.coefficients[i]
             if self.decode_overlap and 0 < route.missing < (1 << TOP_K) - 1:
@@ -638,7 +649,7 @@ class DeviceExperts:
                 if not self.refill(loader, layer, route):
                     gpu.check(gpu.lib.ifn_small_cuda_prompt_abort(gpu.work))
                     return
-                gpu.check(gpu.lib.ifn_small_cuda_prompt_project(gpu.work, layer, None, output, 1))
+                gpu.check(project(gpu.work, layer, None, output, 1, *extra))
                 self.split_groups += 1
                 grouped[0] = 1
                 return
@@ -1381,9 +1392,13 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
             else:
                 embed, _ = shards.read(text, "embed.weight", "BF16", (PADDED_VOCAB, HIDDEN), token)
                 weights = TextWeights(embed, norm, query, final_norm, head)
-                status = loader.step(library.ifn_small_text_step, lane, C.byref(weights), loader.load_layer,
-                                     loader.load_expert, loader.projection_ops, Observe(), None,
-                                     None, final if predict or taps is not None else None, logits if predict else None)
+                call = library.ifn_small_text_step
+                common = (lane, C.byref(weights), loader.load_layer, loader.load_expert, loader.projection_ops)
+                outputs = (final if predict or taps is not None else None, logits if predict else None)
+                if getattr(args, "decode_post", False) and predict:
+                    status = loader.step(library.ifn_small_text_step_post, *common, *outputs, loader.decode_post)
+                else:
+                    status = loader.step(call, *common, Observe(), None, None, *outputs)
                 if status:
                     if loader.error:
                         raise loader.error
@@ -1569,6 +1584,9 @@ def run(args):
     library.ifn_small_text_step.argtypes = [C.c_void_p, C.POINTER(TextWeights), LoadLayer,
                                             LoadExpert, C.POINTER(ProjectionOps), Observe, C.c_void_p] + [C.c_void_p] * 3
 
+    if args.decode_post:
+        library.ifn_small_text_step_post.argtypes = [
+            *library.ifn_small_text_step.argtypes[:5], C.c_void_p, C.c_void_p, DecodePost]
     if args.prefill_width > 1:
         library.ifn_small_text_prefill.argtypes = library.ifn_small_text_step.argtypes[:5] + [
             C.c_size_t, C.c_void_p, C.c_size_t, C.c_void_p]
@@ -1658,6 +1676,19 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
     def device_route(layer, weights, bias, source, logits, ids, coefficients, output, grouped):
         caches[owner(layer)].select(loader, layer, weights, bias, source, logits, ids,
                                     coefficients, output, grouped)
+
+    def decode_post(layer, weights, bias, source, ids, coefficients, output, grouped, taps, position):
+        stage = owner(layer)
+        caches[stage].select(loader, layer, weights, bias, source, None, ids, coefficients, output,
+                             grouped, (attention[stage], taps, position))
+
+    if getattr(args, "decode_post", False):
+        extra = [C.c_void_p, C.c_void_p, C.c_int, C.c_void_p]
+        for cache in caches:
+            lib = cache.projections.lib
+            lib.ifn_small_cuda_decode_post.argtypes = [*lib.ifn_small_cuda_decode_overlap.argtypes, *extra]
+            lib.ifn_small_cuda_prompt_project_post.argtypes = [*lib.ifn_small_cuda_prompt_project.argtypes, *extra]
+        loader.decode_post = DecodePost(loader.checked(decode_post))
 
     def prompt_moe(layer, weights, bias, rows, count):
         caches[owner(layer)].prompt(loader, layer, weights, bias, rows, count)
@@ -1828,6 +1859,8 @@ if __name__ == "__main__":
                         help="Predict from the last grouped prompt row instead of a separate scalar pass")
     parser.add_argument("--attention-post", action="store_true",
                         help="Apply attention convolution on the device before returning each row")
+    parser.add_argument("--decode-post", action="store_true",
+                        help="Chain scalar grouped expert reduction and sequence convolution on GPU")
     parser.add_argument("--decode-overlap", action="store_true",
                         help="Project resident scalar picks while loading missing experts")
     parser.add_argument("--prompt-read-depth", type=int, default=1, choices=(1, 2, 4, 8),
@@ -1938,6 +1971,10 @@ if __name__ == "__main__":
         parser.error("--resident-constants requires --retain-dense and digests or an MTP control")
     if args.attention_post and not (args.cuda_attention and (args.logit_digest or args.mtp_reference)):
         parser.error("--attention-post requires CUDA attention and digests or an MTP control")
+    if args.decode_post and (args.compare_decode or args.pipeline == "mixed"):
+        parser.error("--decode-post is for scalar decode, including overlapping pipeline stages")
+    if args.decode_post and not (args.decode_overlap and args.attention_post and args.prompt_post):
+        parser.error("--decode-post requires --decode-overlap, --attention-post and --prompt-post")
     if args.decode_overlap and not (args.prompt_overlap and (args.logit_digest or args.mtp_reference)):
         parser.error("--decode-overlap requires --prompt-overlap and digests or an MTP control")
     if args.prompt_overlap and not args.prompt_moe:

@@ -519,10 +519,10 @@ ifn_small_cuda_route_update(ifn_small_cuda_work *work, int layer, int expert,
     return cudaSuccess;
 }
 
-extern "C" __attribute__((visibility("default"))) int
-ifn_small_cuda_route_group(ifn_small_cuda_work *work, int layer, const uint8_t *matrix,
-                           const float *bias, const float *input, ifn_small_route *route,
-                           float *logits, float *output) {
+static int ifn_small_route_project(ifn_small_cuda_work *work, int layer, const uint8_t *matrix,
+                                   const float *bias, const float *input, ifn_small_route *route,
+                                   float *logits, float *output, ifn_small_prompt_post *post,
+                                   void *sequence, int position, const uint8_t *taps) {
     if (!work || work->pending_rows || !work->expert_table || !matrix || !bias || !input || !route || !output ||
         layer < 0 || layer >= ifn_small_router_layers)
         return cudaErrorInvalidValue;
@@ -551,11 +551,23 @@ ifn_small_cuda_route_group(ifn_small_cuda_work *work, int layer, const uint8_t *
             return cudaSuccess;
         IFN_SMALL_CUDA_TRY(layer < ifn_small_nvfp4_layers ? ifn_small_launch_selected<true>(work, table)
                                                         : ifn_small_launch_selected<false>(work, table));
-        return cudaMemcpyAsync(output, work->sum, ifn_small_width * sizeof(float),
+        // The slot outputs are dead after the ordered reduction.
+        if (post)
+            IFN_SMALL_CUDA_TRY(post(sequence, work->gpu, layer, position, taps, 1,
+                                    work->sum, work->output, work->stream));
+        return cudaMemcpyAsync(output, post ? work->output : work->sum, ifn_small_width * sizeof(float),
                                cudaMemcpyDeviceToHost, work->stream);
     }();
     const cudaError_t completion = cudaStreamSynchronize(work->stream);
     return status == cudaSuccess ? completion : status;
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_route_group(ifn_small_cuda_work *work, int layer, const uint8_t *matrix,
+                           const float *bias, const float *input, ifn_small_route *route,
+                           float *logits, float *output) {
+    return ifn_small_route_project(work, layer, matrix, bias, input, route, logits, output,
+                                    nullptr, nullptr, 0, nullptr);
 }
 
 // The host owns the LRU. Return all routes in one transfer, then allow
@@ -774,11 +786,7 @@ ifn_small_cuda_prompt_overlap(ifn_small_cuda_work *work, int layer, const uint8_
 // Reuse the scalar router's device input and exact selection. All-hit and
 // all-miss routes keep their normal disposition. Only a mixed group opens
 // a one-row window, owned until projection completion or explicit abort.
-extern "C" __attribute__((visibility("default"))) int
-ifn_small_cuda_decode_overlap(ifn_small_cuda_work *work, int layer, const uint8_t *matrix,
-                              const float *bias, const float *input, ifn_small_route *route,
-                              float *logits, float *output) {
-    IFN_SMALL_CUDA_TRY(ifn_small_cuda_route_group(work, layer, matrix, bias, input, route, logits, output));
+static int ifn_small_split_decode(ifn_small_cuda_work *work, int layer, const ifn_small_route *route) {
     if (!route->missing || route->missing == (1u << ifn_small_router_top) - 1)
         return cudaSuccess;
     if (!work->prompt)
@@ -800,6 +808,26 @@ ifn_small_cuda_decode_overlap(ifn_small_cuda_work *work, int layer, const uint8_
     IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(p->routes, work->route, sizeof(*route),
                                        cudaMemcpyDeviceToDevice, work->stream));
     return ifn_small_begin_split(work, route, 1);
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_decode_overlap(ifn_small_cuda_work *work, int layer, const uint8_t *matrix,
+                              const float *bias, const float *input, ifn_small_route *route,
+                              float *logits, float *output) {
+    IFN_SMALL_CUDA_TRY(ifn_small_cuda_route_group(work, layer, matrix, bias, input, route, logits, output));
+    return ifn_small_split_decode(work, layer, route);
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_decode_post(ifn_small_cuda_work *work, int layer, const uint8_t *matrix,
+                           const float *bias, const float *input, ifn_small_route *route,
+                           float *logits, float *output, ifn_small_prompt_post *post,
+                           void *sequence, int position, const uint8_t *taps) {
+    if (!post || !sequence || !taps || position < 0)
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(ifn_small_route_project(work, layer, matrix, bias, input, route, logits, output,
+                                              post, sequence, position, taps));
+    return ifn_small_split_decode(work, layer, route);
 }
 
 static int ifn_small_finish_prompt(ifn_small_cuda_work *work, int layer, const int *order,

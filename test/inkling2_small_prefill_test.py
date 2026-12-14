@@ -6,13 +6,13 @@ import sys
 from pathlib import Path
 
 from inkling2_small_text import (
-    DeviceAttention, DeviceConv, DeviceHead, DeviceRoute, DeviceRows, HIDDEN, LoadExpert,
-    LoadLayer, Observe, ProjectionOps, PromptMoE, PromptPost, TextWeights, VOCAB,
+    DecodePost, DeviceAttention, DeviceConv, DeviceHead, DeviceRoute, DeviceRows, HIDDEN, LoadExpert,
+    LoadLayer, Observe, ProjectionOps, PromptMoE, PromptPost, RoutedExpert, TextWeights, VOCAB,
 )
 
 
 def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_project=False, predict=False,
-        invalid_row=False):
+        invalid_row=False, decode=False, fail_decode=False):
     total = sum(widths) + 1
     lane = (lib.ifn_small_text_create_post(total, b"cpu-scalar-fp32-v1", 24) if post else
             lib.ifn_small_text_create(total, b"cpu-scalar-fp32-v1", 24, True))
@@ -68,6 +68,27 @@ def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_pr
     def route(_, layer, router, bias, source, logits, ids, coeff, dest, grouped):
         C.memmove(dest, source, width_bytes)
         grouped[0] = 1
+        return 0
+
+    decoded = []
+
+    @DecodePost
+    def decode_row(_, layer, router, bias, source, ids, coeff, dest, grouped, filter_address, position):
+        decoded.append((layer, position, filter_address))
+        if fail_decode and layer == 25:
+            return 1
+        # The second stage exercises ordinary fallback, including its convolution.
+        if layer >= 24:
+            for i in range(8):
+                ids[i], coeff[i] = i, float(i == 0)
+        else:
+            C.memmove(dest, source, width_bytes)
+            grouped[0] = 1
+        return 0
+
+    @RoutedExpert
+    def expert(_, layer, slot, source, dest):
+        C.memmove(dest, source, width_bytes)
         return 0
 
     batches = []
@@ -142,7 +163,16 @@ def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_pr
         if predict:
             assert heads == [(VOCAB, C.addressof(output) + (widths[-1] - 1) * width_bytes, C.addressof(logits))]
             assert 22 < logits[0] < 23 and logits[VOCAB] == 123
-        assert lib.ifn_small_text_step(*args, Observe(), None, None, output, None) == 0
+        if decode:
+            ops.routed = expert
+            status = lib.ifn_small_text_step_post(*args, output, None, decode_row)
+            if fail_decode:
+                assert status and decoded[-1][0] == 25 and advance(1)
+                return
+            assert not status
+            assert decoded == [(l, total - 1, C.addressof(query)) for l in range(48)]
+        else:
+            assert lib.ifn_small_text_step(*args, Observe(), None, None, output, None) == 0
         assert advance(1)
         widths = widths + [1]
         if mlp:
@@ -163,6 +193,8 @@ def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_pr
                 expected = [] if post and branch == 0 else list(range(total))
                 if mlp and branch == 1:
                     expected = [sum(widths[:i]) for i, w in enumerate(widths) if w == 1]
+                if decode and branch == 1 and layer < 24:
+                    expected.remove(total - 1)
                 assert [p for l, p, b in conv if (l, b) == (layer, branch)] == expected
         assert any(taps)
         return bytes(taps)
@@ -182,6 +214,8 @@ if __name__ == "__main__":
         C.c_void_p, C.POINTER(TextWeights), LoadLayer, LoadExpert, C.POINTER(ProjectionOps),
         Observe, C.c_void_p, C.c_void_p, C.c_void_p, C.c_void_p,
     ]
+    lib.ifn_small_text_step_post.argtypes = [
+        *lib.ifn_small_text_step.argtypes[:5], C.c_void_p, C.c_void_p, DecodePost]
     lib.ifn_small_text_prefill.argtypes = [
         C.c_void_p, C.POINTER(TextWeights), LoadLayer, LoadExpert, C.POINTER(ProjectionOps),
         C.c_size_t, C.c_void_p, C.c_size_t, C.c_void_p,
@@ -202,4 +236,6 @@ if __name__ == "__main__":
         run(lib, [13], (25, 8), grouped=grouped, post=True)
     run(lib, [13], (25, 8), grouped=True)
     run(lib, [13], mlp=True, post=True, invalid_row=True)
+    assert run(lib, [5, 128], mlp=True, post=True, decode=True) == baseline
+    run(lib, [5], mlp=True, post=True, decode=True, fail_decode=True)
     print("Small native prompt schedule and tap agreement passed")

@@ -48,6 +48,11 @@ typedef struct {
     size_t first, end;
 } ifn_small_stage;
 
+// A grouped result includes the sequence convolution. A miss returns
+// only the ordered route and leaves the ordinary scalar path responsible.
+typedef ifn_status (*ifn_small_decode_post_fn)(void *, size_t, const uint8_t *, const uint8_t *,
+                                              const float *, size_t *, float *, float *, int *,
+                                              const uint8_t *, size_t);
 typedef ifn_status (*ifn_small_prompt_post_fn)(void *, size_t, const uint8_t *, const uint8_t *,
                                                 float *, size_t, const uint8_t *, size_t);
 typedef ifn_status (*ifn_small_prompt_moe_fn)(void *, size_t, const uint8_t *, const uint8_t *,
@@ -57,6 +62,7 @@ typedef struct {
     ifn_small_stage stages[2];
     ifn_small_prompt_moe_fn prompt_moe;
     ifn_small_prompt_post_fn prompt_post;
+    ifn_small_decode_post_fn decode_post;
     const ifn_cpu_profile *profile;
     size_t capacity, position, committed;
     bool failed, device_attention, attention_post;
@@ -318,7 +324,17 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
     float router[IFN_SMALL_EXPERTS], route_weights[IFN_SMALL_TOP];
     size_t expert_ids[IFN_SMALL_TOP];
     int grouped = 0;
-    if (ops && ops->device_route) {
+    if (lane->decode_post) {
+        status = lane->decode_post(ctx, index, layer.router, w[23], mlp, expert_ids,
+                                   route_weights, hidden, &grouped, layer.mlp_taps, position);
+        if (status)
+            return status;
+        if (grouped) {
+            for (size_t i = 0; i < IFN_SMALL_WIDTH; ++i)
+                hidden[i] += residual[i];
+            return IFN_OK;
+        }
+    } else if (ops && ops->device_route) {
         status = ops->device_route(ctx, index, layer.router, w[23], mlp,
                                    observe ? router : NULL, expert_ids, route_weights,
                                    projected, &grouped);
@@ -632,6 +648,20 @@ ifn_small_text_step(ifn_small_text_lane *lane, const ifn_small_text_weights *tex
     ifn_small_frame first, second;
     return ifn_small_text_forward(lane, text, load_layer, load_expert, ops, observe, ctx, embedding,
                                   final, logits, 1, &first, &second, NULL, NULL);
+}
+
+__attribute__((visibility("default"))) ifn_status
+ifn_small_text_step_post(ifn_small_text_lane *lane, const ifn_small_text_weights *text,
+                         ifn_small_load_layer_fn load_layer, ifn_small_load_expert_fn load_expert,
+                         const ifn_small_projection_ops *ops, float *final, float *logits,
+                         ifn_small_decode_post_fn post) {
+    if (!lane || !lane->attention_post || lane->decode_post || !post || !ops || !ops->routed)
+        return IFN_INVALID_ARGUMENT;
+    lane->decode_post = post;
+    ifn_status status = ifn_small_text_step(lane, text, load_layer, load_expert, ops, NULL, NULL,
+                                           NULL, final, logits);
+    lane->decode_post = NULL;
+    return status;
 }
 
 /* A predicting window leaves the final row available for the MTP seal. */

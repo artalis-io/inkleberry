@@ -74,6 +74,19 @@ and transfers separately before changing defaults.
 raised warm solo rates to 100.65/38.16 and paired aggregate rates to
 127.36/59.74. Keep these build flags opt-in. The paired p95 interval
 rose from 44.10 to 45.26 ms and MTP still trails greedy decode.
+
+[Scalar expert convolution](inkling2-small.md#chain-scalar-expert-reduction-and-convolution)
+brought short solo decode to 38.92 tok/s with exact logit agreement.
+Paired throughput was inconclusive. Keep it experimental.
+
+[Warm prefill profiling](inkling2-small.md#why-warm-prefill-approaches-decode-speed)
+shows two distinct limits. With 16 resident tokens, expert projections
+took half the elapsed time. With 128 tokens, host copies ran alone for
+over half of prefill, even on a repeated prompt with zero host-cache
+misses. Track re-uploaded bytes and steady-state tile counts alongside
+throughput. Fix cyclic eviction and target wider expert matrix reuse
+before interpreting small scalar wins as progress on prompt throughput.
+
 Compare expert down projection and wider reuse separately. Repeat the wide
 prefill test on unequal paired requests before changing any defaults.
 

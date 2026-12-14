@@ -6023,3 +6023,93 @@ Analytical checks passed in all arms. Median stage times in µs over
 For 8 / 4 the paired speed ratios were 0.608 [0.605, 0.609] and
 0.617 [0.615, 0.619] (10,000 bootstrap samples, seed 87). No singleton
 win against both controls. No checkpoint run warranted.
+
+### Chain scalar expert reduction and convolution
+
+Small qualification only. Add `--decode-post` to the parallel-row
+configuration with `--decode-overlap --attention-post --prompt-post`.
+On a resident scalar prediction, the owner enqueues the second
+convolution on the expert stream, reusing the dead per-slot output.
+A mixed group uses the existing post callback on completion of the
+refill. Complete misses and insufficient refill capacity keep the scalar
+fallback. The lane borrows the callback for one step. The stage must
+drain the stream before releasing scratch. No new histories, precision
+changes or Mini code changes. At most 48 pairs of 18,432-byte transfers
+and 48 extra host callbacks disappear per scalar step. Grouped temporal
+verification and independent paired matrix execution have separate
+state contracts and do not use this optimization.
+
+Repeat the combined-host solo and paired protocols above with the
+same new host and CUDA binaries in all three arms. Enable the flag in
+the middle arm only. Evidence `postsolo.3inczF`, `postpair.YnznII`.
+The first solo comparison predates recording the flag in the JSON
+cache settings. Use its launch script for provenance. A separate
+greedy run with recorded settings matched it exactly.
+
+| Warm metric | Before | Chained | After |
+|---|---:|---:|---:|
+| Solo prefill tok/s | 100.80 [99.86, 101.24] | 100.31 [99.99, 101.08] | 100.04 [99.43, 100.46] |
+| Solo decode tok/s | 38.07 [38.00, 38.10] | 38.92 [38.43, 38.93] | 38.06 [38.00, 38.12] |
+| Solo p95 interval ms | 26.67 | 26.09 | 26.65 |
+| Pipeline prefill tok/s | 125.33 [124.04, 126.80] | 126.29 [125.59, 129.17] | 126.16 [123.23, 129.21] |
+| Pipeline decode tok/s | 57.08 [56.26, 59.50] | 58.82 [57.65, 60.00] | 58.85 [56.61, 60.60] |
+| Pipeline p95 interval ms | 45.39 | 44.66 | 45.40 |
+| Pipeline lane TTFT ms | 165 / 255 | 163 / 253 | 164 / 254 |
+| Pipeline lane decode tok/s | 25.02 / 28.53 | 25.72 / 29.40 | 25.71 / 29.42 |
+
+All 768 solo and 2,304 pipeline predictions and logit hashes matched
+the prior references. No measured expert misses. Paired bootstrap
+decode ratios (same method as above) were 1.022 [1.021, 1.023] against
+both solo controls and 1.018 [1.002, 1.049] and 1.003 [0.988, 1.020]
+on the pipeline. A separate CPU fixture on disjoint cores briefly
+overlapped the first pipeline control. Treat that control as diagnostic.
+Keep the flag opt-in. No reliable pipeline speedup. MTP width two
+with draft prefix (`postmtp.XXllEO`) matched the separate chained
+greedy reference for 256 predictions and full logit digests. Six
+accepted proposals per request, about 432 ms warm vs 386 ms greedy.
+
+### Why warm prefill approaches decode speed
+
+Two Nsight Systems captures on core-1 with the chained path. Alternate
+neither prompts nor lengths within a process. Use 14 requests, discard
+four warm-ups, time eight without capture and trace the last two.
+Record prefill through first prediction and 15 subsequent steps. Run
+with 74/80 GiB expert budgets, 8 GiB reserve per card, 352 GiB host
+cache, 61,432 MiB pinned, `--reuse-slots --prompt-reads`. Use the first
+paired input at width 64 for 16 tokens, then the code prefix at width
+128 with four readers, demand paging and 64-row frequency scoring.
+Different IDs and policies make these separate diagnoses. The short
+prompt matched the first pipeline lane. An initial comparison to the
+solo code prompt used different input IDs and was invalid. The longer
+prompt matched across repeats. No generation comparison across inputs.
+
+| Last trace | 16 tokens | 128 tokens |
+|---|---:|---:|
+| Untraced warm median prefill tok/s | 100.11 | 35.08 |
+| Untraced warm median decode tok/s | 38.43 | 34.60 |
+| Prefill ms | 160.69 | 3,866.52 |
+| Kernels only ms | 122.17 | 703.17 |
+| Kernels overlapping copies ms | 0 | 241.28 |
+| Copies only ms | 1.57 | 2,005.56 |
+| Neither ms | 36.95 | 916.51 |
+| Expert linear ms, included in kernels | 79.70 | 524.23 |
+| Dense BF16 linear ms, included in kernels | 25.25 | 192.94 |
+| Attention state ms, included in kernels | 10.27 | 175.96 |
+| Expert tiles, singles / pairs / quads | 1748 / 836 / 681 | 4866 / 3597 / 9273 |
+| Logical expert GiB read | 61.57 | 336.17 |
+| Host expert GiB uploaded, prefill / decode | 0 / 0 | 72.97 / 0 |
+
+Evidence `postprof.rJkl9O` and `post128.fM6dAN`. Count grid Y once
+per up/down pair as in the roadmap. The average tile handles 1.88
+and 2.77 picks respectively. Even with free host work and copies,
+the current 128-row kernels alone imply about 136 tok/s. The four-row
+FP32 projection loop will need more than a better eviction policy.
+
+The 128-row prefill had zero warm host misses. GPU 0 reused 2,134
+out of 2,134 slots. GPU 1 spans two expert sizes and reused 1,285
+out of 1,735. The 450 malloc/free pairs consumed 104 ms of API time.
+Bulk copies took 1.70 s for 44.73 GiB pageable and 0.53 s for
+28.35 GiB pinned. The first-fit pin budget was exhausted on GPU 0.
+These durations can overlap other work. The first request uploaded
+152.28 GiB in prefill and 8.05 GiB in decode. Replacing almost half
+that volume on each replay suggests cyclic eviction amplification.

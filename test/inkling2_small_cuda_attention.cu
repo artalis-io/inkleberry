@@ -610,7 +610,7 @@ ifn_small_cuda_mlp_post(void *sequence, int gpu, int layer, int position, const 
                         int count, const float *source, float *output, cudaStream_t stream) {
     auto *s = static_cast<ifn_small_cuda_sequence *>(sequence);
     if (!s || s->failed || s->gpu != gpu || !stream || !source || !output || !taps ||
-        layer < s->first || layer >= s->end || count < 2 || count > IFN_SMALL_PROMPT_ROWS ||
+        layer < s->first || layer >= s->end || count < 1 || count > IFN_SMALL_PROMPT_ROWS ||
         position < 0 || position > s->capacity - count || s->next_attention[layer] != position + count ||
         s->next_conv[layer][0] != position + count || s->next_conv[layer][1] != position ||
         (s->dense && s->dense->failed))

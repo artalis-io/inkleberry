@@ -57,11 +57,11 @@ class RefillTest(unittest.TestCase):
         for view in views:
             view.weight_bytes = view.scale_bytes = 1
 
-    def select(self):
+    def select(self, post=None):
         grouped = [0]
         route = Route()
         self.cache.select(self.loader, 0, None, None, None, None, route.ids,
-                          route.coefficients, None, grouped)
+                          route.coefficients, None, grouped, post)
         return grouped[0]
 
     def test_prompt_groups_by_expert_and_preserves_lru_order(self):
@@ -469,6 +469,33 @@ class RefillTest(unittest.TestCase):
             lib.ifn_small_cuda_route_group.assert_not_called()
             lib.ifn_small_cuda_prompt_project.assert_called_once_with(self.gpu.work, 0, None, None, 1)
             lib.ifn_small_cuda_prompt_abort.assert_not_called()
+
+    def test_decode_post_dispatch_and_abort(self):
+        lib = self.gpu.lib
+        sequence = Mock()
+        post = (sequence, 123, 17)
+        args = (sequence.lib.ifn_small_cuda_mlp_post, sequence.sequence, 17, 123)
+
+        def launch(*params):
+            self.assertEqual(params[8:], args)
+            self.launch(*params[:8])
+
+        lib.ifn_small_cuda_decode_post.side_effect = launch
+        with ExitStack() as stack:
+            self.cache = DeviceExperts(self.gpu, 32, 0, stack, device_route=True,
+                                       prompt_overlap=True, decode_overlap=True)
+            self.assertEqual(self.select(post), 0)  # all missing, use ordinary convolution
+            self.cache.access(self.loader, 0, 0)
+            self.assertEqual(self.select(post), 1)  # split, chain only on completion
+            self.assertEqual(self.select(post), 1)  # all resident, chain on selection
+            lib.ifn_small_cuda_prompt_project_post.assert_called_once_with(
+                self.gpu.work, 0, None, None, 1, *args)
+            lib.ifn_small_cuda_prompt_project.assert_not_called()
+            self.cache.access(self.loader, 0, 8)
+            lib.ifn_small_cuda_prompt_project_post.side_effect = RuntimeError("post failed")
+            with self.assertRaisesRegex(RuntimeError, "post failed"):
+                self.select(post)
+            lib.ifn_small_cuda_prompt_abort.assert_called_once_with(self.gpu.work)
 
     def test_decode_frequency_refill_keeps_low_score_picks(self):
         lib = self.gpu.lib

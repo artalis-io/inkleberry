@@ -282,6 +282,7 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                       prompt_post=args.prompt_post,
                       resident_constants=args.resident_constants,
                       decode_overlap=args.decode_overlap, attention_post=args.attention_post,
+                      decode_post=getattr(args, "decode_post", False),
                       prompt_last=args.prompt_last, prompt_reads=args.prompt_reads, prompt_read_depth=args.prompt_read_depth,
                       lazy_pages=args.lazy_pages,
                       retain_dense=args.retain_dense,
