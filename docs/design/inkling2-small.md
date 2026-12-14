@@ -5305,6 +5305,9 @@ This is a time budget, since early projection can overlap those calls.
 
 ### Warm wide-window qualification
 
+Compute Sanitizer memcheck completed with zero errors on the synthetic
+CUDA route test with `--overlap --reuse 4 --rows 1024`.
+
 Evidence `warmwide.VZSqeg`. Repeat the full sweep bracket with
 `--repeat 8` per process. Alternate the same 512 and 1,024 token
 inputs, discard the first rotation for timing and retain three more.
@@ -5396,3 +5399,85 @@ range averaged 27.1 µs per visit. These are service-path traces
 with different arithmetic, routing and launches. Confirm any proposed
 kernel change with resident CUDA events at matched shapes, formats
 and route multiplicities before changing the numerical profile.
+
+### Matched resident experts
+
+On 2026-12-14, core-1 RTX PRO 6000 GPU 0, CUDA 13.5, unlocked clocks,
+evidence `bench.JhBB8m`, kernel sources at `ce4e232`. One GPU stream
+times the real Mini fused tensor-core kernels and the Small FP32
+projection, activation and reduction kernels. All 64 synthetic experts
+are already resident. Routing, packing, uploads and verification are
+outside the CUDA events. Each row selects eight experts. At eight rows,
+sharing in groups of 1, 2, 4 or 8 gives 64, 32, 16 or 8 distinct experts.
+Small reuses weights across up to four rows per tile.
+
+Small doubles both widths from 2304/1152 to 4608/2304. For the same
+format and routes this quadruples logical projection work and packed
+matrix bytes including block scales, excluding per-expert scalars.
+Efficiency is the median paired ratio 4 × Mini time / Small time.
+It measures logical throughput, independent of actual DRAM traffic.
+Times are µs per expert stage, median and Small range from the first
+run. The last column repeats the comparison after the shape control.
+
+| Format | Rows / sharing | Mini | Small [min, max] | Efficiency [95% CI] | Repeat |
+|---|---:|---:|---:|---:|---:|
+| NVFP4 | 1 / 1 | 23.4 | 139.7 [139.2, 140.1] | 67.0% [65.8, 68.3] | 66.7% |
+| NVFP4 | 8 / 1 | 167.2 | 1364.1 [1311.8, 1370.4] | 49.2% [48.9, 50.1] | 48.4% |
+| NVFP4 | 8 / 2 | 91.3 | 859.8 [834.5, 866.1] | 42.5% [42.2, 42.9] | 42.0% |
+| NVFP4 | 8 / 4 | 52.5 | 617.4 [605.1, 621.2] | 34.2% [33.7, 34.4] | 34.1% |
+| NVFP4 | 8 / 8 | 34.5 | 586.6 [577.3, 589.7] | 23.7% [23.2, 24.1] | 23.7% |
+| MXFP8 | 1 / 1 | 44.5 | 287.6 [284.3, 298.5] | 61.7% [60.6, 62.7] | 60.6% |
+| MXFP8 | 8 / 1 | 327.8 | 2222.9 [2209.9, 2229.6] | 59.0% [58.9, 59.1] | 57.8% |
+| MXFP8 | 8 / 2 | 174.4 | 1294.4 [1285.6, 1309.9] | 53.9% [53.7, 54.0] | 52.8% |
+| MXFP8 | 8 / 4 | 96.0 | 830.9 [803.4, 841.4] | 46.1% [45.9, 46.6] | 45.2% |
+| MXFP8 | 8 / 8 | 56.6 | 760.5 [724.7, 767.2] | 29.9% [29.7, 30.2] | 29.2% |
+
+At identical Mini dimensions the NVFP4 one-row times were 23.3 vs
+42.3 µs and eight fully shared rows took 34.6 vs 161.2 µs. MXFP8
+gave 44.5 vs 74.0 and 56.7 vs 198.4 µs. Geometry alone cannot
+explain the gap. A separate Nsight Systems trace gave these Small
+kernel medians in µs after dropping the first 96 invocations per case.
+
+| Format | Rows / sharing | Gate/up | Activation | Down | Weighted sum |
+|---|---:|---:|---:|---:|---:|
+| NVFP4 | 1 / 1 | 91.30 | 1.63 | 47.26 | 1.12 |
+| NVFP4 | 8 / 8 | 395.43 | 2.46 | 204.61 | 1.70 |
+| MXFP8 | 1 / 1 | 197.86 | 1.95 | 103.41 | 1.18 |
+| MXFP8 | 8 / 8 | 528.56 | 2.59 | 268.98 | 1.79 |
+
+Mini uses half activations and overlapping fused kernels. Doubling
+its current launch geometry would need 36 warps (1,152 threads)
+per block. Test smaller tiles before adopting any new arithmetic.
+The fixture checks every output channel of the final invocation in
+each sample against a double-precision formula with relative bounds
+0.006 for Mini and 0.0002 for Small. All checks passed. Only two
+expert weight patterns are used, so permutations within a pattern can
+escape detection. Real checkpoint qualification remains necessary.
+
+From the repo root, use a temporary copy for the shape control.
+
+```sh
+set -eu
+d=$(mktemp -d)
+cp test/inkling2_small_resident.cu "$d/"
+sed -e 's/ifn_small_width = 4608;/ifn_small_width = 2304;/' \
+    -e 's/ifn_small_intermediate = 2304;/ifn_small_intermediate = 1152;/' \
+    test/inkling2_small_cuda_projections.cu >"$d/inkling2_small_cuda_projections.cu"
+build_resident() {
+    nvcc -std=c++20 -O3 --Werror all-warnings --fmad=false \
+        -gencode arch=compute_120a,code=sm_120a -Itest -Icuda -Isrc \
+        "$1/inkling2_small_resident.cu" cuda/kernels_gemv.cu -o "$d/$2"
+}
+build_resident test resident
+build_resident "$d" same
+export CUDA_VISIBLE_DEVICES=0
+"$d/resident" >"$d/before.csv"
+"$d/same" >"$d/same.csv"
+"$d/resident" >"$d/after.csv"
+```
+
+Each sample averages 32 invocations rotating through the expert bank.
+Alternate which path runs first, discard three warm-up pairs and
+retain 12 pairs per cell. Bootstrap each cell's paired ratios with
+10,000 resampled medians (Python Random seed 87 in table order,
+2.5th and 97.5th percentiles). At matched shapes use a multiplier of 1.

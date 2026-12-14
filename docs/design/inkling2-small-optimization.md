@@ -47,17 +47,20 @@ decode intervals before recommending larger sweeps outside solo runs.
 
 ## Resident efficiency gate
 
-Steps 1–4 have working experiments. The next gate is in step 2.
-[Resident expert profiles](inkling2-small.md#resident-expert-efficiency-relative-to-mini)
-show that Small delivers 74% of Mini’s matrix work per second in
-decode and 41% in prefill. Both figures exclude cache misses.
-Measure the up and down projections, activation and weighted sum
-in isolation on one GPU. Separate NVFP4 and MXFP8. Match active
-expert count and route multiplicity, then compare the two model
-shapes per logical element and per packed byte. Verify against the
-FP32 path before testing alternatives end to end. Profile BF16 dense
-work and host gaps separately. Keep the wide-window paired test on
-the roadmap after this check.
+Steps 1–4 have experimental implementations. Step 2 remains open.
+[Real resident routes](inkling2-small.md#resident-expert-efficiency-relative-to-mini)
+put Small at 74% of Mini’s matrix work per second in decode and 41%
+in prefill. The [controlled resident benchmark](inkling2-small.md#matched-resident-experts)
+confirmed a gap even at identical shapes. With native shapes, Small
+reaches 62–67% on one row and 24–30% on eight fully shared rows.
+Gate/up accounts for about two thirds of Small’s expert time.
+
+Next, prototype one shape-safe tensor-core gate/up projection in the
+Small test driver. Keep Mini unchanged and retain the FP32 control.
+Compare both formats on identical inputs, then qualify real layer
+outputs, routes and logits before integrating a new arithmetic profile.
+Measure BF16 dense work and host gaps independently. Repeat the wide
+prefill test on unequal paired requests before changing any defaults.
 
 ## Work in order
 
