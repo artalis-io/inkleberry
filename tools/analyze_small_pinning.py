@@ -21,12 +21,18 @@ def select_sources(misses, budget):
     return selected
 
 
-def coverage(training, holdout, vram, pinned, cut=24):
-    """One interleaved pass for profiling followed by unseen requests on the same LRUs."""
+def coverage(training, holdout, vram, pinned, cut=24, *, order="interleaved",
+             eviction_threshold=1):
+    """One pass for profiling followed by unseen requests on the same LRUs."""
     if min(vram, pinned) < 0 or cut not in range(6, 48, 6):
         raise ValueError("Invalid cache geometry")
+    if order not in ("interleaved", "sequential") or eviction_threshold < 1:
+        raise ValueError("Invalid pinning policy")
     devices = [Cache(vram, resident_bytes) for _ in range(2)]
-    # Idealized: a retired expert can be pinned with no copy or registration cost.
+    # Admission only observes past GPU evictions. Keep the two devices independent.
+    evictions = Counter()
+    first = [set(), set()]
+    first_bytes = [0, 0]
     retired = [Cache(pinned, resident_bytes) for _ in range(2)]
     misses = [Counter(), Counter()]
     sources = [set(), set()]
@@ -35,8 +41,16 @@ def coverage(training, holdout, vram, pinned, cut=24):
         if name == "holdout":
             sources = [select_sources(m, pinned) for m in misses]
             misses = [Counter(), Counter()]
-        for phase, keys in schedule(cases, "interleaved"):
+        for phase, keys in schedule(cases, order):
             totals = result.setdefault(name, {}).setdefault(phase, Counter())
+
+            def retire(old):
+                evictions[old] += 1
+                size = resident_bytes(old[0])
+                if evictions[old] >= eviction_threshold and size <= pinned:
+                    retired[int(old[0] >= cut)].access(old)
+                    totals["placed"] += size
+
             for key in sorted(keys):
                 gpu = int(key[0] >= cut)
                 cache, victim = devices[gpu], retired[gpu]
@@ -45,10 +59,15 @@ def coverage(training, holdout, vram, pinned, cut=24):
                     misses[gpu][key] += 1
                     totals["upload"] += size
                     totals["profiled"] += size * (key in sources[gpu])
+                    # Unlimited backing RAM. First fit pins on cold load only.
+                    if key not in first[gpu] and first_bytes[gpu] + size <= pinned:
+                        first[gpu].add(key)
+                        first_bytes[gpu] += size
+                    totals["first_fit"] += size * (key in first[gpu])
                     promoted = victim.entries.pop(key, 0)
                     victim.bytes -= promoted
                     totals["recent"] += promoted
-                cache.access(key, on_evict=victim.access)
+                cache.access(key, on_evict=retire)
     return result
 
 
@@ -56,6 +75,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--training", type=Path, nargs="+", required=True)
     parser.add_argument("--holdout", type=Path, nargs="+", required=True)
+    parser.add_argument("--order", choices=("sequential", "interleaved"), default="interleaved")
+    parser.add_argument("--eviction-threshold", type=int, default=1,
+                        help="Start placing sources after this many GPU evictions per expert")
     parser.add_argument("--vram-gib", type=int, default=80)
     parser.add_argument("--pinned-gib", type=int, nargs="+", default=[1, 4, 8, 16, 32])
     args = parser.parse_args()
@@ -64,6 +86,8 @@ if __name__ == "__main__":
     if identity != other or training.keys() & holdout.keys():
         parser.error("Use distinct cases from one checkpoint and CPU profile")
     print(json.dumps(dict(revision=identity[1], profile=identity[-1], training=list(training),
-                          holdout=list(holdout), vram_gib=args.vram_gib, pinned_gib_per_gpu={
-                              n: coverage(training, holdout, args.vram_gib * GIB, n * GIB)
+                          holdout=list(holdout), vram_gib=args.vram_gib, order=args.order,
+                          eviction_threshold=args.eviction_threshold, pinned_gib_per_gpu={
+                              n: coverage(training, holdout, args.vram_gib * GIB, n * GIB,
+                                          order=args.order, eviction_threshold=args.eviction_threshold)
                               for n in args.pinned_gib}), indent=2))

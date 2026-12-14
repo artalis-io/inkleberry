@@ -20,12 +20,48 @@ class ReplayTest(unittest.TestCase):
         train = {"train": [("prompt", [a]), ("prompt", [b])]}
         other = {"test": [("prompt", [a]), ("continuation", [b]), ("continuation", [c])]}
         measured = coverage(train, other, size, size)["holdout"]
-        self.assertEqual(measured["prompt"], dict(upload=size, profiled=size, recent=size))
-        self.assertEqual(measured["continuation"], dict(upload=2*size, profiled=0, recent=size))
+        self.assertEqual(measured["prompt"],
+                         dict(upload=size, profiled=size, recent=size, first_fit=size, placed=size))
+        self.assertEqual(measured["continuation"],
+                         dict(upload=2*size, profiled=0, recent=size, first_fit=0, placed=2*size))
         tiny = coverage(train, other, size, size-1)["holdout"]
         self.assertEqual(tiny["prompt"]["recent"], 0)
         self.assertEqual(tiny["prompt"]["profiled"], 0)
         self.assertEqual(select_sources({(40, 0): 3, a: 2, b: 1}, size), {a})
+
+    def test_repeat_evictions_do_not_use_future_accesses(self):
+        size = resident_bytes(0)
+        a, b = (0, 0), (0, 1)
+        train = {"a": [("prompt", [a]), ("prompt", [a]), ("prompt", [b])]}
+        other = {"b": [("prompt", [a]), ("prompt", [b]), ("continuation", [a])]}
+        result = coverage(train, other, size, size, eviction_threshold=2)
+        self.assertEqual(result["training"]["prompt"]["placed"], 0)
+        self.assertEqual(result["holdout"]["prompt"]["placed"], size)
+        self.assertEqual(result["holdout"]["prompt"]["recent"], 0)
+        self.assertEqual(result["holdout"]["continuation"]["recent"], size)
+        with self.assertRaises(ValueError):
+            coverage(train, other, size, size, eviction_threshold=0)
+
+    def test_multiple_victims_and_oversize_payloads(self):
+        size, big = resident_bytes(0), resident_bytes(40)
+        a, b, c = (24, 0), (24, 1), (40, 0)
+        cases = {"a": [("prompt", [a, b]), ("continuation", [c])]}
+        r = coverage(cases, cases, 2*size, size)["training"]
+        self.assertEqual(r["continuation"]["placed"], 2*size)
+        self.assertEqual(r["continuation"]["first_fit"], 0)
+        r = coverage(cases, cases, 0, big)["holdout"]
+        self.assertEqual(r["prompt"]["first_fit"], size)
+        self.assertEqual(r["continuation"]["placed"], 0)
+
+    def test_sequential_preserves_request_order_and_pin_ownership(self):
+        size = resident_bytes(0)
+        a, b = (0, 0), (0, 1)
+        cases = {"a": [("prompt", [a])] * 2, "b": [("prompt", [b])] * 2}
+        serial = coverage({}, cases, size, size, order="sequential")["holdout"]["prompt"]
+        mixed = coverage({}, cases, size, size)["holdout"]["prompt"]
+        self.assertEqual((serial["upload"], serial["first_fit"]), (2*size, size))
+        self.assertEqual((mixed["upload"], mixed["first_fit"]), (4*size, 2*size))
+        self.assertEqual((mixed["placed"], mixed["recent"]), (3*size, 2*size))
 
     def test_pinned_sources_respect_device_split(self):
         size = resident_bytes(0)

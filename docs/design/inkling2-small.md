@@ -2535,3 +2535,55 @@ about novel traffic. Measure which experts need repeated uploads before
 increasing the locked RAM budget. Local evidence bundle
 `pinned-source.412J7X` contains the run script, source hashes, GPU
 samples, generation and pipeline reports, and bootstrap analysis.
+
+### Cost of moving repeatedly evicted experts into pinned RAM
+
+Replayed the same 427 teacher-forced positions. The three original
+requests warm the GPU and host policies, then three unseen requests
+(SQL, dispatch, calendar) supply the measurements. Sequential finishes
+each request before the next. Interleaved alternates one position at
+a time. Both are simulations with sufficient backing RAM and 8 GiB
+pinned per GPU. The two devices own separate LRUs and pin budgets.
+
+```bash
+for order in sequential interleaved; do
+    for vram in 32 80; do
+        for threshold in 1 2 3; do
+            python3 -B tools/analyze_small_pinning.py \
+                --training "$WORK"/workload-routing/avx2-fixed-{code,prose,document} \
+                --holdout "$WORK"/adaptive-admission/holdout-{sql,dispatch,calendar} \
+                --order "$order" --vram-gib "$vram" --pinned-gib 8 \
+                --eviction-threshold "$threshold" > "$WORK/$order-$vram-$threshold.json"
+        done
+    done
+done
+```
+
+The first-fit control pins sources once on initial load. The candidate
+starts placing an expert in a pinned LRU on its Nth GPU eviction and
+every subsequent eviction. GPU promotion frees its pinned slot. Count
+every placement, including sources never read again. Sum both holdout
+phases before calculating the cost. All payload columns are GiB.
+
+| Order | VRAM per GPU | N | First-fit uploads from pins | Candidate uploads from pins | Placed | Break-even GiB/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Sequential | 32 | 1 | 38.98 | 76.04 | 432.91 | 368 |
+| Sequential | 32 | 2 | 38.98 | 77.21 | 386.21 | 318 |
+| Sequential | 32 | 3 | 38.98 | 77.69 | 294.00 | 239 |
+| Interleaved | 80 | 1 | 9.85 | 30.13 | 172.62 | 268 |
+| Interleaved | 80 | 2 | 9.85 | 19.92 | 65.79 | 206 |
+| Interleaved | 80 | 3 | 9.85 | 1.17 | 5.03 | No gain |
+
+For serialized RAM copies, divide placed GiB by the additional pinned
+upload GiB times `(1/23.35 - 1/90.52)` seconds per GiB from the dual
+upload experiment. This estimates the placement rate needed to break
+even, assuming the measured copy rates transfer to these workloads.
+It excludes registration overhead and overlap. Even the lowest positive
+threshold across all twelve configurations was 163 GiB/s (interleaved,
+32 GiB, N=3). At 80 GiB, N=3 served fewer bytes from pinned memory
+than first fit in both orders.
+
+Keep the existing opt-in first-fit implementation. Copying evictions
+synchronously has a high break-even cost. A future alternative could
+register existing pages in place or overlap placement with computation.
+The replay supplies no GPU timing for either alternative.
