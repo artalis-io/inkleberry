@@ -2904,3 +2904,99 @@ exact tokens and FP32 logit digests, record upload bytes and allocation
 counts separately, and check both phases. Victim changes may change
 hit counts. Local evidence `miss-profile.LWP4MK` includes the instrumenter,
 raw timings, driver hashes, launch script and host replay scripts.
+
+### Two-card slot search qualification, 2026-12-14
+
+On core-1 at `af4ccdf`, a 32-entry search improved four-request
+throughput across both controls. Keep the singleton default at one.
+The singleton controls differed by 7% in decode and 15% in prefill,
+and the candidate landed between them.
+
+Repeat the preceding dual RTX PRO 6000 experiment with the uninstrumented
+driver, slot reuse, 60 GiB pinned, an 8 GiB reserve per card, no lookahead
+and scalar fallback on a missed group. Use fresh processes in the order
+below. The four independent solo references use the same prompts, model,
+FP32 profile and 16 output tokens. Use the earlier driver and GPU arrays
+with layer cut 24, resident dense, router and grouped experts, device
+head and device routing.
+
+```bash
+base=(--generate 16 --repeat 7 --logit-digest --expert-pinned-mib 61440
+      --reuse-slots --prompt-ids "${code[@]}")
+for arm in before window after; do
+    extra=()
+    if [[ $arm == window ]]; then extra=(--slot-window 32); fi
+    "${driver[@]}" "$WORK/$arm" "${gpu[@]}" "${base[@]}" "${extra[@]}" \
+        --expert-ram-mib 196608 --expert-vram-mib 32768
+    "${driver[@]}" "$WORK/four-$arm" "${gpu[@]}" "${base[@]}" "${extra[@]}" \
+        --expert-ram-mib 229376 --expert-vram-mib 81920 --alternate-prompt-ids "${prose[@]}" \
+        --extra-prompt-ids "${document[@]}" --extra-prompt-ids "${sql[@]}" \
+        --pipeline overlap --pipeline-requests 4 --prefill-width 4
+    python3 -B test/inkling2_small_pipeline.py "$WORK/solo/generation.json" \
+        "$WORK/four-$arm/pipeline.json"
+done
+```
+
+All 21 singleton and 84 pipeline lane generations matched the saved
+greedy tokens and FP32 logit digests, including cold runs. Device history
+isolation and reset passed. Exclude the first run in each process.
+Report six warm repetitions with repeated prompts, independent sequence
+state and retained expert caches. Prefill counts 25 or 118 input tokens
+through first predictions. Decode counts 15 or 60 subsequent tokens.
+Wall counts all 16 or 64 output tokens over the whole generation.
+Intervals use 10,000 paired bootstrap resamples of the median rate ratio
+by repetition index. They do not capture drift between reservations.
+
+| Requests | Phase | Before tok/s | Window 32 median [range] | After tok/s | Ratio 95% intervals before / after |
+| ---: | --- | ---: | ---: | ---: | --- |
+| 1 | Prefill | 8.04 | 8.88 [8.83–8.95] | 9.22 | 1.029–1.120 / 0.959–0.970 |
+| 1 | Decode | 8.54 | 8.63 [8.57–8.72] | 9.15 | 0.977–1.159 / 0.936–0.953 |
+| 1 | Wall | 3.30 | 3.52 [3.49–3.54] | 3.67 | 1.030–1.120 / 0.952–0.962 |
+| 4 | Prefill | 21.74 | 22.63 [20.80–22.98] | 20.97 | 1.025–1.136 / 1.027–1.093 |
+| 4 | Decode | 18.77 | 19.80 [19.02–19.84] | 18.22 | 1.050–1.192 / 1.046–1.099 |
+| 4 | Wall | 7.43 | 7.72 [7.25–7.83] | 7.18 | 1.034–1.135 / 1.040–1.091 |
+
+For four requests the candidate gained 4.1% prefill, 5.5% decode and
+4.0% wall throughput over the faster control. Median first-token times
+by lane were 4.33, 4.72, 5.21 and 4.88 s. The p95 token intervals were
+995, 674, 250 and 594 ms. Short repeated prompts still show uneven
+service across lanes. No warm cohort issued expert shard reads.
+
+Count fresh expert allocations as misses minus reused slots. The median
+fell from 829 to 39 for one request and from 2,145 to 562 for four.
+Median four-request uploads rose from 141.94 to 142.35 GiB. Singleton
+uploads rose from 69.95 to 70.08 GiB. The benefit comes with slightly
+more traffic. One-second samples peaked at 89,194 and 90,858 MiB used
+on the two devices. Keep the switch opt-in for longer workload tests.
+Local evidence `slot-window.FYrmgH` contains the hashes, launch script,
+GPU samples, raw reports, solo references and analysis.
+
+#### Should eviction favor experts with pinned sources?
+
+An offline sensitivity check used the same six routing traces in all
+six cyclic rotations of code, prose, document, SQL, dispatch and calendar.
+Run the first three once, then the last three twice. For each pass, total
+prompt and continuation bytes separately. This gives 36 correlated
+observations per schedule. Use the same RAM, pin and nominal VRAM limits
+as above with shared RAM for sequential replay and equal per-stage RAM
+for interleaving. The simulation tracks real payload sizes and assumes
+no device reserve pressure. It uses strict LRU as its control.
+
+For each GPU count expert accesses since last use. Prefer the oldest
+expert backed by pinned memory when its age reaches half the age of
+the oldest resident. Otherwise evict the oldest resident. This moved
+more bytes overall, a median increase of 3.1% sequentially and 2.9%
+interleaved. Estimated copy time depends on the ratio of pinned to
+pageable bandwidth. Weight pageable bytes by one and pinned bytes by
+the inverse ratio before comparing totals with LRU.
+
+| Assumed bandwidth ratio | Sequential median cost ratio | Interleaved median cost ratio |
+| ---: | ---: | ---: |
+| 1.5 | 1.008 | 0.991 |
+| 2.0 | 0.993 | 0.965 |
+| 3.88 | 0.968 | 0.923 |
+
+The optimistic 3.88 comes from the earlier two-card transfer microbenchmark.
+It excludes host scheduling and expert computation. Measure actual upload
+costs by source and size under inference before changing the eviction policy.
+The replay scripts and sensitivity results are in the same local bundle.
