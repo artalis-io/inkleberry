@@ -920,12 +920,13 @@ def expert_capacity(shards, first, end):
 class ExpertRAM:
     """One loader-owned LRU. Views are borrowed until the next expert request."""
 
-    def __init__(self, budget, pinned_budget=0, allocator=None, *, pin_after=0, lazy_pages=False):
+    def __init__(self, budget, pinned_budget=0, allocator=None, *, pin_after=0, pin_layers=(), lazy_pages=False):
         if not 0 <= pinned_budget <= budget or (pinned_budget and allocator is None):
             raise ValueError("Pinned storage requires an allocator and must fit the RAM tier")
         self.budget = budget
         if pin_after < 0 or (pin_after and (not pinned_budget or pin_after + pinned_budget > budget)):
             raise ValueError("Delayed pinning needs space for both pageable and pinned sources")
+        self.pin_layers = frozenset(pin_layers)
         self.pin_after = pin_after
         self.lazy_pages = lazy_pages
         self.pinned_budget = pinned_budget
@@ -1064,7 +1065,8 @@ class ExpertRAM:
         # final cache buffers directly, including the pageable amax scalars.
         payload = sum(n for _, _, extents in banks for _, _, n in extents[:2])
         view = None
-        if (self.committed_bytes() >= self.pin_after and size <= self.budget
+        if ((not self.pin_layers or key[0] in self.pin_layers)
+                and self.committed_bytes() >= self.pin_after and size <= self.budget
                 and payload <= self.pinned_budget - self.locked):
             start = time.perf_counter_ns()
             address = self.allocator.allocate_source(payload)
@@ -1653,7 +1655,8 @@ def run(args):
         if args.expert_ram_mib is not None:
             ram = ExpertRAM(args.expert_ram_mib << 20, args.expert_pinned_mib << 20,
                             projections[0] if args.expert_pinned_mib else None,
-                            pin_after=args.pin_after_mib << 20, lazy_pages=args.lazy_pages)
+                            pin_after=args.pin_after_mib << 20, pin_layers=args.pin_layers,
+                            lazy_pages=args.lazy_pages)
             cleanup.callback(ram.files.close)
             if args.prompt_reads:
                 ram.enable_reads(expert_capacity(shards, 0, 48), args.prompt_read_depth)
@@ -1842,6 +1845,8 @@ if __name__ == "__main__":
     parser.add_argument("--expert-vram-mib", type=int)
     parser.add_argument("--expert-pinned-mib", type=int, default=0,
                         help="Page-locked subset of the expert RAM budget, split evenly in pipeline mode")
+    parser.add_argument("--pin-layers", type=int, nargs="+", default=(), choices=range(48),
+                        help="Restrict pinned expert RAM to these zero-based model layers")
     parser.add_argument("--pin-after-mib", type=int, default=0,
                         help="Start pinning after this much RAM is resident (total MiB, half per stage)")
     parser.add_argument("--second-gpu", type=int)
@@ -1959,6 +1964,8 @@ if __name__ == "__main__":
     if args.expert_pinned_mib and (args.expert_vram_mib is None or
                                    not 0 < args.expert_pinned_mib <= (args.expert_ram_mib or 0)):
         parser.error("Pinned expert sources require a VRAM cache and must fit the RAM budget")
+    if args.pin_layers and not args.expert_pinned_mib:
+        parser.error("--pin-layers requires --expert-pinned-mib")
     if args.pin_after_mib and (args.pin_after_mib < 0 or not args.expert_pinned_mib
                               or args.pin_after_mib + args.expert_pinned_mib > args.expert_ram_mib):
         parser.error("Delayed pinning requires pinned sources and must fit the RAM budget")

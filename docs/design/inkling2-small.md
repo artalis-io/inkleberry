@@ -6561,3 +6561,53 @@ This separate check had no neighboring controls. The 1,023-row CUDA
 route suite passed with reuse 1, 4 and 8. The late-refill test compares
 9–16 rows against direct expert evaluation for both weight formats,
 exercising all eight possible occupancies after a full tile.
+
+## Pin the sources of warm expert reloads
+
+Mini's resident expert banks avoid host refills. For Small on core-1,
+a separate allocation trace (`tracepin.dce37H`, six generations)
+located every prompt miss on requests five and six in layers 19–23
+and 45–47. The first-fit policy had pinned earlier layers. At the
+measured 53.6 GiB/s link rate, 12.48 GiB of serial transfers would
+take about 233 ms, against the previous 537 ms in copy calls.
+
+Test the final five layers of each stage with the qualification
+driver's optional `--pin-layers 19 20 21 22 23 43 44 45 46 47`.
+This filters eligible RAM allocations by absolute model layer.
+First-fit, delay, eviction and byte limits still apply. The split
+pipeline uses independent host budgets. Omit the option for the
+existing unrestricted policy.
+
+Evidence `layerpin.8Ysv3l` on both RTX PRO 6000 Max-Q GPUs, layer cut
+24, 74 + 80 GiB expert VRAM, 8 GiB reserve per card, 352 GiB host
+cache with at most 61,432 MiB pinned. Same masked dual-MMA binary
+(SHA-256 `70957bdc14af8c865edc057420c3255c65cb0d7fbb8d2ecc0311a085de34f534`)
+and eight-row configuration as `check8.1WC1xq` throughout. Each fresh
+process repeated the 128-token code prompt ten times with 16 greedy
+outputs. Use the last six runs, with 15 post-first decode intervals
+each. No tracing in the timed processes.
+
+| Metric | First fit | Layer filter | First fit |
+|---|---:|---:|---:|
+| Warm prefill tok/s median [range] | 102.77 [100.81, 112.75] | 141.61 [129.15, 144.98] | 105.13 [104.12, 113.44] |
+| Warm decode tok/s median [range] | 35.83 [35.75, 36.24] | 36.08 [35.60, 36.21] | 36.04 [35.68, 36.29] |
+| Decode p95 interval ms | 28.99 | 28.47 | 28.32 |
+| Median copy call time ms | 565.0 | 244.8 | 553.8 |
+| Median projection time ms | 132.6 | 132.0 | 132.4 |
+| Median prompt uploads GiB | 12.48 | 12.44 | 12.48 |
+| Peak pinned GiB | 59.98 | 42.86 | 59.98 |
+| First prefill seconds, one observation | 24.15 | 21.45 | 23.78 |
+
+Paired prefill ratios against adjacent controls were 1.3780
+[1.2414, 1.4035] and 1.3509 [1.2293, 1.3600]. Decode ratios were
+1.0037 [0.9945, 1.0117] and 1.0014 [0.9907, 1.0070]. Intervals
+use 10,000 paired bootstrap resamples, seed 91. All 480 predictions
+and logit hashes matched the retained dual-MMA reference. Each arm
+accounted for 491,520 expert selections in 112,150 tiles. No warm
+host misses or decode uploads occurred.
+
+The filter covered 93.25% of warm upload bytes, up from zero. The
+last request still moved 4.69 GiB from pageable sources on GPU 1.
+The observed placement depends on input, cache history and stage
+split. Keep this a diagnostic control pending turnover, paired and
+MTP measurements. This experiment does not establish FP32 parity.

@@ -106,10 +106,13 @@ tail raised prefill from 103.32 to 107.14 tok/s with matching MMA
 hashes and steady decode. Keep this in the opt-in eight-row profile.
 Defer sixteen rows until measurements justify the additional kernel.
 
-None of the 12.48 GiB uploaded in the median warm MMA replay came
-from pinned memory. Measure pinned coverage of evicted experts and
-test placement at fixed host and device budgets. In parallel, profile
-the resident path with the observed mix of group sizes. Count partial
+[Targeted pinned RAM](inkling2-small.md#pin-the-sources-of-warm-expert-reloads)
+covered 93% of warm refill bytes at the same memory limits, raising
+128-token prefill from 103–105 to 142 tok/s. Decode stayed near
+36 tok/s. Check whether coverage holds as prompts change. Even
+eliminating the remaining 245 ms of copy calls from the 904 ms
+median would only reach about 194 tok/s if all else stayed fixed.
+Profile the resident path against Mini’s wide GEMMs. Count partial
 tile launches, activation packing, reductions and time outside kernels.
 Repeat on unequal paired requests before changing any defaults.
 

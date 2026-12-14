@@ -165,6 +165,11 @@ class VerifyTest(unittest.TestCase):
             for trial in data["runs"]:
                 self.assertEqual(trial["prefill_upload_bytes"], [1])
                 self.assertEqual(trial["decode_upload_bytes"], [2])
+            args.pin_layers = [47, 19, 47]
+            with self.assertRaisesRegex(ValueError, "Mismatched"):
+                run()
+            self.assertEqual(cache_settings(args)["pin_layers"], [19, 47])
+            args.pin_layers = ()
             args.retain_dense = True
             with self.assertRaisesRegex(ValueError, "Mismatched"):
                 run()

@@ -208,7 +208,8 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
         capacities = [expert_capacity(shards, a.first, a.end) for a in attention]
         budgets = split_budget(args.expert_ram_mib << 20, capacities)
         pins = split_budget(args.expert_pinned_mib << 20, budgets)
-        banks = [ExpertRAM(ram, pin, gpu, pin_after=args.pin_after_mib << 19, lazy_pages=args.lazy_pages)
+        banks = [ExpertRAM(ram, pin, gpu, pin_after=args.pin_after_mib << 19,
+                           pin_layers=args.pin_layers, lazy_pages=args.lazy_pages)
                  for ram, pin, gpu in zip(budgets, pins, cuda, strict=True)]
         for bank in banks:
             stack.callback(bank.files.close)
@@ -296,6 +297,8 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                       frequency_rows=args.frequency_rows, frequency_prefill_only=args.frequency_prefill_only,
                       device_route=args.device_route, refill_group=args.refill_group,
                       runs=runs[name])
+        if args.pin_layers:
+            report["pin_layers"] = sorted(set(args.pin_layers))
         (args.output / f"{name}.json").write_text(json.dumps(report, indent=2) + "\n")
 
 

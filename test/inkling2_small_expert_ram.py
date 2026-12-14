@@ -201,6 +201,21 @@ class ExpertRAMTest(unittest.TestCase):
         # Two banks of weight + scale per expert. Only layer 39 has two amax values.
         self.assertEqual(expert_capacity(Shards(), 39, 41), (4 + 8 + 4) * EXPERTS)
 
+    def test_layer_filter_limits_pinned_reads_without_changing_cache_order(self):
+        cache = ExpertRAM(24, 8, self, pin_layers=[19, 47])
+        self.live = {}
+        banks = [(1, 1, [(self.data, 0, 8)])]
+        loader = SimpleNamespace(expert_extents=lambda *_: banks)
+        with cache.files:
+            cache.enable_reads(24, 2)
+            for layer in (18, 19, 47):
+                with cache.window(loader, layer, [0]):
+                    cache.banks((layer, 0), banks)
+            self.assertEqual(list(cache.entries), [(18, 0), (19, 0), (47, 0)])
+            self.assertEqual(list(cache.pinned), [(19, 0)])
+            self.assertEqual((cache.peak_locked, cache.read_bytes), (8, 24))
+        self.assertFalse(self.live)
+
     def test_pin_after_keeps_first_payload_pageable(self):
         for delay, budget in ((-1, 8), (17, 8), (12, 0)):
             with self.assertRaises(ValueError):
