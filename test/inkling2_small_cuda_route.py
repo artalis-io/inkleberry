@@ -123,6 +123,28 @@ def split_window(device, address, cleanup, reuse, layer, rows):
     finally:
         device.check(abort(work))
 
+    # Put the only contributing expert in the late range. Its packed
+    # input must survive early scratch reuse, including vector boundaries.
+    late = (vector * 3)()
+    expected = (vector * 3)()
+    for i, x in enumerate(late):
+        for j in (0, 1, 7, 8, 31, 32, HIDDEN - 2, HIDDEN - 1):
+            x[j] = (i + 1) * (1 + j % 13) / 7
+        device.check(lib.ifn_small_cuda_expert_resident(
+            work, values, scales, active.up_outer, values, scales, active.down_outer, nvfp4, x, expected[i]))
+    assert len({y[0] for y in expected}) == len(late)
+    update(7, empty)
+    update(0, None)
+    try:
+        device.check(begin(work, layer, address, bias, late, routes, len(late)))
+        assert all(r.missing == 1 for r in routes[:len(late)])
+        update(0, active)
+        device.check(project(work, layer, None, output, len(late)))
+        assert bytes(output)[:C.sizeof(expected)] == bytes(expected)
+    finally:
+        device.check(abort(work))
+    update(7, None)
+
     try:
         device.check(begin(work, layer, address, bias, inputs, routes, count))
         assert all(r.missing == 128 for r in routes)

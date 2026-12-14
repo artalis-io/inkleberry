@@ -155,8 +155,8 @@ struct ifn_panel {
                          : ifn_small_launch_selected<false>(&work, table + base));
         } else {
             auto *p = work.prompt;
-            ifn_check(nv ? ifn_small_project_prompt<true>(p, table + base, 0, rows * 8, tiles, stream)
-                         : ifn_small_project_prompt<false>(p, table + base, 0, rows * 8, tiles, stream));
+            ifn_check(nv ? ifn_small_project_prompt<true>(p, table + base, 0, rows * 8, tiles, stream, rows)
+                         : ifn_small_project_prompt<false>(p, table + base, 0, rows * 8, tiles, stream, rows));
             ifn_small_accumulate_selected<<<dim3(ifn_small_width / 128, rows), 128, 0, stream>>>(
                 out, p->output, p->routes);
             ifn_check(cudaGetLastError());

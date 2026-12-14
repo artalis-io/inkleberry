@@ -6389,3 +6389,105 @@ global layer against row-at-a-time execution at positions 1016–1032,
 including an eight-row tile on either side of the boundary and one
 scalar continuation. This run covers single-request greedy prefill.
 Multi-request performance and MTP need separate measurements.
+
+## Pack expert operands once per range
+
+### Resident masked tile screen
+
+GPU 0 on core-1, CUDA 13.5, sm_120a, -O3, --fmad=false.
+Use the 128-token route replay above. Each layer has 1,024 picks
+in original slot order. Use 384 resident synthetic expert banks
+per format with the resident panel's alternating weights. Vary
+inputs across channels and tokens. Time both projections and activation
+with CUDA events. Exclude sorting, final weighted sum, tiered loading
+and the rest of the model. Check every slot against the four-row
+dual-MMA control byte for byte before timing. Use the same FP16
+operands for NVFP4 and BF16 operands for MXFP8 throughout.
+
+The scratch kernels pack contiguous runs of up to eight or sixteen
+picks for the same expert, masking stores past the end. Sixteen
+uses a second accumulator fragment. Size the grids from the actual
+route counts. With eight rows this yields 11,214 tiles, fewer than
+the 14,282 with binary tails. With sixteen it yields 9,117.
+
+Sweep four / eight / four / sixteen / four with three warm-ups and
+ten measured sweeps per arm per format. Sum the 40 NVFP4 layer
+times and eight MXFP8 layer times by repetition index. This sum is
+a projection cost estimate. The two formats ran separately. Times
+are median milliseconds [minimum, maximum] for each summed sweep.
+
+| Experiment | Four | Eight masked | Four | Sixteen masked | Four |
+|---|---:|---:|---:|---:|---:|
+| Convert per block | 339 [337,340] | 293 [292,293] | 342 [341,342] | 437 [437,438] | 344 [343,344] |
+| Prepack masked inputs | 343 [341,343] | 135 [135,136] | 345 [344,346] | 134 [134,134] | 346 [345,346] |
+
+Both rows use the original unpacked four-row controls. The second
+row changes only the masked candidates. It includes the cost of
+preparing contiguous 16-bit operands and reading them as 16-byte
+vectors. Control-to-eight ratios in the first sweep were 1.158
+[1.158, 1.159] and 1.167 [1.167, 1.168]. The packed eight-row
+candidate reached 2.531 [2.529, 2.534] and 2.548 [2.545, 2.549]
+against unpacked controls (paired bootstrap, 10,000 resamples,
+seed 233). These numbers combine packing and masking. Sixteen
+reduced logical weight reads but lost time on NVFP4. Keep masking
+in scratch until its incremental gain over packing is established.
+
+### Isolate packing on real weights
+
+Use the grouped-query attention from fa574ce. Keep the four-row
+binary decomposition, route order, expert weights and arithmetic
+profile fixed. Each 16-channel output block previously converted
+its input independently. Instead pack the operands once for a
+projection range and load vectors in all 288 output blocks. Stage
+the gate/up input in the unused activation buffer and pack down
+operands by active slot into the retired gate/up buffer. Both
+ranges retain their original FP32 inputs and separate output
+slots. No extra VRAM allocation. The scalar direct and resident
+decode launches still convert in place. The default exact build
+does not use this experiment.
+
+Core-1, `packed128.qlVvwg`, CUDA 13.5, sm_120a. Build both arms
+with `IFN_SMALL_WIDE_PROMPT`, `IFN_SMALL_MMA_UP`, `IFN_SMALL_MMA_DOWN`
+and `--fmad=false`. Use the grouped-query replay recipe above with
+identical prompt IDs, 16 greedy outputs, 74/80 GiB expert budgets,
+8 GiB reserve per card, 352 GiB RAM cache and 61,432 MiB pinned.
+Six warm samples per process after four excluded. Both GPUs were
+idle on admission. Unrelated CPU work was present.
+
+| Metric | Convert per block | Pack once | Convert per block |
+|---|---:|---:|---:|
+| Prefill tok/s | 92.83 [91.22, 99.97] | 100.10 [99.21, 107.36] | 91.69 [90.76, 99.58] |
+| Decode tok/s | 35.75 [35.58, 35.94] | 36.03 [35.95, 36.13] | 35.71 [35.57, 35.93] |
+| Decode p95 interval ms | 28.95 | 28.24 | 28.65 |
+| Prefill wall ms | 1,379 | 1,279 | 1,396 |
+| Projection phase ms | 295 | 182 | 297 |
+| Copy calls ms | 551 | 561 | 561 |
+
+Paired prefill ratios were 1.081 [1.074, 1.094] and 1.093
+[1.083, 1.099]. Decode ratios were 1.006 [1.004, 1.012] and
+1.010 [1.002, 1.014]. Bootstrap with 10,000 resamples and seed
+91. Treat decode as steady. All 480 predictions and logit hashes
+matched the unpacked dual-MMA reference. The numerical differences
+from FP32 documented above remain. Median warm prefill uploads
+were 12.48 GiB per prompt with no warm host misses or decode
+uploads. Sampled GPU memory peaked at 85,702 and 89,802 MiB.
+These are solo prompt results. Repeat with rotating prompts, paired
+requests and MTP before considering any numerical default change.
+
+### Retest the masked candidates against packed inputs
+
+Repeat the resident sweep with the packed four-row control.
+Aggregated medians for four / eight / four / sixteen / four were
+198.34 [197.48, 198.62] / 136.47 [136.20, 136.57] / 198.86
+[198.72, 199.04] / 134.76 [134.66, 134.97] / 199.34 [199.14,
+199.44] ms. Eight-row ratios were 1.454 [1.451, 1.455] and
+1.457 [1.457, 1.458]. Sixteen-row ratios were 1.476 [1.475,
+1.476] and 1.479 [1.478, 1.480]. The scratch candidates use a
+separate packing buffer and contiguous input over the full pick set.
+The driver packs by slot for split refills. These results screen
+the complete kernel variants, including their packing overhead.
+
+NVFP4 took 96.68 ms at eight versus 103.80 ms at sixteen. MXFP8
+took 39.76 versus 30.97 ms respectively. Eight masked rows are a
+reasonable common starting point. Check eight-row binary tails again
+with packing before adding a new tile descriptor.

@@ -96,11 +96,14 @@ control. Repeat the direct FP32 comparison on an idle host.
 [Mini’s wide path](inkling2-small.md#what-mini-actually-runs-during-prefill)
 groups queries and uses a separate expert GEMM. Applying the query
 dimension to Small raised 128-token FP32 prefill from 75.39 to 82.13
-tok/s with matching logit hashes and steady decode. Next benchmark
-masked 16-row expert tiles against the measured routing distribution.
-Budget shared memory for the larger input dimension and preserve the
-slot order. Replay estimates 172 GiB of logical weight reads versus
-336 GiB today. Verify measured kernel time before adopting the layout.
+tok/s with matching logit hashes and steady decode. [Packing MMA operands once](inkling2-small.md#pack-expert-operands-once-per-range)
+raised dual-MMA prefill from 92.83 to 100.10 tok/s with matching
+dual-MMA logit hashes. Keep FP32 as the default. On the recorded
+routing mix, packed masked tiles took 135–136 ms against about
+199 ms with packing and binary tails. First remeasure eight-row
+binary tails with packing. Then test masked tails on real weights.
+Use eight for NVFP4 and evaluate sixteen for MXFP8 if the extra
+specialization pays for itself.
 
 None of the 12.48 GiB uploaded in the median warm MMA replay came
 from pinned memory. Measure pinned coverage of evicted experts and

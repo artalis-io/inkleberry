@@ -7,7 +7,24 @@
 namespace {
 constexpr int ifn_small_mma_warps = 9;
 
-template<bool NVFP4, int Rows, bool Down, bool Direct = false>
+// Pack once per input row instead of converting it in every output block.
+// Down rows are indexed by pick. In a split sweep only these slots are live.
+template<bool NVFP4, int Width>
+__global__ void ifn_small_pack_operand(const float *input, float *packed, const int *order) {
+    static_assert(Width % 256 == 0);
+    const int row = order ? order[blockIdx.y] : blockIdx.y;
+    const int index = row * (Width / 2) + blockIdx.x * blockDim.x + threadIdx.x;
+    const float2 pair = reinterpret_cast<const float2 *>(input)[index];
+    if constexpr (NVFP4) {
+        const __half2 bits = __floats2half2_rn(pair.x, pair.y);
+        memcpy(packed + index, &bits, sizeof(bits));
+    } else {
+        const auto bits = ifn_cuda::ifn_cuda_pack_bf16x2(pair.x, pair.y);
+        memcpy(packed + index, &bits, sizeof(bits));
+    }
+}
+
+template<bool NVFP4, int Rows, bool Down, bool Direct = false, bool Packed = false>
 __global__ void __launch_bounds__(ifn_small_mma_warps * 32)
 ifn_small_mma_linear(const float *input, float *output, const ifn_small_resident_weights *table,
                  const ifn_small_route *routes, const int *order,
@@ -27,7 +44,7 @@ ifn_small_mma_linear(const float *input, float *output, const ifn_small_resident
     const int channel = blockIdx.x * 16 + g;
     // Up reads a token row. Down reads the activation of this expert
     // selection, including the scalar grid where blockIdx.y is the slot.
-    const int selection = order && g < Rows ? order[first + g] : first;
+    const int selection = order ? order[first + (g < Rows ? g : 0)] : first;
     const int row = Down ? selection : selection / top;
     const auto *codes = Down ? expert.down : expert.up;
     const auto *scales = Down ? expert.down_scales : expert.up_scales;
@@ -38,16 +55,26 @@ ifn_small_mma_linear(const float *input, float *output, const ifn_small_resident
         ifn_cuda::MoeFrag<fmt> f;
         ifn_cuda::ifn_cuda_moe_load_w<fmt, k>(f, codes + channel * cb,
                                              scales + channel * sb, c);
+        if constexpr (Packed) {
+            // Inactive columns can read the first valid row. They never store.
+            const auto *x = reinterpret_cast<const uint4 *>(input + row * (k / 2)) + c * 4;
 #pragma unroll
-        for (int j = 0; j < 16; ++j) {
-            const int pos = row * k + c * 32 + 2 * j;
-            const float a = g < Rows ? input[pos] : 0.f;
-            const float b = g < Rows ? input[pos + 1] : 0.f;
-            if constexpr (NVFP4) {
-                const __half2 pair = __floats2half2_rn(a, b);
-                memcpy(&f.x[j], &pair, sizeof(pair));
-            } else {
-                f.x[j] = ifn_cuda::ifn_cuda_pack_bf16x2(a, b);
+            for (int j = 0; j < 4; ++j) {
+                const uint4 q = x[j];
+                memcpy(f.x + j * 4, &q, sizeof(q));
+            }
+        } else {
+#pragma unroll
+            for (int j = 0; j < 16; ++j) {
+                const int pos = row * k + c * 32 + 2 * j;
+                const float a = g < Rows ? input[pos] : 0.f;
+                const float b = g < Rows ? input[pos + 1] : 0.f;
+                if constexpr (NVFP4) {
+                    const __half2 pair = __floats2half2_rn(a, b);
+                    memcpy(&f.x[j], &pair, sizeof(pair));
+                } else {
+                    f.x[j] = ifn_cuda::ifn_cuda_pack_bf16x2(a, b);
+                }
             }
         }
         ifn_cuda::ifn_cuda_moe_mma_frag<fmt>(f, d);
