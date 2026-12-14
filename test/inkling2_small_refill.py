@@ -64,6 +64,22 @@ class RefillTest(unittest.TestCase):
                           route.coefficients, None, grouped)
         return grouped[0]
 
+    def test_prompt_groups_by_expert_and_preserves_lru_order(self):
+        def select(work, layer, weights, bias, source, routes, count):
+            for row, route in enumerate(routes):
+                route.ids[:] = range(row, row + TOP_K)
+        self.gpu.lib.ifn_small_cuda_prompt_routes.side_effect = select
+        self.cache.budget = 36
+        self.cache.prompt(self.loader, 0, None, None, None, 2)
+        order = self.gpu.lib.ifn_small_cuda_prompt_project.call_args.args[2]
+        self.assertEqual(list(order), [0, 1, 8, 2, 9, 3, 10, 4, 11, 5, 12, 6, 13, 7, 14, 15])
+        self.assertEqual((self.cache.misses, self.cache.hits), (9, 7))
+        self.assertEqual(list(self.cache.entries), [(0, i) for i in range(9)])
+        self.gpu.lib.ifn_small_cuda_prompt_project.reset_mock()
+        with self.assertRaisesRegex(RuntimeError, "evicted"):
+            self.cache.prompt(self.loader, 0, None, None, None, 3)
+        self.gpu.lib.ifn_small_cuda_prompt_project.assert_not_called()
+
     def test_segmented_reuse_protects_hits_and_drains_both_lists(self):
         with ExitStack() as stack:
             cache = DeviceExperts(self.gpu, 16, 0, stack, device_route=True,

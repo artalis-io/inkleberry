@@ -80,7 +80,8 @@ def cache_settings(args):
     fields = ("expert_ram_mib", "expert_vram_mib", "second_vram_mib", "reserve_vram_mib",
               "pin_after_mib", "slot_window", "protected_percent", "prefer_pinned_victim",
               "resident_group", "cuda_gpu", "second_gpu")
-    return {name: getattr(args, name) for name in fields}
+    return dict({name: getattr(args, name) for name in fields},
+                prompt_moe=getattr(args, "prompt_moe", False))
 
 
 def greedy_reference(args):

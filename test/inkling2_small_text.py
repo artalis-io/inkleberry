@@ -58,6 +58,8 @@ ResidentGroup = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_size_t, C.POINTER(C.c_size_
 DeviceRoute = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_size_t, C.c_void_p, C.c_void_p,
                          C.c_void_p, C.c_void_p, C.POINTER(C.c_size_t), C.POINTER(C.c_float),
                          C.c_void_p, C.POINTER(C.c_int))
+PromptMoE = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_size_t, C.c_void_p, C.c_void_p, C.c_void_p,
+                         C.c_size_t)
 DeviceHead = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p, C.c_size_t, C.c_void_p, C.c_void_p)
 DeviceHandoff = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p, C.c_void_p, C.c_size_t)
 
@@ -442,6 +444,30 @@ class DeviceExperts:
         if any((layer, expert) not in self.entries for expert in route.ids):
             raise RuntimeError("Incomplete Small group refill")
         return True
+
+    def prompt(self, loader, layer, weights, bias, rows, count):
+        gpu = self.projections
+        routes = (Route * count)()
+        select = gpu.lib.ifn_small_cuda_prompt_routes
+        select.argtypes = [C.c_void_p, C.c_int, C.c_void_p, C.c_void_p, C.c_void_p,
+                           C.POINTER(Route), C.c_int]
+        gpu.check(select(gpu.work, layer, gpu.router_address(layer, weights), bias, rows, routes, count))
+        # Replay touches in token/slot order so the next request inherits
+        # the same LRU. The stage lock covers all touches and projection.
+        picks = []
+        for route in routes:
+            if list(route.ids) != sorted(set(route.ids)) or not 0 <= route.ids[0] <= route.ids[-1] < EXPERTS:
+                raise RuntimeError("Invalid Small prompt route")
+            for expert in route.ids:
+                if self.access(loader, layer, expert) is not None:
+                    raise RuntimeError("Small prompt expert exceeds device budget")
+                picks.append(expert)
+        if any((layer, expert) not in self.entries for expert in picks):
+            raise RuntimeError("Small prompt working set evicted during staging")
+        order = (C.c_int * len(picks))(*sorted(range(len(picks)), key=picks.__getitem__))
+        project = gpu.lib.ifn_small_cuda_prompt_project
+        project.argtypes = [C.c_void_p, C.c_int, C.POINTER(C.c_int), C.c_void_p, C.c_int]
+        gpu.check(project(gpu.work, layer, order, rows, count))
 
     def select(self, loader, layer, weights, bias, source, logits, ids, coefficients, output, grouped):
         route = Route()
@@ -1016,8 +1042,13 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
             if isinstance(token, list):
                 if predict or not 1 <= len(token) <= args.prefill_width or capacity == 1:
                     raise ValueError("Invalid prefill chunk")
-                if loader.step(library.ifn_small_text_prefill, lane, rows(token), loader.load_layer,
-                               loader.load_expert, ops, len(token), scratch, C.sizeof(scratch), finals):
+                call = library.ifn_small_text_prefill
+                extra = ()
+                if getattr(args, "prompt_moe", False) and len(token) > 1 and dense_rows:
+                    call = library.ifn_small_text_prefill_grouped
+                    extra = (loader.prompt_moe,)
+                if loader.step(call, lane, rows(token), loader.load_layer, loader.load_expert,
+                               ops, len(token), scratch, C.sizeof(scratch), finals, *extra):
                     raise loader.error or RuntimeError("Small prefill failed")
                 return None
             embed, _ = shards.read(text, "embed.weight", "BF16", (PADDED_VOCAB, HIDDEN), token)
@@ -1199,6 +1230,9 @@ def run(args):
     if args.prefill_width > 1:
         library.ifn_small_text_prefill.argtypes = library.ifn_small_text_step.argtypes[:5] + [
             C.c_size_t, C.c_void_p, C.c_size_t, C.c_void_p]
+    if args.prompt_moe:
+        library.ifn_small_text_prefill_grouped.argtypes = [
+            *library.ifn_small_text_prefill.argtypes, PromptMoE]
     profile = args.profile.encode("ascii")
     cases = trace_cases(args.trace_cases) if args.trace_cases else None
     args.output.mkdir()
@@ -1268,6 +1302,11 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
         caches[owner(layer)].select(loader, layer, weights, bias, source, logits, ids,
                                     coefficients, output, grouped)
 
+    def prompt_moe(layer, weights, bias, rows, count):
+        caches[owner(layer)].prompt(loader, layer, weights, bias, rows, count)
+
+    if args.prompt_moe:
+        loader.prompt_moe = PromptMoE(loader.checked(prompt_moe))
     loader.projection_ops = (ProjectionOps(
         ProjectExpert(loader.checked(cuda[0].project)) if cuda else ProjectExpert(),
         ProjectLinear(loader.checked(linear)) if cuda else ProjectLinear(),
@@ -1393,6 +1432,8 @@ if __name__ == "__main__":
     parser.add_argument("--second-vram-mib", type=int)
     parser.add_argument("--reserve-vram-mib", type=int, default=8192)
     parser.add_argument("--device-route", action="store_true")
+    parser.add_argument("--prompt-moe", action="store_true",
+                        help="Group prompt expert projections across the prefill window")
     parser.add_argument("--protected-percent", type=int, default=0,
                         help="Protect reused experts up to this percentage of each GPU expert budget")
     parser.add_argument("--reuse-slots", action="store_true",
@@ -1478,6 +1519,9 @@ if __name__ == "__main__":
     if args.expert_lookahead and not (args.device_route and args.reuse_slots and args.expert_pinned_mib
                                       and args.logit_digest and not args.refill_group):
         parser.error("Lookahead needs device routing, reused slots, pinned RAM, logit digests and no group refill")
+    if args.prompt_moe and (not args.device_route or args.prefill_width < 2 or args.expert_lookahead
+                            or args.compare_dense or args.refill_group):
+        parser.error("--prompt-moe requires device routing and prompt chunks without lookahead, dense comparison or refill")
     if args.refill_group and not args.device_route:
         parser.error("--refill-group requires --device-route")
     if args.device_route and not (args.resident_router and args.expert_vram_mib is not None):

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * Qualification transport for the Small expert projection. */
 #include "kernels.hpp"
+#include "inkling2_small_handoff.h"
 #include "kernels_common.cuh"
 
 #include <cmath>
@@ -31,6 +32,18 @@ struct ifn_small_route {
     unsigned missing;
 };
 
+// One executor owns these buffers from routing through ordered reduction.
+struct ifn_small_prompt_work {
+    static constexpr int picks = IFN_SMALL_PROMPT_ROWS * ifn_small_router_top;
+    float input[IFN_SMALL_PROMPT_ROWS * ifn_small_width];
+    float logits[IFN_SMALL_PROMPT_ROWS * ifn_small_router_experts];
+    ifn_small_route routes[IFN_SMALL_PROMPT_ROWS];
+    int order[picks];
+    float up[picks * ifn_small_width];
+    float activation[picks * ifn_small_intermediate];
+    float output[picks * ifn_small_width];
+};
+
 struct ifn_small_cuda_work {
     uint8_t *weights = nullptr;
     uint8_t *scales = nullptr;
@@ -39,6 +52,10 @@ struct ifn_small_cuda_work {
     float *activation = nullptr;
     float *output = nullptr;
     float *sum = nullptr;
+    ifn_small_prompt_work *prompt = nullptr;
+    int pending_rows = 0, pending_layer = -1;
+    // 0 unused, 1 still missing, 2 ready. Track eviction during refill.
+    unsigned char pending_slots[ifn_small_router_experts]{};
     float *router_bias = nullptr;
     ifn_small_route *route = nullptr;
     ifn_small_resident_weights *expert_table = nullptr;
@@ -48,20 +65,25 @@ struct ifn_small_cuda_work {
     float *logits = nullptr;
 };
 
-template <bool NVFP4, bool Indirect = false>
+template <bool NVFP4, bool Indirect = false, bool Prompt = false>
 __global__ void ifn_small_exact_expert_linear(const uint8_t *weights, const uint8_t *scales,
                                               const float *input, float *output, int cols,
                                               float outer,
                                               const ifn_small_resident_weights *table = nullptr,
                                               const ifn_small_route *route = nullptr,
-                                              bool down = false) {
+                                              bool down = false, const int *order = nullptr) {
     if constexpr (Indirect) {
-        if (route->missing)
-            return;
-        const auto &expert = table[route->ids[blockIdx.y]];
-        if (down)
-            input += blockIdx.y * ifn_small_intermediate;
-        output += blockIdx.y * ifn_small_width;
+        // Group CTAs by expert for cache locality. Each result still lands
+        // in its original token/slot so the reduction order never changes.
+        const int pick = Prompt ? order[blockIdx.y] : int(blockIdx.y);
+        const int row = pick / ifn_small_router_top;
+        if constexpr (!Prompt) {
+            if (route->missing)
+                return;
+        }
+        const auto &expert = table[route[row].ids[pick % ifn_small_router_top]];
+        input += down ? pick * ifn_small_intermediate : row * ifn_small_width;
+        output += pick * ifn_small_width;
         weights = down ? expert.down : expert.up;
         scales = down ? expert.down_scales : expert.up_scales;
         if constexpr (NVFP4)
@@ -145,7 +167,8 @@ ifn_small_cuda_expert_destroy(ifn_small_cuda_work *work) {
                          static_cast<void *>(work->activation), static_cast<void *>(work->output),
                          static_cast<void *>(work->sum), static_cast<void *>(work->head),
                          static_cast<void *>(work->logits), static_cast<void *>(work->router_bias),
-                         static_cast<void *>(work->route), static_cast<void *>(work->expert_table)}) {
+                         static_cast<void *>(work->route), static_cast<void *>(work->prompt),
+                         static_cast<void *>(work->expert_table)}) {
         if (buffer) {
             cudaError_t status = cudaFree(buffer);
             if (result == cudaSuccess)
@@ -288,6 +311,8 @@ namespace {
 __global__ void ifn_small_select_resident(const float *logits, const float *bias,
                                          const ifn_small_resident_weights *table,
                                          ifn_small_route *route) {
+    logits += blockIdx.x * ifn_small_router_experts;
+    route += blockIdx.x;
     __shared__ float scores[ifn_small_router_experts], rank[ifn_small_router_experts];
     for (int i = threadIdx.x; i < ifn_small_router_experts; i += blockDim.x) {
         const float x = logits[i], e = expf(-fabsf(x));
@@ -344,6 +369,9 @@ __global__ void ifn_small_select_resident(const float *logits, const float *bias
 __global__ void ifn_small_accumulate_selected(float *sum, const float *out,
                                               const ifn_small_route *route) {
     const int channel = blockIdx.x * blockDim.x + threadIdx.x;
+    route += blockIdx.y;
+    sum += blockIdx.y * ifn_small_width;
+    out += blockIdx.y * ifn_small_router_top * ifn_small_width;
     float value = 0.0f;
     for (int slot = 0; slot < ifn_small_router_top; ++slot)
         value += out[slot * ifn_small_width + channel] * route->coefficients[slot];
@@ -400,7 +428,10 @@ ifn_small_cuda_route_update(ifn_small_cuda_work *work, int layer, int expert,
     const ifn_small_resident_weights empty{};
     IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(entry, weights ? weights : &empty, sizeof(*entry),
                                       cudaMemcpyHostToDevice, work->stream));
-    return cudaStreamSynchronize(work->stream);
+    IFN_SMALL_CUDA_TRY(cudaStreamSynchronize(work->stream));
+    if (work->pending_rows && layer == work->pending_layer && work->pending_slots[expert])
+        work->pending_slots[expert] = weights && weights->up ? 2 : 1;
+    return cudaSuccess;
 }
 
 extern "C" __attribute__((visibility("default"))) int
@@ -439,6 +470,112 @@ ifn_small_cuda_route_group(ifn_small_cuda_work *work, int layer, const uint8_t *
                                cudaMemcpyDeviceToHost, work->stream);
     }();
     const cudaError_t completion = cudaStreamSynchronize(work->stream);
+    return status == cudaSuccess ? completion : status;
+}
+
+// The host owns the LRU. Return all routes in one transfer, then allow
+// slot updates under the stage lock before reading any weight pointers.
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_prompt_routes(ifn_small_cuda_work *work, int layer, const uint8_t *matrix,
+                             const float *bias, const float *input, ifn_small_route *routes,
+                             int count) {
+    if (!work || !work->expert_table || !matrix || !bias || !input || !routes ||
+        layer < 0 || layer >= ifn_small_router_layers || count < 2 ||
+        count > IFN_SMALL_PROMPT_ROWS || work->pending_rows)
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(cudaSetDevice(work->gpu));
+    if (!work->prompt)
+        IFN_SMALL_CUDA_TRY(cudaMalloc(&work->prompt, sizeof(ifn_small_prompt_work)));
+    auto *p = work->prompt;
+    const auto stream = work->stream;
+    const cudaError_t status = [&] {
+        IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(p->input, input, count * ifn_small_width * sizeof(float),
+                                           cudaMemcpyHostToDevice, stream));
+        IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(work->router_bias, bias,
+                                           ifn_small_router_experts * sizeof(float),
+                                           cudaMemcpyHostToDevice, stream));
+        // Preserve the single-row BF16 accumulation for routing decisions.
+        for (int i = 0; i < count; ++i)
+            ifn_cuda::ifn_cuda_launch_bf16_linear(reinterpret_cast<const __nv_bfloat16 *>(matrix),
+                p->input + i * ifn_small_width, p->logits + i * ifn_small_router_experts,
+                1, ifn_small_router_experts, ifn_small_width, stream);
+        IFN_SMALL_CUDA_TRY(cudaGetLastError());
+        ifn_small_select_resident<<<count, 128, 0, stream>>>(
+            p->logits, work->router_bias, work->expert_table + layer * ifn_small_router_experts,
+            p->routes);
+        IFN_SMALL_CUDA_TRY(cudaGetLastError());
+        return cudaMemcpyAsync(routes, p->routes, count * sizeof(*routes), cudaMemcpyDeviceToHost, stream);
+    }();
+    const auto completion = cudaStreamSynchronize(stream);
+    if (status == cudaSuccess && completion == cudaSuccess) {
+        for (auto &slot : work->pending_slots)
+            slot = 0;
+        for (int row = 0; row < count; ++row)
+            for (int slot = 0; slot < ifn_small_router_top; ++slot) {
+                const int id = routes[row].ids[slot];
+                if (id < 0 || id >= ifn_small_router_experts)
+                    return cudaErrorInvalidValue;
+                work->pending_slots[id] = routes[row].missing & (1u << slot) ? 1 : 2;
+            }
+        work->pending_layer = layer;
+        work->pending_rows = count;
+    }
+    return status == cudaSuccess ? completion : status;
+}
+
+namespace {
+template <bool NVFP4>
+cudaError_t ifn_small_project_prompt(ifn_small_prompt_work *p, const ifn_small_resident_weights *table,
+                                      int count, cudaStream_t stream) {
+    const int picks = count * ifn_small_router_top;
+    const dim3 rows(ifn_small_width, picks);
+    const dim3 activations((ifn_small_intermediate + 127) / 128, picks);
+    ifn_small_exact_expert_linear<NVFP4, true, true><<<rows, 32, 0, stream>>>(
+        nullptr, nullptr, p->input, p->up, ifn_small_width, 0.0f, table, p->routes, false, p->order);
+    IFN_SMALL_CUDA_TRY(cudaGetLastError());
+    ifn_small_expert_activation<<<activations, 128, 0, stream>>>(p->up, p->activation);
+    IFN_SMALL_CUDA_TRY(cudaGetLastError());
+    ifn_small_exact_expert_linear<NVFP4, true, true><<<rows, 32, 0, stream>>>(
+        nullptr, nullptr, p->activation, p->output, ifn_small_intermediate, 0.0f, table,
+        p->routes, true, p->order);
+    IFN_SMALL_CUDA_TRY(cudaGetLastError());
+    // Input is dead after the up projection.
+    ifn_small_accumulate_selected<<<dim3(ifn_small_width / 128, count), 128, 0, stream>>>(
+        p->input, p->output, p->routes);
+    return cudaGetLastError();
+}
+} // namespace
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_prompt_project(ifn_small_cuda_work *work, int layer, const int *order,
+                              float *output, int count) {
+    if (!work || !order || !output || count < 2 || count != work->pending_rows ||
+        layer != work->pending_layer)
+        return cudaErrorInvalidValue;
+    work->pending_rows = 0;
+    for (auto slot : work->pending_slots)
+        if (slot == 1)
+            return cudaErrorInvalidValue;
+    bool seen[ifn_small_prompt_work::picks] = {};
+    for (int i = 0; i < count * ifn_small_router_top; ++i) {
+        if (order[i] < 0 || order[i] >= count * ifn_small_router_top || seen[order[i]])
+            return cudaErrorInvalidValue;
+        seen[order[i]] = true;
+    }
+    IFN_SMALL_CUDA_TRY(cudaSetDevice(work->gpu));
+    auto *p = work->prompt;
+    const auto stream = work->stream;
+    const auto *table = work->expert_table + layer * ifn_small_router_experts;
+    const cudaError_t status = [&] {
+        IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(p->order, order, count * ifn_small_router_top * sizeof(int),
+                                           cudaMemcpyHostToDevice, stream));
+        IFN_SMALL_CUDA_TRY(layer < ifn_small_nvfp4_layers
+                               ? ifn_small_project_prompt<true>(p, table, count, stream)
+                               : ifn_small_project_prompt<false>(p, table, count, stream));
+        return cudaMemcpyAsync(output, p->input, count * ifn_small_width * sizeof(float),
+                               cudaMemcpyDeviceToHost, stream);
+    }();
+    const auto completion = cudaStreamSynchronize(stream);
     return status == cudaSuccess ? completion : status;
 }
 

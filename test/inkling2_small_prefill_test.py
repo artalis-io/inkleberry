@@ -7,11 +7,11 @@ from pathlib import Path
 
 from inkling2_small_text import (
     DeviceAttention, DeviceConv, DeviceRoute, DeviceRows, HIDDEN, LoadExpert,
-    LoadLayer, Observe, ProjectionOps, TextWeights,
+    LoadLayer, Observe, ProjectionOps, PromptMoE, TextWeights,
 )
 
 
-def run(lib, widths, fail_at=None):
+def run(lib, widths, fail_at=None, grouped=False):
     total = sum(widths) + 1
     lane = lib.ifn_small_text_create(total, b"cpu-scalar-fp32-v1", 24, True)
     assert lane
@@ -66,6 +66,14 @@ def run(lib, widths, fail_at=None):
         grouped[0] = 1
         return 0
 
+    batches = []
+
+    @PromptMoE
+    def project(_, layer, router, bias, rows, count):
+        # The scalar route callback is also the identity.
+        batches.append((layer, count))
+        return 0
+
     ops = ProjectionOps(attention=single, attention_rows=rows, convolution=convolution,
                         device_route=route)
     try:
@@ -73,6 +81,8 @@ def run(lib, widths, fail_at=None):
         args = (lane, weights, load, LoadExpert(lambda *_: 1), ops)
 
         def advance(n, size=C.sizeof(scratch)):
+            if grouped and n > 1:
+                return lib.ifn_small_text_prefill_grouped(*args, n, scratch, size, output, project)
             return lib.ifn_small_text_prefill(*args, n, scratch, size, output)
 
         assert advance(129) and advance(1, 1) and not visits
@@ -88,6 +98,8 @@ def run(lib, widths, fail_at=None):
         assert lib.ifn_small_text_step(*args, Observe(), None, None, output, None) == 0
         assert advance(1)
         widths = widths + [1]
+        if grouped:
+            assert batches == [(l, w) for w in widths if w > 1 for l in range(48)]
         assert visits == list(range(48)) * len(widths)
         expected = []
         start = 0
@@ -119,8 +131,10 @@ if __name__ == "__main__":
         C.c_void_p, C.POINTER(TextWeights), LoadLayer, LoadExpert, C.POINTER(ProjectionOps),
         C.c_size_t, C.c_void_p, C.c_size_t, C.c_void_p,
     ]
+    lib.ifn_small_text_prefill_grouped.argtypes = [*lib.ifn_small_text_prefill.argtypes, PromptMoE]
     baseline = run(lib, [4] * 33 + [1])
     for widths in ([4, 128, 1], [32, 64, 37], [5, 6, 7, 115]):
         assert run(lib, widths) == baseline
-    run(lib, [13], (25, 8))
+    assert run(lib, [5, 128], grouped=True) == baseline
+    run(lib, [13], (25, 8), grouped=True)
     print("Small native prompt schedule and tap agreement passed")

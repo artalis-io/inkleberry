@@ -3705,3 +3705,99 @@ both stages, invalid widths and sizes, and a failed tile on the
 second stage. It uses deterministic host callbacks for GPU operations.
 This checks scheduling only. Expert execution is still per row.
 GPU numerical and performance qualification remain open.
+
+### Grouping prompt expert work across rows, 2026-12-14
+
+The opt-in `--prompt-moe` experiment uses the standalone Small probe.
+Each layer keeps attention tiles at four rows. Once the first
+convolution and depth residual produce each normalized MoE input,
+the input occupies the old attention output slot. The frame holds
+the residual. One stage owner collects all the routes, touches the
+expert cache in the original token and slot order and checks that
+the entire selection is resident. The owner keeps the lock through
+the final synchronized projection. A transient allocation or eviction
+of a required slot aborts the request. Use the regular path for
+budgets too small to hold a layer's selected experts.
+
+Routing keeps the one-row BF16 matrix arithmetic. A single selection
+grid processes the window and returns all routes together. Up and
+down grids schedule adjacent picks of the same expert together.
+Each warp still evaluates one output channel for one pick. There
+is no explicit multi-row reuse within a warp. Results land in
+token and slot order, preserving the existing FP32 weighted sum.
+The second convolution advances in position order. Single-row tails,
+last-token prediction, decode and speculative verification retain
+their ordinary callbacks. The CUDA workspace is allocated on first
+use per executor and bounded at 128 rows (about 48 MiB per device).
+
+Build the standalone probe with AVX2 as above. Build the two CUDA
+translation units for the Small fixture with the shared GEMV source:
+
+```sh
+/usr/local/cuda-13.5/bin/nvcc -std=c++20 -O3 --Werror all-warnings --fmad=false \
+  -gencode arch=compute_120a,code=sm_120a -Xcompiler=-fPIC -shared \
+  -Itest -Icuda -Isrc test/inkling2_small_cuda_attention.cu \
+  test/inkling2_small_cuda_projections.cu cuda/kernels_gemv.cu -o "$WORK/cohort.so"
+```
+
+On the two RTX PRO 6000 Max-Q GPUs use the independent rotation
+settings above, including the 24/24 split, 74/80 GiB expert budgets,
+352 GiB RAM, 60 GiB immediate pinning and 31 outputs. Use a fresh
+process per arm. Pass `--prefill-width 64 --logit-digest` in all arms,
+adding `--prompt-moe` only in the middle one. The four prompt lengths
+are 79, 86, 97 and 88. For singleton use `--repeat 12`, discarding
+the first four requests from warm timing. Each of the 36 requests
+matched every token and the complete post-softcap logit digest of
+the earlier four-row control. No host expert evictions occurred.
+
+| Warm singleton median [min, max] | Before | Grouped | After |
+|---|---:|---:|---:|
+| Prefill tok/s | 13.22 [11.44, 14.45] | 16.37 [14.90, 17.82] | 13.87 [12.43, 14.98] |
+| First token s | 6.78 [5.50, 7.44] | 5.33 [4.56, 6.13] | 6.39 [5.28, 7.47] |
+| Decode tok/s | 13.87 [11.30, 16.17] | 15.05 [12.34, 17.45] | 13.92 [11.48, 16.60] |
+| End-to-end output tok/s | 3.59 [3.15, 3.87] | 4.26 [3.71, 4.59] | 3.74 [3.15, 4.00] |
+
+The prefill median ratio was 1.238 [1.202, 1.279] and 1.180
+[1.159, 1.237] using 10,000 paired bootstrap draws stratified by
+prompt. These intervals describe this rotation with two warm samples
+per prompt. The 700 warm prompt tokens took 53.02, 42.83 and 51.18 s.
+The corresponding expert uploads were 502.54, 502.84 and 502.54 GiB.
+GPU 1 recorded ten more prompt misses and eight more decode misses
+with grouping. Cache contents can differ even with the same touch
+order and configured budgets. The ordinary decode path also timed
+faster in the middle process, so attribute the observed speedup to
+the measured configuration and avoid inferring a kernel-only gain.
+
+For four independent requests replace the repeat count with
+`--repeat 7 --pipeline overlap --pipeline-requests 4`. Discard the
+cold cohort. Each request owns its own history. Within one layer,
+grouping combines positions of the same request only. Concurrent
+requests overlap on the two stages. Aggregate rates use total tokens
+divided by elapsed phase time, including stage waits. TTFT is the
+median of the four requests in each cohort.
+
+| Warm four-request median [min, max] | Before | Grouped | After |
+|---|---:|---:|---:|
+| Prefill tok/s | 21.41 [19.95, 21.71] | 22.44 [21.51, 24.11] | 21.78 [21.71, 21.96] |
+| First token s | 16.30 [16.08, 17.49] | 15.55 [14.47, 16.23] | 16.02 [15.89, 16.08] |
+| Decode tok/s | 20.36 [20.20, 20.80] | 19.81 [18.27, 21.08] | 20.92 [20.85, 20.99] |
+| End-to-end output tok/s | 5.56 [5.30, 5.66] | 5.73 [5.43, 6.12] | 5.69 [5.67, 5.72] |
+
+Prefill ratios were 1.048 [1.004, 1.103] and 1.030 [1.003, 1.077].
+End-to-end ratios were 1.029 [0.974, 1.081] and 1.007 [0.971, 1.056].
+Keep grouping opt-in. The four-request benefit is small and the
+end-to-end intervals include parity. All 84 pipeline requests matched
+the independent tokens and logit digests. All 18 warm cohorts passed
+the RAM residency check with zero additional expert reads. Peak sampled
+device usage was 85,620 and 90,864 MiB. The latter leaves 7,023 MiB
+on GPU 1. The 8 GiB reserve guides cache admission only. Subsequent
+allocations like the output head can reduce free space further. Both
+controls also reached that peak. Expert payloads stayed within budget.
+
+Local evidence `prompt-group.4GTHFm` includes the checksums, exact run
+script, GPU samples, request reports, bootstrap script and results.
+This panel covers short prompts and 31 outputs. It does not measure
+long-prompt performance or MTP combined with grouped prefill. The
+next experiment should isolate copy stalls from grouped projection
+time. Current staging completes all missing uploads before launching
+any projection work.

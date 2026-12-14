@@ -34,8 +34,12 @@ typedef struct {
     size_t first, end;
 } ifn_small_stage;
 
+typedef ifn_status (*ifn_small_prompt_moe_fn)(void *, size_t, const uint8_t *, const uint8_t *,
+                                               float *, size_t);
+
 typedef struct {
     ifn_small_stage stages[2];
+    ifn_small_prompt_moe_fn prompt_moe;
     const ifn_cpu_profile *profile;
     size_t capacity, position, committed;
     bool failed, device_attention;
@@ -175,7 +179,7 @@ static ifn_status ifn_small_attention_inputs(const uint8_t *const *w, size_t ind
 static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_history *history,
                                           size_t index, size_t position,
                                           const uint8_t *const w[IFN_SMALL_LAYER_WEIGHTS],
-                                          ifn_small_frame *frame, const float *prepared,
+                                          ifn_small_frame *frame, float *prepared,
                                           ifn_small_load_expert_fn load_expert,
                                           const ifn_small_projection_ops *ops,
                                           ifn_small_observe_fn observe, void *ctx) {
@@ -256,6 +260,14 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
         status = ifn_cpu_rmsnorm(mlp, layer.mlp_norm, IFN_SMALL_WIDTH, mlp);
     if (status)
         return status;
+
+    if (lane->prompt_moe) {
+        // The attention output is dead. Reuse its slot for the normalized
+        // expert input, retaining the residual in this row's private frame.
+        memcpy(prepared, mlp, sizeof frame->hidden);
+        memcpy(hidden, residual, sizeof frame->hidden);
+        return IFN_OK;
+    }
 
     float router[IFN_SMALL_EXPERTS], route_weights[IFN_SMALL_TOP];
     size_t expert_ids[IFN_SMALL_TOP];
@@ -413,6 +425,20 @@ static ifn_status ifn_small_stage_forward(ifn_small_text_lane *lane, ifn_small_s
             if (status)
                 return status;
         }
+        if (lane->prompt_moe) {
+            status = lane->prompt_moe(ctx, index, weights[22], weights[23], prepared, count);
+            if (status)
+                return status;
+            for (size_t row = 0; row < count; ++row) {
+                float out[IFN_SMALL_WIDTH];
+                status = ops->convolution(ctx, weights[21], prepared + row * IFN_SMALL_WIDTH,
+                                          index, lane->position + row, 1, out);
+                if (status)
+                    return status;
+                for (size_t i = 0; i < IFN_SMALL_WIDTH; ++i)
+                    frames[row].hidden[i] = out[i] + frames[row].hidden[i];
+            }
+        }
     }
     return IFN_OK;
 }
@@ -543,6 +569,23 @@ ifn_small_text_prefill(ifn_small_text_lane *lane, const ifn_small_text_weights *
                                                scratch + count, NULL, NULL);
     if (!status)
         lane->committed = lane->position;
+    return status;
+}
+
+/* Borrow the callback only for this committed prompt window. Verification,
+ * decode pairs, and the final prompt token always use their original path. */
+__attribute__((visibility("default"))) ifn_status
+ifn_small_text_prefill_grouped(ifn_small_text_lane *lane, const ifn_small_text_weights *text,
+                               ifn_small_load_layer_fn load_layer, ifn_small_load_expert_fn load_expert,
+                               const ifn_small_projection_ops *ops, size_t count,
+                               ifn_small_frame *scratch, size_t bytes, float *final,
+                               ifn_small_prompt_moe_fn project) {
+    if (!lane || lane->prompt_moe || !ops || !ops->attention_rows || !project || count < 2)
+        return IFN_INVALID_ARGUMENT;
+    lane->prompt_moe = project;
+    ifn_status status = ifn_small_text_prefill(lane, text, load_layer, load_expert, ops, count,
+                                               scratch, bytes, final);
+    lane->prompt_moe = NULL;
     return status;
 }
 
