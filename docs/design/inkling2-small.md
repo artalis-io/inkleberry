@@ -5159,3 +5159,78 @@ matched the earlier control and MTP matched greedy across 12 requests,
 requests accepted 92 proposals with median greedy / MTP decode
 21.47 / 14.69 tok/s. Keep greedy as the performance baseline for
 this workload. Evidence `lazymtp.7moViP`.
+
+## Bounded parallel prompt reads on core-1
+
+`--prompt-reads --prompt-read-depth 4` allows four concurrent expert
+reads per eligible stage. Choices are 1 (default), 2, 4 and 8. The
+bank must still fit all stage experts. Smaller budgets keep the
+serial LRU. A stage reserves capacity for every pending payload before
+submission, including those waiting for publication. The owner chooses
+the same pinned destinations in first-use order, publishes in that
+order and joins outstanding writes before releasing failed reservations.
+A lock protects file registration and accounting. Disjoint positional
+reads run outside the lock. The option affects grouped prefill only.
+
+Repeat the preceding long-prompt experiment with lazy pages in all
+arms and vary depth 1 / 4 / 1. Evidence `depth.HP5dqI`. Only the
+successful path ran on device here. An interruption cleanup change
+followed this replay and preceded the paired panel.
+
+| Prompt | Depth | TTFT s | Owner wait s | Total reader s | GPU copy calls s | Process storage GiB | Decode tok/s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 512 | 1 | 88.39 | 45.83 | 62.13 | 14.94 | 158.03 | 8.55 |
+| 512 | 4 | 52.95 | 6.67 | 99.13 | 19.60 | 182.65 | 6.89 |
+| 512 | 1 | 89.90 | 49.21 | 65.63 | 15.11 | 203.43 | 8.69 |
+| 1,024 | 1 | 47.81 | 4.81 | 15.08 | 20.08 | 7.13 | 5.48 |
+| 1,024 | 4 | 48.18 | 1.81 | 25.33 | 22.76 | 34.69 | 4.47 |
+| 1,024 | 1 | 49.95 | 6.14 | 17.54 | 20.84 | 46.90 | 5.34 |
+
+Reader seconds sum concurrent read intervals. The cold control could
+save at most 45.83 s by removing waits alone with other costs fixed.
+Four readers removed 39.17 s of wait but increased copy time. On the
+second prompt the smaller wait reduction barely covered the extra copy
+cost. All per-device traffic byte counters, all 32 predictions and
+full logit digests matched. Peak host expert payload remained 287.02 GiB
+with no evictions. Decode slowed in the middle arm. On the first
+prompt synchronous decode read time rose from 0.66 to 1.05 s for the
+same 118 RAM misses. No prompt reads were outstanding during decode.
+Each cell is one observation. Unrelated CPU workloads were active,
+the last arm waited for host memory and OS storage traffic varied.
+Use this bracket for diagnosis only.
+
+For the paired check `depthpair.wcTXew`, keep the same settings, take
+the 14 turnover prompts in `promptreads.CJTFd7` order, generate 16
+tokens each and compare to their earlier 16-token prefixes. Run
+independent depth-four generation first. Replay as seven successive
+`--pipeline overlap` pairs per arm. All 672 paired predictions and
+full logit digests matched the independent runs. Prefill and decode
+expert counters matched across arms, including bytes read and uploaded.
+Peak bank payloads were 142.64 and 172.10 GiB with no RAM eviction.
+
+The first pair read 165 GiB during prefill and both first tokens
+arrived by 52.06 / 27.72 / 62.69 s. The remaining six pairs still
+read 5.9–48.9 GiB each during prefill. Rates below use their median
+and range, in aggregate tok/s. Decode excludes both first tokens.
+
+| Phase | Depth 1 before | Depth 4 | Depth 1 after |
+|---|---:|---:|---:|
+| Prefill | 20.79 (9.88–27.13) | 23.22 (14.60–29.61) | 19.90 (8.06–27.07) |
+| Decode | 12.38 (6.17–21.18) | 12.60 (7.15–21.30) | 11.40 (6.27–20.61) |
+| End-to-end | 3.13 (1.66–4.58) | 3.50 (2.30–4.94) | 3.01 (1.43–4.46) |
+
+Median lane decode rates were 6.32/6.14, 6.44/6.25 and 5.81/5.69.
+Pooled p95 token intervals were 386 / 330 / 376 ms. Median paired
+prefill ratios against each control were 1.142 [1.047, 1.467] and
+1.198 [1.059, 1.675]. Decode ratios were 1.007 [0.990, 1.096] and
+1.070 [1.024, 1.132]. End-to-end ratios were 1.117 [1.032, 1.356]
+and 1.176 [1.051, 1.516]. Intervals resample the six matched pairs
+10,000 times (95%, seed 79). They do not capture process-level
+variation, background load or filesystem cache state. Keep depth
+one as the default until independent repeats resolve solo decode.
+
+MTP evidence `depthmtp.auZj7s` repeats `lazymtp.7moViP` at depth
+four. Both independent greedy and speculative runs matched all 372
+tokens and full logit digests. The eight warm requests accepted 92
+proposals. Median decode was 21.43 tok/s greedy and 17.58 tok/s MTP.
+This checks compatibility and still favors greedy for this workload.

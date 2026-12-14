@@ -91,6 +91,8 @@ def cache_settings(args):
         settings["decode_overlap"] = True
     if getattr(args, "prompt_reads", False):
         settings["prompt_reads"] = True
+        if getattr(args, "prompt_read_depth", 1) != 1:
+            settings["prompt_read_depth"] = args.prompt_read_depth
     if getattr(args, "lazy_pages", False):
         settings["lazy_pages"] = True
     if getattr(args, "retain_dense", False):
@@ -230,6 +232,7 @@ def qualify(args, library, loader, profile, token_step, caches=()):
              resident_constants=getattr(args, "resident_constants", False),
              attention_post=getattr(args, "attention_post", False),
              decode_overlap=getattr(args, "decode_overlap", False),
+             prompt_read_depth=getattr(args, "prompt_read_depth", 1),
              lazy_pages=getattr(args, "lazy_pages", False),
              prompt_reads=getattr(args, "prompt_reads", False),
              retain_dense=getattr(args, "retain_dense", False), prompt_reuse=getattr(args, "prompt_reuse", 1),

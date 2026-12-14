@@ -205,7 +205,7 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
             stack.callback(bank.files.close)
         if args.prompt_reads:
             for bank, capacity in zip(banks, capacities, strict=True):
-                bank.enable_reads(capacity)
+                bank.enable_reads(capacity, args.prompt_read_depth)
         if args.expert_lookahead:
             for cache in caches:
                 cache.enable_lookahead(stack)
@@ -272,7 +272,8 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                       prompt_post=args.prompt_post,
                       resident_constants=args.resident_constants,
                       decode_overlap=args.decode_overlap, attention_post=args.attention_post,
-                      prompt_reads=args.prompt_reads, lazy_pages=args.lazy_pages,
+                      prompt_reads=args.prompt_reads, prompt_read_depth=args.prompt_read_depth,
+                      lazy_pages=args.lazy_pages,
                       retain_dense=args.retain_dense,
                       paired_decode=args.compare_decode and name == "pipeline",
                       expert_ram_mib=args.expert_ram_mib, expert_pinned_mib=args.expert_pinned_mib,

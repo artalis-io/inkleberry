@@ -4,6 +4,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 from threading import Event
+from unittest.mock import patch
 import ctypes as C
 import mmap
 import tempfile
@@ -54,7 +55,7 @@ class ExpertRAMTest(unittest.TestCase):
                 try:
                     self.assertTrue(next_started.wait(5))
                     self.assertEqual(list(cache.entries), [(0, 0)])
-                    self.assertEqual(cache.pending[0], (0, 1))
+                    self.assertEqual(cache.pending[0][0], (0, 1))
                     self.assertIs(a, cache.banks((0, 0), banks(0, 0)))
                     self.assertEqual(bytes(next(iter(self.live.values()))), b"abcd")
                 finally:
@@ -65,7 +66,7 @@ class ExpertRAMTest(unittest.TestCase):
             self.assertEqual((cache.misses, cache.hits, cache.evictions), (3, 1, 0))
             self.assertEqual((cache.prefetched, cache.read_bytes, cache.resident), (24, 24, 24))
             with cache.window(loader, 0, [2, 0]):
-                self.assertIsNone(cache.pending)
+                self.assertFalse(cache.pending)
         self.assertFalse(self.live)
 
     def test_read_window_aborts_without_leaking_or_publishing(self):
@@ -83,6 +84,90 @@ class ExpertRAMTest(unittest.TestCase):
                         cache.banks((0, 0), parts)
                 self.assertFalse(cache.pending or cache.upcoming or cache.entries or self.live)
                 self.assertEqual((cache.locked, cache.resident), (0, 0))
+
+    def test_parallel_reads_publish_in_order_with_bounded_pinning(self):
+        cache = ExpertRAM(24, 8, self, pin_after=8, lazy_pages=True)
+        self.live = {}
+        second = Event()
+        release = Event()
+        original = cache.read
+
+        def read(path, offset, length, target):
+            if offset == 0 and not release.wait(5):
+                raise AssertionError("Reader stalled")
+            data = original(path, offset, length, target)
+            if offset == 8:
+                second.set()
+            return data
+
+        cache.read = read
+        loader = SimpleNamespace(expert_extents=lambda _, i: [(1, 1, [(self.data, i * 8, 8)])])
+        with cache.files:
+            cache.enable_reads(24, 2)
+            with cache.window(loader, 0, [0, 1, 0, 2]):
+                try:
+                    self.assertTrue(second.wait(5))
+                    self.assertEqual(list(cache.pinned), [(0, 1)])
+                    self.assertEqual(cache.committed_bytes(), 16)
+                    self.assertFalse(cache.entries)
+                finally:
+                    release.set()
+                for i in [0, 1, 0, 2]:
+                    data = cache.banks((0, i), loader.expert_extents(0, i))
+                    self.assertEqual(bytes(data[0][0]), self.data.read_bytes()[8*i:8*i+8])
+                    self.assertLessEqual(cache.committed_bytes(), 24)
+            self.assertEqual((cache.read_bytes, cache.prefetched, cache.hits), (24, 24, 1))
+            self.assertEqual(len(cache.handles), 1)
+        self.assertFalse(self.live)
+
+    def test_parallel_read_abort_releases_all_reservations(self):
+        cache = ExpertRAM(16, 16, self)
+        self.live = {}
+        loader = SimpleNamespace(expert_extents=lambda _, i: [(1, 1, [(self.data, i * 8, 8)])])
+        with cache.files:
+            cache.enable_reads(16, 4)
+            for picks, message in (([0, 1, 2], "budget"), ([0, 1], "order"),
+                                   ([3, 0], "Short expert read")):
+                with self.assertRaisesRegex(RuntimeError, message):
+                    with cache.window(loader, 0, picks):
+                        i = 3 if picks[0] == 3 else 1
+                        cache.banks((0, i), loader.expert_extents(0, i))
+                self.assertFalse(cache.pending or cache.entries or self.live)
+                self.assertEqual((cache.locked, cache.committed_bytes()), (0, 0))
+
+    def test_interrupted_parallel_join_drains_before_unpin(self):
+        cache = ExpertRAM(16, 16, self)
+        self.live = {}
+        loader = SimpleNamespace(expert_extents=lambda _, i: [(1, 1, [(self.data, i * 8, 8)])])
+        release = Event()
+        started = Event()
+        original = cache.read
+        observed = []
+
+        def read(*args):
+            started.set()
+            if not release.wait(5):
+                raise AssertionError("Reader stalled")
+            observed.append(len(self.live))
+            return original(*args)
+
+        cache.read = read
+        with cache.files:
+            cache.enable_reads(16, 2)
+            shutdown = cache.reader.shutdown
+
+            def drain(wait):
+                release.set()
+                shutdown(wait=wait)
+
+            with (patch("concurrent.futures.wait", side_effect=KeyboardInterrupt),
+                  patch.object(cache.reader, "shutdown", side_effect=drain),
+                  self.assertRaises(KeyboardInterrupt)):
+                with cache.window(loader, 0, [0, 1]):
+                    self.assertTrue(started.wait(5))
+                    raise RuntimeError("abort")
+            self.assertEqual(observed, [2, 2])
+            self.assertFalse(cache.pending or cache.entries or self.live)
 
     def test_interrupted_submission_joins_reader_before_unpinning(self):
         self.live = {}

@@ -34,9 +34,12 @@ The [long prompt replay](inkling2-small.md#small-expert-staging-and-demand-pagin
 separates two cases. At 512 tokens with empty application caches, the
 stage owner waited 48 s on the reader even with demand paging. At
 1,024 tokens with the preceding request retained, it spent 20 s in
-copy calls and waited 5.5 s on the reader. Measure bounded parallel
-reads for the first case and reduced upload volume for the second.
-Keep the same input IDs and verify per-phase traffic and full logits.
+copy calls and waited 5.5 s on the reader. [Four parallel readers](inkling2-small.md#bounded-parallel-prompt-reads-on-core-1)
+cut cold wait to 6.67 s and improved paired turnover prefill.
+They left the second prompt close to the controls. Repeat solo
+decode with stable host load and storage state before changing the
+default. For the second case, target fewer expert uploads per prompt
+token and measure both copy time and bytes at fixed input IDs.
 
 ## Work in order
 

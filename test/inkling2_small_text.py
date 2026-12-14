@@ -16,6 +16,7 @@ import math
 import mmap
 import os
 import time
+from threading import Lock
 from pathlib import Path
 import struct
 import sys
@@ -900,7 +901,10 @@ class ExpertRAM:
         self.files = ExitStack()
         self.handles = {}
         self.initial_io = self.storage_bytes()
-        self.reader = self.pending = self.upcoming = None
+        self.reader = self.upcoming = None
+        self.read_depth = 1
+        self.pending = []
+        self.io_lock = Lock()
         self.prefetched = 0
         if pinned_budget:
             self.files.callback(self.release_sources)
@@ -929,34 +933,42 @@ class ExpertRAM:
                 cleanup.callback(self.release_source, key)
 
     def read(self, path, offset, length, target=None):
-        if path not in self.handles:
-            self.handles[path] = self.files.enter_context(path.open("rb", buffering=0))
+        with self.io_lock:
+            if path not in self.handles:
+                self.handles[path] = self.files.enter_context(path.open("rb", buffering=0))
+            fd = self.handles[path].fileno()
         data = target
         if data is None:
             start = time.perf_counter_ns()
             data = bytearray(length)
-            self.pageable_ns += time.perf_counter_ns() - start
+            with self.io_lock:
+                self.pageable_ns += time.perf_counter_ns() - start
         remaining = memoryview(data)
         if remaining.nbytes != length or remaining.itemsize != 1:
             raise ValueError("Invalid expert read target")
         started = time.monotonic_ns()
         try:
             while remaining:
-                count = os.preadv(self.handles[path].fileno(), [remaining], offset)
+                count = os.preadv(fd, [remaining], offset)
                 if not count:
                     raise RuntimeError(f"Short expert read: {path.name}")
-                self.read_bytes += count
+                with self.io_lock:
+                    self.read_bytes += count
                 offset += count
                 remaining = remaining[count:]
         finally:
-            self.read_ns += time.monotonic_ns() - started
+            with self.io_lock:
+                self.read_ns += time.monotonic_ns() - started
         return data
 
-    def enable_reads(self, capacity):
+    def enable_reads(self, capacity, depth=1):
+        if depth not in (1, 2, 4, 8):
+            raise ValueError("Invalid Small prompt read depth")
         # A first encounter is predictable only when the RAM bank cannot evict.
         if self.budget >= capacity:
             from concurrent.futures import ThreadPoolExecutor
-            self.reader = self.files.enter_context(ThreadPoolExecutor(max_workers=1))
+            self.read_depth = depth
+            self.reader = self.files.enter_context(ThreadPoolExecutor(max_workers=depth))
 
     @contextmanager
     def window(self, loader, layer, picks):
@@ -965,22 +977,29 @@ class ExpertRAM:
         self.upcoming = ((loader, (layer, expert)) for expert in dict.fromkeys(picks)
                          if (layer, expert) not in self.entries)
         try:
-            self.schedule()
+            for _ in range(self.read_depth):
+                self.schedule()
             yield
             if self.pending:
                 raise RuntimeError("Incomplete Small read window")
         finally:
             self.upcoming = None
             if self.pending:
-                key, _, future = self.pending
-                self.pending = None
-                # A failed GPU upload must join the next read before unpinning.
+                # Join all writes before releasing any unpublished destination.
+                # Preserve the original window failure if a later read also failed.
+                from concurrent.futures import wait
                 try:
-                    future.result()
+                    wait([future for _, _, future in self.pending])
                 finally:
-                    if not future.done():  # interrupted while joining
+                    if any(not f.done() for _, _, f in self.pending):
                         self.reader.shutdown(wait=True)
-                    self.release_source(key)
+                    with ExitStack() as cleanup:
+                        for key, _, _ in self.pending:
+                            cleanup.callback(self.release_source, key)
+                        self.pending.clear()
+
+    def committed_bytes(self):
+        return self.resident + sum(size for _, size, _ in self.pending)
 
     def schedule(self):
         item = next(self.upcoming, None)
@@ -989,11 +1008,11 @@ class ExpertRAM:
         loader, key = item
         banks = loader.expert_extents(*key)
         size = sum(n for _, _, extents in banks for _, _, n in extents)
-        if self.resident + size > self.budget:
+        if self.committed_bytes() + size > self.budget:
             raise RuntimeError("Small read exceeds host budget")
         try:
             targets = self.targets(key, banks, size)
-            self.pending = key, size, self.reader.submit(self.read_banks, targets)
+            self.pending.append((key, size, self.reader.submit(self.read_banks, targets)))
         except BaseException:
             # Submission may have queued the read before raising.
             self.reader.shutdown(wait=True)
@@ -1005,7 +1024,7 @@ class ExpertRAM:
         # final cache buffers directly, including the pageable amax scalars.
         payload = sum(n for _, _, extents in banks for _, _, n in extents[:2])
         view = None
-        if (self.resident >= self.pin_after and size <= self.budget
+        if (self.committed_bytes() >= self.pin_after and size <= self.budget
                 and payload <= self.pinned_budget - self.locked):
             start = time.perf_counter_ns()
             address = self.allocator.allocate_source(payload)
@@ -1020,7 +1039,8 @@ class ExpertRAM:
             # eviction and preadv faults pages in as it fills them.
             start = time.perf_counter_ns()
             view = memoryview(mmap.mmap(-1, payload, access=mmap.ACCESS_COPY))
-            self.pageable_ns += time.perf_counter_ns() - start
+            with self.io_lock:
+                self.pageable_ns += time.perf_counter_ns() - start
         result = []
         for _, _, extents in banks:
             row = []
@@ -1040,12 +1060,12 @@ class ExpertRAM:
 
         def load():
             if self.upcoming is not None:
-                if not self.pending or self.pending[:2] != (key, size):
+                if not self.pending or self.pending[0][:2] != (key, size):
                     raise RuntimeError("Unexpected Small read order")
                 start = time.perf_counter_ns()
-                result = self.pending[2].result()
+                result = self.pending[0][2].result()
                 self.wait_ns += time.perf_counter_ns() - start
-                self.pending = None
+                self.pending.pop(0)
                 self.prefetched += size
                 return result
             try:
@@ -1055,7 +1075,7 @@ class ExpertRAM:
                 raise
 
         value = self.get(key, size, load)
-        if self.upcoming is not None and self.pending is None:
+        if self.upcoming is not None and len(self.pending) < self.read_depth:
             self.schedule()
         return value
 
@@ -1581,7 +1601,7 @@ def run(args):
                             pin_after=args.pin_after_mib << 20, lazy_pages=args.lazy_pages)
             cleanup.callback(ram.files.close)
             if args.prompt_reads:
-                ram.enable_reads(expert_capacity(shards, 0, 48))
+                ram.enable_reads(expert_capacity(shards, 0, 48), args.prompt_read_depth)
         if args.expert_lookahead:
             for cache in caches:
                 cache.enable_lookahead(cleanup)
@@ -1791,10 +1811,12 @@ if __name__ == "__main__":
                         help="Apply attention convolution on the device before returning each row")
     parser.add_argument("--decode-overlap", action="store_true",
                         help="Project resident scalar picks while loading missing experts")
+    parser.add_argument("--prompt-read-depth", type=int, default=1, choices=(1, 2, 4, 8),
+                        help="Maximum outstanding expert reads per eligible stage")
     parser.add_argument("--lazy-pages", action="store_true",
                         help="Fill anonymous pageable RAM directly on expert reads")
     parser.add_argument("--prompt-reads", action="store_true",
-                        help="Read one grouped prompt expert ahead when the stage fits in host RAM")
+                        help="Read grouped prompt experts ahead when the stage fits in host RAM")
     parser.add_argument("--resident-dense", action="store_true")
     parser.add_argument("--retain-dense", action="store_true",
                         help="Keep immutable attention matrices across generation requests")
@@ -1847,6 +1869,8 @@ if __name__ == "__main__":
     if ((args.device_head or args.expert_vram_mib is not None) and not args.cuda_projections) or (
             args.resident_dense and not args.cuda_attention):
         parser.error("Requested device residency requires the corresponding CUDA library")
+    if args.prompt_read_depth != 1 and not args.prompt_reads:
+        parser.error("--prompt-read-depth requires --prompt-reads")
     if args.lazy_pages and not args.expert_ram_mib:
         parser.error("--lazy-pages requires an expert RAM cache")
     if args.prompt_reads and not (args.prompt_moe and args.expert_ram_mib and args.generate):

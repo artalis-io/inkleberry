@@ -162,6 +162,12 @@ class VerifyTest(unittest.TestCase):
             report["cache"] = cache_settings(args)
             run()
             self.assertTrue(json.loads((path / "verification.json").read_text())["prompt_reads"])
+            args.prompt_read_depth = 4
+            with self.assertRaisesRegex(ValueError, "Mismatched"):
+                run()
+            report["cache"] = cache_settings(args)
+            run()
+            self.assertEqual(json.loads((path / "verification.json").read_text())["prompt_read_depth"], 4)
             args.lazy_pages = True
             with self.assertRaisesRegex(ValueError, "Mismatched"):
                 run()
