@@ -44,6 +44,18 @@ def attention_isolation(first, second, share=None):
     if any(abs(a - b) > 2e-6 for a, b in zip(observed, expected)):
         raise AssertionError(f"Device KV histories crossed: {observed}")
 
+    # K, V and Q can share one source or arrive independently. Hold
+    # Q and K constant and vary V in place across consecutive calls.
+    with first.lane(2):
+        other, source, result = vector(), vector(), vector()
+        other[0] = -1
+        inputs = (C.c_void_p * 3)(C.addressof(other), C.addressof(other), C.addressof(source))
+        for position, sign in enumerate((1, -1)):
+            source[0] = sign
+            first.attention(weights, inputs, 0, position, result)
+            if abs(result[0] - (0.25 if position == 0 else 0.0)) > 2e-6:
+                raise AssertionError("Value input was skipped or reused across calls")
+
     if share:
         # Distinct capacities, different positions and reversed row order.
         with first.lane(3), second.lane(5):

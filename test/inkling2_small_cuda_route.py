@@ -4,6 +4,7 @@
 import argparse
 from contextlib import ExitStack
 import ctypes as C
+import random
 from pathlib import Path
 
 from inkling2_small_text import CudaProjections, DeviceExperts, EXPERTS, HIDDEN, ResidentWeights, Route, TOP_K
@@ -146,10 +147,43 @@ def split_window(device, address, cleanup, reuse, layer, rows):
     print(f"Small layer {layer} split-window abort, incomplete refill and in-flight retirement passed")
 
 
+def prompt_parity(device):
+    # Signed BF16 weights at 1/128 and non-dyadic inputs exercise every
+    # reduction lane. Compare the entire route packet, including coefficients.
+    rng = random.Random(91)
+    signs = rng.randbytes(HIDDEN * EXPERTS).translate(bytes(0x3c if i < 128 else 0xbc for i in range(256)))
+    data = bytearray(2 * len(signs))
+    data[1::2] = signs
+    matrix = (C.c_ubyte * len(data)).from_buffer(data)
+    address = device.router_address(1, C.addressof(matrix))
+    vector = C.c_float * HIDDEN
+    inputs = (vector * 17)(*(vector(*(rng.uniform(-1, 1) for _ in range(HIDDEN))) for _ in range(17)))
+    reference = (Route * len(inputs))()
+    bias = (C.c_float * EXPERTS)()
+    lib = device.lib
+    for row, route in zip(inputs, reference):
+        device.check(lib.ifn_small_cuda_route_group(
+            device.work, 1, address, bias, row, C.byref(route), None, vector()))
+    if len({tuple(r.ids) for r in reference}) != len(inputs):
+        raise AssertionError("Insufficient route diversity")
+    select = lib.ifn_small_cuda_prompt_routes
+    select.argtypes = [C.c_void_p, C.c_int, C.c_void_p, C.c_void_p, C.c_void_p, C.POINTER(Route), C.c_int]
+    abort = lib.ifn_small_cuda_prompt_abort
+    abort.argtypes = [C.c_void_p]
+    for count in range(2, len(inputs) + 1):
+        routes = (Route * count)()
+        device.check(select(device.work, 1, address, bias, inputs, routes, count))
+        device.check(abort(device.work))
+        if bytes(routes) != bytes(reference)[:C.sizeof(routes)]:
+            raise AssertionError(f"Grouped router differs from scalar at {count} rows")
+    print("Small scalar and grouped route packets matched for widths 2–17")
+
+
 def run(library, gpu, overlap=False, reuse=1, rows=None):
     with ExitStack() as cleanup:
         device = CudaProjections(library, gpu, cleanup)
         DeviceExperts(device, 0, 0, cleanup, device_route=True, prompt_reuse=reuse)
+        prompt_parity(device)
         matrix = C.create_string_buffer(2 * EXPERTS * HIDDEN)
         address = device.router_address(0, C.addressof(matrix))
         vector = C.c_float * HIDDEN

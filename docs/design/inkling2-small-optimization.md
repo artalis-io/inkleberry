@@ -59,9 +59,12 @@ The [gate/up MMA prototype](inkling2-small.md#small-tensor-core-gateup-experimen
 raises one-row efficiency to 76–83% and fully shared eight-row
 efficiency to 30–41%. Warm 16/16 decode improves 3% end to end.
 Keep the candidate opt-in. The first six greedy predictions and
-routes match but the logits differ. Next isolate BF16 dense work
-and host gaps, then compare the remaining expert down projection
-and wider reuse against the same controls. Repeat the wide
+routes match but the logits differ. [BF16 profiling and input reuse](inkling2-small.md#bf16-attention-input-reuse-and-prompt-routing)
+removed 80 host uploads per decode step. The largest projections
+already process about 1.53 TB/s of logical weights. Next measure
+the host gaps around the 241 remaining stream waits per step,
+then compare expert down projection and wider reuse against the
+same controls. Repeat the wide
 prefill test on unequal paired requests before changing any defaults.
 
 ## Work in order

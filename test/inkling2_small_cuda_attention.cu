@@ -484,9 +484,14 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
         return bank(i, row) + (cursor(row) % sequence(row)->kv_capacity[layer]) * ifn_small_kv;
     };
     const cudaError_t status = [&] {
+        // The input scratch stays read-only across K, V and Q. Most layers
+        // supply the same rows for all three. Never reuse across calls.
+        const auto upload = [&](int index) {
+            return cudaMemcpyAsync(input, inputs[index], bytes, cudaMemcpyHostToDevice, s->stream);
+        };
         for (int i = 0; i < 2; ++i) {
-            IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(input, inputs[i + 1], bytes,
-                                               cudaMemcpyHostToDevice, s->stream));
+            if (i == 0 || inputs[2] != inputs[1])
+                IFN_SMALL_CUDA_TRY(upload(i + 1));
             IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[i + 1], ifn_small_kv, input,
                                                      IFN_SMALL_WIDTH, projected, layer, i + 1, count));
             if (dynamic)
@@ -508,8 +513,8 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
             ifn_small_prepare_kv<<<1, ifn_small_kv_heads, 0, s->stream>>>(slot(0, row), slot(1, row));
             IFN_SMALL_CUDA_TRY(cudaGetLastError());
         }
-        IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(input, inputs[0], bytes,
-                                           cudaMemcpyHostToDevice, s->stream));
+        if (inputs[0] != inputs[2])
+            IFN_SMALL_CUDA_TRY(upload(0));
         IFN_SMALL_CUDA_TRY(
             ifn_small_device_bf16(s, w[0], ifn_small_q, input, IFN_SMALL_WIDTH, query, layer, 0, count));
         IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[3], ifn_small_heads * ifn_small_rel, input,

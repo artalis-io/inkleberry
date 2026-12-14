@@ -5562,3 +5562,81 @@ Paired prefill ratios were 1.028 [1.027, 1.028] and 1.029 [1.029,
 10,000 paired median bootstrap samples (seed 89). These intervals
 describe warm repeatability on one prompt. Compare only within this
 bracket as dense retention and other settings vary across experiments.
+
+### BF16 attention input reuse and prompt routing
+
+The last decode range in `tiletrace.4dBvLk` spent 52.743 ms in
+1,440 query/gate projections and 26.986 ms in 720 output projections.
+Each reads a logical 6144 × 4608 × 2 bytes. Together that is about
+1,534 GB/s, compared with nominal device bandwidth of 1,792 GB/s.
+These are logical bytes. Even ideal streaming at nominal bandwidth
+would save only about 0.77 ms per step on those three projections.
+Focus on host traffic and the smaller matrices before replacing the
+existing large BF16 GEMV. Keep FP32 accumulation throughout.
+
+Two sequential changes in the Small qualification driver on core-1
+with `IFN_SMALL_WIDE_PROMPT`, CUDA 13.5 and unchanged Mini kernels.
+
+1. Reuse the device input within each K, V, Q sequence when consecutive
+   host pointers match. Forty layers share all three inputs. Eight
+   dynamic layers have distinct inputs. No reuse across calls, even
+   when a host allocation is recycled. Check with distinct values for
+   K and V and a changed V at the same address.
+2. Submit the whole prompt router matrix to the existing BF16 dispatcher.
+   Each tile of up to eight rows retains the same per-row accumulation
+   and warp reduction. Compare scalar and grouped IDs, coefficients and
+   missing bits on signed BF16 matrices at every width from 2 to 17.
+   A 15-row prompt window now needs two router projections per layer
+   instead of 15, eliminating 624 launches per 16-token prefill.
+
+For solo runs, repeat the 16/16 full-model bracket above with
+`--retain-dense --resident-constants --prompt-post` and FP32 expert
+arithmetic throughout. Each row compares one change with controls on
+either side. For the input reuse pair use the two `tile8.dyPtWM` prompts
+with `--pipeline overlap`, 64-row windows, 74/80 GiB expert VRAM,
+360,448 MiB RAM, 61,432 MiB pinned, `--reuse-slots --prompt-reads`.
+One cold request or pair and seven warm per process, zero warm expert
+misses. Medians [min, max] in tok/s, 16 input tokens through first
+prediction and 15 subsequent steps per lane. Pair rates divide total
+tokens by shared phase wall time.
+
+| Change / workload | Before | Candidate | After |
+|---|---:|---:|---:|
+| Reuse, solo prefill | 58.66 [58.36, 58.79] | 58.99 [58.80, 59.12] | 58.41 [58.18, 58.49] |
+| Reuse, solo decode | 32.45 [32.33, 32.47] | 32.80 [32.75, 32.82] | 32.50 [32.40, 32.51] |
+| Reuse, pair prefill | 58.66 [55.48, 62.57] | 75.74 [75.49, 75.95] | 75.09 [74.87, 75.28] |
+| Reuse, pair decode | 41.09 [39.12, 46.87] | 51.42 [51.22, 51.62] | 50.96 [50.79, 51.33] |
+| Group router, solo prefill | 58.75 [58.55, 58.85] | 59.27 [58.96, 59.33] | 58.77 [58.34, 58.85] |
+| Group router, solo decode | 32.79 [32.65, 32.83] | 32.80 [32.76, 32.81] | 32.84 [32.77, 32.85] |
+
+Evidence `alias.Tx7kJx`, `alias.JfxtqK`, `router.3rAcVB`. All 96
+lane generations matched tokens and full logit digests within their
+brackets. Paired lanes also matched independent solo results. Pooled
+p95 intervals in ms in arm order were 31.17 / 30.86 / 31.12 for
+solo reuse, 61.49 / 49.52 / 49.71 paired and 30.92 / 30.85 / 30.84
+for solo routing. The first pair control was anomalously slow. Treat
+paired speed as inconclusive. The second control alone suggests about
+1% improvement. Paired median ratios against the two solo controls
+(95% bootstrap intervals, 10,000 resamples, seed 91) were 1.0108
+[1.0103, 1.0111] and 1.0091 [1.0087, 1.0098] for reuse decode and
+1.0073 [1.0071, 1.0098] and 1.0088 [1.0079, 1.0093] for router
+prefill. These small changes leave the main transfer and execution
+costs in place.
+
+Combined Nsight check `routertrace.xwJ0UQ` used the instrumented
+`tiletrace.4dBvLk` driver with both changes. All 21 generations matched
+the historical prompts, tokens and logit digests. In the last complete
+prefill range, host-to-device copy count fell from 1,505 to 1,265
+(73,327,104 to 49,734,144 bytes). BF16 router launches fell from 768
+to 144, with kernel time falling from 4.277 to 2.171 ms. In the last
+15-step decode range, host-to-device copies fell from 5,070 to 3,870
+(82,391,040 to 60,272,640 bytes). The 3,615 explicit stream waits
+remain. These are counts from the trace, not unprofiled speed estimates.
+
+MTP check `routermtp.mnuj5y` repeated the solo settings with the original
+FP32 greedy reference from `alias.Tx7kJx/before`, replacing
+`--logit-digest` with `--verify-mtp "$DRAFT" --target-width 2
+--draft-prefix --mtp-reference "$REFERENCE"`. All eight runs matched
+the greedy tokens and full logit digests with six proposals accepted per
+request. The warm verification time of 0.504 s per 15 steps exceeded
+ordinary decode at about 0.457 s. Keep greedy as the control.

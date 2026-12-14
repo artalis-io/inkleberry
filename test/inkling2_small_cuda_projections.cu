@@ -579,11 +579,10 @@ ifn_small_cuda_prompt_routes(ifn_small_cuda_work *work, int layer, const uint8_t
         IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(work->router_bias, bias,
                                            ifn_small_router_experts * sizeof(float),
                                            cudaMemcpyHostToDevice, stream));
-        // Preserve the single-row BF16 accumulation for routing decisions.
-        for (int i = 0; i < count; ++i)
-            ifn_cuda::ifn_cuda_launch_bf16_linear(reinterpret_cast<const __nv_bfloat16 *>(matrix),
-                p->input + i * ifn_small_width, p->logits + i * ifn_small_router_experts,
-                1, ifn_small_router_experts, ifn_small_width, stream);
+        // The shared BF16 dispatcher tiles up to eight inputs per launch.
+        // Each row retains its own FP32 accumulator and warp reduction.
+        ifn_cuda::ifn_cuda_launch_bf16_linear(reinterpret_cast<const __nv_bfloat16 *>(matrix),
+            p->input, p->logits, count, ifn_small_router_experts, ifn_small_width, stream);
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
         ifn_small_select_resident<<<count, 128, 0, stream>>>(
             p->logits, work->router_bias, work->expert_table + layer * ifn_small_router_experts,
