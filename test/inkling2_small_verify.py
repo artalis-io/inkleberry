@@ -86,6 +86,8 @@ def cache_settings(args):
         settings["prompt_reuse"] = args.prompt_reuse
     if getattr(args, "frequency_cache", False):
         settings["frequency_cache"] = True
+        if getattr(args, "frequency_prefill_only", False):
+            settings["frequency_prefill_only"] = True
     if getattr(args, "prompt_overlap", False):
         settings["prompt_overlap"] = True
     return settings
@@ -212,5 +214,6 @@ def qualify(args, library, loader, profile, token_step, caches=()):
         dict(target_width=width, prefill_width=chunk, target=PIN["revision"], mtp=MTP_SHA256,
              prompt_reuse=getattr(args, "prompt_reuse", 1),
              frequency_cache=getattr(args, "frequency_cache", False),
+             frequency_prefill_only=getattr(args, "frequency_prefill_only", False),
              independent_greedy=reference is not None, prompt_overlap=getattr(args, "prompt_overlap", False),
              refill_group=args.refill_group, runs=runs), indent=2) + "\n")

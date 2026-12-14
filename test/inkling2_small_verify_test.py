@@ -156,6 +156,10 @@ class VerifyTest(unittest.TestCase):
             report["cache"] = cache_settings(args)
             run()
             self.assertTrue(json.loads((path / "verification.json").read_text())["frequency_cache"])
+            args.frequency_prefill_only = True
+            with self.assertRaisesRegex(ValueError, "Mismatched"):
+                run()
+            args.frequency_prefill_only = False
             args.frequency_cache = False
             report["cache"] = cache_settings(args)
             args.prompt_reuse = 4

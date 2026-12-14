@@ -121,6 +121,18 @@ class RefillTest(unittest.TestCase):
                 cache.prompt(self.loader, 0, None, None, None, 3)
         self.assertFalse(self.resident)
 
+    def test_prefill_only_frequency_returns_to_lru_for_scalar_access(self):
+        with ExitStack() as stack:
+            cache = DeviceExperts(self.gpu, 8, 0, stack, frequency_cache=True, prefill_only=True)
+            for i in (0, 0, 0, 1):
+                cache.access(self.loader, 0, i)
+            cache.access(self.loader, 0, 2, prompt=True, held={(0, 2)})
+            self.assertEqual(list(cache.entries), [(0, 0), (0, 2)])
+            cache.access(self.loader, 0, 3)
+            self.assertEqual(list(cache.entries), [(0, 2), (0, 3)])
+            self.assertEqual(cache.frequency.scores[0, 0], 12)
+        self.assertFalse(any(cache.frequency.queues))
+
     def test_frequency_failed_publication_retires_slot(self):
         def fail_publish(work, layer, expert, descriptor):
             if descriptor:

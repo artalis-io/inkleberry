@@ -4180,3 +4180,42 @@ Resample 12 singleton requests or six complete pairs with replacement,
 and 90,866 MiB. Evidence directory `turnover.DkW9VP`. Retain LRU
 as default. The turnover results rule out unconditional promotion
 of the full frequency policy.
+
+### Frequency during prefill, recency during decode
+
+Repeat the turnover protocol with `--frequency-prefill-only` as the
+candidate. Track scores as before, including during decode. Only
+grouped prompt windows select victims by frequency. Scalar calls,
+including the final prompt token, take the oldest resident. The two
+policies share slots and byte limits. Each trial starts a fresh process.
+
+| Median [min, max] | LRU before | Prefill only | LRU after |
+|---|---:|---:|---:|
+| Singleton prefill tok/s | excluded | 15.47 [7.01, 16.88] | 13.86 [6.65, 15.82] |
+| Singleton decode tok/s | excluded | 13.18 [9.20, 16.17] | 13.49 [9.74, 16.17] |
+| Singleton output tok/s including prefill | excluded | 8.16 [5.22, 10.58] | 8.10 [5.26, 10.45] |
+| Pair aggregate prefill tok/s | 15.72 [8.60, 19.65] | 16.79 [9.27, 22.56] | 15.43 [9.01, 19.30] |
+| Pair aggregate decode tok/s | 17.38 [13.56, 22.23] | 17.49 [13.33, 22.45] | 17.33 [13.44, 21.73] |
+| Pair output tok/s including prefill | 10.56 [7.27, 12.56] | 11.13 [7.45, 13.17] | 10.35 [7.39, 12.41] |
+| Median first token in pairs, s | 9.95 [7.05, 16.48] | 9.33 [6.05, 15.27] | 9.90 [7.13, 15.73] |
+
+Exclude the first singleton control from timing because its process
+swapped during host memory pressure. Both singleton controls agreed
+on bytes. Prefill uploads fell from 762.08 to 681.26 GiB, while decode
+uploads rose from 762.77 to 795.98 GiB. Against the remaining control
+the end-to-end ratio was 1.007 [0.956, 1.062].
+
+Across pairs, prefill uploads fell from 754.97 to 647.32 GiB and
+decode uploads from 1,095.72 to 1,071.67 GiB. Pair prefill ratios
+were 1.069 [1.008, 1.165] and 1.088 [1.021, 1.178]. Decode ratios
+were 1.006 [0.990, 1.016] and 1.009 [0.995, 1.022]. End-to-end
+ratios were 1.055 [1.012, 1.072] and 1.075 [1.016, 1.099].
+Pooled p95 token intervals were 199/201/202 ms.
+
+All 84 requests matched the earlier turnover reference for tokens
+and logit digests, including 10,752 predictions. Peak sampled GPU
+memory was 85,484 and 89,298 MiB. Evidence `prefillfreq.uLhTpH`.
+Keep the option for paired experiments. LRU remains the default
+given the limited panel and lack of a clear singleton speedup.
+The sustained transfer volume makes the cost per uploaded byte a
+useful next target across both modes.

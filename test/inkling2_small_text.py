@@ -279,7 +279,7 @@ class WindowFrequency:
 class DeviceExperts:
     def __init__(self, projections, budget, reserve, cleanup, device_route=False,
                  refill_group=False, reuse_slots=False, slot_window=1, prefer_pinned=False, protected_percent=0,
-                 prompt_overlap=False, prompt_reuse=1, frequency_cache=False):
+                 prompt_overlap=False, prompt_reuse=1, frequency_cache=False, prefill_only=False):
         self.projections = projections
         self.budget = budget
         self.reserve = reserve
@@ -291,6 +291,9 @@ class DeviceExperts:
             raise ValueError("Invalid segmented cache configuration")
         if frequency_cache and (protected_percent or prefer_pinned or refill_group or slot_window != 1):
             raise ValueError("Frequency cache requires exclusive victim selection")
+        if prefill_only and not frequency_cache:
+            raise ValueError("Prefill-only selection requires frequency tracking")
+        self.prefill_only = prefill_only
         self.frequency = WindowFrequency() if frequency_cache else None
         self.segments = SegmentedLRU(budget * protected_percent // 100) if protected_percent else None
         self.victims = PinnedVictims() if prefer_pinned else None
@@ -350,7 +353,10 @@ class DeviceExperts:
         if self.segments:
             # Under reserve pressure even the protected list may have to shrink.
             order = self.segments.probation or self.segments.protected
-        key = self.frequency.victim(held) if self.frequency else next(iter(order))
+        # Only prompt sweeps hold a selection. The recency list stays
+        # current even while frequency determines the prompt victims.
+        by_score = self.frequency and (held or not self.prefill_only)
+        key = self.frequency.victim(held) if by_score else next(iter(order))
         if self.victims and reuse_bytes:
             key = self.victims.choose(key, reuse_bytes, pinned)
         if reuse_bytes and self.slot_window > 1 and self.entries[key][1] != reuse_bytes:
@@ -1366,7 +1372,7 @@ def run(args):
         caches = [DeviceExperts(p, budget << 20, reserve, cleanup, args.device_route,
                                 args.refill_group, args.reuse_slots or args.compare_reuse, args.slot_window,
                                 args.prefer_pinned_victim, args.protected_percent, args.prompt_overlap,
-                                args.prompt_reuse, args.frequency_cache)
+                                args.prompt_reuse, args.frequency_cache, args.frequency_prefill_only)
                   for p, budget in zip(projections, budgets) if args.expert_vram_mib is not None]
         if args.pipeline:
             from inkling2_small_pipeline import benchmark
@@ -1558,6 +1564,8 @@ if __name__ == "__main__":
                         help="Project resident prompt picks during missing expert uploads")
     parser.add_argument("--frequency-cache", action="store_true",
                         help="Age per-window expert frequencies and favor scalar decode accesses")
+    parser.add_argument("--frequency-prefill-only", action="store_true",
+                        help="Use frequency for prompt windows and LRU for scalar eviction")
     parser.add_argument("--protected-percent", type=int, default=0,
                         help="Protect reused experts up to this percentage of each GPU expert budget")
     parser.add_argument("--reuse-slots", action="store_true",
@@ -1631,6 +1639,8 @@ if __name__ == "__main__":
         parser.error("Delayed pinning requires pinned sources and must fit the RAM budget")
     if args.reuse_slots and args.expert_vram_mib is None:
         parser.error("--reuse-slots requires an expert VRAM budget")
+    if args.frequency_prefill_only:
+        args.frequency_cache = True
     if args.frequency_cache and (not args.prompt_moe or not args.reuse_slots
                                  or not (args.logit_digest or args.mtp_reference)
                                  or args.protected_percent or args.prefer_pinned_victim or args.slot_window != 1):
