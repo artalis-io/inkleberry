@@ -49,7 +49,10 @@ def split_window(device, address, cleanup, reuse, layer, rows):
     bias = (C.c_float * EXPERTS)()
     count = rows or (63 if reuse > 1 else 64)
     routes = (Route * count)()
-    inputs = (vector * count)(*(vector(i + 1) for i in range(count)))
+    # Consecutive integers above 256 alias in BF16. Spread large windows
+    # across exponents so every row still has a distinct scalar oracle.
+    inputs = (vector * count)(*(vector((1 + i % 128 / 128) * 2 ** (3 + i // 128)
+                                      if count > 256 else i + 1) for i in range(count)))
     reference = (vector * count)()
     for x, y in zip(inputs, reference):
         device.check(lib.ifn_small_cuda_route_group(
@@ -68,6 +71,9 @@ def split_window(device, address, cleanup, reuse, layer, rows):
         counts.argtypes = [C.c_void_p, C.POINTER(C.c_ulonglong)]
         result = (C.c_ulonglong * 3)()
         device.check(counts(work, result))
+        if reuse == 8:
+            from inkling2_small_text import prompt_octets
+            return [*result, prompt_octets(device)]
         return list(result)
 
     output = (vector * count)()
@@ -139,9 +145,13 @@ def split_window(device, address, cleanup, reuse, layer, rows):
         assert bytes(output) == bytes(reference)
         if reuse > 1:
             delta = [y - x for x, y in zip(before, counters())]
-            quads, tail = divmod(count, 4) if reuse == 4 else (0, count)
+            octets, tail = divmod(count, 8) if reuse == 8 else (0, count)
+            quads, tail = divmod(tail, 4) if reuse >= 4 else (0, tail)
             pairs, singles = divmod(tail, 2)
-            assert delta == [TOP_K * n for n in (singles, pairs, quads)], delta
+            groups = [singles, pairs, quads]
+            if reuse == 8:
+                groups.append(octets)
+            assert delta == [TOP_K * n for n in groups], delta
     finally:
         device.check(abort(work))
     print(f"Small layer {layer} split-window abort, incomplete refill and in-flight retirement passed")
@@ -212,7 +222,7 @@ if __name__ == "__main__":
     parser.add_argument("library", type=Path)
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--overlap", action="store_true")
-    parser.add_argument("--reuse", type=int, choices=(1, 2, 4), default=1)
+    parser.add_argument("--reuse", type=int, choices=(1, 2, 4, 8), default=1)
     parser.add_argument("--rows", type=int, choices=(128, 256, 512, 1023, 1024))
     args = parser.parse_args()
     if (args.reuse > 1 or args.rows) and not args.overlap:

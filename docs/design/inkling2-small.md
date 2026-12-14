@@ -6186,3 +6186,101 @@ testing. This workload repeats one real prompt with fresh sequence
 state. It is favorable to cyclic eviction avoidance. Test prompt
 turnover, concurrent stage owners and MTP before considering a default
 change. Wider projection reuse remains necessary even with zero misses.
+
+## Small expert MMA in both directions
+
+On core-1, CUDA 13.5, sm_120a, two RTX PRO 6000 Max-Q GPUs, 2026-12-14.
+This is a test-only numerical profile. Build the gate/up candidate with
+both `-DIFN_SMALL_MMA_UP -DIFN_SMALL_MMA_DOWN`. The two projections share
+Mini’s private matrix fragments. The gate/up input belongs to the prompt
+row. The down input belongs to an individual expert pick, even on scalar
+decode. Preserve the FP32 reduction and ordered sum. NVFP4 uses FP16
+operands and MXFP8 uses BF16. The exact build remains the default.
+
+### Resident screen
+
+Use the matched resident panel on GPU 0 with eight rows all sharing
+the same eight experts, rotating through 64 resident banks. Twelve
+samples per arm after three warm-ups, 32 iterations per sample. Median
+microseconds per group including both projections, lower is better.
+
+| Single change | NVFP4 A / B / A | MXFP8 A / B / A |
+|---|---:|---:|
+| Exact path, four to eight rows per tile | 570 / 706 / 570 | 748 / 835 / 752 |
+| Gate/up MMA only, widen gate/up alone | 427 / 401 / 428 | 561 / 528 / 563 |
+| Keep gate/up at eight, replace exact down at four with MMA down at eight | 398 / 384 / 399 | 526 / 420 / 527 |
+| Repeat last comparison | 399 / 384 / 399 | 527 / 420 / 528 |
+
+The last comparison measures a replacement including its tile size.
+NVFP4 time ratios against adjacent controls were 1.037 [1.031, 1.059]
+and 1.040 [1.032, 1.062], MXFP8 1.245 [1.238, 1.256] and 1.248
+[1.240, 1.256] (paired bootstrap, 10,000 resamples, seed 87). Small
+reached 35% and 52% respectively of Mini’s normalized throughput at
+full sharing. No change to Mini kernels or runtime.
+
+### Numerical checks
+
+Pinned full-prefix reference, six teacher-forced positions. All three
+builds matched six top predictions and 288 ordered expert selections.
+Peak logit errors from the captures including `mmadown.x7XnkS` follow.
+
+| Expert arithmetic | Relative L2 | Maximum absolute error |
+|---|---:|---:|
+| FP32 | 0.00000218 | 0.0000749 |
+| Gate/up MMA | 0.000615 | 0.0187 |
+| Both MMA | 0.000810 | 0.0244 |
+
+Run `test/inkling2_small_cuda_route.py LIB --overlap --reuse 4` on
+the exact and gate/up builds and use 8 for both MMA. All passed, as
+did the dual profile with `--rows 1023` on the wide build. The initial
+integer fixture produced duplicate scalar results after rounding.
+Spreading large inputs across exponents kept all 1,023 outputs distinct.
+Both formats checked byte equality against scalar execution, partial
+tiles, slot retirement, missing descriptors and abort. The resident
+panel checked 240 samples with the profile’s operand rounding in the
+analytical oracle. Broader generation and MTP acceptance remain open.
+
+### Real prompt reuse
+
+Replay the first 128 IDs of the same code prompt as the eviction
+experiment. Generate 16 greedy tokens, split at layer 24, 74/80 GiB of
+expert VRAM, 8 GiB reserve per card, 352 GiB host cache, 61,432 MiB
+pinned, 128-row prompt, frequency MRU, overlap and decode post enabled.
+Each arm starts a fresh process. Discard four of ten generations.
+Decode excludes the first token. Intervals below are observed ranges.
+
+Dual MMA, varying only `--prompt-reuse`, run `mma128.A3xALp`.
+
+| Warm metric | Four | Eight | Four |
+|---|---:|---:|---:|
+| Prefill tok/s | 85.49 [85.20, 91.42] | 83.70 [78.70, 89.56] | 85.31 [84.87, 91.13] |
+| Decode tok/s | 36.06 [35.84, 36.08] | 36.06 [35.83, 36.10] | 36.08 [36.04, 36.11] |
+| Projection phase ms | 294 | 325 | 296 |
+| Copy calls ms | 536 | 536 | 537 |
+
+All 480 predictions matched FP32. Full logit hashes agreed across
+the three dual-MMA arms. Eight-row tiles served 276,320 of 491,520
+selections across ten requests. The two GPUs executed 34,540 octets,
+23,660 quads, 35,970 pairs and 48,620 singles. Fewer tiles still cost
+more time. Paired prefill ratios were 0.979 [0.948, 0.981] and
+0.981 [0.951, 0.984] (seed 91, 10,000 resamples). Warm uploads were
+12.48 GiB per prompt and zero during decode, with no host-cache misses.
+Phase timers measure host elapsed time and can include device waits.
+Keep four rows for this workload.
+
+The monitor sampled up to 85,702 and 89,802 MiB in use. All warm
+expert uploads came from pageable memory despite the pinned allocation.
+The four-row control moved 12.48 GiB in about 536 ms of copy calls,
+roughly 23 GiB/s. At the previously measured 53.6 GiB/s pinned rate,
+the same traffic would still take 233 ms on sequential links. The
+736 tok/s target permits only 174 ms for the whole prompt. Removing
+all 536 ms from 1,497 ms would leave about 961 ms (133 tok/s) if the
+rest of the timeline stayed fixed. Both transfer volume and execution
+time need to fall. This subtraction is illustrative because work overlaps.
+
+Discard the timings from `prof128.wAc16w`. An unrelated host workload
+started during the second arm of the direct FP32 versus dual-MMA
+comparison. Available RAM fell below the 432 GiB guard. Stopped the
+runner before the final control. The first two arms reproduced the
+logit hashes of their respective profiles, but the end-to-end speedup
+from changing arithmetic remains unqualified.

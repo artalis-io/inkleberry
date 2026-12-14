@@ -282,6 +282,14 @@ class WindowFrequency:
         raise RuntimeError("Small prompt working set exceeds device budget")
 
 
+def prompt_octets(gpu):
+    count = C.c_ulonglong()
+    query = gpu.lib.ifn_small_cuda_prompt_octets
+    query.argtypes = [C.c_void_p, C.POINTER(C.c_ulonglong)]
+    gpu.check(query(gpu.work, C.byref(count)))
+    return count.value
+
+
 class DeviceExperts:
     def __init__(self, projections, budget, reserve, cleanup, device_route=False,
                  refill_group=False, reuse_slots=False, slot_window=1, prefer_pinned=False, protected_percent=0,
@@ -321,8 +329,8 @@ class DeviceExperts:
         self.upload_call_ns = self.prompt_load_ns = self.prompt_evict_ns = self.prompt_pinned_copy_ns = 0
         self.prompt_reuse = prompt_reuse
         if prompt_reuse != 1:
-            if not device_route or prompt_reuse not in (2, 4):
-                raise ValueError("Prompt reuse requires device routing and two or four rows")
+            if not device_route or prompt_reuse not in (2, 4, 8):
+                raise ValueError("Prompt reuse requires device routing and two, four or eight rows")
             lib = projections.lib
             lib.ifn_small_cuda_prompt_reuse.argtypes = [C.c_void_p, C.c_int]
             lib.ifn_small_cuda_prompt_counts.argtypes = [C.c_void_p, C.POINTER(C.c_ulonglong)]
@@ -714,6 +722,8 @@ class DeviceExperts:
             counters = (C.c_ulonglong * 3)()
             gpu.check(gpu.lib.ifn_small_cuda_prompt_counts(gpu.work, counters))
             tiles = dict(zip(("single", "pair", "quad"), counters))
+            if self.prompt_reuse == 8:
+                tiles["octet"] = prompt_octets(gpu)
         return dict(split_groups=self.split_groups, prompt_windows=self.prompt_windows, prompt_route_ns=self.prompt_route_ns,
                     prompt_stage_ns=self.prompt_stage_ns, prompt_copy_ns=self.prompt_copy_ns,
                     prompt_load_ns=self.prompt_load_ns, prompt_evict_ns=self.prompt_evict_ns,
@@ -1834,8 +1844,8 @@ if __name__ == "__main__":
     parser.add_argument("--device-route", action="store_true")
     parser.add_argument("--prompt-moe", action="store_true",
                         help="Group prompt expert projections across the prefill window")
-    parser.add_argument("--prompt-reuse", type=int, choices=(1, 2, 4), default=1,
-                        help="Maximum equal-expert rows sharing each weight decode")
+    parser.add_argument("--prompt-reuse", type=int, choices=(1, 2, 4, 8), default=1,
+                        help="Equal-expert row limit (8 requires both MMA projections)")
     parser.add_argument("--prompt-overlap", action="store_true",
                         help="Project resident prompt picks during missing expert uploads")
     parser.add_argument("--frequency-cache", action="store_true",

@@ -87,11 +87,18 @@ misses. Track re-uploaded bytes and steady-state tile counts alongside
 throughput. [Changing the eviction tie break](inkling2-small.md#reducing-cyclic-eviction-at-fixed-capacity)
 reduced uploads from 72.97 to 12.60 GiB and raised warm prefill from
 35.22 to 76.56 tok/s on the repeated 128-token prompt. Test changing
-prompts before enabling it by default. Target wider expert matrix reuse
-to reduce the 524 ms spent in expert projections on that input.
+prompts before enabling it by default. [Both expert projections with MMA](inkling2-small.md#small-expert-mma-in-both-directions)
+matched the six reference predictions with higher logit error. At 128
+tokens, widening reuse from four to eight slowed prefill by about 2%
+even though 56% of selections filled eight-row tiles. Keep four as the
+control. Repeat the direct FP32 comparison on an idle host.
 
-Compare expert down projection and wider reuse separately. Repeat the wide
-prefill test on unequal paired requests before changing any defaults.
+None of the 12.48 GiB uploaded in the median warm MMA replay came
+from pinned memory. Measure pinned coverage of evicted experts and
+test placement at fixed host and device budgets. In parallel, profile
+the resident path with the observed mix of group sizes. Count partial
+tile launches, activation packing, reductions and time outside kernels.
+Repeat on unequal paired requests before changing any defaults.
 
 ## Resident speed targets
 

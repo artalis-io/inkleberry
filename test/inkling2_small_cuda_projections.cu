@@ -45,10 +45,10 @@ struct ifn_small_prompt_work {
     float output[picks * ifn_small_width];
 };
 
-// Within one residency range, pack equal-expert picks into full
-// four-row tiles, pairs, then singletons. Every pick is retained once.
+// Pack each expert within its residency range, largest tiles first.
+// Smaller powers of two consume the tail without padding or duplication.
 struct ifn_small_tiles {
-    int quads = 0, pairs = 0;
+    int octets = 0, quads = 0, pairs = 0;
 };
 
 struct ifn_small_cuda_work {
@@ -70,7 +70,7 @@ struct ifn_small_cuda_work {
     int ids[ifn_small_prompt_work::picks];
     int reuse = 1;
     ifn_small_tiles prefix, suffix;
-    unsigned long long tile_counts[3]{};
+    unsigned long long tile_counts[4]{};
     // 0 unused, 1 missing, 2 ready, 3 read by the early projection.
     unsigned char pending_slots[ifn_small_router_experts]{};
     float *router_bias = nullptr;
@@ -174,9 +174,12 @@ __global__ void ifn_small_expert_activation(const float *up, float *activation,
             return ifn_error;                                                                      \
     } while (0)
 
+#if defined(IFN_SMALL_MMA_DOWN) && !defined(IFN_SMALL_MMA_UP)
+#error "IFN_SMALL_MMA_DOWN requires IFN_SMALL_MMA_UP"
+#endif
 #ifdef IFN_SMALL_MMA_UP
 } // namespace
-#include "inkling2_small_mma_up.cuh"
+#include "inkling2_small_mma.cuh"
 namespace {
 #endif
 
@@ -189,20 +192,31 @@ cudaError_t ifn_small_matrix(ifn_small_cuda_work *work, const uint8_t *weights,
         const ifn_small_resident_weights direct{weights, scales, nullptr, nullptr, outer, 0.f, nvfp4};
         const dim3 grid(ifn_small_width / 16);
         if (nvfp4)
-            ifn_small_mma_up<true, 1, true><<<grid, ifn_small_up_warps * 32, 0, work->stream>>>(
+            ifn_small_mma_linear<true, 1, false, true><<<grid, ifn_small_mma_warps * 32, 0, work->stream>>>(
                 input, output, nullptr, nullptr, nullptr, direct);
         else
-            ifn_small_mma_up<false, 1, true><<<grid, ifn_small_up_warps * 32, 0, work->stream>>>(
+            ifn_small_mma_linear<false, 1, false, true><<<grid, ifn_small_mma_warps * 32, 0, work->stream>>>(
                 input, output, nullptr, nullptr, nullptr, direct);
         return cudaGetLastError();
     }
 #endif
+#ifdef IFN_SMALL_MMA_DOWN
+    const ifn_small_resident_weights direct{nullptr, nullptr, weights, scales, 0.f, outer, nvfp4};
+    const dim3 grid(ifn_small_width / 16);
+    if (nvfp4)
+        ifn_small_mma_linear<true, 1, true, true><<<grid, ifn_small_mma_warps * 32, 0, work->stream>>>(
+            input, output, nullptr, nullptr, nullptr, direct);
+    else
+        ifn_small_mma_linear<false, 1, true, true><<<grid, ifn_small_mma_warps * 32, 0, work->stream>>>(
+            input, output, nullptr, nullptr, nullptr, direct);
+#else
     if (nvfp4)
         ifn_small_exact_expert_linear<true>
             <<<ifn_small_width, 32, 0, work->stream>>>(weights, scales, input, output, cols, outer);
     else
         ifn_small_exact_expert_linear<false>
             <<<ifn_small_width, 32, 0, work->stream>>>(weights, scales, input, output, cols, outer);
+#endif
     return cudaGetLastError();
 }
 
@@ -444,12 +458,14 @@ cudaError_t ifn_small_launch_selected(ifn_small_cuda_work *work,
                                       const ifn_small_resident_weights *table) {
     // All eight experts read the same input. Scratch is slot-major, with a
     // separate ordered reduction so projection scheduling cannot change the sum.
+#ifndef IFN_SMALL_MMA_DOWN
     const dim3 rows(ifn_small_width / ifn_small_expert_warps, ifn_small_router_top);
     const dim3 threads(32, ifn_small_expert_warps);
+#endif
     const dim3 activations((ifn_small_intermediate + 127) / 128, ifn_small_router_top);
 #ifdef IFN_SMALL_MMA_UP
-    ifn_small_mma_up<NVFP4, 1><<<dim3(ifn_small_width / 16, ifn_small_router_top),
-                                 ifn_small_up_warps * 32, 0, work->stream>>>(
+    ifn_small_mma_linear<NVFP4, 1, false><<<dim3(ifn_small_width / 16, ifn_small_router_top),
+                                 ifn_small_mma_warps * 32, 0, work->stream>>>(
         work->input, work->up, table, work->route, nullptr);
 #else
     ifn_small_exact_expert_linear<NVFP4, true><<<rows, threads, 0, work->stream>>>(
@@ -459,9 +475,15 @@ cudaError_t ifn_small_launch_selected(ifn_small_cuda_work *work,
     ifn_small_expert_activation<<<activations, 128, 0, work->stream>>>(
         work->up, work->activation, work->route);
     IFN_SMALL_CUDA_TRY(cudaGetLastError());
+#ifdef IFN_SMALL_MMA_DOWN
+    ifn_small_mma_linear<NVFP4, 1, true><<<dim3(ifn_small_width / 16, ifn_small_router_top),
+                                         ifn_small_mma_warps * 32, 0, work->stream>>>(
+        work->activation, work->output, table, work->route, nullptr);
+#else
     ifn_small_exact_expert_linear<NVFP4, true><<<rows, threads, 0, work->stream>>>(
         nullptr, nullptr, work->activation, work->output, ifn_small_intermediate, 0.0f, table,
         work->route, true);
+#endif
     IFN_SMALL_CUDA_TRY(cudaGetLastError());
     ifn_small_accumulate_selected<<<ifn_small_width / 128, 128, 0, work->stream>>>(
         work->sum, work->output, work->route);
@@ -638,10 +660,12 @@ ifn_small_tiles ifn_small_pack_tiles(ifn_small_cuda_work *work, const int *order
                 temp[end++] = order[j];
             start = stop;
         }
+        if (width == 8)
+            tiles.octets = end / 8;
         if (width == 4)
-            tiles.quads = end / 4;
+            tiles.quads = (end - 8 * tiles.octets) / 4;
         if (width == 2)
-            tiles.pairs = (end - 4 * tiles.quads) / 2;
+            tiles.pairs = (end - 8 * tiles.octets - 4 * tiles.quads) / 2;
     }
     for (int i = 0; i < count; ++i)
         packed[i] = temp[i];
@@ -655,17 +679,23 @@ cudaError_t ifn_small_prompt_linear(ifn_small_prompt_work *p, const ifn_small_re
         return cudaSuccess;
 #ifdef IFN_SMALL_MMA_UP
     if (!down) {
-        ifn_small_mma_up<NVFP4, Rows><<<dim3(ifn_small_width / 16, tiles),
-                                       ifn_small_up_warps * 32, 0, stream>>>(
+        ifn_small_mma_linear<NVFP4, Rows, false><<<dim3(ifn_small_width / 16, tiles),
+                                       ifn_small_mma_warps * 32, 0, stream>>>(
             p->input, p->up, table, p->routes, order);
         return cudaGetLastError();
     }
 #endif
+#ifdef IFN_SMALL_MMA_DOWN
+    ifn_small_mma_linear<NVFP4, Rows, true><<<dim3(ifn_small_width / 16, tiles),
+                                              ifn_small_mma_warps * 32, 0, stream>>>(
+        p->activation, p->output, table, p->routes, order);
+#else
     ifn_small_exact_expert_linear<NVFP4, true, true, Rows>
         <<<dim3(ifn_small_width / ifn_small_expert_warps, tiles),
            dim3(32, ifn_small_expert_warps), 0, stream>>>(
             nullptr, nullptr, down ? p->activation : p->input, down ? p->output : p->up,
             down ? ifn_small_intermediate : ifn_small_width, 0.0f, table, p->routes, down, order);
+#endif
     return cudaGetLastError();
 }
 
@@ -674,9 +704,13 @@ cudaError_t ifn_small_project_prompt(ifn_small_prompt_work *p, const ifn_small_r
                                       int first, int picks, ifn_small_tiles tiles, cudaStream_t stream) {
     const int *order = p->order + first;
     const auto linear = [&](bool down) {
-        const int pairs = tiles.quads * 4;
+        const int quads = tiles.octets * 8;
+        const int pairs = quads + tiles.quads * 4;
         const int singles = pairs + tiles.pairs * 2;
-        IFN_SMALL_CUDA_TRY((ifn_small_prompt_linear<NVFP4, 4>(p, table, order, tiles.quads, down, stream)));
+#ifdef IFN_SMALL_MMA_DOWN
+        IFN_SMALL_CUDA_TRY((ifn_small_prompt_linear<NVFP4, 8>(p, table, order, tiles.octets, down, stream)));
+#endif
+        IFN_SMALL_CUDA_TRY((ifn_small_prompt_linear<NVFP4, 4>(p, table, order + quads, tiles.quads, down, stream)));
         IFN_SMALL_CUDA_TRY((ifn_small_prompt_linear<NVFP4, 2>(p, table, order + pairs, tiles.pairs, down, stream)));
         return ifn_small_prompt_linear<NVFP4, 1>(p, table, order + singles, picks - singles, down, stream);
     };
@@ -691,9 +725,10 @@ cudaError_t ifn_small_prompt_range(ifn_small_cuda_work *work, int first, int pic
     const auto *table = work->expert_table + work->pending_layer * ifn_small_router_experts;
     const auto tiles = work->early && !first ? work->prefix : work->suffix;
     if (work->pending_rows > 1) {
-        work->tile_counts[0] += picks - 4 * tiles.quads - 2 * tiles.pairs;
+        work->tile_counts[0] += picks - 8 * tiles.octets - 4 * tiles.quads - 2 * tiles.pairs;
         work->tile_counts[1] += tiles.pairs;
         work->tile_counts[2] += tiles.quads;
+        work->tile_counts[3] += tiles.octets;
     }
     return work->pending_layer < ifn_small_nvfp4_layers
         ? ifn_small_project_prompt<true>(work->prompt, table, first, picks, tiles, work->stream)
@@ -719,7 +754,11 @@ ifn_small_cuda_prompt_busy_refills(const ifn_small_cuda_work *work) {
 
 extern "C" __attribute__((visibility("default"))) int
 ifn_small_cuda_prompt_reuse(ifn_small_cuda_work *work, int rows) {
-    if (!work || work->pending_rows || (rows != 1 && rows != 2 && rows != 4))
+    bool supported = rows == 1 || rows == 2 || rows == 4;
+#ifdef IFN_SMALL_MMA_DOWN
+    supported |= rows == 8;
+#endif
+    if (!work || work->pending_rows || !supported)
         return cudaErrorInvalidValue;
     work->reuse = rows;
     work->prefix = work->suffix = {};
@@ -732,6 +771,14 @@ ifn_small_cuda_prompt_counts(const ifn_small_cuda_work *work, unsigned long long
         return cudaErrorInvalidValue;
     for (int i = 0; i < 3; ++i)
         counts[i] = work->tile_counts[i];
+    return cudaSuccess;
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_prompt_octets(const ifn_small_cuda_work *work, unsigned long long *count) {
+    if (!work || !count || work->pending_rows)
+        return cudaErrorInvalidValue;
+    *count = work->tile_counts[3];
     return cudaSuccess;
 }
 

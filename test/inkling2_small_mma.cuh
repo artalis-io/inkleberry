@@ -5,17 +5,17 @@
 #include "kernels_gemv.cu"
 
 namespace {
-constexpr int ifn_small_up_warps = 9;
+constexpr int ifn_small_mma_warps = 9;
 
-template<bool NVFP4, int Rows, bool Direct = false>
-__global__ void __launch_bounds__(ifn_small_up_warps * 32)
-ifn_small_mma_up(const float *input, float *up, const ifn_small_resident_weights *table,
+template<bool NVFP4, int Rows, bool Down, bool Direct = false>
+__global__ void __launch_bounds__(ifn_small_mma_warps * 32)
+ifn_small_mma_linear(const float *input, float *output, const ifn_small_resident_weights *table,
                  const ifn_small_route *routes, const int *order,
                  ifn_small_resident_weights direct = {}) {
     constexpr int fmt = NVFP4 ? 0 : 1;
-    constexpr int k = ifn_small_width;
+    constexpr int k = Down ? ifn_small_intermediate : ifn_small_width;
     constexpr int cb = NVFP4 ? k / 2 : k, sb = NVFP4 ? k / 16 : k / 32;
-    static_assert(k % (128 * ifn_small_up_warps) == 0 && Rows <= 8);
+    static_assert(k % (128 * ifn_small_mma_warps) == 0 && Rows <= 8);
     const int first = Rows * blockIdx.y;
     if (!Direct && !order && routes->missing)
         return;
@@ -25,14 +25,19 @@ ifn_small_mma_up(const float *input, float *up, const ifn_small_resident_weights
     const int lane = threadIdx.x % 32, warp = threadIdx.x / 32;
     const int g = lane / 4, t = lane % 4;
     const int channel = blockIdx.x * 16 + g;
-    const int row = order && g < Rows ? order[first + g] / top : 0;
+    // Up reads a token row. Down reads the activation of this expert
+    // selection, including the scalar grid where blockIdx.y is the slot.
+    const int selection = order && g < Rows ? order[first + g] : first;
+    const int row = Down ? selection : selection / top;
+    const auto *codes = Down ? expert.down : expert.up;
+    const auto *scales = Down ? expert.down_scales : expert.up_scales;
     float d[4] = {};
 #pragma unroll
-    for (int i = 0; i < k / 128; i += ifn_small_up_warps) {
+    for (int i = 0; i < k / 128; i += ifn_small_mma_warps) {
         const int c = (i + warp) * 4 + t;
         ifn_cuda::MoeFrag<fmt> f;
-        ifn_cuda::ifn_cuda_moe_load_w<fmt, k>(f, expert.up + channel * cb,
-                                             expert.up_scales + channel * sb, c);
+        ifn_cuda::ifn_cuda_moe_load_w<fmt, k>(f, codes + channel * cb,
+                                             scales + channel * sb, c);
 #pragma unroll
         for (int j = 0; j < 16; ++j) {
             const int pos = row * k + c * 32 + 2 * j;
@@ -49,7 +54,7 @@ ifn_small_mma_up(const float *input, float *up, const ifn_small_resident_weights
     }
 
     // One writer per (selection, channel), even for non-contiguous rows.
-    __shared__ float partial[ifn_small_up_warps][4][32];
+    __shared__ float partial[ifn_small_mma_warps][4][32];
 #pragma unroll
     for (int j = 0; j < 4; ++j)
         partial[warp][j][lane] = d[j];
@@ -62,10 +67,11 @@ ifn_small_mma_up(const float *input, float *up, const ifn_small_resident_weights
         if (r < Rows) {
             float sum = 0;
 #pragma unroll
-            for (int w = 0; w < ifn_small_up_warps; ++w)
+            for (int w = 0; w < ifn_small_mma_warps; ++w)
                 sum += partial[w][j][lane];
             const int slot = order ? order[first + r] : first;
-            up[slot * k + channel + (j / 2) * 8] = NVFP4 ? sum * expert.up_outer : sum;
+            output[slot * ifn_small_width + channel + (j / 2) * 8] =
+                NVFP4 ? sum * (Down ? expert.down_outer : expert.up_outer) : sum;
         }
     }
 }

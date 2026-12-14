@@ -127,7 +127,11 @@ struct ifn_panel {
         } else {
             auto *p = storage.allocate<ifn_small_prompt_work>(1);
             work.prompt = p;
+#ifdef IFN_SMALL_MMA_DOWN
+            work.reuse = 8;
+#else
             work.reuse = 4;
+#endif
             std::vector<int> order(picks.size());
             std::iota(order.begin(), order.end(), 0);
             std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return picks[a] < picks[b]; });
@@ -167,7 +171,16 @@ struct ifn_panel {
             auto act = [](double v) {
                 return 4 * std::tanh(v / 4) * 25 * std::tanh(v / 25) / (1 + std::exp(-v));
             };
-            const double expected = (2 * act(x) + 2.5 * act(1.5 * x)) * down.cols / 1024;
+            // Only the dual-MMA profile rounds down-projection inputs.
+            auto operand = [&](double value) -> double {
+#ifdef IFN_SMALL_MMA_DOWN
+                if (small)
+                    return nv ? __half2float(__float2half_rn(float(value)))
+                              : __bfloat162float(__float2bfloat16_rn(float(value)));
+#endif
+                return value;
+            };
+            const double expected = (2 * operand(act(x)) + 2.5 * operand(act(1.5 * x))) * down.cols / 1024;
             for (int j = 0; j < up.rows; ++j) {
                 const double actual = y[i * up.rows + j];
                 if (!(std::abs(actual - expected) <= expected * (small ? 0.0002 : 0.006))) {
