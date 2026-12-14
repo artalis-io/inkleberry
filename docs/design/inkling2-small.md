@@ -2830,3 +2830,77 @@ Before investing in deeper prefetch, measure the remaining synchronous
 miss path, including route retries, residency bookkeeping and projection
 launches. Local evidence `reserve-lookahead.Mfl6FI` contains the corrected
 run script, hashes, GPU samples, reports and analysis.
+
+### Where synchronous Small misses spend time
+
+On 2026-12-14, profile the preceding two-card setup at `7ee8437` on
+core-1 with lookahead off. Keep slot reuse and 60 GiB of pinned sources
+in both arms. Compare scalar fallback against `--refill-group` in fresh
+processes. Use `--repeat 3` and discard the cold run. The singleton
+uses the 25-token code prompt and 32 GiB of expert VRAM per GPU. The
+four-request pipeline uses code, prose, document and SQL (118 inputs),
+80 GiB per GPU subject to the 8 GiB reserve and width-four prefill.
+Each request generates 16 tokens, with 15 counted in decode.
+
+The table reports mean milliseconds over two warm runs. A disposable
+driver measured host elapsed time around calls with `perf_counter_ns`.
+Expert time sums selection and scalar projection across the two stage
+owners. Uploads include overwrites and fresh allocations with copies.
+They are part of expert time and include waits. The two owners overlap
+in the pipeline, so their times can exceed wall time. These measurements
+locate work. They cannot isolate PCIe bandwidth or establish a speedup.
+
+| Requests | Phase | Wall scalar / refill | Expert scalar / refill | Upload scalar / refill |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | Prefill | 2743 / 2628 | 1900 / 1797 | 1230 / 1234 |
+| 1 | Decode | 1637 / 1607 | 1293 / 1266 | 916 / 932 |
+| 4 | Prefill | 5655 / 5441 | 6947 / 6663 | 4358 / 4382 |
+| 4 | Decode | 3333 / 3213 | 4090 / 3942 | 2648 / 2680 |
+
+The scalar singleton spent 56% of decode wall time in the upload calls.
+Of 1,176 uploads, 920 reused a slot. The RAM loader took 18 ms, the
+569 missed route calls took 16 ms and 4,552 scalar expert projections
+took 202 ms. With four requests, uploads consumed 65% of summed scalar
+expert decode time. Refill replaced 13,528 scalar projections with
+1,691 additional successful route/grid calls per warm cohort. Both
+paths uploaded 2,776 experts during decode. All six singleton generations
+matched saved tokens, FP32 logit digests and cache counters. All 24
+pipeline lane generations matched solo tokens and logit digests.
+Keep the defaults pending an uninstrumented comparison with both controls.
+
+### Bounded search for retired allocations
+
+Small's two expert sizes can force a free and a fresh allocation when
+the oldest slot has the wrong size. The qualification driver now accepts
+`--reuse-slots --slot-window 32`. Search oldest first for an exact byte
+match within that window, leaving the newest seven entries out of the
+search so a partial eight-expert refill retains its earlier selections.
+Fall back to the oldest victim when no match is available. The free-space
+reserve, descriptor retirement, upload and publication rules still apply.
+The default window of one retains strict LRU. The wider search is limited
+to 64 entries and excludes lookahead, which assumes a specific victim.
+
+Replay recorded routes through `DeviceExperts.access` with host stand-ins
+for device allocations, ample physical free space and the nominal caps.
+Warm with code, prose and document. Measure SQL, dispatch and calendar
+in order, or interleave one position per active trace. Process experts in
+sorted order within each layer. Check live allocation sizes against the
+byte budget after each position and require full release at close.
+
+| Schedule | GiB/GPU | Phase | Fresh allocations 1 / 32 | Upload GiB 1 / 32 |
+| --- | ---: | --- | ---: | ---: |
+| Sequential | 32 | Prompt | 2806 / 419 | 224.65 / 224.76 |
+| Sequential | 32 | Continuation | 2719 / 255 | 208.26 / 208.27 |
+| Interleaved | 80 | Prompt | 1305 / 155 | 91.70 / 91.71 |
+| Interleaved | 80 | Continuation | 1120 / 173 | 80.93 / 80.84 |
+
+This removes most allocation churn in replay while leaving the larger
+copy cost. A separate simulation spreading pinned admissions at 33% of
+cold payload bytes changed sequential holdout pinned coverage from
+39.79% to 31.04% for prompts and 26.60% to 32.13% for continuations.
+Keep first-fit pinning. For GPU qualification, repeat the earlier
+control/candidate/control run changing only the slot window. Require
+exact tokens and FP32 logit digests, record upload bytes and allocation
+counts separately, and check both phases. Victim changes may change
+hit counts. Local evidence `miss-profile.LWP4MK` includes the instrumenter,
+raw timings, driver hashes, launch script and host replay scripts.

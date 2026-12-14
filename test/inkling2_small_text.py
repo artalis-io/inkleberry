@@ -10,6 +10,7 @@ from collections import OrderedDict
 from contextlib import ExitStack, contextmanager
 import ctypes as C
 import hashlib
+from itertools import islice
 import json
 import math
 import mmap
@@ -171,13 +172,14 @@ class CudaProjections:
 
 class DeviceExperts:
     def __init__(self, projections, budget, reserve, cleanup, device_route=False,
-                 refill_group=False, reuse_slots=False):
+                 refill_group=False, reuse_slots=False, slot_window=1):
         self.projections = projections
         self.budget = budget
         self.reserve = reserve
         self.entries = OrderedDict()
         self.resident = self.peak = self.hits = self.misses = self.evictions = self.uploaded = 0
         self.reuse_slots = reuse_slots
+        self.slot_window = slot_window
         self.reused = self.pinned_uploads = self.lookahead_bytes = 0
         self.lookahead = None
         if reuse_slots:
@@ -209,6 +211,15 @@ class DeviceExperts:
 
     def evict(self, reuse_bytes=0):
         key = next(iter(self.entries))
+        if reuse_bytes and self.slot_window > 1 and self.entries[key][1] != reuse_bytes:
+            # A refill can already own up to TOP_K - 1 freshly touched slots.
+            # Keep those out of the scan. On a miss, ordinary LRU still applies.
+            limit = min(self.slot_window, len(self.entries) - (TOP_K - 1))
+            if limit > 1:
+                for candidate, entry in islice(self.entries.items(), 1, limit):
+                    if entry[1] == reuse_bytes:
+                        key = candidate
+                        break
         pointer, size, _, _, _ = self.entries[key]
         if self.device_route:
             self.update_route(key, None)
@@ -248,8 +259,7 @@ class DeviceExperts:
             chunks = (C.c_void_p * 4)(*addresses)
             lengths = (C.c_size_t * 4)(*sizes)
             while not pending and self.entries and self.needs_eviction(size, info.value):
-                # The same LRU victim would otherwise be freed and immediately
-                # reallocated. Never hold extra slots outside the byte budget.
+                # Only reuse a retired slot within the byte budget and free-space reserve.
                 reuse = self.reuse_slots and self.resident <= self.budget and info.value >= minimum
                 recycled = self.evict(size if reuse else 0)
                 if recycled is not None:
@@ -390,6 +400,7 @@ class DeviceExperts:
 
     def report(self):
         return dict(gpu=self.projections.gpu, budget_bytes=self.budget, peak_bytes=self.peak,
+                    slot_window=self.slot_window,
                     hits=self.hits, misses=self.misses, evictions=self.evictions,
                     expert_upload_bytes=self.uploaded, pinned_upload_bytes=self.pinned_uploads,
                     lookahead_bytes=self.lookahead_bytes, group_hits=self.group_hits,
@@ -1080,7 +1091,7 @@ def run(args):
                                          else args.second_vram_mib)]
         reserve = args.reserve_vram_mib << 20
         caches = [DeviceExperts(p, budget << 20, reserve, cleanup, args.device_route,
-                                args.refill_group, args.reuse_slots or args.compare_reuse)
+                                args.refill_group, args.reuse_slots or args.compare_reuse, args.slot_window)
                   for p, budget in zip(projections, budgets) if args.expert_vram_mib is not None]
         if args.pipeline:
             from inkling2_small_pipeline import benchmark
@@ -1259,6 +1270,8 @@ if __name__ == "__main__":
     parser.add_argument("--device-route", action="store_true")
     parser.add_argument("--reuse-slots", action="store_true",
                         help="Overwrite exact-size LRU victims after device retirement")
+    parser.add_argument("--slot-window", type=int, default=1,
+                        help="Search up to this many oldest slots for an exact size match (1-64)")
     parser.add_argument("--expert-lookahead", action="store_true",
                         help="Overlap the next pinned route miss with resident projections")
     parser.add_argument("--refill-group", action="store_true")
@@ -1317,6 +1330,10 @@ if __name__ == "__main__":
         parser.error("Pinned expert sources require a VRAM cache and must fit the RAM budget")
     if args.reuse_slots and args.expert_vram_mib is None:
         parser.error("--reuse-slots requires an expert VRAM budget")
+    if not 1 <= args.slot_window <= 64:
+        parser.error("--slot-window must be in [1, 64]")
+    if args.slot_window > 1 and (not args.reuse_slots or args.expert_lookahead):
+        parser.error("A wider --slot-window requires --reuse-slots without --expert-lookahead")
     if args.expert_lookahead and not (args.device_route and args.reuse_slots and args.expert_pinned_mib
                                       and args.logit_digest and not args.refill_group):
         parser.error("Lookahead needs device routing, reused slots, pinned RAM, logit digests and no group refill")

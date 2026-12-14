@@ -83,6 +83,41 @@ class RefillTest(unittest.TestCase):
         self.assertEqual((self.serial, cache.hits, cache.evictions), (2, 1, 1))
         self.gpu.lib.ifn_small_cuda_cache_free.assert_not_called()
 
+    def mixed_slots(self, window, count):
+        def mixed(layer, expert, views):
+            self.expert(layer, expert, views)
+            if expert in (0, 1):
+                views[0].weight_bytes += 1
+        self.loader.expert = mixed
+        self.cache.reuse_slots = True
+        self.cache.slot_window = window
+        self.cache.budget = count * 4 + 2
+        for expert in range(count):
+            self.cache.access(self.loader, 0, expert)
+
+    def test_window_retires_first_matching_slot_without_reordering_survivors(self):
+        self.mixed_slots(3, 11)
+        def overwrite(gpu, pointer, size, chunks, lengths, count):
+            self.assertEqual(self.resident, set(range(11)) - {2})
+            self.assertEqual((pointer, size), (300, 4))
+        self.gpu.lib.ifn_small_cuda_cache_overwrite.side_effect = overwrite
+        self.cache.access(self.loader, 0, 11)
+        self.assertEqual(list(self.cache.entries), [(0, i) for i in range(12) if i != 2])
+        self.assertEqual(self.cache.report()["slot_window"], 3)
+        self.assertEqual((self.cache.reused, self.cache.resident, self.serial), (1, 46, 11))
+
+    def test_window_stops_before_match_and_falls_back_to_oldest(self):
+        self.mixed_slots(2, 11)
+        self.cache.access(self.loader, 0, 11)
+        self.assertEqual(self.resident, set(range(1, 12)))
+        self.assertEqual((self.cache.reused, self.cache.resident, self.serial), (0, 45, 12))
+
+    def test_window_never_picks_a_slot_from_partial_refill(self):
+        self.mixed_slots(64, 9)
+        self.cache.access(self.loader, 0, 9)
+        self.assertEqual(self.resident, set(range(1, 10)))
+        self.assertEqual((self.cache.reused, self.cache.resident, self.serial), (0, 37, 10))
+
     def test_reuse_error_leaves_no_descriptor(self):
         cache = self.cache
         cache.reuse_slots = True
