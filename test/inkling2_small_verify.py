@@ -116,6 +116,8 @@ def cache_settings(args):
         settings["prompt_reuse"] = args.prompt_reuse
     if getattr(args, "frequency_cache", False):
         settings["frequency_cache"] = True
+        if getattr(args, "frequency_mru", False):
+            settings["frequency_mru"] = True
         if getattr(args, "frequency_rows", 0):
             settings["frequency_rows"] = args.frequency_rows
         if getattr(args, "frequency_prefill_only", False):
@@ -254,6 +256,7 @@ def qualify(args, library, loader, profile, token_step, caches=()):
              lazy_pages=getattr(args, "lazy_pages", False),
              prompt_reads=getattr(args, "prompt_reads", False),
              retain_dense=getattr(args, "retain_dense", False), prompt_reuse=getattr(args, "prompt_reuse", 1),
+             frequency_mru=getattr(args, "frequency_mru", False),
              frequency_rows=getattr(args, "frequency_rows", 0),
              frequency_cache=getattr(args, "frequency_cache", False),
              frequency_prefill_only=getattr(args, "frequency_prefill_only", False),

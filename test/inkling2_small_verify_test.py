@@ -231,6 +231,12 @@ class VerifyTest(unittest.TestCase):
             report["cache"] = cache_settings(args)
             run()
             self.assertTrue(json.loads((path / "verification.json").read_text())["frequency_cache"])
+            args.frequency_mru = True
+            with self.assertRaisesRegex(ValueError, "Mismatched"):
+                run()
+            report["cache"] = cache_settings(args)
+            run()
+            self.assertTrue(json.loads((path / "verification.json").read_text())["frequency_mru"])
             args.frequency_rows = 64
             with self.assertRaisesRegex(ValueError, "Mismatched"):
                 run()

@@ -6113,3 +6113,76 @@ Bulk copies took 1.70 s for 44.73 GiB pageable and 0.53 s for
 These durations can overlap other work. The first request uploaded
 152.28 GiB in prefill and 8.05 GiB in decode. Replacing almost half
 that volume on each replay suggests cyclic eviction amplification.
+
+### Expert residency cliff on a repeated 128-token prompt
+
+Use the 128-token configuration above on the first 128 IDs of the
+code fixture, now without tracing. Use a 4 GiB device reserve in **all**
+arms to separate the cache budget from the headroom check. Retain the
+existing default in the driver. Measure six repetitions after four
+warm-ups with a fresh process for each arm. Evidence `budget128.ElKbzC`.
+All 480 predictions and full logit digests matched the 128-token trace.
+
+| Warm metric | 74 + 80 GiB | 79 + 83 GiB | 74 + 80 GiB |
+|---|---:|---:|---:|
+| Prefill tok/s | 38.01 [21.61, 38.74] | 59.84 [59.01, 60.13] | 39.00 [38.62, 39.07] |
+| Decode tok/s | 34.71 [34.62, 34.74] | 34.45 [34.05, 34.71] | 34.67 [34.61, 34.72] |
+| Decode p95 interval ms | 29.17 | 29.61 | 29.22 |
+| Expert uploads per prefill GiB | 66.70 | 24.21 | 66.70 |
+
+Paired prefill ratios were 1.572 [1.558, 2.180] and 1.535 [1.518,
+1.547]. Retain the first control's outlier where GPU 1 spent 3.59 s
+in upload calls. No measured host misses or decode uploads. On GPU 0,
+79 GiB eliminates all warm uploads. On GPU 1, 60 evictions during
+the first decode precede 1,224 reloads per prefill even at 83 GiB.
+The logical budget excludes dense weights, scratch and allocator
+overhead. Keep this setting experimental. It leaves limited slack
+for extra state, larger contexts or additional users.
+
+### Reducing cyclic eviction at fixed capacity
+
+Use `--frequency-mru` to break victim ties by most recent touch
+during a protected group admission. As before, choose the lowest
+available frequency first and exclude all held experts. Ungrouped
+access retains oldest-first ties. The motivation is sequential layer
+order. Evicting yesterday's oldest tie can remove a weight needed in
+the very next layer. An equally ranked weight in a recently finished
+layer can have a longer time to next use. This heuristic has no
+knowledge of future routes.
+
+Repeat the preceding experiment at 74 + 80 GiB in **every** arm.
+First trial `mru128.xk2Z8i` used a scratch toggle, 4 GiB reserve and
+no changes to CUDA, layer order, arithmetic, score aging or host cache.
+Six warm samples per arm after four discarded. All 480 predictions
+and full logits matched by digest against `post128.fM6dAN`.
+
+| Warm metric | Oldest | Newest | Oldest |
+|---|---:|---:|---:|
+| Prefill tok/s | 38.73 [37.96, 39.08] | 85.70 [85.01, 88.23] | 39.02 [38.37, 39.13] |
+| Decode tok/s | 34.62 [34.24, 34.70] | 34.56 [34.34, 34.67] | 34.72 [34.49, 34.73] |
+| Decode p95 interval ms | 29.86 | 29.31 | 29.27 |
+| Upload GiB per prefill | 66.70 | 8.13 [6.59, 8.13] | 66.70 |
+
+Paired prefill ratios were 2.219 [2.178, 2.301] and 2.207
+[2.185, 2.253]. Decode ratios were 1.000 [0.992, 1.010] and
+0.998 [0.991, 0.999]. No warm host misses or decode uploads.
+
+Independent repeat with the CLI flag and the original **8 GiB**
+per-card reserve, `ties128.NSaQ6J`. All 480 predictions and logit
+hashes matched the trace. Same inputs, repeats and exclusion rule.
+
+| Warm metric | Oldest | Newest | Oldest |
+|---|---:|---:|---:|
+| Prefill tok/s | 35.22 [34.90, 35.25] | 76.56 [76.03, 81.45] | 35.29 [35.25, 35.33] |
+| Decode tok/s | 34.68 [34.62, 34.68] | 34.70 [34.67, 34.73] | 34.72 [34.69, 34.73] |
+| Decode p95 interval ms | 29.21 | 29.21 | 29.21 |
+| Upload GiB per prefill | 72.97 | 12.60 [9.86, 12.60] | 72.97 |
+
+Paired prefill ratios were 2.182 [2.165, 2.273] and 2.170 [2.160,
+2.269]. Decode ratios were 1.001 [1.000, 1.002] and 0.999 [0.999,
+1.000]. No measured decode uploads or host misses. Bootstrap paired
+ratios with 10,000 resamples and seed 91. Retain the option for further
+testing. This workload repeats one real prompt with fresh sequence
+state. It is favorable to cyclic eviction avoidance. Test prompt
+turnover, concurrent stage owners and MTP before considering a default
+change. Wider projection reuse remains necessary even with zero misses.

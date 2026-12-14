@@ -272,9 +272,11 @@ class WindowFrequency:
     def forget(self, key):
         del self.queues[self.scores.get(key, 0)][key]
 
-    def victim(self, held):
+    def victim(self, held, newest=False):
         for queue in self.queues:
-            for key in queue:
+            # In a cyclic layer scan the oldest tie can be the very next
+            # layer. Reverse only ties and never retire a protected pick.
+            for key in reversed(queue) if newest else queue:
                 if key not in held:
                     return key
         raise RuntimeError("Small prompt working set exceeds device budget")
@@ -284,7 +286,7 @@ class DeviceExperts:
     def __init__(self, projections, budget, reserve, cleanup, device_route=False,
                  refill_group=False, reuse_slots=False, slot_window=1, prefer_pinned=False, protected_percent=0,
                  prompt_overlap=False, prompt_reuse=1, frequency_cache=False, prefill_only=False, decode_overlap=False,
-                 frequency_rows=0):
+                 frequency_rows=0, frequency_mru=False):
         self.projections = projections
         self.budget = budget
         self.reserve = reserve
@@ -300,6 +302,9 @@ class DeviceExperts:
             raise ValueError("Prefill-only selection requires frequency tracking")
         if frequency_rows < 0 or (frequency_rows and not frequency_cache):
             raise ValueError("Invalid frequency window")
+        if frequency_mru and not frequency_cache:
+            raise ValueError("MRU tie breaking requires frequency tracking")
+        self.frequency_mru = frequency_mru
         self.frequency_rows = frequency_rows
         self.prefill_only = prefill_only
         self.frequency = WindowFrequency() if frequency_cache else None
@@ -373,7 +378,7 @@ class DeviceExperts:
         # Grouped refills can hold a selection. The recency list stays
         # current even while frequency determines the prompt victims.
         by_score = self.frequency and (held or not self.prefill_only)
-        key = self.frequency.victim(held) if by_score else next(iter(order))
+        key = self.frequency.victim(held, self.frequency_mru and bool(held)) if by_score else next(iter(order))
         if self.victims and reuse_bytes:
             key = self.victims.choose(key, reuse_bytes, pinned)
         if reuse_bytes and self.slot_window > 1 and self.entries[key][1] != reuse_bytes:
@@ -1619,7 +1624,8 @@ def run(args):
                                 args.refill_group, args.reuse_slots or args.compare_reuse, args.slot_window,
                                 args.prefer_pinned_victim, args.protected_percent, args.prompt_overlap,
                                 args.prompt_reuse, args.frequency_cache, args.frequency_prefill_only,
-                                args.decode_overlap, frequency_rows=args.frequency_rows)
+                                args.decode_overlap, frequency_rows=args.frequency_rows,
+                                frequency_mru=args.frequency_mru)
                   for p, budget in zip(projections, budgets) if args.expert_vram_mib is not None]
         if args.pipeline:
             from inkling2_small_pipeline import benchmark
@@ -1834,6 +1840,8 @@ if __name__ == "__main__":
                         help="Project resident prompt picks during missing expert uploads")
     parser.add_argument("--frequency-cache", action="store_true",
                         help="Age per-window expert frequencies and favor scalar decode accesses")
+    parser.add_argument("--frequency-mru", action="store_true",
+                        help="Evict newest unprotected ties during frequency-scored group admission")
     parser.add_argument("--frequency-rows", type=int, default=0, choices=(16, 32, 64, 128),
                         help="Credit each expert once per group of prompt rows within a sweep")
     parser.add_argument("--frequency-prefill-only", action="store_true",
@@ -1940,7 +1948,7 @@ if __name__ == "__main__":
         parser.error("Delayed pinning requires pinned sources and must fit the RAM budget")
     if args.reuse_slots and args.expert_vram_mib is None:
         parser.error("--reuse-slots requires an expert VRAM budget")
-    if args.frequency_prefill_only or args.frequency_rows:
+    if args.frequency_prefill_only or args.frequency_rows or args.frequency_mru:
         args.frequency_cache = True
     if args.frequency_cache and (not args.prompt_moe or not args.reuse_slots
                                  or not (args.logit_digest or args.mtp_reference)

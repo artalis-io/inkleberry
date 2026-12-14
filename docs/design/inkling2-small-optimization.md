@@ -84,8 +84,11 @@ shows two distinct limits. With 16 resident tokens, expert projections
 took half the elapsed time. With 128 tokens, host copies ran alone for
 over half of prefill, even on a repeated prompt with zero host-cache
 misses. Track re-uploaded bytes and steady-state tile counts alongside
-throughput. Fix cyclic eviction and target wider expert matrix reuse
-before interpreting small scalar wins as progress on prompt throughput.
+throughput. [Changing the eviction tie break](inkling2-small.md#reducing-cyclic-eviction-at-fixed-capacity)
+reduced uploads from 72.97 to 12.60 GiB and raised warm prefill from
+35.22 to 76.56 tok/s on the repeated 128-token prompt. Test changing
+prompts before enabling it by default. Target wider expert matrix reuse
+to reduce the 524 ms spent in expert projections on that input.
 
 Compare expert down projection and wider reuse separately. Repeat the wide
 prefill test on unequal paired requests before changing any defaults.

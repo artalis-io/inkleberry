@@ -188,6 +188,37 @@ class RefillTest(unittest.TestCase):
         self.assertFalse(any(cache.frequency.queues))
         self.assertFalse(cache.entries)
 
+    def test_frequency_mru_reverses_only_unprotected_ties(self):
+        with ExitStack() as stack:
+            with self.assertRaises(ValueError):
+                DeviceExperts(self.gpu, 16, 0, stack, frequency_mru=True)
+            cache = DeviceExperts(self.gpu, 16, 0, stack, frequency_cache=True, frequency_mru=True)
+            for i in (0, 1, 2, 3, 3):
+                cache.access(self.loader, 0, i, prompt=True)
+            # Slot 3 has higher score, slot 2 is held. Evict slot 1.
+            cache.access(self.loader, 0, 4, prompt=True, held={(0, 2), (0, 4)})
+            self.assertEqual(list(cache.entries), [(0, i) for i in (0, 2, 3, 4)])
+            # Ungrouped accesses must still evict the oldest tied slot.
+            cache.access(self.loader, 0, 5)
+            self.assertEqual(list(cache.entries), [(0, i) for i in (2, 3, 4, 5)])
+            with self.assertRaisesRegex(RuntimeError, "working set"):
+                cache.access(self.loader, 0, 6, prompt=True, held=set(cache.entries))
+            self.assertEqual(cache.resident, 16)
+
+    def test_frequency_mru_limits_cyclic_eviction(self):
+        def replay(newest):
+            with ExitStack() as stack:
+                cache = DeviceExperts(self.gpu, 28, 0, stack, frequency_cache=True,
+                                      frequency_mru=newest)
+                for _ in range(3):
+                    for layer in range(4):
+                        held = {(layer, 0), (layer, 1)}
+                        for expert in range(2):
+                            cache.access(self.loader, layer, expert, prompt=True, held=held)
+                        self.assertTrue(held.issubset(cache.entries))
+                return cache.misses
+        self.assertLess(replay(True), replay(False))
+
     def test_frequency_aging_and_slot_cleanup(self):
         with ExitStack() as stack:
             for conflict in (dict(slot_window=2), dict(protected_percent=50), dict(prefer_pinned=True)):
