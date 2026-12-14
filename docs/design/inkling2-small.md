@@ -4219,3 +4219,103 @@ Keep the option for paired experiments. LRU remains the default
 given the limited panel and lack of a clear singleton speedup.
 The sustained transfer volume makes the cost per uploaded byte a
 useful next target across both modes.
+
+### Overlapping host packing with expert uploads
+
+The earlier whole-expert staging experiment paid for two serial
+copies. This experiment splits each of the four weight and scale
+extents into stripes of at most 2 MiB. Four CPU threads per device
+fill one page-locked stripe while a CUDA stream uploads the other.
+An event protects reuse of each stripe. The owner waits for the
+stream before publishing the replacement expert. Scratch costs
+4 MiB per device.
+
+On core-1, run 128 uploads per GPU over 32 real expert samples per
+device, including eight MXFP8 experts on the second card. Preallocate
+destinations and check every byte of all 32 destinations after
+each pass, then clear them. For each configuration discard the
+first direct/striped/direct triple and measure six more. Rates
+include host packing and synchronization. CPU figures are process
+CPU seconds divided by elapsed seconds during striped transfers.
+
+| Aggregate GiB/s | Direct before | Striped median [min, max] | Direct after | CPU cores |
+|---|---:|---:|---:|---:|
+| One GPU, unrestricted workers | 21.65 | 23.18 [23.10, 38.40] | 21.63 | 4.00 |
+| Two GPUs, unrestricted workers | 25.04 | 24.70 [24.58, 25.02] | 25.00 | 7.57 |
+| One GPU, spread workers | 21.81 | 37.42 [37.22, 37.50] | 21.77 | 3.99 |
+| Two GPUs, spread workers | 25.02 | 48.39 [47.88, 48.64] | 24.95 | 7.63 |
+
+CPU placement matters. On this Threadripper, assign worker i of
+GPU g to logical CPU 8i + g across separate L3 domains. This is
+a machine-specific experiment. Giving each team a shared mask
+does not ensure that its threads occupy different cores. With
+explicit placement, paired bootstrap ratios for the two-card
+copy test were 1.934 [1.920, 1.948] and 1.939 [1.933, 1.947].
+Evidence directory `striped-1797247552380`. These rates measure
+copy capacity in isolation.
+
+### Striped uploads on the changing-prompt panel
+
+Repeat the turnover protocol at a0dfe69 with a temporary copy
+helper, keeping LRU, 64-row windows, four-row expert reuse, route
+overlap and all math unchanged. Reserve 8 MiB from the 60 GiB pin
+budget in **all** arms. Only the middle arm uses it. Each device
+uses its own upload thread and OpenMP team as above, with
+`GOMP_SPINCOUNT=5000`. After retirement, a recycled slot receives
+striped uploads from pageable RAM. Already pinned sources and fresh
+allocations retain the existing copy path. Include dispatch and
+completion in all timings. The helper is an external experiment.
+
+Over the 12 measured singleton requests the first control moved
+762.08 GiB into VRAM for 913 input tokens. It missed 39,948 times
+in 350,592 expert selections. Decode moved another 762.77 GiB for
+1,524 steps. VRAM budgets were 74 and 80 GiB against 350.26 GiB
+of expert tensors. The host retained 332.76 GiB of expert payload
+at peak with zero evictions. The host cache fills on demand, so
+new requests can still trigger file reads. The first 61-token
+prompt took 47.28 s through first prediction and uploaded 105.56
+GiB. Exclude the first two requests from steady comparisons.
+
+| Singleton prefill elapsed seconds | Before | Striped | After |
+|---|---:|---:|---:|
+| Route and early submission | 0.33 | 0.32 | 0.33 |
+| Upload calls | 30.93 | 28.06 | 31.00 |
+| Remaining staging | 19.53 | 19.03 | 19.64 |
+| Projection completion | 2.53 | 2.54 | 2.54 |
+| Outside grouped callback | 16.94 | 16.79 | 16.89 |
+| Total | 70.26 | 66.74 | 70.40 |
+
+These are host intervals with the same overlap caveats as the
+window sweep. Staging includes source lookup, cache management,
+slot retirement, waits and publication. The 72% spent inside staging
+in the control warrants reducing misses and synchronization. It
+does not measure PCIe saturation or GPU compute utilization.
+
+| Median tok/s [min, max] | Before | Striped | After |
+|---|---:|---:|---:|
+| Singleton prefill | 14.70 [8.30, 17.27] | 16.01 [7.95, 18.71] | 14.78 [8.22, 17.29] |
+| Singleton decode | 14.39 [11.20, 17.21] | 15.23 [10.79, 18.09] | 14.44 [11.09, 17.20] |
+| Singleton including prefill | 8.68 [6.28, 10.87] | 9.29 [6.04, 11.81] | 8.71 [6.22, 10.97] |
+| Pair aggregate prefill | 16.88 [10.73, 20.49] | 18.27 [10.21, 23.19] | 16.88 [10.71, 20.45] |
+| Pair aggregate decode | 18.45 [14.98, 23.35] | 20.09 [14.73, 24.60] | 18.47 [14.96, 23.28] |
+| Pair including prefill | 11.17 [8.48, 13.27] | 12.06 [8.22, 14.45] | 11.15 [8.47, 13.23] |
+
+Using the turnover bootstrap, singleton end-to-end ratios were
+1.070 [1.027, 1.085] and 1.067 [1.031, 1.082]. Pair ratios were
+1.080 [1.013, 1.108] and 1.082 [1.012, 1.110]. Both pair prefill
+intervals include parity. Pair p95 token intervals were 184/173/184 ms.
+All 84 requests matched tokens and full logit digests across 10,752
+predictions. Peak sampled GPU usage reached 85,484 and 90,866 MiB.
+No process swap was seen in five-second samples.
+
+Whole-process CPU time increased from 282 to 387 seconds for
+singleton and from 318 to 438 seconds for pairs. Including cold
+loading and cleanup, elapsed time fell from 309 to 304 seconds
+and from 251 to 246 seconds respectively. Keep the helper external
+given the CPU cost, topology dependence and dispatch overhead.
+The next experiment should separate compulsory first reads from
+recurrent misses, then measure the cost of per-expert publication
+and retirement on a GPU timeline. Evidence `stripetest.xbR9T8`
+contains the staged probe, script, reports, hashes and analysis.
+The `freq` directory label denotes the middle arm only. Frequency
+eviction was disabled throughout.
