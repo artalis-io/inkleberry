@@ -5705,3 +5705,67 @@ Mini's AVX2 checkpoint fixture reproduced the published four-row hash
 A Mini CPU depth-only check using 1,000 repetitions of one through five
 rows on CPU 4 gave identical output bytes and median CPU times of
 68.28 / 58.66 / 68.01 ms. No fresh Mini CUDA performance measurement.
+
+### Attention convolution after depth reuse (core-1, 2026-12-14)
+
+Reprofile the 16-input, 16-output greedy run on the two RTX PRO 6000
+Max-Q cards. All 21 generations in `postmixtrace.xthlaC` matched
+`routertrace.xwJ0UQ` on input IDs, generated IDs and full logit digests.
+The final Nsight ranges show where the time went after depth reuse.
+
+| Elapsed ms | Prefill through first token | Next 15 tokens |
+|---|---:|---:|
+| Wall time | 227.12 | 422.93 |
+| Expert linear kernels | 82.64 | 103.36 |
+| BF16 linear kernels | 31.35 | 125.70 |
+| Attention state kernels | 10.63 | 18.51 |
+| Gaps between consecutive 18 KiB downloads and uploads | 36.73 | 94.57 |
+
+Only 7.29 ms of the decode gaps lay immediately between BF16 projection
+and attention convolution. Eliminating that interval alone would save
+about 1.7% of decode time. Of the rest, 32.89 ms preceded router inputs,
+14.45 ms separated expert accumulation from convolution, and 39.94 ms
+preceded the next layer's linear kernel. Gaps include host computation.
+Removing a copy can move that work elsewhere in the trace.
+
+With source `6c34346`, hold the normalized depth path, resident constants,
+retained dense weights, prompt postprocessing, four-row expert reuse and
+both overlap flags fixed. Toggle only `--attention-post` between fresh
+control processes. Use CPU affinity 16–23, a layer split at 24, and
+the preceding solo and paired 16/16 workloads. Solo uses 16-row windows
+and 64 GiB of expert VRAM per GPU. Paired execution uses 64-row windows,
+parallel prompt reads and 74/80 GiB expert budgets. Exclude one cold
+request per arm. Report warm medians [min, max] over seven repeats,
+with p95 pooled over token intervals. Decode excludes the first token.
+
+| Warm metric | Before | Chained | After |
+|---|---:|---:|---:|
+| Solo prefill tok/s | 70.01 [65.65, 70.91] | 73.64 [73.16, 73.74] | 70.82 [70.19, 70.88] |
+| Solo decode tok/s | 35.63 [33.94, 36.08] | 36.74 [36.45, 36.78] | 36.06 [36.04, 36.09] |
+| Solo p95 interval ms | 29.66 | 27.83 | 28.12 |
+| Pair aggregate prefill tok/s | 92.57 [91.74, 92.89] | 97.09 [94.91, 97.46] | 92.05 [85.23, 93.39] |
+| Pair aggregate decode tok/s | 57.53 [57.29, 57.98] | 58.61 [57.50, 58.95] | 57.18 [53.53, 57.39] |
+| Pair pooled p95 interval ms | 44.52 | 43.81 | 45.23 |
+
+Paired median ratios against before and after, respectively, with 95%
+bootstrap intervals (10,000 resamples, seed 91) were 1.053 [1.044,
+1.112] and 1.040 [1.038, 1.042] for solo prefill, 1.029 [1.019,
+1.079] and 1.019 [1.011, 1.019] for solo decode, 1.049 [1.040,
+1.051] and 1.059 [1.045, 1.115] for pair prefill, 1.018 [1.015,
+1.023] and 1.028 [1.021, 1.067] for pair decode. Chained decode
+delivered 29.34 and 29.31 tok/s per lane. All 1,152 output tokens
+and logit digests matched across arms, including the cold runs.
+Warm runs had zero expert misses. Evidence `attmix.7Kpabj` and
+`attpair.Oivfhh`.
+
+Cold performance remains a concern. Paired first prefill took 38.79,
+47.07 and 38.11 seconds, with 89.50 GiB uploaded in every arm.
+The first decode took 12.84, 16.77 and 15.98 seconds with another
+32.61 GiB uploaded. The chained arm was slowest on both. One cold
+observation per process with uncontrolled filesystem cache residency
+cannot establish causality. Separate file reads, host staging and GPU
+transfer time before adopting a default.
+
+MTP run `attmtp.iKT0FP` matched all 128 greedy tokens and full logit
+digests with six proposals accepted per request. Warm median decode
+time was 449 ms versus about 408 ms greedy. Keep MTP experimental.

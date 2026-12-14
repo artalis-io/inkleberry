@@ -64,8 +64,11 @@ removed 80 host uploads per decode step. The largest projections
 already process about 1.53 TB/s of logical weights. [Reusing normalized depth rows](inkling2-small.md#reuse-normalized-depth-rows-between-cuda-launches)
 reduced host work between CUDA launches and raised warm solo
 prefill and decode to 70.82 and 36.06 tok/s, respectively. Paired
-aggregate rates reached 92.78 and 57.60 tok/s. Next reprofile
-the remaining gaps before moving more state onto the device.
+aggregate rates reached 92.78 and 57.60 tok/s. [Chaining attention convolution](inkling2-small.md#attention-convolution-after-depth-reuse-core-1-2026-12-14)
+raised those warm rates to 73.64/36.74 solo and 97.09/58.61 paired.
+The first paired prefill still took 38–47 seconds to process 32 input
+tokens with 89.5 GiB of expert uploads. Profile cold reads, staging
+and transfers separately before changing defaults.
 Compare expert down projection and wider reuse separately. Repeat the wide
 prefill test on unequal paired requests before changing any defaults.
 
