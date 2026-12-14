@@ -25,7 +25,8 @@ enum {
 
 typedef struct {
     float hidden[IFN_SMALL_WIDTH];
-    float blocks[IFN_SMALL_BLOCKS][IFN_SMALL_WIDTH];
+    // Completed depth rows are normalized once. The live hidden row stays raw.
+    float normalized_blocks[IFN_SMALL_BLOCKS][IFN_SMALL_WIDTH];
 } ifn_small_frame;
 
 /* Only the current activation and completed depth-residual rows are live. */

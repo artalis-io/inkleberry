@@ -5640,3 +5640,68 @@ FP32 greedy reference from `alias.Tx7kJx/before`, replacing
 the greedy tokens and full logit digests with six proposals accepted per
 request. The warm verification time of 0.504 s per 15 steps exceeded
 ordinary decode at about 0.457 s. Keep greedy as the control.
+
+### Reuse normalized depth rows between CUDA launches
+
+In the final decode range of `routertrace.xwJ0UQ`, 3,615 explicit
+stream waits occupied only 1.46 ms of host API time. Adjacent CUDA
+kernel and copy events identify much larger gaps. Across 15 steps,
+the gaps between 18,432-byte download/upload pairs after attention
+convolution and before router input totaled 49.17 ms. After expert
+convolution and before the next projection they totaled 61.98 ms.
+These intervals include host computation, callbacks and scheduling.
+Even removing both entirely could only save 7.41 ms per decode step.
+
+Small saves each completed depth row after gain-free RMS normalization.
+Only the live residual needs normalization on each subsequent visit.
+The eight archived vectors still fit in the original frame and cross
+the stage cut in that form. Draft taps still read the raw hidden vector.
+The shared CPU helper applies the same per-channel FP32 sum in row
+order, dividing each score by the total once and iterating contiguous
+channels. Mini CPU still normalizes its raw inputs on every invocation.
+Mini GPU kernels and serving code are unchanged.
+
+Reject the initial trial `norm.ynZaDP` which still archived raw rows
+and failed the logit check. The host regression now inspects the RMS
+of the finished archive across the stage cut. Using deterministic
+host callbacks, 33 prompt rows in chunks of four plus a scalar step
+and a final prediction gave identical tap hashes across all 32 runs.
+Seven warm median times in ms [min, max] on CPU 4 were 275.44
+[274.77, 278.28] before, 198.37 [197.61, 201.05] with normalized
+archives, 166.87 [166.69, 170.06] with the contiguous mixing loop
+added and 275.84 [274.86, 278.32] after. This fixture isolates host
+work. The CUDA panel measures the two changes together.
+
+Same FP32 settings and timing protocol as the preceding router panel,
+using `router.so` throughout. Evidence `mix.pZabp2` and
+`mixpair.9Hl8SO`. The extra solo arm labelled `norm` loaded the
+unchanged control again and is excluded from the table. All measured
+warm requests had zero expert misses. All 24 selected solo generations
+and 48 paired lane generations matched their control tokens and full
+logit digests. Both lanes also matched the independent solo fixture.
+
+| Warm metric | Before | Combined | After |
+|---|---:|---:|---:|
+| Solo prefill tok/s | 59.46 [59.17, 59.54] | 70.82 [70.33, 70.86] | 59.42 [59.05, 59.45] |
+| Solo decode tok/s | 32.83 [32.80, 32.85] | 36.06 [35.99, 36.08] | 32.84 [32.75, 32.86] |
+| Solo p95 interval ms | 30.83 | 28.13 | 30.84 |
+| Pair aggregate prefill tok/s | 76.28 [76.13, 76.58] | 92.78 [92.43, 93.60] | 76.42 [69.10, 76.82] |
+| Pair aggregate decode tok/s | 51.51 [51.29, 51.60] | 57.60 [57.44, 57.88] | 51.37 [50.41, 51.51] |
+| Pair pooled p95 interval ms | 49.41 | 44.71 | 49.32 |
+
+Paired median ratios and 95% bootstrap intervals against before and
+after respectively (10,000 resamples, seed 91) were 1.191 [1.189,
+1.192] and 1.192 [1.191, 1.193] for solo prefill, 1.098 [1.097,
+1.098] and 1.098 [1.097, 1.099] for solo decode, 1.216 [1.214,
+1.223] and 1.218 [1.215, 1.219] for paired prefill, 1.119 [1.118,
+1.122] and 1.120 [1.119, 1.127] for paired decode. These are short
+repeated prompts. Longer turnover and cold-start performance remain open.
+
+MTP `routermtp.PYg4jZ` matched all 128 independent greedy tokens and
+digests with six proposals accepted per request. Warm verification
+still took about 0.457 s versus 0.416 s greedy for 15 decode steps.
+Mini's AVX2 checkpoint fixture reproduced the published four-row hash
+`922b022e4f87193f34cb6c0185b71ba12c010f01bceb1ea8abe4c47829000d87`.
+A Mini CPU depth-only check using 1,000 repetitions of one through five
+rows on CPU 4 gave identical output bytes and median CPU times of
+68.28 / 58.66 / 68.01 ms. No fresh Mini CUDA performance measurement.

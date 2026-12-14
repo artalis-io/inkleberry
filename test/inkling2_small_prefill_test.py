@@ -109,6 +109,15 @@ def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_pr
                 assert fail_at and tiles[-1][:2] == fail_at
                 assert advance(1) and tiles[-1][:2] == fail_at
                 return
+            if start == 0:
+                # The first synthetic row has one live coordinate. At the
+                # stage cut the last four archived rows have yet to be
+                # written. Check all eight in the finished second frame.
+                base = width * 9 * HIDDEN
+                assert scratch[base + HIDDEN] == 0  # zero embedding
+                for block in range(1, 8):
+                    value = scratch[base + (block + 1) * HIDDEN]
+                    assert abs(value * value / HIDDEN - 1) < 1e-5, (block, value)
             start += width
         assert not fail_at and start == total - 1
         assert lib.ifn_small_text_step(*args, Observe(), None, None, output, None) == 0

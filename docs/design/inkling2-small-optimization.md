@@ -61,10 +61,12 @@ efficiency to 30–41%. Warm 16/16 decode improves 3% end to end.
 Keep the candidate opt-in. The first six greedy predictions and
 routes match but the logits differ. [BF16 profiling and input reuse](inkling2-small.md#bf16-attention-input-reuse-and-prompt-routing)
 removed 80 host uploads per decode step. The largest projections
-already process about 1.53 TB/s of logical weights. Next measure
-the host gaps around the 241 remaining stream waits per step,
-then compare expert down projection and wider reuse against the
-same controls. Repeat the wide
+already process about 1.53 TB/s of logical weights. [Reusing normalized depth rows](inkling2-small.md#reuse-normalized-depth-rows-between-cuda-launches)
+reduced host work between CUDA launches and raised warm solo
+prefill and decode to 70.82 and 36.06 tok/s, respectively. Paired
+aggregate rates reached 92.78 and 57.60 tok/s. Next reprofile
+the remaining gaps before moving more state onto the device.
+Compare expert down projection and wider reuse separately. Repeat the wide
 prefill test on unequal paired requests before changing any defaults.
 
 ## Work in order

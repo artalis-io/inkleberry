@@ -160,10 +160,19 @@ ifn_small_text_create_post(size_t capacity, const char *profile_name, size_t cut
 
 static ifn_status ifn_small_depth(const uint8_t *query, const float *const *states, size_t count,
                                   float *out) {
-    float normalized[(IFN_SMALL_BLOCKS + 1) * IFN_SMALL_WIDTH];
-    float scores[IFN_SMALL_BLOCKS + 1], decoded[IFN_SMALL_WIDTH];
-    return ifn_cpu_depth_geometry(query, states, count, IFN_SMALL_WIDTH,
-                                  1.0f / sqrtf(IFN_SMALL_WIDTH), normalized, scores, decoded, out);
+    // Archived rows are immutable. Only the live residual needs normalization.
+    float live[IFN_SMALL_WIDTH], scores[IFN_SMALL_BLOCKS + 1], decoded[IFN_SMALL_WIDTH];
+    const float *rows[IFN_SMALL_BLOCKS + 1];
+    if (!count || count > IFN_SMALL_BLOCKS + 1)
+        return IFN_INVALID_ARGUMENT;
+    ifn_status status = ifn_cpu_rmsnorm(states[count - 1], NULL, IFN_SMALL_WIDTH, live);
+    if (status)
+        return status;
+    for (size_t i = 0; i + 1 < count; ++i)
+        rows[i] = states[i];
+    rows[count - 1] = live;
+    return ifn_cpu_depth_normalized(query, rows, count, IFN_SMALL_WIDTH,
+                                    1.0f / sqrtf(IFN_SMALL_WIDTH), scores, decoded, out);
 }
 
 static ifn_status ifn_small_attention_inputs(const uint8_t *const *w, size_t index,
@@ -172,7 +181,7 @@ static ifn_status ifn_small_attention_inputs(const uint8_t *const *w, size_t ind
     const size_t blocks = (index + IFN_SMALL_BLOCK - 1) / IFN_SMALL_BLOCK;
     const float *depth[IFN_SMALL_BLOCKS + 1];
     for (size_t i = 0; i < blocks; ++i)
-        depth[i] = frame->blocks[i];
+        depth[i] = frame->normalized_blocks[i];
     depth[blocks] = frame->hidden;
     for (size_t i = 0; i < (w[12] ? 3u : 1u); ++i) {
         float *input = out + i * stride;
@@ -197,7 +206,7 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
                                           const ifn_small_projection_ops *ops,
                                           ifn_small_observe_fn observe, void *ctx) {
     float *hidden = frame->hidden;
-    float (*blocks)[IFN_SMALL_WIDTH] = frame->blocks;
+    float (*blocks)[IFN_SMALL_WIDTH] = frame->normalized_blocks;
     const ifn_cpu_layer layer = {
         .q = w[0],
         .k = w[1],
@@ -266,7 +275,9 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
     if (status)
         return status;
     if (index % IFN_SMALL_BLOCK == 0) {
-        memcpy(blocks[block_count], hidden, IFN_SMALL_WIDTH * sizeof *hidden);
+        status = ifn_cpu_rmsnorm(hidden, NULL, IFN_SMALL_WIDTH, blocks[block_count]);
+        if (status)
+            return status;
         depth[block_count] = blocks[block_count];
         ++block_count;
     } else {
@@ -536,7 +547,7 @@ static ifn_status ifn_small_text_forward(ifn_small_text_lane *lane, const ifn_sm
         float *output = final + row * IFN_SMALL_WIDTH;
         const float *states[IFN_SMALL_BLOCKS + 1];
         for (size_t i = 0; i < IFN_SMALL_BLOCKS; ++i)
-            states[i] = frame->blocks[i];
+            states[i] = frame->normalized_blocks[i];
         states[IFN_SMALL_BLOCKS] = frame->hidden;
         status = ifn_small_depth(text->final_query, states, IFN_SMALL_BLOCKS + 1, output);
         if (!status)

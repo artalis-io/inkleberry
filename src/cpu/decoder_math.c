@@ -97,9 +97,8 @@ ifn_status ifn_cpu_moe(const ifn_cpu_profile *profile, const ifn_cpu_layer *laye
     return IFN_OK;
 }
 
-ifn_status ifn_cpu_depth_geometry(const uint8_t *query, const float *const *states, size_t count,
-                                  size_t width, float scale, float *normalized, float *scores,
-                                  float *q, float *out) {
+ifn_status ifn_cpu_depth_normalized(const uint8_t *query, const float *const *states, size_t count,
+                                    size_t width, float scale, float *scores, float *q, float *out) {
     for (size_t d = 0; d < width; ++d) {
         ifn_status status = ifn_cpu_decode_f32(query + 4 * d, q + d);
         if (status)
@@ -107,10 +106,7 @@ ifn_status ifn_cpu_depth_geometry(const uint8_t *query, const float *const *stat
     }
     float max = -INFINITY;
     for (size_t i = 0; i < count; ++i) {
-        ifn_status status = ifn_cpu_rmsnorm(states[i], NULL, width, normalized + i * width);
-        if (status)
-            return status;
-        scores[i] = ifn_cpu_dot(q, normalized + i * width, width) * scale;
+        scores[i] = ifn_cpu_dot(q, states[i], width) * scale;
         max = fmaxf(max, scores[i]);
     }
     float total = 0.0f;
@@ -118,11 +114,13 @@ ifn_status ifn_cpu_depth_geometry(const uint8_t *query, const float *const *stat
         scores[i] = expf(scores[i] - max);
         total += scores[i];
     }
-    for (size_t d = 0; d < width; ++d) {
-        float value = 0.0f;
-        for (size_t i = 0; i < count; ++i)
-            value += (scores[i] / total) * normalized[i * width + d];
-        out[d] = value;
+    // Keep the accumulation order per channel, but divide once per row
+    // and stream contiguous channels in the inner loop.
+    memset(out, 0, width * sizeof *out);
+    for (size_t i = 0; i < count; ++i) {
+        const float weight = scores[i] / total;
+        for (size_t d = 0; d < width; ++d)
+            out[d] += weight * states[i][d];
     }
     return IFN_OK;
 }
@@ -130,8 +128,16 @@ ifn_status ifn_cpu_depth_geometry(const uint8_t *query, const float *const *stat
 ifn_status ifn_cpu_depth(const uint8_t *query, const float *const *states, size_t count,
                          float *out) {
     float normalized[5 * IFN_CPU_H], scores[5], q[IFN_CPU_H];
-    return ifn_cpu_depth_geometry(query, states, count, IFN_CPU_H, 1.0f / 48.0f, normalized, scores,
-                                  q, out);
+    const float *rows[5];
+    if (count > 5)
+        return IFN_INVALID_ARGUMENT;
+    for (size_t i = 0; i < count; ++i) {
+        rows[i] = normalized + i * IFN_CPU_H;
+        ifn_status status = ifn_cpu_rmsnorm(states[i], NULL, IFN_CPU_H, normalized + i * IFN_CPU_H);
+        if (status)
+            return status;
+    }
+    return ifn_cpu_depth_normalized(query, rows, count, IFN_CPU_H, 1.0f / 48.0f, scores, q, out);
 }
 
 ifn_status ifn_cpu_control(ifn_cpu_bf16_dot_fn dot, const ifn_cpu_controller *ctrl,

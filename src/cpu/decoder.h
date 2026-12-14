@@ -54,8 +54,9 @@ ifn_status ifn_cpu_linear(ifn_cpu_bf16_dot_fn dot, const uint8_t *, size_t rows,
                           size_t cols, float *);
 float ifn_cpu_dot(const float *, const float *, size_t);
 float ifn_cpu_sigmoid(float);
-ifn_status ifn_cpu_depth_geometry(const uint8_t *, const float *const *, size_t, size_t, float,
-                                  float *, float *, float *, float *);
+/* Each input row has already undergone gain-free RMS normalization. */
+ifn_status ifn_cpu_depth_normalized(const uint8_t *, const float *const *, size_t, size_t, float,
+                                    float *, float *, float *);
 ifn_status ifn_cpu_depth(const uint8_t *, const float *const *, size_t, float *);
 ifn_status ifn_cpu_control(ifn_cpu_bf16_dot_fn dot, const ifn_cpu_controller *, const uint8_t *,
                            const float *const previous[2], float *);
