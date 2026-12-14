@@ -42,7 +42,7 @@ typedef struct {
     ifn_small_prompt_moe_fn prompt_moe;
     const ifn_cpu_profile *profile;
     size_t capacity, position, committed;
-    bool failed, device_attention;
+    bool failed, device_attention, attention_post;
     float *taps;
     float *attention_rows;
     size_t attention_capacity;
@@ -145,6 +145,16 @@ ifn_small_text_create(size_t capacity, const char *profile_name, size_t cut,
     return lane;
 }
 
+// The device callback returns the post-convolution row. Keep this
+// contract fixed across scalar, temporal and paired visits of a lane.
+__attribute__((visibility("default"))) ifn_small_text_lane *
+ifn_small_text_create_post(size_t capacity, const char *profile_name, size_t cut) {
+    ifn_small_text_lane *lane = ifn_small_text_create(capacity, profile_name, cut, true);
+    if (lane)
+        lane->attention_post = true;
+    return lane;
+}
+
 static ifn_status ifn_small_depth(const uint8_t *query, const float *const *states, size_t count,
                                   float *out) {
     float normalized[(IFN_SMALL_BLOCKS + 1) * IFN_SMALL_WIDTH];
@@ -223,7 +233,14 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
             inputs[i] = attention + (layer.key_dynamic ? i * IFN_SMALL_WIDTH : 0);
     }
     ifn_status status;
-    if (lane->device_attention) {
+    if (lane->attention_post) {
+        if (prepared) {
+            memcpy(residual, prepared, sizeof residual);
+            status = IFN_OK;
+        } else {
+            status = ops->attention(ctx, w, inputs, index, position, residual);
+        }
+    } else if (lane->device_attention) {
         if (!prepared) {
             status = ops->attention(ctx, w, inputs, index, position, projected);
             if (status)
@@ -598,7 +615,8 @@ ifn_small_text_pair(ifn_small_text_lane *lane, const ifn_small_text_weights *tex
                     ifn_small_text_lane *other, ifn_small_pair_attention_fn attention,
                     ifn_small_conv_fn convolution, ifn_small_frame *scratch, size_t bytes,
                     float *final, float *logits) {
-    if (!lane || !other || lane == other || !lane->device_attention || !other->device_attention ||
+    if (!lane || !other || lane == other || lane->attention_post != other->attention_post ||
+        !lane->device_attention || !other->device_attention ||
         lane->taps || other->taps || other->failed || other->position >= other->capacity ||
         lane->profile != other->profile || lane->stages[0].end != other->stages[0].end ||
         !ops || !ops->attention_rows || !heads || !attention || !convolution ||

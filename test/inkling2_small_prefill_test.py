@@ -11,9 +11,10 @@ from inkling2_small_text import (
 )
 
 
-def run(lib, widths, fail_at=None, grouped=False):
+def run(lib, widths, fail_at=None, grouped=False, post=False):
     total = sum(widths) + 1
-    lane = lib.ifn_small_text_create(total, b"cpu-scalar-fp32-v1", 24, True)
+    lane = (lib.ifn_small_text_create_post(total, b"cpu-scalar-fp32-v1", 24) if post else
+            lib.ifn_small_text_create(total, b"cpu-scalar-fp32-v1", 24, True))
     assert lane
     width_bytes = HIDDEN * 4
     query = C.create_string_buffer(3 * width_bytes)
@@ -110,7 +111,8 @@ def run(lib, widths, fail_at=None, grouped=False):
         assert tiles == expected
         for branch in (0, 1):
             for layer in range(48):
-                assert [p for l, p, b in conv if (l, b) == (layer, branch)] == list(range(total))
+                expected = [] if post and branch == 0 else list(range(total))
+                assert [p for l, p, b in conv if (l, b) == (layer, branch)] == expected
         assert any(taps)
         return bytes(taps)
     finally:
@@ -121,6 +123,8 @@ if __name__ == "__main__":
     lib = C.CDLL(str(Path(sys.argv[1]).resolve()))
     lib.ifn_small_text_create.argtypes = [C.c_size_t, C.c_char_p, C.c_size_t, C.c_bool]
     lib.ifn_small_text_create.restype = C.c_void_p
+    lib.ifn_small_text_create_post.argtypes = lib.ifn_small_text_create.argtypes[:3]
+    lib.ifn_small_text_create_post.restype = C.c_void_p
     lib.ifn_small_text_destroy.argtypes = [C.c_void_p]
     lib.ifn_small_text_attach_taps.argtypes = [C.c_void_p, C.c_void_p, C.c_size_t]
     lib.ifn_small_text_step.argtypes = [
@@ -136,5 +140,8 @@ if __name__ == "__main__":
     for widths in ([4, 128, 1], [32, 64, 37], [5, 6, 7, 115]):
         assert run(lib, widths) == baseline
     assert run(lib, [5, 128], grouped=True) == baseline
+    for grouped in (False, True):
+        assert run(lib, [5, 128], grouped=grouped, post=True) == baseline
+        run(lib, [13], (25, 8), grouped=grouped, post=True)
     run(lib, [13], (25, 8), grouped=True)
     print("Small native prompt schedule and tap agreement passed")

@@ -4715,3 +4715,51 @@ Keep the FP32 control for teacher-forced comparisons. Repeat both
 panels to distinguish changes in execution cost from cache effects.
 Raw Nsight evidence on core-1 under `ifn-small-cuda-expert.w5A5zpgX`:
 `vsmini.CMtuYi`, `miniprof.c6XVOf`, `fitsmall.3Izkrf`, `minifit.v6AccN`.
+
+### Keep the attention projection on device through convolution
+
+First experiment on the [CUDA roadmap](inkling2-small-optimization.md).
+The Small driver accepts `--attention-post` with CUDA attention and
+logit digests or an independent MTP reference. It fixes the callback
+contract at lane creation. The original FP32 convolution reads the
+output projection on the same stream and writes to dead input scratch.
+The stage returns only the convolved vector. Branch zero advances with
+attention, and the MLP branch still advances independently. In a pair
+each row uses its own history and position. A temporal tile advances
+one history in order. The CPU reference and Mini paths are unchanged.
+
+Use both 24-layer stages with the preceding overlap configuration.
+Take the first 16 IDs of the last turnover prompt and generate 16
+tokens. For the pipeline use the first 16 IDs of the penultimate
+prompt on lane two. Compare new processes with the same binaries,
+first without the flag, then with it, then without it. Measure eight
+repeats after one warm-up per arm. Every measured phase had zero
+expert uploads. All 1,296 predictions across the six arms matched
+the independent controls, including logit digests.
+
+| Median tok/s [min, max] | Before | On device | After |
+|---|---:|---:|---:|
+| Singleton prefill | 47.86 [44.97, 49.37] | 51.93 [46.68, 51.99] | 50.11 [49.52, 50.20] |
+| Singleton decode | 29.45 [27.57, 29.83] | 30.78 [27.82, 30.83] | 30.31 [30.15, 30.36] |
+| Singleton including prefill | 18.93 [18.20, 19.22] | 20.12 [18.27, 20.14] | 19.63 [19.56, 19.67] |
+| Pair aggregate prefill | 58.47 [58.23, 58.72] | 60.29 [60.05, 60.55] | 63.34 [58.38, 64.79] |
+| Pair aggregate decode | 44.34 [44.19, 44.44] | 44.92 [44.81, 45.00] | 46.92 [44.41, 48.47] |
+| Pair including prefill | 26.16 [26.05, 26.22] | 26.70 [26.64, 26.77] | 28.05 [26.61, 28.66] |
+
+The paired bootstrap singleton decode ratio was 1.045 [0.961, 1.051]
+and 1.015 [0.928, 1.019]. Pair decode ratios were 1.013 [1.011, 1.015]
+and 0.957 [0.934, 0.979]. The second pair control won on every median.
+Keep the flag experimental. Evidence `attpost.KH2p1u`.
+
+Repeat the short singleton capture with the flag. All 21 generations
+matched. Per decode step the trace now has 818 asynchronous copies
+and 193 stream synchronizations, down from 914 and 241. The 929
+kernel launches are unchanged. Prefill stream waits dropped from
+1,969 to 1,201. This confirms removal of one round trip per visit
+but leaves most host dependencies in place. Evidence `posttrace.Rsn4x3`.
+
+Repeat the four-prompt frequency-cache MTP check with the new flag
+in both processes. All 372 committed tokens and full logit digests
+matched. Over eight warm requests the median was 20.55 tok/s greedy
+and 16.81 tok/s MTP with 92 accepted proposals. Keep greedy as the
+speed control. Evidence `postmtp.iMEbT7`.

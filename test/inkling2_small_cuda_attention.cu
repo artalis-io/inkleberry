@@ -35,6 +35,7 @@ struct ifn_small_cuda_sequence {
     size_t kv_offset[IFN_SMALL_LAYERS]{};
     int kv_capacity[IFN_SMALL_LAYERS]{};
     ifn_small_dense_bank *dense = nullptr;
+    bool attention_post = false;
     int next_attention[IFN_SMALL_LAYERS]{};
     int next_conv[IFN_SMALL_LAYERS][2]{};
     bool failed = false;
@@ -410,6 +411,17 @@ ifn_small_cuda_sequence_commit(ifn_small_cuda_sequence *s, int end, int keep) {
     return cudaSuccess;
 }
 
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_attention_post(ifn_small_cuda_sequence *s) {
+    if (!s || s->failed || s->attention_post)
+        return cudaErrorInvalidValue;
+    for (int layer = s->first; layer < s->end; ++layer)
+        if (s->next_attention[layer] || s->next_conv[layer][0])
+            return cudaErrorInvalidValue;
+    s->attention_post = true;
+    return cudaSuccess;
+}
+
 // A temporal chunk has one sequence and successive positions. A decode
 // pair has two sequences and exactly one position per sequence. Each step
 // synchronizes before the stage lock releases either lane to its next user.
@@ -422,11 +434,13 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
         layer < s->first || layer >= s->end || position < 0 ||
         count < 1 || count > IFN_SMALL_TEMPORAL_ROWS || position > s->capacity - steps ||
         (steps > 1 && position > s->kv_capacity[layer] - steps) ||
-        s->next_attention[layer] != position)
+        s->next_attention[layer] != position ||
+        (s->attention_post && (!w[18] || s->next_conv[layer][0] != position)))
         return cudaErrorInvalidValue;
     if (peer && (peer == s || count != 2 || peer->failed || !s->dense || peer->dense != s->dense ||
                  peer_position < 0 || peer_position >= peer->capacity ||
-                 peer->next_attention[layer] != peer_position))
+                 peer->next_attention[layer] != peer_position || peer->attention_post != s->attention_post ||
+                 (peer->attention_post && peer->next_conv[layer][0] != peer_position)))
         return cudaErrorInvalidValue;
     IFN_SMALL_CUDA_TRY(cudaSetDevice(s->gpu));
     const bool dynamic = w[12] != nullptr;
@@ -502,7 +516,22 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
         }
         IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[6], IFN_SMALL_WIDTH, combined, ifn_small_q,
                                                  result, layer, 6, count));
-        return cudaMemcpyAsync(output, result, bytes,
+        // The input scratch is dead after the last linear projection.
+        // Keep the original result intact until its history tap is saved.
+        if (s->attention_post) {
+            IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(s->matrix, w[18], 8 * IFN_SMALL_WIDTH,
+                                               cudaMemcpyHostToDevice, s->stream));
+            for (int row = 0; row < count; ++row) {
+                auto *state = sequence(row);
+                float *history = state->post_conv +
+                    2 * (layer - state->first) * ifn_small_history_slots * IFN_SMALL_WIDTH;
+                ifn_small_state_conv<<<IFN_SMALL_WIDTH / 128, 128, 0, s->stream>>>(
+                    result + row * IFN_SMALL_WIDTH, s->matrix, nullptr, history,
+                    input + row * IFN_SMALL_WIDTH, IFN_SMALL_WIDTH, cursor(row));
+                IFN_SMALL_CUDA_TRY(cudaGetLastError());
+            }
+        }
+        return cudaMemcpyAsync(output, s->attention_post ? input : result, bytes,
                                cudaMemcpyDeviceToHost, s->stream);
     }();
     const cudaError_t completion = cudaStreamSynchronize(s->stream);
@@ -513,8 +542,13 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
         peer->failed = s->failed;
     if (!s->failed) {
         s->next_attention[layer] += steps;
-        if (peer)
+        if (s->attention_post)
+            s->next_conv[layer][0] += steps;
+        if (peer) {
             ++peer->next_attention[layer];
+            if (peer->attention_post)
+                ++peer->next_conv[layer][0];
+        }
     }
     return status == cudaSuccess ? completion : status;
 }
@@ -546,7 +580,7 @@ ifn_small_cuda_conv_step(ifn_small_cuda_sequence *s, const uint8_t *taps, const 
                          int layer, int position, int branch, float *out) {
     if (!s || s->failed || !taps || !input || !out || layer < s->first || layer >= s->end ||
         position < 0 || position >= s->capacity || branch < 0 || branch >= 2 ||
-        s->next_conv[layer][branch] != position)
+        (s->attention_post && branch == 0) || s->next_conv[layer][branch] != position)
         return cudaErrorInvalidValue;
     IFN_SMALL_CUDA_TRY(cudaSetDevice(s->gpu));
     float *source = s->scratch, *result = source + IFN_SMALL_WIDTH;

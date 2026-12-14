@@ -101,6 +101,39 @@ def attention_isolation(first, second, share=None):
             if rows(first.sequence, weights, inputs, 0, pos, result, count) != 1:
                 raise AssertionError("Invalid grouped attention accepted")
 
+    # Use the preceding attention result as a tap, so dropped or shared
+    # history is observable across temporal chunks and paired lanes.
+    taps = C.create_string_buffer(bytes.fromhex("00000000803f0000") * HIDDEN)
+    weights[18] = C.addressof(taps)
+    with first.lane(len(signs), attention_post=True):
+        if first.lib.ifn_small_cuda_attention_post(first.sequence) != 1:
+            raise AssertionError("Repeated attention post binding accepted")
+        if first.lib.ifn_small_cuda_conv_step(first.sequence, taps, source, 0, 0, 0, result) != 1:
+            raise AssertionError("Double convolution accepted")
+        start = 0
+        for count in (2, 4, 3):
+            source, result = (vector * count)(), (vector * count)()
+            for row in range(count):
+                source[row][0] = signs[start + row]
+            inputs = (C.c_void_p * 3)(*[C.addressof(source)] * 3)
+            first.attention_rows(weights, inputs, 0, start, result, count)
+            for row in result:
+                expected = (scalar[start] + (scalar[start - 1] if start else 0)) / math.sqrt(5)
+                if abs(row[0] - expected) > 2e-6:
+                    raise AssertionError("Lost post-convolution history across attention tiles")
+                start += 1
+    if share:
+        with first.lane(3, True), second.lane(2, True):
+            first.check(share(second.sequence, first.sequence))
+            advance(first, 0, 1)
+            source[0][0], source[1][0] = 1, -1
+            first.attention_pair(second, weights, inputs, 0, 1, 0, result)
+            if (abs(result[0][0] - (1 / 3 + 0.25) / math.sqrt(5)) > 2e-6 or
+                    abs(result[1][0] + 0.25 / math.sqrt(5)) > 2e-6):
+                raise AssertionError("Pair post-convolution history crossed lanes")
+            if abs(advance(second, 1, 1) + 0.25 / math.sqrt(5)) > 2e-6:
+                raise AssertionError("Lost paired history on scalar continuation")
+
 
 def run(library, gpu):
     first = CudaAttention(library, gpu)

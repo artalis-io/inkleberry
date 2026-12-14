@@ -738,7 +738,7 @@ class CudaAttention:
             self.bank = None
 
     @contextmanager
-    def lane(self, capacity):
+    def lane(self, capacity, attention_post=False):
         if self.sequence:
             raise RuntimeError("CUDA attention fixture supports one active sequence")
         self.check(self.lib.ifn_small_cuda_sequence_create_range(
@@ -746,6 +746,10 @@ class CudaAttention:
         try:
             if self.bank is not None:
                 self.check(self.lib.ifn_small_cuda_dense_bind(self.sequence, C.byref(self.bank)))
+            if attention_post:
+                enable = self.lib.ifn_small_cuda_attention_post
+                enable.argtypes = [C.c_void_p]
+                self.check(enable(self.sequence))
             yield
         finally:
             sequence, self.sequence = self.sequence, C.c_void_p()
@@ -1056,6 +1060,7 @@ class Loader:
         self.error = None
         self.expert_ram = expert_ram
         self.cuda_attention = []
+        self.attention_post = False
         self.layer_files = ExitStack()
         self.layer_maps = Maps(self.layer_files)
         self.layer_views = {}
@@ -1069,8 +1074,14 @@ class Loader:
     def lane(self, library, capacity, profile, cut):
         with ExitStack() as cleanup:
             for attention in self.cuda_attention:
-                cleanup.enter_context(attention.lane(capacity))
-            lane = library.ifn_small_text_create(capacity, profile, cut, bool(self.cuda_attention))
+                cleanup.enter_context(attention.lane(capacity, self.attention_post))
+            if self.attention_post:
+                create = library.ifn_small_text_create_post
+                create.argtypes = [C.c_size_t, C.c_char_p, C.c_size_t]
+                create.restype = C.c_void_p
+                lane = create(capacity, profile, cut)
+            else:
+                lane = library.ifn_small_text_create(capacity, profile, cut, bool(self.cuda_attention))
             if not lane:
                 raise RuntimeError("Could not allocate the native Small lane")
             cleanup.callback(library.ifn_small_text_destroy, lane)
@@ -1514,6 +1525,7 @@ def run(args):
 def bind(args, shards, ram, cuda, attention, caches, handoff):
     loader = Loader(shards, args.output, ram)
     loader.cuda_attention = attention
+    loader.attention_post = args.attention_post
     loader.head_device = cuda[-1] if args.device_head else None
 
     def owner(layer):
@@ -1698,6 +1710,8 @@ if __name__ == "__main__":
     parser.add_argument("--refill-group", action="store_true")
     parser.add_argument("--resident-router", action="store_true")
     parser.add_argument("--resident-group", action="store_true")
+    parser.add_argument("--attention-post", action="store_true",
+                        help="Apply attention convolution on the device before returning each row")
     parser.add_argument("--decode-overlap", action="store_true",
                         help="Project resident scalar picks while loading missing experts")
     parser.add_argument("--prompt-reads", action="store_true",
@@ -1790,6 +1804,8 @@ if __name__ == "__main__":
         parser.error("Lookahead needs device routing, reused slots, pinned RAM, logit digests and no group refill")
     if args.prompt_reuse > 1 and not args.prompt_moe:
         parser.error("--prompt-reuse requires --prompt-moe")
+    if args.attention_post and not (args.cuda_attention and (args.logit_digest or args.mtp_reference)):
+        parser.error("--attention-post requires CUDA attention and digests or an MTP control")
     if args.decode_overlap and not (args.prompt_overlap and (args.logit_digest or args.mtp_reference)):
         parser.error("--decode-overlap requires --prompt-overlap and digests or an MTP control")
     if args.prompt_overlap and not args.prompt_moe:
