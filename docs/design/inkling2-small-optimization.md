@@ -139,8 +139,10 @@ short-prompt tuning as the basis for priorities. At 512 tokens the
 expert working set already exceeds both cards combined. At 8,192
 tokens, the warm run moved 830 GiB of experts despite zero storage
 reads. At 8K, attention alone took 158 of 216 traced seconds.
-Restore query parallelism past position 1,024 before investigating
-layer-major expert streaming across multiple prompt windows. Keep the 128-token fully resident case as a control.
+[Keeping queries parallel](inkling2-small-prefill.md#follow-up--retain-query-parallelism-past-position-1024)
+reduced 8K attention to 23 seconds and raised warm prompt throughput
+to 103 tok/s. Next measure layer-major expert streaming across
+multiple windows. Keep the 128-token fully resident case as a control.
 
 ## Resident speed targets
 

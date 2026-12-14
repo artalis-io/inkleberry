@@ -80,14 +80,21 @@ def attention_times(db, interval, n):
         JOIN StringIds s ON s.id=k.shortName WHERE k.start>=? AND k.end<=?
         AND s.value='ifn_small_attention_state' ORDER BY k.start""", interval)
     elapsed = Counter()
+    # The original probe switched to one query per grid after the
+    # first window. Accept either schedule but reject mixed later tiles.
+    tail_width = None
     for start in range(0, n, 1024):
-        width = 32 if start == 0 else 1
+        width = 32 if start == 0 else tail_width
         for layer in range(48):
             key = "global" if layer % 6 == 5 else "local"
-            for _ in range(min(1024, n - start) // width):
-                grid, ns = next(rows)
-                if grid != width:
+            remaining = min(1024, n - start)
+            while remaining:
+                grid, ns = next(rows, (0, 0))
+                if width is None:
+                    width = tail_width = grid
+                if grid not in (1, 32) or grid != width or grid > remaining:
                     raise ValueError("Unexpected attention launch geometry")
+                remaining -= grid
                 elapsed[key] += ns
     if next(rows, None) is not None:
         raise ValueError("Extra attention launches")

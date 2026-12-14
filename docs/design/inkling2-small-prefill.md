@@ -317,3 +317,58 @@ by MMA kernel time. Logical expert bandwidth counts one load of
 each expert per tile. The same weights can be read from L2 by
 multiple tiles, so this number can exceed physical VRAM bandwidth.
 It is not a hardware counter.
+
+## Follow-up — retain query parallelism past position 1,024
+
+The sections above describe the original schedule at `24e13db`.
+The follow-up keeps the same projection, convolution, causal score,
+ordered FP32 reduction and KV placement. Whenever a validated
+multi-row tile belongs to one history, use the existing independent
+(query, head) grid even after the first window. Each block needs
+one float per visible key. Bound local scratch at 4 KiB and global
+scratch at the tile's final prefix length, up to 32 KiB at 8,192
+positions. Single rows and independent lanes keep their original
+dispatch. The compact KV build still rejects an unsafe multi-row
+write crossing its ring. Use the long-prompt build for this sweep.
+
+Rebuild only the CUDA library using the command above with the
+changed attention source. Its SHA-256 was
+`2633ef1dc9871ed89474702c0d7053245a9029955e94e933a16887a1d4330b64`.
+Use the frozen baseline, candidate `tile125.DFitKG`, then rerun the
+original binary as `ret125.Kl7P40` on both long prompts. The 8K
+baseline spent 158.10 s in attention out of 215.66 s traced.
+Eliminating all attention time with no other changes would give
+about 142 tok/s. This experiment targets the launch schedule only.
+
+| Prompt | Original warm tok/s | Tiled warm tok/s [range] | Repeat original warm tok/s | Tiled cold tok/s | Tiled cold / warm TTFT s |
+|---:|---:|---:|---:|---:|---:|
+| 4,096 | 49.80 | 114.07 [113.52, 114.63] | 49.91 | 54.06 | 75.89 / 35.91 |
+| 8,192 | 38.12 | 103.12 [102.78, 103.45] | 37.98 | 67.87 | 121.00 / 79.45 |
+
+These are single-stream measurements with the same two warm runs
+per long prompt as before. Both samples beat both controls at each
+length. Two samples give limited evidence about variability. Cold
+times include uncontrolled filesystem cache effects. A separate
+CPU workload appeared during the shorter regression panel, so only
+use those runs for correctness. All 27 untraced candidate generations
+at the five lengths matched the retained first token and full
+first-token logit SHA-256 for their prompt. The long-prompt control
+and candidate pairs had identical per-pass expert upload byte counts.
+This does not qualify subsequent decode tokens or concurrent queries.
+
+Nsight Systems replay `ttr125.EBTrhY` confirmed the expected launch
+counts. Cold and replay H2D, D2H and peer bytes, expert tile counts
+and logit hashes matched the corresponding original traces. See
+[paired evidence](../validation/inkling2-small-query-tiles-2026-12-14.json)
+for both passes and the repeat controls. The analyzer accepts either
+the original fallback or uniform full-width tiles, checking every
+grid after the first window.
+
+| Prompt | Launches before → after | Local s | Global s | Attention s before → after | Replay body s |
+|---:|---:|---:|---:|---:|---:|
+| 4,096 | 148,992 → 6,144 | 5.990 | 2.630 | 54.35 → 8.62 | 36.37 |
+| 8,192 | 345,600 → 12,288 | 12.809 | 10.283 | 158.10 → 23.09 | 80.65 |
+
+At 8K, expert uploads still average about 830 GiB per warm pass.
+The next experiment should measure reuse across successive prompt
+windows. Keep this tiled build as the numerical and timing control.

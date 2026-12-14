@@ -632,10 +632,14 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
         constexpr dim3 grid(1), block(ifn_small_heads);
 #else
         constexpr dim3 grid(ifn_small_heads), block(ifn_small_head);
-        // Disjoint score storage per (query, head). Keep the scalar path
-        // for independent lanes and global prefixes beyond the local window.
-        if (!peer && count > 1 && position + count <= ifn_small_window) {
-            const size_t bytes_per_block = sizeof(float) * (position + count);
+        // A block owns one causal query and head. Local layers only read
+        // their window even when the probe retains a longer KV history.
+        static_assert(IFN_SMALL_MAX_DEVICE_CONTEXT * sizeof(float) + sizeof(float) <= 48 * 1024,
+                      "attention scores exceed the default block shared memory budget");
+        if (!peer && count > 1) {
+            const int end = position + count;
+            const size_t bytes_per_block = sizeof(float) * (dynamic || end < ifn_small_window
+                                                               ? end : ifn_small_window);
             ifn_small_attention_state<true><<<dim3(ifn_small_heads, count), block, bytes_per_block, s->stream>>>(
                 query, relative, gate, sink, bank(0, 0), bank(1, 0), clip, bias,
                 s->kv_capacity[layer], position, dynamic, nullptr, combined);
