@@ -34,12 +34,15 @@ typedef struct {
     size_t first, end;
 } ifn_small_stage;
 
+typedef ifn_status (*ifn_small_prompt_post_fn)(void *, size_t, const uint8_t *, const uint8_t *,
+                                                float *, size_t, const uint8_t *, size_t);
 typedef ifn_status (*ifn_small_prompt_moe_fn)(void *, size_t, const uint8_t *, const uint8_t *,
                                                float *, size_t);
 
 typedef struct {
     ifn_small_stage stages[2];
     ifn_small_prompt_moe_fn prompt_moe;
+    ifn_small_prompt_post_fn prompt_post;
     const ifn_cpu_profile *profile;
     size_t capacity, position, committed;
     bool failed, device_attention, attention_post;
@@ -278,7 +281,7 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
     if (status)
         return status;
 
-    if (lane->prompt_moe) {
+    if (lane->prompt_moe || lane->prompt_post) {
         // The attention output is dead. Reuse its slot for the normalized
         // expert input, retaining the residual in this row's private frame.
         memcpy(prepared, mlp, sizeof frame->hidden);
@@ -442,18 +445,24 @@ static ifn_status ifn_small_stage_forward(ifn_small_text_lane *lane, ifn_small_s
             if (status)
                 return status;
         }
-        if (lane->prompt_moe) {
-            status = lane->prompt_moe(ctx, index, weights[22], weights[23], prepared, count);
+        if (lane->prompt_moe || lane->prompt_post) {
+            status = lane->prompt_post
+                ? lane->prompt_post(ctx, index, weights[22], weights[23], prepared, count,
+                                    weights[21], lane->position)
+                : lane->prompt_moe(ctx, index, weights[22], weights[23], prepared, count);
             if (status)
                 return status;
             for (size_t row = 0; row < count; ++row) {
                 float out[IFN_SMALL_WIDTH];
-                status = ops->convolution(ctx, weights[21], prepared + row * IFN_SMALL_WIDTH,
-                                          index, lane->position + row, 1, out);
-                if (status)
-                    return status;
+                const float *result = prepared + row * IFN_SMALL_WIDTH;
+                if (!lane->prompt_post) {
+                    status = ops->convolution(ctx, weights[21], result, index, lane->position + row, 1, out);
+                    if (status)
+                        return status;
+                    result = out;
+                }
                 for (size_t i = 0; i < IFN_SMALL_WIDTH; ++i)
-                    frames[row].hidden[i] = out[i] + frames[row].hidden[i];
+                    frames[row].hidden[i] = result[i] + frames[row].hidden[i];
             }
         }
     }
@@ -597,12 +606,27 @@ ifn_small_text_prefill_grouped(ifn_small_text_lane *lane, const ifn_small_text_w
                                const ifn_small_projection_ops *ops, size_t count,
                                ifn_small_frame *scratch, size_t bytes, float *final,
                                ifn_small_prompt_moe_fn project) {
-    if (!lane || lane->prompt_moe || !ops || !ops->attention_rows || !project || count < 2)
+    if (!lane || lane->prompt_moe || lane->prompt_post || !ops || !ops->attention_rows || !project || count < 2)
         return IFN_INVALID_ARGUMENT;
     lane->prompt_moe = project;
     ifn_status status = ifn_small_text_prefill(lane, text, load_layer, load_expert, ops, count,
                                                scratch, bytes, final);
     lane->prompt_moe = NULL;
+    return status;
+}
+
+__attribute__((visibility("default"))) ifn_status
+ifn_small_text_prefill_grouped_post(ifn_small_text_lane *lane, const ifn_small_text_weights *text,
+                               ifn_small_load_layer_fn load_layer, ifn_small_load_expert_fn load_expert,
+                               const ifn_small_projection_ops *ops, size_t count,
+                               ifn_small_frame *scratch, size_t bytes, float *final,
+                               ifn_small_prompt_post_fn project) {
+    if (!lane || lane->prompt_moe || lane->prompt_post || !ops || !ops->attention_rows || !project || count < 2)
+        return IFN_INVALID_ARGUMENT;
+    lane->prompt_post = project;
+    ifn_status status = ifn_small_text_prefill(lane, text, load_layer, load_expert, ops, count,
+                                               scratch, bytes, final);
+    lane->prompt_post = NULL;
     return status;
 }
 

@@ -80,6 +80,26 @@ class RefillTest(unittest.TestCase):
             self.cache.prompt(self.loader, 0, None, None, None, 3)
         self.gpu.lib.ifn_small_cuda_prompt_project.assert_not_called()
 
+    def test_prompt_post_borrows_current_lane_and_aborts_on_error(self):
+        def select(work, layer, weights, bias, source, routes, count):
+            for route in routes:
+                route.ids[:] = range(TOP_K)
+
+        self.cache.prompt_overlap = True
+        lib = self.gpu.lib
+        lib.ifn_small_cuda_prompt_overlap.side_effect = select
+        finish = lib.ifn_small_cuda_prompt_project_post
+        for position in (0, 64):
+            lane = Mock()
+            self.cache.prompt(self.loader, 0, None, None, None, 2, (lane, 17, position))
+            self.assertEqual(finish.call_args.args[5:],
+                             (lane.lib.ifn_small_cuda_mlp_post, lane.sequence, position, 17))
+        finish.side_effect = RuntimeError("post failed")
+        with self.assertRaisesRegex(RuntimeError, "post failed"):
+            self.cache.prompt(self.loader, 0, None, None, None, 2, (lane, 17, 66))
+        lib.ifn_small_cuda_prompt_abort.assert_called_once_with(self.gpu.work)
+        lib.ifn_small_cuda_prompt_project.assert_not_called()
+
     def test_prompt_timing_separates_nested_copy_and_resident_replay(self):
         def select(work, layer, weights, bias, source, routes, count):
             for route in routes:

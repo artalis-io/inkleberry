@@ -60,6 +60,7 @@ DeviceRoute = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_size_t, C.c_void_p, C.c_void_
                          C.c_void_p, C.POINTER(C.c_int))
 PromptMoE = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_size_t, C.c_void_p, C.c_void_p, C.c_void_p,
                          C.c_size_t)
+PromptPost = C.CFUNCTYPE(C.c_int, *PromptMoE._argtypes_, C.c_void_p, C.c_size_t)
 DeviceHead = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p, C.c_size_t, C.c_void_p, C.c_void_p)
 DeviceHandoff = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p, C.c_void_p, C.c_size_t)
 
@@ -534,7 +535,7 @@ class DeviceExperts:
             raise RuntimeError("Incomplete Small group refill")
         return True
 
-    def prompt(self, loader, layer, weights, bias, rows, count):
+    def prompt(self, loader, layer, weights, bias, rows, count, post=None):
         gpu = self.projections
         start = time.monotonic_ns()
         routes = (Route * count)()
@@ -545,7 +546,7 @@ class DeviceExperts:
         try:
             gpu.check(select(gpu.work, layer, gpu.router_address(layer, weights), bias, rows, routes, count))
             selected = time.monotonic_ns()
-            staged = self.project_prompt(loader, layer, rows, routes)
+            staged = self.project_prompt(loader, layer, rows, routes, post)
             self.prompt_project_ns += time.monotonic_ns() - staged
             self.prompt_stage_ns += staged - selected
             self.prompt_route_ns += selected - start
@@ -555,7 +556,7 @@ class DeviceExperts:
                 gpu.check(gpu.lib.ifn_small_cuda_prompt_abort(gpu.work))
             raise
 
-    def project_prompt(self, loader, layer, rows, routes):
+    def project_prompt(self, loader, layer, rows, routes, post=None):
         gpu = self.projections
         count = len(routes)
         # Preserve token/slot order for LRU. The stage lock covers all
@@ -587,10 +588,17 @@ class DeviceExperts:
             order = None
         else:
             order = (C.c_int * len(picks))(*sorted(range(len(picks)), key=picks.__getitem__))
+        types = [C.c_void_p, C.c_int, C.POINTER(C.c_int), C.c_void_p, C.c_int]
+        extra = ()
         project = gpu.lib.ifn_small_cuda_prompt_project
-        project.argtypes = [C.c_void_p, C.c_int, C.POINTER(C.c_int), C.c_void_p, C.c_int]
+        if post is not None:
+            sequence, taps, position = post
+            project = gpu.lib.ifn_small_cuda_prompt_project_post
+            types.extend([C.c_void_p, C.c_void_p, C.c_int, C.c_void_p])
+            extra = (sequence.lib.ifn_small_cuda_mlp_post, sequence.sequence, position, taps)
+        project.argtypes = types
         staged = time.monotonic_ns()
-        gpu.check(project(gpu.work, layer, order, rows, count))
+        gpu.check(project(gpu.work, layer, order, rows, count, *extra))
         return staged
 
     def select(self, loader, layer, weights, bias, source, logits, ids, coefficients, output, grouped):
@@ -1293,7 +1301,8 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
                 call = library.ifn_small_text_prefill
                 extra = ()
                 if getattr(args, "prompt_moe", False) and len(token) > 1 and dense_rows:
-                    call = library.ifn_small_text_prefill_grouped
+                    call = (library.ifn_small_text_prefill_grouped_post if args.prompt_post
+                            else library.ifn_small_text_prefill_grouped)
                     extra = (loader.prompt_moe,)
                 if loader.step(call, lane, rows(token), loader.load_layer, loader.load_expert,
                                ops, len(token), scratch, C.sizeof(scratch), finals, *extra):
@@ -1479,7 +1488,10 @@ def run(args):
     if args.prefill_width > 1:
         library.ifn_small_text_prefill.argtypes = library.ifn_small_text_step.argtypes[:5] + [
             C.c_size_t, C.c_void_p, C.c_size_t, C.c_void_p]
-    if args.prompt_moe:
+    if args.prompt_post:
+        library.ifn_small_text_prefill_grouped_post.argtypes = [
+            *library.ifn_small_text_prefill.argtypes, PromptPost]
+    elif args.prompt_moe:
         library.ifn_small_text_prefill_grouped.argtypes = [
             *library.ifn_small_text_prefill.argtypes, PromptMoE]
     profile = args.profile.encode("ascii")
@@ -1562,7 +1574,13 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
     def prompt_moe(layer, weights, bias, rows, count):
         caches[owner(layer)].prompt(loader, layer, weights, bias, rows, count)
 
-    if args.prompt_moe:
+    def prompt_post(layer, weights, bias, rows, count, taps, position):
+        stage = owner(layer)
+        caches[stage].prompt(loader, layer, weights, bias, rows, count, (attention[stage], taps, position))
+
+    if args.prompt_post:
+        loader.prompt_moe = PromptPost(loader.checked(prompt_post))
+    elif args.prompt_moe:
         loader.prompt_moe = PromptMoE(loader.checked(prompt_moe))
     loader.projection_ops = (ProjectionOps(
         ProjectExpert(loader.checked(cuda[0].project)) if cuda else ProjectExpert(),
@@ -1712,6 +1730,8 @@ if __name__ == "__main__":
     parser.add_argument("--refill-group", action="store_true")
     parser.add_argument("--resident-router", action="store_true")
     parser.add_argument("--resident-group", action="store_true")
+    parser.add_argument("--prompt-post", action="store_true",
+                        help="Convolve grouped prompt expert rows on the producer stream")
     parser.add_argument("--resident-constants", action="store_true",
                         help="Keep immutable scales, bias and convolution taps in the retained dense bank")
     parser.add_argument("--attention-post", action="store_true",
@@ -1808,6 +1828,9 @@ if __name__ == "__main__":
         parser.error("Lookahead needs device routing, reused slots, pinned RAM, logit digests and no group refill")
     if args.prompt_reuse > 1 and not args.prompt_moe:
         parser.error("--prompt-reuse requires --prompt-moe")
+    if args.prompt_post and not (args.prompt_moe and args.cuda_attention and
+                                 (args.logit_digest or args.mtp_reference)):
+        parser.error("--prompt-post requires grouped prompts, CUDA attention and digests or an MTP control")
     if args.resident_constants and not (args.retain_dense and (args.logit_digest or args.mtp_reference)):
         parser.error("--resident-constants requires --retain-dense and digests or an MTP control")
     if args.attention_post and not (args.cuda_attention and (args.logit_digest or args.mtp_reference)):

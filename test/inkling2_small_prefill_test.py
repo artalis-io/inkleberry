@@ -7,11 +7,11 @@ from pathlib import Path
 
 from inkling2_small_text import (
     DeviceAttention, DeviceConv, DeviceRoute, DeviceRows, HIDDEN, LoadExpert,
-    LoadLayer, Observe, ProjectionOps, PromptMoE, TextWeights,
+    LoadLayer, Observe, ProjectionOps, PromptMoE, PromptPost, TextWeights,
 )
 
 
-def run(lib, widths, fail_at=None, grouped=False, post=False):
+def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_project=False):
     total = sum(widths) + 1
     lane = (lib.ifn_small_text_create_post(total, b"cpu-scalar-fp32-v1", 24) if post else
             lib.ifn_small_text_create(total, b"cpu-scalar-fp32-v1", 24, True))
@@ -75,6 +75,15 @@ def run(lib, widths, fail_at=None, grouped=False, post=False):
         batches.append((layer, count))
         return 0
 
+    positions = []
+
+    @PromptPost
+    def convolved(ctx, layer, router, bias, rows, count, filter_address, position):
+        positions.append((layer, position, count, filter_address))
+        if fail_project and layer == 25:
+            return 1
+        return project(ctx, layer, router, bias, rows, count)
+
     ops = ProjectionOps(attention=single, attention_rows=rows, convolution=convolution,
                         device_route=route)
     try:
@@ -82,6 +91,8 @@ def run(lib, widths, fail_at=None, grouped=False, post=False):
         args = (lane, weights, load, LoadExpert(lambda *_: 1), ops)
 
         def advance(n, size=C.sizeof(scratch)):
+            if mlp and n > 1:
+                return lib.ifn_small_text_prefill_grouped_post(*args, n, scratch, size, output, convolved)
             if grouped and n > 1:
                 return lib.ifn_small_text_prefill_grouped(*args, n, scratch, size, output, project)
             return lib.ifn_small_text_prefill(*args, n, scratch, size, output)
@@ -91,6 +102,10 @@ def run(lib, widths, fail_at=None, grouped=False, post=False):
         for width in widths:
             status = advance(width)
             if status:
+                if fail_project:
+                    assert positions[-1][:3] == (25, 0, width)
+                    assert advance(1) and visits[-1] == 25
+                    return
                 assert fail_at and tiles[-1][:2] == fail_at
                 assert advance(1) and tiles[-1][:2] == fail_at
                 return
@@ -99,7 +114,10 @@ def run(lib, widths, fail_at=None, grouped=False, post=False):
         assert lib.ifn_small_text_step(*args, Observe(), None, None, output, None) == 0
         assert advance(1)
         widths = widths + [1]
-        if grouped:
+        if mlp:
+            assert positions == [(l, sum(widths[:i]), w, C.addressof(query))
+                                 for i, w in enumerate(widths) if w > 1 for l in range(48)]
+        if grouped or mlp:
             assert batches == [(l, w) for w in widths if w > 1 for l in range(48)]
         assert visits == list(range(48)) * len(widths)
         expected = []
@@ -112,6 +130,8 @@ def run(lib, widths, fail_at=None, grouped=False, post=False):
         for branch in (0, 1):
             for layer in range(48):
                 expected = [] if post and branch == 0 else list(range(total))
+                if mlp and branch == 1:
+                    expected = [sum(widths[:i]) for i, w in enumerate(widths) if w == 1]
                 assert [p for l, p, b in conv if (l, b) == (layer, branch)] == expected
         assert any(taps)
         return bytes(taps)
@@ -136,10 +156,14 @@ if __name__ == "__main__":
         C.c_size_t, C.c_void_p, C.c_size_t, C.c_void_p,
     ]
     lib.ifn_small_text_prefill_grouped.argtypes = [*lib.ifn_small_text_prefill.argtypes, PromptMoE]
+    lib.ifn_small_text_prefill_grouped_post.argtypes = [*lib.ifn_small_text_prefill.argtypes, PromptPost]
     baseline = run(lib, [4] * 33 + [1])
     for widths in ([4, 128, 1], [32, 64, 37], [5, 6, 7, 115]):
         assert run(lib, widths) == baseline
     assert run(lib, [5, 128], grouped=True) == baseline
+    for post in (False, True):
+        assert run(lib, [2, 1, 128, 2], mlp=True, post=post) == baseline
+        run(lib, [13], mlp=True, post=post, fail_project=True)
     for grouped in (False, True):
         assert run(lib, [5, 128], grouped=grouped, post=True) == baseline
         run(lib, [13], (25, 8), grouped=grouped, post=True)

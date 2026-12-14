@@ -81,6 +81,8 @@ def cache_settings(args):
               "pin_after_mib", "slot_window", "protected_percent", "prefer_pinned_victim",
               "resident_group", "cuda_gpu", "second_gpu")
     settings = {name: getattr(args, name) for name in fields}
+    if getattr(args, "prompt_post", False):
+        settings["prompt_post"] = True
     if getattr(args, "resident_constants", False):
         settings["resident_constants"] = True
     if getattr(args, "attention_post", False):
@@ -222,6 +224,7 @@ def qualify(args, library, loader, profile, token_step, caches=()):
                           len(blocks), round(elapsed, 3), flush=True)
     (args.output / "verification.json").write_text(json.dumps(
         dict(target_width=width, prefill_width=chunk, target=PIN["revision"], mtp=MTP_SHA256,
+             prompt_post=getattr(args, "prompt_post", False),
              resident_constants=getattr(args, "resident_constants", False),
              attention_post=getattr(args, "attention_post", False),
              decode_overlap=getattr(args, "decode_overlap", False),

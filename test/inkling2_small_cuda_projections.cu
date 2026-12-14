@@ -2,6 +2,7 @@
  * Qualification transport for the Small expert projection. */
 #include "kernels.hpp"
 #include "inkling2_small_handoff.h"
+#include "inkling2_small_cuda_post.cuh"
 #include "kernels_common.cuh"
 
 #include <cmath>
@@ -760,9 +761,9 @@ ifn_small_cuda_decode_overlap(ifn_small_cuda_work *work, int layer, const uint8_
     return ifn_small_begin_split(work, route, 1);
 }
 
-extern "C" __attribute__((visibility("default"))) int
-ifn_small_cuda_prompt_project(ifn_small_cuda_work *work, int layer, const int *order,
-                              float *output, int count) {
+static int ifn_small_finish_prompt(ifn_small_cuda_work *work, int layer, const int *order,
+                                   float *output, int count, ifn_small_prompt_post *post,
+                                   void *sequence, int position, const uint8_t *taps) {
     if (!work || count < 1 || count != work->pending_rows || layer != work->pending_layer ||
         !output || (work->early ? order != nullptr : order == nullptr))
         return cudaErrorInvalidValue;
@@ -793,11 +794,31 @@ ifn_small_cuda_prompt_project(ifn_small_cuda_work *work, int layer, const int *o
         ifn_small_accumulate_selected<<<dim3(ifn_small_width / 128, count), 128, 0, stream>>>(
             p->input, p->output, p->routes);
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
-        return cudaMemcpyAsync(output, p->input, count * ifn_small_width * sizeof(float),
+        // The per-pick output is dead after accumulation. Reuse its first
+        // count rows for the ordered sequence convolution.
+        if (post)
+            IFN_SMALL_CUDA_TRY(post(sequence, work->gpu, layer, position, taps, count,
+                                    p->input, p->output, stream));
+        return cudaMemcpyAsync(output, post ? p->output : p->input, count * ifn_small_width * sizeof(float),
                                cudaMemcpyDeviceToHost, stream);
     }();
     const auto completion = ifn_small_cuda_prompt_abort(work);
     return status == cudaSuccess ? completion : status;
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_prompt_project(ifn_small_cuda_work *work, int layer, const int *order,
+                              float *output, int count) {
+    return ifn_small_finish_prompt(work, layer, order, output, count, nullptr, nullptr, 0, nullptr);
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_prompt_project_post(ifn_small_cuda_work *work, int layer, const int *order,
+                                   float *output, int count, ifn_small_prompt_post *post,
+                                   void *sequence, int position, const uint8_t *taps) {
+    if (!post)
+        return cudaErrorInvalidValue;
+    return ifn_small_finish_prompt(work, layer, order, output, count, post, sequence, position, taps);
 }
 
 extern "C" __attribute__((visibility("default"))) int

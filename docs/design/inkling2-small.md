@@ -4828,3 +4828,73 @@ independent MTP control matched all 372 committed tokens and full
 logit digests. The eight warm requests accepted 92 proposals with
 median greedy / MTP decode 20.96 / 16.71 tok/s. Evidence
 `constantsmtp.Igic6L`.
+
+### Keep prompt expert outputs on device through convolution (core-1, 2026-12-14)
+
+`--prompt-post` changes the Small qualification driver only. For each
+committed grouped prompt window, run the existing MLP convolution on the
+projection stream immediately after the ordered expert reduction. Reuse
+the dead per-pick output for the convolved rows, then copy the window
+back once for the host residual. The sequence owns history and the
+projection owner drains the stream before the stage can change hands.
+A failed window invalidates the lane. Scalar tails, decode and MTP
+verification retain their original execution paths.
+
+Repeat the resident-constants panel with `taskset -c 16-23` on all arms.
+Hold `--resident-constants` on and `--attention-post` off. Toggle only
+`--prompt-post`. Use the same 16 input IDs per request, 16 predictions,
+74/80 GiB expert budgets, 352 GiB RAM and 61,432 MiB pinned. All 1,872
+predictions across the six arms matched the independent controls,
+including full logit digests. Exclude the first request or pair per
+process. All 12 warm repetitions per arm had zero expert uploads.
+Rates are median [min, max] tok/s. Paired rates use aggregate tokens
+over wall time. Decode excludes the first prediction per request.
+
+| Metric | Before | Prompt post | After |
+|---|---:|---:|---:|
+| Solo prefill | 49.79 [45.94, 49.87] | 50.98 [50.71, 51.02] | 49.72 [49.53, 49.84] |
+| Solo decode | 30.16 [29.84, 30.22] | 30.24 [30.21, 30.25] | 30.17 [30.06, 30.22] |
+| Solo including prefill | 19.54 [18.80, 19.58] | 19.75 [19.72, 19.76] | 19.53 [19.48, 19.57] |
+| Pair prefill | 64.42 [59.23, 64.52] | 65.81 [63.72, 65.99] | 64.35 [61.25, 64.65] |
+| Pair decode | 47.87 [47.25, 48.11] | 47.87 [47.63, 48.10] | 47.96 [47.39, 48.32] |
+| Pair including prefill | 28.48 [27.23, 28.56] | 28.76 [28.33, 28.86] | 28.53 [27.85, 28.60] |
+| Solo median first token ms | 321.4 | 313.9 | 321.8 |
+| Pair median time to both first tokens ms | 496.7 | 486.2 | 497.3 |
+| Solo p95 interval ms | 33.6 | 33.5 | 33.6 |
+| Pair pooled p95 interval ms | 53.3 | 53.2 | 53.1 |
+
+Prefill ratios against the two controls with paired bootstrap 95%
+intervals were 1.0240 [1.0231, 1.0245] and 1.0253 [1.0240, 1.0266]
+solo, 1.0216 [1.0205, 1.0241] and 1.0228 [1.0203, 1.0255] paired.
+The whole request improved by roughly 1%. These short repeated
+prompts isolate execution overhead. Cold traffic and longer requests
+need separate measurement. Evidence `mlppost.37xLrr`.
+
+The first request with empty application caches uploaded 66.94 GiB
+of experts solo and 122.11 GiB per pair in every arm. First prefill
+rates in run order were 0.97 / 1.11 / 1.10 tok/s solo and
+1.27 / 1.27 / 1.27 paired. These single observations include on-demand
+loading and say nothing about OS page cache residency. No cold speedup
+claim. There is no prefix reuse in the warm measurement.
+
+Nsight trace `mlptrace.ar3Ee7` reproduced the expected reduction relative
+to the resident-constants trace. Each of the 15 grouped rows across
+48 layers saves two asynchronous copies and one stream synchronization.
+Both measured prefills had 2,978 copies and 1,249 waits, down from
+4,418 and 1,969. Kernel launches stayed at 7,807. Decode still had
+578 copies and 241 waits per step. All 21 profiler-driver requests
+matched tokens and logit digests. The last traced prefill spent 111.5 ms
+in expert projections and 45.8 ms in dense BF16 linear out of 175.5 ms
+of kernel time. Use unprofiled runs above for wall-clock comparisons.
+
+For the four-prompt rotation (79, 86, 97, 88 tokens), enable
+`--prompt-post` alongside `--resident-constants --attention-post` in
+the frequency-cache MTP check with 64-row windows. All 12 greedy
+requests matched the historical tokens and full logit digests. The
+separate MTP run reproduced all 372 committed tokens and logit digests.
+Across the last eight requests, greedy prefill was 29.11 [23.09, 32.15]
+tok/s with 49.62 [42.83, 70.07] GiB of expert uploads per full request.
+Greedy decode reached 21.01 [18.81, 22.71] tok/s and MTP reached
+17.05 [13.48, 18.11] with 92 accepted proposals. This checks history
+across prompt chunks, misses and speculative tails. It does not isolate
+a throughput change on the rotating workload. Evidence `mlpmtp.K0gSUF`.
