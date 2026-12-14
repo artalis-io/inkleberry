@@ -78,8 +78,9 @@ if [[ ${1:-} = extended ]]; then
     n=${LENGTH:?}
     [[ $n = 2048 || $n = 8192 || $n = 16384 || $n = 21800 || $n = 32768 ]]
     [[ ${#a[@]} -ge $n ]]
+    [[ ${REPEAT:-3} = 3 || ${REPEAT:-3} = 7 ]]
     run "long$n" --generate 1 --head-on-first --long-prefill --prefill-width "$n" \
-        --repeat 3 --prompt-ids "${a[@]:0:n}"
+        --repeat "${REPEAT:-3}" --prompt-ids "${a[@]:0:n}"
     exit 0
 fi
 if [[ ${1:-} = long ]]; then

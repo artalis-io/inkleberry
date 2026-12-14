@@ -227,22 +227,60 @@ __global__ void ifn_small_attention_state(float *query, float *relative, const f
         scores[i] = ifn_small_attention_score(query, relative, key, bias, count - i - 1);
     }
     __syncthreads();
-    if (channel == 0) {
-        float max_score = sink[head];
-        for (int i = 0; i < count; ++i)
-            max_score = fmaxf(max_score, scores[i]);
-        float sum = expf(sink[head] - max_score);
-        for (int i = 0; i < count; ++i) {
-            scores[i] = expf(scores[i] - max_score);
-            sum += scores[i];
+#ifdef IFN_SMALL_PROMPT_SOFTMAX
+    if constexpr (Prompt) {
+        // Max is order-independent for finite scores. Keep the denominator
+        // in causal FP32 order, including the sink as its first addend.
+        __shared__ float maxima[ifn_small_head / 32];
+        float peak = sink[head];
+        for (int i = channel; i < count; i += ifn_small_head)
+            peak = fmaxf(peak, scores[i]);
+        for (int delta = 16; delta; delta /= 2)
+            peak = fmaxf(peak, __shfl_down_sync(0xffffffff, peak, delta));
+        if (channel % 32 == 0)
+            maxima[channel / 32] = peak;
+        __syncthreads();
+        peak = fmaxf(fmaxf(maxima[0], maxima[1]), fmaxf(maxima[2], maxima[3]));
+        for (int i = channel; i < count; i += ifn_small_head)
+            scores[i] = expf(scores[i] - peak);
+        __syncthreads();
+        if (channel == 0) {
+            float sum = expf(sink[head] - peak);
+#pragma unroll 8
+            for (int i = 0; i < count; ++i)
+                sum += scores[i];
+            total = sum;
         }
-        total = sum;
+        __syncthreads();
+        // One division per position, shared by all 128 output channels.
+        for (int i = channel; i < count; i += ifn_small_head)
+            scores[i] /= total;
+        __syncthreads();
+    } else
+#endif
+    {
+        if (channel == 0) {
+            float max_score = sink[head];
+            for (int i = 0; i < count; ++i)
+                max_score = fmaxf(max_score, scores[i]);
+            float sum = expf(sink[head] - max_score);
+            for (int i = 0; i < count; ++i) {
+                scores[i] = expf(scores[i] - max_score);
+                sum += scores[i];
+            }
+            total = sum;
+        }
+        __syncthreads();
     }
-    __syncthreads();
     float result = 0.0f;
     for (int i = 0; i < count; ++i) {
         const float *value = values + ((first + i) % capacity) * ifn_small_kv + kv_start;
-        result += (scores[i] / total) * value[channel];
+#ifdef IFN_SMALL_PROMPT_SOFTMAX
+        const float weight = Prompt ? scores[i] : scores[i] / total;
+#else
+        const float weight = scores[i] / total;
+#endif
+        result += weight * value[channel];
     }
     const float x = gate[start + channel], e = expf(-fabsf(x));
     out[start + channel] = result * (x >= 0.0f ? 1.0f / (1.0f + e) : e / (1.0f + e));
