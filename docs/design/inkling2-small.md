@@ -3458,3 +3458,55 @@ logit digests. All 18 warm cohorts passed the residency check. Peak GPU
 memory sampled at one second was 89,294 and 90,858 MiB. Local evidence
 `retain.OGPenW` includes the replay and cross-check, launch script,
 hashes, timing analysis, GPU samples and raw reports.
+
+### Delayed pinning with concurrent segmented retention, 2026-12-14
+
+Run the four-request part of the preceding protocol at `0dd09a5` with
+`--protected-percent 75` in every process. Add `--pin-after-mib 143360`
+only in the middle process. Use the same four solo references. All 84
+lanes (5,376 outputs) matched their token sequences and logit digests.
+All 18 warm cohorts passed the RAM residency check. Peak GPU usage was
+89,292 and 90,862 MiB.
+
+An independent host provisioning job started at 06:28:28 CET, during
+the candidate process (GPU allocation observed 06:25:30–06:29:58).
+The final control ran under concurrent host activity. Its median wall
+rate dropped 21% from the first control. Keep the measurements as
+diagnostics and exclude this run from performance promotion. Resampling
+within processes cannot correct this external change.
+
+Warm rates are median [min, max] tok/s. Ratios compare the combination
+with the two immediate-pinning controls with paired 95% intervals.
+
+| Phase | Before | Combined | After | vs before | vs after |
+|---|---:|---:|---:|---:|---:|
+| Prefill | 28.15 [23.71, 28.23] | 27.57 [24.75, 28.80] | 21.99 [19.11, 24.08] | 0.980 [0.945, 1.019] | 1.254 [1.207, 1.307] |
+| Decode | 21.91 [21.82, 22.12] | 22.59 [22.03, 23.16] | 18.38 [16.61, 19.69] | 1.031 [1.016, 1.040] | 1.229 [1.163, 1.323] |
+| Wall | 10.70 [9.79, 10.71] | 10.74 [10.23, 10.97] | 8.48 [8.05, 9.37] | 1.004 [0.973, 1.027] | 1.266 [1.193, 1.327] |
+
+Cold cohorts took 112.81, 112.45 and 126.42 seconds at prefill/decode
+rates of 3.87/11.32, 3.85/11.71 and 3.45/10.09 tok/s. Warm median
+uploads stayed near 403.56 GiB per cohort, with 21,721 GPU misses.
+Pinned uploads rose from about 80 to 114.51 GiB, including 45.48 GiB
+during decode. Median TTFT by lane rose from 11.57–12.43 seconds in
+the first control to 11.83–12.69 seconds. Keep both switches independent.
+
+#### Singleton phase selection replay
+
+Replay the same six sequential trace rotations as the segmented cache
+experiment. Maintain global recency in addition to the two queues.
+During prefill select victims from probation. During decode select
+victims by global LRU. Compare continuing to promote hits during decode
+with limiting promotions to prefill. The host prototype used the
+one-slot search. A separate simulation matched 983,808 access decisions
+including byte counts and queue order across two sweeps at each of
+50%, 75% and 90% protection with continuous promotion.
+
+At 75% with continuous promotion, the median prefill/decode upload
+ratios to global LRU were 0.958/0.994 on the third repeated pass and
+0.940/0.968 on the first pass after switching. The worst repeated
+decode ratio was 1.011. With prefill-only promotion those medians
+were 0.927/1.001 and 0.927/1.000. These estimates give little evidence
+for a singleton decode benefit. Keep the existing singleton policy.
+No GPU phase switching was exercised. Local evidence `combo.GYBGSA`
+includes the reports, hashes, GPU timeline, paired analysis and replays.
