@@ -121,3 +121,44 @@ and independent predictions and full logit digests within its profile,
 the pinned tensor oracle, cancellation, rollback, memory guards and
 boundary tests before promoting. Between profiles require separate
 numerical review. Keep LRU and the existing 24/24 control.
+
+## Additional runs
+
+- `solo512` completed seven 512-in/512-out C continuations with identical
+  tokens and logit hashes. Cold TTFT 33.39 s, prefill 15.33 tok/s,
+  decode 14.20. Repeat TTFT 8.78 s, prefill 58.33 [58.18, 58.38],
+  decode 17.32 [17.28, 17.33], ITL 55.6 / 79.8 / 91.8 ms. Repeat
+  expert uploads 275.42 GiB per request. Active time 38.27 s.
+- `held1` rotates four 128-in/128-out inputs in a single process.
+  Hungarian cold starts at 24.72 s and 11.01 decode tok/s. After that,
+  math, extraction and legal continuations have TTFT 5.71 / 6.57 / 3.86 s
+  and decode 17.75 / 16.11 / 20.09. Each transition occurred once.
+- `agent1` is a synthetic tool-result continuation, 128/128. Cold TTFT
+  23.20 s and decode 9.95. Six repeats give TTFT 2.19 s, prefill
+  58.48 [58.30, 58.69] and decode 25.88 [25.84, 25.89]. ITL
+  37.4 / 49.3 / 65.0 ms. Uploads 47.04 GiB. Repeated predictions
+  and logit hashes agree. No held-out sample is an optimization input.
+- The [profile breakdown](inkling2-small-profiling.md) uses separate
+  passes. The [concurrency control](inkling2-small-batching.md) uses
+  the serial and overlapped pipeline driver on identical IDs.
+
+## Bounded extended probe
+
+Revision `e9d86066e6434fce02a1d051ee8dcbadfd7ff8f4`. Add
+`-DIFN_SMALL_EXTENDED_PROMPT` to **both** long host and CUDA builds above.
+Keep the same device budgets, LRU and FP32 instructions. The probe
+allocates 32 × 48 × C FP32 scores per device and uses separate rows for
+global heads. Local queries retain bounded shared scores. At 21,800
+input tokens, per-GPU score scratch is about 128 MiB plus other
+workspace, KV about 4 GiB per device. This is a measurement extension,
+not evidence of long-generation support. Rebuild in a fresh directory.
+An initial manual overlay (`check1`) missed `inkling2_small_ranges.py`
+and failed on import. The complete checkout includes that helper.
+
+```bash
+python3 -B tools/benchmark_small_campaign.py prepare "$MODEL" dev dev 32768
+export CUDA=$PWD/long-fp-linked.so
+LENGTH=2048 OUT=$PWD/check2 bash tools/benchmark_small_campaign.sh extended
+# Compare all tokens and logit hashes against long1/long2048 before continuing.
+LENGTH=21800 OUT=$PWD/ext1 bash tools/benchmark_small_campaign.sh extended
+```
