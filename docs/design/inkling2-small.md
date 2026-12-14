@@ -4624,3 +4624,94 @@ not establish PCIe saturation. During decode, 41,161 of 585,216
 picks missed, costing 762.77 GiB for 1,524 steps. Measure cold
 expert execution without mandatory cache admission and weight reuse
 on real long prompts before attributing the difference to GPU math.
+
+### Mini and Small on identical prompt IDs (core-1, 2026-12-14)
+
+Use the final Hungarian prompt in `test/fixtures/inkling2_small_turnover.json`
+without a chat wrapper. Both tokenizer files have SHA-256
+`7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6`.
+Disable speculation and prefix reuse, reset sequence state, select
+greedily and time through the first token separately from the remaining
+127 steps. Each model produces its own continuation.
+
+- Mini uses the v0.5.0 release build objects on GPU 0 with NVFP4,
+  BF16 KV and graphs. A scratch client submits the raw IDs, times
+  the first output callback and checks exact repeats.
+- Small uses the preceding overlap configuration at `f612b89`, LRU,
+  FP32 KV and two sequential 24-layer stages. The test driver includes
+  host routing callbacks and logit hashing. Repeat the final prompt
+  seven more times after the turnover run. All 2,688 predictions
+  matched the corresponding singleton tokens and logit digests.
+- Both rates use six repeated requests outside the profiler capture
+  range in Nsight Systems 2026.5.2. Trace the eighth Mini request and
+  the first two Small executions of the final prompt. Enable CUDA and
+  NVTX, node tracing for Mini graphs, no CPU sampling. Split the timeline
+  at the first prediction and count interval unions as above.
+
+| Warm 96 in / 128 out | Mini | Small |
+|---|---:|---:|
+| Prefill tok/s, median [min, max] | 2,798 [2,795, 2,800] | 32.51 [31.04, 32.56] |
+| Decode tok/s, median [min, max] | 236.51 [236.43, 236.59] | 16.61 [16.18, 16.62] |
+
+| Traced warm request (milliseconds) | Mini prefill | Small prefill | Mini decode | Small decode |
+|---|---:|---:|---:|---:|
+| Kernel only | 33.42 | 735 | 529.52 | 2,892 |
+| Copy only | 0.14 | 852 | 0.32 | 2,283 |
+| Both | 0 | 231 | 0 | 24 |
+| Neither | 1.22 | 1,239 | 11.94 | 2,719 |
+
+Small still uploaded 32.97 GiB for prefill and 66.69 GiB for decode
+on **every** replay. Its 127 traced decode steps used 125,366 explicit
+kernel launches and 40,255 stream synchronizations. Mini had 127
+graph launches and 508 stream synchronizations. This counts host
+submissions, not the number of kernels executed inside graphs.
+The gap outside kernel execution includes synchronization, host
+work and profiling costs. It cannot all be recovered by graphs.
+
+#### Remove expert misses from the comparison
+
+Use the first 16 IDs of the same prompt and generate 16 tokens.
+This smaller trace isolates repeated requests whose selected experts
+fit in the configured slots. Small repeated 21 times with identical
+tokens and logit digests. Both models kept their normal KV reset.
+All six measured Small requests had zero expert uploads. The first
+scratch attempt assumed 14 input prompts and stopped on index 1.
+The rerun repeats the last available prompt for either panel size.
+
+| Warm 16 in / 16 out | Mini | Small |
+|---|---:|---:|
+| Prefill tok/s, median [min, max] | 1,078 [1,077, 1,078] | 47.08 [44.49, 49.69] |
+| Decode tok/s, median [min, max] | 252.83 [252.48, 252.91] | 29.78 [27.52, 30.15] |
+
+In the last captured 15-step decode, Small spent 293 ms in GPU kernels
+and 14 ms in copies. For another 247 ms neither GPU ran a traced kernel
+or copy. Mini spent 58.45 ms in kernels out of 59.99 ms. Small executed
+929 explicit kernel launches, 914 asynchronous copies and 241 stream
+synchronizations per step. Mini issued one graph launch, three
+asynchronous copies and four stream synchronizations per step.
+
+The Small trace includes 289 host uploads and 192 downloads of exactly
+18,432 bytes per step (one FP32 hidden vector), plus 48 downloads of
+68-byte routes. Inspect `ifn_small_cuda_route_group`, the attention
+callback and state convolution in the test CUDA driver. Even a cache
+hit sends inputs to the device and brings results back. Route selection
+and the host cache policy are in the critical path at every layer.
+The 800,232-byte logit read per step is part of the accuracy harness.
+
+Mini visits 24 physical layers 48 times. Small visits 48 layers once.
+Both pick eight experts per visit. Small doubles both expert dimensions
+(4,608 × 2,304 vs 2,304 × 1,152), quadrupling those matrix elements.
+The execution paths also differ. Small's FP32 `ifn_small_exact_expert_linear`
+took 140 ms and its BF16 linear kernel 126 ms in the short decode.
+Mini's tensor-core MoE up and down kernels took 22 ms combined.
+For the 96-token replay, Small spent 577 ms in the expert projection
+kernel during prefill. Mini's two MoE kernels took 4.5 ms combined.
+Individual kernels have different responsibilities and arithmetic.
+These are elapsed contributions, not matched operator microbenchmarks.
+
+Prioritize device-resident activations and constants around the route
+decision, then a separately qualified grouped tensor-core prefill path.
+Keep the FP32 control for teacher-forced comparisons. Repeat both
+panels to distinguish changes in execution cost from cache effects.
+Raw Nsight evidence on core-1 under `ifn-small-cuda-expert.w5A5zpgX`:
+`vsmini.CMtuYi`, `miniprof.c6XVOf`, `fitsmall.3Izkrf`, `minifit.v6AccN`.
