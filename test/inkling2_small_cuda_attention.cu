@@ -183,7 +183,7 @@ __global__ void ifn_small_attention_state(float *query, float *relative, const f
 #else
 // As in Mini, distribute heads across blocks and channels across threads.
 // Keep the original accumulation order within each score, softmax and channel.
-template<bool Prompt = false>
+template<bool Prompt = false, bool Shared = Prompt>
 __global__ void ifn_small_attention_state(float *query, float *relative, const float *gate,
                                           const float *sink, const float *keys, const float *values,
                                           const __nv_bfloat16 *clip, const __nv_bfloat16 *bias,
@@ -206,9 +206,11 @@ __global__ void ifn_small_attention_state(float *query, float *relative, const f
     const int count = min(position + 1, span), first = position + 1 - count;
     query += start;
     relative += rel_start;
-    if constexpr (Prompt) {
+    if constexpr (Shared) {
         extern __shared__ float local_scores[];
         scores = local_scores;
+    } else if constexpr (Prompt) {
+        scores += (size_t(blockIdx.y) * ifn_small_heads + head) * capacity;
     } else {
         scores += size_t(head) * capacity;
     }
@@ -470,7 +472,14 @@ ifn_small_cuda_sequence_create_range(int gpu, int capacity, int first, int end, 
     }
     const size_t row = 2 * IFN_SMALL_WIDTH + 3 * ifn_small_q + ifn_small_heads * ifn_small_rel +
                        ifn_small_heads + ifn_small_kv + 32;
-    const size_t scratch = IFN_SMALL_ATTENTION_ROWS * row + size_t(ifn_small_heads) * capacity;
+    // Extended global layers need one score vector per simultaneous query.
+    // The stream reuses this workspace across tiles and layers.
+#ifdef IFN_SMALL_EXTENDED_PROMPT
+    constexpr size_t score_rows = IFN_SMALL_ATTENTION_ROWS;
+#else
+    constexpr size_t score_rows = 1;
+#endif
+    const size_t scratch = IFN_SMALL_ATTENTION_ROWS * row + score_rows * ifn_small_heads * capacity;
     const cudaError_t status = [&] {
         IFN_SMALL_CUDA_TRY(cudaStreamCreateWithFlags(&s->stream, cudaStreamNonBlocking));
         IFN_SMALL_CUDA_TRY(cudaMalloc(&s->kv, sizeof(float) * kv_elements));
@@ -634,8 +643,19 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
         constexpr dim3 grid(ifn_small_heads), block(ifn_small_head);
         // A block owns one causal query and head. Local layers only read
         // their window even when the probe retains a longer KV history.
+#ifdef IFN_SMALL_EXTENDED_PROMPT
+        if (!peer && count > 1 && dynamic) {
+            // Keep the same causal indexing and FP32 reduction, including
+            // below 8K so the entire fallback can be checked against shared memory.
+            ifn_small_attention_state<true, false><<<dim3(ifn_small_heads, count), block, 0, s->stream>>>(
+                query, relative, gate, sink, bank(0, 0), bank(1, 0), clip, bias,
+                s->kv_capacity[layer], position, dynamic, scores, combined);
+            IFN_SMALL_CUDA_TRY(cudaGetLastError());
+        } else
+#else
         static_assert(IFN_SMALL_MAX_DEVICE_CONTEXT * sizeof(float) + sizeof(float) <= 48 * 1024,
                       "attention scores exceed the default block shared memory budget");
+#endif
         if (!peer && count > 1) {
             const int end = position + count;
             const size_t bytes_per_block = sizeof(float) * (dynamic || end < ifn_small_window

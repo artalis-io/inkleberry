@@ -127,7 +127,7 @@ if __name__ == "__main__":
     inputs.add_argument("model", type=Path)
     inputs.add_argument("out", type=Path)
     inputs.add_argument("suite", choices=["dev", "held"])
-    inputs.add_argument("length", type=int, choices=[128, 512, 2048, 4096, 8192])
+    inputs.add_argument("length", type=int, choices=[128, 512, 2048, 4096, 8192, 16384, 21800, 32768])
     analyze = cmd.add_parser("summarize")
     analyze.add_argument("reports", nargs="+", type=Path)
     args = parser.parse_args()

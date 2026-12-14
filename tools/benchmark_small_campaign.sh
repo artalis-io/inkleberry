@@ -2,7 +2,7 @@
 # Linux operator probe. Run at the checkout root under an exclusive reservation.
 set -euo pipefail
 : "${MODEL:?}" "${VERIFIED:?}" "${HOST:?}" "${CUDA:?}" "${OUT:?}" "${GPU0:?}" "${GPU1:?}"
-case ${1:-fast} in fast|solo|long|agent|serial|rotation|profile|profile-long) ;; *) exit 2 ;; esac
+case ${1:-fast} in fast|solo|long|extended|agent|serial|rotation|profile|profile-long) ;; *) exit 2 ;; esac
 [[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held ]]
 [[ $GPU0 != "$GPU1" ]]
 [[ $(ulimit -l) = unlimited || $(ulimit -l) -ge 62914560 ]]
@@ -71,6 +71,15 @@ if [[ ${1:-} = profile-long ]]; then
         run "long$n" --generate 1 --head-on-first --long-prefill --prefill-width "$n" \
             --repeat 2 --prompt-ids "${a[@]:0:n}"
     done
+    exit 0
+fi
+if [[ ${1:-} = extended ]]; then
+    export OMP_NUM_THREADS=8
+    n=${LENGTH:?}
+    [[ $n = 2048 || $n = 8192 || $n = 16384 || $n = 21800 || $n = 32768 ]]
+    [[ ${#a[@]} -ge $n ]]
+    run "long$n" --generate 1 --head-on-first --long-prefill --prefill-width "$n" \
+        --repeat 3 --prompt-ids "${a[@]:0:n}"
     exit 0
 fi
 if [[ ${1:-} = long ]]; then

@@ -1914,7 +1914,7 @@ if __name__ == "__main__":
     parser.add_argument("--retain-dense", action="store_true",
                         help="Keep immutable attention matrices across generation requests")
     parser.add_argument("--long-prefill", action="store_true",
-                        help="Measure one prediction up to 8192 prompt tokens with IFN_SMALL_LONG_PROMPT")
+                        help="Measure one prediction up to 8192 tokens, or 32768 with the extended probe")
     parser.add_argument("--device-head", action="store_true")
     parser.add_argument("--head-on-first", action="store_true",
                         help="Place the solo generation output head on the first of two GPUs")
@@ -1931,7 +1931,7 @@ if __name__ == "__main__":
     parser.add_argument("--logit-digest", action="store_true",
                         help="Hash all post-softcap predictions for independent/pipeline comparison")
     parser.add_argument("--prefill-width", type=int, default=1,
-                        choices=(1, 2, 3, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192),
+                        choices=(1, 2, 3, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 21800, 32768),
                         help="CUDA prompt chunk size (above 128 build host and CUDA with -DIFN_SMALL_WIDE_PROMPT)")
     experiment = parser.add_mutually_exclusive_group()
     parser.add_argument("--pipeline-requests", type=int, choices=(2, 4), default=2)
@@ -2047,7 +2047,7 @@ if __name__ == "__main__":
         if (not args.cuda_attention or not args.device_head or not args.prompt_last or args.generate != 1
                 or args.pipeline or args.verify_mtp or not args.logit_digest):
             parser.error("--long-prefill needs solo CUDA prompt-last, device head, digests and --generate 1")
-        context_limit = 8193
+        context_limit = 32769
     if args.alternate_prompt_ids and not args.generate:
         parser.error("--alternate-prompt-ids requires generation")
     if args.mtp_reference and (not args.verify_mtp or args.compare_dense or args.compare_draft):
