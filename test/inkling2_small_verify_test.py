@@ -150,6 +150,10 @@ class VerifyTest(unittest.TestCase):
             for trial in data["runs"]:
                 self.assertEqual(trial["prefill_upload_bytes"], [1])
                 self.assertEqual(trial["decode_upload_bytes"], [2])
+            args.prompt_reuse = 4
+            with self.assertRaisesRegex(ValueError, "Mismatched"):
+                run()
+            args.prompt_reuse = 1
             report["cache"]["expert_ram_mib"] += 1
             with self.assertRaisesRegex(ValueError, "Mismatched"):
                 run()

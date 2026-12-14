@@ -3883,3 +3883,87 @@ hashes, timing analysis, GPU samples and per-process reports. The
 short panel leaves long prompts and cross-request expert fusion open.
 The next candidate is reusing a decoded weight across several selected
 rows inside a warp while preserving each row's FP32 accumulation order.
+
+### Sharing expert weights across prompt rows
+
+The Small probe accepts `--prompt-reuse 1|2|4` with `--prompt-moe`.
+The default remains one pick per warp. With four, pack adjacent
+selections of the same expert into groups of four, then pairs and
+singletons. Pack early and late ranges separately under `--prompt-overlap`.
+Each warp decodes a weight once for all its picks in both projections.
+Separate FP32 accumulators retain the original per-pick FMA and warp
+reduction order. Results scatter to their original slots before the
+weighted sum. The experiment adds bounded host scratch and keeps the
+same device buffers, admission policy and transfer schedule.
+
+On the six short traces above, excluding each final scalar token, a
+64-row sweep gives 70,656 picks. For each expert with n picks, count
+floor(n/4) + floor((n mod 4)/2) + n mod 2 groups. This predicts
+35,483 groups. A single partially populated group for three rows
+would give a different estimate. These counts describe the number of
+weight decodes per output channel, independent of actual DRAM traffic.
+
+Run the overlap experiment above with the same four prompts (79, 86,
+97 and 88 tokens), 31 predictions per request and width 64. Use reuse
+1 / 4 / 1 in separate processes for each concurrency. Each singleton
+process runs three rotations and discards the first for timing.
+Ratios use paired bootstrap resampling within prompts, 10,000 draws,
+seed 137 and 95% percentile intervals. Each prompt has only two warm
+observations. The four-request comparison resamples whole warm cohorts.
+
+| Warm singleton median [min, max] | Before | Four rows | After |
+|---|---:|---:|---:|
+| Prefill tok/s | 18.25 [16.46, 19.50] | 18.75 [16.95, 20.04] | 18.20 [16.55, 19.50] |
+| First token s | 4.85 [4.17, 5.54] | 4.72 [4.06, 5.40] | 4.85 [4.18, 5.53] |
+| Decode tok/s | 15.44 [13.25, 17.89] | 15.51 [13.12, 17.95] | 15.45 [13.09, 17.89] |
+| End-to-end output tok/s | 4.67 [4.04, 4.92] | 4.75 [4.13, 5.02] | 4.65 [4.05, 4.92] |
+
+The prefill ratios were 1.027 [1.025, 1.028] and 1.030 [1.026, 1.032].
+Across all three candidate rotations 72,234 singles, 46,245 pairs and
+58,467 quads covered 398,592 picks, reducing repeated weight decoding
+by 55.61%. Across 700 warm prompt tokens each arm still incurred
+26,730 misses in 268,800 picks and uploaded 502.84 GiB, including
+121.80 GiB pinned. Prefill took 38.83 / 37.80 / 38.83 seconds.
+Applying earlier isolated copy rates to this mix gives 19.15 seconds
+of estimated copy work. Actual exposed time depends on overlap.
+
+| Warm four-request median [min, max] | Before | Four rows | After |
+|---|---:|---:|---:|
+| Prefill tok/s | 25.02 [23.68, 25.08] | 25.64 [25.21, 25.75] | 25.00 [24.54, 25.20] |
+| First token s | 13.94 [13.91, 14.74] | 13.60 [13.55, 13.84] | 13.95 [13.84, 14.22] |
+| Decode tok/s | 21.11 [21.08, 21.17] | 21.15 [21.06, 21.17] | 21.08 [21.01, 21.19] |
+| End-to-end output tok/s | 6.31 [6.06, 6.31] | 6.42 [6.34, 6.44] | 6.30 [6.21, 6.34] |
+
+Across six warm cohorts per arm the aggregate prefill ratios were
+1.025 [1.020, 1.044] and 1.026 [1.021, 1.030]. Median prompt uploads
+remained 269.45 GiB per cohort. The complete candidate run covered
+930,048 picks with 168,546 singles, 107,905 pairs and 136,423 quads.
+The groups share weights within a prompt. Concurrent requests still
+use separate prompt sweeps on the two-stage pipeline.
+
+The CUDA route test with `--overlap --reuse 2` and `--overlap --reuse 4`
+compares 63 distinct input rows with scalar projection, including slot
+recycling, abort, incomplete refill and tails. Group counts were
+8/248/0 and 8/8/120 respectively. The Blackwell build reported 39–40
+registers per thread and no spills for these prompt specializations.
+
+Repeat the separate MTP integration check above with
+`--prompt-reuse 4` and the four-row reuse singleton candidate as
+the independent greedy reference. The eight warm requests accepted
+92 proposals and discarded 50 of 290 target rows. Median prefill was
+17.97 [16.57, 19.47] tok/s and decode 12.28 [11.74, 13.76] tok/s.
+This single process uploaded 162.12 GiB during warm decode.
+Keep greedy as the default.
+
+All 36 singleton, 84 pipelined and 12 MTP requests matched the
+reference tokens and post-softcap logit digests (4,092 predictions).
+Peak sampled memory reached 89,292 and 90,858 MiB. Local evidence
+`prompt-tiles.odBybh` holds the launch script, source hashes, build
+log, per-process reports, GPU samples and timing analysis.
+
+Keep reuse opt-in. The gain is small and the longest prompt was
+97 tokens. The next experiment should compare 64 and 128-row sweeps
+on longer real prompts, separating exposed refill time, host dispatch
+and GPU work. A larger expert sweep could amortize misses across more
+rows without changing attention tiles. Measure its effect on first
+token latency and verify exact predictions before extending the window.

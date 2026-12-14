@@ -82,6 +82,8 @@ def cache_settings(args):
               "resident_group", "cuda_gpu", "second_gpu")
     settings = {name: getattr(args, name) for name in fields}
     settings["prompt_moe"] = getattr(args, "prompt_moe", False)
+    if getattr(args, "prompt_reuse", 1) != 1:
+        settings["prompt_reuse"] = args.prompt_reuse
     if getattr(args, "prompt_overlap", False):
         settings["prompt_overlap"] = True
     return settings
@@ -206,5 +208,6 @@ def qualify(args, library, loader, profile, token_step, caches=()):
                           len(blocks), round(elapsed, 3), flush=True)
     (args.output / "verification.json").write_text(json.dumps(
         dict(target_width=width, prefill_width=chunk, target=PIN["revision"], mtp=MTP_SHA256,
+             prompt_reuse=getattr(args, "prompt_reuse", 1),
              independent_greedy=reference is not None, prompt_overlap=getattr(args, "prompt_overlap", False),
              refill_group=args.refill_group, runs=runs), indent=2) + "\n")

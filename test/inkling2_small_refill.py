@@ -80,6 +80,19 @@ class RefillTest(unittest.TestCase):
             self.cache.prompt(self.loader, 0, None, None, None, 3)
         self.gpu.lib.ifn_small_cuda_prompt_project.assert_not_called()
 
+    def test_prompt_tiles_require_routing_and_report_physical_groups(self):
+        def counts(work, out):
+            out[:] = [8, 8, 120]
+        self.gpu.lib.ifn_small_cuda_prompt_counts.side_effect = counts
+        with ExitStack() as stack:
+            for routed, width in [(False, 2), (True, 3)]:
+                with self.assertRaisesRegex(ValueError, "Prompt reuse"):
+                    DeviceExperts(self.gpu, 32, 0, stack, device_route=routed, prompt_reuse=width)
+            cache = DeviceExperts(self.gpu, 32, 0, stack, device_route=True, prompt_reuse=4)
+            self.gpu.lib.ifn_small_cuda_prompt_reuse.assert_called_once_with(self.gpu.work, 4)
+            self.assertEqual(cache.report()["prompt_tiles"], dict(single=8, pair=8, quad=120))
+            self.assertIsNone(self.cache.report()["prompt_tiles"])
+
     def test_prompt_overlap_dispatch_and_cleanup(self):
         def select(work, layer, weights, bias, source, routes, count):
             for route in routes:

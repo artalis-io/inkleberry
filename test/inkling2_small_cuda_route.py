@@ -9,7 +9,7 @@ from pathlib import Path
 from inkling2_small_text import CudaProjections, DeviceExperts, EXPERTS, HIDDEN, ResidentWeights, Route, TOP_K
 
 
-def split_window(device, address, cleanup):
+def split_window(device, address, cleanup, reuse):
     # Tied rows select slots 0..7. The first is the only nonzero expert.
     # Retire its descriptor and overwrite its weights immediately after
     # submission. Its original contribution must survive the late pass.
@@ -38,15 +38,23 @@ def split_window(device, address, cleanup):
         update(slot, active if slot == 0 else empty)
     vector = C.c_float * HIDDEN
     bias = (C.c_float * EXPERTS)()
-    reference = vector()
-    source = vector(1)
-    device.check(lib.ifn_small_cuda_route_group(
-        work, 0, address, bias, source, C.byref(Route()), None, reference))
-    assert reference[0] > 0
-    update(7, None)
-    count = 64
+    count = 63 if reuse > 1 else 64
     routes = (Route * count)()
-    inputs = (vector * count)(*([source] * count))
+    inputs = (vector * count)(*(vector(i + 1) for i in range(count)))
+    reference = (vector * count)()
+    for x, y in zip(inputs, reference):
+        device.check(lib.ifn_small_cuda_route_group(
+            work, 0, address, bias, x, C.byref(Route()), None, y))
+    assert len({y[0] for y in reference}) == count
+    update(7, None)
+
+    def counters():
+        counts = lib.ifn_small_cuda_prompt_counts
+        counts.argtypes = [C.c_void_p, C.POINTER(C.c_ulonglong)]
+        result = (C.c_ulonglong * 3)()
+        device.check(counts(work, result))
+        return list(result)
+
     output = (vector * count)()
     begin = lib.ifn_small_cuda_prompt_overlap
     begin.argtypes = [C.c_void_p, C.c_int, C.c_void_p, C.c_void_p, C.c_void_p, C.POINTER(Route), C.c_int]
@@ -60,6 +68,8 @@ def split_window(device, address, cleanup):
         device.check(abort(work))
         device.check(begin(work, 0, address, bias, inputs, routes, count))
         assert project(work, 0, None, output, count) == 1  # missing slot
+        if reuse > 1:
+            before = counters()
         device.check(begin(work, 0, address, bias, inputs, routes, count))
         update(0, None)
         overwrite = lib.ifn_small_cuda_cache_overwrite
@@ -71,16 +81,19 @@ def split_window(device, address, cleanup):
         update(0, empty)
         update(7, empty)
         device.check(project(work, 0, None, output, count))
-        assert all(bytes(row) == bytes(reference) for row in output)
+        assert bytes(output) == bytes(reference)
+        if reuse > 1:
+            delta = [y - x for x, y in zip(before, counters())]
+            assert delta == ([8, 8, 120] if reuse == 4 else [8, 248, 0]), delta
     finally:
         device.check(abort(work))
     print("Small split-window abort, incomplete refill and in-flight retirement passed")
 
 
-def run(library, gpu, overlap=False):
+def run(library, gpu, overlap=False, reuse=1):
     with ExitStack() as cleanup:
         device = CudaProjections(library, gpu, cleanup)
-        DeviceExperts(device, 0, 0, cleanup, device_route=True)
+        DeviceExperts(device, 0, 0, cleanup, device_route=True, prompt_reuse=reuse)
         matrix = C.create_string_buffer(2 * EXPERTS * HIDDEN)
         address = device.router_address(0, C.addressof(matrix))
         vector = C.c_float * HIDDEN
@@ -99,7 +112,7 @@ def run(library, gpu, overlap=False):
             if route.missing != (1 << TOP_K) - 1 or output[0] != 17:
                 raise AssertionError("Incomplete route used resident expert output")
         if overlap:
-            split_window(device, address, cleanup)
+            split_window(device, address, cleanup, reuse)
     print("Small CUDA ties, uncorrected coefficients and missing slots passed")
 
 
@@ -108,5 +121,8 @@ if __name__ == "__main__":
     parser.add_argument("library", type=Path)
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--overlap", action="store_true")
+    parser.add_argument("--reuse", type=int, choices=(1, 2, 4), default=1)
     args = parser.parse_args()
-    run(args.library, args.gpu, args.overlap)
+    if args.reuse > 1 and not args.overlap:
+        parser.error("--reuse requires --overlap")
+    run(args.library, args.gpu, args.overlap, args.reuse)

@@ -265,6 +265,7 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                       expert_lookahead=args.expert_lookahead,
                       reuse_slots=args.reuse_slots or (args.compare_reuse and name == "pipeline"),
                       prefill_width=width, prompt_moe=args.prompt_moe, prompt_overlap=args.prompt_overlap,
+                      prompt_reuse=args.prompt_reuse,
                       device_route=args.device_route, refill_group=args.refill_group,
                       runs=runs[name])
         (args.output / f"{name}.json").write_text(json.dumps(report, indent=2) + "\n")
