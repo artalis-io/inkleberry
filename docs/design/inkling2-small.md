@@ -4034,3 +4034,103 @@ The next cache experiment should replay the same routes with a
 bounded working area for infrequently used experts, measuring how
 much of the decode working set survives prefill. Keep transfer counts,
 first-token latency and subsequent decode speed as separate gates.
+
+### Window frequency and decode retention
+
+The long-prompt experiment exposed a problem with global recency.
+One wide sweep can make thousands of experts appear recently used.
+The standalone Small qualification driver now accepts
+`--frequency-cache` to count one reference per distinct expert in a
+grouped prompt window and four per scalar access. A stage owns its
+own scores and 32 LRU queues. Scores saturate at 31, survive slot
+eviction and halve after 65,536 references. Aging rebuilds ties from
+resident recency. Metadata stays bounded by the layer/expert table.
+The least frequent eligible resident goes first. Hold the full window
+selection during admission so a late resident cannot be evicted to
+make room for another pick. Duplicate picks count as hits and retain
+their individual projection and reduction slots. Existing GPU byte
+budgets, free-space checks and retirement rules still apply.
+
+Replay used two instrumented generations with 16-bit layer/expert
+pairs. The trace matched the previous 257/385-token panel's predictions
+and logit digests. A byte-only LRU reproduced GPU 0 traffic at widths
+64 and 128. It underestimated GPU 1 traffic, where the allocator handles
+two expert sizes and the actual free-space reserve. In one warm
+two-request rotation at width 64, replay estimated 353.74/13.28 GiB
+of prefill/decode uploads for LRU and 240.96/4.78 GiB for frequency.
+The scalar weight and aging interval were selected using these prompts.
+Use hardware measurements for the decision. Local evidence
+`routes.OyVOYr` includes the capture and simulations.
+
+#### Dual RTX measurements
+
+Use the longer-prompt recipe above, holding width at 64 and toggling
+only `--frequency-cache` off / on / off. The same six warm requests
+per process and stratified bootstrap apply. Each control still had
+57,207 prefill misses and 2,271 decode misses. The candidate had
+40,056 and 669 respectively.
+
+| Warm singleton | Before | Frequency | After |
+|---|---:|---:|---:|
+| Prefill tok/s, median [min, max] | 21.74 [19.39, 22.07] | 27.28 [22.42, 27.89] | 16.84 [16.33, 17.10] |
+| Decode tok/s, median [min, max] | 15.17 [13.51, 17.06] | 20.37 [16.65, 23.14] | 13.08 [11.37, 15.05] |
+| Wall output tok/s, median [min, max] | 1.00 [0.85, 1.28] | 1.21 [1.05, 1.62] | 0.82 [0.64, 0.99] |
+| Median first token s, 257 tokens | 11.89 | 9.40 | 15.43 |
+| Median first token s, 385 tokens | 17.63 | 14.14 | 22.61 |
+| Total prefill uploads GiB | 1,079.33 | 755.33 | 1,079.33 |
+| Total decode uploads GiB | 40.94 | 12.33 | 40.94 |
+| Total grouped copy calls s | 44.67 | 31.58 | 65.85 |
+
+Paired prefill ratios were 1.255 [1.198, 1.289] and 1.620
+[1.489, 1.674]. Decode ratios were 1.343 [1.301, 1.356] and 1.557
+[1.502, 1.574]. The identical control bytes took substantially longer
+to copy on the second control. CPU workloads were active on the shared
+host. Use the faster control for a conservative comparison. The first
+two requests took 98.67/37.01, 96.62/39.93 and 103.92/51.77 seconds
+through the first prediction. On the second cold prompt the candidate
+decoded at 7.37 tok/s versus 8.96 and 7.72. No cold-start win follows.
+
+Use the separate four-request panel from the sharing experiment
+(79/86/97/88 tokens, 31 outputs each), with `--prompt-reuse 4`,
+`--pipeline overlap --pipeline-requests 4 --repeat 7`. This panel
+was excluded from policy selection. All 18 warm cohorts passed
+`--require-warm-ram`. Throughput is aggregate across four requests.
+
+| Warm median [min, max] | Before | Frequency | After |
+|---|---:|---:|---:|
+| Prefill tok/s | 23.30 [21.92, 23.59] | 37.47 [36.22, 37.91] | 25.77 [25.55, 25.93] |
+| First token s | 14.97 [14.79, 15.92] | 9.30 [9.20, 9.62] | 13.53 [13.45, 13.66] |
+| Decode tok/s | 19.61 [19.22, 19.74] | 30.77 [28.41, 32.21] | 21.11 [21.02, 21.17] |
+| Wall output tok/s | 5.87 [5.61, 5.93] | 9.38 [8.93, 9.54] | 6.44 [6.40, 6.47] |
+| Prefill uploads GiB | 269.45 | 166.69 [164.16, 169.23] | 269.45 |
+| Decode uploads GiB | 97.72 | 38.64 [33.83, 48.24] | 97.72 |
+
+Paired prefill ratios were 1.608 [1.597, 1.628] and 1.454
+[1.418, 1.472]. Decode ratios were 1.569 [1.508, 1.622] and
+1.458 [1.393, 1.508]. All 24 singleton and 84 pipelined requests
+matched tokens and logit digests, including warm-up. Peak sampled
+VRAM was 85,620 and 90,858 MiB. Evidence `freq.BN90kh` includes the
+exact timed source, commands, hashes, per-process reports and analysis.
+After timing, slot bookkeeping moved ahead of device descriptor
+publication so a failed update can still be cleaned up.
+
+#### Greedy and MTP verification after the cleanup fix
+
+Run the four short prompts sequentially for 12 requests using
+`--frequency-cache --prompt-reuse 4 --logit-digest`. Check against the
+previous LRU greedy rotation, then replace `--logit-digest` with
+`--verify-mtp "$WORK/draft.so" --mtp-reference "$GREEDY/generation.json" --target-width 2 --draft-prefix`
+in a fresh process. Cache settings must match the new greedy rotation.
+All 24 requests matched tokens and logit digests. The eight warm MTP
+requests accepted 92 proposals, discarding 50 of 290 target rows.
+Warm greedy and MTP median prefill rates were 23.06 and 23.05 tok/s.
+Decode rates were 18.67 and 15.27 tok/s, with 73.98 and 102.86 GiB
+of decode uploads. This was an integration check with one process
+per mode. Keep greedy as the default. Evidence `freqmtp.uYNKWF`
+records the cache mode in the command and greedy report. A subsequent
+reporting change adds the flag directly to verification JSON.
+
+Keep the frequency policy opt-in. The gains were measured on repeated
+rotations. Test prompt turnover and long continuations with independent
+requests before choosing defaults. All changes remain in the Small
+qualification driver. No shipped Mini code or CUDA kernel changed.

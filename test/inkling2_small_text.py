@@ -241,10 +241,45 @@ class SegmentedLRU:
             del self.probation[key]
 
 
+class WindowFrequency:
+    """Stage-local eviction order. Scores survive eviction, slots do not."""
+
+    def __init__(self):
+        self.scores = {}
+        self.queues = [OrderedDict() for _ in range(32)]
+        self.touches = 0
+
+    def touch(self, key, entries, prompt):
+        if self.touches >= 65536:
+            # Age the bounded layer/expert table and restore LRU ties.
+            self.scores = {k: v // 2 for k, v in self.scores.items() if v > 1}
+            for queue in self.queues:
+                queue.clear()
+            for resident in entries:
+                self.queues[self.scores.get(resident, 0)][resident] = None
+            self.touches = 0
+        score = self.scores.get(key, 0)
+        self.queues[score].pop(key, None)
+        score = min(31, score + (1 if prompt else 4))
+        self.scores[key] = score
+        self.queues[score][key] = None
+        self.touches += 1
+
+    def forget(self, key):
+        del self.queues[self.scores.get(key, 0)][key]
+
+    def victim(self, held):
+        for queue in self.queues:
+            for key in queue:
+                if key not in held:
+                    return key
+        raise RuntimeError("Small prompt working set exceeds device budget")
+
+
 class DeviceExperts:
     def __init__(self, projections, budget, reserve, cleanup, device_route=False,
                  refill_group=False, reuse_slots=False, slot_window=1, prefer_pinned=False, protected_percent=0,
-                 prompt_overlap=False, prompt_reuse=1):
+                 prompt_overlap=False, prompt_reuse=1, frequency_cache=False):
         self.projections = projections
         self.budget = budget
         self.reserve = reserve
@@ -254,6 +289,9 @@ class DeviceExperts:
         self.slot_window = slot_window
         if not 0 <= protected_percent < 100 or protected_percent and (prefer_pinned or refill_group):
             raise ValueError("Invalid segmented cache configuration")
+        if frequency_cache and (protected_percent or prefer_pinned or refill_group or slot_window != 1):
+            raise ValueError("Frequency cache requires exclusive victim selection")
+        self.frequency = WindowFrequency() if frequency_cache else None
         self.segments = SegmentedLRU(budget * protected_percent // 100) if protected_percent else None
         self.victims = PinnedVictims() if prefer_pinned else None
         self.reused = self.pinned_uploads = self.lookahead_bytes = 0
@@ -307,12 +345,12 @@ class DeviceExperts:
     def needs_eviction(self, size, free):
         return self.resident + size > self.budget or free < self.reserve + (2 << 20) + size
 
-    def evict(self, reuse_bytes=0, pinned=None):
+    def evict(self, reuse_bytes=0, pinned=None, held=()):
         order = self.entries
         if self.segments:
             # Under reserve pressure even the protected list may have to shrink.
             order = self.segments.probation or self.segments.protected
-        key = next(iter(order))
+        key = self.frequency.victim(held) if self.frequency else next(iter(order))
         if self.victims and reuse_bytes:
             key = self.victims.choose(key, reuse_bytes, pinned)
         if reuse_bytes and self.slot_window > 1 and self.entries[key][1] != reuse_bytes:
@@ -330,6 +368,8 @@ class DeviceExperts:
         if size != reuse_bytes:
             self.projections.check(self.projections.lib.ifn_small_cuda_cache_free(self.projections.gpu, pointer))
         del self.entries[key]
+        if self.frequency:
+            self.frequency.forget(key)
         if self.segments:
             self.segments.forget(key)
         if self.victims:
@@ -352,11 +392,13 @@ class DeviceExperts:
         if ram is not None and key in ram.entries:
             ram.entries.move_to_end(key)
 
-    def access(self, loader, layer, expert, *, prompt=False):
+    def access(self, loader, layer, expert, *, prompt=False, held=()):
         key = (layer, expert)
         if key in self.entries:
             self.hits += 1
             self.touch(loader.expert_ram, key)
+            if self.frequency:
+                self.frequency.touch(key, self.entries, prompt)
         else:
             self.misses += 1
             pending = self.lookahead and self.lookahead.pending
@@ -377,7 +419,8 @@ class DeviceExperts:
             while not pending and self.entries and self.needs_eviction(size, info.value):
                 # Only reuse a retired slot within the byte budget and free-space reserve.
                 reuse = self.reuse_slots and self.resident <= self.budget and info.value >= minimum
-                recycled = self.evict(size if reuse else 0, loader.expert_ram.pinned if self.victims else None)
+                recycled = self.evict(size if reuse else 0,
+                                      loader.expert_ram.pinned if self.victims else None, held)
                 if recycled is not None:
                     break
                 self.projections.check(self.projections.lib.ifn_small_cuda_cache_info(
@@ -417,6 +460,10 @@ class DeviceExperts:
                 self.victims.touch(key, size, loader.expert_ram.pinned)
             self.resident += size
             self.peak = max(self.peak, self.resident)
+            # Register ownership before publication so a failed route
+            # update still leaves a discoverable slot for cleanup.
+            if self.frequency:
+                self.frequency.touch(key, self.entries, prompt)
             if self.device_route:
                 self.update_route(key, C.byref(self.descriptor(key)))
         return None
@@ -494,16 +541,21 @@ class DeviceExperts:
     def project_prompt(self, loader, layer, rows, routes):
         gpu = self.projections
         count = len(routes)
-        # Replay touches in token/slot order so the next request inherits
-        # the same LRU. The stage lock covers all touches and projection.
+        # Preserve token/slot order for LRU. The stage lock covers all
+        # touches and projection.
         picks = []
         for route in routes:
             if list(route.ids) != sorted(set(route.ids)) or not 0 <= route.ids[0] <= route.ids[-1] < EXPERTS:
                 raise RuntimeError("Invalid Small prompt route")
-            for expert in route.ids:
-                if self.access(loader, layer, expert, prompt=True) is not None:
-                    raise RuntimeError("Small prompt expert exceeds device budget")
-                picks.append(expert)
+            picks.extend(route.ids)
+        # One frequency credit per expert per window. Protect the entire
+        # selection, including residents whose first use is late in the window.
+        held = {(layer, expert) for expert in picks} if self.frequency else ()
+        selected = dict.fromkeys(picks) if self.frequency else picks
+        for expert in selected:
+            if self.access(loader, layer, expert, prompt=True, held=held) is not None:
+                raise RuntimeError("Small prompt expert exceeds device budget")
+        self.hits += len(picks) - len(selected)
         if any((layer, expert) not in self.entries for expert in picks):
             raise RuntimeError("Small prompt working set evicted during staging")
         missing = sum(route.missing.bit_count() for route in routes) if self.prompt_overlap else 0
@@ -569,6 +621,8 @@ class DeviceExperts:
         self.hits += len(keys)
         for key in keys:
             self.touch(loader.expert_ram, key)
+            if self.frequency:
+                self.frequency.touch(key, self.entries, False)
 
     def report(self):
         gpu = self.projections
@@ -1312,7 +1366,7 @@ def run(args):
         caches = [DeviceExperts(p, budget << 20, reserve, cleanup, args.device_route,
                                 args.refill_group, args.reuse_slots or args.compare_reuse, args.slot_window,
                                 args.prefer_pinned_victim, args.protected_percent, args.prompt_overlap,
-                                args.prompt_reuse)
+                                args.prompt_reuse, args.frequency_cache)
                   for p, budget in zip(projections, budgets) if args.expert_vram_mib is not None]
         if args.pipeline:
             from inkling2_small_pipeline import benchmark
@@ -1502,6 +1556,8 @@ if __name__ == "__main__":
                         help="Maximum equal-expert rows sharing each weight decode")
     parser.add_argument("--prompt-overlap", action="store_true",
                         help="Project resident prompt picks during missing expert uploads")
+    parser.add_argument("--frequency-cache", action="store_true",
+                        help="Age per-window expert frequencies and favor scalar decode accesses")
     parser.add_argument("--protected-percent", type=int, default=0,
                         help="Protect reused experts up to this percentage of each GPU expert budget")
     parser.add_argument("--reuse-slots", action="store_true",
@@ -1573,6 +1629,10 @@ if __name__ == "__main__":
         parser.error("Delayed pinning requires pinned sources and must fit the RAM budget")
     if args.reuse_slots and args.expert_vram_mib is None:
         parser.error("--reuse-slots requires an expert VRAM budget")
+    if args.frequency_cache and (not args.prompt_moe or not args.reuse_slots
+                                 or not (args.logit_digest or args.mtp_reference)
+                                 or args.protected_percent or args.prefer_pinned_victim or args.slot_window != 1):
+        parser.error("--frequency-cache needs --prompt-moe, --reuse-slots and digests or MTP reference without other victim policies")
     if args.protected_percent and not (0 < args.protected_percent < 100 and args.reuse_slots
                                        and args.logit_digest and not args.prefer_pinned_victim
                                        and not args.expert_lookahead and not args.refill_group):

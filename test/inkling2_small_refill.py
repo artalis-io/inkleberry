@@ -98,6 +98,60 @@ class RefillTest(unittest.TestCase):
         self.assertEqual((cold["prompt_stage_ns"], cold["prompt_copy_ns"]), (17, 8))
         self.assertEqual((hot["prompt_stage_ns"], hot["prompt_copy_ns"]), (1, 0))
 
+    def test_window_frequency_protects_late_residents_and_counts_once(self):
+        def select(work, layer, weights, bias, source, routes, count):
+            for route in routes:
+                route.ids[:] = range(TOP_K)
+
+        self.gpu.lib.ifn_small_cuda_prompt_routes.side_effect = select
+        with ExitStack() as stack:
+            cache = DeviceExperts(self.gpu, 32, 0, stack, device_route=True, frequency_cache=True)
+            for expert in range(1, 9):
+                cache.access(self.loader, 0, expert, prompt=True)
+            cache.prompt(self.loader, 0, None, None, None, 3)
+            self.assertEqual((cache.hits, cache.misses), (23, 9))
+            self.assertEqual(set(cache.entries), {(0, i) for i in range(8)})
+            self.assertEqual(cache.frequency.scores[0, 7], 2)
+            self.assertEqual(cache.frequency.scores[0, 0], 1)
+            cache.record_group(self.loader, [(0, i) for i in range(8)])
+            self.assertEqual(cache.frequency.scores[0, 7], 6)
+            cache.budget = 28
+            cache.evict()
+            with self.assertRaisesRegex(RuntimeError, "exceeds device budget"):
+                cache.prompt(self.loader, 0, None, None, None, 3)
+        self.assertFalse(self.resident)
+
+    def test_frequency_failed_publication_retires_slot(self):
+        def fail_publish(work, layer, expert, descriptor):
+            if descriptor:
+                raise RuntimeError("route update failed")
+
+        self.gpu.lib.ifn_small_cuda_route_update.side_effect = fail_publish
+        with self.assertRaisesRegex(RuntimeError, "route update failed"), ExitStack() as stack:
+            cache = DeviceExperts(self.gpu, 8, 0, stack, device_route=True, frequency_cache=True)
+            cache.access(self.loader, 0, 0)
+        self.gpu.lib.ifn_small_cuda_cache_free.assert_called_once_with(0, 100)
+        self.assertFalse(any(cache.frequency.queues))
+        self.assertFalse(cache.entries)
+
+    def test_frequency_aging_and_slot_cleanup(self):
+        with ExitStack() as stack:
+            for conflict in (dict(slot_window=2), dict(protected_percent=50), dict(prefer_pinned=True)):
+                with self.assertRaises(ValueError):
+                    DeviceExperts(self.gpu, 8, 0, stack, frequency_cache=True, **conflict)
+            cache = DeviceExperts(self.gpu, 8, 0, stack, frequency_cache=True)
+            for _ in range(10):
+                cache.access(self.loader, 0, 0)
+            cache.access(self.loader, 0, 1)
+            self.assertEqual(cache.frequency.scores[0, 0], 31)
+            cache.frequency.touches = 65536
+            cache.access(self.loader, 0, 2)
+            self.assertEqual(cache.frequency.scores[0, 0], 15)
+            self.assertEqual(set(cache.entries), {(0, 0), (0, 2)})
+            cache.access(self.loader, 0, 1)
+            self.assertEqual(cache.frequency.scores[0, 1], 6)
+        self.assertFalse(any(cache.frequency.queues))
+
     def test_prompt_tiles_require_routing_and_report_physical_groups(self):
         def counts(work, out):
             out[:] = [8, 8, 120]

@@ -150,6 +150,14 @@ class VerifyTest(unittest.TestCase):
             for trial in data["runs"]:
                 self.assertEqual(trial["prefill_upload_bytes"], [1])
                 self.assertEqual(trial["decode_upload_bytes"], [2])
+            args.frequency_cache = True
+            with self.assertRaisesRegex(ValueError, "Mismatched"):
+                run()
+            report["cache"] = cache_settings(args)
+            run()
+            self.assertTrue(json.loads((path / "verification.json").read_text())["frequency_cache"])
+            args.frequency_cache = False
+            report["cache"] = cache_settings(args)
             args.prompt_reuse = 4
             with self.assertRaisesRegex(ValueError, "Mismatched"):
                 run()
