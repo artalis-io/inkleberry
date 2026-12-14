@@ -2,7 +2,7 @@
 # Linux operator probe. Run at the checkout root under an exclusive reservation.
 set -euo pipefail
 : "${MODEL:?}" "${VERIFIED:?}" "${HOST:?}" "${CUDA:?}" "${OUT:?}" "${GPU0:?}" "${GPU1:?}"
-case ${1:-fast} in fast|solo|long|agent|profile|profile-long) ;; *) exit 2 ;; esac
+case ${1:-fast} in fast|solo|long|agent|serial|rotation|profile|profile-long) ;; *) exit 2 ;; esac
 [[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held ]]
 [[ $GPU0 != "$GPU1" ]]
 [[ $(ulimit -l) = unlimited || $(ulimit -l) -ge 62914560 ]]
@@ -95,6 +95,15 @@ panel=(--generate "$g" --prefill-width "$n" --prompt-ids "${a[@]:0:n}")
 if [[ $profile = 1 ]]; then
     run solo "${panel[@]}" --repeat 2
     run pair "${panel[@]}" --alternate-prompt-ids "${b[@]:0:n}" --pipeline overlap --repeat 2
+    exit 0
+fi
+if [[ ${1:-} = serial ]]; then
+    run serial "${panel[@]}" --alternate-prompt-ids "${b[@]:0:n}" --pipeline serial --repeat 7
+    exit 0
+fi
+if [[ ${1:-} = rotation ]]; then
+    run rotation "${panel[@]}" --alternate-prompt-ids "${b[@]:0:n}" \
+        --extra-prompt-ids "${c[@]:0:n}" --extra-prompt-ids "${d[@]:0:n}" --repeat 4
     exit 0
 fi
 run solo "${panel[@]}" --repeat 7
