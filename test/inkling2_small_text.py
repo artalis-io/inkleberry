@@ -7,7 +7,7 @@ The 48-layer loop and cached positions execute in native code.
 
 import argparse
 from collections import OrderedDict, defaultdict
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 import ctypes as C
 import hashlib
 from itertools import islice
@@ -558,9 +558,13 @@ class DeviceExperts:
         # selection, including residents whose first use is late in the window.
         held = {(layer, expert) for expert in picks} if self.frequency else ()
         selected = dict.fromkeys(picks) if self.frequency else picks
-        for expert in selected:
-            if self.access(loader, layer, expert, prompt=True, held=held) is not None:
-                raise RuntimeError("Small prompt expert exceeds device budget")
+        ram = loader.expert_ram
+        reads = (ram.window(loader, layer, selected) if getattr(ram, "reader", None)
+                 else nullcontext())
+        with reads:
+            for expert in selected:
+                if self.access(loader, layer, expert, prompt=True, held=held) is not None:
+                    raise RuntimeError("Small prompt expert exceeds device budget")
         self.hits += len(picks) - len(selected)
         if any((layer, expert) not in self.entries for expert in picks):
             raise RuntimeError("Small prompt working set evicted during staging")
@@ -840,6 +844,8 @@ class ExpertRAM:
         self.files = ExitStack()
         self.handles = {}
         self.initial_io = self.storage_bytes()
+        self.reader = self.pending = self.upcoming = None
+        self.prefetched = 0
         if pinned_budget:
             self.files.callback(self.release_sources)
 
@@ -886,38 +892,102 @@ class ExpertRAM:
             self.read_ns += time.monotonic_ns() - started
         return data
 
-    def banks(self, key, banks):
-        size = sum(n for _, _, extents in banks for _, _, n in extents)
+    def enable_reads(self, capacity):
+        # A first encounter is predictable only when the RAM bank cannot evict.
+        if self.budget >= capacity:
+            from concurrent.futures import ThreadPoolExecutor
+            self.reader = self.files.enter_context(ThreadPoolExecutor(max_workers=1))
 
-        def load():
-            # Only weights and scales are transferred. Tiny amax scalars stay pageable.
-            payload = sum(n for _, _, extents in banks for _, _, n in extents[:2])
-            # Early sources often stay on device. Optionally save the limited
-            # locked pages for later arrivals without repacking existing data.
-            if self.resident < self.pin_after or size > self.budget or payload > self.pinned_budget - self.locked:
-                return [[self.read(*extent) for extent in extents] for _, _, extents in banks]
+    @contextmanager
+    def window(self, loader, layer, picks):
+        if self.upcoming is not None:
+            raise RuntimeError("Nested Small read window")
+        self.upcoming = ((loader, (layer, expert)) for expert in dict.fromkeys(picks)
+                         if (layer, expert) not in self.entries)
+        try:
+            self.schedule()
+            yield
+            if self.pending:
+                raise RuntimeError("Incomplete Small read window")
+        finally:
+            self.upcoming = None
+            if self.pending:
+                key, _, future = self.pending
+                self.pending = None
+                # A failed GPU upload must join the next read before unpinning.
+                try:
+                    future.result()
+                finally:
+                    if not future.done():  # interrupted while joining
+                        self.reader.shutdown(wait=True)
+                    self.release_source(key)
+
+    def schedule(self):
+        item = next(self.upcoming, None)
+        if item is None:
+            return
+        loader, key = item
+        banks = loader.expert_extents(*key)
+        size = sum(n for _, _, extents in banks for _, _, n in extents)
+        if self.resident + size > self.budget:
+            raise RuntimeError("Small read exceeds host budget")
+        try:
+            targets = self.targets(key, banks, size)
+            self.pending = key, size, self.reader.submit(self.read_banks, targets)
+        except BaseException:
+            # Submission may have queued the read before raising.
+            self.reader.shutdown(wait=True)
+            self.release_source(key)
+            raise
+
+    def targets(self, key, banks, size):
+        # Only the stage owner allocates pinned memory. The reader fills the
+        # final cache buffers directly, including the pageable amax scalars.
+        payload = sum(n for _, _, extents in banks for _, _, n in extents[:2])
+        view = None
+        if (self.resident >= self.pin_after and size <= self.budget
+                and payload <= self.pinned_budget - self.locked):
             address = self.allocator.allocate_source(payload)
             self.pinned[key] = (address, payload)
             self.locked += payload
             self.peak_locked = max(self.peak_locked, self.locked)
             self.allocations += 1
-            try:
-                view = memoryview((C.c_ubyte * payload).from_address(address)).cast("B")
-                result = []
-                for _, _, extents in banks:
-                    row = []
-                    for i, extent in enumerate(extents):
-                        n = extent[2]
-                        row.append(self.read(*extent, view[:n] if i < 2 else None))
-                        if i < 2:
-                            view = view[n:]
-                    result.append(row)
+            view = memoryview((C.c_ubyte * payload).from_address(address)).cast("B")
+        result = []
+        for _, _, extents in banks:
+            row = []
+            for i, extent in enumerate(extents):
+                target = None
+                if view is not None and i < 2:
+                    target, view = view[:extent[2]], view[extent[2]:]
+                row.append((*extent, target))
+            result.append(row)
+        return result
+
+    def read_banks(self, targets):
+        return [[self.read(*part) for part in row] for row in targets]
+
+    def banks(self, key, banks):
+        size = sum(n for _, _, extents in banks for _, _, n in extents)
+
+        def load():
+            if self.upcoming is not None:
+                if not self.pending or self.pending[:2] != (key, size):
+                    raise RuntimeError("Unexpected Small read order")
+                result = self.pending[2].result()
+                self.pending = None
+                self.prefetched += size
                 return result
+            try:
+                return self.read_banks(self.targets(key, banks, size))
             except BaseException:
                 self.release_source(key)
                 raise
 
-        return self.get(key, size, load)
+        value = self.get(key, size, load)
+        if self.upcoming is not None and self.pending is None:
+            self.schedule()
+        return value
 
     def get(self, key, size, load):
         self.current = None
@@ -945,7 +1015,8 @@ class ExpertRAM:
         storage = self.storage_bytes()
         return dict(budget_bytes=self.budget, hits=self.hits, misses=self.misses,
                     evictions=self.evictions, peak_resident_payload_bytes=self.peak_resident,
-                    pread_payload_bytes=self.read_bytes, pread_seconds=self.read_ns / 1e9,
+                    prefetched_bytes=self.prefetched, pread_payload_bytes=self.read_bytes,
+                    pread_seconds=self.read_ns / 1e9,
                     pinned_budget_bytes=self.pinned_budget, peak_pinned_bytes=self.peak_locked,
                     pinned_allocations=self.allocations, pin_after_bytes=self.pin_after,
                     native_step_seconds=self.step_seconds,
@@ -1404,6 +1475,8 @@ def run(args):
             ram = ExpertRAM(args.expert_ram_mib << 20, args.expert_pinned_mib << 20,
                             projections[0] if args.expert_pinned_mib else None, pin_after=args.pin_after_mib << 20)
             cleanup.callback(ram.files.close)
+            if args.prompt_reads:
+                ram.enable_reads(expert_capacity(shards, 0, 48))
         if args.expert_lookahead:
             for cache in caches:
                 cache.enable_lookahead(cleanup)
@@ -1598,6 +1671,8 @@ if __name__ == "__main__":
     parser.add_argument("--refill-group", action="store_true")
     parser.add_argument("--resident-router", action="store_true")
     parser.add_argument("--resident-group", action="store_true")
+    parser.add_argument("--prompt-reads", action="store_true",
+                        help="Read one grouped prompt expert ahead when the stage fits in host RAM")
     parser.add_argument("--resident-dense", action="store_true")
     parser.add_argument("--retain-dense", action="store_true",
                         help="Keep immutable attention matrices across generation requests")
@@ -1650,6 +1725,8 @@ if __name__ == "__main__":
     if ((args.device_head or args.expert_vram_mib is not None) and not args.cuda_projections) or (
             args.resident_dense and not args.cuda_attention):
         parser.error("Requested device residency requires the corresponding CUDA library")
+    if args.prompt_reads and not (args.prompt_moe and args.expert_ram_mib and args.generate):
+        parser.error("--prompt-reads requires grouped generation and an expert RAM cache")
     if args.retain_dense and (not args.resident_dense or not args.generate or args.compare_dense):
         parser.error("--retain-dense requires --resident-dense and generation without dense comparison")
     if args.resident_router and not (args.cuda_attention and args.cuda_projections):

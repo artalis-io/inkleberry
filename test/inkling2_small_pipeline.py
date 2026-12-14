@@ -203,6 +203,9 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                  for ram, pin, gpu in zip(budgets, pins, cuda, strict=True)]
         for bank in banks:
             stack.callback(bank.files.close)
+        if args.prompt_reads:
+            for bank, capacity in zip(banks, capacities, strict=True):
+                bank.enable_reads(capacity)
         if args.expert_lookahead:
             for cache in caches:
                 cache.enable_lookahead(stack)
@@ -255,6 +258,7 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                 run["peak_pinned_bytes"] = [bank.peak_locked for bank in banks]
                 run["expert_ram"] = [dict(budget_bytes=bank.budget, pinned_budget_bytes=bank.pinned_budget,
                                           pin_after_bytes=bank.pin_after,
+                                          prefetched_bytes=bank.prefetched,
                                           peak_bytes=bank.peak_resident, evictions=bank.evictions,
                                           pread_bytes=bank.read_bytes) for bank in banks]
                 runs[name].append(run)
@@ -265,7 +269,8 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
         report = dict(mode=args.pipeline, prompts=panel,
                       turnover_width=lane_count if args.prompt_turnover else 0,
                       layer_cut=args.layer_cut, profile=args.profile,
-                      retain_dense=args.retain_dense, paired_decode=args.compare_decode and name == "pipeline",
+                      prompt_reads=args.prompt_reads, retain_dense=args.retain_dense,
+                      paired_decode=args.compare_decode and name == "pipeline",
                       expert_ram_mib=args.expert_ram_mib, expert_pinned_mib=args.expert_pinned_mib,
                       expert_lookahead=args.expert_lookahead,
                       reuse_slots=args.reuse_slots or (args.compare_reuse and name == "pipeline"),

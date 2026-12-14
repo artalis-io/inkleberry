@@ -156,6 +156,12 @@ class VerifyTest(unittest.TestCase):
             report["cache"] = cache_settings(args)
             run()
             self.assertTrue(json.loads((path / "verification.json").read_text())["retain_dense"])
+            args.prompt_reads = True
+            with self.assertRaisesRegex(ValueError, "Mismatched"):
+                run()
+            report["cache"] = cache_settings(args)
+            run()
+            self.assertTrue(json.loads((path / "verification.json").read_text())["prompt_reads"])
             args.frequency_cache = True
             with self.assertRaisesRegex(ValueError, "Mismatched"):
                 run()

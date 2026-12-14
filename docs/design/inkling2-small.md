@@ -4451,3 +4451,70 @@ It accepted 92 draft predictions over the eight warm requests.
 Warm median decode was 19.06 tok/s greedy and 15.68 tok/s MTP.
 This single comparison checks integration only. Keep greedy as the
 default. Evidence `densemtp.PWRPBv`.
+
+### Overlap first reads with prompt uploads
+
+Pass `--prompt-reads` with `--prompt-moe` and a host expert budget.
+Only a stage with room for its whole bank starts a reader. A smaller
+stage keeps synchronous loading, since a RAM eviction could invalidate
+the predicted sequence of first reads. No extra pinned pool is needed.
+
+After routing a window the stage knows which experts have never
+entered RAM. It walks distinct picks in first-use order. The owner
+reserves the final cache destination, including pinned storage when
+eligible. A single worker fills it from the checkpoint. The owner
+joins the read before admitting its bytes and starts the next read
+before uploading the current expert. One future per stage limits
+outstanding work. No reader edits the LRU or submits CUDA work.
+An aborted window joins its pending read before releasing the
+unpublished storage. The scalar tail and ordinary decode keep their
+existing access paths.
+
+Repeat the retained-weight turnover experiment with `--retain-dense`
+in all arms and `--prompt-reads` only in the middle. Run 14 distinct
+prompts with 128 outputs each as singletons or seven successive pairs.
+The first two requests populate the caches. Later requests can still
+introduce new experts. Use separate processes and leave the OS file
+cache alone.
+
+| Median [min, max] | Before | Read ahead | After |
+|---|---:|---:|---:|
+| Singleton prefill tok/s | 14.26 [9.43, 17.11] | 16.73 [8.01, 19.13] | 15.29 [6.62, 18.21] |
+| Singleton first token s | 5.84 [3.62, 8.21] | 4.84 [3.32, 9.36] | 5.17 [3.41, 11.32] |
+| Singleton decode tok/s | 13.41 [10.64, 15.85] | 13.70 [10.25, 16.72] | 13.92 [9.44, 16.95] |
+| Singleton output including prefill tok/s | 8.29 [6.71, 10.90] | 8.78 [5.88, 11.36] | 8.56 [5.17, 11.12] |
+| Pair aggregate prefill tok/s | 16.53 [8.58, 20.53] | 17.50 [10.18, 21.67] | 15.82 [8.57, 20.60] |
+| Pair median first token s | 9.29 [6.81, 16.53] | 8.61 [6.25, 13.92] | 9.73 [6.90, 16.54] |
+| Pair aggregate decode tok/s | 17.27 [12.62, 21.07] | 17.24 [12.66, 21.19] | 17.13 [12.64, 21.15] |
+| Pair output including prefill tok/s | 10.57 [6.98, 12.46] | 10.80 [7.53, 12.81] | 10.37 [6.98, 12.35] |
+
+Paired bootstrap prefill ratios against the two controls were
+1.173 [1.059, 1.300] and 1.094 [1.016, 1.151] for singletons,
+1.059 [1.034, 1.120] and 1.106 [1.058, 1.189] for pairs.
+Pair end-to-end ratios were 1.022 [1.019, 1.048] and
+1.041 [1.021, 1.079]. Singleton end-to-end and both decode modes
+did not clear both controls. Pooled pair p95 intervals were
+205 / 205 / 206 ms.
+
+Cold singleton first tokens took 48.40 / 49.14 / 52.95 s.
+The process read the same 332.76 GiB of expert payload but Linux
+charged 164.55 / 250.60 / 285.76 GiB of storage reads. Bootstrapping
+requests within this panel cannot account for OS cache state.
+The first pair took 71.55 / 65.60 / 71.02 s through both first tokens.
+
+Read-ahead covered 194.13 GiB for singletons and 103.15 + 116.33 GiB
+for pairs, including cold requests. All three arms uploaded identical
+expert bytes per phase per request or pair. No RAM evictions or
+sampled process swap occurred. Peak GPU samples reached 85,484 and
+89,112 MiB. All 10,752 predictions matched tokens and logit digests.
+Evidence `promptreads.CJTFd7`. Keep read-ahead opt-in. It can hide
+some compulsory reads but does nothing for a fully RAM-resident
+working set. The CUDA path and Mini are unchanged.
+
+Repeat the preceding MTP integration check with `--prompt-reads` in
+both processes. All 372 committed tokens and full logit digests matched.
+The eight warm requests accepted 92 proposals, with median decode
+19.17 tok/s greedy and 15.52 tok/s MTP. Evidence `readmtp.sGKnh6`.
+The GPU runs preceded local interruption cleanup hardening and
+report formatting. The final host suite exercises an interrupted
+submission that must join before unpinning.

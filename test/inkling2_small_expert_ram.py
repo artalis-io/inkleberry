@@ -2,6 +2,8 @@
 """Exercise the standalone Small loader's bounded expert cache."""
 
 from pathlib import Path
+from types import SimpleNamespace
+from threading import Event
 import ctypes as C
 import tempfile
 import unittest
@@ -20,6 +22,88 @@ class ExpertRAMTest(unittest.TestCase):
 
     def get(self, key, start, size):
         return self.cache.get(key, size, lambda: self.cache.read(self.data, start, size))
+
+    def test_read_window_only_runs_with_room_for_complete_bank(self):
+        self.cache.enable_reads(7)
+        self.assertIsNone(self.cache.reader)
+
+    def test_one_pending_read_uses_final_buffers_and_preserves_order(self):
+        self.live = {}
+        cache = ExpertRAM(24, 8, self)
+        next_started = Event()
+        proceed = Event()
+        original = cache.read
+
+        def read(path, offset, length, target):
+            if offset == 8:
+                next_started.set()
+                if not proceed.wait(5):
+                    raise AssertionError("Reader stalled")
+            return original(path, offset, length, target)
+
+        cache.read = read
+        def banks(layer, i):
+            return [(1, 1, [(self.data, 8 * i + n, 2) for n in (0, 2, 4, 6)])]
+
+        with cache.files:
+            cache.enable_reads(24)
+            loader = SimpleNamespace(expert_extents=banks)
+            with cache.window(loader, 0, [0, 0, 1, 2]):
+                a = cache.banks((0, 0), banks(0, 0))
+                try:
+                    self.assertTrue(next_started.wait(5))
+                    self.assertEqual(list(cache.entries), [(0, 0)])
+                    self.assertEqual(cache.pending[0], (0, 1))
+                    self.assertIs(a, cache.banks((0, 0), banks(0, 0)))
+                    self.assertEqual(bytes(next(iter(self.live.values()))), b"abcd")
+                finally:
+                    proceed.set()
+                for i in (1, 2):
+                    cache.banks((0, i), banks(0, i))
+            self.assertEqual(list(cache.entries), [(0, 0), (0, 1), (0, 2)])
+            self.assertEqual((cache.misses, cache.hits, cache.evictions), (3, 1, 0))
+            self.assertEqual((cache.prefetched, cache.read_bytes, cache.resident), (24, 24, 24))
+            with cache.window(loader, 0, [2, 0]):
+                self.assertIsNone(cache.pending)
+        self.assertFalse(self.live)
+
+    def test_read_window_aborts_without_leaking_or_publishing(self):
+        self.live = {}
+        cache = ExpertRAM(8, 8, self)
+        with cache.files:
+            cache.enable_reads(8)
+            for offset, error in ((0, "upload"), (25, "Short expert read")):
+                parts = [(1, 1, [(self.data, offset, 4), (self.data, 4, 4)])]
+                loader = SimpleNamespace(expert_extents=lambda *_: parts)
+                with self.assertRaisesRegex(RuntimeError, error):
+                    with cache.window(loader, 0, [0]):
+                        if not offset:
+                            raise RuntimeError("upload")
+                        cache.banks((0, 0), parts)
+                self.assertFalse(cache.pending or cache.upcoming or cache.entries or self.live)
+                self.assertEqual((cache.locked, cache.resident), (0, 0))
+
+    def test_interrupted_submission_joins_reader_before_unpinning(self):
+        self.live = {}
+        cache = ExpertRAM(8, 8, self)
+        loader = SimpleNamespace(expert_extents=lambda *_: [(1, 1, [(self.data, 0, 8)])])
+        order = []
+
+        def interrupt(fn, targets):
+            order.append("submit")
+            raise KeyboardInterrupt
+
+        def free(address):
+            self.free_source(address)
+            order.append("free")
+
+        cache.reader = SimpleNamespace(submit=interrupt, shutdown=lambda wait: order.append(("join", wait)))
+        cache.allocator = SimpleNamespace(allocate_source=self.allocate_source, free_source=free)
+        with cache.files, self.assertRaises(KeyboardInterrupt):
+            with cache.window(loader, 0, [0]):
+                self.fail("Interrupted submission entered window")
+        self.assertEqual(order, ["submit", ("join", True), "free"])
+        self.assertFalse(cache.pending or cache.upcoming or self.live)
 
     def test_capacity_includes_host_only_scalars_at_format_transition(self):
         class Shards:
