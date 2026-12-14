@@ -83,7 +83,7 @@ class PipelineTest(unittest.TestCase):
         self.assertTrue(all(not lock.locked() for lock in self.locks))
 
     def test_chunk_handoff_waits_for_last_private_frame(self):
-        for width in (2, 3, 4):
+        for width in (2, 3, 4, 8, 32, 64, 128):
             observed = [[], []]
 
             def setup(i, lane):

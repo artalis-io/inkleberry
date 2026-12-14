@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Exercise the compiled Small prompt scheduler with deterministic host callbacks."""
+
+import ctypes as C
+import sys
+from pathlib import Path
+
+from inkling2_small_text import (
+    DeviceAttention, DeviceConv, DeviceRoute, DeviceRows, HIDDEN, LoadExpert,
+    LoadLayer, Observe, ProjectionOps, TextWeights,
+)
+
+
+def run(lib, widths, fail_at=None):
+    total = sum(widths) + 1
+    lane = lib.ifn_small_text_create(total, b"cpu-scalar-fp32-v1", 24, True)
+    assert lane
+    width_bytes = HIDDEN * 4
+    query = C.create_string_buffer(3 * width_bytes)
+    ones = C.create_string_buffer(bytes.fromhex("803f") * HIDDEN)
+    embed = (C.c_uint16 * HIDDEN)()
+    weights = (TextWeights * total)()
+    for i in range(total):
+        weights[i] = TextWeights(C.addressof(embed), C.addressof(ones),
+                                 C.addressof(query), C.addressof(ones), None)
+    taps = (C.c_float * (total * 8 * HIDDEN))()
+    scratch = (C.c_float * (2 * total * 9 * HIDDEN))()
+    output = (C.c_float * (total * HIDDEN))()
+    visits, tiles, conv = [], [], []
+
+    @LoadLayer
+    def load(_, layer, w):
+        visits.append(layer)
+        for i in range(24):
+            w[i] = C.addressof(query)
+        for i in (15, 16, 17, 20):
+            w[i] = C.addressof(ones)
+        if layer % 2:
+            w[12] = None
+        return 0
+
+    @DeviceRows
+    def rows(_, w, inputs, layer, position, dest, n):
+        tiles.append((layer, position, n))
+        if (layer, position) == fail_at:
+            return 1
+        for i in range(n):
+            source = inputs[i % 3] + i * width_bytes
+            C.memmove(dest + i * width_bytes, source, width_bytes)
+            C.c_float.from_address(dest + i * width_bytes + 4 * (position + i)).value += 1
+        return 0
+
+    @DeviceAttention
+    def single(ctx, w, inputs, layer, position, dest):
+        return rows(ctx, w, inputs, layer, position, dest, 1)
+
+    @DeviceConv
+    def convolution(_, taps, source, layer, position, branch, dest):
+        conv.append((layer, position, branch))
+        C.memmove(dest, source, width_bytes)
+        return 0
+
+    @DeviceRoute
+    def route(_, layer, router, bias, source, logits, ids, coeff, dest, grouped):
+        C.memmove(dest, source, width_bytes)
+        grouped[0] = 1
+        return 0
+
+    ops = ProjectionOps(attention=single, attention_rows=rows, convolution=convolution,
+                        device_route=route)
+    try:
+        assert lib.ifn_small_text_attach_taps(lane, taps, len(taps)) == 0
+        args = (lane, weights, load, LoadExpert(lambda *_: 1), ops)
+
+        def advance(n, size=C.sizeof(scratch)):
+            return lib.ifn_small_text_prefill(*args, n, scratch, size, output)
+
+        assert advance(129) and advance(1, 1) and not visits
+        start = 0
+        for width in widths:
+            status = advance(width)
+            if status:
+                assert fail_at and tiles[-1][:2] == fail_at
+                assert advance(1) and tiles[-1][:2] == fail_at
+                return
+            start += width
+        assert not fail_at and start == total - 1
+        assert lib.ifn_small_text_step(*args, Observe(), None, None, output, None) == 0
+        assert advance(1)
+        widths = widths + [1]
+        assert visits == list(range(48)) * len(widths)
+        expected = []
+        start = 0
+        for width in widths:
+            for layer in range(48):
+                expected.extend((layer, start + i, min(4, width - i)) for i in range(0, width, 4))
+            start += width
+        assert tiles == expected
+        for branch in (0, 1):
+            for layer in range(48):
+                assert [p for l, p, b in conv if (l, b) == (layer, branch)] == list(range(total))
+        assert any(taps)
+        return bytes(taps)
+    finally:
+        lib.ifn_small_text_destroy(lane)
+
+
+if __name__ == "__main__":
+    lib = C.CDLL(str(Path(sys.argv[1]).resolve()))
+    lib.ifn_small_text_create.argtypes = [C.c_size_t, C.c_char_p, C.c_size_t, C.c_bool]
+    lib.ifn_small_text_create.restype = C.c_void_p
+    lib.ifn_small_text_destroy.argtypes = [C.c_void_p]
+    lib.ifn_small_text_attach_taps.argtypes = [C.c_void_p, C.c_void_p, C.c_size_t]
+    lib.ifn_small_text_step.argtypes = [
+        C.c_void_p, C.POINTER(TextWeights), LoadLayer, LoadExpert, C.POINTER(ProjectionOps),
+        Observe, C.c_void_p, C.c_void_p, C.c_void_p, C.c_void_p,
+    ]
+    lib.ifn_small_text_prefill.argtypes = [
+        C.c_void_p, C.POINTER(TextWeights), LoadLayer, LoadExpert, C.POINTER(ProjectionOps),
+        C.c_size_t, C.c_void_p, C.c_size_t, C.c_void_p,
+    ]
+    baseline = run(lib, [4] * 33 + [1])
+    for widths in ([4, 128, 1], [32, 64, 37], [5, 6, 7, 115]):
+        assert run(lib, widths) == baseline
+    run(lib, [13], (25, 8))
+    print("Small native prompt schedule and tap agreement passed")

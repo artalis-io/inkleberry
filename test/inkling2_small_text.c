@@ -41,6 +41,7 @@ typedef struct {
     bool failed, device_attention;
     float *taps;
     float *attention_rows;
+    size_t attention_capacity;
 } ifn_small_text_lane;
 
 typedef struct {
@@ -365,29 +366,37 @@ static ifn_status ifn_small_stage_forward(ifn_small_text_lane *lane, ifn_small_s
         ifn_status status = load_layer(ctx, index, weights);
         if (status)
             return status;
+        // A prompt window stays on this layer. The CUDA attention workspace
+        // and speculative verifier still see at most four temporal rows.
         float *prepared = NULL;
         if (count > 1 && ops && ops->attention_rows) {
-            const size_t stride = count * IFN_SMALL_WIDTH;
-            float *base = lane->attention_rows;
-            const float *inputs[3] = {base, base, base};
-            if (weights[12]) {
-                inputs[1] += stride;
-                inputs[2] += 2 * stride;
-            }
-            for (size_t row = 0; row < count; ++row) {
-                status = ifn_small_attention_inputs(weights, index, frames + row,
-                                                    base + row * IFN_SMALL_WIDTH, stride);
+            prepared = lane->attention_rows + 3 * IFN_SMALL_TEMPORAL_ROWS * IFN_SMALL_WIDTH;
+            for (size_t start = 0; start < count; start += IFN_SMALL_TEMPORAL_ROWS) {
+                size_t rows = count - start;
+                if (rows > IFN_SMALL_TEMPORAL_ROWS)
+                    rows = IFN_SMALL_TEMPORAL_ROWS;
+                const size_t stride = rows * IFN_SMALL_WIDTH;
+                float *base = lane->attention_rows;
+                const float *inputs[3] = {base, base, base};
+                if (weights[12]) {
+                    inputs[1] += stride;
+                    inputs[2] += 2 * stride;
+                }
+                for (size_t row = 0; row < rows; ++row) {
+                    status = ifn_small_attention_inputs(weights, index, frames + start + row,
+                                                        base + row * IFN_SMALL_WIDTH, stride);
+                    if (status)
+                        return status;
+                }
+                if (peer)
+                    status = peer->attention(ctx, weights, inputs, index, lane->position,
+                                             peer->lane->position, prepared);
+                else
+                    status = ops->attention_rows(ctx, weights, inputs, index, lane->position + start,
+                                                 prepared + start * IFN_SMALL_WIDTH, rows);
                 if (status)
                     return status;
             }
-            prepared = base + 3 * stride;
-            if (peer)
-                status = peer->attention(ctx, weights, inputs, index, lane->position,
-                                         peer->lane->position, prepared);
-            else
-                status = ops->attention_rows(ctx, weights, inputs, index, lane->position, prepared, count);
-            if (status)
-                return status;
         }
         for (size_t row = 0; row < count; ++row) {
             ifn_small_frame *frame = frames + row;
@@ -422,10 +431,13 @@ static ifn_status ifn_small_text_forward(ifn_small_text_lane *lane, const ifn_sm
         return IFN_INVALID_ARGUMENT;
     if ((peer ? 1 : count) > lane->capacity - lane->position)
         return IFN_LIMIT;
-    if (count > 1 && ops && ops->attention_rows && !lane->attention_rows) {
-        lane->attention_rows = malloc(4 * IFN_SMALL_TEMPORAL_ROWS * IFN_SMALL_WIDTH * sizeof(float));
-        if (!lane->attention_rows)
+    if (count > 1 && ops && ops->attention_rows && count > lane->attention_capacity) {
+        size_t rows = 3 * IFN_SMALL_TEMPORAL_ROWS + count;
+        float *scratch = realloc(lane->attention_rows, rows * IFN_SMALL_WIDTH * sizeof(float));
+        if (!scratch)
             return IFN_LIMIT;
+        lane->attention_rows = scratch;
+        lane->attention_capacity = count;
     }
     if (peer)
         peer->lane->failed = true;
@@ -522,7 +534,7 @@ ifn_small_text_prefill(ifn_small_text_lane *lane, const ifn_small_text_weights *
                        ifn_small_load_layer_fn load_layer, ifn_small_load_expert_fn load_expert,
                        const ifn_small_projection_ops *ops, size_t count,
                        ifn_small_frame *scratch, size_t bytes, float *final) {
-    if (!lane || !lane->device_attention || !final || !count || count > IFN_SMALL_TEMPORAL_ROWS ||
+    if (!lane || !lane->device_attention || !final || !count || count > IFN_SMALL_PROMPT_ROWS ||
         !scratch || bytes < 2 * count * sizeof(*scratch) || lane->position + count > 1024 ||
         lane->committed != lane->position)
         return IFN_INVALID_ARGUMENT;

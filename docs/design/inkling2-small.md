@@ -3674,3 +3674,34 @@ Measure router synchronizations, staging stalls, grouped projections,
 TTFT and subsequent decode on the same rotation and longer prompts.
 Check teacher-forced routing, logits and greedy output before pursuing
 dual-GPU expert scheduling. Keep Mini and MTP verification independent.
+
+### Prompt windows independent of attention tiles
+
+The Small qualification driver accepts `--prefill-width` values
+1, 2, 3, 4, 8, 16, 32, 64 and 128. The default stays at one. Each
+stage sweeps the window one layer at a time. A layer prepares its
+causal attention outputs in tiles of up to four positions, then
+advances the convolutions and experts in position order. The final
+prompt token runs separately. The speculative verifier retains its
+four-row limit and paired decode still uses independent cursors.
+
+At 128 rows, the two frame banks occupy 40.5 MiB per lane. The host
+attention scratch grows on demand to 140 vectors (2.46 MiB). The
+device attention workspace is unchanged. Wider windows hold the
+pipeline stage lock longer, so compare concurrent request latency
+as well as single-request prefill rate.
+
+Run the scheduler check against the standalone probe built above.
+
+```sh
+python3 -B test/inkling2_small_prefill_test.py "$WORK/small-text.so"
+python3 -B test/inkling2_small_pipeline_test.py
+```
+
+On macOS and Linux x86-64 on core the native probe agreed byte for
+byte across all eight saved states per position for 133 prefill rows
+and a final scalar step. It covers scratch growth, partial tiles,
+both stages, invalid widths and sizes, and a failed tile on the
+second stage. It uses deterministic host callbacks for GPU operations.
+This checks scheduling only. Expert execution is still per row.
+GPU numerical and performance qualification remain open.

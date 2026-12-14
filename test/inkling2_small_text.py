@@ -1418,7 +1418,7 @@ if __name__ == "__main__":
     parser.add_argument("--verify-mtp", type=Path, help="CUDA draft library for verification")
     parser.add_argument("--logit-digest", action="store_true",
                         help="Hash all post-softcap predictions for independent/pipeline comparison")
-    parser.add_argument("--prefill-width", type=int, choices=range(1, 5), default=1,
+    parser.add_argument("--prefill-width", type=int, choices=(1, 2, 3, 4, 8, 16, 32, 64, 128), default=1,
                         help="CUDA prompt chunk size before the last prompt token")
     experiment = parser.add_mutually_exclusive_group()
     parser.add_argument("--pipeline-requests", type=int, choices=(2, 4), default=2)
