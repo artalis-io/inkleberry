@@ -25,7 +25,7 @@ class Cache:
         self.entries = OrderedDict()
         self.bytes = self.hits = self.miss_bytes = self.evictions = 0
 
-    def access(self, expert):
+    def access(self, expert, on_evict=None):
         if expert in self.entries:
             self.entries.move_to_end(expert)
             self.hits += 1
@@ -35,7 +35,9 @@ class Cache:
         if size > self.budget:
             return
         while self.bytes + size > self.budget:
-            _, evicted = self.entries.popitem(last=False)
+            victim, evicted = self.entries.popitem(last=False)
+            if on_evict is not None:
+                on_evict(victim)
             self.bytes -= evicted
             self.evictions += 1
         self.entries[expert] = size

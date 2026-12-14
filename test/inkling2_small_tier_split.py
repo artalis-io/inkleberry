@@ -55,6 +55,8 @@ class SplitTest(unittest.TestCase):
         a, b = Device(), Device()
         with ExitStack() as stack:
             first, second = tier.Staging(a, stack, 8), tier.Staging(b, stack, 8)
+            with self.assertRaisesRegex(RuntimeError, "no payload"):
+                first.submit(1)
             first.copy(1, [bytearray(b"abc"), bytearray(b"def")])
             first.copy(2, [bytearray(b"second")])
             second.copy(1, [bytearray(b"other")])
@@ -65,6 +67,11 @@ class SplitTest(unittest.TestCase):
             self.assertEqual(b.completed, {})
             first.wait_for(2)
             self.assertEqual(a.completed[2], b"second")
+            first.submit(4)
+            first.submit(5)
+            first.drain()
+            self.assertEqual(a.completed[4], b"second")
+            self.assertEqual(a.completed[5], b"third")
             with self.assertRaisesRegex(RuntimeError, "exceeds pinned slot"):
                 first.copy(4, [bytearray(9)])
         self.assertEqual(a.completed[3], b"third")

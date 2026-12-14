@@ -2,6 +2,7 @@
 """Compare warm expert uploads with preallocated, reusable CUDA destinations."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import ctypes as C
 import json
@@ -32,18 +33,16 @@ def verify(device, pointer, chunks):
         offset += len(chunk)
 
 
-def run_pass(plan, rounds, staged, active):
-    last = [{} for _ in plan]
-    payload = [0 for _ in plan]
-    start = time.monotonic()
+def transfer(plan, rounds, mode, active):
     for iteration in range(rounds):
         for gpu in active:
             device, destinations, inputs, staging = plan[gpu]
             device.activate()
-            chunks = inputs[iteration % len(inputs)]
-            slot = staging.next if staged else iteration % 2
-            target = destinations[slot]
-            if staged:
+            slot = iteration % 2
+            chunks, target = inputs[slot], destinations[slot]
+            if mode == "resident":
+                staging.submit(target)
+            elif mode == "pinned":
                 staging.copy(target, chunks)
             else:
                 offset = 0
@@ -51,22 +50,44 @@ def run_pass(plan, rounds, staged, active):
                     device.call("cuMemcpyHtoD_v2", target + offset,
                                 C.addressof(C.c_ubyte.from_buffer(chunk)), len(chunk))
                     offset += len(chunk)
-            last[gpu][slot] = chunks
-            payload[gpu] += sum(map(len, chunks))
     for gpu in active:
         device, _, _, staging = plan[gpu]
         device.activate()
-        if staged:
-            staging.drain()
-        else:
-            device.call("cuCtxSynchronize")
+        staging.drain()
+        device.call("cuCtxSynchronize")
+
+
+def run_pass(plan, rounds, mode, active, pool=None):
+    if mode not in ("pageable", "pinned", "resident") or rounds < 2:
+        raise ValueError("Invalid warm upload pass")
+    payload = [0 for _ in plan]
+    for gpu in active:
+        device, destinations, inputs, staging = plan[gpu]
+        device.activate()
+        staging.drain()
+        staging.next = 0
+        for slot, chunks in enumerate(inputs):
+            size = sum(map(len, chunks))
+            payload[gpu] += size * ((rounds + 1 - slot) // 2)
+            device.call("cuMemsetD8_v2", destinations[slot], 0, size)
+            if mode == "resident":
+                staging.pack(slot, chunks)
+        device.call("cuCtxSynchronize")
+    start = time.monotonic()
+    if pool:
+        futures = [pool.submit(transfer, plan, rounds, mode, (gpu,)) for gpu in active]
+        for future in futures:
+            future.result()
+    else:
+        transfer(plan, rounds, mode, active)
     seconds = time.monotonic() - start
     for gpu in active:
-        device, destinations, _, _ = plan[gpu]
+        device, destinations, inputs, _ = plan[gpu]
         device.activate()
-        for slot, chunks in last[gpu].items():
-            verify(device, destinations[slot], chunks)
-    return dict(seconds=seconds, payload_bytes=payload, gib_s=sum(payload) / (seconds * (1 << 30)))
+        for pointer, chunks in zip(destinations, inputs, strict=True):
+            verify(device, pointer, chunks)
+    return dict(mode=mode, gpus=active, parallel=bool(pool), seconds=seconds,
+                payload_bytes=payload, gib_s=sum(payload) / (seconds * (1 << 30)))
 
 
 def run(args):
@@ -93,13 +114,23 @@ def run(args):
                 destinations.append(pointer.value)
             staging = Staging(device, cleanup, SLOT_BYTES)
             plan.append((device, destinations, inputs, staging))
-        for mode in (False, True):
-            run_pass(plan, 4, mode, (0, 1))
         readings = []
-        for active in ((0,), (1,), (0, 1)):
-            for mode in (False, True, True, False):
-                readings.append(dict(mode="pinned" if mode else "pageable", gpus=active,
-                                     **run_pass(plan, args.rounds, mode, active)))
+        if args.parallel:
+            # One submission worker per device, joined before context cleanup.
+            pool = cleanup.enter_context(ThreadPoolExecutor(max_workers=len(plan)))
+            for mode in ("pageable", "pinned", "resident"):
+                run_pass(plan, 4, mode, (0, 1), pool)
+            for candidate in ("pinned", "resident"):
+                for trial in range(6):
+                    for mode in ("pageable", candidate, "pageable"):
+                        readings.append(dict(candidate=candidate, trial=trial,
+                                             **run_pass(plan, args.rounds, mode, (0, 1), pool)))
+        else:
+            for mode in ("pageable", "pinned"):
+                run_pass(plan, 4, mode, (0, 1))
+            for active in ((0,), (1,), (0, 1)):
+                for mode in ("pageable", "pinned", "pinned", "pageable"):
+                    readings.append(run_pass(plan, args.rounds, mode, active))
         if checkpoint_identity(args.model) != identity:
             raise RuntimeError("Checkpoint changed during benchmark")
         with args.output.open("x") as output:
@@ -114,4 +145,6 @@ if __name__ == "__main__":
     for name in ("model", "verified", "output"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--rounds", type=int, default=512)
+    parser.add_argument("--parallel", action="store_true",
+                        help="Measure dual submission and already-pinned sources against pageable controls")
     run(parser.parse_args())

@@ -24,6 +24,7 @@ class Device:
         self.lib.cuCtxDestroy_v2.argtypes = [C.c_void_p]
         self.lib.cuMemGetInfo_v2.argtypes = [C.POINTER(C.c_size_t)] * 2
         self.lib.cuMemAlloc_v2.argtypes = [C.POINTER(C.c_uint64), C.c_size_t]
+        self.lib.cuMemsetD8_v2.argtypes = [C.c_uint64, C.c_ubyte, C.c_size_t]
         self.lib.cuMemFree_v2.argtypes = [C.c_uint64]
         self.lib.cuMemcpyHtoD_v2.argtypes = [C.c_uint64, C.c_void_p, C.c_size_t]
         self.lib.cuMemcpyDtoH_v2.argtypes = [C.c_void_p, C.c_uint64, C.c_size_t]
@@ -63,6 +64,7 @@ class Staging:
         self.device = device
         self.slot_bytes = slot_bytes
         self.slots = []
+        self.packed_bytes = [0, 0]
         self.next = 0
         self.wait_seconds = 0.0
         self.waits = 0
@@ -87,16 +89,29 @@ class Staging:
             if slot[2] == pointer:
                 self.wait(slot)
 
-    def copy(self, pointer, chunks):
+    def pack(self, index, chunks):
         size = sum(map(len, chunks))
-        if size > self.slot_bytes:
+        if not 0 < size <= self.slot_bytes:
             raise RuntimeError(f"Expert payload {size} exceeds pinned slot {self.slot_bytes}")
-        slot = self.slots[self.next]
+        slot = self.slots[index]
         self.wait(slot)
+        self.packed_bytes[index] = 0
         offset = 0
         for chunk in chunks:
             C.memmove(slot[0].value + offset, C.addressof(C.c_ubyte.from_buffer(chunk)), len(chunk))
             offset += len(chunk)
+        self.packed_bytes[index] = size
+
+    def copy(self, pointer, chunks):
+        self.pack(self.next, chunks)
+        self.submit(pointer)
+
+    def submit(self, pointer):
+        size = self.packed_bytes[self.next]
+        if not size:
+            raise RuntimeError("Pinned slot has no payload")
+        slot = self.slots[self.next]
+        self.wait(slot)
         self.device.call("cuMemcpyHtoDAsync_v2", pointer, slot[0], size, slot[1])
         slot[2] = pointer
         self.next = (self.next + 1) % len(self.slots)

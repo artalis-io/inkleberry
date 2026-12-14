@@ -8,11 +8,34 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from analyze_small_routes import Reuse, expert_bytes, replay, schedule
+from analyze_small_pinning import coverage, select_sources
 from compare_small_admission import Adaptive, compare
 from inkling2_small_blocks import replay_blocks, resident_bytes
 
 
 class ReplayTest(unittest.TestCase):
+    def test_bounded_pinned_sources(self):
+        size = resident_bytes(0)
+        a, b, c = (0, 0), (0, 1), (0, 2)
+        train = {"train": [("prompt", [a]), ("prompt", [b])]}
+        other = {"test": [("prompt", [a]), ("continuation", [b]), ("continuation", [c])]}
+        measured = coverage(train, other, size, size)["holdout"]
+        self.assertEqual(measured["prompt"], dict(upload=size, profiled=size, recent=size))
+        self.assertEqual(measured["continuation"], dict(upload=2*size, profiled=0, recent=size))
+        tiny = coverage(train, other, size, size-1)["holdout"]
+        self.assertEqual(tiny["prompt"]["recent"], 0)
+        self.assertEqual(tiny["prompt"]["profiled"], 0)
+        self.assertEqual(select_sources({(40, 0): 3, a: 2, b: 1}, size), {a})
+
+    def test_pinned_sources_respect_device_split(self):
+        size = resident_bytes(0)
+        a, b = (0, 1), (24, 1)
+        cases = {"a": [("prompt", [a, b])]}
+        metrics = coverage(cases, cases, size, size)["holdout"]["prompt"]
+        self.assertEqual(metrics["upload"], 0)
+        with self.assertRaises(ValueError):
+            coverage(cases, cases, size, -1)
+
     def test_temporal_blocks_preserve_phase_and_lane_boundaries(self):
         token = [(layer, slot) for layer in range(48) for slot in range(8)]
         rows = [("prompt", token)] * 3 + [("continuation", token)]

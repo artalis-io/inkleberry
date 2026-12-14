@@ -2338,3 +2338,63 @@ drift is visible. Against the faster control the median gains were
 6.5% for prefill and 9.1% for decode. This measures allocation reuse
 at 32 GiB per GPU. Its impact on concurrent requests at 80 GiB per
 GPU remains open. See archive `reuse-decode.1EBMP2`.
+
+### Which expert sources are worth pinning?
+
+The earlier warm upload comparison used one submission thread for two
+cards. On core-1, repeat with a thread per device and two 32 MiB slots
+per device. Each pass moves 256 alternating payloads per GPU and counts
+both devices' bytes over a single elapsed interval through the final
+drain. Clear the destinations before timing, then compare both slots
+on both cards byte for byte after timing. All 36 passes passed. Six
+triples per candidate bracket it with pageable controls. Each column
+below reports aggregate GiB/s. Intervals use 10,000 paired resamples
+of median ratios.
+
+```bash
+python3 -B test/inkling2_small_warm_upload.py "$MODEL" "$VERIFIED" \
+    "$WORK/upload.json" --parallel --rounds 256
+```
+
+| Source | Before | Candidate median [range] | After | Ratio 95% intervals before / after |
+| --- | ---: | ---: | ---: | --- |
+| Pack into pinned slots per upload | 23.29 | 15.00 [14.94–15.42] | 23.29 | 0.638–0.659 / 0.639–0.661 |
+| Already packed and pinned | 23.35 | 90.52 [89.68–90.88] | 23.16 | 3.843–3.930 / 3.864–3.924 |
+
+Keep pageable transfers as the control. Packing on every upload cost
+36% of throughput even with independent submission. The 90.52 GiB/s
+result excludes filling pinned memory, allocation, storage access,
+expert computation and routing. It is a transfer ceiling for this
+small repeatedly accessed set.
+
+Replay the earlier interleaved teacher-forced traces with one 80 GiB
+LRU per GPU, a 24/24 split and no state reset at the workload change.
+The static list ranks experts by training upload count with ID tie
+breaks. The second policy keeps the most recently evicted payloads in
+a bounded per-device list and removes them on promotion. Both assume
+the source bytes are available in RAM and ignore pinning, copying and
+registration costs. Neither pins real model data during replay.
+
+```bash
+python3 -B tools/analyze_small_pinning.py \
+    --training "$WORK"/workload-routing/avx2-fixed-{code,prose,document} \
+    --holdout "$WORK"/adaptive-admission/holdout-{sql,dispatch,calendar}
+```
+
+The held-out requests uploaded 91.70 GiB for prompts and 80.93 GiB
+for continuations in the simulation. Values are percentages of these
+upload bytes served from the modeled pinned tier.
+
+| GiB per GPU | Static prompt | Recent prompt | Static continuation | Recent continuation |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.52 | 1.49 | 0.60 | 2.21 |
+| 4 | 2.40 | 7.71 | 2.39 | 10.10 |
+| 8 | 4.62 | 15.97 | 4.85 | 19.13 |
+| 16 | 8.02 | 31.45 | 10.23 | 34.45 |
+| 32 | 19.08 | 63.39 | 20.11 | 61.40 |
+
+At 8 GiB per GPU, even cost-free placement would reduce the transfer
+time by about 14% for continuations under a simple serial mixture of
+the measured 23.35 and 90.52 GiB/s rates. A design that recopies every
+evicted payload needs to account for that CPU cost before claiming a
+benefit. No inference speedup is implied.
