@@ -4518,3 +4518,109 @@ The eight warm requests accepted 92 proposals, with median decode
 The GPU runs preceded local interruption cleanup hardening and
 report formatting. The final host suite exercises an interrupted
 submission that must join before unpinning.
+
+### Overlap scalar expert projections with refills
+
+The Small CUDA test driver accepts `--decode-overlap` alongside
+`--prompt-overlap` and either logit digests or an independent MTP
+control. A scalar route with all eight experts resident still takes
+the fused path. A route with no hits still uses ordinary fallback.
+A mixed route now reuses the device input and the original selection
+in a single row of the prompt workspace. The GPU projects resident
+picks while the host refills missing slots. The remaining picks write
+disjoint outputs, then reduction follows the original pick order.
+A failed refill drains outstanding work before fallback or teardown.
+
+`split_groups` counts completed mixed scalar groups, including scalar
+prompt tails. Prompt tile counts exclude them. `busy_refills` covers
+both paths. This shares the prompt projection kernels and retirement
+rules without changing the model, quantization or Mini runtime.
+
+Repeat the preceding turnover panel with `--prompt-reads` in all
+arms and `--decode-overlap` only in the middle. Both RTX PRO 6000s run
+one split model with 74 and 80 GiB of expert slots, 352 GiB of host
+expert capacity including 61,432 MiB pinned, and 64-row prompt windows.
+Report 12 singleton requests or six pairs after warm-up. Decode
+excludes the first prediction per request.
+
+| Median [min, max] | Before | Scalar overlap | After |
+|---|---:|---:|---:|
+| Singleton prefill tok/s | 16.56 [8.04, 18.29] | 16.28 [8.01, 19.44] | 16.38 [8.04, 19.10] |
+| Singleton first token s | 5.08 [3.39, 9.33] | 4.93 [3.19, 9.36] | 5.11 [3.25, 9.33] |
+| Singleton decode tok/s | 13.35 [10.56, 16.23] | 14.40 [9.62, 17.44] | 13.29 [8.99, 16.40] |
+| Singleton output including prefill tok/s | 8.44 [5.99, 11.11] | 9.00 [5.67, 12.03] | 8.53 [5.46, 11.32] |
+| Pair aggregate prefill tok/s | 17.21 [10.22, 21.27] | 17.36 [10.24, 21.21] | 17.35 [10.20, 21.41] |
+| Pair median first token s | 8.78 [6.27, 13.86] | 8.79 [6.27, 13.84] | 8.76 [6.23, 13.90] |
+| Pair aggregate decode tok/s | 17.01 [12.61, 21.18] | 18.12 [13.20, 22.40] | 17.07 [12.61, 21.13] |
+| Pair output including prefill tok/s | 10.75 [7.52, 12.77] | 11.11 [7.73, 13.37] | 10.73 [7.51, 12.82] |
+
+Pair decode ratios against the two controls were 1.065 [1.052, 1.070]
+and 1.062 [1.042, 1.068]. Pair end-to-end ratios were 1.034
+[1.030, 1.048] and 1.035 [1.026, 1.041]. Pooled p95 token
+intervals were 209 / 201 / 209 ms. Singleton decode ratios were
+1.078 [0.985, 1.108] and 1.083 [1.043, 1.099]. The first two
+measured singleton requests lost time against the first control.
+Intervals use 10,000 paired bootstrap resamples of the measured
+requests or pairs, seed 137, reporting the central 95%. They do
+not capture process-to-process variation. Keep this option experimental.
+
+All 10,752 predictions matched the reference tokens and post-softcap
+logit digests. Every request or pair uploaded identical bytes by phase
+across arms. The candidate split 34,043 scalar groups for singletons
+and 43,915 for pairs including warm-up. No RAM cache evictions or
+sampled process swap. Peak whole-card samples were 85,484 and
+90,866 MiB. Evidence `decsplit.tmrRk9`.
+
+The separate frequency-cache greedy control initially stopped on an
+incomplete refill. A new pick can score below every existing entry and
+be evicted by the next insertion. Frequency replacement now holds all
+eight picks until the group is staged. The host regression reproduces
+the failure with eight slots. LRU, including the turnover runs above,
+uses its existing order. The rerun matched all 372 committed tokens
+and logit digests across independent greedy and MTP processes. The
+eight warm requests accepted 92 proposals, with median greedy / MTP
+decode of 20.32 / 16.62 tok/s. Evidence `splitmtp.95T549` (failure)
+and `splitmtp.IEh56E` (rerun).
+
+#### Why a similarly sized DeepSeek checkpoint can run faster
+
+I inspected the local [Diffbot 1017 pack](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000)
+under `/data/models/safetensors/deepseek_v4_1/flash-1017/exl3-3bpw-tp2`.
+Sum the data-offset lengths in all 48 safetensors headers. Count keys
+starting with `layers.` and containing `.ffn.experts.` as target routed
+experts. Count `.engram.embed.` separately. The pack contains 190.48 GiB
+of routed experts, 103.00 GiB of Engram lookup tables and 15.50 GiB
+of everything else, including the drafter. The table size contributes
+to capacity while only selected entries participate in a step.
+
+| Target routed experts only | Small | DeepSeek 1017 EXL3 |
+|---|---:|---:|
+| Encoding | NVFP4 / MXFP8 | 3-bit |
+| Layers × picks | 48 × 8 | 40 × 6 |
+| Picks per token | 384 | 240 |
+| Full banks | 350.26 GiB | 190.48 GiB |
+| Selected weights per token, one pass | 7.30 GiB | 2.98 GiB |
+
+Both have 384 routed experts per layer. Multiply bank size by picks
+per layer divided by 384. This estimates selected payload before
+reuse, excluding shared experts, attention, the output head, replay
+and speculation. It predicts neither PCIe traffic nor a speed ratio.
+
+The local Diffbot recipe assigns 10,064 experts permanently to VRAM,
+leaves 5,296 in pinned RAM and adds 512 hot slots per GPU. It runs
+cold experts alongside resident work, either directly over PCIe or on
+CPU cores. Its 16,384-token prefill chunks, tensor parallel execution,
+INT8 tensor-core projections, CUDA graphs and five-token DSpark
+drafting change the amount of work amortized per transfer and launch.
+Its published 40K fresh prefill and speculative coding numbers are
+external results. We did not run that server in this comparison.
+
+In the Small overlap arm the 913 measured singleton prompt tokens
+required 766.78 GiB of expert uploads, just 182.02 GiB from pinned
+sources. Of 65.39 s to first tokens combined, the host spent 49.68 s
+staging grouped picks, including 32.86 s in upload calls. These
+intervals include waits and can overlap kernel execution. They do
+not establish PCIe saturation. During decode, 41,161 of 585,216
+picks missed, costing 762.77 GiB for 1,524 steps. Measure cold
+expert execution without mandatory cache admission and weight reuse
+on real long prompts before attributing the difference to GPU math.

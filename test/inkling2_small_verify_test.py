@@ -162,6 +162,12 @@ class VerifyTest(unittest.TestCase):
             report["cache"] = cache_settings(args)
             run()
             self.assertTrue(json.loads((path / "verification.json").read_text())["prompt_reads"])
+            args.decode_overlap = True
+            with self.assertRaisesRegex(ValueError, "Mismatched"):
+                run()
+            report["cache"] = cache_settings(args)
+            run()
+            self.assertTrue(json.loads((path / "verification.json").read_text())["decode_overlap"])
             args.frequency_cache = True
             with self.assertRaisesRegex(ValueError, "Mismatched"):
                 run()

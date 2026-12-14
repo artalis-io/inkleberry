@@ -489,7 +489,7 @@ extern "C" __attribute__((visibility("default"))) int
 ifn_small_cuda_route_group(ifn_small_cuda_work *work, int layer, const uint8_t *matrix,
                            const float *bias, const float *input, ifn_small_route *route,
                            float *logits, float *output) {
-    if (!work || !work->expert_table || !matrix || !bias || !input || !route || !output ||
+    if (!work || work->pending_rows || !work->expert_table || !matrix || !bias || !input || !route || !output ||
         layer < 0 || layer >= ifn_small_router_layers)
         return cudaErrorInvalidValue;
     IFN_SMALL_CUDA_TRY(cudaSetDevice(work->gpu));
@@ -636,9 +636,11 @@ cudaError_t ifn_small_project_prompt(ifn_small_prompt_work *p, const ifn_small_r
 cudaError_t ifn_small_prompt_range(ifn_small_cuda_work *work, int first, int picks) {
     const auto *table = work->expert_table + work->pending_layer * ifn_small_router_experts;
     const auto tiles = work->early && !first ? work->prefix : work->suffix;
-    work->tile_counts[0] += picks - 4 * tiles.quads - 2 * tiles.pairs;
-    work->tile_counts[1] += tiles.pairs;
-    work->tile_counts[2] += tiles.quads;
+    if (work->pending_rows > 1) {
+        work->tile_counts[0] += picks - 4 * tiles.quads - 2 * tiles.pairs;
+        work->tile_counts[1] += tiles.pairs;
+        work->tile_counts[2] += tiles.quads;
+    }
     return work->pending_layer < ifn_small_nvfp4_layers
         ? ifn_small_project_prompt<true>(work->prompt, table, first, picks, tiles, work->stream)
         : ifn_small_project_prompt<false>(work->prompt, table, first, picks, tiles, work->stream);
@@ -681,11 +683,7 @@ ifn_small_cuda_prompt_counts(const ifn_small_cuda_work *work, unsigned long long
 
 // Stable counting sort by (missing, expert). The early and late ranges
 // scatter to disjoint slots. Only the final reduction reads all slots.
-extern "C" __attribute__((visibility("default"))) int
-ifn_small_cuda_prompt_overlap(ifn_small_cuda_work *work, int layer, const uint8_t *matrix,
-                              const float *bias, const float *input, ifn_small_route *routes,
-                              int count) {
-    IFN_SMALL_CUDA_TRY(ifn_small_cuda_prompt_routes(work, layer, matrix, bias, input, routes, count));
+static int ifn_small_begin_split(ifn_small_cuda_work *work, const ifn_small_route *routes, int count) {
     int offsets[ifn_small_router_experts] = {};
     for (int row = 0; row < count; ++row)
         for (int id : routes[row].ids)
@@ -724,9 +722,48 @@ ifn_small_cuda_prompt_overlap(ifn_small_cuda_work *work, int layer, const uint8_
 }
 
 extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_prompt_overlap(ifn_small_cuda_work *work, int layer, const uint8_t *matrix,
+                              const float *bias, const float *input, ifn_small_route *routes,
+                              int count) {
+    IFN_SMALL_CUDA_TRY(ifn_small_cuda_prompt_routes(work, layer, matrix, bias, input, routes, count));
+    return ifn_small_begin_split(work, routes, count);
+}
+
+// Reuse the scalar router's device input and exact selection. All-hit and
+// all-miss routes keep their normal disposition. Only a mixed group opens
+// a one-row window, owned until projection completion or explicit abort.
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_decode_overlap(ifn_small_cuda_work *work, int layer, const uint8_t *matrix,
+                              const float *bias, const float *input, ifn_small_route *route,
+                              float *logits, float *output) {
+    IFN_SMALL_CUDA_TRY(ifn_small_cuda_route_group(work, layer, matrix, bias, input, route, logits, output));
+    if (!route->missing || route->missing == (1u << ifn_small_router_top) - 1)
+        return cudaSuccess;
+    if (!work->prompt)
+        IFN_SMALL_CUDA_TRY(cudaMalloc(&work->prompt, sizeof(ifn_small_prompt_work)));
+    auto *p = work->prompt;
+    for (auto &slot : work->pending_slots)
+        slot = 0;
+    for (int i = 0; i < ifn_small_router_top; ++i) {
+        const int id = route->ids[i];
+        if (id < 0 || id >= ifn_small_router_experts || work->pending_slots[id])
+            return cudaErrorInvalidValue;
+        work->ids[i] = id;
+        work->pending_slots[id] = route->missing & (1u << i) ? 1 : 2;
+    }
+    work->pending_layer = layer;
+    work->pending_rows = 1;
+    IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(p->input, work->input, ifn_small_width * sizeof(float),
+                                       cudaMemcpyDeviceToDevice, work->stream));
+    IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(p->routes, work->route, sizeof(*route),
+                                       cudaMemcpyDeviceToDevice, work->stream));
+    return ifn_small_begin_split(work, route, 1);
+}
+
+extern "C" __attribute__((visibility("default"))) int
 ifn_small_cuda_prompt_project(ifn_small_cuda_work *work, int layer, const int *order,
                               float *output, int count) {
-    if (!work || count < 2 || count != work->pending_rows || layer != work->pending_layer ||
+    if (!work || count < 1 || count != work->pending_rows || layer != work->pending_layer ||
         !output || (work->early ? order != nullptr : order == nullptr))
         return cudaErrorInvalidValue;
     IFN_SMALL_CUDA_TRY(cudaSetDevice(work->gpu));

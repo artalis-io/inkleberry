@@ -279,7 +279,7 @@ class WindowFrequency:
 class DeviceExperts:
     def __init__(self, projections, budget, reserve, cleanup, device_route=False,
                  refill_group=False, reuse_slots=False, slot_window=1, prefer_pinned=False, protected_percent=0,
-                 prompt_overlap=False, prompt_reuse=1, frequency_cache=False, prefill_only=False):
+                 prompt_overlap=False, prompt_reuse=1, frequency_cache=False, prefill_only=False, decode_overlap=False):
         self.projections = projections
         self.budget = budget
         self.reserve = reserve
@@ -313,6 +313,10 @@ class DeviceExperts:
             lib.ifn_small_cuda_prompt_reuse.argtypes = [C.c_void_p, C.c_int]
             lib.ifn_small_cuda_prompt_counts.argtypes = [C.c_void_p, C.POINTER(C.c_ulonglong)]
             projections.check(lib.ifn_small_cuda_prompt_reuse(projections.work, prompt_reuse))
+        self.decode_overlap = decode_overlap
+        self.split_groups = 0
+        if decode_overlap and (not prompt_overlap or refill_group):
+            raise ValueError("Decode overlap requires prompt overlap without rerouting")
         self.prompt_overlap = prompt_overlap
         self.split_windows = self.early_picks = 0
         if prompt_overlap:
@@ -336,6 +340,10 @@ class DeviceExperts:
                 C.c_void_p, C.c_int, C.c_void_p, C.c_void_p, C.c_void_p,
                 C.POINTER(Route), C.c_void_p, C.c_void_p,
             ]
+            if decode_overlap:
+                lib.ifn_small_cuda_decode_overlap.argtypes = lib.ifn_small_cuda_route_group.argtypes
+                lib.ifn_small_cuda_prompt_project.argtypes = [
+                    C.c_void_p, C.c_int, C.POINTER(C.c_int), C.c_void_p, C.c_int]
             projections.check(lib.ifn_small_cuda_routes_enable(projections.work))
         cleanup.callback(self.close)
 
@@ -353,7 +361,7 @@ class DeviceExperts:
         if self.segments:
             # Under reserve pressure even the protected list may have to shrink.
             order = self.segments.probation or self.segments.protected
-        # Only prompt sweeps hold a selection. The recency list stays
+        # Grouped refills can hold a selection. The recency list stays
         # current even while frequency determines the prompt victims.
         by_score = self.frequency and (held or not self.prefill_only)
         key = self.frequency.victim(held) if by_score else next(iter(order))
@@ -516,8 +524,11 @@ class DeviceExperts:
         gpu.check(gpu.lib.ifn_small_cuda_cache_info(gpu.gpu, C.byref(free)))
         if free.value + self.resident < self.reserve + required + (2 << 20):
             return False
+        # Frequency can evict a just-inserted low-score pick before the
+        # next upload. LRU keeps the last eight touches on its own.
+        held = {(layer, expert) for expert in route.ids} if self.frequency and not self.prefill_only else ()
         for expert in route.ids:
-            if self.access(loader, layer, expert) is not None:
+            if self.access(loader, layer, expert, held=held) is not None:
                 raise RuntimeError("Device capacity changed during Small group refill")
         if any((layer, expert) not in self.entries for expert in route.ids):
             raise RuntimeError("Incomplete Small group refill")
@@ -585,11 +596,26 @@ class DeviceExperts:
     def select(self, loader, layer, weights, bias, source, logits, ids, coefficients, output, grouped):
         route = Route()
         gpu = self.projections
-        gpu.check(gpu.lib.ifn_small_cuda_route_group(
-            gpu.work, layer, gpu.router_address(layer, weights), bias, source,
-            C.byref(route), logits, output))
-        for i in range(8):
-            ids[i], coefficients[i] = route.ids[i], route.coefficients[i]
+        select = (gpu.lib.ifn_small_cuda_decode_overlap if self.decode_overlap
+                  else gpu.lib.ifn_small_cuda_route_group)
+        try:
+            gpu.check(select(gpu.work, layer, gpu.router_address(layer, weights), bias, source,
+                             C.byref(route), logits, output))
+            for i in range(TOP_K):
+                ids[i], coefficients[i] = route.ids[i], route.coefficients[i]
+            if self.decode_overlap and 0 < route.missing < (1 << TOP_K) - 1:
+                self.route_misses += 1
+                if not self.refill(loader, layer, route):
+                    gpu.check(gpu.lib.ifn_small_cuda_prompt_abort(gpu.work))
+                    return
+                gpu.check(gpu.lib.ifn_small_cuda_prompt_project(gpu.work, layer, None, output, 1))
+                self.split_groups += 1
+                grouped[0] = 1
+                return
+        except BaseException:
+            if self.decode_overlap:
+                gpu.check(gpu.lib.ifn_small_cuda_prompt_abort(gpu.work))
+            raise
         if route.missing:
             self.route_misses += 1
             if self.lookahead:
@@ -642,7 +668,7 @@ class DeviceExperts:
             counters = (C.c_ulonglong * 3)()
             gpu.check(gpu.lib.ifn_small_cuda_prompt_counts(gpu.work, counters))
             tiles = dict(zip(("single", "pair", "quad"), counters))
-        return dict(prompt_windows=self.prompt_windows, prompt_route_ns=self.prompt_route_ns,
+        return dict(split_groups=self.split_groups, prompt_windows=self.prompt_windows, prompt_route_ns=self.prompt_route_ns,
                     prompt_stage_ns=self.prompt_stage_ns, prompt_copy_ns=self.prompt_copy_ns,
                     prompt_project_ns=self.prompt_project_ns,
                     prompt_tiles=tiles, split_windows=self.split_windows, early_picks=self.early_picks, busy_refills=busy,
@@ -1462,7 +1488,8 @@ def run(args):
         caches = [DeviceExperts(p, budget << 20, reserve, cleanup, args.device_route,
                                 args.refill_group, args.reuse_slots or args.compare_reuse, args.slot_window,
                                 args.prefer_pinned_victim, args.protected_percent, args.prompt_overlap,
-                                args.prompt_reuse, args.frequency_cache, args.frequency_prefill_only)
+                                args.prompt_reuse, args.frequency_cache, args.frequency_prefill_only,
+                                args.decode_overlap)
                   for p, budget in zip(projections, budgets) if args.expert_vram_mib is not None]
         if args.pipeline:
             from inkling2_small_pipeline import benchmark
@@ -1671,6 +1698,8 @@ if __name__ == "__main__":
     parser.add_argument("--refill-group", action="store_true")
     parser.add_argument("--resident-router", action="store_true")
     parser.add_argument("--resident-group", action="store_true")
+    parser.add_argument("--decode-overlap", action="store_true",
+                        help="Project resident scalar picks while loading missing experts")
     parser.add_argument("--prompt-reads", action="store_true",
                         help="Read one grouped prompt expert ahead when the stage fits in host RAM")
     parser.add_argument("--resident-dense", action="store_true")
@@ -1761,6 +1790,8 @@ if __name__ == "__main__":
         parser.error("Lookahead needs device routing, reused slots, pinned RAM, logit digests and no group refill")
     if args.prompt_reuse > 1 and not args.prompt_moe:
         parser.error("--prompt-reuse requires --prompt-moe")
+    if args.decode_overlap and not (args.prompt_overlap and (args.logit_digest or args.mtp_reference)):
+        parser.error("--decode-overlap requires --prompt-overlap and digests or an MTP control")
     if args.prompt_overlap and not args.prompt_moe:
         parser.error("--prompt-overlap requires --prompt-moe")
     if args.prompt_moe and (not args.device_route or args.prefill_width < 2 or args.expert_lookahead

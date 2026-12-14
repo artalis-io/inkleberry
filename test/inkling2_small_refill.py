@@ -410,6 +410,56 @@ class RefillTest(unittest.TestCase):
         self.assertFalse(self.resident)
         self.gpu.lib.ifn_small_cuda_cache_overwrite.assert_not_called()
 
+    def test_decode_overlap_uses_one_route_and_preserves_evicted_hits(self):
+        lib = self.gpu.lib
+        lib.ifn_small_cuda_decode_overlap.side_effect = self.launch
+        with ExitStack() as stack:
+            self.cache = DeviceExperts(self.gpu, 32, 0, stack, device_route=True,
+                                       prompt_overlap=True, decode_overlap=True)
+            self.assertEqual(self.select(), 0)  # all missing
+            for expert in range(1, 9):
+                self.cache.access(self.loader, 0, expert)
+            self.assertEqual(self.select(), 1)
+            self.assertEqual(list(self.cache.entries), [(0, i) for i in range(8)])
+            self.assertEqual(self.select(), 1)  # all resident
+            self.assertEqual((self.cache.split_groups, self.cache.group_hits), (1, 1))
+            self.assertEqual(lib.ifn_small_cuda_decode_overlap.call_count, 3)
+            lib.ifn_small_cuda_route_group.assert_not_called()
+            lib.ifn_small_cuda_prompt_project.assert_called_once_with(self.gpu.work, 0, None, None, 1)
+            lib.ifn_small_cuda_prompt_abort.assert_not_called()
+
+    def test_decode_frequency_refill_keeps_low_score_picks(self):
+        lib = self.gpu.lib
+        lib.ifn_small_cuda_decode_overlap.side_effect = self.launch
+        with ExitStack() as stack:
+            self.cache = DeviceExperts(self.gpu, 32, 0, stack, device_route=True,
+                                       prompt_overlap=True, decode_overlap=True, frequency_cache=True)
+            for expert in range(7, 15):
+                for _ in range(3):
+                    self.cache.access(self.loader, 0, expert)
+            # Newly loaded picks would score below every existing victim.
+            self.assertEqual(self.select(), 1)
+            self.assertEqual(self.resident, set(range(TOP_K)))
+            self.assertEqual(self.cache.frequency.scores[0, 0], 4)
+            self.assertEqual(self.cache.frequency.scores[0, 7], 16)
+
+    def test_decode_overlap_drains_on_capacity_and_upload_failure(self):
+        lib = self.gpu.lib
+        lib.ifn_small_cuda_decode_overlap.side_effect = self.launch
+        with ExitStack() as stack:
+            self.cache = DeviceExperts(self.gpu, 31, 0, stack, device_route=True,
+                                       prompt_overlap=True, decode_overlap=True)
+            self.cache.access(self.loader, 0, 0)
+            self.assertEqual(self.select(), 0)
+            lib.ifn_small_cuda_prompt_abort.assert_called_once_with(self.gpu.work)
+            self.cache.budget = 32
+            self.loader.expert = Mock(side_effect=RuntimeError("failed refill"))
+            with self.assertRaisesRegex(RuntimeError, "failed refill"):
+                self.select()
+            self.assertEqual(lib.ifn_small_cuda_prompt_abort.call_count, 2)
+            lib.ifn_small_cuda_prompt_project.assert_not_called()
+            self.assertEqual(self.cache.split_groups, 0)
+
     def test_refill_rechecks_late_hits_after_eviction(self):
         for expert in range(1, 9):
             self.cache.access(self.loader, 0, expert)

@@ -269,6 +269,7 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
         report = dict(mode=args.pipeline, prompts=panel,
                       turnover_width=lane_count if args.prompt_turnover else 0,
                       layer_cut=args.layer_cut, profile=args.profile,
+                      decode_overlap=args.decode_overlap,
                       prompt_reads=args.prompt_reads, retain_dense=args.retain_dense,
                       paired_decode=args.compare_decode and name == "pipeline",
                       expert_ram_mib=args.expert_ram_mib, expert_pinned_mib=args.expert_pinned_mib,

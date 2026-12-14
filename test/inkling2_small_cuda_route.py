@@ -62,6 +62,46 @@ def split_window(device, address, cleanup, reuse):
     project.argtypes = [C.c_void_p, C.c_int, C.POINTER(C.c_int), C.c_void_p, C.c_int]
     abort = lib.ifn_small_cuda_prompt_abort
     abort.argtypes = [C.c_void_p]
+    split = lib.ifn_small_cuda_decode_overlap
+    split.argtypes = lib.ifn_small_cuda_route_group.argtypes
+    route = Route()
+
+    def scalar(missing):
+        device.check(split(work, 0, address, bias, inputs[0], C.byref(route), None, output[0]))
+        assert route.missing == missing
+
+    try:
+        # Exercise non-contiguous holes and both endpoints of the sorted order.
+        for mask in (128, 1, 0x55, 0xfe, 0xff, 0):
+            for i in range(TOP_K):
+                update(i, None if mask & (1 << i) else (active if i == 0 else empty))
+            scalar(mask)
+            if mask == 255:
+                assert project(work, 0, None, output, 1) == 1
+                continue
+            if mask:
+                assert split(work, 0, address, bias, inputs[0], C.byref(route), None, output[0]) == 1
+                assert project(work, 0, None, output, 1) == 1
+                scalar(mask)
+                device.check(abort(work))
+                scalar(mask)
+                for i in range(TOP_K):
+                    if mask & (1 << i):
+                        update(i, active if i == 0 else empty)
+                device.check(project(work, 0, None, output, 1))
+            assert bytes(output[0]) == bytes(reference[0])
+        update(7, None)
+        scalar(128)
+        update(0, None)
+        update(0, empty)
+        update(7, empty)
+        device.check(project(work, 0, None, output, 1))
+        assert bytes(output[0]) == bytes(reference[0])
+        update(0, active)
+        update(7, None)
+    finally:
+        device.check(abort(work))
+
     try:
         device.check(begin(work, 0, address, bias, inputs, routes, count))
         assert all(r.missing == 128 for r in routes)
