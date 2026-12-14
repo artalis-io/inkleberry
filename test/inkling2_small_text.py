@@ -1316,7 +1316,7 @@ def generate(args, library, loader, profile, caches):
     (args.output / "generation.json").write_text(json.dumps(
         dict(PROVENANCE, profile=args.profile, generate=args.generate, cache=cache_settings(args),
              prompt_ids=args.prompt_ids, alternate_prompt_ids=args.alternate_prompt_ids,
-             prompts=args.prompts,
+             prompts=args.prompts, prompt_turnover=args.prompt_turnover,
              layer_cut=args.layer_cut, prefill_width=args.prefill_width,
              resident_dense=args.resident_dense, resident_router=args.resident_router, device_route=args.device_route,
              device_head=args.device_head, refill_group=args.refill_group,
@@ -1577,7 +1577,9 @@ if __name__ == "__main__":
     parser.add_argument("--prompt-ids", type=int, nargs="+")
     parser.add_argument("--alternate-prompt-ids", type=int, nargs="+")
     parser.add_argument("--extra-prompt-ids", type=int, nargs="+", action="append", default=[],
-                        help="Supply twice for four distinct inputs in solo or pipeline mode")
+                        help="Supply twice for four inputs, or once per additional input with --prompt-turnover")
+    parser.add_argument("--prompt-turnover", action="store_true",
+                        help="Consume distinct inputs once, one full cohort per iteration")
     parser.add_argument("--mtp-reference", type=Path,
                         help="Verify one MTP run per request against a separate greedy generation.json")
     parser.add_argument("--verify-mtp", type=Path, help="CUDA draft library for verification")
@@ -1667,7 +1669,10 @@ if __name__ == "__main__":
         parser.error("--alternate-prompt-ids requires generation")
     if args.mtp_reference and (not args.verify_mtp or args.compare_dense or args.compare_draft):
         parser.error("--mtp-reference requires --verify-mtp without an in-process comparison")
-    if args.extra_prompt_ids and (not args.generate or not args.alternate_prompt_ids
+    if args.prompt_turnover:
+        if not (args.generate and args.logit_digest and args.prompt_ids and args.alternate_prompt_ids):
+            parser.error("--prompt-turnover requires generation, logit digests and distinct prompts")
+    elif args.extra_prompt_ids and (not args.generate or not args.alternate_prompt_ids
                                   or len(args.extra_prompt_ids) != 2 or (args.verify_mtp and not args.mtp_reference)
                                   or (args.pipeline and args.pipeline_requests != 4)
                                   or (not args.pipeline and args.repeat < 4)):
@@ -1677,6 +1682,10 @@ if __name__ == "__main__":
         if args.alternate_prompt_ids:
             prompts.append(args.alternate_prompt_ids)
         prompts.extend(args.extra_prompt_ids)
+        if args.prompt_turnover:
+            width = args.pipeline_requests if args.pipeline else 1
+            if len(prompts) != width * args.repeat or len(set(map(tuple, prompts))) != len(prompts):
+                parser.error("--prompt-turnover needs one unique prompt per lane per iteration")
         args.prompts = prompts
         if args.trace_cases or any(not prompt or len(prompt) + args.generate > context_limit
                                    or any(not 0 <= t < VOCAB for t in prompt) for prompt in prompts):

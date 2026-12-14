@@ -4134,3 +4134,49 @@ Keep the frequency policy opt-in. The gains were measured on repeated
 rotations. Test prompt turnover and long continuations with independent
 requests before choosing defaults. All changes remain in the Small
 qualification driver. No shipped Mini code or CUDA kernel changed.
+
+### Prompt turnover and longer continuations
+
+The repeated rotations above overestimate the benefit of retaining
+high-frequency experts. Test each request only once per process.
+Tokenize the 14 raw strings in
+[test/fixtures/inkling2_small_turnover.json](../../test/fixtures/inkling2_small_turnover.json)
+with the pinned tokenizer, no added special tokens. Use the previous
+64-row overlap and four-row reuse configuration with
+`--prompt-turnover --logit-digest --generate 128`. Pass the first
+two token lists via `--prompt-ids` and `--alternate-prompt-ids`,
+then one `--extra-prompt-ids` per remaining input. Use `--repeat 14`
+for singleton and `--pipeline overlap --pipeline-requests 2 --repeat 7`
+for pairs. The driver requires one unique prompt per lane per iteration.
+Compare each pair with its corresponding two singleton sequences,
+including logit digests and per-cohort token counts.
+
+Toggle `--frequency-cache` off / on / off in fresh processes. All
+requests reached 128 outputs. All 84 requests agreed on 10,752
+predictions and their logit digests. Exclude the first two requests
+per process from timing. The remaining requests still bring in new
+experts. Each two-lane process read 234.78 GiB into RAM in the first
+cohort and another 97.98 GiB over the six measured cohorts, with
+zero RAM evictions. This exercise includes demand loading. The warm
+RAM gate used for repeated cohorts does not apply.
+
+| Median [min, max] | LRU before | Frequency | LRU after |
+|---|---:|---:|---:|
+| Singleton prefill tok/s | 9.19 [6.08, 15.38] | 16.30 [6.86, 19.42] | 14.09 [6.51, 16.79] |
+| Singleton decode tok/s | 12.08 [8.41, 14.82] | 10.39 [7.40, 13.96] | 13.68 [9.13, 16.46] |
+| Singleton output tok/s including prefill | 6.79 [4.89, 9.59] | 7.16 [4.56, 9.72] | 8.32 [5.03, 11.06] |
+| Pair aggregate prefill tok/s | 15.62 [8.41, 19.93] | 17.57 [8.77, 23.42] | 15.58 [8.42, 19.94] |
+| Pair aggregate decode tok/s | 16.91 [12.62, 21.54] | 15.22 [10.93, 19.16] | 16.90 [12.64, 21.58] |
+| Pair output tok/s including prefill | 10.38 [6.92, 12.48] | 10.35 [6.49, 12.05] | 10.41 [6.93, 12.43] |
+
+Singleton decode uploads increased from 762.77 to 1,325.30 GiB.
+In pairs the prefill uploads fell from 754.97 to 616.87 GiB but
+decode uploads rose from 1,095.72 to 1,394.65 GiB. Pooled p95 token
+intervals in pairs were 209/239/208 ms. Paired bootstrap prefill
+ratios for pairs were 1.125 [1.078, 1.251] and 1.127 [1.072, 1.261].
+Decode ratios were 0.900 [0.861, 0.914] and 0.901 [0.862, 0.912].
+Resample 12 singleton requests or six complete pairs with replacement,
+10,000 draws and seed 137. Peak sampled GPU memory reached 85,484
+and 90,866 MiB. Evidence directory `turnover.DkW9VP`. Retain LRU
+as default. The turnover results rule out unconditional promotion
+of the full frequency policy.

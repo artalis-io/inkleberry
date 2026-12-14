@@ -181,9 +181,10 @@ def split_budget(total, capacities):
 def benchmark(args, library, profile, shards, cuda, attention, caches, bind, token_step):
     from inkling2_small_text import CudaAttention, ExpertRAM, expert_capacity
 
-    prompts = list(args.prompts)
-    if args.pipeline_requests == 4 and len(prompts) == 2:
-        prompts += prompts[::-1]
+    panel = list(args.prompts)
+    lane_count = args.pipeline_requests
+    if not args.prompt_turnover and lane_count == 4 and len(panel) == 2:
+        panel += panel[::-1]
     eos = json.loads((args.model / "config.json").read_text()).get("eos_token_id", [])
     if isinstance(eos, int):
         eos = [eos]
@@ -206,13 +207,15 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
             for cache in caches:
                 cache.enable_lookahead(stack)
         locks = [Lock() for _ in attention]
-        lanes = [Lane(locks, banks, args.prefill_width) for _ in prompts]
+        lanes = [Lane(locks, banks, args.prefill_width) for _ in range(lane_count)]
         devices = [attention] + [[CudaAttention(args.cuda_attention, a.gpu, a.first, a.end)
                                   for a in attention] for _ in lanes[1:]]
         for lane, states in zip(lanes, devices, strict=True):
             lane.loader = bind(args, shards, None, cuda, states, caches, lane)
             stack.callback(lane.loader.layer_files.close)
         for iteration, name in product(range(args.repeat), widths):
+            start = iteration * lane_count if args.prompt_turnover else 0
+            prompts = panel[start:start + lane_count]
             # All work from the previous cohort has joined. Preserve both LRUs.
             if args.compare_reuse:
                 for cache in caches:
@@ -259,7 +262,9 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                 print(f"{name} cohort {iteration + 1}: {wall['tokens']} outputs in {wall['seconds']:.3f}s",
                       flush=True)
     for name, width in widths.items():
-        report = dict(mode=args.pipeline, prompts=prompts, layer_cut=args.layer_cut, profile=args.profile,
+        report = dict(mode=args.pipeline, prompts=panel,
+                      turnover_width=lane_count if args.prompt_turnover else 0,
+                      layer_cut=args.layer_cut, profile=args.profile,
                       paired_decode=args.compare_decode and name == "pipeline",
                       expert_ram_mib=args.expert_ram_mib, expert_pinned_mib=args.expert_pinned_mib,
                       expert_lookahead=args.expert_lookahead,
@@ -316,7 +321,13 @@ def check_banks(run, ram_mib, pinned_mib):
 def qualify(solo, pair, *, require_warm_ram=False):
     """Compare each cohort lane to its independent greedy request."""
     prompts = solo.get("prompts", [solo["prompt_ids"], solo["alternate_prompt_ids"]])
-    if len(prompts) not in (2, 4):
+    turnover = pair.get("turnover_width", 0)
+    if turnover or solo.get("prompt_turnover"):
+        if (type(turnover) is not int or turnover not in (2, 4)
+                or len(prompts) != turnover * len(pair["runs"])
+                or len(set(map(tuple, prompts))) != len(prompts) or not solo.get("prompt_turnover")):
+            raise ValueError("Invalid turnover panel")
+    elif len(prompts) not in (2, 4):
         raise ValueError("Expected two or four solo prompts")
     order = list(range(len(prompts)))
     if len(prompts) == 2 and len(pair["prompts"]) == 4:
@@ -334,14 +345,14 @@ def qualify(solo, pair, *, require_warm_ram=False):
         raise ValueError("Incomplete independent logit digests")
     expected = [expected[i] for i in order]
     digests = [digests[i] for i in order]
+    if turnover and not digests[0]:
+        raise ValueError("Missing turnover logit digests")
     if pair.get("paired_decode") and (not digests[0] or pair["mode"] != "overlap"):
         raise ValueError("Missing paired decode control")
-    totals = {"prefill": sum(map(len, pair["prompts"])), "decode": sum(map(len, expected)) - len(expected)}
-    if pair["mode"] == "mixed":
-        totals.clear()  # No disjoint phase durations under mixed scheduling.
+    phases = [] if pair["mode"] == "mixed" else ["prefill", "decode"]
     if pair["mode"] == "mixed" or "wall" in pair["runs"][0]:
-        totals["wall"] = sum(map(len, expected))
-    rates = {name: [] for name in totals}
+        phases.append("wall")
+    rates = {name: [] for name in phases}
     if require_warm_ram and not {"expert_ram_mib", "expert_pinned_mib", "reuse_slots"} <= pair.keys():
         raise ValueError("Missing warm RAM evidence")
     for i, run in enumerate(pair["runs"]):
@@ -365,25 +376,31 @@ def qualify(solo, pair, *, require_warm_ram=False):
                     raise ValueError("Missing cold RAM fill")
             elif reads != cold_reads:
                 raise ValueError("Warm RAM bank reads changed")
-        if run["tokens"] != expected:
+        cohort = slice(i * turnover, (i + 1) * turnover) if turnover else slice(None)
+        outputs = expected[cohort]
+        if run["tokens"] != outputs:
             raise ValueError(f"Different greedy tokens for pair {i + 1}")
-        if run.get("logits_sha256") != (digests if digests[0] else None):
+        if run.get("logits_sha256") != (digests[cohort] if digests[0] else None):
             raise ValueError(f"Different or missing logit digest for pair {i + 1}")
-        if ("wall" in run) != ("wall" in totals):
+        if ("wall" in run) != ("wall" in rates):
             raise ValueError("Inconsistent wall timing")
-        for name, count in totals.items():
+        generated = sum(map(len, outputs))
+        counts = dict(prefill=sum(map(len, pair["prompts"][cohort])),
+                      decode=generated - len(outputs), wall=generated)
+        for name in rates:
+            count = counts[name]
             phase_result = run[name]
             seconds = phase_result["seconds"]
             if phase_result["tokens"] != count or not 0 < seconds < float("inf"):
                 raise ValueError(f"Invalid {name} timing for pair {i + 1}")
-            single_pair = name == "decode" and pair.get("paired_decode") and len(order) == 2
+            single_pair = name == "decode" and pair.get("paired_decode") and len(outputs) == 2
             overlap = phase_result["overlap_lower_seconds"]
             if single_pair and overlap != 0:
                 raise ValueError("A single decode pair cannot overlap stages")
             if pair["mode"] != "serial" and not single_pair and not 0 < overlap <= seconds:
                 raise ValueError(f"No measured {name} overlap for pair {i + 1}")
             if name == "wall":
-                for ids, ttft, intervals in zip(expected, phase_result["ttft"], run["intervals"], strict=True):
+                for ids, ttft, intervals in zip(outputs, phase_result["ttft"], run["intervals"], strict=True):
                     if (len(intervals) != len(ids) - 1 or not 0 < ttft <= seconds
                             or any(not 0 < t <= seconds for t in intervals)
                             or ttft + sum(intervals) > seconds + 1e-8):

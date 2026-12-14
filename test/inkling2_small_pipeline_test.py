@@ -195,6 +195,37 @@ class PipelineTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "evidence"):
             qualify(solo, pair, require_warm_ram=True)
 
+    def test_prompt_turnover_checks_each_lane_and_its_own_timing(self):
+        for width in (2, 4):
+            prompts = [[i] * (i + 1) for i in range(2 * width)]
+            controls = [dict(tokens=[10 + i] * (i + 2), logits_sha256=str(i) * 64)
+                        for i in range(len(prompts))]
+            solo = dict(prompt_ids=prompts[0], alternate_prompt_ids=prompts[1],
+                        prompts=prompts, layer_cut=24, prompt_turnover=True, runs=controls)
+            runs = []
+            for start in (0, width):
+                batch = controls[start:start + width]
+                n = sum(len(r["tokens"]) - 1 for r in batch)
+                runs.append(dict(tokens=[r["tokens"] for r in batch],
+                                 logits_sha256=[r["logits_sha256"] for r in batch],
+                                 prefill=dict(seconds=1, tokens=n, overlap_lower_seconds=.3),
+                                 decode=dict(seconds=.5, tokens=n, overlap_lower_seconds=.2)))
+            pair = dict(mode="overlap", prompts=prompts, turnover_width=width, layer_cut=24, runs=runs)
+            self.assertEqual(qualify(solo, pair), dict(prefill=[n], decode=[2 * n]))
+            with self.assertRaisesRegex(ValueError, "turnover"):
+                qualify(solo, dict(pair, turnover_width=0))
+            with self.assertRaisesRegex(ValueError, "turnover"):
+                qualify(solo, dict(pair, runs=runs[:1]))
+            with self.assertRaisesRegex(ValueError, "turnover"):
+                qualify(dict(solo, prompts=prompts[:width] * 2), pair)
+            with self.assertRaisesRegex(ValueError, "tokens"):
+                qualify(solo, dict(pair, runs=runs[:1] * 2))
+            with self.assertRaisesRegex(ValueError, "logit"):
+                qualify(solo, dict(pair, runs=[runs[0], dict(runs[1], logits_sha256=runs[0]["logits_sha256"])]))
+            runs[1]["prefill"]["tokens"] = runs[0]["prefill"]["tokens"]
+            with self.assertRaisesRegex(ValueError, "timing"):
+                qualify(solo, pair)
+
     def test_four_distinct_controls(self):
         prompts = [[i] for i in range(4)]
         solo = dict(prompt_ids=[0], alternate_prompt_ids=[1], prompts=prompts, layer_cut=24,
