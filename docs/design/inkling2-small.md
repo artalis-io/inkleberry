@@ -2669,3 +2669,90 @@ headroom. Keep the default at zero. Pinning 60 GiB for these modest
 decode gains warrants separate evaluation on long and novel requests.
 The local `placement.Wj9BTB` bundle includes the launch script, source
 hashes, transfer and inference reports, GPU samples and bootstrap analysis.
+
+### Contiguous uploads and one-group expert lookahead
+
+On core-1, run the two-card pageable comparison first. For each
+card, then measure one copy stream alongside the existing Small
+projection stream. Use the same CUDA library as the pinned-source
+benchmark, the verified checkpoint and an empty output directory.
+
+```bash
+PYTHONPATH=tools python3 -B test/inkling2_small_warm_upload.py \
+    "$MODEL" "$VERIFIED" "$WORK/coalescing.json" --parallel --coalescing --rounds 256
+for gpu in 0 1; do
+    python3 -B test/inkling2_small_overlap.py "$MODEL" "$VERIFIED" \
+        "$LIB/cohort.so" /usr/local/cuda/lib64/libcudart.so \
+        "$WORK/overlap-$gpu.json" --gpu "$gpu" --rounds 64
+done
+```
+
+All 18 pageable passes reproduced the checkpoint bytes. With identical
+page-aligned source ranges, the four-copy / one-copy / four-copy medians
+were 29.32 / 28.04 / 27.62 GiB/s aggregate. One-copy throughput ranged
+from 27.56 to 39.14 GiB/s. The two paired 95% ratio intervals were
+0.911–1.034 and 1.011–1.393. Retain the current upload interface.
+The evidence does not establish a consistent benefit from coalescing.
+
+The lookahead probe fixes the selected experts to IDs 0–7 in execution
+order. It uses actual layer 0 NVFP4 and layer 40 MXFP8 payloads, a
+deterministic sine input and synthetic miss positions. Both schedules
+use the same pinned host sources, two alternating scratch destinations,
+and eight preloaded hit destinations. The serial control submits each
+missing expert immediately before waiting for it. Lookahead submits the
+first miss at group entry, then submits the following miss after the
+previous copy completes and before its projection. The projection
+returns synchronously, so the destination two misses behind is reusable.
+No route prediction, reduction reordering or cross-group ownership is
+involved. Host tests enumerate all 256 masks in both schedules.
+
+For each pattern and format discard one warm-up triple, then measure
+six serial / lookahead / serial triples of 64 groups each. All 184,320
+measured FP32 projection vectors matched the existing synchronous
+projection byte for byte. The table shows median microseconds per
+eight-expert group in arm order. Each GPU ran separately.
+
+| Format | Missing slots (zero-based) | GPU 0 before / overlap / after | GPU 1 before / overlap / after |
+| --- | --- | ---: | ---: |
+| NVFP4 | 0 | 634 / 634 / 634 | 634 / 634 / 634 |
+| NVFP4 | 7 | 620 / 375 / 620 | 620 / 372 / 620 |
+| NVFP4 | 0, 4 | 935 / 785 / 935 | 934 / 785 / 935 |
+| NVFP4 | 0, 2, 4, 6 | 1554 / 1337 / 1556 | 1547 / 1337 / 1547 |
+| NVFP4 | All | 2805 / 2562 / 2807 | 2789 / 2561 / 2789 |
+| MXFP8 | 0 | 1093 / 1093 / 1093 | 1093 / 1093 / 1093 |
+| MXFP8 | 7 | 1094 / 643 / 1094 | 1093 / 643 / 1093 |
+| MXFP8 | 0, 4 | 1668 / 1409 / 1668 | 1669 / 1410 / 1669 |
+| MXFP8 | 0, 2, 4, 6 | 2784 / 2417 / 2783 | 2764 / 2417 / 2764 |
+| MXFP8 | All | 4990 / 4642 / 4990 | 4990 / 4642 / 4990 |
+
+The slot-zero control leaves no preceding work to overlap and showed
+no consistent gain. For every other tested mask, both 95% paired
+bootstrap intervals for serial time divided by lookahead time lie above
+one on both GPUs (10,000 resamples). The largest gain was 1.70× with a
+single last-slot miss. Group timings exclude route selection, cache
+maintenance, descriptor updates and final weighted reduction. They
+cannot establish a token rate.
+
+Replay the earlier six teacher-forced traces in ascending expert order,
+warming on code, prose and document before SQL, dispatch and calendar.
+Count positions 1–7 that are absent from VRAM but already pinned at
+group entry. Use first-fit pinning with 60 GiB total, the same RAM and
+VRAM limits as the previous experiment, and refresh RAM recency on
+GPU hits. Each holdout has 4,800 prompt and 5,712 continuation groups.
+
+| Order | Phase | Groups with a later miss | With a later pinned miss | Eligible share of all upload bytes |
+| --- | --- | ---: | ---: | ---: |
+| Sequential | Prompt | 4,121 | 2,222 | 30.39% |
+| Sequential | Continuation | 4,538 | 1,809 | 19.76% |
+| Interleaved | Prompt | 2,673 | 630 | 16.42% |
+| Interleaved | Continuation | 2,603 | 456 | 11.15% |
+
+This is an opportunity estimate. Eligibility alone does not ensure the
+source survives until its copy completes. Five initially resident
+selections across the two replays were evicted by earlier misses within
+the same group. A driver experiment needs a retained source until DMA
+completion, budgeted destinations and a fresh residency check at each
+slot. Preserve the existing all-resident grouped kernel and compare
+the mixed path with normal decoding before enabling it.
+Local evidence bundle `overlap.iNguDX` includes the source hashes,
+launch command, timing samples, bootstrap and trace analysis.

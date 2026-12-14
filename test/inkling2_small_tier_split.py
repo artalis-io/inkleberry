@@ -11,10 +11,38 @@ import unittest
 from unittest.mock import patch
 
 import inkling2_small_tier_replay as tier
+from inkling2_small_overlap import schedule
 from inkling2_small_warm_upload import contiguous_sources, registered_upload, transfer
 
 
 class SplitTest(unittest.TestCase):
+    def test_lookahead_every_miss_mask(self):
+        for mask in range(256):
+            misses = [i for i in range(8) if mask & (1 << i)]
+            for overlap in (False, True):
+                pending, ready, done = [], {}, []
+
+                def submit(i):
+                    self.assertFalse(pending)
+                    slot = misses.index(i) % 2
+                    self.assertNotIn(slot, ready)
+                    pending.append((slot, i))
+
+                def wait():
+                    slot, i = pending.pop()
+                    ready[slot] = i
+
+                def project(i):
+                    if i in misses:
+                        self.assertEqual(ready.pop(misses.index(i) % 2), i)
+                    future = [j for j in misses if j > i]
+                    self.assertEqual([j for _, j in pending], future[:1] if overlap else [])
+                    done.append(i)
+
+                schedule(misses, overlap, submit, wait, project)
+                self.assertEqual(done, list(range(8)))
+                self.assertFalse(pending or ready)
+
     def test_coalescing_preserves_payload_and_source_addresses(self):
         chunks = [b"up", b"s", b"down", b"scale"]
         with ExitStack() as cleanup:
