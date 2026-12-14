@@ -405,3 +405,24 @@ unavailable. The kernel trace does not measure either hardware counter.
   Avoid assuming that replication or speculative verification is free.
   Measurements must separate layer scheduling from reductions, cache
   policy, attention precision and kernel changes.
+
+### Independent Maya check
+
+After the build run `build135/ik2_kernels_test` and separately
+`IK2_TEST_TIME=1 build135/ik2_kernels_test` on an idle reserved GPU.
+The normal test failed six bitwise comparisons in both the CMake and
+direct builds. IQ3_XXS (N=1031) and IQ4_XS (N=513) failed at T=2,5,8
+for `mv_blocks_rows` vs `mv_blocks`. See `ctest.log` and `test.log`.
+Timing mode ran three times. Its synthetic Q8 planar 49,152-row single
+column took 0.155, 0.154 and 0.155 ms for 240.6 MB, using the test's
+own best-of selection. See `time-{1,2,3}.log`. These tests neither
+reproduce nor disprove the published Small result.
+
+### Live long-prompt results
+
+[Fresh sequence measurements](inkling2-small-prefill.md) on the
+strict path put median warm throughput through the first token at
+82.63 / 96.28 / 95.87 tok/s on 2K / 4K / 8K C prefixes respectively.
+Every warm pass reloaded the full expert union despite RAM hits.
+[Backing and capacity analysis](inkling2-small-streaming.md) and
+[request isolation](inkling2-small-batching.md) give the implications.
