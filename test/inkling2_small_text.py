@@ -1570,6 +1570,8 @@ def generate(args, library, loader, profile, caches):
                                 expert_tiers=expert_traffic(before, after),
                                 prefill_expert_tiers=expert_traffic(before, boundary),
                                 decode_expert_tiers=expert_traffic(boundary, after)))
+            if args.long_prefill:
+                results[-1]["prompt_body_seconds"] = loader.head_start - start
             if ram:
                 results[-1]["prefill_ram"] = ram_traffic(initial, ready)
                 results[-1]["decode_ram"] = ram_traffic(ready, ram.counters())
@@ -1671,7 +1673,12 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
     loader = Loader(shards, args.output, ram)
     loader.cuda_attention = attention
     loader.attention_post = args.attention_post
-    loader.head_device = cuda[-1] if args.device_head else None
+    loader.head_device = cuda[0 if args.head_on_first else -1] if args.device_head else None
+
+    def head(weights, rows, source, result):
+        if args.long_prefill:
+            loader.head_start = time.monotonic()
+        return loader.head_device.head(weights, rows, source, result)
 
     def owner(layer):
         return int(args.second_gpu is not None and layer >= args.layer_cut)
@@ -1732,7 +1739,7 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
         DeviceAttention(loader.checked(device_attention)) if attention else DeviceAttention(),
         DeviceConv(loader.checked(device_convolution)) if attention else DeviceConv(),
         RoutedExpert(loader.checked(routed)) if caches else RoutedExpert(),
-        DeviceHead(loader.checked(cuda[-1].head)) if args.device_head else DeviceHead(),
+        DeviceHead(loader.checked(head if args.long_prefill else loader.head_device.head)) if args.device_head else DeviceHead(),
         DeviceHandoff(loader.checked(handoff.copy)) if handoff else DeviceHandoff(),
         ResidentGroup(loader.checked(resident_group)) if args.resident_group else ResidentGroup(),
         DeviceRoute(loader.checked(device_route)) if args.device_route else DeviceRoute(),
@@ -1901,7 +1908,11 @@ if __name__ == "__main__":
     parser.add_argument("--resident-dense", action="store_true")
     parser.add_argument("--retain-dense", action="store_true",
                         help="Keep immutable attention matrices across generation requests")
+    parser.add_argument("--long-prefill", action="store_true",
+                        help="Measure one prediction up to 8192 prompt tokens with IFN_SMALL_LONG_PROMPT")
     parser.add_argument("--device-head", action="store_true")
+    parser.add_argument("--head-on-first", action="store_true",
+                        help="Place the solo generation output head on the first of two GPUs")
     parser.add_argument("--generate", type=int, default=0)
     parser.add_argument("--prompt-ids", type=int, nargs="+")
     parser.add_argument("--alternate-prompt-ids", type=int, nargs="+")
@@ -1951,6 +1962,9 @@ if __name__ == "__main__":
     if ((args.device_head or args.expert_vram_mib is not None) and not args.cuda_projections) or (
             args.resident_dense and not args.cuda_attention):
         parser.error("Requested device residency requires the corresponding CUDA library")
+    if args.head_on_first and (not args.device_head or args.second_gpu is None or not args.generate
+                               or args.pipeline or args.verify_mtp):
+        parser.error("--head-on-first requires solo two-GPU generation with --device-head and no MTP")
     if args.prompt_read_depth != 1 and not args.prompt_reads:
         parser.error("--prompt-read-depth requires --prompt-reads")
     if args.lazy_pages and not args.expert_ram_mib:
@@ -2022,6 +2036,11 @@ if __name__ == "__main__":
     if args.generate < 0 or args.repeat < 1:
         parser.error("Expected nonnegative generation length and a positive repeat count")
     context_limit = 4096 if args.cuda_attention else 1024
+    if args.long_prefill:
+        if (not args.cuda_attention or not args.device_head or not args.prompt_last or args.generate != 1
+                or args.pipeline or args.verify_mtp or not args.logit_digest):
+            parser.error("--long-prefill needs solo CUDA prompt-last, device head, digests and --generate 1")
+        context_limit = 8193
     if args.alternate_prompt_ids and not args.generate:
         parser.error("--alternate-prompt-ids requires generation")
     if args.mtp_reference and (not args.verify_mtp or args.compare_dense or args.compare_draft):
@@ -2059,7 +2078,7 @@ if __name__ == "__main__":
     if args.logit_digest and (not args.generate or args.verify_mtp):
         parser.error("--logit-digest requires ordinary generation or pipeline mode")
     if args.prefill_width > 1 and (not args.generate or not args.cuda_attention
-                                  or max(map(len, prompts)) > 1024):
+                                  or (not args.long_prefill and max(map(len, prompts)) > 1024)):
         parser.error("Chunked prompts require CUDA generation up to 1024 prompt positions")
     if (args.compare_dense or args.compare_draft or args.draft_prefix) and args.target_width == 1:
         parser.error("Draft prefixes and projection comparisons require grouped targets")

@@ -129,10 +129,18 @@ recovers the small decode loss.
 
 In the 128-token trace, 153 ms of GPU gaps fell between activation
 downloads and uploads for consecutive attention and MLP calls.
-Attribute these gaps to host row preparation, submission and waits
-before moving any more work to CUDA. A further 237 ms was spent
-on exposed copies. Test changing prompts, unequal concurrent lanes
-and longer contexts before changing defaults.
+[Direct host timers](inkling2-small.md#host-preparation-and-output-placement-on-core-1)
+accounted for about 125 ms of row preparation and residual work.
+A further 237 ms was spent on exposed copies. With enough VRAM for
+the active experts, the previous code prompt reached 317 tok/s.
+
+The [uncached prompt audit](inkling2-small-prefill.md) supersedes
+short-prompt tuning as the basis for priorities. At 512 tokens the
+expert working set already exceeds both cards combined. At 8,192
+tokens, the warm run moved 830 GiB of experts despite zero storage
+reads. At 8K, attention alone took 158 of 216 traced seconds.
+Restore query parallelism past position 1,024 before investigating
+layer-major expert streaming across multiple prompt windows. Keep the 128-token fully resident case as a control.
 
 ## Resident speed targets
 

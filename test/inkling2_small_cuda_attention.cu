@@ -144,7 +144,8 @@ __global__ void ifn_small_attention_state(float *query, float *relative, const f
     const int start = head * ifn_small_head;
     const int rel_start = head * ifn_small_rel;
     const int kv_start = head / (ifn_small_heads / ifn_small_kv_heads) * ifn_small_head;
-    const int count = min(position + 1, capacity), first = position + 1 - count;
+    const int span = dynamic ? capacity : min(capacity, ifn_small_window);
+    const int count = min(position + 1, span), first = position + 1 - count;
     const float tau =
         dynamic ? 1.0f + 0.1f * logf(fmaxf(float(position + 1) / 8192.0f, 1.0f)) : 1.0f;
     query += start;
@@ -201,7 +202,8 @@ __global__ void ifn_small_attention_state(float *query, float *relative, const f
     const int head = blockIdx.x, channel = threadIdx.x;
     const int start = head * ifn_small_head, rel_start = head * ifn_small_rel;
     const int kv_start = head / (ifn_small_heads / ifn_small_kv_heads) * ifn_small_head;
-    const int count = min(position + 1, capacity), first = position + 1 - count;
+    const int span = dynamic ? capacity : min(capacity, ifn_small_window);
+    const int count = min(position + 1, span), first = position + 1 - count;
     query += start;
     relative += rel_start;
     if constexpr (Prompt) {
@@ -455,7 +457,13 @@ ifn_small_cuda_sequence_create_range(int gpu, int capacity, int first, int end, 
     const int count = end - first;
     size_t kv_elements = 0;
     for (int layer = first; layer < end; ++layer) {
+#ifdef IFN_SMALL_LONG_PROMPT
+        // A whole tile writes before its earliest query reads. Keep distinct
+        // positions in the long-prompt probe, limiting local reads above.
+        const int slots = capacity;
+#else
         const int slots = (layer + 1) % IFN_SMALL_BLOCK == 0 ? capacity : (capacity < ifn_small_window ? capacity : ifn_small_window);
+#endif
         s->kv_offset[layer] = kv_elements;
         s->kv_capacity[layer] = slots;
         kv_elements += size_t(2) * slots * ifn_small_kv;

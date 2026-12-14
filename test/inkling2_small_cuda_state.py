@@ -9,7 +9,7 @@ import math
 from inkling2_small_text import CudaAttention, HIDDEN
 
 
-def attention_isolation(first, second, share=None, global_layer=None, wide=False):
+def attention_isolation(first, second, share=None, global_layer=None, wide=False, long_prompt=False):
     query_width, value_width = 6144, 1024
     # Zero scores give each value and the sink equal weight. Only the
     # first output coordinate reads an attended value.
@@ -120,6 +120,32 @@ def attention_isolation(first, second, share=None, global_layer=None, wide=False
         if len(set(scalar_tail)) < 3 or tail(8) != scalar_tail:
             raise AssertionError("Global attention lost history at the shared-score boundary")
         weights[12] = weights[13] = None
+        if long_prompt:
+            # Positive values in the first 32 slots must drop out one at a
+            # time. At 1024, each query still sees exactly 1024 values.
+            def window_tail(width):
+                observed = []
+                with first.lane(1056):
+                    source, result = (vector * 8)(), (vector * 8)()
+                    inputs = (C.c_void_p * 3)(*[C.addressof(source)] * 3)
+                    pos = 0
+                    while pos < 1056:
+                        count = 8 if pos < 1016 else width
+                        for row in source:
+                            row[0] = 1 if pos < 32 else -1
+                        first.attention_rows(weights, inputs, 0, pos, result, count)
+                        if pos >= 1024:
+                            observed.extend(row[0] for row in result[:count])
+                        pos += count
+                return observed
+
+            values = window_tail(8)
+            if values != window_tail(1):
+                raise AssertionError("Grouped local attention differs from scalar after rollover")
+            for i, value in enumerate(values):
+                expected = (2 * (31 - i) - 1024) * 0.5 / 1025
+                if abs(value - expected) > 2e-5:
+                    raise AssertionError("Local window advanced before its query")
 
     # Early queries must not read later keys from a projected chunk.
     signs = [1, -1, 1, 1, -1, -1, 1, -1, 1] * 4
@@ -228,7 +254,7 @@ def rewind_tile(stage, original, width):
         raise AssertionError("Grouped history diverged after three rejected rows")
 
 
-def run(library, gpu, wide=False):
+def run(library, gpu, wide=False, long_prompt=False):
     first = CudaAttention(library, gpu)
     second = CudaAttention(library, gpu)
     vector = C.c_float * HIDDEN
@@ -277,7 +303,7 @@ def run(library, gpu, wide=False):
             owner.check(share(child.sequence, owner.sequence))
         advance(child, 0, 0, 5, 0)
     with owner.retain_dense():
-        attention_isolation(owner, child, share, CudaAttention(library, gpu, 5, 6, True), wide)
+        attention_isolation(owner, child, share, CudaAttention(library, gpu, 5, 6, True), wide, long_prompt)
         slot = C.byref(owner.bank)
         with first.lane(1):
             if owner.lib.ifn_small_cuda_dense_bind(first.sequence, slot) != 1:
@@ -326,5 +352,6 @@ if __name__ == "__main__":
     parser.add_argument("library", type=Path)
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--wide-dense", action="store_true")
+    parser.add_argument("--long-prompt", action="store_true")
     args = parser.parse_args()
-    run(args.library, args.gpu, args.wide_dense)
+    run(args.library, args.gpu, args.wide_dense, args.long_prompt)

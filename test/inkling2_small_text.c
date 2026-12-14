@@ -14,9 +14,14 @@
 
 // Up to two pipeline owners can each prepare one tile. Avoid implicitly
 // creating a machine-sized team on hosts without OMP_NUM_THREADS set.
+#ifndef IFN_SMALL_ROW_LIMIT
+#define IFN_SMALL_ROW_LIMIT 4
+#endif
+_Static_assert(IFN_SMALL_ROW_LIMIT >= 1 && IFN_SMALL_ROW_LIMIT <= 8, "Small row team size");
+
 static int ifn_small_row_threads(void) {
     const int limit = omp_get_max_threads();
-    return limit < 4 ? limit : 4;
+    return limit < IFN_SMALL_ROW_LIMIT ? limit : IFN_SMALL_ROW_LIMIT;
 }
 #endif
 
@@ -671,7 +676,7 @@ ifn_small_prompt_window(ifn_small_text_lane *lane, const ifn_small_text_weights 
                        const ifn_small_projection_ops *ops, size_t count,
                        ifn_small_frame *scratch, size_t bytes, float *final, float *logits) {
     if (!lane || !lane->device_attention || !final || !count || count > IFN_SMALL_PROMPT_ROWS ||
-        !scratch || bytes < 2 * count * sizeof(*scratch) || lane->position + count > 1024 ||
+        !scratch || bytes < 2 * count * sizeof(*scratch) || lane->position + count > IFN_SMALL_MAX_PROMPT ||
         lane->committed != lane->position)
         return IFN_INVALID_ARGUMENT;
     ifn_status status = ifn_small_text_forward(lane, text, load_layer, load_expert, ops, NULL,

@@ -91,6 +91,8 @@ def cache_settings(args):
               "pin_after_mib", "slot_window", "protected_percent", "prefer_pinned_victim",
               "resident_group", "cuda_gpu", "second_gpu")
     settings = {name: getattr(args, name) for name in fields}
+    if getattr(args, "head_on_first", False):
+        settings["head_on_first"] = True
     if getattr(args, "pin_layers", ()):
         settings["pin_layers"] = sorted(set(args.pin_layers))
     if getattr(args, "prompt_last", False):

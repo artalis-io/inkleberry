@@ -6849,3 +6849,65 @@ dual-MMA reference. The small solo decode regression warrants keeping
 this opt-in while separating prompt launches from the scalar path.
 This only measures repeated inputs. Neither trace nor sweep qualifies
 unseen prompts, longer contexts or a deployment default.
+
+## Host preparation and output placement on core-1
+
+Mini keeps prompt activations on the GPU between projections. Small's
+qualification driver returns to CPU depth mixing and normalization
+between callbacks. In a separate instrumented build, time these calls
+with OpenMP wall clocks over the two sequential stages, using the same
+128-token prompt and 16 outputs as the grouped state experiment.
+
+In the last six of ten generations of `hostgap.tuz9ws`, attention
+input preparation took 70.67 ms median [69.79, 72.01], MLP input
+preparation 45.99 ms [45.23, 46.89], residual updates 7.85 ms
+[7.69, 8.45] and layer loading 0.15 ms [0.15, 0.18]. The synchronous
+attention and MoE callbacks took 122.18 and 459.73 ms respectively.
+Stage time was 706.93 ms [696.66, 784.92]. These timings include
+waits inside calls. They cannot be added to GPU trace durations.
+
+For `host8.gsxvEJ` remove the timers and raise the OpenMP row team
+ceiling to eight (rebuild the parallel host with
+`-DIFN_SMALL_ROW_LIMIT=8`, default four). Vary only `OMP_NUM_THREADS`
+on cores 16–23, with dynamic teams disabled and passive waits. Each
+pipeline owner can create a team, so size for both when running pairs.
+Keep the grouped CUDA binary, expert budgets 74/80 GiB and 8 GiB
+reserve per card. As above, take the last six of ten per fresh process.
+
+| Warm metric | Four | Eight | Four |
+|---|---:|---:|---:|
+| Prefill tok/s | 178.78 [161.39, 182.11] | 191.37 [170.95, 192.82] | 179.10 [161.25, 182.33] |
+| Decode tok/s | 36.17 [36.08, 36.23] | 35.81 [35.42, 36.16] | 36.03 [36.02, 36.12] |
+| Decode interval p95 ms | 27.91 | 29.06 | 28.06 |
+
+Paired prefill ratios were 1.0673 [1.0511, 1.0778] and 1.0671
+[1.0528, 1.0746]. Decode ratios were 0.9915 [0.9822, 0.9978] and
+0.9941 [0.9864, 0.9998]. Eight workers help the prompt at a small
+cost to decode. All arms still uploaded 12.44 GiB median in warm
+prefill and zero during warm decode.
+
+### Output placement control
+
+`head123.cQhxAR` uses eight workers, expert budgets 79/83 GiB and
+a 4 GiB per-device reserve in all arms. The intervening change is
+`--head-on-first`, which moves the 1.72 GiB BF16 output matrix from
+GPU 1 to GPU 0. The final normalized vector is already on the host.
+Keep this switch exclusive to solo two-device generation. Pipeline
+ownership and MTP are unchanged. Exclude the earlier
+`head123.V1StLz` timing because the final control overlapped a test.
+
+| Warm metric | Last GPU | First GPU | Last GPU |
+|---|---:|---:|---:|
+| Prefill tok/s | 290.88 [284.36, 295.82] | 317.14 [312.72, 318.42] | 295.54 [288.08, 296.97] |
+| Decode tok/s | 36.07 [34.91, 36.16] | 36.13 [35.81, 36.16] | 36.16 [36.11, 36.21] |
+| Median prompt expert uploads GiB | 1.84 | 0 | 1.84 |
+
+Paired ratios for prefill were 1.0928 [1.0686, 1.1041] and 1.0745
+[1.0614, 1.0913]. Decode gave 1.0022 [0.9927, 1.0200] and 0.9989
+[0.9912, 1.0011]. Both experiments above use the preceding paired
+bootstrap protocol and include the first prediction in prefill time.
+All 960 predictions across the two retained experiments matched the
+dual-MMA control with identical per-generation logit hashes. The budget
+change between experiments is substantial. Head placement alone
+accounts for the within-table difference only. A different prompt can
+exceed both budgets. See the [prefill audit](inkling2-small-prefill.md).

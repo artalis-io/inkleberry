@@ -53,8 +53,8 @@ class VerifyTest(unittest.TestCase):
                 self.assertEqual(seen, prompt[:-1])
 
     def test_predict_once_at_prompt_boundary(self):
-        for width in (1, 2, 8, 16, 64):
-            for length in (1, 2, width, width + 1, width + 2, 2 * width, 97):
+        for width in (1, 2, 8, 16, 64, 1024):
+            for length in (1, 2, width, width + 1, width + 2, 2 * width, 97, 4096, 8192):
                 prompt = list(range(length))
                 calls = []
                 def step(value, predict):
@@ -165,6 +165,10 @@ class VerifyTest(unittest.TestCase):
             for trial in data["runs"]:
                 self.assertEqual(trial["prefill_upload_bytes"], [1])
                 self.assertEqual(trial["decode_upload_bytes"], [2])
+            args.head_on_first = True
+            with self.assertRaisesRegex(ValueError, "Mismatched"):
+                run()
+            args.head_on_first = False
             args.pin_layers = [47, 19, 47]
             with self.assertRaisesRegex(ValueError, "Mismatched"):
                 run()
