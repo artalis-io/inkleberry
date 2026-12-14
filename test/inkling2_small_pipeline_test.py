@@ -143,11 +143,16 @@ class PipelineTest(unittest.TestCase):
 
     def test_expert_traffic_separates_ram_and_device(self):
         cache = SimpleNamespace(hits=5, misses=3, uploaded=600, pinned_uploads=200, lookahead_bytes=100,
-                                evictions=2, reused=1)
-        bank = SimpleNamespace(hits=2, misses=1, read_bytes=200)
+                                evictions=2, reused=1, upload_call_ns=3)
+        bank = SimpleNamespace(hits=2, misses=1, read_bytes=200, read_ns=9, pageable_ns=4,
+                               pin_ns=5, wait_ns=1, storage_bytes=lambda: 4000)
         self.assertEqual(expert_counters([cache, cache], [bank, bank]),
                          dict(hits=10, misses=6, upload_bytes=1200, pinned_upload_bytes=400, lookahead_bytes=200,
-                              evictions=4, reused_slots=2, ram_hits=4, ram_misses=2, pread_bytes=400))
+                              evictions=4, reused_slots=2, ram_hits=4, ram_misses=2, pread_bytes=400,
+                              pread_ns=18, pageable_ns=8, pin_ns=10, wait_ns=2,
+                              upload_call_ns=6, process_storage_read_bytes=4000))
+        bank.storage_bytes = lambda: None
+        self.assertNotIn("process_storage_read_bytes", expert_counters([], [bank]))
 
     def test_traffic_validation(self):
         empty = expert_counters([], [])
@@ -158,6 +163,9 @@ class PipelineTest(unittest.TestCase):
             check_traffic(run, False)
         with self.assertRaisesRegex(ValueError, "phase"):
             check_traffic(dict(run, wall=dict(experts=empty)), True)
+        for name in ("upload_call_ns", "wait_ns", "process_storage_read_bytes"):
+            with self.assertRaises(ValueError):
+                check_traffic(dict(run, wall=dict(experts=dict(active, **{name: 1}))), True)
         for changes in (dict(reused_slots=2), dict(ram_hits=0), dict(evictions=-1), dict(lookahead_bytes=1)):
             with self.assertRaises(ValueError):
                 check_traffic(dict(wall=dict(experts=dict(active, **changes))), True)

@@ -311,7 +311,7 @@ class DeviceExperts:
         # Host intervals. Early resident projection may overlap cache staging.
         self.prompt_route_ns = self.prompt_stage_ns = self.prompt_project_ns = 0
         self.prompt_copy_ns = self.prompt_windows = 0
-        self.prompt_load_ns = self.prompt_evict_ns = self.prompt_pinned_copy_ns = 0
+        self.upload_call_ns = self.prompt_load_ns = self.prompt_evict_ns = self.prompt_pinned_copy_ns = 0
         self.prompt_reuse = prompt_reuse
         if prompt_reuse != 1:
             if not device_route or prompt_reuse not in (2, 4):
@@ -460,8 +460,7 @@ class DeviceExperts:
                 self.pinned_uploads += size
             gpu = self.projections
             pointer = C.c_void_p(recycled)
-            if prompt:
-                copy_start = time.monotonic_ns()
+            copy_start = time.monotonic_ns()
             if pending:
                 pointer.value = self.lookahead.consume(key, addresses[0], size)
                 self.reused += 1
@@ -479,8 +478,9 @@ class DeviceExperts:
             else:
                 gpu.check(gpu.lib.ifn_small_cuda_cache_upload(
                     gpu.gpu, chunks, lengths, 4, C.byref(pointer)))
+            elapsed = time.monotonic_ns() - copy_start
+            self.upload_call_ns += elapsed
             if prompt:
-                elapsed = time.monotonic_ns() - copy_start
                 self.prompt_copy_ns += elapsed
                 if pinned:
                     self.prompt_pinned_copy_ns += elapsed

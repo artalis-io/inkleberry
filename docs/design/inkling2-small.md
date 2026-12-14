@@ -5769,3 +5769,36 @@ transfer time before adopting a default.
 MTP run `attmtp.iKT0FP` matched all 128 greedy tokens and full logit
 digests with six proposals accepted per request. Warm median decode
 time was 449 ms versus about 408 ms greedy. Keep MTP experimental.
+
+### Paired cold-load accounting (core-1, 2026-12-14)
+
+The paired qualification driver now differences host timings at phase
+boundaries. It counts process storage reads once, even with two RAM
+banks. Reader, allocation, owner wait and CUDA upload call durations
+overlap. They are summed host intervals, not a decomposition of elapsed
+time or GPU event durations.
+
+Repeat the chained 16/16 paired setup above with one, four, then one
+reader per stage (`--prompt-read-depth`, evidence `coldpair.52d0K6`).
+Cold here means empty application caches. All three first prefills
+read and uploaded 89.50 GiB. First decode read and uploaded 32.61 GiB.
+
+| First prefill | 1 | 4 | 1 |
+|---|---:|---:|---:|
+| Elapsed s | 24.68 | 22.89 | 26.77 |
+| Process storage GiB | 4.12 | 4.09 | 0 |
+| Read calls s | 9.62 | 19.99 | 9.17 |
+| Pageable allocation s | 7.36 | 9.26 | 9.02 |
+| Pinned allocation s | 14.76 | 15.46 | 14.77 |
+| Wait for readers s | 6.39 | 0.69 | 5.89 |
+| Upload calls s | 6.05 | 7.42 | 6.34 |
+
+Even the zero-storage arm took 26.77 s. Host allocation and staging
+matter alongside disk misses. A separate four-reader experiment
+`refillpair.JkbB2b` also dispatched multi-miss scalar refills through
+the reader pool in the middle arm. First decode took 10.65 / 10.32 /
+10.04 s with zero process storage reads. Warm median paired decode
+over seven repeats was 58.51 / 55.34 / 58.62 tok/s. All 1,536 tokens
+across both experiments matched the previous paired run with exact
+logit digests. One cold observation per arm is diagnostic only.
+Discard the scalar refill change. Keep qualification counters.

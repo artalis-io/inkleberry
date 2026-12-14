@@ -113,9 +113,18 @@ def phase(pool, lanes, work, stride=1):
     return dict(seconds=elapsed, overlap_lower_seconds=max(0, busy - elapsed)), results, start
 
 
+STAGE_TIMINGS = ("pread_ns", "pageable_ns", "pin_ns", "wait_ns", "upload_call_ns")
+
+
 def expert_counters(caches, banks):
     """Cumulative traffic at a phase boundary, with both stages quiescent."""
-    return dict(hits=sum(c.hits for c in caches), misses=sum(c.misses for c in caches),
+    # Worker intervals may overlap. Storage accounting is process-wide.
+    storage = banks[0].storage_bytes() if banks else None
+    return dict(**({} if storage is None else {"process_storage_read_bytes": storage}),
+                pread_ns=sum(b.read_ns for b in banks), pageable_ns=sum(b.pageable_ns for b in banks),
+                pin_ns=sum(b.pin_ns for b in banks), wait_ns=sum(b.wait_ns for b in banks),
+                upload_call_ns=sum(c.upload_call_ns for c in caches),
+                hits=sum(c.hits for c in caches), misses=sum(c.misses for c in caches),
                 upload_bytes=sum(c.uploaded for c in caches),
                 lookahead_bytes=sum(c.lookahead_bytes for c in caches),
                 pinned_upload_bytes=sum(c.pinned_uploads for c in caches),
@@ -296,6 +305,10 @@ def check_traffic(run, reuse):
     if "lookahead_bytes" in run["wall"].get("experts", {}):
         keys += ("lookahead_bytes",)
     phases = ("prefill", "decode", "wall") if "prefill" in run else ("wall",)
+    if any(k in run[name].get("experts", {}) for name in phases for k in STAGE_TIMINGS):
+        keys += STAGE_TIMINGS
+    if any("process_storage_read_bytes" in run[name].get("experts", {}) for name in phases):
+        keys += ("process_storage_read_bytes",)
     for name in phases:
         counts = run[name].get("experts", {})
         if any(type(counts.get(k)) is not int or counts[k] < 0 for k in keys):
