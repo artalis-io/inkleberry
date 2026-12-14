@@ -3237,3 +3237,75 @@ driver. Full residency still needs a physical RAM and GPU run.
 
 Local evidence `rotation.LrHYel` includes the run script, hashes, raw
 reports, GPU samples, bootstrap analysis and cache sizing replay.
+
+### Keeping Small's active experts in host RAM, 2026-12-14
+
+Use the preceding rotation protocol at `a014715` with the same model,
+prompts, hardware, binaries, repetition counts and timing definitions.
+Keep the eviction preference off throughout. The only parameter varied
+was `--expert-ram-mib` (229376, 360448, 229376). Require 448 GiB of
+available host RAM before each process on this machine. Keep 60 GiB
+pinned within the RAM tier and 80 GiB of expert VRAM per GPU. Each run
+starts with empty application caches and fresh sequence state. The OS
+filesystem cache persists between runs.
+
+The larger budget can hold all 350.26 GiB of expert payloads. Loading
+remains demand-driven. These prompts touched 266.26 GiB across 14,215
+experts. The pipeline used 127.86 GiB in stage one and 138.40 GiB in
+stage two. Neither stage evicted a host entry. This workload does not
+exercise the full checkpoint or require the entire 352 GiB allowance.
+
+Run the additional residency check on the repeated pipeline report
+with a four-prompt independent control as above.
+
+```sh
+python3 -B test/inkling2_small_pipeline.py --require-warm-ram \
+  "$d/solo.json" "$d/four-resident/pipeline.json"
+```
+
+This checks cold fill against both banks, rejects host evictions and
+requires zero additional logical expert reads or host misses on every
+repeat. GPU misses served by RAM are expected. This check is optional
+because smaller budgets explicitly permit reloads and streaming.
+
+Warm token rates are median [min, max]. Ratios compare 352 GiB against
+each 224 GiB control with paired 95% bootstrap intervals as above.
+
+| Requests | Phase | Before | 352 GiB | After | vs before | vs after |
+|---:|---|---:|---:|---:|---:|---:|
+| 1 | Prefill | 8.46 [5.02, 10.77] | 15.38 [13.52, 16.01] | 8.65 [5.23, 11.27] | 1.817 [1.767, 2.185] | 1.779 [1.691, 1.987] |
+| 1 | Decode | 10.26 [6.15, 14.19] | 16.80 [14.43, 18.87] | 11.09 [7.37, 14.65] | 1.638 [1.585, 1.640] | 1.515 [1.414, 1.569] |
+| 1 | Wall | 3.68 [2.46, 5.07] | 6.68 [6.10, 7.22] | 4.00 [2.71, 5.29] | 1.816 [1.729, 2.020] | 1.668 [1.572, 1.870] |
+| 4 | Prefill | 13.82 [9.83, 14.55] | 26.52 [25.99, 26.68] | 14.60 [11.16, 14.78] | 1.919 [1.845, 2.268] | 1.816 [1.797, 2.118] |
+| 4 | Decode | 13.41 [13.16, 13.90] | 21.25 [21.01, 21.75] | 13.51 [12.44, 14.01] | 1.584 [1.554, 1.615] | 1.573 [1.515, 1.644] |
+| 4 | Wall | 5.80 [4.68, 6.07] | 10.22 [10.09, 10.32] | 6.02 [4.96, 6.13] | 1.762 [1.710, 1.961] | 1.699 [1.662, 1.895] |
+
+The first rotation includes cold loads. Singleton median prefill/decode
+rates were 3.96/6.98, 4.97/9.65 and 4.45/8.09 tok/s respectively.
+The first four-request cohorts took 112.52, 102.31 and 104.49 seconds
+with prefill/decode rates of 4.23/8.44, 4.27/12.36 and 4.50/9.45.
+The benefit is strongest on a loaded worker.
+
+Warm singleton median TTFT fell from 10.05 s in the faster control to
+6.02 s and p95 token interval from 166 to 89 ms. Both controls evicted
+17,620 RAM entries across all 12 generations. The candidate evicted
+none. Logical reads fell from 557.76 to 266.26 GiB per process. Linux
+process storage reads were 212.02, 119.38 and 131.98 GiB respectively.
+
+Each warm four-request cohort avoided 7,107 host misses and 136.03 GiB
+of logical expert reads. The residency check passed for the candidate
+and rejected both controls. Per-lane median TTFT ranged from 12.29 to
+13.20 s and p95 token intervals from 234 to 248 ms. GPU uploads remained
+440.32 GiB per warm cohort including 194.99 GiB for decode. This leaves
+0.77 GiB of expert uploads per decoded token. Only 34.34 GiB of the
+decode uploads came from pinned sources.
+
+All 120 generations (7,680 generated tokens) matched the previous
+rotation's independent solo tokens and logit digests. One-second GPU
+sampling peaked at 89,302 and 90,858 MiB. Use 352 GiB as the next
+comparison point on this host when headroom permits. Keep RAM and VRAM
+configurable. These are native greedy measurements on a repeating panel.
+Longer unseen traffic and speculative execution need separate tests.
+
+Local evidence `resident.el012l` contains both controls, the candidate,
+source and binary hashes, launch commands, GPU samples and timing analysis.

@@ -309,7 +309,7 @@ def check_banks(run, ram_mib, pinned_mib):
         raise ValueError("Exceeded Small host budget")
 
 
-def qualify(solo, pair):
+def qualify(solo, pair, *, require_warm_ram=False):
     """Compare each cohort lane to its independent greedy request."""
     prompts = solo.get("prompts", [solo["prompt_ids"], solo["alternate_prompt_ids"]])
     if len(prompts) not in (2, 4):
@@ -338,11 +338,29 @@ def qualify(solo, pair):
     if pair["mode"] == "mixed" or "wall" in pair["runs"][0]:
         totals["wall"] = sum(map(len, expected))
     rates = {name: [] for name in totals}
+    if require_warm_ram and not {"expert_ram_mib", "expert_pinned_mib", "reuse_slots"} <= pair.keys():
+        raise ValueError("Missing warm RAM evidence")
     for i, run in enumerate(pair["runs"]):
         if "expert_ram_mib" in pair:
             check_banks(run, pair["expert_ram_mib"], pair["expert_pinned_mib"])
         if "reuse_slots" in pair:
             check_traffic(run, pair["reuse_slots"])
+        if require_warm_ram:
+            # One cold cohort may populate both private banks. Every later
+            # device miss must be served from those same host payloads.
+            traffic = run["wall"]["experts"]
+            if i and (traffic["ram_misses"] or traffic["pread_bytes"]):
+                raise ValueError(f"Warm RAM miss or read in cohort {i + 1}")
+            for bank in run["expert_ram"]:
+                if bank.get("evictions") != 0 or bank.get("pread_bytes") != bank["peak_bytes"]:
+                    raise ValueError("Expert bank failed RAM residency")
+            reads = [bank["pread_bytes"] for bank in run["expert_ram"]]
+            if not i:
+                cold_reads = reads
+                if sum(reads) != traffic["pread_bytes"] or not all(reads):
+                    raise ValueError("Missing cold RAM fill")
+            elif reads != cold_reads:
+                raise ValueError("Warm RAM bank reads changed")
         if run["tokens"] != expected:
             raise ValueError(f"Different greedy tokens for pair {i + 1}")
         if run.get("logits_sha256") != (digests if digests[0] else None):
@@ -377,10 +395,12 @@ if __name__ == "__main__":
     from statistics import median
 
     parser = argparse.ArgumentParser(description="Check paired generations and report warm tok/s")
+    parser.add_argument("--require-warm-ram", action="store_true",
+                        help="Require a cold fill, no RAM evictions and zero expert reads on repeats")
     parser.add_argument("solo", type=Path)
     parser.add_argument("pairs", type=Path, nargs="+")
     args = parser.parse_args()
     control = json.loads(args.solo.read_text())
     for path in args.pairs:
-        rates = qualify(control, json.loads(path.read_text()))
+        rates = qualify(control, json.loads(path.read_text()), require_warm_ram=args.require_warm_ram)
         print(path, {key: median(values) for key, values in rates.items()})

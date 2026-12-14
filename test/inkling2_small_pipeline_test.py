@@ -162,6 +162,39 @@ class PipelineTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_traffic(dict(wall=dict(experts=dict(active, **changes))), True)
 
+    def test_warm_ram_requires_one_fill_without_eviction(self):
+        solo = dict(prompt_ids=[1], alternate_prompt_ids=[2], layer_cut=24,
+                    runs=[dict(tokens=[10, 11]), dict(tokens=[20, 21])])
+        def cohort(cold):
+            counters = expert_counters([], [])
+            counters.update(misses=2, ram_misses=2 if cold else 0, ram_hits=0 if cold else 2,
+                            pread_bytes=20 if cold else 0)
+            return dict(tokens=[[10, 11], [20, 21]], intervals=[[.3], [.2]],
+                        peak_pinned_bytes=[0, 0],
+                        expert_ram=[dict(budget_bytes=40, pinned_budget_bytes=0, peak_bytes=10,
+                                         evictions=0, pread_bytes=10) for _ in range(2)],
+                        wall=dict(tokens=4, seconds=2, overlap_lower_seconds=.3,
+                                  ttft=[.2, 1], experts=counters))
+        cold, warm = cohort(True), cohort(False)
+        pair = dict(mode="mixed", prompts=[[1], [2]], layer_cut=24, runs=[cold, warm],
+                    reuse_slots=False, expert_ram_mib=1, expert_pinned_mib=0)
+        self.assertEqual(qualify(solo, pair, require_warm_ram=True), dict(wall=[2]))
+        for changes in (dict(evictions=1), dict(pread_bytes=12, peak_bytes=12)):
+            bad = cohort(False)
+            bad["expert_ram"][1].update(changes)
+            with self.assertRaisesRegex(ValueError, "RAM"):
+                qualify(solo, dict(pair, runs=[cold, bad]), require_warm_ram=True)
+        for changes in (dict(pread_bytes=1), dict(ram_hits=1, ram_misses=1)):
+            bad = cohort(False)
+            bad["wall"]["experts"].update(changes)
+            with self.assertRaisesRegex(ValueError, "Warm RAM"):
+                qualify(solo, dict(pair, runs=[cold, bad]), require_warm_ram=True)
+        with self.assertRaisesRegex(ValueError, "cold RAM"):
+            qualify(solo, dict(pair, runs=[warm, warm]), require_warm_ram=True)
+        del pair["expert_ram_mib"]
+        with self.assertRaisesRegex(ValueError, "evidence"):
+            qualify(solo, pair, require_warm_ram=True)
+
     def test_four_distinct_controls(self):
         prompts = [[i] for i in range(4)]
         solo = dict(prompt_ids=[0], alternate_prompt_ids=[1], prompts=prompts, layer_cut=24,
