@@ -211,9 +211,37 @@ class PinnedVictims:
         return oldest
 
 
+class SegmentedLRU:
+    """Track only eviction order. DeviceExperts owns the actual slots."""
+
+    def __init__(self, limit):
+        self.limit = limit
+        self.protected = OrderedDict()
+        self.probation = OrderedDict()
+        self.used = 0
+
+    def touch(self, key):
+        if key in self.protected:
+            self.protected.move_to_end(key)
+            return
+        size = self.probation.pop(key)
+        self.protected[key] = size
+        self.used += size
+        while self.used > self.limit:
+            older, length = self.protected.popitem(last=False)
+            self.used -= length
+            self.probation[older] = length
+
+    def forget(self, key):
+        if key in self.protected:
+            self.used -= self.protected.pop(key)
+        else:
+            del self.probation[key]
+
+
 class DeviceExperts:
     def __init__(self, projections, budget, reserve, cleanup, device_route=False,
-                 refill_group=False, reuse_slots=False, slot_window=1, prefer_pinned=False):
+                 refill_group=False, reuse_slots=False, slot_window=1, prefer_pinned=False, protected_percent=0):
         self.projections = projections
         self.budget = budget
         self.reserve = reserve
@@ -221,6 +249,9 @@ class DeviceExperts:
         self.resident = self.peak = self.hits = self.misses = self.evictions = self.uploaded = 0
         self.reuse_slots = reuse_slots
         self.slot_window = slot_window
+        if not 0 <= protected_percent < 100 or protected_percent and (prefer_pinned or refill_group):
+            raise ValueError("Invalid segmented cache configuration")
+        self.segments = SegmentedLRU(budget * protected_percent // 100) if protected_percent else None
         self.victims = PinnedVictims() if prefer_pinned else None
         self.reused = self.pinned_uploads = self.lookahead_bytes = 0
         self.lookahead = None
@@ -245,6 +276,8 @@ class DeviceExperts:
         cleanup.callback(self.close)
 
     def enable_lookahead(self, cleanup):
+        if self.segments:
+            raise ValueError("Lookahead requires global LRU order")
         from inkling2_small_lookahead import Lookahead
         self.lookahead = Lookahead(self.projections, cleanup)
 
@@ -252,16 +285,20 @@ class DeviceExperts:
         return self.resident + size > self.budget or free < self.reserve + (2 << 20) + size
 
     def evict(self, reuse_bytes=0, pinned=None):
-        key = next(iter(self.entries))
+        order = self.entries
+        if self.segments:
+            # Under reserve pressure even the protected list may have to shrink.
+            order = self.segments.probation or self.segments.protected
+        key = next(iter(order))
         if self.victims and reuse_bytes:
             key = self.victims.choose(key, reuse_bytes, pinned)
         if reuse_bytes and self.slot_window > 1 and self.entries[key][1] != reuse_bytes:
             # A refill can already own up to TOP_K - 1 freshly touched slots.
             # Keep those out of the scan. On a miss, ordinary LRU still applies.
-            limit = min(self.slot_window, len(self.entries) - (TOP_K - 1))
+            limit = min(self.slot_window, len(order) - (TOP_K - 1))
             if limit > 1:
-                for candidate, entry in islice(self.entries.items(), 1, limit):
-                    if entry[1] == reuse_bytes:
+                for candidate in islice(order, 1, limit):
+                    if self.entries[candidate][1] == reuse_bytes:
                         key = candidate
                         break
         pointer, size, _, _, _ = self.entries[key]
@@ -270,6 +307,8 @@ class DeviceExperts:
         if size != reuse_bytes:
             self.projections.check(self.projections.lib.ifn_small_cuda_cache_free(self.projections.gpu, pointer))
         del self.entries[key]
+        if self.segments:
+            self.segments.forget(key)
         if self.victims:
             self.victims.forget(key, size)
         self.resident -= size
@@ -281,7 +320,10 @@ class DeviceExperts:
             self.evict()
 
     def touch(self, ram, key):
-        self.entries.move_to_end(key)
+        if self.segments:
+            self.segments.touch(key)
+        else:
+            self.entries.move_to_end(key)
         if self.victims:
             self.victims.touch(key, self.entries[key][1], ram.pinned)
         if ram is not None and key in ram.entries:
@@ -342,6 +384,8 @@ class DeviceExperts:
             offsets = (0, sizes[0], sizes[0] + sizes[1], sizes[0] + sizes[1] + sizes[2])
             self.entries[key] = (pointer.value, size, offsets, self.projections.factors(views),
                                  views[0].nvfp4)
+            if self.segments:
+                self.segments.probation[key] = size
             if self.victims:
                 self.victims.touch(key, size, loader.expert_ram.pinned)
             self.resident += size
@@ -451,6 +495,7 @@ class DeviceExperts:
 
     def report(self):
         return dict(gpu=self.projections.gpu, budget_bytes=self.budget, peak_bytes=self.peak,
+                    protected_budget_bytes=self.segments.limit if self.segments else 0,
                     slot_window=self.slot_window, prefer_pinned=self.victims is not None,
                     pinned_victims=self.victims.choices if self.victims else 0,
                     hits=self.hits, misses=self.misses, evictions=self.evictions,
@@ -1168,7 +1213,7 @@ def run(args):
         reserve = args.reserve_vram_mib << 20
         caches = [DeviceExperts(p, budget << 20, reserve, cleanup, args.device_route,
                                 args.refill_group, args.reuse_slots or args.compare_reuse, args.slot_window,
-                                args.prefer_pinned_victim)
+                                args.prefer_pinned_victim, args.protected_percent)
                   for p, budget in zip(projections, budgets) if args.expert_vram_mib is not None]
         if args.pipeline:
             from inkling2_small_pipeline import benchmark
@@ -1347,6 +1392,8 @@ if __name__ == "__main__":
     parser.add_argument("--second-vram-mib", type=int)
     parser.add_argument("--reserve-vram-mib", type=int, default=8192)
     parser.add_argument("--device-route", action="store_true")
+    parser.add_argument("--protected-percent", type=int, default=0,
+                        help="Protect reused experts up to this percentage of each GPU expert budget")
     parser.add_argument("--reuse-slots", action="store_true",
                         help="Overwrite exact-size LRU victims after device retirement")
     parser.add_argument("--slot-window", type=int, default=1,
@@ -1414,6 +1461,10 @@ if __name__ == "__main__":
         parser.error("Delayed pinning requires pinned sources and must fit the RAM budget")
     if args.reuse_slots and args.expert_vram_mib is None:
         parser.error("--reuse-slots requires an expert VRAM budget")
+    if args.protected_percent and not (0 < args.protected_percent < 100 and args.reuse_slots
+                                       and args.logit_digest and not args.prefer_pinned_victim
+                                       and not args.expert_lookahead and not args.refill_group):
+        parser.error("Segmented LRU requires 1–99%, reuse and digests without pin preference, lookahead or refill")
     if args.prefer_pinned_victim and not (args.reuse_slots and args.expert_pinned_mib
                                           and args.logit_digest and not args.expert_lookahead):
         parser.error("Pinned victim selection requires reuse, pinned RAM and logit digests without lookahead")

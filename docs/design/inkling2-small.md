@@ -3384,3 +3384,77 @@ All 120 generations matched the original solo tokens and logit digests.
 All 18 warm cohorts passed the residency check. Peak sampled GPU usage
 was 89,302 and 89,296 MiB. Evidence in `delay.ta4zGI` includes the
 replay, paired analysis, source hashes, GPU samples and raw reports.
+
+### Protecting reused GPU experts, 2026-12-14
+
+Can a stage retain useful experts through a burst of one-off arrivals?
+Keep one allocation per expert and separate the eviction order into two
+queues. New entries start on probation. A second touch promotes an
+entry to the protected queue. Cap that queue by bytes, demoting its
+oldest members to the back of probation when necessary. Reuse an
+exact-size slot within the oldest eligible queue only. Under free-space
+pressure the stage can drain both queues. The CUDA route table and
+allocation ownership remain in the existing device cache.
+
+With two simulated 80 GiB caches, replay the previous six trace rotations
+using both sequential and position-interleaved schedules. Compare 10, 25,
+40, 50, 60, 75 and 90 percent protection against strict LRU. At 75% the
+median combined upload ratios on the third pass over four repeated
+workloads were 0.967 sequential and 0.922 interleaved. On the first pass
+after changing from the first three to the other three workloads those
+ratios were 0.946 and 0.942. On the second pass they were 0.888 and
+0.860. At 90% the first pass after switching increased continuation
+traffic by 6.7% and 10.0%. Select 75% for the independent GPU panel.
+
+Cross-check the actual cache driver with host stand-ins against an
+independent two-queue simulation, with the one-slot search. Two complete
+passes over six traces in both orders at 0% and 75% gave 1,311,744 matching
+access decisions and upload byte deltas. Check queue contents after
+every position and release all device stand-ins on close.
+
+Repeat the preceding 352 GiB experiment on core at `4e33e18` plus the
+segmented policy. Use immediate pinning throughout. Change only
+`--protected-percent 75` for the candidate (60 GiB protected allowance
+per device). Keep the one-slot singleton and 32-slot concurrent searches,
+the four rotation prompts and 64 greedy outputs each. Leave lookahead,
+pinned victim preference and group refill off. These depend on other
+victim or lifetime rules and the driver rejects their combination with
+segmentation. Use the same timing and paired bootstrap as above.
+
+Warm rates are median [min, max] tok/s. Ratios compare the candidate
+with each control with 95% intervals.
+
+| Requests | Phase | Before | Protected | After | vs before | vs after |
+|---:|---|---:|---:|---:|---:|---:|
+| 1 | Prefill | 15.14 [12.98, 16.09] | 15.49 [14.32, 17.26] | 15.61 [13.44, 16.08] | 1.023 [0.997, 1.049] | 0.992 [0.975, 1.037] |
+| 1 | Decode | 16.76 [14.36, 18.89] | 16.26 [14.22, 18.36] | 16.37 [14.47, 18.84] | 0.970 [0.968, 0.971] | 0.993 [0.974, 0.997] |
+| 1 | Wall | 6.50 [6.02, 7.23] | 6.69 [6.08, 7.50] | 6.70 [6.04, 7.21] | 1.029 [1.023, 1.034] | 0.998 [0.993, 1.024] |
+| 4 | Prefill | 26.54 [22.01, 26.66] | 28.14 [25.93, 28.22] | 26.57 [25.10, 26.65] | 1.060 [1.057, 1.115] | 1.059 [1.045, 1.062] |
+| 4 | Decode | 21.31 [21.05, 21.52] | 21.92 [21.70, 22.41] | 21.48 [21.14, 21.89] | 1.029 [1.017, 1.041] | 1.021 [0.999, 1.031] |
+| 4 | Wall | 10.24 [9.21, 10.29] | 10.69 [10.27, 10.80] | 10.25 [9.99, 10.37] | 1.044 [1.041, 1.080] | 1.043 [1.031, 1.047] |
+
+First-rotation singleton median prefill/decode rates were 3.94/7.73,
+4.05/7.49 and 4.06/7.69 tok/s. The first cohorts took 112.41, 110.83
+and 110.28 seconds at 3.91/10.97, 3.96/11.27 and 3.99/11.16 tok/s.
+
+For warm singletons mean prefill uploads fell from 63.45 to 57.21 GiB
+but decode uploads increased from 27.52 to 29.38 GiB. Median TTFT was
+5.94, 5.66 and 5.93 s. All four prompts decoded more slowly under
+protection. Median wall throughput failed to clear both controls.
+
+For four requests median combined transfers fell from 440.32 to
+403.56 GiB per warm cohort. Median GPU misses fell from 23,750 to
+21,721 and misses requiring fresh allocations from 1,330 to 1,001.
+Prefill transfers fell from 245.32 to 225.43 GiB and decode transfers
+from 194.99 to 178.13 GiB. Median TTFT by lane fell from 12.26–13.17 s
+in the final control to 11.57–12.44 s. P95 intervals by lane fell from
+231–248 ms to 228–236 ms. Concurrent prefill and wall rates cleared
+both controls. The decode-only interval against the final control
+includes 1.0. Keep this policy opt-in for concurrent experiments and
+retain global LRU as the default.
+
+All 120 generations (7,680 tokens) matched the original solo tokens and
+logit digests. All 18 warm cohorts passed the residency check. Peak GPU
+memory sampled at one second was 89,294 and 90,858 MiB. Local evidence
+`retain.OGPenW` includes the replay and cross-check, launch script,
+hashes, timing analysis, GPU samples and raw reports.

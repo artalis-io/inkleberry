@@ -64,6 +64,49 @@ class RefillTest(unittest.TestCase):
                           route.coefficients, None, grouped)
         return grouped[0]
 
+    def test_segmented_reuse_protects_hits_and_drains_both_lists(self):
+        with ExitStack() as stack:
+            cache = DeviceExperts(self.gpu, 16, 0, stack, device_route=True,
+                                  reuse_slots=True, slot_window=32, protected_percent=50)
+            for key in (0, 0, 1, 1, 2, 3, 4):
+                cache.access(self.loader, 0, key)
+            self.assertEqual(self.resident, {0, 1, 3, 4})
+            self.assertEqual(cache.reused, 1)
+            cache.record_group(self.loader, [(0, 0), (0, 3)])
+            self.assertEqual(list(cache.segments.protected), [(0, 0), (0, 3)])
+            self.assertEqual(list(cache.segments.probation), [(0, 4), (0, 1)])
+            self.assertEqual(cache.segments.used, 8)
+            cache.access(self.loader, 0, 5)
+            self.assertEqual(self.resident, {0, 1, 3, 5})
+        self.assertFalse(self.resident or cache.entries or cache.segments.probation
+                         or cache.segments.protected or cache.segments.used or cache.resident)
+
+    def test_segmented_demotion_counts_bytes_and_handles_pressure(self):
+        def mixed(layer, expert, views):
+            self.expert(layer, expert, views)
+            if expert == 2:
+                views[0].weight_bytes += 4
+        self.loader.expert = mixed
+        with ExitStack() as stack:
+            cache = DeviceExperts(self.gpu, 16, 0, stack, protected_percent=50)
+            for key in (0, 1, 2, 0, 1, 2):
+                cache.access(self.loader, 0, key)
+            self.assertEqual(list(cache.segments.protected), [(0, 2)])
+            self.assertEqual(list(cache.segments.probation), [(0, 0), (0, 1)])
+            self.free = 1
+            self.assertIsNotNone(cache.access(self.loader, 0, 3))
+            self.assertFalse(cache.entries or cache.segments.used)
+            self.assertEqual(cache.evictions, 3)
+
+    def test_segmented_incompatible_policies(self):
+        with ExitStack() as stack:
+            for opts in (dict(prefer_pinned=True), dict(refill_group=True)):
+                with self.assertRaises(ValueError):
+                    DeviceExperts(self.gpu, 16, 0, stack, protected_percent=75, **opts)
+            cache = DeviceExperts(self.gpu, 16, 0, stack, protected_percent=75)
+            with self.assertRaises(ValueError):
+                cache.enable_lookahead(stack)
+
     def test_reuse_retires_lru_before_overwrite(self):
         cache = self.cache
         cache.reuse_slots = True
