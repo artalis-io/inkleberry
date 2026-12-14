@@ -35,7 +35,7 @@ def summarize(path):
     n, = map(len, report["prompts"])
     runs = report["runs"]
     if (len(runs) < 2 or n % 32 or report["generate"] != 1 or report["layer_cut"] != 24
-            or report["prefill_width"] != 1024):
+            or report["prefill_width"] not in (1024, 2048, 4096, 8192)):
         raise ValueError("Expected cold and warm aligned solo prefill with a single prediction")
     if len({(tuple(r["tokens"]), r["logits_sha256"]) for r in runs}) != 1:
         raise ValueError("First token or logit drift across repetitions")
@@ -54,7 +54,7 @@ def summarize(path):
         raise ValueError("Cannot infer unique expert weights from RAM reads")
     unique = ram["pread_bytes"] - 8 * (ram["misses"] - mx)
     ids = " ".join(map(str, report["prompts"][0])) + "\n"
-    out = dict(tokens=n, prompt_sha256=hashlib.sha256(ids.encode()).hexdigest(),
+    out = dict(tokens=n, prefill_width=report["prefill_width"], prompt_sha256=hashlib.sha256(ids.encode()).hexdigest(),
                first=runs[0]["tokens"], logits=runs[0]["logits_sha256"],
                unique_bytes=unique, distinct=ram["misses"], mx=mx,
                fill=n * len(runs) * 384 / (8 * tiles.total()), body_flops=work(n))
@@ -73,7 +73,7 @@ def summarize(path):
     return out
 
 
-def attention_times(db, interval, n):
+def attention_times(db, interval, n, span):
     # This audit is sequential, with 48 layers per window, global every sixth.
     rows = db.execute("""
         SELECT gridY,k.end-k.start FROM CUPTI_ACTIVITY_KIND_KERNEL k
@@ -83,11 +83,11 @@ def attention_times(db, interval, n):
     # The original probe switched to one query per grid after the
     # first window. Accept either schedule but reject mixed later tiles.
     tail_width = None
-    for start in range(0, n, 1024):
+    for start in range(0, n, span):
         width = 32 if start == 0 else tail_width
         for layer in range(48):
             key = "global" if layer % 6 == 5 else "local"
-            remaining = min(1024, n - start)
+            remaining = min(span, n - start)
             while remaining:
                 grid, ns = next(rows, (0, 0))
                 if width is None:
@@ -101,7 +101,26 @@ def attention_times(db, interval, n):
     return {k: v / 1e6 for k, v in elapsed.items()}
 
 
-def trace(path, n, reports):
+def activity_seconds(db, interval):
+    # Union across streams and devices. A transfer concurrent with any
+    # kernel is overlap, even when the kernel runs on the other GPU.
+    end = dict(kernel=interval[0], copy=interval[0], either=interval[0])
+    active = Counter()
+    for start, stop, kind in db.execute("""
+        SELECT start,end,'kernel' FROM CUPTI_ACTIVITY_KIND_KERNEL WHERE start>=? AND end<=?
+        UNION ALL
+        SELECT start,end,'copy' FROM CUPTI_ACTIVITY_KIND_MEMCPY WHERE start>=? AND end<=?
+        ORDER BY 1""", interval * 2):
+        for group in (kind, "either"):
+            active[group] += max(0, stop - max(start, end[group]))
+            end[group] = max(stop, end[group])
+    return dict(kernel_only=(active["either"] - active["copy"]) / 1e9,
+                copy_only=(active["either"] - active["kernel"]) / 1e9,
+                overlap=(active["kernel"] + active["copy"] - active["either"]) / 1e9,
+                neither=(interval[1] - interval[0] - active["either"]) / 1e9)
+
+
+def trace(path, n, reports, span):
     # Use source memory kind as well as direction. Portable pinned host
     # allocations can appear as copyKind=10 with srcKind=1 on device 1.
     with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
@@ -126,6 +145,14 @@ def trace(path, n, reports):
                     raise ValueError((kind, src, dst))
             if traffic["peer"] != 5 * WIDTH * 4 * n:
                 raise ValueError("Missing or unexpected peer transfers")
+            # Compare large H2D copy rates across replays. Use summed
+            # copy durations, independent of concurrent kernel activity.
+            large = [dict(gpu=gpu, src_kind=src, calls=calls, size=size, ns=ns)
+                     for gpu, src, calls, size, ns in db.execute("""
+                SELECT deviceId,srcKind,count(*),sum(bytes),sum(end-start)
+                FROM CUPTI_ACTIVITY_KIND_MEMCPY WHERE start>=? AND end<=?
+                AND bytes>10000000 AND (copyKind=1 OR (copyKind=10 AND srcKind=1))
+                GROUP BY 1,2 ORDER BY 1,2""", interval)]
             kernels = {}
             for name, calls, ns in db.execute("""
                 SELECT s.value,count(*),sum(k.end-k.start) FROM CUPTI_ACTIVITY_KIND_KERNEL k
@@ -164,9 +191,9 @@ def trace(path, n, reports):
             mma_ms = kernels["ifn_small_mma_linear"][1]
             if remaining != (11_445_553_152 if not output else 0):
                 raise ValueError("Unexpected one-time weight and constant uploads")
-            output.append(dict(bytes=dict(traffic), calls_ms=kernels, expert_tiles=[nv, mx],
-                               body_s=run["prompt_body_seconds"],
-                               attention_ms=attention_times(db, interval, n),
+            output.append(dict(bytes=dict(traffic), large_h2d=large, calls_ms=kernels, expert_tiles=[nv, mx],
+                               body_s=run["prompt_body_seconds"], activity_s=activity_seconds(db, interval),
+                               attention_ms=attention_times(db, interval, n, span),
                                mma_tflops=2 * EXPERT * 8 * (nv + mx) / (mma_ms * 1e9),
                                expert_logical_gbs=expert / (mma_ms * 1e6),
                                h2d_parts=dict(activations=base, routing=routing, experts=uploads,
@@ -185,8 +212,9 @@ if __name__ == "__main__":
         if args.traces:
             name = str(result["tokens"])
             other = summarize(args.traces / name)
-            if any(result[k] != other[k] for k in ("logits", "first", "prompt_sha256")):
+            if any(result[k] != other[k] for k in ("logits", "first", "prompt_sha256", "prefill_width")):
                 raise ValueError("Traced and untraced logits differ")
             traced = json.loads((args.traces / name / "generation.json").read_text())
-            result["trace"] = trace(args.traces / f"trace{name}.sqlite", result["tokens"], traced["runs"])
+            result["trace"] = trace(args.traces / f"trace{name}.sqlite", result["tokens"],
+                                    traced["runs"], result["prefill_width"])
         print(json.dumps(result))

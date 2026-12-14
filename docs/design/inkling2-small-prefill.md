@@ -3,7 +3,7 @@
 Core-1, 2026-12-14. This is the native Small qualification driver.
 The released Mini runtime, weights and kernels are unchanged.
 
-**The long-prompt bottleneck is attention.** At 8,192 positions,
+**Attention dominated the original long-prompt trace.** At 8,192 positions,
 158.10 of 215.66 traced seconds were spent in attention, split
 between 84.27 seconds local and 73.83 seconds global. At 1,024
 positions attention took 1.05 seconds. The driver falls back from
@@ -11,7 +11,7 @@ positions attention took 1.05 seconds. The driver falls back from
 cost of limited parallelism as well as longer histories. The trace
 does not by itself separate those two effects.
 
-Start with parallel query tiles after 1,024. With 32 queries per
+The first experiment used parallel query tiles after 1,024. With 32 queries per
 launch throughout, the 8K shape would need 12,288 attention launches
 instead of 345,600. Keep causal bounds, local eviction and the
 ordered score reduction fixed, then check every existing first-token
@@ -370,5 +370,113 @@ grid after the first window.
 | 8,192 | 345,600 → 12,288 | 12.809 | 10.283 | 158.10 → 23.09 | 80.65 |
 
 At 8K, expert uploads still average about 830 GiB per warm pass.
-The next experiment should measure reuse across successive prompt
-windows. Keep this tiled build as the numerical and timing control.
+This tiled build is the numerical and timing control for the
+cross-window experiment below.
+
+## Layer-major prefill across expert windows
+
+On core-1, run `layers126.W92iAV` used the tiled CUDA binary above
+for all three arms. Rebuild the long-prompt host with the same flags
+listed above. Run 4,096 and 8,192 in order with `--prefill-width 1024`,
+then with `--prefill-width "$n"`, then with 1,024 again. Keep the
+expert budgets at 79 and 83 GiB, host cache at 352 GiB and all other
+settings fixed. Each cell represents one fresh process, one cold
+pass and two warm repetitions with new sequence state. The prompt
+is always processed from scratch.
+
+The control completes all 48 layers on one 1,024-token window before
+starting the next. The candidate runs consecutive windows through
+the same layer before changing layers. Each stage still processes
+24 layers. The internal expert window stays bounded at 1,024 and
+the attention projection tile stays at 32. For a final singleton
+tail, the driver moves one row from the preceding window so both
+calls can use grouped routing. No change to CUDA kernels, eviction
+policy, arithmetic or the released Mini path was required.
+
+The trade-off is host activation memory. Two frame arrays of nine
+FP32 vectors per position cost 324 MiB at 1,024 and 2,592 MiB at
+8,192. The final vectors add 18 and 144 MiB respectively. The
+extended schedule requires the long-prompt probe and both post
+callbacks. It only qualifies single-request prefill through the
+first prediction. It does not measure decode or batch throughput.
+
+| Tokens | Arm | Cold tok/s | Cold TTFT s | Warm tok/s [range] | Warm TTFT s | Expert uploads GiB cold / warm | Warm copy calls s |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 4,096 | Before | 52.88 | 77.58 | 113.62 [113.32, 113.92] | 36.05 | 561.54 / 407.26 | 16.17 |
+| 4,096 | Layer-major | 60.65 | 67.67 | 140.52 [139.72, 141.32] | 29.15 | 297.49 / 247.98 | 10.15 |
+| 4,096 | After | 53.93 | 76.07 | 114.57 [114.55, 114.59] | 35.75 | 561.54 / 407.26 | 16.12 |
+| 8,192 | Before | 68.22 | 120.20 | 91.89 [81.49, 102.29] | 90.31 | 975.91 / 830.30 | 41.75 |
+| 8,192 | Layer-major | 88.56 | 92.64 | 143.58 [142.65, 144.51] | 57.07 | 317.59 / 333.27 | 13.53 |
+| 8,192 | After | 69.12 | 118.64 | 103.80 [103.38, 104.22] | 78.93 | 975.91 / 830.30 | 33.15 |
+
+Warm median gains over the faster control were 22.65% and 38.32%.
+All 18 first-token IDs and complete logit hashes matched the original
+MMA reference for the corresponding length. The first 8K control
+includes a 100.52 s pass with 49.87 s in copy calls. Keep that
+sample. No warm run had a RAM cache miss or process storage read.
+The cold 8K runs read 198–246 GiB from storage, so cold timing
+includes variable OS page cache effects. Two long repetitions cannot
+establish tail latency or a reliable confidence interval.
+
+The 8K working set was 15,989 distinct layer/expert pairs (302.46 GiB).
+The candidate still recorded 17,527 and 17,530 warm misses. Even
+if no expert were present at entry, these imply at least 1,538 and
+1,541 repeated loads within the respective passes. The loader
+protects the picks in the current window. Later windows may need
+an expert skipped in that window. Measure protection over a full
+layer visit against the same budgets before increasing cache sizes.
+
+### What changed on the GPU
+
+The [measurement file](../validation/inkling2-small-layer-major-2026-12-14.json)
+includes separate Nsight Systems replays with one cold and one
+warm pass. Compare the earlier tiled trace `ttr125.EBTrhY` with
+`ltr126.dej9NC`. All expert tile counts, logits, D2H and peer bytes
+match between schedules. Below, take the union of kernel and memcpy
+intervals across both GPUs in the warm prompt range. Overlap includes
+activity on different cards. Neither means no recorded kernel or
+memcpy, which may include synchronization and driver work.
+
+| Prompt | Trace | Kernel only s | Copy only s | Overlap s | Neither s | H2D bytes |
+|---:|---|---:|---:|---:|---:|---:|
+| 4,096 | Control | 13.46 | 12.77 | 0.82 | 9.33 | 446,439,633,672 |
+| 4,096 | Layer-major | 13.57 | 16.59 | 0.70 | 10.65 | 268,277,067,960 |
+| 8,192 | Control | 32.84 | 26.31 | 1.58 | 19.92 | 907,438,982,232 |
+| 8,192 | Layer-major | 33.14 | 10.62 | 1.27 | 12.69 | 375,587,880,456 |
+
+The 4K traced candidate was **slower** than the traced control
+despite moving fewer bytes. For H2D copies larger than 10 MB, divide
+the total bytes by summed copy durations per GPU. Pageable sources
+fell from 28.47/28.36 to 9.64/16.42 GB/s. Pinned sources stayed
+above 57 GB/s. The cause of the variation is unknown. Use untraced
+runs for throughput, and repeat before relying on a latency bound.
+
+The 8K replay spent 23.09 s in attention, 4.79 s in dense tiles
+and 4.62 s in expert MMA, within 0.01 s of the control for each.
+Even eliminating every transfer and gap at the current serialized
+kernel costs leaves about 34.4 s, or 238 tok/s. Attention alone
+limits this schedule to roughly 355 tok/s. This makes attention
+kernel efficiency a separate priority even with perfect caching.
+The trace gives durations and copy volumes. Hardware counters for
+tensor-pipe utilization and physical DRAM throughput remain unavailable.
+
+### Short-prompt regression
+
+In `short126.vKqAbO`, the new host with a 1,024-position span
+matched all 21 retained predictions and full first-token logit
+hashes. These prompts fit in one window and exercise the common
+path. Each row has one cold and six warm samples. There was no
+paired short-prompt control in this experiment.
+
+| Tokens | Cold tok/s | Cold TTFT s | Warm tok/s [range] | Warm TTFT s |
+|---:|---:|---:|---:|---:|
+| 128 | 5.23 | 24.59 | 319.47 [317.83, 319.76] | 0.405 |
+| 512 | 13.99 | 36.78 | 97.81 [90.65, 108.46] | 5.239 |
+| 1,024 | 22.79 | 45.23 | 120.96 [114.74, 128.17] | 8.471 |
+
+For the host-only boundary test, compile the synthetic callback
+library with `IFN_SMALL_LONG_PROMPT` and `IFN_SMALL_WIDE_DENSE`,
+keeping the 128-row expert workspace. Run
+`python3 test/inkling2_small_prefill_test.py "$HOST" --wide-dense --layer-major`.
+The oracle partitions 129, 133 and 257 positions explicitly and
+checks absolute positions, draft taps and failure in a later window.

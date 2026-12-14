@@ -12,7 +12,7 @@ from inkling2_small_text import (
 
 
 def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_project=False, predict=False,
-        invalid_row=False, decode=False, fail_decode=False):
+        invalid_row=False, decode=False, fail_decode=False, windows=None):
     tile = lib.attention_tile
     total = sum(widths) + 1
     lane = (lib.ifn_small_text_create_post(total, b"cpu-scalar-fp32-v1", 24) if post else
@@ -135,7 +135,8 @@ def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_pr
             return lib.ifn_small_text_prefill(*args, n, scratch, size, output)
 
         start = 0
-        assert advance(129) and advance(1, 1) and not visits
+        limit = 8192 if lib.layer_major and mlp and post else 128
+        assert advance(limit + 1) and advance(1, 1) and not visits
         for width in widths:
             status = advance(width)
             if status:
@@ -176,18 +177,25 @@ def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_pr
             assert lib.ifn_small_text_step(*args, Observe(), None, None, output, None) == 0
         assert advance(1)
         widths = widths + [1]
-        if mlp:
-            assert positions == [(l, sum(widths[:i]), w, C.addressof(query))
-                                 for i, w in enumerate(widths) if w > 1 for l in range(48)]
-        if grouped or mlp:
-            assert batches == [(l, w) for w in widths if w > 1 for l in range(48)]
-        assert visits == list(range(48)) * len(widths)
+        # Caller-supplied partitions are the oracle for multi-window spans.
         expected = []
+        projections = []
         start = 0
-        for width in widths:
+        for width, parts in zip(widths, (windows or [[w] for w in widths[:-1]]) + [[1]], strict=True):
+            assert sum(parts) == width
             for layer in range(48):
-                expected.extend((layer, start + i, min(tile, width - i)) for i in range(0, width, tile))
+                offset = start
+                for count in parts:
+                    if count > 1:
+                        projections.append((layer, offset, count, C.addressof(query)))
+                    expected.extend((layer, offset + i, min(tile, count - i)) for i in range(0, count, tile))
+                    offset += count
             start += width
+        if mlp:
+            assert positions == projections
+        if grouped or mlp:
+            assert batches == [(l, w) for l, _, w, _ in projections]
+        assert visits == list(range(48)) * len(widths)
         assert tiles == expected
         for branch in (0, 1):
             for layer in range(48):
@@ -207,8 +215,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("library", type=Path)
     parser.add_argument("--wide-dense", action="store_true")
+    parser.add_argument("--layer-major", action="store_true",
+                        help="IFN_SMALL_LONG_PROMPT host with 128-row expert workspace")
     args = parser.parse_args()
     lib = C.CDLL(str(args.library.resolve()))
+    lib.layer_major = args.layer_major
     lib.attention_tile = 32 if args.wide_dense else 8
     lib.ifn_small_text_create.argtypes = [C.c_size_t, C.c_char_p, C.c_size_t, C.c_bool]
     lib.ifn_small_text_create.restype = C.c_void_p
@@ -244,4 +255,11 @@ if __name__ == "__main__":
     run(lib, [13], mlp=True, post=True, invalid_row=True)
     assert run(lib, [5, 128], mlp=True, post=True, decode=True) == baseline
     run(lib, [5], mlp=True, post=True, decode=True, fail_decode=True)
+    if args.layer_major:
+        for span, parts in ((129, [127, 2]), (133, [128, 5]), (257, [128, 127, 2])):
+            expected = run(lib, [3, *parts], mlp=True, post=True, predict=True)
+            assert run(lib, [3, span], mlp=True, post=True, predict=True,
+                       windows=[[3], parts]) == expected
+        # A fault in stage two of a later window must poison the whole lane.
+        run(lib, [133], fail_at=(25, 128), mlp=True, post=True, predict=True)
     print("Small native prompt schedule and tap agreement passed")

@@ -433,6 +433,109 @@ typedef struct {
     ifn_small_projection_ops ops;
 } ifn_small_peer;
 
+static ifn_status ifn_small_layer_window(ifn_small_text_lane *lane, ifn_small_stage *stage,
+                                         size_t index, const uint8_t *const *weights,
+                                         ifn_small_frame *frames, size_t count, size_t base_position,
+                                         ifn_small_load_expert_fn load_expert,
+                                         const ifn_small_projection_ops *ops,
+                                         ifn_small_observe_fn observe, void *ctx,
+                                         const ifn_small_peer *peer) {
+    ifn_status status;
+    // Tile the projections independently of the prompt MoE window.
+    // Verification and paired decode already fit in a single tile.
+    float *prepared = NULL;
+    if (count > 1 && ops && ops->attention_rows) {
+        prepared = lane->attention_rows + 3 * IFN_SMALL_ATTENTION_ROWS * IFN_SMALL_WIDTH;
+        for (size_t start = 0; start < count; start += IFN_SMALL_ATTENTION_ROWS) {
+            size_t rows = count - start;
+            if (rows > IFN_SMALL_ATTENTION_ROWS)
+                rows = IFN_SMALL_ATTENTION_ROWS;
+            const size_t stride = rows * IFN_SMALL_WIDTH;
+            float *base = lane->attention_rows;
+            const float *inputs[3] = {base, base, base};
+            if (weights[12]) {
+                inputs[1] += stride;
+                inputs[2] += 2 * stride;
+            }
+            ifn_status errors[IFN_SMALL_ATTENTION_ROWS];
+#ifdef IFN_SMALL_PARALLEL_ROWS
+#pragma omp parallel for schedule(static) num_threads(ifn_small_row_threads()) if(rows >= 4 && lane->prompt_post)
+#endif
+            for (size_t row = 0; row < rows; ++row)
+                errors[row] = ifn_small_attention_inputs(weights, index, frames + start + row,
+                                                         base + row * IFN_SMALL_WIDTH, stride);
+            for (size_t row = 0; row < rows; ++row)
+                if (errors[row])
+                    return errors[row];
+            if (peer)
+                status = peer->attention(ctx, weights, inputs, index, base_position,
+                                         peer->lane->position, prepared);
+            else
+                status = ops->attention_rows(ctx, weights, inputs, index, base_position + start,
+                                             prepared + start * IFN_SMALL_WIDTH, rows);
+            if (status)
+                return status;
+        }
+    }
+    // Save draft inputs before any row updates its hidden state.
+    if (lane->taps && index % 6 == 5 && index < 47) {
+        for (size_t row = 0; row < count; ++row)
+            memcpy(lane->taps + ((base_position + row) * 8 + index / 6) * IFN_SMALL_WIDTH,
+                   frames[row].hidden, sizeof frames[row].hidden);
+    }
+    if (prepared && lane->attention_post && lane->prompt_post) {
+        // Convolution has already run on the device. Only these rows are
+        // independent until the stage owner submits the expert window.
+        ifn_status errors[IFN_SMALL_PROMPT_ROWS];
+#ifdef IFN_SMALL_PARALLEL_ROWS
+#pragma omp parallel for schedule(static) num_threads(ifn_small_row_threads()) if(count >= 4)
+#endif
+        for (size_t row = 0; row < count; ++row) {
+            float residual[IFN_SMALL_WIDTH];
+            float *input = prepared + row * IFN_SMALL_WIDTH;
+            memcpy(residual, input, sizeof residual);
+            errors[row] = ifn_small_mlp_input(weights, index, frames + row, residual, input);
+            memcpy(frames[row].hidden, residual, sizeof residual);
+        }
+        for (size_t row = 0; row < count; ++row)
+            if (errors[row])
+                return errors[row];
+    } else {
+        for (size_t row = 0; row < count; ++row) {
+            ifn_small_frame *frame = frames + row;
+            const bool other = peer && row;
+            const size_t position = other ? peer->lane->position : base_position + row;
+            status = ifn_small_layer_forward(
+                lane, stage->history ? &stage->history[index - stage->first] : NULL, index,
+                position, weights, frame, prepared ? prepared + row * IFN_SMALL_WIDTH : NULL,
+                load_expert, other ? &peer->ops : ops, observe, ctx);
+            if (status)
+                return status;
+        }
+    }
+    if (lane->prompt_moe || lane->prompt_post) {
+        status = lane->prompt_post
+            ? lane->prompt_post(ctx, index, weights[22], weights[23], prepared, count,
+                                weights[21], base_position)
+            : lane->prompt_moe(ctx, index, weights[22], weights[23], prepared, count);
+        if (status)
+            return status;
+        for (size_t row = 0; row < count; ++row) {
+            float out[IFN_SMALL_WIDTH];
+            const float *result = prepared + row * IFN_SMALL_WIDTH;
+            if (!lane->prompt_post) {
+                status = ops->convolution(ctx, weights[21], result, index, base_position + row, 1, out);
+                if (status)
+                    return status;
+                result = out;
+            }
+            for (size_t i = 0; i < IFN_SMALL_WIDTH; ++i)
+                frames[row].hidden[i] = result[i] + frames[row].hidden[i];
+        }
+    }
+    return IFN_OK;
+}
+
 static ifn_status ifn_small_stage_forward(ifn_small_text_lane *lane, ifn_small_stage *stage,
                                           ifn_small_frame *frames, size_t count,
                                           ifn_small_load_layer_fn load_layer,
@@ -445,97 +548,19 @@ static ifn_status ifn_small_stage_forward(ifn_small_text_lane *lane, ifn_small_s
         ifn_status status = load_layer(ctx, index, weights);
         if (status)
             return status;
-        // Tile the projections independently of the prompt MoE window.
-        // Verification and paired decode already fit in a single tile.
-        float *prepared = NULL;
-        if (count > 1 && ops && ops->attention_rows) {
-            prepared = lane->attention_rows + 3 * IFN_SMALL_ATTENTION_ROWS * IFN_SMALL_WIDTH;
-            for (size_t start = 0; start < count; start += IFN_SMALL_ATTENTION_ROWS) {
-                size_t rows = count - start;
-                if (rows > IFN_SMALL_ATTENTION_ROWS)
-                    rows = IFN_SMALL_ATTENTION_ROWS;
-                const size_t stride = rows * IFN_SMALL_WIDTH;
-                float *base = lane->attention_rows;
-                const float *inputs[3] = {base, base, base};
-                if (weights[12]) {
-                    inputs[1] += stride;
-                    inputs[2] += 2 * stride;
-                }
-                ifn_status errors[IFN_SMALL_ATTENTION_ROWS];
-#ifdef IFN_SMALL_PARALLEL_ROWS
-#pragma omp parallel for schedule(static) num_threads(ifn_small_row_threads()) if(rows >= 4 && lane->prompt_post)
-#endif
-                for (size_t row = 0; row < rows; ++row)
-                    errors[row] = ifn_small_attention_inputs(weights, index, frames + start + row,
-                                                             base + row * IFN_SMALL_WIDTH, stride);
-                for (size_t row = 0; row < rows; ++row)
-                    if (errors[row])
-                        return errors[row];
-                if (peer)
-                    status = peer->attention(ctx, weights, inputs, index, lane->position,
-                                             peer->lane->position, prepared);
-                else
-                    status = ops->attention_rows(ctx, weights, inputs, index, lane->position + start,
-                                                 prepared + start * IFN_SMALL_WIDTH, rows);
-                if (status)
-                    return status;
+        // Retain the layer and its expert cache across consecutive windows.
+        // Advance the public cursor only after every layer has succeeded.
+        for (size_t offset = 0; offset < count;) {
+            size_t rows = count - offset;
+            if (rows > IFN_SMALL_PROMPT_ROWS) {
+                // Both grouped route callbacks require at least two rows.
+                rows = IFN_SMALL_PROMPT_ROWS - (rows == IFN_SMALL_PROMPT_ROWS + 1);
             }
-        }
-        // Save draft inputs before any row updates its hidden state.
-        if (lane->taps && index % 6 == 5 && index < 47) {
-            for (size_t row = 0; row < count; ++row)
-                memcpy(lane->taps + ((lane->position + row) * 8 + index / 6) * IFN_SMALL_WIDTH,
-                       frames[row].hidden, sizeof frames[row].hidden);
-        }
-        if (prepared && lane->attention_post && lane->prompt_post) {
-            // Convolution has already run on the device. Only these rows are
-            // independent until the stage owner submits the expert window.
-            ifn_status errors[IFN_SMALL_PROMPT_ROWS];
-#ifdef IFN_SMALL_PARALLEL_ROWS
-#pragma omp parallel for schedule(static) num_threads(ifn_small_row_threads()) if(count >= 4)
-#endif
-            for (size_t row = 0; row < count; ++row) {
-                float residual[IFN_SMALL_WIDTH];
-                float *input = prepared + row * IFN_SMALL_WIDTH;
-                memcpy(residual, input, sizeof residual);
-                errors[row] = ifn_small_mlp_input(weights, index, frames + row, residual, input);
-                memcpy(frames[row].hidden, residual, sizeof residual);
-            }
-            for (size_t row = 0; row < count; ++row)
-                if (errors[row])
-                    return errors[row];
-        } else {
-            for (size_t row = 0; row < count; ++row) {
-                ifn_small_frame *frame = frames + row;
-                const bool other = peer && row;
-                const size_t position = other ? peer->lane->position : lane->position + row;
-                status = ifn_small_layer_forward(
-                    lane, stage->history ? &stage->history[index - stage->first] : NULL, index,
-                    position, weights, frame, prepared ? prepared + row * IFN_SMALL_WIDTH : NULL,
-                    load_expert, other ? &peer->ops : ops, observe, ctx);
-                if (status)
-                    return status;
-            }
-        }
-        if (lane->prompt_moe || lane->prompt_post) {
-            status = lane->prompt_post
-                ? lane->prompt_post(ctx, index, weights[22], weights[23], prepared, count,
-                                    weights[21], lane->position)
-                : lane->prompt_moe(ctx, index, weights[22], weights[23], prepared, count);
+            status = ifn_small_layer_window(lane, stage, index, weights, frames + offset, rows,
+                                             lane->position + offset, load_expert, ops, observe, ctx, peer);
             if (status)
                 return status;
-            for (size_t row = 0; row < count; ++row) {
-                float out[IFN_SMALL_WIDTH];
-                const float *result = prepared + row * IFN_SMALL_WIDTH;
-                if (!lane->prompt_post) {
-                    status = ops->convolution(ctx, weights[21], result, index, lane->position + row, 1, out);
-                    if (status)
-                        return status;
-                    result = out;
-                }
-                for (size_t i = 0; i < IFN_SMALL_WIDTH; ++i)
-                    frames[row].hidden[i] = result[i] + frames[row].hidden[i];
-            }
+            offset += rows;
         }
     }
     return IFN_OK;
@@ -555,13 +580,14 @@ static ifn_status ifn_small_text_forward(ifn_small_text_lane *lane, const ifn_sm
         return IFN_INVALID_ARGUMENT;
     if ((peer ? 1 : count) > lane->capacity - lane->position)
         return IFN_LIMIT;
-    if (count > 1 && ops && ops->attention_rows && count > lane->attention_capacity) {
-        size_t rows = 3 * IFN_SMALL_ATTENTION_ROWS + count;
+    const size_t window = count > IFN_SMALL_PROMPT_ROWS ? IFN_SMALL_PROMPT_ROWS : count;
+    if (window > 1 && ops && ops->attention_rows && window > lane->attention_capacity) {
+        size_t rows = 3 * IFN_SMALL_ATTENTION_ROWS + window;
         float *scratch = realloc(lane->attention_rows, rows * IFN_SMALL_WIDTH * sizeof(float));
         if (!scratch)
             return IFN_LIMIT;
         lane->attention_rows = scratch;
-        lane->attention_capacity = count;
+        lane->attention_capacity = window;
     }
     if (peer)
         peer->lane->failed = true;
@@ -675,7 +701,12 @@ ifn_small_prompt_window(ifn_small_text_lane *lane, const ifn_small_text_weights 
                        ifn_small_load_layer_fn load_layer, ifn_small_load_expert_fn load_expert,
                        const ifn_small_projection_ops *ops, size_t count,
                        ifn_small_frame *scratch, size_t bytes, float *final, float *logits) {
-    if (!lane || !lane->device_attention || !final || !count || count > IFN_SMALL_PROMPT_ROWS ||
+#ifndef IFN_SMALL_LONG_PROMPT
+    if (count > IFN_SMALL_PROMPT_ROWS)
+        return IFN_INVALID_ARGUMENT;
+#endif
+    if (!lane || !lane->device_attention || !final || !count || count > IFN_SMALL_MAX_PROMPT ||
+        (count > IFN_SMALL_PROMPT_ROWS && !(lane->prompt_post && lane->attention_post)) ||
         !scratch || bytes < 2 * count * sizeof(*scratch) || lane->position + count > IFN_SMALL_MAX_PROMPT ||
         lane->committed != lane->position)
         return IFN_INVALID_ARGUMENT;

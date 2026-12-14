@@ -1926,7 +1926,7 @@ if __name__ == "__main__":
     parser.add_argument("--logit-digest", action="store_true",
                         help="Hash all post-softcap predictions for independent/pipeline comparison")
     parser.add_argument("--prefill-width", type=int, default=1,
-                        choices=(1, 2, 3, 4, 8, 16, 32, 64, 128, 256, 512, 1024),
+                        choices=(1, 2, 3, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192),
                         help="CUDA prompt chunk size (above 128 build host and CUDA with -DIFN_SMALL_WIDE_PROMPT)")
     experiment = parser.add_mutually_exclusive_group()
     parser.add_argument("--pipeline-requests", type=int, choices=(2, 4), default=2)
@@ -2036,6 +2036,8 @@ if __name__ == "__main__":
     if args.generate < 0 or args.repeat < 1:
         parser.error("Expected nonnegative generation length and a positive repeat count")
     context_limit = 4096 if args.cuda_attention else 1024
+    if args.prefill_width > 1024 and not (args.long_prefill and args.attention_post):
+        parser.error("Layer-major spans require --long-prefill and --attention-post")
     if args.long_prefill:
         if (not args.cuda_attention or not args.device_head or not args.prompt_last or args.generate != 1
                 or args.pipeline or args.verify_mtp or not args.logit_digest):

@@ -141,8 +141,12 @@ tokens, the warm run moved 830 GiB of experts despite zero storage
 reads. At 8K, attention alone took 158 of 216 traced seconds.
 [Keeping queries parallel](inkling2-small-prefill.md#follow-up--retain-query-parallelism-past-position-1024)
 reduced 8K attention to 23 seconds and raised warm prompt throughput
-to 103 tok/s. Next measure layer-major expert streaming across
-multiple windows. Keep the 128-token fully resident case as a control.
+to 103 tok/s. [Processing successive windows in one layer](inkling2-small-prefill.md#layer-major-prefill-across-expert-windows)
+reduced warm uploads from 830 to 333 GiB and raised 8K prefill to
+144 tok/s. Test preventing repeat loads within a layer visit under
+the same memory budget. Keep the 128-token fully resident case as
+a control and check whether changing the eviction order harms decode
+before adopting a new policy.
 
 ## Resident speed targets
 
