@@ -21,6 +21,56 @@ class ExpertRAMTest(unittest.TestCase):
     def get(self, key, start, size):
         return self.cache.get(key, size, lambda: self.cache.read(self.data, start, size))
 
+    def test_bounded_direct_sources(self):
+        cache = ExpertRAM(24, 8, self)
+        self.live = {}
+        banks = [(1, 1, [(self.data, start + n, 2) for n in (0, 2, 4)])
+                 for start in (0, 6)]
+        with cache.files:
+            pinned = cache.banks("a", banks)
+            self.assertEqual([[bytes(x) for x in row] for row in pinned],
+                             [[b"ab", b"cd", b"ef"], [b"gh", b"ij", b"kl"]])
+            self.assertIsInstance(pinned[0][2], bytearray)
+            self.assertEqual(bytes(next(iter(self.live.values()))), b"abcdghij")
+            self.assertIs(cache.banks("a", banks), pinned)
+            self.assertEqual(cache.read_bytes, 12)
+            self.assertIsInstance(cache.banks("b", banks)[0][0], bytearray)
+            self.assertEqual((cache.resident, cache.locked), (24, 8))
+            cache.banks("c", banks)
+            self.assertEqual(list(cache.entries), ["b", "c"])
+            self.assertEqual(list(cache.pinned), ["c"])
+            self.assertEqual((cache.allocations, cache.peak_locked), (2, 8))
+        self.assertFalse(self.live or cache.entries or cache.locked)
+
+    def allocate_source(self, size):
+        block = (C.c_ubyte * size)()
+        address = C.addressof(block)
+        self.live[address] = block
+        return address
+
+    def free_source(self, address):
+        self.live.pop(address)
+
+    def test_pinned_load_failure_unwinds(self):
+        self.live = {}
+        cache = ExpertRAM(8, 8, self)
+        with cache.files:
+            with self.assertRaisesRegex(RuntimeError, "Short expert read"):
+                cache.banks("bad", [(1, 1, [(self.data, 0, 4), (self.data, 25, 4)])])
+            self.assertFalse(cache.pinned or cache.entries or cache.locked or self.live)
+            self.assertEqual(cache.read_bytes, 5)
+
+    def test_pinning_is_a_subset_of_ram(self):
+        for budget, allocator in [(9, self), (-1, self), (1, None)]:
+            with self.assertRaises(ValueError):
+                ExpertRAM(8, budget, allocator)
+        self.live = {}
+        cache = ExpertRAM(8, 8, self)
+        with cache.files:
+            cache.banks("oversize", [(1, 1, [(self.data, 0, 4), (self.data, 4, 4),
+                                            (self.data, 8, 2)])])
+            self.assertFalse(cache.pinned or cache.entries or self.live)
+
     def test_layer_views_respect_mapping_lifetime(self):
         class Shards:
             calls = 0

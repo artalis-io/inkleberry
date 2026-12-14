@@ -116,6 +116,18 @@ class CudaProjections:
     def close(self):
         self.check(self.lib.ifn_small_cuda_expert_destroy(self.work))
 
+    def allocate_source(self, size):
+        create = self.lib.ifn_small_cuda_source_create
+        create.argtypes = [C.c_int, C.c_size_t, C.POINTER(C.c_void_p)]
+        pointer = C.c_void_p()
+        self.check(create(self.gpu, size, C.byref(pointer)))
+        return pointer.value
+
+    def free_source(self, pointer):
+        destroy = self.lib.ifn_small_cuda_source_destroy
+        destroy.argtypes = [C.c_int, C.c_void_p]
+        self.check(destroy(self.gpu, pointer))
+
     def linear(self, weights, rows, source, cols, result):
         self.check(self.lib.ifn_small_cuda_linear(self.work, weights, rows, source, cols, result))
 
@@ -166,7 +178,7 @@ class DeviceExperts:
         self.entries = OrderedDict()
         self.resident = self.peak = self.hits = self.misses = self.evictions = self.uploaded = 0
         self.reuse_slots = reuse_slots
-        self.reused = 0
+        self.reused = self.pinned_uploads = 0
         if reuse_slots:
             projections.lib.ifn_small_cuda_cache_overwrite.argtypes = [
                 C.c_int, C.c_void_p, C.c_size_t, C.POINTER(C.c_void_p), C.POINTER(C.c_size_t), C.c_size_t]
@@ -234,6 +246,8 @@ class DeviceExperts:
                 self.projections.check(self.projections.lib.ifn_small_cuda_cache_info(
                     self.projections.gpu, C.byref(info)))
             self.uploaded += size
+            if loader.expert_ram is not None and key in loader.expert_ram.pinned:
+                self.pinned_uploads += size
             gpu = self.projections
             pointer = C.c_void_p(recycled)
             if recycled is not None:
@@ -348,7 +362,8 @@ class DeviceExperts:
     def report(self):
         return dict(gpu=self.projections.gpu, budget_bytes=self.budget, peak_bytes=self.peak,
                     hits=self.hits, misses=self.misses, evictions=self.evictions,
-                    expert_upload_bytes=self.uploaded, group_hits=self.group_hits,
+                    expert_upload_bytes=self.uploaded, pinned_upload_bytes=self.pinned_uploads,
+                    group_hits=self.group_hits,
                     route_misses=self.route_misses, refilled_groups=self.refilled, reused_slots=self.reused)
 
 
@@ -498,8 +513,14 @@ def expert_extents(shards, layer, expert):
 class ExpertRAM:
     """One loader-owned LRU. Views are borrowed until the next expert request."""
 
-    def __init__(self, budget):
+    def __init__(self, budget, pinned_budget=0, allocator=None):
+        if not 0 <= pinned_budget <= budget or (pinned_budget and allocator is None):
+            raise ValueError("Pinned storage requires an allocator and must fit the RAM tier")
         self.budget = budget
+        self.pinned_budget = pinned_budget
+        self.allocator = allocator
+        self.pinned = {}
+        self.locked = self.peak_locked = self.allocations = 0
         self.entries = OrderedDict()
         self.current = None
         self.resident = self.peak_resident = self.hits = self.misses = self.evictions = 0
@@ -508,6 +529,8 @@ class ExpertRAM:
         self.files = ExitStack()
         self.handles = {}
         self.initial_io = self.storage_bytes()
+        if pinned_budget:
+            self.files.callback(self.release_sources)
 
     @staticmethod
     def storage_bytes():
@@ -516,11 +539,29 @@ class ExpertRAM:
             return int(dict(line.split(":") for line in path.read_text().splitlines())["read_bytes"])
         return None
 
-    def read(self, path, offset, length):
+    def release_source(self, key):
+        if key in self.pinned:
+            address, size = self.pinned[key]
+            self.allocator.free_source(address)
+            del self.pinned[key]
+            self.locked -= size
+
+    def release_sources(self):
+        # Runs after the last borrower has returned and all stage workers joined.
+        self.current = None
+        self.entries.clear()
+        self.resident = 0
+        with ExitStack() as cleanup:
+            for key in self.pinned:
+                cleanup.callback(self.release_source, key)
+
+    def read(self, path, offset, length, target=None):
         if path not in self.handles:
             self.handles[path] = self.files.enter_context(path.open("rb", buffering=0))
-        data = bytearray(length)
+        data = bytearray(length) if target is None else target
         remaining = memoryview(data)
+        if remaining.nbytes != length or remaining.itemsize != 1:
+            raise ValueError("Invalid expert read target")
         started = time.monotonic_ns()
         try:
             while remaining:
@@ -534,6 +575,37 @@ class ExpertRAM:
             self.read_ns += time.monotonic_ns() - started
         return data
 
+    def banks(self, key, banks):
+        size = sum(n for _, _, extents in banks for _, _, n in extents)
+
+        def load():
+            # Only weights and scales are transferred. Tiny amax scalars stay pageable.
+            payload = sum(n for _, _, extents in banks for _, _, n in extents[:2])
+            if size > self.budget or payload > self.pinned_budget - self.locked:
+                return [[self.read(*extent) for extent in extents] for _, _, extents in banks]
+            address = self.allocator.allocate_source(payload)
+            self.pinned[key] = (address, payload)
+            self.locked += payload
+            self.peak_locked = max(self.peak_locked, self.locked)
+            self.allocations += 1
+            try:
+                view = memoryview((C.c_ubyte * payload).from_address(address)).cast("B")
+                result = []
+                for _, _, extents in banks:
+                    row = []
+                    for i, extent in enumerate(extents):
+                        n = extent[2]
+                        row.append(self.read(*extent, view[:n] if i < 2 else None))
+                        if i < 2:
+                            view = view[n:]
+                    result.append(row)
+                return result
+            except BaseException:
+                self.release_source(key)
+                raise
+
+        return self.get(key, size, load)
+
     def get(self, key, size, load):
         self.current = None
         if key in self.entries:
@@ -543,7 +615,8 @@ class ExpertRAM:
         self.misses += 1
         if size <= self.budget:
             while self.resident + size > self.budget:
-                _, (removed, _) = self.entries.popitem(last=False)
+                victim, (removed, _) = self.entries.popitem(last=False)
+                self.release_source(victim)
                 self.resident -= removed
                 self.evictions += 1
         value = load()
@@ -560,6 +633,8 @@ class ExpertRAM:
         return dict(budget_bytes=self.budget, hits=self.hits, misses=self.misses,
                     evictions=self.evictions, peak_resident_payload_bytes=self.peak_resident,
                     pread_payload_bytes=self.read_bytes, pread_seconds=self.read_ns / 1e9,
+                    pinned_budget_bytes=self.pinned_budget, peak_pinned_bytes=self.peak_locked,
+                    pinned_allocations=self.allocations,
                     native_step_seconds=self.step_seconds,
                     process_storage_read_bytes=(None if storage is None else storage - self.initial_io))
 
@@ -663,11 +738,7 @@ class Loader:
         if self.expert_ram is None:
             self.expert_views(banks, out, None)
         else:
-            size = sum(extent[2] for _, _, extents in banks for extent in extents)
-            buffers = self.expert_ram.get(
-                (layer, expert), size,
-                lambda: [[self.expert_ram.read(*extent) for extent in extents]
-                         for _, _, extents in banks])
+            buffers = self.expert_ram.banks((layer, expert), banks)
             self.expert_views(banks, out, buffers)
 
     def expert_extents(self, layer, expert):
@@ -925,7 +996,7 @@ def generate(args, library, loader, profile, caches):
             tiers = [
                 dict(gpu=now["gpu"], **{key: now[key] - previous[key] for key in
                       ("hits", "misses", "evictions", "expert_upload_bytes", "group_hits",
-                       "route_misses", "refilled_groups", "reused_slots")})
+                       "route_misses", "refilled_groups", "reused_slots", "pinned_upload_bytes")})
                 for now, previous in zip((cache.report() for cache in caches), before)
             ]
             results.append(dict(tokens=tokens, prefill_seconds=ttft, decode_seconds=latencies,
@@ -939,7 +1010,7 @@ def generate(args, library, loader, profile, caches):
              layer_cut=args.layer_cut, prefill_width=args.prefill_width,
              resident_dense=args.resident_dense, resident_router=args.resident_router, device_route=args.device_route,
              device_head=args.device_head, refill_group=args.refill_group,
-             reuse_slots=args.reuse_slots, runs=results),
+             reuse_slots=args.reuse_slots, expert_pinned_mib=args.expert_pinned_mib, runs=results),
         indent=2) + "\n")
 
 
@@ -968,10 +1039,7 @@ def run(args):
     profile = args.profile.encode("ascii")
     cases = trace_cases(args.trace_cases) if args.trace_cases else None
     args.output.mkdir()
-    ram = None if args.pipeline or args.expert_ram_mib is None else ExpertRAM(args.expert_ram_mib << 20)
     with ExitStack() as cleanup:
-        if ram is not None:
-            cleanup.callback(ram.files.close)
         gpu_ids = [args.cuda_gpu] if args.second_gpu is None else [args.cuda_gpu, args.second_gpu]
         projections = [CudaProjections(args.cuda_projections, gpu, cleanup) for gpu in gpu_ids
                        if args.cuda_projections]
@@ -990,6 +1058,11 @@ def run(args):
             if checkpoint_identity(args.model) != identity:
                 raise RuntimeError("Checkpoint changed during the pipeline run")
             return
+        ram = None
+        if args.expert_ram_mib is not None:
+            ram = ExpertRAM(args.expert_ram_mib << 20, args.expert_pinned_mib << 20,
+                            projections[0] if args.expert_pinned_mib else None)
+            cleanup.callback(ram.files.close)
         handoff = CudaHandoff(args.cuda_attention, *gpu_ids, cleanup) if args.second_gpu is not None else None
         capture(args, identity, shards, library, profile, cases, ram, projections, attention, caches, handoff)
 
@@ -1145,6 +1218,8 @@ if __name__ == "__main__":
     parser.add_argument("--cuda-gpu", type=int, default=0)
     parser.add_argument("--expert-ram-mib", type=int)
     parser.add_argument("--expert-vram-mib", type=int)
+    parser.add_argument("--expert-pinned-mib", type=int, default=0,
+                        help="Page-locked subset of the expert RAM budget, split evenly in pipeline mode")
     parser.add_argument("--second-gpu", type=int)
     parser.add_argument("--second-vram-mib", type=int)
     parser.add_argument("--reserve-vram-mib", type=int, default=8192)
@@ -1202,6 +1277,9 @@ if __name__ == "__main__":
         parser.error("Requested device residency requires the corresponding CUDA library")
     if args.resident_router and not (args.cuda_attention and args.cuda_projections):
         parser.error("--resident-router requires CUDA attention and projections")
+    if args.expert_pinned_mib and (args.expert_vram_mib is None or
+                                   not 0 < args.expert_pinned_mib <= (args.expert_ram_mib or 0)):
+        parser.error("Pinned expert sources require a VRAM cache and must fit the RAM budget")
     if args.reuse_slots and args.expert_vram_mib is None:
         parser.error("--reuse-slots requires an expert VRAM budget")
     if args.refill_group and not args.device_route:

@@ -526,6 +526,24 @@ ifn_small_cuda_linear_resident(ifn_small_cuda_work *work, const uint8_t *weights
     return ifn_small_cuda_linear_run(work, weights, rows, input, cols, output, true);
 }
 
+// Host cache allocations can supply either stage of a split decoder.
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_source_create(int gpu, size_t bytes, void **out) {
+    if (!out || !bytes)
+        return cudaErrorInvalidValue;
+    *out = nullptr;
+    IFN_SMALL_CUDA_TRY(cudaSetDevice(gpu));
+    return cudaHostAlloc(out, bytes, cudaHostAllocPortable);
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_source_destroy(int gpu, void *memory) {
+    if (!memory)
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(cudaSetDevice(gpu));
+    return cudaFreeHost(memory);
+}
+
 extern "C" __attribute__((visibility("default"))) int
 ifn_small_cuda_cache_info(int gpu, size_t *free_bytes) {
     size_t total = 0;

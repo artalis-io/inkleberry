@@ -108,10 +108,10 @@ class PipelineTest(unittest.TestCase):
             self.assertFalse(any(lock.locked() for lock in self.locks))
 
     def test_expert_traffic_separates_ram_and_device(self):
-        cache = SimpleNamespace(hits=5, misses=3, uploaded=600, evictions=2, reused=1)
+        cache = SimpleNamespace(hits=5, misses=3, uploaded=600, pinned_uploads=200, evictions=2, reused=1)
         bank = SimpleNamespace(hits=2, misses=1, read_bytes=200)
         self.assertEqual(expert_counters([cache, cache], [bank, bank]),
-                         dict(hits=10, misses=6, upload_bytes=1200, evictions=4, reused_slots=2,
+                         dict(hits=10, misses=6, upload_bytes=1200, pinned_upload_bytes=400, evictions=4, reused_slots=2,
                               ram_hits=4, ram_misses=2, pread_bytes=400))
 
     def test_traffic_validation(self):

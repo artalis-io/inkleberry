@@ -117,6 +117,7 @@ def expert_counters(caches, banks):
     """Cumulative traffic at a phase boundary, with both stages quiescent."""
     return dict(hits=sum(c.hits for c in caches), misses=sum(c.misses for c in caches),
                 upload_bytes=sum(c.uploaded for c in caches),
+                pinned_upload_bytes=sum(c.pinned_uploads for c in caches),
                 evictions=sum(c.evictions for c in caches), reused_slots=sum(c.reused for c in caches),
                 ram_hits=sum(b.hits for b in banks), ram_misses=sum(b.misses for b in banks),
                 pread_bytes=sum(b.read_bytes for b in banks))
@@ -183,7 +184,8 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
     runs = {name: [] for name in widths}
     with ExitStack() as stack:
         # Distinct LRUs avoid sharing borrowed RAM expert views between stages.
-        banks = [ExpertRAM(args.expert_ram_mib << 19) for _ in attention]
+        banks = [ExpertRAM(args.expert_ram_mib << 19, args.expert_pinned_mib << 19, gpu)
+                 for gpu in cuda]
         for bank in banks:
             stack.callback(bank.files.close)
         locks = [Lock() for _ in attention]
@@ -230,6 +232,7 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                 if args.logit_digest:
                     run["logits_sha256"] = [digest.hexdigest() for digest in digests]
                 run["tiers"] = [cache.report() for cache in caches]
+                run["peak_pinned_bytes"] = [bank.peak_locked for bank in banks]
                 runs[name].append(run)
                 wall = run["wall"]
                 print(f"{name} cohort {iteration + 1}: {wall['tokens']} outputs in {wall['seconds']:.3f}s",
@@ -237,6 +240,7 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
     for name, width in widths.items():
         report = dict(mode=args.pipeline, prompts=prompts, layer_cut=args.layer_cut, profile=args.profile,
                       paired_decode=args.compare_decode and name == "pipeline",
+                      expert_pinned_mib=args.expert_pinned_mib,
                       reuse_slots=args.reuse_slots or (args.compare_reuse and name == "pipeline"),
                       prefill_width=width, device_route=args.device_route, refill_group=args.refill_group,
                       runs=runs[name])
@@ -247,11 +251,16 @@ def check_traffic(run, reuse):
     """Reject unaccounted uploads or recycling that the control did not request."""
     keys = ("hits", "misses", "upload_bytes", "evictions", "reused_slots",
             "ram_hits", "ram_misses", "pread_bytes")
+    if "pinned_upload_bytes" in run["wall"].get("experts", {}):
+        keys += ("pinned_upload_bytes",)
     phases = ("prefill", "decode", "wall") if "prefill" in run else ("wall",)
     for name in phases:
         counts = run[name].get("experts", {})
         if any(type(counts.get(k)) is not int or counts[k] < 0 for k in keys):
             raise ValueError("Invalid expert counters")
+        pinned = counts.get("pinned_upload_bytes", 0)
+        if type(pinned) is not int or not 0 <= pinned <= counts["upload_bytes"]:
+            raise ValueError("Invalid pinned upload traffic")
         if counts["reused_slots"] > counts["evictions"] or (counts["reused_slots"] and not reuse):
             raise ValueError("Invalid slot reuse")
         if counts["misses"] != counts["ram_hits"] + counts["ram_misses"]:

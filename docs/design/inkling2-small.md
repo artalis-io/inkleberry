@@ -2447,3 +2447,91 @@ work without removing the need for the transfer. Host swap stayed
 near 127 MiB at sampled checkpoints. The archive `reuse-pipeline.d5cKr8`
 contains both the concurrent upload comparison and the model results,
 including launch commands, hashes, telemetry and analysis.
+
+### Reading expert sources directly into bounded pinned RAM
+
+The Small qualification driver accepts `--expert-pinned-mib N` with
+CUDA projections and an expert VRAM cache. The default is zero.
+The pinned allowance comes out of `--expert-ram-mib`. A single request
+shares this allowance between devices. The pipeline divides it evenly
+between the two RAM caches.
+
+On first admission to RAM, allocate portable page-locked memory for
+the two compressed matrices and their scales if all four extents fit
+the remaining pin allowance. Read from the original shard offsets
+directly into slices of that buffer. NVFP4 amax values stay pageable.
+Other entries follow the ordinary RAM path. Existing CUDA consumers
+finish using a borrowed source before the next RAM lookup. RAM eviction
+releases the pinned allocation. Short reads unwind the allocation
+without publishing a partial entry. Allocation failure fails the probe.
+No admission decision depends on future requests.
+
+On core-1 use the driver and GPU arrays from the four-request
+experiment. In each comparison use a fresh process for every arm,
+with `--reuse-slots` enabled throughout. Time six repetitions after
+one warm-up per process. Report medians and ranges with 10,000
+bootstrap resamples paired by repetition index. Pinning setup, shard
+reads and cold initialization occur during the first generation, so
+these are steady-state measurements.
+
+```bash
+one=(--expert-ram-mib 196608 --expert-vram-mib 32768 --prompt-ids "${code[@]}"
+     --generate 16 --logit-digest --repeat 7 --reuse-slots)
+four=(--expert-ram-mib 229376 --expert-vram-mib 81920 --prompt-ids "${code[@]}"
+      --alternate-prompt-ids "${prose[@]}" --extra-prompt-ids "${document[@]}"
+      --extra-prompt-ids "${sql[@]}" --generate 16 --logit-digest --reuse-slots)
+for arm in before pinned after; do
+    pin=0
+    if [[ $arm = pinned ]]; then pin=16384; fi
+    "${driver[@]}" "$WORK/$arm" "${gpu[@]}" "${one[@]}" --expert-pinned-mib "$pin"
+done
+"${driver[@]}" "$WORK/solo" "${gpu[@]}" "${four[@]}" --repeat 4
+for arm in before pinned after; do
+    pin=0
+    if [[ $arm = pinned ]]; then pin=16384; fi
+    "${driver[@]}" "$WORK/four-$arm" "${gpu[@]}" "${four[@]}" --expert-pinned-mib "$pin" \
+        --repeat 7 --pipeline overlap --prefill-width 4 --pipeline-requests 4
+done
+python3 -B test/inkling2_small_pipeline.py "$WORK/solo/generation.json" \
+    "$WORK"/four-{before,pinned,after}/pipeline.json
+```
+
+All 21 singleton runs matched the earlier allocation-reuse reference
+for greedy tokens, full FP32 logit digests and per-GPU cache counts.
+The driver pinned 852 expert payloads (17,175,379,968 bytes). Each
+warm request uploaded 75,106,455,552 bytes, of which 12,347,043,840
+bytes (16.4%) came from pinned memory. Decode p95 intervals were
+172 / 169 / 171 ms in arm order.
+
+| Requests | Phase | Before tok/s | Pinned median [range] | After tok/s | Ratio 95% intervals before / after |
+| ---: | --- | ---: | ---: | ---: | --- |
+| 1 | Prefill | 6.75 | 7.13 [7.05–7.20] | 6.85 | 1.047–1.062 / 1.034–1.047 |
+| 1 | Decode | 8.79 | 8.77 [8.72–8.85] | 8.82 | 0.991–1.029 / 0.990–1.004 |
+| 1 | Wall | 2.96 | 3.06 [3.05–3.10] | 2.99 | 1.031–1.050 / 1.020–1.033 |
+| 4 | Prefill | 19.46 | 19.96 [18.57–20.43] | 19.40 | 1.013–1.115 / 1.017–1.077 |
+| 4 | Decode | 17.45 | 17.96 [17.50–18.27] | 17.65 | 0.995–1.041 / 0.989–1.042 |
+| 4 | Wall | 6.75 | 6.91 [6.60–7.06] | 6.73 | 1.011–1.087 / 1.015–1.053 |
+
+All 84 lane runs matched solo tokens and FP32 logit digests. The solo
+tokens also matched the first 16 outputs of the previous 32-token
+reference. Four-request rates are aggregate. Each cohort processed
+118 input tokens and generated 64 tokens, including four first tokens.
+With pinning, median time to first token by lane was 4.98, 5.41,
+5.91 and 5.57 s. Per-lane p95 token intervals were 1049, 689, 262 and
+619 ms, including stalls while other prompts finished. These intervals
+remain a concern for interactive use.
+
+The pinned arm uploaded a median 89.11 GiB during prefill and 52.56 GiB
+during decode. Pinned sources supplied only 6.30% and 4.61% respectively.
+No warm cohort issued expert shard reads. Both stages stayed within
+8 GiB pinned each. First admissions consume the budget without regard
+to subsequent GPU misses.
+
+Keep pinning opt-in. Against the faster control, prefill improved 4.1%
+for one request and 2.6% for four. Overall output throughput improved
+2.5% and 2.3%. Both decode intervals include parity at each concurrency.
+Six warm repetitions on short repeated prompts give limited evidence
+about novel traffic. Measure which experts need repeated uploads before
+increasing the locked RAM budget. Local evidence bundle
+`pinned-source.412J7X` contains the run script, source hashes, GPU
+samples, generation and pipeline reports, and bootstrap analysis.
