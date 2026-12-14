@@ -2587,3 +2587,85 @@ Keep the existing opt-in first-fit implementation. Copying evictions
 synchronously has a high break-even cost. A future alternative could
 register existing pages in place or overlap placement with computation.
 The replay supplies no GPU timing for either alternative.
+
+### Register existing host pages on demand
+
+The dual-device warm upload probe can time in-place registration. Give
+both arms the same page-aligned anonymous mappings, filled from the
+checkpoint before timing. Each candidate transfer registers the region,
+copies it synchronously to VRAM, then unregisters it. This avoids a
+host staging copy. It still transfers the weights to the GPU. The
+resident comparison uses the existing pair of preloaded asynchronous
+slots per GPU. Its setup and packing costs are excluded.
+
+```bash
+PYTHONPATH=tools python3 -B test/inkling2_small_warm_upload.py \
+    "$MODEL" "$VERIFIED" "$WORK/register.json" --parallel --registration --rounds 128
+```
+
+All 36 passes on the two RTX PRO 6000 cards matched the source data
+byte for byte at both destinations per GPU. Each row summarizes six
+pageable / candidate / pageable triples. Rates are aggregate GiB/s.
+Intervals use 10,000 paired bootstrap resamples of the median ratio.
+
+| Source | Before | Candidate [range] | After | Ratio 95% intervals before / after |
+| --- | ---: | ---: | ---: | --- |
+| Register per upload | 28.08 | 19.65 [18.84–20.09] | 28.02 | 0.679–0.707 / 0.638–0.711 |
+| Preloaded pinned slots | 27.87 | 90.61 [89.73–91.32] | 28.03 | 3.215–3.288 / 3.199–3.277 |
+
+Reject per-upload registration for this path. Even with one contiguous
+region and no extra host copy, throughput fell by about 30%. The
+resident row combines long-lived pinning and asynchronous submission.
+Both rows retain the earlier microbenchmark payload including two
+four-byte amax values for NVFP4. The inference driver keeps those
+scalars on the host. The probe's optional `--coalescing` experiment
+compares four synchronous transfers with one over the exact same
+range of weights and scales, excluding the amax values.
+
+### Larger directly pinned allowance under the same RAM cap
+
+Repeat the bounded pinned RAM experiment above on core-1 with both
+`pin=16384` assignments changed to `pin=61440`. Keep both pageable
+controls at zero. The measured process locked-memory limit was
+67,511,156,736 bytes. Peak pinned payload was 64,407,674,880 bytes
+for the single request, and 32,194,879,488 and 32,206,823,424 bytes
+for the two concurrent stages. These are allocator payload counters.
+The RAM budgets remained 192 and 224 GiB respectively.
+
+Each arm runs in its own process. Discard its first generation and
+report six warm repetitions of short repeated inputs. The single case
+reserves only 32 GiB of expert VRAM per GPU to force misses. Concurrent
+rates combine four requests with 80 GiB of expert VRAM per GPU.
+Compare within each row. The two configurations have different inputs,
+memory pressure and scheduling.
+
+| Requests | Phase | Before tok/s | Pinned median [range] | After tok/s | Ratio 95% intervals before / after |
+| ---: | --- | ---: | ---: | ---: | --- |
+| 1 | Prefill | 6.84 | 9.13 [8.89–9.17] | 6.79 | 1.301–1.339 / 1.305–1.351 |
+| 1 | Decode | 8.88 | 9.09 [8.89–9.11] | 8.84 | 1.006–1.026 / 1.011–1.053 |
+| 1 | Wall | 2.99 | 3.64 [3.56–3.66] | 2.97 | 1.194–1.221 / 1.198–1.239 |
+| 4 | Prefill | 19.22 | 20.53 [18.87–20.65] | 18.94 | 1.064–1.087 / 1.052–1.162 |
+| 4 | Decode | 17.35 | 17.83 [17.70–17.88] | 17.15 | 1.016–1.049 / 1.005–1.062 |
+| 4 | Wall | 6.65 | 7.02 [6.64–7.05] | 6.56 | 1.051–1.065 / 1.033–1.121 |
+
+All 21 singleton runs matched the earlier greedy tokens, FP32 logit
+digests and per-GPU cache counts. Pinned memory supplied 58.7% of warm
+upload bytes. All 84 concurrent lane runs matched the four solo references
+for tokens and logit digests. Those references also matched the earlier
+16 GiB experiment. The pinned concurrent arm supplied 23.8% of prefill
+and 15.8% of decode upload bytes from pinned memory. Its median total
+traffic was 141.94 GiB per cohort versus 141.50 GiB for both controls.
+Warm cohorts issued no expert shard reads.
+
+Median time to first token with four requests was 4.79, 5.23, 5.75 and
+5.40 s by lane. The corresponding p95 token intervals were 1091, 715,
+272 and 638 ms. Throughput rose while the worst lane still waited over
+a second between tokens at p95. The paired bootstrap intervals describe
+repetitions within this reservation. They exclude machine-to-machine
+variation and different prompt mixes.
+
+Retain the configurable allowance for dedicated hosts with enough
+headroom. Keep the default at zero. Pinning 60 GiB for these modest
+decode gains warrants separate evaluation on long and novel requests.
+The local `placement.Wj9BTB` bundle includes the launch script, source
+hashes, transfer and inference reports, GPU samples and bootstrap analysis.

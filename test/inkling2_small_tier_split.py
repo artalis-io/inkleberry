@@ -11,9 +11,59 @@ import unittest
 from unittest.mock import patch
 
 import inkling2_small_tier_replay as tier
+from inkling2_small_warm_upload import contiguous_sources, registered_upload, transfer
 
 
 class SplitTest(unittest.TestCase):
+    def test_coalescing_preserves_payload_and_source_addresses(self):
+        chunks = [b"up", b"s", b"down", b"scale"]
+        with ExitStack() as cleanup:
+            parts = contiguous_sources(cleanup, chunks, True)
+            source = parts[0].obj
+            base = C.addressof(C.c_ubyte.from_buffer(source))
+
+            def call(op, *args):
+                if op != "cuCtxSynchronize":
+                    self.assertEqual(op, "cuMemcpyHtoD_v2")
+                    target, address, size = args
+                    self.assertEqual(address, base + target - 17)
+                    copied.append(C.string_at(address, size))
+
+            device = SimpleNamespace(activate=lambda: None, call=call)
+            plan = [(device, [17, 17], [parts, parts], SimpleNamespace(drain=lambda: None))]
+            for mode, count in (("pageable", 8), ("coalesced", 2)):
+                copied = []
+                transfer(plan, 2, mode, (0,))
+                self.assertEqual(len(copied), count)
+                self.assertEqual(b"".join(copied), b"".join(chunks) * 2)
+        self.assertTrue(source.closed)
+
+    def test_in_place_registration_lifetime(self):
+        register, copy, release = "cuMemHostRegister_v2", "cuMemcpyHtoD_v2", "cuMemHostUnregister"
+        source = bytearray(b"expert payload")
+        address = C.addressof(C.c_ubyte.from_buffer(source))
+
+        def call(op, *args):
+            calls.append(op)
+            if op == copy:
+                self.assertEqual((args[0], args[1].value, args[2]), (17, address, len(source)))
+            else:
+                self.assertEqual(args[0].value, address)
+                if op == register:
+                    self.assertEqual((args[1].value, args[2]), (len(source), 0))
+            if op == failure:
+                raise RuntimeError(op)
+
+        for failure in (register, copy, release, None):
+            with self.subTest(failure=failure):
+                calls = []
+                if failure:
+                    with self.assertRaisesRegex(RuntimeError, failure):
+                        registered_upload(SimpleNamespace(call=call), 17, source)
+                else:
+                    registered_upload(SimpleNamespace(call=call), 17, source)
+                self.assertEqual(calls, [register] if failure == register else [register, copy, release])
+
     def test_pinned_buffers_remain_owned_until_copy_completion(self):
         class Device:
             def __init__(self):

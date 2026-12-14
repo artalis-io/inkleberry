@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import ctypes as C
 import json
+import mmap
 from pathlib import Path
 import time
 
@@ -15,9 +16,10 @@ from inkling2_small_tier_replay import Device, Staging
 SLOT_BYTES = 32 << 20
 
 
-def samples(shards, ram, layers):
+def samples(shards, ram, layers, payload_only=False):
     return [
-        [ram.read(*extent) for _, bank in expert_extents(shards, layer, 0) for extent in bank]
+        [ram.read(*extent) for _, bank in expert_extents(shards, layer, 0)
+         for extent in (bank[:2] if payload_only else bank)]
         for layer in layers
     ]
 
@@ -33,6 +35,29 @@ def verify(device, pointer, chunks):
         offset += len(chunk)
 
 
+def contiguous_sources(cleanup, chunks, split):
+    """Page-aligned payload, optionally exposing each original extent as a slice."""
+    region = cleanup.enter_context(mmap.mmap(-1, sum(map(len, chunks))))
+    parts = []
+    for chunk in chunks:
+        start = region.tell()
+        region.write(chunk)
+        if split:
+            parts.append(cleanup.enter_context(memoryview(region)[start:region.tell()]))
+    return parts if split else [region]
+
+
+def registered_upload(device, target, source):
+    """Time one in-place registration, synchronous H2D and release."""
+    address = C.c_void_p(C.addressof(C.c_ubyte.from_buffer(source)))
+    device.call("cuMemHostRegister_v2", address, C.c_size_t(len(source)), 0)
+    try:
+        # Synchronous H2D from registered host memory completes before return.
+        device.call("cuMemcpyHtoD_v2", target, address, len(source))
+    finally:
+        device.call("cuMemHostUnregister", address)
+
+
 def transfer(plan, rounds, mode, active):
     for iteration in range(rounds):
         for gpu in active:
@@ -42,6 +67,12 @@ def transfer(plan, rounds, mode, active):
             chunks, target = inputs[slot], destinations[slot]
             if mode == "resident":
                 staging.submit(target)
+            elif mode == "coalesced":
+                source = chunks[0].obj
+                device.call("cuMemcpyHtoD_v2", target,
+                            C.addressof(C.c_ubyte.from_buffer(source)), len(source))
+            elif mode == "registered":
+                registered_upload(device, target, chunks[0])
             elif mode == "pinned":
                 staging.copy(target, chunks)
             else:
@@ -58,7 +89,7 @@ def transfer(plan, rounds, mode, active):
 
 
 def run_pass(plan, rounds, mode, active, pool=None):
-    if mode not in ("pageable", "pinned", "resident") or rounds < 2:
+    if mode not in ("pageable", "pinned", "resident", "registered", "coalesced") or rounds < 2:
         raise ValueError("Invalid warm upload pass")
     payload = [0 for _ in plan]
     for gpu in active:
@@ -102,9 +133,11 @@ def run(args):
         cleanup.callback(ram.files.close)
         plan = []
         for gpu, layers in enumerate(((0, 23), (24, 40))):
-            inputs = samples(shards, ram, layers)
+            inputs = samples(shards, ram, layers, args.coalescing)
             if any(sum(map(len, chunks)) > SLOT_BYTES for chunks in inputs):
                 raise ValueError("Expert sample exceeds destination size")
+            if args.registration or args.coalescing:
+                inputs = [contiguous_sources(cleanup, chunks, args.coalescing) for chunks in inputs]
             device = Device(gpu)
             cleanup.callback(device.close)
             destinations = []
@@ -118,9 +151,12 @@ def run(args):
         if args.parallel:
             # One submission worker per device, joined before context cleanup.
             pool = cleanup.enter_context(ThreadPoolExecutor(max_workers=len(plan)))
-            for mode in ("pageable", "pinned", "resident"):
+            candidates = ("registered", "resident") if args.registration else ("pinned", "resident")
+            if args.coalescing:
+                candidates = ("coalesced",)
+            for mode in ("pageable", *candidates):
                 run_pass(plan, 4, mode, (0, 1), pool)
-            for candidate in ("pinned", "resident"):
+            for candidate in candidates:
                 for trial in range(6):
                     for mode in ("pageable", candidate, "pageable"):
                         readings.append(dict(candidate=candidate, trial=trial,
@@ -147,4 +183,12 @@ if __name__ == "__main__":
     parser.add_argument("--rounds", type=int, default=512)
     parser.add_argument("--parallel", action="store_true",
                         help="Measure dual submission and already-pinned sources against pageable controls")
-    run(parser.parse_args())
+    experiment = parser.add_mutually_exclusive_group()
+    experiment.add_argument("--registration", action="store_true",
+                            help="Compare in-place registration with contiguous pageable and pre-pinned uploads")
+    experiment.add_argument("--coalescing", action="store_true",
+                            help="Compare four pageable transfers with one from the same address range")
+    args = parser.parse_args()
+    if (args.registration or args.coalescing) and not args.parallel:
+        parser.error("Both placement experiments require --parallel")
+    run(args)
