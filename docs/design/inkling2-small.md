@@ -3309,3 +3309,78 @@ Longer unseen traffic and speculative execution need separate tests.
 
 Local evidence `resident.el012l` contains both controls, the candidate,
 source and binary hashes, launch commands, GPU samples and timing analysis.
+
+### Delaying first-fit pinning until the host cache fills, 2026-12-14
+
+The earliest experts loaded into VRAM may stay there. Locking their host
+copies then consumes scarce pinned memory without accelerating any warm
+uploads. Try saving the allowance for later arrivals. This changes only
+the Small test loader's choice of destination for a cold read. It never
+copies an existing payload to another allocation, changes a device
+victim or consults future routing decisions.
+
+Replay six cyclic rotations of the earlier code, prose, document, SQL,
+dispatch and calendar traces through the device cache driver with host
+stand-ins. Simulate sequential and position-interleaved schedules at
+80 GiB per GPU with one and 32 slots searched respectively. Compare
+repeating the first four cases three times with running the first three
+once and the last three twice. For each distinct host load in arrival
+order, simulate skipping the first 10–90 GiB in 10 GiB steps per bank
+(double for the shared bank) before pinning up to 30 GiB per bank.
+Estimate copy costs with the earlier measured overwrite ratios.
+
+At 70 GiB per stage the median estimated combined cost on the third
+repeated pass was 0.940 of immediate pinning sequentially and 0.922
+interleaved. On the second pass after switching prompts those ratios
+were 0.980 and 0.982. The corresponding prefill-only estimates after
+switching were 1.035 and 1.083. These are selection heuristics on
+recorded routes. Actual inference uses the separate rotation fixture.
+
+Repeat the preceding 352 GiB qualification on core at `56d3d58` plus
+the loader change. Keep 60 GiB pinned within that allowance. Run
+control, candidate and control again with fresh processes and identical
+GPU binaries. Add only `--pin-after-mib 143360` for the candidate.
+One shared RAM cache starts pinning when resident payloads reach 140 GiB.
+In the pipeline each stage waits for 70 GiB independently. Small working
+sets may never trigger pinning. Require `--require-warm-ram` for every
+pipeline process. Use the same warm-up exclusions, phase boundaries
+and paired bootstrap as the preceding rotation.
+
+Warm token rates are median [min, max]. Ratios compare delayed pinning
+with each immediate control, with 95% intervals.
+
+| Requests | Phase | Before | Delayed | After | vs before | vs after |
+|---:|---|---:|---:|---:|---:|---:|
+| 1 | Prefill | 15.25 [13.27, 15.95] | 15.03 [13.46, 16.15] | 15.27 [13.00, 16.09] | 0.985 [0.963, 1.010] | 0.984 [0.962, 1.003] |
+| 1 | Decode | 16.39 [14.04, 18.88] | 17.58 [15.28, 19.18] | 16.77 [14.47, 18.91] | 1.073 [1.035, 1.080] | 1.048 [1.033, 1.049] |
+| 1 | Wall | 6.58 [5.99, 7.23] | 6.90 [6.05, 7.33] | 6.58 [6.06, 7.22] | 1.049 [1.028, 1.066] | 1.049 [1.029, 1.066] |
+| 4 | Prefill | 26.51 [25.80, 26.57] | 27.15 [25.07, 27.34] | 26.53 [25.28, 26.58] | 1.024 [0.997, 1.027] | 1.023 [1.007, 1.029] |
+| 4 | Decode | 21.32 [21.09, 21.75] | 21.87 [21.67, 22.00] | 21.35 [21.05, 21.57] | 1.026 [1.015, 1.031] | 1.024 [1.016, 1.038] |
+| 4 | Wall | 10.21 [10.13, 10.34] | 10.49 [10.05, 10.53] | 10.24 [9.92, 10.30] | 1.027 [1.007, 1.030] | 1.024 [1.018, 1.026] |
+
+For the first singleton rotation median prefill/decode rates were
+4.43/8.05, 4.40/8.10 and 4.25/7.99 tok/s. The first four-request
+cohorts took 107.92, 107.57 and 107.66 seconds respectively with
+prefill/decode rates of 4.08/11.41, 4.06/11.85 and 4.09/11.42.
+
+Warm singleton decode uploads from pinned memory rose from 2.56 to
+8.40 GiB per request on average out of 27.52 GiB. Median TTFT was
+5.94, 5.68 and 5.98 s and p95 token intervals were 90, 82 and 88 ms.
+Across all eight warm requests, dividing 512 outputs by total generation
+time gives 6.59, 6.75 and 6.60 tok/s. The 2.3% sustained gain is smaller
+than the gain in per-request medians. The code prompt's mean TTFT went
+from 5.05 s in the final control to 5.74 s, while the harbor prompt's
+fell from 6.55 to 5.68 s. Each mean covers just two requests.
+
+Warm cohort median pinned uploads rose from 88.34 to 126.67 GiB out
+of 440.32 GiB. Decode accounted for 34.34 and 50.14 GiB respectively
+out of 194.99 GiB. The fourth lane's p95 token interval rose from 248
+to 252 ms relative to the final control. Neither prefill comparison
+clears both controls. Retain immediate pinning as the default. Delayed
+pinning is an experimental option for loaded workers where the arrival
+order and working set justify it.
+
+All 120 generations matched the original solo tokens and logit digests.
+All 18 warm cohorts passed the residency check. Peak sampled GPU usage
+was 89,302 and 89,296 MiB. Evidence in `delay.ta4zGI` includes the
+replay, paired analysis, source hashes, GPU samples and raw reports.

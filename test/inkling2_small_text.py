@@ -612,10 +612,13 @@ def expert_capacity(shards, first, end):
 class ExpertRAM:
     """One loader-owned LRU. Views are borrowed until the next expert request."""
 
-    def __init__(self, budget, pinned_budget=0, allocator=None):
+    def __init__(self, budget, pinned_budget=0, allocator=None, *, pin_after=0):
         if not 0 <= pinned_budget <= budget or (pinned_budget and allocator is None):
             raise ValueError("Pinned storage requires an allocator and must fit the RAM tier")
         self.budget = budget
+        if pin_after < 0 or (pin_after and (not pinned_budget or pin_after + pinned_budget > budget)):
+            raise ValueError("Delayed pinning needs space for both pageable and pinned sources")
+        self.pin_after = pin_after
         self.pinned_budget = pinned_budget
         self.allocator = allocator
         self.pinned = {}
@@ -680,7 +683,9 @@ class ExpertRAM:
         def load():
             # Only weights and scales are transferred. Tiny amax scalars stay pageable.
             payload = sum(n for _, _, extents in banks for _, _, n in extents[:2])
-            if size > self.budget or payload > self.pinned_budget - self.locked:
+            # Early sources often stay on device. Optionally save the limited
+            # locked pages for later arrivals without repacking existing data.
+            if self.resident < self.pin_after or size > self.budget or payload > self.pinned_budget - self.locked:
                 return [[self.read(*extent) for extent in extents] for _, _, extents in banks]
             address = self.allocator.allocate_source(payload)
             self.pinned[key] = (address, payload)
@@ -733,7 +738,7 @@ class ExpertRAM:
                     evictions=self.evictions, peak_resident_payload_bytes=self.peak_resident,
                     pread_payload_bytes=self.read_bytes, pread_seconds=self.read_ns / 1e9,
                     pinned_budget_bytes=self.pinned_budget, peak_pinned_bytes=self.peak_locked,
-                    pinned_allocations=self.allocations,
+                    pinned_allocations=self.allocations, pin_after_bytes=self.pin_after,
                     native_step_seconds=self.step_seconds,
                     process_storage_read_bytes=(None if storage is None else storage - self.initial_io))
 
@@ -1174,7 +1179,7 @@ def run(args):
         ram = None
         if args.expert_ram_mib is not None:
             ram = ExpertRAM(args.expert_ram_mib << 20, args.expert_pinned_mib << 20,
-                            projections[0] if args.expert_pinned_mib else None)
+                            projections[0] if args.expert_pinned_mib else None, pin_after=args.pin_after_mib << 20)
             cleanup.callback(ram.files.close)
         if args.expert_lookahead:
             for cache in caches:
@@ -1336,6 +1341,8 @@ if __name__ == "__main__":
     parser.add_argument("--expert-vram-mib", type=int)
     parser.add_argument("--expert-pinned-mib", type=int, default=0,
                         help="Page-locked subset of the expert RAM budget, split evenly in pipeline mode")
+    parser.add_argument("--pin-after-mib", type=int, default=0,
+                        help="Start pinning after this much RAM is resident (total MiB, half per stage)")
     parser.add_argument("--second-gpu", type=int)
     parser.add_argument("--second-vram-mib", type=int)
     parser.add_argument("--reserve-vram-mib", type=int, default=8192)
@@ -1402,6 +1409,9 @@ if __name__ == "__main__":
     if args.expert_pinned_mib and (args.expert_vram_mib is None or
                                    not 0 < args.expert_pinned_mib <= (args.expert_ram_mib or 0)):
         parser.error("Pinned expert sources require a VRAM cache and must fit the RAM budget")
+    if args.pin_after_mib and (args.pin_after_mib < 0 or not args.expert_pinned_mib
+                              or args.pin_after_mib + args.expert_pinned_mib > args.expert_ram_mib):
+        parser.error("Delayed pinning requires pinned sources and must fit the RAM budget")
     if args.reuse_slots and args.expert_vram_mib is None:
         parser.error("--reuse-slots requires an expert VRAM budget")
     if args.prefer_pinned_victim and not (args.reuse_slots and args.expert_pinned_mib

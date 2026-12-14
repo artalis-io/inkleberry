@@ -31,6 +31,26 @@ class ExpertRAMTest(unittest.TestCase):
         # Two banks of weight + scale per expert. Only layer 39 has two amax values.
         self.assertEqual(expert_capacity(Shards(), 39, 41), (4 + 8 + 4) * EXPERTS)
 
+    def test_pin_after_keeps_first_payload_pageable(self):
+        for delay, budget in ((-1, 8), (17, 8), (12, 0)):
+            with self.assertRaises(ValueError):
+                ExpertRAM(24, budget, self, pin_after=delay)
+        cache = ExpertRAM(24, 8, self, pin_after=12)
+        self.live = {}
+        banks = [(1, 1, [(self.data, start + n, 2) for n in (0, 2, 4)])
+                 for start in (0, 6)]
+        with cache.files:
+            first = cache.banks("a", banks)
+            self.assertFalse(cache.pinned)
+            cache.banks("b", banks)
+            self.assertEqual(list(cache.pinned), ["b"])
+            self.assertIs(cache.banks("a", banks), first)
+            self.assertEqual(cache.read_bytes, 24)
+            cache.banks("c", banks)
+            self.assertEqual(list(cache.pinned), ["c"])
+            self.assertEqual(cache.peak_locked, 8)
+        self.assertFalse(self.live)
+
     def test_bounded_direct_sources(self):
         cache = ExpertRAM(24, 8, self)
         self.live = {}

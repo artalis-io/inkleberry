@@ -198,7 +198,8 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
         capacities = [expert_capacity(shards, a.first, a.end) for a in attention]
         budgets = split_budget(args.expert_ram_mib << 20, capacities)
         pins = split_budget(args.expert_pinned_mib << 20, budgets)
-        banks = [ExpertRAM(ram, pin, gpu) for ram, pin, gpu in zip(budgets, pins, cuda, strict=True)]
+        banks = [ExpertRAM(ram, pin, gpu, pin_after=args.pin_after_mib << 19)
+                 for ram, pin, gpu in zip(budgets, pins, cuda, strict=True)]
         for bank in banks:
             stack.callback(bank.files.close)
         if args.expert_lookahead:
@@ -250,6 +251,7 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                 run["tiers"] = [cache.report() for cache in caches]
                 run["peak_pinned_bytes"] = [bank.peak_locked for bank in banks]
                 run["expert_ram"] = [dict(budget_bytes=bank.budget, pinned_budget_bytes=bank.pinned_budget,
+                                          pin_after_bytes=bank.pin_after,
                                           peak_bytes=bank.peak_resident, evictions=bank.evictions,
                                           pread_bytes=bank.read_bytes) for bank in banks]
                 runs[name].append(run)
