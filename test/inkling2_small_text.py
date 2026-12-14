@@ -982,7 +982,7 @@ def run(args):
                                          else args.second_vram_mib)]
         reserve = args.reserve_vram_mib << 20
         caches = [DeviceExperts(p, budget << 20, reserve, cleanup, args.device_route,
-                                args.refill_group, args.reuse_slots)
+                                args.refill_group, args.reuse_slots or args.compare_reuse)
                   for p, budget in zip(projections, budgets) if args.expert_vram_mib is not None]
         if args.pipeline:
             from inkling2_small_pipeline import benchmark
@@ -1168,6 +1168,8 @@ if __name__ == "__main__":
                         help="CUDA prompt chunk size before the last prompt token")
     experiment = parser.add_mutually_exclusive_group()
     parser.add_argument("--pipeline-requests", type=int, choices=(2, 4), default=2)
+    experiment.add_argument("--compare-reuse", action="store_true",
+                            help="Bracket exact-size expert allocation reuse with fresh allocations")
     experiment.add_argument("--compare-decode", action="store_true",
                             help="Bracket independent paired decode with pipelined scalar controls")
     experiment.add_argument("--compare-prefill", action="store_true",
@@ -1229,6 +1231,9 @@ if __name__ == "__main__":
             parser.error(f"Generation requires valid prompt IDs and at most {context_limit} positions")
     if args.pipeline_requests != 2 and not args.pipeline:
         parser.error("--pipeline-requests requires the pipeline")
+    if args.compare_reuse and (args.pipeline != "overlap" or not args.logit_digest
+                               or args.reuse_slots or args.repeat < 2):
+        parser.error("--compare-reuse needs --pipeline overlap, --logit-digest, 2+ repeats and no --reuse-slots")
     if args.compare_decode and (args.pipeline != "overlap" or not args.logit_digest):
         parser.error("--compare-decode requires --pipeline overlap and --logit-digest")
     if args.compare_prefill and (not args.pipeline or args.prefill_width == 1 or not args.logit_digest):

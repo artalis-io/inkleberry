@@ -8,7 +8,7 @@ from threading import Event, Lock
 from types import SimpleNamespace
 import unittest
 
-from inkling2_small_pipeline import Lane, expert_counters, phase, qualify, run_pair
+from inkling2_small_pipeline import Lane, check_traffic, expert_counters, phase, qualify, run_pair
 
 
 class PipelineTest(unittest.TestCase):
@@ -108,11 +108,24 @@ class PipelineTest(unittest.TestCase):
             self.assertFalse(any(lock.locked() for lock in self.locks))
 
     def test_expert_traffic_separates_ram_and_device(self):
-        cache = SimpleNamespace(hits=5, misses=3, uploaded=600)
+        cache = SimpleNamespace(hits=5, misses=3, uploaded=600, evictions=2, reused=1)
         bank = SimpleNamespace(hits=2, misses=1, read_bytes=200)
         self.assertEqual(expert_counters([cache, cache], [bank, bank]),
-                         dict(hits=10, misses=6, upload_bytes=1200,
+                         dict(hits=10, misses=6, upload_bytes=1200, evictions=4, reused_slots=2,
                               ram_hits=4, ram_misses=2, pread_bytes=400))
+
+    def test_traffic_validation(self):
+        empty = expert_counters([], [])
+        active = dict(empty, misses=1, ram_hits=1, evictions=1, reused_slots=1)
+        run = dict(prefill=dict(experts=empty), decode=dict(experts=active), wall=dict(experts=active))
+        check_traffic(run, True)
+        with self.assertRaisesRegex(ValueError, "reuse"):
+            check_traffic(run, False)
+        with self.assertRaisesRegex(ValueError, "phase"):
+            check_traffic(dict(run, wall=dict(experts=empty)), True)
+        for changes in (dict(reused_slots=2), dict(ram_hits=0), dict(evictions=-1)):
+            with self.assertRaises(ValueError):
+                check_traffic(dict(wall=dict(experts=dict(active, **changes))), True)
 
     def test_four_distinct_controls(self):
         prompts = [[i] for i in range(4)]

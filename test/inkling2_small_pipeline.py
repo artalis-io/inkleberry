@@ -117,6 +117,7 @@ def expert_counters(caches, banks):
     """Cumulative traffic at a phase boundary, with both stages quiescent."""
     return dict(hits=sum(c.hits for c in caches), misses=sum(c.misses for c in caches),
                 upload_bytes=sum(c.uploaded for c in caches),
+                evictions=sum(c.evictions for c in caches), reused_slots=sum(c.reused for c in caches),
                 ram_hits=sum(b.hits for b in banks), ram_misses=sum(b.misses for b in banks),
                 pread_bytes=sum(b.read_bytes for b in banks))
 
@@ -177,7 +178,7 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
     widths = {"pipeline": args.prefill_width}
     if args.compare_prefill:
         widths = {"before": 1, **widths, "after": 1}
-    if args.compare_decode:
+    if args.compare_decode or args.compare_reuse:
         widths = dict.fromkeys(("before", "pipeline", "after"), args.prefill_width)
     runs = {name: [] for name in widths}
     with ExitStack() as stack:
@@ -193,6 +194,10 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
             lane.loader = bind(args, shards, None, cuda, states, caches, lane)
             stack.callback(lane.loader.layer_files.close)
         for iteration, name in product(range(args.repeat), widths):
+            # All work from the previous cohort has joined. Preserve both LRUs.
+            if args.compare_reuse:
+                for cache in caches:
+                    cache.reuse_slots = name == "pipeline"
             with ExitStack() as cohort:
                 digests = [hashlib.sha256() for _ in lanes] if args.logit_digest else [None] * len(lanes)
                 paired = args.compare_decode and name == "pipeline"
@@ -232,9 +237,29 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
     for name, width in widths.items():
         report = dict(mode=args.pipeline, prompts=prompts, layer_cut=args.layer_cut, profile=args.profile,
                       paired_decode=args.compare_decode and name == "pipeline",
+                      reuse_slots=args.reuse_slots or (args.compare_reuse and name == "pipeline"),
                       prefill_width=width, device_route=args.device_route, refill_group=args.refill_group,
                       runs=runs[name])
         (args.output / f"{name}.json").write_text(json.dumps(report, indent=2) + "\n")
+
+
+def check_traffic(run, reuse):
+    """Reject unaccounted uploads or recycling that the control did not request."""
+    keys = ("hits", "misses", "upload_bytes", "evictions", "reused_slots",
+            "ram_hits", "ram_misses", "pread_bytes")
+    phases = ("prefill", "decode", "wall") if "prefill" in run else ("wall",)
+    for name in phases:
+        counts = run[name].get("experts", {})
+        if any(type(counts.get(k)) is not int or counts[k] < 0 for k in keys):
+            raise ValueError("Invalid expert counters")
+        if counts["reused_slots"] > counts["evictions"] or (counts["reused_slots"] and not reuse):
+            raise ValueError("Invalid slot reuse")
+        if counts["misses"] != counts["ram_hits"] + counts["ram_misses"]:
+            raise ValueError("Unaccounted device miss")
+    if len(phases) == 3 and any(
+            run["wall"]["experts"][k] != run["prefill"]["experts"][k] + run["decode"]["experts"][k]
+            for k in keys):
+        raise ValueError("Inconsistent phase traffic")
 
 
 def qualify(solo, pair):
@@ -267,6 +292,8 @@ def qualify(solo, pair):
         totals["wall"] = sum(map(len, expected))
     rates = {name: [] for name in totals}
     for i, run in enumerate(pair["runs"]):
+        if "reuse_slots" in pair:
+            check_traffic(run, pair["reuse_slots"])
         if run["tokens"] != expected:
             raise ValueError(f"Different greedy tokens for pair {i + 1}")
         if run.get("logits_sha256") != (digests if digests[0] else None):

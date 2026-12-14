@@ -2398,3 +2398,52 @@ time by about 14% for continuations under a simple serial mixture of
 the measured 23.35 and 90.52 GiB/s rates. A design that recopies every
 evicted payload needs to account for that CPU cost before claiming a
 benefit. No inference speedup is implied.
+
+### Allocation reuse with four requests at 80 GiB per GPU
+
+Use the four distinct prompt arrays and CUDA driver from the cache
+turnover experiment in a fresh directory. Set 224 GiB of host RAM
+(112 GiB per stage) and generate 32 tokens per request to reduce
+memory pressure on the shared machine. Use independent decode lanes
+and four-row prompt chunks throughout. Only the middle arm reuses
+retired slots. The LRUs persist across arms and the execution mode
+changes only after all request threads join.
+
+```bash
+common=(--expert-vram-mib 81920 --expert-ram-mib 229376 --generate 32 --logit-digest
+        --prompt-ids "${code[@]}" --alternate-prompt-ids "${prose[@]}"
+        --extra-prompt-ids "${document[@]}" --extra-prompt-ids "${sql[@]}")
+"${driver[@]}" "$WORK/solo" "${gpu[@]}" "${common[@]}" --repeat 4
+"${driver[@]}" "$WORK/distinct" "${gpu[@]}" "${common[@]}" --repeat 7 \
+    --pipeline overlap --prefill-width 4 --compare-reuse --pipeline-requests 4
+python3 -B test/inkling2_small_pipeline.py "$WORK/solo/generation.json" \
+    "$WORK/distinct/"{before,pipeline,after}.json
+```
+
+All four solo sequences matched the first 32 tokens of the prior
+64-token controls. All 84 pipeline histories (2,688 output tokens)
+matched their corresponding new solo tokens and FP32 logit digests.
+Exclude the first triple from timing. The remaining six triples give
+these aggregate rates with 10,000 paired bootstrap resamples.
+
+| Phase | Before tok/s | Reuse median [range] | After tok/s | Ratio 95% intervals before / after |
+| --- | ---: | ---: | ---: | --- |
+| Prefill | 13.49 | 14.22 [12.37–14.64] | 13.47 | 1.031–1.090 / 1.023–1.118 |
+| Decode | 13.95 | 14.65 [11.92–15.01] | 14.10 | 0.993–1.070 / 0.963–1.052 |
+| Wall | 7.26 | 7.58 [6.42–7.82] | 7.27 | 1.015–1.069 / 1.002–1.059 |
+
+TTFT medians with reuse were 7.00 / 7.65 / 8.30 / 7.89 seconds.
+Per-lane p95 gaps including the barrier were 445 / 413 / 370 / 418 ms,
+versus 419 / 407 / 370 / 408 before and 402 / 351 / 353 / 378 after.
+Keep reuse optional. Both prefill and whole-request throughput improved,
+but decode alone did not clear both controls and tail latency varied.
+
+The median candidate avoided 7,759 of 10,771 allocation cycles.
+The device payload peaks were 78.97 and 78.76 GiB with the 8 GiB
+reserve. Each measured candidate uploaded 201.89–201.94 GiB across
+both GPUs and read 39.30 GiB through the file interface. All 1,841
+host misses per measured cohort remained. Reuse changes allocation
+work without removing the need for the transfer. Host swap stayed
+near 127 MiB at sampled checkpoints. The archive `reuse-pipeline.d5cKr8`
+contains both the concurrent upload comparison and the model results,
+including launch commands, hashes, telemetry and analysis.
