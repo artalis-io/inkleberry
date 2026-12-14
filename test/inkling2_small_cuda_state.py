@@ -202,6 +202,29 @@ def run(library, gpu):
                     raise
         with owner.lane(1):
             advance(owner, 0, 0, 5, 0)
+    # Constants belong to a bank, never to the history of the first
+    # sequence that populated it. Distinguish MLP taps from attention taps.
+    with owner.retain_dense(constants=True):
+        attention_isolation(owner, child, share)
+        with child.lane(1):
+            if owner.lib.ifn_small_cuda_dense_bind(child.sequence, C.byref(owner.bank)) != 1:
+                raise AssertionError("Changed constant residency across cohorts")
+        current = C.create_string_buffer(bytes.fromhex("000000000000803f") * HIDDEN)
+        source, out = vector(), vector()
+        source[0] = 3
+        with owner.lane(1), child.lane(1):
+            owner.check(share(child.sequence, owner.sequence))
+            child.convolution(current, source, 0, 0, 1, out)
+            if abs(out[0] - 6 / math.sqrt(5)) > 1e-6:
+                raise AssertionError("Wrong resident MLP taps")
+        with owner.lane(1):
+            # Changed source proves both banks of taps survive lane teardown.
+            owner.convolution(taps, source, 0, 0, 1, out)
+            if abs(out[0] - 6 / math.sqrt(5)) > 1e-6:
+                raise AssertionError("Lost resident MLP taps")
+            owner.convolution(current, source, 0, 0, 0, out)
+            if abs(out[0] - 3 / math.sqrt(5)) > 1e-6:
+                raise AssertionError("Lost resident attention taps")
     print("Device KV and convolution isolation, ordering, and reset passed")
 
 

@@ -725,10 +725,12 @@ class CudaAttention:
             raise RuntimeError(f"CUDA attention failed: CUDA error {code}")
 
     @contextmanager
-    def retain_dense(self):
+    def retain_dense(self, constants=False):
         if not self.resident or self.sequence or self.bank is not None:
             raise RuntimeError("Retain dense weights only on an idle resident stage")
-        self.lib.ifn_small_cuda_dense_bind.argtypes = [C.c_void_p, C.POINTER(C.c_void_p)]
+        self.bind_bank = (self.lib.ifn_small_cuda_dense_bind_constants if constants
+                          else self.lib.ifn_small_cuda_dense_bind)
+        self.bind_bank.argtypes = [C.c_void_p, C.POINTER(C.c_void_p)]
         self.lib.ifn_small_cuda_dense_release.argtypes = [C.POINTER(C.c_void_p)]
         self.bank = C.c_void_p()
         try:
@@ -745,7 +747,7 @@ class CudaAttention:
             self.gpu, capacity, self.first, self.end, self.resident and self.bank is None, C.byref(self.sequence)))
         try:
             if self.bank is not None:
-                self.check(self.lib.ifn_small_cuda_dense_bind(self.sequence, C.byref(self.bank)))
+                self.check(self.bind_bank(self.sequence, C.byref(self.bank)))
             if attention_post:
                 enable = self.lib.ifn_small_cuda_attention_post
                 enable.argtypes = [C.c_void_p]
@@ -1492,7 +1494,7 @@ def run(args):
                      for gpu, owned in zip(gpu_ids, ranges) if args.cuda_attention]
         if args.retain_dense:
             for stage in attention:
-                cleanup.enter_context(stage.retain_dense())
+                cleanup.enter_context(stage.retain_dense(args.resident_constants))
         budgets = [args.expert_vram_mib, (args.expert_vram_mib if args.second_vram_mib is None
                                          else args.second_vram_mib)]
         reserve = args.reserve_vram_mib << 20
@@ -1710,6 +1712,8 @@ if __name__ == "__main__":
     parser.add_argument("--refill-group", action="store_true")
     parser.add_argument("--resident-router", action="store_true")
     parser.add_argument("--resident-group", action="store_true")
+    parser.add_argument("--resident-constants", action="store_true",
+                        help="Keep immutable scales, bias and convolution taps in the retained dense bank")
     parser.add_argument("--attention-post", action="store_true",
                         help="Apply attention convolution on the device before returning each row")
     parser.add_argument("--decode-overlap", action="store_true",
@@ -1804,6 +1808,8 @@ if __name__ == "__main__":
         parser.error("Lookahead needs device routing, reused slots, pinned RAM, logit digests and no group refill")
     if args.prompt_reuse > 1 and not args.prompt_moe:
         parser.error("--prompt-reuse requires --prompt-moe")
+    if args.resident_constants and not (args.retain_dense and (args.logit_digest or args.mtp_reference)):
+        parser.error("--resident-constants requires --retain-dense and digests or an MTP control")
     if args.attention_post and not (args.cuda_attention and (args.logit_digest or args.mtp_reference)):
         parser.error("--attention-post requires CUDA attention and digests or an MTP control")
     if args.decode_overlap and not (args.prompt_overlap and (args.logit_digest or args.mtp_reference)):

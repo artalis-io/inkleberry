@@ -4763,3 +4763,68 @@ in both processes. All 372 committed tokens and full logit digests
 matched. Over eight warm requests the median was 20.55 tok/s greedy
 and 16.81 tok/s MTP with 92 accepted proposals. Keep greedy as the
 speed control. Evidence `postmtp.iMEbT7`.
+
+### Retain immutable attention and convolution constants
+
+The Small CUDA probe now accepts `--resident-constants` with
+`--retain-dense` and either logit digests or independent MTP verification.
+Each stage uploads its query and relative clip scales, relative bias,
+key/value filters and two residual filters on first use. These occupy
+136,704 bytes per layer (6.26 MiB for 48 layers, excluding allocator
+overhead). The bank owns the allocations across cohorts. A live child
+can finish after its parent exits, and a new cohort must use the same
+residency mode. KV and convolution history remain sequence-local.
+
+Repeat the preceding short singleton and pipeline comparison, with
+`--attention-post` disabled throughout and only the middle arm retaining
+constants. Use 12 measured repeats after one warm-up per arm. All
+1,872 predictions matched independent tokens and logit digests. Both
+measured phases had zero expert uploads. Evidence `constants.7dGX9y`.
+
+| Median tok/s [min, max] | Before | Resident | After |
+|---|---:|---:|---:|
+| Singleton prefill | 50.22 [45.16, 50.28] | 51.09 [50.80, 51.14] | 50.22 [49.95, 50.30] |
+| Singleton decode | 30.32 [29.01, 30.35] | 30.79 [30.70, 30.81] | 30.32 [30.22, 30.35] |
+| Singleton including prefill | 19.67 [18.36, 19.69] | 19.99 [19.91, 20.01] | 19.67 [19.62, 19.69] |
+| Pair aggregate prefill | 64.00 [57.83, 64.91] | 59.53 [59.31, 59.78] | 58.46 [58.30, 58.57] |
+| Pair aggregate decode | 47.81 [43.85, 48.75] | 45.10 [44.64, 45.18] | 44.19 [43.66, 44.46] |
+| Pair including prefill | 28.41 [25.89, 28.87] | 26.61 [26.44, 26.68] | 26.10 [25.90, 26.20] |
+
+Paired bootstrap ratios for singleton prefill were 1.017 [1.016, 1.020]
+and 1.017 [1.016, 1.020]. Decode ratios were 1.016 [1.015, 1.017]
+and 1.015 [1.015, 1.017]. Pair decode fell between controls at
+0.943 [0.934, 1.009] and 1.021 [1.017, 1.031].
+
+Nsight confirmed 578 asynchronous copies per decode step, down from
+914. This removes exactly seven uploads per layer. Stream waits stayed
+at 241 and kernel launches at 929 per step. Prefill dropped from
+7,154 to 4,418 asynchronous copies. All 21 traced and surrounding
+generations matched. Evidence `consttrace.TY7gdq`.
+
+The unrestricted pair controls differed by 8% in median decode rate.
+Repeat only the paired comparison, launching each test process under
+`taskset -c 16-23`. On this machine those are eight physical cores sharing
+L3 cache 2. This changes neither system policy nor the serving defaults.
+The following 12 warm pairs per arm again had zero expert uploads.
+All 1,248 predictions matched the independent two-request control,
+including logit digests. Evidence `pinconst.5yeO0d`.
+
+| CPU placement fixed | Before | Resident | After |
+|---|---:|---:|---:|
+| Pair prefill tok/s | 63.26 [61.22, 63.50] | 64.46 [60.09, 64.75] | 63.48 [59.64, 63.64] |
+| Pair decode tok/s | 46.96 [46.47, 47.28] | 47.96 [47.61, 48.08] | 47.12 [46.94, 47.29] |
+| Pair including prefill tok/s | 27.95 [27.60, 28.11] | 28.49 [27.65, 28.60] | 28.04 [27.26, 28.12] |
+| Median first token ms | 503 | 494 | 503 |
+| Pooled p95 interval ms | 54.5 | 53.2 | 54.3 |
+
+Pair decode ratios with fixed placement were 1.021 [1.016, 1.025]
+and 1.018 [1.014, 1.020]. This supports a small improvement under
+controlled placement. The result does not isolate the original source
+of noise. Keep the option experimental until turnover and longer
+contexts also pass.
+
+With both `--resident-constants` and `--attention-post` enabled, the
+independent MTP control matched all 372 committed tokens and full
+logit digests. The eight warm requests accepted 92 proposals with
+median greedy / MTP decode 20.96 / 16.71 tok/s. Evidence
+`constantsmtp.Igic6L`.
