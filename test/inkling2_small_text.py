@@ -282,12 +282,24 @@ class WindowFrequency:
         raise RuntimeError("Small prompt working set exceeds device budget")
 
 
-def prompt_octets(gpu):
-    count = C.c_ulonglong()
-    query = gpu.lib.ifn_small_cuda_prompt_octets
-    query.argtypes = [C.c_void_p, C.POINTER(C.c_ulonglong)]
-    gpu.check(query(gpu.work, C.byref(count)))
-    return count.value
+def prompt_tiles(gpu, reuse):
+    """Report actual tile occupancy. Older probes use only powers of two."""
+    widths = getattr(gpu.lib, "ifn_small_cuda_prompt_widths", None)
+    if reuse == 8 and widths is not None:
+        counts = (C.c_ulonglong * 8)()
+        widths.argtypes = [C.c_void_p, C.POINTER(C.c_ulonglong)]
+        gpu.check(widths(gpu.work, counts))
+        return dict(zip(("single", "pair", "triple", "quad", "five", "six", "seven", "octet"), counts))
+    counts = (C.c_ulonglong * 3)()
+    gpu.check(gpu.lib.ifn_small_cuda_prompt_counts(gpu.work, counts))
+    tiles = dict(zip(("single", "pair", "quad"), counts))
+    if reuse == 8:
+        count = C.c_ulonglong()
+        query = gpu.lib.ifn_small_cuda_prompt_octets
+        query.argtypes = [C.c_void_p, C.POINTER(C.c_ulonglong)]
+        gpu.check(query(gpu.work, C.byref(count)))
+        tiles["octet"] = count.value
+    return tiles
 
 
 class DeviceExperts:
@@ -717,13 +729,7 @@ class DeviceExperts:
     def report(self):
         gpu = self.projections
         busy = gpu.lib.ifn_small_cuda_prompt_busy_refills(gpu.work) if self.prompt_overlap else 0
-        tiles = None
-        if self.prompt_reuse > 1:
-            counters = (C.c_ulonglong * 3)()
-            gpu.check(gpu.lib.ifn_small_cuda_prompt_counts(gpu.work, counters))
-            tiles = dict(zip(("single", "pair", "quad"), counters))
-            if self.prompt_reuse == 8:
-                tiles["octet"] = prompt_octets(gpu)
+        tiles = prompt_tiles(gpu, self.prompt_reuse) if self.prompt_reuse > 1 else None
         return dict(split_groups=self.split_groups, prompt_windows=self.prompt_windows, prompt_route_ns=self.prompt_route_ns,
                     prompt_stage_ns=self.prompt_stage_ns, prompt_copy_ns=self.prompt_copy_ns,
                     prompt_load_ns=self.prompt_load_ns, prompt_evict_ns=self.prompt_evict_ns,

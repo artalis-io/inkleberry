@@ -28,12 +28,17 @@ template<bool NVFP4, int Rows, bool Down, bool Direct = false, bool Packed = fal
 __global__ void __launch_bounds__(ifn_small_mma_warps * 32)
 ifn_small_mma_linear(const float *input, float *output, const ifn_small_resident_weights *table,
                  const ifn_small_route *routes, const int *order,
-                 ifn_small_resident_weights direct = {}) {
+                 ifn_small_resident_weights direct = {}, const int2 *ranges = nullptr) {
     constexpr int fmt = NVFP4 ? 0 : 1;
     constexpr int k = Down ? ifn_small_intermediate : ifn_small_width;
     constexpr int cb = NVFP4 ? k / 2 : k, sb = NVFP4 ? k / 16 : k / 32;
     static_assert(k % (128 * ifn_small_mma_warps) == 0 && Rows <= 8);
-    const int first = Rows * blockIdx.y;
+    int first = Rows * blockIdx.y, active = Rows;
+    if constexpr (Rows == 8) {
+        const int2 tile = ranges[blockIdx.y];
+        first = tile.x;
+        active = tile.y;
+    }
     if (!Direct && !order && routes->missing)
         return;
     const int pick = order ? order[first] : first;
@@ -44,7 +49,7 @@ ifn_small_mma_linear(const float *input, float *output, const ifn_small_resident
     const int channel = blockIdx.x * 16 + g;
     // Up reads a token row. Down reads the activation of this expert
     // selection, including the scalar grid where blockIdx.y is the slot.
-    const int selection = order ? order[first + (g < Rows ? g : 0)] : first;
+    const int selection = order ? order[first + (g < active ? g : 0)] : first;
     const int row = Down ? selection : selection / top;
     const auto *codes = Down ? expert.down : expert.up;
     const auto *scales = Down ? expert.down_scales : expert.up_scales;
@@ -91,7 +96,7 @@ ifn_small_mma_linear(const float *input, float *output, const ifn_small_resident
 #pragma unroll
     for (int j = 0; j < 4; ++j) {
         const int r = 2 * t + (j & 1);
-        if (r < Rows) {
+        if (r < active) {
             float sum = 0;
 #pragma unroll
             for (int w = 0; w < ifn_small_mma_warps; ++w)

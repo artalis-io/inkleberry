@@ -252,6 +252,12 @@ class RefillTest(unittest.TestCase):
             self.gpu.lib.ifn_small_cuda_prompt_octets.assert_not_called()
             self.gpu.lib.ifn_small_cuda_prompt_octets.side_effect = lambda _, n: setattr(n._obj, "value", 7)
             wide = DeviceExperts(self.gpu, 32, 0, stack, device_route=True, prompt_reuse=8)
+            def widths(work, out):
+                out[:] = range(1, 9)
+            self.gpu.lib.ifn_small_cuda_prompt_widths.side_effect = widths
+            self.assertEqual(wide.report()["prompt_tiles"],
+                             dict(single=1, pair=2, triple=3, quad=4, five=5, six=6, seven=7, octet=8))
+            del self.gpu.lib.ifn_small_cuda_prompt_widths
             self.assertEqual(wide.report()["prompt_tiles"], dict(single=8, pair=8, quad=120, octet=7))
 
     def test_prompt_overlap_dispatch_and_cleanup(self):

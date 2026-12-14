@@ -6491,3 +6491,73 @@ NVFP4 took 96.68 ms at eight versus 103.80 ms at sixteen. MXFP8
 took 39.76 versus 30.97 ms respectively. Eight masked rows are a
 reasonable common starting point. Check eight-row binary tails again
 with packing before adding a new tile descriptor.
+
+## Masked expert tails on real weights
+
+Use the preceding dual-MMA packing recipe on core-1 with the same
+128 code tokens, 16 greedy outputs, cold process per arm, four excluded
+requests and six measured repeats. Intervals after medians are observed
+ranges. Use 10,000 paired bootstrap resamples with seed 91 for ratios.
+Both sweeps use the exact same 4cd6cf0 four/eight-row control binary
+(SHA-256 `3c135f51e9054dd22ffdb9355de0560908fc6e4c8ef570d56fdd06e066cece44`).
+
+### Widen binary tiles
+
+Run `packed8.9kD0wD` with `--prompt-reuse 4`, 8, 4. Each expert
+tail still decomposes into four, two and one. Seven picks therefore
+need three tiles. One tile covers the same group in the next test.
+
+| Warm metric | Four | Eight | Four |
+|---|---:|---:|---:|
+| Prefill tok/s | 102.90 [102.50, 110.23] | 103.35 [103.04, 111.15] | 102.79 [102.63, 110.58] |
+| Decode tok/s | 36.26 [36.23, 36.31] | 36.24 [36.13, 36.35] | 36.29 [36.05, 36.32] |
+| Decode p95 interval ms | 27.96 | 28.01 | 28.03 |
+| Projection phase ms | 181.2 | 175.7 | 181.6 |
+| Tiles across ten requests | 177,330 | 142,790 | 177,330 |
+
+Paired prefill ratios were 1.0053 [1.0043, 1.0076] and 1.0054
+[1.0037, 1.0079]. The gain from width alone was small.
+
+### Keep the tail together
+
+Run `masked8.7Eg0co` with `--prompt-reuse 8` throughout. Replace
+the middle arm with the masked build. Each sorted residency range
+gets its own bounded list of (offset, active count) pairs. The
+inactive MMA columns read a valid row and suppress stores. The full
+and partial tiles use the same arithmetic and scatter by original
+slot. The extra range storage in dual-MMA builds costs at most 64 KiB
+on the host and 64 KiB on device per wide prompt workspace. Count
+each block by actual occupancy. Earlier libraries still report their
+power-of-two counters through the original diagnostic calls.
+
+| Warm metric | Binary | Masked | Binary |
+|---|---:|---:|---:|
+| Prefill tok/s | 103.32 [103.08, 111.37] | 107.14 [106.81, 115.94] | 103.33 [103.01, 111.02] |
+| Decode tok/s | 36.28 [36.26, 36.28] | 36.28 [36.22, 36.33] | 36.28 [36.25, 36.35] |
+| Decode p95 interval ms | 27.99 | 27.98 | 27.99 |
+| Projection phase ms | 175.9 | 132.4 | 176.0 |
+| Copy calls ms | 536.8 | 537.1 | 537.1 |
+| Tiles across ten requests | 142,790 | 112,150 | 142,790 |
+
+Paired prefill ratios were 1.0373 [1.0363, 1.0437] and 1.0382
+[1.0349, 1.0441]. Decode ratios were 1.0002 [0.9995, 1.0009] and
+1.0004 [0.9985, 1.0010]. For active widths one through eight the
+counts were 27,130 / 16,170 / 10,650 / 7,870 / 6,640 / 4,950 /
+4,200 / 34,540. The weighted total equals all 491,520 expert picks.
+
+Both sweeps matched the retained dual-MMA reference on all 960
+predictions and logit hashes. Each arm had 12.48 GiB median warm
+prefill uploads, zero decode uploads and no warm host cache misses.
+These are solo results on one repeated prompt. They do not measure
+throughput under concurrent admission, cold starts or MTP. The
+experimental profile still differs numerically from FP32.
+
+Final follow-up `check8.1WC1xq` explicitly retained one-row dispatch
+for scalar split refills and cleared the previous prompt’s tile metadata.
+The final build matched 160 more predictions and hashes with identical
+occupancy counts. Standalone warm medians were 104.26 [104.03, 112.96]
+prefill and 35.80 [35.63, 36.24] decode tok/s, 28.51 ms p95 interval.
+This separate check had no neighboring controls. The 1,023-row CUDA
+route suite passed with reuse 1, 4 and 8. The late-refill test compares
+9–16 rows against direct expert evaluation for both weight formats,
+exercising all eight possible occupancies after a full tile.

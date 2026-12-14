@@ -137,6 +137,9 @@ struct ifn_panel {
             std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return picks[a] < picks[b]; });
             std::copy(picks.begin(), picks.end(), work.ids);
             tiles = ifn_small_pack_tiles(&work, order.data(), rows * 8, work.order);
+#ifdef IFN_SMALL_MMA_DOWN
+            ifn_check(cudaMemcpy(p->ranges, work.ranges, tiles.masked * sizeof(int2), cudaMemcpyHostToDevice));
+#endif
             ifn_check(cudaMemcpy(p->order, work.order, picks.size() * sizeof(int), cudaMemcpyHostToDevice));
             ifn_check(cudaMemcpy(p->input, x.data(), x.size() * sizeof(float), cudaMemcpyHostToDevice));
             ifn_check(cudaMemcpy(p->routes, routes.data(), rows * sizeof(ifn_small_route), cudaMemcpyHostToDevice));

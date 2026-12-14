@@ -7,7 +7,7 @@ import ctypes as C
 import random
 from pathlib import Path
 
-from inkling2_small_text import CudaProjections, DeviceExperts, EXPERTS, HIDDEN, ResidentWeights, Route, TOP_K
+from inkling2_small_text import CudaProjections, DeviceExperts, EXPERTS, HIDDEN, ResidentWeights, Route, TOP_K, prompt_tiles
 
 
 def split_window(device, address, cleanup, reuse, layer, rows):
@@ -67,14 +67,7 @@ def split_window(device, address, cleanup, reuse, layer, rows):
     update(7, None)
 
     def counters():
-        counts = lib.ifn_small_cuda_prompt_counts
-        counts.argtypes = [C.c_void_p, C.POINTER(C.c_ulonglong)]
-        result = (C.c_ulonglong * 3)()
-        device.check(counts(work, result))
-        if reuse == 8:
-            from inkling2_small_text import prompt_octets
-            return [*result, prompt_octets(device)]
-        return list(result)
+        return list(prompt_tiles(device, reuse).values())
 
     output = (vector * count)()
     begin = lib.ifn_small_cuda_prompt_overlap
@@ -125,8 +118,10 @@ def split_window(device, address, cleanup, reuse, layer, rows):
 
     # Put the only contributing expert in the late range. Its packed
     # input must survive early scratch reuse, including vector boundaries.
-    late = (vector * 3)()
-    expected = (vector * 3)()
+    # Exercise every possible tail following a full eight-row tile.
+    widths = range(9, 17) if reuse == 8 else (3,)
+    late = (vector * max(widths))()
+    expected = (vector * max(widths))()
     for i, x in enumerate(late):
         for j in (0, 1, 7, 8, 31, 32, HIDDEN - 2, HIDDEN - 1):
             x[j] = (i + 1) * (1 + j % 13) / 7
@@ -134,15 +129,17 @@ def split_window(device, address, cleanup, reuse, layer, rows):
             work, values, scales, active.up_outer, values, scales, active.down_outer, nvfp4, x, expected[i]))
     assert len({y[0] for y in expected}) == len(late)
     update(7, empty)
-    update(0, None)
-    try:
-        device.check(begin(work, layer, address, bias, late, routes, len(late)))
-        assert all(r.missing == 1 for r in routes[:len(late)])
-        update(0, active)
-        device.check(project(work, layer, None, output, len(late)))
-        assert bytes(output)[:C.sizeof(expected)] == bytes(expected)
-    finally:
-        device.check(abort(work))
+    for width in widths:
+        update(0, None)
+        try:
+            device.check(begin(work, layer, address, bias, late, routes, width))
+            assert all(r.missing == 1 for r in routes[:width])
+            update(0, active)
+            device.check(project(work, layer, None, output, width))
+            length = C.sizeof(vector) * width
+            assert C.string_at(output, length) == C.string_at(expected, length)
+        finally:
+            device.check(abort(work))
     update(7, None)
 
     try:
@@ -167,12 +164,16 @@ def split_window(device, address, cleanup, reuse, layer, rows):
         assert bytes(output) == bytes(reference)
         if reuse > 1:
             delta = [y - x for x, y in zip(before, counters())]
-            octets, tail = divmod(count, 8) if reuse == 8 else (0, count)
-            quads, tail = divmod(tail, 4) if reuse >= 4 else (0, tail)
-            pairs, singles = divmod(tail, 2)
-            groups = [singles, pairs, quads]
-            if reuse == 8:
-                groups.append(octets)
+            if len(delta) == 8:
+                octets, tail = divmod(count, 8)
+                groups = [int(i == tail) for i in range(1, 8)] + [octets]
+            else:
+                octets, tail = divmod(count, 8) if reuse == 8 else (0, count)
+                quads, tail = divmod(tail, 4) if reuse >= 4 else (0, tail)
+                pairs, singles = divmod(tail, 2)
+                groups = [singles, pairs, quads]
+                if reuse == 8:
+                    groups.append(octets)
             assert delta == [TOP_K * n for n in groups], delta
     finally:
         device.check(abort(work))

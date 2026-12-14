@@ -100,10 +100,11 @@ tok/s with matching logit hashes and steady decode. [Packing MMA operands once](
 raised dual-MMA prefill from 92.83 to 100.10 tok/s with matching
 dual-MMA logit hashes. Keep FP32 as the default. On the recorded
 routing mix, packed masked tiles took 135–136 ms against about
-199 ms with packing and binary tails. First remeasure eight-row
-binary tails with packing. Then test masked tails on real weights.
-Use eight for NVFP4 and evaluate sixteen for MXFP8 if the extra
-specialization pays for itself.
+199 ms with packing and binary tails. [Real-weight replay](inkling2-small.md#masked-expert-tails-on-real-weights)
+showed only 0.5% improvement from widening binary tiles. Masking the
+tail raised prefill from 103.32 to 107.14 tok/s with matching MMA
+hashes and steady decode. Keep this in the opt-in eight-row profile.
+Defer sixteen rows until measurements justify the additional kernel.
 
 None of the 12.48 GiB uploaded in the median warm MMA replay came
 from pinned memory. Measure pinned coverage of evicted experts and
