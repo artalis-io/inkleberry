@@ -80,6 +80,34 @@ class RefillTest(unittest.TestCase):
             self.cache.prompt(self.loader, 0, None, None, None, 3)
         self.gpu.lib.ifn_small_cuda_prompt_project.assert_not_called()
 
+    def test_prompt_overlap_dispatch_and_cleanup(self):
+        def select(work, layer, weights, bias, source, routes, count):
+            for route in routes:
+                route.ids[:] = range(TOP_K)
+                route.missing = sum(1 << i for i in route.ids if i not in self.resident)
+
+        lib = self.gpu.lib
+        lib.ifn_small_cuda_prompt_overlap.side_effect = select
+        lib.ifn_small_cuda_prompt_busy_refills.return_value = 1
+        with ExitStack() as stack:
+            cache = DeviceExperts(self.gpu, 32, 0, stack, device_route=True, prompt_overlap=True)
+            for _ in range(2):  # Entirely missing, then entirely resident.
+                cache.prompt(self.loader, 0, None, None, None, 2)
+                self.assertIsNotNone(lib.ifn_small_cuda_prompt_project.call_args.args[2])
+            self.assertEqual(cache.split_windows, 0)
+            cache.evict()
+            cache.prompt(self.loader, 0, None, None, None, 2)
+            self.assertIsNone(lib.ifn_small_cuda_prompt_project.call_args.args[2])
+            self.assertEqual((cache.split_windows, cache.early_picks), (1, 14))
+            self.assertEqual(cache.report()["busy_refills"], 1)
+            lib.ifn_small_cuda_prompt_abort.assert_not_called()
+            cache.evict()
+            self.loader.expert = Mock(side_effect=RuntimeError("failed refill"))
+            with self.assertRaisesRegex(RuntimeError, "failed refill"):
+                cache.prompt(self.loader, 0, None, None, None, 2)
+            lib.ifn_small_cuda_prompt_abort.assert_called_once_with(self.gpu.work)
+            self.assertEqual(lib.ifn_small_cuda_prompt_project.call_count, 3)
+
     def test_segmented_reuse_protects_hits_and_drains_both_lists(self):
         with ExitStack() as stack:
             cache = DeviceExperts(self.gpu, 16, 0, stack, device_route=True,

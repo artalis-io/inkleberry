@@ -243,7 +243,8 @@ class SegmentedLRU:
 
 class DeviceExperts:
     def __init__(self, projections, budget, reserve, cleanup, device_route=False,
-                 refill_group=False, reuse_slots=False, slot_window=1, prefer_pinned=False, protected_percent=0):
+                 refill_group=False, reuse_slots=False, slot_window=1, prefer_pinned=False, protected_percent=0,
+                 prompt_overlap=False):
         self.projections = projections
         self.budget = budget
         self.reserve = reserve
@@ -260,6 +261,15 @@ class DeviceExperts:
         if reuse_slots:
             projections.lib.ifn_small_cuda_cache_overwrite.argtypes = [
                 C.c_int, C.c_void_p, C.c_size_t, C.POINTER(C.c_void_p), C.POINTER(C.c_size_t), C.c_size_t]
+        self.prompt_overlap = prompt_overlap
+        self.split_windows = self.early_picks = 0
+        if prompt_overlap:
+            if not device_route:
+                raise ValueError("Prompt overlap requires device routing")
+            lib = projections.lib
+            lib.ifn_small_cuda_prompt_abort.argtypes = [C.c_void_p]
+            lib.ifn_small_cuda_prompt_busy_refills.argtypes = [C.c_void_p]
+            lib.ifn_small_cuda_prompt_busy_refills.restype = C.c_ulonglong
         self.group_hits = 0
         self.device_route = device_route
         self.refill_group = refill_group
@@ -448,10 +458,21 @@ class DeviceExperts:
     def prompt(self, loader, layer, weights, bias, rows, count):
         gpu = self.projections
         routes = (Route * count)()
-        select = gpu.lib.ifn_small_cuda_prompt_routes
+        select = (gpu.lib.ifn_small_cuda_prompt_overlap if self.prompt_overlap
+                  else gpu.lib.ifn_small_cuda_prompt_routes)
         select.argtypes = [C.c_void_p, C.c_int, C.c_void_p, C.c_void_p, C.c_void_p,
                            C.POINTER(Route), C.c_int]
-        gpu.check(select(gpu.work, layer, gpu.router_address(layer, weights), bias, rows, routes, count))
+        try:
+            gpu.check(select(gpu.work, layer, gpu.router_address(layer, weights), bias, rows, routes, count))
+            self.project_prompt(loader, layer, rows, routes)
+        except BaseException:
+            if self.prompt_overlap:
+                gpu.check(gpu.lib.ifn_small_cuda_prompt_abort(gpu.work))
+            raise
+
+    def project_prompt(self, loader, layer, rows, routes):
+        gpu = self.projections
+        count = len(routes)
         # Replay touches in token/slot order so the next request inherits
         # the same LRU. The stage lock covers all touches and projection.
         picks = []
@@ -464,7 +485,14 @@ class DeviceExperts:
                 picks.append(expert)
         if any((layer, expert) not in self.entries for expert in picks):
             raise RuntimeError("Small prompt working set evicted during staging")
-        order = (C.c_int * len(picks))(*sorted(range(len(picks)), key=picks.__getitem__))
+        missing = sum(route.missing.bit_count() for route in routes) if self.prompt_overlap else 0
+        if 0 < missing < len(picks):
+            # Native selection already partitioned the two ranges.
+            self.split_windows += 1
+            self.early_picks += len(picks) - missing
+            order = None
+        else:
+            order = (C.c_int * len(picks))(*sorted(range(len(picks)), key=picks.__getitem__))
         project = gpu.lib.ifn_small_cuda_prompt_project
         project.argtypes = [C.c_void_p, C.c_int, C.POINTER(C.c_int), C.c_void_p, C.c_int]
         gpu.check(project(gpu.work, layer, order, rows, count))
@@ -520,7 +548,10 @@ class DeviceExperts:
             self.touch(loader.expert_ram, key)
 
     def report(self):
-        return dict(gpu=self.projections.gpu, budget_bytes=self.budget, peak_bytes=self.peak,
+        gpu = self.projections
+        busy = gpu.lib.ifn_small_cuda_prompt_busy_refills(gpu.work) if self.prompt_overlap else 0
+        return dict(split_windows=self.split_windows, early_picks=self.early_picks, busy_refills=busy,
+                    gpu=self.projections.gpu, budget_bytes=self.budget, peak_bytes=self.peak,
                     protected_budget_bytes=self.segments.limit if self.segments else 0,
                     slot_window=self.slot_window, prefer_pinned=self.victims is not None,
                     pinned_victims=self.victims.choices if self.victims else 0,
@@ -1248,7 +1279,7 @@ def run(args):
         reserve = args.reserve_vram_mib << 20
         caches = [DeviceExperts(p, budget << 20, reserve, cleanup, args.device_route,
                                 args.refill_group, args.reuse_slots or args.compare_reuse, args.slot_window,
-                                args.prefer_pinned_victim, args.protected_percent)
+                                args.prefer_pinned_victim, args.protected_percent, args.prompt_overlap)
                   for p, budget in zip(projections, budgets) if args.expert_vram_mib is not None]
         if args.pipeline:
             from inkling2_small_pipeline import benchmark
@@ -1434,6 +1465,8 @@ if __name__ == "__main__":
     parser.add_argument("--device-route", action="store_true")
     parser.add_argument("--prompt-moe", action="store_true",
                         help="Group prompt expert projections across the prefill window")
+    parser.add_argument("--prompt-overlap", action="store_true",
+                        help="Project resident prompt picks during missing expert uploads")
     parser.add_argument("--protected-percent", type=int, default=0,
                         help="Protect reused experts up to this percentage of each GPU expert budget")
     parser.add_argument("--reuse-slots", action="store_true",
@@ -1519,6 +1552,8 @@ if __name__ == "__main__":
     if args.expert_lookahead and not (args.device_route and args.reuse_slots and args.expert_pinned_mib
                                       and args.logit_digest and not args.refill_group):
         parser.error("Lookahead needs device routing, reused slots, pinned RAM, logit digests and no group refill")
+    if args.prompt_overlap and not args.prompt_moe:
+        parser.error("--prompt-overlap requires --prompt-moe")
     if args.prompt_moe and (not args.device_route or args.prefill_width < 2 or args.expert_lookahead
                             or args.compare_dense or args.refill_group):
         parser.error("--prompt-moe requires device routing and prompt chunks without lookahead, dense comparison or refill")

@@ -3801,3 +3801,85 @@ long-prompt performance or MTP combined with grouped prefill. The
 next experiment should isolate copy stalls from grouped projection
 time. Current staging completes all missing uploads before launching
 any projection work.
+
+### Overlapping prompt projections and expert refill, 2026-12-14
+
+Use the preceding 64-row grouped prompt experiment with `--prompt-moe`
+on **all** arms. Add `--prompt-overlap` only to the middle process.
+Keep the same toolchain, hardware, precision, prompts, host/device
+budgets, repeat counts and logit checks. The extra switch affects
+mixed windows of resident and missing picks. The driver uses its
+ordinary grouped projection when all or none are resident.
+
+The router returns the initial missing masks. A stable counting sort
+in the native host partitions picks by residency and expert. The
+executor submits the resident subset on its nonblocking stream before
+the Python cache driver replays touches in the original order. While
+the subset runs, descriptor updates use the same legacy stream as
+uploads. Clearing an early reader's descriptor drains its stream
+before a slot can be recycled. The second pass handles the remaining
+picks on the execution stream. The passes write disjoint slots, then
+the ordinary reduction reads all eight contributions in order.
+A staging error drains pending work before releasing the stage lock.
+
+For the synthetic CUDA check run
+`python3 -B test/inkling2_small_cuda_route.py "$WORK/cohort.so" --overlap`.
+The test abandons a split, rejects an incomplete refill, and then
+retires the only nonzero expert immediately after submission,
+overwrites its weights and checks all 64 outputs against the original
+scalar contribution. The independent CUDA sequence-state checks and
+host cache tests also passed.
+
+| Warm singleton median [min, max] | Before | Overlap | After |
+|---|---:|---:|---:|
+| Prefill tok/s | 14.71 [13.33, 16.39] | 17.20 [15.57, 18.41] | 14.79 [13.04, 15.54] |
+| First token s | 5.89 [5.06, 7.02] | 5.15 [4.41, 5.85] | 6.06 [5.08, 6.95] |
+| Decode tok/s | 13.86 [11.23, 16.67] | 14.87 [12.47, 17.30] | 13.80 [10.84, 16.09] |
+| End-to-end output tok/s | 3.94 [3.32, 4.20] | 4.40 [3.84, 4.67] | 3.82 [3.31, 4.05] |
+
+The paired prefill ratios were 1.169 [1.156, 1.182] and 1.163
+[1.158, 1.176] using the same bootstrap as above. Summed prefill
+time for 700 warm tokens was 47.74, 41.15 and 48.38 seconds.
+All arms uploaded 502.84 GiB of experts for warm prefill. Across
+the full candidate process 1,104 mixed windows submitted 253,100
+resident picks early. The stream still had outstanding work just
+after the first missing descriptor was published in 663 windows.
+This count does not measure overlap duration. The candidate also
+moved sorting into native code. The unchanged decode path varied
+by about 7% and each prompt has only two warm singleton observations.
+Treat these as configuration measurements.
+
+| Warm four-request median [min, max] | Before | Overlap | After |
+|---|---:|---:|---:|
+| Prefill tok/s | 21.28 [20.82, 21.81] | 23.17 [23.05, 24.36] | 23.20 [22.94, 24.17] |
+| First token s | 16.40 [16.00, 16.76] | 15.06 [14.32, 15.13] | 15.04 [14.44, 15.21] |
+| Decode tok/s | 18.71 [18.28, 19.18] | 19.80 [19.60, 20.84] | 20.34 [19.97, 20.99] |
+| End-to-end output tok/s | 5.42 [5.31, 5.56] | 5.86 [5.82, 6.16] | 5.91 [5.83, 6.14] |
+
+The four-request prefill ratios were 1.089 [1.060, 1.116] and
+0.999 [0.959, 1.013]. Median expert uploads stayed at 269.45 GiB
+per warm prefill cohort. Of 2,633 mixed windows, 1,868 still had work
+pending at the first refill. The second control matched the candidate
+on prefill and ran slightly faster on decode. Keep overlap opt-in.
+All 18 warm cohorts passed the RAM residency check. Peak sampled
+VRAM across the experiment was 89,306 and 89,298 MiB.
+
+For an additional integration check, repeat the singleton overlap
+run in a separate process replacing `--logit-digest` with
+`--verify-mtp "$WORK/draft.so" --mtp-reference "$OVERLAP/generation.json" --target-width 2 --draft-prefix`.
+Here OVERLAP is the independent greedy candidate's output directory.
+This combines grouped prompt projection, refill overlap and two-row
+target verification. Across eight warm requests, 92 proposals were
+accepted and 50 target rows discarded. Median prefill was 17.49
+[16.10, 18.96] tok/s and decode 12.26 [11.70, 13.77] tok/s. Warm
+decode uploaded 162.12 GiB versus 129.08 GiB for greedy. This was
+one additional process for correctness, without bracketing MTP for
+performance. Greedy remains the default.
+
+All 36 singleton requests, 84 pipelined requests and 12 MTP requests
+matched their reference token sequences and post-softcap logit digests.
+Local evidence `prompt-overlap.a5bwb0` contains the exact invocations,
+hashes, timing analysis, GPU samples and per-process reports. The
+short panel leaves long prompts and cross-request expert fusion open.
+The next candidate is reusing a decoded weight across several selected
+rows inside a warp while preserving each row's FP32 accumulation order.
