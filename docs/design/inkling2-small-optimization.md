@@ -93,6 +93,15 @@ tokens, widening reuse from four to eight slowed prefill by about 2%
 even though 56% of selections filled eight-row tiles. Keep four as the
 control. Repeat the direct FP32 comparison on an idle host.
 
+[Mini’s wide path](inkling2-small.md#what-mini-actually-runs-during-prefill)
+groups queries and uses a separate expert GEMM. Applying the query
+dimension to Small raised 128-token FP32 prefill from 75.39 to 82.13
+tok/s with matching logit hashes and steady decode. Next benchmark
+masked 16-row expert tiles against the measured routing distribution.
+Budget shared memory for the larger input dimension and preserve the
+slot order. Replay estimates 172 GiB of logical weight reads versus
+336 GiB today. Verify measured kernel time before adopting the layout.
+
 None of the 12.48 GiB uploaded in the median warm MMA replay came
 from pinned memory. Measure pinned coverage of evicted experts and
 test placement at fixed host and device budgets. In parallel, profile

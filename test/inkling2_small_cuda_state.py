@@ -9,7 +9,7 @@ import math
 from inkling2_small_text import CudaAttention, HIDDEN
 
 
-def attention_isolation(first, second, share=None):
+def attention_isolation(first, second, share=None, global_layer=None):
     query_width, value_width = 6144, 1024
     # Zero scores give each value and the sink equal weight. Only the
     # first output coordinate reads an attended value.
@@ -91,6 +91,32 @@ def attention_isolation(first, second, share=None):
             if abs(advance(first, 0, -1) + 0.25) > 2e-6:
                 raise AssertionError("Lost retained matrix or reused sequence history")
         weights[6] = C.addressof(output)
+
+    if global_layer is not None:
+        # A global layer can cross the shared-score limit. Compare the last
+        # grouped tile, the first fallback tile and one scalar continuation.
+        weights[12] = weights[13] = C.addressof(zero)
+
+        def tail(width):
+            source, result = (vector * 8)(), (vector * 8)()
+            inputs = (C.c_void_p * 3)(*[C.addressof(source)] * 3)
+            observed = []
+            with global_layer.lane(1033):
+                position = 0
+                while position < 1033:
+                    count = min(8 if position < 1016 else width, 1033 - position)
+                    for i in range(count):
+                        source[i][0] = -1 if (position + i) % 3 == 0 else 1
+                    global_layer.attention_rows(weights, inputs, 5, position, result, count)
+                    if position >= 1016:
+                        observed.extend(row[0] for row in result[:count])
+                    position += count
+            return observed
+
+        scalar_tail = tail(1)
+        if len(set(scalar_tail)) < 3 or tail(8) != scalar_tail:
+            raise AssertionError("Global attention lost history at the shared-score boundary")
+        weights[12] = weights[13] = None
 
     # Early queries must not read later keys from a projected chunk.
     signs = [1, -1, 1, 1, -1, -1, 1, -1, 1] * 4
@@ -202,7 +228,7 @@ def run(library, gpu):
             owner.check(share(child.sequence, owner.sequence))
         advance(child, 0, 0, 5, 0)
     with owner.retain_dense():
-        attention_isolation(owner, child, share)
+        attention_isolation(owner, child, share, CudaAttention(library, gpu, 5, 6, True))
         slot = C.byref(owner.bank)
         with first.lane(1):
             if owner.lib.ifn_small_cuda_dense_bind(first.sequence, slot) != 1:

@@ -167,18 +167,34 @@ __global__ void ifn_small_attention_state(float *query, float *relative, const f
 #else
 // As in Mini, distribute heads across blocks and channels across threads.
 // Keep the original accumulation order within each score, softmax and channel.
+template<bool Prompt = false>
 __global__ void ifn_small_attention_state(float *query, float *relative, const float *gate,
                                           const float *sink, const float *keys, const float *values,
                                           const __nv_bfloat16 *clip, const __nv_bfloat16 *bias,
                                           int capacity, int position, bool dynamic, float *scores,
                                           float *out) {
+    if constexpr (Prompt) {
+        // All keys are prepared. Limit each query to its own causal prefix.
+        const int row = blockIdx.y;
+        position += row;
+        query += row * ifn_small_q;
+        relative += row * ifn_small_heads * ifn_small_rel;
+        gate += row * ifn_small_q;
+        sink += row * ifn_small_heads;
+        out += row * ifn_small_q;
+    }
     const int head = blockIdx.x, channel = threadIdx.x;
     const int start = head * ifn_small_head, rel_start = head * ifn_small_rel;
     const int kv_start = head / (ifn_small_heads / ifn_small_kv_heads) * ifn_small_head;
     const int count = min(position + 1, capacity), first = position + 1 - count;
     query += start;
     relative += rel_start;
-    scores += size_t(head) * capacity;
+    if constexpr (Prompt) {
+        extern __shared__ float local_scores[];
+        scores = local_scores;
+    } else {
+        scores += size_t(head) * capacity;
+    }
     __shared__ float total;
     if (channel == 0) {
         const float tau =
@@ -532,6 +548,15 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
         constexpr dim3 grid(1), block(ifn_small_heads);
 #else
         constexpr dim3 grid(ifn_small_heads), block(ifn_small_head);
+        // Disjoint score storage per (query, head). Keep the scalar path
+        // for independent lanes and global prefixes beyond the local window.
+        if (!peer && count > 1 && position + count <= ifn_small_window) {
+            const size_t bytes_per_block = sizeof(float) * (position + count);
+            ifn_small_attention_state<true><<<dim3(ifn_small_heads, count), block, bytes_per_block, s->stream>>>(
+                query, relative, gate, sink, bank(0, 0), bank(1, 0), clip, bias,
+                s->kv_capacity[layer], position, dynamic, nullptr, combined);
+            IFN_SMALL_CUDA_TRY(cudaGetLastError());
+        } else
 #endif
         for (int row = 0; row < count; ++row) {
             ifn_small_attention_state<<<grid, block, 0, s->stream>>>(

@@ -6284,3 +6284,108 @@ comparison. Available RAM fell below the 432 GiB guard. Stopped the
 runner before the final control. The first two arms reproduced the
 logit hashes of their respective profiles, but the end-to-end speedup
 from changing arithmetic remains unqualified.
+
+## What Mini actually runs during prefill
+
+The resident projection panel exercises Mini’s short forward kernels.
+Longer prompts use a different execution path. In
+`src/engine/prefill_cursor.h`, more than 32 remaining tokens selects
+a multiple of eight, capped at 2,048 and leaving at least one token.
+The tail runs at up to eight rows. For example, 96 becomes 88 + 8,
+whereas 16 becomes 8 + 8. This matters when choosing a comparison.
+
+Recount CUPTI kernel and copy starts in the last `ifn_prefill` NVTX
+interval of each retained Nsight Systems trace. Use kernel short names.
+These are launch counts, including operations inside the range up to
+the first prediction. Only the first two columns use identical input IDs.
+
+| Trace | Mini 16 | Small 16 | Mini 96 | Small 128 |
+|---|---:|---:|---:|---:|
+| Evidence | minifit.v6AccN | postprof.rJkl9O | miniprof.c6XVOf | post128.fM6dAN |
+| Kernels | 1,186 | 5,841 | 2,992 | 44,033 |
+| Copies | 12 | 514 | 12 | 25,632 |
+| Expert linear kernels | 192 | 288 | 96 wide + 96 tail | 576 |
+| Local tail + wide attention (Mini) or attention state (Small) | 96 tail | 768 | 48 wide + 48 tail | 6,144 |
+
+Mini’s attention row excludes auxiliary global split-K and merge launches.
+The 16-token Small run had no expert uploads. The absolute counts
+also reflect differences in model size, precision and the driver.
+The 128-token trace predates the frequency tie-break change.
+
+### Directions to reuse
+
+- Mini runs dense GEMMs, keeps routing and sorting on device and
+  consumes the sorted ranges directly. Its wide attention evaluates
+  multiple queries together. Small’s BF16 linear dispatch accepts
+  eight rows but the original state kernels process them individually.
+- Mini’s wide MoE in `cuda/kernels_prefill.cu` stages weight and
+  activation tiles asynchronously, computes up to 32 rows per expert
+  tile through 512 prompt tokens and up to 128 thereafter. A short
+  final tile can handle a non-power-of-two count. It fuses activation
+  into gate/up and scatters weighted down results by original slot.
+  Small currently groups 4/2/1 picks, splitting resident and refilled
+  groups to overlap uploads. Reusing the MMA fragments alone misses
+  Mini’s shared-memory pipeline and fused output handling.
+- Direct instantiation is unsafe. Mini uses contiguous banks, 128
+  experts and fixed offsets for 256 tiles. Small has 384 experts and
+  per-slot addresses. At K=4,608 and 32 rows, Mini’s shared-memory
+  formula needs 110,592 bytes for NVFP4 and 102,400 for MXFP8, above
+  its 101,376-byte limit. Retile or stream scales and check the
+  resource footprint. Preserve Small’s rounding and ordered reduction.
+
+### Route replay before a grouped GEMM
+
+Use the first 128 IDs of the code prompt from `routes.OyVOYr`.
+The original four-row trace count matches `post128.fM6dAN`.
+For each (layer, expert) with k selections, count floor(k/w) plus
+the population count of k mod w for the current decomposition. For
+masked tails count ceil(k/w). Multiply by 17,915,904 bytes per NVFP4
+tile or 32,845,824 per MXFP8 tile. Count the two projections together.
+
+| Packing | Tiles | Logical weight GiB | Picks per tile |
+|---|---:|---:|---:|
+| Current four | 17,736 | 336.17 | 2.77 |
+| Eight with binary tails | 14,282 | 270.09 | 3.44 |
+| Sixteen with masked tails | 9,117 | 172.42 | 5.39 |
+| Thirty-two with masked tails | 8,363 | 157.94 | 5.88 |
+| One read per distinct expert in each layer | 8,072 | 152.27 | 6.09 |
+
+These are logical reads for a fixed routing trace. Hardware caching,
+padding, dequantization, load imbalance and register pressure determine
+actual speed. A 16-row masked tile merits testing before a wider tile.
+
+### Group temporal queries without changing FP32 arithmetic
+
+Apply the query dimension of Mini’s wide attention to Small. One
+block handles each (query, head) pair. Reuse prepared KV and give
+each block its own FP32 scores in shared memory, at most 4 KiB.
+Every query retains its original position, causal bound and reduction
+order. Use the existing per-row dispatch for one token, independent
+lanes and chunks ending beyond 1,024 positions. The 128-token input
+now requests 768 attention grids instead of 6,144. The convolutions
+and KV normalization are still separate launches.
+
+Core-1, `query128.W0hgr8`, same recipe as the real prompt reuse test
+but use the exact FP32 profile and four-row reuse for all arms.
+Rebuild the CUDA library from 540ca7f with the attention change only.
+Use CUDA 13.5, sm_120a, -O3, --fmad=false and IFN_SMALL_WIDE_PROMPT.
+Two idle GPUs at each admission, available host memory above 432 GiB,
+some unrelated CPU activity. Six warm samples after four excluded
+per process. Ranges give minimum and maximum.
+
+| Metric | Per row | Grouped queries | Per row |
+|---|---:|---:|---:|
+| Prefill tok/s | 75.39 [74.77, 79.74] | 82.13 [81.37, 87.78] | 74.76 [74.25, 79.46] |
+| Decode tok/s | 34.47 [34.09, 34.66] | 34.47 [34.05, 34.58] | 34.38 [33.95, 34.52] |
+| Decode p95 interval ms | 29.97 | 29.81 | 29.87 |
+
+Paired prefill ratios were 1.098 [1.083, 1.102] and 1.100
+[1.096, 1.112]. Decode ratios were 1.000 [0.991, 1.011] and
+1.001 [0.996, 1.012]. Bootstrap with 10,000 resamples and seed 91.
+All 480 predictions and logit hashes matched the original FP32
+reference. Median warm prefill uploads stayed at 12.60 GiB with
+zero warm decode uploads or host misses. The state test checks a
+global layer against row-at-a-time execution at positions 1016–1032,
+including an eight-row tile on either side of the boundary and one
+scalar continuation. This run covers single-request greedy prefill.
+Multi-request performance and MTP need separate measurements.
