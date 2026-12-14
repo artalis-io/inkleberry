@@ -112,9 +112,19 @@ covered 93% of warm refill bytes at the same memory limits, raising
 36 tok/s. Check whether coverage holds as prompts change. Even
 eliminating the remaining 245 ms of copy calls from the 904 ms
 median would only reach about 194 tok/s if all else stayed fixed.
-Profile the resident path against Mini’s wide GEMMs. Count partial
-tile launches, activation packing, reductions and time outside kernels.
-Repeat on unequal paired requests before changing any defaults.
+[Wider dense projections](inkling2-small.md#wider-dense-attention-projections)
+reused FP32 activations across four output channels. At 32 attention
+positions per callback this improved the 128-token replay from
+143–144 to 167 tok/s while maintaining decode near 36 tok/s. Reject
+128-position callbacks because decode slowed in repeated comparisons.
+The 32-position result is opt-in. The wider attention path also
+matched the historical FP32 greedy and MTP digests on a short prompt.
+
+Refresh the profile at 32 positions. Separate GPU kernels, copies,
+stage synchronization and host work. Measure the per-row KV and
+post-convolution launches before parallelizing them. Keep ordered
+history updates and wrap boundaries explicit. Repeat with prompt
+turnover and unequal concurrent requests before changing defaults.
 
 ## Resident speed targets
 

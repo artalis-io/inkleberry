@@ -9,7 +9,7 @@ import math
 from inkling2_small_text import CudaAttention, HIDDEN
 
 
-def attention_isolation(first, second, share=None, global_layer=None):
+def attention_isolation(first, second, share=None, global_layer=None, wide=False):
     query_width, value_width = 6144, 1024
     # Zero scores give each value and the sink equal weight. Only the
     # first output coordinate reads an attended value.
@@ -121,20 +121,24 @@ def attention_isolation(first, second, share=None, global_layer=None):
     # Early queries must not read later keys from a projected chunk.
     signs = [1, -1, 1, 1, -1, -1, 1, -1, 1] * 4
     widths = (8, 1, 7, 2, 6, 3, 5, 4)
+    if wide:
+        widths += (16, 17, 32)
+        signs += [-1, 1, 1, -1] * 16 + [1]
+    oversized = 33 if wide else 9
     with first.lane(len(signs)):
         scalar = [advance(first, i, sign) for i, sign in enumerate(signs)]
     with first.lane(len(signs)):
         start = 0
         for count in widths:
-            # Leave room for the invalid nine-row probe even on a regression.
-            source, result = (vector * 9)(), (vector * 9)()
+            # Leave room for the invalid oversized probe even on a regression.
+            source, result = (vector * oversized)(), (vector * oversized)()
             for row in range(count):
                 source[row][0] = signs[start + row]
             inputs = (C.c_void_p * 3)(*[C.addressof(source)] * 3)
             if not start:
                 rows = first.lib.ifn_small_cuda_attention_rows
                 rows.argtypes = first.lib.ifn_small_cuda_attention_step.argtypes + [C.c_int]
-                if rows(first.sequence, weights, inputs, 0, 0, result, 9) != 1:
+                if rows(first.sequence, weights, inputs, 0, 0, result, oversized) != 1:
                     raise AssertionError("Oversized attention tile accepted")
             first.attention_rows(weights, inputs, 0, start, result, count)
             if [x[0] for x in result[:count]] != scalar[start:start + count]:
@@ -179,7 +183,7 @@ def attention_isolation(first, second, share=None, global_layer=None):
                 raise AssertionError("Lost paired history on scalar continuation")
 
 
-def run(library, gpu):
+def run(library, gpu, wide=False):
     first = CudaAttention(library, gpu)
     second = CudaAttention(library, gpu)
     vector = C.c_float * HIDDEN
@@ -214,12 +218,12 @@ def run(library, gpu):
     with first.lane(1):
         advance(first, 0, 0, 17, 0)
         reject(first, 0, 1)
-    attention_isolation(first, second)
+    attention_isolation(first, second, wide=wide)
     owner = CudaAttention(library, gpu, 0, 1, True)
     child = CudaAttention(library, gpu, 0, 1)
     share = owner.lib.ifn_small_cuda_sequence_share_dense
     share.argtypes = [C.c_void_p, C.c_void_p]
-    attention_isolation(owner, child, share)
+    attention_isolation(owner, child, share, wide=wide)
     with owner.lane(1), first.lane(1):
         if share(first.sequence, owner.sequence) != 1:
             raise AssertionError("Mismatched layer ranges accepted")
@@ -228,7 +232,7 @@ def run(library, gpu):
             owner.check(share(child.sequence, owner.sequence))
         advance(child, 0, 0, 5, 0)
     with owner.retain_dense():
-        attention_isolation(owner, child, share, CudaAttention(library, gpu, 5, 6, True))
+        attention_isolation(owner, child, share, CudaAttention(library, gpu, 5, 6, True), wide)
         slot = C.byref(owner.bank)
         with first.lane(1):
             if owner.lib.ifn_small_cuda_dense_bind(first.sequence, slot) != 1:
@@ -249,7 +253,7 @@ def run(library, gpu):
     # Constants belong to a bank, never to the history of the first
     # sequence that populated it. Distinguish MLP taps from attention taps.
     with owner.retain_dense(constants=True):
-        attention_isolation(owner, child, share)
+        attention_isolation(owner, child, share, wide=wide)
         with child.lane(1):
             if owner.lib.ifn_small_cuda_dense_bind(child.sequence, C.byref(owner.bank)) != 1:
                 raise AssertionError("Changed constant residency across cohorts")
@@ -276,5 +280,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("library", type=Path)
     parser.add_argument("--gpu", type=int, default=0)
+    parser.add_argument("--wide-dense", action="store_true")
     args = parser.parse_args()
-    run(args.library, args.gpu)
+    run(args.library, args.gpu, args.wide_dense)

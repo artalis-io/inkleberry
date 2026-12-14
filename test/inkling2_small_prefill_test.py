@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Exercise the compiled Small prompt scheduler with deterministic host callbacks."""
 
+import argparse
 import ctypes as C
-import sys
 from pathlib import Path
 
 from inkling2_small_text import (
@@ -13,6 +13,7 @@ from inkling2_small_text import (
 
 def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_project=False, predict=False,
         invalid_row=False, decode=False, fail_decode=False):
+    tile = lib.attention_tile
     total = sum(widths) + 1
     lane = (lib.ifn_small_text_create_post(total, b"cpu-scalar-fp32-v1", 24) if post else
             lib.ifn_small_text_create(total, b"cpu-scalar-fp32-v1", 24, True))
@@ -50,7 +51,7 @@ def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_pr
             source = inputs[i % 3] + i * width_bytes
             C.memmove(dest + i * width_bytes, source, width_bytes)
             C.c_float.from_address(dest + i * width_bytes + 4 * (position + i)).value += 1
-        if invalid_row and layer == 25 and position == 8:
+        if invalid_row and layer == 25 and position <= 8 < position + n:
             C.c_float.from_address(dest + (n - 1) * width_bytes).value = float("nan")
         return 0
 
@@ -185,7 +186,7 @@ def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_pr
         start = 0
         for width in widths:
             for layer in range(48):
-                expected.extend((layer, start + i, min(8, width - i)) for i in range(0, width, 8))
+                expected.extend((layer, start + i, min(tile, width - i)) for i in range(0, width, tile))
             start += width
         assert tiles == expected
         for branch in (0, 1):
@@ -203,7 +204,12 @@ def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_pr
 
 
 if __name__ == "__main__":
-    lib = C.CDLL(str(Path(sys.argv[1]).resolve()))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("library", type=Path)
+    parser.add_argument("--wide-dense", action="store_true")
+    args = parser.parse_args()
+    lib = C.CDLL(str(args.library.resolve()))
+    lib.attention_tile = 32 if args.wide_dense else 8
     lib.ifn_small_text_create.argtypes = [C.c_size_t, C.c_char_p, C.c_size_t, C.c_bool]
     lib.ifn_small_text_create.restype = C.c_void_p
     lib.ifn_small_text_create_post.argtypes = lib.ifn_small_text_create.argtypes[:3]
@@ -233,8 +239,8 @@ if __name__ == "__main__":
         run(lib, [13], mlp=True, post=post, fail_project=True)
     for grouped in (False, True):
         assert run(lib, [5, 128], grouped=grouped, post=True) == baseline
-        run(lib, [13], (25, 8), grouped=grouped, post=True)
-    run(lib, [13], (25, 8), grouped=True)
+        run(lib, [13], (25, 0 if args.wide_dense else 8), grouped=grouped, post=True)
+    run(lib, [13], (25, 0 if args.wide_dense else 8), grouped=True)
     run(lib, [13], mlp=True, post=True, invalid_row=True)
     assert run(lib, [5, 128], mlp=True, post=True, decode=True) == baseline
     run(lib, [5], mlp=True, post=True, decode=True, fail_decode=True)

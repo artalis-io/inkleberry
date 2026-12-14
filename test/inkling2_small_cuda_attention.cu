@@ -3,6 +3,9 @@
 #include "inkling2_small_handoff.h"
 #include "inkling2_small_cuda_post.cuh"
 #include "kernels.hpp"
+#ifdef IFN_SMALL_WIDE_DENSE
+#include "kernels_common.cuh"
+#endif
 
 #include <cmath>
 #include <initializer_list>
@@ -252,12 +255,66 @@ cudaError_t ifn_small_stage_bf16(cudaStream_t stream, ifn_small_dense_bank *bank
     return cudaSuccess;
 }
 
+#ifdef IFN_SMALL_WIDE_DENSE
+// Each warp owns four adjacent outputs for sixteen prompt rows. Keep
+// the scalar dispatcher's eight consecutive products per lane and its
+// reduction tree. Reuse an FP32 activation vector across all four dots.
+__global__ void __launch_bounds__(128)
+ifn_small_dense_tile(const __nv_bfloat16 *__restrict__ weights, const float *__restrict__ input,
+                     float *__restrict__ output, int rows, int cols) {
+    const int lane = threadIdx.x % 32;
+    const int row = blockIdx.x * 16 + (threadIdx.x / 32) * 4;
+    const int base = blockIdx.y * 16;
+    float sums[4][16] = {};
+    for (int v = lane; v < cols / 8; v += 32) {
+        uint4 w[4];
+#pragma unroll
+        for (int i = 0; i < 4; ++i)
+            w[i] = __ldg(reinterpret_cast<const uint4 *>(weights + (row + i) * cols) + v);
+#pragma unroll
+        for (int b = 0; b < 16; ++b) {
+            const auto *x = reinterpret_cast<const float4 *>(input + (base + b) * cols + v * 8);
+            const float4 pair[2] = {__ldg(x), __ldg(x + 1)};
+#pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                const auto *values = reinterpret_cast<const __nv_bfloat16 *>(&w[i]);
+#pragma unroll
+                for (int j = 0; j < 8; ++j)
+                    sums[i][b] = fmaf(__bfloat162float(values[j]),
+                                      reinterpret_cast<const float *>(pair)[j], sums[i][b]);
+            }
+        }
+    }
+#pragma unroll
+    for (int i = 0; i < 4; ++i) {
+#pragma unroll
+        for (int b = 0; b < 16; ++b) {
+            const float sum = ifn_cuda::ifn_cuda_warp_sum(sums[i][b]);
+            if (lane == 0)
+                output[(base + b) * rows + row + i] = sum;
+        }
+    }
+}
+#endif
+
 cudaError_t ifn_small_device_bf16(ifn_small_cuda_sequence *s, const uint8_t *weights, int rows,
                                   const float *input, int cols, float *out, int layer, int slot, int count) {
     __nv_bfloat16 *matrix = s->matrix;
     IFN_SMALL_CUDA_TRY(ifn_small_stage_bf16(s->stream, s->dense, layer, slot, weights,
                                             size_t(rows) * cols * 2, matrix));
-    ifn_cuda::ifn_cuda_launch_bf16_linear(matrix, input, out, count, rows, cols, s->stream);
+#ifdef IFN_SMALL_WIDE_DENSE
+    if (count >= 16 && rows % 16 == 0 && cols % 8 == 0) {
+        const int tiles = count / 16;
+        ifn_small_dense_tile<<<dim3(rows / 16, tiles), 128, 0, s->stream>>>(
+            matrix, input, out, rows, cols);
+        IFN_SMALL_CUDA_TRY(cudaGetLastError());
+        input += tiles * 16 * cols;
+        out += tiles * 16 * rows;
+        count %= 16;
+    }
+#endif
+    if (count)
+        ifn_cuda::ifn_cuda_launch_bf16_linear(matrix, input, out, count, rows, cols, s->stream);
     return cudaGetLastError();
 }
 } // namespace

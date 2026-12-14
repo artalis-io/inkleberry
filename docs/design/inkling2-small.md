@@ -6611,3 +6611,125 @@ last request still moved 4.69 GiB from pageable sources on GPU 1.
 The observed placement depends on input, cache history and stage
 split. Keep this a diagnostic control pending turnover, paired and
 MTP measurements. This experiment does not establish FP32 parity.
+
+## Wider dense attention projections
+
+Mini uses a dedicated prompt GEMM. Small was splitting attention into
+eight positions per host callback, each ending in a CUDA stream sync.
+Even a wider callback alone would still split the shared BF16 dispatcher
+into groups of eight. Each warp there accumulates one output channel.
+For 128 positions the large 6,144 × 4,608 BF16 query projection
+logically reads 54 MiB sixteen times. At 1,792 GB/s that would cost
+506 µs if each read reached VRAM. A sixteen-position tile halves those
+logical reads. L2 reuse and arithmetic affect the actual time.
+
+Keep Mini unchanged. For Small's optional CUDA qualification build,
+give a warp four adjacent output channels and sixteen prompt positions.
+Read each activation vector once for four dot products. Match the
+original lane assignment, BF16 conversion, FP32 inputs, ordered FMAs
+and warp reduction. Send the remaining 0–15 positions to the existing
+dispatcher. Decode, verification and independent request pairs never
+enter the new kernel. The expert arithmetic is a separate choice.
+
+### Projection screen on core-1
+
+For 128 positions rotate six device matrices with identical signed
+synthetic BF16 data. Compare the entire output bytewise with the
+existing dispatcher. Time 18 projections per CUDA event interval,
+dropping two warm rounds and retaining seven, with controls on each
+side in every round. The eight alternatives (output channels × prompt
+positions per warp) were 1×16, 1×32, 2×8, 2×16, 4×8, 4×16, 8×4 and
+8×8. All matched. The chosen 4×16 was close to 8×8 for the largest
+matrices and also covers 48-row outputs without padding.
+
+| Output × input | Existing µs [range] | 4×16 µs [range] |
+|---|---:|---:|
+| 6,144 × 4,608 | 758.94 [734.25, 763.03] | 294.28 [289.82, 294.95] |
+| 4,608 × 6,144 | 766.50 [764.52, 768.71] | 307.92 [307.25, 308.26] |
+| 1,024 × 4,608 | 271.29 [271.07, 271.89] | 50.99 [50.71, 52.67] |
+| 768 × 4,608 | 262.90 [262.73, 263.30] | 41.10 [40.93, 41.22] |
+
+These are shape comparisons. Model runs also include transfers, KV
+updates and other kernels. The first compilation using `-arch=sm_120a`
+emitted a generic target that rejected the imported FP4 instructions.
+Use the explicit compute_120a to sm_120a code generation pair.
+
+### Committed attention window
+
+Repeat the layer-filtered code prompt protocol above. Keep the 128-row
+expert sweep and four-row verifier. Change only the attention profile.
+Each cell gives median warm prefill / decode tok/s, excluding the first
+four of ten requests per fresh process.
+
+| Evidence | First | Middle | Last |
+|---|---:|---:|---:|
+| `densetile.6AKvMS`, 8 / 128 / 8 | 144.32 / 36.33 | 162.99 / 34.89 | 144.35 / 36.31 |
+| `denseflip.6v9Xqa`, 128 / 8 / 128 | 163.65 / 35.21 | 144.02 / 36.35 | 165.70 / 35.85 |
+| `dense32.xjiE2m`, 8 / 32 / 8 | 143.17 / 36.26 | 167.24 / 36.27 | 144.17 / 36.32 |
+
+Reject 128. Its paired decode ratios were 0.961 and 0.962 against the
+adjacent controls. Changing run order still produced slower decode in
+both wide arms. The wide kernel does not launch on a scalar step.
+The source of the intermittent slowdown after a long prefill is open.
+
+Keep 32 opt-in. The median paired prefill ratios were 1.1665
+[1.1126, 1.1743] and 1.1588 [1.1071, 1.1640]. Decode ratios were
+0.9997 [0.9902, 1.0062] and 0.9975 [0.9923, 1.0001] with the same
+paired bootstrap method. Decode p95 intervals were 27.96 / 28.10 /
+27.84 ms. Warm prefill ranged from 140.20 to 169.41 tok/s on the
+candidate, and decode from 35.75 to 36.37. Median prefill time fell
+from 894 / 888 ms to 765 ms at identical median upload volume
+(12.44 GiB), copy time (245 ms) and expert projection time (132 ms).
+All nine arms matched the retained dual-MMA reference on all 1,440
+predictions and logit digests. No warm decode uploads or host misses.
+
+To reproduce, add `-DIFN_SMALL_WIDE_DENSE` to **both** the host
+and CUDA Small probe builds. The flag is independent of
+`IFN_SMALL_WIDE_PROMPT` and the experimental expert MMA flags.
+Additional scratch per active lane is 1.27 MiB on the host and
+2.70 MiB per device sequence. Use the existing 128-position host
+prompt limit for the scheduler fixture. Use the same build option
+when running its CUDA counterpart.
+
+```sh
+python3 -B test/inkling2_small_prefill_test.py "$WORK/small-text.so" --wide-dense
+python3 -B test/inkling2_small_cuda_state.py "$WORK/small-cuda.so" --wide-dense
+```
+
+### FP32 experts and independent requests
+
+Rebuild the 32-position candidate without either expert MMA macro.
+CUDA state tests covered causal masking, convolution history, a
+17-position tail, full tiles and rejecting 33 positions. Both host
+scheduler builds passed the tap, failure and ordering checks. The
+route test passed on layers 0 and 40, including split refill failure.
+
+`exactmtp.MzgH4f` repeated the `postmtp.XXllEO` 16-input, 16-output
+code case. All sixteen greedy requests matched the retained FP32
+tokens and logit hashes. In a separate process, width-two MTP with
+draft prefix matched those 256 predictions and digests, accepting
+six proposals per request. Median decode for the final twelve runs
+was 426 ms [425, 427] versus 386 ms greedy. Keep greedy as the
+performance control. MTP does not accelerate this case.
+
+`exactpair.fixHuU` repeated the two 16-token prompts from
+`tile8.dyPtWM/control` with FP32 experts, chained decode, four-row
+expert reuse and 12 overlapping cohorts per arm. All 1,152 output
+tokens and logit hashes matched the independent solo control. Use
+the final eight cohorts per process. Phase rates count aggregate
+useful tokens divided by elapsed phase time.
+
+| Warm metric | 8 | 32 | 8 |
+|---|---:|---:|---:|
+| Prefill tok/s | 132.74 [132.18, 134.70] | 140.07 [138.97, 143.82] | 132.04 [131.45, 132.52] |
+| Decode tok/s | 59.38 [57.74, 60.70] | 58.10 [57.63, 61.45] | 57.90 [57.58, 59.44] |
+| End-to-end output tok/s | 42.95 | 42.91 | 42.07 |
+| Median TTFT per lane ms | 155 / 241 | 147 / 228 | 156 / 242 |
+| Token interval p95 ms | 44.38 | 44.40 | 44.54 |
+
+Paired prefill ratios were 1.0555 [1.0399, 1.0569] and 1.0576
+[1.0572, 1.0642]. Decode ratios were 0.9881 [0.9646, 1.0110] and
+1.0013 [0.9874, 1.0415]. No reliable paired decode or overall
+throughput gain. The first paired request still required 35–38 s.
+These short repeated inputs do not qualify rotating prompts,
+long contexts or a production serving policy.

@@ -5,10 +5,13 @@
 #include <stddef.h>
 
 enum {
-    // Only the verifier can rewind. Committed attention tiles can use
-    // all eight rows supported by the BF16 projection dispatcher.
+    // Only the verifier can rewind. Wider committed tiles are opt-in.
     IFN_SMALL_TEMPORAL_ROWS = 4,
+#ifdef IFN_SMALL_WIDE_DENSE
+    IFN_SMALL_ATTENTION_ROWS = 32,
+#else
     IFN_SMALL_ATTENTION_ROWS = 8,
+#endif
     // Keep the larger grouped-expert scratch opt-in for both host and CUDA.
 #ifdef IFN_SMALL_WIDE_PROMPT
     IFN_SMALL_PROMPT_ROWS = 1024,
