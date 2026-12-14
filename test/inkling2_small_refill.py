@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock
 
 from inkling2_small_lookahead import Lookahead
-from inkling2_small_text import DeviceExperts, PinnedVictims, Route, TOP_K
+from inkling2_small_text import DeviceExperts, PinnedVictims, Route, TOP_K, expert_traffic
 
 
 class RefillTest(unittest.TestCase):
@@ -165,6 +165,28 @@ class RefillTest(unittest.TestCase):
         self.assertNotIn((0, 25), self.cache.entries)
         self.assertEqual(self.cache.resident, 23 * 4)
         self.gpu.lib.ifn_small_cuda_cache_free.assert_called_once_with(0, 1400)
+
+    def test_phase_traffic_partitions_a_warm_request(self):
+        self.pinned_slots(16, [2, 3, 16])
+        start = [self.cache.report()]
+        self.cache.access(self.loader, 0, 16)
+        boundary = [self.cache.report()]
+        self.cache.access(self.loader, 0, 16)
+        self.cache.access(self.loader, 0, 17)
+        end = [self.cache.report()]
+        prefill, = expert_traffic(start, boundary)
+        decode, = expert_traffic(boundary, end)
+        self.assertEqual((prefill["pinned_upload_bytes"], decode["pinned_upload_bytes"]), (4, 0))
+        self.assertEqual((prefill["pinned_victims"], decode["pinned_victims"]), (1, 1))
+        self.assertEqual((prefill["hits"], decode["hits"]), (0, 1))
+        for field, value in expert_traffic(start, end)[0].items():
+            if field != "gpu":
+                self.assertEqual(value, prefill[field] + decode[field])
+                self.assertEqual(expert_traffic(end, end)[0][field], 0)
+        self.assertEqual(expert_traffic([], []), [])
+        for bad in (start, [], [dict(end[0], gpu=1)]):
+            with self.assertRaises(ValueError):
+                expert_traffic(end, bad)
 
     def test_pinned_victim_never_borrows_another_size(self):
         policy = PinnedVictims()

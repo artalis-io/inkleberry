@@ -3065,3 +3065,70 @@ before recommending this option. Leave the default unchanged.
 
 Local evidence `transfer-detail.xGjQ2W` includes the instrumenter, run
 script, hashes, raw traces, timing summaries and offline replays.
+
+### Pinned-source eviction on two RTX cards, 2026-12-14
+
+At `f555f89` on core-1, repeat the slot search qualification above with
+two changes. Fix the slot window at one for every singleton process
+and 32 for every four-request process. Use `--prefer-pinned-victim` as
+the only candidate flag. Keep the two surrounding controls, cold run
+exclusion, six warm repetitions, separate processes and paired bootstrap
+procedure. The 25-input singleton code prompt uses 32 GiB per device
+to force evictions. The four-request pipeline uses 80 GiB per device
+subject to the free-space reserve. Compare within each row.
+
+| Requests | Phase | Before tok/s | Prefer pinned median [range] | After tok/s | Ratio 95% intervals before / after |
+| ---: | --- | ---: | ---: | ---: | --- |
+| 1 | Prefill | 9.15 | 8.90 [8.72–8.92] | 9.03 | 0.965–0.993 / 0.975–0.991 |
+| 1 | Decode | 9.08 | 11.77 [11.60–11.79] | 8.99 | 1.285–1.300 / 1.299–1.311 |
+| 1 | Wall | 3.65 | 3.92 [3.86–3.92] | 3.60 | 1.064–1.087 / 1.077–1.092 |
+| 4 | Prefill | 22.07 | 22.48 [21.47–22.72] | 22.09 | 1.010–1.169 / 0.989–1.146 |
+| 4 | Decode | 19.21 | 19.34 [19.17–19.58] | 19.04 | 0.997–1.021 / 0.990–1.025 |
+| 4 | Wall | 7.54 | 7.68 [7.45–7.71] | 7.53 | 1.011–1.118 / 0.991–1.107 |
+
+All 21 singleton and 84 pipeline lane generations matched their saved
+tokens and FP32 logit digests. Both controls made zero preferential
+selections. The candidate made 16,722 in the singleton process and
+18,968 in the concurrent process including cold runs. Peak GPU usage
+sampled once per second was 89,306 and 90,864 MiB. Both configurations
+stayed under the 60 GiB pin allowance. No warm cohort issued expert
+shard reads.
+
+On the repeated singleton prompt, decode improved 29.7% and wall
+throughput improved 7.3% over the faster control. Prefill slowed 2.8%.
+Median TTFT rose from 2.73 to 2.81 s. The p95 decode interval fell
+from 169 to 162 ms. Total warm expert traffic rose from 69.95 to
+73.92 GiB and the pinned share rose from 58.7% to 77.3%. Median fresh
+allocations fell from 829 to 246.
+
+The singleton report now includes `prefill_expert_tiers` and
+`decode_expert_tiers` alongside the original whole-request totals.
+The boundary follows the first prediction, outside the two timers.
+To check the split after the GPU run, replay the previous captured
+singleton routes through the updated driver with host stand-ins for
+the GPU. Hits, misses, evictions, reused slots, uploaded bytes and
+pinned bytes reconciled with all 21 GPU totals on each card. In this
+replay prefill uploads rose from 47.92 to 56.39 GiB while decode uploads
+fell from 22.03 to 17.53 GiB. Pageable decode traffic fell from 19.04
+to 10.13 GiB.
+
+For four requests, median uploads rose from 142.35 to 152.78 GiB and
+the pinned share rose from about 21% to 36.1%. Candidate p95 intervals
+by lane were 971, 640, 246 and 564 ms. No phase cleared both controls.
+Keep the 32-slot search alone as the concurrent comparison point.
+
+A separate host replay used the actual cache driver and RAM accounting
+with nominal device capacities, six cyclic rotations of the earlier
+teacher-forced traces and the preceding measured overwrite rates.
+After one warm-up pass, repeating the first trace alone gave a median
+estimated transfer cost ratio of 0.999 across rotations. Repeating the
+first four interleaved gave 0.944. Switching from three training traces
+to the remaining three gave 0.983 sequentially and 0.942 interleaved.
+These estimates omit allocation, overlap and computation. The live
+results show why a lower modeled transfer cost alone cannot justify
+a default change.
+
+Keep the preference opt-in. Test longer, distinct prompts and outputs
+under the intended memory budget before recommending it for general use.
+Local evidence `pinned-victim.sTwqUm` contains the hashes, launch script,
+GPU samples, raw reports, timing analysis and host replay checks.

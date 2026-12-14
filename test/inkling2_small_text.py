@@ -1061,6 +1061,20 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
         yield step, evaluate, commit
 
 
+def expert_traffic(start, end):
+    """Difference cumulative stage counters at two quiescent boundaries."""
+    fields = ("hits", "misses", "evictions", "expert_upload_bytes", "group_hits",
+              "route_misses", "refilled_groups", "reused_slots", "pinned_upload_bytes",
+              "lookahead_bytes", "pinned_victims")
+    result = []
+    for before, after in zip(start, end, strict=True):
+        delta = {key: after[key] - before[key] for key in fields}
+        if before["gpu"] != after["gpu"] or min(delta.values()) < 0:
+            raise ValueError("Inconsistent Small expert counter snapshots")
+        result.append(dict(gpu=after["gpu"], **delta))
+    return result
+
+
 def generate(args, library, loader, profile, caches):
     from inkling2_small_verify import prefill
 
@@ -1078,6 +1092,7 @@ def generate(args, library, loader, profile, caches):
             prefill(step, prompt, args.prefill_width)
             tokens = [step(prompt[-1], True)]
             ttft = time.monotonic() - start
+            boundary = [cache.report() for cache in caches]
             latencies = []
             for _ in range(1, args.generate):
                 if tokens[-1] in eos:
@@ -1085,14 +1100,11 @@ def generate(args, library, loader, profile, caches):
                 start = time.monotonic()
                 tokens.append(step(tokens[-1], True))
                 latencies.append(time.monotonic() - start)
-            tiers = [
-                dict(gpu=now["gpu"], **{key: now[key] - previous[key] for key in
-                      ("hits", "misses", "evictions", "expert_upload_bytes", "group_hits",
-                       "route_misses", "refilled_groups", "reused_slots", "pinned_upload_bytes", "lookahead_bytes")})
-                for now, previous in zip((cache.report() for cache in caches), before)
-            ]
+            after = [cache.report() for cache in caches]
             results.append(dict(tokens=tokens, prefill_seconds=ttft, decode_seconds=latencies,
-                                expert_tiers=tiers))
+                                expert_tiers=expert_traffic(before, after),
+                                prefill_expert_tiers=expert_traffic(before, boundary),
+                                decode_expert_tiers=expert_traffic(boundary, after)))
             if digest:
                 results[-1]["logits_sha256"] = digest.hexdigest()
             print(f"Generation {run + 1}: {len(tokens)} output tokens, {sum(latencies):.3f}s decode", flush=True)
