@@ -5090,3 +5090,72 @@ timer and may overlap early projection. In the 512-token candidate,
 only 16.01 s of staging was in that copy timer. Measure storage reads,
 RAM admission and eviction separately before attributing the remainder
 to a specific bottleneck.
+
+## Small expert staging and demand paging on core-1
+
+For a single request, `generation.json` separates RAM traffic through
+the first prediction from subsequent decode. Snapshot only between
+completed operations. The owner measures grouped prompt loading,
+device eviction and copy calls inside staging. Pinned copy time is
+a subset of copy time. Loader time includes waiting for the bank
+reader and may include preparing the next read. Each window can
+also submit a read before the first lookup. The bank measures
+allocation, read calls and owner wait separately. These times overlap.
+Linux process storage reads include other files, page faults and
+read-ahead. They measure a different quantity from expert bytes
+returned by `preadv`.
+
+In the first 512-token control the bank spent 36.48 s setting up
+pageable buffers, 40.88 s in reads and 13.29 s allocating pinned
+storage. Device eviction accounted for only 0.49 s. Try replacing
+eager zero-filled byte arrays with a single private anonymous mapping
+per pageable expert. `--lazy-pages` lets the reader fault in the
+destination while filling weights and scales. The views retain the
+mapping for the lifetime of the entry. Pinned sources, amax values,
+admission order, byte budgets and the CUDA execution path stay
+unchanged. This still reads the checkpoint into a RAM cache.
+
+Replay the two input ID arrays from `tilelong.jQLYKe` in order with
+the eight-row build, pinned to CPUs 16–23. Use the same 74/80 GiB
+device expert budgets, 352 GiB bank, 61,432 MiB pinned, 64-row windows,
+four-way prompt reuse, frequency cache, read-ahead and 16 output
+tokens per request. Each arm starts a fresh process. Only the middle
+arm enables `--lazy-pages`. Evidence `stageio.T63JBF` (before) and
+`lazy.kV1xJv` (candidate and after).
+
+| Prompt | Arm | TTFT s | Staging s | GPU copy calls s | Pageable allocation s | Read calls s | Owner wait s | Process storage GiB | Decode tok/s |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 512 | Before | 103.63 | 93.75 | 16.23 | 36.48 | 40.88 | 38.88 | 147.34 | 8.71 |
+| 512 | Lazy | 93.04 | 80.29 | 14.61 | 0.13 | 64.53 | 48.45 | 156.14 | 8.91 |
+| 512 | After | 104.59 | 94.41 | 17.18 | 36.66 | 41.57 | 38.39 | 136.13 | 8.04 |
+| 1,024 | Before | 57.34 | 36.25 | 21.55 | 11.84 | 8.45 | 2.90 | 16.56 | 4.95 |
+| 1,024 | Lazy | 49.50 | 29.07 | 19.66 | 0.39 | 16.21 | 5.52 | 21.06 | 5.81 |
+| 1,024 | After | 58.06 | 37.17 | 21.01 | 11.18 | 12.31 | 5.40 | 43.55 | 4.90 |
+
+Timing and traffic columns through first token except for decode, which
+counts the next 15 tokens. The first request had 12,315 expert RAM
+misses and read 231.16 GiB. The second had 2,653 and read 51.40 GiB.
+Uploads were 286.41 and 430.87 GiB respectively. All per-device
+traffic byte counters matched across arms for prefill and decode.
+Peak expert payload was 73.98/78.67 GiB on device and 287.02 GiB
+in RAM including 59.98 GiB pinned. No host eviction occurred.
+Whole-card samples peaked at 85,538/90,866 MiB across the bracket,
+including one unexplained 90,866 MiB sample on the second control.
+All 32 predictions and full logit digests matched in each arm.
+
+Keep this experimental. The candidate reached the first token sooner
+on both prompts, but one observation per cell with different process
+storage traffic cannot establish a warm throughput improvement.
+Demand paging moved considerable cost into the read calls. Next try
+bounded parallel reads into already budgeted destinations, measuring
+owner wait separately from aggregate reader time. Target the first
+prompt first. On the second prompt, copy calls already took nearly
+20 s against only 5.52 s of owner wait.
+
+For the independent MTP check repeat the four-prompt `tilemtp.xIlC0o`
+setup with `--lazy-pages` and CPUs 16–23 in each process. Greedy
+matched the earlier control and MTP matched greedy across 12 requests,
+372 committed tokens and all full logit digests. The eight warm
+requests accepted 92 proposals with median greedy / MTP decode
+21.47 / 14.69 tok/s. Keep greedy as the performance baseline for
+this workload. Evidence `lazymtp.7moViP`.

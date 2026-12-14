@@ -199,7 +199,7 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
         capacities = [expert_capacity(shards, a.first, a.end) for a in attention]
         budgets = split_budget(args.expert_ram_mib << 20, capacities)
         pins = split_budget(args.expert_pinned_mib << 20, budgets)
-        banks = [ExpertRAM(ram, pin, gpu, pin_after=args.pin_after_mib << 19)
+        banks = [ExpertRAM(ram, pin, gpu, pin_after=args.pin_after_mib << 19, lazy_pages=args.lazy_pages)
                  for ram, pin, gpu in zip(budgets, pins, cuda, strict=True)]
         for bank in banks:
             stack.callback(bank.files.close)
@@ -272,7 +272,8 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                       prompt_post=args.prompt_post,
                       resident_constants=args.resident_constants,
                       decode_overlap=args.decode_overlap, attention_post=args.attention_post,
-                      prompt_reads=args.prompt_reads, retain_dense=args.retain_dense,
+                      prompt_reads=args.prompt_reads, lazy_pages=args.lazy_pages,
+                      retain_dense=args.retain_dense,
                       paired_decode=args.compare_decode and name == "pipeline",
                       expert_ram_mib=args.expert_ram_mib, expert_pinned_mib=args.expert_pinned_mib,
                       expert_lookahead=args.expert_lookahead,

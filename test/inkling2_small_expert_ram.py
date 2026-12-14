@@ -5,10 +5,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from threading import Event
 import ctypes as C
+import mmap
 import tempfile
 import unittest
 
-from inkling2_small_text import EXPERTS, ExpertRAM, Loader, expert_capacity
+from inkling2_small_text import EXPERTS, ExpertRAM, Loader, expert_capacity, ram_traffic
 
 
 class ExpertRAMTest(unittest.TestCase):
@@ -134,6 +135,47 @@ class ExpertRAMTest(unittest.TestCase):
             self.assertEqual(list(cache.pinned), ["c"])
             self.assertEqual(cache.peak_locked, 8)
         self.assertFalse(self.live)
+
+    def test_lazy_pages_share_one_mapping_and_preserve_borrowed_sources(self):
+        cache = ExpertRAM(24, 8, self, lazy_pages=True)
+        self.live = {}
+        banks = [(1, 1, [(self.data, start + n, 2) for n in (0, 2, 4)])
+                 for start in (0, 6)]
+        with cache.files:
+            pinned = cache.banks("a", banks)
+            start = cache.counters()
+            pages = cache.banks("b", banks)
+            self.assertIs(cache.banks("b", banks), pages)
+            self.assertEqual(pages, pinned)
+            backing = pages[0][0].obj
+            self.assertIsInstance(backing, mmap.mmap)
+            self.assertEqual(backing[:], b"abcdghij")
+            for row in pages:
+                self.assertIs(row[0].obj, backing)
+                self.assertIs(row[1].obj, backing)
+                self.assertIsInstance(row[2], bytearray)
+            cache.banks("c", banks)
+            delta = ram_traffic(start, cache.counters())
+            self.assertEqual((delta["hits"], delta["misses"], delta["evictions"]), (1, 2, 1))
+            self.assertEqual((delta["pread_bytes"], cache.resident, cache.locked), (24, 24, 8))
+            self.assertEqual(list(cache.entries), ["b", "c"])
+        self.assertFalse(self.live)
+
+    def test_lazy_pages_short_read_cannot_publish(self):
+        cache = ExpertRAM(8, lazy_pages=True)
+        parts = [(1, 1, [(self.data, 0, 4), (self.data, 25, 4)])]
+        loader = SimpleNamespace(expert_extents=lambda *_: parts)
+        cache.storage_bytes = lambda: None
+        with cache.files:
+            cache.enable_reads(8)
+            start = cache.counters()
+            with self.assertRaisesRegex(RuntimeError, "Short expert read"):
+                with cache.window(loader, 0, [0]):
+                    cache.banks((0, 0), parts)
+            self.assertFalse(cache.pending or cache.entries or cache.resident)
+            delta = ram_traffic(start, cache.counters())
+            self.assertEqual(delta["pread_bytes"], 5)
+            self.assertIsNone(delta["process_storage_read_bytes"])
 
     def test_bounded_direct_sources(self):
         cache = ExpertRAM(24, 8, self)

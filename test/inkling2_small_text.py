@@ -306,6 +306,7 @@ class DeviceExperts:
         # Host intervals. Early resident projection may overlap cache staging.
         self.prompt_route_ns = self.prompt_stage_ns = self.prompt_project_ns = 0
         self.prompt_copy_ns = self.prompt_windows = 0
+        self.prompt_load_ns = self.prompt_evict_ns = self.prompt_pinned_copy_ns = 0
         self.prompt_reuse = prompt_reuse
         if prompt_reuse != 1:
             if not device_route or prompt_reuse not in (2, 4):
@@ -420,7 +421,11 @@ class DeviceExperts:
             if pending and (pending[0] != key or key not in loader.expert_ram.entries):
                 raise RuntimeError("Small lookahead crossed another RAM lookup")
             views = (View * 2)()
+            if prompt:
+                load_start = time.perf_counter_ns()
             loader.expert(layer, expert, views)
+            if prompt:
+                self.prompt_load_ns += time.perf_counter_ns() - load_start
             addresses = [v for i in range(2) for v in (views[i].weights, views[i].scales)]
             sizes = [v for i in range(2) for v in (views[i].weight_bytes, views[i].scale_bytes)]
             size = sum(sizes)
@@ -434,14 +439,19 @@ class DeviceExperts:
             while not pending and self.entries and self.needs_eviction(size, info.value):
                 # Only reuse a retired slot within the byte budget and free-space reserve.
                 reuse = self.reuse_slots and self.resident <= self.budget and info.value >= minimum
+                if prompt:
+                    evict_start = time.perf_counter_ns()
                 recycled = self.evict(size if reuse else 0,
                                       loader.expert_ram.pinned if self.victims else None, held)
+                if prompt:
+                    self.prompt_evict_ns += time.perf_counter_ns() - evict_start
                 if recycled is not None:
                     break
                 self.projections.check(self.projections.lib.ifn_small_cuda_cache_info(
                     self.projections.gpu, C.byref(info)))
             self.uploaded += size
-            if loader.expert_ram is not None and key in loader.expert_ram.pinned:
+            pinned = loader.expert_ram is not None and key in loader.expert_ram.pinned
+            if pinned:
                 self.pinned_uploads += size
             gpu = self.projections
             pointer = C.c_void_p(recycled)
@@ -465,7 +475,10 @@ class DeviceExperts:
                 gpu.check(gpu.lib.ifn_small_cuda_cache_upload(
                     gpu.gpu, chunks, lengths, 4, C.byref(pointer)))
             if prompt:
-                self.prompt_copy_ns += time.monotonic_ns() - copy_start
+                elapsed = time.monotonic_ns() - copy_start
+                self.prompt_copy_ns += elapsed
+                if pinned:
+                    self.prompt_pinned_copy_ns += elapsed
             offsets = (0, sizes[0], sizes[0] + sizes[1], sizes[0] + sizes[1] + sizes[2])
             self.entries[key] = (pointer.value, size, offsets, self.projections.factors(views),
                                  views[0].nvfp4)
@@ -678,7 +691,8 @@ class DeviceExperts:
             tiles = dict(zip(("single", "pair", "quad"), counters))
         return dict(split_groups=self.split_groups, prompt_windows=self.prompt_windows, prompt_route_ns=self.prompt_route_ns,
                     prompt_stage_ns=self.prompt_stage_ns, prompt_copy_ns=self.prompt_copy_ns,
-                    prompt_project_ns=self.prompt_project_ns,
+                    prompt_load_ns=self.prompt_load_ns, prompt_evict_ns=self.prompt_evict_ns,
+                    prompt_pinned_copy_ns=self.prompt_pinned_copy_ns, prompt_project_ns=self.prompt_project_ns,
                     prompt_tiles=tiles, split_windows=self.split_windows, early_picks=self.early_picks, busy_refills=busy,
                     gpu=self.projections.gpu, budget_bytes=self.budget, peak_bytes=self.peak,
                     protected_budget_bytes=self.segments.limit if self.segments else 0,
@@ -865,13 +879,14 @@ def expert_capacity(shards, first, end):
 class ExpertRAM:
     """One loader-owned LRU. Views are borrowed until the next expert request."""
 
-    def __init__(self, budget, pinned_budget=0, allocator=None, *, pin_after=0):
+    def __init__(self, budget, pinned_budget=0, allocator=None, *, pin_after=0, lazy_pages=False):
         if not 0 <= pinned_budget <= budget or (pinned_budget and allocator is None):
             raise ValueError("Pinned storage requires an allocator and must fit the RAM tier")
         self.budget = budget
         if pin_after < 0 or (pin_after and (not pinned_budget or pin_after + pinned_budget > budget)):
             raise ValueError("Delayed pinning needs space for both pageable and pinned sources")
         self.pin_after = pin_after
+        self.lazy_pages = lazy_pages
         self.pinned_budget = pinned_budget
         self.allocator = allocator
         self.pinned = {}
@@ -880,6 +895,7 @@ class ExpertRAM:
         self.current = None
         self.resident = self.peak_resident = self.hits = self.misses = self.evictions = 0
         self.read_bytes = self.read_ns = 0
+        self.pageable_ns = self.pin_ns = self.wait_ns = 0
         self.step_seconds = []
         self.files = ExitStack()
         self.handles = {}
@@ -915,7 +931,11 @@ class ExpertRAM:
     def read(self, path, offset, length, target=None):
         if path not in self.handles:
             self.handles[path] = self.files.enter_context(path.open("rb", buffering=0))
-        data = bytearray(length) if target is None else target
+        data = target
+        if data is None:
+            start = time.perf_counter_ns()
+            data = bytearray(length)
+            self.pageable_ns += time.perf_counter_ns() - start
         remaining = memoryview(data)
         if remaining.nbytes != length or remaining.itemsize != 1:
             raise ValueError("Invalid expert read target")
@@ -987,12 +1007,20 @@ class ExpertRAM:
         view = None
         if (self.resident >= self.pin_after and size <= self.budget
                 and payload <= self.pinned_budget - self.locked):
+            start = time.perf_counter_ns()
             address = self.allocator.allocate_source(payload)
+            self.pin_ns += time.perf_counter_ns() - start
             self.pinned[key] = (address, payload)
             self.locked += payload
             self.peak_locked = max(self.peak_locked, self.locked)
             self.allocations += 1
             view = memoryview((C.c_ubyte * payload).from_address(address)).cast("B")
+        elif self.lazy_pages and payload:
+            # One anonymous mapping per expert. The views own it through
+            # eviction and preadv faults pages in as it fills them.
+            start = time.perf_counter_ns()
+            view = memoryview(mmap.mmap(-1, payload, access=mmap.ACCESS_COPY))
+            self.pageable_ns += time.perf_counter_ns() - start
         result = []
         for _, _, extents in banks:
             row = []
@@ -1014,7 +1042,9 @@ class ExpertRAM:
             if self.upcoming is not None:
                 if not self.pending or self.pending[:2] != (key, size):
                     raise RuntimeError("Unexpected Small read order")
+                start = time.perf_counter_ns()
                 result = self.pending[2].result()
+                self.wait_ns += time.perf_counter_ns() - start
                 self.pending = None
                 self.prefetched += size
                 return result
@@ -1051,12 +1081,20 @@ class ExpertRAM:
             self.current = value
         return value
 
+    def counters(self):
+        """Quiescent snapshot. Reader time can overlap the stage owner's work."""
+        return dict(hits=self.hits, misses=self.misses, evictions=self.evictions,
+                    pread_bytes=self.read_bytes, pread_ns=self.read_ns,
+                    pageable_ns=self.pageable_ns, pin_ns=self.pin_ns, wait_ns=self.wait_ns,
+                    process_storage_read_bytes=self.storage_bytes())
+
     def report(self):
         storage = self.storage_bytes()
         return dict(budget_bytes=self.budget, hits=self.hits, misses=self.misses,
                     evictions=self.evictions, peak_resident_payload_bytes=self.peak_resident,
                     prefetched_bytes=self.prefetched, pread_payload_bytes=self.read_bytes,
-                    pread_seconds=self.read_ns / 1e9,
+                    pread_seconds=self.read_ns / 1e9, pageable_seconds=self.pageable_ns / 1e9,
+                    pin_seconds=self.pin_ns / 1e9, wait_seconds=self.wait_ns / 1e9,
                     pinned_budget_bytes=self.pinned_budget, peak_pinned_bytes=self.peak_locked,
                     pinned_allocations=self.allocations, pin_after_bytes=self.pin_after,
                     native_step_seconds=self.step_seconds,
@@ -1411,7 +1449,8 @@ def expert_traffic(start, end):
     fields = ("hits", "misses", "evictions", "expert_upload_bytes", "group_hits",
               "route_misses", "refilled_groups", "reused_slots", "pinned_upload_bytes",
               "lookahead_bytes", "pinned_victims", "prompt_windows", "prompt_route_ns",
-              "prompt_stage_ns", "prompt_copy_ns", "prompt_project_ns")
+              "prompt_stage_ns", "prompt_copy_ns", "prompt_project_ns",
+              "prompt_load_ns", "prompt_evict_ns", "prompt_pinned_copy_ns")
     result = []
     for before, after in zip(start, end, strict=True):
         delta = {key: after[key] - before[key] for key in fields}
@@ -1419,6 +1458,11 @@ def expert_traffic(start, end):
             raise ValueError("Inconsistent Small expert counter snapshots")
         result.append(dict(gpu=after["gpu"], **delta))
     return result
+
+
+def ram_traffic(before, after):
+    return {k: after[k] - v if v is not None and after[k] is not None else None
+            for k, v in before.items()}
 
 
 def generate(args, library, loader, profile, caches):
@@ -1431,6 +1475,9 @@ def generate(args, library, loader, profile, caches):
     for run in range(args.repeat):
         prompt = args.prompts[run % len(args.prompts)]
         before = [cache.report() for cache in caches]
+        ram = loader.expert_ram
+        if ram:
+            initial = ram.counters()
         digest = hashlib.sha256() if args.logit_digest else None
         with (loader.lane(library, len(prompt) + args.generate, profile, args.layer_cut) as lane,
               token_step(args, library, loader, lane, inspect=digest.update if digest else None) as step):
@@ -1439,6 +1486,8 @@ def generate(args, library, loader, profile, caches):
             tokens = [step(prompt[-1], True)]
             ttft = time.monotonic() - start
             boundary = [cache.report() for cache in caches]
+            if ram:
+                ready = ram.counters()
             latencies = []
             for _ in range(1, args.generate):
                 if tokens[-1] in eos:
@@ -1451,6 +1500,9 @@ def generate(args, library, loader, profile, caches):
                                 expert_tiers=expert_traffic(before, after),
                                 prefill_expert_tiers=expert_traffic(before, boundary),
                                 decode_expert_tiers=expert_traffic(boundary, after)))
+            if ram:
+                results[-1]["prefill_ram"] = ram_traffic(initial, ready)
+                results[-1]["decode_ram"] = ram_traffic(ready, ram.counters())
             if digest:
                 results[-1]["logits_sha256"] = digest.hexdigest()
             print(f"Generation {run + 1}: {len(tokens)} output tokens, {sum(latencies):.3f}s decode", flush=True)
@@ -1525,7 +1577,8 @@ def run(args):
         ram = None
         if args.expert_ram_mib is not None:
             ram = ExpertRAM(args.expert_ram_mib << 20, args.expert_pinned_mib << 20,
-                            projections[0] if args.expert_pinned_mib else None, pin_after=args.pin_after_mib << 20)
+                            projections[0] if args.expert_pinned_mib else None,
+                            pin_after=args.pin_after_mib << 20, lazy_pages=args.lazy_pages)
             cleanup.callback(ram.files.close)
             if args.prompt_reads:
                 ram.enable_reads(expert_capacity(shards, 0, 48))
@@ -1738,6 +1791,8 @@ if __name__ == "__main__":
                         help="Apply attention convolution on the device before returning each row")
     parser.add_argument("--decode-overlap", action="store_true",
                         help="Project resident scalar picks while loading missing experts")
+    parser.add_argument("--lazy-pages", action="store_true",
+                        help="Fill anonymous pageable RAM directly on expert reads")
     parser.add_argument("--prompt-reads", action="store_true",
                         help="Read one grouped prompt expert ahead when the stage fits in host RAM")
     parser.add_argument("--resident-dense", action="store_true")
@@ -1792,6 +1847,8 @@ if __name__ == "__main__":
     if ((args.device_head or args.expert_vram_mib is not None) and not args.cuda_projections) or (
             args.resident_dense and not args.cuda_attention):
         parser.error("Requested device residency requires the corresponding CUDA library")
+    if args.lazy_pages and not args.expert_ram_mib:
+        parser.error("--lazy-pages requires an expert RAM cache")
     if args.prompt_reads and not (args.prompt_moe and args.expert_ram_mib and args.generate):
         parser.error("--prompt-reads requires grouped generation and an expert RAM cache")
     if args.retain_dense and (not args.resident_dense or not args.generate or args.compare_dense):

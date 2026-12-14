@@ -107,7 +107,8 @@ class RefillTest(unittest.TestCase):
 
         self.gpu.lib.ifn_small_cuda_prompt_routes.side_effect = select
         start = [self.cache.report()]
-        with patch("inkling2_small_text.time.monotonic_ns", side_effect=range(24)):
+        with (patch("inkling2_small_text.time.monotonic_ns", side_effect=range(24)),
+              patch("inkling2_small_text.time.perf_counter_ns", side_effect=range(16))):
             self.cache.prompt(self.loader, 0, None, None, None, 2)
             warm = [self.cache.report()]
             self.cache.prompt(self.loader, 0, None, None, None, 2)
@@ -115,6 +116,8 @@ class RefillTest(unittest.TestCase):
         hot, = expert_traffic(warm, [self.cache.report()])
         for t in (cold, hot):
             self.assertEqual((t["prompt_windows"], t["prompt_route_ns"], t["prompt_project_ns"]), (1, 1, 1))
+        self.assertEqual((cold["prompt_load_ns"], hot["prompt_load_ns"]), (8, 0))
+        self.assertEqual((cold["prompt_pinned_copy_ns"], cold["prompt_evict_ns"]), (0, 0))
         self.assertEqual((cold["prompt_stage_ns"], cold["prompt_copy_ns"]), (17, 8))
         self.assertEqual((hot["prompt_stage_ns"], hot["prompt_copy_ns"]), (1, 0))
 

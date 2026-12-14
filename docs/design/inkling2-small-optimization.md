@@ -30,6 +30,14 @@ ceiling of 102 tok/s. Actual decode reached 16% of that ceiling.
 Recompute the limit when placement or overlap changes. Adding the two
 PCIe links assumes concurrent transfers, which this trace did not show.
 
+The [long prompt replay](inkling2-small.md#small-expert-staging-and-demand-paging-on-core-1)
+separates two cases. At 512 tokens with empty application caches, the
+stage owner waited 48 s on the reader even with demand paging. At
+1,024 tokens with the preceding request retained, it spent 20 s in
+copy calls and waited 5.5 s on the reader. Measure bounded parallel
+reads for the first case and reduced upload volume for the second.
+Keep the same input IDs and verify per-phase traffic and full logits.
+
 ## Work in order
 
 | Step | Experiment | Evidence to advance |
