@@ -7,6 +7,19 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import summarize
+from analyze_small_campaign import direction, utilization
+
+
+class Occupancy(unittest.TestCase):
+    def test_overlap(self):
+        rows = [(0, 8, 0), (1, 3, 0), (2, 9, 1), (4, 10, 0), (11, 12, 1)]
+        self.assertEqual(utilization(rows, 0, 13), dict(active_s=[10e-9, 8e-9], simultaneous_s=7e-9))
+
+    def test_peer(self):
+        self.assertEqual(direction(10, 1, 2), "h2d")
+        self.assertEqual(direction(10, 2, 2), "peer")
+        with self.assertRaises(ValueError):
+            direction(10, 3, 2)
 
 
 class Campaign(unittest.TestCase):
