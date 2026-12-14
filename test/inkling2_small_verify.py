@@ -76,6 +76,36 @@ def prefill(step, prompt, width):
         step(prompt[start] if width == 1 else prompt[start:end], False)
 
 
+def cache_settings(args):
+    fields = ("expert_ram_mib", "expert_vram_mib", "second_vram_mib", "reserve_vram_mib",
+              "pin_after_mib", "slot_window", "protected_percent", "prefer_pinned_victim",
+              "resident_group", "cuda_gpu", "second_gpu")
+    return {name: getattr(args, name) for name in fields}
+
+
+def greedy_reference(args):
+    """Match the independent greedy panel before loading the draft or timing any requests."""
+    from inkling2_small_reference import PROVENANCE
+
+    report = json.loads(args.mtp_reference.read_text())
+    settings = ("prompts", "layer_cut", "prefill_width", "profile", "generate",
+                "resident_dense", "resident_router", "device_route", "device_head",
+                "refill_group", "expert_lookahead", "reuse_slots", "expert_pinned_mib")
+    if (any(report.get(k) != v for k, v in PROVENANCE.items())
+            or any(report.get(k) != getattr(args, k) for k in settings)
+            or report.get("cache") != cache_settings(args)
+            or len(report.get("runs", [])) != args.repeat):
+        raise ValueError("Mismatched greedy reference")
+    expected = []
+    for run in report["runs"]:
+        digest = run.get("logits_sha256")
+        if (not isinstance(digest, str) or len(digest) != 64
+                or any(c not in "0123456789abcdef" for c in digest)):
+            raise ValueError("Missing or malformed greedy logit digest")
+        expected.append((run["tokens"], digest))
+    return expected
+
+
 def qualify(args, library, loader, profile, token_step, caches=()):
     from inkling2_small_cuda_draft import HIDDEN, proposer
     from inkling2_small_mtp import MTP_SHA256, PIN
@@ -87,17 +117,18 @@ def qualify(args, library, loader, profile, token_step, caches=()):
     compare = getattr(args, "compare_dense", False)
     chunk = getattr(args, "prefill_width", 1)
     compare_draft = getattr(args, "compare_draft", False)
-    modes = ("control", "verify", "repeat")
+    reference = greedy_reference(args) if getattr(args, "mtp_reference", None) else None
+    modes = ("verify",) if reference else ("control", "verify", "repeat")
     if compare or compare_draft:
         candidate = "dense" if compare else "prefix"
         modes = ("control", "prime", "verify", candidate, "verify-repeat", "repeat")
     runs = []
     with proposer(args.model, loader.shards, args.verify_mtp) as predict:
         for i in range(args.repeat):
-            prompt = (args.alternate_prompt_ids if i % 2 and args.alternate_prompt_ids
-                      else args.prompt_ids)
+            prompt = args.prompts[i % len(args.prompts)] if reference else (
+                args.alternate_prompt_ids if i % 2 and args.alternate_prompt_ids else args.prompt_ids)
             capacity = len(prompt) + args.generate
-            expected = None
+            expected = reference[i] if reference else None
             proposals = None
             for mode in modes:
                 trial = mode not in ("control", "repeat")
@@ -125,18 +156,19 @@ def qualify(args, library, loader, profile, token_step, caches=()):
 
                     def propose(anchor, count=7):
                         _, _, ids = predict(positions, taps, anchor, count)
-                        if positions == len(prompt) and i < 2 and mode == "verify":
+                        if not reference and positions == len(prompt) and i < 2 and mode == "verify":
                             # Retain exactly one full prompt per case for independent replay.
                             (args.output / f"prompt-{i}.f32").write_bytes(
                                 memoryview(taps).cast("B")[:positions * 8 * HIDDEN * 4])
                         return ids
 
+                    initial = [c.uploaded for c in caches]
                     start = monotonic()
                     prefill(step, prompt, chunk if trial else 1)
                     positions = len(prompt) - 1
                     anchor = advance(prompt[-1])
                     ready = monotonic()
-                    before = [c.report()["expert_upload_bytes"] for c in caches]
+                    before = [c.uploaded for c in caches]
                     if taps is not None and width > 1:
                         seal(positions, positions, 0)
                         tokens, blocks = grouped(anchor, args.generate, eos, width,
@@ -161,12 +193,14 @@ def qualify(args, library, loader, profile, token_step, caches=()):
                         elif len(draft) != len(proposals) or any(
                                 ids != ref[:len(ids)] for ids, ref in zip(draft, proposals)):
                             raise RuntimeError(f"Draft drift in {mode} run {i}")
-                    uploads = [c.report()["expert_upload_bytes"] - n for c, n in zip(caches, before)]
+                    uploads = [c.uploaded - n for c, n in zip(caches, before)]
                     runs.append(dict(case=i, mode=mode, prompt=prompt, tokens=tokens, blocks=blocks,
                                      dense_rows=dense, draft_prefix=prefix, decode_upload_bytes=uploads,
+                                     prefill_upload_bytes=[b - a for a, b in zip(initial, before)],
                                      logits_sha256=observed[1], prefill=ready-start, decode=elapsed))
                     print(i, mode, len(tokens), sum(b["accepted"] for b in blocks),
                           len(blocks), round(elapsed, 3), flush=True)
     (args.output / "verification.json").write_text(json.dumps(
         dict(target_width=width, prefill_width=chunk, target=PIN["revision"], mtp=MTP_SHA256,
+             independent_greedy=reference is not None,
              refill_group=args.refill_group, runs=runs), indent=2) + "\n")

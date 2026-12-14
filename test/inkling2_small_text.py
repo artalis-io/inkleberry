@@ -1133,7 +1133,7 @@ def expert_traffic(start, end):
 
 
 def generate(args, library, loader, profile, caches):
-    from inkling2_small_verify import prefill
+    from inkling2_small_verify import cache_settings, prefill
 
     results = []
     eos = json.loads((args.model / "config.json").read_text()).get("eos_token_id", [])
@@ -1166,7 +1166,8 @@ def generate(args, library, loader, profile, caches):
                 results[-1]["logits_sha256"] = digest.hexdigest()
             print(f"Generation {run + 1}: {len(tokens)} output tokens, {sum(latencies):.3f}s decode", flush=True)
     (args.output / "generation.json").write_text(json.dumps(
-        dict(PROVENANCE, prompt_ids=args.prompt_ids, alternate_prompt_ids=args.alternate_prompt_ids,
+        dict(PROVENANCE, profile=args.profile, generate=args.generate, cache=cache_settings(args),
+             prompt_ids=args.prompt_ids, alternate_prompt_ids=args.alternate_prompt_ids,
              prompts=args.prompts,
              layer_cut=args.layer_cut, prefill_width=args.prefill_width,
              resident_dense=args.resident_dense, resident_router=args.resident_router, device_route=args.device_route,
@@ -1412,6 +1413,8 @@ if __name__ == "__main__":
     parser.add_argument("--alternate-prompt-ids", type=int, nargs="+")
     parser.add_argument("--extra-prompt-ids", type=int, nargs="+", action="append", default=[],
                         help="Supply twice for four distinct inputs in solo or pipeline mode")
+    parser.add_argument("--mtp-reference", type=Path,
+                        help="Verify one MTP run per request against a separate greedy generation.json")
     parser.add_argument("--verify-mtp", type=Path, help="CUDA draft library for verification")
     parser.add_argument("--logit-digest", action="store_true",
                         help="Hash all post-softcap predictions for independent/pipeline comparison")
@@ -1486,8 +1489,10 @@ if __name__ == "__main__":
     context_limit = 4096 if args.cuda_attention else 1024
     if args.alternate_prompt_ids and not args.generate:
         parser.error("--alternate-prompt-ids requires generation")
+    if args.mtp_reference and (not args.verify_mtp or args.compare_dense or args.compare_draft):
+        parser.error("--mtp-reference requires --verify-mtp without an in-process comparison")
     if args.extra_prompt_ids and (not args.generate or not args.alternate_prompt_ids
-                                  or len(args.extra_prompt_ids) != 2 or args.verify_mtp
+                                  or len(args.extra_prompt_ids) != 2 or (args.verify_mtp and not args.mtp_reference)
                                   or (args.pipeline and args.pipeline_requests != 4)
                                   or (not args.pipeline and args.repeat < 4)):
         parser.error("Two extra prompts require four pipeline requests or four solo generations")

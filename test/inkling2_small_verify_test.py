@@ -98,6 +98,69 @@ class VerifyTest(unittest.TestCase):
             self.assertEqual([len(b["proposals"]) for b in report["runs"][3]["blocks"]], [1, 1, 0])
             self.assertEqual([len(b["proposals"]) for b in report["runs"][4]["blocks"]], [7, 7, 7])
 
+    def test_independent_rotation_never_primes_the_same_prompt(self):
+        from inkling2_small_text import PROVENANCE
+        from inkling2_small_verify import cache_settings
+        import hashlib
+
+        calls = []
+        cache = SimpleNamespace(uploaded=0)
+
+        @contextmanager
+        def stepper(args, library, loader, lane, *, taps, inspect, dense_rows):
+            self.assertIsNotNone(taps)
+            calls.append([])
+            def step(token, predict):
+                calls[-1].append(token)
+                cache.uploaded += 1
+                if predict:
+                    inspect(b"x")
+                    return 1
+            yield step
+
+        def predict(*_):
+            return None, None, [1] * 7
+
+        with TemporaryDirectory() as directory, patch(
+                "inkling2_small_cuda_draft.proposer", return_value=nullcontext(predict)):
+            path = Path(directory)
+            (path / "config.json").write_text("{}")
+            loader = SimpleNamespace(shards=None, lane=lambda *args: nullcontext())
+            settings = dict(profile="test", prompts=[[2], [3], [4], [5]], layer_cut=24,
+                            prefill_width=1, generate=3, resident_dense=True, resident_router=True,
+                            device_route=True, device_head=True, refill_group=False,
+                            expert_lookahead=False, reuse_slots=True, expert_pinned_mib=0)
+            args = SimpleNamespace(**settings, model=path, output=path, verify_mtp=None,
+                                   mtp_reference=path / "control.json", repeat=8, cuda_gpu=0,
+                                   second_gpu=1, expert_ram_mib=64, expert_vram_mib=32,
+                                   second_vram_mib=None, reserve_vram_mib=8, slot_window=1,
+                                   pin_after_mib=0, protected_percent=0, resident_group=True,
+                                   prefer_pinned_victim=False)
+            report = dict(PROVENANCE, **settings, cache=cache_settings(args),
+                          runs=[dict(tokens=[1, 1, 1], logits_sha256=hashlib.sha256(b"xxx").hexdigest())
+                                for _ in range(8)])
+            def run():
+                args.mtp_reference.write_text(json.dumps(report))
+                qualify(args, None, loader, None, stepper, [cache])
+            run()
+            self.assertEqual(calls, [[i, 1, 1] for i in [2, 3, 4, 5] * 2])
+            self.assertFalse(list(path.glob("prompt-*.f32")))
+            data = json.loads((path / "verification.json").read_text())
+            self.assertTrue(data["independent_greedy"])
+            for trial in data["runs"]:
+                self.assertEqual(trial["prefill_upload_bytes"], [1])
+                self.assertEqual(trial["decode_upload_bytes"], [2])
+            report["cache"]["expert_ram_mib"] += 1
+            with self.assertRaisesRegex(ValueError, "Mismatched"):
+                run()
+            report["cache"] = cache_settings(args)
+            report["runs"][0]["logits_sha256"] = ""
+            with self.assertRaisesRegex(ValueError, "digest"):
+                run()
+            report["runs"][0]["logits_sha256"] = "0" * 64
+            with self.assertRaisesRegex(RuntimeError, "Target drift"):
+                run()
+
     def test_temporal_blocks(self):
         for width in range(2, 5):
             for bad in range(width):

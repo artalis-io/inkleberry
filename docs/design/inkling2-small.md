@@ -3510,3 +3510,167 @@ were 0.927/1.001 and 0.927/1.000. These estimates give little evidence
 for a singleton decode benefit. Keep the existing singleton policy.
 No GPU phase switching was exercised. Local evidence `combo.GYBGSA`
 includes the reports, hashes, GPU timeline, paired analysis and replays.
+
+### MTP with an independent greedy rotation, 2026-12-14
+
+The previous prefix comparison measured a hot target working set. Its
+greedy pass ran immediately before verification on the same prompt.
+The new `--mtp-reference` option compares against a separate greedy
+process so the previous request in each process is a different prompt.
+It validates checkpoint identity, prompts, profile, cache settings,
+generation budget, repeat count and logit digests. It omits the prompt
+tap export from the timed path. The original in-process checks remain
+available for comparing draft or dense implementations.
+
+On core at `52620b4` plus this harness change, use the four rotation
+prompts in the same order as above. Keep the existing CUDA binaries,
+FP32 attention, 24/24 split, resident dense, router, grouped experts
+and device head. Leave global LRU and immediate pinning enabled.
+Reserve space for draft weights on GPU 0 by using the same reduced
+expert budget there in all three processes. The longest prompt is
+97 tokens. Limit every generation to 31 to stay within the 128-position
+MTP contract. Do not compare absolute rates with the 64-output runs.
+
+For the same `run` wrapper and prompt arrays used for the rotation,
+launch three fresh processes. Each retains the weights and cache
+across twelve requests.
+
+```bash
+common=(--prompt-ids "${code[@]}" --alternate-prompt-ids "${prose[@]}"
+        --extra-prompt-ids "${document[@]}" --extra-prompt-ids "${math[@]}"
+        --generate 31 --repeat 12 --prefill-width 4 --reuse-slots
+        --expert-vram-mib 75776 --second-vram-mib 81920
+        --expert-pinned-mib 61440 --expert-ram-mib 360448)
+run before "${common[@]}" --logit-digest
+run mtp "${common[@]}" --verify-mtp "$p/draft.so" --target-width 2 \
+    --draft-prefix --mtp-reference "$d/before/generation.json"
+run after "${common[@]}" --logit-digest
+```
+
+All 36 runs matched the independent per-prompt tokens and committed
+FP32 logit digests. All 1,116 output IDs also matched the corresponding
+prefixes from the older 64-token panel. No RAM evictions occurred. Peak
+host expert payload was 253.88 GiB for greedy and 257.42 GiB for MTP.
+Peak sampled GPU memory was 89,152 and 89,300 MiB. The first rotation's
+median prefill/decode rates were 3.99/7.02, 3.84/5.74 and 4.09/7.13
+tok/s respectively.
+
+Warm rates are median [min, max] tok/s over the remaining eight requests.
+Decode counts 30 outputs after the first token. Ratios compare MTP with
+the two greedy controls using the same stratified paired bootstrap as
+above. There are only two warm observations per prompt.
+
+| Phase | Before | MTP | After | vs before | vs after |
+|---|---:|---:|---:|---:|---:|
+| Prefill | 13.93 [12.68, 15.99] | 14.40 [13.18, 15.93] | 14.54 [13.18, 16.21] | 1.033 [1.007, 1.047] | 0.990 [0.976, 0.991] |
+| Decode | 14.71 [12.11, 17.15] | 12.08 [11.56, 13.34] | 15.07 [12.60, 17.20] | 0.821 [0.799, 0.842] | 0.802 [0.793, 0.805] |
+| Wall | 3.77 [3.34, 4.22] | 3.68 [3.32, 3.90] | 3.89 [3.50, 4.27] | 0.976 [0.966, 1.004] | 0.947 [0.936, 0.957] |
+
+Across the warm rotation 148 blocks produced 240 timed tokens. The
+draft proposed 142 tokens, of which 92 were accepted (64.8%). Six
+one-row tails required no proposal. Verification evaluated 290 target
+rows and discarded 50. The following table divides 60 timed tokens per
+prompt by the sum of its two decode times. The fourth column removes
+measured proposal time only, holding the rest of the execution fixed.
+
+| Prompt | Greedy after tok/s | MTP tok/s | MTP excluding proposal time | Accepted | Greedy → MTP decode uploads (GiB) |
+|---|---:|---:|---:|---:|---:|
+| Merge | 12.66 | 12.11 | 12.94 | 28/30 | 41.79 → 45.77 |
+| Harbor | 17.13 | 13.34 | 14.70 | 20/38 | 21.52 → 28.09 |
+| Ledger | 13.78 | 11.58 | 12.51 | 24/34 | 37.86 → 48.00 |
+| Inventory | 16.40 | 12.01 | 13.17 | 20/40 | 25.74 → 37.75 |
+
+Warm decode uploads increased from 126.90 to 159.62 GiB (+25.8%).
+Prefill uploads rose from 498.62 to 514.82 GiB across the same requests.
+The extra verification work also changes the cache inherited by the
+next prompt. Removing all 1.565 seconds of proposal time from 19.635
+seconds still leaves 18.070 seconds versus 16.638 and 16.255 for greedy.
+Keep greedy as the baseline. Prioritize reducing wasted target work
+and transfer cost before widening the speculative block. This test
+does not qualify speculative rollback past the first KV window or
+independent-request batched MTP.
+
+Local evidence `mtp-rotation.Jawjq6` contains launch commands, hashes,
+GPU samples, request reports, paired timing and per-prompt calculations.
+
+### Why Small prefill runs at decode speed, 2026-12-14
+
+The last greedy control processed 700 warm prompt tokens in 47.916 s
+including first-token selection. The eight requests averaged 5.99 s to
+first token. The four-row attention path in
+`test/inkling2_small_text.c` still calls the rest of the layer once per
+row. The grouped router in `test/inkling2_small_cuda_projections.cu`
+uploads one input, selects eight experts, copies the route to the host
+and synchronizes. On a hit it also copies the sum back. In this run
+`DeviceExperts.select` falls back to individual expert handling when
+any slot is missing. Cached experts on that path still reuse their bytes.
+
+| Warm prompt counters | GPU 0 | GPU 1 |
+|---|---:|---:|
+| Eight-way groups entirely resident | 7,394 | 9,486 |
+| Groups needing fallback | 9,406 | 7,314 |
+| Individual misses | 15,188 | 11,694 |
+| Expert uploads (GiB) | 253.42 | 245.20 |
+
+Across 33,600 token-layer visits, just 10.0% of individual picks missed
+but 49.8% of groups took the fallback. The two 24-layer stages execute
+in sequence for each chunk of this single request. The 498.62 GiB of
+uploads include 107.39 GiB from pinned memory. The other 391.24 GiB
+came through the pageable path. Dividing all uploads by wall time gives
+10.41 GiB/s of application traffic. The earlier reused-slot rates of
+22.80 and 50.00 GiB/s would imply about 19.3 seconds of copy calls
+at this mix. This is a scale estimate only. Allocations, synchronization,
+CPU work, GPU computation and overlap need a timeline for attribution.
+
+#### Other engines
+
+Source inspection only. The formats, hardware paths and prompt lengths
+differ, so no relative throughput follows from these examples.
+
+- [Maya Small](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/README.md#L87)
+  uses an IQ2_XXS mix. Its [layer sweep](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/src/ik2/ik2_main.cu#L12354-L12360)
+  separates attention tiles from a combined expert pass. Eligible
+  [prompts over 64 tokens](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/src/ik2/ik2_main.cu#L18624-L18642)
+  can use a 4,096–16,384 token workspace. The [GPU split](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/src/ik2/ik2_main.cu#L5474-L5480)
+  assigns host experts by estimated finish time and combines outputs in a fixed order.
+- [Basalt Mini](https://github.com/jesdga95/basalt/blob/7bef9ec3416f0efc8afefed55cce26d8d8ca0963/docs/models/inkling2.md#L193-L202)
+  stages selected spilled experts for up to 1,024 rows, overlaps whole-layer
+  copies for larger chunks and retains decode windows for short turns.
+- [Strata Mini](https://github.com/Niko1221/Strata/blob/68d642db54d4e41054f74ff09d9d173dbcaa446d/engine/src/inkling2/cuda/ink_runner.cuh#L6680-L6703)
+  gates its 2,048–4,096 token sweep on format, hardware, workspace and
+  prompt length. The compact host path requires pinned SF4 staging.
+
+#### How much might grouping save?
+
+Replay the six recorded traces in code, prose, document, SQL, dispatch,
+calendar order with two byte LRUs (74/80 GiB, layer cut 24,
+`resident_bytes`). Repeat three times without clearing, reporting the
+third cycle. Process prompt tiles layer first, retaining route order
+within each row and touching every pick for LRU. Count distinct
+(layer, expert) pairs per tile as possible grouped work. Keep final
+prompt token and continuations scalar. Include continuation accesses
+in cache history only. These 190 prompt tokens are separate from the
+700-token timing panel. The longest prompt here has 38 tokens.
+
+| Prompt tile | Potential expert groups | Simulated prompt uploads (GiB) |
+|---:|---:|---:|
+| 1 | 72,960 | 198.471 |
+| 4 | 51,672 | 198.710 |
+| 16 | 36,473 | 197.147 |
+| 32 | 30,094 | 196.939 |
+| 64 | 28,015 | 196.708 |
+
+Going from four to 64 rows cuts potential groups by 45.8% while
+saving just 1.0% of uploads. Relative to one group per individual
+pick the reduction is 61.6%. These counts describe reuse opportunities,
+not measured kernel launches or speedups. The script and output are
+in `mtp-rotation.Jawjq6/prompt_replay.{py,txt}`.
+
+First isolate a prompt-only expert pass. Keep attention causal in
+small tiles, collect routes across 32 or 64 rows per layer, stage
+each missing expert once and apply it to all selected rows. Preserve
+each row's original reduction order and keep the last-token path.
+Measure router synchronizations, staging stalls, grouped projections,
+TTFT and subsequent decode on the same rotation and longer prompts.
+Check teacher-forced routing, logits and greedy output before pursuing
+dual-GPU expert scheduling. Keep Mini and MTP verification independent.
