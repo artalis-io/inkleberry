@@ -6,7 +6,7 @@ The 48-layer loop and cached positions execute in native code.
 """
 
 import argparse
-from collections import OrderedDict
+from collections import OrderedDict, defaultdict
 from contextlib import ExitStack, contextmanager
 import ctypes as C
 import hashlib
@@ -170,9 +170,50 @@ class CudaProjections:
             second.weights, second.scales, factors[1], int(first.nvfp4), source, result))
 
 
+class PinnedVictims:
+    """Track only recency and source identity. The stage still owns every slot."""
+
+    def __init__(self):
+        self.clock = 0
+        self.last = {}
+        self.by_size = defaultdict(OrderedDict)
+        self.choices = 0
+
+    def touch(self, key, size, pinned):
+        self.clock += 1
+        self.last[key] = self.clock
+        queue = self.by_size[size]
+        queue.pop(key, None)
+        if key in pinned:
+            queue[key] = None
+
+    def forget(self, key, size):
+        del self.last[key]
+        self.by_size[size].pop(key, None)
+
+    def choose(self, oldest, size, pinned):
+        if oldest in pinned:
+            return oldest
+        queue = self.by_size.get(size)
+        while queue:
+            candidate = next(iter(queue))
+            # Host memory can turn over independently of the GPU.
+            if candidate not in pinned:
+                queue.popitem(last=False)
+                continue
+            now = self.clock + 1
+            age = now - self.last[candidate]
+            # Protect this group's earlier accesses and avoid displacing hot sources.
+            if age >= TOP_K and 2 * age >= now - self.last[oldest]:
+                self.choices += 1
+                return candidate
+            break
+        return oldest
+
+
 class DeviceExperts:
     def __init__(self, projections, budget, reserve, cleanup, device_route=False,
-                 refill_group=False, reuse_slots=False, slot_window=1):
+                 refill_group=False, reuse_slots=False, slot_window=1, prefer_pinned=False):
         self.projections = projections
         self.budget = budget
         self.reserve = reserve
@@ -180,6 +221,7 @@ class DeviceExperts:
         self.resident = self.peak = self.hits = self.misses = self.evictions = self.uploaded = 0
         self.reuse_slots = reuse_slots
         self.slot_window = slot_window
+        self.victims = PinnedVictims() if prefer_pinned else None
         self.reused = self.pinned_uploads = self.lookahead_bytes = 0
         self.lookahead = None
         if reuse_slots:
@@ -209,8 +251,10 @@ class DeviceExperts:
     def needs_eviction(self, size, free):
         return self.resident + size > self.budget or free < self.reserve + (2 << 20) + size
 
-    def evict(self, reuse_bytes=0):
+    def evict(self, reuse_bytes=0, pinned=None):
         key = next(iter(self.entries))
+        if self.victims and reuse_bytes:
+            key = self.victims.choose(key, reuse_bytes, pinned)
         if reuse_bytes and self.slot_window > 1 and self.entries[key][1] != reuse_bytes:
             # A refill can already own up to TOP_K - 1 freshly touched slots.
             # Keep those out of the scan. On a miss, ordinary LRU still applies.
@@ -226,6 +270,8 @@ class DeviceExperts:
         if size != reuse_bytes:
             self.projections.check(self.projections.lib.ifn_small_cuda_cache_free(self.projections.gpu, pointer))
         del self.entries[key]
+        if self.victims:
+            self.victims.forget(key, size)
         self.resident -= size
         self.evictions += 1
         return pointer if size == reuse_bytes else None
@@ -234,13 +280,18 @@ class DeviceExperts:
         while self.entries:
             self.evict()
 
+    def touch(self, ram, key):
+        self.entries.move_to_end(key)
+        if self.victims:
+            self.victims.touch(key, self.entries[key][1], ram.pinned)
+        if ram is not None and key in ram.entries:
+            ram.entries.move_to_end(key)
+
     def access(self, loader, layer, expert):
         key = (layer, expert)
         if key in self.entries:
             self.hits += 1
-            self.entries.move_to_end(key)
-            if loader.expert_ram is not None and key in loader.expert_ram.entries:
-                loader.expert_ram.entries.move_to_end(key)
+            self.touch(loader.expert_ram, key)
         else:
             self.misses += 1
             pending = self.lookahead and self.lookahead.pending
@@ -261,7 +312,7 @@ class DeviceExperts:
             while not pending and self.entries and self.needs_eviction(size, info.value):
                 # Only reuse a retired slot within the byte budget and free-space reserve.
                 reuse = self.reuse_slots and self.resident <= self.budget and info.value >= minimum
-                recycled = self.evict(size if reuse else 0)
+                recycled = self.evict(size if reuse else 0, loader.expert_ram.pinned if self.victims else None)
                 if recycled is not None:
                     break
                 self.projections.check(self.projections.lib.ifn_small_cuda_cache_info(
@@ -291,6 +342,8 @@ class DeviceExperts:
             offsets = (0, sizes[0], sizes[0] + sizes[1], sizes[0] + sizes[1] + sizes[2])
             self.entries[key] = (pointer.value, size, offsets, self.projections.factors(views),
                                  views[0].nvfp4)
+            if self.victims:
+                self.victims.touch(key, size, loader.expert_ram.pinned)
             self.resident += size
             self.peak = max(self.peak, self.resident)
             if self.device_route:
@@ -394,13 +447,12 @@ class DeviceExperts:
         self.group_hits += 1
         self.hits += len(keys)
         for key in keys:
-            self.entries.move_to_end(key)
-            if loader.expert_ram is not None and key in loader.expert_ram.entries:
-                loader.expert_ram.entries.move_to_end(key)
+            self.touch(loader.expert_ram, key)
 
     def report(self):
         return dict(gpu=self.projections.gpu, budget_bytes=self.budget, peak_bytes=self.peak,
-                    slot_window=self.slot_window,
+                    slot_window=self.slot_window, prefer_pinned=self.victims is not None,
+                    pinned_victims=self.victims.choices if self.victims else 0,
                     hits=self.hits, misses=self.misses, evictions=self.evictions,
                     expert_upload_bytes=self.uploaded, pinned_upload_bytes=self.pinned_uploads,
                     lookahead_bytes=self.lookahead_bytes, group_hits=self.group_hits,
@@ -1091,7 +1143,8 @@ def run(args):
                                          else args.second_vram_mib)]
         reserve = args.reserve_vram_mib << 20
         caches = [DeviceExperts(p, budget << 20, reserve, cleanup, args.device_route,
-                                args.refill_group, args.reuse_slots or args.compare_reuse, args.slot_window)
+                                args.refill_group, args.reuse_slots or args.compare_reuse, args.slot_window,
+                                args.prefer_pinned_victim)
                   for p, budget in zip(projections, budgets) if args.expert_vram_mib is not None]
         if args.pipeline:
             from inkling2_small_pipeline import benchmark
@@ -1272,6 +1325,8 @@ if __name__ == "__main__":
                         help="Overwrite exact-size LRU victims after device retirement")
     parser.add_argument("--slot-window", type=int, default=1,
                         help="Search up to this many oldest slots for an exact size match (1-64)")
+    parser.add_argument("--prefer-pinned-victim", action="store_true",
+                        help="Prefer older exact-size slots backed by pinned expert RAM")
     parser.add_argument("--expert-lookahead", action="store_true",
                         help="Overlap the next pinned route miss with resident projections")
     parser.add_argument("--refill-group", action="store_true")
@@ -1330,6 +1385,9 @@ if __name__ == "__main__":
         parser.error("Pinned expert sources require a VRAM cache and must fit the RAM budget")
     if args.reuse_slots and args.expert_vram_mib is None:
         parser.error("--reuse-slots requires an expert VRAM budget")
+    if args.prefer_pinned_victim and not (args.reuse_slots and args.expert_pinned_mib
+                                          and args.logit_digest and not args.expert_lookahead):
+        parser.error("Pinned victim selection requires reuse, pinned RAM and logit digests without lookahead")
     if not 1 <= args.slot_window <= 64:
         parser.error("--slot-window must be in [1, 64]")
     if args.slot_window > 1 and (not args.reuse_slots or args.expert_lookahead):

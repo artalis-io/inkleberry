@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock
 
 from inkling2_small_lookahead import Lookahead
-from inkling2_small_text import DeviceExperts, Route, TOP_K
+from inkling2_small_text import DeviceExperts, PinnedVictims, Route, TOP_K
 
 
 class RefillTest(unittest.TestCase):
@@ -117,6 +117,62 @@ class RefillTest(unittest.TestCase):
         self.cache.access(self.loader, 0, 9)
         self.assertEqual(self.resident, set(range(1, 10)))
         self.assertEqual((self.cache.reused, self.cache.resident, self.serial), (0, 37, 10))
+
+    def pinned_slots(self, count, ids):
+        self.cache.reuse_slots = True
+        self.cache.budget = count * 4
+        self.cache.victims = PinnedVictims()
+        self.loader.expert_ram = SimpleNamespace(entries=OrderedDict(), pinned={(0, i) for i in ids})
+        for i in range(count):
+            self.cache.access(self.loader, 0, i)
+
+    def test_pinned_victim_reuses_exact_size_and_cleans_up(self):
+        self.pinned_slots(16, [2, 3])
+        self.loader.expert_ram.pinned.remove((0, 2))
+        self.cache.access(self.loader, 0, 16)
+        self.assertEqual(self.cache.entries[0, 16][0], 400)
+        self.assertEqual(self.resident, set(range(17)) - {3})
+        self.assertEqual(self.cache.report()["pinned_victims"], 1)
+        self.cache.close()
+        self.assertFalse(self.cache.victims.last)
+        self.assertFalse(any(self.cache.victims.by_size.values()))
+
+    def test_pinned_victim_respects_group_recency(self):
+        self.pinned_slots(16, [2, 3])
+        self.cache.record_group(self.loader, [(0, 2)] + [(0, i) for i in range(9, 16)])
+        self.cache.access(self.loader, 0, 16)
+        self.assertEqual(self.resident, set(range(17)) - {3})
+        self.cache.access(self.loader, 0, 17)
+        self.assertNotIn(0, self.resident)
+        self.assertIn(2, self.resident)
+
+    def test_pinned_victim_preserves_partial_refill(self):
+        self.pinned_slots(8, [0])
+        self.cache.access(self.loader, 0, 8)
+        self.assertEqual(self.select(), 1)
+        self.assertEqual(self.resident, set(range(8)))
+
+    def test_pinned_victim_checks_relative_age_and_failure_cleanup(self):
+        self.pinned_slots(24, [13])
+        self.cache.access(self.loader, 0, 24)
+        self.assertNotIn(0, self.resident)
+        self.assertIn(13, self.resident)
+        self.gpu.lib.ifn_small_cuda_cache_overwrite.side_effect = RuntimeError("copy failed")
+        with self.assertRaisesRegex(RuntimeError, "copy failed"):
+            self.cache.access(self.loader, 0, 25)
+        self.assertNotIn(13, self.resident)
+        self.assertNotIn((0, 13), self.cache.victims.last)
+        self.assertNotIn((0, 25), self.cache.entries)
+        self.assertEqual(self.cache.resident, 23 * 4)
+        self.gpu.lib.ifn_small_cuda_cache_free.assert_called_once_with(0, 1400)
+
+    def test_pinned_victim_never_borrows_another_size(self):
+        policy = PinnedVictims()
+        pinned = {1}
+        for i in range(12):
+            policy.touch(i, 8 if i == 1 else 4, pinned)
+        self.assertEqual(policy.choose(0, 4, pinned), 0)
+        self.assertEqual(policy.choose(0, 8, pinned), 1)
 
     def test_reuse_error_leaves_no_descriptor(self):
         cache = self.cache

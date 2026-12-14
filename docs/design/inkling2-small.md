@@ -3000,3 +3000,68 @@ The optimistic 3.88 comes from the earlier two-card transfer microbenchmark.
 It excludes host scheduling and expert computation. Measure actual upload
 costs by source and size under inference before changing the eviction policy.
 The replay scripts and sensitivity results are in the same local bundle.
+
+### Transfer costs during Small generation, 2026-12-14
+
+On core-1, repeat the slot search workload at `0516657` with window one
+for the singleton and 32 for four requests. Keep the existing CUDA
+libraries and use a disposable copy of the qualification driver. Time
+each cache overwrite and fresh upload around its synchronous host call
+with `perf_counter_ns`. Tag the source from the host pin registry after
+loading. Record hits too, in per-stage execution order. Exclude the
+first generation per process and reconcile bytes, pinned bytes, misses,
+reused slots and hits with the ordinary counters. All seven singleton
+generations and 28 concurrent lanes retained the solo tokens and FP32
+logit digests. The profiler is excluded from throughput comparisons.
+
+The six warm runs recorded 67,768 uploads across 502,272 expert
+selections. Divide bytes by summed call durations within each source
+and run, then take medians. These rates include host waits and scheduling.
+They describe time spent in calls, so overlapping stages do not add up
+to aggregate bus bandwidth. Restrict the first two rate columns to
+existing allocations. The last column also includes fresh allocations.
+
+| Requests | Phase | Pageable GiB/s | Pinned GiB/s | Reused ratio [range] | All calls ratio |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | Prefill | 22.80 | 50.00 | 2.19 [2.18–2.20] | 2.16 |
+| 1 | Decode | 22.83 | 49.32 | 2.16 [2.15–2.16] | 2.10 |
+| 4 | Prefill | 17.94 | 49.31 | 2.75 [2.74–2.77] | 2.62 |
+| 4 | Decode | 18.34 | 48.40 | 2.64 [2.62–2.65] | 2.62 |
+
+For four-request decode on GPU 1, median overwrite times for 17.09 MiB
+NVFP4 experts were 899 µs pageable and 347 µs pinned. For 31.32 MiB
+MXFP8 experts they were 1,317 and 605 µs. Fresh allocations with copies
+took 1,111 and 467 µs for NVFP4, 1,496 and 817 µs for MXFP8. Pageable
+calls accounted for 93% of decode upload time in both configurations.
+
+#### Candidate for a controlled eviction comparison
+
+Substitute the measured overwrite ratios in the earlier six-rotation
+simulation. At the half-age threshold, the median estimated combined
+transfer cost fell 1.8% sequentially and 5.4% interleaved. Repeat each
+rotation's first trace alone or first four interleaved for seven passes.
+After the cold pass the median estimated changes were −0.3% and −4.9%.
+Repeated singleton prefill alone cost 4.3% more at the median. These
+are sensitivity estimates for the simplified policy with nominal VRAM
+caps. The model omits cache management, allocation and compute costs.
+
+The opt-in `--prefer-pinned-victim` qualification switch requires
+`--reuse-slots`, pinned RAM, logit digests and no lookahead. It favors
+a slot backed by a cheaper host source when the oldest slot has a
+pageable source. Check the oldest pinned slot of the exact requested
+size. Require at least half the age of the oldest slot and at least
+eight accesses since use to protect partial refills. Recheck host
+residency because RAM eviction can invalidate this preference. Otherwise
+keep the existing slot search. No additional expert payload is retained.
+The `pinned_victims` counter tracks selections by the preference rule.
+
+Replay the captured accesses through the candidate with host stand-ins
+and nominal VRAM caps. Median singleton uploads changed from 47.92 to
+56.39 GiB for prefill and from 22.03 to 17.53 GiB for decode. For four
+requests the corresponding changes were 82.74 to 90.09 GiB and 47.47
+to 49.65 GiB. Free-space pressure on the real devices can reduce usable
+capacity. Check actual GPU performance against both neighboring controls
+before recommending this option. Leave the default unchanged.
+
+Local evidence `transfer-detail.xGjQ2W` includes the instrumenter, run
+script, hashes, raw traces, timing summaries and offline replays.
