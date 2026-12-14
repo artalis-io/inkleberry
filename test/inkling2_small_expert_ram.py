@@ -6,7 +6,7 @@ import ctypes as C
 import tempfile
 import unittest
 
-from inkling2_small_text import ExpertRAM, Loader
+from inkling2_small_text import EXPERTS, ExpertRAM, Loader, expert_capacity
 
 
 class ExpertRAMTest(unittest.TestCase):
@@ -20,6 +20,16 @@ class ExpertRAMTest(unittest.TestCase):
 
     def get(self, key, start, size):
         return self.cache.get(key, size, lambda: self.cache.read(self.data, start, size))
+
+    def test_capacity_includes_host_only_scalars_at_format_transition(self):
+        class Shards:
+            def extent(self, key, dtype, shape, index):
+                if index != 0 or shape[0] != EXPERTS:
+                    raise AssertionError("Expected one representative expert")
+                return None, 0, 4 if key.endswith("_amax") else 1
+
+        # Two banks of weight + scale per expert. Only layer 39 has two amax values.
+        self.assertEqual(expert_capacity(Shards(), 39, 41), (4 + 8 + 4) * EXPERTS)
 
     def test_bounded_direct_sources(self):
         cache = ExpertRAM(24, 8, self)

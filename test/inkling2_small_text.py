@@ -602,6 +602,13 @@ def expert_extents(shards, layer, expert):
     return banks
 
 
+def expert_capacity(shards, first, end):
+    """All host payloads in the stage, including the per-expert amax scalars."""
+    return EXPERTS * sum(length for layer in range(first, end)
+                         for _, parts in expert_extents(shards, layer, 0)
+                         for _, _, length in parts)
+
+
 class ExpertRAM:
     """One loader-owned LRU. Views are borrowed until the next expert request."""
 

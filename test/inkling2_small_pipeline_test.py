@@ -8,7 +8,8 @@ from threading import Event, Lock
 from types import SimpleNamespace
 import unittest
 
-from inkling2_small_pipeline import Lane, check_traffic, expert_counters, phase, qualify, run_pair
+from inkling2_small_pipeline import (Lane, check_banks, check_traffic, expert_counters, phase,
+                                    qualify, run_pair, split_budget)
 
 
 class PipelineTest(unittest.TestCase):
@@ -18,6 +19,39 @@ class PipelineTest(unittest.TestCase):
         self.lanes = [Lane(self.locks, self.banks) for _ in range(2)]
         for lane in self.lanes:
             lane.loader = SimpleNamespace()
+
+    def test_stage_budget_redistributes_only_unusable_bytes(self):
+        self.assertEqual(split_budget(224, (154, 197)), (112, 112))
+        self.assertEqual(split_budget(320, (154, 197)), (154, 166))
+        self.assertEqual(split_budget(320, (197, 154)), (166, 154))
+        self.assertEqual(split_budget(352, (154, 197)), (154, 197))
+        with self.assertRaises(ValueError):
+            split_budget(-1, (1, 2))
+
+    def test_stage_peaks_and_combined_budget(self):
+        mib = 1 << 20
+        bank = dict(budget_bytes=2 * mib, pinned_budget_bytes=mib, peak_bytes=2 * mib)
+        run = dict(expert_ram=[bank, bank.copy()], peak_pinned_bytes=[mib, mib])
+        check_banks(run, 4, 2)
+        for ram, pinned in ((3, 2), (4, 1)):
+            with self.assertRaisesRegex(ValueError, "host budget"):
+                check_banks(run, ram, pinned)
+        for peak in (mib - 1, 2 * mib + 1):
+            bank["peak_bytes"] = peak
+            with self.assertRaisesRegex(ValueError, "stage budget"):
+                check_banks(run, 4, 2)
+
+    def test_pinned_shares_fit_their_private_ram_banks(self):
+        for left in range(8):
+            for right in range(8):
+                for total in range(17):
+                    banks = split_budget(total, (left, right))
+                    self.assertEqual(sum(banks), min(total, left + right))
+                    for pinned in range(total + 1):
+                        pins = split_budget(pinned, banks)
+                        self.assertEqual(sum(pins), min(pinned, sum(banks)))
+                        for pin, bank, cap in zip(pins, banks, (left, right)):
+                            self.assertTrue(0 <= pin <= bank <= cap)
 
     def test_overlap_with_private_frames_and_different_eos(self):
         first_in_second = Event()

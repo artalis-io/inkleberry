@@ -3132,3 +3132,108 @@ Keep the preference opt-in. Test longer, distinct prompts and outputs
 under the intended memory budget before recommending it for general use.
 Local evidence `pinned-victim.sTwqUm` contains the hashes, launch script,
 GPU samples, raw reports, timing analysis and host replay checks.
+
+### Rotating prompts under RAM pressure, 2026-12-14
+
+Does preferring a GPU eviction victim whose host copy is pinned still
+help when the working set changes on every request? On core's two RTX
+PRO 6000 Blackwell Max-Q cards, repeat the previous comparison using the
+driver at `16ab6d3` and checkpoint `885d78bfca61`. Tokenize the new panel
+with the same pinned tokenizer and tokenizers 0.22.1.
+
+```sh
+python3 tools/tokenize_small_routes.py "$model/tokenizer.json" \
+  test/fixtures/inkling2-small-route-rotation.json rotation
+```
+
+Pass only the prompt arrays for merge, harbor, ledger and inventory in
+that order to `--prompt-ids`, `--alternate-prompt-ids` and two instances
+of `--extra-prompt-ids`. The inputs contain 79, 86, 97 and 88 tokens.
+Use greedy generation throughout. The fixture continuations are partial
+examples for trace collection and play no role in generation or scoring.
+
+Keep the resident dense, router, group and head configuration, device
+routing and FP32 attention. Split the 48 layers equally across GPUs.
+Use `--expert-vram-mib 81920 --reserve-vram-mib 8192` per GPU and
+`--expert-ram-mib 229376 --expert-pinned-mib 61440` across the host.
+Pinned memory counts towards the RAM budget. Use `--reuse-slots
+--prefill-width 4 --generate 64 --logit-digest`. Run singleton then
+four-request overlap in separate processes for each of control,
+candidate and control. Only the candidate sets `--prefer-pinned-victim`.
+
+- Singleton uses `--repeat 12` and the default one-slot search. Discard
+  the first rotation. Report eight warm requests, two per prompt.
+- Four requests use `--repeat 7 --slot-window 32 --pipeline overlap
+  --pipeline-requests 4`. Discard the first cohort. Report six warm
+  cohorts with distinct prompts and independent sequence state.
+
+Prefill divides input count by time through first prediction for the
+request or cohort. Decode excludes the first prediction per request.
+Wall rate counts all generated tokens over both phases. Cohort rates
+use elapsed time across the four requests. For each phase, bootstrap
+the ratio of medians against each control using 10,000 paired resamples
+(seed 137), stratifying singleton pairs by prompt. The intervals describe
+this panel and cannot account for variation between process launches.
+
+Warm token rates are median [min, max]. Ratios are candidate/control
+with paired 95% bootstrap intervals.
+
+| Requests | Phase | Before | Prefer pinned | After | vs before | vs after |
+|---:|---|---:|---:|---:|---:|---:|
+| 1 | Prefill | 5.95 [4.86, 8.09] | 6.11 [4.92, 8.83] | 8.79 [5.45, 11.13] | 1.027 [1.013, 1.029] | 0.695 [0.686, 0.753] |
+| 1 | Decode | 8.46 [6.12, 11.23] | 8.42 [6.14, 11.86] | 11.34 [6.84, 14.24] | 0.995 [0.995, 1.008] | 0.743 [0.737, 0.751] |
+| 1 | Wall | 2.82 [2.41, 3.86] | 2.85 [2.43, 4.18] | 3.97 [2.70, 5.19] | 1.012 [1.005, 1.023] | 0.719 [0.705, 0.763] |
+| 4 | Prefill | 10.31 [7.51, 10.60] | 11.79 [7.37, 14.40] | 11.97 [10.41, 13.63] | 1.144 [1.004, 1.356] | 0.985 [0.650, 1.195] |
+| 4 | Decode | 10.86 [9.86, 10.97] | 12.83 [10.17, 14.30] | 12.48 [12.18, 13.36] | 1.181 [1.009, 1.277] | 1.028 [0.808, 1.123] |
+| 4 | Wall | 4.47 [3.55, 4.56] | 5.28 [3.54, 5.93] | 5.17 [4.81, 5.75] | 1.182 [1.014, 1.290] | 1.022 [0.714, 1.135] |
+
+All 36 solo generations and 84 cohort lanes reached 64 tokens each.
+Using the first four solo runs as references, the remaining 116 matched
+their tokens and full logit digests exactly. All phase access counts
+reconciled. This checks execution consistency on 7,680 generated tokens.
+Task quality was not graded. Peak sampled GPU usage was 89,298 MiB on
+each card at one-second resolution.
+
+Four-request median logical checkpoint reads were 136.03 GiB per warm
+cohort in all three runs. Median uploads rose from 440.32 to 457.36 GiB.
+The candidate's 2.8% decode advantage over the faster control is within
+the observed variation. Its per-lane p95 token intervals were 509–541 ms
+against 467–489 ms in the final control. Keep the preference opt-in.
+
+The singleton LRU made 17,620 host evictions and requested 557.76 GiB
+of expert payloads in **each** process, including warm-up. Time inside
+checkpoint reads was 127.25, 121.34 and 74.07 seconds. Linux process
+storage read counters over the same runs were 586.32, 536.95 and
+201.69 GiB. Those counters include other reads and readahead. Logical
+expert reads may hit the filesystem cache. Comparing the identical
+controls shows why the time difference cannot be attributed to victim
+selection. Mean warm decode uploads actually increased from 27.52 to
+31.04 GiB per request, including 4.68 and 11.32 GiB from pinned memory
+respectively. The earlier repeated-prompt 29.7% gain did not generalize.
+
+#### Sizing the two host caches
+
+The two stages own different amounts of expert data. With a 24/24 split
+the first needs 153.774 GiB and the second 196.488 GiB including scales
+and amax values. Dividing 352 GiB equally wastes 22.226 GiB on the first
+stage and leaves the second 20.488 GiB short.
+
+The test driver now computes each bank's capacity from checkpoint tensor
+extents. It keeps equal shares wherever usable, transfers unused budget
+to the other bank and caps the combined allocation at the payload size.
+It applies the same rule to pinned allowances inside those shares. The
+pipeline records per-bank budgets, peak payloads, cumulative evictions
+and logical read counts in bytes. Qualification checks both stage peaks
+and the overall host limits.
+
+A separate host test used real checkpoint headers and placeholder
+payloads in the actual LRU. Two ascending sweeps visited all 18,432
+experts. At 352 GiB the second sweep at the midpoint split missed 9,216
+times with equal shares and zero times with capacity-aware shares. All
+seven layer cuts from 6 to 42 in steps of six had zero second-pass
+misses with the new split at 352 GiB. The 224 GiB midpoint configuration
+retains 112 GiB per bank. The GPU measurements above used the previous
+driver. Full residency still needs a physical RAM and GPU run.
+
+Local evidence `rotation.LrHYel` includes the run script, hashes, raw
+reports, GPU samples, bootstrap analysis and cache sizing replay.

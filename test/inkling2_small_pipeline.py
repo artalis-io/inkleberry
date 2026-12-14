@@ -168,8 +168,18 @@ def run_pair(pool, lanes, prompts, limit, eos, mixed, paired=False, counters=Non
     return run
 
 
+def split_budget(total, capacities):
+    """Keep equal shares unless a stage cannot use its half."""
+    left, right = capacities
+    if min(total, left, right) < 0:
+        raise ValueError("Negative Small stage budget")
+    usable = min(total, left + right)
+    first = max(usable - right, min(left, usable // 2))
+    return first, usable - first
+
+
 def benchmark(args, library, profile, shards, cuda, attention, caches, bind, token_step):
-    from inkling2_small_text import CudaAttention, ExpertRAM
+    from inkling2_small_text import CudaAttention, ExpertRAM, expert_capacity
 
     prompts = list(args.prompts)
     if args.pipeline_requests == 4 and len(prompts) == 2:
@@ -185,8 +195,10 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
     runs = {name: [] for name in widths}
     with ExitStack() as stack:
         # Distinct LRUs avoid sharing borrowed RAM expert views between stages.
-        banks = [ExpertRAM(args.expert_ram_mib << 19, args.expert_pinned_mib << 19, gpu)
-                 for gpu in cuda]
+        capacities = [expert_capacity(shards, a.first, a.end) for a in attention]
+        budgets = split_budget(args.expert_ram_mib << 20, capacities)
+        pins = split_budget(args.expert_pinned_mib << 20, budgets)
+        banks = [ExpertRAM(ram, pin, gpu) for ram, pin, gpu in zip(budgets, pins, cuda, strict=True)]
         for bank in banks:
             stack.callback(bank.files.close)
         if args.expert_lookahead:
@@ -237,6 +249,9 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                     run["logits_sha256"] = [digest.hexdigest() for digest in digests]
                 run["tiers"] = [cache.report() for cache in caches]
                 run["peak_pinned_bytes"] = [bank.peak_locked for bank in banks]
+                run["expert_ram"] = [dict(budget_bytes=bank.budget, pinned_budget_bytes=bank.pinned_budget,
+                                          peak_bytes=bank.peak_resident, evictions=bank.evictions,
+                                          pread_bytes=bank.read_bytes) for bank in banks]
                 runs[name].append(run)
                 wall = run["wall"]
                 print(f"{name} cohort {iteration + 1}: {wall['tokens']} outputs in {wall['seconds']:.3f}s",
@@ -244,7 +259,8 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
     for name, width in widths.items():
         report = dict(mode=args.pipeline, prompts=prompts, layer_cut=args.layer_cut, profile=args.profile,
                       paired_decode=args.compare_decode and name == "pipeline",
-                      expert_pinned_mib=args.expert_pinned_mib, expert_lookahead=args.expert_lookahead,
+                      expert_ram_mib=args.expert_ram_mib, expert_pinned_mib=args.expert_pinned_mib,
+                      expert_lookahead=args.expert_lookahead,
                       reuse_slots=args.reuse_slots or (args.compare_reuse and name == "pipeline"),
                       prefill_width=width, device_route=args.device_route, refill_group=args.refill_group,
                       runs=runs[name])
@@ -279,6 +295,20 @@ def check_traffic(run, reuse):
         raise ValueError("Inconsistent phase traffic")
 
 
+def check_banks(run, ram_mib, pinned_mib):
+    banks = run.get("expert_ram", [])
+    peaks = run.get("peak_pinned_bytes", [])
+    if len(banks) != 2 or len(peaks) != 2:
+        raise ValueError("Missing Small stage budget")
+    for bank, pinned in zip(banks, peaks, strict=True):
+        if not (0 <= pinned <= bank["pinned_budget_bytes"] <= bank["budget_bytes"]
+                and pinned <= bank["peak_bytes"] <= bank["budget_bytes"]):
+            raise ValueError("Exceeded Small stage budget")
+    if (sum(b["budget_bytes"] for b in banks) > ram_mib << 20
+            or sum(b["pinned_budget_bytes"] for b in banks) > pinned_mib << 20):
+        raise ValueError("Exceeded Small host budget")
+
+
 def qualify(solo, pair):
     """Compare each cohort lane to its independent greedy request."""
     prompts = solo.get("prompts", [solo["prompt_ids"], solo["alternate_prompt_ids"]])
@@ -309,6 +339,8 @@ def qualify(solo, pair):
         totals["wall"] = sum(map(len, expected))
     rates = {name: [] for name in totals}
     for i, run in enumerate(pair["runs"]):
+        if "expert_ram_mib" in pair:
+            check_banks(run, pair["expert_ram_mib"], pair["expert_pinned_mib"])
         if "reuse_slots" in pair:
             check_traffic(run, pair["reuse_slots"])
         if run["tokens"] != expected:
