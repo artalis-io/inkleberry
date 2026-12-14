@@ -1,0 +1,104 @@
+# Small latency and roofline
+
+Core-1, 2026-12-15. [Reproduction and hashes](inkling2-small-results.md).
+Nsight Systems 2026.5.2, CUDA and NVTX only. One cold and one repeat
+per trace. All four traces matched both untraced controls on input IDs,
+tokens and full logit digests. The SSH channel closed during the 8K
+replay. The locked profiler continued, wrote the report and exited.
+The SQLite export was run separately on that report. No duplicate job.
+
+## What occupied the wall clock
+
+Second iteration only, seconds. Each interval contributes to exactly one
+of the four activity columns. Both GPUs active is a separate intersection
+of their activity unions. Neither includes untraced work and gaps. It
+does not measure pure CPU time. Memory operations here are explicit
+CUDA memcpy events. Host bookkeeping, page faults and API waiting can
+overlap device activity.
+
+| Range | Elapsed | Kernel only | Copy only | Kernel + copy | Neither | GPU0 / GPU1 active | Both GPUs active |
+|---|---:|---:|---:|---:|---:|---|---:|
+| 128 prompt | 3.147 | 0.464 | 1.665 | 0.180 | 0.838 | 0.613 / 1.696 | 0 |
+| 127 decode | 5.952 | 2.702 | 1.477 | 0.001 | 1.772 | 1.607 / 2.573 | 0 |
+| 2 × 128 prompt | 8.584 | 0.747 | 5.568 | 0.511 | 1.758 | 2.735 / 5.259 | 1.167 |
+| 2 × 127 decode | 10.905 | 3.203 | 4.164 | 1.409 | 2.129 | 4.681 / 7.211 | 3.116 |
+| 2,048 prompt | 25.318 | 11.709 | 7.569 | 0.233 | 5.806 | 8.379 / 11.133 | 0 |
+| 8,192 prompt | 97.343 | 56.262 | 23.105 | 1.623 | 16.354 | 34.553 / 46.436 | 0 |
+
+Checkpoint index and identity check took 2–17 ms, device setup
+465–487 ms. Neither measures loading the full model. Lazy loading spans
+the first request. Use unprofiled results for throughput. Under the
+8K profiler, Linux attributed ~15.7 GiB of swap to the worker in one
+sample. System zram usage was ~16 GiB. During the repeat there were zero
+expert backing reads but 7,478,886,400 bytes of process storage reads.
+Do not treat this sample as a no-fault bandwidth measurement. Host
+compilation also overlapped part of that profiling session.
+
+## Device work and launch pressure
+
+Cumulative kernel seconds, rounded. Linear combines the non-tiled dense,
+router and output head calls. Long prefill has just one head invocation.
+Stream waits count explicit cudaStreamSynchronize calls. Additional
+synchronous copies and allocation calls can wait internally.
+
+| Range | Expert projections | Attention | Dense tiles | Linear | Conv + KV | Activation + combine + select | Launches | Stream waits |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 128 prompt | .522 | .021 | .075 | .016 | .007 | .002 | 3,951 | 5,903 |
+| 127 decode | .891 | .634 | 0 | 1.068 | .070 | .042 | 122,821 | 24,355 |
+| 2 × 128 prompt | 1.040 | .042 | .150 | .035 | .014 | .004 | 7,745 | 19,321 |
+| 2 × 127 decode | 1.800 | 1.267 | 0 | 2.135 | .137 | .085 | 253,458 | 61,326 |
+| 2,048 prompt | 6.997 | 3.272 | 1.197 | .342 | .108 | .026 | 51,471 | 28,229 |
+| 8,192 prompt | 28.063 | 23.109 | 4.811 | 1.365 | .432 | .105 | 206,148 | 41,087 |
+
+8K uses ~25 launches per prompt token. Solo decode uses ~967 per
+useful interval. Launch API totals are 0.520 s and 0.297 s respectively.
+At 8K, cudaFree took 10.83 cumulative seconds, cudaMalloc 0.736 and
+explicit stream waits 0.106. At solo decode the corresponding numbers
+are 0.070, 0.075 and 0.030. These are inclusive host durations. They
+cannot be added to GPU time or assumed removable.
+
+8K exact expert grids have X=2,304 blocks of two warps per output
+pair and Y indexed by tile. Group by demangled name and gridY.
+Both projections together count 1,261,178 four-row, 62,878 two-row
+and 72,412 single-row NVFP4 tiles. MXFP8 counts are 251,334, 13,728
+and 15,784. Divide by two for complete up/down pairs. Gate/up is
+4,608 × 4,608 and down is 4,608 × 2,304. Logical packed traffic
+divided by projection time yields 610 GB/s, independent of L2 reuse.
+Useful expert math is ~7.14 TFLOP/s. The eight-row router accounted for
+49,152 launches and 1.363 s, the head for 1 launch and 1.12 ms. Query
+the trace with `StringIds.id = CUPTI_ACTIVITY_KIND_KERNEL.demangledName`
+and group by value and gridX. Historical exact eight-row widening
+[regressed both formats](../design/inkling2-small.md#resident-screen).
+Changing a row-count constant alone is not justified.
+
+## CUDA copy bytes
+
+| Range | H2D | D2H | Peer | D2D |
+|---|---:|---:|---:|---:|
+| 128 prompt | 61,295,174,784 | 239,506,920 | 11,796,480 | 0 |
+| 127 decode | 44,165,045,024 | 338,618,712 | 11,704,320 | 29,711,000 |
+| 2 × 128 prompt | 200,683,448,112 | 455,420,880 | 0 | 0 |
+| 2 × 127 decode | 193,410,730,640 | 653,681,328 | 0 | 107,744,000 |
+| 2,048 prompt | 259,952,664,768 | 3,820,107,240 | 188,743,680 | 0 |
+| 8,192 prompt | 303,962,161,056 | 15,278,028,264 | 754,974,720 | 0 |
+
+8K H2D includes 266.62 GiB of expert payload. Per-device H2D rates
+(bytes / sum of event durations, decimal GB/s) were 30.4/29.7 pageable
+at 2K, 10.9/10.2 at 8K and 57.0 pinned on GPU0 at both lengths.
+The solo lock budget is consumed by early layers. At paired decode both
+cards had pinned transfers around 56.9 GB/s. The two-stage handoff uses
+CPU-visible frames, explaining the absence of peer copies in that arm.
+
+## Decision
+
+An ideal elimination of all gaps and transfers at the observed serialized
+kernel costs leaves 57.89 s at 8K (~142 tok/s), or 2.703 s for 127
+decode intervals (~47 tok/s). Under the unchanged expert cost alone
+8K cannot pass 292 tok/s. The earlier opt-in MMA profile shifts that
+bottleneck to attention. Keep the two contracts separate.
+
+The union reconciles elapsed time. It does not individually attribute
+CPU embedding, norms, depth mixing, residual updates, sampling, cache
+decisions and scheduling. Gate/up and down share a kernel symbol.
+MTP did not run in these traces. Neither tensor-pipe occupancy nor
+physical DRAM bandwidth can be inferred from these events.
