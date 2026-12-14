@@ -76,11 +76,23 @@ def prefill(step, prompt, width):
         step(prompt[start] if width == 1 else prompt[start:end], False)
 
 
+def first_token(step, prompt, width, group_last=False):
+    if group_last and width > 1 and (len(prompt) - 1) % width:
+        start = (len(prompt) - 1) // width * width
+        for i in range(0, start, width):
+            step(prompt[i:i + width], False)
+        return step(prompt[start:], True)
+    prefill(step, prompt, width)
+    return step(prompt[-1], True)
+
+
 def cache_settings(args):
     fields = ("expert_ram_mib", "expert_vram_mib", "second_vram_mib", "reserve_vram_mib",
               "pin_after_mib", "slot_window", "protected_percent", "prefer_pinned_victim",
               "resident_group", "cuda_gpu", "second_gpu")
     settings = {name: getattr(args, name) for name in fields}
+    if getattr(args, "prompt_last", False):
+        settings["prompt_last"] = True
     if getattr(args, "prompt_post", False):
         settings["prompt_post"] = True
     if getattr(args, "resident_constants", False):
@@ -192,9 +204,9 @@ def qualify(args, library, loader, profile, token_step, caches=()):
 
                     initial = [c.uploaded for c in caches]
                     start = monotonic()
-                    prefill(step, prompt, chunk if trial else 1)
-                    positions = len(prompt) - 1
-                    anchor = advance(prompt[-1])
+                    anchor = first_token(step, prompt, chunk if trial else 1,
+                                         dense and getattr(args, "prompt_last", False))
+                    positions = len(prompt)
                     ready = monotonic()
                     before = [c.uploaded for c in caches]
                     if taps is not None and width > 1:
@@ -230,6 +242,7 @@ def qualify(args, library, loader, profile, token_step, caches=()):
                           len(blocks), round(elapsed, 3), flush=True)
     (args.output / "verification.json").write_text(json.dumps(
         dict(target_width=width, prefill_width=chunk, target=PIN["revision"], mtp=MTP_SHA256,
+             prompt_last=getattr(args, "prompt_last", False),
              prompt_post=getattr(args, "prompt_post", False),
              resident_constants=getattr(args, "resident_constants", False),
              attention_post=getattr(args, "attention_post", False),

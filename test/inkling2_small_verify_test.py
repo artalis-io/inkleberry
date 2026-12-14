@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from inkling2_small_verify import grouped, prefill, qualify, verify
+from inkling2_small_verify import first_token, grouped, prefill, qualify, verify
 
 
 class VerifyTest(unittest.TestCase):
@@ -51,6 +51,21 @@ class VerifyTest(unittest.TestCase):
 
                 prefill(consume, prompt, width)
                 self.assertEqual(seen, prompt[:-1])
+
+    def test_predict_once_at_prompt_boundary(self):
+        for width in (1, 2, 8, 16, 64):
+            for length in (1, 2, width, width + 1, width + 2, 2 * width, 97):
+                prompt = list(range(length))
+                calls = []
+                def step(value, predict):
+                    calls.append((value, predict))
+                    return 17 if predict else None
+
+                self.assertEqual(first_token(step, prompt, width, True), 17)
+                self.assertEqual([x for row, _ in calls for x in (row if isinstance(row, list) else [row])], prompt)
+                self.assertEqual([flag for _, flag in calls], [False] * (len(calls) - 1) + [True])
+                self.assertEqual(len(calls), (length + width - 1) // width)
+                self.assertEqual(isinstance(calls[-1][0], list), bool((length - 1) % width))
 
     def test_projection_and_prefix_comparisons_preserve_controls(self):
         calls = []
@@ -180,6 +195,12 @@ class VerifyTest(unittest.TestCase):
             report["cache"] = cache_settings(args)
             run()
             self.assertTrue(json.loads((path / "verification.json").read_text())["prompt_post"])
+            args.prompt_last = True
+            with self.assertRaisesRegex(ValueError, "Mismatched"):
+                run()
+            report["cache"] = cache_settings(args)
+            run()
+            self.assertTrue(json.loads((path / "verification.json").read_text())["prompt_last"])
             args.resident_constants = True
             with self.assertRaisesRegex(ValueError, "Mismatched"):
                 run()

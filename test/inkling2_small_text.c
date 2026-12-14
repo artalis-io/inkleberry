@@ -540,7 +540,9 @@ static ifn_status ifn_small_text_forward(ifn_small_text_lane *lane, const ifn_sm
         if (status)
             return status;
     }
-    for (size_t row = 0; (logits || lane->taps) && row < count; ++row) {
+    // A single head predicts only from the last row. MTP still needs every tap.
+    const size_t last = heads ? 0 : count - 1;
+    for (size_t row = lane->taps ? 0 : last; (logits || lane->taps) && row < count; ++row) {
         if (!final)
             return IFN_INVALID_ARGUMENT;
         ifn_small_frame *frame = first + row;
@@ -559,6 +561,7 @@ static ifn_status ifn_small_text_forward(ifn_small_text_lane *lane, const ifn_sm
                    sizeof frame->hidden);
     }
     if (logits) {
+        final += last * IFN_SMALL_WIDTH;
         if (heads)
             status = heads(ctx, text->unembed, IFN_SMALL_VOCAB, final, logits, (int)count);
         else if (ops && ops->head)
@@ -568,7 +571,7 @@ static ifn_status ifn_small_text_forward(ifn_small_text_lane *lane, const ifn_sm
                                     IFN_SMALL_WIDTH, logits);
         if (status)
             return status;
-        for (size_t i = 0; i < count * IFN_SMALL_VOCAB; ++i)
+        for (size_t i = 0; i < (count - last) * IFN_SMALL_VOCAB; ++i)
             logits[i] = 30.0f * tanhf(logits[i] / 30.0f);
     }
     if (peer) {
@@ -591,26 +594,34 @@ ifn_small_text_step(ifn_small_text_lane *lane, const ifn_small_text_weights *tex
                                   final, logits, 1, &first, &second, NULL, NULL);
 }
 
-/* Prompt rows are always committed. Keep the final prompt token on the regular step. */
-__attribute__((visibility("default"))) ifn_status
-ifn_small_text_prefill(ifn_small_text_lane *lane, const ifn_small_text_weights *text,
+/* A predicting window leaves the final row available for the MTP seal. */
+static ifn_status
+ifn_small_prompt_window(ifn_small_text_lane *lane, const ifn_small_text_weights *text,
                        ifn_small_load_layer_fn load_layer, ifn_small_load_expert_fn load_expert,
                        const ifn_small_projection_ops *ops, size_t count,
-                       ifn_small_frame *scratch, size_t bytes, float *final) {
+                       ifn_small_frame *scratch, size_t bytes, float *final, float *logits) {
     if (!lane || !lane->device_attention || !final || !count || count > IFN_SMALL_PROMPT_ROWS ||
         !scratch || bytes < 2 * count * sizeof(*scratch) || lane->position + count > 1024 ||
         lane->committed != lane->position)
         return IFN_INVALID_ARGUMENT;
     ifn_status status = ifn_small_text_forward(lane, text, load_layer, load_expert, ops, NULL,
-                                               NULL, NULL, final, NULL, count, scratch,
+                                               NULL, NULL, final, logits, count, scratch,
                                                scratch + count, NULL, NULL);
     if (!status)
-        lane->committed = lane->position;
+        lane->committed = lane->position - (logits != NULL);
     return status;
 }
 
-/* Borrow the callback only for this committed prompt window. Verification,
- * decode pairs, and the final prompt token always use their original path. */
+__attribute__((visibility("default"))) ifn_status
+ifn_small_text_prefill(ifn_small_text_lane *lane, const ifn_small_text_weights *text,
+                       ifn_small_load_layer_fn load_layer, ifn_small_load_expert_fn load_expert,
+                       const ifn_small_projection_ops *ops, size_t count,
+                       ifn_small_frame *scratch, size_t bytes, float *final) {
+    return ifn_small_prompt_window(lane, text, load_layer, load_expert, ops, count,
+                                   scratch, bytes, final, NULL);
+}
+
+/* Borrow the callback only for this prompt window. */
 __attribute__((visibility("default"))) ifn_status
 ifn_small_text_prefill_grouped(ifn_small_text_lane *lane, const ifn_small_text_weights *text,
                                ifn_small_load_layer_fn load_layer, ifn_small_load_expert_fn load_expert,
@@ -627,18 +638,28 @@ ifn_small_text_prefill_grouped(ifn_small_text_lane *lane, const ifn_small_text_w
 }
 
 __attribute__((visibility("default"))) ifn_status
+ifn_small_text_prompt_post(ifn_small_text_lane *lane, const ifn_small_text_weights *text,
+                               ifn_small_load_layer_fn load_layer, ifn_small_load_expert_fn load_expert,
+                               const ifn_small_projection_ops *ops, size_t count,
+                               ifn_small_frame *scratch, size_t bytes, float *final,
+                               ifn_small_prompt_post_fn project, float *logits) {
+    if (!lane || lane->prompt_moe || lane->prompt_post || !ops || !ops->attention_rows || !project || count < 2)
+        return IFN_INVALID_ARGUMENT;
+    lane->prompt_post = project;
+    ifn_status status = ifn_small_prompt_window(lane, text, load_layer, load_expert, ops, count,
+                                               scratch, bytes, final, logits);
+    lane->prompt_post = NULL;
+    return status;
+}
+
+__attribute__((visibility("default"))) ifn_status
 ifn_small_text_prefill_grouped_post(ifn_small_text_lane *lane, const ifn_small_text_weights *text,
                                ifn_small_load_layer_fn load_layer, ifn_small_load_expert_fn load_expert,
                                const ifn_small_projection_ops *ops, size_t count,
                                ifn_small_frame *scratch, size_t bytes, float *final,
                                ifn_small_prompt_post_fn project) {
-    if (!lane || lane->prompt_moe || lane->prompt_post || !ops || !ops->attention_rows || !project || count < 2)
-        return IFN_INVALID_ARGUMENT;
-    lane->prompt_post = project;
-    ifn_status status = ifn_small_text_prefill(lane, text, load_layer, load_expert, ops, count,
-                                               scratch, bytes, final);
-    lane->prompt_post = NULL;
-    return status;
+    return ifn_small_text_prompt_post(lane, text, load_layer, load_expert, ops, count,
+                                      scratch, bytes, final, project, NULL);
 }
 
 /* Two independent greedy requests. Their positions need not be equal.

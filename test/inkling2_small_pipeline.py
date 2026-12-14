@@ -14,6 +14,7 @@ class Lane:
     """The native frame is already host-visible at the layer cut."""
 
     def __init__(self, locks, banks, prefill_width=1):
+        self.prompt_last = False
         self.prefill_width = prefill_width
         self.remaining = 0
         self.locks = locks
@@ -64,10 +65,9 @@ class Lane:
                 self.release()
 
     def prefill(self, prompt):
-        from inkling2_small_verify import prefill
+        from inkling2_small_verify import first_token
 
-        prefill(self.advance, prompt, self.prefill_width)
-        self.tokens = [self.advance(prompt[-1], True)]
+        self.tokens = [first_token(self.advance, prompt, self.prefill_width, self.prompt_last)]
         self.emitted = monotonic()
         return self.emitted
 
@@ -244,6 +244,7 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                         share.argtypes = [C.c_void_p, C.c_void_p]
                         owner.check(share(child.sequence, owner.sequence))
                 for i, lane in enumerate(lanes):
+                    lane.prompt_last = args.prompt_last
                     lane.prefill_width = widths[name]
                     peer = None
                     if paired and i % 2 == 0:
@@ -281,7 +282,7 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                       prompt_post=args.prompt_post,
                       resident_constants=args.resident_constants,
                       decode_overlap=args.decode_overlap, attention_post=args.attention_post,
-                      prompt_reads=args.prompt_reads, prompt_read_depth=args.prompt_read_depth,
+                      prompt_last=args.prompt_last, prompt_reads=args.prompt_reads, prompt_read_depth=args.prompt_read_depth,
                       lazy_pages=args.lazy_pages,
                       retain_dense=args.retain_dense,
                       paired_decode=args.compare_decode and name == "pipeline",

@@ -1362,7 +1362,7 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
 
         def step(token, predict):
             if isinstance(token, list):
-                if predict or not 1 <= len(token) <= args.prefill_width or capacity == 1:
+                if not 1 <= len(token) <= args.prefill_width or capacity == 1:
                     raise ValueError("Invalid prefill chunk")
                 call = library.ifn_small_text_prefill
                 extra = ()
@@ -1370,19 +1370,24 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
                     call = (library.ifn_small_text_prefill_grouped_post if args.prompt_post
                             else library.ifn_small_text_prefill_grouped)
                     extra = (loader.prompt_moe,)
+                if predict:
+                    if not (args.prompt_last and args.prompt_post and extra):
+                        raise ValueError("Invalid predicting prompt window")
+                    call = library.ifn_small_text_prompt_post
+                    extra += (logits,)
                 if loader.step(call, lane, rows(token), loader.load_layer, loader.load_expert,
                                ops, len(token), scratch, C.sizeof(scratch), finals, *extra):
                     raise loader.error or RuntimeError("Small prefill failed")
-                return None
-            embed, _ = shards.read(text, "embed.weight", "BF16", (PADDED_VOCAB, HIDDEN), token)
-            weights = TextWeights(embed, norm, query, final_norm, head)
-            status = loader.step(library.ifn_small_text_step, lane, C.byref(weights), loader.load_layer,
-                                 loader.load_expert, loader.projection_ops, Observe(), None,
-                                 None, final if predict or taps is not None else None, logits if predict else None)
-            if status:
-                if loader.error:
-                    raise loader.error
-                raise RuntimeError(f"Native Small generation failed: {status}")
+            else:
+                embed, _ = shards.read(text, "embed.weight", "BF16", (PADDED_VOCAB, HIDDEN), token)
+                weights = TextWeights(embed, norm, query, final_norm, head)
+                status = loader.step(library.ifn_small_text_step, lane, C.byref(weights), loader.load_layer,
+                                     loader.load_expert, loader.projection_ops, Observe(), None,
+                                     None, final if predict or taps is not None else None, logits if predict else None)
+                if status:
+                    if loader.error:
+                        raise loader.error
+                    raise RuntimeError(f"Native Small generation failed: {status}")
             if not predict:
                 return None
             if inspect is not None:
@@ -1494,7 +1499,7 @@ def ram_traffic(before, after):
 
 
 def generate(args, library, loader, profile, caches):
-    from inkling2_small_verify import cache_settings, prefill
+    from inkling2_small_verify import cache_settings, first_token
 
     results = []
     eos = json.loads((args.model / "config.json").read_text()).get("eos_token_id", [])
@@ -1510,8 +1515,7 @@ def generate(args, library, loader, profile, caches):
         with (loader.lane(library, len(prompt) + args.generate, profile, args.layer_cut) as lane,
               token_step(args, library, loader, lane, inspect=digest.update if digest else None) as step):
             start = time.monotonic()
-            prefill(step, prompt, args.prefill_width)
-            tokens = [step(prompt[-1], True)]
+            tokens = [first_token(step, prompt, args.prefill_width, args.prompt_last)]
             ttft = time.monotonic() - start
             boundary = [cache.report() for cache in caches]
             if ram:
@@ -1571,6 +1575,9 @@ def run(args):
     if args.prompt_post:
         library.ifn_small_text_prefill_grouped_post.argtypes = [
             *library.ifn_small_text_prefill.argtypes, PromptPost]
+        if args.prompt_last:
+            library.ifn_small_text_prompt_post.argtypes = [
+                *library.ifn_small_text_prefill_grouped_post.argtypes, C.c_void_p]
     elif args.prompt_moe:
         library.ifn_small_text_prefill_grouped.argtypes = [
             *library.ifn_small_text_prefill.argtypes, PromptMoE]
@@ -1817,6 +1824,8 @@ if __name__ == "__main__":
                         help="Convolve grouped prompt expert rows on the producer stream")
     parser.add_argument("--resident-constants", action="store_true",
                         help="Keep immutable scales, bias and convolution taps in the retained dense bank")
+    parser.add_argument("--prompt-last", action="store_true",
+                        help="Predict from the last grouped prompt row instead of a separate scalar pass")
     parser.add_argument("--attention-post", action="store_true",
                         help="Apply attention convolution on the device before returning each row")
     parser.add_argument("--decode-overlap", action="store_true",
@@ -1920,6 +1929,8 @@ if __name__ == "__main__":
         parser.error("Lookahead needs device routing, reused slots, pinned RAM, logit digests and no group refill")
     if args.prompt_reuse > 1 and not args.prompt_moe:
         parser.error("--prompt-reuse requires --prompt-moe")
+    if args.prompt_last and not args.prompt_post:
+        parser.error("--prompt-last requires --prompt-post")
     if args.prompt_post and not (args.prompt_moe and args.cuda_attention and
                                  (args.logit_digest or args.mtp_reference)):
         parser.error("--prompt-post requires grouped prompts, CUDA attention and digests or an MTP control")

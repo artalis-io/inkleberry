@@ -6,12 +6,12 @@ import sys
 from pathlib import Path
 
 from inkling2_small_text import (
-    DeviceAttention, DeviceConv, DeviceRoute, DeviceRows, HIDDEN, LoadExpert,
-    LoadLayer, Observe, ProjectionOps, PromptMoE, PromptPost, TextWeights,
+    DeviceAttention, DeviceConv, DeviceHead, DeviceRoute, DeviceRows, HIDDEN, LoadExpert,
+    LoadLayer, Observe, ProjectionOps, PromptMoE, PromptPost, TextWeights, VOCAB,
 )
 
 
-def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_project=False):
+def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_project=False, predict=False):
     total = sum(widths) + 1
     lane = (lib.ifn_small_text_create_post(total, b"cpu-scalar-fp32-v1", 24) if post else
             lib.ifn_small_text_create(total, b"cpu-scalar-fp32-v1", 24, True))
@@ -84,21 +84,33 @@ def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_pr
             return 1
         return project(ctx, layer, router, bias, rows, count)
 
-    ops = ProjectionOps(attention=single, attention_rows=rows, convolution=convolution,
+    heads = []
+    logits = (C.c_float * (VOCAB + 1))()
+    logits[VOCAB] = 123
+
+    @DeviceHead
+    def head(_, weights, count, source, dest):
+        heads.append((count, source, dest))
+        C.cast(dest, C.POINTER(C.c_float))[0] = 30
+        return 0
+
+    ops = ProjectionOps(head=head, attention=single, attention_rows=rows, convolution=convolution,
                         device_route=route)
     try:
         assert lib.ifn_small_text_attach_taps(lane, taps, len(taps)) == 0
         args = (lane, weights, load, LoadExpert(lambda *_: 1), ops)
 
         def advance(n, size=C.sizeof(scratch)):
+            if predict and n > 1 and n == widths[-1] and start + n == total - 1:
+                return lib.ifn_small_text_prompt_post(*args, n, scratch, size, output, convolved, logits)
             if mlp and n > 1:
                 return lib.ifn_small_text_prefill_grouped_post(*args, n, scratch, size, output, convolved)
             if grouped and n > 1:
                 return lib.ifn_small_text_prefill_grouped(*args, n, scratch, size, output, project)
             return lib.ifn_small_text_prefill(*args, n, scratch, size, output)
 
-        assert advance(129) and advance(1, 1) and not visits
         start = 0
+        assert advance(129) and advance(1, 1) and not visits
         for width in widths:
             status = advance(width)
             if status:
@@ -120,6 +132,9 @@ def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_pr
                     assert abs(value * value / HIDDEN - 1) < 1e-5, (block, value)
             start += width
         assert not fail_at and start == total - 1
+        if predict:
+            assert heads == [(VOCAB, C.addressof(output) + (widths[-1] - 1) * width_bytes, C.addressof(logits))]
+            assert 22 < logits[0] < 23 and logits[VOCAB] == 123
         assert lib.ifn_small_text_step(*args, Observe(), None, None, output, None) == 0
         assert advance(1)
         widths = widths + [1]
@@ -166,12 +181,14 @@ if __name__ == "__main__":
     ]
     lib.ifn_small_text_prefill_grouped.argtypes = [*lib.ifn_small_text_prefill.argtypes, PromptMoE]
     lib.ifn_small_text_prefill_grouped_post.argtypes = [*lib.ifn_small_text_prefill.argtypes, PromptPost]
+    lib.ifn_small_text_prompt_post.argtypes = [*lib.ifn_small_text_prefill_grouped_post.argtypes, C.c_void_p]
     baseline = run(lib, [4] * 33 + [1])
     for widths in ([4, 128, 1], [32, 64, 37], [5, 6, 7, 8, 9, 98]):
         assert run(lib, widths) == baseline
     assert run(lib, [5, 128], grouped=True) == baseline
     for post in (False, True):
         assert run(lib, [2, 1, 128, 2], mlp=True, post=post) == baseline
+        assert run(lib, [5, 128], mlp=True, post=post, predict=True) == baseline
         run(lib, [13], mlp=True, post=post, fail_project=True)
     for grouped in (False, True):
         assert run(lib, [5, 128], grouped=grouped, post=True) == baseline

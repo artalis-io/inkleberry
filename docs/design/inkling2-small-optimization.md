@@ -72,6 +72,49 @@ and transfers separately before changing defaults.
 Compare expert down projection and wider reuse separately. Repeat the wide
 prefill test on unequal paired requests before changing any defaults.
 
+## Resident speed targets
+
+Use the chained 16/16 solo medians (73.64 prefill, 36.74 decode)
+as the starting point. The requested 10–15× prefill and 2–2.5× decode
+translate to roughly 736–1,105 and 73–92 tok/s. Track larger prompts
+and concurrent traffic separately. Results from other models motivate
+these targets but do not establish achievable rates for Small.
+
+[Grouping the final prompt row](inkling2-small.md#predict-from-the-last-grouped-prompt-row-core-1-2026-12-14)
+reached 78.11 tok/s prefill and 36.74 decode on the short code prompt.
+The separate resident trace on the first paired prompt gives the
+following bandwidth model. Count each dense BF16 matrix once per
+launch, including the 200,058-row head. Count one up/down pair per
+expert tile, using 17,915,904 bytes for NVFP4 or 32,845,824 for MXFP8
+including block scales. Derive tile counts from the two expert grids
+per tile group, summing grid Y for each format and dividing by two.
+Weighting by rows per tile must recover 384 selections per position.
+
+| Phase | Dense GiB | Expert GiB | Nominal streaming rate |
+|---|---:|---:|---:|
+| 16-token prefill, separate last row | 28.53 | 66.51 | 281 tok/s |
+| 16-token prefill, grouped last row | 19.59 | 61.57 | 329 tok/s |
+| Decode, per token | 10.65 | 7.30 | 93 tok/s |
+
+These are logical weights streamed once at 1,792 GB/s with sequential
+stages. L2 reuse, rereads, synchronization, non-matrix work and
+host transfers change actual rates. At the [measured device copy rate](inkling2-small.md#device-bandwidth-reference)
+of 1,470 GB/s, the corresponding single-stage estimates for the new
+grouping are 270 prefill and 76 decode tok/s. Reads and copies have
+different bandwidth characteristics. At 17.95 GiB per decode step,
+weight streaming alone takes about 10.8 ms against a 10.9 ms budget
+at 92 tok/s. The two GPUs currently serve consecutive layers of a
+single request. Adding their bandwidth would assume simultaneous work.
+
+Prioritize removing host round trips around depth mixing, residuals
+and routing. Measure progress against the roughly 15.3 ms per step
+already spent in linear kernels. The upper decode target requires
+reducing effective traffic or amortizing it across accepted tokens.
+For prefill, benchmark larger row groups with more weight reuse and
+separate cold loading from resident computation. A 16-token prompt
+has little reuse across distinct experts. Compare actual longer
+prompts before projecting any short-prompt result to them.
+
 ## Work in order
 
 | Step | Experiment | Evidence to advance |

@@ -5802,3 +5802,91 @@ over seven repeats was 58.51 / 55.34 / 58.62 tok/s. All 1,536 tokens
 across both experiments matched the previous paired run with exact
 logit digests. One cold observation per arm is diagnostic only.
 Discard the scalar refill change. Keep qualification counters.
+
+### Predict from the last grouped prompt row (core-1, 2026-12-14)
+
+The Small qualification driver accepts `--prompt-last` with
+`--prompt-post`. When the final window has at least two rows, keep the
+last token in its attention and expert groups. Only its final vector
+feeds the ordinary vocabulary projection. One-row tails use the old
+scalar path. MTP still captures all intermediate rows and seals the
+anchor once. Paired decode and multi-row verification still project
+all requested outputs. No CUDA kernel, shared CPU primitive or provider
+changes.
+
+Keep the attention chaining experiment's settings and vary only
+`--prompt-last`. The solo code prompt is the 16 IDs from the earlier
+MMA experiment. One cold request per process precedes seven measured
+requests. The 16 outputs include the first prediction. No measured
+expert misses. CPU affinity 16–23, GPU split at layer 24. Evidence
+`last.y8YUPH`.
+
+| Warm metric | Before | Group final row | After |
+|---|---:|---:|---:|
+| Prefill tok/s [min, max] | 74.03 [73.51, 74.11] | 78.11 [77.69, 78.21] | 73.87 [73.35, 74.03] |
+| Decode tok/s [min, max] | 36.73 [36.65, 36.76] | 36.74 [36.70, 36.78] | 36.76 [36.63, 36.78] |
+| Pooled p95 interval ms | 27.62 | 27.59 | 27.60 |
+
+Paired prefill ratios were 1.055 [1.055, 1.057] and 1.059 [1.056,
+1.059] against before and after (10,000 paired median resamples,
+seed 91, 95% intervals). Decode ratios were 1.0002 [0.9996, 1.0015]
+and 0.9998 [0.9992, 1.0013]. All 384 generated tokens and full logit
+hashes matched. MTP `lastmtp.CG1a0g` reproduced all 128 independent
+greedy tokens and hashes with six accepted proposals per request.
+The 448 ms warm median decode was slower than greedy at 408 ms.
+
+The matching Nsight probes used the first paired prompt, which differs
+from the solo code prompt. Compare `postmixtrace.xthlaC` (unchained,
+separate final prediction) and `lasttrace.zTBrHL` (chained, grouped
+final prediction). Both used the same CUDA binary. All 21 complete
+generations matched across traces. For the final prefill, large Q/gate
+launches fell from 288 to 192 and output launches from 144 to 96.
+The single vocabulary launch stayed intact. The tile sequence changed
+from 8 + 7 + 1 to 8 + 8. Summed BF16 linear kernel time fell from
+31.35 to 25.18 ms and expert linear time from 82.64 to 80.17 ms.
+Use the isolated unprofiled comparison for speed. The two traces differ
+in both switches and host gaps varied.
+
+The paired run `lastpair.lykSZq` had a warm-up transition in all
+three arms, with prefill spanning 77.78–99.97 tok/s. All 768 outputs
+and hashes matched. Repeat as `steady.4stQGR` with eight warm-ups and
+16 measured pairs per arm. All 2,304 predictions and hashes matched
+the two independent solo controls, with zero measured expert misses.
+The first control still has one slower transition sample. Keep it.
+
+| Paired metric | Before | Group final row | After |
+|---|---:|---:|---:|
+| Aggregate prefill tok/s | 97.52 [80.53, 97.80] | 100.13 [99.77, 100.31] | 97.53 [96.77, 97.75] |
+| Aggregate decode tok/s | 58.47 [55.40, 58.74] | 58.54 [58.11, 58.75] | 58.50 [58.33, 58.72] |
+| End-to-end tok/s | 38.05 [34.07, 38.14] | 38.44 [38.27, 38.56] | 38.04 [37.93, 38.13] |
+| Pooled p95 interval ms | 43.80 | 44.17 | 43.72 |
+| Median first token by lane, ms | 311 / 328 | 205 / 320 | 311 / 328 |
+| Decode tok/s by lane from first token | 29.24 / 29.23 | 24.59 / 29.26 | 29.26 / 29.24 |
+
+Paired prefill ratios were 1.027 [1.025, 1.027] and 1.027 [1.025,
+1.028] by the same bootstrap method. Decode ratios were 1.001
+[0.998, 1.004] and 1.000 [0.999, 1.003]. The first lane reached
+token one earlier but waited at the pipeline barrier for lane two.
+Its median first interval grew from 44 to 142 ms. The pooled p95
+hides this pause. Tokens two and sixteen still arrived earlier
+(347 and 815 ms versus 355 and 824 ms). Keep the switch experimental.
+Test independent decode admission before recommending it for streaming.
+
+### Device bandwidth reference
+
+On the same two RTX PRO 6000 Max-Q GPUs, time eight 2 GiB device
+copies per sample with CUDA events, counting source and destination
+traffic. Separately time eight square cuBLAS BF16 GEMMs per sample,
+FP32 accumulation and output, 2N³ operations each. Run cards serially
+with unlocked clocks, discard three warm-up samples and keep twelve.
+Evidence in the `last.y8YUPH` bundle, `roof.cu` and `roof.log`.
+
+| Median [min, max] | GPU 0 | GPU 1 |
+|---|---:|---:|
+| D2D GB/s | 1,470 [1,469, 1,471] | 1,471 [1,470, 1,472] |
+| 4096 BF16 TFLOP/s | 375 [372, 376] | 375 [374, 377] |
+| 8192 BF16 TFLOP/s | 352 [343, 395] | 348 [341, 382] |
+
+Copy traffic includes writes. Linear kernels predominantly read.
+Square GEMM efficiency cannot be assumed for sparse, narrow routed
+projections. These are calibration results only.
