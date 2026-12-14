@@ -398,15 +398,15 @@ static ifn_status ifn_small_stage_forward(ifn_small_text_lane *lane, ifn_small_s
         ifn_status status = load_layer(ctx, index, weights);
         if (status)
             return status;
-        // A prompt window stays on this layer. The CUDA attention workspace
-        // and speculative verifier still see at most four temporal rows.
+        // Tile the projections independently of the prompt MoE window.
+        // Verification and paired decode already fit in a single tile.
         float *prepared = NULL;
         if (count > 1 && ops && ops->attention_rows) {
-            prepared = lane->attention_rows + 3 * IFN_SMALL_TEMPORAL_ROWS * IFN_SMALL_WIDTH;
-            for (size_t start = 0; start < count; start += IFN_SMALL_TEMPORAL_ROWS) {
+            prepared = lane->attention_rows + 3 * IFN_SMALL_ATTENTION_ROWS * IFN_SMALL_WIDTH;
+            for (size_t start = 0; start < count; start += IFN_SMALL_ATTENTION_ROWS) {
                 size_t rows = count - start;
-                if (rows > IFN_SMALL_TEMPORAL_ROWS)
-                    rows = IFN_SMALL_TEMPORAL_ROWS;
+                if (rows > IFN_SMALL_ATTENTION_ROWS)
+                    rows = IFN_SMALL_ATTENTION_ROWS;
                 const size_t stride = rows * IFN_SMALL_WIDTH;
                 float *base = lane->attention_rows;
                 const float *inputs[3] = {base, base, base};
@@ -484,7 +484,7 @@ static ifn_status ifn_small_text_forward(ifn_small_text_lane *lane, const ifn_sm
     if ((peer ? 1 : count) > lane->capacity - lane->position)
         return IFN_LIMIT;
     if (count > 1 && ops && ops->attention_rows && count > lane->attention_capacity) {
-        size_t rows = 3 * IFN_SMALL_TEMPORAL_ROWS + count;
+        size_t rows = 3 * IFN_SMALL_ATTENTION_ROWS + count;
         float *scratch = realloc(lane->attention_rows, rows * IFN_SMALL_WIDTH * sizeof(float));
         if (!scratch)
             return IFN_LIMIT;

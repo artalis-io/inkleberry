@@ -5,7 +5,10 @@
 #include <stddef.h>
 
 enum {
+    // Only the verifier can rewind. Committed attention tiles can use
+    // all eight rows supported by the BF16 projection dispatcher.
     IFN_SMALL_TEMPORAL_ROWS = 4,
+    IFN_SMALL_ATTENTION_ROWS = 8,
     IFN_SMALL_PROMPT_ROWS = 128,
     IFN_SMALL_WIDTH = 4608,
     IFN_SMALL_MAX_DEVICE_CONTEXT = 4096,

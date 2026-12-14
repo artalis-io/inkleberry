@@ -4993,3 +4993,100 @@ projection with resident selection, then exercises split windows and
 slot retirement for NVFP4 layer 0 and MXFP8 layer 40.
 CUDA Compute Sanitizer memcheck reported zero errors for the candidate
 with overlap and reuse 4. The full model ran outside the sanitizer.
+
+### Eight-row attention projections for committed prompts (core-1, 2026-12-14)
+
+The BF16 dispatcher already handles up to eight inputs with the same
+per-row FP32 arithmetic. Project eight consecutive prompt rows together,
+then consume them causally. Keep the 128-row prompt MoE window independent
+of the projection tile. The speculative verifier still admits at most
+four rows, so three rejected inputs plus three convolution lags fit the
+existing six-slot history. Pair decode still advances exactly one row
+per lane. No changes to the common kernels, Mini or the CPU backend.
+
+Each stage allocates 472,320 more bytes of CUDA scratch per lane. The
+host attention input workspace grows by 221,184 bytes per active
+multi-row lane. The previous traced 16-token prefill spent 45.86 ms in
+dense BF16 kernels. Only 15 rows are tiled, since the last token runs
+as an ordinary prediction. Four tiles become two. Even halving all dense
+time would save only 22.93 ms at that prompt length. The change also
+removes per-tile host calls, copies and waits.
+
+The host scheduler test checks the actual tile sequence, scalar tails,
+intermediate draft taps and failed windows. The CUDA fixture compares
+widths 1–8 against sequential attention, checks the previous-row
+convolution across tile boundaries and rejects a ninth row with enough
+remaining sequence capacity. Both passed.
+
+Use the preceding 16 / 16 panel with the four-row host and CUDA libraries
+from 994de90 on either side of the eight-row build. Retain the two-warp
+expert layout, CPU affinity, flags, and memory budgets throughout.
+All 1,872 predictions and full logit digests matched their independent
+controls. Evidence `tile8.dyPtWM`. Each arm had 12 warm repetitions
+with zero expert uploads. Rates are median [min, max], aggregated over
+wall time for paired requests, excluding the first token for decode.
+
+| Warm metric | Four before | Eight | Four after |
+|---|---:|---:|---:|
+| Solo prefill tok/s | 55.49 [50.86, 55.66] | 58.38 [58.14, 58.46] | 55.43 [55.22, 55.49] |
+| Solo decode tok/s | 32.34 [32.09, 32.40] | 32.36 [32.31, 32.40] | 32.34 [32.28, 32.36] |
+| Solo including prefill tok/s | 21.27 [20.46, 21.32] | 21.69 [21.65, 21.71] | 21.26 [21.22, 21.28] |
+| Pair prefill tok/s | 71.58 [66.60, 71.96] | 75.47 [71.61, 75.98] | 71.90 [66.42, 72.15] |
+| Pair decode tok/s | 50.89 [50.60, 51.10] | 50.99 [50.22, 51.21] | 50.98 [50.81, 51.28] |
+| Pair including prefill tok/s | 30.88 [29.81, 31.00] | 31.62 [30.83, 31.75] | 30.98 [29.87, 31.05] |
+| Solo median first token ms | 288.3 | 274.1 | 288.6 |
+| Pair median time to both first tokens ms | 447.1 | 424.0 | 445.1 |
+| Solo p95 interval ms | 31.3 | 31.3 | 31.3 |
+| Pair pooled p95 interval ms | 49.9 | 49.9 | 49.7 |
+
+Paired bootstrap prefill ratios with 95% intervals against the two
+controls were 1.0520 [1.0506, 1.0538] and 1.0531 [1.0520, 1.0544]
+solo, 1.0544 [1.0445, 1.0592] and 1.0497 [1.0398, 1.0551] paired.
+Decode is effectively unchanged. The excluded cold prefills with
+empty application caches ran at 0.88 / 1.11 / 1.11 tok/s solo and
+1.26 / 1.26 / 1.36 paired, with the same 66.94 / 122.11 GiB per full
+request / pair in all arms. No cold performance conclusion.
+
+Nsight `tiletrace.4dBvLk` versus `warptrace.GgVNr6` measured dense BF16
+time of 34.19–34.20 versus 45.86 ms per prefill. Total kernel launches
+fell from 7,807 to 7,103, asynchronous copies from 2,978 to 2,594, and
+stream synchronizations from 1,249 to 1,153. All 21 profiler requests
+matched tokens and logit digests. Dense decode time stayed near 125.5 ms
+across the 15 measured decode steps.
+
+The separate MTP check on 79 / 86 / 97 / 88 input tokens matched the
+greedy tokens and logit digests at all 372 predictions. In the last eight
+requests, greedy prefill was 30.51 [24.45, 33.83] tok/s, greedy decode
+21.92 [19.49, 23.88] and MTP decode 17.86 [13.60, 18.87] with 92 accepted
+proposals. GPU 1 had two extra expert misses (+34.17 MiB) in the seventh
+greedy prefill relative to the preceding four-row rotation. These runs
+check equivalence under turnover. They do not measure an isolated speedup.
+Evidence `tilemtp.xIlC0o`. Compute Sanitizer memcheck reported zero
+errors on the CUDA sequence fixture, run separately from the model.
+
+For the longer correctness check `tilelong.jQLYKe`, use the pinned
+tokenizer without special tokens. Take the beginning of the candidate
+`test/inkling2_small_text.c` and append two newlines, “Explain how these
+data types organize model state and write an example in C.” and a
+newline, reserving room for this separately encoded suffix in 512 tokens.
+Repeat with `test/inkling2_small_pipeline.py` and “Summarize how these
+pipeline functions work and list the important checks in order.” for
+1,024 tokens. Each process runs code first with empty application caches
+then the second prompt with retained caches. Enable the frequency cache
+and use the same 64-row MoE windows as in the short panel. All 16
+predictions per prompt and full logit digests matched across builds,
+including scalar continuation beyond position 1,024. This does not
+exercise chunked prefill past the local KV window.
+
+| Prompt | Four-row TTFT | Eight-row TTFT | Expert uploads during prefill | Four / eight staging time |
+|---|---:|---:|---:|---:|
+| 512 code | 97.09 s | 102.70 s | 286.41 GiB | 86.71 / 91.92 s |
+| 1,024 pipeline | 58.13 s | 56.93 s | 430.87 GiB | 35.69 / 36.12 s |
+
+One observation each. The 512-token candidate was slower and the
+1,024-token candidate faster. No long-prompt speedup is established.
+Upload byte counts matched exactly. Staging includes the nested copy
+timer and may overlap early projection. In the 512-token candidate,
+only 16.01 s of staging was in that copy timer. Measure storage reads,
+RAM admission and eviction separately before attributing the remainder
+to a specific bottleneck.

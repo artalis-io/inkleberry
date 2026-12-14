@@ -124,7 +124,7 @@ def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_pr
         start = 0
         for width in widths:
             for layer in range(48):
-                expected.extend((layer, start + i, min(4, width - i)) for i in range(0, width, 4))
+                expected.extend((layer, start + i, min(8, width - i)) for i in range(0, width, 8))
             start += width
         assert tiles == expected
         for branch in (0, 1):
@@ -158,7 +158,7 @@ if __name__ == "__main__":
     lib.ifn_small_text_prefill_grouped.argtypes = [*lib.ifn_small_text_prefill.argtypes, PromptMoE]
     lib.ifn_small_text_prefill_grouped_post.argtypes = [*lib.ifn_small_text_prefill.argtypes, PromptPost]
     baseline = run(lib, [4] * 33 + [1])
-    for widths in ([4, 128, 1], [32, 64, 37], [5, 6, 7, 115]):
+    for widths in ([4, 128, 1], [32, 64, 37], [5, 6, 7, 8, 9, 98]):
         assert run(lib, widths) == baseline
     assert run(lib, [5, 128], grouped=True) == baseline
     for post in (False, True):

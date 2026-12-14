@@ -377,7 +377,7 @@ ifn_small_cuda_sequence_create_range(int gpu, int capacity, int first, int end, 
     }
     const size_t row = 2 * IFN_SMALL_WIDTH + 3 * ifn_small_q + ifn_small_heads * ifn_small_rel +
                        ifn_small_heads + ifn_small_kv + 32;
-    const size_t scratch = IFN_SMALL_TEMPORAL_ROWS * row + size_t(ifn_small_heads) * capacity;
+    const size_t scratch = IFN_SMALL_ATTENTION_ROWS * row + size_t(ifn_small_heads) * capacity;
     const cudaError_t status = [&] {
         IFN_SMALL_CUDA_TRY(cudaStreamCreateWithFlags(&s->stream, cudaStreamNonBlocking));
         IFN_SMALL_CUDA_TRY(cudaMalloc(&s->kv, sizeof(float) * kv_elements));
@@ -454,7 +454,7 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
     const int steps = peer ? 1 : count;
     if (!s || s->failed || (s->dense && s->dense->failed) || !w || !inputs || !output ||
         layer < s->first || layer >= s->end || position < 0 ||
-        count < 1 || count > IFN_SMALL_TEMPORAL_ROWS || position > s->capacity - steps ||
+        count < 1 || count > IFN_SMALL_ATTENTION_ROWS || position > s->capacity - steps ||
         (steps > 1 && position > s->kv_capacity[layer] - steps) ||
         s->next_attention[layer] != position ||
         (s->attention_post && (!w[18] || s->next_conv[layer][0] != position)))

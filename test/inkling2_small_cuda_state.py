@@ -81,19 +81,25 @@ def attention_isolation(first, second, share=None):
         weights[6] = C.addressof(output)
 
     # Early queries must not read later keys from a projected chunk.
-    signs = [1, -1, 1, 1, -1, -1, 1, -1, 1]
+    signs = [1, -1, 1, 1, -1, -1, 1, -1, 1] * 4
+    widths = (8, 1, 7, 2, 6, 3, 5, 4)
     with first.lane(len(signs)):
         scalar = [advance(first, i, sign) for i, sign in enumerate(signs)]
     with first.lane(len(signs)):
         start = 0
-        for count in (2, 4, 3):
-            batch = vector * count
-            source, result = batch(), batch()
+        for count in widths:
+            # Leave room for the invalid nine-row probe even on a regression.
+            source, result = (vector * 9)(), (vector * 9)()
             for row in range(count):
                 source[row][0] = signs[start + row]
             inputs = (C.c_void_p * 3)(*[C.addressof(source)] * 3)
+            if not start:
+                rows = first.lib.ifn_small_cuda_attention_rows
+                rows.argtypes = first.lib.ifn_small_cuda_attention_step.argtypes + [C.c_int]
+                if rows(first.sequence, weights, inputs, 0, 0, result, 9) != 1:
+                    raise AssertionError("Oversized attention tile accepted")
             first.attention_rows(weights, inputs, 0, start, result, count)
-            if [x[0] for x in result] != scalar[start:start + count]:
+            if [x[0] for x in result[:count]] != scalar[start:start + count]:
                 raise AssertionError("Grouped attention lost causality")
             start += count
         rows = first.lib.ifn_small_cuda_attention_rows
@@ -111,7 +117,7 @@ def attention_isolation(first, second, share=None):
         if first.lib.ifn_small_cuda_conv_step(first.sequence, taps, source, 0, 0, 0, result) != 1:
             raise AssertionError("Double convolution accepted")
         start = 0
-        for count in (2, 4, 3):
+        for count in widths:
             source, result = (vector * count)(), (vector * count)()
             for row in range(count):
                 source[row][0] = signs[start + row]
