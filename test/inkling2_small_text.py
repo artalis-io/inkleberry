@@ -281,7 +281,8 @@ class WindowFrequency:
 class DeviceExperts:
     def __init__(self, projections, budget, reserve, cleanup, device_route=False,
                  refill_group=False, reuse_slots=False, slot_window=1, prefer_pinned=False, protected_percent=0,
-                 prompt_overlap=False, prompt_reuse=1, frequency_cache=False, prefill_only=False, decode_overlap=False):
+                 prompt_overlap=False, prompt_reuse=1, frequency_cache=False, prefill_only=False, decode_overlap=False,
+                 frequency_rows=0):
         self.projections = projections
         self.budget = budget
         self.reserve = reserve
@@ -295,6 +296,9 @@ class DeviceExperts:
             raise ValueError("Frequency cache requires exclusive victim selection")
         if prefill_only and not frequency_cache:
             raise ValueError("Prefill-only selection requires frequency tracking")
+        if frequency_rows < 0 or (frequency_rows and not frequency_cache):
+            raise ValueError("Invalid frequency window")
+        self.frequency_rows = frequency_rows
         self.prefill_only = prefill_only
         self.frequency = WindowFrequency() if frequency_cache else None
         self.segments = SegmentedLRU(budget * protected_percent // 100) if protected_percent else None
@@ -580,10 +584,14 @@ class DeviceExperts:
             if list(route.ids) != sorted(set(route.ids)) or not 0 <= route.ids[0] <= route.ids[-1] < EXPERTS:
                 raise RuntimeError("Invalid Small prompt route")
             picks.extend(route.ids)
-        # One frequency credit per expert per window. Protect the entire
-        # selection, including residents whose first use is late in the window.
+        # Hold the entire GPU sweep, but count demand on shorter intervals.
+        # Later visits touch an already protected slot without uploading again.
         held = {(layer, expert) for expert in picks} if self.frequency else ()
-        selected = dict.fromkeys(picks) if self.frequency else picks
+        selected = picks
+        if self.frequency:
+            stride = (self.frequency_rows or count) * TOP_K
+            selected = [expert for start in range(0, len(picks), stride)
+                        for expert in dict.fromkeys(picks[start:start + stride])]
         ram = loader.expert_ram
         reads = (ram.window(loader, layer, selected) if getattr(ram, "reader", None)
                  else nullcontext())
@@ -1586,7 +1594,7 @@ def run(args):
                                 args.refill_group, args.reuse_slots or args.compare_reuse, args.slot_window,
                                 args.prefer_pinned_victim, args.protected_percent, args.prompt_overlap,
                                 args.prompt_reuse, args.frequency_cache, args.frequency_prefill_only,
-                                args.decode_overlap)
+                                args.decode_overlap, frequency_rows=args.frequency_rows)
                   for p, budget in zip(projections, budgets) if args.expert_vram_mib is not None]
         if args.pipeline:
             from inkling2_small_pipeline import benchmark
@@ -1788,6 +1796,8 @@ if __name__ == "__main__":
                         help="Project resident prompt picks during missing expert uploads")
     parser.add_argument("--frequency-cache", action="store_true",
                         help="Age per-window expert frequencies and favor scalar decode accesses")
+    parser.add_argument("--frequency-rows", type=int, default=0, choices=(16, 32, 64, 128),
+                        help="Credit each expert once per group of prompt rows within a sweep")
     parser.add_argument("--frequency-prefill-only", action="store_true",
                         help="Use frequency for prompt windows and LRU for scalar eviction")
     parser.add_argument("--protected-percent", type=int, default=0,
@@ -1833,8 +1843,9 @@ if __name__ == "__main__":
     parser.add_argument("--verify-mtp", type=Path, help="CUDA draft library for verification")
     parser.add_argument("--logit-digest", action="store_true",
                         help="Hash all post-softcap predictions for independent/pipeline comparison")
-    parser.add_argument("--prefill-width", type=int, choices=(1, 2, 3, 4, 8, 16, 32, 64, 128), default=1,
-                        help="CUDA prompt chunk size before the last prompt token")
+    parser.add_argument("--prefill-width", type=int, default=1,
+                        choices=(1, 2, 3, 4, 8, 16, 32, 64, 128, 256, 512, 1024),
+                        help="CUDA prompt chunk size (above 128 build host and CUDA with -DIFN_SMALL_WIDE_PROMPT)")
     experiment = parser.add_mutually_exclusive_group()
     parser.add_argument("--pipeline-requests", type=int, choices=(2, 4), default=2)
     experiment.add_argument("--compare-reuse", action="store_true",
@@ -1887,7 +1898,7 @@ if __name__ == "__main__":
         parser.error("Delayed pinning requires pinned sources and must fit the RAM budget")
     if args.reuse_slots and args.expert_vram_mib is None:
         parser.error("--reuse-slots requires an expert VRAM budget")
-    if args.frequency_prefill_only:
+    if args.frequency_prefill_only or args.frequency_rows:
         args.frequency_cache = True
     if args.frequency_cache and (not args.prompt_moe or not args.reuse_slots
                                  or not (args.logit_digest or args.mtp_reference)

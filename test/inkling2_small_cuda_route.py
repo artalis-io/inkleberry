@@ -9,7 +9,7 @@ from pathlib import Path
 from inkling2_small_text import CudaProjections, DeviceExperts, EXPERTS, HIDDEN, ResidentWeights, Route, TOP_K
 
 
-def split_window(device, address, cleanup, reuse, layer):
+def split_window(device, address, cleanup, reuse, layer, rows):
     # Tied rows select slots 0..7. The first is the only nonzero expert.
     # Retire its descriptor and overwrite its weights immediately after
     # submission. Its original contribution must survive the late pass.
@@ -46,7 +46,7 @@ def split_window(device, address, cleanup, reuse, layer):
         update(slot, active if slot == 0 else empty)
     vector = C.c_float * HIDDEN
     bias = (C.c_float * EXPERTS)()
-    count = 63 if reuse > 1 else 64
+    count = rows or (63 if reuse > 1 else 64)
     routes = (Route * count)()
     inputs = (vector * count)(*(vector(i + 1) for i in range(count)))
     reference = (vector * count)()
@@ -138,13 +138,15 @@ def split_window(device, address, cleanup, reuse, layer):
         assert bytes(output) == bytes(reference)
         if reuse > 1:
             delta = [y - x for x, y in zip(before, counters())]
-            assert delta == ([8, 8, 120] if reuse == 4 else [8, 248, 0]), delta
+            quads, tail = divmod(count, 4) if reuse == 4 else (0, count)
+            pairs, singles = divmod(tail, 2)
+            assert delta == [TOP_K * n for n in (singles, pairs, quads)], delta
     finally:
         device.check(abort(work))
     print(f"Small layer {layer} split-window abort, incomplete refill and in-flight retirement passed")
 
 
-def run(library, gpu, overlap=False, reuse=1):
+def run(library, gpu, overlap=False, reuse=1, rows=None):
     with ExitStack() as cleanup:
         device = CudaProjections(library, gpu, cleanup)
         DeviceExperts(device, 0, 0, cleanup, device_route=True, prompt_reuse=reuse)
@@ -167,7 +169,7 @@ def run(library, gpu, overlap=False, reuse=1):
                 raise AssertionError("Incomplete route used resident expert output")
         if overlap:
             for layer in (0, 40):
-                split_window(device, address, cleanup, reuse, layer)
+                split_window(device, address, cleanup, reuse, layer, rows)
     print("Small CUDA ties, uncorrected coefficients and missing slots passed")
 
 
@@ -177,7 +179,8 @@ if __name__ == "__main__":
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--overlap", action="store_true")
     parser.add_argument("--reuse", type=int, choices=(1, 2, 4), default=1)
+    parser.add_argument("--rows", type=int, choices=(128, 256, 512, 1023, 1024))
     args = parser.parse_args()
-    if args.reuse > 1 and not args.overlap:
-        parser.error("--reuse requires --overlap")
-    run(args.library, args.gpu, args.overlap, args.reuse)
+    if (args.reuse > 1 or args.rows) and not args.overlap:
+        parser.error("--reuse and --rows require --overlap")
+    run(args.library, args.gpu, args.overlap, args.reuse, args.rows)

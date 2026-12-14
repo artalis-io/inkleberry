@@ -38,8 +38,8 @@ class VerifyTest(unittest.TestCase):
         return blocks, anchors
 
     def test_prompt_chunks_leave_anchor_for_scalar_prediction(self):
-        for width in range(1, 5):
-            for length in range(1, 17):
+        for width in (1, 2, 3, 4, 64, 128, 256, 512, 1024):
+            for length in (*range(1, 17), width, width + 1, width + 2, 1024):
                 prompt = list(range(length))
                 seen = []
 
@@ -204,10 +204,17 @@ class VerifyTest(unittest.TestCase):
             report["cache"] = cache_settings(args)
             run()
             self.assertTrue(json.loads((path / "verification.json").read_text())["frequency_cache"])
+            args.frequency_rows = 64
+            with self.assertRaisesRegex(ValueError, "Mismatched"):
+                run()
+            report["cache"] = cache_settings(args)
+            run()
+            self.assertEqual(json.loads((path / "verification.json").read_text())["frequency_rows"], 64)
             args.frequency_prefill_only = True
             with self.assertRaisesRegex(ValueError, "Mismatched"):
                 run()
             args.frequency_prefill_only = False
+            args.frequency_rows = 0
             args.frequency_cache = False
             report["cache"] = cache_settings(args)
             args.prompt_reuse = 4

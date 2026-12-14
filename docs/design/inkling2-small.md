@@ -5234,3 +5234,165 @@ four. Both independent greedy and speculative runs matched all 372
 tokens and full logit digests. The eight warm requests accepted 92
 proposals. Median decode was 21.43 tok/s greedy and 17.58 tok/s MTP.
 This checks compatibility and still favors greedy for this workload.
+
+## Separating prefill sweep width from cache frequency on core-1
+
+Grouping more committed prompt rows gives each layer more chances to
+reuse an uploaded expert. With one credit per sweep, a frequent expert
+and a one-off visit can receive identical scores. Keep the complete
+selection protected until projection, but credit the first visit per
+expert in each consecutive group of 64 rows. A subsequent visit in
+the same sweep touches a held slot. The RAM reader still submits at
+most one read per distinct new expert. Ordered reduction, the scalar
+anchor, temporal verification and per-lane history are unchanged.
+
+Use the standalone AVX2 host and CUDA builds above. Add
+`-DIFN_SMALL_WIDE_PROMPT` to **both** compile commands to qualify
+256, 512 or 1,024 rows. Rebuild both libraries before running the
+driver. The default 128-row prompt allocation remains available
+without the define. The wide build reserves up to 379.6 MiB of
+prompt scratch per active GPU executor instead of 47.4 MiB, even
+when running its narrow control. Two host frame banks occupy 324 MiB
+per lane at width 1,024. Choose width and scoring independently with
+`--prefill-width 1024 --frequency-rows 64`. The latter implies
+`--frequency-cache`. Omit it and pass `--frequency-cache` to restore
+one credit per sweep. Groups restart at each sweep. The prompt limit
+remains 1,024 input tokens, including the last token predicted
+through the scalar path. The eight-row attention tile is independent.
+
+Repeat the preceding depth-four, lazy-page configuration on the
+saved code and pipeline inputs, in order, from empty application
+caches. Use 16 outputs, full logit digests and no prefix reuse.
+The following exploratory observations use one request per cell.
+Upload counts in GiB for each input include its first prediction.
+Decode counts include the following 15 steps.
+
+| Evidence | Sweep | Credit rows | 512 prefill / decode | 1,024 prefill / decode |
+|---|---:|---:|---:|---:|
+| widefreq.xkbuNs | 64 | sweep | 286.41 / 7.71 | 430.87 / 23.73 |
+| widefreq.xkbuNs | 128 | sweep | 279.35 / 7.74 | 401.73 / 25.70 |
+| sweep.QZaILy | 64 | sweep | 286.46 / 7.76 | 431.62 / 23.76 |
+| sweep.QZaILy | 256 | sweep | 375.32 / 9.86 | 445.69 / 21.70 |
+| sweep.QZaILy | 512 | sweep | 233.40 / 18.92 | 367.92 / 21.23 |
+| credit.PVAwml | 256 | 64 | 278.58 / 8.08 | 320.53 / 24.01 |
+| credit.PVAwml | 512 | 64 | 233.27 / 8.27 | 247.86 / 24.68 |
+
+The first build used the standard cap. The next two probes used
+an intermediate 512-row compile cap. Scratch space affects the
+free-memory reserve, so compare controls within the same build.
+Both bracketed sweeps reproduced their initial 64-row upload counts.
+All runs matched the prior token sequences and logit digests.
+
+### Full sweep versus narrow controls
+
+With the final wide build use 64 / 1,024 / 64 rows, always scoring
+at 64. Evidence `fullwindow.UcyPj7`. All 96 predictions and full
+digests matched the preceding reference. Both requests together
+required 1,152 / 96 / 1,152 grouped expert calls. Four-row tiles
+covered 64% / 93% / 64% of picks. RAM expert payload peaked at
+287.02 GiB with no evictions.
+
+| Input | TTFT s | Prefill uploads GiB | Copy calls s | Decode uploads GiB |
+|---|---:|---:|---:|---:|
+| 512 | 51.51 / 48.98 / 51.27 | 286.66 / 233.30 / 286.66 | 18.91 / 17.18 / 18.90 | 7.76 / 8.27 / 7.76 |
+| 1,024 | 44.46 / 32.48 / 44.93 | 432.56 / 173.46 / 432.56 | 20.37 / 9.71 / 20.37 | 23.87 / 24.42 / 23.87 |
+
+The first prompt must load previously unseen experts. The second
+starts with a populated bank and benefits more from grouping.
+On this second request, eliminating the **remaining** measured copy
+interval alone at fixed other costs would lower TTFT to about 22.8 s.
+This is a time budget, since early projection can overlap those calls.
+
+### Warm wide-window qualification
+
+Evidence `warmwide.VZSqeg`. Repeat the full sweep bracket with
+`--repeat 8` per process. Alternate the same 512 and 1,024 token
+inputs, discard the first rotation for timing and retain three more.
+All 384 predictions and full logit digests matched the independent
+prior narrow runs. All 18 timed requests had zero expert RAM misses
+in both phases. Whole-card peak samples were 85,870 and 90,860 MiB.
+The table reports per-request medians [minimum, maximum] unless
+marked as totals or percentiles. Prefill counts the full prompt
+through the first prediction. Decode counts 15 subsequent steps.
+
+| Warm singleton | 64 before | 1,024 | 64 after |
+|---|---:|---:|---:|
+| Prefill tok/s | 29.31 [27.10, 31.26] | 38.96 [37.92, 40.46] | 29.31 [27.09, 31.26] |
+| TTFT s, 512 | 16.46 | 12.86 | 16.42 |
+| TTFT s, 1,024 | 37.34 | 26.79 | 37.36 |
+| Decode tok/s | 13.27 [9.70, 16.80] | 13.21 [9.65, 16.74] | 13.29 [9.67, 16.78] |
+| Pooled p95 token interval ms | 120.32 | 120.53 | 120.20 |
+| End-to-end output tok/s | 0.666 [0.407, 0.926] | 0.860 [0.560, 1.179] | 0.666 [0.407, 0.926] |
+| Total prefill uploads GiB | 1,718.00 | 777.06 | 1,718.00 |
+| Total decode uploads GiB | 58.52 | 60.71 | 58.52 |
+
+Median paired prefill ratios were 1.344 [1.325, 1.355] and 1.345
+[1.324, 1.355]. Decode ratios were 0.994 [0.990, 1.000] and 0.997
+[0.990, 1.000]. End-to-end ratios were 1.323 [1.306, 1.331] and
+1.324 [1.305, 1.333]. Bootstrap matched request ratios within each
+prompt length, three samples each with replacement, 10,000 resamples,
+95% intervals, Python seed 86. This measures timing variation within
+two repeated prompts. Decode traffic increased 3.7% while observed
+decode rate stayed within 1% of both controls.
+
+Keep wide sweeps opt-in. Test independent lanes and queued latency
+before selecting a multi-user policy. The larger scratch allocation
+and longer uninterrupted per-stage work can affect other requests.
+This experiment covers greedy generation. The MTP qualification
+driver still restricts total positions to 128.
+
+## Resident expert efficiency relative to Mini
+
+Reanalysis of the original Mini `minifit.v6AccN` and eight-row
+Small `tiletrace.4dBvLk` Nsight Systems exports on core-1. These
+are existing 16-in / 16-out captures, separate from the wide sweep
+experiments. Both used the same raw prompt IDs, no speculation,
+no prefix reuse and greedy generation. Mini used one GPU with
+NVFP4, BF16 KV and graphs. Small used two sequential GPU stages,
+FP32 KV and the exact FP32 expert path. All six final Small runs
+reported zero expert uploads. The table uses the last complete
+range per phase. Small's two traced decode ranges measured 105.06
+and 105.12 ms of expert kernels.
+
+Count 48 visits × 8 selected experts × 3 matrices × hidden ×
+intermediate per token. Mini uses 2,304 × 1,152, Small 4,608 ×
+2,304. This gives exactly 4× the logical weight elements. The
+Mini trace only launched format 0 (NVFP4). Count 9/16 byte per
+NVFP4 weight with scale, and 33/32 per MXFP8 weight with scale.
+Small has 40 NVFP4 and 8 MXFP8 visits. Excluding per-expert scalar
+factors gives 1.720 and 7.835 decimal GB per token, a ratio of
+4.556. This is logical work. It excludes activation traffic and
+does not measure DRAM bytes. Prefill reuses weights across rows.
+
+| Resident expert kernels | Mini | Small | Time ratio | Small logical work/s relative to Mini |
+|---|---:|---:|---:|---:|
+| Prefill through first prediction, 16 inputs | 8.486 ms | 83.691 ms | 9.86× | 41% |
+| Decode, 15 subsequent steps | 19.528 ms | 105.119 ms | 5.38× | 74% |
+
+Decode effective logical packed throughput is 1,321 vs 1,118 GB/s
+(85%). The byte-scaled Mini comparison suggests 5.93 ms per token
+against Small's measured 7.01 ms. Matching that would save about
+1.08 ms per decode step with everything else fixed. Small's BF16
+linear kernels alone took 125.55 ms across the 15 steps, or 8.37 ms
+per step. Expert parity alone cannot close the end-to-end gap.
+For prefill prioritize grouping efficiency and compute per selected
+row. The byte ratio cannot predict physical traffic with distinct
+routing, reuse and tile shapes.
+
+To reproduce, join each export's `CUPTI_ACTIVITY_KIND_KERNEL.shortName`
+to `StringIds.id` and select kernels wholly inside the final
+`NVTX_EVENTS.text` ranges `ifn_prefill` and `ifn_decode`. Sort by
+start and sum the union of intervals in each range. Mini includes
+`ifn_cuda_moe_up_tc_kernel` and `ifn_cuda_moe_down_tc_kernel`, which
+fuse activation and weighted reduction. Their decode durations sum
+to 21.81 ms before removing overlap. Small includes
+`ifn_small_exact_expert_linear`, `ifn_small_expert_activation` and
+`ifn_small_accumulate_selected`. Exclude router selection, cache
+management and host gaps on both sides. Check 720 up/down pairs
+per decode range and inspect `demangledName` for quantization.
+The same-format Small NVFP4 projections alone averaged 129 µs
+per visit on GPU 0 and 128.5 µs on GPU 1. Mini's fused expert
+range averaged 27.1 µs per visit. These are service-path traces
+with different arithmetic, routing and launches. Confirm any proposed
+kernel change with resident CUDA events at matched shapes, formats
+and route multiplicities before changing the numerical profile.

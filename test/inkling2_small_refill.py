@@ -144,6 +144,25 @@ class RefillTest(unittest.TestCase):
                 cache.prompt(self.loader, 0, None, None, None, 3)
         self.assertFalse(self.resident)
 
+    def test_frequency_credits_subwindows_without_reuploading(self):
+        def select(work, layer, weights, bias, source, routes, count):
+            for i, route in enumerate(routes):
+                offset = int(64 <= i < 128)
+                route.ids[:] = range(offset, offset + TOP_K)
+
+        self.gpu.lib.ifn_small_cuda_prompt_routes.side_effect = select
+        with ExitStack() as stack:
+            cache = DeviceExperts(self.gpu, 36, 0, stack, device_route=True,
+                                  frequency_cache=True, frequency_rows=64)
+            cache.prompt(self.loader, 0, None, None, None, 129)
+            self.assertEqual((cache.misses, cache.hits), (9, 129 * TOP_K - 9))
+            self.assertEqual(self.serial, 9)
+            self.assertEqual(cache.frequency.touches, 3 * TOP_K)
+            self.assertEqual([cache.frequency.scores[0, i] for i in range(9)],
+                             [2] + [3] * 7 + [1])
+            self.assertEqual(self.gpu.lib.ifn_small_cuda_prompt_project.call_count, 1)
+        self.assertFalse(self.resident)
+
     def test_prefill_only_frequency_returns_to_lru_for_scalar_access(self):
         with ExitStack() as stack:
             cache = DeviceExperts(self.gpu, 8, 0, stack, frequency_cache=True, prefill_only=True)

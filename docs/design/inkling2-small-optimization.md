@@ -38,8 +38,26 @@ copy calls and waited 5.5 s on the reader. [Four parallel readers](inkling2-smal
 cut cold wait to 6.67 s and improved paired turnover prefill.
 They left the second prompt close to the controls. Repeat solo
 decode with stable host load and storage state before changing the
-default. For the second case, target fewer expert uploads per prompt
-token and measure both copy time and bytes at fixed input IDs.
+default. For the second case, [wide prefill with independent cache
+scoring](inkling2-small.md#warm-wide-window-qualification) cut total
+warm prefill uploads from 1,718 to 777 GiB and raised the median from
+29.31 to 38.96 tok/s. Decode uploads rose 3.7%. Next check independent
+paired requests, unequal lengths, first-token latency per lane and p95
+decode intervals before recommending larger sweeps outside solo runs.
+
+## Resident efficiency gate
+
+Steps 1–4 have working experiments. The next gate is in step 2.
+[Resident expert profiles](inkling2-small.md#resident-expert-efficiency-relative-to-mini)
+show that Small delivers 74% of Mini’s matrix work per second in
+decode and 41% in prefill. Both figures exclude cache misses.
+Measure the up and down projections, activation and weighted sum
+in isolation on one GPU. Separate NVFP4 and MXFP8. Match active
+expert count and route multiplicity, then compare the two model
+shapes per logical element and per packed byte. Verify against the
+FP32 path before testing alternatives end to end. Profile BF16 dense
+work and host gaps separately. Keep the wide-window paired test on
+the roadmap after this check.
 
 ## Work in order
 

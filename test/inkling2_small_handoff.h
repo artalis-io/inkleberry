@@ -9,7 +9,12 @@ enum {
     // all eight rows supported by the BF16 projection dispatcher.
     IFN_SMALL_TEMPORAL_ROWS = 4,
     IFN_SMALL_ATTENTION_ROWS = 8,
+    // Keep the larger grouped-expert scratch opt-in for both host and CUDA.
+#ifdef IFN_SMALL_WIDE_PROMPT
+    IFN_SMALL_PROMPT_ROWS = 1024,
+#else
     IFN_SMALL_PROMPT_ROWS = 128,
+#endif
     IFN_SMALL_WIDTH = 4608,
     IFN_SMALL_MAX_DEVICE_CONTEXT = 4096,
     IFN_SMALL_LAYERS = 48,
