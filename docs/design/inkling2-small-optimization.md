@@ -69,6 +69,11 @@ raised those warm rates to 73.64/36.74 solo and 97.09/58.61 paired.
 The first paired prefill still took 38–47 seconds to process 32 input
 tokens with 89.5 GiB of expert uploads. Profile cold reads, staging
 and transfers separately before changing defaults.
+
+[Parallel row preparation and host LTO](inkling2-small.md#parallel-row-preparation-around-cuda-launches)
+raised warm solo rates to 100.65/38.16 and paired aggregate rates to
+127.36/59.74. Keep these build flags opt-in. The paired p95 interval
+rose from 44.10 to 45.26 ms and MTP still trails greedy decode.
 Compare expert down projection and wider reuse separately. Repeat the wide
 prefill test on unequal paired requests before changing any defaults.
 

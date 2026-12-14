@@ -5890,3 +5890,136 @@ Evidence in the `last.y8YUPH` bundle, `roof.cu` and `roof.log`.
 Copy traffic includes writes. Linear kernels predominantly read.
 Square GEMM efficiency cannot be assumed for sparse, narrow routed
 projections. These are calibration results only.
+
+### Parallel row preparation around CUDA launches
+
+The CPU depth mixer uses one ordered FP32 sum over 4,608 channels
+for each RMS and dot product. A parallel tree reduction would change
+that order. Instead, the Small qualification driver can distribute
+independent rows to host workers while preserving the original math.
+The preceding 16-row trace had about 86 ms of gaps around downloads
+and uploads of activation tiles. Even eliminating all of these gaps
+would save at most 86 ms of that traced prefill. The greedy decode
+path has no independent prompt rows, so measure it separately.
+
+The stage owner retains CUDA submission, Python callbacks, route
+publication, history and tap ownership. It prepares the Q/K/V rows
+before attention and, with both postprocessing flags enabled, the
+expert inputs after convolution. Each worker writes a private row
+and status. The owner joins the team and checks statuses in input
+order before the next projection. A nonfinite value injected in the
+last row of the second tile must stop the window before routing and
+leave the lane unusable.
+
+**Build and repeat.** On core-1 use GCC 13.3 and the standalone AVX2
+Small host build above with `-O2 -fno-fast-math -ffp-contract=off`.
+Add `-flto` to the host compile and link. For the parallel experiment
+also add `-DIFN_SMALL_PARALLEL_ROWS -fopenmp` to that command. Keep
+the AVX2 object separate and the CUDA binary unchanged. Use
+`OMP_WAIT_POLICY=PASSIVE OMP_DYNAMIC=FALSE OMP_NUM_THREADS=4` and
+CPU affinity 16–23. A stage caps its team at four, including its
+caller. The build remains serial without the define. Run the native
+scheduler test on a standard-window build. For the benchmarks add
+`-DIFN_SMALL_WIDE_PROMPT` on both sides as before.
+
+Use the same code prompt as `last.y8YUPH`, including `--prompt-last`,
+16 generated tokens, and 16 requests per process. Discard four for
+timing, retain all for correctness. Compare three separate brackets.
+
+1. `lto.7acsBA` toggles only host link-time optimization on `c8ff3ff`.
+2. `rows.shhbuw` uses the initial parallel prototype with one, four,
+   then one worker in the same LTO binary. An earlier invocation
+   `rows.xksdG1` was stopped before measurement because the thread
+   count was unspecified. Its samples are excluded.
+3. `rowcap.4Lh7be` compares the combined bounded build against the
+   original `c8ff3ff` host on either side. The CUDA library SHA-256
+   is `016c3d84bef3dadf1d4b01f1de27a6e14e10bfc478bfab0d632503918d0d41b4`.
+
+| Warm tok/s, median [min, max] | Before | Candidate | After |
+|---|---:|---:|---:|
+| LTO prefill | 78.24 [78.06, 78.31] | 85.17 [85.08, 85.26] | 78.08 [77.75, 78.16] |
+| LTO decode | 36.77 [36.68, 36.80] | 38.28 [38.26, 38.33] | 36.79 [36.74, 36.81] |
+| Threads prefill | 82.99 [82.74, 83.10] | 99.84 [98.96, 100.39] | 83.55 [83.28, 83.70] |
+| Threads decode | 37.93 [37.87, 37.94] | 37.93 [37.80, 37.95] | 37.93 [37.67, 37.94] |
+| Combined prefill | 78.25 [77.76, 78.65] | 100.65 [99.96, 101.17] | 78.39 [78.28, 78.55] |
+| Combined decode | 36.79 [36.69, 36.81] | 38.16 [38.15, 38.18] | 36.75 [36.73, 36.78] |
+
+All 2,304 token IDs and logit digests matched the previous control.
+No measured expert misses. Combined prefill ratios were 1.288
+[1.285, 1.289] and 1.283 [1.281, 1.289], decode 1.037 [1.037, 1.038]
+and 1.039 [1.038, 1.039]. Use paired median ratios, 10,000 bootstrap
+resamples and seed 91. Pooled p95 token intervals were 27.57 / 26.60 /
+27.58 ms. MTP `capmtp.NpBHT3` matched all 256 tokens and logit digests.
+Six proposals were accepted per request, but the warm median of 431 ms
+for 15 steps still trails about 393 ms greedy.
+
+**Two independent requests.** Repeat the `steady.4stQGR` protocol with
+the same control and combined hosts as the last bracket. Use eight
+warm-ups and 16 measured cohorts per arm. Evidence `cappair.SrfJNt`.
+The two stage owners still execute the pipeline in order for each
+sequence. Tokens and complete logit hashes matched the independent
+references across all 2,304 predictions. No measured expert misses.
+
+| Warm metric | Before | Combined | After |
+|---|---:|---:|---:|
+| Aggregate prefill tok/s | 99.99 [92.94, 100.31] | 127.36 [126.07, 129.30] | 100.08 [99.34, 100.28] |
+| Aggregate decode tok/s | 58.51 [57.20, 58.83] | 59.74 [56.85, 60.68] | 58.53 [58.16, 58.82] |
+| End-to-end tok/s | 38.41 [36.83, 38.56] | 42.54 [40.95, 43.04] | 38.42 [38.20, 38.58] |
+| First prediction ms by lane | 206 / 320 | 162 / 251 | 205 / 320 |
+| Decode tok/s from first prediction by lane | 24.58 / 29.25 | 26.05 / 29.86 | 24.59 / 29.26 |
+| Pooled p95 interval ms | 44.10 | 45.26 | 44.27 |
+
+Paired prefill ratios were 1.274 [1.270, 1.286] and 1.275 [1.267,
+1.283]. Decode ratios were 1.026 [1.003, 1.029] and 1.021 [1.004,
+1.026]. The first lane's median first interval fell from 142 to
+118 ms. The cohort barrier is still visible and p95 rose 2–3%.
+
+**Long solo replay.** Repeat the 1,024-row wide-window protocol with
+`--prompt-last`, a 64-row frequency window, four prompt readers and the
+same control and combined hosts. Evidence `rowlong.TQ7hvn`. Alternate
+512 code and 1,024 document tokens, generating 16 tokens per request.
+Exclude the first pair per process. Report the two lengths separately
+because the decode transfer volume changes substantially between prompts.
+Each length has only three measured repeats per arm.
+
+| Warm median | Before | Combined | After |
+|---|---:|---:|---:|
+| 512 prefill tok/s | 47.87 | 56.43 | 47.99 |
+| 1,024 prefill tok/s | 45.43 | 52.39 | 45.45 |
+| 512 decode tok/s | 17.36 | 17.63 | 17.42 |
+| 1,024 decode tok/s | 10.28 | 10.38 | 10.29 |
+| Pooled p95 interval ms | 115.84 | 115.43 | 116.08 |
+
+The six paired prefill ratios have medians 1.167 [1.166, 1.255] and
+1.162 [1.160, 1.166] against the adjacent controls. Decode ratios
+were 1.011 [1.010, 1.068] and 1.009 [1.008, 1.010]. Bootstrap within
+length, 10,000 resamples, seed 91. All 384 predictions and logit
+hashes matched the retained wide-window reference. Every arm had zero
+warm host-cache misses and uploaded 774.80 GiB in prefill and 61.10 GiB
+in decode. The latter implies ~79 tok/s at 53.6 GiB/s for 90 steps
+if serial transfers were the only cost. Peak sampled GPU usage was
+85,870 and 90,866 MiB. First-request process storage reads varied
+from 97.58 to 160.62 GiB, so exclude cold timing from the comparison.
+
+### Paired NVFP4 activation loads
+
+Reject this scratch experiment (`bench.OfhONe`). Repeat the matched
+resident experts protocol on GPU 0 with synthetic weights and the
+unchanged Mini control. In Small's exact NVFP4 projection only, read
+two adjacent FP32 activations via aligned float2 and keep FMA order.
+Disassembly confirmed 75 wide loads in place of 150 scalar loads
+across the inspected specializations. The weight traffic is unchanged.
+Analytical checks passed in all arms. Median stage times in µs over
+12 samples of 32 calls each after three warm-ups follow.
+
+| Rows / sharing | Before | Paired | After |
+|---|---:|---:|---:|
+| 1 / 1 | 141.59 | 142.50 | 142.83 |
+| 8 / 1 | 1253.02 | 1289.83 | 1288.76 |
+| 8 / 2 | 820.24 | 1095.33 | 830.22 |
+| 8 / 4 | 629.72 | 1037.05 | 639.44 |
+| 8 / 8 | 599.38 | 857.06 | 606.27 |
+
+For 8 / 4 the paired speed ratios were 0.608 [0.605, 0.609] and
+0.617 [0.615, 0.619] (10,000 bootstrap samples, seed 87). No singleton
+win against both controls. No checkpoint run warranted.

@@ -11,7 +11,8 @@ from inkling2_small_text import (
 )
 
 
-def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_project=False, predict=False):
+def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_project=False, predict=False,
+        invalid_row=False):
     total = sum(widths) + 1
     lane = (lib.ifn_small_text_create_post(total, b"cpu-scalar-fp32-v1", 24) if post else
             lib.ifn_small_text_create(total, b"cpu-scalar-fp32-v1", 24, True))
@@ -49,6 +50,8 @@ def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_pr
             source = inputs[i % 3] + i * width_bytes
             C.memmove(dest + i * width_bytes, source, width_bytes)
             C.c_float.from_address(dest + i * width_bytes + 4 * (position + i)).value += 1
+        if invalid_row and layer == 25 and position == 8:
+            C.c_float.from_address(dest + (n - 1) * width_bytes).value = float("nan")
         return 0
 
     @DeviceAttention
@@ -114,6 +117,10 @@ def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_pr
         for width in widths:
             status = advance(width)
             if status:
+                if invalid_row:
+                    assert visits[-1] == 25 and batches[-1] == (24, width)
+                    assert advance(1) and visits[-1] == 25
+                    return
                 if fail_project:
                     assert positions[-1][:3] == (25, 0, width)
                     assert advance(1) and visits[-1] == 25
@@ -131,7 +138,7 @@ def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_pr
                     value = scratch[base + (block + 1) * HIDDEN]
                     assert abs(value * value / HIDDEN - 1) < 1e-5, (block, value)
             start += width
-        assert not fail_at and start == total - 1
+        assert not fail_at and not invalid_row and start == total - 1
         if predict:
             assert heads == [(VOCAB, C.addressof(output) + (widths[-1] - 1) * width_bytes, C.addressof(logits))]
             assert 22 < logits[0] < 23 and logits[VOCAB] == 123
@@ -194,4 +201,5 @@ if __name__ == "__main__":
         assert run(lib, [5, 128], grouped=grouped, post=True) == baseline
         run(lib, [13], (25, 8), grouped=grouped, post=True)
     run(lib, [13], (25, 8), grouped=True)
+    run(lib, [13], mlp=True, post=True, invalid_row=True)
     print("Small native prompt schedule and tap agreement passed")
