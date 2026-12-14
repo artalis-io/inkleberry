@@ -9,6 +9,8 @@ import json
 from threading import Lock
 from time import monotonic
 
+from inkling2_small_ranges import mark
+
 
 class Lane:
     """The native frame is already host-visible at the layer cut."""
@@ -145,16 +147,18 @@ def run_pair(pool, lanes, prompts, limit, eos, mixed, paired=False, counters=Non
         return ready
 
     initial = counters() if counters else None
-    first, ready, start = phase(pool, lanes, generate)
+    with mark(b"ifn_mixed" if mixed else b"ifn_prompt"):
+        first, ready, start = phase(pool, lanes, generate)
     run = {}
     if mixed:
         wall = first
     else:
         boundary = counters() if counters else None
-        if paired:
-            decode, _, _ = phase(pool, lanes, lambda i, lane: lane.decode_with(lanes[i + 1], limit, eos), 2)
-        else:
-            decode, _, _ = phase(pool, lanes, lambda i, lane: lane.decode(limit, eos))
+        with mark(b"ifn_decode"):
+            if paired:
+                decode, _, _ = phase(pool, lanes, lambda i, lane: lane.decode_with(lanes[i + 1], limit, eos), 2)
+            else:
+                decode, _, _ = phase(pool, lanes, lambda i, lane: lane.decode(limit, eos))
         wall = dict(seconds=monotonic() - start,
                     overlap_lower_seconds=first["overlap_lower_seconds"] + decode["overlap_lower_seconds"])
         first["tokens"] = sum(map(len, prompts))

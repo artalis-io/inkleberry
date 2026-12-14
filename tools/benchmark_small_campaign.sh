@@ -2,6 +2,8 @@
 # Linux operator probe. Run at the checkout root under an exclusive reservation.
 set -euo pipefail
 : "${MODEL:?}" "${VERIFIED:?}" "${HOST:?}" "${CUDA:?}" "${OUT:?}" "${GPU0:?}" "${GPU1:?}"
+case ${1:-fast} in fast|solo|long|agent|profile|profile-long) ;; *) exit 2 ;; esac
+[[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held ]]
 [[ $GPU0 != "$GPU1" ]]
 [[ $(ulimit -l) = unlimited || $(ulimit -l) -ge 62914560 ]]
 [[ $(nvidia-smi --query-gpu=uuid --format=csv,noheader -i 0) = "$GPU0" ]]
@@ -37,9 +39,17 @@ run() {
     date -Is
     local cmd=(taskset -c 16-23 python3 -B test/inkling2_small_text.py "$MODEL" "$VERIFIED" "$HOST"
                "$OUT/$name" --cuda-projections "$CUDA" --cuda-attention "$CUDA" "${common[@]}" "$@")
+    if [[ ${profile:-0} = 1 ]]; then
+        export IFN_SMALL_NVTX=1
+        cmd=(nsys profile --sample=none --cpuctxsw=none --trace=cuda,nvtx
+             --output="$OUT/$name" "${cmd[@]}")
+    fi
     printf '%q ' "${cmd[@]}" >"$OUT/$name.cmd"
     echo "RUN $name"
     /usr/bin/time -v -o "$OUT/$name.time" "${cmd[@]}"
+    if [[ ${profile:-0} = 1 ]]; then
+        nsys export --type sqlite --output "$OUT/$name.sqlite" "$OUT/$name.nsys-rep"
+    fi
     date -Is
 }
 if [[ ${SUITE:-dev} = held ]]; then
@@ -52,6 +62,16 @@ else
     read -ra b <dev/english
     read -ra c <dev/typescript
     read -ra d <dev/json
+fi
+profile=0
+if [[ ${1:-} = profile* ]]; then profile=1; fi
+if [[ ${1:-} = profile-long ]]; then
+    export OMP_NUM_THREADS=8
+    for n in 2048 8192; do
+        run "long$n" --generate 1 --head-on-first --long-prefill --prefill-width "$n" \
+            --repeat 2 --prompt-ids "${a[@]:0:n}"
+    done
+    exit 0
 fi
 if [[ ${1:-} = long ]]; then
     # Long diagnostic, one first prediction only. Use the same LRU policy.
@@ -72,6 +92,11 @@ if [[ ${1:-} = agent ]]; then
     exit 0
 fi
 panel=(--generate "$g" --prefill-width "$n" --prompt-ids "${a[@]:0:n}")
+if [[ $profile = 1 ]]; then
+    run solo "${panel[@]}" --repeat 2
+    run pair "${panel[@]}" --alternate-prompt-ids "${b[@]:0:n}" --pipeline overlap --repeat 2
+    exit 0
+fi
 run solo "${panel[@]}" --repeat 7
 if [[ ${1:-} = solo ]]; then exit 0; fi
 panel+=(--alternate-prompt-ids "${b[@]:0:n}")

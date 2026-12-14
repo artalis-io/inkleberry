@@ -22,6 +22,7 @@ import struct
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from inkling2_small_ranges import mark
 from inkling2_small_reference import (
     EXPERTS, HIDDEN, PIN, PROVENANCE, SCHEMA, TOP_K, VOCAB,
     checkpoint_identity, host_memory, probe_steps,
@@ -1552,19 +1553,21 @@ def generate(args, library, loader, profile, caches):
         digest = hashlib.sha256() if args.logit_digest else None
         with (loader.lane(library, len(prompt) + args.generate, profile, args.layer_cut) as lane,
               token_step(args, library, loader, lane, inspect=digest.update if digest else None) as step):
-            start = time.monotonic()
-            tokens = [first_token(step, prompt, args.prefill_width, args.prompt_last)]
-            ttft = time.monotonic() - start
+            with mark(b"ifn_prompt"):
+                start = time.monotonic()
+                tokens = [first_token(step, prompt, args.prefill_width, args.prompt_last)]
+                ttft = time.monotonic() - start
             boundary = [cache.report() for cache in caches]
             if ram:
                 ready = ram.counters()
             latencies = []
-            for _ in range(1, args.generate):
-                if tokens[-1] in eos:
-                    break
-                start = time.monotonic()
-                tokens.append(step(tokens[-1], True))
-                latencies.append(time.monotonic() - start)
+            with mark(b"ifn_decode"):
+                for _ in range(1, args.generate):
+                    if tokens[-1] in eos:
+                        break
+                    start = time.monotonic()
+                    tokens.append(step(tokens[-1], True))
+                    latencies.append(time.monotonic() - start)
             after = [cache.report() for cache in caches]
             results.append(dict(tokens=tokens, prefill_seconds=ttft, decode_seconds=latencies,
                                 expert_tiers=expert_traffic(before, after),
@@ -1598,10 +1601,11 @@ def run(args):
         raise RuntimeError("The Small CPU fixture requires 24 GiB available RAM")
     if args.expert_ram_mib and args.expert_ram_mib << 20 > available:
         raise RuntimeError("The expert RAM budget exceeds available host memory")
-    identity = checkpoint_identity(args.model)
-    if json.loads(args.verified.read_text()) != dict(sha256=PIN["sha256"], files=identity):
-        raise RuntimeError("Expected the pinned, unchanged checkpoint verification receipt")
-    shards = Shards(args.model)
+    with mark(b"ifn_checkpoint_index"):
+        identity = checkpoint_identity(args.model)
+        if json.loads(args.verified.read_text()) != dict(sha256=PIN["sha256"], files=identity):
+            raise RuntimeError("Expected the pinned, unchanged checkpoint verification receipt")
+        shards = Shards(args.model)
     library = C.CDLL(str(args.library.resolve()))
     library.ifn_small_text_create.argtypes = [C.c_size_t, C.c_char_p, C.c_size_t, C.c_bool]
     library.ifn_small_text_create.restype = C.c_void_p
@@ -1629,24 +1633,25 @@ def run(args):
     args.output.mkdir()
     with ExitStack() as cleanup:
         gpu_ids = [args.cuda_gpu] if args.second_gpu is None else [args.cuda_gpu, args.second_gpu]
-        projections = [CudaProjections(args.cuda_projections, gpu, cleanup) for gpu in gpu_ids
-                       if args.cuda_projections]
-        ranges = [(0, 48)] if len(gpu_ids) == 1 else [(0, args.layer_cut), (args.layer_cut, 48)]
-        attention = [CudaAttention(args.cuda_attention, gpu, *owned, args.resident_dense)
-                     for gpu, owned in zip(gpu_ids, ranges) if args.cuda_attention]
-        if args.retain_dense:
-            for stage in attention:
-                cleanup.enter_context(stage.retain_dense(args.resident_constants))
-        budgets = [args.expert_vram_mib, (args.expert_vram_mib if args.second_vram_mib is None
-                                         else args.second_vram_mib)]
-        reserve = args.reserve_vram_mib << 20
-        caches = [DeviceExperts(p, budget << 20, reserve, cleanup, args.device_route,
-                                args.refill_group, args.reuse_slots or args.compare_reuse, args.slot_window,
-                                args.prefer_pinned_victim, args.protected_percent, args.prompt_overlap,
-                                args.prompt_reuse, args.frequency_cache, args.frequency_prefill_only,
-                                args.decode_overlap, frequency_rows=args.frequency_rows,
-                                frequency_mru=args.frequency_mru)
-                  for p, budget in zip(projections, budgets) if args.expert_vram_mib is not None]
+        with mark(b"ifn_device_setup"):
+            projections = [CudaProjections(args.cuda_projections, gpu, cleanup) for gpu in gpu_ids
+                           if args.cuda_projections]
+            ranges = [(0, 48)] if len(gpu_ids) == 1 else [(0, args.layer_cut), (args.layer_cut, 48)]
+            attention = [CudaAttention(args.cuda_attention, gpu, *owned, args.resident_dense)
+                         for gpu, owned in zip(gpu_ids, ranges) if args.cuda_attention]
+            if args.retain_dense:
+                for stage in attention:
+                    cleanup.enter_context(stage.retain_dense(args.resident_constants))
+            budgets = [args.expert_vram_mib, (args.expert_vram_mib if args.second_vram_mib is None
+                                             else args.second_vram_mib)]
+            reserve = args.reserve_vram_mib << 20
+            caches = [DeviceExperts(p, budget << 20, reserve, cleanup, args.device_route,
+                                    args.refill_group, args.reuse_slots or args.compare_reuse, args.slot_window,
+                                    args.prefer_pinned_victim, args.protected_percent, args.prompt_overlap,
+                                    args.prompt_reuse, args.frequency_cache, args.frequency_prefill_only,
+                                    args.decode_overlap, frequency_rows=args.frequency_rows,
+                                    frequency_mru=args.frequency_mru)
+                      for p, budget in zip(projections, budgets) if args.expert_vram_mib is not None]
         if args.pipeline:
             from inkling2_small_pipeline import benchmark
             benchmark(args, library, profile, shards, projections, attention, caches, bind, token_step)
