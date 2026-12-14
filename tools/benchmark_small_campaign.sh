@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Linux operator probe. Run at the checkout root under an exclusive reservation.
+set -euo pipefail
+: "${MODEL:?}" "${VERIFIED:?}" "${HOST:?}" "${CUDA:?}" "${OUT:?}" "${GPU0:?}" "${GPU1:?}"
+[[ $GPU0 != "$GPU1" ]]
+[[ $(ulimit -l) = unlimited || $(ulimit -l) -ge 62914560 ]]
+[[ $(nvidia-smi --query-gpu=uuid --format=csv,noheader -i 0) = "$GPU0" ]]
+[[ $(nvidia-smi --query-gpu=uuid --format=csv,noheader -i 1) = "$GPU1" ]]
+export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES="$GPU0,$GPU1"
+export OMP_WAIT_POLICY=PASSIVE OMP_DYNAMIC=FALSE OMP_NUM_THREADS=4
+mkdir "$OUT"
+sha256sum "$HOST" "$CUDA" "$MODEL"/{config.json,model.safetensors.index.json} >"$OUT/hashes"
+guard() {
+    INKLEBERRY_TEST_GPU_UUID=$1 python3 -B tools/run_cuda_smoke.py "${CUDA_LIB:-/usr/local/cuda/lib64}" /bin/true
+}
+health() {
+    nvidia-smi --query-gpu=index,uuid,memory.used,utilization.gpu --format=csv
+    systemctl list-units --all --no-pager --no-legend 'hs-infer-*' 'hs-metrics*'
+}
+trap 'if [[ -n ${monitor:-} ]]; then kill "$monitor" 2>/dev/null || true; fi; health' EXIT
+nvidia-smi --query-gpu=timestamp,index,memory.used,utilization.gpu,clocks.sm,power.draw,temperature.gpu \
+    --format=csv -lms 500 >"$OUT/gpu.csv" &
+monitor=$!
+common=(--profile cpu-avx2-fp32-v1 --layer-cut 24 --cuda-gpu 0 --second-gpu 1
+        --resident-dense --device-head --reserve-vram-mib 8192 --resident-router
+        --resident-group --device-route --decode-post --prompt-last --attention-post
+        --prompt-post --resident-constants --retain-dense --prompt-reads --prompt-read-depth 4
+        --lazy-pages --decode-overlap --reuse-slots --expert-pinned-mib 61432
+        --expert-ram-mib 360448 --prompt-moe --prompt-overlap --logit-digest
+        --expert-vram-mib 75776 --second-vram-mib 81920 --prompt-reuse 4)
+run() {
+    local name=$1
+    shift
+    awk '/MemAvailable:/ {exit !($2 >= 452984832)}' /proc/meminfo
+    guard "$GPU0"
+    guard "$GPU1"
+    date -Is
+    local cmd=(taskset -c 16-23 python3 -B test/inkling2_small_text.py "$MODEL" "$VERIFIED" "$HOST"
+               "$OUT/$name" --cuda-projections "$CUDA" --cuda-attention "$CUDA" "${common[@]}" "$@")
+    printf '%q ' "${cmd[@]}" >"$OUT/$name.cmd"
+    echo "RUN $name"
+    /usr/bin/time -v -o "$OUT/$name.time" "${cmd[@]}"
+    date -Is
+}
+if [[ ${SUITE:-dev} = held ]]; then
+    read -ra a <held/hungarian
+    read -ra b <held/math
+    read -ra c <held/extraction
+    read -ra d <held/legal
+else
+    read -ra a <dev/c
+    read -ra b <dev/english
+    read -ra c <dev/typescript
+    read -ra d <dev/json
+fi
+if [[ ${1:-} = long ]]; then
+    # Long diagnostic, one first prediction only. Use the same LRU policy.
+    export OMP_NUM_THREADS=8
+    for n in 2048 4096 8192; do
+        run "long$n" --generate 1 --head-on-first --long-prefill --prefill-width "$n" \
+            --repeat 3 --prompt-ids "${a[@]:0:n}"
+    done
+    exit 0
+fi
+n=${LENGTH:-128}
+g=${GENERATE:-128}
+[[ $n = 128 || $n = 512 || $n = 1024 ]]
+[[ $g = 128 || $g = 512 || $g = 2048 ]]
+if [[ ${1:-} = agent ]]; then
+    read -ra a <held/agent
+    run agent --generate "$g" --prefill-width "$n" --prompt-ids "${a[@]:0:n}" --repeat 7
+    exit 0
+fi
+panel=(--generate "$g" --prefill-width "$n" --prompt-ids "${a[@]:0:n}")
+run solo "${panel[@]}" --repeat 7
+if [[ ${1:-} = solo ]]; then exit 0; fi
+panel+=(--alternate-prompt-ids "${b[@]:0:n}")
+run reference2 "${panel[@]}" --repeat 2
+run pair "${panel[@]}" --pipeline overlap --repeat 7
+python3 -B test/inkling2_small_pipeline.py "$OUT/reference2/generation.json" "$OUT/pair/pipeline.json"
+panel+=(--extra-prompt-ids "${c[@]:0:n}" --extra-prompt-ids "${d[@]:0:n}")
+run reference4 "${panel[@]}" --repeat 4
+run four "${panel[@]}" --pipeline overlap --pipeline-requests 4 --repeat 7
+python3 -B test/inkling2_small_pipeline.py "$OUT/reference4/generation.json" "$OUT/four/pipeline.json"

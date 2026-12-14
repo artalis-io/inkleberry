@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Prepare pinned Small inputs or summarize completed native probe reports."""
+import argparse
+import hashlib
+import json
+import math
+from pathlib import Path
+from statistics import median
+
+from inkling2_small_blocks import resident_bytes
+from inkling2_small_reference import PIN
+from tokenize_small_routes import TOKENIZERS_VERSION
+
+# Raw continuation prompts. Separate workload mixes by use, never tune on release.
+DEV = {
+    "c": "/* Record %d. Return the number of enabled flags without changing the array. */\n"
+         "size_t count_%d(const unsigned *p, size_t n) { size_t t=0; while(n) t += p[--n]&1u; return t; }\n",
+    "english": "At station %d the morning train carried %d parcels. The dispatcher counted the boxes twice, "
+               "recorded a delay in the register and called the receiving depot before departure.\n",
+    "typescript": "export const entry%d = (xs: readonly number[]) => xs.filter(x => x > %d).map(x => ({ id: x, valid: true }));\n",
+    "json": '{"batch":%d,"quantity":%d,"state":"pending","priority":["review","dispatch"],"accepted":false}\n',
+}
+HELD = {
+    "hungarian": "A(z) %d. napon a könyvtár %d kötetet adott kölcsön. Az olvasók reggel érkeztek, "
+                 "a könyvtáros pedig zárás előtt ellenőrizte a visszahozott példányokat.\n",
+    "math": "Problem %d. Find all positive integer solutions of x + 3y = %d and prove your count by induction.\n",
+    "extraction": "Appendix %d. The copper shipment has reference CX-%d. It must arrive on Thursday and requires a signed receipt.\n",
+    "legal": "Clause %d. Within %d working days of delivery, the buyer shall provide written notice identifying any defects.\n",
+    "agent": 'Tool result %d: {"exit":0,"files":%d}. Review the test output, summarize the remaining risk and select the next call.\n',
+}
+
+
+def prepare(model, out, suite, length):
+    from tokenizers import Tokenizer, __version__
+    path = model / "tokenizer.json"
+    if __version__ != TOKENIZERS_VERSION or hashlib.sha256(path.read_bytes()).hexdigest() != PIN["sha256"]["tokenizer.json"]:
+        raise ValueError("Use the pinned tokenizer and version")
+    tokenizer = Tokenizer.from_file(str(path))
+    out.mkdir()
+    for name, template in (DEV if suite == "dev" else HELD).items():
+        text = "".join(template % (i, i * 7 + 5) for i in range(1, length // 12 + 5))
+        ids = tokenizer.encode(text, add_special_tokens=False).ids[:length]
+        if len(ids) != length:
+            raise ValueError("Short input")
+        (out / name).write_text(" ".join(map(str, ids)) + "\n")
+
+
+def stats(values):
+    xs = sorted(values)
+    if not xs or not all(math.isfinite(x) and x >= 0 for x in xs):
+        raise ValueError("Invalid sample")
+    return [median(xs), xs[0], xs[-1]]
+
+
+def summarize(path):
+    report = json.loads(path.read_text())
+    paired = "mode" in report
+    lengths = list(map(len, report["prompts"]))
+    if (report.get("turnover_width") or report.get("prompt_turnover") or
+            paired and report["mode"] not in ("serial", "overlap")):
+        raise ValueError("Expected fixed prompts and separate prefill/decode intervals")
+    signatures = {}
+    samples = []
+    for i, r in enumerate(report["runs"]):
+        if paired:
+            prompts = lengths
+            intervals, tokens = r["intervals"], r["tokens"]
+            wall = r["wall"]
+            ttft, elapsed = wall["ttft"], wall["seconds"]
+            pre, dec = r["prefill"]["seconds"], r["decode"]["seconds"]
+            totals = wall["experts"]
+            misses, uploaded = totals["misses"], totals["upload_bytes"]
+            hits, storage = totals["hits"], totals.get("process_storage_read_bytes")
+        else:
+            prompts = [lengths[i % len(lengths)]]
+            intervals, tokens = [r["decode_seconds"]], [r["tokens"]]
+            pre, dec = r["prefill_seconds"], sum(intervals[0])
+            ttft, elapsed = [pre], pre + dec
+            tiers = r["expert_tiers"]
+            misses, hits, uploaded = (sum(t[k] for t in tiers) for k in ("misses","hits","expert_upload_bytes"))
+            storage = sum(r[k]["process_storage_read_bytes"] for k in ("prefill_ram","decode_ram"))
+        count = sum(map(len, tokens))
+        useful = count - len(prompts)
+        if (len(prompts) != len(tokens) or len(ttft) != len(prompts) or
+                any(len(seq) != len(gaps) + 1 for seq, gaps in zip(tokens, intervals, strict=True))
+                or paired and (count != wall["tokens"] or useful != r["decode"]["tokens"]
+                               or sum(prompts) != r["prefill"]["tokens"])):
+            raise ValueError("Inconsistent lane or phase counts")
+        key = 0 if paired else i % len(lengths)
+        signature = (tokens, r["logits_sha256"])
+        if signatures.setdefault(key, signature) != signature:
+            raise ValueError("Prediction or logit drift")
+        if (pre <= 0 or elapsed <= 0 or useful < 0 or (useful and dec <= 0)
+                or any(not 0 < t <= elapsed for t in ttft)
+                or any(not 0 < t <= elapsed for lane in intervals for t in lane)):
+            raise ValueError("Invalid phase timing")
+        positions = sum(prompts) + useful
+        demand = 8 * positions * (40 * resident_bytes(0) + 8 * resident_bytes(40))
+        if hits + misses != positions * 384 or uploaded > demand:
+            raise ValueError("Expert accounting requires ordinary target forwards")
+        samples.append(dict(outputs=count, useful=useful, ttft=ttft, wall=elapsed,
+                            prefill=sum(prompts) / pre, decode=useful / dec if useful else None,
+                            lane_tps=[len(v) / sum(v) if v else None for v in intervals],
+                            hit_count=hits/(hits+misses), hit_bytes=1-uploaded/demand,
+                            upload=uploaded, storage=storage,
+                            intervals=[x for lane in intervals for x in lane]))
+    if len(samples) < 2:
+        raise ValueError("Need cold and repeat observations")
+    # Solo rotations are independent controls. Never pool unseen prompts
+    # with a repeat of the first prompt as a warm estimate.
+    warm = samples[1:] if paired else samples[len(lengths):]
+    if not warm:
+        return dict(prompts=lengths, runs=samples, repeat=None, repeat_itl_ms=None)
+    itl = sorted(x * 1000 for s in warm for x in s["intervals"])
+    rates = {k: stats([s[k] for s in warm]) for k in ("prefill", "decode", "wall", "hit_count", "hit_bytes", "upload", "storage")
+             if all(s[k] is not None for s in warm)}
+    for row in samples:
+        del row["intervals"]
+    return dict(prompts=lengths, runs=samples, repeat=rates,
+                repeat_itl_ms=[itl[math.ceil(q*len(itl))-1] for q in (.5,.95,.99)] if itl else [])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    cmd = parser.add_subparsers(dest="action", required=True)
+    inputs = cmd.add_parser("prepare")
+    inputs.add_argument("model", type=Path)
+    inputs.add_argument("out", type=Path)
+    inputs.add_argument("suite", choices=["dev", "held"])
+    inputs.add_argument("length", type=int, choices=[128, 512, 2048, 4096, 8192])
+    analyze = cmd.add_parser("summarize")
+    analyze.add_argument("reports", nargs="+", type=Path)
+    args = parser.parse_args()
+    if args.action == "prepare":
+        prepare(args.model, args.out, args.suite, args.length)
+    else:
+        for report in args.reports:
+            print(json.dumps(summarize(report)))
