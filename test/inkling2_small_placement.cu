@@ -10,6 +10,9 @@
 #include <fstream>
 #include <iomanip>
 #include <vector>
+#ifdef IFN_SMALL_PLACEMENT_PROFILE
+#include <nvtx3/nvToolsExt.h>
+#endif
 
 namespace {
 constexpr int rows = IFN_SMALL_PROMPT_ROWS, picks = rows * 8, width = ifn_small_width;
@@ -208,7 +211,7 @@ struct ifn_group {
 };
 
 double ifn_run(ifn_device &owner, ifn_device &peer, const std::vector<ifn_small_route> &routes,
-               const int *map, bool nv, const ifn_host_layer &host) {
+               const int *map, bool nv, const ifn_host_layer &host, int policy) {
     ifn_group local, remote;
     local.pack(routes, map, owner.id);
     remote.pack(routes, map, peer.id);
@@ -226,6 +229,12 @@ double ifn_run(ifn_device &owner, ifn_device &peer, const std::vector<ifn_small_
     };
     upload(peer, remote);
     upload(owner, local);
+#ifdef IFN_SMALL_PLACEMENT_PROFILE
+    constexpr const char *names[] = {"ifn_ep_layer", "ifn_ep_stripe", "ifn_ep_balanced"};
+    nvtxRangePushA(names[policy]);
+#else
+    (void)policy;
+#endif
     const auto begin = std::chrono::steady_clock::now();
     if (host.data) {
         // Each stream orders reads after its own DMA. Both streams drain
@@ -258,12 +267,34 @@ double ifn_run(ifn_device &owner, ifn_device &peer, const std::vector<ifn_small_
         owner.sum, owner.p->output, owner.p->routes);
     ifn_check(cudaGetLastError());
     ifn_check(cudaStreamSynchronize(owner.stream));
-    return std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+#ifdef IFN_SMALL_PLACEMENT_PROFILE
+    nvtxRangePop();
+#endif
+    return seconds;
 }
+void ifn_read_window(std::istream &input, int layer, std::vector<float> &x,
+                     std::vector<ifn_small_route> &routes, std::vector<float> &expected) {
+    auto read = [&](void *dst, size_t bytes) {
+        ifn_require(bool(input.read(static_cast<char *>(dst), bytes)), "Incomplete expert capture");
+    };
+    uint32_t header[2];
+    read(header, sizeof(header));
+    ifn_require(header[0] == unsigned(layer) && header[1] == rows, "Unexpected expert window");
+    read(x.data(), x.size() * sizeof(float));
+    for (auto &row : routes) {
+        int ids[8];
+        read(ids, sizeof(ids));
+        ifn_require(!std::memcmp(ids, row.ids, sizeof(ids)), "Captured route mismatch");
+        read(row.coefficients, sizeof(row.coefficients));
+    }
+    read(expected.data(), expected.size() * sizeof(float));
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
-    ifn_require(argc == 4 || argc == 5, "usage: placement TRACE STRIPE_MAP BALANCED_MAP [LAYOUT]");
+    ifn_require(argc >= 4 && argc <= 6, "usage: placement TRACE STRIPE_MAP BALANCED_MAP [LAYOUT [CAPTURE]]");
     int maps[3][48][384];
     for (int policy = 0; policy < 3; ++policy) {
         std::ifstream input;
@@ -296,8 +327,15 @@ int main(int argc, char **argv) {
     ifn_device first(0), second(1);
     ifn_host_layer host;
     std::ifstream layout;
-    if (argc == 5)
+    const bool streaming = argc >= 5;
+    if (streaming)
         layout.open(argv[4]);
+    std::ifstream capture;
+    std::vector<float> expected;
+    if (argc == 6) {
+        capture.open(argv[5], std::ios::binary);
+        expected.resize(rows * width);
+    }
     std::vector<float> x(rows * width), reference(x.size()), result(x.size());
     unsigned seed = 127;
     for (float &value : x) {
@@ -308,12 +346,18 @@ int main(int argc, char **argv) {
     std::puts("repeat,window,policy,seconds");
     // With a real checkpoint, finish all repetitions for the current
     // layer before replacing its bounded host backing.
-    for (int step = 0; step < 7 * 48 * 8; ++step) {
-        const int rep = (argc == 5 ? step / 8 % 7 : step / (48 * 8)) - 1;
-        const int i = argc == 5 ? step / 56 * 8 + step % 8 : step % (48 * 8);
+#ifdef IFN_SMALL_PLACEMENT_PROFILE
+    constexpr int passes = 1; // One complete diagnostic pass, no throughput samples.
+#else
+    const int passes = argc == 6 ? 1 : 7;
+#endif
+    const int per_layer = passes * 8;
+    for (int step = 0; step < per_layer * 48; ++step) {
+        const int rep = (streaming ? step / 8 % passes : step / (48 * 8)) - 1;
+        const int i = streaming ? step / per_layer * 8 + step % 8 : step % (48 * 8);
         const int layer = i / 8;
-        if (argc == 5) {
-            if (step % 56 == 0) {
+        if (streaming) {
+            if (step % per_layer == 0) {
                 host.read(layout, layer < 40);
                 first.bind(host, layer < 40);
                 second.bind(host, layer < 40);
@@ -322,6 +366,8 @@ int main(int argc, char **argv) {
                 std::fill_n(host.seen, 384, false);
             host.select(windows[i]);
         }
+        if (!expected.empty())
+            ifn_read_window(capture, layer, x, windows[i], expected);
         auto &owner = layer < 24 ? first : second;
         auto &peer = layer < 24 ? second : first;
         owner.select();
@@ -329,9 +375,11 @@ int main(int argc, char **argv) {
         ifn_check(cudaDeviceSynchronize());
         for (int side = 0; side < 3; ++side) {
             const int policy = (i + rep + 1 + side) % 3;
-            const double elapsed = ifn_run(owner, peer, windows[i], maps[policy][layer], layer < 40, host);
+            const double elapsed = ifn_run(owner, peer, windows[i], maps[policy][layer], layer < 40, host, policy);
             auto &y = side ? result : reference;
             ifn_check(cudaMemcpy(y.data(), owner.sum, bytes, cudaMemcpyDeviceToHost));
+            if (!expected.empty())
+                ifn_require(!std::memcmp(y.data(), expected.data(), bytes), "Captured expert sum drift");
             if (!side && rep < 0)
                 for (float value : y)
                     ifn_require(std::isfinite(value), "Nonfinite control output");
@@ -342,4 +390,6 @@ int main(int argc, char **argv) {
         if (i % 8 == 7)
             std::fflush(stdout);
     }
+    if (!expected.empty())
+        ifn_require(capture.peek() == std::char_traits<char>::eof() && !capture.bad(), "Trailing expert capture");
 }

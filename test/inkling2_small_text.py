@@ -650,8 +650,21 @@ class DeviceExperts:
             types.extend([C.c_void_p, C.c_void_p, C.c_int, C.c_void_p])
             extra = (sequence.lib.ifn_small_cuda_mlp_post, sequence.sequence, position, taps)
         project.argtypes = types
+        tensors = getattr(loader, "expert_capture", None)
+        if tensors is not None:
+            tensors.write(struct.pack("<II", layer, count))
+            tensors.write(C.string_at(rows, count * HIDDEN * 4))
+            for route in routes:
+                tensors.write(bytes(route.ids))
+                tensors.write(bytes(route.coefficients))
         staged = time.monotonic_ns()
         gpu.check(project(gpu.work, layer, order, rows, count, *extra))
+        if tensors is not None:
+            result = (C.c_float * (count * HIDDEN))()
+            read = gpu.lib.ifn_small_cuda_prompt_sum
+            read.argtypes = [C.c_void_p, C.c_void_p, C.c_int]
+            gpu.check(read(gpu.work, result, count))
+            tensors.write(result)
         return staged
 
     def select(self, loader, layer, weights, bias, source, logits, ids, coefficients, output, grouped, post=None):
@@ -1544,7 +1557,10 @@ def generate(args, library, loader, profile, caches):
     from inkling2_small_verify import cache_settings, first_token
 
     results = []
-    trace_enabled = os.getenv("INKLEBERRY_SMALL_TRACE_PROMPT") == "1"
+    capture = os.getenv("INKLEBERRY_SMALL_CAPTURE_MOE") == "1"
+    if capture and not (args.prompt_post and args.logit_digest and args.generate == 1):
+        raise ValueError("Expert capture requires prompt post and a single digested prediction")
+    trace_enabled = capture or os.getenv("INKLEBERRY_SMALL_TRACE_PROMPT") == "1"
     eos = json.loads((args.model / "config.json").read_text()).get("eos_token_id", [])
     if isinstance(eos, int):
         eos = [eos]
@@ -1561,11 +1577,12 @@ def generate(args, library, loader, profile, caches):
             # runs as performance samples.
             trace = ((args.output / f"prompt-{run}.jsonl").open("x")
                      if trace_enabled else nullcontext())
-            with trace as loader.prompt_trace, mark(b"ifn_prompt"):
+            tensors = ((args.output / "experts.bin").open("xb") if capture and run == 0 else nullcontext())
+            with trace as loader.prompt_trace, tensors as loader.expert_capture, mark(b"ifn_prompt"):
                 start = time.monotonic()
                 tokens = [first_token(step, prompt, args.prefill_width, args.prompt_last)]
                 ttft = time.monotonic() - start
-            loader.prompt_trace = None
+            loader.prompt_trace = loader.expert_capture = None
             boundary = [cache.report() for cache in caches]
             if ram:
                 ready = ram.counters()

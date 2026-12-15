@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Compare complete resident placement sweeps. Never count them as inference."""
+"""Compare complete placement sweeps. Never count them as inference."""
 import csv
+from collections import Counter
+import sqlite3
 import json
 import math
 from pathlib import Path
@@ -39,8 +41,63 @@ def summarize(rows, windows=384):
     return result
 
 
+def profile(db, windows=384):
+    """Sweep the policy ranges once. Exclude setup, weight reads and result checks."""
+    from analyze_small_campaign import direction, utilization
+
+    policies = ("layer", "stripe", "balanced")
+    totals = {p: Counter() for p in policies}
+    ranges = db.execute("""
+        SELECT start,end,text FROM NVTX_EVENTS
+        WHERE text IN ('ifn_ep_layer','ifn_ep_stripe','ifn_ep_balanced') ORDER BY start""")
+    events = db.execute("""
+        SELECT start,end,deviceId,NULL,NULL,NULL,0 FROM CUPTI_ACTIVITY_KIND_KERNEL
+        UNION ALL
+        SELECT start,end,deviceId,copyKind,srcKind,dstKind,bytes FROM CUPTI_ACTIVITY_KIND_MEMCPY
+        ORDER BY 1""")
+    current = next(events, None)
+    previous = 0
+    for start, end, name in ranges:
+        if start < previous or not end or end <= start:
+            raise ValueError("Invalid placement range")
+        previous = end
+        t = totals[name.removeprefix("ifn_ep_")]
+        t["windows"] += 1
+        t["elapsed_s"] += (end-start)/1e9
+        operations, kernels, uploads = [], [], []
+        while current and current[0] < end:
+            a, b, gpu, kind, src, dst, size = current
+            current = next(events, None)
+            if b <= start:
+                continue
+            if a < start or b > end:
+                raise ValueError("Activity crosses a synchronized range")
+            operations.append((a, b, gpu))
+            if kind is None:
+                kernels.append((a, b, gpu))
+            else:
+                label = direction(kind, src, dst)
+                t[label + "_bytes"] += size
+                if label == "h2d":
+                    t[f"gpu{gpu}_upload_bytes"] += size
+                    uploads.append((a, b, gpu))
+        if not kernels:
+            raise ValueError("Expected expert kernels")
+        for label, rows in (("device", operations), ("kernel", kernels), ("upload", uploads)):
+            usage = utilization(rows, start, end)
+            t[label + "_both_s"] += usage["simultaneous_s"]
+            t[label + "_union_s"] += sum(usage["active_s"]) - usage["simultaneous_s"]
+    if any(t["windows"] != windows for t in totals.values()):
+        raise ValueError("Incomplete placement trace")
+    return totals
+
+
 if __name__ == "__main__":
     for filename in sys.argv[1:]:
+        if filename.endswith(".sqlite"):
+            with sqlite3.connect(Path(filename).resolve().as_uri() + "?mode=ro", uri=True) as db:
+                print(json.dumps(profile(db)))
+            continue
         with Path(filename).open() as source:
             data = csv.reader(source)
             if next(data) != ["repeat", "window", "policy", "seconds"]:

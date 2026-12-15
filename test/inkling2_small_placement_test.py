@@ -1,14 +1,16 @@
 """Accounting and capture checks for isolated Small placement replay."""
 import json
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from replay_small_placement import placement, replay, windows
 from inkling2_small_blocks import resident_bytes
-from summarize_small_placement import summarize
+from summarize_small_placement import profile, summarize
 
 
 class Placement(unittest.TestCase):
@@ -40,6 +42,59 @@ class Placement(unittest.TestCase):
         for bad in (rows[:-1], rows+[rows[-1]], [(0, 0, -1, 1)], [(1, 0, 1, float("nan"))]):
             with self.assertRaises(ValueError):
                 summarize(bad, 1)
+
+    def test_profile(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE NVTX_EVENTS(start,end,text);
+            CREATE TABLE CUPTI_ACTIVITY_KIND_KERNEL(start,end,deviceId);
+            CREATE TABLE CUPTI_ACTIVITY_KIND_MEMCPY(start,end,deviceId,copyKind,srcKind,dstKind,bytes);
+            INSERT INTO NVTX_EVENTS VALUES (1,9,'ifn_ep_layer'),(10,20,'ifn_ep_stripe'),(21,30,'ifn_ep_balanced');
+            INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL VALUES (2,8,0),(14,18,0),(15,19,1),(24,30,1);
+            INSERT INTO CUPTI_ACTIVITY_KIND_MEMCPY VALUES (9,10,0,1,1,2,500),(10,13,0,1,1,2,100),
+                (11,14,1,10,1,2,100),(18,19,0,10,2,2,50);
+        """)
+        result = profile(db, 1)["stripe"]
+        self.assertEqual(result["h2d_bytes"], 200)
+        self.assertEqual(result["peer_bytes"], 50)
+        self.assertEqual(result["kernel_both_s"], 3e-9)
+        self.assertEqual(result["upload_both_s"], 2e-9)
+        self.assertEqual(result["device_both_s"], 6e-9)
+        db.execute("INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL VALUES (18,21,0)")
+        with self.assertRaises(ValueError):
+            profile(db, 1)
+
+    def test_checkpoint_receipt(self):
+        import inkling2_small_placement_stream as stream
+
+        with tempfile.TemporaryDirectory() as d:
+            output = Path(d)/"result"
+            verified = Path(d)/"receipt"
+            verified.write_text(json.dumps(dict(sha256=stream.PIN["sha256"], files={"shard": 1})))
+            args = ["stream", d, str(verified), "binary", "trace", "stripe", "balanced", str(output)]
+            def launch(cmd, *, stdout, check):
+                self.assertTrue(check)
+                stdout.write("partial")
+            with (patch.object(sys, "argv", args), patch.object(stream, "layout"),
+                  patch.object(stream.subprocess, "run", side_effect=launch) as run,
+                  patch.object(stream, "checkpoint_identity") as identity):
+                identity.return_value = {"shard": 2}
+                with self.assertRaises(ValueError):
+                    stream.main()
+                run.assert_not_called()
+                identity.side_effect = [{"shard": 1}, {"shard": 2}]
+                with self.assertRaises(ValueError):
+                    stream.main()
+                self.assertFalse(output.exists())
+                identity.side_effect = None
+                identity.return_value = {"shard": 1}
+                stream.main()
+                self.assertEqual(output.read_text(), "partial")
+                output.write_text("original")
+                with self.assertRaises(FileExistsError):
+                    stream.main()
+                self.assertEqual(output.read_text(), "original")
 
     def test_partial(self):
         with tempfile.TemporaryDirectory() as d:

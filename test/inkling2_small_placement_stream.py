@@ -35,6 +35,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("model", "verified", "binary", "trace", "stripe", "balanced", "result"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--capture", type=Path)
     args = parser.parse_args()
     identity = checkpoint_identity(args.model)
     if json.loads(args.verified.read_text()) != dict(sha256=PIN["sha256"], files=identity):
@@ -45,8 +46,10 @@ def main():
             layout(args.model.resolve(), output)
         partial = Path(tmp)/"replay.csv"
         with partial.open("x") as output:
-            subprocess.run([args.binary.resolve(), args.trace, args.stripe, args.balanced, manifest],
-                           check=True, stdout=output)
+            cmd = [args.binary.resolve(), args.trace, args.stripe, args.balanced, manifest]
+            if args.capture:
+                cmd.append(args.capture)
+            subprocess.run(cmd, check=True, stdout=output)
         if checkpoint_identity(args.model) != identity:
             raise ValueError("Checkpoint changed during replay")
         args.result.hardlink_to(partial)

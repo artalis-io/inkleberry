@@ -998,6 +998,18 @@ static int ifn_small_finish_prompt(ifn_small_cuda_work *work, int layer, const i
     return status == cudaSuccess ? completion : status;
 }
 
+#ifdef IFN_SMALL_CAPTURE_MOE
+// Qualification only. After the post callback and stream drain the input
+// scratch still holds the ordered expert sum before convolution.
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_prompt_sum(ifn_small_cuda_work *work, float *result, int rows) {
+    if (!work || !work->prompt || work->pending_rows || !result || rows < 1 || rows > IFN_SMALL_PROMPT_ROWS)
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(cudaSetDevice(work->gpu));
+    return cudaMemcpy(result, work->prompt->input, rows * ifn_small_width * sizeof(float), cudaMemcpyDeviceToHost);
+}
+#endif
+
 extern "C" __attribute__((visibility("default"))) int
 ifn_small_cuda_prompt_project(ifn_small_cuda_work *work, int layer, const int *order,
                               float *output, int count) {
