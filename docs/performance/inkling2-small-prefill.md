@@ -1875,3 +1875,56 @@ Compute Sanitizer command used invalid filter syntax and did not run.
 The corrected `flash4/mem.sh` used `--kernel-name 'regex=.*flash.*'`
 with `--launch-count 60`. It completed with zero reported errors
 (`flash4/mem.out`). This was a targeted check, not model memcheck.
+
+### Why selections changed before the first fused tile
+
+For each of three 8K repeats compare positions 0–1,919 in every
+layer. At each position count reference expert IDs missing from the
+candidate's eight selections. These queries precede the fused tile,
+yet the two profiles differed in 14,441 selections in that prefix
+on every run. Positions 1,920–2,047 share the same expert window and
+already use the new attention path. At layer 5, for example, expert
+71 serves position 572 and grows from eight rows to nine.
+
+The [shape probe](../../test/inkling2_small_gemm_shape.cu) tests
+`cublasGemmEx` with the same FP16 operands and FP32 accumulation as
+the residual expert profile. Two operand columns per token. Append
+one token at a time, keeping common inputs identical and comparing
+the first two output columns. Synthetic data, one fixed seed. Run
+`$RAW/flashshape5/run.sh` or use the campaign guard after building with
+
+```sh
+/usr/local/cuda-13.5/bin/nvcc -std=c++20 -O3 --Werror all-warnings --fmad=false \
+  -arch=sm_120a -lcublas test/inkling2_small_gemm_shape.cu -o sweep
+guard ./sweep >sweep.out
+```
+
+| Workspace | K | Changed first row over 2,047 increments | Last change at group size | Max absolute change 8 → 9 |
+|---|---:|---:|---:|---:|
+| Default | 4,608 | 16 | 189 | 6.10e-5 |
+| Default | 2,304 | 14 | 97 | 2.29e-5 |
+| Zero | 4,608 | 8 | 41 | 8.58e-5 |
+| Zero | 2,304 | 7 | 41 | 3.05e-5 |
+
+In `$RAW/flashshape4` use the build and patch from `run.sh` and the
+corrected launch from `retry.sh` (the first launch lacked the two
+output parents and exited before inference). Both arms set the
+expert cuBLAS workspace to zero after assigning the stream, zero-pad
+to at least 48 tokens before each projection and discard padding.
+The threshold comes from this device sweep only.
+
+| 8K, padded | First tok/s | Warm tok/s | Peak MiB GPU 0 / 1 |
+|---|---:|---|---|
+| FP32 attention | 137.93 | 361.51, 364.00 | 90,836 / 89,298 |
+| Fused attention | 146.84 | 381.06, 385.40 | 90,836 / 89,298 |
+
+The 1,920-position prefix had **zero** selection differences in all
+three repeats. Together with the K/V perturbation check, this supports
+expert GEMM shape dependence as the source of the backward drift.
+It does not prove arbitrary suffix independence. Across the complete
+prompt 530,771 selections still differed between arms. Padding and
+workspace changes alone changed 490,464 selections against the original
+control. Both padded arms predicted 9. Reject this as a drop-in fix.
+The evidence calls for a stable, explicitly qualified reduction policy
+before using this experimental profile for reusable prefixes or
+independent batched requests.
