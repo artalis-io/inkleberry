@@ -743,3 +743,43 @@ useful and unused prefetch bytes, displaced hits, and stall time
 on each card. Keep the same expert capacity, activation arithmetic
 and order of combination. Test unseen prompts and transitions as
 well as repeats. Do not use the test prompt's future picks as input.
+
+### What is still materially different after single-component GEMMs?
+
+Separate the [published dual RTX run](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/docs/INKLING2.md#61-measured)
+from the [later setup defaults](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/docs/INKLING2.md#10-inkling-2-small-through-the-setup).
+The former uses UD-Q4_K_XL with FP16 KV. The latter offers IQ2_XXS-mix
+with 133.8 GiB of experts and a smaller IQ1_S mix. Fitting the former
+benchmark to the latter footprint would misstate the residency advantage.
+The [later optional batch path](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/src/ik2/ik2_main.cu#L2971-L2999)
+requires a single GPU with all picks resident. It cannot explain the
+published dual-card measurement. In the [published implementation](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1484-L1515)
+each active expert still expands weights into FP16 and runs two GEMMs.
+
+For 21,800 positions, the [previous-window prefetch trial](inkling2-small-results.md)
+gave 15.355 s warm (1,419.73 tok/s), 1.97–2.12 times Maya's published
+7.25–7.8 s fresh. Different prompts, weights, host residency, cache histories
+and precision prevent attributing that ratio to engine efficiency.
+Neither measurement establishes output generation speed.
+
+The separate demand-only control in `vcalc/scalar.json`, second
+`ifn_prompt`, gives the following wall accounting. The 16.283 s trace
+contains 10.382 s in expert callbacks, 4.575 s in attention callbacks
+including dense and convolution, and 1.326 s elsewhere. Across these
+same intervals 4.115 s had copies alone and 1.432 s had neither kernels
+nor copies. Even deleting both entirely leaves 10.737 s at unchanged
+kernel occupancy. Transfer overlap alone cannot close this gap.
+
+| Difference | Evidence and consequence |
+|---|---|
+| Host source and timing | Of 149.157 GiB of expert uploads, 89.25 GiB came from pageable memory. Maya pins all expert backing and schedules one layer ahead. Our previous-window predictor gained about 4% on repeats. Test bounded pinned overlap on unseen prompts separately. |
+| Expert temporary storage | Maya immediately scatters each product into one FP32 accumulator per token. Our [per-card reduction](../../test/inkling2_small_cuda_ep.cuh) still reads eight reserved output slots per token across both cards. Each [work area](../../test/inkling2_small_cuda_projections.cu) reserves 1,152 MiB each for up and output and 576 MiB for activation at 8K. |
+| Pass count | Maya can use two 16K passes, subject to free memory. Scratch borrowing is disabled in dual mode. We use three 8K passes. Our earlier [width reversal](inkling2-small-results.md#comparing-8k-and-16k-expert-windows) found 975.36 vs 970.49 tok/s with less expert capacity at 16K. Width alone gave little benefit. |
+| Attention | Maya's default 512-row slice and FP16 KV differ from 128 rows and FP32 KV. Our previous 512-row experiment remained close to the control. Changing KV precision would require a separate numerical decision. |
+
+The most informative next comparison is compact expert scratch at
+**fixed capacity and arithmetic**. Retain the current ascending expert
+order on each card and compare all routes and logits before using the
+freed space for residency or larger passes. Measure the effect of those
+two uses separately. Immediate scatter adds launches and can regress
+small groups. Record both wall time and peak allocations.
