@@ -2234,3 +2234,46 @@ and Nsight 21.8K launches, and `bulkep3/run.sh` for the return arm.
 For the profiler compare cache counts with `dns/ns` as described
 above. The raw launch script's original cross-class counter assertion
 stopped after capture. Both SQLite files were analyzed separately.
+
+### Optional per-GPU sums
+
+The [Maya comparison](inkling2-small-competitive-assessment.md#what-still-separates-the-two-218k-runs)
+suggested returning one weighted row from the peer. The isolated
+`stripe-f32-v1` experiment retains the original per-pick scratch
+and projection kernels. Each device multiplies and adds its own
+contributions in ascending expert ID order with FP32 arithmetic.
+The peer writes its partial sum into dead gate/up scratch. The owner
+reuses the same scratch after its projections, receives the partial
+and adds it once after summing local contributions. No scratch is
+read for experts on the other device. A completely local window keeps
+the original sum. Stream retirement precedes reuse and abort clears
+the partial-sum flag.
+
+This changes the floating-point tree. Keep it confined to diagnostic
+prefill and require both the build flag and explicit runtime selection.
+The control remains globally ordered by expert ID. The SDK, Mini,
+decode, MTP and checkpoint storage are unchanged.
+
+Use the 8K device-row build recipe at `c5b3303`
+and add `-DIFN_SMALL_EP_SUM` to the CUDA command. See `$RAW/sum1/build.sh`.
+Use the same model, verification receipt and device variables as the
+[activation experiments](#isolating-activation-arithmetic). Set the
+following variables in the reserved environment with the benchmark
+prompt directories present.
+
+```bash
+export HOST="$RAW/drows1/layerhost.so" CUDA="$RAW/sum1/nv.so"
+export PROMPT_EP=parallel PROMPT_SCAN=1 PROMPT_PIN_AFTER_MIB=157696
+export MX_TC=1 FLASH=1 FIXED_GEMM=1 DENSE_TC=1 DENSE_PARTS=8
+export MAYA_TC=maya-nvfp4-residual-f32-v1 EP_SUM=1
+INKLEBERRY_SMALL_TRACE_PROMPT=1 LENGTH=8192 REPEAT=3 OUT="$PWD/capture" \
+  bash tools/benchmark_small_campaign.sh extended
+python3 -B tools/compare_small_tc.py "$RAW/bulkep1/capture/long8192" capture/long8192
+LENGTH=21800 REPEAT=7 OUT="$PWD/trial" bash tools/benchmark_small_campaign.sh extended
+LENGTH=21800 OUT="$PWD/ns" bash tools/benchmark_small_campaign.sh profile-extended
+python3 -B tools/analyze_small_campaign.py --striped ns/long21800.sqlite trial/long21800
+SUITE=held OUT="$PWD/check" bash tools/benchmark_small_campaign.sh tc-panel
+python3 -B tools/compare_small_tc.py --oracle "$RAW/dense4/exact/panel" check/panel
+OUT="$PWD/perturb" bash tools/benchmark_small_campaign.sh tc-prefix
+python3 -B tools/compare_small_tc.py --prefix perturb/prefix
+```

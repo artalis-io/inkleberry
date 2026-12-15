@@ -1065,3 +1065,27 @@ extent. At constant observed transfer rate this saves about 1.03 s
 before additional local reduction work. It also changes the order
 of additions. The native snapshot keeps rank order and requires
 no such numerical change. The peer estimate remains hypothetical.
+
+### One peer result per token
+
+The [per-GPU sum experiment](inkling2-small-prefill.md#optional-per-gpu-sums)
+replaces the index and packed-output copies with a single contiguous
+FP32 tensor. The analyzer checks the size and copy count against
+the declared profile. Compare the second profiled 21,800-token
+request in `$RAW/bulkep2/bulkep2.json` and `$RAW/sum2/ns.json`.
+
+| Measurement | Rank order | Per-GPU sums |
+|---|---:|---:|
+| Peer result bytes | 76,306,268,160 | 19,287,244,800 |
+| Total peer bytes including inputs and handoffs | 97,690,315,680 | 40,654,732,800 |
+| Exposed result copy s | 1.376 | 0.344 |
+| Kernel only s | 13.854 | 13.882 |
+| Copy only s | 4.791 | 3.747 |
+| Overlap s | 1.136 | 1.145 |
+| Neither s | 1.761 | 1.374 |
+| Wall s | 21.542 | 20.148 |
+
+The original 1.03 s estimate agrees with the observed exposed
+copy reduction of 1.032 s. The separate reduction in idle time
+cannot be attributed to the copy change. Routing differs across
+profiles. Neither trace establishes a new arithmetic contract.

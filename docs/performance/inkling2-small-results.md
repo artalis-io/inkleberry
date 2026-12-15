@@ -791,3 +791,52 @@ The three held-out 16,384-position replays in `bulkep4/capture`
 also matched `wideheld/drows1` across the window boundary on all
 6,291,456 expert selections per request, complete logits and the
 same per-device counters. These were traced correctness runs.
+
+### Per-GPU reduction trial
+
+[Build flags and commands](inkling2-small-prefill.md#optional-per-gpu-sums)
+at `c5b3303`. Compare the previous rank-ordered arm in
+`$RAW/bulkep2/bulkep1` with `$RAW/sum2/trial`. Both ran the same
+21,800 input IDs and settings apart from the reduction. Each process
+replayed the full prompt without prefix reuse. The trial's first
+pass achieved 382.36 tok/s. Warm samples were 1035.70, 1121.44,
+1127.56, 1127.77, 1125.54 and 1131.40 tok/s.
+
+| Metric | Rank order | Per-GPU sums |
+|---|---:|---:|
+| Warm median tok/s | 1068.45 | 1126.55 |
+| Median absolute deviation tok/s | 2.58 | 3.04 |
+| Warm median seconds through prediction | 20.40 | 19.35 |
+| Peak device MiB | 90872 / 89298 | 90876 / 89300 |
+| Warm expert uploads GiB | 148.84–150.13 | 148.82–150.14 |
+| Prediction | 150497 | 150497 |
+| Logit SHA-256 prefix | 151f971f3ac348 | 19ba77ec96e0e2 |
+
+The trial was 5.44% faster. It reproduced its own full logit digest
+seven times. [Peer-copy accounting](inkling2-small-profiling.md#one-peer-result-per-token)
+explains most of the time difference. There was no later timing
+reversal, decode or tail-latency measurement. The timing and Nsight
+runs had zero swap at all sampled prompt boundaries.
+
+- `sum1/check.log` records clean CUDA memcheck for synthetic NVFP4
+  and MXFP8, both owners, all-local, all-remote, mixed and abort
+  recovery. The mixed oracle independently projects each stripe
+  padded with zero experts and adds the FP32 partial sums on CPU.
+- `sumhold/held.json` reports zero changes among 786,432 selections
+  versus the rank-ordered control across four 512-position prompts.
+  Every prompt repeated twice and all predictions matched FP32.
+  Maximum final total variation was 9.11e-9 against rank order and
+  4.29e-6 against FP32. These short prompts skip fused attention.
+- `sumhold/prefix.json` records zero changed selections in the first
+  2,019 positions and 10,597 changed selections after replacing the
+  last 29 tokens. Process swap reached 12,425,691,136 bytes in this
+  correctness test. Exclude its timings.
+- `sum2/drifts.json` compares the 8K traces in `bulkep1` and `sum1`.
+  Layer 3 position 2244 switched 83 to 168. The trial lost 471,878
+  of 3,145,728 picks versus rank order. Both retained the same top
+  five final IDs. Total variation was 5.70e-6. Against the FP32
+  reference the trial lost 574,375 selections with 7.83e-6 total
+  variation (`sum2/oracle.json`).
+
+Keep this a numerical experiment. The 8K divergence prevents an
+exact-equivalence claim. The rank-ordered path remains the default.
