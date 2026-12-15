@@ -6,15 +6,83 @@ The [campaign tools](../../tools/benchmark_small_campaign.sh) are separate
 from the engine. A prompt-softmax candidate already in flight at the
 start of the campaign is excluded. No Mini or serving changes.
 
-**Follow-up on 15 December.** At the same 21,800-token length the
-[experimental tensor-core profile with resident frames](inkling2-small-prefill.md#extended-resident-frame-screen)
-measured 116.39 s on the first request and 76.55 s on repeats.
-Maya's published 7.25–7.8 s is 9.8–10.6× faster than our repeats,
-or 14.9–16.1× faster than our first request. The short screen matches
-length and device count only. Maya does not specify the initial expert
-cache contents. The original FP32 measurements below remain the baseline.
+## What Maya actually does differently · 15 December
 
-## Executive summary
+At 21,800 tokens, our [experimental profile at 69bbb93](inkling2-small-prefill.md)
+reached **342.95 tok/s** with warm expert caches (63.566 s median of two
+repeats) and 218.15 tok/s on the first request. No prefix reuse.
+[Maya reports](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/docs/INKLING2.md#61-measured)
+7.25–7.8 s on two cards, **8.1–8.8× faster** than our repeats. One card
+already takes only 7.7–8.0 s. Decode rises from 22 to 42 tok/s with
+the second card. That asymmetry makes GPU placement a poor first
+explanation for the prefill gap.
+
+The publication revision's [CLI timer](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L3578-L3623)
+starts after initialization, spans the prompt passes and requests a
+final argmax when generating. The reported numbers are upstream only.
+We lack the actual command, token IDs, cache state and benchmark binary.
+They use UD-Q4_K_XL GGUF and FP16 KV. We use original safetensors and
+FP32 KV. Neither the speed ratio nor this code review isolates the
+impact of quantization.
+
+| Stage | Maya at publication | Inkleberry experimental screen |
+|---|---|---|
+| Scheduling | [Large layer passes](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L3054-L3064) can cover 16,384 or 4,096 tokens depending on available scratch. Attention runs in subchunks up to 512. | [Layer-major already](../../test/inkling2_small_text.c), with attention tiles up to 128 and a separate expert grouping every 2,048 rows. |
+| Routing | [One router GEMM per layer/pass](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L2360-L2401), then compact top-eight IDs and weights cross to the host for grouping. One layer of lookahead after queueing experts. | 528 expert callbacks at 21.8K. Frame and activation transfers remain alongside routing. |
+| Experts | [Per-expert gather, FP16 expansion and two GEMMs](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1399-L1531), FP32 accumulation. No single cross-expert GEMM required. | [Similar grouping](../../test/project_maya/inkling2_small_tc.cuh) for layers 0–39, two activation components for precision. Layers 40–47 still use MXFP8 SIMT in this measurement. |
+| Attention | [Fused FP16 path](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1256-L1273) with tensor-core score and value products when eligible. | Separate FP32 score, state and value kernels. Dense projections also pay for residual components and split-K joins. |
+| GPU exchange | GPU 0 sends normalized FP16 rows to GPU 1 and receives one weighted FP32 sum per row. At this length that implies 28.93 GB of expert payload. | 95.715 GB measured in expert intervals in the preceding trace. Combining by rank preserves a different addition order from summing GPU partials. |
+
+### Replay with routing held fixed
+
+Count each expert once per layer and window in the 8,192-token C trace.
+All 3,145,728 selections stay fixed. Only the grouping changes.
+
+| Rows per window | NVFP4 groups | MXFP8 groups | Mean rows per NVFP4 group |
+|---:|---:|---:|---:|
+| 2,048 | 38,963 | 8,048 | 67.3 |
+| 4,096 | 21,295 | 4,370 | 123.1 |
+| 8,192 | 11,658 | 2,374 | 224.9 |
+
+Reproduce from the campaign raw directory on core-1 with
+
+```sh
+python3 - "$RAW/dense4/capture-dense/long8192/prompt-0.jsonl" <<'PYTHON'
+import collections, json, sys
+layers = collections.defaultdict(list)
+with open(sys.argv[1]) as trace:
+    for line in trace:
+        layer, picks = json.loads(line)
+        layers[layer].extend(picks)
+assert set(layers) == set(range(48))
+assert all(len(p) == 8192 * 8 for p in layers.values())
+for width in (2048, 4096, 8192):
+    step = width * 8
+    groups = [sum(len(set(p[i:i+step])) for i in range(0, len(p), step))
+              for p in map(layers.get, range(48))]
+    nv = sum(groups[:40])
+    print(width, nv, sum(groups[40:]), round(8192 * 8 * 40 / nv, 1))
+PYTHON
+```
+
+The [preceding 21.8K trace](inkling2-small-profiling.md#split-k-and-wide-attention-at-21800-positions)
+recorded 212,794 NVFP4 unpack launches, two per group. Each group writes
+3 × 4,608 × 2,304 × 2 bytes of expanded weights, **6.78 TB** in total.
+Two passes with one expansion per expert per pass would bound that at
+40 × 384 × 2 groups, **1.96 TB**. These are logical scratch writes.
+A compressed VRAM hit still incurs expansion. Neither figure measures
+physical DRAM or PCIe traffic. Maya's actual pass size is unreported.
+
+That trace spent 31.031 of 66.902 wall seconds in attention callbacks
+including dense projections and convolution, and 30.727 in experts.
+Even eliminating every copy-only and idle interval leaves 51.988 s
+at the recorded kernel durations. First test wider expert unions with
+bounded activation scratch and unchanged arithmetic. Separately test
+fused attention against the FP32 reference. Recheck logits, routes,
+KV and tail chunks before attributing any throughput gain. Keep changes
+to KV precision and cross-device reduction order separately gated.
+
+## Phase 0 executive summary
 
 1. **Solo decode.** On strict FP32 with the original weights we measured
    21.59 tok/s at 128/128 and 17.32 at 512/512 on a repeating C workload.
