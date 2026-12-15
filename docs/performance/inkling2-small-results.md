@@ -1550,3 +1550,44 @@ from storage, major faults or sampled swap. Retain the protected
 scan change for repeat workloads. The first visits still need
 a solution for windows with incomplete host residency. These
 short panels cannot support p99 claims.
+
+## Recycled-slot DMA experiment
+
+See [ownership and Nsight results](inkling2-small-profiling.md#bounded-asynchronous-recycled-slot-uploads).
+Build the previous 16K vector profile with the additional flag in
+`dmacap1/build.sh`. SHA-256 of the resulting shared object is
+`98d95a4af1a72e1e79547d888e03615c67d4ad90e3e521df5156c0ed424cc2cd`.
+Eight 16K captures in `dmacap1/pf1` matched all routes and logits
+in `tvheld1/tvcap1`. Reproduce the 21.8K timing test with
+`agglong1`, `dmalong1`, `dmareturn2` and each directory's `run.sh`.
+Use the following command on core-1.
+
+```bash
+python3 -B tools/benchmark_small_campaign.py compare-prefill \
+    "$RAW"/{agglong1,dmalong1,dmareturn2}/trial/long21800/generation.json
+```
+
+| Arm | First tok/s | Six warm median ± MAD tok/s | Range | Median / slowest warm s | Peak GPU MiB |
+|---|---:|---:|---:|---:|---:|
+| Original | 550.19 | 1879.87 ± 17.62 | 1860–1910 | 11.597 / 11.720 | 90882 / 89296 |
+| Async | 550.56 | 1920.17 ± 19.96 | 1884–1947 | 11.353 / 11.570 | 90882 / 89300 |
+| Return | 514.90 | 1861.55 ± 17.85 | 1824–1882 | 11.711 / 11.950 | 90882 / 89298 |
+
+All 21 first predictions, logits hashes and per-GPU pick totals
+agreed. Warm speed ratios were 1.021 and 1.031, with descriptive
+paired bootstrap intervals of 1.016–1.022 and 1.028–1.036.
+The first return request read 19,222,458,368 bytes from storage.
+Exclude it from cold attribution. No warm request incurred process
+storage reads or sampled swap. Median warm upload volume remained
+151.176 GiB, including 59.756 GiB from pinned buffers. Peak process
+RSS including mappings was about 308 GiB. Keep async opt-in for
+further tests. The improvement on a repeated prompt is modest.
+
+The initial memcheck harness in `dmasan1` restricted CUDA visibility
+to GPU 0 and failed opening ordinal 1. The corrected `dmasan2/run.sh`
+checks each idle UUID individually and exposes both for the test.
+Both the 24-slot build and a two-slot build forcing an intermediate
+wave passed Compute Sanitizer memcheck with zero errors. The test
+compares NVFP4 and MXFP8 projections on recycled destinations with
+synchronous results, including mixed stripes. Host tests separately
+inject a copy failure and verify both workers drain before abort.

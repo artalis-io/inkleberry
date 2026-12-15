@@ -1446,3 +1446,48 @@ bounded, event-ordered slot publication against the synchronous path.
 Keep the source pages and descriptors alive through completion,
 including cancellation and error exits. Measure fresh, partially
 backed windows separately from fully backed repeats.
+
+## Bounded asynchronous recycled-slot uploads
+
+[Small experiment 52f5610](../../test/inkling2_small_cuda_projections.cu).
+Maya [queues uploads and waits by group](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1443-L1518).
+Our hypothesis was that wave-level copy dependencies could hide a
+substantial share of the 3.272 s exposed in the preceding trace.
+Even perfect overlap at fixed durations would save at most that
+amount, roughly a 33% speedup on this instrumented run.
+
+Build the compact 16K vector configuration with the extra
+`-DIFN_SMALL_SCAN_DMA` flag. The default binary retains synchronous
+uploads. On protected, RAM-backed scans, each GPU queues the four
+slices of each recycled allocation on a private nonblocking stream.
+Descriptors keep their existing publication fence. A compute wave
+waits on the copy event before consuming any pending weights.
+At most 24 recycled slots per stripe may be outstanding. Each worker
+drains in its finally path before lending the RAM bank back, including
+prefetch yield and failure. New allocations and windows needing
+serial eviction keep the synchronous copy path.
+
+Repeat the preceding trace commands with `dmans1/run.sh` and
+`dmalong1/trial/long21800` as the reference. Both timelines contain
+27,520 expert groups. The second prompt has the following costs.
+
+| Warm prompt | Original | Async |
+|---|---:|---:|
+| Wall seconds | 13.147 | 13.080 |
+| Both kernels and copies active, s | 1.085 | 1.187 |
+| Exposed expert copies, s | 3.272 | 3.173 |
+| Exposed in final eight layers, s | 1.831 | 1.735 |
+| Attention callbacks, s | 6.937 | 5.535 |
+| Expert callbacks, s | 4.869 | 6.218 |
+| cudaMemcpy calls | 29,723 | 12,399 |
+| cudaMemcpyAsync calls | 34,761 | 52,140 |
+| cudaStreamWaitEvent calls | 0 | 56 |
+
+The two callback costs move in opposite directions and include
+background staging. The direct gain in exposed copies is only
+99 ms. Deferred predictions increased from hundreds to thousands
+per prompt. Pinning, slot allocation, per-descriptor synchronization
+and the actual placement of copies still constrain overlap. The
+implementation is an experiment. A follow-up should compare
+per-size slot pools and event-ordered descriptor updates, tracking
+bytes completed before routing and the tail after routing separately.
