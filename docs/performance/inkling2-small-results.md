@@ -1418,3 +1418,63 @@ pooled rates separately for the initial request, three subsequent
 unseen prompts, and four revisits. Compare the host and CUDA hashes
 in each run's `hashes` separately. Inspect `panel.time` and process
 storage counters before interpreting changes in latency.
+
+### Does previous-window prefetch pay for unused transfers?
+
+On core-1 use the compact 16K expert window, eight-row convolution,
+vector unpack, mapped backing, scan eviction and the same alternating
+16K panel as above. Demand-only disables both `PROMPT_PREFETCH` and
+`PREFETCH_YIELD`. The two controls set both to 1. A separate trial
+kept the cutoff and predicted only experts selected at least twice
+in the previous window, preserving first-selection order. This filter
+affects only future uploads. All actual picks still run, including
+singletons. The trial was motivated by the four prompt captures,
+so its evaluation on the same panel is exploratory.
+
+| Timing only | First tok/s | Next three tok/s | Revisits tok/s | Seven after first tok/s | Slowest warm s | Upload GiB | Unused GiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Previous window | 452.93 | 1409.63 | 1436.58 | 1424.90 | 12.112 | 178.49 | 12.61 |
+| Demand only | 454.39 | 1164.07 | 1316.07 | 1246.32 | 14.463 | 164.42 | 0 |
+| At least twice | 452.14 | 1383.97 | 1424.59 | 1406.89 | 12.100 | 177.03 | 11.20 |
+| Previous window return | 455.43 | 1413.97 | 1419.36 | 1417.04 | 12.183 | 178.50 | 12.62 |
+
+Upload and unused volumes are per-request means after the first
+request. Upload sums physical expert bytes across both devices once,
+including predictions. Unused counts completed speculative transfers
+absent from the destination window. Total traffic can also change
+through eviction. Both controls gained 13.7–14.3% over demand-only
+after initialization. The filter saved less than 1% of total upload
+traffic and was slower than both controls. Retain the previous-window
+predictor for experiments and reject the filter. Seven observations
+per arm do not establish p99 or general workload behavior.
+
+Raw captures are `pf16/pf1`, `pf16/pf0` and `pfr16/pf1`. The
+timing-only runs are `pftime1/{before,demand,frequent,after}` in
+that order. Use the commands in `pftime1/run.sh` and the timing
+checker above. The rejected trial can be reconstructed by applying
+`pftime1/repeated-only.patch` to `c6e0f7f` in a disposable checkout
+and setting `PREFETCH_REPEATED=1` with prefetch and yield enabled.
+Patch SHA-256 is
+`1c7823aad53a653f480ad3930f7c0274e0f036248683cce94fb5715372f1f766`.
+
+**Untimed qualification and timing-only cross-check.** The 8K compact
+control in `pf8tim1/widecontrol` used the same predictor and panel as
+the 16K controls. Compare to `tvrev1/tvc8` with the timing checker.
+Its pooled rates were 450.82 initially, 1319.98 on three new prompts,
+1352.55 on four revisits and 1338.40 across all seven after startup.
+The 16K controls gained 5.9–6.5% after startup despite higher mean
+upload volume (178.49–178.50 vs 167.06 GiB). Their slowest warm
+request took 12.11–12.18 s vs 12.84 s. The 8K process ran last.
+
+All 40 untraced results matched their captured configurations,
+predictions, logit digests and per-device pick counts. Host, CUDA
+and checkpoint file hashes in each manifest matched its capture.
+See `pfcheck1/{before,demand,frequent,after,widecontrol}.json` and
+`pfcheck1/run.sh`. All five processes recorded zero major faults,
+filesystem input blocks, process storage reads and sampled swap.
+Peak sampled GPU use was 89,116 / 89,298 MiB on the 16K controls,
+90,878 / 89,298 MiB for demand-only and the filter, and 89,116 /
+89,292 MiB on the 8K control. Maximum RSS including mapped files
+was about 345 GiB in each process. These are isolated single-request
+prefills with one prediction. They do not measure subsequent decode
+or concurrent sessions.
