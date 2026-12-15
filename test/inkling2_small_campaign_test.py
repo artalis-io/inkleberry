@@ -8,7 +8,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_long import attention, projections
-from analyze_small_campaign import direction, idle_attribution, stage_activity, utilization
+from analyze_small_campaign import direction, idle_attribution, stage_activity, stage_transfers, utilization
 
 
 class Occupancy(unittest.TestCase):
@@ -27,6 +27,19 @@ class Occupancy(unittest.TestCase):
             stage_activity(ranges[::-1], [], 0, 10)
         with self.assertRaises(ValueError):
             stage_activity(ranges, [(9, 10), (2, 3)], 0, 10)
+
+    def test_stage_bytes(self):
+        ranges = [(2, 5, "a"), (5, 6, "b"), (8, 10, "a")]
+        copies = [(0, 2, 1, 0, 2, 40), (1, 3, 1, 0, 2, 2), (2, 5, 2, 2, 0, 80),
+                  (3, 6, 10, 2, 2, 13), (5, 6, 10, 1, 2, 9), (7, 8, 1, 0, 2, 7),
+                  (8, 9, 2, 2, 0, 3), (10, 12, 8, 2, 2, 6)]
+        self.assertEqual(stage_transfers(ranges, copies, 0, 12), dict(
+            before_a=dict(h2d=47), a=dict(d2h=83), b=dict(h2d=9),
+            crossing=dict(h2d=2, peer=13), tail=dict(d2d=6)))
+        for spans, events in [(ranges[::-1], copies), (ranges, copies[::-1]),
+                              (ranges, [(0, 13, 1, 0, 2, 12)])]:
+            with self.assertRaises(ValueError):
+                stage_transfers(spans, events, 0, 12)
 
     def test_device_idle(self):
         intervals = [(1, 6, "copy"), (2, 4, "device"), (3, 5, "device"),

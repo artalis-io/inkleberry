@@ -96,6 +96,34 @@ def stage_activity(ranges, activities, start, end):
             for name, row in stages.items()}
 
 
+def stage_transfers(ranges, copies, start, end):
+    """Count each transfer once. Keep boundary crossings separate from callback traffic."""
+    from collections import defaultdict
+    totals = defaultdict(Counter)
+    cursor = start
+    for a, b, _ in ranges:
+        if not cursor <= a < b <= end:
+            raise ValueError("Invalid callback range")
+        cursor = b
+    index = 0
+    previous = start
+    for a, b, kind, src, dst, size in copies:
+        if not previous <= a <= b <= end or size < 0:
+            raise ValueError("Invalid copy event")
+        previous = a
+        while index < len(ranges) and ranges[index][1] <= a:
+            index += 1
+        label = "tail"
+        if index < len(ranges):
+            left, right, label = ranges[index]
+            if a < left:
+                label = "before_" + label if b <= left else "crossing"
+            elif b > right:
+                label = "crossing"
+        totals[label][direction(kind, src, dst)] += size
+    return dict(totals)
+
+
 def analyze(db, interval):
     activity = activity_seconds(db, interval)
     devices = utilization(db.execute("""
@@ -159,6 +187,12 @@ def analyze(db, interval):
         if abs(sum(s["idle_s"] for s in stages.values()) - activity["neither"]) > 1e-6:
             raise ValueError("Callback idle times do not reconcile")
         detail["callbacks"] = stages
+        by_stage = stage_transfers(callbacks, db.execute("""
+            SELECT start,end,copyKind,srcKind,dstKind,bytes FROM CUPTI_ACTIVITY_KIND_MEMCPY
+            WHERE start>=? AND end<=? ORDER BY start""", interval), *interval)
+        if sum(by_stage.values(), Counter()) != transfers:
+            raise ValueError("Callback bytes do not reconcile")
+        detail["callback_bytes"] = by_stage
     return dict(duration_s=duration, activity_s=activity, devices=devices, transfers=dict(transfers), **detail,
                 copies=copies, kernels=kernels, expert_grids=expert_grids, runtime=api, idle_s=gaps)
 
