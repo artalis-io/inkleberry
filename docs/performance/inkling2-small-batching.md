@@ -301,3 +301,126 @@ must include first-to-second-token latency, full output digests and
 competition for both cards with genuinely independent requests.
 Using both GPUs for a single step can interfere with the existing
 two-stage pipeline. No scheduler or production path changed here.
+
+## Eight independent generated sequences
+
+**Finding.** Even/odd placement improved resident expert execution
+across unrelated requests. Reuse was substantially lower than in the
+single-prompt experiment. At width eight, 21.13% of all selected
+expert IDs repeated within their group, versus 36.47% in the previous
+Hungarian sample. This makes cache pressure a first-order issue for
+the 120 tok/s objective.
+
+### Independent references and capture
+
+Use `34ce398` for the diagnostic capture and `65b25bb` for the CUDA
+replay and traffic analysis. See `decode2` and `decrows1` under the
+[raw campaign root](inkling2-small-results.md#reproduction). All
+activation dumps stay on core-1 outside Git. Use the same exclusive
+reservation, hardware guards and verified checkpoint receipt as the
+campaign. From a clean source checkout with the same dev and held
+input directories, run
+
+```bash
+umask 077
+export HOST=$RAW/layerhost.so CUDA=$RAW/expertch/nv.so
+for suite in dev held; do
+    SUITE=$suite OUT=$PWD/cap-$suite bash tools/benchmark_small_campaign.sh capture-decode
+done
+python3 -B tools/replay_small_decode.py cap-dev/rotation "$RAW/fast1/reference4" \
+    cap-held/rotation "$RAW/held1/rotation" replay
+```
+
+All eight independent 128-token inputs produced 128 greedy outputs.
+Every output sequence and full logit digest matched its existing
+control. The capture enables the separate convolution callback.
+The initial `decode1` attempt stopped on a scalar cache miss because
+the route callback preceded the final sum. The corrected probe saves
+the ordered result at the convolution input, covering both grouped
+and fallback execution. The benchmark summarizer rejects decode
+captures as timing samples. The native scalar implementation is
+unchanged.
+
+Interleave C, Hungarian, English, math, TypeScript, extraction, JSON
+and legal prompts. Each replay group contains one position from
+each participating independent generation. The 127 steps exclude
+the first prediction produced by prefill. Repack by layer and step
+without recomputing the original input, router picks or weights.
+Replay SHA-256 `6bd3480961030076c5be149d8b61971252c0504d3a8bc8635384bc48e4cd8578`.
+
+### CUDA expert qualification
+
+```bash
+/usr/local/cuda-13.5/bin/nvcc -DIFN_SMALL_WIDE_PROMPT -DIFN_SMALL_EXPERT_CHANNELS \
+    -DIFN_SMALL_PLACEMENT_ROWS -DIFN_SMALL_PLACEMENT_DECODE \
+    -std=c++20 -O3 --Werror all-warnings --fmad=false \
+    -gencode arch=compute_120a,code=sm_120a -Itest -Icuda -Isrc \
+    test/inkling2_small_placement.cu cuda/kernels_gemv.cu -o placement
+python3 -B test/inkling2_small_placement_stream.py "$MODEL" "$VERIFIED" ./placement \
+    replay/routes.txt "$RAW/ep1/inputs/stripe.map" "$RAW/ep1/inputs/balanced.map" \
+    rows.csv --capture replay/experts.bin
+python3 -B tools/summarize_small_placement.py rows.csv
+```
+
+Binary SHA-256 `a4a25390d4467a043c4be170ed5cd41991a02c27416db70e5122e46c28db0129`.
+All 6,096 groups of eight reproduced the independent expert sums
+bitwise on each of layer, striped and balanced placement. That is
+224,722,944 FP32 comparisons per placement. Each layer starts from
+the verified original weights. First-use destinations are poisoned
+before each policy.
+
+Sample positions 0, 16, …, 112 of the 127 decode steps per layer.
+After weights become resident, split the same eight rows as in the
+preceding experiment. All 21,504 additional observations matched
+their individual saved sums. One warm-up, six measured sweeps,
+rotated widths and alternating layer/stripe order. Median and range
+are in milliseconds for the sum of 384 eight-row windows. Use the
+same paired bootstrap and p99 convention as the previous section.
+
+| Width | Repeated picks, all steps | Layer sweep [range] | Stripe sweep [range] | Stripe speedup [95%] | Layer / stripe window p99 ms |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 0% | 505.6 [504.0, 508.9] | 364.9 [364.6, 365.4] | 1.386 [1.382, 1.392] | 2.127 / 1.415 |
+| 2 | 3.93% | 485.9 [484.0, 489.5] | 304.1 [303.6, 304.7] | 1.598 [1.595, 1.603] | 2.067 / 1.249 |
+| 4 | 11.48% | 468.5 [466.3, 472.1] | 273.8 [273.2, 274.9] | 1.711 [1.707, 1.715] | 2.055 / 1.186 |
+| 8 | 21.13% | 442.5 [440.5, 447.0] | 247.6 [246.8, 248.9] | 1.787 [1.784, 1.793] | 2.012 / 1.068 |
+
+Grouping eight rows saved 32.1% within the stripe arm and 12.5%
+within the layer arm. The measured stage includes ordered reduction
+and link handoffs. It excludes cache refills, routing, grouping,
+attention, dense work and scheduling. These are replayed independent
+inputs. No inference server dispatched eight live sequences here.
+
+### Upload budget
+
+`replay/traffic.json` contains per-step byte counts. For each width
+partition the same eight requests into consecutive cohorts, each
+starting with empty 74/80 GiB expert LRUs. Prefill each cohort in
+lane order, then visit all its lanes together per layer and token.
+Repeat once without flushing either LRU. The following sums cover
+1,016 useful decode tokens per width. The critical byte estimate
+sums the larger of the two per-device demands within each layer
+and step. It assumes equal independent links and a layer barrier.
+
+| Width | First layer / stripe H2D GiB | Repeat layer / stripe H2D GiB | Stripe repeat GiB/token | Stripe critical GiB | Transfer-only tok/s at 53.55 GiB/s per card |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 214.84 / 204.65 | 131.91 / 112.54 | 0.111 | 106.88 | 509.0 |
+| 2 | 480.82 / 486.94 | 480.82 / 486.94 | 0.479 | 395.94 | 137.4 |
+| 4 | 823.71 / 824.77 | 823.71 / 824.77 | 0.812 | 583.23 | 93.3 |
+| 8 | 1,034.10 / 1,038.96 | 1,034.10 / 1,038.96 | 1.023 | 659.80 | 82.5 |
+
+This is a payload-only estimate. The real allocator also enforces
+free space, retains scratch and reuses size-specific slots. For the
+first C and Hungarian requests the cold prefill upload totals matched
+exactly. Predicted cold decode uploads were 37.09 and 22.66 GiB,
+compared with 41.32 and 22.84 GiB measured. GPU1 reached 78.32 and
+76.75 GiB peak cached payload across those rotations versus the
+80 GiB cap. Treat the ceilings as conditional estimates.
+
+Even eliminating the layer barrier and perfectly balancing traffic
+would give 104.7 tok/s at width eight for the modeled demand.
+At 120 tok/s the aggregate link budget is 0.8925 GiB/token, requiring
+at least 12.7% fewer bytes under perfect overlap. Keeping the barrier
+requires critical demand below 453.39 GiB for these 1,016 tokens, a
+31.3% reduction. This excludes computation, peer traffic and real
+pageable transfer penalties. Evaluate cache policy against this gap
+before drawing conclusions from resident throughput alone.
