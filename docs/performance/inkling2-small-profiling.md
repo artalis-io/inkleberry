@@ -1239,3 +1239,38 @@ TFLOP/s over 0.696 cumulative seconds. Their expansion alone took
 4,009,125 assignments at 179.3 useful TFLOP/s. The latter spent
 0.344 cumulative seconds expanding weights. The two groups together
 illustrate the cost of expanding the same matrix regardless of demand.
+
+### Vector expansion with single-component activations
+
+The profile at `vtrace/ns` changes the CUDA compile flag
+`-DIFN_SMALL_VECTOR_UNPACK` only. Both second prompts sampled zero
+swap, matched logit hashes and transferred 149.157 GiB of expert
+weights. Compare `vcalc/scalar.json` with `vtrace/ns.json` under the
+campaign root. Regenerate the second report with the following command.
+
+```bash
+python3 -B tools/analyze_small_long.py --tc \
+  "$RAW/vtrace/ns/long21800.sqlite" "$RAW/vcombo2/trial/long21800" >vector.json
+```
+
+| Warm metric at 21,800 positions | Scalar stores | Vector stores |
+|---|---:|---:|
+| NVFP4 gate/up expansion, cumulative GPU s | 2.113 | 0.481 |
+| NVFP4 down expansion, cumulative GPU s | 1.137 | 0.256 |
+| NVFP4 products, cumulative GPU s | 3.625 | 3.703 |
+| MXFP8 expansion, cumulative GPU s | 0.180 | 0.180 |
+| Wall s with kernels only | 9.844 | 8.818 |
+| Wall s with copies only | 4.115 | 4.210 |
+| Wall s with kernels and copies | 0.892 | 0.682 |
+| Wall s without kernels or copies | 1.432 | 2.980 |
+| Trace wall s | 16.283 | 16.690 |
+
+Unpacking fell by 77.3% over the same 66,658 launches. Groups of
+at most 16 rows still spent 0.699 cumulative seconds on products
+and 0.235 on NVFP4 expansion. Idle time outside recorded CUDA runtime
+calls increased from 1.065 to 2.011 seconds and idle time attributed
+to synchronous cudaMemcpy from 0.118 to 0.644 seconds. Neither
+attribution proves a specific host bottleneck. More idle time can
+also result from shorter kernels exposing an existing wait. This
+trace gives no end-to-end speedup. Use unprofiled reversals for
+that decision.

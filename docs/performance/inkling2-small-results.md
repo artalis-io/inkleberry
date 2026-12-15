@@ -1050,3 +1050,39 @@ prompts, cold performance and generated-token latency remain open.
 Keep the guarded strategy opt-in for further experiments. Check
 long unseen transitions before adopting it. The small gain and
 limited observed overlap give no reason to extend lookahead depth.
+
+### Vector stores on the combined path
+
+At `5191a09`, use the [combined trial environment](inkling2-small-prefill.md#combined-one-component-trial)
+without prompt prefetch. Add only `-DIFN_SMALL_VECTOR_UNPACK` to
+the CUDA build (`vcombo1/build.sh`, binary SHA-256
+`02e03e7f921fd6fc10bcb086eef1f3ee5826407617c77f737bd617d13e80bcf8`).
+The striped projection memcheck passed after an abort on both GPU
+owners. All three 8K routing traces and logits matched the scalar
+store control byte for byte (`vcombo1/capture` versus `combo1/capture`).
+See the [kernel breakdown](inkling2-small-profiling.md#vector-expansion-with-single-component-activations).
+
+```bash
+python3 -B tools/benchmark_small_campaign.py compare-prefill \
+    "$RAW"/{pfreverse3,vcombo2,vreturn}/trial/long21800/generation.json
+```
+
+| Demand-only stores | First tok/s | Warm median | Warm min–max tok/s |
+|---|---:|---:|---:|
+| Scalar before | 385.67 | 1368.54 | 1329.07–1373.35 |
+| Vector | 249.20 | 1395.65 | 1286.85–1426.17 |
+| Scalar after | 356.66 | 1366.29 | 1308.83–1379.60 |
+
+All arms reproduced the same token and logit digest with zero sampled
+process swap. Vector expert upload bytes matched the first control on
+both GPUs in all seven runs. Peak GPU MiB were 90,866 / 89,300 versus
+90,866 / 89,296. During the initial vector load the host's 10-second
+full memory pressure average reached 38%. Process storage reads were
+157,850,742,784 bytes versus 165,220,585,472 in the first control.
+One cold sample per arm cannot separate host stalls from the change.
+
+The two warm gains of 1.98% and 2.15% have paired bootstrap 95%
+ranges of −1.28% to +3.59% and −0.75% to +3.59% over six repeat
+positions (`vreturn/comparison.json`). Keep vector stores optional.
+Faster unpack alone fails to establish a repeatable wall-time win.
+No decode, tail latency or multi-request claim.
