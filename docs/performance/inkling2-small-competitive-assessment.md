@@ -8,11 +8,13 @@ start of the campaign is excluded. No Mini or serving changes.
 
 ## What Maya actually does differently · 15 December
 
-At 21,800 tokens the [8K expert window experiment](inkling2-small-results.md#fixed-expert-gemm-at-21800-tokens)
-reached **477.72 tok/s** with warm expert caches (45.634 s median
-of two repeats) and 251.50 tok/s on the first request. No prefix reuse.
+At 21,800 tokens the [eight-part experiment](inkling2-small-results.md#eight-part-dense-prefill-on-core-1)
+reached **558.0 tok/s** with warm expert caches (39.07 s median of
+six repeats) against 472.89 tok/s for the 32-part control. No prefix
+reuse. The first candidate request reached 286.34 tok/s in that run.
+The faster profile changes expert selections and remains experimental.
 [Maya reports](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/docs/INKLING2.md#61-measured)
-7.25–7.8 s on two cards, **5.85–6.29× faster** than our repeats. One card
+7.25–7.8 s on two cards, **5.0–5.4× faster** than our warm repeats. One card
 already takes only 7.7–8.0 s. Decode rises from 22 to 42 tok/s with
 the second card. That asymmetry makes GPU placement a poor first
 explanation for the prefill gap.

@@ -1984,3 +1984,78 @@ matched across arms and repeats. Reproduce with
 `python3 union8a/review.py lt2/trial lt8` from the raw root. Both arms
 trace routing. Each generates one prediction with fresh sequence
 state. Two repeats suffice for screening only.
+
+### 8K launch boundary and dense projection study
+
+At `32d522d` compile the frame, host and CUDA fixtures together with
+`-DIFN_SMALL_PASS_8K` instead of the temporary constant override.
+Keep striped prompt execution, residual expert operands, fixed GEMM
+and the 24-miss waves. In the extreme case of all 65,536 picks on
+one device, a two-plane launch covers the range exactly. Smaller
+grids still use one plane. Use `$RAW/gridlong/{frame,host,build}.sh`
+for the matching compiler commands and `$RAW/pick8/grid.sh` for the
+indexing test. Compile the latter from the projection source via
+`test/inkling2_small_pick_grid.cu` in place of the two Small CUDA
+translation units, as an executable. Normal and CUDA 13.5 Compute
+Sanitizer memcheck runs passed seven boundary sizes, including 65,535
+and 65,536. The first run with the system sanitizer failed to load
+its injection library. See `pick8/retry.sh` for the working toolkit
+path. This tests indexing, not every combination of expert placement.
+
+The preceding [dense traffic calculation](inkling2-small-profiling.md#where-maya-avoids-intermediate-traffic)
+suggested that eliminating split-K partials could save several
+seconds on 21,800 positions. The 4.121 device seconds in the join
+alone would not close the gap with Maya. We tested the arithmetic
+cost separately before full-prompt timing.
+
+1. `$RAW/dbf1/run.sh` used one rounded BF16 activation, unchanged BF16
+   weights and FP32 GEMM output. At 128 positions, 6,144 × 4,608,
+   its median was 42.56 µs against the scalar-order tile control's
+   253.49 / 252.50 µs. Relative L2 against the sampled FP64 reference
+   was 0.00149037 versus 2.24e-7. The existing 1e-5 check failed.
+   Reject. This uses BF16 to preserve weight storage and is not a
+   reproduction of Maya's FP16 arithmetic.
+2. `$RAW/dbf2/run.sh` retained all three BF16 activation pieces and
+   changed only the number of partial sums. The same operator fixture
+   measured 16, 32, 64 and 128 positions across four shapes, three
+   warm-ups and twelve timed samples each. Every variant passed all
+   16 cases. For the six-projection estimate sum the medians for Q,
+   gate, K, V, relative and output. Multiply by 170 full tiles and
+   48 layers. Exclude tails, taps, sink and scheduling. The estimate
+   assumes sequential execution and is not a wall-clock measurement.
+
+| Partial sums | Worst sampled relative L2 | Six projections at 128 rows | Estimated full-tile time |
+|---:|---:|---:|---:|
+| 32 | 1.55e-7 | 1.313 ms | 10.71 s |
+| 8 | 6.34e-7 | 0.447 ms | 3.65 s |
+| 4 | 1.39e-6 | 0.399 ms | 3.25 s |
+| 2 | 3.01e-6 | 0.426 ms | 3.47 s |
+
+Eight parts retain over 94% of the estimated time saving of four
+with less than half the worst sampled error. At 128 rows, temporary
+products fall from 288 to 72 MiB per device. The operand buffer
+remains 4.5 MiB. Over the long prompt each direction of logical
+partial traffic falls from 7.918 to 1.979 TB.
+
+At `628fb4a` build the CUDA experiment with `-DIFN_SMALL_DENSE_K8`
+and select `DENSE_PARTS=8` or `--dense-parts 8`. The control stays
+at 32. Require matching CUDA and CLI settings and the fixed expert
+and fused attention flags. No change to the original FP32 path.
+
+The exploratory 8K C run in `$RAW/dbf3` used the equivalent scratch
+substitution and the same input IDs as `$RAW/lt8`. First request
+148.70 vs 147.30 tok/s. Warm 504.77 and 490.80 vs 435.93 and 434.97.
+Both predicted 9, but 494,617 of 3,145,728 selections differed.
+The first changed set in layer order was layer 1, position 2,533.
+Compare with `python3 -B tools/compare_small_tc.py ../lt8/capture/long8192 capture/long8192`
+from the candidate directory using the updated tool.
+
+| 8K C vs archived FP32 (`dense4/capture-exact`) | Selections changed | Final logit relative L2 | Final total variation |
+|---|---:|---:|---:|
+| 32 parts | 583,348 | 0.1049 | 5.48e-6 |
+| 8 parts | 584,309 | 0.0937 | 2.48e-6 |
+
+The exact winner already had probability 0.999986. Agreement on that
+single prediction says little about harder continuations. The two
+experimental arms also share other arithmetic changes versus FP32,
+including fused attention and residual expert GEMMs.

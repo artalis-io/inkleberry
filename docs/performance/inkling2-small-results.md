@@ -381,3 +381,105 @@ A paired trace would be needed to split that effect between expansion,
 GEMM efficiency and launch overhead. No held-out mix, latency tails,
 decode or batching qualification. Keep the wide build experimental
 pending launch-bound checks and independent numerical review.
+
+### Eight-part dense prefill on core-1
+
+Use the [guarded 8K experiment](inkling2-small-prefill.md#8k-launch-boundary-and-dense-projection-study)
+at `32d522d` for the control and the opt-in `628fb4a` kernel for
+the candidate. Both use the same safetensors, fused attention with
+FP32 history, 128-position tiles, striped fixed expert GEMMs and
+8,192-row routing windows. Only the dense split changes. The first
+control used the same CUDA code before committing the grid guard.
+The candidate build preceded a metadata validation change in the
+offline comparison script. Raw directories retain the build scripts,
+libraries and hashes. Use `gridlong` and `dbf4` respectively. From
+the same environment as the previous 21.8K trial, set HOST and CUDA
+to the corresponding pair and choose a new OUT for each run.
+
+```bash
+export MAYA_TC=maya-nvfp4-residual-f32-v1 PROMPT_EP=parallel PROMPT_SCAN=1
+export PROMPT_PIN_AFTER_MIB=157696 DENSE_TC=1 FLASH=1 FIXED_GEMM=1
+# Set DENSE_PARTS to 8 for dbf4 or 32 for gridlong.
+export DENSE_PARTS
+LENGTH=21800 REPEAT=7 bash tools/benchmark_small_campaign.sh extended
+```
+
+All requests used identical C token IDs, fresh sequence history, no
+prefix reuse and one next-token prediction. The screen ran control,
+candidate, control in separate processes (`gridlong`, `dbf4`,
+`dbback`, each with REPEAT=3). Warm medians were 475.89, 553.30
+and 472.52 tok/s. First requests reached 251.48, 255.41 and 223.34.
+The follow-up `dbgate/run.sh` used the same binaries in candidate
+then control order. Exclude initialization. GPU memory is sampled
+every 500 ms, host RSS from GNU time.
+
+| Dense parts | First tok/s | Warm tok/s in order | Median ± sample SD | Median warm TTFT | Peak MiB GPU 0 / 1 | Host peak GiB |
+|---|---:|---|---:|---:|---:|---:|
+| 8 | 286.34 | 551.83, 566.81, 563.46, 559.71, 556.29, 554.21 | 558.00 ± 5.70 | 39.07 s | 90,872 / 89,302 | 300.0 |
+| 32 | 243.31 | 466.54, 478.78, 476.73, 474.34, 471.45, 470.04 | 472.89 ± 4.52 | 46.10 s | 90,868 / 89,300 | 305.8 |
+
+Warm throughput rose **18.0%**. The 7.03 s median reduction is
+close to the 7.06 s operator estimate. The median gain pairing by
+repetition index was 18.10% (descriptive 95% bootstrap interval
+17.95–18.33%, resampling six pairs 10,000 times with Python
+`Random(44).choices`). Adjacent repetitions share a process and
+cache. This interval excludes between-process and workload variation.
+Cold timings varied and OS caches were not flushed. Major faults were
+8,626 and 13,312 in the two longer processes. No cold speedup claim.
+
+Both predicted 150497. Each profile reproduced its own complete
+logit hash across the screen and follow-up. Digests differ between
+profiles (`c273c67b7fa9` vs `1c2ae5c0ccb4` prefixes). Warm expert
+uploads ranged from 148.84 to 150.13 GiB vs 149.37 to 150.66 GiB.
+Changed routes therefore also changed the downstream workload.
+No attribution of the entire time difference to a single kernel.
+There is no decode or inter-token tail measurement in a one-token test.
+
+### Held-out routing and prediction checks
+
+In `dbhold/run.sh`, run `SUITE=held bash tools/benchmark_small_campaign.sh tc-panel`
+with each configuration above and new output paths. The four
+512-position inputs were each evaluated twice. Token IDs match
+`dense4/exact/panel` and each arm reproduced its own route packets
+and final logits. The fused attention flag is enabled but the 512
+positions are below its activation threshold. Compare both experimental
+profiles with the archived FP32 reference. Report lost expert IDs
+out of 196,608 selections per prompt and total variation at the final
+position. All three profiles agree on the winner in all four cases.
+
+| Prompt | Winner | FP32 probability | Lost at 32 | Lost at 8 | TV at 32 | TV at 8 |
+|---|---:|---:|---:|---:|---:|---:|
+| Hungarian | 4509 | 0.999987 | 13 | 9,856 | 3.02e-8 | 4.29e-6 |
+| Math | 149880 | 0.999829 | 1 | 1 | 2.45e-8 | 2.48e-8 |
+| Extraction | 156313 | 0.998874 | 1 | 1 | 5.51e-8 | 3.71e-8 |
+| Legal | 74537 | 0.992842 | 869 | 0 | 1.07e-4 | 1.23e-7 |
+
+The Hungarian final logit relative L2 increased from 0.00110 to
+0.12486. Legal decreased from 0.00297 to 0.00000459. These are
+high-confidence next tokens in templated inputs. Four matches cannot
+establish continuation quality. Keep 8 parts diagnostic only.
+
+Repeat with `INKLEBERRY_SMALL_ROUTE_PROBE=0:243,25:269` in
+`dbprobe/run.sh`. Compare with `python3 -B tools/compare_small_tc.py gridlong/panel dbf4/panel`.
+All 16 probe traces and logit files matched their respective unprobed
+captures byte for byte. The FP64 replay uses each arm's actual input
+and the checkpoint weights. Exclude these probes from timing.
+
+* Hungarian first differed at layer 0, position 243. Router input
+  RMS delta was 1.59e-7. At 32 parts the replay chose 26 over 103
+  by 5.14e-8 and agreed with the GPU. At 8 parts it still chose 26,
+  by 7.20e-9, while the GPU chose 103. The two replay scores
+  (0.18464257191289118 and 0.18464256471361060) both round to
+  0.18464256823062897 in FP32. We did not record the actual device
+  scores before selection. This identifies a sensitive cutoff without
+  establishing whether device arithmetic reversed the order or tied.
+* Legal first differed at layer 25, position 269. Router input RMS
+  delta was 8.85e-6. The FP64 replays chose 317 over 6 by 6.79e-6
+  and 6 over 317 by 4.42e-6 respectively. Each agreed with its GPU.
+* Math and extraction had identical sets across the two split counts.
+
+The performance screen clears 500 tok/s for this warm 21.8K prompt.
+The numerical evidence rules out treating the faster build as an
+exact replacement. Capture the pre-selection FP32 ranks and evaluate
+lower-margin continuations before making a profile decision. Mini,
+ordinary decode, MTP and serving were unchanged and not requalified.
