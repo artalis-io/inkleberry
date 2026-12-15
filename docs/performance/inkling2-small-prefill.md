@@ -1928,3 +1928,59 @@ control. Both padded arms predicted 9. Reject this as a drop-in fix.
 The evidence calls for a stable, explicitly qualified reduction policy
 before using this experimental profile for reusable prefixes or
 independent batched requests.
+
+### Fixed expert arithmetic and larger routing windows
+
+At `57f19f4`, build the Small residual projection fixture with
+`-DIFN_SMALL_FIXED_GEMM -lcublasLt` and request `FIXED_GEMM=1`.
+The experiment fixes the two projection algorithms per device using a
+128-column heuristic query with zero workspace and no split-K above one.
+Both GPUs selected algorithm 67 for both projections on this toolkit.
+A different toolkit or device needs its own checks.
+
+* `$RAW/lt1/run.sh` built the shape sweep with the same flags. For
+  K=4,608 and K=2,304, every output of each shorter group (1 through
+  2,047 tokens) matched the corresponding part of the 2,048-token
+  result byte for byte. One synthetic seed.
+* `$RAW/ltprefix/run.sh` alternated two 2,048-token prompts twice,
+  resetting history each time. Both shared 2,019 C tokens. The final
+  29 tokens were either the continuation or an English prefix. The
+  dynamic control changed 688 earlier expert selections, first at
+  layer 16, position 2,018. Fixed selection changed **zero**. The
+  suffix itself changed 10,592 and 10,598 selections respectively.
+  The control intentionally fails the prefix check. This compares
+  selected sets, not intermediate hidden states or router weights.
+
+```bash
+# From an isolated run directory with the campaign environment and
+# matching CUDA library for each arm. Use a new OUT for every run.
+OUT="$PWD/fixed" FIXED_GEMM=1 DENSE_TC=1 FLASH=1 bash tools/benchmark_small_campaign.sh tc-prefix
+python3 -B tools/compare_small_tc.py --prefix fixed/prefix
+```
+
+In `$RAW/lt2`, switching from FP32 to fused attention at fixed expert
+arithmetic still changed 530,771 of 3,145,728 selections on 8K C.
+The first changed set in layer order was at layer 0, position 5,372.
+Relative L2 difference in final logits was 0.118. Both predicted 9.
+The fixed arms matched their respective padded controls above.
+Stabilizing expert arithmetic does not resolve attention drift.
+
+For the scheduling comparison hold fused attention, the residual
+profile, fixed GEMM and token IDs constant. `$RAW/lt8/run.sh` changes
+only the scratch checkout's 4K row constant to 8,192 and builds the
+frame, host and CUDA libraries together. The 8K run is a capacity
+experiment. Do not expose it as a general configuration. In the
+worst case 8,192 × 8 picks can all route to one GPU, exceeding the
+65,535 grid-Y limit for the activation and peer movement launches.
+
+| 8,192 C tokens | First tok/s | Warm tok/s | NVFP4 / MXFP8 groups | Peak MiB GPU 0 / 1 |
+|---|---:|---|---:|---:|
+| 2,048-row windows | 144.55 | 388.29, 394.58 | 38,936 / 8,014 | 90,770 / 89,290 |
+| 8,192-row windows | 147.30 | 435.93, 434.97 | 11,671 / 2,365 | 90,856 / 89,304 |
+
+The wider pass removed 70% of projection groups. Median warm rate
+increased 11.2%. All 3,145,728 selections and 200,058 final logits
+matched across arms and repeats. Reproduce with
+`python3 union8a/review.py lt2/trial lt8` from the raw root. Both arms
+trace routing. Each generates one prediction with fresh sequence
+state. Two repeats suffice for screening only.

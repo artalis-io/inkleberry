@@ -544,3 +544,78 @@ strict path put median warm throughput through the first token at
 Every warm pass reloaded the full expert union despite RAM hits.
 [Backing and capacity analysis](inkling2-small-streaming.md) and
 [request isolation](inkling2-small-batching.md) give the implications.
+
+### Which Maya scheduling changes transfer to Small?
+
+The [publication revision](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L2341-L2401)
+queues the next layer's predicted misses after enqueuing the current
+experts. With enough cache, [prefetch_layer](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1365-L1397)
+initially considers every owned miss. After 16 × expert count picks it
+uses a smoothed estimate of the probability of at least one selection
+in this pass, with default threshold 0.999. The compute stream waits
+on events for groups of 24 copies as needed. Their source comments
+report that deeper lookahead increased copies from 244 to 328 GiB and
+time from 8.05 to 9.73 seconds. These are upstream observations.
+Our 24-miss waves already overlap within a layer. Predictive lookahead
+would require separate slot lifetime tracking across layers.
+
+The [expert placement](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L2563-L2596)
+defaults to hashing. With a frequency file Maya sorts by popularity
+and assigns each expert to the less loaded device at equal shares.
+The paper does not specify whether a frequency file was used.
+On our fixed 8K C routing trace, use the first 2,048 positions for
+counts and the next 6,144 for evaluation. At each layer count work
+on the busier GPU and sum across layers. Divide by half the total
+work. Count groups once per expert per layer in the evaluation slice.
+
+| Placement | Worst layer's larger share | Picks vs ideal | Groups vs ideal |
+|---|---:|---:|---:|
+| Inkleberry alternating IDs | 68.04% | 1.1069× | 1.0220× |
+| Maya default hash | 64.57% | 1.1230× | 1.0323× |
+| Frequency split from first 2K | 55.33% | 1.0294× | 1.0206× |
+| Hindsight split using evaluation counts | 50.00% | 1.0000× | 1.0025× |
+
+This replay cannot predict elapsed time. It excludes migration, cache
+capacity, transfer overlap, expert formats and group shape. The prior
+comes from the same document. Moving weights during a prompt could
+cost more than the gain. Even perfectly balancing these picks leaves
+the expansion and [dense scratch traffic](inkling2-small-profiling.md#where-maya-avoids-intermediate-traffic)
+largely intact. Keep the current placement until a cross-document
+test justifies a change.
+
+Reproduce from the raw root. Ascending ID breaks frequency ties in
+this replay. The C++ sort in Maya does not specify tie order.
+
+```bash
+python3 - <<'PY'
+from collections import Counter
+import json
+with open('lt2/trial/capture/long8192/prompt-0.jsonl') as f:
+    rows = [[] for _ in range(48)]
+    for line in f:
+        layer, picks = json.loads(line)
+        rows[layer].extend(picks)
+assert all(len(p) == 8192*8 for p in rows)
+for method in ('stripe', 'hash', 'prior', 'oracle'):
+    total = peak = groups = distinct = 0
+    for layer, picks in enumerate(rows):
+        freq = Counter(picks[:2048*8] if method == 'prior' else picks[2048*8:])
+        load, owner = [0, 0], {}
+        for e in sorted(range(384), key=lambda e: -freq[e]):
+            d = int(load[0] > load[1])
+            if method == 'stripe':
+                d = e % 2
+            if method == 'hash':
+                h = (e*2654435761 + layer*40503) & 0xffffffff
+                d = int((h >> 8) % 10000 < 5000)
+            load[d] += freq[e] + 1
+            owner[e] = d
+        test = picks[2048*8:]
+        high = max(Counter(owner[e] for e in test).values())
+        peak = max(peak, high / len(test))
+        total += high
+        groups += max(Counter(owner[e] for e in set(test)).values())
+        distinct += len(set(test))
+    print(method, round(peak,4), round(total/(48*6144*4),4), round(2*groups/distinct,4))
+PY
+```

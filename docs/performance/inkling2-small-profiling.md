@@ -788,3 +788,48 @@ cannot be added to wall time. Expert callbacks occupy 59% of this
 interval. Even eliminating the entire fused kernel family would leave
 the run above the 43.6 s budget for 500 tok/s. Prioritize stable expert
 reduction, weight expansion reuse and the last eight layers.
+
+### Where Maya avoids intermediate traffic
+
+The warm 21.8K trace in `$RAW/flashns` also exposes a substantial
+difference in dense arithmetic. Reproduce in `ns/long21800.sqlite`
+with this query.
+
+```sql
+WITH warm AS (
+  SELECT start, end FROM NVTX_EVENTS WHERE text = 'ifn_prompt'
+  ORDER BY start DESC LIMIT 1
+)
+SELECT s.value, count(*), sum(k.gridX * k.blockX), sum(k.end - k.start) / 1e9
+FROM CUPTI_ACTIVITY_KIND_KERNEL k
+JOIN StringIds s ON k.demangledName = s.id
+JOIN warm w ON k.start >= w.start AND k.end <= w.end
+WHERE s.value LIKE '%ifn_dense_join%'
+GROUP BY s.id;
+```
+
+The 49,248 joins cover 20,619,067,392 outputs. Cross-check the launch
+count as 171 tiles × 48 layers × 6 projections. Each eligible position
+contributes 19,712 values per layer (Q and gate 6,144 each, K and V
+1,024 each, relative 768, output 4,608). The last eight positions use
+the short path. All eligible dimensions align with the 256-thread grid.
+
+[Our numerical experiment](../../test/inkling2_small_dense_tc.cuh)
+forms three BF16 operands and 32 partial dot products per operand.
+Each final scalar therefore has 96 FP32 intermediates. That means
+**7.918 TB written to temporary products and 7.918 TB read back**
+over the request, in addition to the 82.5 GB of final output. These
+are logical array accesses. They exclude cuBLAS internals and cache
+effects. The join alone consumed 4.121 device seconds. The scratch
+is reused, so this is traffic, not a simultaneous allocation.
+
+[Maya's dense matmul](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L461-L475)
+uses one FP16 operand per input with an FP32 result. Its sliding
+[attention dispatch](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1115-L1135)
+can concatenate Q, K, V, relative, gate and sink projections where
+inputs and storage allow it. It has no application-level 96-way
+partial buffer. Internal cuBLAS reductions can still vary. Reducing
+the number of residual components or changing the reduction tree
+would change our numerical profile. First measure a fused reduction
+that retains the existing addition tree, or separately qualify a
+single-component profile against the FP32 oracle.
