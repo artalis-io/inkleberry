@@ -203,6 +203,16 @@ class Campaign(unittest.TestCase):
         self.assertEqual(compare_prefill(paths, resident_frames=True), result)
         with self.assertRaises(ValueError):
             compare_prefill(paths, resident_frames=True, prompt_scan=True)
+        with self.assertRaises(ValueError):
+            compare_prefill(paths, device_rows=True)
+        for i, p in enumerate(paths):
+            mode = "device_rows" if i == 1 else "resident"
+            p.write_text(json.dumps(dict(json.loads(p.read_text()), frame_mode=mode)))
+        self.assertEqual(compare_prefill(paths, device_rows=True), result)
+        with self.assertRaises(ValueError):
+            compare_prefill(paths, device_rows=True, prompt_scan=True)
+        for p, contents in zip(paths, controls, strict=True):
+            p.write_text(contents)
         paths[1].write_text(original)
         for override in [dict(frame_shadow=True), dict(frame_mode="checked"),
                          dict(prompts=[[2]]), dict(runs=data["runs"][:-1]),

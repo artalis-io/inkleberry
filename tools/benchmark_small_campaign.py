@@ -238,13 +238,18 @@ def compare_mtp(control, candidate):
                                      for k in samples[0]} for i in range(2)])
 
 
-def compare_prefill(paths, *, prompt_ep=None, prompt_scan=False, pin_after_mib=None, resident_frames=False):
+def compare_prefill(paths, *, prompt_ep=None, prompt_scan=False, pin_after_mib=None,
+                    resident_frames=False, device_rows=False):
     """Fixed prompt A/B/A. Compare repeat positions, excluding each process start."""
     arms = []
     reference = None
     for index, path in enumerate(paths):
         result = summarize(path)
         config = json.loads(path.read_text())
+        if device_rows:
+            if (resident_frames or prompt_ep or prompt_scan or pin_after_mib is not None
+                    or config.pop("frame_mode", None) != ("device_rows" if index == 1 else "resident")):
+                raise ValueError("Expected resident frames with host / device / host row transfers")
         if resident_frames:
             if (prompt_ep or prompt_scan or pin_after_mib is not None
                     or config.pop("frame_mode", None) != ("resident" if index == 1 else None)):
@@ -457,6 +462,7 @@ if __name__ == "__main__":
     compare.add_argument("--prompt-scan", action="store_true")
     compare.add_argument("--pin-after-mib", type=int)
     compare.add_argument("--resident-frames", action="store_true")
+    compare.add_argument("--device-rows", action="store_true")
     args = parser.parse_args()
     if args.action == "prepare":
         prepare(args.model, args.out, args.suite, args.length)
@@ -468,7 +474,8 @@ if __name__ == "__main__":
         print(json.dumps(compare_schedule(args.reports, quantum=args.quantum, admission=args.admission)))
     elif args.action == "compare-prefill":
         print(json.dumps(compare_prefill(args.reports, prompt_ep=args.prompt_ep, prompt_scan=args.prompt_scan,
-                                         pin_after_mib=args.pin_after_mib, resident_frames=args.resident_frames)))
+                                         pin_after_mib=args.pin_after_mib, resident_frames=args.resident_frames,
+                                         device_rows=args.device_rows)))
     else:
         for report in args.reports:
             print(json.dumps(summarize(report)))
