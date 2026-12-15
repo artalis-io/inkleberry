@@ -358,10 +358,18 @@ __global__ void ifn_small_attention_state(float *query, float *relative, const f
 constexpr int ifn_value_heads = IFN_SMALL_VALUE_HEADS;
 static_assert((ifn_small_heads / ifn_small_kv_heads) % ifn_value_heads == 0);
 
+#ifdef IFN_SMALL_VALUE_ROWS
+constexpr int ifn_value_rows = IFN_SMALL_VALUE_ROWS;
+static_assert(ifn_value_rows == 2 || ifn_value_rows == 4);
+#else
+constexpr int ifn_value_rows = 1;
+#endif
+
+template<int Rows>
 __global__ void ifn_small_grouped_values(const float *scores, const float *values,
                                          const float *gate, float *out, int capacity,
                                          int position, bool dynamic) {
-    const int row = blockIdx.y, channel = threadIdx.x;
+    const int row = blockIdx.y * Rows, channel = threadIdx.x;
     const int head = blockIdx.x * ifn_value_heads;
     const int kv = head / (ifn_small_heads / ifn_small_kv_heads);
     const int end = position + row + 1;
@@ -369,19 +377,30 @@ __global__ void ifn_small_grouped_values(const float *scores, const float *value
     const int base = row * ifn_small_heads + head;
     scores += size_t(base) * capacity;
     values += (end - count) * ifn_small_kv + kv * ifn_small_head + channel;
-    float sums[ifn_value_heads]{};
+    // Multiple rows share the first query's entire prefix only under
+    // global attention. Finish each query's causal suffix separately.
+    float sums[Rows][ifn_value_heads]{};
 #pragma unroll 4
     for (int i = 0; i < count; ++i) {
         const float v = values[i * ifn_small_kv];
 #pragma unroll
-        for (int h = 0; h < ifn_value_heads; ++h)
-            sums[h] += scores[h * capacity + i] * v;
+        for (int r = 0; r < Rows; ++r)
+#pragma unroll
+            for (int h = 0; h < ifn_value_heads; ++h)
+                sums[r][h] += scores[(r * ifn_small_heads + h) * capacity + i] * v;
     }
 #pragma unroll
-    for (int h = 0; h < ifn_value_heads; ++h) {
-        const int index = (base + h) * ifn_small_head + channel;
-        const float x = gate[index], e = expf(-fabsf(x));
-        out[index] = sums[h] * (x >= 0.0f ? 1.0f / (1.0f + e) : e / (1.0f + e));
+    for (int r = 0; r < Rows; ++r) {
+#pragma unroll
+        for (int h = 0; h < ifn_value_heads; ++h) {
+            const int offset = r * ifn_small_heads + h;
+            float sum = sums[r][h];
+            for (int i = count; i < count + r; ++i)
+                sum += scores[offset * capacity + i] * values[i * ifn_small_kv];
+            const int index = (base + offset) * ifn_small_head + channel;
+            const float x = gate[index], e = expf(-fabsf(x));
+            out[index] = sum * (x >= 0.0f ? 1.0f / (1.0f + e) : e / (1.0f + e));
+        }
     }
 }
 #endif
@@ -407,9 +426,14 @@ cudaError_t ifn_small_prompt_attention(float *query, float *relative, const floa
             query, relative, gate, sink, keys, values, clip, bias, capacity, position, dynamic, scores, out);
 #ifdef IFN_SMALL_VALUE_HEADS
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
-        const dim3 groups(ifn_small_heads / ifn_value_heads, count);
-        ifn_small_grouped_values<<<groups, ifn_small_head, 0, stream>>>(
-            scores, values, gate, out, capacity, position, dynamic);
+        constexpr int groups = ifn_small_heads / ifn_value_heads;
+        if (dynamic && count % ifn_value_rows == 0) {
+            ifn_small_grouped_values<ifn_value_rows><<<dim3(groups, count / ifn_value_rows), ifn_small_head, 0, stream>>>(
+                scores, values, gate, out, capacity, position, dynamic);
+        } else {
+            ifn_small_grouped_values<1><<<dim3(groups, count), ifn_small_head, 0, stream>>>(
+                scores, values, gate, out, capacity, position, dynamic);
+        }
 #endif
         return cudaGetLastError();
     }
