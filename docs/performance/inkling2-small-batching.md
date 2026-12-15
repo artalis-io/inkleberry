@@ -241,3 +241,63 @@ At B=4 the split moved work ahead of the first emission and added
 57.36 GiB of expert uploads. Keep the wide path for fresh prompts.
 A separate test should distinguish simultaneous arrivals from a new
 prompt arriving while another lane is already decoding.
+
+## Do small resident expert groups benefit from two cards?
+
+**Yes in the isolated expert replay.** For the same total work,
+even/odd placement saved 30% at one row and 43% at eight. The
+experiment uses real Hungarian activations from one sequence.
+It measures neither independent request throughput nor the scalar
+decoder's specialized fast path.
+
+At `19620b3`, use the [activation capture](inkling2-small-streaming.md#full-model-activation-replay)
+and the [campaign reservation](inkling2-small-results.md#reproduction).
+Raw `rows2` holds the build script, invocation, CSV and process
+receipts. Executable SHA-256
+`765ce442fd1af7826af914e4433ced80ea2666f4a1f2c381a6815a4bec4eb654`.
+
+```bash
+/usr/local/cuda-13.5/bin/nvcc -DIFN_SMALL_WIDE_PROMPT -DIFN_SMALL_EXPERT_CHANNELS \
+    -DIFN_SMALL_PLACEMENT_ROWS -std=c++20 -O3 --Werror all-warnings --fmad=false \
+    -gencode arch=compute_120a,code=sm_120a -Itest -Icuda -Isrc \
+    test/inkling2_small_placement.cu cuda/kernels_gemv.cu -o placement
+python3 -B test/inkling2_small_placement_stream.py "$MODEL" "$VERIFIED" ./placement \
+    inputs/held.txt inputs/stripe.map inputs/balanced.map held.csv \
+    --capture "$RAW/ep4/capture/long8192/experts.bin"
+python3 -B tools/summarize_small_placement.py held.csv
+```
+
+For each of 384 windows, first replay and verify the full 1,024-row
+window on all three original placements. Then select rows 37 + 128j
+for j = 0 through 7. Both maps have all necessary weights resident.
+Process the same eight rows as eight singletons, four pairs, two
+quartets or one group. Compare layer and stripe at every width. Rotate
+width and placement order, discard the warm-up and retain six repeats.
+All 21,504 observations matched their saved FP32 expert sums bitwise,
+792,723,456 scalar comparisons including warm-up. The timer includes
+projection, activation, return of remote pick vectors, synchronization
+and ordered reduction. It excludes expert loads, routing, grouping,
+control metadata, validation and the rest of the model.
+
+| Rows per call | Repeated picks within group | Layer sweep ms [range] | Stripe sweep ms [range] | Speedup [95%] | Layer / stripe window p99 ms |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 0% | 508.6 [506.9, 514.1] | 355.2 [354.3, 357.8] | 1.432 [1.423, 1.445] | 2.221 / 1.399 |
+| 2 | 10.1% | 468.8 [466.6, 472.6] | 295.9 [295.3, 296.5] | 1.585 [1.579, 1.591] | 2.005 / 1.220 |
+| 4 | 21.5% | 439.2 [436.3, 443.9] | 260.0 [259.4, 261.4] | 1.689 [1.683, 1.697] | 1.884 / 1.074 |
+| 8 | 36.5% | 391.2 [389.5, 397.0] | 221.6 [221.0, 223.2] | 1.765 [1.761, 1.777] | 1.671 / 0.952 |
+
+Sweep values are medians over six 384-window sums. Resample paired
+sums 10,000 times with seed 127 for the percentile interval. The
+p99 is over 2,304 eight-row window totals per arm. Count repetitions
+as one minus summed distinct expert IDs per group divided by 24,576
+total picks. This is potential reuse. The actual kernels pack groups
+of four, two and one. At width eight, grouping alone improved the
+stripe sweep 1.60× over eight separate striped calls.
+
+**Integration gate.** Test stripe on an opt-in Small executor first.
+Measure the [handoff penalty](inkling2-small-streaming.md#the-transition-from-striped-prefill-to-layer-owned-decode)
+with the real LRU and retain the layer control. The next comparison
+must include first-to-second-token latency, full output digests and
+competition for both cards with genuinely independent requests.
+Using both GPUs for a single step can interfere with the existing
+two-stage pipeline. No scheduler or production path changed here.
