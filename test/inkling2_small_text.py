@@ -1063,7 +1063,8 @@ def expert_capacity(shards, first, end):
 class ExpertRAM:
     """One loader-owned LRU. Views are borrowed until the next expert request."""
 
-    def __init__(self, budget, pinned_budget=0, allocator=None, *, pin_after=0, pin_layers=(), lazy_pages=False):
+    def __init__(self, budget, pinned_budget=0, allocator=None, *, pin_after=0, pin_layers=(),
+                 lazy_pages=False, mapped_pages=False):
         if not 0 <= pinned_budget <= budget or (pinned_budget and allocator is None):
             raise ValueError("Pinned storage requires an allocator and must fit the RAM tier")
         self.budget = budget
@@ -1071,6 +1072,10 @@ class ExpertRAM:
             raise ValueError("Delayed pinning needs space for both pageable and pinned sources")
         self.pin_layers = frozenset(pin_layers)
         self.pin_after = pin_after
+        if mapped_pages and lazy_pages:
+            raise ValueError("Select one pageable backing")
+        self.page_maps = {} if mapped_pages else None
+        self.mapped_bytes = 0
         self.lazy_pages = lazy_pages
         self.pinned_budget = pinned_budget
         self.allocator = allocator
@@ -1090,7 +1095,7 @@ class ExpertRAM:
         self.pending = []
         self.io_lock = Lock()
         self.prefetched = 0
-        if pinned_budget:
+        if pinned_budget or mapped_pages:
             self.files.callback(self.release_sources)
 
     @staticmethod
@@ -1111,6 +1116,10 @@ class ExpertRAM:
         # Runs after the last borrower has returned and all stage workers joined.
         self.current = None
         self.entries.clear()
+        if self.page_maps is not None:
+            # Drop the owner's references. Outstanding views on error
+            # paths keep their mapping alive until their last release.
+            self.page_maps.clear()
         self.resident = 0
         with ExitStack() as cleanup:
             for key in self.pinned:
@@ -1121,6 +1130,22 @@ class ExpertRAM:
             if path not in self.handles:
                 self.handles[path] = self.files.enter_context(path.open("rb", buffering=0))
             fd = self.handles[path].fileno()
+            mapped = self.page_maps is not None and target is None
+            if mapped:
+                if path not in self.page_maps:
+                    # Private, as in Maps.address. ctypes needs an exportable
+                    # buffer. No writable file descriptor or weight copy.
+                    self.page_maps[path] = mmap.mmap(fd, 0, access=mmap.ACCESS_COPY)
+                source = self.page_maps[path]
+                if offset < 0 or length <= 0 or offset + length > len(source):
+                    raise RuntimeError(f"Short mapped expert read: {path.name}")
+                self.mapped_bytes += length
+        if mapped:
+            # Only advise this range. Residency and physical reads remain
+            # OS decisions. Pinned targets still go through preadv below.
+            start = offset - offset % mmap.PAGESIZE
+            source.madvise(mmap.MADV_WILLNEED, start, offset + length - start)
+            return memoryview(source)[offset:offset + length]
         data = target
         if data is None:
             start = time.perf_counter_ns()
@@ -1289,6 +1314,7 @@ class ExpertRAM:
     def counters(self):
         """Quiescent snapshot. Reader time can overlap the stage owner's work."""
         return dict(hits=self.hits, misses=self.misses, evictions=self.evictions,
+                    **({"mapped_bytes": self.mapped_bytes} if self.page_maps is not None else {}),
                     pread_bytes=self.read_bytes, pread_ns=self.read_ns,
                     pageable_ns=self.pageable_ns, pin_ns=self.pin_ns, wait_ns=self.wait_ns,
                     process_storage_read_bytes=self.storage_bytes())
@@ -1298,6 +1324,7 @@ class ExpertRAM:
         return dict(budget_bytes=self.budget, hits=self.hits, misses=self.misses,
                     evictions=self.evictions, peak_resident_payload_bytes=self.peak_resident,
                     prefetched_bytes=self.prefetched, pread_payload_bytes=self.read_bytes,
+                    **({"mapped_payload_bytes": self.mapped_bytes} if self.page_maps is not None else {}),
                     pread_seconds=self.read_ns / 1e9, pageable_seconds=self.pageable_ns / 1e9,
                     pin_seconds=self.pin_ns / 1e9, wait_seconds=self.wait_ns / 1e9,
                     pinned_budget_bytes=self.pinned_budget, peak_pinned_bytes=self.peak_locked,
@@ -1869,6 +1896,8 @@ def generate(args, library, loader, profile, caches):
     if getattr(args, "dense_tc", False):
         numerical["dense_profile"] = ("bf16-rn-direct-f32-v1" if args.dense_parts == 1
                                           else f"bf16x3-k{args.dense_parts}-f32-v1")
+    if args.mapped_pages:
+        numerical["pageable_backing"] = "private-shard-willneed-v1"
     if args.prompt_prefetch:
         numerical["prompt_prefetch"] = "previous-window-ram-v1"
         numerical["prefetch_min_rows"] = PromptPrefetch.MIN_ROWS
@@ -2041,7 +2070,7 @@ def run(args):
             ram = ExpertRAM(args.expert_ram_mib << 20, args.expert_pinned_mib << 20,
                             projections[0] if args.expert_pinned_mib else None,
                             pin_after=args.pin_after_mib << 20, pin_layers=args.pin_layers,
-                            lazy_pages=args.lazy_pages)
+                            lazy_pages=args.lazy_pages, mapped_pages=args.mapped_pages)
             cleanup.callback(ram.files.close)
             if args.prompt_reads:
                 ram.enable_reads(expert_capacity(shards, 0, 48), args.prompt_read_depth)
@@ -2337,6 +2366,8 @@ if __name__ == "__main__":
                         help="Project resident scalar picks while loading missing experts")
     parser.add_argument("--prompt-read-depth", type=int, default=1, choices=(1, 2, 4, 8),
                         help="Maximum outstanding expert reads per eligible stage")
+    parser.add_argument("--mapped-pages", action="store_true",
+                        help="Borrow pageable expert ranges from private checkpoint mappings")
     parser.add_argument("--lazy-pages", action="store_true",
                         help="Fill anonymous pageable RAM directly on expert reads")
     parser.add_argument("--prompt-reads", action="store_true",
@@ -2405,6 +2436,9 @@ if __name__ == "__main__":
         parser.error("--head-on-first requires solo two-GPU generation with --device-head and no MTP")
     if args.prompt_read_depth != 1 and not args.prompt_reads:
         parser.error("--prompt-read-depth requires --prompt-reads")
+    if args.mapped_pages and (args.lazy_pages or not args.long_prefill or not args.prompt_reads
+                              or not hasattr(mmap, "MADV_WILLNEED")):
+        parser.error("--mapped-pages requires long prompt reads, madvise and no anonymous backing")
     if args.lazy_pages and not args.expert_ram_mib:
         parser.error("--lazy-pages requires an expert RAM cache")
     if args.prompt_reads and not (args.prompt_moe and args.expert_ram_mib and args.generate):

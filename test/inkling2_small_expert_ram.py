@@ -236,6 +236,37 @@ class ExpertRAMTest(unittest.TestCase):
             self.assertEqual(cache.peak_locked, 8)
         self.assertFalse(self.live)
 
+    @unittest.skipUnless(hasattr(mmap, "MADV_WILLNEED"), "needs madvise")
+    def test_mapped_banks_share_shard_and_keep_pinned_sources(self):
+        self.live = {}
+        cache = ExpertRAM(24, 8, self, mapped_pages=True)
+        parts = [(1, 1, [(self.data, start + n, 2) for n in (0, 2, 4)])
+                 for start in (0, 6)]
+        loader = SimpleNamespace(expert_extents=lambda *_: parts)
+        with cache.files:
+            cache.enable_reads(24, 2)
+            with cache.window(loader, 0, [0, 1]):
+                pinned = cache.banks((0, 0), parts)
+                mapped = cache.banks((0, 1), parts)
+            self.assertEqual(pinned, mapped)
+            self.assertIs(mapped[0][0].obj, mapped[1][1].obj)
+            self.assertEqual((cache.read_bytes, cache.mapped_bytes, cache.locked), (8, 16, 8))
+            self.assertEqual(cache.counters()["mapped_bytes"], cache.report()["mapped_payload_bytes"])
+            self.assertEqual(bytes(mapped[1][1]), b"ij")
+        self.assertFalse(cache.entries or cache.page_maps or self.live)
+        self.assertEqual(self.data.read_bytes(), b"abcdefghijklmnopqrstuvwxyz")
+
+    @unittest.skipUnless(hasattr(mmap, "MADV_WILLNEED"), "needs madvise")
+    def test_mapped_banks_reject_invalid_extents(self):
+        with self.assertRaises(ValueError):
+            ExpertRAM(8, lazy_pages=True, mapped_pages=True)
+        cache = ExpertRAM(8, mapped_pages=True)
+        with cache.files:
+            for start in (-1, 25):
+                with self.assertRaisesRegex(RuntimeError, "Short mapped"):
+                    cache.banks("bad", [(1, 1, [(self.data, start, 2)])])
+            self.assertFalse(cache.entries or cache.resident or cache.mapped_bytes)
+
     def test_lazy_pages_share_one_mapping_and_preserve_borrowed_sources(self):
         cache = ExpertRAM(24, 8, self, lazy_pages=True)
         self.live = {}

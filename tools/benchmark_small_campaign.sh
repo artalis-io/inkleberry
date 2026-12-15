@@ -27,9 +27,14 @@ common=(--profile cpu-avx2-fp32-v1 --layer-cut 24 --cuda-gpu 0 --second-gpu 1
         --resident-dense --device-head --reserve-vram-mib 8192 --resident-router
         --resident-group --device-route --prompt-last --attention-post
         --prompt-post --resident-constants --retain-dense --prompt-reads --prompt-read-depth 4
-        --lazy-pages --decode-overlap --reuse-slots --expert-pinned-mib 61432
+        --decode-overlap --reuse-slots --expert-pinned-mib 61432
         --expert-ram-mib 360448 --prompt-moe --prompt-overlap
         --expert-vram-mib 75776 --second-vram-mib 81920 --prompt-reuse 4)
+if [[ ${MAPPED_PAGES:-0} = 1 ]]; then
+    common+=(--mapped-pages)
+else
+    common+=(--lazy-pages)
+fi
 # Mixed execution does not support the scalar post callback. Match both controls.
 case ${1:-fast} in
     schedule|schedule-trace|quantum) ;;

@@ -844,3 +844,74 @@ scripts `run.sh` and `return.sh`. Compare timings with
 python3 -B tools/benchmark_small_campaign.py compare-prefill --pin-mx \
     "$RAW"/{dlong/drows1,pinmx/mx,pinmx/control}/long21800/generation.json
 ```
+
+### File-backed pageable experts
+
+**Hypothesis.** Repeated process starts filled anonymous expert buffers
+while the kernel cached the same checkpoint pages. Some trials
+swapped even with a 352 GiB logical RAM budget on the 512 GB host.
+Borrowing pageable ranges from private shard mappings should reduce
+reclaim pressure. It may also defer faults to the CUDA copy thread.
+
+This is an opt-in Small long-prefill loader experiment. Use the
+[combined CUDA profile](inkling2-small-prefill.md#combined-one-component-trial)
+without vector stores or expert prefetch. The Linux probe requires
+unchanging verified safetensors files for the mapping lifetime.
+The application opens each shard read-only. Private copy-on-write
+mappings allow ctypes to borrow addresses. No writes are needed.
+Advising an aligned range with MADV_WILLNEED requests readahead
+without guaranteeing residency. Physical read traffic can occur
+on any access. Pinned destinations still use direct preadv.
+LRU membership, logical payload accounting, the four-read queue,
+device placement and the 61,432 MiB pin cap are unchanged. Dropping
+the owner after joining workers releases its mapping references.
+Measurement uses process I/O counters separately from mapped range
+lengths, preadv bytes and GPU upload counts. A zero-byte process
+read sample cannot prove the whole host did no disk I/O.
+
+```bash
+export MAPPED_PAGES=1
+INKLEBERRY_SMALL_TRACE_PROMPT=1 LENGTH=8192 REPEAT=3 OUT="$PWD/capture" bash "$bench" extended
+LENGTH=21800 REPEAT=7 OUT="$PWD/trial" bash "$bench" extended
+```
+
+See `mapcap1/run.sh` and `maptrial1/run.sh` under the campaign root.
+At 8192 positions the three route captures and full logit arrays
+matched `combo1/capture` byte for byte. The first request admitted
+222,844,079,488 mapped bytes plus pinned reads. Both repeats
+recorded zero additional mapped or storage-read bytes. No tracing
+timings enter the speed comparison. The host tests exercise mixed
+pinned and mapped banks, private shard sharing, out-of-bounds
+rejection and cleanup.
+
+On core-1, `vreturn/trial` and `maptrial1/trial` ran seven
+predictions each with prefetched GPU experts disabled. The mapped
+run followed a traced 8K run, so the kernel file cache was already
+populated. No page cache was dropped.
+
+| 21,800 positions | Anonymous | File-backed |
+|---|---:|---:|
+| Initial process prompt, tok/s | 356.66 | 501.71 |
+| Initial process storage reads, bytes | 165456863232 | 4143247360 |
+| Warm median tok/s ± MAD | 1366.29 ± 4.28 | 1368.97 ± 2.45 |
+| Warm median seconds through prediction | 15.956 | 15.924 |
+| Sampled steady RSS GiB | 298.23 | 300.96 |
+| Anonymous / file / shared GiB | 230.96 / 7.13 / 60.13 | 7.62 / 233.21 / 60.13 |
+| Peak GPU MiB | 90866 / 89296 | 90866 / 89296 |
+
+The resident figures are medians of 59 one-second samples per
+process between 72 and 12 seconds before the last observation.
+`rss.tsv` records Unix seconds, PID, VmRSS, RssAnon, RssFile,
+RssShmem, VmSwap (KiB from /proc/PID/status) and the system
+memory-pressure full avg10. Components can be shared with other
+mappings. The useful change is reclaimability, not lower total RSS.
+
+The first mapped prompt admitted 239,825,376,456 mapped bytes plus
+64,392,744,960 direct reads. The total matched anonymous preadv
+bytes. All six repeats recorded zero process storage reads, with no
+swap sampled. Expert traffic per GPU, picks per GPU, full logit digest
+and winner 150497 matched the combined profile on all seven runs.
+Keep as an optional research backend. There is no measurable warm
+speed advantage here. Different initial disk traffic prevents assigning
+the startup difference to the loader. No claim about cold disks,
+other memory budgets, production decode or other request mixes.
