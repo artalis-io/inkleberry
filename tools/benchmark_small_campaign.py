@@ -203,10 +203,14 @@ def compare_prefill(paths):
     return reversal(arms)
 
 
-def compare_schedule(paths, *, quantum=False):
+def compare_schedule(paths, *, quantum=False, admission=False):
     """Only wall and emission timings remain comparable across a phase barrier."""
     arms, reference = [], None
+    if quantum and admission:
+        raise ValueError("Change one policy at a time")
     modes = ("mixed",)*3 if quantum else ("overlap", "mixed", "overlap")
+    if admission:
+        modes = ("overlap",)*3
     for index, (path, mode) in enumerate(zip(paths, modes, strict=True)):
         report = json.loads(path.read_text())
         runs = report.pop("runs")
@@ -214,6 +218,13 @@ def compare_schedule(paths, *, quantum=False):
                 or len(report["prompts"]) not in (2, 4)
                 or any(min(map(len, r["tokens"])) < 2 for r in runs)):
             raise ValueError("Expected fixed independent scheduling panel")
+        if admission:
+            enabled = index == 1
+            if (len(report["prompts"]) != 4 or report.get("frequency_prefill_only")
+                    or report.pop("frequency_rows") != (64 if enabled else 0)
+                    or any(report.pop(k) is not enabled for k in
+                           ("frequency_cache", "frequency_mru", "frequency_reset"))):
+                raise ValueError("Expected LRU, cohort frequency reset and LRU")
         if quantum:
             length = len(report["prompts"][0])
             width = report.pop("prefill_width")
@@ -237,6 +248,9 @@ def compare_schedule(paths, *, quantum=False):
         ("last_ttft", lambda r: max(r["ttft"])),
         ("mean_second_token_s", lambda r: (sum(r["ttft"]) + sum(r["first_gap_ms"]) / 1000)
          / len(r["ttft"])))}
+    if admission:
+        for phase in ("prefill", "decode"):
+            result[phase] = reversal([[r[phase] for r in arm] for arm in arms])
     # Fully resident controls can have zero uploads, so report absolute traffic.
     result["warm_upload_bytes"] = [stats([r["upload"] for r in arm[1:]]) for arm in arms]
     return result
@@ -274,6 +288,7 @@ if __name__ == "__main__":
     mtp = cmd.add_parser("compare-mtp")
     mtp.add_argument("reports", nargs=2, type=Path)
     schedule = cmd.add_parser("compare-schedule")
+    schedule.add_argument("--admission", action="store_true", help="Check LRU/frequency reset/LRU cohorts")
     schedule.add_argument("--quantum", action="store_true", help="Check mixed full/half/full chunk sizes")
     schedule.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     compare = cmd.add_parser("compare-prefill")
@@ -284,7 +299,7 @@ if __name__ == "__main__":
     elif args.action == "compare-mtp":
         print(json.dumps(compare_mtp(*args.reports)))
     elif args.action == "compare-schedule":
-        print(json.dumps(compare_schedule(args.reports, quantum=args.quantum)))
+        print(json.dumps(compare_schedule(args.reports, quantum=args.quantum, admission=args.admission)))
     elif args.action == "compare-prefill":
         print(json.dumps(compare_prefill(args.reports)))
     else:

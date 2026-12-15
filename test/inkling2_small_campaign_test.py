@@ -194,6 +194,24 @@ class Campaign(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare_schedule(paths)
 
+    def test_admission_reversal(self):
+        paths = [self.path.with_name(f"{i}.json") for i in range(3)]
+        row = dict(self.run_data, logits_sha256=["ab"*32]*4,
+                   tokens=[[1, 2]]*4, intervals=[[1]]*4,
+                   wall=dict(tokens=8, seconds=4, ttft=[1]*4,
+                             experts=dict(hits=8*384, misses=0, upload_bytes=0)),
+                   prefill=dict(tokens=4, seconds=2), decode=dict(tokens=4, seconds=2))
+        for path, enabled in zip(paths, [False, True, False], strict=True):
+            data = dict(mode="overlap", prompts=[[i] for i in range(4)], runs=[row]*7,
+                        frequency_rows=64 if enabled else 0, frequency_cache=enabled,
+                        frequency_mru=enabled, frequency_reset=enabled)
+            path.write_text(json.dumps(data))
+        result = compare_schedule(paths, admission=True)
+        self.assertEqual(result["decode"]["warm"][1][0], 2)
+        paths[-1].write_text(json.dumps(dict(data, frequency_reset=True)))
+        with self.assertRaises(ValueError):
+            compare_schedule(paths, admission=True)
+
     def test_quantum_requires_matched_full_half_full(self):
         paths = [self.path.with_name(f"{i}.json") for i in range(3)]
         row = dict(self.run_data, logits_sha256=["ab"*32, "cd"*32])
