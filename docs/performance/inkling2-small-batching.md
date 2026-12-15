@@ -183,3 +183,61 @@ smaller prefill quantum under the existing stage locks, checking
 the cost of lost expert reuse, latest TTFT and full-cohort wall
 time alongside the first and worst gaps. Shortening the quantum
 does not by itself guarantee fair lock acquisition.
+
+## Split the 128-token prompt into two 64-token chunks
+
+**Hypothesis.** Releasing the stage locks halfway through a prompt
+could reduce contention during a peer's first decode. Repeat the
+held-out mixed scheduling experiment on core-1 with the same candidate,
+prompts, 128 generated tokens, cache budgets and stage locks. Vary only
+`--prefill-width`. Count time from dispatch to the second token as well
+as the first gap, since a later first emission can hide a stall.
+
+Run from `quantum1` under the campaign root, using `53a997d` for the
+driver and `fa5e8cc` for analysis. See `quantum1/run.sh` for guard
+and reservation details. All arms use mixed execution. The directory
+called `mixed` holds the half-width candidate.
+
+```bash
+export CUDA=$PWD/../expertch/nv.so SUITE=held
+for n in 4 2; do
+    export LANES=$n REFERENCE=$PWD/../qual1/heldfast/reference$n/generation.json
+    OUT=$PWD/b$n bash tools/benchmark_small_campaign.sh quantum
+    python3 -B test/inkling2_small_pipeline.py --require-warm-ram \
+        "$REFERENCE" b$n/{before,mixed,after}/pipeline.json
+    python3 -B tools/benchmark_small_campaign.py compare-schedule --quantum \
+        b$n/{before,mixed,after}/pipeline.json
+done
+```
+
+All 42 cohorts matched the independent tokens and complete logit
+digests. All six repeats per arm had zero expert file reads and zero
+process storage reads. Each value is the median of those six repeats.
+For each cohort, measure earliest and latest first emissions, the
+longest first gap, and mean time to token two across the lanes.
+Throughput includes prompt time and all 256 or 512 generated tokens.
+
+| Lanes | Chunk | Output tok/s | Earliest / latest TTFT s | Worst gap s | Mean token two s | Upload GiB | p99 ITL ms |
+|---|---|---:|---|---:|---:|---:|---:|
+| 2 | 128 before | 22.570 | 3.005 / 4.729 | 1.761 | 4.778 | 161.00 | 87.4 |
+| 2 | 64 | 22.948 | 4.686 / 5.142 | 0.488 | 5.186 | 172.21 | 64.0 |
+| 2 | 128 after | 22.568 | 3.001 / 4.726 | 1.761 | 4.775 | 161.00 | 87.6 |
+| 4 | 128 before | 16.579 | 3.808 / 10.556 | 6.838 | 10.720 | 568.70 | 232.5 |
+| 4 | 64 | 15.703 | 9.580 / 12.625 | 3.131 | 12.767 | 626.06 | 229.3 |
+| 4 | 128 after | 16.604 | 3.815 / 10.520 | 6.795 | 10.683 | 568.70 | 233.2 |
+
+The p99 column pools repeat intervals. Paired bootstrap 95% intervals
+for throughput ratios against the two controls were [1.008, 1.025]
+and [1.009, 1.019] at B=2, [0.946, 0.948] and [0.944, 0.947] at B=4.
+Device expert hit rates fell from 95.64% to 95.35% and from 92.40%
+to 91.67%. Sampled peak GPU0 / GPU1 MiB at B=2 were 85,844 / 89,108
+in each control and 85,842 / 90,854 in the split run. At B=4 peaks
+were 86,076 / 89,108 and 86,074 / 89,108. These are device samples,
+not allocator attribution.
+
+**Decision.** Reject a blanket reduction in prefill width. The first
+two tokens arrive later even where end-to-end throughput improves.
+At B=4 the split moved work ahead of the first emission and added
+57.36 GiB of expert uploads. Keep the wide path for fresh prompts.
+A separate test should distinguish simultaneous arrivals from a new
+prompt arriving while another lane is already decoding.
