@@ -99,7 +99,7 @@ struct ifn_small_prompt_work {
     float maya_rows[IFN_SMALL_PROMPT_ROWS * ifn_small_width];
     float maya_weights[ifn_small_width * ifn_small_width];
 #elif defined(IFN_SMALL_MAYA_TC)
-    __half tc_weights[ifn_small_width * ifn_small_width];
+    alignas(16) __half tc_weights[ifn_small_width * ifn_small_width];
     __half tc_rows[IFN_SMALL_PROMPT_ROWS * ifn_small_width * ifn_small_tc_limbs];
 #endif
 };

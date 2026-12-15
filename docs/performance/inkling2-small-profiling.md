@@ -1089,3 +1089,27 @@ The original 1.03 s estimate agrees with the observed exposed
 copy reduction of 1.032 s. The separate reduction in idle time
 cannot be attributed to the copy change. Routing differs across
 profiles. Neither trace establishes a new arithmetic contract.
+
+### NVFP4 expansion diagnostic
+
+In the second `bulkep2/bulkep2.json` prompt, 66,502 NVFP4 weight
+expansions consumed 3.323 s cumulative GPU time across both cards.
+The 33,251 expert pairs each read packed weights and block scales
+and write FP16 for 3 × 4608 × 2304 entries. At 2.5625 bytes per
+entry this is about 827 GB/s of logical traffic per active kernel
+second. Actual DRAM traffic depends on cache hits and store sectors.
+
+The private `IFN_SMALL_VECTOR_UNPACK` build gives each thread eight
+entries. Disassembly shows one 128-bit store in each kernel in
+place of eight strided 32-bit stores for sixteen entries. Rebuild
+with `bash operator.sh` and `bash build.sh` in `$RAW/vec1` on
+core-1. The operator test substitutes `test/inkling2_small_unpack.cu`
+for the projections translation unit and removes `-shared`.
+Run `compute-sanitizer --tool memcheck --error-exitcode 7 ./unpack`
+under the same reservation as the campaign.
+
+Memcheck passed both shapes with every packed byte and nonnegative
+finite block scale. All three 8K route traces and final logit arrays
+matched `bulkep1/capture` byte for byte. Process swap reached
+21,180,133,376 bytes at sampled boundaries. Discard these timings.
+Keep disabled pending an uncontaminated profile and timing reversal.

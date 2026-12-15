@@ -25,18 +25,33 @@ __global__ void ifn_tc_gather(const float *x, const int *idx, __half2 *y) {
 
 // A block scale times an E2M1 value fits in FP16. Apply the global
 // FP32 scale after GEMM to avoid rounding each dequantized weight.
-template<bool Down>
+// The vector path assigns one contiguous 16-byte store per thread.
+// Both halves of a 16-weight block share the same scale.
+template<bool Down, bool Vector>
 __global__ void ifn_tc_unpack(const ifn_small_resident_weights *table, int id, __half2 *out) {
     const int sb = blockIdx.x * blockDim.x + threadIdx.x;
     const auto &expert = table[id];
     const auto *w = Down ? expert.down : expert.up;
     const auto *scales = Down ? expert.down_scales : expert.up_scales;
-    const __half2 d = __float2half2_rn(ifn_cuda::ifn_cuda_cvt_e4m3_to_float(scales[sb]));
-    const uint2 q = reinterpret_cast<const uint2 *>(w)[sb];
+    if constexpr (Vector) {
+        const auto scale = __float2half2_rn(ifn_cuda::ifn_cuda_cvt_e4m3_to_float(scales[sb / 2]));
+        const auto bits = reinterpret_cast<const uint32_t *>(w)[sb];
+        __half2 h[4];
+        ifn_cuda::ifn_cuda_cvt_e2m1x8_to_half2x4(bits, h[0], h[1], h[2], h[3]);
 #pragma unroll
-    for (int i = 0; i < 8; ++i) {
-        const unsigned bits = (i < 4 ? q.x : q.y) >> (8 * (i % 4));
-        out[sb * 8 + i] = __hmul2(ifn_cuda::ifn_cuda_cvt_e2m1x2_to_half2(bits & 255), d);
+        for (auto &pair : h)
+            pair = __hmul2(pair, scale);
+        uint4 packed;
+        memcpy(&packed, h, sizeof(packed));
+        reinterpret_cast<uint4 *>(out)[sb] = packed;
+    } else {
+        const auto d = __float2half2_rn(ifn_cuda::ifn_cuda_cvt_e4m3_to_float(scales[sb]));
+        const uint2 q = reinterpret_cast<const uint2 *>(w)[sb];
+#pragma unroll
+        for (int i = 0; i < 8; ++i) {
+            const unsigned bits = (i < 4 ? q.x : q.y) >> (8 * (i % 4));
+            out[sb * 8 + i] = __hmul2(ifn_cuda::ifn_cuda_cvt_e2m1x2_to_half2(bits & 255), d);
+        }
     }
 }
 
@@ -58,7 +73,11 @@ static cudaError_t ifn_tc_expand(ifn_small_cuda_work *work, const ifn_small_resi
         ifn_mx_expand<Down><<<n / (8 * 256), 256, 0, work->stream>>>(table, id, out);
     else
 #endif
-        ifn_tc_unpack<Down><<<n / (16 * 256), 256, 0, work->stream>>>(table, id, out);
+#ifdef IFN_SMALL_VECTOR_UNPACK
+        ifn_tc_unpack<Down, true><<<n / (8 * 256), 256, 0, work->stream>>>(table, id, out);
+#else
+        ifn_tc_unpack<Down, false><<<n / (16 * 256), 256, 0, work->stream>>>(table, id, out);
+#endif
     return cudaGetLastError();
 }
 
