@@ -1204,3 +1204,38 @@ into attention. Only 0.088 seconds of exposed upload time disappeared.
 Both traces transferred 149.157 GiB. Sampling a single profiled repeat
 cannot explain the full change in the unprofiled medians. A first pass
 without history did no speculative uploads.
+
+### Group size and tensor-core utilization
+
+`tools/analyze_small_long.py --tc` matches the seven launches in
+`ifn_maya_tc_range` per expert in device and stream order. The
+decoder's single-component activation profile fixes the two products
+to cuBLASLt algorithm 67 on the tested SM120 build. Check the gather
+row count, weight expansion grids, both 64-column product geometries,
+SwiGLU and scatter. Reconcile all 40 NVFP4 and 8 MXFP8 layers at
+eight picks per position. Reject unfamiliar layouts. The report sums
+device nanoseconds by format and row-count bucket. Buckets are upper
+bounds with the preceding bucket excluded. The 8192 bucket covers
+513 through 8192 rows.
+
+From the [combined trial environment](inkling2-small-prefill.md#combined-one-component-trial),
+use the same host library and change only the CUDA unpack flag.
+The expert schedule remains demand-only with prefetch disabled.
+Each pair of expert GEMMs computes 2 × 31,850,496 useful FLOPs per
+assignment. Effective TFLOP/s divides that by the accumulated GEMM
+time, including partially filled tiles. It is not a hardware counter
+or a measure of whole-request throughput.
+
+```bash
+python3 -B tools/analyze_small_long.py --tc \
+  "$RAW/combotrace/ns/long21800.sqlite" "$RAW/combolong/trial/long21800" >scalar.json
+```
+
+On the second 21,800-token prompt, 10,730 of 33,329 NVFP4 groups
+had at most 16 assignments. Those groups covered 58,388 out of
+6,976,000 assignments (0.84%). Their products delivered 5.3 useful
+TFLOP/s over 0.696 cumulative seconds. Their expansion alone took
+1.038 cumulative seconds. The 3,430 groups above 512 rows handled
+4,009,125 assignments at 179.3 useful TFLOP/s. The latter spent
+0.344 cumulative seconds expanding weights. The two groups together
+illustrate the cost of expanding the same matrix regardless of demand.

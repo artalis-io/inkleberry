@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Decompose a single-pass 24/24 Small FP32 prefill trace by launch geometry."""
+"""Decompose a 24/24 Small FP32 or striped tensor-core prefill trace by launch geometry."""
 import argparse
 from collections import Counter
 import json
@@ -107,8 +107,51 @@ def projections(rows, n):
                                for k in picks})
 
 
-def breakdown(path, reference):
-    summary = replay(path, reference)
+def tc_projections(rows, n):
+    """Match complete single-component gather-to-scatter groups in stream order."""
+    rows = iter(rows)
+    groups = {}
+    picks = Counter()
+    nv_grid = None
+    for name, gpu, stream, count, y, gather in rows:
+        if name != "ifn_tc_gather":
+            if name.startswith("ifn_tc_") or name == "ifn_mx_expand":
+                raise ValueError("Orphaned expert launch")
+            continue
+        if not 1 <= count <= min(n, 8192) or y != 1 or gpu not in (0, 1):
+            raise ValueError("Invalid expert gather")
+        expand, up, activation, contract, down, scatter = [next(rows, ()) for _ in range(6)]
+        if any(row[1:3] != (gpu, stream) for row in (expand, up, activation, contract, down, scatter)):
+            raise ValueError("Incomplete expert stream")
+        if (expand[0], expand[3]) not in (("ifn_tc_unpack", 5184), ("ifn_tc_unpack", 10368),
+                                         ("ifn_mx_expand", 10368)):
+            raise ValueError("Unexpected expert expansion")
+        if (contract[0] != expand[0] or contract[3:5] != (expand[3] // 2, 1) or expand[4] != 1
+                or activation[0] != "ifn_tc_swiglu" or activation[3:5] != (9 * count, 1)
+                or scatter[0] != "ifn_tc_scatter" or scatter[3:5] != (count, 1)):
+            raise ValueError("Mismatched expert pair")
+        for gemm in (up, down):
+            if (not gemm[0].startswith("nvjet_sm120_hss_mma_64x64x64_")
+                    or gemm[3:5] != (8 * ((count + 63) // 64), 9)):
+                raise ValueError("Expected fixed single-component SM120 GEMM")
+        fmt = "nvfp4" if expand[0] == "ifn_tc_unpack" else "mxfp8"
+        if fmt == "nvfp4":
+            if nv_grid is not None and nv_grid != expand[3]:
+                raise ValueError("Mixed NVFP4 unpack profiles")
+            nv_grid = expand[3]
+        picks[fmt] += count
+        bucket = next(limit for limit in (16, 32, 64, 128, 256, 512, 8192) if count <= limit)
+        stat = groups.setdefault((fmt, bucket), Counter())
+        stat.update(groups=1, picks=count, gather_ns=gather, up_unpack_ns=expand[-1],
+                    up_ns=up[-1], activation_ns=activation[-1], down_unpack_ns=contract[-1],
+                    down_ns=down[-1], scatter_ns=scatter[-1])
+    if picks != {"nvfp4": n * 40 * 8, "mxfp8": n * 8 * 8}:
+        raise ValueError("Incomplete striped expert selections")
+    return [dict(format=fmt, max_rows=limit, unpack_up_grid=nv_grid if fmt == "nvfp4" else 10368, **stats) for (fmt, limit), stats in sorted(groups.items())]
+
+
+def breakdown(path, reference, tc=False):
+    summary = replay(path, reference, striped=tc)
     data = json.loads((reference / "generation.json").read_text())
     n, = map(len, data["prompts"])
     if n < 64 or data["layer_cut"] != 24 or data["prefill_width"] != n or data["generate"] != 1:
@@ -116,6 +159,12 @@ def breakdown(path, reference):
     with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
         ranges = db.execute("SELECT start,end FROM NVTX_EVENTS WHERE text='ifn_prompt' ORDER BY start")
         for arm, interval in zip((s for s in summary if s["phase"] == "ifn_prompt"), ranges, strict=True):
+            if tc:
+                arm["tc_groups"] = tc_projections(db.execute("""
+                    SELECT s.value,deviceId,streamId,gridX,gridY,end-start
+                    FROM CUPTI_ACTIVITY_KIND_KERNEL k JOIN StringIds s ON s.id=k.shortName
+                    WHERE start>=? AND end<=? ORDER BY deviceId,streamId,start""", interval), n)
+                continue
             arm["attention_s"] = attention(db.execute("""
                 SELECT s.value,deviceId,gridX,gridY,gridZ,end-start
                 FROM CUPTI_ACTIVITY_KIND_KERNEL k JOIN StringIds s ON s.id=k.shortName
@@ -137,5 +186,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sqlite", type=Path)
     parser.add_argument("reference", type=Path)
+    parser.add_argument("--tc", action="store_true", help="Striped one-component SM120 expert groups")
     args = parser.parse_args()
-    print(json.dumps(breakdown(args.sqlite, args.reference), indent=2))
+    print(json.dumps(breakdown(args.sqlite, args.reference, args.tc), indent=2))

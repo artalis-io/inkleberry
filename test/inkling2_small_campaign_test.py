@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
-from analyze_small_long import attention, projections
+from analyze_small_long import attention, projections, tc_projections
 from analyze_small_campaign import direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
@@ -113,6 +113,28 @@ class Occupancy(unittest.TestCase):
 
 
 class LongTrace(unittest.TestCase):
+    def test_tc_groups_validate_stream_shape_and_coverage(self):
+        def group(device, name, grid):
+            def row(kernel, x, y=1):
+                return kernel, device, 14, x, y, 100
+            gemm = row("nvjet_sm120_hss_mma_64x64x64_6", 16, 9)
+            return [row("ifn_tc_gather", 65), row(name, grid), gemm, row("ifn_tc_swiglu", 585),
+                    row(name, grid // 2), gemm, row("ifn_tc_scatter", 65)]
+
+        for grid in (5184, 10368):
+            rows = group(0, "ifn_tc_unpack", grid) * 320 + group(1, "ifn_mx_expand", 10368) * 64
+            mx, nv = tc_projections(rows, 65)
+            self.assertEqual((nv["groups"], nv["max_rows"], mx["picks"]), (320, 128, 64 * 65))
+            with self.assertRaises(ValueError):
+                tc_projections(rows[:-7], 65)
+            with self.assertRaises(ValueError):
+                tc_projections(rows[:-1], 65)
+            for column, value in ((1, 1), (2, 15), (3, 8)):
+                bad = list(rows)
+                bad[2] = (*rows[2][:column], value, *rows[2][column+1:])
+                with self.assertRaises(ValueError):
+                    tc_projections(bad, 65)
+
     def test_partial_attention_tile(self):
         rows = []
         for layer in range(48):
