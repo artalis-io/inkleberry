@@ -361,6 +361,7 @@ class DeviceExperts:
         if decode_overlap and (not prompt_overlap or refill_group):
             raise ValueError("Decode overlap requires prompt overlap without rerouting")
         self.ep_peer = self.ep_pool = None
+        self.prompt_scan = False
         self.prompt_overlap = prompt_overlap
         self.split_windows = self.early_picks = 0
         if prompt_overlap:
@@ -400,7 +401,7 @@ class DeviceExperts:
     def needs_eviction(self, size, free):
         return self.resident + size > self.budget or free < self.reserve + (2 << 20) + size
 
-    def evict(self, reuse_bytes=0, pinned=None, held=()):
+    def evict(self, reuse_bytes=0, pinned=None, held=(), *, scan_layer=None):
         order = self.entries
         if self.segments:
             # Under reserve pressure even the protected list may have to shrink.
@@ -409,6 +410,12 @@ class DeviceExperts:
         # current even while frequency determines the prompt victims.
         by_score = self.frequency and (held or not self.prefill_only)
         key = self.frequency.victim(held, self.frequency_mru and bool(held)) if by_score else next(iter(order))
+        if scan_layer is not None:
+            # In a cyclic sweep the layer just visited has the longest
+            # distance to its next use. Protect every chunk of this layer.
+            key = next((k for k in reversed(order) if k[0] != scan_layer), None)
+            if key is None:
+                raise RuntimeError("Small scan layer exceeds device budget")
         if self.victims and reuse_bytes:
             key = self.victims.choose(key, reuse_bytes, pinned)
         if reuse_bytes and self.slot_window > 1 and self.entries[key][1] != reuse_bytes:
@@ -484,7 +491,8 @@ class DeviceExperts:
                 if prompt:
                     evict_start = time.perf_counter_ns()
                 recycled = self.evict(size if reuse else 0,
-                                      loader.expert_ram.pinned if self.victims else None, held)
+                                      loader.expert_ram.pinned if self.victims else None, held,
+                                      scan_layer=layer if prompt and self.prompt_scan else None)
                 if prompt:
                     self.prompt_evict_ns += time.perf_counter_ns() - evict_start
                 if recycled is not None:
@@ -1692,6 +1700,8 @@ def generate(args, library, loader, profile, caches):
                 results[-1]["logits_sha256"] = digest.hexdigest()
             print(f"Generation {run + 1}: {len(tokens)} output tokens, {sum(latencies):.3f}s decode", flush=True)
     numerical = {}
+    if args.prompt_scan:
+        numerical["prompt_eviction"] = "previous-layer-mru-v1"
     if args.prompt_ep:
         numerical["expert_placement"] = "prompt-even-odd-" + args.prompt_ep
     if args.maya_tc:
@@ -1784,6 +1794,7 @@ def run(args):
                 lib = cache.projections.lib
                 lib.ifn_small_cuda_ep_begin.argtypes = [C.c_void_p, C.c_void_p, C.POINTER(C.c_uint8)]
                 lib.ifn_small_cuda_ep_join.argtypes = [C.c_void_p, C.c_void_p]
+                cache.prompt_scan = args.prompt_scan
                 cache.ep_pool = pool
                 cache.ep_peer = peer
                 cleanup.callback(setattr, cache, "ep_peer", None)
@@ -2014,6 +2025,7 @@ if __name__ == "__main__":
                         help="Group prompt expert projections across the prefill window")
     parser.add_argument("--prompt-reuse", type=int, choices=(1, 2, 4, 8), default=1,
                         help="Equal-expert row limit (8 requires both MMA projections)")
+    parser.add_argument("--prompt-scan", action="store_true", help="Protect current layer and evict newest other slots")
     parser.add_argument("--prompt-ep", choices=("serial", "parallel"), help="Stripe long prompt experts over GPUs 0/1")
     parser.add_argument("--prompt-overlap", action="store_true",
                         help="Project resident prompt picks during missing expert uploads")
@@ -2162,6 +2174,9 @@ if __name__ == "__main__":
     if args.expert_lookahead and not (args.device_route and args.reuse_slots and args.expert_pinned_mib
                                       and args.logit_digest and not args.refill_group):
         parser.error("Lookahead needs device routing, reused slots, pinned RAM, logit digests and no group refill")
+    if args.prompt_scan and (not args.prompt_ep or args.protected_percent or args.prefer_pinned_victim
+                             or args.slot_window != 1):
+        parser.error("--prompt-scan requires striped prefill without other victim policies")
     if args.prompt_ep and not (args.long_prefill and args.cuda_projections and args.prompt_overlap
                                and args.prompt_reuse == 4 and args.cuda_gpu == 0 and args.second_gpu == 1
                                and args.layer_cut == 24 and not args.frequency_cache):

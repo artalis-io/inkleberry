@@ -82,6 +82,20 @@ class RefillTest(unittest.TestCase):
             self.cache.prompt(self.loader, 0, None, None, None, 3)
         self.gpu.lib.ifn_small_cuda_prompt_project.assert_not_called()
 
+    def test_prompt_scan_protects_active_layer_and_fails_closed(self):
+        cache = self.cache
+        cache.prompt_scan = True
+        cache.budget = 12
+        for layer, expert in ((0, 0), (1, 1), (2, 2), (2, 3)):
+            cache.access(self.loader, layer, expert, prompt=True)
+        self.assertEqual(list(cache.entries), [(0, 0), (2, 2), (2, 3)])
+        cache.access(self.loader, 2, 4, prompt=True)
+        with self.assertRaisesRegex(RuntimeError, "scan layer"):
+            cache.access(self.loader, 2, 5, prompt=True)
+        self.assertEqual(list(cache.entries), [(2, 2), (2, 3), (2, 4)])
+        cache.access(self.loader, 3, 5)
+        self.assertEqual(list(cache.entries), [(2, 3), (2, 4), (3, 5)])
+
     def test_prompt_stripes_preserve_slots_and_join_before_reduction(self):
         from concurrent.futures import ThreadPoolExecutor
 

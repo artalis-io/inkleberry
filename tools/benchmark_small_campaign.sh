@@ -41,6 +41,10 @@ if [[ -n ${PROMPT_EP:-} ]]; then
     [[ ${1:-} = extended || ${1:-} = profile-extended || ${1:-} = tc-panel ]]
     proof+=(--prompt-ep "$PROMPT_EP")
 fi
+if [[ ${PROMPT_SCAN:-0} = 1 ]]; then
+    [[ -n ${PROMPT_EP:-} ]]
+    proof+=(--prompt-scan)
+fi
 if [[ -n ${MAYA_TC:-} ]]; then
     [[ ${1:-} = extended || ${1:-} = profile-extended || ${1:-} = tc-panel ]]
     proof+=(--maya-tc "$MAYA_TC")
