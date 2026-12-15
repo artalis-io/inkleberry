@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Isolated two-device replay of recorded Small expert windows. The synthetic
-// resident banks isolate arithmetic and peer handoff from weight streaming.
+// Isolated two-device replay of recorded Small expert windows. An optional
+// checkpoint layout adds first-use uploads from one pinned host layer.
 #include "inkling2_small_cuda_projections.cu"
 #include <algorithm>
 #include <chrono>
@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iomanip>
 #include <vector>
 
 namespace {
@@ -39,11 +40,67 @@ __global__ void ifn_transfer_slots(float *compact, float *full, const int *order
         full[j] = compact[i];
 }
 
+// Host layout follows the four checkpoint tensors. Device layout keeps
+// each expert's two matrices adjacent, as in the resident replay.
+struct ifn_host_layer {
+    static constexpr size_t elements = size_t(width) * width;
+    static constexpr size_t capacity = 384 * (elements + elements / 2) * 33 / 32;
+    uint8_t *data = nullptr;
+    size_t offsets[4], sizes[4];
+    float factors[2][384]{};
+    bool seen[384]{};
+    std::vector<int> misses;
+
+    void read(std::istream &layout, bool nv) {
+        if (!data)
+            ifn_check(cudaHostAlloc(&data, capacity, cudaHostAllocPortable));
+        const auto start = std::chrono::steady_clock::now();
+        size_t used = 0;
+        for (int i = 0; i < 4; ++i) {
+            std::string path;
+            size_t offset, bytes;
+            const size_t count = elements / (i < 2 ? 1 : 2);
+            const int divisor = i % 2 ? (nv ? 16 : 32) : (nv ? 2 : 1);
+            sizes[i] = count / divisor;
+            ifn_require((layout >> std::quoted(path) >> offset >> bytes) && bytes == sizes[i] * 384 &&
+                        bytes <= capacity - used, "Incorrect expert tensor size");
+            offsets[i] = used;
+            std::ifstream shard(path, std::ios::binary);
+            ifn_require(bool(shard.seekg(offset).read(reinterpret_cast<char *>(data + used), bytes)),
+                        "Short checkpoint read");
+            used += bytes;
+        }
+        if (nv)
+            for (auto &bank : factors)
+                for (float &value : bank)
+                    ifn_require((layout >> value) && std::isfinite(value) && value >= 0, "Invalid expert scale");
+        std::fprintf(stderr, "layer_read %zu %.6f\n", used,
+                     std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+    }
+
+    void select(const std::vector<ifn_small_route> &routes) {
+        misses.clear();
+        for (const auto &row : routes)
+            for (int id : row.ids)
+                if (!seen[id]) {
+                    misses.push_back(id);
+                    seen[id] = true;
+                }
+    }
+
+    ~ifn_host_layer() {
+        if (data)
+            ifn_check(cudaFreeHost(data));
+    }
+};
+
 struct ifn_device {
     int id;
     cudaStream_t stream;
     ifn_small_prompt_work *p;
     ifn_small_resident_weights *tables[2];
+    std::vector<ifn_small_resident_weights> descriptors[2];
+    uint8_t *packed[2], *scale_bytes[2];
     float *compact, *sum;
     int *returned;
     std::vector<void *> buffers;
@@ -69,11 +126,13 @@ struct ifn_device {
         returned = allocate<int>(picks);
         sum = allocate<float>(rows * width);
         for (int nv : {0, 1}) {
-            std::vector<ifn_small_resident_weights> bank;
+            auto &bank = descriptors[nv];
             const size_t up = size_t(width) * width, down = up / 2;
             const int divisor = nv ? 2 : 1, scale = nv ? 16 : 32;
             auto *weights = allocate<uint8_t>(384 * (up + down) / divisor);
             auto *scales = allocate<uint8_t>(384 * (up + down) / scale);
+            packed[nv] = weights;
+            scale_bytes[nv] = scales;
             ifn_check(cudaMemset(scales, nv ? 0x38 : 117, 384 * (up + down) / scale));
             for (int i = 0; i < 384; ++i) {
                 auto *w = weights + i * (up + down) / divisor;
@@ -85,6 +144,33 @@ struct ifn_device {
             ifn_check(cudaMemcpy(tables[nv], bank.data(), bank.size() * sizeof(bank[0]), cudaMemcpyHostToDevice));
         }
         ifn_check(cudaDeviceSynchronize());
+    }
+
+    void bind(const ifn_host_layer &host, bool nv) {
+        select();
+        auto &bank = descriptors[nv];
+        for (int i = 0; i < 384; ++i) {
+            bank[i].up_outer = nv ? host.factors[0][i] : 0;
+            bank[i].down_outer = nv ? host.factors[1][i] : 0;
+        }
+        ifn_check(cudaMemcpy(tables[nv], bank.data(), bank.size() * sizeof(bank[0]), cudaMemcpyHostToDevice));
+        ifn_check(cudaDeviceSynchronize());
+    }
+
+    void stage(const ifn_host_layer &host, bool nv, const int *map) {
+        select();
+        for (int expert : host.misses) {
+            if (map[expert] != id)
+                continue;
+            for (int i = 0; i < 4; ++i) {
+                const int part = i % 2;
+                auto *base = part ? scale_bytes[nv] : packed[nv];
+                const size_t stride = host.sizes[part] + host.sizes[part + 2];
+                auto *dst = base + expert * stride + (i >= 2 ? host.sizes[part] : 0);
+                const auto *src = host.data + host.offsets[i] + expert * host.sizes[i];
+                ifn_check(cudaMemcpyAsync(dst, src, host.sizes[i], cudaMemcpyHostToDevice, stream));
+            }
+        }
     }
 
     ~ifn_device() {
@@ -122,7 +208,7 @@ struct ifn_group {
 };
 
 double ifn_run(ifn_device &owner, ifn_device &peer, const std::vector<ifn_small_route> &routes,
-               const int *map, bool nv) {
+               const int *map, bool nv, const ifn_host_layer &host) {
     ifn_group local, remote;
     local.pack(routes, map, owner.id);
     remote.pack(routes, map, peer.id);
@@ -141,6 +227,13 @@ double ifn_run(ifn_device &owner, ifn_device &peer, const std::vector<ifn_small_
     upload(peer, remote);
     upload(owner, local);
     const auto begin = std::chrono::steady_clock::now();
+    if (host.data) {
+        // Each stream orders reads after its own DMA. Both streams drain
+        // before any host layer can be reused.
+        if (remote.count)
+            peer.stage(host, nv, map);
+        owner.stage(host, nv, map);
+    }
     if (remote.count) {
         peer.select();
         ifn_check(cudaMemcpyPeerAsync(peer.p->input, peer.id, owner.p->input, owner.id,
@@ -170,7 +263,7 @@ double ifn_run(ifn_device &owner, ifn_device &peer, const std::vector<ifn_small_
 } // namespace
 
 int main(int argc, char **argv) {
-    ifn_require(argc == 4, "usage: placement TRACE STRIPE_MAP BALANCED_MAP");
+    ifn_require(argc == 4 || argc == 5, "usage: placement TRACE STRIPE_MAP BALANCED_MAP [LAYOUT]");
     int maps[3][48][384];
     for (int policy = 0; policy < 3; ++policy) {
         std::ifstream input;
@@ -201,6 +294,10 @@ int main(int argc, char **argv) {
     }
     ifn_require((input >> std::ws).eof(), "Trailing routes");
     ifn_device first(0), second(1);
+    ifn_host_layer host;
+    std::ifstream layout;
+    if (argc == 5)
+        layout.open(argv[4]);
     std::vector<float> x(rows * width), reference(x.size()), result(x.size());
     unsigned seed = 127;
     for (float &value : x) {
@@ -209,28 +306,40 @@ int main(int argc, char **argv) {
     }
     const size_t bytes = x.size() * sizeof(float);
     std::puts("repeat,window,policy,seconds");
-    for (int rep = -1; rep < 6; ++rep) {
-        for (int i = 0; i < 48 * 8; ++i) {
-            const int layer = i / 8;
-            auto &owner = layer < 24 ? first : second;
-            auto &peer = layer < 24 ? second : first;
-            owner.select();
-            ifn_check(cudaMemcpy(owner.p->input, x.data(), bytes, cudaMemcpyHostToDevice));
-            ifn_check(cudaDeviceSynchronize());
-            for (int side = 0; side < 3; ++side) {
-                const int policy = (i + rep + 1 + side) % 3;
-                const double elapsed = ifn_run(owner, peer, windows[i], maps[policy][layer], layer < 40);
-                auto &y = side ? result : reference;
-                ifn_check(cudaMemcpy(y.data(), owner.sum, bytes, cudaMemcpyDeviceToHost));
-                if (!side && rep < 0)
-                    for (float value : y)
-                        ifn_require(std::isfinite(value), "Nonfinite control output");
-                if (side)
-                    ifn_require(!std::memcmp(reference.data(), result.data(), bytes), "Placement drift");
-                std::printf("%d,%d,%d,%.9f\n", rep, i, policy, elapsed);
+    // With a real checkpoint, finish all repetitions for the current
+    // layer before replacing its bounded host backing.
+    for (int step = 0; step < 7 * 48 * 8; ++step) {
+        const int rep = (argc == 5 ? step / 8 % 7 : step / (48 * 8)) - 1;
+        const int i = argc == 5 ? step / 56 * 8 + step % 8 : step % (48 * 8);
+        const int layer = i / 8;
+        if (argc == 5) {
+            if (step % 56 == 0) {
+                host.read(layout, layer < 40);
+                first.bind(host, layer < 40);
+                second.bind(host, layer < 40);
             }
-            if (i % 8 == 7)
-                std::fflush(stdout);
+            if (i % 8 == 0)
+                std::fill_n(host.seen, 384, false);
+            host.select(windows[i]);
         }
+        auto &owner = layer < 24 ? first : second;
+        auto &peer = layer < 24 ? second : first;
+        owner.select();
+        ifn_check(cudaMemcpy(owner.p->input, x.data(), bytes, cudaMemcpyHostToDevice));
+        ifn_check(cudaDeviceSynchronize());
+        for (int side = 0; side < 3; ++side) {
+            const int policy = (i + rep + 1 + side) % 3;
+            const double elapsed = ifn_run(owner, peer, windows[i], maps[policy][layer], layer < 40, host);
+            auto &y = side ? result : reference;
+            ifn_check(cudaMemcpy(y.data(), owner.sum, bytes, cudaMemcpyDeviceToHost));
+            if (!side && rep < 0)
+                for (float value : y)
+                    ifn_require(std::isfinite(value), "Nonfinite control output");
+            if (side)
+                ifn_require(!std::memcmp(reference.data(), result.data(), bytes), "Placement drift");
+            std::printf("%d,%d,%d,%.9f\n", rep, i, policy, elapsed);
+        }
+        if (i % 8 == 7)
+            std::fflush(stdout);
     }
 }
