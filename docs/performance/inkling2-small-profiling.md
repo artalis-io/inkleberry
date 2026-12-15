@@ -200,3 +200,78 @@ bytes in 1.131 s and 65,921,781,504 pageable bytes in 2.580 s.
 GPU1 received 173,632,704,672 pageable bytes in 8.785 s and no
 pinned transfers. The full GPU1 transfer cost belongs in the
 critical-path analysis when testing alternatives to the layer split.
+
+## Which work changed after grouping four output channels?
+
+Compare the previous `qtile` profile with the [NVFP4-only experiment](inkling2-small-prefill.md#full-model-8k-reversal)
+in `expertch`. Use the same profile command with `CUDA=$PWD/nv.so`
+in the latter directory. Both cold and repeat replays matched their
+untraced control on prompt IDs, output token and logits hash. To regenerate
+the detailed tables in each directory with the reader at `71f110e`, run
+
+```bash
+python3 -B tools/analyze_small_campaign.py ns8/long8192.sqlite opt8r/long8192 >ns8.gaps.json
+```
+
+| Warm trace, seconds | Tiled attention | Plus four-channel NVFP4 |
+|---|---:|---:|
+| Elapsed | 68.860 | 51.709 |
+| Kernel only | 39.519 | 30.995 |
+| Copy only | 12.295 | 8.941 |
+| Both | 0.753 | 0.644 |
+| Neither | 16.293 | 11.130 |
+| GPU0 / GPU1 active | 22.967 / 29.600 | 17.340 / 23.240 |
+| Both devices active | 0 | 0 |
+
+Both warm traces have exactly the same H2D, D2H and peer byte counts,
+230,628 launches, 3,582 expert projection calls and the same expert
+tile counts across all six format and reuse combinations. The 830
+four-row NVFP4 launches now use grid X=576 instead of 2,304, still
+processing 1,261,178 tiles. Their cumulative time falls from 21.284
+to 12.391 s (1.72×). Total expert projection time falls from 28.334
+to 19.485 s. This 8.85 s difference is close to the 8.32 s saved
+in the untraced comparison against the faster control. The much larger
+profiled wall difference includes substantial copy and idle variability.
+
+### Accounting for gaps
+
+The reader sweeps kernel, memcpy and CUDA runtime interval endpoints.
+At every instant with no kernel or copy on either device, assign time
+to the enclosing runtime API, overlapping API names, or outside the
+runtime. This is correlation. The last category can include driver,
+application, operating system and tracing work. Explicit memory sets
+are outside this kernel/copy definition. The gap sum reconciles to
+the independent activity union in every marked interval of both traces.
+
+| Warm gap, seconds | Tiled attention | Plus four-channel NVFP4 |
+|---|---:|---:|
+| Outside runtime calls | 10.848 | 6.530 |
+| Synchronous memcpy | 2.146 | 1.749 |
+| Asynchronous memcpy | 1.099 | 0.977 |
+| Allocation | 0.801 | 0.687 |
+| Free | 0.605 | 0.522 |
+| Memory query | 0.612 | 0.516 |
+| Stream synchronization | 0.090 | 0.076 |
+| Kernel launch | 0.068 | 0.053 |
+
+In the candidate, cudaFree took 8.730 inclusive host seconds.
+Only 0.522 s coincided with device gaps. Treating the entire host
+duration as recoverable would dramatically overstate the opportunity.
+
+### Architecture review
+
+For 8,192 positions, 500 tok/s allows 16.384 s. Even with perfect
+copy overlap and no gaps the current serial kernel union of 31.639 s
+would yield only 259 tok/s. Perfect two-way distribution of that work
+would take 15.820 s, leaving just 0.564 s for all uncovered transfers
+and scheduling. With the present imbalance even perfect overlap of
+the two devices' measured active times would require at least 23.240 s
+if work and transfer behavior per device stayed fixed.
+
+Test a bounded split of the grouped expert work across both GPUs on
+recorded routes first. Keep original expert slot order for combination
+and account for peer traffic and any lost cache residency. Use measured
+costs for NVFP4 and MXFP8 to partition that work. A static half of the
+expert IDs on each GPU need not balance either bytes or compute. Return
+a change to ownership or execution scheduling for review before wiring
+it into the model. The current layer split remains the oracle.
