@@ -679,7 +679,7 @@ class DeviceExperts:
         self.ep_pool = pool
         self.ep_peer = peer
 
-    def stage_stripes(self, loader, layer, stripe, picks, stop=None):
+    def stage_stripes(self, loader, layer, stripe, picks, stop=None, prepared=None):
         # Only a fully RAM-resident layer window enters here. No insertions,
         # unpins or eviction until both GPU uploaders have returned. Serialize
         # checkpoint view resolution and replay host recency in route order.
@@ -688,6 +688,9 @@ class DeviceExperts:
         lock = Lock()
 
         def resolve(index, expert, views):
+            if prepared and expert in prepared:
+                views[:] = prepared[expert]
+                return
             with lock:
                 if stop is not None and index != loader.layer_index:
                     loader.next_mx_expert(index, expert, views)
@@ -768,13 +771,26 @@ class DeviceExperts:
         reads = (ram.window(loader, layer, selected) if getattr(ram, "reader", None)
                  else nullcontext())
         check = picks
+        prepared = {}
+        if self.ep_pool and self.prompt_scan and getattr(ram, "reader", None):
+            # The reader is enabled only with full backing capacity. Resolve
+            # first-use misses in route order before lending both stripes
+            # their stable RAM views. Limited RAM keeps serial eviction.
+            missing_ids = [i for i in dict.fromkeys(picks) if (layer, i) not in ram.entries]
+            if missing_ids:
+                with reads:
+                    for i in missing_ids:
+                        prepared[i] = (View * 2)()
+                        loader.expert(layer, i, prepared[i])
+                if any((layer, i) not in ram.entries for i in missing_ids):
+                    raise RuntimeError("Small scan lost a prepared RAM entry")
         if self.ep_pool and ram and all((layer, i) in ram.entries for i in set(picks)):
             if self.prompt_scan:
                 # The active layer cannot be evicted during a scan. Upload in
                 # first-use order and replay only the last touch of each slot.
                 # All intervening references are hits, even under pressure.
                 check = Counter(picks)
-                self.stage_stripes(loader, layer, stripe, check)
+                self.stage_stripes(loader, layer, stripe, check, prepared=prepared)
                 for expert in reversed(dict.fromkeys(reversed(picks))):
                     cache = stripe[expert & 1]
                     cache.touch(ram, (layer, expert))

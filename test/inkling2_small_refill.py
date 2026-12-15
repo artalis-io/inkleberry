@@ -205,6 +205,34 @@ class RefillTest(unittest.TestCase):
             lib.ifn_small_cuda_ep_join.assert_not_called()
             self.assertEqual(lib.ifn_small_cuda_prompt_abort.call_count, 2)
 
+    def test_partial_scan_reads_first_occurrences_before_lending_views(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        lib = self.gpu.lib
+        picks = list(range(2, 10)) + list(range(8))
+        lib.ifn_small_cuda_ep_picks.return_value = picks
+        ram = self.loader.expert_ram = SimpleNamespace(
+            entries=OrderedDict.fromkeys((0, i) for i in (0, 2, 5)), pinned={}, reader=True,
+            banks=Mock(), window=Mock(return_value=ExitStack()))
+        ram.banks.side_effect = lambda key, _: ram.entries.setdefault(key)
+        def resolve(layer, i, views):
+            ram.banks((layer, i), None)
+            self.expert(layer, i, views)
+
+        self.loader.expert = resolve
+        self.cache.prompt_overlap = self.cache.prompt_scan = True
+        with ExitStack() as stack:
+            peer = DeviceExperts(Mock(lib=lib, gpu=1), 32, 0, stack, device_route=True)
+            peer.projections.factors.return_value = (0, 0)
+            self.cache.bind_stripe(peer, stack.enter_context(ThreadPoolExecutor(max_workers=1)))
+            with patch.object(self.cache, "stage_stripes", wraps=self.cache.stage_stripes) as stage:
+                self.cache.prompt(self.loader, 0, None, None, None, 2)
+                stage.assert_called_once()
+            calls = [c.args[0] for c in ram.banks.call_args_list]
+            self.assertEqual(calls[:7], [(0, i) for i in (3, 4, 6, 7, 8, 9, 1)])
+            self.assertCountEqual(calls, [(0, i) for i in range(10)])
+            self.assertEqual(list(ram.entries), [(0, i) for i in (8, 9, *range(8))])
+
     def test_legacy_stripe_order_checked_before_issue(self):
         lib = self.gpu.lib
         self.cache.prompt_overlap = True
