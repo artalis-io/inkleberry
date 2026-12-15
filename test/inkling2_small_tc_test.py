@@ -54,6 +54,30 @@ class Profiles(unittest.TestCase):
                 tc.compare(*self.paths)
             path.write_bytes(saved)
 
+    def test_mismatched_windows(self):
+        for i, directory in enumerate(self.paths):
+            path = directory / "generation.json"
+            data = json.loads(path.read_text())
+            for run in data["runs"]:
+                run["prefill_expert_tiers"] = [{"prompt_windows": 48 * (i + 1)}]
+            path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "window counts"):
+            tc.compare(*self.paths)
+
+    def test_repeated_panel(self):
+        for directory in self.paths:
+            path = directory / "generation.json"
+            data = json.loads(path.read_text())
+            data["prompts"].append([12, 13])
+            data["runs"] *= 2
+            path.write_text(json.dumps(data))
+            for i in (0, 1):
+                for fmt in ("logits-{}.f32", "prompt-{}.jsonl"):
+                    (directory / fmt.format(i+2)).write_bytes((directory / fmt.format(i)).read_bytes())
+        self.assertEqual(tc.compare(*self.paths, 1)["overlap"], 1 - 1 / 768)
+        with self.assertRaises(ValueError):
+            tc.compare(*self.paths, 2)
+
     def test_profiles_cannot_be_swapped(self):
         with self.assertRaises(ValueError):
             tc.compare(*reversed(self.paths))

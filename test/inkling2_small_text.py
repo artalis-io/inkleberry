@@ -1590,6 +1590,7 @@ def generate(args, library, loader, profile, caches):
         if ram:
             initial = ram.counters()
         digest = hashlib.sha256() if args.logit_digest else None
+
         def record(scores):
             digest.update(scores)
             if save_logits:
@@ -1647,6 +1648,7 @@ def generate(args, library, loader, profile, caches):
     numerical = {}
     if args.maya_tc:
         numerical["prefill_profile"] = args.maya_tc
+        numerical["expert_window_rows"] = library.ifn_small_text_prompt_rows()
     (args.output / "generation.json").write_text(json.dumps(
         dict(PROVENANCE, **numerical, profile=args.profile, generate=args.generate, cache=cache_settings(args),
              prompt_ids=args.prompt_ids, alternate_prompt_ids=args.alternate_prompt_ids,
@@ -1706,6 +1708,8 @@ def run(args):
                 if hasattr(device.lib, "ifn_small_cuda_maya_tc_picks") != bool(args.maya_tc):
                     raise ValueError("Maya TC requires matching --maya-tc and CUDA build")
                 if args.maya_tc:
+                    if library.ifn_small_text_prompt_rows() != device.lib.ifn_small_cuda_maya_rows():
+                        raise ValueError("Host and CUDA expert window sizes differ")
                     limbs = device.lib.ifn_small_cuda_maya_limbs()
                     if limbs != (2 if args.maya_tc == "maya-nvfp4-residual-f32-v1" else 1):
                         raise ValueError("Mismatched Maya TC precision")

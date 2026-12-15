@@ -10,12 +10,13 @@ import struct
 from inkling2_small_reference import EXPERTS, TOP_K, VOCAB
 
 
-def capture(directory, data, n):
+def capture(directory, data, n, index):
     runs = data["runs"]
     if len(runs) < 2:
         raise ValueError("Missing repeated capture")
     first = None
-    for i, run in enumerate(runs):
+    for i in range(index, len(runs), len(data["prompts"])):
+        run = runs[i]
         raw = (directory / f"logits-{i}.f32").read_bytes()
         routes = (directory / f"prompt-{i}.jsonl").read_bytes()
         key = (hashlib.sha256(raw).hexdigest(), hashlib.sha256(routes).hexdigest(), run["tokens"])
@@ -41,18 +42,28 @@ def capture(directory, data, n):
     return logits, layers
 
 
-def compare(reference, candidate):
+def compare(reference, candidate, index=0):
     a, b = [json.loads((d / "generation.json").read_text()) for d in (reference, candidate)]
     profile = b.pop("prefill_profile", None)
+    window = b.pop("expert_window_rows", None)
+    if window is not None and window not in (128, 1024, 2048, 4096):
+        raise ValueError("Unknown TC expert window")
     if (profile not in ("maya-nvfp4-f16-f32-v1", "maya-nvfp4-residual-f32-v1") or a.get("prefill_profile")
-            or a["generate"] != 1 or len(a["prompts"]) != 1
+            or a["generate"] != 1 or not 0 <= index < len(a["prompts"])
             or {k: v for k, v in a.items() if k != "runs"} != {k: v for k, v in b.items() if k != "runs"}):
         raise ValueError("Expected matched exact and TC prefill captures")
-    n = len(a["prompts"][0])
-    if n < 2 or len(a["runs"]) != len(b["runs"]):
+    n = len(a["prompts"][index])
+    if (n < 2 or len(a["runs"]) != len(b["runs"]) or len(a["runs"]) < 2 * len(a["prompts"])
+            or len(a["runs"]) % len(a["prompts"])):
         raise ValueError("Mismatched or empty capture")
-    x, ref = capture(reference, a, n)
-    y, tc = capture(candidate, b, n)
+    for i in range(index, len(a["runs"]), len(a["prompts"])):
+        left, right = a["runs"][i], b["runs"][i]
+        if "prefill_expert_tiers" in left or "prefill_expert_tiers" in right:
+            counts = [[t["prompt_windows"] for t in run["prefill_expert_tiers"]] for run in (left, right)]
+            if counts[0] != counts[1] or not sum(counts[0]):
+                raise ValueError("Expert window counts differ")
+    x, ref = capture(reference, a, n, index)
+    y, tc = capture(candidate, b, n, index)
     missing = [sum(len(i - j) for i, j in zip(r, t, strict=True)) for r, t in zip(ref, tc, strict=True)]
     top = [sorted(range(VOCAB), key=v.__getitem__, reverse=True)[:5] for v in (x, y)]
     def log_sum_exp(values):
@@ -61,7 +72,7 @@ def compare(reference, candidate):
 
     lx, ly = log_sum_exp(x), log_sum_exp(y)
     kl = math.fsum(math.exp(i-lx) * ((i-lx)-(j-ly)) for i, j in zip(x, y, strict=True))
-    return dict(profile=profile, tokens=n, top5=top, kl_ref_tc=kl, max_abs=max(abs(i-j) for i, j in zip(x, y)),
+    return dict(profile=profile, expert_window_rows=window, tokens=n, top5=top, kl_ref_tc=kl, max_abs=max(abs(i-j) for i, j in zip(x, y)),
                 changed_picks_by_layer=missing, overlap=1-sum(missing)/(48*n*TOP_K))
 
 
@@ -70,4 +81,7 @@ if __name__ == "__main__":
     parser.add_argument("reference", type=Path)
     parser.add_argument("candidate", type=Path)
     args = parser.parse_args()
-    print(json.dumps(compare(args.reference, args.candidate), indent=2))
+    prompts = json.loads((args.reference / "generation.json").read_text())["prompts"]
+    if not prompts:
+        parser.error("No prompt captures")
+    print(json.dumps([compare(args.reference, args.candidate, i) for i in range(len(prompts))], indent=2))

@@ -1067,6 +1067,9 @@ extern "C" __attribute__((visibility("default"))) int ifn_small_cuda_dense_rows(
 #endif
 
 #ifdef IFN_SMALL_MAYA_TC
+extern "C" __attribute__((visibility("default"))) int ifn_small_cuda_maya_rows() {
+    return IFN_SMALL_PROMPT_ROWS;
+}
 extern "C" __attribute__((visibility("default"))) int ifn_small_cuda_maya_limbs() {
     return ifn_small_tc_limbs;
 }

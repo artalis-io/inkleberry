@@ -13,7 +13,9 @@ enum {
     IFN_SMALL_ATTENTION_ROWS = 8,
 #endif
     // Keep the larger grouped-expert scratch opt-in for both host and CUDA.
-#if defined(IFN_SMALL_MACRO_PROMPT)
+#if defined(IFN_SMALL_PASS_4K)
+    IFN_SMALL_PROMPT_ROWS = 4096,
+#elif defined(IFN_SMALL_MACRO_PROMPT)
     IFN_SMALL_PROMPT_ROWS = 2048,
 #elif defined(IFN_SMALL_WIDE_PROMPT)
     IFN_SMALL_PROMPT_ROWS = 1024,

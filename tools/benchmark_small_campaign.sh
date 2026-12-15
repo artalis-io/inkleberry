@@ -2,7 +2,7 @@
 # Linux operator probe. Run at the checkout root under an exclusive reservation.
 set -euo pipefail
 : "${MODEL:?}" "${VERIFIED:?}" "${HOST:?}" "${CUDA:?}" "${OUT:?}" "${GPU0:?}" "${GPU1:?}"
-case ${1:-fast} in fast|affinity-reference|affinity|turnover|joint-turnover|capture-turnover|admission|quantum|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|capture-decode|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
+case ${1:-fast} in fast|tc-panel|affinity-reference|affinity|turnover|joint-turnover|capture-turnover|admission|quantum|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|capture-decode|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
 [[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held ]]
 [[ $GPU0 != "$GPU1" ]]
 [[ $(ulimit -l) = unlimited || $(ulimit -l) -ge 62914560 ]]
@@ -38,7 +38,7 @@ case ${1:-fast} in
 esac
 proof=(--logit-digest)
 if [[ -n ${MAYA_TC:-} ]]; then
-    [[ ${1:-} = extended || ${1:-} = profile-extended ]]
+    [[ ${1:-} = extended || ${1:-} = profile-extended || ${1:-} = tc-panel ]]
     proof+=(--maya-tc "$MAYA_TC")
 fi
 run() {
@@ -141,6 +141,14 @@ else
 fi
 profile=0
 if [[ ${1:-} = profile* ]]; then profile=1; fi
+if [[ ${1:-} = tc-panel ]]; then
+    export INKLEBERRY_SMALL_TRACE_PROMPT=1 OMP_NUM_THREADS=8
+    for length in "${#a[@]}" "${#b[@]}" "${#c[@]}" "${#d[@]}"; do [[ $length -ge 512 ]]; done
+    run panel --generate 1 --head-on-first --long-prefill --prefill-width 512 --repeat 8 \
+        --prompt-ids "${a[@]:0:512}" --alternate-prompt-ids "${b[@]:0:512}" \
+        --extra-prompt-ids "${c[@]:0:512}" --extra-prompt-ids "${d[@]:0:512}"
+    exit 0
+fi
 if [[ ${1:-} = mtp ]]; then
     # The verifier has a 128-position history. Alternate two independent
     # prompts, with one first encounter and six repeats per prompt.
