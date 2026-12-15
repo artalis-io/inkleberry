@@ -15,3 +15,8 @@ def mark(name):
     finally:
         if _nvtx:
             _nvtx.nvtxRangePop()
+
+
+def stage(name):
+    """Instrument synchronous qualification callbacks only in a trace."""
+    return mark(name) if _nvtx else lambda fn: fn

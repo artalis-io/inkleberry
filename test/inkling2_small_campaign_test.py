@@ -8,13 +8,25 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_long import attention, projections
-from analyze_small_campaign import direction, idle_attribution, utilization
+from analyze_small_campaign import direction, idle_attribution, stage_activity, utilization
 
 
 class Occupancy(unittest.TestCase):
     def test_overlap(self):
         rows = [(0, 8, 0), (1, 3, 0), (2, 9, 1), (4, 10, 0), (11, 12, 1)]
         self.assertEqual(utilization(rows, 0, 13), dict(active_s=[10e-9, 8e-9], simultaneous_s=7e-9))
+
+    def test_callback_attribution(self):
+        ranges = [(1, 3, "a"), (4, 6, "a"), (6, 8, "b")]
+        result = stage_activity(ranges, [(2, 5), (3, 4), (4, 7), (9, 10)], 0, 10)
+        self.assertEqual(result["a"], dict(calls=2, wall_s=4e-9, idle_s=1e-9))
+        self.assertEqual(result["before_a"]["idle_s"], 1e-9)
+        self.assertEqual(result["b"]["idle_s"], 1e-9)
+        self.assertEqual(result["tail"]["idle_s"], 1e-9)
+        with self.assertRaises(ValueError):
+            stage_activity(ranges[::-1], [], 0, 10)
+        with self.assertRaises(ValueError):
+            stage_activity(ranges, [(9, 10), (2, 3)], 0, 10)
 
     def test_device_idle(self):
         intervals = [(1, 6, "copy"), (2, 4, "device"), (3, 5, "device"),
@@ -164,7 +176,9 @@ class Campaign(unittest.TestCase):
             compare_prefill(paths, pin_after_mib=153)
         with self.assertRaises(ValueError):
             compare_prefill(paths, prompt_scan=True, pin_after_mib=154)
-        paths[1].write_text(json.dumps(dict(item, cache=dict(pin_after_mib=154, new_budget=20))))
+        changed = json.loads(paths[1].read_text())
+        changed["cache"]["new_budget"] = 20
+        paths[1].write_text(json.dumps(changed))
         with self.assertRaises(ValueError):
             compare_prefill(paths, pin_after_mib=154)
         for p, contents in zip(paths, controls, strict=True):

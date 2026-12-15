@@ -60,6 +60,42 @@ def idle_attribution(events, start, end):
     return {k: v / 1e9 for k, v in idle.most_common()}
 
 
+def stage_activity(ranges, activities, start, end):
+    """Intersect the device union with non-overlapping synchronous callback spans."""
+    from collections import defaultdict
+    stages = defaultdict(Counter)
+    spans = []
+    cursor = start
+    for a, b, label in ranges:
+        if not cursor <= a < b <= end:
+            raise ValueError("Nested, overlapping or incomplete prompt callbacks")
+        spans.extend(((cursor, a, "before_" + label), (a, b, label)))
+        stages[label]["calls"] += 1
+        cursor = b
+    spans.append((cursor, end, "tail"))
+    for a, b, label in spans:
+        stages[label]["wall_ns"] += b - a
+
+    # Credit each nanosecond to the first covering device event only.
+    index = 0
+    busy_until = previous = start
+    for a, b in activities:
+        if not previous <= a <= b <= end:
+            raise ValueError("Unordered or incomplete CUDA activity")
+        previous = a
+        left = max(a, busy_until)
+        while left < b:
+            while spans[index][1] <= left:
+                index += 1
+            _, right, label = spans[index]
+            stages[label]["active_ns"] += min(b, right) - left
+            left = min(b, right)
+        busy_until = max(busy_until, b)
+    return {name: dict(calls=row["calls"], wall_s=row["wall_ns"] / 1e9,
+                       idle_s=(row["wall_ns"] - row["active_ns"]) / 1e9)
+            for name, row in stages.items()}
+
+
 def analyze(db, interval):
     activity = activity_seconds(db, interval)
     devices = utilization(db.execute("""
@@ -109,7 +145,21 @@ def analyze(db, interval):
         label = direction(kind, src, dst)
         transfers[label] += size
         copies.append([gpu, label, src, count, size, ns / 1e6])
-    return dict(duration_s=duration, activity_s=activity, devices=devices, transfers=dict(transfers),
+    callbacks = list(db.execute("""
+        SELECT start,end,text FROM NVTX_EVENTS
+        WHERE text GLOB 'ifn_stage_*' AND start>=? AND end<=? ORDER BY start""", interval))
+    detail = {}
+    if callbacks:
+        rows = db.execute("""
+            SELECT start,end FROM CUPTI_ACTIVITY_KIND_KERNEL WHERE start>=? AND end<=?
+            UNION ALL
+            SELECT start,end FROM CUPTI_ACTIVITY_KIND_MEMCPY WHERE start>=? AND end<=?
+            ORDER BY 1""", interval * 2)
+        stages = stage_activity(callbacks, rows, *interval)
+        if abs(sum(s["idle_s"] for s in stages.values()) - activity["neither"]) > 1e-6:
+            raise ValueError("Callback idle times do not reconcile")
+        detail["callbacks"] = stages
+    return dict(duration_s=duration, activity_s=activity, devices=devices, transfers=dict(transfers), **detail,
                 copies=copies, kernels=kernels, expert_grids=expert_grids, runtime=api, idle_s=gaps)
 
 

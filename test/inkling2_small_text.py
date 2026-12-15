@@ -22,7 +22,7 @@ import struct
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from inkling2_small_ranges import mark
+from inkling2_small_ranges import mark, stage as trace_stage
 from inkling2_small_reference import (
     EXPERTS, HIDDEN, PIN, PROVENANCE, SCHEMA, TOP_K, VOCAB,
     checkpoint_identity, host_memory, probe_steps,
@@ -845,6 +845,7 @@ class CudaHandoff:
     def close(self):
         CudaProjections.check(self.lib.ifn_small_cuda_handoff_destroy(self.handle))
 
+    @trace_stage(b"ifn_stage_handoff")
     def copy(self, source, target, size):
         CudaProjections.check(self.lib.ifn_small_cuda_handoff_copy(self.handle, source, target, size))
         self.calls += 1
@@ -1826,6 +1827,7 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
     loader.attention_post = args.attention_post
     loader.head_device = cuda[0 if args.head_on_first else -1] if args.device_head else None
 
+    @trace_stage(b"ifn_stage_head")
     def head(weights, rows, source, result):
         if args.long_prefill:
             loader.head_start = time.monotonic()
@@ -1844,6 +1846,7 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
     def device_attention(weights, inputs, layer, position, output):
         attention[owner(layer)].attention(weights, inputs, layer, position, output)
 
+    @trace_stage(b"ifn_stage_attention")
     def device_rows(weights, inputs, layer, position, output, count):
         attention[owner(layer)].attention_rows(weights, inputs, layer, position, output, count)
 
@@ -1884,6 +1887,7 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
     def prompt_moe(layer, weights, bias, rows, count):
         caches[owner(layer)].prompt(loader, layer, weights, bias, rows, count)
 
+    @trace_stage(b"ifn_stage_experts")
     def prompt_post(layer, weights, bias, rows, count, taps, position):
         stage = owner(layer)
         caches[stage].prompt(loader, layer, weights, bias, rows, count, (attention[stage], taps, position))
