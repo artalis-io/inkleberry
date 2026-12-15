@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from benchmark_small_campaign import compare_prefill, summarize
+from benchmark_small_campaign import compare_mtp, compare_prefill, summarize
 from analyze_small_campaign import direction, idle_attribution, utilization
 
 
@@ -46,6 +46,33 @@ class Campaign(unittest.TestCase):
         data = dict(mode="overlap", prompts=[[1, 2], [3]], runs=[self.run_data, self.run_data])
         self.path.write_text(json.dumps({**data, **extra}))
         return summarize(self.path)
+
+    def test_speculative_accounting(self):
+        prompts = [[x]*64 for x in range(2)]
+        sig = dict(tokens=[7, 8, 9, 10], logits_sha256="ab"*32)
+        control = self.path.with_name("greedy.json")
+        control.write_text(json.dumps(dict(revision="pin", prompts=prompts, generate=64,
+                                           runs=[dict(**sig, decode_seconds=[1]*3)]*14)))
+        blocks = [dict(rows=2, proposals=[4], accepted=0, correction=8, discarded=1),
+                  dict(rows=2, proposals=[9], accepted=1, correction=None, discarded=0)]
+        runs = [dict(**sig, case=i, prompt=prompts[i%2], mode="verify", draft_prefix=True,
+                     blocks=blocks, decode=2) for i in range(14)]
+
+        def compare(**changes):
+            rows = runs[:-1] + [dict(runs[-1], **changes)]
+            self.path.write_text(json.dumps(dict(target="pin", independent_greedy=True,
+                                                 target_width=2, runs=rows)))
+            return compare_mtp(control, self.path)
+
+        warm = compare()["warm"][1]
+        self.assertEqual(warm["per_step"][0], 1.5)
+        self.assertEqual(warm["mtp"][0], 1.5)
+        self.assertEqual(warm["accepted"][0], 1)
+        for override in [dict(logits_sha256="cd"*32), dict(prompt=prompts[0]),
+                         dict(blocks=blocks[:1]), dict(blocks=blocks*2),
+                         dict(blocks=[dict(blocks[0], discarded=0), blocks[1]])]:
+            with self.assertRaises(ValueError):
+                compare(**override)
 
     def test_prefill_reversal(self):
         ram = dict(process_storage_read_bytes=0)

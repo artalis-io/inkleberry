@@ -2,7 +2,7 @@
 # Linux operator probe. Run at the checkout root under an exclusive reservation.
 set -euo pipefail
 : "${MODEL:?}" "${VERIFIED:?}" "${HOST:?}" "${CUDA:?}" "${OUT:?}" "${GPU0:?}" "${GPU1:?}"
-case ${1:-fast} in fast|solo|long|extended|agent|serial|rotation|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
+case ${1:-fast} in fast|mtp|solo|long|extended|agent|serial|rotation|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
 [[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held ]]
 [[ $GPU0 != "$GPU1" ]]
 [[ $(ulimit -l) = unlimited || $(ulimit -l) -ge 62914560 ]]
@@ -28,8 +28,9 @@ common=(--profile cpu-avx2-fp32-v1 --layer-cut 24 --cuda-gpu 0 --second-gpu 1
         --resident-group --device-route --decode-post --prompt-last --attention-post
         --prompt-post --resident-constants --retain-dense --prompt-reads --prompt-read-depth 4
         --lazy-pages --decode-overlap --reuse-slots --expert-pinned-mib 61432
-        --expert-ram-mib 360448 --prompt-moe --prompt-overlap --logit-digest
+        --expert-ram-mib 360448 --prompt-moe --prompt-overlap
         --expert-vram-mib 75776 --second-vram-mib 81920 --prompt-reuse 4)
+proof=(--logit-digest)
 run() {
     local name=$1
     shift
@@ -38,7 +39,7 @@ run() {
     guard "$GPU1"
     date -Is
     local cmd=(taskset -c 16-23 python3 -B test/inkling2_small_text.py "$MODEL" "$VERIFIED" "$HOST"
-               "$OUT/$name" --cuda-projections "$CUDA" --cuda-attention "$CUDA" "${common[@]}" "$@")
+               "$OUT/$name" --cuda-projections "$CUDA" --cuda-attention "$CUDA" "${common[@]}" "${proof[@]}" "$@")
     if [[ ${profile:-0} = 1 ]]; then
         export IFN_SMALL_NVTX=1
         cmd=(nsys profile --sample=none --cpuctxsw=none --trace=cuda,nvtx
@@ -65,6 +66,22 @@ else
 fi
 profile=0
 if [[ ${1:-} = profile* ]]; then profile=1; fi
+if [[ ${1:-} = mtp ]]; then
+    # The verifier has a 128-position history. Alternate two independent
+    # prompts, with one first encounter and six repeats per prompt.
+    : "${DRAFT:?}" "${CONTROL:?}"
+    sha256sum "$DRAFT" "$CONTROL" >>"$OUT/hashes"
+    [[ ${#a[@]} -ge 64 && ${#b[@]} -ge 64 ]]
+    panel=(--generate 64 --prefill-width 64 --repeat 14
+           --prompt-ids "${a[@]:0:64}" --alternate-prompt-ids "${b[@]:0:64}")
+    CUDA=$CONTROL run greedy "${panel[@]}"
+    proof=(--verify-mtp "$DRAFT" --target-width 2 --draft-prefix
+           --mtp-reference "$OUT/greedy/generation.json")
+    run mtp "${panel[@]}"
+    python3 -B tools/benchmark_small_campaign.py compare-mtp \
+        "$OUT/greedy/generation.json" "$OUT/mtp/verification.json" >"$OUT/mtp.json"
+    exit 0
+fi
 if [[ ${1:-} = profile-long ]]; then
     export OMP_NUM_THREADS=8
     for n in 2048 8192; do

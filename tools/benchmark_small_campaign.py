@@ -121,6 +121,52 @@ def summarize(path):
                 repeat_itl_ms=[itl[math.ceil(q*len(itl))-1] for q in (.5,.95,.99)] if itl else [])
 
 
+def compare_mtp(control, candidate):
+    """Count only committed tokens after the first prediction, including corrections."""
+    ref, trial = (json.loads(path.read_text()) for path in (control, candidate))
+    prompts = ref["prompts"]
+    if (len(prompts) != 2 or prompts[0] == prompts[1] or set(map(len, prompts)) != {64}
+            or ref["generate"] != 64 or len(ref["runs"]) != 14
+            or trial["target"] != ref["revision"] or not trial["independent_greedy"]
+            or trial["target_width"] != 2):
+        raise ValueError("Expected matched 64+64 width-two verification")
+    samples = []
+    signatures = {}
+    for i, (a, b) in enumerate(zip(ref["runs"], trial["runs"], strict=True)):
+        tokens = a["tokens"]
+        useful = len(tokens) - 1
+        signature = (tokens, a["logits_sha256"])
+        if (signatures.setdefault(i % 2, signature) != signature
+                or b["mode"] != "verify" or b["case"] != i or b["prompt"] != prompts[i % 2]
+                or not b["draft_prefix"] or b["tokens"] != tokens
+                or b["logits_sha256"] != a["logits_sha256"]
+                or not 1 <= useful <= 63 or len(a["decode_seconds"]) != useful):
+            raise ValueError("Verification mismatch or empty decode")
+        committed = accepted = proposed = 0
+        for block in b["blocks"]:
+            rows, keep = block["rows"], block["rows"] - block["discarded"]
+            ids, hits = block["proposals"], block["accepted"]
+            if (rows != min(2, 63 - committed) or len(ids) != rows - 1
+                    or not 1 <= keep <= rows or committed + keep > useful
+                    or hits != int(bool(ids) and ids[0] == tokens[committed + 1])
+                    or (keep == 2 and hits != 1)
+                    or (hits and keep == 1 and committed + keep != useful)
+                    or block["correction"] != (tokens[committed + 1] if ids and not hits else None)):
+                raise ValueError("Inconsistent draft disposition")
+            committed += keep
+            accepted += hits
+            proposed += len(ids)
+        if committed != useful:
+            raise ValueError("Missing or duplicated committed output")
+        if any(not math.isfinite(t) or t <= 0 for t in [*a["decode_seconds"], b["decode"]]):
+            raise ValueError("Invalid decode time")
+        samples.append(dict(greedy=useful / sum(a["decode_seconds"]), mtp=useful / b["decode"],
+                            useful=useful, steps=len(b["blocks"]), accepted=accepted,
+                            proposed=proposed, per_step=useful / len(b["blocks"])))
+    return dict(runs=samples, warm=[{k: stats([s[k] for s in samples[2+i::2]])
+                                     for k in samples[0]} for i in range(2)])
+
+
 def compare_prefill(paths):
     """Fixed prompt A/B/A. Compare repeat positions, excluding each process start."""
     arms = []
@@ -171,11 +217,15 @@ if __name__ == "__main__":
     inputs.add_argument("length", type=int, choices=[128, 512, 2048, 4096, 8192, 16384, 21800, 32768])
     analyze = cmd.add_parser("summarize")
     analyze.add_argument("reports", nargs="+", type=Path)
+    mtp = cmd.add_parser("compare-mtp")
+    mtp.add_argument("reports", nargs=2, type=Path)
     compare = cmd.add_parser("compare-prefill")
     compare.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     args = parser.parse_args()
     if args.action == "prepare":
         prepare(args.model, args.out, args.suite, args.length)
+    elif args.action == "compare-mtp":
+        print(json.dumps(compare_mtp(*args.reports)))
     elif args.action == "compare-prefill":
         print(json.dumps(compare_prefill(args.reports)))
     else:
