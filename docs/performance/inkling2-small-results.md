@@ -290,3 +290,12 @@ The [21.8K follow-up](inkling2-small-prefill.md#extended-resident-frame-screen)
 reached 187.30 tok/s first and 284.80 warm. The six full logit digests
 matched within that profile. See `resident3` for builds, commands and
 individual measurements.
+
+### Grouped attention values
+
+[Two heads per value read](inkling2-small-prefill.md#two-head-full-model-reversal)
+reached 325.04 warm tok/s at 8K against 317.71 and 315.01. The 28
+synthetic shapes matched scalar attention, and all 21 model outputs
+and logits matched the experimental residual profile. See `value1`
+and `value2` in the raw directory. No decode or batching rates were
+measured here. The 21.8K full-model screen above predates this option.

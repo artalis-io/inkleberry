@@ -1233,3 +1233,77 @@ Repeat reads stayed below 8 MiB. The persistent gap against
 [Maya §6.1](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/docs/INKLING2.md#61-measured)
 cannot be explained by cold storage reads alone. Maya uses UD-Q4_K_XL,
 FP16 KV and pinned experts. Its exact input IDs and cache state are unknown.
+
+## Reusing values across query heads
+
+The [21.8K resident trace](inkling2-small-profiling.md#21800-positions-with-resident-frames)
+put 17.943 cumulative seconds in attention state alone. Small has six
+query heads per KV head. For a fixed position, all six share a causal
+interval. The opt-in fixture at `f1e0ad5` materializes the same normalized
+scores in existing scratch and gives one thread the independent sums
+for the same channel of multiple heads. This reuses each value load.
+Every sum still visits keys in causal order with FP32 KV and separate
+multiply and add. The extra kernel launch allows a different grid
+from softmax. This path requires contiguous multi-row prompt KV and
+never handles scalar decode or independent paired requests.
+
+Run the [attention fixture](../../test/inkling2_small_attention_bench.cu)
+as in [the tiled score experiment](#reuse-keys-across-prompt-rows).
+See `$RAW/value1/run.sh` and the generated `v*.sh` compile commands.
+Use `qtile/tile4.sh` for the control. Add
+`-DIFN_SMALL_VALUE_HEADS=N` for the trial, with N in 1, 2, 3, 6.
+N=1 isolates the separate pass without cross-head reuse. All builds
+used the same reserved RTX GPU. Three warm-ups, twelve samples per
+shape. Median CUDA event milliseconds per 32 positions below.
+
+| Scope and end | Control | 1 | 2 | 3 | 6 | Control |
+|---|---:|---:|---:|---:|---:|---:|
+| Local 1,024 | 0.2750 | 0.2130 | 0.1935 | 0.2140 | 0.2345 | 0.2745 |
+| Global 8,192 | 2.0639 | 1.4822 | 1.3230 | 1.4664 | 1.6364 | 2.0690 |
+| Global 21,800 | 5.9448 | 5.4180 | 5.2746 | 6.5556 | 6.6371 | 5.9648 |
+| Global 32,768 | 9.7536 | 8.5955 | 8.3840 | 10.3352 | 10.5252 | 9.7751 |
+
+Every timed and warm-up call matched the scalar output bytes across
+28 shapes per build. The separate pass accounts for much of the gain.
+Two heads improved every full tile that entered the new path. Three
+and six regressed long global tiles. Discard both wider variants for
+the full-model trial. The seven-row local tail favored one head by
+0.0016 ms over two. Keep a single setting for now.
+
+### Two-head full-model reversal
+
+At `f1e0ad5`, use the same `resident2` host, devices, dev input and
+[resident timing environment](#reproduce-the-resident-trials).
+The Small attention fixture was the only source change. See
+`$RAW/value2/{run,build}.sh` and `mem.log`. Under the reservation,
+the single-device scalar-comparison fixture `value1/v2` passed
+Compute Sanitizer memcheck with zero errors.
+
+```bash
+sed 's@/nvcc @/nvcc -DIFN_SMALL_VALUE_HEADS=2 @' "$RAW/stripe4/build.sh" >build.sh
+bash build.sh
+export HOST="$RAW/resident2/layerhost.so" MAYA_TC=maya-nvfp4-residual-f32-v1
+export PROMPT_EP=parallel PROMPT_SCAN=1 PROMPT_PIN_AFTER_MIB=157696
+for arm in before trial after; do
+    export CUDA="$RAW/stripe4/nv.so"
+    if [[ $arm = trial ]]; then export CUDA=$PWD/nv.so; fi
+    LENGTH=8192 REPEAT=7 OUT=$PWD/$arm bash tools/benchmark_small_campaign.sh extended
+done
+python3 -B tools/benchmark_small_campaign.py compare-prefill {before,trial,after}/long8192/generation.json
+```
+
+| Arm | First tok/s | Warm median [min, max] tok/s | Warm TTFT median s | Peak MiB GPU0 / GPU1 |
+|---|---:|---:|---:|---:|
+| Original | 129.06 | 317.71 [310.57, 322.94] | 25.785 | 90,332 / 89,298 |
+| Two heads | 133.23 | 325.04 [316.40, 328.44] | 25.203 | 90,332 / 89,296 |
+| Original | 136.46 | 315.01 [308.46, 317.39] | 26.005 | 90,332 / 89,284 |
+
+The 21 first predictions and complete logit hashes matched the
+[resident control](#resident-frame-results-on-core-1). Each arm
+uploaded a median 119.207 GiB of expert weights per warm request.
+Warm throughput improved 2.31% and 3.18% against neighboring controls,
+with paired bootstrap 95% intervals of 1.92–2.77% and 2.30–4.89%.
+There is no clear cold gain. The six warm samples per arm establish
+no tail latency bound. Retain the two-head option for further evaluation
+without changing defaults. Dense projections and expert execution still
+dominate enough time to preclude the target from this change alone.
