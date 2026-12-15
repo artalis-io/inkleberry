@@ -95,12 +95,14 @@ done:
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--bandwidth"))
         return ifn_small_bandwidth();
-    if (argc != 2 || (strcmp(argv[1], "--p2p") && strcmp(argv[1], "--staged"))) {
-        fputs("usage: small-handoff --p2p|--staged|--bandwidth (reserved CUDA devices 0 and 1)\n",
+    if (argc != 2 || (strcmp(argv[1], "--p2p") && strcmp(argv[1], "--staged") &&
+                      strcmp(argv[1], "--unmapped"))) {
+        fputs("usage: small-handoff --p2p|--unmapped|--staged|--bandwidth (reserved CUDA devices 0 and 1)\n",
               stderr);
         return 2;
     }
-    const int peer = !strcmp(argv[1], "--p2p");
+    const int mapped = !strcmp(argv[1], "--p2p");
+    const int peer = mapped || !strcmp(argv[1], "--unmapped");
     const size_t bytes = ifn_small_handoff_bytes(IFN_SMALL_HALF);
 
     enum { IFN_SMALL_REPETITIONS = 1000 };
@@ -122,7 +124,7 @@ int main(int argc, char **argv) {
             goto done;
     }
     if (peer) {
-        if (!ifn_small_cuda_ok(cudaDeviceEnablePeerAccess(0, 0), "enable peer access"))
+        if (mapped && !ifn_small_cuda_ok(cudaDeviceEnablePeerAccess(0, 0), "enable peer access"))
             goto done;
     } else if (!ifn_small_cuda_ok(cudaMallocHost((void **)&staging, bytes),
                                   "allocate pinned handoff")) {
@@ -160,7 +162,7 @@ int main(int argc, char **argv) {
         goto done;
     }
     printf("{\"mode\":\"%s\",\"bytes\":%zu,\"copies\":%d,\"mean_us\":%.3f}\n",
-           peer ? "p2p" : "staged", bytes, IFN_SMALL_REPETITIONS,
+           argv[1] + 2, bytes, IFN_SMALL_REPETITIONS,
            elapsed * 1e6 / IFN_SMALL_REPETITIONS);
     result = 0;
 done:

@@ -1009,19 +1009,20 @@ class DeviceExperts:
 
 
 class CudaHandoff:
-    def __init__(self, path, source_gpu, destination_gpu, cleanup):
+    def __init__(self, path, source_gpu, destination_gpu, cleanup, *, no_peer_access=False):
         self.lib = C.CDLL(str(path.resolve()))
         self.handle = C.c_void_p()
         self.calls = self.bytes = 0
-        self.lib.ifn_small_cuda_handoff_create.argtypes = [C.c_int, C.c_int, C.POINTER(C.c_void_p)]
+        create = (self.lib.ifn_small_cuda_handoff_unmapped if no_peer_access
+                  else self.lib.ifn_small_cuda_handoff_create)
+        create.argtypes = [C.c_int, C.c_int, C.POINTER(C.c_void_p)]
         if not hasattr(self.lib, "ifn_small_cuda_handoff_probe"):
             raise ValueError("Rebuild Small CUDA attention with the peer integrity probe")
         self.lib.ifn_small_cuda_handoff_probe.argtypes = [
             C.c_void_p, C.c_int, C.c_void_p, C.c_void_p, C.c_size_t]
         self.lib.ifn_small_cuda_handoff_destroy.argtypes = [C.c_void_p]
         self.lib.ifn_small_cuda_handoff_copy.argtypes = [C.c_void_p, C.c_void_p, C.c_void_p, C.c_size_t]
-        CudaProjections.check(self.lib.ifn_small_cuda_handoff_create(
-            source_gpu, destination_gpu, C.byref(self.handle)))
+        CudaProjections.check(create(source_gpu, destination_gpu, C.byref(self.handle)))
         cleanup.callback(self.close)
 
     def verify(self):
@@ -2285,8 +2286,9 @@ def run(args):
         if args.expert_lookahead:
             for cache in caches:
                 cache.enable_lookahead(cleanup)
-        handoff = CudaHandoff(args.cuda_attention, *gpu_ids, cleanup) if args.second_gpu is not None else None
-        if handoff:
+        handoff = None
+        if args.second_gpu is not None:
+            handoff = CudaHandoff(args.cuda_attention, *gpu_ids, cleanup, no_peer_access=args.no_peer_access)
             handoff.verify()
         capture(args, identity, shards, library, profile, cases, ram, projections, attention, caches, handoff)
 
@@ -2530,6 +2532,8 @@ if __name__ == "__main__":
     parser.add_argument("--pin-after-mib", type=int, default=0,
                         help="Start pinning after this much RAM is resident (total MiB, half per stage)")
     parser.add_argument("--second-gpu", type=int)
+    parser.add_argument("--no-peer-access", action="store_true",
+                        help="Skip explicit CUDA peer mapping in a fresh dual-GPU process")
     parser.add_argument("--second-vram-mib", type=int)
     parser.add_argument("--reserve-vram-mib", type=int, default=8192)
     parser.add_argument("--device-route", action="store_true")
@@ -2643,6 +2647,8 @@ if __name__ == "__main__":
             (args.second_gpu == args.cuda_gpu or args.layer_cut >= 48 or not args.cuda_attention
              or not args.cuda_projections or args.expert_vram_mib is None)):
         parser.error("Two GPUs require a real layer cut, CUDA attention/projections and a VRAM budget")
+    if args.no_peer_access and (args.second_gpu is None or args.pipeline or not args.generate):
+        parser.error("--no-peer-access requires dual-GPU generation with a native handoff")
     if args.second_vram_mib is not None and args.second_gpu is None:
         parser.error("--second-vram-mib requires --second-gpu")
     if any(n is not None and n < 0 for n in (args.expert_vram_mib, args.second_vram_mib,

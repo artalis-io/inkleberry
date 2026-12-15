@@ -91,6 +91,8 @@ def cache_settings(args):
               "pin_after_mib", "slot_window", "protected_percent", "prefer_pinned_victim",
               "resident_group", "cuda_gpu", "second_gpu")
     settings = {name: getattr(args, name) for name in fields}
+    if getattr(args, "no_peer_access", False):
+        settings["no_peer_access"] = True
     if getattr(args, "head_on_first", False):
         settings["head_on_first"] = True
     if getattr(args, "pin_layers", ()):
@@ -228,6 +230,8 @@ def qualify(args, library, loader, profile, token_step, caches=()):
                         while len(tokens) < args.generate and tokens[-1] not in eos:
                             tokens.append(advance(tokens[-1]))
                     elapsed = monotonic() - ready
+                    if getattr(loader, "handoff", None):
+                        loader.handoff.verify()
                     observed = (tokens, digest.hexdigest())
                     if positions != len(prompt) + len(tokens) - 1:
                         raise RuntimeError("Unexpected target position")
@@ -250,6 +254,7 @@ def qualify(args, library, loader, profile, token_step, caches=()):
                           len(blocks), round(elapsed, 3), flush=True)
     (args.output / "verification.json").write_text(json.dumps(
         dict(target_width=width, prefill_width=chunk, target=PIN["revision"], mtp=MTP_SHA256,
+             no_peer_access=getattr(args, "no_peer_access", False),
              prompt_last=getattr(args, "prompt_last", False),
              prompt_post=getattr(args, "prompt_post", False),
              resident_constants=getattr(args, "resident_constants", False),

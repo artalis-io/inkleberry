@@ -290,6 +290,21 @@ class Profiles(unittest.TestCase):
         with self.assertRaises(ValueError):
             fixed_algorithms(device, True)
 
+    def test_peer_mapping_is_explicit_and_never_retried(self):
+        from contextlib import ExitStack
+        from inkling2_small_text import CudaHandoff
+        for unmapped in (False, True):
+            with patch("inkling2_small_text.C.CDLL") as load, ExitStack() as cleanup:
+                lib = load.return_value
+                selected, other = lib.ifn_small_cuda_handoff_create, lib.ifn_small_cuda_handoff_unmapped
+                if unmapped:
+                    selected, other = other, selected
+                selected.return_value = 1
+                with self.assertRaises(RuntimeError):
+                    CudaHandoff(Path("probe.so"), 0, 1, cleanup, no_peer_access=unmapped)
+                selected.assert_called_once()
+                other.assert_not_called()
+
     def test_peer_integrity_checks_both_directions_outside_accounting(self):
         import ctypes as C
         from inkling2_small_text import CudaHandoff

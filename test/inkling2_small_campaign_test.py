@@ -282,6 +282,10 @@ class Campaign(unittest.TestCase):
             return compare_mtp(control, self.path)
 
         warm = compare()["warm"][1]
+        data = json.loads(self.path.read_text())
+        self.path.write_text(json.dumps(dict(data, no_peer_access=True)))
+        with self.assertRaisesRegex(ValueError, "matched"):
+            compare_mtp(control, self.path)
         self.assertEqual(warm["per_step"][0], 1.5)
         self.assertEqual(warm["mtp"][0], 1.5)
         self.assertEqual(warm["accepted"][0], 1)

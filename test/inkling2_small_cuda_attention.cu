@@ -1054,8 +1054,7 @@ ifn_small_cuda_handoff_destroy(ifn_small_peer_frame *frame) {
     return result;
 }
 
-extern "C" __attribute__((visibility("default"))) int
-ifn_small_cuda_handoff_create(int from, int to, ifn_small_peer_frame **out) {
+static int ifn_small_make_handoff(int from, int to, bool enable_peer, ifn_small_peer_frame **out) {
     *out = nullptr;
     int peer = 0;
     IFN_SMALL_CUDA_TRY(cudaDeviceCanAccessPeer(&peer, to, from));
@@ -1069,6 +1068,8 @@ ifn_small_cuda_handoff_create(int from, int to, ifn_small_peer_frame **out) {
         IFN_SMALL_CUDA_TRY(cudaMalloc(&frame->source, sizeof(ifn_small_frame)));
         IFN_SMALL_CUDA_TRY(cudaSetDevice(to));
         IFN_SMALL_CUDA_TRY(cudaMalloc(&frame->target, sizeof(ifn_small_frame)));
+        if (!enable_peer)
+            return cudaSuccess;
         const auto enabled = cudaDeviceEnablePeerAccess(from, 0);
         if (enabled == cudaErrorPeerAccessAlreadyEnabled) {
             cudaGetLastError();
@@ -1081,6 +1082,18 @@ ifn_small_cuda_handoff_create(int from, int to, ifn_small_peer_frame **out) {
     else
         *out = frame;
     return status;
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_handoff_create(int from, int to, ifn_small_peer_frame **out) {
+    return ifn_small_make_handoff(from, to, true, out);
+}
+
+// Fresh probe process only. Leave device mappings alone and let CUDA
+// choose the transfer path for the same cudaMemcpyPeer calls.
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_handoff_unmapped(int from, int to, ifn_small_peer_frame **out) {
+    return ifn_small_make_handoff(from, to, false, out);
 }
 
 extern "C" __attribute__((visibility("default"))) int

@@ -35,6 +35,11 @@ common=(--profile cpu-avx2-fp32-v1 --layer-cut 24 --cuda-gpu 0 --second-gpu 1
         --expert-ram-mib 360448 --prompt-moe --prompt-overlap
         --expert-vram-mib "${EXPERT_VRAM_MIB:-75776}" --second-vram-mib "${SECOND_VRAM_MIB:-81920}"
         --prompt-reuse 4)
+case ${NO_PEER_ACCESS:-0} in
+    0) ;;
+    1) common+=(--no-peer-access) ;;
+    *) exit 2 ;;
+esac
 if [[ ${MAPPED_PAGES:-0} = 1 ]]; then
     common+=(--mapped-pages)
 else

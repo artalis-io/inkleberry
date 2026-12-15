@@ -244,6 +244,7 @@ def compare_mtp(control, candidate):
     if (len(prompts) != 2 or prompts[0] == prompts[1] or set(map(len, prompts)) != {64}
             or ref["generate"] != 64 or len(ref["runs"]) != 14
             or trial["target"] != ref["revision"] or not trial["independent_greedy"]
+            or trial.get("no_peer_access", False) != ref.get("cache", {}).get("no_peer_access", False)
             or trial["target_width"] != 2):
         raise ValueError("Expected matched 64+64 width-two verification")
     samples = []

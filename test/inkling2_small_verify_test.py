@@ -165,6 +165,11 @@ class VerifyTest(unittest.TestCase):
             for trial in data["runs"]:
                 self.assertEqual(trial["prefill_upload_bytes"], [1])
                 self.assertEqual(trial["decode_upload_bytes"], [2])
+            args.no_peer_access = True
+            self.assertTrue(cache_settings(args)["no_peer_access"])
+            with self.assertRaisesRegex(ValueError, "Mismatched"):
+                run()
+            args.no_peer_access = False
             args.head_on_first = True
             with self.assertRaisesRegex(ValueError, "Mismatched"):
                 run()
