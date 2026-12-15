@@ -612,6 +612,9 @@ class DeviceExperts:
             if list(route.ids) != sorted(set(route.ids)) or not 0 <= route.ids[0] <= route.ids[-1] < EXPERTS:
                 raise RuntimeError("Invalid Small prompt route")
             picks.extend(route.ids)
+        trace = getattr(loader, "prompt_trace", None)
+        if trace is not None:
+            trace.write(json.dumps([layer, picks], separators=(",", ":")) + "\n")
         # Hold the entire GPU sweep, but count demand on shorter intervals.
         # Later visits touch an already protected slot without uploading again.
         held = {(layer, expert) for expert in picks} if self.frequency else ()
@@ -1553,10 +1556,15 @@ def generate(args, library, loader, profile, caches):
         digest = hashlib.sha256() if args.logit_digest else None
         with (loader.lane(library, len(prompt) + args.generate, profile, args.layer_cut) as lane,
               token_step(args, library, loader, lane, inspect=digest.update if digest else None) as step):
-            with mark(b"ifn_prompt"):
+            # Diagnostic only. Trace I/O is inside TTFT, so never use these
+            # runs as performance samples.
+            trace = ((args.output / f"prompt-{run}.jsonl").open("x")
+                     if os.getenv("IFN_SMALL_TRACE_PROMPT") == "1" else nullcontext())
+            with trace as loader.prompt_trace, mark(b"ifn_prompt"):
                 start = time.monotonic()
                 tokens = [first_token(step, prompt, args.prefill_width, args.prompt_last)]
                 ttft = time.monotonic() - start
+            loader.prompt_trace = None
             boundary = [cache.report() for cache in caches]
             if ram:
                 ready = ram.counters()
