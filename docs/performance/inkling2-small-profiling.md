@@ -985,3 +985,31 @@ Moving the pins saved 1.300 s in the last eight layers but added
 in the first window of each layer (2.897 of 2.922 s for delayed,
 2.745 of 2.751 s for MX). The warm expert callbacks took 14.998
 and 14.932 s. See the [timing reversal](inkling2-small-streaming.md#reassigning-the-pinned-budget-to-mxfp8-layers).
+
+### Wider expert windows
+
+Compare the second prompt in `$RAW/pinmxns/base.json` (8K, original
+delayed pins) and `$RAW/wideprof/ns.json` (16K, same policy). Both
+use 21,800 positions. The 16K profiler replay matched both reference
+logit hashes and recorded zero process swap at the prompt boundaries.
+
+| Measurement | 8K | 16K |
+|---|---:|---:|
+| Profiled wall s | 23.831 | 22.419 |
+| Expert callbacks | 144 | 96 |
+| Expert callback wall s | 14.998 | 14.220 |
+| Idle in expert callbacks s | 3.049 | 3.237 |
+| Expert uploads exposed s | 2.922 | 2.788 |
+| Expert uploads overlapping kernels s | 1.153 | 1.599 |
+| All kernel launches | 514,685 | 426,154 |
+| Leading FP16 GEMM calls / cumulative s | 79,854 / 7.201 | 54,808 / 6.829 |
+| NVFP4 expansion calls / cumulative s | 66,502 / 3.300 | 45,672 / 2.283 |
+| Peer pack and unpack cumulative s | 0.230 | 0.208 |
+
+Wider grouping removed 31% of NVFP4 expansions. GEMM calls also
+fell by 31%, but their device duration fell only 5%. More upload
+time overlapped kernels despite higher upload volume. The idle
+portion of the expert stage grew. These individual captures show
+less GPU work, while the [unprofiled repetitions](inkling2-small-results.md#comparing-8k-and-16k-expert-windows)
+do not establish a reliable throughput gain. Investigate scratch
+lifetimes and larger GEMM efficiency before increasing width again.

@@ -622,3 +622,52 @@ for method in ('stripe', 'hash', 'prior', 'oracle'):
     print(method, round(peak,4), round(total/(48*6144*4),4), round(2*groups/distinct,4))
 PY
 ```
+
+### What still separates the two 21.8K runs?
+
+The [published Small table](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/docs/INKLING2.md#61-measured)
+puts one RTX at 7.7–8.0 seconds and two at 7.25–7.8. Decode rises
+from 22 to 42 tok/s. The single GPU already achieves most of Maya's
+prompt throughput. Prioritize work performed on each GPU during prefill.
+
+Our [8K window return run](inkling2-small-results.md#comparing-8k-and-16k-expert-windows)
+took about 22.46 seconds warm (970.49 tok/s) with the experimental
+profile. The apparent 2.88–3.10× gap compares the same length only.
+Maya used UD-Q4_K_XL, FP16 KV and pinned experts. Our original weights,
+FP32 KV storage, partial pinning, input text and cache state differ.
+Neither the warm replay nor its first pass establishes equivalence
+to Maya's fresh prompt. No new decode comparison follows from this test.
+
+- **Dense products.** Maya's [matrix path](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L461-L475)
+  accepts a single FP16 input. [Our K8 path](../../test/inkling2_small_dense_tc.cuh)
+  produces 3 BF16 components × 8 partial sums. At the previously
+  traced 20,619,067,392 eligible outputs this implies 1.98 TB written
+  and 1.98 TB reread for partial sums alone. These are logical bytes.
+- **Expert products.** Both engines gather by expert and run gate/up
+  and down GEMMs. [Maya](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1488-L1503)
+  uses one FP16 row per assignment. [Our residual profile](../../test/project_maya/inkling2_small_tc.cuh)
+  sends two through each product. Doubling matrix rows does not imply
+  double wall time. Compare single and residual operands independently
+  with fixed routing before a full numerical replay.
+- **Expert returns.** [Maya](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1519-L1530)
+  ships a 9 KiB FP16 input and returns one 18 KiB FP32 sum per position
+  per layer. [Our striped implementation](../../test/inkling2_small_cuda_ep.cuh)
+  ships 18 KiB and returns 18 KiB per remote selection to preserve
+  rank order. At four remote selections out of eight, that is 90 vs
+  27 KiB, or 89.8 vs 26.9 GiB over 48 layers and 21,800 positions,
+  excluding metadata. This illustration assumes balanced routing.
+  Local summation changes the floating-point reduction order.
+- **Scratch lifetime.** At 8,192 rows the rank outputs occupy 1,152 MiB
+  per GPU. Gate/up also reserves 1,152 MiB because it doubles as the
+  full peer return buffer. The residual GEMM itself needs at most
+  288 MiB there. An additional 576 MiB activation array serves the
+  fallback path, which sees only one row with all-layer tensor cores.
+  Shrinking the return buffer requires bounding peer transfers too.
+  Allocation savings alone do not predict throughput.
+
+[Window profiling](inkling2-small-profiling.md#wider-expert-windows)
+shows 2.922 s of exposed expert uploads in the 23.831 s 8K trace.
+Hiding all of those intervals alone still leaves about 20.91 s in
+that trace. Neither deeper prefetch nor wider windows can account for
+the observed difference on present evidence. Measure arithmetic and
+reduction changes separately against the preserved FP32 reference.

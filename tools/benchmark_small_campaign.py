@@ -275,6 +275,8 @@ def compare_prefill(paths, *, prompt_ep=None, prompt_scan=False, pin_after_mib=N
             if config.pop("expert_placement", None) != expected:
                 raise ValueError("Expected layer / striped / layer expert placement")
         runs = config.pop("runs")
+        if any(any(run.get("prompt_swap_bytes", ())) for run in runs):
+            raise ValueError("Process swap observed at a prompt boundary")
         if any(run.get("prompt_trace") for run in runs):
             raise ValueError("Route captures include diagnostic I/O")
         if config.get("generate") != 1 or len(config["prompts"]) != 1:

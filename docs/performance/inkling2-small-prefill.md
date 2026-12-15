@@ -2109,3 +2109,45 @@ inputs ran twice. All eight routing traces and logit vectors matched
 and handoff against the previous experimental host dispatcher.
 See [throughput](inkling2-small-results.md#device-row-transport)
 and [device activity](inkling2-small-profiling.md#measured-effect-of-device-rows).
+
+## 16K expert window experiment
+
+Maya's [layer loop](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L3054-L3064)
+can process 16,384 rows per layer with enough scratch. Our 21,800-token
+8K configuration spent 3.30 cumulative device seconds expanding NVFP4
+weights. A 16K window can combine the first two groups of rows per
+layer, keeping the final 5,416 rows separate. This may remove repeated
+expansion and GEMM launches. However, the first window already accounted
+for 2.897 of 2.922 exposed upload seconds. Larger scratch also takes
+space from expert residency.
+
+Replace `-DIFN_SMALL_PASS_8K` with `-DIFN_SMALL_PASS_16K` across
+frame, host and CUDA builds. Use the same device-row transport, fixed
+GEMM, even/odd expert placement, 128-row attention tiles,
+24-miss waves and original delayed pin placement. The wider fixture
+uses CUDA grid X for picks and Y for column tiles. This covers any
+split through 131,072 picks, including prime counts over 65,535.
+The 8K fixture retains its existing two-plane special case.
+
+Reproduce from the raw root on core-1 with the compile flags recorded
+in `wide16/{host,frame,build,grid8,grid,operator}.sh`. Normal runs and
+Compute Sanitizer memcheck passed both pick grids with three columns
+and the 16K router comparison. The first 21,800-token C screen in
+`wide16/screen` returned token 150497 and the same logit SHA-256 as
+the 8K control on all three runs. Warm upload volumes rose to 156.35
+and 157.64 GiB. Peak expert residency fell from 67.72 / 69.81 GiB
+to 63.96 / 66.24 GiB.
+
+The separate `wideheld/run.sh` concatenated 8,192 Hungarian and 8,192
+extraction token IDs in that order. Both widths ran each of the 48
+layers three times with fresh sequence state. Each request matched all
+6,291,456 selected IDs after aligning packet boundaries and all 200,058
+final logits byte for byte. Token 149894 won, with logit SHA-256
+`9b02e7b472b4c76d97409d8dd346e181e2117af4f5e4d2723f796ec9e59ee853`.
+Trace writes are included in these runs, so exclude them from timing
+comparisons. Verify using
+
+```bash
+python3 -B tools/compare_small_tc.py --windows \
+  "$RAW/wideheld/drows1/long16384" "$RAW/wideheld/wide16/long16384"
+```

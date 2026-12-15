@@ -626,3 +626,42 @@ with the comparator at 081bfb3.
 python3 -B tools/benchmark_small_campaign.py compare-prefill --device-rows \
   "$RAW"/{rtlong/rtile,dlong/drows1,dlong/rtile}/long21800/generation.json
 ```
+
+### Comparing 8K and 16K expert windows
+
+Use the [wide grid experiment](inkling2-small-prefill.md#16k-expert-window-experiment)
+at fixed prefill length 21,800. Both widths produce the same next token,
+logit digest and per-device tensor-core pick counts. Data below use
+the existing 8K controls in `pinmx/control` and `widelong/drows1`.
+The trial was rerun after the controls, so both comparison intervals
+are descriptive. The replacement run does not have a later control.
+
+| Expert window | First tok/s | Warm tok/s in order | Warm median tok/s |
+|---|---:|---|---:|
+| 8K | 336.64 | 903.04, 968.01, 968.85, 973.05, 974.69, 977.16 | 970.95 |
+| 16K, swap observed | 271.64 | 786.59, 959.69, 963.31, 961.72, 899.08, 902.63 | 931.16 |
+| 8K return | 366.05 | 921.51, 967.75, 969.86, 971.13, 974.65, 977.16 | 970.49 |
+| 16K repeat | 377.22 | 964.20, 992.65, 992.32, 986.52, 923.53, 927.00 | 975.36 |
+
+Exclude `widelong/wide16` from performance conclusions. We observed
+12,734,936 KiB in process swap and 1,126,231 major faults over the
+run. The new driver samples Linux VmSwap before and after each long
+prompt and the comparator rejects observed swap. Boundary samples can
+miss transient paging. Earlier controls lack these fields. The repeat
+in `wideclean/wide16` had 14 zero samples and two major faults.
+
+The repeat's median ratios were 1.005 [0.949, 1.031] and 1.005
+[0.949, 1.026]. The last two samples were both slower than their 8K
+counterparts. Peak GPU use was 90,870 / 89,304 MiB vs 90,872 / 89,302
+on the return arm. Warm expert uploads increased by 7.49–7.51 GiB per
+request. Retain the 8K control. The wider diagnostic does not establish
+a speedup at this length or a benefit for tail latency.
+
+See `$RAW/{widelong,wideclean}/run.sh`. With the same settings as
+the device-row benchmark, use either `wide16` or `drows1` for both
+libraries and a new output directory per process.
+
+```bash
+export HOST="$RAW/$arm/layerhost.so" CUDA="$RAW/$arm/nv.so"
+LENGTH=21800 REPEAT=7 OUT="$PWD/$arm" bash tools/benchmark_small_campaign.sh extended
+```

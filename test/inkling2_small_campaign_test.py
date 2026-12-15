@@ -159,6 +159,16 @@ class Campaign(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare(**override)
 
+    def test_prompt_swap(self):
+        from inkling2_small_text import prompt_swap_bytes
+        status = self.path.with_name("status")
+        self.assertIsNone(prompt_swap_bytes(status))
+        status.write_text("VmRSS: 9 kB\nVmSwap:\t12 kB\n")
+        self.assertEqual(prompt_swap_bytes(status), 12288)
+        status.write_text("VmSwap: 1 MB\n")
+        with self.assertRaises(ValueError):
+            prompt_swap_bytes(status)
+
     def test_prefill_reversal(self):
         ram = dict(process_storage_read_bytes=0)
         run = dict(tokens=[7], logits_sha256="ab"*32, decode_seconds=[], prefill_seconds=5,
@@ -240,6 +250,7 @@ class Campaign(unittest.TestCase):
         for override in [dict(frame_shadow=True), dict(frame_mode="checked"),
                          dict(prompts=[[2]]), dict(runs=data["runs"][:-1]),
                          dict(runs=[dict(run, prompt_trace=True)]*7),
+                         dict(runs=[dict(run, prompt_swap_bytes=[0, 1024])]*7),
                          dict(runs=[dict(run, logits_sha256="cd"*32)]*7)]:
             paths[-1].write_text(json.dumps({**data, **override}))
             with self.assertRaises(ValueError):

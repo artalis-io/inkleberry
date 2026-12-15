@@ -1658,6 +1658,18 @@ def ram_traffic(before, after):
             for k, v in before.items()}
 
 
+def prompt_swap_bytes(status=Path("/proc/self/status")):
+    """Linux process snapshot, distinct from the loader's RAM tier counters."""
+    if status.exists():
+        for line in status.read_text().splitlines():
+            if line.startswith("VmSwap:"):
+                _, amount, unit = line.split()
+                if unit != "kB" or not amount.isdecimal():
+                    raise ValueError("Malformed VmSwap")
+                return int(amount) * 1024
+    return None
+
+
 def generate(args, library, loader, profile, caches):
     from inkling2_small_verify import cache_settings, first_token
 
@@ -1703,6 +1715,8 @@ def generate(args, library, loader, profile, caches):
                     (layer, position): args.output / f"router-{run}-{layer}-{position}.json"
                     for layer, position in (map(int, pair.split(":")) for pair in points.split(","))
                 }
+            if args.long_prefill:
+                swap_before = prompt_swap_bytes()
             with trace as loader.prompt_trace, tensors as loader.expert_capture, mark(b"ifn_prompt"):
                 start = time.monotonic()
                 tokens = [first_token(step, prompt, args.prefill_width, args.prompt_last)]
@@ -1740,6 +1754,7 @@ def generate(args, library, loader, profile, caches):
                 results[-1]["prompt_trace"] = True
             if args.long_prefill:
                 results[-1]["prompt_body_seconds"] = loader.head_start - start
+                results[-1]["prompt_swap_bytes"] = [swap_before, prompt_swap_bytes()]
             if ram:
                 results[-1]["prefill_ram"] = ram_traffic(initial, ready)
                 results[-1]["decode_ram"] = ram_traffic(ready, ram.counters())
