@@ -954,3 +954,34 @@ all 4.771 copy-only seconds at fixed compute and idle time would only
 yield 1.25×. Further gains require reducing exposed compute or idle
 intervals. The 79,854 leading GEMMs and 66,502 NVFP4 expansions still
 accounted for 7.201 and 3.300 cumulative seconds respectively.
+
+### Expert upload exposure by layer
+
+At 6a846d8 the analyzer intersects the union of H2D uploads with
+the kernel union on either GPU inside each synchronous expert callback.
+A copy is exposed here whenever neither GPU runs a kernel. This is
+an upper bound on the removable interval because CPU work may overlap.
+Count portable pinned transfers reported as kind 10 from host source 1
+as H2D. Filter by the six possible weight and scale copy sizes.
+A threshold alone had included 169,869,312 bytes of first-request
+router loads (48 × 384 × 4,608 × 2). For device rows require exact
+reconciliation with the per-request expert counters.
+
+Repeat `tools/analyze_small_campaign.py` on `dns/ns/long21800.sqlite`
+against `dlong/drows1/long21800` and `pinmxns/ns/long21800.sqlite`
+against `pinmx/mx/long21800` under the raw root. See `pinmxns/base.json`
+and `pinmxns/ns.json`. In the last prompt, sum `expert_uploads` over
+the first 120 callbacks (40 layers × three windows) and the last 24.
+
+| Warm prompt | Layers | Pageable GiB | Pinned GiB | Exposed seconds | Overlap seconds |
+|---|---|---:|---:|---:|---:|
+| Delayed | 0–39 | 29.97 | 53.11 | 0.930 | 0.816 |
+| Delayed | 40–47 | 59.01 | 6.79 | 1.992 | 0.337 |
+| MX pins | 0–39 | 82.89 | 0 | 2.059 | 0.887 |
+| MX pins | 40–47 | 7.19 | 58.76 | 0.692 | 0.341 |
+
+Moving the pins saved 1.300 s in the last eight layers but added
+1.129 s in the first forty. Almost all exposed upload time occurred
+in the first window of each layer (2.897 of 2.922 s for delayed,
+2.745 of 2.751 s for MX). The warm expert callbacks took 14.998
+and 14.932 s. See the [timing reversal](inkling2-small-streaming.md#reassigning-the-pinned-budget-to-mxfp8-layers).

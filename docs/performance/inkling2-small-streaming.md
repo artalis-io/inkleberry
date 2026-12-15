@@ -804,3 +804,43 @@ done
 python3 -B tools/benchmark_small_campaign.py compare-prefill --pin-after-mib 157696 \
     {before,trial,after}/long8192/generation.json
 ```
+
+## Reassigning the pinned budget to MXFP8 layers
+
+In the [device row capture](inkling2-small-profiling.md#measured-effect-of-device-rows),
+1.992 of the 2.922 seconds of expert uploads without concurrent kernels
+were in layers 40–47. Hiding every such MXFP8 interval at constant
+kernel and idle time would yield at most 1.091× for that 23.831 s run.
+We tested a narrower hypothesis. The same 61,432 MiB pin budget might
+hide more transfer latency if reserved for those eight layers.
+
+At 6a846d8, run the 21,800-token device-row configuration with
+`PROMPT_PIN_MX=1` for the trial only. This supplies `--pin-layers 40
+41 42 43 44 45 46 47` to the existing loader. Keep
+`PROMPT_PIN_AFTER_MIB=157696` in all arms. The input, dense and
+expert arithmetic, cache budgets and CUDA libraries stay fixed.
+
+| Arm | First tok/s | Six warm tok/s in order | Median tok/s | Peak GPU MiB |
+|---|---:|---|---:|---|
+| Delayed, preceding | 368.71 | 762.38, 939.06, 946.20, 947.23, 950.41, 953.32 | 946.71 | 90872 / 89296 |
+| Delayed, MX only | 363.39 | 951.66, 966.20, 956.85, 947.91, 940.01, 931.59 | 949.78 | 90850 / 89298 |
+| Delayed, return | 336.64 | 903.04, 968.01, 968.85, 973.05, 974.69, 977.16 | 970.95 | 90872 / 89286 |
+
+**Reject the placement change.** The warm ratios are 1.003
+[0.983, 1.119] and 0.978 [0.959, 1.017] with descriptive paired
+bootstrap intervals. No tail latency claim. Predictions, full logit
+hashes and per-GPU projection counts agreed across all 21 runs.
+
+The trial stopped at an additional byte-for-byte transfer equality
+check. We ran the return control separately. Per-request aggregate
+uploads differed by up to 0.020 GiB on roughly 149 GiB. GPU 0 peak
+expert residency was 67.813 vs 67.715 GiB. Free-space decisions in
+the cache can change residency under fixed caps. This was not a
+fixed-transfer replay. The return control reproduced the original
+upload counts. Raw files are in `$RAW/pinmx/{mx,control}`, with
+scripts `run.sh` and `return.sh`. Compare timings with
+
+```bash
+python3 -B tools/benchmark_small_campaign.py compare-prefill --pin-mx \
+    "$RAW"/{dlong/drows1,pinmx/mx,pinmx/control}/long21800/generation.json
+```
