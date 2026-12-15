@@ -107,16 +107,66 @@ def projections(rows, n):
                                for k in picks})
 
 
-def tc_projections(rows, n, width=8192):
+def kernel_partition(interval, kernels, copies):
+    """Partition wall ns by simultaneous kernel types, with and without DMA."""
+    start, end = interval
+    events = []
+
+    def add(a, b, key):
+        if not start <= a <= b <= end:
+            raise ValueError("Invalid timeline interval")
+        if a < b:
+            events.extend(((a, 1, key), (b, -1, key)))
+
+    for a, b, gpu, label in kernels:
+        if gpu not in (0, 1):
+            raise ValueError("Unexpected device")
+        add(a, b, (gpu, label))
+    for a, b in copies:
+        add(a, b, (-1, ""))
+    if start >= end or not events:
+        raise ValueError("Empty timeline")
+
+    # Preserve both device identities. Same-device concurrent kernels
+    # occupy a single interval, even when two streams run the same op.
+    active = Counter()
+    cells = Counter()
+    previous = start
+    events.append((end, 0, (-1, "")))
+    events.sort()
+    for time, delta, key in events:
+        if time > previous:
+            names = [set(), set()]
+            for gpu, label in active:
+                if gpu >= 0:
+                    names[gpu].add(label)
+            labels = tuple("+".join(sorted(group)) for group in names)
+            cells[(*labels, (-1, "") in active)] += time - previous
+        active[key] += delta
+        if not active[key]:
+            del active[key]
+        previous = time
+    return [dict(gpu0=g0, gpu1=g1, copy=copy, ns=ns)
+            for (g0, g1, copy), ns in sorted(cells.items())]
+
+
+def tc_projections(rows, n, width=8192, *, timeline=None):
     """Match complete single-component gather-to-scatter groups in stream order."""
     rows = iter(rows)
     groups = {}
     picks = Counter()
     nv_grid = None
-    for name, gpu, stream, count, y, gather in rows:
+
+    def record(row, label):
+        if timeline is not None:
+            timeline.append((row[6], row[6] + row[5], row[1], label))
+
+    for first in rows:
+        name, gpu, stream, count, y, gather = first[:6]
         if name != "ifn_tc_gather":
             if name.startswith("ifn_tc_") or name == "ifn_mx_expand":
                 raise ValueError("Orphaned expert launch")
+            record(first, name)
             continue
         if not 1 <= count <= min(n, width, 16384) or y != 1 or gpu not in (0, 1):
             raise ValueError("Invalid expert gather")
@@ -139,12 +189,16 @@ def tc_projections(rows, n, width=8192):
             if nv_grid is not None and nv_grid != expand[3]:
                 raise ValueError("Mixed NVFP4 unpack profiles")
             nv_grid = expand[3]
+        for op, row in (("gather", first), ("unpack", expand), ("up", up),
+                        ("activation", activation), ("unpack", contract),
+                        ("down", down), ("scatter", scatter)):
+            record(row, fmt + "_" + op)
         picks[fmt] += count
         bucket = next(limit for limit in (16, 32, 64, 128, 256, 512, 8192, 16384) if count <= limit)
         stat = groups.setdefault((fmt, bucket), Counter())
-        stat.update(groups=1, picks=count, gather_ns=gather, up_unpack_ns=expand[-1],
-                    up_ns=up[-1], activation_ns=activation[-1], down_unpack_ns=contract[-1],
-                    down_ns=down[-1], scatter_ns=scatter[-1])
+        stat.update(groups=1, picks=count, gather_ns=gather, up_unpack_ns=expand[5],
+                    up_ns=up[5], activation_ns=activation[5], down_unpack_ns=contract[5],
+                    down_ns=down[5], scatter_ns=scatter[5])
     if picks != {"nvfp4": n * 40 * 8, "mxfp8": n * 8 * 8}:
         raise ValueError("Incomplete striped expert selections")
     return [dict(format=fmt, max_rows=limit, unpack_up_grid=nv_grid if fmt == "nvfp4" else 10368, **stats) for (fmt, limit), stats in sorted(groups.items())]
@@ -180,10 +234,24 @@ def breakdown(path, reference, tc=False):
         for arm, interval in zip((s for s in summary if s["phase"] == "ifn_prompt"), ranges, strict=True):
             if tc:
                 label_uploads(arm["expert_uploads"], n, data["expert_window_rows"])
+                timeline = []
                 arm["tc_groups"] = tc_projections(db.execute("""
-                    SELECT s.value,deviceId,streamId,gridX,gridY,end-start
+                    SELECT s.value,deviceId,streamId,gridX,gridY,end-start,start
                     FROM CUPTI_ACTIVITY_KIND_KERNEL k JOIN StringIds s ON s.id=k.shortName
-                    WHERE start>=? AND end<=? ORDER BY deviceId,streamId,start""", interval), n, data["expert_window_rows"])
+                    WHERE start>=? AND end<=? ORDER BY deviceId,streamId,start""", interval), n, data["expert_window_rows"], timeline=timeline)
+                cells = kernel_partition(interval, timeline, db.execute("""
+                    SELECT start,end FROM CUPTI_ACTIVITY_KIND_MEMCPY
+                    WHERE start>=? AND end<=?""", interval))
+                totals = Counter()
+                for cell in cells:
+                    if cell["gpu0"] or cell["gpu1"]:
+                        key = "overlap" if cell["copy"] else "kernel_only"
+                    else:
+                        key = "copy_only" if cell["copy"] else "neither"
+                    totals[key] += cell["ns"]
+                if any(abs(totals[k] / 1e9 - v) > 1e-8 for k, v in arm["activity_s"].items()):
+                    raise ValueError("Kernel partition disagrees with device union")
+                arm["kernel_partition"] = cells
                 continue
             arm["attention_s"] = attention(db.execute("""
                 SELECT s.value,deviceId,gridX,gridY,gridZ,end-start

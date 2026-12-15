@@ -1543,3 +1543,46 @@ and B = 4,608 × 6,912 × 33/32 for MXFP8. Validate that
 (T − N × A) / (B − A) is integral and in [0, N]. This gives the
 MXFP8 upload count. N minus both devices' reused slots gives fresh
 expert allocations. These metrics cover the expert path only.
+
+### Which kernels run without overlap?
+
+For the experimental one-component profile, use the two existing
+Nsight exports. This analysis requires no GPU reservation. Write the
+new summaries outside the checkout and preserve the original captures.
+
+```bash
+python3 -B tools/analyze_small_long.py --tc \
+  "$RAW/ranknsctl1/ns1/long21800.sqlite" "$RAW/ranklongreturn1/trial/long21800" >control.json
+python3 -B tools/analyze_small_long.py --tc \
+  "$RAW/rankns1/ns1/long21800.sqlite" "$RAW/ranklong1/trial/long21800" >candidate.json
+python3 - control.json candidate.json <<'PY'
+import json, sys
+from collections import Counter
+for path in sys.argv[1:]:
+    with open(path) as f:
+        cold, warm = [r for r in json.load(f) if r["phase"] == "ifn_prompt"]
+    for phase, run in (("first", cold), ("repeat", warm)):
+        seconds = Counter()
+        for row in run["kernel_partition"]:
+            names = {row["gpu0"], row["gpu1"]} - {""}
+            if names and not row["copy"]:
+                key = next(iter(names)) if len(names) == 1 else "mixed"
+                seconds[key] += row["ns"] / 1e9
+        print(path, phase, seconds.most_common(12))
+PY
+```
+
+Each `kernel_partition` cell reports elapsed nanoseconds once across
+both devices. An empty device label means no kernel ran there.
+The copy flag covers recorded memcpy on either card. The seven
+launches in each validated expert group identify the projection
+direction even when cuBLAS uses the same symbol for both products.
+Unrelated kernels keep their short names. Simultaneous distinct
+operations on one card have a joined label. Summing by kernel
+alone would count concurrent launches more than once.
+
+The example ranks intervals with no concurrent copy. If the same
+operator runs on both GPUs, its time appears once. Distinct operations
+on opposite cards are grouped under `mixed`. These intervals describe
+the observed schedule. A kernel change can also move later work or
+expose a waiting transfer, so verify any speedup with untraced runs.

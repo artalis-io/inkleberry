@@ -9,7 +9,7 @@ from unittest.mock import Mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import corpus_inputs, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
-from analyze_small_long import attention, label_uploads, projections, tc_projections
+from analyze_small_long import attention, kernel_partition, label_uploads, projections, tc_projections
 from analyze_small_campaign import direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
@@ -156,6 +156,17 @@ class Occupancy(unittest.TestCase):
 
 
 class LongTrace(unittest.TestCase):
+    def test_partition_counts_simultaneous_work_once(self):
+        rows = [(2, 8, 0, "up"), (3, 5, 0, "up"), (5, 10, 1, "down"), (6, 8, 0, "scatter")]
+        cells = kernel_partition((0, 12), rows, [(1, 6), (4, 7)])
+        self.assertEqual({(c["gpu0"], c["gpu1"], c["copy"]): c["ns"] for c in cells}, {
+            ("", "", False): 3, ("", "", True): 1, ("up", "", True): 3,
+            ("up", "down", True): 1, ("scatter+up", "down", True): 1,
+            ("scatter+up", "down", False): 1, ("", "down", False): 2})
+        for bad in ([(0, 5, 2, "up")], [(2, 13, 0, "up")], [(4, 3, 0, "up")], []):
+            with self.assertRaises(ValueError):
+                kernel_partition((0, 12), bad, [])
+
     def test_tc_groups_validate_stream_shape_and_coverage(self):
         def group(device, name, grid, count=65):
             def row(kernel, x, y=1):
@@ -166,7 +177,14 @@ class LongTrace(unittest.TestCase):
 
         for grid in (5184, 10368):
             rows = group(0, "ifn_tc_unpack", grid) * 320 + group(1, "ifn_mx_expand", 10368) * 64
-            mx, nv = tc_projections(rows, 65)
+            timeline = []
+            timed = [(*row, i * 120) for i, row in enumerate(rows)]
+            groups = tc_projections(timed, 65, timeline=timeline)
+            self.assertEqual(groups, tc_projections(rows, 65))
+            self.assertEqual(len(timeline), len(rows))
+            self.assertEqual(timeline[2], (240, 340, 0, "nvfp4_up"))
+            self.assertEqual(timeline[-2][-1], "mxfp8_down")
+            mx, nv = groups
             self.assertEqual((nv["groups"], nv["max_rows"], mx["picks"]), (320, 128, 64 * 65))
             with self.assertRaises(ValueError):
                 tc_projections(rows[:-7], 65)
