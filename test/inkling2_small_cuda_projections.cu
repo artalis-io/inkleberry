@@ -5,6 +5,12 @@
 #include "inkling2_small_cuda_post.cuh"
 #include "kernels_common.cuh"
 
+#ifdef IFN_SMALL_MAYA_SHADOW
+#include <cublas_v2.h>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#endif
 #include <cmath>
 #include <initializer_list>
 #include <new>
@@ -881,7 +887,7 @@ cudaError_t ifn_small_prompt_range(ifn_small_cuda_work *work, int first, int pic
         const int rows = stop - first;
         if (rows > IFN_SMALL_PROMPT_ROWS || rows % 8 || rows > picks)
             return cudaErrorInvalidValue;
-        IFN_SMALL_CUDA_TRY(ifn_maya_run_expert(work->prompt, table, id, work->prompt->order + first,
+        IFN_SMALL_CUDA_TRY(ifn_maya_run_expert(work, table, id, work->prompt->order + first,
                                               rows, work->stream));
         work->tile_counts[7] += rows / 8;
         picks -= rows;

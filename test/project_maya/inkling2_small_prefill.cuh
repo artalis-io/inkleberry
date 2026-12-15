@@ -94,13 +94,18 @@ __global__ void ifn_maya_swiglu(const float2 *gu, float *h) {
     h[i] = (4.0f * tanhf(g / 4.0f)) * sigmoid * (25.0f * tanhf(u / 25.0f));
 }
 
-static cudaError_t ifn_maya_run_expert(ifn_small_prompt_work *p, const ifn_small_resident_weights *table,
+#ifdef IFN_SMALL_MAYA_SHADOW
+#include "inkling2_small_shadow.cuh"
+#endif
+
+static cudaError_t ifn_maya_run_expert(ifn_small_cuda_work *work, const ifn_small_resident_weights *table,
                                        int id, const int *order, int rows, cudaStream_t stream) {
     constexpr int C = ifn_small_width, F = ifn_small_intermediate;
     static_assert(C * F % (16 * 256) == 0 && F % 256 == 0);
     const dim3 grid(C / 8, rows / 8), block(32, 2);
     // Gather and down output share scratch. The old up/activation arrays
     // are free between projections of distinct experts on this stream.
+    auto *p = work->prompt;
     auto *x = p->maya_rows;
     auto *w = p->maya_weights;
     ifn_maya_gather<<<rows, 256, 0, stream>>>(p->input, order, x);
@@ -110,6 +115,9 @@ static cudaError_t ifn_maya_run_expert(ifn_small_prompt_work *p, const ifn_small
     ifn_maya_exact_mm<C><<<grid, block, 0, stream>>>(
         reinterpret_cast<float2 *>(w), reinterpret_cast<float2 *>(x), p->up);
     IFN_SMALL_CUDA_TRY(cudaGetLastError());
+#ifdef IFN_SMALL_MAYA_SHADOW
+    IFN_SMALL_CUDA_TRY(ifn_maya_shadow<C>(w, x, p->up, work->pending_layer, id, rows, stream));
+#endif
     ifn_maya_swiglu<<<rows * F / 256, 256, 0, stream>>>(reinterpret_cast<float2 *>(p->up), p->activation);
     IFN_SMALL_CUDA_TRY(cudaGetLastError());
     ifn_maya_unpack<<<C * F / (16 * 256), 256, 0, stream>>>(table, id, true, w);
@@ -117,6 +125,9 @@ static cudaError_t ifn_maya_run_expert(ifn_small_prompt_work *p, const ifn_small
     ifn_maya_exact_mm<F><<<grid, block, 0, stream>>>(
         reinterpret_cast<float2 *>(w), reinterpret_cast<float2 *>(p->activation), x);
     IFN_SMALL_CUDA_TRY(cudaGetLastError());
+#ifdef IFN_SMALL_MAYA_SHADOW
+    IFN_SMALL_CUDA_TRY(ifn_maya_shadow<F>(w, p->activation, x, work->pending_layer, id, rows, stream));
+#endif
     ifn_maya_scatter<<<rows, 256, 0, stream>>>(x, order, p->output);
     return cudaGetLastError();
 }

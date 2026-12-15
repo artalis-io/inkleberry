@@ -617,3 +617,100 @@ projection calls fell from 3.217 to 0.188 s while staging rose from
 execution. Keep both switches experimental. The large window in
 isolation regressed and six repeats cannot establish p99. This measures
 one prompt through its first token only. No sustained decode claim.
+
+## Project Maya expert scheduling and CUDA port
+
+Ported the [per-expert prefill loop](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/src/ik2/ik2_main.cu#L3021-L3033)
+and adapted its gather, unpack, activation and scatter kernels under the
+[upstream MIT terms](../../test/project_maya/LICENSE). See
+[the standalone Small fixture](../../test/project_maya/inkling2_small_prefill.cuh).
+Source revision `58ad9406b09306780e809c23f8ec70463f398b73`.
+No Qwen4, third-party quantization tables or engine runtime included.
+
+The hypothesis was that routing enough rows to one expert makes
+expanding a matrix once cheaper than decoding its weights in every
+four-row tile. The host groups picks by expert and releases work in
+batches of 24 refills, as in Maya's `Work::kMissBatch`. The current
+cache publishes completed transfers synchronously. Maya's separate
+event-driven copy ring and next-layer prediction remain outside this
+experiment. Both controls use identical refill scheduling.
+
+NVFP4 groups of 32 or more dispatch whole octets to a contiguous matrix
+product. Short remainders and MXFP8 retain the previous path. Each
+expert gets at most one row per input token. The gather buffer doubles
+as down output and the original projection scratch is reused. Extra
+scratch is 81 MiB for one expanded matrix and 36 MiB for 2,048 input
+rows per GPU. Outputs scatter to original pick slots before reduction.
+The split safetensors scales, interleaved gate/up, FP32 inputs, FP32
+weights after expansion and warp sum order differ from Maya's GGUF
+and FP16 execution. This does not reproduce Maya's published profile.
+
+### 8K full-model reversal
+
+Revision `0179227` with the campaign environment. Raw scripts
+`maya1/{host,build,control,run,compare,check}.sh`, per-arm
+`long8192/generation.json`, `gpu.csv` and `comparison.json` on core-1.
+Host compiler flags from `layerhost.sh` with `IFN_SMALL_MACRO_PROMPT`
+instead of `IFN_SMALL_WIDE_PROMPT`. Use the CUDA flags from
+`expertch/nv.lib.sh` plus `-DIFN_SMALL_MACRO_PROMPT -DIFN_SMALL_PROMPT_WAVES=24`
+on both arms and `-DIFN_SMALL_MAYA_ROWS=32` on the trial only.
+
+```bash
+export HOST=$PWD/layerhost.so
+for run in before trial after; do
+    export CUDA=$PWD/control.so
+    if [[ $run == trial ]]; then export CUDA=$PWD/nv.so; fi
+    LENGTH=8192 REPEAT=7 OUT=$PWD/$run bash tools/benchmark_small_campaign.sh extended
+done
+python3 -B tools/benchmark_small_campaign.py compare-prefill {before,trial,after}/long8192/generation.json
+```
+
+| Arm | First tok/s | Warm tok/s median [range] through first prediction | Warm TTFT s | Peak MiB 0 / 1 |
+|---|---:|---:|---:|---:|
+| Scheduling control | 117.50 | 170.63 [166.98, 170.78] | 48.010 | 89408 / 89292 |
+| Port | 116.64 | 175.46 [175.38, 175.60] | 46.688 | 89526 / 89298 |
+| Scheduling control | 114.02 | 170.56 [170.30, 171.09] | 48.031 | 89408 / 89228 |
+
+All 21 full logit digests matched `long1`
+(`15a74e626cb64f3253e28d25976cd6d2674decdd6971e13073837c5298ef9a31`).
+Warm speed ratios were 1.0283 and 1.0288, paired bootstrap 95%
+intervals [1.0274, 1.0411] and [1.0271, 1.0306]. No clear cold win.
+Median expert uploads remained 266.62 GiB and misses 14,015.
+This saves 1.32–1.34 s on the tested input. Keep the port opt-in.
+The 500 tok/s target would require 16.38 s. Doubling throughput by
+perfectly splitting all remaining work would still fall short.
+No claim for additional workloads, p99 latency or decode speed.
+
+The route fixture on the trial passed with `--overlap --reuse 4 --rows 1023`
+on both layer formats. Earlier `wave1/check.sh` ran four scheduling
+variants at 128 rows and Compute Sanitizer memcheck on the waves
+variant with zero errors. Controls use the same test and precision.
+
+### Numerical decision for review
+
+In `maya2/run.sh` the same trial also defines
+`-DIFN_SMALL_MAYA_SHADOW` and links `-lcublas`. Run with
+`LENGTH=2048 REPEAT=3`. The [diagnostic](../../test/project_maya/inkling2_small_shadow.cuh)
+mirrors [Maya's gemm16 orientation](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/src/ik2/ik2_main.cu#L548-L562)
+with identical expanded weights and inputs, all operands FP32,
+`CUBLAS_COMPUTE_32F_PEDANTIC`. Only the exact path feeds the next
+operation. Synchronizations and diagnostic reads invalidate throughput
+comparisons. All three original logit digests matched.
+
+`maya2/shadow.csv` contains the first eligible group in each of 40
+NVFP4 layers for each projection. Columns are marker, layer, expert,
+input width, group rows, values, bit differences, maximum absolute
+difference and relative L2 distance from the reference.
+
+| Projection | Different FP32 values / total | Max absolute | Worst group relative L2 |
+|---|---:|---:|---:|
+| Gate/up | 22,680,585 / 24,588,288 | 5.24521e-6 | 6.18473e-7 |
+| Down | 22,458,705 / 24,588,288 | 3.45707e-6 | 5.08962e-7 |
+
+The first sample (layer 0, expert 1, 96 rows) already differs in
+404,129 of 442,368 gate/up elements, max absolute 5.96046e-7.
+These differences establish an arithmetic change before any FP16
+conversion. They do not measure free-running model quality or imply
+that either implementation is more accurate. Keep this path
+diagnostic-only. A production change would need review of the
+reduction contract and independent router, state and logit checks.
