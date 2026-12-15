@@ -25,7 +25,7 @@ def load(directory, reference):
     return lanes
 
 
-def phase(caches, owners, steps, width, prompt):
+def phase(caches, owners, steps, width, prompt, *, on_layer=None):
     """Serve width rows together per layer. Count all picks for popularity."""
     counters = Counter()
     histogram = Counter()
@@ -34,6 +34,8 @@ def phase(caches, owners, steps, width, prompt):
             raise ValueError("Invalid group width")
         for start in range(0, len(lanes), width):
             for layer, groups in enumerate(zip(*lanes[start:start+width], strict=True)):
+                if on_layer is not None:
+                    on_layer()
                 picks = [e for group in groups for e in group]
                 use = Counter(picks)
                 histogram.update(use.values())

@@ -20,7 +20,8 @@ POLICIES = ("lru", "prompt", "frequency", "mru", "reset", "age")
 class Slots:
     """One GPU's device-payload budget. No allocator or PCIe timing assumptions."""
 
-    def __init__(self, budget, policy):
+    def __init__(self, budget, policy, *, on_upload=None):
+        self.on_upload = on_upload
         if budget <= 0 or policy not in POLICIES:
             raise ValueError("Invalid cache configuration")
         self.policy = policy
@@ -61,6 +62,8 @@ class Slots:
                 self.order[key] = size
                 self.used += size
                 moved += size
+                if self.on_upload is not None:
+                    self.on_upload(key, prompt)
             if self.score:
                 self.score.touch(key, self.order, prompt)
         if any(k not in self.order for k in held):

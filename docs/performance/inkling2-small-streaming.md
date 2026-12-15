@@ -518,3 +518,160 @@ cache entries before adding submission threads to the runtime. An
 integrated trial must account for placement changes, metadata,
 miss handling, and contention with concurrent requests. These
 sweep times cannot establish whole-model TTFT or decode throughput.
+
+## How much B=4 upload traffic can fixed pins cover?
+
+The [turnover capture](inkling2-small-batching.md#joint-execution-on-fresh-histories)
+contains 28 independent prompts with 128 greedy outputs each. Replay
+the first four to populate both device caches and train one static
+set of host sources. Score the next six cohorts without changing
+that trained set. There are 6 × 4 × 127 = 3,048 post-first tokens.
+Both widths serve four histories. Width one advances one lane per
+call and width four groups all four within each layer. These are
+offline traffic calculations. No model timing comes from the replay.
+
+Reproduce under the campaign root on core-1 with the tools in this
+checkout. The `pinbound2/manifest` receipt pins the analysis sources
+and the earlier traffic file. Output SHA-256 was
+`cb4885d33747c3c52a738acc9bc64a21834c7a5382d5c49a96830d2ec812e8f6`.
+
+```bash
+python3 -B tools/bound_small_pinning.py "$RAW/turncap1/result/reference" \
+    "$RAW/turn1/result/reference" "$RAW/turnreplay1/traffic.jsonl" >pins.jsonl
+```
+
+All eight geometries reproduced the prior seven-cohort traffic
+records exactly. The replay checks every recorded device miss against
+phase totals and checks the all-pinned times against the sum of
+per-layer maximum link bytes. GPU expert payload budgets are 74 and
+80 GiB. Keep host pinning within 61,432 MiB in each feasible model.
+
+* **First fit** assigns half the budget to each original 24-layer
+  host bank. Pin whole payloads in first-upload order. Keep the
+  chosen sources across cohorts. Read-ahead, host eviction and
+  allocation timing can change the live order.
+* **Trained** pools both host budgets. Rank experts by the number
+  of uploads during both phases of cohort zero, breaking ties by
+  layer and expert ID. Admit whole payloads that fit. Assume free
+  placement and retention. This also relaxes the bank split.
+* **Upper bound** allows an oracle to choose a different fixed set
+  per phase with knowledge of all six scored cohorts. Each byte of
+  a source saves one pageable byte per miss. Sort by miss count and
+  allow the last payload to be fractional. The bound applies to
+  bytes served from a static set. Dynamic staging can exceed it.
+
+| GPU cache / ownership | Width | Prefill coverage %, first / trained / upper | Decode coverage %, first / trained / upper |
+|---|---:|---:|---:|
+| LRU / layer | 1 | 22.6 / 25.6 / 31.8 | 22.9 / 24.8 / 32.1 |
+| LRU / layer | 4 | 11.9 / 17.0 / 27.4 | 23.8 / 25.3 / 32.2 |
+| LRU / stripe | 1 | 23.5 / 24.9 / 32.7 | 22.3 / 25.9 / 32.9 |
+| LRU / stripe | 4 | 16.5 / 16.6 / 27.4 | 22.9 / 26.2 / 32.8 |
+| Reset / layer | 1 | 14.6 / 21.4 / 33.0 | 15.8 / 26.2 / 38.1 |
+| Reset / layer | 4 | 10.1 / 19.0 / 28.9 | 17.7 / 25.8 / 38.1 |
+| Reset / stripe | 1 | 16.6 / 20.7 / 33.1 | 15.9 / 26.4 / 38.6 |
+| Reset / stripe | 4 | 15.9 / 19.0 / 28.7 | 18.0 / 26.0 / 38.5 |
+
+Reset clears frequency scores between cohorts while preserving
+device payloads. Its first-fit layer/width-one estimate of 15.8%
+is close to the observed 417 / 2,607 GiB (16.0%). This agreement
+does not validate the proposed striped schedule or its timings.
+
+### Decode sensitivity to source bandwidth
+
+For each GPU within one layer, add pageable GiB / 27.54 and pinned
+GiB / 53.55. Sum the larger of the two device times at every layer
+and divide 3,048 by the sum. The pageable rate comes from the single
+submitter's active copy intervals above. The pinned rate assumes
+half the measured simultaneous 107.1 GiB/s. Both links may work
+concurrently here. This is optimistic given the observed 26.84 GiB/s
+aggregate pageable rate under concurrent submission. Decode copies
+can also differ from prefill copies. The model omits compute, host
+staging, peer exchange, synchronization overhead and SSD reads.
+
+| GPU cache / ownership | Width | H2D GiB | Transfer-only aggregate tok/s, pageable / first / trained / all pinned |
+|---|---:|---:|---:|
+| LRU / layer | 1 | 3,115 | 26.94 / 30.32 / 30.63 / 52.39 |
+| LRU / layer | 4 | 3,219 | 26.08 / 29.49 / 29.73 / 50.71 |
+| LRU / stripe | 1 | 3,125 | 33.15 / 36.93 / 37.48 / 64.46 |
+| LRU / stripe | 4 | 3,240 | 38.14 / 42.77 / 43.34 / 74.17 |
+| Reset / layer | 1 | 2,466 | 34.04 / 36.87 / 39.01 / 66.19 |
+| Reset / layer | 4 | 2,462 | 34.09 / 37.29 / 38.98 / 66.29 |
+| Reset / stripe | 1 | 2,475 | 40.75 / 43.98 / 46.19 / 79.24 |
+| Reset / stripe | 4 | 2,468 | 48.20 / 52.75 / 54.65 / 93.73 |
+
+**Decision.** Keep LRU as the default. Under scored striped B=4,
+even the static oracle leaves 1,517 GiB pageable. Reaching 90 tok/s
+allows 33.87 seconds, requiring 44.8 GiB/s of pageable traffic alone
+even if all pinned traffic is free. The earlier all-pinned case is a
+sensitivity test outside the static budget. Measure actual mixed-source
+copies on the decode miss sequence before committing to an ownership
+change. The trained set only saves 2.00 modeled seconds over first
+fit in 57.78 seconds. Reducing total miss bytes or overlapping bounded
+staging with useful work offers more opportunity.
+
+## Checking the model against the actual B=4 transfer schedule
+
+The mixed-source assumption above was too optimistic on core-1.
+On the sampled steps, trained pinning needed **5.476 s** to service
+the transfers alone, versus **3.740 s** from the independent-link
+model. The all-pinned control came within 1.3% of its estimate.
+
+The CUDA fixture uses the reset/stripe/width-four misses above.
+Generate masks over all 36,576 scored layer groups and check both
+pin selections and total bytes against the complete replay. Time
+steps 0, 16, …, 112 of each 127-step cohort, retaining all layers.
+Each sweep moves 178,555,871,232 bytes for 48 steps of four lanes.
+It covers 192 positions and averages 0.866 GiB per position versus
+0.810 on the full schedule. Apply the same model to the identical
+sample to avoid attributing sampling differences to copy overhead.
+
+One persistent OpenMP thread per GPU issues four CUDA copies per
+miss in checkpoint tensor sizes. Wait for active streams and join
+at each nonempty layer. Synthetic sources rotate across 32 slots
+per device with 1 GiB each of pinned, pageable and device storage
+per GPU. The all-pinned control reuses this bounded allocation
+and assumes data is available there for free. No expert load,
+CPU staging copy, model execution or generated tokens. Peak RSS
+was 4.35 GiB. Arm order rotates within each step. Exclude one
+warmup sweep. Report six sweep sums and the nearest-rank
+percentiles of 288 step observations per arm.
+
+| Source | Pinned % | Predicted s | Measured median s [min, max] | Effective GiB/s | Copy-only positions/s | Step p50 / p95 / p99 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| Pageable | 0 | 4.222 | 6.724 [6.722, 6.727] | 24.73 | 28.56 | 123 / 299 / 333 |
+| First fit | 17.35 | 3.870 | 5.912 [5.910, 5.914] | 28.13 | 32.48 | 108 / 267 / 301 |
+| Trained | 25.24 | 3.740 | 5.476 [5.473, 5.480] | 30.37 | 35.06 | 101 / 260 / 283 |
+| Fully pinned | 100 | 2.171 | 2.199 [2.198, 2.200] | 75.63 | 87.32 | 40 / 92 / 103 |
+
+The trained arm improved transfer throughput by 1.0797× over first
+fit [1.0791, 1.0801], paired percentile bootstrap over sweep indices,
+10,000 resamples with seed 127. This quantifies repeatability on one
+fixed sample. The pageable result includes host and synchronization
+time. These measurements do not identify a particular driver lock.
+
+**Decision for review.** Under the current layer barrier, even the
+free all-pinned control exceeds the 2.133 s available for 192 positions
+at 90 tok/s. Striped dispatch plus static pinning alone is unlikely
+to achieve the B=4 target. Prioritize reducing misses and overlapping
+work across requests before adopting a new runtime ownership model.
+Retain existing cache defaults, Mini and the public ABI.
+
+### Reproduce
+
+On core-1 in the campaign environment use the same idle guards and
+reservation. `pintransfer1/run.sh` includes the guards. The manifest
+records the C fixture, Python generators, executable and mask hashes.
+The generated coverage report matched `pinbound2/pins.jsonl` byte for
+byte. The mask SHA-256 was
+`83277d42b11c6de382423ba26797e989ea806f76ecdd1c15e6479a205dd38486`.
+
+```bash
+export OMP_NUM_THREADS=2 OMP_DYNAMIC=FALSE OMP_WAIT_POLICY=ACTIVE
+cc -std=c11 -O3 -Wall -Wextra -Werror -fopenmp -I/usr/local/cuda-13.5/include \
+  test/inkling2_small_upload.c -L/usr/local/cuda-13.5/lib64 -lcudart -o upload
+python3 -B tools/bound_small_pinning.py "$RAW/turncap1/result/reference" \
+  "$RAW/turn1/result/reference" "$RAW/turnreplay1/traffic.jsonl" \
+  --capture-stripe masks.txt >pins.jsonl
+taskset -c 16,18 env OMP_PROC_BIND=TRUE ./upload <masks.txt >timings.csv
+python3 -B tools/summarize_small_upload.py .
+```
