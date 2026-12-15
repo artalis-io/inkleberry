@@ -80,6 +80,11 @@ def compare(reference, candidate, index=0):
     profile = b.pop("prefill_profile", None)
     if dense is not None and (dense != "bf16x3-k32-f32-v1" or profile != "maya-nvfp4-residual-f32-v1"):
         raise ValueError("Unexpected dense profile")
+    mx = b.pop("mx_profile", None)
+    if mx is not None:
+        if (mx != "mxfp8-shift12-residual-f32-v1" or not dense or a.pop("dense_profile", None) != dense
+                or a.get("prefill_profile") != profile or not b.get("expert_window_rows")):
+            raise ValueError("Expected matched residual control for MXFP8 experiment")
     if dense and a.get("prefill_profile") == profile:
         if a.get("expert_window_rows") != b.get("expert_window_rows"):
             raise ValueError("Mismatched dense experiment windows")
@@ -100,6 +105,12 @@ def compare(reference, candidate, index=0):
         raise ValueError("Mismatched or empty capture")
     for i in range(index, len(a["runs"]), len(a["prompts"])):
         left, right = a["runs"][i], b["runs"][i]
+        if mx:
+            for run, layers in ((left, 40), (right, 48)):
+                counts = run.get("tc_picks", [])
+                if (len(counts) != 2 or any(type(c) is not int or c < 0 for c in counts)
+                        or sum(counts) != n * TOP_K * layers):
+                    raise ValueError("Incomplete MXFP8 comparison dispatch")
         if "prefill_expert_tiers" in left or "prefill_expert_tiers" in right:
             counts = [[t["prompt_windows"] for t in run["prefill_expert_tiers"]] for run in (left, right)]
             if counts[0] != counts[1] or not sum(counts[0]):
@@ -119,6 +130,10 @@ def compare(reference, candidate, index=0):
             missing[layer] += len(lost)
             by_position[position // 1024] += len(lost)
     diagnosis = {}
+    if mx and first and first["layer"] <= 40:
+        raise ValueError("Route changed before first MXFP8 expert output")
+    if mx:
+        diagnosis["mx_profile"] = mx
     if first:
         selections = [rows[first["layer"]][first["position"]] for rows in (ref, tc)]
         runs = range(index, len(a["runs"]), len(a["prompts"]))

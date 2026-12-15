@@ -1730,3 +1730,51 @@ throughput improved 3.5% against the historical control, with no
 first-request improvement. No tail latency inference from two repeats.
 Leave the 2K control intact. This experiment rules out repeated unpack
 alone as a sufficient explanation of the gap on this workload.
+
+### MXFP8 final eight layers on tensor cores
+
+The 21.8K trace attributed 14.748 cumulative device seconds to the
+MXFP8 linear kernel. A prior 16-row SIMT tile improved synthetic
+projection times but failed the model screen. In `$RAW/mx2` the
+`mx16.patch` experiment on `9f672a6` passed six byte comparisons
+(15/16/17/23/32/63 rows) and memcheck, then delivered 333.86 and
+341.71 warm tok/s against 342.98 / 342.92 before and 337.90 /
+342.62 after. All final hashes matched. Discarded.
+
+The alternative extends the [Maya per-expert GEMM approach](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1493-L1502)
+to our checkpoint's final eight layers. Enable only in the Small
+qualification fixture with `-DIFN_SMALL_MX_TC` alongside the residual
+profile, `MX_TC=1` in the campaign or `--mx-tc` in the Python driver.
+The CLI requires a matching binary and a striped single prediction.
+Keep the existing two-component FP16 activation encoding and FP32 GEMM
+accumulation. For each matrix validate exponent bytes 111–119 before
+upload. Multiply E4M3 weights by the scale shifted up by 12 bits during
+expansion and undo the shift after the dot product. This makes the
+finite weights exactly representable in FP16. Activation residual
+rounding and reduction order still matter.
+
+Reproduce with `$RAW/mxt1/{operator,build,run}.sh` on core-1. The
+operator fixture passed all 254 finite codes at all nine exponents
+in each bank and all 256 exponent admission decisions. Compute
+Sanitizer memcheck reported zero errors for the operator fixture.
+For the 8K C prompt, same traced extended-mode settings as above,
+compare the three fresh histories from `$RAW/mxt1` with
+
+```sh
+python3 -B tools/compare_small_tc.py ../union8ctrl/capture/long8192 capture/long8192
+```
+
+| 2K window | First tok/s | Warm tok/s | Peak MiB GPU 0 / 1 |
+|---|---:|---|---|
+| Residual control | 124.51 | 348.63, 365.15 | 90,834 / 89,302 |
+| Plus MXFP8 TC | 123.13 | 361.71, 394.53 | 90,834 / 89,296 |
+
+The model executed all 3,145,728 picks on the candidate path.
+Two selections differed from control, one each in layers 45 and 47.
+The first at zero-based position 271 replaced expert 334 with 219.
+Every repeat reproduced its own routes and logits. Both predicted 9.
+Maximum absolute logit difference was 0.00025219, relative L2
+0.000009877, final-token total variation 2.00e-10. This one prediction
+does not qualify generation. The 5.9% warm screen gain has high
+dispersion and no cold benefit. Keep this as a separate experiment,
+outside the exact profile. No change to Mini, decode or serving.

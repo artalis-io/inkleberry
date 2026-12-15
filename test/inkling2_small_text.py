@@ -493,6 +493,10 @@ class DeviceExperts:
                 self.prompt_load_ns += time.perf_counter_ns() - load_start
             addresses = [v for i in range(2) for v in (views[i].weights, views[i].scales)]
             sizes = [v for i in range(2) for v in (views[i].weight_bytes, views[i].scale_bytes)]
+            if layer >= 40 and hasattr(self.projections.lib, "ifn_small_cuda_mx_scales"):
+                validate = self.projections.lib.ifn_small_cuda_mx_scales
+                for view in views:
+                    self.projections.check(validate(view.scales, view.scale_bytes))
             size = sum(sizes)
             info = C.c_size_t()
             self.projections.check(self.projections.lib.ifn_small_cuda_cache_info(
@@ -1723,7 +1727,7 @@ def generate(args, library, loader, profile, caches):
             if args.maya_tc:
                 counts = [end["prompt_tiles"]["tc_picks"] - start_report["prompt_tiles"]["tc_picks"]
                           for start_report, end in zip(before, boundary, strict=True)]
-                if sum(counts) != 40 * len(prompt) * TOP_K:
+                if sum(counts) != (48 if args.mx_tc else 40) * len(prompt) * TOP_K:
                     raise RuntimeError("Incomplete Maya TC prefill dispatch")
                 results[-1]["tc_picks"] = counts
             if decode_capture:
@@ -1753,6 +1757,8 @@ def generate(args, library, loader, profile, caches):
         numerical["expert_placement"] = "prompt-even-odd-" + args.prompt_ep
     if args.maya_tc:
         numerical["prefill_profile"] = args.maya_tc
+        if args.mx_tc:
+            numerical["mx_profile"] = "mxfp8-shift12-residual-f32-v1"
         numerical["expert_window_rows"] = library.ifn_small_text_prompt_rows()
     (args.output / "generation.json").write_text(json.dumps(
         dict(PROVENANCE, **numerical, profile=args.profile, generate=args.generate, cache=cache_settings(args),
@@ -1832,6 +1838,11 @@ def run(args):
             projections = [CudaProjections(args.cuda_projections, gpu, cleanup) for gpu in gpu_ids
                            if args.cuda_projections]
             for device in projections:
+                validate = getattr(device.lib, "ifn_small_cuda_mx_scales", None)
+                if (validate is not None) != args.mx_tc:
+                    raise ValueError("MXFP8 TC requires matching --mx-tc and CUDA build")
+                if validate is not None:
+                    validate.argtypes = [C.c_void_p, C.c_size_t]
                 if hasattr(device.lib, "ifn_small_cuda_maya_tc_picks") != bool(args.maya_tc):
                     raise ValueError("Maya TC requires matching --maya-tc and CUDA build")
                 if args.maya_tc:
@@ -2087,6 +2098,8 @@ if __name__ == "__main__":
     for name in ("model", "verified", "library", "output"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--trace-cases", type=Path)
+    parser.add_argument("--mx-tc", action="store_true",
+                        help="Experimental residual tensor-core prefill on the final eight MXFP8 layers")
     parser.add_argument("--dense-tc", action="store_true",
                         help="Experimental BF16x3 split-K dense prefill on the residual expert profile")
     parser.add_argument("--maya-tc", choices=("maya-nvfp4-f16-f32-v1", "maya-nvfp4-residual-f32-v1"),
@@ -2267,6 +2280,9 @@ if __name__ == "__main__":
                                and args.prompt_reuse == 4 and args.cuda_gpu == 0 and args.second_gpu == 1
                                and args.layer_cut == 24 and not args.frequency_cache):
         parser.error("--prompt-ep requires long 24/24 overlapped CUDA prefill on GPUs 0/1 with four-row reuse")
+    if args.mx_tc and (args.maya_tc != "maya-nvfp4-residual-f32-v1" or not args.prompt_ep
+                       or args.generate != 1):
+        parser.error("--mx-tc requires striped residual prefill with a single prediction")
     if args.dense_tc and (args.maya_tc != "maya-nvfp4-residual-f32-v1" or not args.long_prefill
                           or args.prefill_width < 16 or not args.cuda_attention):
         parser.error("--dense-tc requires residual CUDA long prefill with at least 16 rows")

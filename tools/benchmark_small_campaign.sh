@@ -49,6 +49,9 @@ if [[ -n ${PROMPT_PIN_AFTER_MIB:-} ]]; then
     [[ ${PROMPT_SCAN:-0} = 1 && $PROMPT_PIN_AFTER_MIB =~ ^[1-9][0-9]*$ ]]
     proof+=(--pin-after-mib "$PROMPT_PIN_AFTER_MIB")
 fi
+if [[ ${MX_TC:-0} = 1 ]]; then
+    proof+=(--mx-tc)
+fi
 if [[ ${DENSE_TC:-0} = 1 ]]; then
     proof+=(--dense-tc)
 fi

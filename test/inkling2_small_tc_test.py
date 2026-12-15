@@ -105,6 +105,28 @@ class Profiles(unittest.TestCase):
             with self.assertRaises(ValueError):
                 tc.compare(*self.paths)
 
+    def test_mx_isolated_profile(self):
+        for i, directory in enumerate(self.paths):
+            path = directory / "generation.json"
+            data = dict(json.loads(path.read_text()), prefill_profile="maya-nvfp4-residual-f32-v1",
+                        expert_window_rows=2048, dense_profile="bf16x3-k32-f32-v1")
+            if i:
+                data["mx_profile"] = "mxfp8-shift12-residual-f32-v1"
+            for run in data["runs"]:
+                run["tc_picks"] = [384 if i else 320] * 2
+            path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "before first MXFP8"):
+            tc.compare(*self.paths)
+        for trace in directory.glob("prompt-*.jsonl"):
+            rows = [json.loads(line) for line in trace.read_text().splitlines()]
+            rows[3][1], rows[41][1] = rows[41][1], rows[3][1]
+            trace.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        self.assertEqual(tc.compare(*self.paths)["first_changed_route"]["layer"], 41)
+        data["runs"][1]["tc_picks"][1] -= 1
+        path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "dispatch"):
+            tc.compare(*self.paths)
+
     def test_equal_winner_different_routes(self):
         result = tc.compare(*self.paths)
         self.assertEqual(result["changed_picks_by_layer"][3], 1)

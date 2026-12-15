@@ -5,7 +5,7 @@
 // ik2_main.cu (gemm16 and run_prefill_moe), ik2_kernels.cu
 // (decode_f16_nvfp4_kernel, swiglu_cap_f32_kernel). See adjacent LICENSE.
 // Adapted to interleaved Small safetensors, separate outer scales and
-// rank-ordered FP32 reduction. Only multi-row NVFP4 prefill enters here.
+// rank-ordered FP32 reduction. Only multi-row prefill enters here.
 
 __global__ void ifn_tc_gather(const float *x, const int *idx, __half2 *y) {
     const int row = blockIdx.x;
@@ -40,6 +40,28 @@ __global__ void ifn_tc_unpack(const ifn_small_resident_weights *table, int id, _
     }
 }
 
+template<bool Down>
+__device__ float ifn_tc_outer(const ifn_small_resident_weights &expert) {
+#ifdef IFN_SMALL_MX_TC
+    if (!expert.nvfp4)
+        return ifn_mx_inverse;
+#endif
+    return Down ? expert.down_outer : expert.up_outer;
+}
+
+template<bool Down>
+static cudaError_t ifn_tc_expand(ifn_small_cuda_work *work, const ifn_small_resident_weights *table,
+                                 int id, __half2 *out) {
+    constexpr int n = ifn_small_width * (Down ? ifn_small_intermediate : ifn_small_width);
+#ifdef IFN_SMALL_MX_TC
+    if (work->pending_layer >= ifn_small_nvfp4_layers)
+        ifn_mx_expand<Down><<<n / (8 * 256), 256, 0, work->stream>>>(table, id, out);
+    else
+#endif
+        ifn_tc_unpack<Down><<<n / (16 * 256), 256, 0, work->stream>>>(table, id, out);
+    return cudaGetLastError();
+}
+
 __global__ void ifn_tc_swiglu(const float2 *gu, __half *h, const ifn_small_resident_weights *table, int id) {
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
     constexpr int F = ifn_small_intermediate;
@@ -49,7 +71,8 @@ __global__ void ifn_tc_swiglu(const float2 *gu, __half *h, const ifn_small_resid
         pair.x += gu[base + F].x;
         pair.y += gu[base + F].y;
     }
-    const float g = pair.x * table[id].up_outer, u = pair.y * table[id].up_outer;
+    const float scale = ifn_tc_outer<false>(table[id]);
+    const float g = pair.x * scale, u = pair.y * scale;
     const float e = expf(-fabsf(g));
     const float sigmoid = g >= 0.0f ? 1.0f / (1.0f + e) : e / (1.0f + e);
     const float value = (4.0f * tanhf(g / 4.0f)) * sigmoid * (25.0f * tanhf(u / 25.0f));
@@ -62,7 +85,7 @@ __global__ void ifn_tc_swiglu(const float2 *gu, __half *h, const ifn_small_resid
 __global__ void ifn_tc_scatter(const float *y, const int *idx, float *out,
                                const ifn_small_resident_weights *table, int id) {
     const int row = blockIdx.x;
-    const float scale = table[id].down_outer;
+    const float scale = ifn_tc_outer<true>(table[id]);
     for (int i = threadIdx.x; i < ifn_small_width; i += blockDim.x) {
         const int base = row * ifn_small_tc_limbs * ifn_small_width + i;
         float value = y[base];
@@ -103,13 +126,11 @@ static cudaError_t ifn_maya_tc_range(ifn_small_cuda_work *work, const ifn_small_
         auto *w = reinterpret_cast<__half2 *>(p->tc_weights);
         ifn_tc_gather<<<n, 256, 0, stream>>>(p->input, idx, reinterpret_cast<__half2 *>(p->tc_rows));
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
-        ifn_tc_unpack<false><<<C * C / (16 * 256), 256, 0, stream>>>(table, id, w);
-        IFN_SMALL_CUDA_TRY(cudaGetLastError());
+        IFN_SMALL_CUDA_TRY(ifn_tc_expand<false>(work, table, id, w));
         IFN_SMALL_CUDA_TRY(ifn_tc_gemm(work, n, C));
         ifn_tc_swiglu<<<n * F / 256, 256, 0, stream>>>(reinterpret_cast<float2 *>(p->up), p->tc_rows, table, id);
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
-        ifn_tc_unpack<true><<<C * F / (16 * 256), 256, 0, stream>>>(table, id, w);
-        IFN_SMALL_CUDA_TRY(cudaGetLastError());
+        IFN_SMALL_CUDA_TRY(ifn_tc_expand<true>(work, table, id, w));
         IFN_SMALL_CUDA_TRY(ifn_tc_gemm(work, n, F));
         ifn_tc_scatter<<<n, 256, 0, stream>>>(p->up, idx, p->output, table, id);
         IFN_SMALL_CUDA_TRY(cudaGetLastError());

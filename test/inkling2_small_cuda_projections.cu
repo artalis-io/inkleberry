@@ -731,7 +731,24 @@ ifn_small_cuda_prompt_routes(ifn_small_cuda_work *work, int layer, const uint8_t
     return status == cudaSuccess ? completion : status;
 }
 
+#ifdef IFN_SMALL_MX_TC
+#if !defined(IFN_SMALL_MAYA_TC) || !defined(IFN_SMALL_MAYA_RESIDUAL)
+#error "MXFP8 TC requires the residual prefill profile"
+#endif
+#include "inkling2_small_mx_tc.cuh"
+#endif
+
 namespace {
+#ifdef IFN_SMALL_MAYA_TC
+bool ifn_small_tc_prompt(const ifn_small_cuda_work *work) {
+#ifdef IFN_SMALL_MX_TC
+    return work->pending_rows > 1;
+#else
+    return work->pending_rows > 1 && work->pending_layer < ifn_small_nvfp4_layers;
+#endif
+}
+#endif
+
 ifn_small_tiles ifn_small_pack_tiles(ifn_small_cuda_work *work, const int *order, int count,
                                      int *packed) {
     // The overlap path packs in place, so gather into bounded host scratch.
@@ -762,7 +779,7 @@ ifn_small_tiles ifn_small_pack_tiles(ifn_small_cuda_work *work, const int *order
 #endif
     // Pack full shared groups before the existing 4/2/1 tail. No eight-row launch.
 #ifdef IFN_SMALL_MAYA_TC
-    if (work->pending_rows > 1 && work->pending_layer < ifn_small_nvfp4_layers) {
+    if (ifn_small_tc_prompt(work)) {
         if (packed != order)
             memcpy(packed, order, count * sizeof(int));
         return tiles;
@@ -915,7 +932,7 @@ cudaError_t ifn_small_project_prompt(ifn_small_prompt_work *p, const ifn_small_r
 cudaError_t ifn_small_prompt_range(ifn_small_cuda_work *work, int first, int picks) {
     const auto *table = work->expert_table + work->pending_layer * ifn_small_router_experts;
 #ifdef IFN_SMALL_MAYA_TC
-    if (work->pending_rows > 1 && work->pending_layer < ifn_small_nvfp4_layers)
+    if (ifn_small_tc_prompt(work))
         return ifn_maya_tc_range(work, table, first, picks);
 #endif
     const auto tiles = work->early && !first ? work->prefix : work->suffix;
