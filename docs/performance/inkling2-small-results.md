@@ -1882,3 +1882,89 @@ for pair in ringctlcap1:ringctl1 ringcap1:ringtim1 ringctlcap1:ringreturn1; do
         "$RAW/${pair%:*}/dma/panel" "$RAW/${pair#*:}/dma/panel"
 done
 ```
+
+### Retaining high-demand pageable experts during scans
+
+At `eddd6e6`, `SCAN_KEEP_ROWS=32` gives lower eviction priority to
+pageable experts selected at least 32 times in their layer's last
+completed window. Cheap pinned sources, unused predictions and
+less popular experts become candidates first. Break ties by most
+recently ranked layer and then increasing expert ID. If this list
+runs out, fall back to the existing scan policy. Never evict from
+an active or protected layer. Decisions use past routing only.
+The hypothesis is that retaining the same costly weights across
+workload changes reduces demand transfers. This does not change
+ordinary LRU, Mini or the numerical profile.
+
+The four 16K inputs from the held suite were used in exploratory
+route replay to choose the threshold. Treat them as development
+evidence for this experiment. Each process runs all four twice.
+The first request starts with empty expert caches. Subsequent
+rates pool positions over wall time through one prediction, with
+no prefix hits. Slowest covers all seven warm requests. Upload
+volumes are per-request warm means across both GPUs, including
+speculation. Prefetched and unused bytes are subsets of total.
+
+| Arm | First tok/s | Next three | Revisits | Warm | Slowest s | Upload / prefetched / unused GiB | GPU peaks MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| ringreturn1 | 575 | 1756 | 1862 | 1815 | 9.98 | 174.11 / 96.38 / 8.59 | 90878 / 89312 |
+| ranktim1 | 571 | 2010 | 1971 | 1988 | 8.46 | 166.13 / 111.66 / 17.88 | 89124 / 89314 |
+| rankreturn1 | 572 | 1755 | 1861 | 1814 | 9.97 | 174.12 / 96.26 / 8.61 | 89124 / 89310 |
+
+The warm gain was 9.5–9.6%. Mean demand uploads fell from about
+77.8 to 54.5 GiB while unused transfers doubled. Mean cumulative
+eviction time across workers rose from 0.60 to 1.05 s. Peak payload
+on GPU 0 increased from 68.59 to 68.94 GiB within the same budget.
+GPU 1 remained at 70.88 GiB.
+
+The 21,800-position C workload crosses a window boundary. The last
+5,416 rows set each layer's priority for its next visit. Medians
+and MAD use six repeats after the initial prediction.
+
+| Arm | First s | Warm tok/s ± MAD | Warm median / worst s | Median upload / prefetch GiB | GPU peaks MiB |
+|---|---:|---:|---:|---:|---:|
+| pinreturn1 | 32.20 | 1898 ± 22 | 11.48 / 11.75 | 151.18 / 77.54 | 90882 / 89314 |
+| ranklong1 | 32.15 | 2053 ± 34 | 10.62 / 11.10 | 156.67 / 101.85 | 90868 / 89312 |
+| ranklongreturn1 | 31.56 | 1916 ± 22 | 11.38 / 11.61 | 151.18 / 78.87 | 90882 / 89314 |
+
+Warm throughput improved 7.1–8.1% even as overall upload traffic
+increased. Neither experiment demonstrates a first-request gain.
+No process storage reads or prompt-boundary swap were observed.
+
+Use the campaign root on core-1. Each arm contains its guarded
+`run.sh`. The timing panels use the same `ringsan1/nv.so` and
+`wide16/layerhost.so`, with staging disabled. `rankcap1/dma/panel`
+matched all eight previous route and logit files byte for byte.
+Run the following checks on the capture and timing data.
+
+```bash
+for pair in ringctlcap1:ringreturn1 rankcap1:ranktim1 ringctlcap1:rankreturn1; do
+    python3 -B tools/compare_small_tc.py --timing \
+        "$RAW/${pair%:*}/dma/panel" "$RAW/${pair#*:}/dma/panel"
+done
+```
+
+All three long arms use `dmacap1/nv.so` with the same host binary.
+All 21 predictions, full logit digests and tensor-core pick counts
+agreed. Keep this policy experimental until a new panel checks
+generalization. This test does not qualify subsequent decode or MTP.
+
+**Overlap check.** Compare the second `ifn_prompt` from
+`ranknsctl1/ns1.json` and `rankns1/ns1.json` at the same revision.
+Both `profile-extended` runs used the same binaries and 27,520 expert
+groups. Each directory includes its guarded `run.sh`, Nsight export
+and `submit.json`. Durations are seconds. The first four columns
+partition the union timeline across both GPUs.
+
+| Scan | Kernel only | Copies only | Both | Neither | Exposed expert copies within copies only |
+|---|---:|---:|---:|---:|---:|
+| Previous layer | 6.816 | 3.993 | 1.184 | 1.109 | 3.179 |
+| Keep 32 | 5.257 | 2.037 | 2.737 | 0.749 | 1.234 |
+
+Total time with a kernel active was nearly identical (8.000 vs
+7.994 s). The new policy shifted pageable upload traffic from the
+last eight layer intervals (59.65 to 32.52 GiB) into the first 40
+(31.07 to 57.33 GiB). The synchronous CUDA memcpy call count fell
+from 12,399 to 2,111. These instrumented runs support better overlap
+as an explanation. The trace perturbs the host submission schedule,
+so use the smaller uninstrumented gain above for throughput.
