@@ -543,3 +543,77 @@ variability on one prompt. First passes differ in storage reads.
 Six repeats cannot establish p99. Keep the candidate opt-in. The
 gain is measurable but too small to justify further tile tuning in
 isolation.
+
+## Strata scheduling experiments on Small
+
+Studied the MIT-licensed Strata checkout at
+[`a88dd186889428aff77f9c1d2ad24974d06e2957`](https://github.com/Niko1221/Strata/tree/a88dd186889428aff77f9c1d2ad24974d06e2957/engine/src/inkling2/cuda).
+The [Inkling runner](https://github.com/Niko1221/Strata/blob/a88dd186889428aff77f9c1d2ad24974d06e2957/engine/src/inkling2/cuda/ink_runner.cuh#L1)
+targets Mini. Its throughput figures cannot serve as Small controls.
+These experiments independently implement two scheduling ideas in
+the Small qualification harness. No upstream code or dependencies enter
+the library.
+
+* [Hybrid dispatch](https://github.com/Niko1221/Strata/blob/a88dd186889428aff77f9c1d2ad24974d06e2957/engine/src/inkling2/cuda/ink_hybrid.cuh#L3221-L3242)
+  runs the resident group while the first upload progresses, then alternates
+  between two staging buffers guarded by events. Small already launched
+  resident work but held every miss until the last refill. With
+  `-DIFN_SMALL_PROMPT_WAVES=32` the existing cache slots supply the
+  stable backing. Each 32 newly published descriptors trigger a projection
+  on the nonblocking compute stream. Each wave owns disjoint order and
+  output slices. Eviction drains outstanding readers before recycling a
+  projected slot. The final partial group precedes the original rank-ordered
+  reduction. Eligibility requires four-row reuse, at least 128 input rows
+  and at least two groups of misses. No second expert copy or new transfer
+  stream is required. The hypothesis is shorter exposed transfer time
+  during early cold windows. Upload byte counts should stay constant.
+* [Macro prefill](https://github.com/Niko1221/Strata/blob/a88dd186889428aff77f9c1d2ad24974d06e2957/engine/src/inkling2/cuda/ink_runner.cuh#L6686-L6713)
+  separates attention microbatches from much larger expert sweeps.
+  `-DIFN_SMALL_MACRO_PROMPT` on both host and CUDA doubles the expert
+  window from 1,024 to 2,048 while retaining 32-row attention submissions.
+  The baseline already retains a layer across windows. Larger groups could
+  reduce partial tiles and launch counts even when no transfers disappear.
+* Strata's [SM120 dispatch](https://github.com/Niko1221/Strata/blob/a88dd186889428aff77f9c1d2ad24974d06e2957/engine/src/inkling2/cuda/ink_moe_cuda.cuh#L4442-L4456)
+  quantizes activations. Its [macro down projection](https://github.com/Niko1221/Strata/blob/a88dd186889428aff77f9c1d2ad24974d06e2957/engine/src/inkling2/cuda/ink_runner.cuh#L6872)
+  can use atomic reduction. Neither is equivalent to our ordered FP32
+  reference. Both experiments retain the existing NVFP4 and MXFP8
+  projections, unmodified model checkpoint and arithmetic.
+
+### 2,048-token reversal on core-1
+
+`wave1/ab.sh` built from `45b4235` plus the Small experiment.
+The build script set the wide row constant directly to 2,048, equivalent
+to defining `IFN_SMALL_MACRO_PROMPT` on both compilations. Use the same
+host and GPU commands as `$RAW/layerhost.sh` and
+`$RAW/expertch/nv.lib.sh` above, adding the waves define only to CUDA.
+The C prompt, 24/24 split and expert budgets are fixed. Each process
+starts empty, then repeats the prefill six times with no prefix reuse.
+
+```bash
+# From the campaign root, for each arm with its matching HOST and CUDA
+LENGTH=2048 REPEAT=7 OUT=$PWD/$run bash tools/benchmark_small_campaign.sh extended
+# After all five runs
+for arm in waves macro both; do
+    python3 -B tools/benchmark_small_campaign.py compare-prefill \
+        {before,"$arm",after}/long2048/generation.json
+done
+```
+
+| Arm | First tok/s | Warm tok/s median [range] through first prediction | Warm TTFT s | GPU peak MiB 0 / 1 |
+|---|---:|---:|---:|---:|
+| Control | 48.94 | 103.02 [102.26, 103.33] | 19.879 | 87840 / 89108 |
+| Waves | 52.25 | 110.67 [110.07, 110.79] | 18.506 | 87840 / 89302 |
+| Macro | 47.23 | 101.76 [101.39, 102.14] | 20.126 | 88220 / 89284 |
+| Both | 51.82 | 115.33 [115.11, 115.59] | 17.757 | 88220 / 89294 |
+| Control | 50.87 | 103.68 [103.51, 103.94] | 19.752 | 87840 / 89302 |
+
+All 35 first predictions and complete logit hashes matched `long1`
+(`be2798719c2590bf9c6ec548b339b2eb998074a23ac52b99dfdf101f3522a820`).
+The combined paired bootstrap intervals for the speed ratio were
+[1.115, 1.126] and [1.111, 1.113]. In every arm the median expert
+upload was 237.98 GiB, with 12,482 misses. The median time in final
+projection calls fell from 3.217 to 0.188 s while staging rose from
+12.601 to 13.593 s. Those are host intervals with overlapping GPU
+execution. Keep both switches experimental. The large window in
+isolation regressed and six repeats cannot establish p99. This measures
+one prompt through its first token only. No sustained decode claim.

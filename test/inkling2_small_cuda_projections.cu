@@ -70,6 +70,10 @@ struct ifn_small_cuda_work {
     // A nonempty prefix runs while the host services cache misses. The
     // order array remains alive until the execution stream is drained.
     int early = 0;
+#ifdef IFN_SMALL_PROMPT_WAVES
+    bool waves = false;
+    int wave_ready = 0, wave_done = 0;
+#endif
     bool sampled_refill = false;
     unsigned long long busy_refills = 0;
     int order[ifn_small_prompt_work::picks];
@@ -526,6 +530,11 @@ ifn_small_cuda_routes_enable(ifn_small_cuda_work *work) {
     return cudaStreamSynchronize(work->stream);
 }
 
+#ifdef IFN_SMALL_PROMPT_WAVES
+static_assert(IFN_SMALL_PROMPT_WAVES > 0);
+static cudaError_t ifn_small_flush_wave(ifn_small_cuda_work *work);
+#endif
+
 extern "C" __attribute__((visibility("default"))) int
 ifn_small_cuda_route_update(ifn_small_cuda_work *work, int layer, int expert,
                             const ifn_small_resident_weights *weights) {
@@ -537,11 +546,15 @@ ifn_small_cuda_route_update(ifn_small_cuda_work *work, int layer, int expert,
     const ifn_small_resident_weights empty{};
     // Eviction clears the descriptor before freeing or recycling a slot.
     // Wait for readers of that specific expert before either can happen.
-    if (work->early && layer == work->pending_layer && work->pending_slots[expert] == 3)
+    bool overlapping = work->early != 0;
+#ifdef IFN_SMALL_PROMPT_WAVES
+    overlapping |= work->waves;
+#endif
+    if (overlapping && layer == work->pending_layer && work->pending_slots[expert] == 3)
         IFN_SMALL_CUDA_TRY(cudaStreamSynchronize(work->stream));
     // The uploads use the legacy stream. Publishing on it orders the copy
     // before its descriptor without waiting for unrelated nonblocking work.
-    const auto stream = work->early ? cudaStreamLegacy : work->stream;
+    const auto stream = overlapping ? cudaStreamLegacy : work->stream;
     IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(entry, weights ? weights : &empty, sizeof(*entry),
                                       cudaMemcpyHostToDevice, stream));
     IFN_SMALL_CUDA_TRY(cudaStreamSynchronize(stream));
@@ -555,6 +568,21 @@ ifn_small_cuda_route_update(ifn_small_cuda_work *work, int layer, int expert,
         work->busy_refills += status == cudaErrorNotReady;
         work->sampled_refill = true;
     }
+#ifdef IFN_SMALL_PROMPT_WAVES
+    if (work->waves && layer == work->pending_layer) {
+        auto &slot = work->pending_slots[expert];
+        // Once scattered, eviction cannot invalidate this contribution.
+        if (slot == 1 && weights && weights->up) {
+            slot = 2;
+            if (++work->wave_ready >= IFN_SMALL_PROMPT_WAVES)
+                return ifn_small_flush_wave(work);
+        } else if (slot == 2 && (!weights || !weights->up)) {
+            slot = 1;
+            --work->wave_ready;
+        }
+        return cudaSuccess;
+    }
+#endif
     if (work->pending_rows && layer == work->pending_layer && work->pending_slots[expert])
         work->pending_slots[expert] = weights && weights->up ? 2 : 1;
     return cudaSuccess;
@@ -828,6 +856,45 @@ cudaError_t ifn_small_prompt_range(ifn_small_cuda_work *work, int first, int pic
 }
 } // namespace
 
+#ifdef IFN_SMALL_PROMPT_WAVES
+// Dispatch complete experts as their last weight slice arrives. Each wave
+// owns a distinct order slice and scatters to the original (row, rank).
+static cudaError_t ifn_small_flush_wave(ifn_small_cuda_work *work) {
+    const int picks = work->pending_rows * ifn_small_router_top;
+    int offsets[ifn_small_router_experts]{};
+    for (int i = 0; i < picks; ++i)
+        if (work->pending_slots[work->ids[i]] == 2)
+            ++offsets[work->ids[i]];
+    int size = 0;
+    for (auto &offset : offsets) {
+        const int length = offset;
+        offset = size;
+        size += length;
+    }
+    const int first = work->wave_done;
+    if (!size)
+        return cudaSuccess;
+    if (size > picks - first)
+        return cudaErrorInvalidValue;
+    auto *order = work->order + first;
+    for (int i = 0; i < picks; ++i) {
+        const int id = work->ids[i];
+        if (work->pending_slots[id] == 2)
+            order[offsets[id]++] = i;
+    }
+    for (auto &slot : work->pending_slots)
+        if (slot == 2)
+            slot = 3;
+    auto &tiles = work->early && !first ? work->prefix : work->suffix;
+    tiles = ifn_small_pack_tiles(work, order, size, order);
+    IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(work->prompt->order + first, order, size * sizeof(int),
+                                       cudaMemcpyHostToDevice, work->stream));
+    work->wave_ready = 0;
+    work->wave_done += size;
+    return ifn_small_prompt_range(work, first, size);
+}
+#endif
+
 extern "C" __attribute__((visibility("default"))) int
 ifn_small_cuda_prompt_abort(ifn_small_cuda_work *work) {
     if (!work)
@@ -835,6 +902,10 @@ ifn_small_cuda_prompt_abort(ifn_small_cuda_work *work) {
     IFN_SMALL_CUDA_TRY(cudaSetDevice(work->gpu));
     IFN_SMALL_CUDA_TRY(cudaStreamSynchronize(work->stream));
     work->pending_rows = work->early = 0;
+#ifdef IFN_SMALL_PROMPT_WAVES
+    work->waves = false;
+    work->wave_ready = work->wave_done = 0;
+#endif
     work->sampled_refill = false;
     return cudaSuccess;
 }
@@ -932,6 +1003,19 @@ ifn_small_cuda_prompt_overlap(ifn_small_cuda_work *work, int layer, const uint8_
                               const float *bias, const float *input, ifn_small_route *routes,
                               int count) {
     IFN_SMALL_CUDA_TRY(ifn_small_cuda_prompt_routes(work, layer, matrix, bias, input, routes, count));
+#ifdef IFN_SMALL_PROMPT_WAVES
+    if (count >= 128 && work->reuse == 4) {
+        int missing = 0;
+        for (auto slot : work->pending_slots)
+            missing += slot == 1;
+        if (missing >= 2 * IFN_SMALL_PROMPT_WAVES) {
+            work->waves = true;
+            for (int i = 0; i < count * ifn_small_router_top; ++i)
+                work->early += work->pending_slots[work->ids[i]] == 2;
+            return ifn_small_flush_wave(work);
+        }
+    }
+#endif
     return ifn_small_begin_split(work, routes, count);
 }
 
@@ -1003,15 +1087,26 @@ static int ifn_small_finish_prompt(ifn_small_cuda_work *work, int layer, const i
                     return cudaErrorInvalidValue;
                 seen[order[i]] = true;
             }
-            const int *packed = order;
-            if (work->reuse > 1) {
-                work->suffix = ifn_small_pack_tiles(work, order, picks, work->order);
-                packed = work->order;
-            }
-            IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(p->order, packed, picks * sizeof(int),
-                                               cudaMemcpyHostToDevice, stream));
         }
-        IFN_SMALL_CUDA_TRY(ifn_small_prompt_range(work, work->early, picks - work->early));
+#ifdef IFN_SMALL_PROMPT_WAVES
+        if (work->waves) {
+            IFN_SMALL_CUDA_TRY(ifn_small_flush_wave(work));
+            if (work->wave_done != picks)
+                return cudaErrorInvalidValue;
+        } else
+#endif
+        {
+            if (!work->early) {
+                const int *packed = order;
+                if (work->reuse > 1) {
+                    work->suffix = ifn_small_pack_tiles(work, order, picks, work->order);
+                    packed = work->order;
+                }
+                IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(p->order, packed, picks * sizeof(int),
+                                                   cudaMemcpyHostToDevice, stream));
+            }
+            IFN_SMALL_CUDA_TRY(ifn_small_prompt_range(work, work->early, picks - work->early));
+        }
         ifn_small_accumulate_selected<<<dim3(ifn_small_width / 128, count), 128, 0, stream>>>(
             p->input, p->output, p->routes);
         IFN_SMALL_CUDA_TRY(cudaGetLastError());

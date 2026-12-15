@@ -80,6 +80,50 @@ def split_window(device, address, cleanup, reuse, layer, rows):
     split.argtypes = lib.ifn_small_cuda_route_group.argtypes
     route = Route()
 
+    if count >= 128 and reuse == 4:
+        # Eleven groups force two 32-expert refills and a short tail. A
+        # single positive coordinate selects one group of eight per row.
+        groups = 11
+        slots = groups * TOP_K
+        matrix = (C.c_uint16 * (EXPERTS * HIDDEN))()
+        for i in range(slots):
+            matrix[i * HIDDEN + i // TOP_K] = 0x3f80
+        router = device.router_address(2, C.addressof(matrix))
+        probes = (vector * 129)() if count > 128 else (vector * 128)()
+        oracle = (vector * len(probes))()
+        order = (C.c_int * (len(probes) * TOP_K))(*range(len(probes) * TOP_K))
+        for i in range(slots):
+            update(i, active if i % TOP_K == 0 else empty)
+        for i, x in enumerate(probes):
+            x[i % groups] = i + 1
+            r = Route()
+            device.check(lib.ifn_small_cuda_route_group(
+                work, layer, router, bias, x, C.byref(r), None, oracle[i]))
+            assert list(r.ids) == list(range(i % groups * TOP_K, (i % groups + 1) * TOP_K))
+        assert any(bytes(oracle))
+        try:
+            for resident, limit in ((0, 40), (8, 72), (0, slots), (8, slots)):
+                for i in range(slots):
+                    update(i, (active if i % TOP_K == 0 else empty) if i < resident else None)
+                device.check(begin(work, layer, router, bias, probes, routes, len(probes)))
+                for i in range(resident, limit):
+                    update(i, active if i % TOP_K == 0 else empty)
+                if limit == 40:
+                    device.check(abort(work))
+                    continue
+                C.memset(output, 0, C.sizeof(output))
+                status = project(work, layer, None if resident else order, output, len(probes))
+                if limit < slots:
+                    assert status == 1
+                else:
+                    device.check(status)
+                    assert C.string_at(output, C.sizeof(oracle)) == bytes(oracle)
+        finally:
+            device.check(abort(work))
+            for i in range(slots):
+                update(i, None)
+        print(f"Small layer {layer} multi-group refill, abort and ordered reduction passed")
+
     def scalar(missing):
         device.check(split(work, layer, address, bias, inputs[0], C.byref(route), None, output[0]))
         assert route.missing == missing
