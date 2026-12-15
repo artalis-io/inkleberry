@@ -635,3 +635,93 @@ require 77 GiB/s of sustained useful transfers before any contention.
 A joint expert path should measure the union across lanes, uploads
 per useful token and both links together. Preserve the existing
 independent references and review ownership before integration.
+
+## Joint execution on fresh histories
+
+**Decision for review.** Group prompt expert work across requests
+first. Keep attention and convolution separate by history. For decode,
+evaluate grouped compute and link overlap independently. The same
+expert appearing twice does not imply a second transfer. It is often
+already cached for the next lane.
+
+Capture `c4c2d7a` reran all 28 solo inputs above with separate
+convolution and the ordered expert trace. All 3,584 greedy predictions
+and all 28 logit digests matched the original references. Exclude these
+timings. Use `db6f2aa` for traffic and `2cc3dff` for the offline bound.
+On core-1 with the same guards, environment and original input panel:
+
+```bash
+umask 077
+ln -s "$RAW/turn1/turnover" turnover
+OUT=$PWD/result bash tools/benchmark_small_campaign.sh capture-turnover
+ref="$RAW/turn1/result/reference"
+python3 -B tools/replay_small_turnover.py result/reference "$ref" >traffic.jsonl
+python3 -B tools/bound_small_turnover.py result/reference "$ref" >floor.jsonl
+```
+
+Receipts under the campaign root are `turncap1/result/reference`,
+`turnreplay1/traffic.jsonl` (SHA-256
+`669583181310028254162475cf7d976dcb54a827d56b2d9b5570c3fc136b19a5`)
+and `turnfloor1/floor.jsonl` (SHA-256
+`3a05f7452ef1d219d2f8882812fe8a648ca717f3031cf0dbe393f530de46ed97`).
+
+### Where grouping helps
+
+Simulate seven cohorts with both caches carried forward, then sum
+cohorts 2–7. Keep scores local to each cohort. Width is the number of
+requests advancing together through all layers of one prompt pass or
+one decode step. The width-one decode control cycles through four
+requests at each step. Real stage locks may grant access in a different
+order. Each group holds the full set of required experts for its layer.
+The 64-row frequency windows stay aligned to each 128-row prompt.
+The stripe model assumes that every remote contribution returns to
+the state owner for ordered reduction. It adds 12.45 GiB of prompt and
+12.30 GiB of decode peer traffic at width four.
+
+| Prompt / decode group | Layer H2D GiB, prompt / decode | Stripe H2D GiB, prompt / decode | Stripe critical GiB, prompt / decode |
+|---|---:|---:|---:|
+| 1 / 1 | 1,735 / 2,466 | 1,722 / 2,475 | 938 / 2,060 |
+| 1 / 2 | 1,732 / 2,464 | 1,719 / 2,473 | 936 / 1,901 |
+| 1 / 4 | 1,728 / 2,460 | 1,715 / 2,468 | 935 / 1,741 |
+| 2 / 4 | 1,530 / 2,461 | 1,523 / 2,467 | 815 / 1,741 |
+| 4 / 4 | 1,244 / 2,462 | 1,252 / 2,468 | 650 / 1,741 |
+
+With layer ownership, going from 1 / 4 to 4 / 4 saves 28% of modeled
+prefill uploads. LRU alone drops from 2,387 to 1,314 GiB, but subsequent
+decode grows from 3,116 to 3,219 GiB. Keep decode residency in the
+acceptance criteria. For scale, the live scored arm moved 1,783 and
+2,607 GiB, 2.8% and 5.7% above the 1 / 1 model. These projections
+exclude allocator constraints and measured serving time.
+
+Across the four-way decode groups, 997,948 expert selections were
+singletons, 73,389 groups had two rows, 8,038 had three and 398 had
+four. Unioning saved 8.22% of logical expert bytes but under 0.3%
+of modeled uploads at fixed prefill width one. The larger effect is
+balancing the links. At 53.55 GiB/s per card, the sum of per-layer
+maximum upload bytes gives an optimistic transfer-only ceiling of
+93.7 decode tok/s for 4 / 4 striping. The 90 tok/s target would
+leave just 1.3 seconds of exposed non-transfer work across 3,048
+useful tokens. Pinned bandwidth and simultaneous uploads are strong
+assumptions. The live trial served only 16% of decode upload bytes
+from pinned sources.
+
+### How much demand is unavoidable?
+
+With fixed ownership and four-lane lockstep decode the six panels
+touch 1,561 GiB of distinct payload summed over cohorts, or 260 GiB
+per cohort on average. Even a free optimal preload of 154 GiB per
+cohort leaves at least 637 GiB of compulsory demand. Reuse distances
+force additional transfers.
+
+The offline bound treats each byte as an independently evictable page,
+protects the current layer union and evicts bytes whose next use is
+farthest away. It uses future routes exclusively for analysis. With
+empty decode caches, optimal fractional demand is 1,949.90 GiB on
+striped devices. Subtract at most six free initial cache fills to
+obtain a lower bound of 1,025.90 GiB, including at least 389 GiB
+of reloads beyond compulsory demand. Layer ownership gives 1,025.19
+GiB. The 2,468 GiB stripe estimate could therefore fall by **at most
+58.4%** through retention alone under these assumptions. Whole-expert
+admission, causal prediction and actual prompt residency restrict
+the achievable gain further. The byte model matched exhaustive cache
+state enumeration on 625 short variable-size schedules.
