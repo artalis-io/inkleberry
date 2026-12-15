@@ -2,7 +2,7 @@
 # Linux operator probe. Run at the checkout root under an exclusive reservation.
 set -euo pipefail
 : "${MODEL:?}" "${VERIFIED:?}" "${HOST:?}" "${CUDA:?}" "${OUT:?}" "${GPU0:?}" "${GPU1:?}"
-case ${1:-fast} in fast|solo|long|extended|agent|serial|rotation|profile|profile-long) ;; *) exit 2 ;; esac
+case ${1:-fast} in fast|solo|long|extended|agent|serial|rotation|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
 [[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held ]]
 [[ $GPU0 != "$GPU1" ]]
 [[ $(ulimit -l) = unlimited || $(ulimit -l) -ge 62914560 ]]
@@ -73,14 +73,16 @@ if [[ ${1:-} = profile-long ]]; then
     done
     exit 0
 fi
-if [[ ${1:-} = extended ]]; then
+if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
     export OMP_NUM_THREADS=8
     n=${LENGTH:?}
     [[ $n = 2048 || $n = 8192 || $n = 16384 || $n = 21800 || $n = 32768 ]]
     [[ ${#a[@]} -ge $n ]]
     [[ ${REPEAT:-3} = 3 || ${REPEAT:-3} = 7 ]]
+    repeats=${REPEAT:-3}
+    if [[ $profile = 1 ]]; then repeats=2; fi
     run "long$n" --generate 1 --head-on-first --long-prefill --prefill-width "$n" \
-        --repeat "${REPEAT:-3}" --prompt-ids "${a[@]:0:n}"
+        --repeat "$repeats" --prompt-ids "${a[@]:0:n}"
     exit 0
 fi
 if [[ ${1:-} = long ]]; then

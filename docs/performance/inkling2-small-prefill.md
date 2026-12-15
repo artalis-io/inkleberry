@@ -108,3 +108,28 @@ expert projection. A previously started, separate dual-MMA softmax
 screen (`soft127.8smQtz`) gave 142.51 → 175.01 body tok/s at 8K
 with matching first logits but only two repeats per arm and no reversal.
 Do not use it to qualify this profile.
+
+## 21,800-token measurement
+
+This is the original FP32 arithmetic with extended scratch. The
+qualification run at 2,048 matched all three unextended predictions
+and full logits. The new input is 21,800 real tokenizer IDs in one
+layer-major span, 22 expert windows per layer. No prefix reuse.
+The three hashes at this length agree with one another. We do not have
+an independent long-context teacher-forced reference at this length.
+
+| Run | Body tok/s | Through first prediction tok/s | TTFT s | Process reads GiB | Expert upload GiB | Host copy calls s |
+|---|---:|---:|---:|---:|---:|---:|
+| Cold | 77.92 | 77.82 | 280.13 | 98.16 | 283.32 | 21.43 |
+| Repeat 1 | 84.85 | 84.85 | 256.93 | 0.02 | 283.32 | 11.67 |
+| Repeat 2 | 85.08 | 85.08 | 256.23 | 0 | 283.32 | 11.67 |
+
+14,905 distinct payloads (7,178 + 7,727) and exactly 14,905 uploads
+per pass. Warm expert RAM misses were zero. Across 8,371,200 picks,
+99.82% avoided an upload, mostly by reusing weights within a pass.
+Aggregate distinct demand exceeds the GPU caches. Peak expert payloads
+were 73.98/75.52 GiB VRAM and 283.32 GiB host. Sampled device peaks
+90,866/89,302 MiB, mean GPU busy 41.1/42.8%, max RSS 301.38 GiB,
+whole-process CPU 137%. The 8 GiB reserve reduces effective capacity.
+See `ext1` under the raw root. Cache misses at this prompt length
+cannot be inferred from total VRAM alone.

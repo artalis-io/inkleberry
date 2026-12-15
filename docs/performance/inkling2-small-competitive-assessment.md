@@ -6,6 +6,48 @@ The [campaign tools](../../tools/benchmark_small_campaign.sh) are separate
 from the engine. A prompt-softmax candidate already in flight at the
 start of the campaign is excluded. No Mini or serving changes.
 
+## Executive summary
+
+1. **Solo decode.** On strict FP32 with the original weights we measured
+   21.59 tok/s at 128/128 and 17.32 at 512/512 on a repeating C workload.
+   The 36.08 historical figure was a short zero-upload decode using the
+   separate MMA profile. Maya reports 42 tok/s. No matched decode test.
+2. **Prefill.** At 21,800 input tokens our FP32 long diagnostic took
+   280.13 s cold and 256.58 s warm (~85 tok/s). Maya reports 7.25–7.8 s.
+   That is a 32.9–35.4× difference against our repeats. Only the nominal
+   prompt length and GPU family match. Precision, KV, prompt IDs, cache
+   policy, implementation and timing boundaries differ. No locally
+   reproduced Maya model rate.
+3. **Paired decode.** Two independent requests deliver 23.66 tok/s
+   aggregate against 17.70 serial with the same prompts, up 33.7%.
+   Four deliver 20.33. All 5,376 overlapping output tokens and per-lane
+   logit digests matched independent controls.
+4. **Batching.** Real concurrency, little scaling. Stage overlap does
+   not amortize expert math across requests. No matched external B=2
+   data. A 9.11 s gap after a first token makes the barrier a poor
+   interactive default.
+5. **Bottleneck.** At 8K, expert projections (28.06 s) and attention
+   (23.11 s) consume 88% of kernel time. At 21.8K expert uploads took
+   11.67 s of host calls warm. The cache and bus cannot explain most
+   of this gap. See [measured overlap](inkling2-small-profiling.md).
+6. **Highest return.** Test exact grouped expert products with shared
+   operand tiles, parallelize the long attention path without changing
+   summation order, then overlap bounded staging with resident work.
+   [A first attention experiment](inkling2-small-prefill.md) raised
+   warm 2K throughput by 7% without altering the default.
+7. **Ceilings.** At measured kernel costs, perfect hiding of copies
+   and gaps gives ~142 tok/s for 8K and ~47 for 128/128 decode.
+   These are schedule-specific upper bounds. The 500 prefill target
+   needs new math throughput. 40 decode needs latency reduction in
+   more than one component. No evidence yet supports a 3,000 claim.
+8. **Borrow ideas.** Separate pass, attention and expert tile sizes
+   (Maya), bound backing-store lifetimes (StreamLX), and budget
+   concurrency against live memory (2fast2inkling).
+9. **Review before redesign.** Preserve 24/24 as an oracle. Reconsider
+   single-owner layer execution, inter-phase barriers and host-visible
+   activation boundaries. Do not replace them or adopt lower-precision
+   arithmetic based on these numbers.
+
 ## What we can compare
 
 | Evidence | Inputs and execution | Reported rate | What it establishes |
@@ -301,8 +343,8 @@ The first sample charged 94.35 / 65.00 / 149.44 GiB of process storage
 reads respectively. Repeat medians were zero. Expert uploads per useful
 decode token rose from 0.322 to 0.707 to 0.911 GiB. Workload diversity,
 order, the cache split and scheduling are confounded. The table cannot
-isolate the price of one more lane. A serial control with the same prompts
-and two stage banks is needed for a speedup claim.
+isolate the price of one more lane. The [serial control](inkling2-small-batching.md) uses the same prompts
+and two stage banks.
 
 Solo expert peaks are 73.98/78.32 GiB. Each device owns approximately
 5.06 GiB of dense attention matrices and 81 MiB of routers. The BF16
@@ -387,11 +429,11 @@ unavailable. The kernel trace does not measure either hardware counter.
   published vs 36.08 historical comparison implies 1.16×. The new
   21.59 result implies 1.95×. These ratios mix cache states, prompts,
   arithmetic and hardware settings. Neither estimates an engine effect.
-- No matched 21.8K run in the current tree. The 8K diagnostic has a
+- The initial 8K diagnostic has a
   static shared-memory assertion on the per-query score buffer, a
   host context cap and an explicit one-prediction contract. Simply
-  increasing a CLI constant would not make it safe. The next comparison
-  requires bounded score scratch and an extended qualification probe.
+  increasing a CLI constant would not make it safe. The [extended probe](inkling2-small-results.md#bounded-extended-probe)
+  supplies bounded scratch for the length-only comparison.
 - First address the long attention critical path, preserving relative
   logits, clipping, temperature, sink, ordered accumulation and history.
   Second decouple per-layer expert lifetime from the projection tile
