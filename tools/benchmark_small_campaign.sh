@@ -2,7 +2,7 @@
 # Linux operator probe. Run at the checkout root under an exclusive reservation.
 set -euo pipefail
 : "${MODEL:?}" "${VERIFIED:?}" "${HOST:?}" "${CUDA:?}" "${OUT:?}" "${GPU0:?}" "${GPU1:?}"
-case ${1:-fast} in fast|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
+case ${1:-fast} in fast|quantum|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
 [[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held ]]
 [[ $GPU0 != "$GPU1" ]]
 [[ $(ulimit -l) = unlimited || $(ulimit -l) -ge 62914560 ]]
@@ -31,7 +31,10 @@ common=(--profile cpu-avx2-fp32-v1 --layer-cut 24 --cuda-gpu 0 --second-gpu 1
         --expert-ram-mib 360448 --prompt-moe --prompt-overlap
         --expert-vram-mib 75776 --second-vram-mib 81920 --prompt-reuse 4)
 # Mixed execution does not support the scalar post callback. Match both controls.
-if [[ ${1:-} != schedule && ${1:-} != schedule-trace ]]; then common+=(--decode-post); fi
+case ${1:-fast} in
+    schedule|schedule-trace|quantum) ;;
+    *) common+=(--decode-post) ;;
+esac
 proof=(--logit-digest)
 run() {
     local name=$1
@@ -133,7 +136,8 @@ if [[ $profile = 1 ]]; then
     run pair "${panel[@]}" --alternate-prompt-ids "${b[@]:0:n}" --pipeline overlap --repeat 2
     exit 0
 fi
-if [[ ${1:-} = schedule || ${1:-} = schedule-trace ]]; then
+if [[ ${1:-} = schedule || ${1:-} = schedule-trace || ${1:-} = quantum ]]; then
+    panel=(--generate "$g" --prompt-ids "${a[@]:0:n}")
     : "${REFERENCE:?independent greedy generation.json}"
     lanes=${LANES:-2}
     [[ $lanes = 2 || $lanes = 4 ]]
@@ -150,8 +154,14 @@ if [[ ${1:-} = schedule || ${1:-} = schedule-trace ]]; then
     fi
     for arm in "${arms[@]}"; do
         mode=overlap
-        if [[ $arm = mixed ]]; then mode=mixed; fi
-        run "$arm" "${panel[@]}" --pipeline "$mode"
+        width=$n
+        if [[ $1 = quantum ]]; then
+            mode=mixed
+            if [[ $arm = mixed ]]; then width=$((n / 2)); fi
+        elif [[ $arm = mixed ]]; then
+            mode=mixed
+        fi
+        run "$arm" "${panel[@]}" --prefill-width "$width" --pipeline "$mode"
         python3 -B test/inkling2_small_pipeline.py "$REFERENCE" "$OUT/$arm/pipeline.json"
     done
     exit 0
