@@ -2,7 +2,7 @@
 # Linux operator probe. Run at the checkout root under an exclusive reservation.
 set -euo pipefail
 : "${MODEL:?}" "${VERIFIED:?}" "${HOST:?}" "${CUDA:?}" "${OUT:?}" "${GPU0:?}" "${GPU1:?}"
-case ${1:-fast} in fast|admission|quantum|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|capture-decode|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
+case ${1:-fast} in fast|turnover|admission|quantum|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|capture-decode|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
 [[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held ]]
 [[ $GPU0 != "$GPU1" ]]
 [[ $(ulimit -l) = unlimited || $(ulimit -l) -ge 62914560 ]]
@@ -59,6 +59,26 @@ run() {
     fi
     date -Is
 }
+if [[ ${1:-} = turnover ]]; then
+    panel=(--generate 128 --prefill-width 128 --prompt-turnover)
+    flag=--prompt-ids
+    count=0
+    while read -ra ids; do
+        [[ ${#ids[@]} = 128 ]]
+        panel+=("$flag" "${ids[@]}")
+        count=$((count+1))
+        if [[ $count = 1 ]]; then flag=--alternate-prompt-ids; else flag=--extra-prompt-ids; fi
+    done <turnover/panel
+    [[ $count = 28 ]]
+    run reference "${panel[@]}" --repeat 28
+    for arm in before reset after; do
+        policy=()
+        if [[ $arm = reset ]]; then policy=(--frequency-rows 64 --frequency-mru --frequency-reset); fi
+        run "$arm" "${panel[@]}" --pipeline overlap --pipeline-requests 4 --repeat 7 "${policy[@]}"
+        python3 -B test/inkling2_small_pipeline.py "$OUT/reference/generation.json" "$OUT/$arm/pipeline.json"
+    done
+    exit 0
+fi
 if [[ ${SUITE:-dev} = held ]]; then
     read -ra a <held/hungarian
     read -ra b <held/math

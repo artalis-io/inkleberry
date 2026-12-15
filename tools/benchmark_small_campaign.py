@@ -31,12 +31,43 @@ HELD = {
 }
 
 
+def turnover_inputs(tokenizer):
+    """Four independent raw continuations per cohort, with no shared prompt."""
+    root = Path(__file__).resolve().parents[1]
+    stems = ("adaptive", "batch", "bind", "forward", "layout", "prefix", "spec")
+    scripts = ("amalgamate", "analyze_batch2_profile", "analyze_moe_profile", "analyze_spec_trace",
+               "benchmark_phases", "benchmark_serving", "check_checkpoint")
+    docs = ("embedding", "serving-contract", "formal-verification", "storage",
+            "inference-abi", "serving-vision", "long-context-tools")
+    cases = ("agent", "hungarian", "json", "legal", "math", "english", "extraction")
+    seen = set()
+    for i, (stem, script, doc, case) in enumerate(zip(stems, scripts, docs, cases, strict=True)):
+        template = (DEV | HELD)[case]
+        text = "".join(template % (n, n * 7 + 5) for n in range(731, 753))
+        row = [(root / rel).read_text() for rel in
+               (f"src/engine/engine_{stem}.c", f"tools/{script}.py", f"docs/{doc}.md")]
+        row.append(text)
+        for source in row[i%4:] + row[:i%4]:
+            ids = tokenizer.encode(source, add_special_tokens=False).ids[:128]
+            if len(ids) != 128 or tuple(ids) in seen:
+                raise ValueError("Short or duplicated turnover prompt")
+            seen.add(tuple(ids))
+            yield ids
+
+
 def prepare(model, out, suite, length):
     from tokenizers import Tokenizer, __version__
     path = model / "tokenizer.json"
     if __version__ != TOKENIZERS_VERSION or hashlib.sha256(path.read_bytes()).hexdigest() != PIN["sha256"]["tokenizer.json"]:
         raise ValueError("Use the pinned tokenizer and version")
     tokenizer = Tokenizer.from_file(str(path))
+    if suite == "turnover":
+        if length != 128:
+            raise ValueError("Turnover uses 128 positions")
+        prompts = list(turnover_inputs(tokenizer))
+        out.mkdir()
+        (out / "panel").write_text("".join(" ".join(map(str, ids)) + "\n" for ids in prompts))
+        return
     out.mkdir()
     for name, template in (DEV if suite == "dev" else HELD).items():
         text = "".join(template % (i, i * 7 + 5) for i in range(1, length // 12 + 5))
@@ -281,7 +312,7 @@ if __name__ == "__main__":
     inputs = cmd.add_parser("prepare")
     inputs.add_argument("model", type=Path)
     inputs.add_argument("out", type=Path)
-    inputs.add_argument("suite", choices=["dev", "held"])
+    inputs.add_argument("suite", choices=["dev", "held", "turnover"])
     inputs.add_argument("length", type=int, choices=[128, 512, 2048, 4096, 8192, 16384, 21800, 32768])
     analyze = cmd.add_parser("summarize")
     analyze.add_argument("reports", nargs="+", type=Path)
