@@ -2555,3 +2555,34 @@ All three pairs of traces and full logit files matched byte for byte.
 All six requests chose 197036 and sampled zero swap. The two warm
 candidate requests moved 781 and 655 uploads earlier (23.89 and
 20.04 GiB). The first request had no predictions to advance.
+
+### Parallel convolution over prompt positions
+
+The grouped convolution had only eight 128-thread blocks for K or V
+and 36 for a hidden vector. Each channel walked every row, including
+up to 8,192 rows in the MLP step. In the first warm 21,800-token trace
+in `pfyns1/ns1`, these kernels consumed 1.097 cumulative GPU seconds
+in 24,912 launches. Even with perfect serialization on the critical
+path, removing that entire cost from 15.761 s would give at most
+7.5% more throughput with all other timing fixed.
+
+`-DIFN_SMALL_TILE_CONV` with `-DIFN_SMALL_GROUP_STATE` splits a
+single history into tiles of eight positions along grid Y. The input
+must stay immutable and distinct from output. This holds for projected
+K/V into the cache, attention results into dead input scratch and
+MLP sums into dead output scratch. Each noninitial tile reads its
+three preceding samples directly from that input. Only tile zero
+reads the previous ring and writes the six final samples needed to
+roll back three positions. A multi-tile call always has at least nine
+rows, so all six samples come from this call. One-tile launches
+retain the original short-history update. Paired attention still
+launches separate one-row groups. Dynamic and static taps keep their
+original multiply and add order. The grid change adds no allocation,
+cross-block barrier or kernel launch.
+
+The FP32 state test compares scalar replay after three rejections
+with grouped histories at widths 9, 17 and 32. The two odd widths
+put the rollback boundary in the preceding tile. Use the existing
+`--wide-dense --long-prompt` options on the exact build. Test the
+experimental tensor-core arithmetic separately with a matched
+untiled tensor-core build and identical prompts.

@@ -76,9 +76,20 @@ struct ifn_small_cuda_sequence {
             return ifn_error;                                                                      \
     } while (0)
 
-// A prompt tile belongs to one history. Each thread owns one channel
-// across time, so even a tile spanning multiple ring wraps needs no
-// inter-block synchronization. Save all six slots needed for MTP rewind.
+// Grouped launches read immutable input and write a distinct output.
+// Only the first tile reads the incoming ring and commits the six
+// outgoing slots needed for MTP rewind. Other tiles read their three
+// predecessors directly from the same input, even across ring wraps.
+constexpr int ifn_small_conv_rows = 8;
+dim3 ifn_small_conv_grid(int width, int rows) {
+#ifdef IFN_SMALL_TILE_CONV
+    return dim3((width + 127) / 128, (rows + ifn_small_conv_rows - 1) / ifn_small_conv_rows);
+#else
+    (void)rows;
+    return dim3((width + 127) / 128);
+#endif
+}
+
 template<bool Grouped = false>
 __global__ void ifn_small_state_conv(const float *input, const __nv_bfloat16 *weights,
                                      const float *dynamic, float *history, float *out, int width,
@@ -86,13 +97,22 @@ __global__ void ifn_small_state_conv(const float *input, const __nv_bfloat16 *we
     const int c = blockIdx.x * blockDim.x + threadIdx.x;
     if (c >= width)
         return;
+#ifdef IFN_SMALL_TILE_CONV
+    const bool tiled = Grouped && gridDim.y > 1;
+#else
+    constexpr bool tiled = false;
+#endif
+    const int first = tiled ? int(blockIdx.y) * ifn_small_conv_rows : 0;
     auto previous = [&](int lag) {
+        if (first)
+            return input[(first - lag) * width + c];
         return position >= lag ? history[((position - lag) % ifn_small_history_slots) * width + c]
                                : 0.0f;
     };
     float h3 = previous(3), h2 = previous(2), h1 = previous(1);
     const int rows = Grouped ? count : 1;
-    for (int row = 0; row < rows; ++row) {
+    const int end = tiled ? min(rows, first + ifn_small_conv_rows) : rows;
+    for (int row = first; row < end; ++row) {
         const float current = input[row * width + c];
         float sum = 0.0f;
         if (dynamic) {
@@ -109,11 +129,15 @@ __global__ void ifn_small_state_conv(const float *input, const __nv_bfloat16 *we
                 sum += __bfloat162float(weights[4 * c + tap]) * values[tap];
             out[row * width + c] = (sum + current) * 0.44721359549995794f;
         }
-        if (row >= rows - ifn_small_history_slots)
+        if (!tiled && row >= rows - ifn_small_history_slots)
             history[((position + row) % ifn_small_history_slots) * width + c] = current;
         h3 = h2;
         h2 = h1;
         h1 = current;
+    }
+    if (tiled && first == 0) {
+        for (int row = rows - ifn_small_history_slots; row < rows; ++row)
+            history[((position + row) % ifn_small_history_slots) * width + c] = input[row * width + c];
     }
 }
 
@@ -821,7 +845,7 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
             for (int row = 0; row < count; row += group) {
                 float *history = sequence(row)->kv_conv +
                     (2 * (layer - s->first) + i) * ifn_small_history_slots * ifn_small_kv;
-                ifn_small_state_conv<true><<<ifn_small_kv / 128, 128, 0, s->stream>>>(
+                ifn_small_state_conv<true><<<ifn_small_conv_grid(ifn_small_kv, group), 128, 0, s->stream>>>(
                     projected + row * ifn_small_kv, filter, dynamic ? taps + row * 32 : nullptr,
                     history, slot(i, row), ifn_small_kv, cursor(row), group);
                 IFN_SMALL_CUDA_TRY(cudaGetLastError());
@@ -882,7 +906,7 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
                 auto *state = sequence(row);
                 float *history = state->post_conv +
                     2 * (layer - state->first) * ifn_small_history_slots * IFN_SMALL_WIDTH;
-                ifn_small_state_conv<true><<<IFN_SMALL_WIDTH / 128, 128, 0, s->stream>>>(
+                ifn_small_state_conv<true><<<ifn_small_conv_grid(IFN_SMALL_WIDTH, group), 128, 0, s->stream>>>(
                     result + row * IFN_SMALL_WIDTH, filter, nullptr, history,
                     input + row * IFN_SMALL_WIDTH, IFN_SMALL_WIDTH, cursor(row), group);
                 IFN_SMALL_CUDA_TRY(cudaGetLastError());
@@ -962,7 +986,7 @@ ifn_small_cuda_mlp_post(void *sequence, int gpu, int layer, int position, const 
     constexpr int group = 1;
 #endif
     for (int i = 0; i < count; i += group) {
-        ifn_small_state_conv<true><<<(IFN_SMALL_WIDTH + 127) / 128, 128, 0, stream>>>(
+        ifn_small_state_conv<true><<<ifn_small_conv_grid(IFN_SMALL_WIDTH, group), 128, 0, stream>>>(
             source + i * IFN_SMALL_WIDTH, filter, nullptr, history, output + i * IFN_SMALL_WIDTH,
             IFN_SMALL_WIDTH, position + i, group);
         IFN_SMALL_CUDA_TRY(cudaGetLastError());

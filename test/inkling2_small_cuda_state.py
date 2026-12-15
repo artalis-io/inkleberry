@@ -85,6 +85,11 @@ def attention_isolation(first, second, share=None, global_layer=None, wide=False
 
     if first.resident and first.end == 1 and first.bank is None:
         rewind_tile(first, weights, 32 if wide else 8)
+        if wide:
+            # One trailing row forces the six retained samples to span
+            # two convolution tiles. Rewind crosses their boundary.
+            for width in (9, 17):
+                rewind_tile(first, weights, width)
 
     if first.bank is not None:
         # Force a different host address. Only a bank surviving lane destruction

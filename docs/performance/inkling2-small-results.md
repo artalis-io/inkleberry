@@ -1227,3 +1227,58 @@ and promotion comparison. No reversal or statistical gain claimed.
 PREFETCH_NEXT_MX=0 OUT="$RAW/mxctrl1/trial" bash tools/benchmark_small_campaign.sh extended
 PREFETCH_NEXT_MX=1 OUT="$RAW/mxcand1/trial" bash tools/benchmark_small_campaign.sh extended
 ```
+
+### Eight-row convolution tiles
+
+The [temporal tile experiment](inkling2-small-prefill.md#parallel-convolution-over-prompt-positions)
+changes only the grouped convolution launch and history ownership.
+For the 21,800-token development replay, keep mapped pages, prompt
+prefetch, router cutoff and the one-component experimental tensor-core
+profile. Disable next-layer MXFP8 staging. Use the same combined build
+as `combo1` and add only `-DIFN_SMALL_TILE_CONV` for the candidate.
+Each process computes one prediction per prompt without prefix reuse.
+
+| core-1 run | First prefill s | Six warm tok/s median ± MAD | Warm range | Median / slowest warm s | Peak MiB by GPU |
+|---|---:|---:|---:|---:|---:|
+| Earlier control mxctrl1 | 41.183 | 1426.10 ± 5.13 | 1416–1433 | 15.286 / 15.394 | 90866 / 89300 |
+| Tiled tconv3 | 40.263 | 1499.03 ± 2.74 | 1496–1509 | 14.543 / 14.571 | 90866 / 89296 |
+| Return tconv5 | 41.260 | 1426.84 ± 5.17 | 1415–1434 | 15.279 / 15.407 | 90866 / 89108 |
+
+Warm throughput rose 5.1% against each control. All 21 predictions
+were 150497 with matching logit digests and tensor-core pick counts.
+The first request includes population of the expert caches with an
+uncontrolled filesystem cache. Six repeats cannot characterize p99.
+Retain as an opt-in Small experiment pending qualification across
+workloads. These are prefill measurements only.
+
+For the second prompt under Nsight Systems (`pfyns1/ns1` vs
+`tconv4/ns1`), sum kernel end minus start for short name
+`ifn_small_state_conv` within the final `ifn_prompt` NVTX range.
+The same 24,912 launches took 1.097 vs 0.118 cumulative GPU seconds.
+Grid Y reached 1,024 on full MLP windows. Prompt wall time was
+15.761 vs 14.907 s. Wall and device durations overlap.
+
+Three 16,384-token routing captures and full logit files matched
+byte-for-byte (`mxcap0` vs `tconv2`). The FP32 state suite passed
+with odd-width rollback cases in `tconv4`. Both tensor-core builds
+fail the unchanged exact scalar comparison in the synthetic attention
+test at start 36, width 16, with identical first mismatch
+0.03955078125 vs 0.03947357088327408 (`tconv5/probe-*.log`).
+The difference remains open for that numerical profile.
+
+Use `tconv1/build.sh` for the tiled library and `tconv2/exact.sh` for
+the state test. With the router-cutoff exports and the corresponding
+library selected, run from the campaign checkout under reservation.
+
+```bash
+python3 -B test/inkling2_small_cuda_state.py "$EXACT" --wide-dense --long-prompt
+export PREFETCH_NEXT_MX=0 MAPPED_PAGES=1 PROMPT_PREFETCH=1 PREFETCH_YIELD=1
+LENGTH=16384 REPEAT=3 OUT=$PWD/capture INKLEBERRY_SMALL_TRACE_PROMPT=1 bash tools/benchmark_small_campaign.sh extended
+LENGTH=21800 REPEAT=7 OUT=$PWD/trial bash tools/benchmark_small_campaign.sh extended
+LENGTH=21800 OUT=$PWD/ns1 bash tools/benchmark_small_campaign.sh profile-extended
+```
+
+Compute Sanitizer memcheck on the tiled FP32 state suite reported
+zero errors using `--kernel-name kns=ifn_small_state_conv`
+(`tconv7/check.log`). The earlier `tconv6` invocation rejected an
+invalid filter before launching the test.
