@@ -68,3 +68,189 @@ any bytes of H2D demand in this replay. Peer payload counts the full
 FP32 input per split window plus one vector per returned expert pick.
 It excludes metadata and the existing trunk handoff. For the isolated
 CUDA timings and scope see [profiling](inkling2-small-profiling.md).
+
+## Does the placement gain survive checkpoint uploads?
+
+The [resident replay](inkling2-small-profiling.md#resident-results-and-decision)
+left a cost unmeasured. PCIe carries both remote slot contributions
+and the original weights for expert misses. Test first-use transfers
+within the same timing interval on core-1, with no change to the model
+executor, checkpoint precision, layer split, production ABI or Mini.
+
+### Reproduction
+
+The unprofiled transfer experiment used `10da8d6`. The two-device
+fixture adds a [verified checkpoint wrapper](../../test/inkling2_small_placement_stream.py).
+Use the existing model and receipt from the [ledger](inkling2-small-results.md),
+and the `ep1/inputs` files from the same route capture. Inputs must
+contain all 384 recorded windows for one 8K prompt. Under the exclusive
+reservation run from an empty output directory with source and tool
+paths available, using the existing GPU and health guards.
+
+```bash
+nvcc -DIFN_SMALL_WIDE_PROMPT -DIFN_SMALL_EXPERT_CHANNELS -std=c++20 -O3 \
+    --Werror all-warnings --fmad=false -gencode arch=compute_120a,code=sm_120a \
+    -Itest -Icuda -Isrc test/inkling2_small_placement.cu cuda/kernels_gemv.cu -o placement
+export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES="$GPU0,$GPU1"
+export LD_LIBRARY_PATH=/usr/local/cuda-13.5/lib64
+for suite in dev held; do
+    for gpu in "$GPU0" "$GPU1"; do
+        INKLEBERRY_TEST_GPU_UUID=$gpu python3 -B tools/run_cuda_smoke.py "$LD_LIBRARY_PATH" /bin/true
+    done
+    [[ $(ulimit -l) = unlimited || $(ulimit -l) -ge 12582912 ]]
+    awk '/MemAvailable:/ {exit !($2 >= 67108864)}' /proc/meminfo
+    /usr/bin/time -v -o "$suite.time" timeout 1200 python3 -B \
+        test/inkling2_small_placement_stream.py "$MODEL" "$VERIFIED" ./placement \
+        "inputs/$suite.txt" inputs/stripe.map inputs/balanced.map "$suite.csv" 2>"$suite.log"
+done
+python3 -B tools/summarize_small_placement.py dev.csv held.csv
+```
+
+Raw directory `ep3` includes the scripts, CSVs, logs and process
+receipts. CUDA executable SHA-256
+`197846f80a3cccbfad84fbd579194e404797709907130d06c3a858e011688995`.
+
+### Scope
+
+Verify the pinned checkpoint receipt before deriving extents and check
+identity again before publishing the CSV. Use one portable pinned buffer
+of 12,612,796,416 bytes (11.75 GiB), sized for the largest MXFP8 layer.
+Read all four matrices and scale arrays for each layer (two weights
+and two scales). Obtain NVFP4 outer factors from the corresponding
+expert amax and layer denominators. Each GPU has the same scratch and
+synthetic initial bank allocations as the previous replay. Upload
+every requested expert on its first appearance per layer, policy and
+pass. Reuse it for later windows in that layer. Each GPU queues its
+assigned slices on the stream that will consume them. Both streams
+finish before the pinned buffer is reused. There is no lookahead into
+later windows. The real 24/24 control uploaded the same byte volume
+on every pass of these prompts.
+
+The clock covers the H2D calls, GPU execution, peer transfers, packing,
+synchronization and ordered combination. It excludes filesystem reads,
+host allocation, expert ID grouping, descriptor setup and output checks.
+Inputs and coefficients for the timed experiment are synthetic.
+All repetitions for a layer finish before loading the next layer.
+Each sample sums the corresponding pass over 48 layers. It does
+not measure continuous request latency. The control here also benefits
+from fully pinned per-layer backing. The full model uses a mixture
+of pageable and pinned weights. These costs cannot be substituted
+directly into its TTFT.
+
+### Timed results
+
+One warm-up and six measured repetitions per layer. Percentiles pool
+the 2,304 timed windows for each policy. Intervals use the paired
+bootstrap on complete sums described for the resident replay. Narrow
+intervals reflect trial variation on a fixed input only.
+
+| Input | Placement | Seconds median [range] | Relative speed [interval] | Window p50 / p95 / p99 ms |
+|---|---|---:|---:|---:|
+| C | Layer | 25.147 [25.118, 25.164] | 1 | 48.62 / 127.10 / 225.62 |
+| C | Stripe | 14.042 [14.026, 14.046] | 1.791 [1.789, 1.793] | 27.91 / 70.33 / 117.72 |
+| C | Balanced | 13.230 [13.219, 13.241] | 1.901 [1.898, 1.903] | 25.42 / 67.45 / 115.70 |
+| Hungarian | Layer | 24.917 [24.899, 24.934] | 1 | 48.86 / 122.07 / 197.64 |
+| Hungarian | Stripe | 13.867 [13.861, 13.871] | 1.797 [1.796, 1.798] | 28.06 / 66.26 / 103.05 |
+| Hungarian | Balanced | 13.845 [13.838, 13.849] | 1.800 [1.799, 1.800] | 27.22 / 65.84 / 102.74 |
+
+All 5,376 three-way comparisons including warm-ups matched bytewise.
+The Hungarian trained-map advantage over stripe is 0.16%. There is
+little reason to distribute or update a workload-specific map yet.
+The two inputs do not establish how the placement behaves on decode
+or with other simultaneous users.
+
+Each process read 350.26 GiB of expert tensors once. Time in layer
+reads was 72.37 s on C and 26.94 s on Hungarian. GNU time reported
+331,065,728 and zero filesystem input blocks respectively (about
+157.86 and zero GiB of process-attributed block reads using 512-byte
+units). This is consistent with different Linux page-cache states.
+It does not establish a disk bandwidth or a guaranteed zero-I/O
+production regime. Peak process RSS 12.13 and 12.14 GiB, sampled GPU
+usage 19,722 / 19,746 MiB. These are isolated replay footprints.
+
+### Independent transfer accounting
+
+Repeat only the held-out workload under Nsight Systems with
+`4bef3a4`. Add `-DIFN_SMALL_PLACEMENT_PROFILE` to the build above
+and name the executable `profile`. This selects one diagnostic pass
+and adds NVTX ranges around each timed section. Keep the same
+reservation, environment and guards. See `ep3/trace.sh` and
+`ep3/tracebuild.sh`. The latter uses an identical source named
+`test/profile.cu` in the scratch checkout.
+
+```bash
+nsys profile --sample=none --cpuctxsw=none --trace=cuda,nvtx --output="$PWD/stream" \
+    python3 -B test/inkling2_small_placement_stream.py "$MODEL" "$VERIFIED" \
+    ./profile inputs/held.txt inputs/stripe.map inputs/balanced.map trace.csv
+nsys export --type sqlite --output stream.sqlite stream.nsys-rep
+python3 -B tools/summarize_small_placement.py stream.sqlite >overlap.json
+```
+
+| Seconds in 384 marked windows | Layer | Stripe | Balanced |
+|---|---:|---:|---:|
+| Elapsed | 25.118 | 14.020 | 14.009 |
+| At least one GPU active | 25.080 | 14.008 | 13.999 |
+| Both GPUs active | 0 | 11.379 | 11.297 |
+| Kernels active on either / both | 20.213 / 0 | 11.182 / 8.655 | 11.259 / 8.509 |
+| H2D active on either / both | 4.867 / 0 | 2.791 / 2.220 | 2.791 / 2.219 |
+| GiB/s during H2D activity | 53.00 | 92.42 | 92.40 |
+
+Device activity includes kernels and copies. Each category uses
+interval unions and intersections. Rows overlap and cannot be summed.
+The denominator for H2D bandwidth is time with at least one upload in
+flight. Both devices did work during 81.2% of the stripe interval.
+
+All three profiles uploaded exactly 276,958,973,952 bytes. The
+per-device bytes agree with the placement replay for every policy.
+Measured peer traffic was 0 / 36,826,951,680 / 35,538,149,376 bytes,
+also matching the model exactly. Simultaneous weight transfer on
+separate devices recovered much of the second link's capacity, even
+with the extra peer handoff inside these ranges. There is no evidence
+here that uploads and computation overlap effectively on the same
+device. Each stream still issues its own weight copies before using
+those experts.
+
+### Full-model activation replay
+
+At `4bef3a4` we repeated the Hungarian 8,192-token holdout on core-1
+with the 24/24 model and captured the first pass. Add
+`-DIFN_SMALL_CAPTURE_MOE` to the expert-channel test library build
+(`ep4/capturebuild.sh`). Build the unprofiled placement executable as
+above. Keep the same reservation, memory checks and checkpoint paths
+as the timed trial. The full script, logs and CSV are in sibling
+directory `ep4` under the same campaign root.
+
+```bash
+umask 077
+export CUDA=$PWD/capture.so
+INKLEBERRY_SMALL_CAPTURE_MOE=1 SUITE=held OUT=$PWD/capture LENGTH=8192 \
+    bash tools/benchmark_small_campaign.sh extended
+cmp capture/long8192/prompt-0.jsonl ../ep1/cap-held/long8192/prompt-0.jsonl
+python3 -B test/inkling2_small_placement_stream.py "$MODEL" "$VERIFIED" \
+    ./placement inputs/held.txt inputs/stripe.map inputs/balanced.map \
+    held.csv --capture capture/long8192/experts.bin
+```
+
+All three capture runs reproduced the prior predicted token and
+logits SHA-256 `0ff8021121482d5a371547911e88dd339aa64ad416fe0cad857e52d03f92a2cd`.
+The first route trace matched byte for byte. The 14,520,683,520-byte
+private capture stayed outside Git (SHA-256
+`9e7d532b08a8dc9b4eae1c522db75549f131889dc88a0c42f565d0c0602dc8f3`).
+
+Replay used the original activations, expert IDs, coefficients and
+checkpoint weights. Layer, stripe and balanced each matched the
+ordered expert sums before convolution bit for bit across 48 layers
+× 8 windows × 1,024 rows × 4,608 channels. The CSV contains each
+window and policy exactly once, for 1,152 successful checks and
+1,811,939,328 FP32 values per policy. This is a one-pass equivalence
+test against the running implementation. Capture overhead excludes
+these runs from performance comparisons.
+
+**Decision for review.** Test even/odd expert placement in live Small
+prefill under one execution owner. The trained map added little on
+the holdout. Keep the 24/24 path as a selectable control, preserve LRU
+and ordered reduction, and leave decode, MTP and Mini unchanged.
+The measured expert-stage gain includes direct uploads from a pinned
+layer. Integration must measure bounded staging, competition with
+live cache allocations, end-to-end TTFT and the effect on subsequent
+decode. No full-model speedup has yet been measured for this placement.
