@@ -424,3 +424,137 @@ requires critical demand below 453.39 GiB for these 1,016 tokens, a
 31.3% reduction. This excludes computation, peer traffic and real
 pageable transfer penalties. Evaluate cache policy against this gap
 before drawing conclusions from resident throughput alone.
+
+## Does frequency survive a change of workload?
+
+At d5b3b5043f62e072558897f4f943756ae06509c6 replay the same
+independent routes as above. The input directory contains decode2
+and decrows1. Keep generated JSONL beside the captures.
+
+```bash
+for map in stripe layer; do
+    python3 -B tools/replay_small_admission.py "$ROOT" --map "$map" \
+        > "$ROOT/decrows1/final-$map.jsonl"
+done
+python3 -B tools/replay_small_admission.py "$ROOT" --map layer \
+    --held-only --policy lru reset mru > "$ROOT/decrows1/held.jsonl"
+```
+
+All 528 records across both placements were generated, including
+development warmup and cold controls. The LRU cold and repeated
+prefill totals, individual decode-step uploads and repeated critical
+link sums matched the earlier accounting. The ordered route file
+has SHA-256 `d108947638244f94e8eeb75e257985b9f611ea908709dd2b40bc0bf0a2e218f7`.
+
+A scored lookup adds one per expert per 64 prompt rows and four per
+decode pick. Scores saturate at 31 and halve every 65,536 touches
+per device. MRU breaks ties among the lowest scores by evicting
+the newest unprotected expert. Age divides scores by four between
+cohorts. Reset forgets scores and keeps the weights and recency order.
+Neither uses future picks. The joint replay protects each current
+layer union until all lanes have been served. All-miss scalar fallback
+and individual scheduling in the live driver can choose other victims.
+
+**Modeled decode uploads in GiB with striped ownership.** Repeat
+totals cover eight requests (1,016 useful decode positions). Transitions
+warm on development prompts and measure four disjoint prompts (508
+positions). Each panel starts empty. No disjoint eight-lane transition
+is possible with this trace set.
+
+| Requests | Panel | LRU | MRU ties | Age | Reset |
+|---:|---|---:|---:|---:|---:|
+| 1 | Repeat | 112.54 | 0 | 0 | 88.12 |
+| 2 | Repeat | 486.94 | 165.26 | 193.05 | 325.79 |
+| 4 | Repeat | 824.77 | 401.64 | 431.92 | 527.99 |
+| 8 | Repeat | 1,038.96 | 671.02 | 683.27 | 719.78 |
+| 1 | Transition | 76.90 | 210.25 | 123.09 | 84.00 |
+| 2 | Transition | 119.97 | 240.62 | 174.56 | 95.12 |
+| 4 | Transition | 299.83 | 259.86 | 200.88 | 179.68 |
+
+The repeat-heavy policy would bring B=8 critical demand to 449.22 GiB,
+allowing at most 121.1 tok/s at 53.55 GiB/s per link before compute.
+Reset needs 476.52 GiB (114.2 tok/s). Even the better ceiling leaves
+almost no margin for the 120 tok/s objective. Both results assume full
+overlap of the two links within each layer. The [measured pageable
+experiment](inkling2-small-streaming.md#why-bounded-staging-lost)
+showed serialized uploads.
+
+At the current 24/24 split, the four unseen prompts needed 302.27 GiB
+under LRU versus 177.21 GiB after reset. The same decode totals also
+occurred after repeating those four prompts. Repeated prefill added
+219.97 versus 210.50 GiB. B=1 transitions regressed from 81.49 to
+84.77 GiB. Keep LRU as the general default. These prompts have informed
+policy selection and require new workloads for independent qualification.
+
+## Four independent requests on core-1 with cohort-local scoring
+
+**Hypothesis.** Repeated sweeps displace popular experts under LRU.
+The replay predicted 41% less decode traffic from rescoring the current
+cohort. Test the complete policy against LRU. This comparison does not
+isolate the marginal effect of resetting versus retaining scores.
+
+Use b6efda813bd2532fee619a36eb95810250d6bc79 with the campaign
+environment. The measured harness and both driver files match the
+recorded SHA-256 manifest. The model, 24/24 split, 74/80 GiB expert
+budgets, device libraries and greedy settings are unchanged. The only
+experimental settings are `--frequency-rows 64 --frequency-mru
+--frequency-reset`. Reset occurs after every lane joins and before the
+next cohort timer starts. Like lane construction, this metadata work
+is outside request timing. No prefix reuse or speculation.
+
+Raw receipts under `admit1` in the core-1 campaign directory include
+`run.sh`, `manifest`, `results.log`, command lines, hashes, per-process
+resource usage, sampled GPU telemetry and all individual timings.
+Use the four independent reference runs from `held1/rotation`.
+
+```bash
+export REFERENCE="$ROOT/held1/rotation/generation.json"
+export SUITE=held OUT="$PWD/result"
+bash tools/benchmark_small_campaign.sh admission
+reports=("$OUT"/{before,reset,after}/pipeline.json)
+python3 -B test/inkling2_small_pipeline.py --require-warm-ram "$REFERENCE" "${reports[@]}"
+python3 -B tools/benchmark_small_campaign.py compare-schedule --admission "${reports[@]}"
+python3 -B tools/benchmark_small_campaign.py summarize "${reports[@]}"
+```
+
+All 84 requests matched independent greedy predictions and logit
+digests (10,752 generated tokens). Hungarian, math, extraction and
+legal each contributed 128 prompt and 128 output tokens per cohort.
+Prefill accounts for the first prediction per lane. Decode counts
+508 useful tokens per cohort. Wall throughput counts 512 outputs.
+
+| Metric | LRU before | Local scores | LRU after |
+|---|---:|---:|---:|
+| First cohort wall seconds | 76.86 | 74.23 | 64.84 |
+| Warm prefill tok/s | 48.60 | 50.02 | 48.36 |
+| Warm decode tok/s [range] | 25.10 [22.58–25.25] | 31.35 [30.31–31.54] | 25.08 [24.95–25.14] |
+| Warm wall tok/s | 16.64 | 19.35 | 16.61 |
+| Warm wall seconds | 30.78 | 26.46 | 30.82 |
+| Last lane TTFT seconds | 10.54 | 10.24 | 10.59 |
+| Pooled inter-token p50 / p95 / p99 ms | 160 / 205 / 239 | 123 / 175 / 199 | 157 / 194 / 237 |
+| Worst observed warm interval seconds | 7.08 | 6.37 | 7.02 |
+| Prefill uploads GiB | 239.01 | 219.15 | 239.01 |
+| Decode uploads GiB | 329.69 | 194.07 | 329.69 |
+| Peak process RSS GiB | 268.3 | 268.0 | 271.6 |
+
+Warm metrics are medians over six repeats unless specified. The
+first cohort in each process fills RAM and VRAM with uncontrolled
+OS page-cache state. All subsequent expert misses hit host RAM.
+Peak pinned payload was 59.97 GiB in each arm. GPU memory sampled
+every 500 ms peaked at 86,076 / 89,108 MiB across the session.
+Median lane rates from first emission to last were 5.69, 6.37, 7.12
+and 7.85 tok/s under scoring. Early lanes wait for other prefills.
+
+The paired bootstrap (10,000 resamples of repeat indices, seed 127)
+gave 95% intervals of 1.209–1.300× and 1.211–1.261× for decode
+against the two controls. Wall throughput improved 16.3% and 16.5%.
+These intervals describe repeat variability on one panel. Measured
+uploads exceeded the simplified replay estimates by 9–10% for both
+arms. The reduction in decode bytes was 41.1%.
+
+**Decision.** Retain as an opt-in Small qualification experiment.
+Keep LRU as the default. Repeat gains do not establish transition
+safety. The multi-second stalls and 31.35 tok/s versus the initial
+90 tok/s B=4 objective still call for joint expert execution and
+independent scheduling experiments. This run used separate histories
+and stage overlap, without a shared expert multiplication across lanes.
