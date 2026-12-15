@@ -2312,3 +2312,15 @@ including window rollover, the flash transition and a scalar tail.
 The oversized probe uses a context large enough to reject on the
 actual tile limit. The earlier test assumed a 32-row limit even
 when a wider library was loaded.
+
+#### Bounded dense workspace
+
+Reproduce the uniform trial at `ee841b9`. With the same flags, the
+bounded variant reserves partial output for at most 128 × 6144
+elements per component per split. Products beyond that limit advance
+128 rows at a time with the original leading dimensions. The
+three-component BF16 input remains wide. At K8 this saves 216 MiB
+per stage relative to uniform 512. The 128-row and smaller builds
+keep their original workspace dimensions. The single-component
+BF16 experiment has no partials and uses its original dispatch.
+See `tilebound1/{operator,build,run}.sh` for the individual commands.

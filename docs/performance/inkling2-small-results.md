@@ -886,3 +886,45 @@ nearly unchanged total peak concealed pressure on the expert cache.
 The observed +1.02% is descriptive. Reject the uniform 512-row
 setting for promotion. Test keeping large products at 128 and
 widening only smaller products under a bounded workspace.
+
+The separate held-out 16,384-token replay (`tile512held/capture`)
+also matched all three archived route and logit pairs in
+`wideheld/drows1`. Its no-swap assertion failed at 21,303,951,360
+bytes of process swap. Exclude all of its timings. In the model-free
+`tile512att` fixture both global and sliding score kernels matched
+the unfused scalar check at all 14 tested lengths through 32,768.
+This tests score kernels separately from the fused model run.
+
+### Bound projection partials by output size
+
+The `ee841b9` uniform 512-row experiment above used up to 288 MiB
+of K8 partials. Repeating the fixture with a 72 MiB ceiling
+(`tilebound1/dense.log`) gave these CUDA event medians in µs.
+The 128-row control uses the same operands and K8 reduction.
+
+| Matrix rows × columns | Four 128s before | Bounded | Four 128s after |
+|---|---:|---:|---:|
+| 768 × 4608 | 83.424 | 61.296 | 83.296 |
+| 1024 × 4608 | 99.664 | 81.616 | 98.960 |
+| 6144 × 4608 | 526.112 | 525.616 | 522.944 |
+| 4608 × 6144 | 445.200 | 444.992 | 443.872 |
+
+Both large shapes now follow the same 128-row split in all three
+arms. All outputs matched the control. These isolated times exclude
+routing, attention, weight traffic from the host and inter-GPU copies.
+
+CUDA memcheck passed the bounded sequence test (`tilebound1/check.log`).
+All three bounded 8K runs in `tilebound8/capture` matched the full
+`bulkep1/capture` route and logit files. No process swap was sampled
+in any arm below. Identical cold expert upload volume on both cards.
+
+| Traced width | First tok/s | Warm tok/s | Extra evictions per GPU per pass | Extra bytes per GPU per warm pass |
+|---|---:|---|---:|---:|
+| 128 | 178.14 | 861.75, 881.08 | 0 | 0 |
+| Uniform 512 | 174.25 | 856.47, 892.24 | 15 | 268,738,560 |
+| Bounded 512 | 166.96 | 892.10, 884.99 | 3 | 53,747,712 |
+
+The cap recovers 12 expert slots per GPU relative to uniform 512.
+Keep the cap in the optional 512 build. Retain the 128-row control.
+Two warm observations with tracing and no reversal do not establish
+a speedup. No bounded 21.8K timing, decode or tail-latency claim.

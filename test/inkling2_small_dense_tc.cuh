@@ -30,7 +30,10 @@ constexpr int ifn_dense_parts = 32;
 struct ifn_small_dense_tc {
     static constexpr int elements = IFN_SMALL_ATTENTION_ROWS * 6144;
     __nv_bfloat16 operands[3 * elements];
-    float products[3 * elements * ifn_dense_parts];
+    // Bound the partial sums to the control's largest 128-row output.
+    // Wide K, V and relative projections still fit in a single pass.
+    static constexpr int output_limit = elements < 128 * 6144 ? elements : 128 * 6144;
+    float products[3 * output_limit * ifn_dense_parts];
 };
 
 __global__ void ifn_dense_split(const float *input, __nv_bfloat16 *packed, int size) {
@@ -73,8 +76,8 @@ cudaError_t ifn_dense_product(cublasHandle_t blas, cudaStream_t stream, ifn_smal
         rows > 6144 || cols > 6144 || cols % ifn_dense_parts)
         return cudaErrorInvalidValue;
     const float one = 1.f, zero = 0.f;
-    const int n = count * cols;
 #ifdef IFN_SMALL_DENSE_DIRECT
+    const int n = count * cols;
     ifn_dense_round<<<(n + 255) / 256, 256, 0, stream>>>(input, work->operands, n);
     const auto status = cudaGetLastError();
     if (status)
@@ -84,21 +87,28 @@ cudaError_t ifn_dense_product(cublasHandle_t blas, cudaStream_t stream, ifn_smal
                         &zero, out, CUDA_R_32F, rows, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT)
         == CUBLAS_STATUS_SUCCESS ? cudaSuccess : cudaErrorUnknown;
 #else
-    const int m = count * rows;
-    ifn_dense_split<<<(n + 255) / 256, 256, 0, stream>>>(input, work->operands, n);
-    cudaError_t status = cudaGetLastError();
-    if (status)
-        return status;
-    const int chunk = cols / ifn_dense_parts;
-    if (cublasGemmStridedBatchedEx(blas, CUBLAS_OP_T, CUBLAS_OP_N, rows, 3 * count, chunk,
-                                  &one, weights, CUDA_R_16BF, cols, chunk,
-                                  work->operands, CUDA_R_16BF, cols, chunk,
-                                  &zero, work->products, CUDA_R_32F, rows, 3 * m,
-                                  ifn_dense_parts, CUBLAS_COMPUTE_32F,
-                                  CUBLAS_GEMM_DEFAULT) != CUBLAS_STATUS_SUCCESS)
-        return cudaErrorUnknown;
-    ifn_dense_join<<<(m + 255) / 256, 256, 0, stream>>>(work->products, out, m);
-    return cudaGetLastError();
+    const int step = count * rows > ifn_small_dense_tc::output_limit ? 128 : count;
+    for (int i = 0; i < count; i += step) {
+        const int batch = count - i < step ? count - i : step;
+        const int n = batch * cols, m = batch * rows;
+        ifn_dense_split<<<(n + 255) / 256, 256, 0, stream>>>(input + i * cols, work->operands, n);
+        cudaError_t status = cudaGetLastError();
+        if (status)
+            return status;
+        const int chunk = cols / ifn_dense_parts;
+        if (cublasGemmStridedBatchedEx(blas, CUBLAS_OP_T, CUBLAS_OP_N, rows, 3 * batch, chunk,
+                                      &one, weights, CUDA_R_16BF, cols, chunk,
+                                      work->operands, CUDA_R_16BF, cols, chunk,
+                                      &zero, work->products, CUDA_R_32F, rows, 3 * m,
+                                      ifn_dense_parts, CUBLAS_COMPUTE_32F,
+                                      CUBLAS_GEMM_DEFAULT) != CUBLAS_STATUS_SUCCESS)
+            return cudaErrorUnknown;
+        ifn_dense_join<<<(m + 255) / 256, 256, 0, stream>>>(work->products, out + i * rows, m);
+        status = cudaGetLastError();
+        if (status)
+            return status;
+    }
+    return cudaSuccess;
 #endif
 }
 } // namespace
