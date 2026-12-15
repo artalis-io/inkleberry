@@ -52,6 +52,9 @@ struct ifn_small_prompt_work {
 // decompose the same residency range into full powers of two.
 struct ifn_small_tiles {
     int masked = 0, quads = 0, pairs = 0;
+#ifdef IFN_SMALL_SHARED_EXPERT
+    int full = 0; // 16-row groups at the front of the quad range
+#endif
 };
 
 struct ifn_small_cuda_work {
@@ -682,21 +685,33 @@ ifn_small_tiles ifn_small_pack_tiles(ifn_small_cuda_work *work, const int *order
         return tiles;
     }
 #endif
-    for (int width = work->reuse; width; width /= 2) {
+    int first_width = work->reuse;
+#ifdef IFN_SMALL_SHARED_EXPERT
+    if (first_width == 4 && work->pending_layer < ifn_small_nvfp4_layers)
+        first_width = 16;
+#endif
+    // Pack full shared groups before the existing 4/2/1 tail. No eight-row launch.
+    int previous = 0;
+    for (int width = first_width; width; width = width == 16 ? 4 : width / 2) {
         for (int start = 0; start < count;) {
             int stop = start + 1;
             while (stop < count && work->ids[order[stop]] == work->ids[order[start]])
                 ++stop;
             const int length = stop - start;
-            const int left = width == work->reuse ? length : length % (2 * width);
+            const int left = previous ? length % previous : length;
             for (int j = stop - left; j < stop - left % width; ++j)
                 temp[end++] = order[j];
             start = stop;
         }
+#ifdef IFN_SMALL_SHARED_EXPERT
+        if (width == 16)
+            tiles.full = end / 16;
+#endif
         if (width == 4)
             tiles.quads = end / 4;
         if (width == 2)
             tiles.pairs = (end - 4 * tiles.quads) / 2;
+        previous = width;
     }
     for (int i = 0; i < count; ++i)
         packed[i] = temp[i];
@@ -738,6 +753,10 @@ cudaError_t ifn_small_prompt_linear(ifn_small_prompt_work *p, const ifn_small_re
     return cudaGetLastError();
 }
 
+#if defined(IFN_SMALL_SHARED_EXPERT) || defined(IFN_SMALL_SHARED_SCREEN)
+#include "inkling2_small_shared_projection.cuh"
+#endif
+
 template <bool NVFP4>
 cudaError_t ifn_small_project_prompt(ifn_small_prompt_work *p, const ifn_small_resident_weights *table,
                                       int first, int picks, ifn_small_tiles tiles, cudaStream_t stream, int rows) {
@@ -749,7 +768,17 @@ cudaError_t ifn_small_project_prompt(ifn_small_prompt_work *p, const ifn_small_r
 #endif
         const int pairs = tiles.quads * 4;
         const int singles = pairs + tiles.pairs * 2;
-        IFN_SMALL_CUDA_TRY((ifn_small_prompt_linear<NVFP4, 4>(p, table, order, tiles.quads, down, stream)));
+        int shared = 0;
+#ifdef IFN_SMALL_SHARED_EXPERT
+        if (NVFP4 && tiles.full) {
+            shared = 16 * tiles.full;
+            ifn_shared_projection<1><<<dim3(ifn_small_width / 4, tiles.full), dim3(32, 4), 0, stream>>>(
+                p, table, order, down, down ? p->output : p->up);
+            IFN_SMALL_CUDA_TRY(cudaGetLastError());
+        }
+#endif
+        IFN_SMALL_CUDA_TRY((ifn_small_prompt_linear<NVFP4, 4>(
+            p, table, order + shared, tiles.quads - shared / 4, down, stream)));
         IFN_SMALL_CUDA_TRY((ifn_small_prompt_linear<NVFP4, 2>(p, table, order + pairs, tiles.pairs, down, stream)));
         return ifn_small_prompt_linear<NVFP4, 1>(p, table, order + singles, picks - singles, down, stream);
     };

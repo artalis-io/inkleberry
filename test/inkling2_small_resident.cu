@@ -197,12 +197,9 @@ struct ifn_panel {
 };
 
 #if defined(IFN_SMALL_EXPERT_CHANNELS) && !defined(IFN_SMALL_MMA_UP)
-// The timing panel has constant rows. Vary every channel here so a
-// scatter permutation cannot hide behind equal outputs or cancellation.
-void ifn_check_channels(cudaStream_t stream) {
-    ifn_panel panel(true, true, 8, 4, stream);
+void ifn_randomize_panel(ifn_panel &panel) {
     auto *p = panel.work.prompt;
-    constexpr int picks = 8 * ifn_small_router_top;
+    const int picks = panel.rows * ifn_small_router_top;
     unsigned seed = 127;
     auto randomize = [&](auto *dst, size_t count, auto value) {
         using T = decltype(value(0u));
@@ -219,8 +216,21 @@ void ifn_check_channels(cudaStream_t stream) {
         randomize(w.scales, n / 16, [](unsigned a) { return uint8_t(36 + a % 32); });
     }
     auto sample = [](unsigned a) { return (int(a) - 32768) / 32768.f; };
-    randomize(p->input, 8 * ifn_small_width, sample);
+    randomize(p->input, panel.rows * ifn_small_width, sample);
     randomize(p->activation, picks * ifn_small_intermediate, sample);
+}
+
+#ifdef IFN_SMALL_SHARED_SCREEN
+#include "inkling2_small_shared_screen.cuh"
+#endif
+
+// The timing panel has constant rows. Vary every channel here so a
+// scatter permutation cannot hide behind equal outputs or cancellation.
+void ifn_check_channels(cudaStream_t stream) {
+    ifn_panel panel(true, true, 8, 4, stream);
+    auto *p = panel.work.prompt;
+    constexpr int picks = 8 * ifn_small_router_top;
+    ifn_randomize_panel(panel);
     const size_t elements = picks * ifn_small_width;
     auto *control = panel.storage.allocate<float>(elements);
     std::vector<float> a(elements), b(elements);
@@ -275,11 +285,25 @@ void ifn_measure(bool nv, int rows, int reuse, cudaStream_t stream) {
 
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
+    (void)argv;
+    if (argc > 1) {
+#ifdef IFN_SMALL_SHARED_SCREEN
+        if (argc != 2 || (std::strcmp(argv[1], "--screen") && std::strcmp(argv[1], "--check")))
+#endif
+            return 2;
+    }
     cudaStream_t stream;
     ifn_check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
 #if defined(IFN_SMALL_EXPERT_CHANNELS) && !defined(IFN_SMALL_MMA_UP)
     ifn_check_channels(stream);
+#ifdef IFN_SMALL_SHARED_SCREEN
+    if (argc == 2) {
+        ifn_shared_screen(stream, !std::strcmp(argv[1], "--screen"));
+        ifn_check(cudaStreamDestroy(stream));
+        return 0;
+    }
+#endif
 #endif
     std::puts("format,rows,reuse,rep,model,width,microseconds");
     for (bool nv : {true, false}) {
