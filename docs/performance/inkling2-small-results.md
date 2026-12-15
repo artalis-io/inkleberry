@@ -2153,3 +2153,176 @@ cannot establish tail latency. Leave next-layer staging disabled
 by default. Moving more bytes earlier failed to improve throughput
 consistently and increased total transfers. The scope ends with the
 first predicted token, before any decode or MTP verification.
+
+### Selecting expert GEMM tiles by group size
+
+The [Maya prefill loop](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1485-L1529)
+and our experimental path already run two matrix products per
+expert group. The question here is whether fixing the cuBLASLt
+plan at 128 columns wastes compute on large groups. No precision,
+weight, accumulation, cache or scheduling changes are part of this test.
+
+Use the second prompt in `rankns1/ns1/long21800.sqlite`. In
+`CUPTI_ACTIVITY_KIND_KERNEL`, join `shortName` to `StringIds.id`,
+filter `value='ifn_tc_gather'` and launches contained in that
+`ifn_prompt` NVTX range on either GPU. Write ascending `gridX count`
+pairs, grouped by gridX. See `ltReplay3/run.sh` under the raw root.
+The resulting `sizes` SHA-256 is
+`6153a9a2549ffb4d223ea849dfbbf7549b57420505a7a96464c1ef74a72ca445`.
+
+At `3933e13`, replay the 2,288 distinct sizes with synthetic FP16
+operands (seed 8543) and FP32 output. Check every element against
+the corresponding prefix of the 16,384-row control product. Repeat
+on each reserved GPU, with only that device visible. For timing,
+replay the full frequencies on GPU 0. Use the existing idle guard.
+
+```bash
+/usr/local/cuda-13.5/bin/nvcc -std=c++20 -O3 --Werror all-warnings --fmad=false \
+    -arch=sm_120a -lcublasLt test/inkling2_small_gemm_replay.cu -o replay
+for gpu in "$GPU0" "$GPU1"; do
+    INKLEBERRY_TEST_GPU_UUID=$gpu python3 -B tools/run_cuda_smoke.py \
+        /usr/local/cuda-13.5/lib64 ./replay --check < sizes
+done
+INKLEBERRY_TEST_GPU_UUID=$GPU0 python3 -B tools/run_cuda_smoke.py \
+    /usr/local/cuda-13.5/lib64 ./replay < sizes > timings
+```
+
+All five plans (128, 512, 1024, 2048 and 4096 columns) matched
+bitwise on both cards for both products. Algorithm ID 67 alone
+cannot identify the tile. The 128 and 1024 plans selected tiles
+15 and 412 respectively, both with stages ID 35, no split-K and
+zero workspace. The trial requires these settings and switches
+only above 512 rows. This cutoff was chosen on the development trace.
+
+Median CUDA event milliseconds over five passes from
+`ltReplay1/timings`. The timing run predates stricter plan checks
+and tile reporting. Final check logs are under `ltReplay3`.
+
+| K | Plan columns | 1–64 rows | 65–512 | 513–16,384 |
+|---:|---:|---:|---:|---:|
+| 4608 | 128 | 508.7 | 698.2 | 1574.4 |
+| 4608 | 1024 | 1420.1 | 1092.2 | 1122.6 |
+| 2304 | 128 | 283.3 | 369.9 | 840.4 |
+| 2304 | 1024 | 737.4 | 569.1 | 588.5 |
+
+Only 4,165 of 27,520 groups exceed 512 rows. They account for
+6,001,674 of 8,371,200 selections and 382.3 TFLOP of matrix work
+at two operations per multiply-add. The sum of their median times
+fell 29.1%, equivalent to 158 → 223 TFLOP/s in isolation. Reusing
+synthetic buffers omits unpack, transfers, scatter and inter-device
+imbalance. At an even split with no overlap the observed 704 ms
+saving would be about 352 ms per request on two GPUs.
+
+For the integrated test at `0f60917`, repeat the 16K expert window
+configuration above with `SCAN_KEEP_ROWS=32`, `PREFETCH_YIELD=1`,
+`MAPPED_PAGES=1`, `PROMPT_PREFETCH=1` and `PREFETCH_NEXT_MX=0`.
+Use `wide16/layerhost.so` throughout. Add only `-DIFN_SMALL_WIDE_LT`
+to `dmacap1/build.sh` in the trial. Use separate output directories.
+
+```bash
+# Control, trial, control. Set CUDA to the corresponding build.
+WIDE_LT="$trial" LENGTH=21800 REPEAT=7 bash tools/benchmark_small_campaign.sh extended
+python3 -B tools/benchmark_small_campaign.py compare-prefill --wide-lt \
+    "$RAW"/{lta1,ltb1,ltc1}/trial/long21800/generation.json
+```
+
+The measured trial binary in `ltcap1` predates the final compile-time
+guard. The rebuild in `ltverify1` had a different ELF hash. Host
+`.text` matched byte for byte and `cuobjdump -sass` matched after
+normalizing anonymous namespace hashes (`GLOBAL__N__[[:xdigit:]]{8}_`).
+The common normalized SASS digest was
+`f33c3dfab836bd5e07abaa35cdd6e958eda0dbf476e3a7e91b9d8512ec48bfb9`.
+
+For 21,800 C tokens each process starts with empty expert caches.
+Every request recomputes the full prompt through the first prediction.
+The six repeats in each timing arm reuse expert weights. No prefix
+reuse, decode, MTP or concurrent requests. `ltcap0` and `ltcap1`
+record three separate route captures each. All six matched byte for
+byte, including all 200,058 logits. All 21 untraced predictions were
+150497 with matching logit digests and tensor-core selection counts.
+
+| Arm | First s | Warm tok/s ± MAD | Warm median / worst s | GPU peaks MiB |
+|---|---:|---:|---:|---:|
+| lta1 | 31.800 | 2061 ± 36 | 10.581 / 11.036 | 90868 / 89314 |
+| ltb1 | 31.715 | 2082 ± 41 | 10.474 / 10.858 | 90868 / 89312 |
+| ltc1 | 31.851 | 2058 ± 32 | 10.592 / 11.044 | 90868 / 89314 |
+
+The trial beat both controls at every corresponding warm position.
+Warm median rate ratios were 1.0102 and 1.0113. Paired bootstrap
+95% intervals were [1.0076, 1.0212] and [1.0105, 1.0220]. These
+describe one prompt and six paired positions. They cannot establish
+a general tail latency improvement. Two queued arms initially reached
+their prerequisite checks out of order. Both exited before inference.
+See `retry.log` in ltb1 and ltc1 for the sequential runs.
+
+First-use expert transfers were 283.33 GiB in every arm, with
+59.97 GiB from pinned buffers. Warm median transfers were 156.67 GiB
+with 55.92 GiB pinned. No process storage reads or boundary swap
+were recorded. The trial spent 10.907 s allocating pinned sources
+and recorded 4.974 s of read calls on first use. These timers can
+overlap other work. Replays recorded zero for both. The measured
+wall improvement of 107–118 ms leaves most of the gap unexplained
+by tile choice.
+
+- Route capture SHA-256 `785641f0f687076520f0413c40843ae03bc1780941ca3a45849a5d59a4a9d250`
+- Logits SHA-256 `600d8bb3bddb6e217718df0e4c9a8c51439637f5a2d891345487d2f2674a4bf3`
+
+### Peer transfer integrity incident on core-1
+
+On December 15–16, 2026, the 32,768-token Hungarian cross-check
+failed. Reject the direct-peer 32K results from this session.
+Keep the wide tile policy experimental. The earlier 21,800-token
+records agree with prior captured outputs but predate peer sentinels.
+Requalify before any promotion.
+
+| Raw run | Transfer path | Observed result |
+|---|---|---|
+| lt32cap | Wide, direct | Two exact matches followed by token 150220 instead of 60732. All 32,768 routes changed at layer 1 after identical layer 0 selections. |
+| lt32ref2 | Original, direct | Seven different route hashes, one identical incorrect logit hash and token 150220 across seven generations. |
+| lt32rep | Wide rebuild, direct | Same failure pattern in a new process. |
+| ltpeer1 | Standalone CUDA, no weights | Every 32-bit word differed on eight 288 MiB copies, two each per direction and sync/async mode. CUDA calls returned success. |
+| ltstandalone | Existing C transport check | 90 KiB staged handoff passed at 13.390 µs mean across 1,000 copies. Direct handoff failed its payload check. |
+| ltstg2 | Stage expert traffic only | First difference moved to layer 24, exactly at the separate resident frame transfer. Token 63 all three times. |
+| ltstg3 | Stage both, original plan | All three route files and final logits matched mx32cap0 byte for byte. Token 60732. |
+
+The large-copy test seeded each source word with
+`index * 215633u + 77 + iteration` and filled the destination
+with byte `0x40 + iteration`. The first GPU 0 → 1 word read
+`0xbad0fb00` and GPU 1 → 0 retained the destination fill. See
+`ltpeer1/check.cu` and `session.log`. Driver 620.70.10 reported
+peer reads supported, with both GPUs at 32 GT/s ×16.
+The cause below the CUDA copy interface remains undetermined.
+
+Reproduce the smaller transport test on reserved idle devices in
+the same physical order as the campaign. Stop on either failure.
+
+```bash
+cuda=/usr/local/cuda-13.5
+cc -std=c11 -O3 -Wall -Wextra -Werror -I"$cuda/include" \
+    test/inkling2_small_cuda_handoff.c -L"$cuda/lib64" \
+    -Wl,-rpath,"$cuda/lib64" -lcudart -o handoff
+./handoff --staged && ./handoff --p2p
+```
+
+At `ad228e7` the summarizer hashes each prompt route file and
+compares repetitions by prompt. It rejected lt32ref2 despite
+identical logits and accepted ltcap0, ltcap1 and mx32cap0.
+At `3c266aa` rebuild the private CUDA attention library. The Small
+driver exercises both directions before capture and after each
+ordinary generation outside the measured interval. The first
+bad direction aborts the run. `ltverifyguard2` detected forward
+corruption on the real device. This samples the link at boundaries.
+It cannot guarantee integrity between probes. Continue comparing
+against independent known-good captures.
+
+For isolation only, `ltstaged1/run.sh` built a synchronous 16 MiB
+pinned host bounce buffer in the scratch checkout. `ltstg3/run.sh`
+also rebuilt the resident frame library with this transport.
+These diagnostic binaries are excluded from all performance
+comparisons. No automatic fallback or production transport change.
+
+The corresponding wide-plan isolation build (`ltstg4`) passed
+all three 32K captures with both transfers staged. All six staged
+captures across the two plans matched the original Hungarian route
+and logit hashes above. Keep direct peer qualification suspended
+until both directions pass data checks and the pinned traces reproduce.
