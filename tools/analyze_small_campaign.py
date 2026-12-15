@@ -124,6 +124,48 @@ def stage_transfers(ranges, copies, start, end):
     return dict(totals)
 
 
+def expert_uploads(spans, activities):
+    """Union across both GPUs in each synchronous expert callback.
+
+    Activities are (start, end, source, bytes). A null source denotes a
+    kernel. Supply only H2D copies matching expert weight or scale banks.
+    Reject boundary crossings rather than misassign bytes.
+    """
+    totals = [Counter() for _ in spans]
+    cursor = 0
+    for start, end in spans:
+        if not cursor <= start < end:
+            raise ValueError("Invalid expert spans")
+        cursor = end
+    index = previous = 0
+    until = dict(kernel=0, upload=0, either=0)
+    for start, end, source, size in activities:
+        if not previous <= start <= end:
+            raise ValueError("Invalid activity order")
+        previous = start
+        while index < len(spans) and start >= spans[index][1]:
+            index += 1
+        if index == len(spans):
+            break
+        left, right = spans[index]
+        if end <= left:
+            continue
+        if start < left or end > right:
+            raise ValueError("Activity crosses expert boundary")
+        row = totals[index]
+        if source is not None:
+            if source not in (0, 1) or size <= 0:
+                raise ValueError("Invalid upload")
+            row["pinned" if source else "pageable"] += size
+        for group in ("kernel" if source is None else "upload", "either"):
+            row[group] += max(0, end - max(start, until[group]))
+            until[group] = max(until[group], end)
+    return [dict(pageable_bytes=r["pageable"], pinned_bytes=r["pinned"],
+                 exposed_s=(r["either"] - r["kernel"]) / 1e9,
+                 overlap_s=(r["upload"] + r["kernel"] - r["either"]) / 1e9)
+            for r in totals]
+
+
 def analyze(db, interval):
     activity = activity_seconds(db, interval)
     devices = utilization(db.execute("""
@@ -193,6 +235,21 @@ def analyze(db, interval):
         if sum(by_stage.values(), Counter()) != transfers:
             raise ValueError("Callback bytes do not reconcile")
         detail["callback_bytes"] = by_stage
+        spans = [(a, b) for a, b, label in callbacks if label == "ifn_stage_experts"]
+        if spans:
+            # Down has 2304 rows, gate/up twice that. NVFP4 packs two
+            # weights per byte, MXFP8 one. Scale blocks hold 16 or 32
+            # weights. A size threshold would include cold router loads.
+            elements = 4608 * 2304
+            sizes = [elements // 32, elements // 16, elements // 8,
+                     elements // 2, elements, elements * 2]
+            detail["expert_uploads"] = expert_uploads(spans, db.execute("""
+                SELECT start,end,NULL,0 FROM CUPTI_ACTIVITY_KIND_KERNEL WHERE start>=? AND end<=?
+                UNION ALL
+                SELECT start,end,srcKind,bytes FROM CUPTI_ACTIVITY_KIND_MEMCPY
+                WHERE start>=? AND end<=? AND bytes IN (?,?,?,?,?,?)
+                AND (copyKind=1 OR (copyKind=10 AND srcKind=1 AND dstKind=2))
+                ORDER BY 1""", (*interval, *interval, *sizes)))
     return dict(duration_s=duration, activity_s=activity, devices=devices, transfers=dict(transfers), **detail,
                 copies=copies, kernels=kernels, expert_grids=expert_grids, runtime=api, idle_s=gaps)
 
@@ -215,7 +272,15 @@ def replay(path, reference):
             ORDER BY start"""))
         if [r[0] for r in ranges] != ["ifn_checkpoint_index", "ifn_device_setup"] + ["ifn_prompt", "ifn_decode"] * len(runs):
             raise ValueError("Missing or incomplete NVTX ranges")
-        return [dict(phase=name, **analyze(db, (a, b))) for name, a, b in ranges]
+        phases = [dict(phase=name, **analyze(db, (a, b))) for name, a, b in ranges]
+        if raw.get("frame_mode") == "device_rows":
+            for phase, run in zip(phases[2::2], raw["runs"], strict=True):
+                uploads = phase.get("expert_uploads", [])
+                measured = sum(u["pinned_bytes"] + u["pageable_bytes"] for u in uploads)
+                expected = sum(t["expert_upload_bytes"] for t in run["prefill_expert_tiers"])
+                if not uploads or measured != expected:
+                    raise ValueError("Expert upload trace does not reconcile with cache counters")
+        return phases
 
 
 if __name__ == "__main__":

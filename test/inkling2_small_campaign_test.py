@@ -8,7 +8,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_long import attention, projections
-from analyze_small_campaign import direction, idle_attribution, stage_activity, stage_transfers, utilization
+from analyze_small_campaign import direction, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization
 
 
 class Occupancy(unittest.TestCase):
@@ -40,6 +40,17 @@ class Occupancy(unittest.TestCase):
                               (ranges, [(0, 13, 1, 0, 2, 12)])]:
             with self.assertRaises(ValueError):
                 stage_transfers(spans, events, 0, 12)
+
+    def test_expert_upload_union(self):
+        spans = [(2, 12), (12, 22)]
+        events = [(0, 2, None, 0), (2, 7, 0, 30), (3, 8, 1, 50),
+                  (5, 9, None, 0), (6, 12, None, 0), (12, 18, 1, 100)]
+        self.assertEqual(expert_uploads(spans, events), [
+            dict(pageable_bytes=30, pinned_bytes=50, exposed_s=3e-9, overlap_s=3e-9),
+            dict(pageable_bytes=0, pinned_bytes=100, exposed_s=6e-9, overlap_s=0)])
+        for bad in [[(1, 3, None, 0)], [(9, 13, 1, 100)], [(2, 9, 2, 90)], events[1::-1]]:
+            with self.assertRaises(ValueError):
+                expert_uploads(spans, bad)
 
     def test_device_idle(self):
         intervals = [(1, 6, "copy"), (2, 4, "device"), (3, 5, "device"),
@@ -211,6 +222,18 @@ class Campaign(unittest.TestCase):
         self.assertEqual(compare_prefill(paths, device_rows=True), result)
         with self.assertRaises(ValueError):
             compare_prefill(paths, device_rows=True, prompt_scan=True)
+        for p in paths:
+            p.write_text(json.dumps(dict(json.loads(p.read_text()), frame_mode="device_rows", cache={})))
+        with self.assertRaises(ValueError):
+            compare_prefill(paths, pin_mx=True)
+        changed = json.loads(paths[1].read_text())
+        changed["cache"]["pin_layers"] = list(range(40, 48))
+        paths[1].write_text(json.dumps(changed))
+        self.assertEqual(compare_prefill(paths, pin_mx=True), result)
+        changed["cache"]["pin_after_mib"] = 1
+        paths[1].write_text(json.dumps(changed))
+        with self.assertRaises(ValueError):
+            compare_prefill(paths, pin_mx=True)
         for p, contents in zip(paths, controls, strict=True):
             p.write_text(contents)
         paths[1].write_text(original)

@@ -49,6 +49,10 @@ if [[ -n ${PROMPT_PIN_AFTER_MIB:-} ]]; then
     [[ ${PROMPT_SCAN:-0} = 1 && $PROMPT_PIN_AFTER_MIB =~ ^[1-9][0-9]*$ ]]
     proof+=(--pin-after-mib "$PROMPT_PIN_AFTER_MIB")
 fi
+if [[ ${PROMPT_PIN_MX:-0} = 1 ]]; then
+    [[ ${PROMPT_SCAN:-0} = 1 && ${MX_TC:-0} = 1 && -n ${PROMPT_PIN_AFTER_MIB:-} ]]
+    proof+=(--pin-layers {40..47})
+fi
 if [[ ${FIXED_GEMM:-0} = 1 ]]; then
     proof+=(--fixed-gemm)
 fi
