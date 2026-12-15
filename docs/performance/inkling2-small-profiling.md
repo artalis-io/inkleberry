@@ -740,3 +740,49 @@ score tiles 6.644 s, attention state 2.751 s and dense join 4.152 s.
 The kernel times overlap. These are priorities for isolation, not
 additive wall-time savings. The 8,256 attention calls are 48 layers
 times 170 full tiles and two tail calls per layer.
+
+## Fused Small prefill at 21,800 positions
+
+Follow-up to the [fused screen](inkling2-small-prefill.md#fused-attention-with-fp32-history).
+Run `$RAW/flashns/run.sh` (checkout `ae03ab2`, binary from `flash2`).
+It uses `FLASH=1 DENSE_TC=1 LENGTH=21800` and the same EP settings as
+the unprofiled screen. From the scratch checkout with those settings run
+
+```sh
+OUT=$PWD/ns bash tools/benchmark_small_campaign.sh profile-extended
+python3 -B tools/analyze_small_campaign.py ns/long21800.sqlite ../flash2/trial/long21800 >ns.json
+```
+
+Both instrumented first predictions and complete logit digests matched
+the corresponding uninstrumented experimental requests. The warm NVTX
+interval spans 52.697 seconds. Use the uninstrumented trial for rates.
+The previous trace was taken before the four-query value optimization
+and used a different numerical profile.
+
+| Warm interval | Calls | Wall s | Both GPUs idle s | H2D GB | D2H GB | Peer GB |
+|---|---:|---:|---:|---:|---:|---:|
+| Before attention | | 3.353 | 0.891 | 19.714 | 25.746 | 2.009 |
+| Attention including projections and convolution | 8,256 | 15.925 | 0.921 | 25.716 | 19.287 | 0 |
+| Before experts | | 2.362 | 0.220 | 19.325 | 19.310 | 0 |
+| Experts | 528 | 31.049 | 3.313 | 173.620 | 19.358 | 95.702 |
+| Head and remainder | | 0.008 | 0.005 | 0.024 | 0.001 | 0 |
+| Total | | 52.697 | 5.349 | 238.399 | 83.703 | 97.711 |
+
+The time union comprises 35.410 s of kernels alone, 10.483 s of copies
+alone, 1.455 s of both and 5.349 s of neither. GPU 0 was active 30.026 s,
+GPU 1 for 32.507 s and both for 15.184 s. There were 1,291,397 launches.
+The four fused kernels each ran 7,440 times. Their cumulative device
+time was 1.105 s, including 0.643 s in the main kernel, 0.263 s bias,
+0.144 s operand packing and 0.055 s combine. Projections, clipping,
+convolution, short tiles and transfers remain inside the callback.
+
+The largest named device costs were the MXFP8 linear path (14.607 s),
+NVFP4 expansion (10.310 s across 212,522 launches) and the dense join
+(4.121 s). A further 6.377 s is labelled Kernel2 in the short-name
+report. Do not attribute it to a single operation without correlation.
+Device totals overlap. There were 173,046 split-K reduction launches
+and 25,441 runtime stream synchronizations. Their cumulative times
+cannot be added to wall time. Expert callbacks occupy 59% of this
+interval. Even eliminating the entire fused kernel family would leave
+the run above the 43.6 s budget for 500 tok/s. Prioritize stable expert
+reduction, weight expansion reuse and the last eight layers.
