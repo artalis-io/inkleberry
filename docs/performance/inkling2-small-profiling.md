@@ -1365,3 +1365,41 @@ seconds. Target their first window for earlier transfer scheduling.
 Saving the entire final window's exposed uploads could recover only
 about 5 ms in the cutoff trace. Any earlier staging must protect
 in-flight experts from scan eviction and preserve the bounded cache.
+
+### Did earlier MXFP8 uploads leave more kernels ready to run?
+
+For each 21,800-token trace, take the second request in one fresh
+process. Count the union of expert DMA time with no running kernel on
+either device. Correlate each kernel with its CUDA runtime call. Expand
+the kernel interval back to the earlier of API return and GPU start,
+then to API entry. Differences between the unions give three disjoint
+parts of the exposed time, in seconds.
+
+| Schedule | Exposed | No outstanding launch | Call in progress only | At least one launch returned |
+|---|---:|---:|---:|---:|
+| Router cutoff | 2.870 | 2.058 | 0.788 | 0.024 |
+| Earlier MXFP8 | 2.717 | 1.518 | 1.168 | 0.031 |
+
+Earlier staging moved 1,401 uploads (46,016,999,424 bytes) forward.
+The no-launch interval shrank by 540 ms, but time inside launch calls
+grew by 380 ms during exposed DMA. These categories describe host
+submission progress. They cannot establish why a launch took time or
+whether a stream dependency blocked execution. Layer labels identify
+the active layer at copy time, which can differ from the destination.
+
+Prompt wall time changed from 15.761 to 15.511 s under tracing.
+Attention callbacks took 6.053 vs 6.805 s and expert callbacks took
+8.322 vs 7.292 s. These overlap the DMA accounting above. This
+single diagnostic did not predict [sustained performance](inkling2-small-results.md#next-layer-mxfp8-staging).
+
+Use the router cutoff exports with mapped pages, prompt prefetch
+and yield enabled. The two captures were separate sessions on core-1.
+The second was diagnostic only after the timed trial failed its
+activity check.
+
+```bash
+PREFETCH_NEXT_MX=0 LENGTH=21800 OUT="$RAW/pfyns1/ns1" bash tools/benchmark_small_campaign.sh profile-extended
+PREFETCH_NEXT_MX=1 LENGTH=21800 OUT="$RAW/mxdiag1/ns1" bash tools/benchmark_small_campaign.sh profile-extended
+python3 -B tools/analyze_small_submit.py "$RAW/pfyns1/ns1/long21800.sqlite" >reference.json
+python3 -B tools/analyze_small_submit.py "$RAW/mxdiag1/ns1/long21800.sqlite" >submit.json
+```

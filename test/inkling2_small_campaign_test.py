@@ -7,6 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
+from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, label_uploads, projections, tc_projections
 from analyze_small_campaign import direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
@@ -22,6 +23,17 @@ class Occupancy(unittest.TestCase):
         self.assertEqual(rows[2]["positions"], 2)
         with self.assertRaises(ValueError):
             label_uploads(rows[:-1], 16385, 8192)
+
+    def test_launch_boundaries(self):
+        # Overlapping copies count once. The second launch returns
+        # after its kernel starts, inside a gap in the first stream.
+        copies = [(0, 7, 0, 64), (5, 14, 1, 64)]
+        kernels = [(5, 7, 1, 3), (10, 12, 8, 11)]
+        parts = submission_gaps((0, 14), copies, kernels)
+        for key, ns in dict(exposed_s=10, no_launch_s=4, launching_s=4, returned_s=2).items():
+            self.assertAlmostEqual(parts[key] * 1e9, ns)
+        with self.assertRaises(ValueError):
+            submission_gaps((0, 14), copies, [(3, 5, 4, 5)])
 
     def test_overlap(self):
         rows = [(0, 8, 0), (1, 3, 0), (2, 9, 1), (4, 10, 0), (11, 12, 1)]
