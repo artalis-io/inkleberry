@@ -208,7 +208,13 @@ def split_window(device, address, cleanup, reuse, layer, rows):
         assert bytes(output) == bytes(reference)
         if reuse > 1:
             delta = [y - x for x, y in zip(before, counters())]
-            if len(delta) == 8:
+            if hasattr(lib, "ifn_small_cuda_dense_rows"):
+                dense = nvfp4 and reuse == 4 and count >= lib.ifn_small_cuda_dense_rows()
+                octets, tail = divmod(count, 8) if dense else (0, count)
+                quads, tail = divmod(tail, 4)
+                pairs, singles = divmod(tail, 2)
+                groups = [singles, pairs, 0, quads, 0, 0, 0, octets]
+            elif len(delta) == 8:
                 octets, tail = divmod(count, 8)
                 groups = [int(i == tail) for i in range(1, 8)] + [octets]
             else:

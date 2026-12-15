@@ -46,12 +46,19 @@ struct ifn_small_prompt_work {
     float up[picks * ifn_small_width];
     float activation[picks * ifn_small_intermediate];
     float output[picks * ifn_small_width];
+#ifdef IFN_SMALL_MAYA_ROWS
+    float maya_rows[IFN_SMALL_PROMPT_ROWS * ifn_small_width];
+    float maya_weights[ifn_small_width * ifn_small_width];
+#endif
 };
 
 // Width eight uses one masked block for a short tail. Smaller widths
 // decompose the same residency range into full powers of two.
 struct ifn_small_tiles {
     int masked = 0, quads = 0, pairs = 0;
+#ifdef IFN_SMALL_MAYA_ROWS
+    int dense = 0;
+#endif
 #ifdef IFN_SMALL_SHARED_EXPERT
     int full = 0; // 16-row groups at the front of the quad range
 #endif
@@ -720,6 +727,31 @@ ifn_small_tiles ifn_small_pack_tiles(ifn_small_cuda_work *work, const int *order
 #endif
     // Pack full shared groups before the existing 4/2/1 tail. No eight-row launch.
     int previous = 0;
+#ifdef IFN_SMALL_MAYA_ROWS
+    if (work->reuse == 4 && work->pending_layer < ifn_small_nvfp4_layers) {
+        // Keep whole octets of large experts at the front. Irregular
+        // tails and small experts still use the existing 4/2/1 packer.
+        int rest = 0;
+        for (int start = 0; start < count;) {
+            int stop = start + 1;
+            while (stop < count && work->ids[order[stop]] == work->ids[order[start]])
+                ++stop;
+            const int length = stop - start;
+            const int bulk = length >= IFN_SMALL_MAYA_ROWS ? length - length % 8 : 0;
+            for (int j = start; j < start + bulk; ++j)
+                temp[tiles.dense++] = order[j];
+            for (int j = start + bulk; j < stop; ++j)
+                packed[rest++] = order[j];
+            start = stop;
+        }
+        // Move tails out of the way before writing the dense prefix.
+        memmove(packed + tiles.dense, packed, rest * sizeof(int));
+        memcpy(packed, temp, tiles.dense * sizeof(int));
+        packed += tiles.dense;
+        order = packed;
+        count = rest;
+    }
+#endif
     for (int width = first_width; width; width = width == 16 ? 4 : width / 2) {
         for (int start = 0; start < count;) {
             int stop = start + 1;
@@ -832,9 +864,32 @@ cudaError_t ifn_small_project_prompt(ifn_small_prompt_work *p, const ifn_small_r
     return linear(true);
 }
 
+#ifdef IFN_SMALL_MAYA_ROWS
+#include "project_maya/inkling2_small_prefill.cuh"
+#endif
+
 cudaError_t ifn_small_prompt_range(ifn_small_cuda_work *work, int first, int picks) {
     const auto *table = work->expert_table + work->pending_layer * ifn_small_router_experts;
     const auto tiles = work->early && !first ? work->prefix : work->suffix;
+#ifdef IFN_SMALL_MAYA_ROWS
+    const int end = first + tiles.dense;
+    while (first < end) {
+        const int id = work->ids[work->order[first]];
+        int stop = first + 1;
+        while (stop < end && work->ids[work->order[stop]] == id)
+            ++stop;
+        const int rows = stop - first;
+        if (rows > IFN_SMALL_PROMPT_ROWS || rows % 8 || rows > picks)
+            return cudaErrorInvalidValue;
+        IFN_SMALL_CUDA_TRY(ifn_maya_run_expert(work->prompt, table, id, work->prompt->order + first,
+                                              rows, work->stream));
+        work->tile_counts[7] += rows / 8;
+        picks -= rows;
+        first = stop;
+    }
+    if (!picks)
+        return cudaSuccess;
+#endif
 #ifdef IFN_SMALL_MMA_DOWN
     if (tiles.masked) {
         const auto *ranges = work->ranges + first;
@@ -953,6 +1008,12 @@ ifn_small_cuda_prompt_widths(const ifn_small_cuda_work *work, unsigned long long
     memcpy(counts, work->tile_counts, sizeof(work->tile_counts));
     return cudaSuccess;
 }
+
+#ifdef IFN_SMALL_MAYA_ROWS
+extern "C" __attribute__((visibility("default"))) int ifn_small_cuda_dense_rows() {
+    return IFN_SMALL_MAYA_ROWS;
+}
+#endif
 
 // Stable counting sort by (missing, expert). The early and late ranges
 // scatter to disjoint slots. Only the final reduction reads all slots.

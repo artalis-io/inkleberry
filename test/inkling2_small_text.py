@@ -294,7 +294,7 @@ class WindowFrequency:
 def prompt_tiles(gpu, reuse):
     """Report actual tile occupancy. Older probes use only powers of two."""
     widths = getattr(gpu.lib, "ifn_small_cuda_prompt_widths", None)
-    if reuse == 8 and widths is not None:
+    if (reuse == 8 or hasattr(gpu.lib, "ifn_small_cuda_dense_rows")) and widths is not None:
         counts = (C.c_ulonglong * 8)()
         widths.argtypes = [C.c_void_p, C.POINTER(C.c_ulonglong)]
         gpu.check(widths(gpu.work, counts))
