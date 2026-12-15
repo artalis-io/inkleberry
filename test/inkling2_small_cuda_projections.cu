@@ -11,6 +11,9 @@
 #include <cstring>
 #include <memory>
 #endif
+#if defined(IFN_SMALL_PASS_8K) && (!defined(IFN_SMALL_FIXED_GEMM) || !defined(IFN_SMALL_PROMPT_EP) || defined(IFN_SMALL_MMA_DOWN))
+#error "8K windows require striped fixed-GEMM residual prefill without MMA down"
+#endif
 #ifdef IFN_SMALL_FIXED_GEMM
 #ifndef IFN_SMALL_MAYA_RESIDUAL
 #error "Fixed Small GEMM requires residual prompt operands"
@@ -45,6 +48,19 @@ constexpr int ifn_small_router_experts = 384;
 constexpr int ifn_small_router_layers = 48;
 constexpr int ifn_small_nvfp4_layers = 40;
 constexpr int ifn_small_router_top = 8;
+
+// An 8K window can route all 65,536 picks to one GPU. CUDA limits grid Y
+// to 65,535 blocks. Only the full window needs a second plane.
+static_assert(IFN_SMALL_PROMPT_ROWS * ifn_small_router_top <= 65536);
+constexpr dim3 ifn_small_pick_grid(unsigned columns, unsigned picks) {
+    return picks == 65536 ? dim3(columns, 32768, 2) : dim3(columns, picks);
+}
+
+__device__ __forceinline__ int ifn_small_pick_row() {
+    if constexpr (IFN_SMALL_PROMPT_ROWS * ifn_small_router_top == 65536)
+        return blockIdx.y + blockIdx.z * gridDim.y;
+    return blockIdx.y;
+}
 
 struct ifn_small_resident_weights {
     const uint8_t *up, *up_scales, *down, *down_scales;
@@ -159,7 +175,7 @@ __global__ void ifn_small_exact_expert_linear(const uint8_t *weights, const uint
             if (route->missing)
                 return;
         }
-        const int first = Rows * blockIdx.y;
+        const int first = Rows * (Prompt ? ifn_small_pick_row() : int(blockIdx.y));
         const int pick = Prompt ? order[first] : first;
         const auto &expert = table[route[pick / ifn_small_router_top].ids[pick % ifn_small_router_top]];
 #pragma unroll
@@ -225,7 +241,7 @@ __global__ void ifn_small_expert_activation(const float *up, float *activation,
     const int index = blockIdx.x * blockDim.x + threadIdx.x;
     if (index >= ifn_small_intermediate)
         return;
-    const int pick = order ? order[blockIdx.y] : int(blockIdx.y);
+    const int pick = order ? order[ifn_small_pick_row()] : int(blockIdx.y);
     up += pick * ifn_small_width;
     activation += pick * ifn_small_intermediate;
     const float gate = up[2 * index], value = up[2 * index + 1];
@@ -883,7 +899,7 @@ cudaError_t ifn_small_prompt_linear(ifn_small_prompt_work *p, const ifn_small_re
 #endif
     static_assert(ifn_small_width % (channels * ifn_small_expert_warps) == 0);
     ifn_small_exact_expert_linear<NVFP4, true, true, Rows, channels>
-        <<<dim3(ifn_small_width / (channels * ifn_small_expert_warps), tiles),
+        <<<ifn_small_pick_grid(ifn_small_width / (channels * ifn_small_expert_warps), tiles),
            dim3(32, ifn_small_expert_warps), 0, stream>>>(
             nullptr, nullptr, down ? p->activation : p->input, down ? p->output : p->up,
             down ? ifn_small_intermediate : ifn_small_width, 0.0f, table, p->routes, down, order);
@@ -930,7 +946,7 @@ cudaError_t ifn_small_project_prompt(ifn_small_prompt_work *p, const ifn_small_r
     (void)rows;
 #endif
     IFN_SMALL_CUDA_TRY(linear(false));
-    const dim3 activations((ifn_small_intermediate + 127) / 128, picks);
+    const dim3 activations = ifn_small_pick_grid((ifn_small_intermediate + 127) / 128, picks);
     ifn_small_expert_activation<<<activations, 128, 0, stream>>>(p->up, p->activation, nullptr, order);
     IFN_SMALL_CUDA_TRY(cudaGetLastError());
 #ifdef IFN_SMALL_MMA_DOWN

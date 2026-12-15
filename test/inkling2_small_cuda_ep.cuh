@@ -8,7 +8,7 @@ namespace {
 // Recycle the dead gate/up rows as a packed return buffer on each GPU.
 template<bool gather>
 __global__ void ifn_small_ep_move(float *packed, float *slots, const int *order) {
-    const int row = blockIdx.y;
+    const int row = ifn_small_pick_row();
     const int col = blockIdx.x * blockDim.x + threadIdx.x;
     const int src = row * ifn_small_width + col;
     const int dst = order[row] * ifn_small_width + col;
@@ -70,7 +70,7 @@ ifn_small_cuda_ep_join(ifn_small_cuda_work *owner, ifn_small_cuda_work *peer) {
         return cudaErrorInvalidValue;
     if (remote) {
         static_assert(ifn_small_width % 256 == 0);
-        const dim3 grid(ifn_small_width / 256, remote);
+        const dim3 grid = ifn_small_pick_grid(ifn_small_width / 256, remote);
         auto *p = peer->prompt;
         auto *q = owner->prompt;
         ifn_small_ep_move<true><<<grid, 256, 0, peer->stream>>>(p->up, p->output, p->order);

@@ -121,7 +121,9 @@ def compare(reference, candidate, index=0):
     if a.get("dense_profile"):
         raise ValueError("Expected control with original dense projections")
     window = b.pop("expert_window_rows", None)
-    if window is not None and window not in (128, 1024, 2048, 4096):
+    if window == 8192 and (not dense or not b.get("expert_gemm") or not b.get("expert_placement")):
+        raise ValueError("8K windows require striped fixed GEMM")
+    if window is not None and window not in (128, 1024, 2048, 4096, 8192):
         raise ValueError("Unknown TC expert window")
     if (profile not in ("maya-nvfp4-f16-f32-v1", "maya-nvfp4-residual-f32-v1") or a.get("prefill_profile")
             or a["generate"] != 1 or not 0 <= index < len(a["prompts"])
