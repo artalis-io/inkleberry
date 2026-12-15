@@ -14,6 +14,9 @@
 #if (defined(IFN_SMALL_PASS_8K) || defined(IFN_SMALL_PASS_16K)) && (!defined(IFN_SMALL_FIXED_GEMM) || !defined(IFN_SMALL_PROMPT_EP) || defined(IFN_SMALL_MMA_DOWN))
 #error "Large windows require striped fixed-GEMM prefill without MMA down"
 #endif
+#if defined(IFN_SMALL_WIDE_LT) && !defined(IFN_SMALL_FIXED_GEMM)
+#error "Wide tiles require fixed Small expert GEMM"
+#endif
 #ifdef IFN_SMALL_FIXED_GEMM
 #if !defined(IFN_SMALL_MAYA_TC) || (!defined(IFN_SMALL_MAYA_RESIDUAL) && !defined(IFN_SMALL_MX_TC))
 #error "Fixed Small GEMM requires residual or all-layer TC prefill"
@@ -195,6 +198,10 @@ struct ifn_small_cuda_work {
 #ifdef IFN_SMALL_FIXED_GEMM
     cublasLtHandle_t lt = nullptr;
     ifn_small_fixed_gemm fixed[2];
+#ifdef IFN_SMALL_WIDE_LT
+    static_assert(ifn_small_tc_limbs == 1);
+    ifn_small_fixed_gemm wide[2];
+#endif
 #else
     cublasHandle_t blas = nullptr;
 #endif
@@ -433,6 +440,13 @@ ifn_small_cuda_expert_create(int gpu, ifn_small_cuda_work **out) {
             !work->fixed[0].prepare(work->lt, ifn_small_width, ifn_small_width) ||
             !work->fixed[1].prepare(work->lt, ifn_small_width, ifn_small_intermediate))
             return cudaErrorNotSupported;
+#ifdef IFN_SMALL_WIDE_LT
+        for (int i = 0; i < 2; ++i) {
+            if (!work->wide[i].prepare(work->lt, ifn_small_width, i ? ifn_small_intermediate : ifn_small_width, 1024) ||
+                !work->wide[i].matches(412) || !work->fixed[i].matches(15))
+                return cudaErrorNotSupported;
+        }
+#endif
 #elif defined(IFN_SMALL_MAYA_TC)
         if (cublasCreate(&work->blas) != CUBLAS_STATUS_SUCCESS ||
             cublasSetStream(work->blas, work->stream) != CUBLAS_STATUS_SUCCESS)
@@ -1241,6 +1255,11 @@ extern "C" __attribute__((visibility("default"))) int ifn_small_cuda_dense_rows(
 
 #ifdef IFN_SMALL_MAYA_TC
 #ifdef IFN_SMALL_FIXED_GEMM
+#ifdef IFN_SMALL_WIDE_LT
+extern "C" __attribute__((visibility("default"))) int ifn_small_cuda_wide_lt_version() {
+    return 1;
+}
+#endif
 extern "C" __attribute__((visibility("default"))) int
 ifn_small_cuda_fixed_algorithm(const ifn_small_cuda_work *work, int index) {
     return work && (index == 0 || index == 1) ? work->fixed[index].id : -1;

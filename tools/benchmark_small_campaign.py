@@ -270,13 +270,19 @@ def compare_mtp(control, candidate):
 
 def compare_prefill(paths, *, prompt_ep=None, prompt_scan=False, pin_after_mib=None,
                     resident_frames=False, device_rows=False, pin_mx=False, prompt_prefetch=False,
-                    prefetch_yield=False, prefetch_next_mx=False):
+                    prefetch_yield=False, prefetch_next_mx=False, wide_lt=False):
     """Fixed prompt A/B/A. Compare repeat positions, excluding each process start."""
     arms = []
     reference = None
     for index, path in enumerate(paths):
         result = summarize(path)
         config = json.loads(path.read_text())
+        if wide_lt:
+            expected = "lt-128-1024col-cut512-nosplit-v1" if index == 1 else "lt-128col-nosplit-v1"
+            if (prompt_ep or prompt_scan or pin_after_mib is not None or resident_frames or device_rows
+                    or pin_mx or prompt_prefetch or prefetch_yield or prefetch_next_mx
+                    or config.pop("expert_gemm", None) != dict(profile=expected, algorithms=[[67, 67]] * 2)):
+                raise ValueError("Expected fixed / wide / fixed expert GEMM with algorithm 67")
         if prefetch_yield or prefetch_next_mx:
             baseline, trial = "previous-window-ram-v1", "previous-window-yield-v1"
             if prefetch_next_mx:
@@ -527,6 +533,7 @@ if __name__ == "__main__":
     compare.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     compare.add_argument("--prompt-ep", choices=("parallel", "serial"))
     compare.add_argument("--prompt-prefetch", action="store_true")
+    compare.add_argument("--wide-lt", action="store_true")
     compare.add_argument("--prefetch-next-mx", action="store_true")
     compare.add_argument("--prefetch-yield", action="store_true")
     compare.add_argument("--prompt-scan", action="store_true")
@@ -548,7 +555,7 @@ if __name__ == "__main__":
                                          pin_after_mib=args.pin_after_mib, resident_frames=args.resident_frames,
                                          device_rows=args.device_rows, pin_mx=args.pin_mx,
                                          prompt_prefetch=args.prompt_prefetch, prefetch_yield=args.prefetch_yield,
-                                         prefetch_next_mx=args.prefetch_next_mx)))
+                                         prefetch_next_mx=args.prefetch_next_mx, wide_lt=args.wide_lt)))
     else:
         for report in args.reports:
             print(json.dumps(summarize(report)))

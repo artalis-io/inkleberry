@@ -88,6 +88,9 @@ fi
 if [[ ${EP_SUM:-0} = 1 ]]; then
     proof+=(--ep-sum)
 fi
+if [[ ${WIDE_LT:-0} = 1 ]]; then
+    proof+=(--wide-lt)
+fi
 if [[ ${FIXED_GEMM:-0} = 1 ]]; then
     proof+=(--fixed-gemm)
 fi

@@ -2060,7 +2060,10 @@ def generate(args, library, loader, profile, caches):
     if hasattr(library, "ifn_small_frame_shadow"):
         numerical["frame_shadow"] = True
     if getattr(args, "fixed_gemm", False):
-        numerical["expert_gemm"] = dict(profile="lt-128col-nosplit-v1", algorithms=args.fixed_algorithms)
+        gemm_profile = "lt-128col-nosplit-v1"
+        if getattr(args, "wide_lt", False):
+            gemm_profile = "lt-128-1024col-cut512-nosplit-v1"
+        numerical["expert_gemm"] = dict(profile=gemm_profile, algorithms=args.fixed_algorithms)
     if getattr(args, "flash", False):
         numerical["attention_profile"] = "maya-flash-f16-f32kv-v1"
     if getattr(args, "dense_tc", False):
@@ -2110,7 +2113,10 @@ def check_attention_tile(host, cuda):
         raise ValueError("Host and CUDA attention tiles differ")
 
 
-def fixed_algorithms(device, enabled):
+def fixed_algorithms(device, enabled, wide=False):
+    version = getattr(device.lib, "ifn_small_cuda_wide_lt_version", None)
+    if (version is not None) != wide or (wide and (not enabled or version() != 1)):
+        raise ValueError("Wide GEMM requires matching --wide-lt and CUDA build")
     get_id = getattr(device.lib, "ifn_small_cuda_fixed_algorithm", None)
     if (get_id is not None) != enabled:
         raise ValueError("Fixed GEMM requires matching --fixed-gemm and CUDA build")
@@ -2190,7 +2196,7 @@ def run(args):
         with mark(b"ifn_device_setup"):
             projections = [CudaProjections(args.cuda_projections, gpu, cleanup) for gpu in gpu_ids
                            if args.cuda_projections]
-            args.fixed_algorithms = [fixed_algorithms(d, args.fixed_gemm) for d in projections]
+            args.fixed_algorithms = [fixed_algorithms(d, args.fixed_gemm, args.wide_lt) for d in projections]
             if args.fixed_gemm and len(set(map(tuple, args.fixed_algorithms))) != 1:
                 raise ValueError("Different fixed GEMM algorithms across GPUs")
             for device in projections:
@@ -2477,6 +2483,7 @@ if __name__ == "__main__":
         parser.add_argument(name, type=Path)
     parser.add_argument("--trace-cases", type=Path)
     parser.add_argument("--ep-sum", action="store_true", help="Experimental FP32 sum per GPU before peer return")
+    parser.add_argument("--wide-lt", action="store_true", help="Use qualified SM120 wide GEMM tiles above 512 rows")
     parser.add_argument("--fixed-gemm", action="store_true",
                         help="Fix one cuBLASLt algorithm per expert projection")
     parser.add_argument("--flash", action="store_true",
@@ -2703,6 +2710,8 @@ if __name__ == "__main__":
     # The combined diagnostic changes expert arithmetic relative to the
     # direct BF16 control. Keep the one-axis experiments separately gated.
     combined = args.ep_sum and args.dense_parts == 1 and single
+    if args.wide_lt and not combined:
+        parser.error("--wide-lt requires single-component summed expert prefill")
     if args.ep_sum and not (args.prompt_ep and args.mx_tc and args.fixed_gemm and
                             (combined or (args.dense_parts == 8 and residual))):
         parser.error("--ep-sum requires fixed striped all-layer K8 residual or direct BF16 with FP16 experts")

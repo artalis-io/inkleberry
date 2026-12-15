@@ -290,6 +290,22 @@ class Profiles(unittest.TestCase):
         with self.assertRaises(ValueError):
             fixed_algorithms(device, True)
 
+    def test_wide_gemm_build_requires_explicit_opt_in(self):
+        from inkling2_small_text import fixed_algorithms
+        from types import SimpleNamespace
+        lib = SimpleNamespace(ifn_small_cuda_fixed_algorithm=lambda work, i: 67)
+        device = SimpleNamespace(lib=lib, work=object())
+        with self.assertRaisesRegex(ValueError, "Wide GEMM"):
+            fixed_algorithms(device, True, True)
+        lib.ifn_small_cuda_wide_lt_version = lambda: 1
+        self.assertEqual(fixed_algorithms(device, True, True), [67, 67])
+        for fixed, wide in ((True, False), (False, True), (False, False)):
+            with self.assertRaisesRegex(ValueError, "Wide GEMM"):
+                fixed_algorithms(device, fixed, wide)
+        lib.ifn_small_cuda_wide_lt_version = lambda: 2
+        with self.assertRaisesRegex(ValueError, "Wide GEMM"):
+            fixed_algorithms(device, True, True)
+
     def test_flash_profile(self):
         from inkling2_small_text import check_flash_profile
         from types import SimpleNamespace

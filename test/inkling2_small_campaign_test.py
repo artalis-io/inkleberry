@@ -359,6 +359,26 @@ class Campaign(unittest.TestCase):
         candidate.write_text(json.dumps(data))
         self.assertEqual(compare_prefill(paths, prefetch_next_mx=True)["repeats"], 1)
 
+    def test_wide_gemm_reversal(self):
+        ram = dict(process_storage_read_bytes=0)
+        run = dict(tokens=[7], logits_sha256="ab" * 32, decode_seconds=[], prefill_seconds=5,
+                   expert_tiers=[dict(hits=384, misses=0, expert_upload_bytes=0)],
+                   prefill_ram=ram, decode_ram=ram)
+        paths = [self.path.with_name(f"{i}.json") for i in range(3)]
+        for i, path in enumerate(paths):
+            name = "lt-128-1024col-cut512-nosplit-v1" if i == 1 else "lt-128col-nosplit-v1"
+            data = dict(prompts=[[1]], generate=1, runs=[run, run],
+                        expert_gemm=dict(profile=name, algorithms=[[67, 67]] * 2))
+            path.write_text(json.dumps(data))
+        self.assertEqual(compare_prefill(paths, wide_lt=True)["repeats"], 1)
+        for kwargs in ({}, dict(wide_lt=True, prompt_scan=True)):
+            with self.assertRaises(ValueError):
+                compare_prefill(paths, **kwargs)
+        data["expert_gemm"]["algorithms"][0][1] = 68
+        paths[2].write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "algorithm 67"):
+            compare_prefill(paths, wide_lt=True)
+
     def test_prefill_reversal(self):
         ram = dict(process_storage_read_bytes=0)
         run = dict(tokens=[7], logits_sha256="ab"*32, decode_seconds=[], prefill_seconds=5,

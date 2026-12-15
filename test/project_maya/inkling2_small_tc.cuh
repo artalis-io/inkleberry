@@ -117,7 +117,12 @@ __global__ void ifn_tc_scatter(const float *y, const int *idx, float *out,
 static cudaError_t ifn_tc_gemm(ifn_small_cuda_work *work, int rows, int k) {
     auto *p = work->prompt;
 #ifdef IFN_SMALL_FIXED_GEMM
-    auto &plan = work->fixed[k == ifn_small_intermediate];
+#ifdef IFN_SMALL_WIDE_LT
+    auto *plans = rows > 512 ? work->wide : work->fixed;
+#else
+    auto *plans = work->fixed;
+#endif
+    auto &plan = plans[k == ifn_small_intermediate];
     return plan.run(work->lt, rows * ifn_small_tc_limbs, p->tc_weights, p->tc_rows, p->up, work->stream)
                ? cudaSuccess : cudaErrorUnknown;
 #else
