@@ -310,3 +310,109 @@ of the traffic to another link. Borrowing and continuing stripes
 reduce the byte count but introduce small cross-device operations
 at many layers. Their latency needs direct measurement. Compare
 first-to-second-token delay as well as TTFT during integration.
+
+## Pageable backing and bounded double buffering
+
+**Question.** Does striping still help when the source layer is
+pageable? Can a small pinned staging pool recover the original
+fully pinned speed? This is a separate CUDA replay in commit
+`b9506fa`. No change to production, LRU or checkpoint arithmetic.
+
+Use the same [verified checkpoint wrapper](#does-the-placement-gain-survive-checkpoint-uploads)
+and inputs as `ep3`, from the checkout root. The [campaign archive](inkling2-small-results.md#reproduction)
+directory `hoststage1` contains `run.sh`, `check.sh`, `run-timed.sh`,
+`timed.sh`, `trace.sh`, the build commands, logs, CSVs and Nsight
+capture. Run under the same reservation, UUID checks and health
+guards. The new compile flag changes arm 2 to the **same stripe map**
+with explicit staging. The previous balanced map file is checked for
+validity by the harness and ignored for this arm. The CSV header
+distinguishes the two experiments.
+
+```bash
+export OMP_NUM_THREADS=8 OMP_DYNAMIC=FALSE OMP_WAIT_POLICY=PASSIVE
+flags=(-DIFN_SMALL_WIDE_PROMPT -DIFN_SMALL_EXPERT_CHANNELS -DIFN_SMALL_PLACEMENT_STAGING
+       -Xcompiler=-fopenmp -std=c++20 -O3 --Werror all-warnings --fmad=false
+       -gencode arch=compute_120a,code=sm_120a -Itest -Icuda -Isrc
+       test/inkling2_small_placement.cu cuda/kernels_gemv.cu)
+/usr/local/cuda-13.5/bin/nvcc "${flags[@]}" -o placement
+/usr/local/cuda-13.5/bin/nvcc -DIFN_SMALL_PLACEMENT_PROFILE "${flags[@]}" -o profile
+for suite in dev held; do
+    taskset -c 16-23 python3 -B test/inkling2_small_placement_stream.py "$MODEL" "$VERIFIED" \
+        ./placement "inputs/$suite.txt" inputs/stripe.map inputs/balanced.map "timed-$suite.csv"
+done
+python3 -B tools/summarize_small_placement.py timed-dev.csv timed-held.csv
+```
+
+Binary SHA-256 `65f23a0df0e1c2224d0d4b01548cdda63c7496df13052625db6c53f29fb894be`.
+The capture check ran first with the extra `--capture` argument as
+in `ep4`. Every first-use destination was poisoned before each policy
+to expose stale weights. The 1,152 full-window checks matched the
+captured activations, covering 1,811,939,328 FP32 values per policy.
+The two timed panels use the same real weights, recorded routes
+and synthetic inputs as `ep3`. Each arm had one warm-up and six
+measurements per layer, rotating order within each window. Checkpoint
+reads, grouping, descriptor setup and checking remain outside the
+timer. Host copies to staging, waiting for slots and all CUDA
+execution inside the window are included.
+
+The host holds one pageable layer, at most 11.75 GiB. Each device
+has two portable pinned slots of four MXFP8 experts each, totaling
+525,533,184 bytes (501.19 MiB) across both cards. All arms reserve
+the same slots. Eight CPU threads copy disjoint 64 KiB pieces. One
+owner queues the original four DMA slices per expert, alternating
+cards after each group of four. A CUDA event protects reuse of each
+slot. The two streams drain before the next window.
+
+| Prompt | Placement / source | Median sweep s [min, max] | Speedup vs layer [95%] | Window p50 / p95 / p99 ms |
+|---|---|---:|---:|---:|
+| C | Layer / pageable | 30.986 [30.973, 30.992] | 1 | 50.0 / 234.0 / 390.4 |
+| C | Stripe / pageable | 22.408 [22.400, 22.411] | 1.383 [1.3826, 1.3830] | 31.8 / 214.3 / 349.3 |
+| C | Stripe / staged | 25.150 [25.119, 25.210] | 1.232 [1.2301, 1.2333] | 33.5 / 253.6 / 434.2 |
+| Hungarian | Layer / pageable | 30.483 [30.466, 30.495] | 1 | 49.8 / 223.8 / 333.4 |
+| Hungarian | Stripe / pageable | 22.194 [22.191, 22.198] | 1.374 [1.3731, 1.3740] | 32.1 / 206.5 / 295.7 |
+| Hungarian | Stripe / staged | 24.777 [24.757, 24.787] | 1.230 [1.2300, 1.2310] | 34.0 / 242.0 / 362.0 |
+
+Paired bootstrap on six 384-window sums, 10,000 resamples, seed 127.
+Window percentiles pool the 2,304 measured windows per arm. These
+are expert-stage times and exclude all other model operations. Direct
+striping saved 8.58 s and 8.29 s respectively. Staging made the stripe
+arm slower on both inputs. Direct time divided by staged time was
+0.891 [0.8896, 0.8918] and 0.896 [0.8956, 0.8963]. Reject this
+specific host-copy strategy. Keep the experiment in the test fixture.
+
+### Why bounded staging lost
+
+Under the same guards and environment, use the profile build from
+the preceding section. One held-out diagnostic pass with NVTX ranges
+around synchronized windows, including all staging work.
+
+```bash
+taskset -c 16-23 nsys profile --sample=none --cpuctxsw=none --trace=cuda,nvtx \
+    --output=stream python3 -B test/inkling2_small_placement_stream.py \
+    "$MODEL" "$VERIFIED" ./profile inputs/held.txt inputs/stripe.map inputs/balanced.map trace.csv
+nsys export --type sqlite --output stream.sqlite stream.nsys-rep
+python3 -B tools/summarize_small_placement.py stream.sqlite >overlap.json
+```
+
+| Duration in seconds | Layer | Stripe | Staged stripe |
+|---|---:|---:|---:|
+| Window wall sum | 30.715 | 22.341 | 25.071 |
+| Any device activity | 28.965 | 20.594 | 16.092 |
+| Neither GPU active in ranges | 1.750 | 1.746 | 8.979 |
+| Simultaneous kernels | 0 | 8.626 | 8.455 |
+| Kernel union | 19.613 | 10.884 | 10.988 |
+| Upload union | 9.352 | 9.322 | 4.946 |
+| Simultaneous uploads | 0 | 0 | 0.014 |
+
+All arms transferred 276,958,973,952 weight bytes from RAM. Both
+stripe arms returned the same contributions and transferred exactly
+36,826,951,680 peer bytes. Device activity includes peer copies. Only
+the active union and neither-active interval sum to wall time.
+Pageable striping benefited from concurrent kernels while uploads
+remained serialized. Explicit staging recovered 4.38 seconds of
+upload activity but added 7.23 seconds with neither device active
+inside the ranges. The shared CPU team fills one slot at a time
+and queues only 14 ms of simultaneous H2D across the sweep. The
+trace does not assign individual idle gaps to specific CPU routines.
+The fully pinned result above is an optimistic transfer case. Use
+the pageable stripe result when planning the conservative trial.
