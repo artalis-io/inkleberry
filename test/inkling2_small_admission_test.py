@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from inkling2_small_blocks import resident_bytes
 from replay_small_admission import Slots, panels, read_steps, run
 from replay_small_placement import placement
+from replay_small_turnover import phase, replay
 
 
 class Admission(unittest.TestCase):
@@ -36,6 +37,37 @@ class Admission(unittest.TestCase):
         self.assertEqual(r, dict(prefill=8*size, uploads=[2*size], critical=[size]))
         self.assertEqual(caches[0].score.scores[(0, 0)], 2+4)
         self.assertEqual(caches[0].score.scores[(0, 2)], 2+8)
+
+    def test_independent_union_and_link_barrier(self):
+        size = resident_bytes(0)
+        caches = [Slots(10*size, "lru") for _ in range(2)]
+        lanes = [[list(range(8))], [list(range(4, 12))]]
+        counts = phase(caches, placement([])["stripe"], [lanes], 2, False)
+        self.assertEqual(counts["requested_bytes"], 16*size)
+        self.assertEqual(counts["distinct_bytes"], 12*size)
+        self.assertEqual(counts["multiplicity"], {1: 8, 2: 4})
+        self.assertEqual(counts["gpu0"] + counts["gpu1"], 12*size)
+        self.assertEqual(counts["critical"], 6*size)
+        self.assertEqual(counts["peer_bytes"], 10*4608*4)
+        with self.assertRaises(ValueError):
+            phase(caches, placement([])["stripe"], [lanes], 4, False)
+
+    def test_turnover_keeps_residency_and_respects_layer_order(self):
+        size = resident_bytes(0)
+        layer = placement([])["layer"]
+        rows = [list(range(8)), list(range(8))]
+        panel = [(rows, [rows])]*8
+        def visits(width):
+            return list(replay(panel, layer, [8*size]*2, "lru", width, width))
+        for width in (1, 2, 4):
+            for r in visits(width):
+                self.assertEqual(r["prefill"]["gpu0"], 64*size//width)
+                self.assertEqual(r["decode"]["gpu0"], 64*size//width)
+                self.assertEqual(r["decode"]["gpu1"], 0)
+        hot = list(replay(panel, layer, [16*size]*2, "reset", 4, 4))
+        self.assertEqual(hot[1]["prefill"]["critical"], 0)
+        with self.assertRaises(ValueError):
+            list(replay(panel[:3], layer, [16*size]*2, "reset", 4, 4))
 
     def test_disjoint_panels(self):
         for width in (1, 2, 4, 8):

@@ -34,15 +34,15 @@ def record(source, step, layer):
     return ids, data[4:HEADER.size], data[HEADER.size:-VECTOR], data[-VECTOR:]
 
 
-def verify(directory, reference):
+def verify(directory, reference, count=4):
     report, control = [json.loads((d/"generation.json").read_text()) for d in (directory, reference)]
     for item in (report, control):
         if (any(item.get(k) != v for k, v in PROVENANCE.items()) or item["generate"] != STEPS+1
                 or item["profile"] != "cpu-avx2-fp32-v1" or item["layer_cut"] != 24):
             raise ValueError("Unexpected decoder identity or settings")
-    if (report["prompts"] != control["prompts"] or len(report["prompts"]) != 4
-            or len(report["runs"]) != 4 or any(len(p) != 128 for p in report["prompts"])):
-        raise ValueError("Expected four matching 128-token inputs")
+    if (report["prompts"] != control["prompts"] or len(report["prompts"]) != count
+            or len(report["runs"]) != count or any(len(p) != 128 for p in report["prompts"])):
+        raise ValueError(f"Expected {count} matching 128-token inputs")
     for i, (run, baseline) in enumerate(zip(report["runs"], control["runs"], strict=True)):
         if (not run["decode_capture"] or len(run["tokens"]) != STEPS+1
                 or run["tokens"] != baseline["tokens"] or len(run["logits_sha256"]) != 64
