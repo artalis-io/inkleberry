@@ -264,3 +264,108 @@ original trace spent 28.063 s on expert projections alone. The warm
 candidate would have to remove another 43.20 s. Reprofile before
 changing ownership or numerical contracts. Reusing keys addresses
 only part of the gap.
+
+## Reusing activations during grouped expert projections
+
+The [new profile](inkling2-small-profiling.md#profile-after-ordered-softmax-and-tiled-scoring)
+measured 21.284 s in four-row NVFP4 tiles alone on an 8K prompt.
+The existing kernel shares weights over four rows, yet warps read
+those activations again for each output channel. Try the same principle
+as [Small's dense projection](../design/inkling2-small.md) without
+increasing the number of input rows, converting inputs to half or
+changing the reduction tree. At a hypothetical 1.4× speedup the
+21.284 s component could shrink by 6.08 s. The rest of the trace
+still exceeds the 500 tok/s budget.
+
+### Screen and rejected variants
+
+An exploratory sweep (`expertch/screen.cu` on core-1, outside Git)
+tried one, two, four and eight output channels per warp on four-row
+tiles in both formats. At eight input rows with eight-way expert reuse,
+four channels was the fastest NVFP4 candidate (372 µs, versus 553
+for two and 412 for eight). MXFP8 with four-way reuse regressed to
+1,082 µs from 840 / 805 in the controls. Drop the combined change.
+Do not infer a production speedup from this single sweep.
+
+The narrowed opt-in `IFN_SMALL_EXPERT_CHANNELS` at `1fef47e` selects
+four output channels for four-row NVFP4 prompt groups only. A warp
+holds 16 FP32 accumulators per lane and consumes each packed pair in
+the original order. X grid size falls from 2,304 to 576. Routing,
+one- and two-row tails, MXFP8, accumulation order, persistent
+allocations and Mini execution policy stay the same.
+
+### Resident test
+
+Build the original resident control from `f475214` and the candidate
+from `1fef47e`. Reuse the guarded CUDA fixture procedure above with
+these flags, omitting the new define on the original control.
+
+```bash
+nvcc -std=c++20 -O3 --Werror all-warnings --fmad=false \
+    -gencode arch=compute_120a,code=sm_120a -Itest -Icuda -Isrc \
+    -DIFN_SMALL_EXPERT_CHANNELS test/inkling2_small_resident.cu \
+    cuda/kernels_gemv.cu -o testnv
+```
+
+The timing panel rotates through 64 resident banks, three warm-ups,
+twelve measured samples, 32 steps each. Below are microseconds for
+an eight-row group including both projections. Ranges include all
+samples. Compare first and second controls separately.
+
+| Expert reuse | Control | NVFP4 candidate | Control |
+|---|---:|---:|---:|
+| 4 | 627.08 [611.42, 634.52] | 525.13 [523.44, 525.84] | 638.37 [621.39, 644.49] |
+| 8 | 590.51 [580.08, 594.30] | 409.78 [394.92, 415.32] | 593.54 [583.44, 597.64] |
+
+The paired bootstrap ratio intervals were [1.189, 1.198] and
+[1.200, 1.222] at reuse four, [1.430, 1.483] and [1.438, 1.490]
+at reuse eight (same procedure, seed 127 continuing across both).
+Raw `expertch/final-{eold-0,nv-1,eold-1}.csv` use the original
+resident harness. A separate rebuilt `testnv` run adds varying inputs,
+weights and scales before timing. Each of the 64 routed picks has
+4,608 channels. Both up and down matched single-channel execution
+byte for byte across 589,824 outputs in total. See `testnv.log`
+and `final-testnv-0.csv`. The timing panel alone uses constant rows
+and could miss a channel permutation.
+
+### Full-model 8K reversal
+
+From `1fef47e`, build both CUDA libraries using the previous tiled
+flags. Add only `-DIFN_SMALL_EXPERT_CHANNELS` to the candidate.
+Under the same exclusive reservation and environment run
+
+```bash
+for run in before8r opt8r after8r; do
+    export CUDA=$PWD/standard.so
+    if [[ $run == opt8r ]]; then export CUDA=$PWD/nv.so; fi
+    LENGTH=8192 REPEAT=7 OUT=$PWD/$run bash tools/benchmark_small_campaign.sh extended
+done
+python3 -B tools/benchmark_small_campaign.py compare-prefill \
+    {before8r,opt8r,after8r}/long8192/generation.json
+```
+
+Raw directory `expertch`, including `run8r.sh`, `vm8r.log`,
+`standard.lib.sh` and `nv.lib.sh`. SHA-256 for the control
+`97576cac37224bba74f93c823784af3f469fa157fa1046b0e0d2c0b4536e7c57`,
+candidate `606c1f938fcdf0c052610e6217da1404f6cf7fa2d698f940ea0107ac52036a17`.
+
+| 8,192 tokens | First tok/s | Warm tok/s median [range] | Median warm TTFT s | Warm TTFT samples s |
+|---|---:|---:|---:|---|
+| Control | 87.70 | 131.15 [111.14, 135.62] | 62.492 | 73.706, 65.642, 63.848, 61.136, 60.443, 60.405 |
+| Four channels | 106.94 | 160.05 [156.56, 160.61] | 51.184 | 51.116, 51.130, 51.238, 51.005, 52.325, 51.243 |
+| Control | 97.82 | 137.67 [136.31, 138.11] | 59.504 | 59.314, 59.334, 59.447, 59.562, 60.098, 59.690 |
+
+All 21 full-model predictions and entire first-logit hashes matched
+the original `long1/long8192` control. Median speed ratios were 1.2204
+[1.1673, 1.3583] and 1.1626 [1.1555, 1.1665] by the same bootstrap
+procedure. Use the latter for planning. During the first control warm
+copy calls fell from 16.25 to 11.29 s. In the candidate and last
+control the medians were 10.923 and 10.888 s. Expert uploads were
+266.62 GiB per pass. The first runs saw different process reads
+(134.91 / 165.36 / 138.78 GiB). No reliable cold gain established.
+
+The candidate and final control both peaked at 89,028 / 89,294 MiB
+sampled GPU memory. Peak host RSS was 280.68 / 280.00 / 278.22 GiB.
+Retain as opt-in. This one development prompt cannot establish
+tail latency, held-out accuracy, long generation, MTP or batch
+behavior. No rollout or release change.
