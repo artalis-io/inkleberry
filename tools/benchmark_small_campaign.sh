@@ -5,6 +5,10 @@ set -euo pipefail
 case ${1:-fast} in fast|tc-panel|tc-prefix|affinity-reference|affinity|turnover|joint-turnover|capture-turnover|admission|quantum|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|capture-decode|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
 [[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held || ( ${SUITE:-dev} = corpus && ${1:-} = tc-panel ) ]]
 [[ $GPU0 != "$GPU1" ]]
+# Only reduce the qualified pinned budget. Keep the reservation guard
+# unchanged so that both arms of a comparison require the same host.
+pins=${EXPERT_PINNED_MIB-61432}
+[[ $pins =~ ^(0|[1-9][0-9]{0,4})$ && $pins -le 61432 ]] || exit 2
 [[ $(ulimit -l) = unlimited || $(ulimit -l) -ge 62914560 ]]
 [[ $(nvidia-smi --query-gpu=uuid --format=csv,noheader -i 0) = "$GPU0" ]]
 [[ $(nvidia-smi --query-gpu=uuid --format=csv,noheader -i 1) = "$GPU1" ]]
@@ -27,7 +31,7 @@ common=(--profile cpu-avx2-fp32-v1 --layer-cut 24 --cuda-gpu 0 --second-gpu 1
         --resident-dense --device-head --reserve-vram-mib 8192 --resident-router
         --resident-group --device-route --prompt-last --attention-post
         --prompt-post --resident-constants --retain-dense --prompt-reads --prompt-read-depth 4
-        --decode-overlap --reuse-slots --expert-pinned-mib 61432
+        --decode-overlap --reuse-slots --expert-pinned-mib "$pins"
         --expert-ram-mib 360448 --prompt-moe --prompt-overlap
         --expert-vram-mib "${EXPERT_VRAM_MIB:-75776}" --second-vram-mib "${SECOND_VRAM_MIB:-81920}"
         --prompt-reuse 4)
