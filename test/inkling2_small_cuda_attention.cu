@@ -181,9 +181,53 @@ __global__ void ifn_small_attention_state(float *query, float *relative, const f
 }
 
 #else
+#ifdef IFN_SMALL_QUERY_TILE
+// For multi-row prefill only. Clipping mutates the query, so finish it once
+// before launching independent key tiles on the same stream.
+__global__ void ifn_small_clip_queries(float *q, float *rel, const __nv_bfloat16 *clip, int position, bool dynamic) {
+    const int row = blockIdx.x, head = threadIdx.x;
+    const float tau = dynamic ? 1.0f + 0.1f * logf(fmaxf(float(position + row + 1) / 8192.0f, 1.0f)) : 1.0f;
+    ifn_small_clip(q + row * ifn_small_q + head * ifn_small_head, clip + head * ifn_small_head,
+                   ifn_small_head, 22.627416997969522f, tau);
+    ifn_small_clip(rel + (row * ifn_small_heads + head) * ifn_small_rel,
+                   clip + ifn_small_q + head * ifn_small_rel, ifn_small_rel, 8.0f, tau);
+}
+
+__global__ void ifn_small_score_tile(const float *query, const float *relative, const float *keys,
+                                      const __nv_bfloat16 *bias, int capacity, int position,
+                                      int rows, bool dynamic, float *scores) {
+    // One contiguous head per load. Padding makes the transposed reads
+    // bank-independent. Each warp covers four queries over the same keys.
+    __shared__ float tile[32][ifn_small_head + 1];
+    const int head = blockIdx.y;
+    const int base = (dynamic ? 0 : max(0, position + 1 - ifn_small_window)) + blockIdx.x * 32;
+    const int kv = head / (ifn_small_heads / ifn_small_kv_heads);
+    const int end = min(rows, int(blockIdx.z + 1) * 16);
+    for (int i = 0; i < 32 && base + i < position + end; ++i)
+        tile[i][threadIdx.x] = keys[(base + i) * ifn_small_kv + kv * ifn_small_head + threadIdx.x];
+    __syncthreads();
+    const int lane = threadIdx.x % 32, key = base + lane;
+    const int first = blockIdx.z * 16 + (threadIdx.x / 32) * 4;
+    if (key >= position + end || first >= end)
+        return;
+#pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        const int row = first + i;
+        const int begin = dynamic ? 0 : max(0, position + row + 1 - ifn_small_window);
+        if (row < end && key >= begin && key <= position + row) {
+            const int index = row * ifn_small_heads + head;
+            scores[size_t(index) * capacity + (key - begin)] =
+                ifn_small_attention_score(query + index * ifn_small_head, relative + index * ifn_small_rel,
+                                          tile[lane], bias, position + row - key);
+        }
+    }
+}
+
+#endif
+
 // As in Mini, distribute heads across blocks and channels across threads.
 // Keep the original accumulation order within each score, softmax and channel.
-template<bool Prompt = false, bool Shared = Prompt>
+template<bool Prompt = false, bool Shared = Prompt, bool Precomputed = false>
 __global__ void ifn_small_attention_state(float *query, float *relative, const float *gate,
                                           const float *sink, const float *keys, const float *values,
                                           const __nv_bfloat16 *clip, const __nv_bfloat16 *bias,
@@ -215,18 +259,20 @@ __global__ void ifn_small_attention_state(float *query, float *relative, const f
         scores += size_t(head) * capacity;
     }
     __shared__ float total;
-    if (channel == 0) {
-        const float tau =
-            dynamic ? 1.0f + 0.1f * logf(fmaxf(float(position + 1) / 8192.0f, 1.0f)) : 1.0f;
-        ifn_small_clip(query, clip + start, ifn_small_head, 22.627416997969522f, tau);
-        ifn_small_clip(relative, clip + ifn_small_q + rel_start, ifn_small_rel, 8.0f, tau);
+    if constexpr (!Precomputed) {
+        if (channel == 0) {
+            const float tau =
+                dynamic ? 1.0f + 0.1f * logf(fmaxf(float(position + 1) / 8192.0f, 1.0f)) : 1.0f;
+            ifn_small_clip(query, clip + start, ifn_small_head, 22.627416997969522f, tau);
+            ifn_small_clip(relative, clip + ifn_small_q + rel_start, ifn_small_rel, 8.0f, tau);
+        }
+        __syncthreads();
+        for (int i = channel; i < count; i += ifn_small_head) {
+            const float *key = keys + ((first + i) % capacity) * ifn_small_kv + kv_start;
+            scores[i] = ifn_small_attention_score(query, relative, key, bias, count - i - 1);
+        }
+        __syncthreads();
     }
-    __syncthreads();
-    for (int i = channel; i < count; i += ifn_small_head) {
-        const float *key = keys + ((first + i) % capacity) * ifn_small_kv + kv_start;
-        scores[i] = ifn_small_attention_score(query, relative, key, bias, count - i - 1);
-    }
-    __syncthreads();
 #ifdef IFN_SMALL_PROMPT_SOFTMAX
     if constexpr (Prompt) {
         // Max is order-independent for finite scores. Keep the denominator
@@ -284,6 +330,44 @@ __global__ void ifn_small_attention_state(float *query, float *relative, const f
     }
     const float x = gate[start + channel], e = expf(-fabsf(x));
     out[start + channel] = result * (x >= 0.0f ? 1.0f / (1.0f + e) : e / (1.0f + e));
+}
+
+cudaError_t ifn_small_prompt_attention(float *query, float *relative, const float *gate, const float *sink,
+                                       const float *keys, const float *values, const __nv_bfloat16 *clip,
+                                       const __nv_bfloat16 *bias, int capacity, int position, int count,
+                                       bool dynamic, float *scores, float *out, cudaStream_t stream) {
+    const dim3 grid(ifn_small_heads, count);
+    const int end = position + count;
+#ifdef IFN_SMALL_QUERY_TILE
+    // Multi-row callers guarantee a contiguous (not wrapped) KV prefix.
+    // Avoid two extra launches when there are very few keys to reuse.
+    if (end > 32 && (count > 2 || end > 8192)) {
+        ifn_small_clip_queries<<<count, ifn_small_heads, 0, stream>>>(query, relative, clip, position, dynamic);
+        IFN_SMALL_CUDA_TRY(cudaGetLastError());
+        const int first = dynamic || position < ifn_small_window ? 0 : position + 1 - ifn_small_window;
+        const dim3 tiles((end - first + 31) / 32, ifn_small_heads, (count + 15) / 16);
+        ifn_small_score_tile<<<tiles, 128, 0, stream>>>(query, relative, keys, bias, capacity, position,
+                                                       count, dynamic, scores);
+        IFN_SMALL_CUDA_TRY(cudaGetLastError());
+        ifn_small_attention_state<true, false, true><<<grid, ifn_small_head, 0, stream>>>(
+            query, relative, gate, sink, keys, values, clip, bias, capacity, position, dynamic, scores, out);
+        return cudaGetLastError();
+    }
+#elif defined(IFN_SMALL_EXTENDED_PROMPT)
+    if (dynamic) {
+        ifn_small_attention_state<true, false><<<grid, ifn_small_head, 0, stream>>>(
+            query, relative, gate, sink, keys, values, clip, bias, capacity, position, dynamic, scores, out);
+        return cudaGetLastError();
+    }
+#else
+    (void)scores;
+    static_assert(IFN_SMALL_MAX_DEVICE_CONTEXT * sizeof(float) + sizeof(float) <= 48 * 1024,
+                  "attention scores exceed the default block shared memory budget");
+#endif
+    const size_t bytes = sizeof(float) * (dynamic || end < ifn_small_window ? end : ifn_small_window);
+    ifn_small_attention_state<true><<<grid, ifn_small_head, bytes, stream>>>(
+        query, relative, gate, sink, keys, values, clip, bias, capacity, position, dynamic, nullptr, out);
+    return cudaGetLastError();
 }
 #endif
 
@@ -512,7 +596,7 @@ ifn_small_cuda_sequence_create_range(int gpu, int capacity, int first, int end, 
                        ifn_small_heads + ifn_small_kv + 32;
     // Extended global layers need one score vector per simultaneous query.
     // The stream reuses this workspace across tiles and layers.
-#ifdef IFN_SMALL_EXTENDED_PROMPT
+#if defined(IFN_SMALL_EXTENDED_PROMPT) || defined(IFN_SMALL_QUERY_TILE)
     constexpr size_t score_rows = IFN_SMALL_ATTENTION_ROWS;
 #else
     constexpr size_t score_rows = 1;
@@ -679,29 +763,10 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
         constexpr dim3 grid(1), block(ifn_small_heads);
 #else
         constexpr dim3 grid(ifn_small_heads), block(ifn_small_head);
-        // A block owns one causal query and head. Local layers only read
-        // their window even when the probe retains a longer KV history.
-#ifdef IFN_SMALL_EXTENDED_PROMPT
-        if (!peer && count > 1 && dynamic) {
-            // Keep the same causal indexing and FP32 reduction, including
-            // below 8K so the entire fallback can be checked against shared memory.
-            ifn_small_attention_state<true, false><<<dim3(ifn_small_heads, count), block, 0, s->stream>>>(
-                query, relative, gate, sink, bank(0, 0), bank(1, 0), clip, bias,
-                s->kv_capacity[layer], position, dynamic, scores, combined);
-            IFN_SMALL_CUDA_TRY(cudaGetLastError());
-        } else
-#else
-        static_assert(IFN_SMALL_MAX_DEVICE_CONTEXT * sizeof(float) + sizeof(float) <= 48 * 1024,
-                      "attention scores exceed the default block shared memory budget");
-#endif
         if (!peer && count > 1) {
-            const int end = position + count;
-            const size_t bytes_per_block = sizeof(float) * (dynamic || end < ifn_small_window
-                                                               ? end : ifn_small_window);
-            ifn_small_attention_state<true><<<dim3(ifn_small_heads, count), block, bytes_per_block, s->stream>>>(
-                query, relative, gate, sink, bank(0, 0), bank(1, 0), clip, bias,
-                s->kv_capacity[layer], position, dynamic, nullptr, combined);
-            IFN_SMALL_CUDA_TRY(cudaGetLastError());
+            IFN_SMALL_CUDA_TRY(ifn_small_prompt_attention(query, relative, gate, sink, bank(0, 0), bank(1, 0),
+                                                          clip, bias, s->kv_capacity[layer], position, count,
+                                                          dynamic, scores, combined, s->stream));
         } else
 #endif
         for (int row = 0; row < count; ++row) {

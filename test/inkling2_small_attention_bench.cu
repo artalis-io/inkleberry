@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Qualify the private Small attention kernel without model or transfer time.
+// Exercise global score scratch even when the ordinary probe caps prompts at 8K.
+#ifndef IFN_SMALL_EXTENDED_PROMPT
+#define IFN_SMALL_EXTENDED_PROMPT
+#endif
 #include "inkling2_small_cuda_attention.cu"
 #include <cstdio>
 #include <cstdlib>
@@ -54,40 +58,36 @@ int main() {
     ifn_check(cudaEventCreate(&start));
     ifn_check(cudaEventCreate(&stop));
     for (bool global : {false, true}) {
-        for (int end : {32, 129, 1024, 1039, 4096, 8192, 8193, 16384, 21800, 32768}) {
-            const int pos = end - rows;
-            const size_t shared = sizeof(float) * (global || end < ifn_small_window ? end : ifn_small_window);
+        for (int end : {32, 129, 1024, 1039, 4096, 8192, 8193, 16384, 21800, 32768, 33, 1025, 8195, 21801}) {
+            const int count = end == 33 ? 2 : end == 1025 ? 7 : end == 8195 ? 17 : end == 21801 ? 31 : rows;
+            const int pos = end - count;
+            const size_t used = count * width * sizeof(float);
             auto reset = [&]() {
                 // Both kernels clip the inputs in place.
                 ifn_check(cudaMemcpyAsync(query, q, bytes, cudaMemcpyDeviceToDevice));
                 ifn_check(cudaMemcpyAsync(relative, r, rows * rel * sizeof(float), cudaMemcpyDeviceToDevice));
             };
             reset();
-            for (int i = 0; i < rows; ++i)
+            for (int i = 0; i < count; ++i)
                 ifn_small_attention_state<<<ifn_small_heads, ifn_small_head>>>(
                     query + i * width, relative + i * rel, gate + i * width, sink + i * ifn_small_heads,
                     keys, values, clip, bias, capacity, pos + i, global, scores, out + i * width);
             ifn_check(cudaGetLastError());
-            ifn_check(cudaMemcpy(expected.data(), out, bytes, cudaMemcpyDeviceToHost));
-            for (float x : expected)
-                if (!std::isfinite(x))
+            ifn_check(cudaMemcpy(expected.data(), out, used, cudaMemcpyDeviceToHost));
+            for (int i = 0; i < count * width; ++i)
+                if (!std::isfinite(expected[i]))
                     return 1;
             std::printf("%s %d", global ? "global" : "local", end);
             for (int rep = -3; rep < 12; ++rep) {
                 reset();
                 ifn_check(cudaMemsetAsync(out, 0xff, bytes));
                 ifn_check(cudaEventRecord(start));
-                if (global && end > 8192) {
-                    ifn_small_attention_state<true, false><<<dim3(ifn_small_heads, rows), ifn_small_head>>>(
-                        query, relative, gate, sink, keys, values, clip, bias, capacity, pos, global, scores, out);
-                } else {
-                    ifn_small_attention_state<true><<<dim3(ifn_small_heads, rows), ifn_small_head, shared>>>(
-                        query, relative, gate, sink, keys, values, clip, bias, capacity, pos, global, nullptr, out);
-                }
+                ifn_check(ifn_small_prompt_attention(query, relative, gate, sink, keys, values, clip, bias,
+                                                     capacity, pos, count, global, scores, out, nullptr));
                 ifn_check(cudaEventRecord(stop));
                 ifn_check(cudaEventSynchronize(stop));
-                ifn_check(cudaMemcpy(actual.data(), out, bytes, cudaMemcpyDeviceToHost));
-                if (std::memcmp(expected.data(), actual.data(), bytes)) {
+                ifn_check(cudaMemcpy(actual.data(), out, used, cudaMemcpyDeviceToHost));
+                if (std::memcmp(expected.data(), actual.data(), used)) {
                     std::fprintf(stderr, "Attention mismatch at end=%d global=%d rep=%d\n", end, global, rep);
                     return 1;
                 }
