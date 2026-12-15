@@ -1,9 +1,25 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * Private Small numerical experiment. Preserve the checkpoint BF16 matrix.
- * Pack three successive BF16 pieces of each FP32 operand as GEMM columns. */
+ * Compare direct rounded BF16 operands against split residual products. */
 #include <cublas_v2.h>
 
 namespace {
+#ifdef IFN_SMALL_DENSE_DIRECT
+#ifdef IFN_SMALL_DENSE_K8
+#error "Choose one dense prompt profile"
+#endif
+constexpr int ifn_dense_parts = 1;
+
+struct ifn_small_dense_tc {
+    __nv_bfloat16 operands[IFN_SMALL_ATTENTION_ROWS * 6144];
+};
+
+__global__ void ifn_dense_round(const float *input, __nv_bfloat16 *packed, int size) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < size)
+        packed[i] = __float2bfloat16_rn(input[i]);
+}
+#else
 // Short independent accumulation chains reduce tensor-core truncation.
 #ifdef IFN_SMALL_DENSE_K8
 constexpr int ifn_dense_parts = 8;
@@ -48,6 +64,7 @@ __global__ void ifn_dense_join(const float *products, float *output, int size) {
     }
     output[i] = sums[0];
 }
+#endif
 
 cudaError_t ifn_dense_product(cublasHandle_t blas, cudaStream_t stream, ifn_small_dense_tc *work,
                              const __nv_bfloat16 *weights, const float *input, float *out,
@@ -55,12 +72,23 @@ cudaError_t ifn_dense_product(cublasHandle_t blas, cudaStream_t stream, ifn_smal
     if (count < 1 || count > IFN_SMALL_ATTENTION_ROWS || rows <= 0 || cols <= 0 ||
         rows > 6144 || cols > 6144 || cols % ifn_dense_parts)
         return cudaErrorInvalidValue;
-    const int n = count * cols, m = count * rows;
+    const float one = 1.f, zero = 0.f;
+    const int n = count * cols;
+#ifdef IFN_SMALL_DENSE_DIRECT
+    ifn_dense_round<<<(n + 255) / 256, 256, 0, stream>>>(input, work->operands, n);
+    const auto status = cudaGetLastError();
+    if (status)
+        return status;
+    return cublasGemmEx(blas, CUBLAS_OP_T, CUBLAS_OP_N, rows, count, cols,
+                        &one, weights, CUDA_R_16BF, cols, work->operands, CUDA_R_16BF, cols,
+                        &zero, out, CUDA_R_32F, rows, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT)
+        == CUBLAS_STATUS_SUCCESS ? cudaSuccess : cudaErrorUnknown;
+#else
+    const int m = count * rows;
     ifn_dense_split<<<(n + 255) / 256, 256, 0, stream>>>(input, work->operands, n);
     cudaError_t status = cudaGetLastError();
     if (status)
         return status;
-    const float one = 1.f, zero = 0.f;
     const int chunk = cols / ifn_dense_parts;
     if (cublasGemmStridedBatchedEx(blas, CUBLAS_OP_T, CUBLAS_OP_N, rows, 3 * count, chunk,
                                   &one, weights, CUDA_R_16BF, cols, chunk,
@@ -71,5 +99,6 @@ cudaError_t ifn_dense_product(cublasHandle_t blas, cudaStream_t stream, ifn_smal
         return cudaErrorUnknown;
     ifn_dense_join<<<(m + 255) / 256, 256, 0, stream>>>(work->products, out, m);
     return cudaGetLastError();
+#endif
 }
 } // namespace

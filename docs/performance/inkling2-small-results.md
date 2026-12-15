@@ -665,3 +665,85 @@ libraries and a new output directory per process.
 export HOST="$RAW/$arm/layerhost.so" CUDA="$RAW/$arm/nv.so"
 LENGTH=21800 REPEAT=7 OUT="$PWD/$arm" bash tools/benchmark_small_campaign.sh extended
 ```
+
+### Single-component expert trial
+
+[Build and measurement procedure](inkling2-small-prefill.md#isolating-activation-arithmetic).
+On core-1, `$RAW/singlelong1/run.sh` ran the trial then the control
+with independent processes, one 21,800-position C prompt, no prefix
+reuse, one prediction per request. Each warm median uses six samples.
+MAD is median absolute deviation in tok/s.
+
+| Expert activations | First tok/s | Warm tok/s in order | Median ± MAD | Median s | Peak MiB GPU0 / GPU1 |
+|---|---:|---|---:|---:|---:|
+| FP16 | 349.06 | 1021.47, 1021.53, 1028.63, 1026.90, 1028.93, 1029.50 | 1027.76 ± 1.45 | 21.21 | 90880 / 89296 |
+| FP16 plus residual | 343.59 | 896.16, 954.94, 970.91, 972.61, 975.05, 977.84 | 971.76 ± 4.68 | 22.43 | 90872 / 89300 |
+
+The 5.76% improvement saves 1.22 s. Earlier residual controls
+were 970.49–970.95 tok/s. Warm uploads were 148.71–150.03 GiB
+and 148.84–150.13 GiB respectively. All 28 swap samples were zero.
+Both chose 150497. Each repeated its own logit digest seven times
+(`1176f077700638` vs `151f971f3ac348` prefixes). No decode, ITL or
+concurrent-request measurements follow from these single predictions.
+
+In the 8,192-position trace (`singleexp1/review.json` against
+`drows1/capture`), the first changed selection occurred at layer 1,
+position 2533, replacing 83 with 94. In total 658,247 of 3,145,728
+selections changed. Against `dense4/capture-exact` the residual and
+single-component paths lost 584,313 and 671,511 selections respectively.
+Final-position total variation against FP32 was 2.48e-6 and 5.99e-6.
+All chose 9. Small final distribution differences on a confident
+prediction coexist with material internal differences. Keep isolated.
+
+### Held-out numerical comparison of single-component variants
+
+Use the [oracle command](inkling2-small-prefill.md#isolating-activation-arithmetic)
+on `$RAW/singlehold1/{drows1,singleexp1,directbf1}/panel` against
+`$RAW/dense4/exact/panel`. Each arm reproduced its own logits and route
+packets twice on each 512-position prompt. All predicted the FP32
+winner. Below, each cell gives missing expert IDs out of 196,608
+and final-position total variation against FP32.
+
+| Prompt | FP32 winner | Residual control | Single expert input | Direct dense BF16 |
+|---|---:|---:|---:|---:|
+| Hungarian | 4509 | 9,856 / 4.29e-6 | 18,150 / 1.17e-6 | 29,279 / 2.40e-6 |
+| Math | 149880 | 1 / 2.43e-8 | 13,915 / 1.91e-5 | 20,092 / 1.29e-5 |
+| Extraction | 156313 | 1 / 5.54e-8 | 25,180 / 1.56e-4 | 34,748 / 4.47e-4 |
+| Legal | 74537 | 0 / 1.10e-7 | 24,422 / 1.51e-3 | 37,621 / 3.47e-3 |
+
+The single expert input panel encountered up to 18,590,466,048 bytes
+of process swap. Exclude its timings. This panel probes confident
+next tokens below the fused-attention threshold. It leaves long
+generation and ambiguous next-token decisions unqualified.
+
+In `$RAW/directbf1/capture/long8192`, warm trace speeds of 857.98
+and 861.20 tok/s included diagnostic I/O. Against the 8K residual
+control the first divergence was layer 0 position 44 (71 to 326).
+Against FP32 752,873 of 3,145,728 selections differed. Top five
+IDs matched, total variation was 9.61e-6 and max absolute logit
+difference was 1.52. Preserve the FP32 reference and the separate
+residual control. Neither single-component experiment is eligible
+for a default change on these results.
+
+### Direct dense projection timing
+
+`$RAW/directlong1/directbf1/long21800` used the same 21,800 input
+IDs and configuration as `$RAW/singlelong1/drows1/long21800` apart
+from `dense_profile`. Expert inputs retained their residual component.
+First pass 385.51 tok/s, then 1055.93, 1070.46, 1069.36, 1077.22,
+1080.47 and 1070.95 tok/s. Warm median 1070.71 tok/s, MAD 3.93.
+Median time fell from 22.43 to 20.36 s, a 10.18% throughput gain.
+All runs selected 150497 with logit digest prefix `f490b30fa515ae`.
+No swap was observed at the 14 prompt boundaries. Peak memory was
+90,870 / 89,302 MiB. Warm uploads were 148.99–150.28 GiB.
+The control preceded the trial. A later reversal and independent
+generations would be necessary for promotion. No combined gain
+can be inferred by adding the two arithmetic experiments.
+
+The direct path still takes 2.61–2.81 times Maya's reported time.
+The 8K-window residual trace (`$RAW/pinmxns/base.json`, last
+`ifn_prompt`) recorded 97,690,315,680 bytes of peer traffic,
+4.771 s with copies alone and 4.272 s with neither copies nor
+kernels. Of that idle duration, 3.275 s fell outside traced CUDA
+runtime calls. Separate host gaps from serialized transfer and
+per-device compute before considering a reduction-order change.

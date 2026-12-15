@@ -127,10 +127,18 @@ def compare(reference, candidate, index=0):
     dense = b.pop("dense_profile", None)
     profile = b.pop("prefill_profile", None)
     split_trial = dense == "bf16x3-k8-f32-v1"
-    if dense is not None and (dense not in ("bf16x3-k32-f32-v1", "bf16x3-k8-f32-v1")
-                              or profile != "maya-nvfp4-residual-f32-v1"):
-        raise ValueError("Unexpected dense profile")
+    direct = dense == "bf16-rn-direct-f32-v1"
+    single = profile == "maya-nvfp4-f16-f32-v1" and dense is not None
     mx = b.pop("mx_profile", None)
+    all_layers = single or direct
+    control = "maya-nvfp4-residual-f32-v1" if single else profile
+    if all_layers and (not (split_trial or direct) or (single and direct)
+                       or a.pop("mx_profile", None) != "mxfp8-shift12-residual-f32-v1"
+                       or not mx or not b.get("expert_gemm")):
+        raise ValueError("Expected matched all-layer residual control for single-component trial")
+    if dense is not None and (not (split_trial or direct or dense == "bf16x3-k32-f32-v1")
+                              or control != "maya-nvfp4-residual-f32-v1"):
+        raise ValueError("Unexpected dense profile")
     flash = b.pop("attention_profile", None)
     if split_trial or b.get("expert_window_rows") == 8192 or (mx and b.get("expert_gemm")):
         plan = b.get("expert_gemm")
@@ -142,8 +150,10 @@ def compare(reference, candidate, index=0):
                 or plan.get("profile") != "lt-128col-nosplit-v1"):
             raise ValueError("Expected striped fixed GEMM with matching algorithms on both GPUs")
     if mx is not None:
-        if (mx != "mxfp8-shift12-residual-f32-v1" or not dense or a.pop("dense_profile", None) != dense
-                or a.get("prefill_profile") != profile or not b.get("expert_window_rows")
+        expected_mx = "mxfp8-shift12-f16-f32-v1" if single else "mxfp8-shift12-residual-f32-v1"
+        expected_dense = "bf16x3-k8-f32-v1" if direct else dense
+        if (mx != expected_mx or not dense or a.pop("dense_profile", None) != expected_dense
+                or a.get("prefill_profile") != control or not b.get("expert_window_rows")
                 or a.pop("attention_profile", None) != flash):
             raise ValueError("Expected matched residual control for MXFP8 experiment")
         if flash is not None or b.get("expert_gemm") or split_trial:
@@ -154,14 +164,14 @@ def compare(reference, candidate, index=0):
         if (flash != "maya-flash-f16-f32kv-v1" or a.pop("attention_profile", None) != flash
                 or b.get("attention_tile") not in (64, 128)
                 or a.pop("dense_profile", None) != "bf16x3-k32-f32-v1"
-                or a.get("prefill_profile") != profile or not b.get("expert_window_rows")):
+                or a.get("prefill_profile") != control or not b.get("expert_window_rows")):
             raise ValueError("Expected matched 32-part control for dense split experiment")
     elif flash is not None:
         if (flash != "maya-flash-f16-f32kv-v1" or not dense
-                or a.pop("dense_profile", None) != dense or a.get("prefill_profile") != profile
+                or a.pop("dense_profile", None) != dense or a.get("prefill_profile") != control
                 or not b.get("expert_window_rows") or b.get("attention_tile") not in (64, 128)):
             raise ValueError("Expected matched dense control for flash experiment")
-    if dense and a.get("prefill_profile") == profile:
+    if dense and a.get("prefill_profile") == control:
         if a.get("expert_window_rows") != b.get("expert_window_rows"):
             raise ValueError("Mismatched dense experiment windows")
         a.pop("prefill_profile")
@@ -182,7 +192,7 @@ def compare(reference, candidate, index=0):
     for i in range(index, len(a["runs"]), len(a["prompts"])):
         left, right = a["runs"][i], b["runs"][i]
         if mx:
-            for run, layers in ((left, 40), (right, 48)):
+            for run, layers in ((left, 48 if all_layers else 40), (right, 48)):
                 counts = run.get("tc_picks", [])
                 if (len(counts) != 2 or any(type(c) is not int or c < 0 for c in counts)
                         or sum(counts) != n * TOP_K * layers):
@@ -208,7 +218,9 @@ def compare(reference, candidate, index=0):
     diagnosis = {}
     if flash:
         diagnosis["attention_profile"] = flash
-    if mx and first and first["layer"] <= 40:
+    if single and first and first["layer"] == 0:
+        raise ValueError("Route changed before first expert output")
+    if mx and not all_layers and first and first["layer"] <= 40:
         raise ValueError("Route changed before first MXFP8 expert output")
     if mx:
         diagnosis["mx_profile"] = mx
@@ -218,6 +230,13 @@ def compare(reference, candidate, index=0):
         replay = route_diagnosis((reference, candidate), first, selections, runs)
         if replay:
             diagnosis["router_probe"] = replay
+    return dict(**diagnosis, profile=profile, dense_profile=dense, expert_window_rows=window, tokens=n,
+                first_changed_route=first, changed_picks_per_1024=by_position,
+                changed_picks_by_layer=missing, overlap=1-sum(missing)/(48*n*TOP_K),
+                **logit_metrics(x, y))
+
+
+def logit_metrics(x, y):
     top = [sorted(range(VOCAB), key=v.__getitem__, reverse=True)[:5] for v in (x, y)]
     def log_sum_exp(values):
         peak = max(values)
@@ -226,10 +245,31 @@ def compare(reference, candidate, index=0):
     lx, ly = log_sum_exp(x), log_sum_exp(y)
     kl = math.fsum(math.exp(i-lx) * ((i-lx)-(j-ly)) for i, j in zip(x, y, strict=True))
     tv = 0.5 * math.fsum(abs(math.exp(i-lx) - math.exp(j-ly)) for i, j in zip(x, y, strict=True))
-    return dict(**diagnosis, profile=profile, dense_profile=dense, expert_window_rows=window, tokens=n,
-                total_variation=tv, first_changed_route=first, changed_picks_per_1024=by_position,
-                top5=top, kl_ref_tc=kl, max_abs=max(abs(i-j) for i, j in zip(x, y)),
-                changed_picks_by_layer=missing, overlap=1-sum(missing)/(48*n*TOP_K))
+    return dict(top5=top, kl_ref_tc=kl, total_variation=tv, max_abs=max(abs(i-j) for i, j in zip(x, y)))
+
+
+def oracle_drift(reference, candidate):
+    """Report quality only. Allow different execution layouts for the same checkpoint and prompts."""
+    a, b = [json.loads((d / "generation.json").read_text()) for d in (reference, candidate)]
+    if (any(not a.get(k) or a[k] != b.get(k) for k in ("checkpoint", "revision", "sha256", "prompts"))
+            or any(k in a for k in ("prefill_profile", "dense_profile", "attention_profile", "mx_profile"))
+            or not b.get("prefill_profile")):
+        raise ValueError("Expected FP32 and experimental captures with identical checkpoint and prompts")
+    count = len(a["prompts"])
+    for data in (a, b):
+        if data["generate"] != 1 or len(data["runs"]) < 2 * count or len(data["runs"]) % count:
+            raise ValueError("Expected complete repeated one-token captures")
+    result = []
+    for i, prompt in enumerate(a["prompts"]):
+        n = len(prompt)
+        if n < 2:
+            raise ValueError("Expected multi-token prompt")
+        x, ref = capture(reference, a, n, i)
+        y, tc = capture(candidate, b, n, i)
+        lost = sum(len(u - v) for left, right in zip(ref, tc, strict=True)
+                   for u, v in zip(left, right, strict=True))
+        result.append(dict(tokens=n, lost=lost, selections=n * 48 * TOP_K, **logit_metrics(x, y)))
+    return result
 
 
 if __name__ == "__main__":
@@ -237,6 +277,7 @@ if __name__ == "__main__":
     parser.add_argument("reference", type=Path)
     parser.add_argument("candidate", type=Path, nargs="?")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--oracle", action="store_true", help="Report drift against archived FP32 prompts")
     mode.add_argument("--windows", action="store_true", help="Require exact 8K and 16K window agreement")
     mode.add_argument("--prefix", action="store_true", help="Check tc-prefix after changing the suffix")
     args = parser.parse_args()
@@ -248,6 +289,9 @@ if __name__ == "__main__":
         raise SystemExit(int(result["prefix_changes"] != 0))
     if not args.candidate:
         parser.error("Expected reference and candidate captures")
+    if args.oracle:
+        print(json.dumps(oracle_drift(args.reference, args.candidate), indent=2))
+        raise SystemExit(0)
     if args.windows:
         print(json.dumps(compare_windows(args.reference, args.candidate)))
         raise SystemExit(0)

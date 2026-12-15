@@ -1773,7 +1773,8 @@ def generate(args, library, loader, profile, caches):
     if getattr(args, "flash", False):
         numerical["attention_profile"] = "maya-flash-f16-f32kv-v1"
     if getattr(args, "dense_tc", False):
-        numerical["dense_profile"] = f"bf16x3-k{args.dense_parts}-f32-v1"
+        numerical["dense_profile"] = ("bf16-rn-direct-f32-v1" if args.dense_parts == 1
+                                          else f"bf16x3-k{args.dense_parts}-f32-v1")
     if args.prompt_scan:
         numerical["prompt_eviction"] = "previous-layer-mru-v1"
     if args.prompt_ep:
@@ -1781,7 +1782,8 @@ def generate(args, library, loader, profile, caches):
     if args.maya_tc:
         numerical["prefill_profile"] = args.maya_tc
         if args.mx_tc:
-            numerical["mx_profile"] = "mxfp8-shift12-residual-f32-v1"
+            operand = "f16" if args.maya_tc == "maya-nvfp4-f16-f32-v1" else "residual"
+            numerical["mx_profile"] = f"mxfp8-shift12-{operand}-f32-v1"
         numerical["expert_window_rows"] = library.ifn_small_text_prompt_rows()
     (args.output / "generation.json").write_text(json.dumps(
         dict(PROVENANCE, **numerical, profile=args.profile, generate=args.generate, cache=cache_settings(args),
@@ -2148,15 +2150,15 @@ if __name__ == "__main__":
         parser.add_argument(name, type=Path)
     parser.add_argument("--trace-cases", type=Path)
     parser.add_argument("--fixed-gemm", action="store_true",
-                        help="Fix one cuBLASLt algorithm per residual expert projection")
+                        help="Fix one cuBLASLt algorithm per expert projection")
     parser.add_argument("--flash", action="store_true",
                         help="Experimental FP16 tensor-core attention with FP32 KV storage")
     parser.add_argument("--mx-tc", action="store_true",
-                        help="Experimental residual tensor-core prefill on the final eight MXFP8 layers")
-    parser.add_argument("--dense-parts", type=int, choices=(8, 32), default=32,
-                        help="Split count for the experimental BF16x3 prompt projection")
+                        help="Experimental tensor-core prefill on the final eight MXFP8 layers")
+    parser.add_argument("--dense-parts", type=int, choices=(1, 8, 32), default=32,
+                        help="1 for direct rounded BF16, 8 or 32 for split BF16x3")
     parser.add_argument("--dense-tc", action="store_true",
-                        help="Experimental BF16x3 split-K dense prefill on the residual expert profile")
+                        help="Experimental BF16 dense prefill")
     parser.add_argument("--maya-tc", choices=("maya-nvfp4-f16-f32-v1", "maya-nvfp4-residual-f32-v1"),
                         help="Experimental NVFP4 prefill with FP16 operands")
     parser.add_argument("--profile", default="cpu-scalar-fp32-v1")
@@ -2335,6 +2337,9 @@ if __name__ == "__main__":
                                and args.prompt_reuse == 4 and args.cuda_gpu == 0 and args.second_gpu == 1
                                and args.layer_cut == 24 and not args.frequency_cache):
         parser.error("--prompt-ep requires long 24/24 overlapped CUDA prefill on GPUs 0/1 with four-row reuse")
+    if args.dense_parts == 1 and not (args.fixed_gemm and args.flash and args.mx_tc
+                                      and args.maya_tc == "maya-nvfp4-residual-f32-v1"):
+        parser.error("Direct BF16 requires fixed GEMM, fused attention and all-layer residual experts")
     if args.dense_parts == 8 and not (args.fixed_gemm and args.flash):
         parser.error("--dense-parts 8 requires fixed GEMM and fused attention")
     if args.mx_tc and args.fixed_gemm != args.flash:
@@ -2343,12 +2348,13 @@ if __name__ == "__main__":
         parser.error("--fixed-gemm requires striped dense TC prefill and one prediction")
     if args.flash and (not args.dense_tc or not args.prompt_ep or args.generate != 1):
         parser.error("--flash requires striped dense TC prefill and one prediction")
-    if args.mx_tc and (args.maya_tc != "maya-nvfp4-residual-f32-v1" or not args.prompt_ep
-                       or args.generate != 1):
-        parser.error("--mx-tc requires striped residual prefill with a single prediction")
-    if args.dense_tc and (args.maya_tc != "maya-nvfp4-residual-f32-v1" or not args.long_prefill
+    residual = args.maya_tc == "maya-nvfp4-residual-f32-v1"
+    single = args.maya_tc == "maya-nvfp4-f16-f32-v1" and args.mx_tc and args.fixed_gemm
+    if args.mx_tc and (not (residual or single) or not args.prompt_ep or args.generate != 1):
+        parser.error("--mx-tc requires striped residual or fixed FP16 prefill with a single prediction")
+    if args.dense_tc and (not (residual or single) or not args.long_prefill
                           or args.prefill_width < 16 or not args.cuda_attention):
-        parser.error("--dense-tc requires residual CUDA long prefill with at least 16 rows")
+        parser.error("--dense-tc requires compatible CUDA long prefill with at least 16 rows")
     if args.maya_tc and not (args.cuda_projections and args.long_prefill and args.prompt_overlap
                              and args.prompt_reuse == 4 and args.prefill_width > 1):
         parser.error("--maya-tc requires long CUDA prefill with overlap and four-row reuse")

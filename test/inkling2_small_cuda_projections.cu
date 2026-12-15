@@ -12,11 +12,11 @@
 #include <memory>
 #endif
 #if (defined(IFN_SMALL_PASS_8K) || defined(IFN_SMALL_PASS_16K)) && (!defined(IFN_SMALL_FIXED_GEMM) || !defined(IFN_SMALL_PROMPT_EP) || defined(IFN_SMALL_MMA_DOWN))
-#error "Large windows require striped fixed-GEMM residual prefill without MMA down"
+#error "Large windows require striped fixed-GEMM prefill without MMA down"
 #endif
 #ifdef IFN_SMALL_FIXED_GEMM
-#ifndef IFN_SMALL_MAYA_RESIDUAL
-#error "Fixed Small GEMM requires residual prompt operands"
+#if !defined(IFN_SMALL_MAYA_TC) || (!defined(IFN_SMALL_MAYA_RESIDUAL) && !defined(IFN_SMALL_MX_TC))
+#error "Fixed Small GEMM requires residual or all-layer TC prefill"
 #endif
 #include "inkling2_small_fixed_gemm.cuh"
 #endif
@@ -812,8 +812,8 @@ ifn_small_cuda_prompt_device_routes(ifn_small_cuda_work *work, int layer, const 
 }
 
 #ifdef IFN_SMALL_MX_TC
-#if !defined(IFN_SMALL_MAYA_TC) || !defined(IFN_SMALL_MAYA_RESIDUAL)
-#error "MXFP8 TC requires the residual prefill profile"
+#if !defined(IFN_SMALL_MAYA_TC) || (!defined(IFN_SMALL_MAYA_RESIDUAL) && !defined(IFN_SMALL_FIXED_GEMM))
+#error "MXFP8 TC requires residual operands or fixed GEMM"
 #endif
 #include "inkling2_small_mx_tc.cuh"
 #endif

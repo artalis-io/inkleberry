@@ -102,6 +102,10 @@ class Profiles(unittest.TestCase):
         candidate = SimpleNamespace(ifn_small_cuda_dense_parts=lambda: 32)
         check_dense_profile(control, False)
         check_dense_profile(candidate, True)
+        direct = SimpleNamespace(ifn_small_cuda_dense_parts=lambda: 1)
+        check_dense_profile(direct, True, 1)
+        with self.assertRaises(ValueError):
+            check_dense_profile(direct, True, 8)
         for lib, enabled in ((control, True), (candidate, False),
                              (SimpleNamespace(ifn_small_cuda_dense_parts=lambda: 16), True)):
             with self.assertRaises(ValueError):
@@ -242,6 +246,58 @@ class Profiles(unittest.TestCase):
             path.write_text(json.dumps({**data, **change}))
             with self.assertRaises(ValueError):
                 tc.compare(*self.paths)
+
+    def test_single_component_experts(self):
+        for i, directory in enumerate(self.paths):
+            path = directory / "generation.json"
+            operand = "f16" if i else "residual"
+            data = dict(json.loads(path.read_text()), prefill_profile=f"maya-nvfp4-{operand}-f32-v1",
+                        mx_profile=f"mxfp8-shift12-{operand}-f32-v1", expert_window_rows=8192,
+                        dense_profile="bf16x3-k8-f32-v1", attention_profile="maya-flash-f16-f32kv-v1",
+                        attention_tile=128, expert_placement="prompt-even-odd-parallel",
+                        expert_gemm=dict(profile="lt-128col-nosplit-v1", algorithms=[[67, 67]] * 2))
+            for run in data["runs"]:
+                run["tc_picks"] = [384, 384]
+            path.write_text(json.dumps(data))
+        self.assertEqual(tc.compare(*self.paths)["first_changed_route"]["layer"], 3)
+        for change in (dict(mx_profile="mxfp8-shift12-residual-f32-v1"), dict(expert_gemm=None),
+                       dict(dense_profile=None), dict(expert_window_rows=2048)):
+            path.write_text(json.dumps({**data, **change}))
+            with self.assertRaises(ValueError):
+                tc.compare(*self.paths)
+        data["runs"][0]["tc_picks"] = [320, 320]
+        path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "dispatch"):
+            tc.compare(*self.paths)
+
+    def test_direct_dense_only(self):
+        for i, directory in enumerate(self.paths):
+            path = directory / "generation.json"
+            data = dict(json.loads(path.read_text()), prefill_profile="maya-nvfp4-residual-f32-v1",
+                        mx_profile="mxfp8-shift12-residual-f32-v1", expert_window_rows=8192,
+                        dense_profile="bf16-rn-direct-f32-v1" if i else "bf16x3-k8-f32-v1",
+                        attention_profile="maya-flash-f16-f32kv-v1", attention_tile=128,
+                        expert_placement="prompt-even-odd-parallel",
+                        expert_gemm=dict(profile="lt-128col-nosplit-v1", algorithms=[[67, 67]] * 2))
+            for run in data["runs"]:
+                run["tc_picks"] = [384, 384]
+            path.write_text(json.dumps(data))
+        self.assertEqual(tc.compare(*self.paths)["dense_profile"], "bf16-rn-direct-f32-v1")
+        for change in (dict(mx_profile=None), dict(expert_gemm=None), dict(prefill_profile="maya-nvfp4-f16-f32-v1")):
+            path.write_text(json.dumps({**data, **change}))
+            with self.assertRaises(ValueError):
+                tc.compare(*self.paths)
+
+    def test_oracle_drift_requires_same_checkpoint_and_prompts(self):
+        for directory in self.paths:
+            path = directory / "generation.json"
+            data = dict(json.loads(path.read_text()), checkpoint="test", revision="abc", sha256="123")
+            path.write_text(json.dumps(data))
+        self.assertEqual(tc.oracle_drift(*self.paths)[0]["lost"], 1)
+        for change in (dict(sha256="456"), dict(prompts=[[10, 12]]), dict(runs=data["runs"][:1])):
+            path.write_text(json.dumps({**data, **change}))
+            with self.assertRaises(ValueError):
+                tc.oracle_drift(*self.paths)
 
     def test_equal_winner_different_routes(self):
         result = tc.compare(*self.paths)

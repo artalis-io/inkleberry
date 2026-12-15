@@ -2151,3 +2151,59 @@ comparisons. Verify using
 python3 -B tools/compare_small_tc.py --windows \
   "$RAW/wideheld/drows1/long16384" "$RAW/wideheld/wide16/long16384"
 ```
+
+### Isolating activation arithmetic
+
+These diagnostic builds change one axis each. Start from the 8K
+device-row build with fixed expert GEMMs, MXFP8, fused attention and
+eight dense parts. Retain the same host library and weights. See
+`$RAW/drows1/build.sh`, `$RAW/singleexp1/build.sh` and
+`$RAW/directbf1/build.sh` for the CUDA commands.
+
+| Build | Change to control build | Runtime override |
+|---|---|---|
+| drows1 | None | None |
+| singleexp1 | Omit `-DIFN_SMALL_MAYA_RESIDUAL` | `MAYA_TC=maya-nvfp4-f16-f32-v1` |
+| directbf1 | Replace `-DIFN_SMALL_DENSE_K8` with `-DIFN_SMALL_DENSE_DIRECT` | `DENSE_PARTS=1` |
+
+The first variant uses one rounded FP16 activation per expert GEMM
+input at both projections across all 48 layers. It keeps expansion,
+outer scaling, FP32 accumulation and ranked reduction. Halving
+matrix rows preserves the number of GEMM launches for a fixed set
+of groups. The layer-0 router must agree with the control.
+
+The second variant preserves both expert components. It rounds
+dense activations once to BF16, retains BF16 checkpoint matrices
+and writes FP32 output directly. This tests the cost of the
+three-component split and join together. Maya uses FP16. Using
+BF16 here avoids converting resident weights. The first routing
+decision can change because attention precedes routing.
+
+Keep both experiments confined to one next-token prediction.
+The driver checks loaded library settings and records separate
+MXFP8 and dense profile identifiers. Compare each to the control
+with the same prompts, algorithm IDs, layer coverage and windows.
+Independently check the archived FP32 reference. The oracle report
+allows execution settings to differ and cannot validate speedups.
+
+```bash
+export HOST="$RAW/drows1/layerhost.so" CUDA="$RAW/$arm/nv.so"
+export PROMPT_EP=parallel PROMPT_SCAN=1 PROMPT_PIN_AFTER_MIB=157696
+export MX_TC=1 FLASH=1 FIXED_GEMM=1 DENSE_TC=1 DENSE_PARTS=8
+export MAYA_TC=maya-nvfp4-residual-f32-v1
+case "$arm" in
+  singleexp1) export MAYA_TC=maya-nvfp4-f16-f32-v1 ;;
+  directbf1) export DENSE_PARTS=1 ;;
+esac
+INKLEBERRY_SMALL_TRACE_PROMPT=1 LENGTH=8192 REPEAT=3 OUT="$PWD/$arm" \
+  bash tools/benchmark_small_campaign.sh extended
+SUITE=held OUT="$PWD/held-$arm" bash tools/benchmark_small_campaign.sh tc-panel
+# After running the control and a variant
+python3 -B tools/compare_small_tc.py drows1/long8192 "$arm/long8192"
+python3 -B tools/compare_small_tc.py --oracle "$RAW/dense4/capture-exact/long8192" "$arm/long8192"
+python3 -B tools/compare_small_tc.py --oracle "$RAW/dense4/exact/panel" "held-$arm/panel"
+```
+
+For throughput, omit tracing and use `LENGTH=21800 REPEAT=7` with
+a new output directory. Routing is live. A change in the number
+or size of expert groups affects timings alongside arithmetic.
