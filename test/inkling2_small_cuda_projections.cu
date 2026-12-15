@@ -93,7 +93,7 @@ struct ifn_small_cuda_work {
 constexpr int ifn_small_expert_warps = 2;
 static_assert(ifn_small_width % ifn_small_expert_warps == 0);
 
-template <bool NVFP4, bool Indirect = false, bool Prompt = false, int Rows = 1>
+template <bool NVFP4, bool Indirect = false, bool Prompt = false, int Rows = 1, int Channels = 1>
 __global__ void ifn_small_exact_expert_linear(const uint8_t *weights, const uint8_t *scales,
                                               const float *input, float *output, int cols,
                                               float outer,
@@ -124,35 +124,45 @@ __global__ void ifn_small_exact_expert_linear(const uint8_t *weights, const uint
             outer = down ? expert.down_outer : expert.up_outer;
     }
     const int channel = Indirect ? blockIdx.x * ifn_small_expert_warps + threadIdx.y : blockIdx.x;
-    const size_t base = size_t(channel) * cols;
-    float sum[Rows] = {};
+    static_assert(Channels == 1 || (NVFP4 && Prompt && Rows == 4 && Channels == 4));
+    float sum[Channels][Rows] = {};
     if constexpr (NVFP4) {
+        // Reuse activation loads across adjacent output channels. Each
+        // lane still accumulates the same weight pairs in the same order.
         for (int k = 2 * threadIdx.x; k < cols; k += 64) {
-            const float2 pair =
-                __half22float2(ifn_cuda::ifn_cuda_cvt_e2m1x2_to_half2(weights[(base + k) / 2]));
-            const float scale = ifn_cuda::ifn_cuda_cvt_e4m3_to_float(scales[(base + k) / 16]);
-            const float lo = (pair.x * scale) * outer, hi = (pair.y * scale) * outer;
 #pragma unroll
-            for (int i = 0; i < Rows; ++i) {
-                sum[i] = fmaf(lo, x[i][k], sum[i]);
-                sum[i] = fmaf(hi, x[i][k + 1], sum[i]);
+            for (int j = 0; j < Channels; ++j) {
+                const size_t base = size_t(channel * Channels + j) * cols;
+                const float2 pair =
+                    __half22float2(ifn_cuda::ifn_cuda_cvt_e2m1x2_to_half2(weights[(base + k) / 2]));
+                const float scale = ifn_cuda::ifn_cuda_cvt_e4m3_to_float(scales[(base + k) / 16]);
+                const float lo = (pair.x * scale) * outer, hi = (pair.y * scale) * outer;
+#pragma unroll
+                for (int i = 0; i < Rows; ++i) {
+                    sum[j][i] = fmaf(lo, x[i][k], sum[j][i]);
+                    sum[j][i] = fmaf(hi, x[i][k + 1], sum[j][i]);
+                }
             }
         }
     } else {
+        const size_t base = size_t(channel) * cols;
         for (int k = threadIdx.x; k < cols; k += 32) {
             const float mantissa = ifn_cuda::ifn_cuda_cvt_e4m3_to_float(weights[base + k]);
             const int exponent = int(scales[(base + k) / 32]) - 127;
             const float value = ldexpf(mantissa, exponent);
 #pragma unroll
             for (int i = 0; i < Rows; ++i)
-                sum[i] = fmaf(value, x[i][k], sum[i]);
+                sum[0][i] = fmaf(value, x[i][k], sum[0][i]);
         }
     }
 #pragma unroll
-    for (int i = 0; i < Rows; ++i) {
-        const float total = ifn_cuda::ifn_cuda_warp_sum(sum[i]);
-        if (!threadIdx.x)
-            out[i][channel] = total;
+    for (int j = 0; j < Channels; ++j) {
+#pragma unroll
+        for (int i = 0; i < Rows; ++i) {
+            const float total = ifn_cuda::ifn_cuda_warp_sum(sum[j][i]);
+            if (!threadIdx.x)
+                out[i][channel * Channels + j] = total;
+        }
     }
 }
 
@@ -713,8 +723,14 @@ cudaError_t ifn_small_prompt_linear(ifn_small_prompt_work *p, const ifn_small_re
         <<<dim3(ifn_small_width / 16, tiles), ifn_small_mma_warps * 32, 0, stream>>>(
             p->up, p->output, table, p->routes, order, {}, ranges);
 #else
-    ifn_small_exact_expert_linear<NVFP4, true, true, Rows>
-        <<<dim3(ifn_small_width / ifn_small_expert_warps, tiles),
+#ifdef IFN_SMALL_EXPERT_CHANNELS
+    constexpr int channels = NVFP4 && Rows == 4 ? 4 : 1;
+#else
+    constexpr int channels = 1;
+#endif
+    static_assert(ifn_small_width % (channels * ifn_small_expert_warps) == 0);
+    ifn_small_exact_expert_linear<NVFP4, true, true, Rows, channels>
+        <<<dim3(ifn_small_width / (channels * ifn_small_expert_warps), tiles),
            dim3(32, ifn_small_expert_warps), 0, stream>>>(
             nullptr, nullptr, down ? p->activation : p->input, down ? p->output : p->up,
             down ? ifn_small_intermediate : ifn_small_width, 0.0f, table, p->routes, down, order);

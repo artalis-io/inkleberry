@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <numeric>
 #include <vector>
 
@@ -195,6 +196,55 @@ struct ifn_panel {
     }
 };
 
+#if defined(IFN_SMALL_EXPERT_CHANNELS) && !defined(IFN_SMALL_MMA_UP)
+// The timing panel has constant rows. Vary every channel here so a
+// scatter permutation cannot hide behind equal outputs or cancellation.
+void ifn_check_channels(cudaStream_t stream) {
+    ifn_panel panel(true, true, 8, 4, stream);
+    auto *p = panel.work.prompt;
+    constexpr int picks = 8 * ifn_small_router_top;
+    unsigned seed = 127;
+    auto randomize = [&](auto *dst, size_t count, auto value) {
+        using T = decltype(value(0u));
+        std::vector<T> host(count);
+        for (auto &x : host) {
+            seed = 1664525u * seed + 1013904223u;
+            x = value(seed >> 16);
+        }
+        ifn_check(cudaMemcpy(dst, host.data(), count * sizeof(T), cudaMemcpyHostToDevice));
+    };
+    for (auto w : {panel.up, panel.down}) {
+        const size_t n = size_t(panel.unique) * w.rows * w.cols;
+        randomize(w.data, n / 2, [](unsigned a) { return uint8_t(a); });
+        randomize(w.scales, n / 16, [](unsigned a) { return uint8_t(36 + a % 32); });
+    }
+    auto sample = [](unsigned a) { return (int(a) - 32768) / 32768.f; };
+    randomize(p->input, 8 * ifn_small_width, sample);
+    randomize(p->activation, picks * ifn_small_intermediate, sample);
+    const size_t elements = picks * ifn_small_width;
+    auto *control = panel.storage.allocate<float>(elements);
+    std::vector<float> a(elements), b(elements);
+    ifn_check(cudaDeviceSynchronize());
+    for (bool down : {false, true}) {
+        const dim3 grid(ifn_small_width / ifn_small_expert_warps, picks / 4);
+        const dim3 block(32, ifn_small_expert_warps);
+        ifn_small_exact_expert_linear<true, true, true, 4><<<grid, block, 0, stream>>>(
+            nullptr, nullptr, down ? p->activation : p->input, control,
+            down ? ifn_small_intermediate : ifn_small_width, 0.f, panel.table, p->routes, down, p->order);
+        ifn_check(cudaGetLastError());
+        ifn_check(ifn_small_prompt_linear<true, 4>(p, panel.table, p->order, picks / 4, down, stream));
+        ifn_check(cudaStreamSynchronize(stream));
+        const size_t bytes = elements * sizeof(float);
+        ifn_check(cudaMemcpy(a.data(), control, bytes, cudaMemcpyDeviceToHost));
+        ifn_check(cudaMemcpy(b.data(), down ? p->output : p->up, bytes, cudaMemcpyDeviceToHost));
+        if (std::memcmp(a.data(), b.data(), bytes)) {
+            std::fprintf(stderr, "NVFP4 %s projection differs from single-channel control\n", down ? "down" : "up");
+            std::exit(1);
+        }
+    }
+}
+#endif
+
 void ifn_measure(bool nv, int rows, int reuse, cudaStream_t stream) {
     ifn_panel mini(false, nv, rows, reuse, stream), small(true, nv, rows, reuse, stream);
     cudaEvent_t start, stop;
@@ -228,6 +278,9 @@ void ifn_measure(bool nv, int rows, int reuse, cudaStream_t stream) {
 int main() {
     cudaStream_t stream;
     ifn_check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+#if defined(IFN_SMALL_EXPERT_CHANNELS) && !defined(IFN_SMALL_MMA_UP)
+    ifn_check_channels(stream);
+#endif
     std::puts("format,rows,reuse,rep,model,width,microseconds");
     for (bool nv : {true, false}) {
         ifn_measure(nv, 1, 1, stream);
