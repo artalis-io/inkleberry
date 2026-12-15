@@ -45,6 +45,9 @@ if [[ ${PROMPT_SCAN:-0} = 1 ]]; then
     [[ -n ${PROMPT_EP:-} ]]
     proof+=(--prompt-scan)
 fi
+if [[ ${PROMPT_PREFETCH:-0} = 1 ]]; then
+    proof+=(--prompt-prefetch)
+fi
 if [[ -n ${PROMPT_PIN_AFTER_MIB:-} ]]; then
     [[ ${PROMPT_SCAN:-0} = 1 && $PROMPT_PIN_AFTER_MIB =~ ^[1-9][0-9]*$ ]]
     proof+=(--pin-after-mib "$PROMPT_PIN_AFTER_MIB")

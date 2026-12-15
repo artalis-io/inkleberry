@@ -720,6 +720,8 @@ class DeviceExperts:
             if not ids:
                 raise RuntimeError("Missing Small prompt selection")
             picks = ids[:count * TOP_K]
+        if getattr(loader, "prefetch", None):
+            loader.prefetch.observe(layer, picks)
         trace = getattr(loader, "prompt_trace", None)
         if trace is not None:
             trace.write(json.dumps([layer, picks], separators=(",", ":")) + "\n")
@@ -1304,6 +1306,74 @@ class ExpertRAM:
                     process_storage_read_bytes=(None if storage is None else storage - self.initial_io))
 
 
+class PromptPrefetch:
+    """One outstanding striped upload during this layer's attention.
+
+    Only previous demand with stable RAM backing is eligible. The stage
+    owner yields both caches until join, before routing can read either
+    descriptor table. The executor must be distinct from the stripe pool.
+    """
+    MIN_ROWS = 8192
+
+    def __init__(self, executor, caches):
+        self.executor = executor
+        self.caches = caches
+        self.history = {}
+        self.layer = self.future = None
+        self.uploads = ()
+        self.reset(0)
+
+    def reset(self, prompt_rows):
+        if self.layer is not None:
+            raise RuntimeError("Unfinished Small prefetch")
+        # Short transitions showed high miss amplification. Do not
+        # speculate or carry selection history across those requests.
+        self.enabled = prompt_rows >= self.MIN_ROWS
+        if not self.enabled:
+            self.history.clear()
+        self.stats = dict(upload_bytes=0, unused_bytes=0, uploads=0, unused=0, wait_ns=0)
+
+    def start(self, loader, layer):
+        if self.layer == layer:  # Further attention tiles in the same window.
+            return
+        if self.layer is not None or layer != loader.layer_index:
+            raise RuntimeError("Small prefetch crossed a layer boundary")
+        self.layer = layer
+        self.uploads = tuple(e for e in self.history.get(layer, ())
+                             if (layer, e) in loader.expert_ram.entries
+                             and (layer, e) not in self.caches[e & 1].entries)
+        if self.uploads:
+            self.future = self.executor.submit(self.caches[0].stage_stripes,
+                                               loader, layer, self.caches, self.uploads)
+
+    def join(self):
+        if self.future is not None:
+            start = time.monotonic_ns()
+            self.future.result()
+            self.stats["wait_ns"] += time.monotonic_ns() - start
+            self.future = None
+
+    def observe(self, layer, picks):
+        if layer != self.layer or self.future is not None:
+            raise RuntimeError("Unfenced Small prompt prefetch")
+        if not self.enabled:
+            self.layer = None
+            return
+        selected = dict.fromkeys(picks)
+        for e in self.uploads:
+            cache = self.caches[e & 1]
+            size = cache.entries[layer, e][1]
+            # Count demand hits/misses separately from speculative traffic.
+            cache.misses -= 1
+            self.stats["uploads"] += 1
+            self.stats["upload_bytes"] += size
+            if e not in selected:
+                self.stats["unused"] += 1
+                self.stats["unused_bytes"] += size
+        self.history[layer] = tuple(selected)
+        self.layer = None
+
+
 class Loader:
     def __init__(self, shards, output, expert_ram=None):
         self.shards = shards
@@ -1314,6 +1384,7 @@ class Loader:
         self.attention_post = False
         self.layer_files = ExitStack()
         self.layer_maps = Maps(self.layer_files)
+        self.prefetch = None
         self.layer_views = {}
         self.routes = {}
         self.probe = None
@@ -1710,6 +1781,8 @@ def generate(args, library, loader, profile, caches):
         eos = [eos]
     for run in range(args.repeat):
         prompt = args.prompts[run % len(args.prompts)]
+        if loader.prefetch:
+            loader.prefetch.reset(len(prompt))
         before = [cache.report() for cache in caches]
         ram = loader.expert_ram
         if ram:
@@ -1767,6 +1840,8 @@ def generate(args, library, loader, profile, caches):
                 if sum(counts) != (48 if args.mx_tc else 40) * len(prompt) * TOP_K:
                     raise RuntimeError("Incomplete Maya TC prefill dispatch")
                 results[-1]["tc_picks"] = counts
+            if loader.prefetch:
+                results[-1]["prefetch"] = loader.prefetch.stats
             if decode_capture:
                 results[-1]["decode_capture"] = True
             if trace_enabled:
@@ -1794,6 +1869,9 @@ def generate(args, library, loader, profile, caches):
     if getattr(args, "dense_tc", False):
         numerical["dense_profile"] = ("bf16-rn-direct-f32-v1" if args.dense_parts == 1
                                           else f"bf16x3-k{args.dense_parts}-f32-v1")
+    if args.prompt_prefetch:
+        numerical["prompt_prefetch"] = "previous-window-ram-v1"
+        numerical["prefetch_min_rows"] = PromptPrefetch.MIN_ROWS
     if args.prompt_scan:
         numerical["prompt_eviction"] = "previous-layer-mru-v1"
     if args.prompt_ep:
@@ -1874,6 +1952,8 @@ def run(args):
     if args.frame_mode == 3 and (not args.prompt_ep or os.getenv("INKLEBERRY_SMALL_ROUTE_PROBE")
                                  or os.getenv("INKLEBERRY_SMALL_CAPTURE_MOE") == "1"):
         raise ValueError("Device frame rows require striped prompt experts without host row capture")
+    if args.prompt_prefetch and args.frame_mode != 3:
+        raise ValueError("Prompt prefetch requires device rows")
     library.ifn_small_text_create.argtypes = [C.c_size_t, C.c_char_p, C.c_size_t, C.c_bool]
     library.ifn_small_text_create.restype = C.c_void_p
     library.ifn_small_text_destroy.argtypes = [C.c_void_p]
@@ -2000,6 +2080,8 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
 
     @trace_stage(b"ifn_stage_attention")
     def device_rows(weights, inputs, layer, position, output, count):
+        if loader.prefetch:
+            loader.prefetch.start(loader, layer)
         attention[owner(layer)].attention_rows(weights, inputs, layer, position, output, count,
                                                 device=loader.device_rows)
 
@@ -2042,6 +2124,8 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
 
     @trace_stage(b"ifn_stage_experts")
     def prompt_post(layer, weights, bias, rows, count, taps, position):
+        if loader.prefetch:
+            loader.prefetch.join()
         stage = owner(layer)
         caches[stage].prompt(loader, layer, weights, bias, rows, count, (attention[stage], taps, position))
 
@@ -2093,7 +2177,16 @@ def capture(args, identity, shards, library, profile, cases, ram, cuda, attentio
                 from inkling2_small_verify import qualify
                 qualify(args, library, loader, profile, token_step, caches)
             else:
-                generate(args, library, loader, profile, caches)
+                if args.prompt_prefetch:
+                    from concurrent.futures import ThreadPoolExecutor
+                    if not ram.reader:
+                        raise ValueError("Prompt prefetch requires non-evicting RAM")
+                    # Drain on error before closing mapped weights or RAM.
+                    with ThreadPoolExecutor(max_workers=1) as executor:
+                        loader.prefetch = PromptPrefetch(executor, caches)
+                        generate(args, library, loader, profile, caches)
+                else:
+                    generate(args, library, loader, profile, caches)
         finally:
             loader.layer_files.close()
         if checkpoint_identity(args.model) != identity:
@@ -2202,6 +2295,7 @@ if __name__ == "__main__":
                         help="Group prompt expert projections across the prefill window")
     parser.add_argument("--prompt-reuse", type=int, choices=(1, 2, 4, 8), default=1,
                         help="Equal-expert row limit (8 requires both MMA projections)")
+    parser.add_argument("--prompt-prefetch", action="store_true", help="Stage prior picks during attention")
     parser.add_argument("--prompt-scan", action="store_true", help="Protect current layer and evict newest other slots")
     parser.add_argument("--prompt-ep", choices=("serial", "parallel"), help="Stripe long prompt experts over GPUs 0/1")
     parser.add_argument("--prompt-overlap", action="store_true",
@@ -2351,6 +2445,10 @@ if __name__ == "__main__":
     if args.expert_lookahead and not (args.device_route and args.reuse_slots and args.expert_pinned_mib
                                       and args.logit_digest and not args.refill_group):
         parser.error("Lookahead needs device routing, reused slots, pinned RAM, logit digests and no group refill")
+    if args.prompt_prefetch and not (args.prompt_scan and args.prompt_ep == "parallel" and args.prompt_reads
+                                     and args.expert_ram_mib and args.generate == 1 and args.ep_sum
+                                     and not args.verify_mtp and not args.expert_lookahead and not args.pipeline):
+        parser.error("--prompt-prefetch requires parallel scan, summed experts and RAM reads for one prediction")
     if args.prompt_scan and (not args.prompt_ep or args.protected_percent or args.prefer_pinned_victim
                              or args.slot_window != 1):
         parser.error("--prompt-scan requires striped prefill without other victim policies")

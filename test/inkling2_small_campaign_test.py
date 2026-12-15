@@ -8,7 +8,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_long import attention, projections
-from analyze_small_campaign import direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff
+from analyze_small_campaign import direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
 class Occupancy(unittest.TestCase):
@@ -74,6 +74,17 @@ class Occupancy(unittest.TestCase):
         for bad in (rows[1:], rows[:-2], rows[:1] + rows, rows[:5] + [(11, 12, "peer", 8)] + rows[6:]):
             with self.assertRaises(ValueError):
                 striped_handoff(bad)
+
+    def test_striped_prefetch_may_cross_only_start(self):
+        rows = [(0, 3, 1, 0, 2, 128), (0, 1, 1, 0, 2, 48), (3, 4, 2, 2, 0, 68),
+                (5, 6, 10, 2, 2, 18432), (6, 7, 10, 2, 2, 68),
+                (7, 9, 10, 2, 2, 18432)]
+        with self.assertRaises(ValueError):
+            striped_summary([(1, 10)], rows, True)
+        result = striped_summary([(1, 10)], rows, True, True)
+        self.assertEqual(result["return_bytes"], 18432)
+        with self.assertRaises(ValueError):
+            striped_summary([(1, 10)], rows + [(9, 12, 1, 0, 2, 128)], True, True)
 
     def test_striped_partial_sum_extent(self):
         width = 4608 * 4
@@ -192,6 +203,20 @@ class Campaign(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare(**override)
 
+    def test_prefetch_separates_demand_from_physical_traffic(self):
+        ram = dict(process_storage_read_bytes=0)
+        run = dict(tokens=[7], logits_sha256="ab"*32, decode_seconds=[], prefill_seconds=5,
+                   expert_tiers=[dict(hits=384, misses=0, expert_upload_bytes=100)],
+                   prefetch=dict(upload_bytes=100), prefill_ram=ram, decode_ram=ram)
+        data = dict(prompts=[[1]], prompt_prefetch="previous-window-ram-v1", runs=[run, run])
+        self.path.write_text(json.dumps(data))
+        sample = summarize(self.path)["runs"][1]
+        self.assertEqual((sample["hit_count"], sample["hit_bytes"], sample["upload"]), (1, 1, 100))
+        run["prefetch"]["upload_bytes"] = 101
+        self.path.write_text(json.dumps(data))
+        with self.assertRaises(ValueError):
+            summarize(self.path)
+
     def test_prompt_swap(self):
         from inkling2_small_text import prompt_swap_bytes
         status = self.path.with_name("status")
@@ -201,6 +226,25 @@ class Campaign(unittest.TestCase):
         status.write_text("VmSwap: 1 MB\n")
         with self.assertRaises(ValueError):
             prompt_swap_bytes(status)
+
+    def test_prefetch_reversal_requires_activity(self):
+        ram = dict(process_storage_read_bytes=0)
+        run = dict(tokens=[7], logits_sha256="ab"*32, decode_seconds=[], prefill_seconds=5,
+                   expert_tiers=[dict(hits=384, misses=0, expert_upload_bytes=100)],
+                   prompt_swap_bytes=[0, 0], prefill_ram=ram, decode_ram=ram)
+        data = dict(prompts=[[1]], generate=1, runs=[run, run],
+                    expert_placement="prompt-even-odd-parallel", prompt_eviction="previous-layer-mru-v1")
+        self.path.write_text(json.dumps(data))
+        candidate = self.path.with_name("candidate.json")
+        paths = [self.path, candidate, self.path]
+        data["prompt_prefetch"] = "previous-window-ram-v1"
+        run["prefetch"] = dict(upload_bytes=0)
+        candidate.write_text(json.dumps(data))
+        with self.assertRaises(ValueError):
+            compare_prefill(paths, prompt_prefetch=True)
+        run["prefetch"]["upload_bytes"] = 100
+        candidate.write_text(json.dumps(data))
+        self.assertEqual(compare_prefill(paths, prompt_prefetch=True)["repeats"], 1)
 
     def test_prefill_reversal(self):
         ram = dict(process_storage_read_bytes=0)

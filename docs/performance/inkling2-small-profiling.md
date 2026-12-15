@@ -1177,3 +1177,30 @@ alongside expert unpack and grouped product efficiency. The 66,658
 `ifn_tc_unpack` launches accounted for 3.250 seconds of **summed**
 device work, which overlaps across GPUs and cannot be subtracted
 from wall time.
+
+### Staging during attention
+
+`pfatttrace/ns/long21800.sqlite` and `pfread/ns.json` use the same
+host and GPU binaries as `combotrace`. Compare the first warm replay
+with the same number of useful positions and identical final logits.
+Both runs sampled zero process swap. A short descriptor transfer may
+finish before an earlier weight copy that crosses the callback start.
+The reader accounts for both GPUs in start order, checks completion at
+callback end, and reconciles weight bytes over successive windows
+including their preceding attention intervals.
+
+| Warm metric, seconds | Demand only | Previous-window staging |
+|---|---:|---:|
+| Wall | 16.283 | 16.213 |
+| Attention callbacks including submission | 4.576 | 6.134 |
+| Expert callbacks including join | 10.382 | 8.217 |
+| Both devices uploading simultaneously | 2.618 | 2.467 |
+| Expert uploads overlapping any kernel | 0.889 | 0.961 |
+| Expert uploads without kernels | 3.289 | 3.201 |
+| Neither copies nor kernels | 1.432 | 1.628 |
+
+The apparent 2.165-second expert-stage saving includes work shifted
+into attention. Only 0.088 seconds of exposed upload time disappeared.
+Both traces transferred 149.157 GiB. Sampling a single profiled repeat
+cannot explain the full change in the unprofiled medians. A first pass
+without history did no speculative uploads.

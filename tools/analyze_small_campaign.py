@@ -239,7 +239,7 @@ def striped_handoff(rows, local_sum=False):
                 input_bytes=inputs, return_bytes=outputs)
 
 
-def striped_summary(spans, events, local_sum=False):
+def striped_summary(spans, events, local_sum=False, prefetch=False):
     totals = Counter()
     events = iter(events)
     row = next(events, None)
@@ -249,6 +249,15 @@ def striped_summary(spans, events, local_sum=False):
         rows = []
         while row and row[0] < right:
             a, b, kind, src, dst, size = row
+            # Rows are ordered by start. A short descriptor transfer
+            # can finish before the boundary behind a longer upload.
+            if prefetch and b <= left:
+                row = next(events, None)
+                continue
+            # Weight DMA may cross the callback start, but the join
+            # precedes routing. No such transfer can span callback end.
+            if prefetch and a < left < b and kind is not None and direction(kind, src, dst) == "h2d":
+                a = left
             if not left <= a <= b <= right:
                 raise ValueError("Activity crosses striped callback")
             rows.append((a, b, direction(kind, src, dst) if kind is not None else "kernel", size))
@@ -257,7 +266,7 @@ def striped_summary(spans, events, local_sum=False):
     return dict(totals)
 
 
-def analyze(db, interval, striped=False, local_sum=False):
+def analyze(db, interval, striped=False, local_sum=False, prefetch=False):
     activity = activity_seconds(db, interval)
     devices = utilization(db.execute("""
         SELECT start,end,deviceId FROM CUPTI_ACTIVITY_KIND_KERNEL WHERE start>=? AND end<=?
@@ -327,12 +336,18 @@ def analyze(db, interval, striped=False, local_sum=False):
             raise ValueError("Callback bytes do not reconcile")
         detail["callback_bytes"] = by_stage
         spans = [(a, b) for a, b, label in callbacks if label == "ifn_stage_experts"]
+        upload_spans = spans
+        if spans and prefetch:
+            # Prefetch starts in attention and can cross into the expert
+            # callback. The previous callback has joined all its workers.
+            upload_spans = list(zip([interval[0]] + [b for _, b in spans[:-1]],
+                                    [b for _, b in spans], strict=True))
         if striped and spans:
             detail["striped"] = striped_summary(spans, db.execute("""
                 SELECT start,end,NULL,NULL,NULL,0 FROM CUPTI_ACTIVITY_KIND_KERNEL WHERE start>=? AND end<=?
                 UNION ALL
                 SELECT start,end,copyKind,srcKind,dstKind,bytes FROM CUPTI_ACTIVITY_KIND_MEMCPY
-                WHERE start>=? AND end<=? ORDER BY 1""", interval * 2), local_sum)
+                WHERE start>=? AND end<=? ORDER BY 1""", interval * 2), local_sum, prefetch)
         if spans:
             # Down has 2304 rows, gate/up twice that. NVFP4 packs two
             # weights per byte, MXFP8 one. Scale blocks hold 16 or 32
@@ -340,7 +355,7 @@ def analyze(db, interval, striped=False, local_sum=False):
             elements = 4608 * 2304
             sizes = [elements // 32, elements // 16, elements // 8,
                      elements // 2, elements, elements * 2]
-            detail["expert_uploads"], detail["upload_overlap"] = expert_overlap(spans, db.execute("""
+            detail["expert_uploads"], detail["upload_overlap"] = expert_overlap(upload_spans, db.execute("""
                 SELECT start,end,deviceId,NULL,0 FROM CUPTI_ACTIVITY_KIND_KERNEL WHERE start>=? AND end<=?
                 UNION ALL
                 SELECT start,end,deviceId,srcKind,bytes FROM CUPTI_ACTIVITY_KIND_MEMCPY
@@ -370,7 +385,8 @@ def replay(path, reference, striped=False):
         if [r[0] for r in ranges] != ["ifn_checkpoint_index", "ifn_device_setup"] + ["ifn_prompt", "ifn_decode"] * len(runs):
             raise ValueError("Missing or incomplete NVTX ranges")
         local_sum = raw.get("expert_reduction") == "stripe-f32-v1"
-        phases = [dict(phase=name, **analyze(db, (a, b), striped and name == "ifn_prompt", local_sum))
+        prefetch = raw.get("prompt_prefetch") == "previous-window-ram-v1"
+        phases = [dict(phase=name, **analyze(db, (a, b), striped and name == "ifn_prompt", local_sum, prefetch))
                   for name, a, b in ranges]
         if striped and any("striped" not in p for p in phases[2::2]):
             raise ValueError("Missing striped callbacks")

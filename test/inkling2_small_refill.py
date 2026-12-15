@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from inkling2_small_lookahead import Lookahead
-from inkling2_small_text import DeviceExperts, PinnedVictims, Route, TOP_K, expert_traffic
+from inkling2_small_text import DeviceExperts, PromptPrefetch, PinnedVictims, Route, TOP_K, expert_traffic
 
 
 class RefillTest(unittest.TestCase):
@@ -789,6 +789,55 @@ class RefillTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "changed"):
             self.select()
         self.assertEqual(self.cache.refilled, 0)
+
+
+class PrefetchTest(unittest.TestCase):
+    def setUp(self):
+        self.loader = SimpleNamespace(layer_index=1, expert_ram=SimpleNamespace(
+            entries={(1, 0), (1, 1), (1, 2), (1, 4)}))
+        self.caches = [Mock(entries={}, misses=0), Mock(entries={(1, 1): (0, 3)}, misses=0)]
+        self.pool = Mock()
+        self.plan = PromptPrefetch(self.pool, self.caches)
+        self.plan.reset(8192)
+        self.plan.start(self.loader, 1)
+        self.pool.submit.assert_not_called()
+        self.plan.observe(1, [0, 1, 2, 3, 0])
+
+    def test_prefetch_only_previous_ram_misses_once(self):
+        for _ in range(3):
+            self.plan.start(self.loader, 1)
+        self.pool.submit.assert_called_once_with(self.caches[0].stage_stripes,
+                                                 self.loader, 1, self.caches, (0, 2))
+        with self.assertRaises(RuntimeError):
+            self.plan.observe(1, [0])
+        self.caches[0].entries.update({(1, 0): (10, 4), (1, 2): (20, 4)})
+        self.caches[0].misses = 2
+        self.plan.join()
+        self.plan.observe(1, [0, 4])
+        self.assertEqual(self.plan.stats["upload_bytes"], 8)
+        self.assertEqual(self.plan.stats["unused_bytes"], 4)
+        self.assertEqual(self.caches[0].misses, 0)
+        self.plan.reset(8192)
+        self.plan.start(self.loader, 1)
+        self.assertEqual(self.plan.uploads, (4,))
+
+    def test_short_prompt_clears_and_does_not_train_prefetch(self):
+        for length in (8191, 512, 8192):
+            self.plan.reset(length)
+            self.plan.start(self.loader, 1)
+            self.pool.submit.assert_not_called()
+            self.plan.join()
+            self.plan.observe(1, [0, 1, 2])
+
+    def test_prefetch_failure_stops_layer_transition(self):
+        self.pool.submit.return_value.result.side_effect = OSError("upload")
+        self.plan.start(self.loader, 1)
+        with self.assertRaises(OSError):
+            self.plan.join()
+        with self.assertRaises(RuntimeError):
+            self.plan.start(self.loader, 2)
+        with self.assertRaises(RuntimeError):
+            self.plan.reset(8192)
 
 
 if __name__ == "__main__":

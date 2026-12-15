@@ -2368,3 +2368,56 @@ the first changed expert operation. The comparator rejects a split
 dense control, mismatched expert formats, incomplete dispatch or
 different fixed algorithms. The separate FP32 check measures drift
 including the dense change. Neither check promotes the profile.
+
+### Previous-window RAM prefetch
+
+Hypothesis: use the attention interval to stage striped experts before
+the actual routing callback, without touching the model or kernels.
+[Maya](inkling2-small-competitive-assessment.md#when-does-each-engine-move-experts)
+issues transfers for the following layer while expert work is queued.
+The private Small experiment starts later, on the first attention tile
+of the target window, after the previous layer has retired. It predicts
+the distinct picks of the previous window in the same layer, in first
+occurrence order. No future picks or prompt identity enter the predictor.
+
+`PromptPrefetch` in `test/inkling2_small_text.py` borrows both device
+caches until the stage owner joins before routing. It uses the existing
+two uploaders, with a separate executor for their coordinator. Repeating
+attention tiles cannot resubmit the same window. The full RAM budget
+must prevent eviction and only already loaded host entries are eligible.
+An upload failure stops the forward. The coordinator drains before
+checkpoint mappings, RAM and device caches are released. Actual
+selection still runs normally. Scan eviction protects the active layer.
+
+This diagnostic defaults off. The first implementation speculated on
+short prompts too. After the transition test below, prompts shorter
+than 8192 clear history and neither train nor invoke the predictor.
+This threshold is the smallest long case tested here, not a measured
+crossover. It does not bound waste on transitions between long prompts.
+
+Using the [combined trial environment](#combined-one-component-trial),
+hold the host and CUDA binaries fixed. Use fresh output directories.
+The warm runs reset histories and never reuse a prompt prefix.
+
+```bash
+export PROMPT_PREFETCH=1
+INKLEBERRY_SMALL_TRACE_PROMPT=1 LENGTH=8192 REPEAT=3 OUT="$PWD/routes" bash "$bench" extended
+SUITE=held OUT="$PWD/panel" bash "$bench" tc-panel
+for arm in before trial after; do
+    on=0
+    if [ "$arm" = trial ]; then on=1; fi
+    PROMPT_PREFETCH=$on LENGTH=21800 REPEAT=7 OUT="$PWD/$arm" bash "$bench" extended
+done
+python3 -B tools/benchmark_small_campaign.py compare-prefill --prompt-prefetch \
+    {before,trial,after}/long21800/generation.json
+LENGTH=21800 OUT="$PWD/ns" bash "$bench" profile-extended
+python3 -B tools/analyze_small_campaign.py --striped ns/long21800.sqlite trial/long21800
+```
+
+Compare every `prompt-N.jsonl` and `logits-N.f32` byte for byte with
+the same captures using `PROMPT_PREFETCH=0`. Never time those captures.
+The comparison rejects sampled process swap, changed configuration or
+logits, traced inputs, and a trial without speculative uploads. Demand
+hit counts and hit bytes credit completed prefetch. Physical transfer
+bytes include all speculative traffic. Unused bytes refer to the
+immediately following selection only. A later window may use them.

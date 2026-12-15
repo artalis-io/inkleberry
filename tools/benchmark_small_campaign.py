@@ -164,7 +164,12 @@ def summarize(path, *, wall_only=False):
             raise ValueError("Lane completion outside wall interval")
         positions = sum(prompts) + useful
         demand = 8 * positions * (40 * resident_bytes(0) + 8 * resident_bytes(40))
-        if hits + misses != positions * 384 or uploaded > demand:
+        # Demand hits include prefetched slots. Charge every physical
+        # byte to traffic, including unused predictions, only once.
+        predicted = r.get("prefetch", {}).get("upload_bytes", 0)
+        if bool(report.get("prompt_prefetch")) != ("prefetch" in r) or not 0 <= predicted <= uploaded:
+            raise ValueError("Invalid Small prefetch accounting")
+        if hits + misses != positions * 384 or uploaded - predicted > demand:
             raise ValueError("Expert accounting requires ordinary target forwards")
         samples.append(dict(outputs=count, useful=useful, ttft=ttft, wall=elapsed,
                             prefill=None if mixed else sum(prompts) / pre,
@@ -173,7 +178,7 @@ def summarize(path, *, wall_only=False):
                             first_gap_ms=[v[0]*1000 if v else None for v in intervals],
                             max_gap_ms=[max(v)*1000 if v else None for v in intervals],
                             lane_tps=[len(v) / sum(v) if v else None for v in intervals],
-                            hit_count=hits/(hits+misses), hit_bytes=1-uploaded/demand,
+                            hit_count=hits/(hits+misses), hit_bytes=1-(uploaded-predicted)/demand,
                             upload=uploaded, storage=storage,
                             intervals=[x for lane in intervals for x in lane]))
     if len(samples) < 2:
@@ -239,13 +244,23 @@ def compare_mtp(control, candidate):
 
 
 def compare_prefill(paths, *, prompt_ep=None, prompt_scan=False, pin_after_mib=None,
-                    resident_frames=False, device_rows=False, pin_mx=False):
+                    resident_frames=False, device_rows=False, pin_mx=False, prompt_prefetch=False):
     """Fixed prompt A/B/A. Compare repeat positions, excluding each process start."""
     arms = []
     reference = None
     for index, path in enumerate(paths):
         result = summarize(path)
         config = json.loads(path.read_text())
+        if prompt_prefetch:
+            expected = "previous-window-ram-v1" if index == 1 else None
+            if (resident_frames or device_rows or prompt_ep or prompt_scan or pin_mx or pin_after_mib is not None
+                    or config.pop("prompt_prefetch", None) != expected
+                    or config.pop("prefetch_min_rows", None) not in ((None, 8192) if index == 1 else (None,))
+                    or config.get("expert_placement") != "prompt-even-odd-parallel"
+                    or config.get("prompt_eviction") != "previous-layer-mru-v1"
+                    or any(r.get("prompt_swap_bytes") != [0, 0] for r in config["runs"])
+                    or index == 1 and not any(r["prefetch"]["upload_bytes"] for r in config["runs"])):
+                raise ValueError("Expected fixed striped scan and measured prefetch on the middle arm")
         if pin_mx:
             expected = list(range(40, 48)) if index == 1 else None
             if (resident_frames or device_rows or prompt_ep or prompt_scan or pin_after_mib is not None
@@ -466,6 +481,7 @@ if __name__ == "__main__":
     compare = cmd.add_parser("compare-prefill")
     compare.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     compare.add_argument("--prompt-ep", choices=("parallel", "serial"))
+    compare.add_argument("--prompt-prefetch", action="store_true")
     compare.add_argument("--prompt-scan", action="store_true")
     compare.add_argument("--pin-after-mib", type=int)
     compare.add_argument("--resident-frames", action="store_true")
@@ -483,7 +499,8 @@ if __name__ == "__main__":
     elif args.action == "compare-prefill":
         print(json.dumps(compare_prefill(args.reports, prompt_ep=args.prompt_ep, prompt_scan=args.prompt_scan,
                                          pin_after_mib=args.pin_after_mib, resident_frames=args.resident_frames,
-                                         device_rows=args.device_rows, pin_mx=args.pin_mx)))
+                                         device_rows=args.device_rows, pin_mx=args.pin_mx,
+                                         prompt_prefetch=args.prompt_prefetch)))
     else:
         for report in args.reports:
             print(json.dumps(summarize(report)))
