@@ -83,6 +83,23 @@ class RefillTest(unittest.TestCase):
             self.cache.prompt(self.loader, 0, None, None, None, 3)
         self.gpu.lib.ifn_small_cuda_prompt_project.assert_not_called()
 
+    def test_scalar_transition_preserves_local_slots_and_relative_recency(self):
+        cache = self.cache
+        keys = [(23, 0), (24, 1), (0, 2), (25, 3)]
+        cache.budget = 16
+        for key in keys:
+            cache.access(self.loader, *key)
+        original = dict(cache.entries)
+        for gpu, order in [(1, keys[::2] + keys[1::2]), (0, keys[1::2] + keys[::2])]:
+            self.gpu.gpu = gpu
+            cache.prefer_decode_layers(24)
+            self.assertEqual(list(cache.entries), order)
+            self.assertEqual(dict(cache.entries), original)
+            self.assertEqual((cache.resident, cache.evictions, cache.uploaded), (16, 0, 16))
+        cache.access(self.loader, 0, 4)
+        self.assertNotIn((24, 1), cache.entries)
+        self.assertIn((23, 0), cache.entries)
+
     def test_prompt_scan_protects_active_layer_and_fails_closed(self):
         cache = self.cache
         cache.prompt_scan = True

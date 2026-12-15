@@ -426,6 +426,13 @@ class DeviceExperts:
     def needs_eviction(self, size, free):
         return self.resident + size > self.budget or free < self.reserve + (2 << 20) + size
 
+    def prefer_decode_layers(self, cut):
+        # Both prompt stripes have joined. Scalar decode visits only this
+        # stage's layers. Keep LRU order within each half, without moving data.
+        for key in reversed(list(self.entries)):
+            if int(key[0] >= cut) != self.projections.gpu:
+                self.entries.move_to_end(key, last=False)
+
     def rank_scan(self, layer, counts, pinned):
         # Both uploaders have joined. Reconsider even unused predictions and
         # stale slots from the last visit. Pinned sources are cheap to reload.
@@ -2052,6 +2059,9 @@ def generate(args, library, loader, profile, caches):
                     if tokens[-1] in eos:
                         break
                     start = time.monotonic()
+                    if not latencies and args.decode_local_lru:
+                        for cache in caches:
+                            cache.prefer_decode_layers(args.layer_cut)
                     tokens.append(step(tokens[-1], True))
                     latencies.append(time.monotonic() - start)
             loader.decode_trace = None
@@ -2127,6 +2137,8 @@ def generate(args, library, loader, profile, caches):
         numerical["expert_reduction"] = "stripe-f32-v1"
     if args.continue_tc:
         numerical["continuation"] = "scalar-layer-owner-v1"
+        if args.decode_local_lru:
+            numerical["decode_eviction"] = "remote-layers-first-v1"
     if args.maya_tc:
         numerical["prefill_profile"] = args.maya_tc
         if args.mx_tc:
@@ -2625,6 +2637,8 @@ if __name__ == "__main__":
                         help="Keep immutable attention matrices across generation requests")
     parser.add_argument("--long-prefill", action="store_true",
                         help="Measure one prediction up to 8192 tokens, or 32768 with the extended probe")
+    parser.add_argument("--decode-local-lru", action="store_true",
+                        help="Evict off-stage experts first at the striped prompt to scalar decode boundary")
     parser.add_argument("--continue-tc", action="store_true",
                         help="Measure scalar decode from the experimental striped TC prompt history")
     parser.add_argument("--device-head", action="store_true")
@@ -2735,6 +2749,8 @@ if __name__ == "__main__":
         parser.error("--prefetch-next-mx requires --prefetch-yield")
     if args.prefetch_yield and not args.prompt_prefetch:
         parser.error("--prefetch-yield requires --prompt-prefetch")
+    if args.decode_local_lru and not args.continue_tc:
+        parser.error("--decode-local-lru requires --continue-tc")
     if args.continue_tc and not (args.long_prefill and args.generate > 1 and args.ep_sum
                                  and args.dense_parts == 1 and args.prompt_scan and args.prompt_reads
                                  and args.prompt_ep == "parallel" and args.device_route and args.decode_overlap
