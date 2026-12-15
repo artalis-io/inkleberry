@@ -1,0 +1,72 @@
+"""Numerical profile accounting must preserve routing drift even if top-1 matches."""
+import hashlib
+import json
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import compare_small_tc as tc
+from analyze_small_long import projections
+
+
+class Profiles(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.paths = [Path(tmp.name) / x for x in ("ref", "tc")]
+        vocab = patch.object(tc, "VOCAB", 6)
+        vocab.start()
+        self.addCleanup(vocab.stop)
+        for i, directory in enumerate(self.paths):
+            directory.mkdir()
+            logits = struct.pack("<6f", 0, 1, 2, 3, 4-i, 5)
+            digest = hashlib.sha256(logits).hexdigest()
+            run = dict(tokens=[5], logits_sha256=digest, prompt_trace=True)
+            data = dict(prompts=[[10, 11]], generate=1, runs=[run, run])
+            if i:
+                data["prefill_profile"] = "maya-nvfp4-f16-f32-v1"
+            (directory / "generation.json").write_text(json.dumps(data))
+            for j in range(2):
+                (directory / f"logits-{j}.f32").write_bytes(logits)
+                with (directory / f"prompt-{j}.jsonl").open("w") as stream:
+                    for layer in range(48):
+                        ids = list(range(8)) * 2
+                        if layer == 3:
+                            ids[-1] += i
+                        print(json.dumps([layer, ids]), file=stream)
+
+    def test_equal_winner_different_routes(self):
+        result = tc.compare(*self.paths)
+        self.assertEqual(result["changed_picks_by_layer"][3], 1)
+        self.assertEqual(result["overlap"], 1 - 1 / 768)
+        self.assertGreater(result["kl_ref_tc"], 0)
+
+    def test_incomplete_or_unstable_capture(self):
+        for name in ("logits-1.f32", "prompt-0.jsonl"):
+            path = self.paths[1] / name
+            saved = path.read_bytes()
+            path.write_bytes(saved[:-1])
+            with self.assertRaises(ValueError):
+                tc.compare(*self.paths)
+            path.write_bytes(saved)
+
+    def test_profiles_cannot_be_swapped(self):
+        with self.assertRaises(ValueError):
+            tc.compare(*reversed(self.paths))
+
+    def test_maya_exact_trace(self):
+        rows = []
+        for gpu, n in [(0, 192), (1, 128)]:
+            for name, x, y in [("gather", n, 1), ("unpack", 5184, 1), ("exact_mm", 576, n//8),
+                               ("swiglu", 9*n, 1), ("unpack", 2592, 1), ("exact_mm", 576, n//8),
+                               ("scatter", n, 1)]:
+                rows.append(("ifn_maya_" + name + "()", gpu, 2, x, y, 100))
+        grid = ("ifn_small_exact_expert_linear<(bool)0, (bool)1, (bool)1, (int)4, (int)1>", 1, 2, 2304, 16, 10)
+        rows.extend([grid, ("ifn_small_expert_activation()", 1, 2, 18, 64, 10), grid])
+        self.assertEqual(projections(rows, 1)["picks"]["maya"], 320)
+        with self.assertRaises(ValueError):
+            projections(rows[:2] + rows[3:], 1)

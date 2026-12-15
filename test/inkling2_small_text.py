@@ -755,6 +755,12 @@ class DeviceExperts:
         gpu = self.projections
         busy = gpu.lib.ifn_small_cuda_prompt_busy_refills(gpu.work) if self.prompt_overlap else 0
         tiles = prompt_tiles(gpu, self.prompt_reuse) if self.prompt_reuse > 1 else None
+        query = getattr(gpu.lib, "ifn_small_cuda_maya_tc_picks", None)
+        if query is not None:
+            value = C.c_ulonglong()
+            query.argtypes = [C.c_void_p, C.POINTER(C.c_ulonglong)]
+            gpu.check(query(gpu.work, C.byref(value)))
+            tiles["tc_picks"] = value.value
         return dict(split_groups=self.split_groups, prompt_windows=self.prompt_windows, prompt_route_ns=self.prompt_route_ns,
                     prompt_stage_ns=self.prompt_stage_ns, prompt_copy_ns=self.prompt_copy_ns,
                     prompt_load_ns=self.prompt_load_ns, prompt_evict_ns=self.prompt_evict_ns,
@@ -1573,6 +1579,7 @@ def generate(args, library, loader, profile, caches):
                                and args.generate > 1 and args.prompt_moe and args.cuda_attention):
         raise ValueError("Decode capture requires digested device routing with a separate CUDA convolution")
     trace_enabled = capture or decode_capture or os.getenv("INKLEBERRY_SMALL_TRACE_PROMPT") == "1"
+    save_logits = trace_enabled and args.long_prefill and args.logit_digest
     eos = json.loads((args.model / "config.json").read_text()).get("eos_token_id", [])
     if isinstance(eos, int):
         eos = [eos]
@@ -1583,8 +1590,14 @@ def generate(args, library, loader, profile, caches):
         if ram:
             initial = ram.counters()
         digest = hashlib.sha256() if args.logit_digest else None
+        def record(scores):
+            digest.update(scores)
+            if save_logits:
+                with (args.output / f"logits-{run}.f32").open("xb") as file:
+                    file.write(scores)
+
         with (loader.lane(library, len(prompt) + args.generate, profile, args.layer_cut) as lane,
-              token_step(args, library, loader, lane, inspect=digest.update if digest else None) as step):
+              token_step(args, library, loader, lane, inspect=record if digest else None) as step):
             # Diagnostic only. Trace I/O is inside TTFT, so never use these
             # runs as performance samples.
             trace = ((args.output / f"prompt-{run}.jsonl").open("x")
@@ -1613,6 +1626,12 @@ def generate(args, library, loader, profile, caches):
                                 expert_tiers=expert_traffic(before, after),
                                 prefill_expert_tiers=expert_traffic(before, boundary),
                                 decode_expert_tiers=expert_traffic(boundary, after)))
+            if args.maya_tc:
+                counts = [end["prompt_tiles"]["tc_picks"] - start_report["prompt_tiles"]["tc_picks"]
+                          for start_report, end in zip(before, boundary, strict=True)]
+                if sum(counts) != 40 * len(prompt) * TOP_K:
+                    raise RuntimeError("Incomplete Maya TC prefill dispatch")
+                results[-1]["tc_picks"] = counts
             if decode_capture:
                 results[-1]["decode_capture"] = True
             if trace_enabled:
@@ -1625,8 +1644,11 @@ def generate(args, library, loader, profile, caches):
             if digest:
                 results[-1]["logits_sha256"] = digest.hexdigest()
             print(f"Generation {run + 1}: {len(tokens)} output tokens, {sum(latencies):.3f}s decode", flush=True)
+    numerical = {}
+    if args.maya_tc:
+        numerical["prefill_profile"] = args.maya_tc
     (args.output / "generation.json").write_text(json.dumps(
-        dict(PROVENANCE, profile=args.profile, generate=args.generate, cache=cache_settings(args),
+        dict(PROVENANCE, **numerical, profile=args.profile, generate=args.generate, cache=cache_settings(args),
              prompt_ids=args.prompt_ids, alternate_prompt_ids=args.alternate_prompt_ids,
              prompts=args.prompts, prompt_turnover=args.prompt_turnover,
              layer_cut=args.layer_cut, prefill_width=args.prefill_width,
@@ -1680,6 +1702,13 @@ def run(args):
         with mark(b"ifn_device_setup"):
             projections = [CudaProjections(args.cuda_projections, gpu, cleanup) for gpu in gpu_ids
                            if args.cuda_projections]
+            for device in projections:
+                if hasattr(device.lib, "ifn_small_cuda_maya_tc_picks") != bool(args.maya_tc):
+                    raise ValueError("Maya TC requires matching --maya-tc and CUDA build")
+                if args.maya_tc:
+                    limbs = device.lib.ifn_small_cuda_maya_limbs()
+                    if limbs != (2 if args.maya_tc == "maya-nvfp4-residual-f32-v1" else 1):
+                        raise ValueError("Mismatched Maya TC precision")
             ranges = [(0, 48)] if len(gpu_ids) == 1 else [(0, args.layer_cut), (args.layer_cut, 48)]
             attention = [CudaAttention(args.cuda_attention, gpu, *owned, args.resident_dense)
                          for gpu, owned in zip(gpu_ids, ranges) if args.cuda_attention]
@@ -1901,6 +1930,8 @@ if __name__ == "__main__":
     for name in ("model", "verified", "library", "output"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--trace-cases", type=Path)
+    parser.add_argument("--maya-tc", choices=("maya-nvfp4-f16-f32-v1", "maya-nvfp4-residual-f32-v1"),
+                        help="Experimental NVFP4 prefill with FP16 operands")
     parser.add_argument("--profile", default="cpu-scalar-fp32-v1")
     parser.add_argument("--cuda-projections", type=Path, help="qualification CUDA projection library")
     parser.add_argument("--cuda-attention", type=Path, help="qualification CUDA sequence library")
@@ -2068,6 +2099,9 @@ if __name__ == "__main__":
     if args.expert_lookahead and not (args.device_route and args.reuse_slots and args.expert_pinned_mib
                                       and args.logit_digest and not args.refill_group):
         parser.error("Lookahead needs device routing, reused slots, pinned RAM, logit digests and no group refill")
+    if args.maya_tc and not (args.cuda_projections and args.long_prefill and args.prompt_overlap
+                             and args.prompt_reuse == 4 and args.prefill_width > 1):
+        parser.error("--maya-tc requires long CUDA prefill with overlap and four-row reuse")
     if args.prompt_reuse > 1 and not args.prompt_moe:
         parser.error("--prompt-reuse requires --prompt-moe")
     if args.prompt_last and not args.prompt_post:

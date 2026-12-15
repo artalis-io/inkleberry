@@ -5,7 +5,7 @@
 #include "inkling2_small_cuda_post.cuh"
 #include "kernels_common.cuh"
 
-#ifdef IFN_SMALL_MAYA_SHADOW
+#if defined(IFN_SMALL_MAYA_SHADOW) || defined(IFN_SMALL_MAYA_TC)
 #include <cublas_v2.h>
 #include <cstdio>
 #include <cstring>
@@ -15,7 +15,20 @@
 #include <initializer_list>
 #include <new>
 
+#if defined(IFN_SMALL_MAYA_TC) && (defined(IFN_SMALL_MAYA_ROWS) || defined(IFN_SMALL_MMA_UP) || defined(IFN_SMALL_SHARED_EXPERT) || defined(IFN_SMALL_MAYA_SHADOW))
+#error "Maya TC is a separate numerical profile"
+#endif
+
+#if defined(IFN_SMALL_MAYA_RESIDUAL) && !defined(IFN_SMALL_MAYA_TC)
+#error "Residual operands require the Maya TC profile"
+#endif
+
 namespace {
+#ifdef IFN_SMALL_MAYA_RESIDUAL
+constexpr int ifn_small_tc_limbs = 2;
+#elif defined(IFN_SMALL_MAYA_TC)
+constexpr int ifn_small_tc_limbs = 1;
+#endif
 constexpr int ifn_small_width = 4608;
 constexpr int ifn_small_intermediate = 2304;
 constexpr size_t ifn_small_projection_width = 6144;
@@ -55,6 +68,9 @@ struct ifn_small_prompt_work {
 #ifdef IFN_SMALL_MAYA_ROWS
     float maya_rows[IFN_SMALL_PROMPT_ROWS * ifn_small_width];
     float maya_weights[ifn_small_width * ifn_small_width];
+#elif defined(IFN_SMALL_MAYA_TC)
+    __half tc_weights[ifn_small_width * ifn_small_width];
+    __half tc_rows[IFN_SMALL_PROMPT_ROWS * ifn_small_width * ifn_small_tc_limbs];
 #endif
 };
 
@@ -103,6 +119,10 @@ struct ifn_small_cuda_work {
     ifn_small_route *route = nullptr;
     ifn_small_resident_weights *expert_table = nullptr;
     cudaStream_t stream = nullptr;
+#ifdef IFN_SMALL_MAYA_TC
+    cublasHandle_t blas = nullptr;
+    unsigned long long tc_picks = 0;
+#endif
     int gpu = 0;
     uint8_t *head = nullptr;
     float *logits = nullptr;
@@ -273,6 +293,10 @@ ifn_small_cuda_expert_destroy(ifn_small_cuda_work *work) {
     cudaError_t result = cudaSetDevice(work->gpu);
     if (result == cudaSuccess && work->stream)
         result = cudaStreamSynchronize(work->stream);
+#ifdef IFN_SMALL_MAYA_TC
+    if (work->blas && cublasDestroy(work->blas) != CUBLAS_STATUS_SUCCESS && result == cudaSuccess)
+        result = cudaErrorUnknown;
+#endif
     for (void *buffer : {static_cast<void *>(work->weights), static_cast<void *>(work->scales),
                          static_cast<void *>(work->input), static_cast<void *>(work->up),
                          static_cast<void *>(work->activation), static_cast<void *>(work->output),
@@ -305,6 +329,11 @@ ifn_small_cuda_expert_create(int gpu, ifn_small_cuda_work **out) {
     work->gpu = gpu;
     cudaError_t status = [&] {
         IFN_SMALL_CUDA_TRY(cudaStreamCreateWithFlags(&work->stream, cudaStreamNonBlocking));
+#ifdef IFN_SMALL_MAYA_TC
+        if (cublasCreate(&work->blas) != CUBLAS_STATUS_SUCCESS ||
+            cublasSetStream(work->blas, work->stream) != CUBLAS_STATUS_SUCCESS)
+            return cudaErrorUnknown;
+#endif
         IFN_SMALL_CUDA_TRY(cudaMalloc(&work->weights, ifn_small_weight_bytes));
         IFN_SMALL_CUDA_TRY(cudaMalloc(&work->scales, ifn_small_weight_bytes / 16));
         IFN_SMALL_CUDA_TRY(cudaMalloc(&work->input, 4 * ifn_small_width * sizeof(float)));
@@ -732,6 +761,13 @@ ifn_small_tiles ifn_small_pack_tiles(ifn_small_cuda_work *work, const int *order
         first_width = 16;
 #endif
     // Pack full shared groups before the existing 4/2/1 tail. No eight-row launch.
+#ifdef IFN_SMALL_MAYA_TC
+    if (work->pending_rows > 1 && work->pending_layer < ifn_small_nvfp4_layers) {
+        if (packed != order)
+            memcpy(packed, order, count * sizeof(int));
+        return tiles;
+    }
+#endif
     int previous = 0;
 #ifdef IFN_SMALL_MAYA_ROWS
     if (work->reuse == 4 && work->pending_layer < ifn_small_nvfp4_layers) {
@@ -872,10 +908,16 @@ cudaError_t ifn_small_project_prompt(ifn_small_prompt_work *p, const ifn_small_r
 
 #ifdef IFN_SMALL_MAYA_ROWS
 #include "project_maya/inkling2_small_prefill.cuh"
+#elif defined(IFN_SMALL_MAYA_TC)
+#include "project_maya/inkling2_small_tc.cuh"
 #endif
 
 cudaError_t ifn_small_prompt_range(ifn_small_cuda_work *work, int first, int picks) {
     const auto *table = work->expert_table + work->pending_layer * ifn_small_router_experts;
+#ifdef IFN_SMALL_MAYA_TC
+    if (work->pending_rows > 1 && work->pending_layer < ifn_small_nvfp4_layers)
+        return ifn_maya_tc_range(work, table, first, picks);
+#endif
     const auto tiles = work->early && !first ? work->prefix : work->suffix;
 #ifdef IFN_SMALL_MAYA_ROWS
     const int end = first + tiles.dense;
@@ -982,6 +1024,9 @@ ifn_small_cuda_prompt_reuse(ifn_small_cuda_work *work, int rows) {
 #ifdef IFN_SMALL_MMA_DOWN
     supported |= rows == 8;
 #endif
+#ifdef IFN_SMALL_MAYA_TC
+    supported = rows == 4;
+#endif
     if (!work || work->pending_rows || !supported)
         return cudaErrorInvalidValue;
     work->reuse = rows;
@@ -1018,6 +1063,19 @@ ifn_small_cuda_prompt_widths(const ifn_small_cuda_work *work, unsigned long long
 #ifdef IFN_SMALL_MAYA_ROWS
 extern "C" __attribute__((visibility("default"))) int ifn_small_cuda_dense_rows() {
     return IFN_SMALL_MAYA_ROWS;
+}
+#endif
+
+#ifdef IFN_SMALL_MAYA_TC
+extern "C" __attribute__((visibility("default"))) int ifn_small_cuda_maya_limbs() {
+    return ifn_small_tc_limbs;
+}
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_maya_tc_picks(const ifn_small_cuda_work *work, unsigned long long *picks) {
+    if (!work || work->pending_rows || !picks)
+        return cudaErrorInvalidValue;
+    *picks = work->tc_picks;
+    return cudaSuccess;
 }
 #endif
 

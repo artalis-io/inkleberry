@@ -37,6 +37,10 @@ case ${1:-fast} in
     *) common+=(--decode-post) ;;
 esac
 proof=(--logit-digest)
+if [[ -n ${MAYA_TC:-} ]]; then
+    [[ ${1:-} = extended || ${1:-} = profile-extended ]]
+    proof+=(--maya-tc "$MAYA_TC")
+fi
 run() {
     local name=$1
     shift

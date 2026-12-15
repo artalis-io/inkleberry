@@ -46,6 +46,27 @@ def projections(rows, n):
     by_device = Counter()
     rows = iter(rows)
     for symbol, gpu, stream, x, y, ns in rows:
+        if "ifn_maya_gather(" in symbol:
+            if x < 8 or x % 8 or y != 1:
+                raise ValueError("Invalid Maya gather")
+            times["maya_gather"] += ns
+            picks["maya"] += x
+            tiles["maya"] += x // 8
+            by_device[gpu, "nvfp4"] += x
+            for name, a, b, label in (
+                ("unpack", 5184, 1, "expand_up"),
+                ("exact_mm", 576, x // 8, "up"),
+                ("swiglu", 9 * x, 1, "activation"),
+                ("unpack", 2592, 1, "expand_down"),
+                ("exact_mm", 576, x // 8, "down"),
+                ("scatter", x, 1, "scatter"),
+            ):
+                part = next(rows, None)
+                if (not part or "ifn_maya_" + name not in part[0]
+                        or part[1:5] != (gpu, stream, a, b)):
+                    raise ValueError("Incomplete Maya expert projection")
+                times["maya_" + label] += part[5]
+            continue
         up = []
         while "ifn_small_exact_expert_linear" in symbol or "ifn_shared_projection" in symbol:
             if "ifn_shared_projection" in symbol:
@@ -106,6 +127,7 @@ def breakdown(path, reference):
                 FROM CUPTI_ACTIVITY_KIND_KERNEL k JOIN StringIds s ON s.id=k.demangledName
                 WHERE start>=? AND end<=? AND (s.value LIKE '%ifn_small_exact_expert_linear<%'
                 OR s.value LIKE '%ifn_shared_projection<%'
+                OR s.value LIKE '%ifn_maya_%'
                 OR s.value LIKE '%ifn_small_expert_activation(%') ORDER BY start""", interval), n)
             arm["body_tflops_per_wall_s"] = work(n) / arm["duration_s"] / 1e12
     return summary
