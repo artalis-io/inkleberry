@@ -277,3 +277,13 @@ passed on both RTX GPUs for the 2K exact and residual profiles and
 the 8K residual profile. All nine CPU-driven requests matched their
 corresponding control logits. The device computation ran in shadow
 mode. The last measured warm end-to-end prefill remains 276.17 tok/s.
+
+### Persistent GPU frame history
+
+[The 8K reversal](inkling2-small-prefill.md#resident-frame-results-on-core-1)
+at `938a977` reached 315.80 tok/s warm versus 277.06 and 274.12
+with host history. First request throughput was 132.52 tok/s.
+All 21 full logit hashes matched within the experimental residual
+profile. The 2K checked builds separately matched the original FP32
+and residual controls. No change to Mini, decode or default arithmetic.
+The 21.8K Maya comparison still needs an extended run of this build.

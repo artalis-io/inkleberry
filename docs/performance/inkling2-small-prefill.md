@@ -1081,3 +1081,109 @@ Replace diagnostic allocations with bounded stage scratch. Keep the
 host softmax until an alternative passes exact arithmetic checks.
 Require whole-stage equivalence across the handoff, final head, odd
 tails and MTP taps before testing any serving changes.
+
+### Resident frame fixture
+
+Commit `938a977` tests whether keeping the depth history on the owning
+device reduces the gaps [seen in the striped profile](inkling2-small-profiling.md#where-the-striped-8k-pass-stalls).
+Only the Small long-prompt test host opts in. Mini, decode, MTP and the
+public provider are unchanged. The FP32 expert control and the opt-in
+Maya-style residual expert profile each retain their own logit baseline.
+
+The [host adapter](../../test/inkling2_small_resident.h) feeds the same
+attention tiles and expert windows as the reference. [Device storage](../../test/inkling2_small_resident.cuh)
+is private to one predicting prompt. It holds normalized blocks and
+one raw hidden row in channel-major order per window. At layer 24 one
+peer copy per window moves four archived blocks plus the hidden row.
+At 8,192 positions this requests 720 MiB in four copies. The old host
+handoff visited each position separately. The physical PCIe path is
+not inferred from the CUDA copy API.
+
+The first GPU reserves 720 MiB of history and the second 1,296 MiB at
+8K. Each has another 216.36 MiB of scratch for the 2,048-row build.
+The host retains the existing scratch and adds up to 108 MiB of
+attention staging. The allocation is per prediction and included in
+TTFT. Allocation failure fails the experimental request. The original
+host implementation remains selectable by using the control build.
+
+The current adapter still sends attention inputs, convolution outputs
+and expert inputs through the host callbacks. It also retains host
+libm for the small depth softmax. This isolates persistent frame
+ownership from changes to the projection kernels or their numerics.
+
+#### Reproduce the resident trials
+
+Use the [striped environment](#placement-reversal), the same prepared
+development prompt and a separate directory for each host build.
+The host and CUDA frame fixture must agree on the window and context
+limits. For the oracle build set `CHECK=-DIFN_SMALL_FRAME_CHECK`.
+For timing set `CHECK=`. The benchmark summarizer rejects oracle runs.
+
+```bash
+ln -s "$RAW/small-avx2.o" small-avx2.o
+nvcc -DIFN_SMALL_LONG_PROMPT -DIFN_SMALL_RESIDENT_FRAMES -DIFN_SMALL_MACRO_PROMPT \
+    -std=c++20 -O3 --Werror all-warnings --fmad=false -arch=sm_120a \
+    -Xcompiler=-fPIC -shared -Itest test/inkling2_small_cuda_frame.cu -o frame.so
+sed "s/^cc /cc -DIFN_SMALL_RESIDENT_FRAMES $CHECK /;s|-lm -o|-L. -l:frame.so -Wl,-rpath,$PWD -lm -o|" \
+    "$RAW/stripe4/host.sh" | bash
+export HOST=$PWD/layerhost.so
+export PROMPT_EP=parallel PROMPT_SCAN=1 PROMPT_PIN_AFTER_MIB=157696
+# Checked build only
+unset MAYA_TC
+CUDA="$RAW/stripe2/nv.so" LENGTH=2048 REPEAT=3 OUT=$PWD/exact \
+    bash tools/benchmark_small_campaign.sh extended
+export MAYA_TC=maya-nvfp4-residual-f32-v1 CUDA="$RAW/stripe4/nv.so"
+LENGTH=2048 REPEAT=3 OUT=$PWD/checked bash tools/benchmark_small_campaign.sh extended
+# Timing build in its own directory with the same environment
+for arm in before trial after; do
+    export HOST="$RAW/stripe4/layerhost.so"
+    if [[ $arm = trial ]]; then export HOST=$PWD/layerhost.so; fi
+    LENGTH=8192 REPEAT=7 OUT=$PWD/$arm bash tools/benchmark_small_campaign.sh extended
+done
+python3 -B tools/benchmark_small_campaign.py compare-prefill --resident-frames \
+    {before,trial,after}/long8192/generation.json
+```
+
+The checked build independently maintains the CPU frame for every
+position. It compares all attention inputs, all expert inputs, and
+the outgoing hidden and archived vectors at every layer byte for byte.
+On core-1 all three 2,048-token exact runs matched the full logit digest
+from `stripe2/screen`. All three experimental residual runs matched
+`tc5/tc`. Both ran without host handoff callbacks. The raw artifacts
+are in `resident1/{exact,checked}`. The actual run used an origin-relative
+linker path. An earlier setup attempt used an unsupported repeat count
+and produced no samples.
+
+#### Resident frame results on core-1
+
+`resident2/{before,trial,after}` contains the 8,192-token C prompt
+reversal. Prefix reuse was disabled. The first prediction starts with
+empty expert caches. Report the other six as the warm distribution.
+
+| Frame owner | First tok/s | Warm median [min, max] tok/s | Warm TTFT median s | Peak MiB GPU0 / GPU1 | Warm expert uploads GiB |
+|---|---:|---:|---:|---:|---:|
+| Host before | 125.28 | 277.06 [270.12, 278.87] | 29.568 | 89394 / 89300 | 117.302 |
+| Device | 132.52 | 315.80 [308.37, 320.82] | 25.941 | 90332 / 89296 | 119.207 |
+| Host after | 119.89 | 274.12 [270.34, 277.85] | 29.884 | 89394 / 89294 | 117.302 |
+
+Warm throughput ratios were 1.140 and 1.152 with paired bootstrap
+95% intervals of [1.123, 1.163] and [1.129, 1.168]. The trial transferred
+1.905 GiB more expert weights per warm request at the same configured
+budgets. The gain includes changed cache pressure, CPU work, transfers
+and synchronization. Process storage reads varied substantially on the
+first request. One first request per arm is insufficient for cold or
+tail claims. All 21 predictions returned token 9 and full logit SHA-256
+`99be695e5f6d621c90c2482a95b4f731e870bf96e8e3ee7a2eb99bd015a7d1a8`.
+This establishes agreement within the experimental residual profile.
+
+Under the dual-GPU reservation, guard each UUID individually with
+`tools/run_cuda_smoke.py` and `/bin/true`, then with both visible run
+`compute-sanitizer --tool memcheck --error-exitcode 7 python3 -B test/inkling2_small_cuda_frame.py ./frame.so --resident`.
+An initial single-device wrapper hid GPU1 and failed at allocation.
+The dual-device retry in `resident2/resident-pair.log` matched all
+synthetic projections and the final frame across 33 versus 31+2 rows
+and reported zero errors. This check covers the frame kernels only.
+
+Retain the opt-in fixture for profiling. The host callback boundaries
+still move full activation matrices. Measure these costs and the
+expert critical path on a longer prompt before changing interfaces.

@@ -2,15 +2,57 @@
 """Check all Small depth boundaries on both GPUs with synthetic rows and no model."""
 import argparse
 import ctypes as C
+import hashlib
 from pathlib import Path
 import random
 
 from inkling2_small_text import HIDDEN
 
 
-def run(library):
-    compare = C.CDLL(str(library.resolve())).ifn_small_frame_shadow
-    compare.argtypes = [C.c_size_t, C.POINTER(C.c_void_p), C.c_void_p, C.c_size_t, C.c_void_p]
+def resident(lib, frames, weights, query, windows):
+    """Feed projections back as synthetic post outputs. Compare partitions bytewise."""
+    owner = C.c_void_p()
+    create, step, free = lib.ifn_small_frames_create, lib.ifn_small_frames_run, lib.ifn_small_frames_free
+    create.argtypes = [C.POINTER(C.c_void_p), C.c_int]
+    step.argtypes = [C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_void_p,
+                     C.c_void_p, C.c_void_p, C.c_int, C.c_bool]
+    free.argtypes = [C.c_void_p]
+    history = type(frames).from_buffer_copy(frames)
+    row_bytes = HIDDEN * C.sizeof(C.c_float)
+    data = (C.c_float * (max(windows) * 3 * HIDDEN))()
+    digest = hashlib.sha256()
+    if create(C.byref(owner), sum(windows)):
+        raise AssertionError("Resident allocation failed")
+    try:
+        if not step(owner, 0, 1, sum(windows), weights, history, data, 0, False):
+            raise AssertionError("Accepted window past allocation")
+        for layer in range(48):
+            weights[12] = weights[15] if layer % 6 == 5 else None
+            weights[14] = C.addressof(query) if layer else None
+            offset = 0
+            outputs = [bytearray() for _ in range(4)]
+            for count in windows:
+                source = C.byref(history, offset * 9 * row_bytes)
+                for phase in range(3):
+                    if step(owner, layer, offset, count, weights, source, data, phase, False):
+                        raise AssertionError((layer, offset, phase))
+                    if phase < 2:
+                        for b in range(3 if not phase and weights[12] else 1):
+                            start = C.addressof(data) + b * count * row_bytes
+                            outputs[phase * 3 + b].extend(C.string_at(start, count * row_bytes))
+                offset += count
+            for output in outputs:
+                digest.update(output)
+        digest.update(C.string_at(C.addressof(history) + (sum(windows) - 1) * 9 * row_bytes,
+                                  9 * row_bytes))
+        return digest.digest()
+    finally:
+        if free(owner):
+            raise AssertionError("Resident release failed")
+
+
+def run(library, check_resident=False):
+    lib = C.CDLL(str(library.resolve()))
     rng = random.Random(13)
     rows = 33
     frames = (C.c_float * (rows * 9 * HIDDEN))(*(rng.uniform(-1, 1) for _ in range(rows * 9 * HIDDEN)))
@@ -21,6 +63,13 @@ def run(library):
     for slot in (15, 16, 17, 20):
         weights[slot] = C.addressof(gain)
     weights[19] = C.addressof(query)
+    if check_resident:
+        if resident(lib, frames, weights, query, [33]) != resident(lib, frames, weights, query, [31, 2]):
+            raise AssertionError("Frame history depends on window split")
+        print("All 48 resident layers matched across 33 and 31+2 rows")
+        return
+    compare = lib.ifn_small_frame_shadow
+    compare.argtypes = [C.c_size_t, C.POINTER(C.c_void_p), C.c_void_p, C.c_size_t, C.c_void_p]
     for layer in range(48):
         weights[12] = C.addressof(gain) if layer % 6 == 5 else None
         weights[14] = C.addressof(query) if layer else None
@@ -40,4 +89,6 @@ def run(library):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("library", type=Path)
-    run(parser.parse_args().library)
+    parser.add_argument("--resident", action="store_true")
+    args = parser.parse_args()
+    run(args.library, args.resident)
