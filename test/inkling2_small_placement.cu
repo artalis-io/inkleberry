@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Isolated two-device replay of recorded Small expert windows. An optional
-// checkpoint layout adds first-use uploads from one pinned host layer.
+// checkpoint layout adds first-use uploads from one host layer.
 #include "inkling2_small_cuda_projections.cu"
 #include <algorithm>
 #include <chrono>
@@ -10,7 +10,11 @@
 #include <fstream>
 #include <iomanip>
 #include <vector>
-#ifdef IFN_SMALL_PLACEMENT_STAGING
+#if defined(IFN_SMALL_PLACEMENT_STAGING) && defined(IFN_SMALL_PLACEMENT_CONCURRENT)
+#error "Select one pageable upload comparison"
+#endif
+#if defined(IFN_SMALL_PLACEMENT_STAGING) || defined(IFN_SMALL_PLACEMENT_CONCURRENT)
+#define IFN_SMALL_PAGEABLE_LAYER
 #include <omp.h>
 #endif
 #ifdef IFN_SMALL_PLACEMENT_PROFILE
@@ -68,7 +72,7 @@ struct ifn_host_layer {
 
     void read(std::istream &layout, bool nv) {
         if (!data) {
-#ifdef IFN_SMALL_PLACEMENT_STAGING
+#ifdef IFN_SMALL_PAGEABLE_LAYER
             data = new uint8_t[capacity];
 #else
             ifn_check(cudaHostAlloc(&data, capacity, cudaHostAllocPortable));
@@ -109,7 +113,7 @@ struct ifn_host_layer {
     }
 
     ~ifn_host_layer() {
-#ifdef IFN_SMALL_PLACEMENT_STAGING
+#ifdef IFN_SMALL_PAGEABLE_LAYER
         delete[] data;
 #else
         if (data)
@@ -282,7 +286,9 @@ double ifn_run(ifn_device &owner, ifn_device &peer, const std::vector<ifn_small_
     upload(peer, remote);
     upload(owner, local);
 #ifdef IFN_SMALL_PLACEMENT_PROFILE
-#ifdef IFN_SMALL_PLACEMENT_STAGING
+#ifdef IFN_SMALL_PLACEMENT_CONCURRENT
+    constexpr const char *names[] = {"ifn_ep_layer", "ifn_ep_stripe", "ifn_ep_concurrent"};
+#elif defined(IFN_SMALL_PLACEMENT_STAGING)
     constexpr const char *names[] = {"ifn_ep_layer", "ifn_ep_stripe", "ifn_ep_staged"};
 #else
     constexpr const char *names[] = {"ifn_ep_layer", "ifn_ep_stripe", "ifn_ep_balanced"};
@@ -292,7 +298,18 @@ double ifn_run(ifn_device &owner, ifn_device &peer, const std::vector<ifn_small_
     (void)policy;
 #endif
     const auto begin = std::chrono::steady_clock::now();
-#ifdef IFN_SMALL_PLACEMENT_STAGING
+#ifdef IFN_SMALL_PLACEMENT_CONCURRENT
+    // Pageable copies can block the submitting thread. Give each stream
+    // its own submitter, joining before the unchanged compute launches.
+    if (policy == 2 && remote.count && !host.misses.empty()) {
+#pragma omp parallel num_threads(2)
+        {
+            ifn_require(omp_get_num_threads() == 2, "Two upload workers required");
+            auto &device = omp_get_thread_num() == 0 ? owner : peer;
+            device.stage(host, nv, map);
+        }
+    } else
+#elif defined(IFN_SMALL_PLACEMENT_STAGING)
     if (policy == 2)
         ifn_stage_both(owner, peer, host, nv, map);
     else
@@ -375,9 +392,11 @@ int main(int argc, char **argv) {
         if (policy)
             ifn_require((input >> std::ws).eof(), "Trailing placement");
     }
-#ifdef IFN_SMALL_PLACEMENT_STAGING
-    ifn_require(argc >= 5, "Staging requires a checkpoint layout");
+#ifdef IFN_SMALL_PAGEABLE_LAYER
+    ifn_require(argc >= 5, "Pageable comparison requires a checkpoint layout");
     std::memcpy(maps[2], maps[1], sizeof(maps[1]));
+#endif
+#ifdef IFN_SMALL_PLACEMENT_STAGING
     int threads = 0;
 #pragma omp parallel
     {
@@ -425,6 +444,8 @@ int main(int argc, char **argv) {
 #ifdef IFN_SMALL_PLACEMENT_ROWS
     ifn_require(argc == 6, "Small groups require captured activations");
     std::puts("repeat,window,rows,policy,seconds");
+#elif defined(IFN_SMALL_PLACEMENT_CONCURRENT)
+    std::puts("repeat,window,concurrent_policy,seconds");
 #elif defined(IFN_SMALL_PLACEMENT_STAGING)
     std::puts("repeat,window,staging_policy,seconds");
 #else
