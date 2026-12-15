@@ -2,7 +2,7 @@
 # Linux operator probe. Run at the checkout root under an exclusive reservation.
 set -euo pipefail
 : "${MODEL:?}" "${VERIFIED:?}" "${HOST:?}" "${CUDA:?}" "${OUT:?}" "${GPU0:?}" "${GPU1:?}"
-case ${1:-fast} in fast|schedule|mtp|solo|long|extended|agent|serial|rotation|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
+case ${1:-fast} in fast|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
 [[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held ]]
 [[ $GPU0 != "$GPU1" ]]
 [[ $(ulimit -l) = unlimited || $(ulimit -l) -ge 62914560 ]]
@@ -31,7 +31,7 @@ common=(--profile cpu-avx2-fp32-v1 --layer-cut 24 --cuda-gpu 0 --second-gpu 1
         --expert-ram-mib 360448 --prompt-moe --prompt-overlap
         --expert-vram-mib 75776 --second-vram-mib 81920 --prompt-reuse 4)
 # Mixed execution does not support the scalar post callback. Match both controls.
-if [[ ${1:-} != schedule ]]; then common+=(--decode-post); fi
+if [[ ${1:-} != schedule && ${1:-} != schedule-trace ]]; then common+=(--decode-post); fi
 proof=(--logit-digest)
 run() {
     local name=$1
@@ -133,16 +133,22 @@ if [[ $profile = 1 ]]; then
     run pair "${panel[@]}" --alternate-prompt-ids "${b[@]:0:n}" --pipeline overlap --repeat 2
     exit 0
 fi
-if [[ ${1:-} = schedule ]]; then
+if [[ ${1:-} = schedule || ${1:-} = schedule-trace ]]; then
     : "${REFERENCE:?independent greedy generation.json}"
     lanes=${LANES:-2}
     [[ $lanes = 2 || $lanes = 4 ]]
     sha256sum "$REFERENCE" >>"$OUT/hashes"
-    panel+=(--alternate-prompt-ids "${b[@]:0:n}" --pipeline-requests "$lanes" --repeat 7)
+    arms=(before mixed after)
+    repeats=7
+    if [[ $1 = schedule-trace ]]; then
+        arms=(mixed)
+        repeats=3
+    fi
+    panel+=(--alternate-prompt-ids "${b[@]:0:n}" --pipeline-requests "$lanes" --repeat "$repeats")
     if [[ $lanes = 4 ]]; then
         panel+=(--extra-prompt-ids "${c[@]:0:n}" --extra-prompt-ids "${d[@]:0:n}")
     fi
-    for arm in before mixed after; do
+    for arm in "${arms[@]}"; do
         mode=overlap
         if [[ $arm = mixed ]]; then mode=mixed; fi
         run "$arm" "${panel[@]}" --pipeline "$mode"
