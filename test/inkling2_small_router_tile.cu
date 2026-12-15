@@ -9,7 +9,8 @@
 #endif
 
 int main() {
-    constexpr int n = ifn_small_router_experts, k = ifn_small_width, limit = 8192;
+    constexpr int n = ifn_small_router_experts, k = ifn_small_width, limit = IFN_SMALL_PROMPT_ROWS;
+    static_assert(limit >= 8192);
     __nv_bfloat16 *weights = nullptr;
     float *inputs = nullptr, *out = nullptr;
     if (cudaMallocManaged(&weights, n * k * sizeof(*weights)) ||
@@ -26,7 +27,9 @@ int main() {
     for (int i = 0; i < limit * k; ++i)
         inputs[i] = sample();
     float *trial = out + limit * n;
-    for (int rows : {2, 15, 16, 17, 31, 32, 127, 128, 129, 2048, 5416, 8191, limit}) {
+    for (int rows : {2, 15, 16, 17, 31, 32, 127, 128, 129, 2048, 5416, 8191, 8192, 8193, 16383, 16384}) {
+        if (rows > limit)
+            continue;
         if (cudaMemset(trial, 0xff, limit * n * sizeof(float)))
             return 2;
         ifn_cuda::ifn_cuda_launch_bf16_linear(weights, inputs, out, rows, n, k, nullptr);

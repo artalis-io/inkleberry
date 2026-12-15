@@ -39,6 +39,25 @@ class Profiles(unittest.TestCase):
                             ids[-1] += i
                         print(json.dumps([layer, ids]), file=stream)
 
+    def test_window_comparison(self):
+        n = 8193
+        for directory, width, calls in zip(self.paths, (8192, 16384), (48, 24), strict=True):
+            run = dict(tc_picks=[n * 192] * 2, logits_sha256="ab" * 32,
+                       prefill_expert_tiers=[dict(prompt_windows=calls)] * 2)
+            data = dict(prompts=[[1] * n], runs=[run, run], generate=1, frame_mode="device_rows",
+                        expert_window_rows=width, mx_profile="mxfp8-shift12-residual-f32-v1")
+            (directory / "generation.json").write_text(json.dumps(data))
+        with patch.object(tc, "capture", return_value=([], [])):
+            self.assertEqual(tc.compare_windows(*self.paths)["tokens"], n)
+            run["logits_sha256"] = "cd" * 32
+            (directory / "generation.json").write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "differ"):
+                tc.compare_windows(*self.paths)
+            run["prefill_expert_tiers"][0]["prompt_windows"] = 48
+            (directory / "generation.json").write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "dispatch"):
+                tc.compare_windows(*self.paths)
+
     def test_router_replay(self):
         import ctypes as C
         import inkling2_small_text as fixture

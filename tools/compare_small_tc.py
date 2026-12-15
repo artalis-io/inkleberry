@@ -42,6 +42,32 @@ def capture(directory, data, n, index):
     return logits, layers
 
 
+def compare_windows(reference, candidate):
+    """Require identical routes and binary logits despite different packet boundaries."""
+    baseline = None
+    for directory, width in ((reference, 8192), (candidate, 16384)):
+        data = json.loads((directory / "generation.json").read_text())
+        if (data.pop("expert_window_rows") != width or data["generate"] != 1
+                or len(data["prompts"]) != 1 or data.get("frame_mode") != "device_rows"
+                or data.get("mx_profile") != "mxfp8-shift12-residual-f32-v1"):
+            raise ValueError("Expected 8K and 16K device-row windows")
+        n = len(data["prompts"][0])
+        if n <= 8192:
+            raise ValueError("Prompt must cross the original window boundary")
+        _, routes = capture(directory, data, n, 0)
+        runs = data.pop("runs")
+        for run in runs:
+            counts = [t["prompt_windows"] for t in run["prefill_expert_tiers"]]
+            if (counts != [24 * math.ceil(n / width)] * 2 or len(run["tc_picks"]) != 2
+                    or sum(run["tc_picks"]) != n * TOP_K * 48):
+                raise ValueError("Incomplete expert window dispatch")
+        observed = data, len(runs), runs[0]["tc_picks"], runs[0]["logits_sha256"], routes
+        if baseline is not None and observed != baseline:
+            raise ValueError("Window configuration, logits or selections differ")
+        baseline = observed
+    return dict(tokens=n, repeats=len(runs), selections=n * TOP_K * 48, logits_sha256=runs[0]["logits_sha256"])
+
+
 def prefix_diagnosis(directory):
     data = json.loads((directory / "generation.json").read_text())
     prompts = data["prompts"]
@@ -210,7 +236,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path)
     parser.add_argument("candidate", type=Path, nargs="?")
-    parser.add_argument("--prefix", action="store_true", help="Check tc-prefix after changing the suffix")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--windows", action="store_true", help="Require exact 8K and 16K window agreement")
+    mode.add_argument("--prefix", action="store_true", help="Check tc-prefix after changing the suffix")
     args = parser.parse_args()
     if args.prefix:
         if args.candidate:
@@ -220,6 +248,9 @@ if __name__ == "__main__":
         raise SystemExit(int(result["prefix_changes"] != 0))
     if not args.candidate:
         parser.error("Expected reference and candidate captures")
+    if args.windows:
+        print(json.dumps(compare_windows(args.reference, args.candidate)))
+        raise SystemExit(0)
     prompts = json.loads((args.reference / "generation.json").read_text())["prompts"]
     if not prompts:
         parser.error("No prompt captures")

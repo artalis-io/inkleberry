@@ -9,7 +9,7 @@ namespace {
 template<bool gather>
 __global__ void ifn_small_ep_move(float *packed, float *slots, const int *order) {
     const int row = ifn_small_pick_row();
-    const int col = blockIdx.x * blockDim.x + threadIdx.x;
+    const int col = ifn_small_pick_column() * blockDim.x + threadIdx.x;
     const int src = row * ifn_small_width + col;
     const int dst = order[row] * ifn_small_width + col;
     if constexpr (gather)
