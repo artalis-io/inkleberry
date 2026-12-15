@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Compare Small's striped prompt with the same one-device arithmetic, without a checkpoint."""
+
+import argparse
+from contextlib import ExitStack
+import ctypes as C
+import math
+from pathlib import Path
+from types import SimpleNamespace
+
+from inkling2_small_text import CudaProjections, DeviceExperts, EXPERTS, HIDDEN, TOP_K, View
+
+
+def exercise(library, layer):
+    nvfp4 = layer < 40
+    size = HIDDEN * HIDDEN // (2 if nvfp4 else 1)
+    scales = C.create_string_buffer(HIDDEN * HIDDEN // (16 if nvfp4 else 32))
+    C.memset(scales, 0x38 if nvfp4 else 117, C.sizeof(scales))
+    weights = C.create_string_buffer(size)
+    outer = C.c_float(0.001)
+    matrix = C.create_string_buffer(2 * EXPERTS * HIDDEN)
+    count = 129
+    vector = C.c_float * HIDDEN
+    inputs = (vector * count)(*(vector(1 + i / 128) for i in range(count)))
+
+    def expert(index, slot, views):
+        assert index == layer
+        # The device upload is synchronous. Consecutive slots get different
+        # weights so returning a different rank or row changes the sum.
+        C.memset(weights, (0x11 * (1 + slot % 5)) if nvfp4 else (0x38 + slot % 7), size)
+        for bank in range(2):
+            views[bank] = View(C.addressof(weights), C.addressof(scales), C.addressof(outer),
+                               size >> bank, C.sizeof(scales) >> bank, 4, 1, HIDDEN, HIDDEN >> bank,
+                               1, nvfp4)
+
+    loader = SimpleNamespace(expert=expert, expert_ram=None)
+    with ExitStack() as cleanup:
+        def make(gpu):
+            device = CudaProjections(library, gpu, cleanup)
+            return DeviceExperts(device, 2 << 30, 0, cleanup, device_route=True,
+                                 prompt_overlap=True, prompt_reuse=4)
+
+        caches = [make(0), make(1)]
+        control = make(0)
+        for owner, peer in zip(caches, reversed(caches)):
+            lib = owner.projections.lib
+            lib.ifn_small_cuda_ep_begin.argtypes = [C.c_void_p, C.c_void_p, C.POINTER(C.c_uint8)]
+            lib.ifn_small_cuda_ep_join.argtypes = [C.c_void_p, C.c_void_p]
+            owner.ep_peer = peer
+
+        def project(cache, chosen):
+            bias = (C.c_float * EXPERTS)()
+            for slot in chosen:
+                bias[slot] = 1
+            rows = type(inputs).from_buffer_copy(inputs)
+            cache.prompt(loader, layer, C.addressof(matrix), bias, rows, count)
+            if not all(math.isfinite(row[0]) and row[0] for row in rows) or rows[0][0] == rows[-1][0]:
+                raise AssertionError("Invalid synthetic projection")
+            return bytes(rows)
+
+        def fail(*args):
+            raise RuntimeError("Injected refill failure")
+
+        loader.expert = fail
+        try:
+            project(caches[0], range(TOP_K))
+        except RuntimeError as error:
+            if str(error) != "Injected refill failure":
+                raise
+        else:
+            raise AssertionError("Missing refill failure")
+        loader.expert = expert
+        for selected in (range(TOP_K), range(0, 2 * TOP_K, 2), range(1, 2 * TOP_K, 2), range(TOP_K)):
+            expected = project(control, selected)
+            for cache in caches:
+                if project(cache, selected) != expected:
+                    raise AssertionError((layer, cache.projections.gpu, selected))
+    print("Striped layer", layer, "matched all local, remote and mixed projections after abort")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("library", type=Path)
+    args = parser.parse_args()
+    for layer in (0, 40):
+        exercise(args.library, layer)
