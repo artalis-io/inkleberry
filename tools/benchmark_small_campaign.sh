@@ -2,7 +2,7 @@
 # Linux operator probe. Run at the checkout root under an exclusive reservation.
 set -euo pipefail
 : "${MODEL:?}" "${VERIFIED:?}" "${HOST:?}" "${CUDA:?}" "${OUT:?}" "${GPU0:?}" "${GPU1:?}"
-case ${1:-fast} in fast|turnover|admission|quantum|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|capture-decode|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
+case ${1:-fast} in fast|turnover|capture-turnover|admission|quantum|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|capture-decode|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
 [[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held ]]
 [[ $GPU0 != "$GPU1" ]]
 [[ $(ulimit -l) = unlimited || $(ulimit -l) -ge 62914560 ]]
@@ -33,7 +33,7 @@ common=(--profile cpu-avx2-fp32-v1 --layer-cut 24 --cuda-gpu 0 --second-gpu 1
 # Mixed execution does not support the scalar post callback. Match both controls.
 case ${1:-fast} in
     schedule|schedule-trace|quantum) ;;
-    capture-decode) umask 077; export INKLEBERRY_SMALL_CAPTURE_DECODE=1 ;;
+    capture-decode|capture-turnover) umask 077; export INKLEBERRY_SMALL_CAPTURE_DECODE=1 ;;
     *) common+=(--decode-post) ;;
 esac
 proof=(--logit-digest)
@@ -70,7 +70,7 @@ admission() {
         python3 -B test/inkling2_small_pipeline.py "$reference" "$OUT/$arm/pipeline.json"
     done
 }
-if [[ ${1:-} = turnover ]]; then
+if [[ ${1:-} = turnover || ${1:-} = capture-turnover ]]; then
     panel=(--generate 128 --prefill-width 128 --prompt-turnover)
     flag=--prompt-ids
     count=0
@@ -82,6 +82,7 @@ if [[ ${1:-} = turnover ]]; then
     done <turnover/panel
     [[ $count = 28 ]]
     run reference "${panel[@]}" --repeat 28
+    if [[ $1 = capture-turnover ]]; then exit 0; fi
     admission "$OUT/reference/generation.json" "${panel[@]}"
     exit 0
 fi
