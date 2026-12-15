@@ -201,7 +201,10 @@ if [[ ${1:-} = tc-prefix ]]; then
     exit 0
 fi
 if [[ ${1:-} = tc-panel ]]; then
-    export INKLEBERRY_SMALL_TRACE_PROMPT=1 OMP_NUM_THREADS=8
+    # Keep route capture for qualification. Time the same panel without
+    # serializing expert IDs only after checking against a captured run.
+    [[ ${PANEL_TRACE:-1} = 0 || ${PANEL_TRACE:-1} = 1 ]]
+    export INKLEBERRY_SMALL_TRACE_PROMPT=${PANEL_TRACE:-1} OMP_NUM_THREADS=8
     n=${PANEL_LENGTH:-512}
     [[ $n = 512 || $n = 16384 ]]
     for length in "${#a[@]}" "${#b[@]}" "${#c[@]}" "${#d[@]}"; do [[ $length -ge $n ]]; done

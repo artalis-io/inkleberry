@@ -1380,10 +1380,11 @@ last four revisit prior prompts after intervening workloads.
 Exclude the initial 8K arm from attribution. It incurred 104,195,504
 filesystem input blocks. Both subsequent processes reported zero.
 The return control reproduced all eight raw logit and routing files
-byte-for-byte. The 16K arm gained 6.5% on new prompts after startup
-and 5.8% overall after startup against this return. The slowest warm
-request took 12.43 vs 12.96 s. Revisited Hungarian regressed from
-12.06 to 12.43 s. Each family has only one sample per pass.
+byte-for-byte. These are diagnostic timings only. Route serialization
+and file writes fall inside the timer and differ with the number of
+packets. The observed 5.8% difference after startup includes that
+work. Each family has only one sample per pass. Use the timing-only
+panel below for performance comparisons.
 
 The wider build eliminates 45–46% of grouped computations on
 these prompts while retaining every selected row. On the first
@@ -1393,3 +1394,27 @@ candidate for long prompts. The next comparison should isolate
 prefetch usefulness at this width on workload changes. The longer
 window alone does not establish a general optimum, task quality,
 decode performance or a tail latency guarantee.
+
+
+### Timing and validating an alternating panel
+
+Run the capture first. Keep both runs on the same host and GPU
+builds, prompt files, memory budgets and numerical profile. Use
+different output directories. Each process starts without cached
+experts. The default `tc-panel` behavior still captures all routes.
+
+```bash
+export SUITE=held PANEL_LENGTH=16384
+PANEL_TRACE=1 OUT="$PWD/captured" bash tools/benchmark_small_campaign.sh tc-panel
+PANEL_TRACE=0 OUT="$PWD/timed" bash tools/benchmark_small_campaign.sh tc-panel
+python3 -B tools/compare_small_tc.py --timing captured/panel timed/panel
+```
+
+The timing run keeps full logit digests and per-GPU selection
+counts. The comparator checks these and every prediction against
+the repeated capture, rejects configuration drift, active route
+capture or nonzero sampled swap in the timing arm, then reports
+pooled rates separately for the initial request, three subsequent
+unseen prompts, and four revisits. Compare the host and CUDA hashes
+in each run's `hashes` separately. Inspect `panel.time` and process
+storage counters before interpreting changes in latency.

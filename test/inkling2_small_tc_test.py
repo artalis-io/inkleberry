@@ -102,6 +102,30 @@ class Profiles(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "repeats"):
                 tc.compare_windows(*self.paths, index=3, prompts=4)
 
+    def test_timing_panel_excludes_trace_and_splits_first_encounters(self):
+        ref, timed = self.paths
+        run = json.loads((ref / "generation.json").read_text())["runs"][0]
+        ram = dict(process_storage_read_bytes=0)
+        run.update(decode_seconds=[], expert_tiers=[dict(hits=768, misses=0, expert_upload_bytes=0)],
+                   tc_picks=[384, 384], prefill_ram=ram, decode_ram=ram, prompt_swap_bytes=[0, 0])
+        data = dict(prompts=[[i, 1] for i in range(4)], generate=1,
+                    runs=[dict(run, prefill_seconds=t) for t in (10, 1, 2, 3, 1, 1, 1, 1)])
+        (ref / "generation.json").write_text(json.dumps(data))
+        for i in range(8):
+            for name in ("logits-{}.f32", "prompt-{}.jsonl"):
+                (ref / name.format(i)).write_bytes((ref / name.format(0)).read_bytes())
+            del data["runs"][i]["prompt_trace"]
+        path = timed / "generation.json"
+        path.write_text(json.dumps(data))
+        result = tc.check_panel(ref, timed)
+        self.assertEqual([result[k]["prefill"] for k in ("first", "unseen", "revisited")], [0.2, 1, 2])
+        for change in (dict(prompt_trace=True), dict(prompt_swap_bytes=[0, 1]),
+                       dict(tc_picks=[383, 385]), dict(logits_sha256="ba" * 32)):
+            altered = data["runs"][:-1] + [dict(data["runs"][-1], **change)]
+            path.write_text(json.dumps(dict(data, runs=altered)))
+            with self.assertRaises(ValueError):
+                tc.check_panel(ref, timed)
+
     def test_router_replay(self):
         import ctypes as C
         import inkling2_small_text as fixture

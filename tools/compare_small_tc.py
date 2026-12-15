@@ -88,6 +88,36 @@ def compare_windows(reference, candidate, *, index=0, prompts=1):
                 logits_sha256=runs[0]["logits_sha256"], expert_groups=groups)
 
 
+def check_panel(reference, candidate):
+    """Match untraced timing to a repeated, fully captured four-prompt panel."""
+    from benchmark_small_campaign import summarize
+    data = json.loads((reference / "generation.json").read_text())
+    path = candidate / "generation.json"
+    timing = json.loads(path.read_text())
+    samples = summarize(path)["runs"]
+    runs = timing.pop("runs")
+    prompts = data["prompts"]
+    if (len(prompts) != 4 or len(set(map(tuple, prompts))) != 4 or data["generate"] != 1
+            or len(data["runs"]) != 8 or len(runs) != 8
+            or timing != {k: v for k, v in data.items() if k != "runs"}):
+        raise ValueError("Expected matching repeated four-prompt configurations")
+    for index, prompt in enumerate(prompts):
+        capture(reference, data, len(prompt), index)
+    for run, ref in zip(runs, data["runs"], strict=True):
+        if run.get("prompt_trace") or run.get("prompt_swap_bytes") != [0, 0]:
+            raise ValueError("Trace or swap in panel timing")
+        if any(run[k] != ref[k] for k in ("tokens", "tc_picks", "logits_sha256")):
+            raise ValueError("Timed panel differs from capture")
+
+    def phase(start, stop):
+        part = samples[start:stop]
+        return dict(prefill=sum(len(prompts[i % 4]) for i in range(start, stop)) / sum(x["wall"] for x in part),
+                    slowest=max(x["wall"] for x in part), storage=sum(x["storage"] for x in part),
+                    upload=sum(x["upload"] for x in part))
+
+    return dict(first=phase(0, 1), unseen=phase(1, 4), revisited=phase(4, 8), warm=phase(1, 8))
+
+
 def prefix_diagnosis(directory):
     data = json.loads((directory / "generation.json").read_text())
     prompts = data["prompts"]
@@ -308,6 +338,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--oracle", action="store_true", help="Report drift against archived FP32 prompts")
     mode.add_argument("--windows", action="store_true", help="Require exact 8K and 16K window agreement")
+    mode.add_argument("--timing", action="store_true", help="Verify and summarize a timing-only panel against capture")
     mode.add_argument("--window-panel", action="store_true", help="Compare all four long tc-panel prompts")
     mode.add_argument("--prefix", action="store_true", help="Check tc-prefix after changing the suffix")
     args = parser.parse_args()
@@ -321,6 +352,9 @@ if __name__ == "__main__":
         parser.error("Expected reference and candidate captures")
     if args.oracle:
         print(json.dumps(oracle_drift(args.reference, args.candidate), indent=2))
+        raise SystemExit(0)
+    if args.timing:
+        print(json.dumps(check_panel(args.reference, args.candidate)))
         raise SystemExit(0)
     if args.window_panel:
         print(json.dumps([compare_windows(args.reference, args.candidate, index=i, prompts=4)
