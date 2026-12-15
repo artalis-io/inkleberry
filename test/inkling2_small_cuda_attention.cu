@@ -1094,3 +1094,23 @@ ifn_small_cuda_handoff_copy(ifn_small_peer_frame *frame, const void *input, void
     IFN_SMALL_CUDA_TRY(cudaMemcpyPeer(frame->target, frame->to, frame->source, frame->from, bytes));
     return cudaMemcpy(output, frame->target, bytes, cudaMemcpyDeviceToHost);
 }
+
+// Diagnostic only. Exercise both directions without changing peer access.
+// Seed the destination every time so a silently dropped copy also fails.
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_handoff_probe(ifn_small_peer_frame *frame, int reverse, const void *input,
+                             void *output, size_t bytes) {
+    if (!frame || !input || !output || !bytes || bytes > sizeof(ifn_small_frame))
+        return cudaErrorInvalidValue;
+    const int from = reverse ? frame->to : frame->from;
+    const int to = reverse ? frame->from : frame->to;
+    auto *src = reverse ? frame->target : frame->source;
+    auto *dst = reverse ? frame->source : frame->target;
+    IFN_SMALL_CUDA_TRY(cudaSetDevice(from));
+    IFN_SMALL_CUDA_TRY(cudaMemcpy(src, input, bytes, cudaMemcpyHostToDevice));
+    IFN_SMALL_CUDA_TRY(cudaStreamSynchronize(nullptr));
+    IFN_SMALL_CUDA_TRY(cudaSetDevice(to));
+    IFN_SMALL_CUDA_TRY(cudaMemset(dst, 0xa5, bytes));
+    IFN_SMALL_CUDA_TRY(cudaMemcpyPeerAsync(dst, to, src, from, bytes, nullptr));
+    return cudaMemcpy(output, dst, bytes, cudaMemcpyDeviceToHost);
+}

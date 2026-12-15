@@ -290,6 +290,25 @@ class Profiles(unittest.TestCase):
         with self.assertRaises(ValueError):
             fixed_algorithms(device, True)
 
+    def test_peer_integrity_checks_both_directions_outside_accounting(self):
+        import ctypes as C
+        from inkling2_small_text import CudaHandoff
+        from types import SimpleNamespace
+        def probe(handle, reverse, source, target, size):
+            if reverse != drop:
+                C.memmove(target, source, size)
+            return 0
+        handoff = CudaHandoff.__new__(CudaHandoff)
+        handoff.lib = SimpleNamespace(ifn_small_cuda_handoff_probe=probe)
+        handoff.handle = object()
+        handoff.calls = handoff.bytes = 0
+        drop = None
+        handoff.verify()
+        for drop, direction in enumerate(("forward", "reverse")):
+            with self.assertRaisesRegex(RuntimeError, direction):
+                handoff.verify()
+        self.assertEqual((handoff.calls, handoff.bytes), (0, 0))
+
     def test_wide_gemm_build_requires_explicit_opt_in(self):
         from inkling2_small_text import fixed_algorithms
         from types import SimpleNamespace

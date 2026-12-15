@@ -1014,11 +1014,27 @@ class CudaHandoff:
         self.handle = C.c_void_p()
         self.calls = self.bytes = 0
         self.lib.ifn_small_cuda_handoff_create.argtypes = [C.c_int, C.c_int, C.POINTER(C.c_void_p)]
+        if not hasattr(self.lib, "ifn_small_cuda_handoff_probe"):
+            raise ValueError("Rebuild Small CUDA attention with the peer integrity probe")
+        self.lib.ifn_small_cuda_handoff_probe.argtypes = [
+            C.c_void_p, C.c_int, C.c_void_p, C.c_void_p, C.c_size_t]
         self.lib.ifn_small_cuda_handoff_destroy.argtypes = [C.c_void_p]
         self.lib.ifn_small_cuda_handoff_copy.argtypes = [C.c_void_p, C.c_void_p, C.c_void_p, C.c_size_t]
         CudaProjections.check(self.lib.ifn_small_cuda_handoff_create(
             source_gpu, destination_gpu, C.byref(self.handle)))
         cleanup.callback(self.close)
+
+    def verify(self):
+        # Keep sentinel traffic out of the model's transfer accounting.
+        size = 5 * HIDDEN * 4
+        output = C.create_string_buffer(size)
+        pattern = hashlib.shake_256(b"Small peer integrity").digest(size)
+        for reverse, expected in enumerate((pattern, pattern[::-1])):
+            CudaProjections.check(self.lib.ifn_small_cuda_handoff_probe(
+                self.handle, reverse, expected, output, len(expected)))
+            if output.raw != expected:
+                direction = "reverse" if reverse else "forward"
+                raise RuntimeError(f"Small {direction} GPU peer copy corrupted data")
 
     def close(self):
         CudaProjections.check(self.lib.ifn_small_cuda_handoff_destroy(self.handle))
@@ -2051,6 +2067,8 @@ def generate(args, library, loader, profile, caches):
                 results[-1]["decode_ram"] = ram_traffic(ready, ram.counters())
             if digest:
                 results[-1]["logits_sha256"] = digest.hexdigest()
+            if loader.handoff:
+                loader.handoff.verify()
             print(f"Generation {run + 1}: {len(tokens)} output tokens, {sum(latencies):.3f}s decode", flush=True)
     numerical = {}
     if hasattr(library, "ifn_small_text_attention_tile"):
@@ -2268,11 +2286,14 @@ def run(args):
             for cache in caches:
                 cache.enable_lookahead(cleanup)
         handoff = CudaHandoff(args.cuda_attention, *gpu_ids, cleanup) if args.second_gpu is not None else None
+        if handoff:
+            handoff.verify()
         capture(args, identity, shards, library, profile, cases, ram, projections, attention, caches, handoff)
 
 
 def bind(args, shards, ram, cuda, attention, caches, handoff):
     loader = Loader(shards, args.output, ram)
+    loader.handoff = handoff
     loader.cuda_attention = attention
     loader.device_rows = getattr(args, "frame_mode", 0) == 3
     loader.attention_post = args.attention_post
