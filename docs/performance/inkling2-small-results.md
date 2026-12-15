@@ -1282,3 +1282,114 @@ Compute Sanitizer memcheck on the tiled FP32 state suite reported
 zero errors using `--kernel-name kns=ifn_small_state_conv`
 (`tconv7/check.log`). The earlier `tconv6` invocation rejected an
 invalid filter before launching the test.
+
+### Window width after tiled convolution and vector expansion
+
+At `16f930a` on core-1, repeat the 21,800-token development workload
+from the [convolution trial](#eight-row-convolution-tiles) with the
+same prefetch, arithmetic and GPU budgets. A 16K expert window can
+avoid a second expansion of an expert chosen in both halves. Compact
+scratch recovers some of the space that the wider window would
+otherwise take from the expert cache.
+
+| Run in time order | Window | Vector stores | Compact | First s | Warm tok/s median ± MAD | Warm range | Median / slowest s | Warm uploads GiB |
+|---|---:|---|---|---:|---:|---:|---:|---:|
+| tconv3 | 8K | off | off | 40.263 | 1499.03 ± 2.74 | 1496–1509 | 14.543 / 14.571 | 149.68 |
+| tv2 | 8K | on | off | 39.966 | 1580.30 ± 11.43 | 1546–1607 | 13.795 / 14.099 | 149.68 |
+| tvc16 | 16K | on | on | 39.603 | 1622.32 ± 9.17 | 1613–1688 | 13.438 / 13.518 | 151.18 |
+| tvc8 | 8K | on | on | 40.202 | 1576.70 ± 16.48 | 1549–1610 | 13.826 / 14.072 | 146.75 |
+
+All 28 predictions, logit digests and per-GPU tensor-core pick
+counts matched across builds. Each arm ran six warm repeats after
+its first request. No swap was sampled at the prompt boundaries.
+Peak sampled GPU use across arms was 90,882 / 89,298 MiB. GPU
+occupancy by allocations includes caches that grow to the reserve.
+No prefix reuse. The OS page cache was uncontrolled.
+
+Vector stores gained 5.4% over the earlier tiled control. Compact
+scratch alone changed the vector median by −0.2%. Holding compact
+scratch fixed, 16K gained 2.9% despite 4.43 GiB more median uploads.
+Median unused prefetch grew from 0.32 to 1.69 GiB. The two owners
+each dispatched 48 expert windows instead of 72 per prompt. These
+are single-process samples per build. The earlier tiled control
+was in another session, and the 16K arm preceded the compact 8K
+control. Avoid attributing the entire combined gain to window size.
+
+Reproduce with the tiled build plus `-DIFN_SMALL_VECTOR_UNPACK`
+(`tv1/build.sh`, used in `tv2`). Add `-DIFN_SMALL_COMPACT_TC` for
+`tvc8/build.sh`. Replace `-DIFN_SMALL_PASS_8K` with
+`-DIFN_SMALL_PASS_16K` on both CUDA and host for `tvcap1/build.sh`
+and `wide16/host.sh`, used in `tvc16`. Keep the prior `extended`
+commands for timing and capture. Check the smaller 16,384-token
+C capture before the long comparison. The stored traces contain
+one packet per layer and expert window. Comparing the complete
+ordered positions in each layer preserves the exact gate across
+different packet boundaries.
+
+```bash
+python3 -B tools/compare_small_tc.py --windows \
+  "$RAW/tvc8/capture/long16384" "$RAW/tvcap1/capture/long16384"
+```
+
+All four untraced 21,800-token processes reported zero major faults
+and zero filesystem inputs in GNU time. The following qualification
+uses different prompts and writes routing traces.
+
+### Alternating 16K prompts
+
+Use the compact builds above. With the pinned tokenizer, create the
+same four prompts for each run. Each process sees Hungarian, math,
+extraction and legal in order, then repeats the sequence. Run one
+process per window size with the corresponding host and CUDA builds.
+Only the expert cache and host backing carry across requests.
+
+```bash
+python3 -B tools/benchmark_small_campaign.py prepare "$MODEL" held held 16384
+SUITE=held PANEL_LENGTH=16384 OUT="$PWD/$arm" bash tools/benchmark_small_campaign.sh tc-panel
+python3 -B tools/compare_small_tc.py --window-panel \
+  "$RAW/tvheld1/tvc8/panel" "$RAW/tvheld1/tvcap1/panel"
+```
+
+The comparator in `a64debe` checks the same numerical profile, inputs,
+per-device pick totals, window dispatch counts, routing selections,
+winning token and exact logits. Every pair passed across both repeats.
+Count each distinct expert once per layer and dispatch from those
+selections. These are grouped computations, independent of residency.
+The group count measures neither PCIe transactions nor bytes.
+
+| 16,384-token input | Two 8K windows | One 16K window |
+|---|---:|---:|
+| C development | 27,281 | 14,697 |
+| Hungarian | 26,670 | 14,437 |
+| Math | 23,791 | 13,119 |
+| Extraction | 26,591 | 14,457 |
+| Legal | 26,180 | 14,215 |
+
+Raw comparisons live in `tvaudit1/{window,held}.json`. The alternating
+panel timed runs include trace collection. Rates below divide total
+positions by summed prefill seconds. The first request populates the
+expert cache. The next three prompts are new to this process. The
+last four revisit prior prompts after intervening workloads.
+
+| Capture | First tok/s | Next three tok/s | Last four tok/s | All seven after first tok/s | Major faults |
+|---|---:|---:|---:|---:|---:|
+| tvheld1/tvc8 | 370.19 | 1129.78 | 1366.07 | 1253.70 | 9963 |
+| tvheld1/tvcap1 | 451.94 | 1385.21 | 1388.38 | 1387.02 | 0 |
+| tvrev1/tvc8 | 445.37 | 1300.70 | 1319.02 | 1311.11 | 0 |
+
+Exclude the initial 8K arm from attribution. It incurred 104,195,504
+filesystem input blocks. Both subsequent processes reported zero.
+The return control reproduced all eight raw logit and routing files
+byte-for-byte. The 16K arm gained 6.5% on new prompts after startup
+and 5.8% overall after startup against this return. The slowest warm
+request took 12.43 vs 12.96 s. Revisited Hungarian regressed from
+12.06 to 12.43 s. Each family has only one sample per pass.
+
+The wider build eliminates 45–46% of grouped computations on
+these prompts while retaining every selected row. On the first
+math request, however, unused prefetch grew from 7.97 to 16.55 GiB.
+On its revisit this rose from 13.16 to 21.19 GiB. Keep 16K as a
+candidate for long prompts. The next comparison should isolate
+prefetch usefulness at this width on workload changes. The longer
+window alone does not establish a general optimum, task quality,
+decode performance or a tail latency guarantee.
