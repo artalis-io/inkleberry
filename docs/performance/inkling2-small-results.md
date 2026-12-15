@@ -299,3 +299,13 @@ synthetic shapes matched scalar attention, and all 21 model outputs
 and logits matched the experimental residual profile. See `value1`
 and `value2` in the raw directory. No decode or batching rates were
 measured here. The 21.8K full-model screen above predates this option.
+
+### Split-K dense numerical experiment
+
+[Operator and full-model results](inkling2-small-prefill.md#split-k-dense-tensor-core-profile)
+at `f4d29d0` reached 335.06 warm tok/s at 8K versus 323.65 and
+324.31. See `dense1` through `dense4`. All three profiles retained the
+same five leading predictions on the held-out panel and 8K C prompt.
+[Long-prompt routing](inkling2-small-prefill.md#long-prompt-routing-drift)
+showed 86.4% expert selection overlap with FP32 for both experimental
+profiles. Neither is qualified as a replacement. No serving changes.

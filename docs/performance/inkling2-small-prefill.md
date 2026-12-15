@@ -1307,3 +1307,192 @@ There is no clear cold gain. The six warm samples per arm establish
 no tail latency bound. Retain the two-head option for further evaluation
 without changing defaults. Dense projections and expert execution still
 dominate enough time to preclude the target from this change alone.
+
+## Split-K dense tensor-core profile
+
+The [21.8K trace](inkling2-small-profiling.md#21800-positions-with-resident-frames)
+spent 12.99 cumulative device seconds in the dense tile kernel and
+3.62 s in smaller BF16 projections. A large reduction in that work
+would help, though even eliminating all of it cannot reach 500 tok/s
+alone. Test whether a wider GEMM can share weight reads without rounding
+every FP32 activation to a single BF16 value.
+
+At `f4d29d0` the [experimental dense helper](../../test/inkling2_small_dense_tc.cuh)
+takes the same checkpoint BF16 matrices. For each FP32 activation it
+extracts a BF16 value by rounding toward zero, subtracts it and repeats
+twice. This covers the 24 significand bits when all three pieces are
+representable. Very small residuals may underflow. One strided batched
+GEMM computes 32 independent K slices with three times the original
+token columns and FP32 accumulation. The join adds small components
+first, then reduces the 32 partial results in a balanced tree.
+This is a different numerical profile. It uses no copied model code.
+
+Only projections with at least 768 output rows and 16 prompt positions
+use the experiment. Dense tiles remain 32 positions wide, or 96 GEMM
+columns. The small tap and sink projections, short tails, scalar decode
+and paired decode use their original math. The private fixture allocates
+one cuBLAS handle on each sequence stream and 73.125 MiB per device
+for operands and partial products, excluding cuBLAS workspace. Neither
+the default Small fixture nor Mini needs this allocation.
+
+### Operator screen
+
+See `dense1` through `dense3` under the raw root. An initial one-product
+version and shorter split sweeps showed elevated error. A repeat check
+failed on the initial 16-part build. The synthetic harness had launched
+copies on the default stream before a nonblocking compute stream.
+The rerun enqueues both uploads on the compute stream. Exclude the
+early timings. The corrected 16-part screen still gave 3.00e-7
+relative L2 for 6,144 input columns and 32 positions, above the
+2.44e-7 control. Retain the 32-part variant for full-model tests.
+
+Build the [fixture](../../test/inkling2_small_dense_bench.cu) on a reserved
+RTX with `qtile/tile4.sh` as follows. Its historical `dense3` build
+selected 32 using a define, now fixed in the profile. Run under the
+single-device smoke wrapper from the campaign. CUDA events include
+operand splitting, GEMM and reduction. Three warm-ups precede twelve
+samples per arm. Each output must repeat, and control outputs must agree
+before and after the trial. A host FP64 dot checks 32 evenly spaced
+output channels at every position. The screen rejects nonfinite or
+relative L2 errors at or above 1e-5. This is a new synthetic diagnostic
+only. Existing model checks and thresholds are unchanged.
+
+```bash
+sed 's@/nvcc @/nvcc -DIFN_SMALL_DENSE_TC @;s/tile4/dense/;s/attention_bench/dense_bench/;s/-o dense/-lcublas -o dense/' \
+    "$RAW/qtile/tile4.sh" >build.sh
+bash build.sh
+guard ./dense
+guard compute-sanitizer --tool memcheck --error-exitcode 7 ./dense
+```
+
+Median microseconds and relative L2 against the sampled FP64 reference.
+The 32-part fixture passed Compute Sanitizer memcheck (`dense4/mem.log`).
+
+| Tokens | Output × input | Control | Trial | Control | Control L2 | Trial L2 |
+|---:|---|---:|---:|---:|---:|---:|
+| 16 | 768 × 4608 | 26.98 | 16.38 | 27.54 | 2.38e-7 | 1.28e-7 |
+| 16 | 1024 × 4608 | 27.74 | 18.90 | 27.09 | 2.22e-7 | 1.26e-7 |
+| 16 | 6144 × 4608 | 42.46 | 44.58 | 42.46 | 2.20e-7 | 1.29e-7 |
+| 16 | 4608 × 6144 | 44.94 | 36.32 | 44.80 | 2.44e-7 | 1.52e-7 |
+| 32 | 768 × 4608 | 27.73 | 20.00 | 27.92 | 2.38e-7 | 1.30e-7 |
+| 32 | 1024 × 4608 | 28.05 | 21.46 | 28.16 | 2.29e-7 | 1.26e-7 |
+| 32 | 6144 × 4608 | 85.42 | 76.46 | 85.44 | 2.23e-7 | 1.25e-7 |
+| 32 | 4608 × 6144 | 92.26 | 57.57 | 92.27 | 2.44e-7 | 1.54e-7 |
+
+### Full-model numerical comparison
+
+Use the [grouped value environment](#two-head-full-model-reversal)
+and `$RAW/dense4/run.sh`. Both arms retain two-head attention and
+residual expert execution. They differ in dense math only. The profile
+requires both the named CLI opt-in and a matching CUDA library.
+The report records `dense_profile=bf16x3-k32-f32-v1`. The unmodified
+exact comparison command still rejects different profiles.
+
+```bash
+sed 's@/nvcc @/nvcc -DIFN_SMALL_DENSE_TC @' "$RAW/value2/build.sh" >build.sh
+bash build.sh
+ln -s "$RAW/ep4/held" held
+SUITE=held CUDA="$RAW/value2/nv.so" OUT=$PWD/control bash tools/benchmark_small_campaign.sh tc-panel
+SUITE=held CUDA=$PWD/nv.so DENSE_TC=1 OUT=$PWD/trial bash tools/benchmark_small_campaign.sh tc-panel
+python3 -B tools/compare_small_tc.py control/panel trial/panel
+```
+
+Each of the four 512-token inputs ran twice from new sequence state.
+All repeated logit hashes and route packets were stable within profile.
+Across profiles, every selected expert set matched (786,432 selections)
+and the five leading token IDs per prompt had the same order. Maximum
+absolute logit changes were 4.30e-5 for Hungarian, 1.41e-5 for math,
+1.53e-5 for extraction and 1.14e-5 for legal retrieval. The trace
+contains expert IDs, not routing coefficients. This checks only the
+first prediction. It does not establish generation quality.
+
+For the original FP32 comparison run `dense4/exact.sh` with
+`MAYA_TC=`, `DENSE_TC=0`, `CUDA=$RAW/stripe2/nv.so`, `SUITE=held` and
+`OUT=$PWD/exact`. Compare each profile to `exact/panel` using the same
+trace tool. Across all three builds the five highest-scoring tokens
+per prompt retained their order. Both residual variants differ from
+FP32 on the same 13 Hungarian and 25 legal expert selections. Math and
+extraction had identical expert sets across all three profiles.
+Maximum absolute logit drift against FP32 was 0.02056 with standard
+dense projections and 0.02057 with split-K. The route differences are
+already present before changing dense execution.
+
+### Split-K timing reversal
+
+Use `$RAW/dense4/timing.sh` under the same reservation. With the
+environment above run these uninstrumented builds on the development C
+prompt. They use the same original checkpoint and identical cache budgets.
+
+```bash
+export MAYA_TC=maya-nvfp4-residual-f32-v1
+for arm in pre dense post; do
+    export CUDA="$RAW/value2/nv.so" DENSE_TC=0
+    if [[ $arm = dense ]]; then export CUDA=$PWD/nv.so DENSE_TC=1; fi
+    LENGTH=8192 REPEAT=7 OUT=$PWD/$arm bash tools/benchmark_small_campaign.sh extended
+done
+```
+
+All 21 requests predicted token 9. Both controls reproduced the full
+`99be695e…` digest. All seven experimental hashes were
+`dbb6f8820080ea86aa3255f6b016331b7553bc88452f195bf0a59eb160d6e4d4`.
+The launcher compares identical configuration except the declared dense
+profile, checks the same prediction across arms and uses `summarize`
+to require identical hashes within each arm. It then uses `reversal`
+on throughput only. This experiment does not pass the cross-profile
+exact logit gate.
+
+| Arm | First tok/s | Warm median [min, max] tok/s | Warm TTFT median s | Peak MiB GPU0 / GPU1 | Warm uploads GiB |
+|---|---:|---:|---:|---:|---:|
+| Original dense | 124.96 | 323.65 [315.89, 325.15] | 25.311 | 90,332 / 89,300 | 119.207 |
+| Split-K | 125.64 | 335.06 [326.34, 337.41] | 24.449 | 90,458 / 89,302 | 119.602 |
+| Original dense | 130.76 | 324.31 [316.67, 328.40] | 25.260 | 90,332 / 89,304 | 119.207 |
+
+The six warm observations per arm give 3.52% and 3.32% gains over the
+neighboring controls. Paired bootstrap 95% intervals are 1.99–5.29%
+and 1.66–4.90%. First-request results do not establish an improvement.
+This is insufficient evidence for tail latency or multi-request claims.
+
+### Long-prompt routing drift
+
+The trial required 25 additional median expert misses. Replay all
+three profiles at the same 8,192 input IDs under
+`INKLEBERRY_SMALL_TRACE_PROMPT=1 LENGTH=8192 REPEAT=3` using
+`$RAW/dense4/{capture,exact-long}.sh`. Each replay starts new sequence
+state. Exclude all trace timings. Use the analyzer at `3e68876` to
+compare `capture-{exact,pre,dense}` with the following commands.
+
+```bash
+for pair in exact-pre exact-dense pre-dense; do
+    python3 -B tools/compare_small_tc.py "capture-${pair%-*}/long8192" \
+        "capture-${pair#*-}/long8192" >"positions-$pair.json"
+done
+```
+
+All nine requests agreed on the top five token IDs in order. Each
+profile reproduced its own complete logit and route hashes. Both timed
+variants matched their timing digests. The original FP32 profile
+uses `stripe2/nv.so`. The two experimental variants retain residual
+NVFP4 projection math, two-head value sharing and the original FP32 KV.
+There are 3,145,728 selections per prompt. First switch means the first
+difference in layer-major order with zero-based layer and position.
+
+| Comparison | First switch | Changed selections | Overlap | Maximum absolute logit difference | Total variation of next-token probabilities |
+|---|---|---:|---:|---:|---:|
+| FP32 to residual | L1 position 7648, 222 → 359 | 427,824 | 86.3998% | 1.1624 | 7.22e-6 |
+| FP32 to residual plus split-K | L1 position 7648, 222 → 359 | 427,815 | 86.4001% | 0.9993 | 1.92e-6 |
+| Residual to residual plus split-K | L14 position 5600, 4 → 100 | 64,037 | 97.9643% | 0.5884 | 5.87e-6 |
+
+The final comparison changed 1,572 selections in the first 5,120
+positions and 62,465 in the remaining 3,072. Counting route changes
+does not directly predict cache misses. Residency and expert union per
+window also matter. The common winning token already had probability
+above 0.99997 in both experimental runs. That makes this one prediction
+a weak quality test even with small total variation.
+
+**Decision.** Keep split-K diagnostic only. The 3% gain at 8K does
+not justify default activation. A separate numerical investigation
+should replay the earliest differing router inputs, compare margins
+and expert outputs on identical hidden states and test more ambiguous
+continuations. The large long-prompt drift already present in the
+residual control remains unresolved. Wider tiles must also be compared
+under the original arithmetic to isolate scheduling gains.
