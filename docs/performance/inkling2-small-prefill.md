@@ -969,3 +969,115 @@ python3 -B tools/benchmark_small_campaign.py compare-prefill --prompt-ep paralle
     {before,trial,after}/long8192/generation.json
 compute-sanitizer --tool memcheck --error-exitcode 7 python3 -B test/inkling2_small_cuda_ep.py "$CUDA"
 ```
+
+## Depth and normalization shadow
+
+The [callback trace](inkling2-small-profiling.md#where-the-striped-8k-pass-stalls)
+placed 5.94 seconds of GPU idle time before attention and expert callbacks.
+Test whether their frame inputs can be prepared in CUDA without changing
+the reference reductions. Commit `6192fcd` adds a qualification-only
+[CUDA probe](../../test/inkling2_small_cuda_frame.cu) and
+[bitwise comparator](../../test/inkling2_small_frame_shadow.h).
+The original CPU preparation still feeds every forward pass.
+
+The probe transposes 32 rows at a time. Adjacent threads handle
+independent rows while each thread sums all 4,608 channels in the
+original order, with multiply-add contraction disabled. Float scores
+for at most nine depth entries per row and branch return to host libm
+for softmax. This preserves the CPU exponential and reduction order.
+The CUDA probe then mixes depth entries and applies the final RMS
+normalization and BF16 gain. Only the small softmax travels off device
+within that timed segment. A native CUDA exponential would require a
+new comparison.
+
+For each window compare 64 attention input vectors per token across
+the 48 layers (three inputs at each of eight dynamic layers), 48 MLP
+input vectors, 48 outgoing attention residuals and eight newly archived
+normalized vectors. Every output uses byte comparison against the same
+C functions as the reference. Each 2,048-token pass therefore checks
+1,585,446,912 float values. Incoming history is reloaded from the
+reference at every window. These checks cover arithmetic on real
+inputs. They do not prove a persistent device history implementation.
+
+### Reproduce the shadow
+
+Use the same reserved devices and campaign environment as the
+[striped run](#placement-reversal). Prepare a private fixture directory
+with the same checkout and prepared inputs. Use an absolute library
+search path for the probe. The CUDA library selected by `CUDA` remains
+the existing expert and attention fixture.
+
+```bash
+ln -s "$RAW/small-avx2.o" small-avx2.o
+nvcc -DIFN_SMALL_MACRO_PROMPT -std=c++20 -O3 --Werror all-warnings \
+    --fmad=false -arch=sm_120a -Xcompiler=-fPIC -shared -Itest \
+    test/inkling2_small_cuda_frame.cu -o frame.so
+sed "s/^cc /cc -DIFN_SMALL_FRAME_SHADOW /;s|-lm -o|-L. -l:frame.so -Wl,-rpath,$PWD -lm -o|" \
+    "$RAW/stripe4/host.sh" | bash
+export HOST=$PWD/layerhost.so
+compute-sanitizer --tool memcheck --error-exitcode 7 \
+    python3 -B test/inkling2_small_cuda_frame.py "$HOST"
+export PROMPT_EP=parallel PROMPT_SCAN=1 PROMPT_PIN_AFTER_MIB=157696
+# Exact expert arithmetic
+unset MAYA_TC
+CUDA="$RAW/stripe2/nv.so" LENGTH=2048 REPEAT=3 OUT=$PWD/exact \
+    bash tools/benchmark_small_campaign.sh extended >exact.log 2>&1
+# Experimental residual arithmetic
+export MAYA_TC=maya-nvfp4-residual-f32-v1 CUDA="$RAW/stripe4/nv.so"
+LENGTH=8192 REPEAT=3 OUT=$PWD/residual \
+    bash tools/benchmark_small_campaign.sh extended >residual.log 2>&1
+```
+
+The diagnostic log records layer, MLP flag, row count, depth query
+branches and seconds per call. Check every layer and phase in order.
+Each log line precedes the comparison, so also require a successful
+process exit and the matching complete generation report. Only
+`frame2` and later contain the explicit `frame_shadow` report flag.
+The campaign analyzer refuses timing summaries of marked runs.
+
+### Frame qualification on core-1
+
+Each row below represents three independent prefills of the same C
+input with a fresh sequence. Every layer comparison passed and the
+first predicted token was 9 each time. The complete logit SHA-256
+matched its corresponding unmodified reference on each repetition.
+The two numerical profiles retain distinct logits.
+
+| Raw directory | Expert profile | Prompt | Comparisons per pass | Timed segment per pass, ms |
+|---|---|---:|---:|---|
+| frame1 | Residual | 2,048 | 96 | 100.64, 99.55, 99.47 |
+| frame2 | Exact | 2,048 | 96 | 100.54, 99.51, 99.40 |
+| frame3 | Residual | 8,192 | 384 | 401.13, 400.12, 398.56 |
+
+Under `$RAW`, each directory contains `run.sh`, `screen.log` and
+`screen/long<N>/generation.json`. The control reports are
+`tc5/tc/long2048`, `stripe2/screen/long2048` and
+`pinstripe1/trial/long8192`, respectively. The 8K run exercised four
+windows per layer. Across nine passes, 28,538,044,416 FP32 values
+matched bit for bit. These are repeated elements, not independent
+samples of accuracy. The initial frame1 run preceded the diagnostic
+report tag and synthetic harness. The comparison arithmetic was the same.
+The [synthetic test](../../test/inkling2_small_cuda_frame.py) also
+passed with 33 rows across all layers, an invalid gain followed by
+recovery and zero Compute Sanitizer memcheck errors (`frame2/check.log`).
+
+Timing starts after uploading source frames, weights and post-attention
+rows. It includes the transpose, RMS and dot products, host softmax
+round trip, depth mixing, final normalization and output layout.
+Allocation, source uploads, validation-only exports, result download,
+CPU comparison and integration with attention and experts are excluded.
+The 0.40 s at 8K cannot be subtracted from the earlier 5.94 s gap to
+predict a speedup. Shadow execution deliberately adds copies and runs
+both implementations.
+
+**Architecture decision for review.** The next experiment would keep
+live hidden and archived normalized rows on the GPU owning each stage,
+with no device frame sharing across requests. At the 24/24 handoff
+transfer only the hidden row and four completed blocks. A full nine-row
+FP32 frame costs 162 KiB per position, 1,296 MiB at 8K and 5,184 MiB
+at 32K before scratch. Charge the allocation against the existing
+reserve and preserve the host path when capacity is insufficient.
+Replace diagnostic allocations with bounded stage scratch. Keep the
+host softmax until an alternative passes exact arithmetic checks.
+Require whole-stage equivalence across the handoff, final head, odd
+tails and MTP taps before testing any serving changes.

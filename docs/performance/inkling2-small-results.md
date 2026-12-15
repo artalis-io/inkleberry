@@ -269,3 +269,11 @@ hashes matched the experimental residual control.
 [Callback timing](inkling2-small-profiling.md#where-the-striped-8k-pass-stalls)
 accounts for 9.015 s of inactivity on the instrumented warm request.
 The raw timing and profile directories are `pinstripe1` and `pinstripe2`.
+
+### CUDA frame arithmetic
+
+[Frame qualification](inkling2-small-prefill.md#frame-qualification-on-core-1)
+passed on both RTX GPUs for the 2K exact and residual profiles and
+the 8K residual profile. All nine CPU-driven requests matched their
+corresponding control logits. The device computation ran in shadow
+mode. The last measured warm end-to-end prefill remains 276.17 tok/s.
