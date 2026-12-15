@@ -197,7 +197,7 @@ class Campaign(unittest.TestCase):
     def test_distinct_cohort_accounting(self):
         def save(arm, filename, data):
             path = self.path.parent / arm / filename
-            path.parent.mkdir(exist_ok=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(data))
 
         prompts = [[i]*128 for i in range(28)]
@@ -224,6 +224,18 @@ class Campaign(unittest.TestCase):
             save(arm, "pipeline.json", data)
         result = compare_turnover(self.path.parent)
         self.assertEqual(result["comparisons"]["decode"]["post_first_pooled_tps"], [24/7]*3)
+        scored = json.loads((self.path.parent / "reset/pipeline.json").read_text())
+        save("probe/after", "pipeline.json", scored)
+        scored["joint_prompt"] = True
+        for r in scored["runs"]:
+            r["prefill"].update(joint_layers=48, overlap_lower_seconds=0)
+        save("probe/joint", "pipeline.json", scored)
+        fresh = compare_turnover(self.path.parent, self.path.parent / "probe")
+        self.assertEqual(list(fresh["samples"]), ["reset", "joint", "after"])
+        scored["runs"][-1]["prefill"]["joint_layers"] = 47
+        save("probe/joint", "pipeline.json", scored)
+        with self.assertRaisesRegex(ValueError, "Incomplete joint"):
+            compare_turnover(self.path.parent, self.path.parent / "probe")
         runs[-1]["logits_sha256"][0] = "f"*64
         save("after", "pipeline.json", data)
         with self.assertRaisesRegex(ValueError, "logit"):

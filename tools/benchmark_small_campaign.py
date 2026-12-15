@@ -243,7 +243,7 @@ def check_admission(report, index):
         raise ValueError("Expected LRU, cohort frequency reset and LRU")
 
 
-def compare_turnover(directory):
+def compare_turnover(directory, joint=None):
     """Compare equal work on disjoint cohorts. Never treat them as repeats."""
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
@@ -255,14 +255,19 @@ def compare_turnover(directory):
         raise ValueError("Expected 28 independent 128-position controls")
     controls = None
     samples = {}
-    for index, name in enumerate(("before", "reset", "after")):
-        report = json.loads((directory / name / "pipeline.json").read_text())
+    arms = [directory / "before", directory / "reset", directory / "after"]
+    if joint is not None:
+        arms = [directory / "reset", joint / "joint", joint / "after"]
+    for index, arm in enumerate(arms):
+        report = json.loads((arm / "pipeline.json").read_text())
         if (report["mode"] != "overlap" or report["turnover_width"] != 4 or report["paired_decode"]
                 or report["profile"] != solo["profile"] or report["prefill_width"] != solo["prefill_width"]):
             raise ValueError("Expected matching independent four-lane execution")
         qualify(solo, report)
         runs = report.pop("runs")
-        check_admission(report, index)
+        if report.pop("joint_prompt", False) is not (joint is not None and index == 1):
+            raise ValueError("Unexpected joint prompt arm")
+        check_admission(report, index if joint is None else 1)
         if controls is None:
             controls = report
         if controls != report:
@@ -273,7 +278,7 @@ def compare_turnover(directory):
             if any(not 2 <= len(seq) <= 128 for seq in r["tokens"]):
                 raise ValueError("Invalid decode length")
             gaps = sorted(t * 1000 for lane in r["intervals"] for t in lane)
-            row = dict(last_ttft=max(wall["ttft"]), wall_s=wall["seconds"],
+            row = dict(first_ttft=min(wall["ttft"]), last_ttft=max(wall["ttft"]), wall_s=wall["seconds"],
                        itl_ms=[gaps[math.ceil(q*len(gaps))-1] for q in (.5,.95,.99,1)])
             for phase in ("prefill", "decode", "wall"):
                 data = r[phase]
@@ -282,7 +287,7 @@ def compare_turnover(directory):
                                   tps=data["tokens"]/data["seconds"], upload=traffic["upload_bytes"],
                                   reads=traffic["pread_bytes"], storage=traffic["process_storage_read_bytes"])
             rows.append(row)
-        samples[name] = rows
+        samples[arm.name] = rows
     result = {}
     for phase in ("prefill", "decode", "wall"):
         arms = [[r[phase] for r in rows] for rows in samples.values()]
@@ -377,6 +382,7 @@ if __name__ == "__main__":
     analyze.add_argument("reports", nargs="+", type=Path)
     turnover = cmd.add_parser("compare-turnover")
     turnover.add_argument("directory", type=Path)
+    turnover.add_argument("--joint", type=Path, help="Joint pass and matching scored control directory")
     mtp = cmd.add_parser("compare-mtp")
     mtp.add_argument("reports", nargs=2, type=Path)
     schedule = cmd.add_parser("compare-schedule")
@@ -389,7 +395,7 @@ if __name__ == "__main__":
     if args.action == "prepare":
         prepare(args.model, args.out, args.suite, args.length)
     elif args.action == "compare-turnover":
-        print(json.dumps(compare_turnover(args.directory)))
+        print(json.dumps(compare_turnover(args.directory, args.joint)))
     elif args.action == "compare-mtp":
         print(json.dumps(compare_mtp(*args.reports)))
     elif args.action == "compare-schedule":
