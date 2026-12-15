@@ -1311,3 +1311,57 @@ Reject blanket replacement. Gate/up regresses at 8 and 16. Even
 saving 13 microseconds on every one of the 10,730 short down groups
 would recover about 0.14 cumulative GPU seconds before overlap.
 No full-prompt, tail-latency or allocation benefit established.
+
+### Router cutoff and layer locality
+
+The [cutoff trial](inkling2-small-results.md#yielding-to-the-router-during-previous-window-prefetch)
+has two matched Nsight traces in `pfyns1`. Its run.sh invokes
+`profile-extended` with `PREFETCH_YIELD=0` and then 1. Compare only
+the first warm request in each process. The analyzer reconciles
+expert H2D bytes against physical uploads and compares prompt IDs,
+output IDs and logit hashes to `pfmap1/trial/long21800`.
+
+```bash
+for i in 0 1; do
+    python3 -B tools/analyze_small_long.py --tc "$RAW/pfyns1/ns$i/long21800.sqlite" \
+      "$RAW/pfmap1/trial/long21800" >"label$i.json"
+done
+```
+
+| Warm wall intervals in seconds | Wait | Yield |
+|---|---:|---:|
+| Kernel only | 9.672 | 9.406 |
+| Copies only | 3.985 | 3.717 |
+| Kernel and copy | 0.928 | 1.182 |
+| Neither | 1.222 | 1.455 |
+| Total | 15.807 | 15.761 |
+
+Expert uploads alone occupied 3.136 vs 2.870 seconds without any
+kernel. Uploads overlapping kernels rose from 0.926 to 1.179 seconds.
+The additional 0.233 seconds with neither kernels nor copies largely
+offset the drop in exposed transfers. A single trace per arm cannot
+identify a causal relationship. Both devices were simultaneously
+active for 6.378 vs 6.380 seconds.
+
+[The layer loop](../../test/inkling2_small_text.c) visits windows
+of 8,192, 8,192 and 5,416 rows **within each layer**. Label each
+entry of `expert_uploads` by zero-based layer, window, token offset and
+row count. Each interval includes the preceding attention work.
+A one-row remainder borrows one position from its preceding window.
+The following two partitions cover the same activity independently.
+
+| Partition | Wait GiB | Yield GiB | Wait exposed s | Yield exposed s |
+|---|---:|---:|---:|---:|
+| Layers 0–15 | 0 | 0 | 0 | 0 |
+| Layers 16–31 | 37.49 | 37.49 | 0.854 | 0.744 |
+| Layers 32–47 | 111.66 | 111.66 | 2.282 | 2.126 |
+| Window 0 across layers | 146.63 | 142.41 | 3.126 | 2.824 |
+| Window 1 across layers | 2.52 | 5.12 | 0.010 | 0.041 |
+| Window 2 across layers | 0 | 1.63 | 0 | 0.005 |
+
+Within layers 32–47, the eight MXFP8 layers alone account for
+66.01 GiB, including 59.68 GiB pageable, and 2.032 vs 1.940 exposed
+seconds. Target their first window for earlier transfer scheduling.
+Saving the entire final window's exposed uploads could recover only
+about 5 ms in the cutoff trace. Any earlier staging must protect
+in-flight experts from scan eviction and preserve the bounded cache.

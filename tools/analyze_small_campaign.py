@@ -385,7 +385,7 @@ def replay(path, reference, striped=False):
         if [r[0] for r in ranges] != ["ifn_checkpoint_index", "ifn_device_setup"] + ["ifn_prompt", "ifn_decode"] * len(runs):
             raise ValueError("Missing or incomplete NVTX ranges")
         local_sum = raw.get("expert_reduction") == "stripe-f32-v1"
-        prefetch = raw.get("prompt_prefetch") == "previous-window-ram-v1"
+        prefetch = raw.get("prompt_prefetch") in ("previous-window-ram-v1", "previous-window-yield-v1")
         phases = [dict(phase=name, **analyze(db, (a, b), striped and name == "ifn_prompt", local_sum, prefetch))
                   for name, a, b in ranges]
         if striped and any("striped" not in p for p in phases[2::2]):

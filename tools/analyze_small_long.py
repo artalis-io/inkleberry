@@ -150,6 +150,25 @@ def tc_projections(rows, n):
     return [dict(format=fmt, max_rows=limit, unpack_up_grid=nv_grid if fmt == "nvfp4" else 10368, **stats) for (fmt, limit), stats in sorted(groups.items())]
 
 
+def label_uploads(rows, n, width):
+    """Match ifn_small_text.c's layer-major callback order, including a one-row remainder."""
+    if width < 3 or n < 2:
+        raise ValueError("Invalid grouped prompt dimensions")
+    windows = []
+    offset = 0
+    while offset < n:
+        remaining = n - offset
+        count = min(remaining, width - (remaining == width + 1))
+        windows.append((offset, count))
+        offset += count
+    if len(rows) != 48 * len(windows):
+        raise ValueError("Incomplete Small layer-major upload trace")
+    for index, row in enumerate(rows):
+        layer, window = divmod(index, len(windows))
+        offset, count = windows[window]
+        row.update(layer=layer, window=window, offset=offset, positions=count)
+
+
 def breakdown(path, reference, tc=False):
     summary = replay(path, reference, striped=tc)
     data = json.loads((reference / "generation.json").read_text())
@@ -160,6 +179,7 @@ def breakdown(path, reference, tc=False):
         ranges = db.execute("SELECT start,end FROM NVTX_EVENTS WHERE text='ifn_prompt' ORDER BY start")
         for arm, interval in zip((s for s in summary if s["phase"] == "ifn_prompt"), ranges, strict=True):
             if tc:
+                label_uploads(arm["expert_uploads"], n, data["expert_window_rows"])
                 arm["tc_groups"] = tc_projections(db.execute("""
                     SELECT s.value,deviceId,streamId,gridX,gridY,end-start
                     FROM CUPTI_ACTIVITY_KIND_KERNEL k JOIN StringIds s ON s.id=k.shortName
