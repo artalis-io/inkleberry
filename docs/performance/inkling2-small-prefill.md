@@ -2277,3 +2277,38 @@ python3 -B tools/compare_small_tc.py --oracle "$RAW/dense4/exact/panel" check/pa
 OUT="$PWD/perturb" bash tools/benchmark_small_campaign.sh tc-prefix
 python3 -B tools/compare_small_tc.py --prefix perturb/prefix
 ```
+
+### Wide projections with bounded attention scratch
+
+Maya uses a [512-row attention subchunk](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L3585-L3597).
+The Small experiment keeps the 8K expert pass and widens dense
+projections, KV preparation and short convolution together. Query
+scoring stays in 128-row slices. This preserves the first fused
+attention call ending at 2,048 and its local and global split
+boundaries. Short projections use the same 128, 32 and final tail
+partition as the control. At 21,800 positions this schedules
+42 × 512 + 2 × 128 + 32 + 8 per layer, or 2,208 attention callbacks.
+Maya's last subchunk can take all 296 remaining positions at once.
+
+Use the `bulkep1` CUDA and `drows1` host flags with
+`-DIFN_SMALL_ATTENTION_TILE=512` replacing 128 in both. The device
+score allocation remains 128 × 48 floats per reserved position.
+The K8 projection workspace grows by 229.5 MiB per sequence stage
+(384 × 6144 × (3 × 2 + 24 × 4) bytes). Other per-row state grows
+separately. The device frame library and checkpoint are unchanged.
+
+On core-1 see `$RAW/tile512b/{host,build}.sh` for builds (set
+`ORIGIN='$ORIGIN'` for the host script), `tile512c/run.sh` for
+memcheck and the 8K trace, and `tile512op/operator.sh` for the
+standalone dense comparison. Run under the campaign GPU reservation.
+
+```bash
+compute-sanitizer --tool memcheck --error-exitcode 7 python3 -B \
+  test/inkling2_small_cuda_state.py ./nv.so --wide-dense --long-prompt
+```
+
+The test compares both widths on one device at layers 0 and 5,
+including window rollover, the flash transition and a scalar tail.
+The oversized probe uses a context large enough to reject on the
+actual tile limit. The earlier test assumed a 32-row limit even
+when a wider library was loaded.

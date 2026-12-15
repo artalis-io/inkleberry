@@ -840,3 +840,49 @@ runs had zero swap at all sampled prompt boundaries.
 
 Keep this a numerical experiment. The 8K divergence prevents an
 exact-equivalence claim. The rank-ordered path remains the default.
+
+### Projection width on identical operands
+
+See the [wide projection protocol](inkling2-small-prefill.md#wide-projections-with-bounded-attention-scratch).
+At `$RAW/tile512op/dense.log`, arms 3 and 4 time four consecutive
+128-row K8 products bracketing arm 1, one 512-row K8 product. Each
+median uses 12 CUDA event measurements after three warm-ups on GPU 0.
+The fixture excludes matrix transfer and checks every output against
+both control passes and sampled rows against FP64.
+
+| Matrix rows × columns | Four 128s before, µs | 512, µs | Four 128s after, µs | 512 relative L2 vs FP64 |
+|---|---:|---:|---:|---:|
+| 768 × 4608 | 84.576 | 63.104 | 84.080 | 4.53e-7 |
+| 1024 × 4608 | 99.024 | 81.552 | 99.024 | 4.48e-7 |
+| 6144 × 4608 | 518.896 | 561.136 | 516.688 | 4.52e-7 |
+| 4608 × 6144 | 447.776 | 474.416 | 446.384 | 6.20e-7 |
+
+All four shapes matched across widths. The two large projections
+regressed even with fewer calls. The largest K8 partial output now
+occupies 288 MiB, up from 72 MiB. This makes cache pressure a
+candidate explanation. Cache counters were not collected.
+
+`tile512c/check.log` passed CUDA memcheck and the sequence fixture.
+Three traced 8,192-position prompts in `tile512c/capture` matched
+`bulkep1/capture` byte for byte for all expert selections and final
+logits. No process swap at sampled boundaries. Both selected token 9.
+These are checks against the experimental K8 control. They do not
+establish FP32 equivalence or generation quality.
+
+In `tile512long/tile512c/long21800` the first no-prefix pass reached
+367.95 tok/s. Warm replays reached 1055.39, 1017.25, 1078.76,
+1080.01, 1080.62 and 1082.04 tok/s (median 1079.38, MAD 1.95).
+The earlier `bulkep2/bulkep1` median was 1068.45 tok/s. Both
+kept the same 8 GiB reserve and expert budget ceilings. No swap
+at the sampled boundaries. Peak GPU MiB were 90874 / 89294 vs
+90872 / 89298.
+
+The launch script stopped before Nsight on the strict cache comparison.
+All seven logit digests, tokens and tensor-core pick counts matched
+on separate inspection. Each GPU evicted 15 extra experts every
+pass and uploaded 268,738,560 extra bytes per warm prompt. Peak
+expert allocation fell by 271,724,544 and 268,738,560 bytes. A
+nearly unchanged total peak concealed pressure on the expert cache.
+The observed +1.02% is descriptive. Reject the uniform 512-row
+setting for promotion. Test keeping large products at 128 and
+widening only smaller products under a bounded workspace.

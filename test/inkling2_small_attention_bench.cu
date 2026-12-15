@@ -20,11 +20,21 @@ int main() {
                 return 1;
             if (chunk % 32 && (chunk != remaining || chunk != n % 32))
                 return 1;
+            if constexpr (IFN_SMALL_ATTENTION_ROWS == 512) {
+                // A wider projection must induce exactly the control's
+                // sequence of 128-row score tiles and short tails.
+                for (size_t i = 0; i < chunk; i += 128) {
+                    const size_t left = remaining - i;
+                    const size_t expected = left >= 128 ? 128 : left > 32 ? 32 : left;
+                    if ((chunk - i > 128 ? 128 : chunk - i) != expected)
+                        return 1;
+                }
+            }
             remaining -= chunk;
         }
     }
 #endif
-    constexpr int rows = IFN_SMALL_ATTENTION_ROWS > 32 ? IFN_SMALL_ATTENTION_ROWS : 32;
+    constexpr int rows = ifn_small_score_rows > 32 ? ifn_small_score_rows : 32;
     constexpr int capacity = 32768, rel = ifn_small_heads * ifn_small_rel;
     constexpr int width = ifn_small_q, bytes = rows * width * sizeof(float);
     ifn_fixture data;

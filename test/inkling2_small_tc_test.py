@@ -90,6 +90,11 @@ class Profiles(unittest.TestCase):
         host = SimpleNamespace(ifn_small_text_attention_tile=lambda: 128)
         gpu = SimpleNamespace(ifn_small_cuda_attention_tile=lambda: 128)
         check_attention_tile(host, gpu)
+        wide = SimpleNamespace(ifn_small_text_attention_tile=lambda: 512,
+                               ifn_small_cuda_attention_tile=lambda: 512)
+        check_attention_tile(wide, wide)
+        with self.assertRaisesRegex(ValueError, "attention tiles"):
+            check_attention_tile(host, wide)
         check_attention_tile(None, None)
         for pair in [(host, None), (None, gpu), (host, SimpleNamespace(ifn_small_cuda_attention_tile=lambda: 64))]:
             with self.assertRaisesRegex(ValueError, "attention tiles"):

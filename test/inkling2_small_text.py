@@ -1821,7 +1821,7 @@ def generate(args, library, loader, profile, caches):
 def check_attention_tile(host, cuda):
     rows = getattr(host, "ifn_small_text_attention_tile", lambda: None)()
     device = getattr(cuda, "ifn_small_cuda_attention_tile", lambda: None)()
-    if rows != device or rows not in (None, 64, 128):
+    if rows != device or rows not in (None, 64, 128, 512):
         raise ValueError("Host and CUDA attention tiles differ")
 
 

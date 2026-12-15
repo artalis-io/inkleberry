@@ -162,18 +162,18 @@ def compare(reference, candidate, index=0):
             raise ValueError("Expected matched residual control for MXFP8 experiment")
         if flash is not None or b.get("expert_gemm") or split_trial:
             if (flash != "maya-flash-f16-f32kv-v1" or not b.get("expert_gemm")
-                    or b.get("attention_tile") not in (64, 128)):
+                    or b.get("attention_tile") not in (64, 128, 512)):
                 raise ValueError("Expected fixed GEMM and fused attention together for MXFP8")
     elif split_trial:
         if (flash != "maya-flash-f16-f32kv-v1" or a.pop("attention_profile", None) != flash
-                or b.get("attention_tile") not in (64, 128)
+                or b.get("attention_tile") not in (64, 128, 512)
                 or a.pop("dense_profile", None) != "bf16x3-k32-f32-v1"
                 or a.get("prefill_profile") != control or not b.get("expert_window_rows")):
             raise ValueError("Expected matched 32-part control for dense split experiment")
     elif flash is not None:
         if (flash != "maya-flash-f16-f32kv-v1" or not dense
                 or a.pop("dense_profile", None) != dense or a.get("prefill_profile") != control
-                or not b.get("expert_window_rows") or b.get("attention_tile") not in (64, 128)):
+                or not b.get("expert_window_rows") or b.get("attention_tile") not in (64, 128, 512)):
             raise ValueError("Expected matched dense control for flash experiment")
     if dense and a.get("prefill_profile") == control:
         if a.get("expert_window_rows") != b.get("expert_window_rows"):

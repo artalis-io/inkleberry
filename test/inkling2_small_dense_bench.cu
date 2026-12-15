@@ -34,12 +34,21 @@ void ifn_shape(ifn_small_cuda_sequence *s, int rows, int cols, int count) {
     ifn_require(!cudaMemcpyAsync(s->matrix, matrix.data(), matrix.size() * 2, cudaMemcpyHostToDevice, s->stream));
     cudaEvent_t start, end;
     ifn_require(!cudaEventCreate(&start) && !cudaEventCreate(&end));
-    for (int arm : {0, 1, 2}) {
+    // Bracket a wide product with four 128-row products on identical
+    // inputs. Require every projected element to match before timing use.
+    std::vector<float> control;
+    for (int arm : {0, 3, 1, 4, 2}) {
+        if (arm >= 3 && count != 512)
+            continue;
         std::vector<float> samples;
         for (int rep = -3; rep < 12; ++rep) {
             ifn_require(!cudaEventRecord(start, s->stream));
             if (arm == 1) {
                 ifn_require(!ifn_dense_product(s->blas, s->stream, s->tc, s->matrix, in, out, rows, cols, count));
+            } else if (arm >= 3) {
+                for (int i = 0; i < count; i += 128)
+                    ifn_require(!ifn_dense_product(s->blas, s->stream, s->tc, s->matrix,
+                                                   in + i * cols, out + i * rows, rows, cols, 128));
             } else {
                 ifn_small_dense_tile<<<dim3(rows / 16, count / 16), 128, 0, s->stream>>>(
                     s->matrix, in, out, rows, cols);
@@ -50,10 +59,10 @@ void ifn_shape(ifn_small_cuda_sequence *s, int rows, int cols, int count) {
             ifn_require(!cudaEventElapsedTime(&ms, start, end));
             if (rep >= 0)
                 samples.push_back(ms);
-            auto &target = arm == 1 ? candidate : reference;
+            auto &target = arm >= 3 ? control : arm == 1 ? candidate : reference;
             std::vector<float> actual(m);
             ifn_require(!cudaMemcpy(actual.data(), out, m * sizeof(float), cudaMemcpyDeviceToHost));
-            if (rep == -3 && arm != 2)
+            if (rep == -3 && arm != 2 && arm != 4)
                 target = actual;
             ifn_require(target == actual);
         }
@@ -61,6 +70,8 @@ void ifn_shape(ifn_small_cuda_sequence *s, int rows, int cols, int count) {
         std::printf("%d %d %d %d %.6f %.6f %.6f\n", rows, cols, count, arm,
                     samples.front(), .5 * (samples[5] + samples[6]), samples.back());
     }
+    if (count == 512)
+        ifn_require(control == candidate);
     ifn_require(!cudaEventDestroy(start) && !cudaEventDestroy(end));
     double energy = 0, errors[2]{}, peak[2]{};
     // Sample all prompt positions, including both ends of each output.
@@ -89,7 +100,9 @@ void ifn_shape(ifn_small_cuda_sequence *s, int rows, int cols, int count) {
 int main() {
     ifn_small_cuda_sequence *s = nullptr;
     ifn_require(!ifn_small_cuda_sequence_create(0, 64, &s));
-    for (int count : {16, 32}) {
+    for (int count : {16, 32, 512}) {
+        if (count > IFN_SMALL_ATTENTION_ROWS)
+            continue;
         for (int rows : {768, 1024, 6144})
             ifn_shape(s, rows, 4608, count);
         ifn_shape(s, 4608, 6144, count);

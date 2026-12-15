@@ -27,6 +27,9 @@ extern "C" int ifn_small_cuda_dense_parts(void) { return ifn_dense_parts; }
 namespace {
 constexpr int ifn_small_heads = 48;
 constexpr int ifn_small_head = 128;
+// Bound score storage independently of projection width. Preserve the
+// 128-row control's flash threshold, split boundaries and sliding offsets.
+constexpr int ifn_small_score_rows = IFN_SMALL_ATTENTION_ROWS > 128 ? 128 : IFN_SMALL_ATTENTION_ROWS;
 constexpr int ifn_small_kv_heads = 8;
 constexpr int ifn_small_kv = ifn_small_kv_heads * ifn_small_head;
 constexpr int ifn_small_q = ifn_small_heads * ifn_small_head;
@@ -673,7 +676,7 @@ ifn_small_cuda_sequence_create_range(int gpu, int capacity, int first, int end, 
     // Extended global layers need one score vector per simultaneous query.
     // The stream reuses this workspace across tiles and layers.
 #if defined(IFN_SMALL_EXTENDED_PROMPT) || defined(IFN_SMALL_QUERY_TILE)
-    constexpr size_t score_rows = IFN_SMALL_ATTENTION_ROWS;
+    constexpr size_t score_rows = ifn_small_score_rows;
 #else
     constexpr size_t score_rows = 1;
 #endif
@@ -848,9 +851,15 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
 #else
         constexpr dim3 grid(ifn_small_heads), block(ifn_small_head);
         if (!peer && count > 1) {
-            IFN_SMALL_CUDA_TRY(ifn_small_prompt_attention(query, relative, gate, sink, bank(0, 0), bank(1, 0),
-                                                          clip, bias, s->kv_capacity[layer], position, count,
-                                                          dynamic, scores, combined, s->stream));
+            for (int start = 0; start < count; start += ifn_small_score_rows) {
+                const int left = count - start;
+                const int n = left < ifn_small_score_rows ? left : ifn_small_score_rows;
+                IFN_SMALL_CUDA_TRY(ifn_small_prompt_attention(
+                    query + start * ifn_small_q, relative + start * rel, gate + start * ifn_small_q,
+                    sink + start * ifn_small_heads, bank(0, 0), bank(1, 0), clip, bias,
+                    s->kv_capacity[layer], position + start, n, dynamic, scores,
+                    combined + start * ifn_small_q, s->stream));
+            }
         } else
 #endif
         for (int row = 0; row < count; ++row) {

@@ -119,6 +119,28 @@ def attention_isolation(first, second, share=None, global_layer=None, wide=False
         scalar_tail = tail(1)
         if len(set(scalar_tail)) < 3 or tail(8) != scalar_tail:
             raise AssertionError("Global attention lost history at the shared-score boundary")
+        if long_prompt and getattr(first.lib, "ifn_small_cuda_attention_tile", lambda: 0)() == 512:
+            # Exercise the actual wide projections, including the 2048 flash
+            # transition, sliding rollover, and a final scalar continuation.
+            def project(stage, layer, width):
+                source, result = (vector * width)(), (vector * width)()
+                inputs = (C.c_void_p * 3)(*[C.addressof(source)] * 3)
+                observed = []
+                with stage.lane(2561):
+                    for pos in range(0, 2561, width):
+                        count = min(width, 2561 - pos)
+                        for i in range(count):
+                            source[i][0] = 1 if (pos + i) % 17 < 6 else -1
+                        stage.attention_rows(weights, inputs, layer, pos, result, count)
+                        observed.extend(result[i][0] for i in range(count))
+                return observed
+
+            for stage, layer in ((global_layer, 5), (first, 0)):
+                if not layer:
+                    weights[12] = weights[13] = None
+                reference = project(stage, layer, 128)
+                if len(set(reference)) < 3 or project(stage, layer, 512) != reference:
+                    raise AssertionError(f"Wide projection changed attention at layer {layer}")
         weights[12] = weights[13] = None
         if long_prompt:
             # Positive values in the first 32 slots must drop out one at a
@@ -153,22 +175,26 @@ def attention_isolation(first, second, share=None, global_layer=None, wide=False
     if wide:
         widths += (16, 17, 32)
         signs += [-1, 1, 1, -1] * 16 + [1]
-    oversized = 33 if wide else 9
+    limit = getattr(first.lib, "ifn_small_cuda_attention_tile", lambda: 32 if wide else 8)()
+    oversized = limit + 1
+    # Leave enough context for the probe so only the tile limit can reject it.
+    with first.lane(oversized):
+        source, result = (vector * oversized)(), (vector * oversized)()
+        inputs = (C.c_void_p * 3)(*[C.addressof(source)] * 3)
+        rows = first.lib.ifn_small_cuda_attention_rows
+        rows.argtypes = first.lib.ifn_small_cuda_attention_step.argtypes + [C.c_int]
+        if rows(first.sequence, weights, inputs, 0, 0, result, oversized) != 1:
+            raise AssertionError("Oversized attention tile accepted")
+        advance(first, 0, 1)
     with first.lane(len(signs)):
         scalar = [advance(first, i, sign) for i, sign in enumerate(signs)]
     with first.lane(len(signs)):
         start = 0
         for count in widths:
-            # Leave room for the invalid oversized probe even on a regression.
-            source, result = (vector * oversized)(), (vector * oversized)()
+            source, result = (vector * count)(), (vector * count)()
             for row in range(count):
                 source[row][0] = signs[start + row]
             inputs = (C.c_void_p * 3)(*[C.addressof(source)] * 3)
-            if not start:
-                rows = first.lib.ifn_small_cuda_attention_rows
-                rows.argtypes = first.lib.ifn_small_cuda_attention_step.argtypes + [C.c_int]
-                if rows(first.sequence, weights, inputs, 0, 0, result, oversized) != 1:
-                    raise AssertionError("Oversized attention tile accepted")
             first.attention_rows(weights, inputs, 0, start, result, count)
             if [x[0] for x in result[:count]] != scalar[start:start + count]:
                 raise AssertionError("Grouped attention lost causality")
