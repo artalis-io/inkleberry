@@ -93,7 +93,8 @@ def analyze(db, interval):
                     for name, x, count, tiles, ns in db.execute("""
         SELECT s.value,k.gridX,count(*),sum(k.gridY),sum(k.end-k.start)
         FROM CUPTI_ACTIVITY_KIND_KERNEL k JOIN StringIds s ON s.id=k.demangledName
-        WHERE k.start>=? AND k.end<=? AND s.value LIKE '%ifn_small_exact_expert_linear<%'
+        WHERE k.start>=? AND k.end<=? AND (s.value LIKE '%ifn_small_exact_expert_linear<%'
+        OR s.value LIKE '%ifn_shared_projection<%')
         GROUP BY 1,2 ORDER BY 5 DESC""", interval)]
     api = {name: [count, ns / 1e6] for name, count, ns in db.execute("""
         SELECT s.value,count(*),sum(k.end-k.start) FROM CUPTI_ACTIVITY_KIND_RUNTIME k

@@ -64,6 +64,22 @@ class LongTrace(unittest.TestCase):
                 projections(bad, 1)
 
 
+    def test_shared_projection_and_tail(self):
+        rows = []
+        for gpu, fmt, layers in [(0, 1, 24), (1, 1, 16), (1, 0, 8)]:
+            symbol = f"ifn_small_exact_expert_linear<(bool){fmt}, (bool)1, (bool)1, (int)4, (int)1>"
+            up = [(symbol, gpu, 14, 2304, 2*layers - 4*fmt, 10)]
+            if fmt:
+                up.insert(0, ("ifn_shared_projection<(int)1>", gpu, 14, 1152, 1, 20))
+            rows.extend(up + [("ifn_small_expert_activation()", gpu, 14, 18, layers*8, 1)] + up)
+        result = projections(rows, 1)
+        self.assertEqual(result["seconds"]["nvfp4_down"], 60/1e9)
+        self.assertEqual(result["tiles"]["nvfp4"], 74)
+        for bad in [rows[1:], [(*rows[0][:3], 576, 1, 20)] + rows[1:], rows[1:2] + rows[:1] + rows[2:]]:
+            with self.assertRaises(ValueError):
+                projections(bad, 1)
+
+
 class Campaign(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()

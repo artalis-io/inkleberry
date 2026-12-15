@@ -47,13 +47,18 @@ def projections(rows, n):
     rows = iter(rows)
     for symbol, gpu, stream, x, y, ns in rows:
         up = []
-        while "ifn_small_exact_expert_linear" in symbol:
-            match = re.search(r"expert_linear<\(bool\)([01]), \(bool\)1, \(bool\)1, "
-                              r"\(int\)([124])(?:, \(int\)([14]))?>", symbol)
-            if not match or x * int(match[3] or 1) != 2304:
-                raise ValueError("Unexpected exact expert grid")
-            fmt = "nvfp4" if match[1] == "1" else "mxfp8"
-            width = int(match[2])
+        while "ifn_small_exact_expert_linear" in symbol or "ifn_shared_projection" in symbol:
+            if "ifn_shared_projection" in symbol:
+                if "ifn_shared_projection<(int)1>" not in symbol or x != 1152:
+                    raise ValueError("Unexpected shared expert grid")
+                fmt, width = "nvfp4", 16
+            else:
+                match = re.search(r"expert_linear<\(bool\)([01]), \(bool\)1, \(bool\)1, "
+                                  r"\(int\)([124])(?:, \(int\)([14]))?>", symbol)
+                if not match or x * int(match[3] or 1) != 2304:
+                    raise ValueError("Unexpected exact expert grid")
+                fmt = "nvfp4" if match[1] == "1" else "mxfp8"
+                width = int(match[2])
             if up and (up[-1][1:3] != (gpu, stream) or width >= up[-1][-1] or fmt != up[-1][-2]):
                 raise ValueError("Unexpected expert group order")
             times[fmt + "_up"] += ns
@@ -100,6 +105,7 @@ def breakdown(path, reference):
                 SELECT s.value,deviceId,streamId,gridX,gridY,end-start
                 FROM CUPTI_ACTIVITY_KIND_KERNEL k JOIN StringIds s ON s.id=k.demangledName
                 WHERE start>=? AND end<=? AND (s.value LIKE '%ifn_small_exact_expert_linear<%'
+                OR s.value LIKE '%ifn_shared_projection<%'
                 OR s.value LIKE '%ifn_small_expert_activation(%') ORDER BY start""", interval), n)
             arm["body_tflops_per_wall_s"] = work(n) / arm["duration_s"] / 1e12
     return summary
