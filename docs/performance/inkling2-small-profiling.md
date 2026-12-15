@@ -153,3 +153,50 @@ FP32 sequence. A reduction-tree change needs a separate numerical decision.
 Keep the single-request owner and 24/24 control for these experiments.
 Consider cross-device expert placement only after measuring the new
 compute/transfer balance. No change to serving, Mini or default policy.
+
+## Profile after ordered softmax and tiled scoring
+
+At `f475214`, use the [tiled build](inkling2-small-prefill.md#8k-reversal-and-repeatability)
+in `qtile`. Under the same reservation, using the same model,
+host, GPU order and prompt, run
+
+```bash
+CUDA=$PWD/tile.so LENGTH=8192 OUT=$PWD/ns8 bash tools/benchmark_small_campaign.sh profile-extended
+python3 -B tools/analyze_small_campaign.py ns8/long8192.sqlite opt8r/long8192 >ns8.json
+```
+
+Both predictions and full logit digests matched. The warm trace took
+68.860 s. Count each nanosecond once. Kernel only took 39.519 s,
+copy only 12.295 s, both 0.753 s, neither 16.293 s. GPU0 and GPU1
+were active 22.967 and 29.600 s respectively, with zero simultaneous
+activity. The unprofiled warm candidate median was 59.588 s. Use
+the trace for attribution only.
+
+| Cumulative kernel time | Seconds |
+|---|---:|
+| Four-row NVFP4 experts | 21.284 |
+| Four-row MXFP8 experts | 5.101 |
+| One- and two-row expert tails | 1.949 |
+| Dense tiles | 4.895 |
+| Attention state including scalar fallback | 3.409 |
+| Tiled scores | 1.405 |
+| Clip queries | 0.322 |
+| Remaining linear projections | 1.366 |
+| All other kernels | 0.541 |
+
+Group the expert demangled names as above. Four-row calls account
+for 93.1% of projection time. Under a fixed serial schedule, even a
+2× speedup on those calls alone saves at most 13.19 s on the trace.
+The original 8K attention cost 23.109 s versus 5.137 s here. Different
+host memory pressure prevents attributing the wall time difference
+to that kernel change. Launches rose to 230,628, exactly two extra
+per tiled call. Explicit stream waits remained at 41,087. The trace
+recorded 6,547 cudaFree calls taking 11.150 inclusive host seconds.
+
+H2D 303,962,161,056 bytes, D2H 15,278,028,264 and peer 754,974,720.
+The warm pass had 14,015 expert RAM hits and no backing misses.
+Process reads were 290,816 bytes. GPU0 received 64,407,674,880 pinned
+bytes in 1.131 s and 65,921,781,504 pageable bytes in 2.580 s.
+GPU1 received 173,632,704,672 pageable bytes in 8.785 s and no
+pinned transfers. The full GPU1 transfer cost belongs in the
+critical-path analysis when testing alternatives to the layer split.
