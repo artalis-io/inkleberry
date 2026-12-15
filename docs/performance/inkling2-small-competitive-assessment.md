@@ -27,12 +27,13 @@ start of the campaign is excluded. No Mini or serving changes.
    data. A 9.11 s gap after a first token makes the barrier a poor
    interactive default.
 5. **Bottleneck.** At 8K, expert projections (28.06 s) and attention
-   (23.11 s) consume 88% of kernel time. At 21.8K expert uploads took
-   11.67 s of host calls warm. The cache and bus cannot explain most
+   (23.11 s) consume 88% of kernel time. At 21.8K the trace attributes 129.12 s
+   to attention (93.48 s global) and 76.21 s to expert projections.
+   Untraced warm expert uploads took 11.67 s of host calls. The cache and bus cannot explain most
    of this gap. See [measured overlap](inkling2-small-profiling.md).
-6. **Highest return.** Test exact grouped expert products with shared
-   operand tiles, parallelize the long attention path without changing
-   summation order, then overlap bounded staging with resident work.
+6. **Highest return.** Tile global attention across queries without changing
+   summation order, test grouped expert products with shared operand
+   tiles, then overlap bounded staging with resident work.
    [A first attention experiment](inkling2-small-prefill.md) raised
    warm 2K throughput by 7% without altering the default.
 7. **Ceilings.** At measured kernel costs, perfect hiding of copies
@@ -436,10 +437,9 @@ unavailable. The kernel trace does not measure either hardware counter.
   supplies bounded scratch for the length-only comparison.
 - First address the long attention critical path, preserving relative
   logits, clipping, temperature, sink, ordered accumulation and history.
-  Second decouple per-layer expert lifetime from the projection tile
-  and test scan-resistant residency on fresh and rotating inputs.
-  Third use wider groups for shared expert math with measured routing
-  histograms. Treat joint request grouping and simultaneous two-link
+  Second test grouped projections with shared input tiles. Third
+  overlap bounded staging with resident computation and evaluate
+  scan-resistant residency on fresh and rotating inputs. Treat joint request grouping and simultaneous two-link
   expert ownership as architectural decisions requiring evidence.
   Retain private histories and a fixed numerical profile per request.
 - Adopt Maya's independent pass and workspace dimensions, StreamLX's

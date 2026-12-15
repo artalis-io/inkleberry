@@ -162,3 +162,19 @@ LENGTH=2048 OUT=$PWD/check2 bash tools/benchmark_small_campaign.sh extended
 # Compare all tokens and logit hashes against long1/long2048 before continuing.
 LENGTH=21800 OUT=$PWD/ext1 bash tools/benchmark_small_campaign.sh extended
 ```
+
+## Coverage boundary
+
+This is an assessment campaign. It includes 38 passing local Python
+tests, guarded CUDA executions, deterministic cross-lane checks and a
+focused Compute Sanitizer check. The model tests exercised B=1/2/4,
+128 and 512 outputs and long first predictions through 21,800. The
+32,768 attention fixture is not a full model run. Full 16K/32K,
+64K/128K, 2,048 outputs, B=8, MTP timing, fault injection, fresh
+layer-by-layer reference capture, Mini performance requalification,
+continuous admission and full mixed workloads remain open. The 64K+
+and B=8 cells exceed the current probe. No change to model precision,
+automatic admission, serving code or the public ABI. GPU reservation
+ended with 2/26 MiB used and both devices at 0% utilization. The HS
+metrics unit remained running and the previously inactive inference
+unit remained inactive.

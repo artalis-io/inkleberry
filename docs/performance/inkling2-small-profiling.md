@@ -102,3 +102,54 @@ CPU embedding, norms, depth mixing, residual updates, sampling, cache
 decisions and scheduling. Gate/up and down share a kernel symbol.
 MTP did not run in these traces. Neither tensor-pipe occupancy nor
 physical DRAM bandwidth can be inferred from these events.
+
+## 21,800-token trace and architecture review
+
+Using the extended control binaries in the [results ledger](inkling2-small-results.md)
+and the script at `97eaa75`, replay with
+`LENGTH=21800 OUT=$PWD/nsext bash tools/benchmark_small_campaign.sh profile-extended`.
+Compare with `python3 -B tools/analyze_small_campaign.py nsext/long21800.sqlite ext1/long21800`.
+Both replay hashes and token IDs match. The separate warm trace took
+264.653 s with 222.320 kernel only, 14.304 copy only, 1.033 both
+and 26.997 neither (rounding to milliseconds). GPU0 was active 114.049 s,
+GPU1 123.607 s, simultaneous 0. Checkpoint indexing 17 ms and initial
+GPU setup 506 ms. Swap usage stayed below 151 MiB in procmem.log.
+
+| Warm component | Cumulative device seconds |
+|---|---:|
+| Eight global layers, global score scratch | 93.482 |
+| Forty local layers, shared score scratch | 35.641 |
+| Expert gate/up and down | 76.211 |
+| Dense tiles | 12.952 |
+| Linear remainder, router and head | 3.622 |
+| State convolutions | 1.004 |
+| Expert activation | 0.171 |
+| KV preparation | 0.155 |
+| Expert combination | 0.110 |
+| Selection | 0.005 |
+
+Group the attention launches by demangled name. The two specializations
+`ifn_small_attention_state<true,false>` and `<true,true>` account for
+5,456 and 27,280 launches. Global and local differ both in span and
+scratch location. This experiment cannot isolate the scratch penalty.
+The full pass made 548,235 launches and 64,757 explicit waits. H2D
+351,261,269,952 bytes, D2H 40,655,533,032 and peer 2,009,088,000.
+Warm pinned H2D reached 57.03 GB/s on GPU0. Pageable H2D reached
+31.55/19.63 GB/s by summed copy times. Only ~5.4% of wall time
+was exclusively copying. The measured kernel union alone caps
+the existing serial schedule near 97.6 tok/s.
+
+### Decision requested
+
+A 500 tok/s target permits 43.6 s for this prompt. Global attention
+alone uses more than twice that. Even free attention leaves ~94 s
+of kernels. Doubling device parallelism alone cannot close the gap.
+First test a bounded attention implementation that reuses KV across
+query rows and tiles global scores without changing causal accumulation.
+Compare separately with the ordered softmax flag and the existing
+extended control. Then test grouped expert projections that reuse input
+and weight tiles across warps while preserving the original per-output
+FP32 sequence. A reduction-tree change needs a separate numerical decision.
+Keep the single-request owner and 24/24 control for these experiments.
+Consider cross-device expert placement only after measuring the new
+compute/transfer balance. No change to serving, Mini or default policy.
