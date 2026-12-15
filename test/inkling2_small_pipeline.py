@@ -135,6 +135,40 @@ def expert_counters(caches, banks):
                 pread_bytes=sum(b.read_bytes for b in banks))
 
 
+def first_gap_ownership(lanes, ready):
+    """Intersect the first decode's stage waits with peer prompt ownership.
+
+    In mixed mode phase() retains both prompt and decode spans. Lock
+    acquisition includes dispatch overhead, so report only actual overlap
+    with another lane's prompt as evidence of contention.
+    """
+    result = []
+    for i, lane in enumerate(lanes):
+        if not lane.intervals:
+            result.append(None)
+            continue
+        first = [(stage, start, end) for stage, start, end in lane.spans
+                 if start >= ready[i]][:2]
+        if [stage for stage, _, _ in first] != [0, 1]:
+            raise ValueError("Incomplete first decode handoff")
+        cursor = ready[i]
+        overlap = []
+        for stage, start, end in first:
+            # Release of stage zero precedes acquisition of stage one.
+            busy = sum(max(0, min(stop, start) - max(begin, cursor))
+                       for j, peer in enumerate(lanes) if i != j
+                       for device, begin, stop in peer.spans
+                       if device == stage and stop <= ready[j])
+            if not cursor <= start <= end or busy > start - cursor + 1e-8:
+                raise ValueError("Inconsistent stage ownership")
+            overlap.append(busy)
+            cursor = end
+        if cursor > ready[i] + lane.intervals[0] + 1e-8:
+            raise ValueError("Decode outlasted first emission interval")
+        result.append(overlap)
+    return result
+
+
 def run_pair(pool, lanes, prompts, limit, eos, mixed, paired=False, counters=None):
     """Time a cohort from dispatch to completion, including any barrier."""
     if paired and (mixed or len(lanes) % 2):
@@ -174,7 +208,9 @@ def run_pair(pool, lanes, prompts, limit, eos, mixed, paired=False, counters=Non
             decode["experts"] = delta(boundary, end)
     wall["tokens"] = sum(len(lane.tokens) for lane in lanes)
     wall["ttft"] = [t - start for t in ready]
-    if not mixed:
+    if mixed:
+        run["first_gap_peer_prefill_s"] = first_gap_ownership(lanes, ready)
+    else:
         first["ttft"] = wall["ttft"]
     run.update(wall=wall, tokens=[lane.tokens for lane in lanes],
                intervals=[lane.intervals for lane in lanes])

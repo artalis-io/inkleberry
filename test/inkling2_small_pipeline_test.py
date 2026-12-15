@@ -8,7 +8,7 @@ from threading import Event, Lock
 from types import SimpleNamespace
 import unittest
 
-from inkling2_small_pipeline import (Lane, check_banks, check_traffic, expert_counters, phase,
+from inkling2_small_pipeline import (Lane, check_banks, check_traffic, expert_counters, first_gap_ownership, phase,
                                     qualify, run_pair, split_budget)
 
 
@@ -19,6 +19,19 @@ class PipelineTest(unittest.TestCase):
         self.lanes = [Lane(self.locks, self.banks) for _ in range(2)]
         for lane in self.lanes:
             lane.loader = SimpleNamespace()
+
+    def test_prefill_contention_only_during_first_decode_waits(self):
+        left, right = self.lanes
+        left.spans = [(0, 0, 1), (1, 1, 2), (0, 4, 5), (1, 7, 8)]
+        left.intervals = [6]
+        # The peer owns each stage for three seconds but only two of
+        # those seconds overlap the corresponding acquisition window.
+        right.spans = [(0, 1, 4), (1, 4, 7)]
+        right.intervals = []
+        self.assertEqual(first_gap_ownership(self.lanes, [2, 7]), [[2, 2], None])
+        left.intervals = [5]
+        with self.assertRaises(ValueError):
+            first_gap_ownership(self.lanes, [2, 7])
 
     def test_stage_budget_redistributes_only_unusable_bytes(self):
         self.assertEqual(split_budget(224, (154, 197)), (112, 112))
