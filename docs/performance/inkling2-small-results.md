@@ -342,3 +342,42 @@ earlier 342.95 tok/s control. The first prediction matched. At 8K,
 548,065 of 3,145,728 expert selections differed from the residual
 control. Keep the experiment out of the default profile. No new
 generation, decode, batching or Mini claims.
+
+### Fixed expert GEMM at 21,800 tokens
+
+Core-1, `57f19f4`, `$RAW/ltlong/run.sh`. Compare the fixed 2K
+fixture from `lt2` with the [8K scratch build](inkling2-small-prefill.md#fixed-expert-arithmetic-and-larger-routing-windows)
+from `lt8`. Both use fused attention, FP32 history and a single final
+prediction. With the campaign variables set, choose the matching
+`HOST` and `CUDA` pair from the script for each arm and a fresh OUT.
+
+```bash
+MAYA_TC=maya-nvfp4-residual-f32-v1 PROMPT_EP=parallel PROMPT_SCAN=1 \
+PROMPT_PIN_AFTER_MIB=157696 DENSE_TC=1 FLASH=1 FIXED_GEMM=1 \
+LENGTH=21800 REPEAT=3 bash tools/benchmark_small_campaign.sh extended
+```
+
+| Expert rows | History | Seconds to prediction | Prefill tok/s | Expert upload GiB | Windows | Peak MiB GPU 0 / 1 per process |
+|---:|---|---:|---:|---:|---:|---:|
+| 2,048 | First | 88.801 | 245.49 | 282.877 | 528 | 90,876 / 89,292 |
+| 2,048 | Warm 1 | 52.582 | 414.59 | 143.732 | 528 | |
+| 2,048 | Warm 2 | 52.348 | 416.44 | 145.041 | 528 | |
+| 8,192 | First | 86.681 | 251.50 | 282.877 | 144 | 90,868 / 89,300 |
+| 8,192 | Warm 1 | 45.713 | 476.89 | 149.371 | 144 | |
+| 8,192 | Warm 2 | 45.555 | 478.54 | 150.662 | 144 | |
+
+The same C prompt starts with fresh sequence history every time.
+Warm refers only to the initialized worker and its expert tiers.
+The first request excludes model startup. No prefix reuse or routing
+capture. The final window covers 5,416 rows at 8K. Both devices used
+algorithm 67 for both projections. All six full logit digests matched
+(prefix `1c2ae5c0ccb4`), prediction 150497. This compares only the
+two experimental window sizes.
+
+Warm median increased 15.0% from 415.52 to 477.72 tok/s despite
+5.63 GiB more expert uploads per request. The first request improved
+2.4%. This supports amortizing projection setup across more rows.
+A paired trace would be needed to split that effect between expansion,
+GEMM efficiency and launch overhead. No held-out mix, latency tails,
+decode or batching qualification. Keep the wide build experimental
+pending launch-bound checks and independent numerical review.

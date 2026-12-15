@@ -8,11 +8,11 @@ start of the campaign is excluded. No Mini or serving changes.
 
 ## What Maya actually does differently · 15 December
 
-At 21,800 tokens, our [experimental profile at 69bbb93](inkling2-small-prefill.md)
-reached **342.95 tok/s** with warm expert caches (63.566 s median of two
-repeats) and 218.15 tok/s on the first request. No prefix reuse.
+At 21,800 tokens the [8K expert window experiment](inkling2-small-results.md#fixed-expert-gemm-at-21800-tokens)
+reached **477.72 tok/s** with warm expert caches (45.634 s median
+of two repeats) and 251.50 tok/s on the first request. No prefix reuse.
 [Maya reports](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/docs/INKLING2.md#61-measured)
-7.25–7.8 s on two cards, **8.1–8.8× faster** than our repeats. One card
+7.25–7.8 s on two cards, **5.85–6.29× faster** than our repeats. One card
 already takes only 7.7–8.0 s. Decode rises from 22 to 42 tok/s with
 the second card. That asymmetry makes GPU placement a poor first
 explanation for the prefill gap.
@@ -25,7 +25,7 @@ They use UD-Q4_K_XL GGUF and FP16 KV. We use original safetensors and
 FP32 KV. Neither the speed ratio nor this code review isolates the
 impact of quantization.
 
-| Stage | Maya at publication | Inkleberry experimental screen |
+| Stage | Maya at publication | Inkleberry at 69bbb93 before fused attention and larger windows |
 |---|---|---|
 | Scheduling | [Large layer passes](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L3054-L3064) can cover 16,384 or 4,096 tokens depending on available scratch. Attention runs in subchunks up to 512. | [Layer-major already](../../test/inkling2_small_text.c), with attention tiles up to 128 and a separate expert grouping every 2,048 rows. |
 | Routing | [One router GEMM per layer/pass](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L2360-L2401), then compact top-eight IDs and weights cross to the host for grouping. One layer of lookahead after queueing experts. | 528 expert callbacks at 21.8K. Frame and activation transfers remain alongside routing. |
