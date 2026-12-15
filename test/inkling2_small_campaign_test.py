@@ -7,6 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import compare_mtp, compare_prefill, compare_schedule, summarize
+from analyze_small_long import attention, projections
 from analyze_small_campaign import direction, idle_attribution, utilization
 
 
@@ -29,6 +30,38 @@ class Occupancy(unittest.TestCase):
         self.assertEqual(direction(10, 2, 2), "peer")
         with self.assertRaises(ValueError):
             direction(10, 3, 2)
+
+
+class LongTrace(unittest.TestCase):
+    def test_partial_attention_tile(self):
+        rows = []
+        for layer in range(48):
+            gpu = layer // 24
+            rows.extend([("ifn_small_attention_state", gpu, 48, 32, 1, 100),
+                         ("ifn_small_clip_queries", gpu, 8, 1, 1, 5),
+                         ("ifn_small_score_tile", gpu, 2, 48, 1, 10),
+                         ("ifn_small_attention_state", gpu, 48, 8, 1, 50)])
+        times = attention(rows, 40)
+        self.assertEqual(times["global_state"], 8*150/1e9)
+        self.assertEqual(times["local_score_tile"], 40*10/1e9)
+        with self.assertRaises(ValueError):
+            attention(rows[:-1], 40)
+        with self.assertRaises(ValueError):
+            attention(rows, 41)
+
+    def test_up_and_down_need_matching_grids(self):
+        rows = []
+        for gpu, fmt, layers, channels in [(0, 1, 24, 4), (1, 1, 16, 4), (1, 0, 8, 1)]:
+            symbol = f"ifn_small_exact_expert_linear<(bool){fmt}, (bool)1, (bool)1, (int)4, (int){channels}>"
+            grid = (symbol, gpu, 14, 2304//channels, 2*layers)
+            rows.extend([(*grid, 10), ("ifn_small_expert_activation()", gpu, 14, 18, layers*8, 1),
+                         (*grid, 5)])
+        result = projections(rows, 1)
+        self.assertEqual(result["seconds"]["nvfp4_up"], 20/1e9)
+        self.assertEqual(result["seconds"]["mxfp8_down"], 5/1e9)
+        for bad in [rows[:-1], rows[3:], rows[:2] + [rows[-1]] + rows[3:]]:
+            with self.assertRaises(ValueError):
+                projections(bad, 1)
 
 
 class Campaign(unittest.TestCase):
