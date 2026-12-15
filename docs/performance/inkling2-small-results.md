@@ -2607,3 +2607,75 @@ differs. Keep the existing implementation. These isolated prototypes
 borrow scratch and events under exclusive ownership and do not test
 cancellation. No evidence for changing the arithmetic of another
 profile or for a production speed claim.
+
+### Scalar decode from a striped TC prompt
+
+The 2K+ tok/s figures above measure time through one prediction. They
+exclude the cost of switching from expert stripes to layer ownership.
+`01703eb` adds an opt-in measurement of that boundary in the private
+Small qualification driver. It keeps the actual FP32 KV and convolution
+history on each layer owner. The first token uses the experimental
+TC path. Subsequent tokens use the existing scalar forward, including
+the normal host frame callback across the layer cut. No speculative
+tokens, prefix reuse or independent request batching.
+
+Use the same guarded development C inputs, checkpoint receipt, no-peer
+mapping option, libraries and environment as `route21a`. In separate
+empty OUT directories with tracing disabled:
+
+```bash
+LENGTH=2048 TC_OUTPUTS=32 REPEAT=3 bash tools/benchmark_small_campaign.sh extended
+LENGTH=8192 TC_OUTPUTS=64 REPEAT=3 bash tools/benchmark_small_campaign.sh extended
+```
+
+Set `DECODE_LOCAL_LRU=1` for the candidate. At the start of the first
+scalar step, reorder only eviction metadata. On GPU 0 the entries for
+layers 24–47 go first, on GPU 1 those for layers 0–23. Preserve relative
+recency within each group. Those remote layers cannot produce a local
+scalar hit. No extra expert storage, uploads, changes to layer ownership,
+or math. The first inter-token interval includes sorting the cache.
+The first prediction remains part of TTFT. Decode rate divides the
+remaining committed tokens by their summed intervals. Check
+`prefill_logits_sha256` for the boundary and `logits_sha256` over the
+entire generation. The driver requires one 90 KiB scalar frame per
+decode step and checks both transport directions after each generation.
+
+The 2,048-position comparison uses `transdev1` (isolated initial
+control with the scalar post callback), `transdev2` (separate
+convolution), `transdev3` (policy prototype) and `transdev4` (policy
+in `c38c66c`). The 8,192-position reversal uses `trans8a/b/c` with
+the same library. All times include any sorting and each phase's
+synchronous model work, excluding model initialization and teardown.
+Each warm row pools the last two repetitions in that process.
+Upload is mean expert GiB per decode phase. ITL percentiles use
+nearest ranks over 62 or 126 intervals. These are development
+measurements on one C prompt per length.
+
+| Arm | First decode tok/s | Warm prefill tok/s | Warm decode tok/s | Upload | Warm ITL p50 / p95 / p99 ms | GPU peaks MiB |
+|---|---:|---:|---:|---:|---|---|
+| 2K control | 6.81 | 327.5 | 9.25 | 38.86 | 106 / 134 / 146 | 89132 / 89318 |
+| 2K separate convolution | 6.83 | 330.7 | 9.22 | 38.86 | 106 / 134 / 146 | 91026 / 91150 |
+| 2K remote first prototype | 7.32 | 325.8 | 12.44 | 21.19 | 80 / 97 / 115 | 91020 / 91150 |
+| 2K remote first | 7.32 | 326.0 | 12.44 | 21.19 | 80 / 98 / 115 | 91020 / 89314 |
+| 8K control | 6.67 | 973.3 | 7.77 | 67.83 | 126 / 150 / 202 | 89132 / 89318 |
+| 8K remote first | 7.32 | 979.1 | 9.69 | 38.18 | 102 / 122 / 145 | 90866 / 89316 |
+| 8K control after | 6.91 | 1005.9 | 7.87 | 67.83 | 125 / 148 / 202 | 89130 / 89318 |
+
+The remote-first policy reduced mean warm uploads by 45% and 44%
+respectively. The first 8K decode still needed 79.73 GiB versus
+94.16 GiB. First-use performance remains a concern. Warm 8K prefill
+plus decode averaged 14.87 s versus 16.52 and 16.15 s for the two
+controls. Prefill alone was within the range of controls. Sampling
+caught higher peak device use in the candidate. Keep the 8 GiB
+free-space guard. No process storage reads or sampled boundary swap
+were reported. `transdev1` predates the separate decode swap field.
+
+All 12 generations at 2K matched across variants (first logit hash
+prefix `c3a9118015d9`, full generation `a0c4f2f89fe3`). All nine at
+8K matched (`22f1e25f11b6`, `86f62a604e70`). Compare full hashes,
+token arrays and per-device TC dispatch counts in the per-run JSON,
+including the earlier `first_digest` name in `transdev1`. No
+independent model-quality or speculative verification conclusion.
+The prompt and decode profiles differ. Keep remote-first opt-in
+pending fresh workloads. The 2K control used the same C excerpt
+generator and checkpoint as 8K.
