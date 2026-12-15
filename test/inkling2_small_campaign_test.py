@@ -8,7 +8,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_long import attention, projections
-from analyze_small_campaign import direction, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization
+from analyze_small_campaign import direction, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff
 
 
 class Occupancy(unittest.TestCase):
@@ -51,6 +51,17 @@ class Occupancy(unittest.TestCase):
         for bad in [[(1, 3, None, 0)], [(9, 13, 1, 100)], [(2, 9, 2, 90)], events[1::-1]]:
             with self.assertRaises(ValueError):
                 expert_uploads(spans, bad)
+
+    def test_striped_gaps_exclude_overlapping_work(self):
+        width = 4608 * 4
+        rows = [(0, 1, "d2h", 136), (2, 4, "kernel", 0), (3, 5, "h2d", 12),
+                (6, 8, "peer", 2 * width), (8, 9, "peer", 136), (11, 12, "peer", 12),
+                (12, 16, "peer", 3 * width), (13, 15, "kernel", 0)]
+        self.assertEqual(striped_handoff(rows), dict(route_gap_ns=2, return_ns=4, exposed_return_ns=2,
+                                                    input_bytes=2 * width, return_bytes=3 * width))
+        for bad in (rows[1:], rows[:-2], rows[:1] + rows, rows[:5] + [(11, 12, "peer", 8)] + rows[6:]):
+            with self.assertRaises(ValueError):
+                striped_handoff(bad)
 
     def test_device_idle(self):
         intervals = [(1, 6, "copy"), (2, 4, "device"), (3, 5, "device"),

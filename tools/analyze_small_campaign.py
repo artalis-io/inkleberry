@@ -8,6 +8,7 @@ import sqlite3
 
 from analyze_small_prefill import activity_seconds
 from benchmark_small_campaign import summarize
+from inkling2_small_reference import HIDDEN, TOP_K
 
 
 def utilization(rows, start, end):
@@ -166,7 +167,58 @@ def expert_uploads(spans, activities):
             for r in totals]
 
 
-def analyze(db, interval):
+def striped_handoff(rows):
+    """Measure one striped callback. Require the current four-copy peer protocol."""
+    peers = [(a, b, size) for a, b, kind, size in rows if kind == "peer"]
+    if len(peers) != 4:
+        raise ValueError("Expected peer input, routes, order and outputs")
+    (start, _, inputs), (_, _, routes), (_, _, order), (ret, stop, outputs) = peers
+    width = HIDDEN * 4
+    route_bytes = (2 * TOP_K + 1) * 4  # IDs, coefficients and missing mask
+    if (inputs <= 0 or inputs % width or routes != inputs // width * route_bytes
+            or order <= 0 or order % 4 or outputs != order // 4 * width or outputs > inputs * TOP_K):
+        raise ValueError("Invalid striped extent")
+    ends = [b for _, b, kind, size in rows if kind == "d2h" and size == routes]
+    if len(ends) != 1 or not ends[0] <= start:
+        raise ValueError("Missing or ambiguous route packet")
+    # Only count time with no other recorded CUDA work. Multiple streams
+    # may overlap, so subtract the union clipped to each interval.
+    def uncovered(left, right, skip=None):
+        cursor = left
+        free = 0
+        for a, b, kind, size in rows:
+            if a >= right:
+                break
+            if (a, b, kind, size) == skip or b <= cursor:
+                continue
+            free += max(a - cursor, 0)
+            cursor = min(b, right)
+        return free + right - cursor
+
+    return dict(route_gap_ns=uncovered(ends[0], start), return_ns=stop-ret,
+                exposed_return_ns=uncovered(ret, stop, (ret, stop, "peer", outputs)),
+                input_bytes=inputs, return_bytes=outputs)
+
+
+def striped_summary(spans, events):
+    totals = Counter()
+    events = iter(events)
+    row = next(events, None)
+    for left, right in spans:
+        while row and row[1] <= left:
+            row = next(events, None)
+        rows = []
+        while row and row[0] < right:
+            a, b, kind, src, dst, size = row
+            if not left <= a <= b <= right:
+                raise ValueError("Activity crosses striped callback")
+            rows.append((a, b, direction(kind, src, dst) if kind is not None else "kernel", size))
+            row = next(events, None)
+        totals.update(striped_handoff(rows))
+    return dict(totals)
+
+
+def analyze(db, interval, striped=False):
     activity = activity_seconds(db, interval)
     devices = utilization(db.execute("""
         SELECT start,end,deviceId FROM CUPTI_ACTIVITY_KIND_KERNEL WHERE start>=? AND end<=?
@@ -236,6 +288,12 @@ def analyze(db, interval):
             raise ValueError("Callback bytes do not reconcile")
         detail["callback_bytes"] = by_stage
         spans = [(a, b) for a, b, label in callbacks if label == "ifn_stage_experts"]
+        if striped and spans:
+            detail["striped"] = striped_summary(spans, db.execute("""
+                SELECT start,end,NULL,NULL,NULL,0 FROM CUPTI_ACTIVITY_KIND_KERNEL WHERE start>=? AND end<=?
+                UNION ALL
+                SELECT start,end,copyKind,srcKind,dstKind,bytes FROM CUPTI_ACTIVITY_KIND_MEMCPY
+                WHERE start>=? AND end<=? ORDER BY 1""", interval * 2))
         if spans:
             # Down has 2304 rows, gate/up twice that. NVFP4 packs two
             # weights per byte, MXFP8 one. Scale blocks hold 16 or 32
@@ -254,7 +312,7 @@ def analyze(db, interval):
                 copies=copies, kernels=kernels, expert_grids=expert_grids, runtime=api, idle_s=gaps)
 
 
-def replay(path, reference):
+def replay(path, reference, striped=False):
     output = path.with_suffix("")
     name = "pipeline.json" if (output / "pipeline.json").exists() else "generation.json"
     raw = json.loads((output / name).read_text())
@@ -272,7 +330,9 @@ def replay(path, reference):
             ORDER BY start"""))
         if [r[0] for r in ranges] != ["ifn_checkpoint_index", "ifn_device_setup"] + ["ifn_prompt", "ifn_decode"] * len(runs):
             raise ValueError("Missing or incomplete NVTX ranges")
-        phases = [dict(phase=name, **analyze(db, (a, b))) for name, a, b in ranges]
+        phases = [dict(phase=name, **analyze(db, (a, b), striped and name == "ifn_prompt")) for name, a, b in ranges]
+        if striped and any("striped" not in p for p in phases[2::2]):
+            raise ValueError("Missing striped callbacks")
         if raw.get("frame_mode") == "device_rows":
             for phase, run in zip(phases[2::2], raw["runs"], strict=True):
                 uploads = phase.get("expert_uploads", [])
@@ -287,5 +347,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sqlite", type=Path)
     parser.add_argument("reference", type=Path)
+    parser.add_argument("--striped", action="store_true", help="Require four peer copies per expert callback")
     args = parser.parse_args()
-    print(json.dumps(replay(args.sqlite, args.reference), indent=2))
+    print(json.dumps(replay(args.sqlite, args.reference, args.striped), indent=2))

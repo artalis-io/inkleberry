@@ -1013,3 +1013,55 @@ portion of the expert stage grew. These individual captures show
 less GPU work, while the [unprofiled repetitions](inkling2-small-results.md#comparing-8k-and-16k-expert-windows)
 do not establish a reliable throughput gain. Investigate scratch
 lifetimes and larger GEMM efficiency before increasing width again.
+
+### Route handoff and peer returns
+
+The [striped analyzer](../../tools/analyze_small_campaign.py) recognizes
+four peer copies per expert callback in order. The input extent fixes
+the expected number of 68-byte route packets. The order array fixes
+the extent of the returned FP32 rows. For each callback the analyzer
+subtracts the union of other recorded device activity from the interval
+between the end of the router D2H copy and the start of peer input,
+and independently from the return copy interval. This mode requires
+the current mixed two-device protocol in every callback.
+
+From the raw root with the updated tools, use the matching unprofiled
+reference to verify predictions. Separately compare the two profiled
+runs' cache counters. See `bulkep2/{dns,bulkep2}.json`.
+
+```bash
+for arm in dns bulkep2; do
+  python3 -B tools/analyze_small_campaign.py --striped \
+    "$RAW/$arm/ns/long21800.sqlite" "$RAW/singlelong1/drows1/long21800" >"$arm.json"
+done
+```
+
+| Warm prompt, 144 expert callbacks | Original | Native ID snapshot |
+|---|---:|---:|
+| Profiled seconds | 23.831 | 21.542 |
+| Expert callback wall s | 14.998 | 12.814 |
+| Expert callback idle s | 3.049 | 0.801 |
+| Idle between route packet and peer input s | 2.259 | 0.020 |
+| Peer result copy without concurrent CUDA work s | 1.375 | 1.376 |
+| Whole prompt kernel only s | 13.632 | 13.854 |
+| Whole prompt copy only s | 4.771 | 4.791 |
+| Whole prompt kernel and copy s | 1.156 | 1.136 |
+| Whole prompt neither s | 4.272 | 1.761 |
+
+The route gap is a subset of expert idle. Both traces agree on
+21,800 input IDs, cold and warm logit digests, tensor-core pick
+counts, hits, misses, evictions, upload bytes and pinned bytes by
+GPU. Comparing the new trace with the unprofiled run initially
+failed the strict eviction check. Both profiler runs evicted one
+extra expert per GPU in the first prompt and uploaded an additional
+17,915,904 bytes per GPU in the second. Keep the two measurement
+classes separate. The new trace recorded zero swap at all four
+prompt boundaries. The older trace lacks that field.
+
+Per prompt each trace transferred 19,287,244,800 input bytes and
+76,306,268,160 result bytes in the expert callbacks. Returning one
+weighted FP32 sum per row would reduce the result bytes to the input
+extent. At constant observed transfer rate this saves about 1.03 s
+before additional local reduction work. It also changes the order
+of additions. The native snapshot keeps rank order and requires
+no such numerical change. The peer estimate remains hypothetical.

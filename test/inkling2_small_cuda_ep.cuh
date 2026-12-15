@@ -25,6 +25,16 @@ cudaError_t ifn_small_ep_wave(ifn_small_cuda_work *work) {
 }
 } // namespace
 
+// Borrow the validated host selection only during this owner's current
+// prompt. The controller snapshots it before staging can change slots.
+extern "C" __attribute__((visibility("default"))) const int *
+ifn_small_cuda_ep_picks(const ifn_small_cuda_work *owner, int layer, int rows) {
+    if (!owner || rows < 2 || rows > IFN_SMALL_PROMPT_ROWS || owner->pending_rows != rows ||
+        owner->pending_layer != layer || !owner->waves)
+        return nullptr;
+    return owner->ids;
+}
+
 extern "C" __attribute__((visibility("default"))) int
 ifn_small_cuda_ep_begin(ifn_small_cuda_work *owner, ifn_small_cuda_work *peer,
                          const uint8_t *resident) {

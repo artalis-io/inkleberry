@@ -2207,3 +2207,30 @@ python3 -B tools/compare_small_tc.py --oracle "$RAW/dense4/exact/panel" "held-$a
 For throughput, omit tracing and use `LENGTH=21800 REPEAT=7` with
 a new output directory. Routing is live. A change in the number
 or size of expert groups affects timings alongside arithmetic.
+
+### Reuse native route selections
+
+The qualification controller previously unpacked eight IDs per
+token through ctypes, validated order and uniqueness, and built a
+Python list before starting either resident expert wave. The native
+selector already copies every ID into a contiguous host array for
+refill. It now checks strict order alongside bounds in the same pass.
+The striped controller starts both waves, borrows the array for the
+current layer and row count, then snapshots the IDs before touching
+any cache entry. The GPU kernels and reduction order are unchanged.
+
+The optional symbol belongs to the private CUDA test library. Older
+builds and unstriped callers keep the checked Python path. On failure
+both owners drain before the next request. The callback preserves
+every token-ordered cache access, including repeated hits. This
+addresses the [measured handoff gap](inkling2-small-profiling.md#route-handoff-and-peer-returns)
+in the Small qualification driver. A future native serving worker
+would not need the intermediate Python snapshot.
+
+Rebuild the 8K residual device-row CUDA fixture with the unchanged
+`$RAW/drows1/build.sh` recipe. See `bulkep1/run.sh` for dual-device
+memcheck and the traced 8K replay, `bulkep2/run.sh` for untraced
+and Nsight 21.8K launches, and `bulkep3/run.sh` for the return arm.
+For the profiler compare cache counts with `dns/ns` as described
+above. The raw launch script's original cross-class counter assertion
+stopped after capture. Both SQLite files were analyzed separately.

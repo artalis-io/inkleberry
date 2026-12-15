@@ -130,6 +130,36 @@ class RefillTest(unittest.TestCase):
             self.assertEqual([c.args[0] for c in lib.ifn_small_cuda_prompt_abort.call_args_list],
                              [self.gpu.work, peer.projections.work])
 
+    def test_legacy_stripe_order_checked_before_issue(self):
+        lib = self.gpu.lib
+        self.cache.prompt_overlap = True
+        del lib.ifn_small_cuda_ep_picks
+        with ExitStack() as stack:
+            peer = DeviceExperts(Mock(lib=lib, gpu=1), 32, 0, stack, device_route=True)
+            self.cache.bind_stripe(peer)
+            # Zero-filled IDs violate strict ascending order.
+            with self.assertRaisesRegex(RuntimeError, "Invalid Small prompt route"):
+                self.cache.prompt(self.loader, 0, None, None, None, 2)
+            lib.ifn_small_cuda_ep_begin.assert_not_called()
+
+    def test_native_stripe_selection_and_abort(self):
+        lib = self.gpu.lib
+        self.cache.prompt_overlap = True
+        with ExitStack() as stack:
+            peer = DeviceExperts(Mock(lib=lib, gpu=1), 32, 0, stack, device_route=True)
+            peer.projections.factors.return_value = (0, 0)
+            self.cache.bind_stripe(peer)
+            lib.ifn_small_cuda_ep_picks.return_value = list(range(8)) + list(range(1, 9))
+            self.cache.prompt(self.loader, 0, None, None, None, 2)
+            lib.ifn_small_cuda_ep_picks.assert_called_once_with(self.gpu.work, 0, 2)
+            self.assertEqual((self.cache.misses, self.cache.hits, peer.misses, peer.hits), (5, 3, 4, 4))
+            lib.ifn_small_cuda_ep_picks.return_value = None
+            with self.assertRaisesRegex(RuntimeError, "Missing Small prompt selection"):
+                self.cache.prompt(self.loader, 0, None, None, None, 2)
+            self.assertEqual(lib.ifn_small_cuda_ep_join.call_count, 1)
+            self.assertEqual([c.args[0] for c in lib.ifn_small_cuda_prompt_abort.call_args_list],
+                             [self.gpu.work, peer.projections.work])
+
     def test_prompt_post_borrows_current_lane_and_aborts_on_error(self):
         def select(work, layer, weights, bias, source, routes, count):
             for route in routes:

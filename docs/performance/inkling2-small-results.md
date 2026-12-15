@@ -747,3 +747,47 @@ The 8K-window residual trace (`$RAW/pinmxns/base.json`, last
 kernels. Of that idle duration, 3.275 s fell outside traced CUDA
 runtime calls. Separate host gaps from serialized transfer and
 per-device compute before considering a reduction-order change.
+
+### Native route handoff reversal
+
+[Execution change](inkling2-small-prefill.md#reuse-native-route-selections)
+and [Nsight evidence](inkling2-small-profiling.md#route-handoff-and-peer-returns).
+Use the same 8K-window residual experiment and 21,800-position C
+prompt. Seven independent prompt resets per process, no prefix reuse.
+The first control is the earlier residual run. A separate dense trial
+intervened before this change. The return arm reused both archived
+libraries and the previous Python driver. The offline Nsight analysis
+ran on CPU 4 during part of the return arm's cold pass.
+
+| Arm | First tok/s | Six warm tok/s in order | Warm median tok/s |
+|---|---:|---|---:|
+| Original | 343.59 | 896.16, 954.94, 970.91, 972.61, 975.05, 977.84 | 971.76 |
+| Native snapshot | 385.60 | 1009.98, 1064.27, 1067.65, 1069.42, 1069.24, 1072.88 | 1068.45 |
+| Return | 353.15 | 866.89, 966.71, 969.95, 972.31, 972.34, 975.63 | 971.13 |
+
+Median ratios 1.0995 and 1.1002. Paired bootstrap 95% intervals
+[1.0966, 1.1206] and [1.0997, 1.1312] describe these repetitions.
+All three arms agree on tokens, complete logit hashes, per-device
+pick counts, hits, misses, evictions, upload bytes and pinned upload
+bytes for each corresponding request. No swap at any sampled prompt
+boundary. Native snapshot peak 90,872 / 89,298 MiB. No new GPU
+buffers. No claim for decode or concurrent-request tail latency.
+
+```bash
+python3 -B tools/benchmark_small_campaign.py compare-prefill \
+  "$RAW/singlelong1/drows1/long21800/generation.json" \
+  "$RAW/bulkep2/bulkep1/long21800/generation.json" \
+  "$RAW/bulkep3/return/long21800/generation.json"
+```
+
+All three 8,192-position captures in `bulkep1/capture` match
+`drows1/capture` byte for byte on route packets and logits. Both
+expert formats passed CUDA memcheck for local, remote and mixed
+selections after an injected staging failure. Keep the native
+handoff in the private diagnostic. It preserves the residual
+profile, including its previously measured deviations from FP32.
+
+The three held-out 16,384-position replays in `bulkep4/capture`
+also matched `wideheld/drows1` across the window boundary on all
+6,291,456 expert selections per request, complete logits and the
+same per-device counters. These were traced correctness runs.

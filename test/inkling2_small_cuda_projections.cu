@@ -786,7 +786,8 @@ static int ifn_small_prompt_select(ifn_small_cuda_work *work, int layer, const u
         for (int row = 0; row < count; ++row)
             for (int slot = 0; slot < ifn_small_router_top; ++slot) {
                 const int id = routes[row].ids[slot];
-                if (id < 0 || id >= ifn_small_router_experts)
+                if (id < 0 || id >= ifn_small_router_experts ||
+                    (slot && id <= routes[row].ids[slot - 1]))
                     return cudaErrorInvalidValue;
                 work->ids[row * ifn_small_router_top + slot] = id;
                 work->pending_slots[id] = routes[row].missing & (1u << slot) ? 1 : 2;

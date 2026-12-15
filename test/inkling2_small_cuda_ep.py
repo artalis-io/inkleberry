@@ -43,10 +43,7 @@ def exercise(library, layer):
         caches = [make(0), make(1)]
         control = make(0)
         for owner, peer in zip(caches, reversed(caches)):
-            lib = owner.projections.lib
-            lib.ifn_small_cuda_ep_begin.argtypes = [C.c_void_p, C.c_void_p, C.POINTER(C.c_uint8)]
-            lib.ifn_small_cuda_ep_join.argtypes = [C.c_void_p, C.c_void_p]
-            owner.ep_peer = peer
+            owner.bind_stripe(peer)
 
         def project(cache, chosen):
             bias = (C.c_float * EXPERTS)()

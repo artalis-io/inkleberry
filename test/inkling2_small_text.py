@@ -376,7 +376,7 @@ class DeviceExperts:
         self.split_groups = 0
         if decode_overlap and (not prompt_overlap or refill_group):
             raise ValueError("Decode overlap requires prompt overlap without rerouting")
-        self.ep_peer = self.ep_pool = None
+        self.ep_peer = self.ep_pool = self.ep_picks = None
         self.prompt_scan = False
         self.prompt_overlap = prompt_overlap
         self.split_windows = self.early_picks = 0
@@ -657,6 +657,17 @@ class DeviceExperts:
                         gpu.check(gpu.lib.ifn_small_cuda_prompt_abort(self.ep_peer.projections.work))
             raise
 
+    def bind_stripe(self, peer, pool=None):
+        lib = self.projections.lib
+        lib.ifn_small_cuda_ep_begin.argtypes = [C.c_void_p, C.c_void_p, C.POINTER(C.c_uint8)]
+        lib.ifn_small_cuda_ep_join.argtypes = [C.c_void_p, C.c_void_p]
+        self.ep_picks = getattr(lib, "ifn_small_cuda_ep_picks", None)
+        if self.ep_picks is not None:
+            self.ep_picks.argtypes = [C.c_void_p, C.c_int, C.c_int]
+            self.ep_picks.restype = C.POINTER(C.c_int)
+        self.ep_pool = pool
+        self.ep_peer = peer
+
     def stage_stripes(self, loader, layer, stripe, picks):
         # Only a fully RAM-resident layer window enters here. No insertions,
         # unpins or eviction until both GPU uploaders have returned. Serialize
@@ -690,11 +701,25 @@ class DeviceExperts:
         count = len(routes)
         # Preserve token/slot order for LRU. The stage lock covers all
         # touches and projection.
-        picks = []
-        for route in routes:
-            if list(route.ids) != sorted(set(route.ids)) or not 0 <= route.ids[0] <= route.ids[-1] < EXPERTS:
-                raise RuntimeError("Invalid Small prompt route")
-            picks.extend(route.ids)
+        stripe = (self, self)
+        peer = self.ep_peer
+        if peer is None or self.ep_picks is None:
+            picks = []
+            for route in routes:
+                if list(route.ids) != sorted(set(route.ids)) or not 0 <= route.ids[0] <= route.ids[-1] < EXPERTS:
+                    raise RuntimeError("Invalid Small prompt route")
+                picks.extend(route.ids)
+        if peer is not None:
+            stripe = (self, peer) if gpu.gpu == 0 else (peer, self)
+            flags = (C.c_uint8 * EXPERTS)(*((layer, i) in peer.entries for i in range(EXPERTS)))
+            gpu.check(gpu.lib.ifn_small_cuda_ep_begin(gpu.work, peer.projections.work, flags))
+        if peer is not None and self.ep_picks is not None:
+            # Snapshot before cache updates. Both resident waves can execute
+            # while Python prepares the original token-ordered LRU replay.
+            ids = self.ep_picks(gpu.work, layer, count)
+            if not ids:
+                raise RuntimeError("Missing Small prompt selection")
+            picks = ids[:count * TOP_K]
         trace = getattr(loader, "prompt_trace", None)
         if trace is not None:
             trace.write(json.dumps([layer, picks], separators=(",", ":")) + "\n")
@@ -709,12 +734,6 @@ class DeviceExperts:
         ram = loader.expert_ram
         reads = (ram.window(loader, layer, selected) if getattr(ram, "reader", None)
                  else nullcontext())
-        stripe = (self, self)
-        peer = self.ep_peer
-        if peer is not None:
-            stripe = (self, peer) if gpu.gpu == 0 else (peer, self)
-            flags = (C.c_uint8 * EXPERTS)(*((layer, i) in peer.entries for i in range(EXPERTS)))
-            gpu.check(gpu.lib.ifn_small_cuda_ep_begin(gpu.work, peer.projections.work, flags))
         if self.ep_pool and ram and all((layer, i) in ram.entries for i in set(picks)):
             self.stage_stripes(loader, layer, stripe, picks)
         else:
@@ -726,7 +745,7 @@ class DeviceExperts:
         self.hits += len(picks) - len(selected)
         if any((layer, expert) not in stripe[expert & 1].entries for expert in picks):
             raise RuntimeError("Small prompt working set evicted during staging")
-        missing = sum(route.missing.bit_count() for route in routes) if self.prompt_overlap else 0
+        missing = sum(route.missing.bit_count() for route in routes) if self.prompt_overlap and peer is None else 0
         if peer is not None:
             gpu.check(gpu.lib.ifn_small_cuda_ep_join(gpu.work, peer.projections.work))
             order = None
@@ -1923,12 +1942,8 @@ def run(args):
             from concurrent.futures import ThreadPoolExecutor
             pool = cleanup.enter_context(ThreadPoolExecutor(max_workers=1)) if args.prompt_ep == "parallel" else None
             for cache, peer in zip(caches, reversed(caches)):
-                lib = cache.projections.lib
-                lib.ifn_small_cuda_ep_begin.argtypes = [C.c_void_p, C.c_void_p, C.POINTER(C.c_uint8)]
-                lib.ifn_small_cuda_ep_join.argtypes = [C.c_void_p, C.c_void_p]
+                cache.bind_stripe(peer, pool)
                 cache.prompt_scan = args.prompt_scan
-                cache.ep_pool = pool
-                cache.ep_peer = peer
                 cleanup.callback(setattr, cache, "ep_peer", None)
         if args.pipeline:
             from inkling2_small_pipeline import benchmark
