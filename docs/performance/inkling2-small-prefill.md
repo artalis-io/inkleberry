@@ -1713,3 +1713,20 @@ does not qualify an unrestricted 8K launch. In particular 8,192 rows
 times eight picks can exceed CUDA grid Y in a single unsplit activation
 launch. A retained implementation must bound such launches and test
 irregular tails and alternate placements.
+
+At 21,800 positions use `$RAW/union8long/run.sh` (8K / 2K, no capture)
+and compare to the earlier `rowv2/trial`. Three requests per arm, one
+prediction each. All six final logit hashes match `a4bf16ad…`.
+There is no full-length route comparison at 21.8K.
+
+| Window | First s | Warm s | Warm tok/s | Expert uploads GiB first / warm | Peak MiB GPU 0 / 1 |
+|---|---:|---|---|---|---|
+| 2K | 99.929 | 63.560, 63.571 | 342.98, 342.92 | 283.72 / 144.69, 146.00 | 90,880 / 89,300 |
+| 8K | 100.040 | 62.100, 60.758 | 351.05, 358.80 | 283.72 / 150.33, 151.64 | 90,872 / 89,300 |
+
+Expert callbacks fell from 528 to 144. The larger scratch displaced
+cache capacity and both warm requests uploaded 5.64 GiB more. Warm
+throughput improved 3.5% against the historical control, with no
+first-request improvement. No tail latency inference from two repeats.
+Leave the 2K control intact. This experiment rules out repeated unpack
+alone as a sufficient explanation of the gap on this workload.
