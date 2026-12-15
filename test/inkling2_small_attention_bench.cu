@@ -43,6 +43,22 @@ struct ifn_fixture {
 }
 
 int main() {
+#ifdef IFN_SMALL_ATTENTION_TILE
+    // 21,800 positions end in 40 rows, requiring a 32 + 8 tail.
+    if (ifn_small_attention_chunk(40) != 32 || ifn_small_attention_chunk(8) != 8)
+        return 1;
+    for (size_t n = 1; n <= IFN_SMALL_PROMPT_ROWS; ++n) {
+        size_t remaining = n;
+        while (remaining) {
+            const size_t chunk = ifn_small_attention_chunk(remaining);
+            if (!chunk || chunk > remaining || chunk > IFN_SMALL_ATTENTION_ROWS)
+                return 1;
+            if (chunk % 32 && (chunk != remaining || chunk != n % 32))
+                return 1;
+            remaining -= chunk;
+        }
+    }
+#endif
     constexpr int rows = IFN_SMALL_ATTENTION_ROWS > 32 ? IFN_SMALL_ATTENTION_ROWS : 32;
     constexpr int capacity = 32768, rel = ifn_small_heads * ifn_small_rel;
     constexpr int width = ifn_small_q, bytes = rows * width * sizeof(float);

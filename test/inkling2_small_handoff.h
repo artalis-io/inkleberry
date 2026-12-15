@@ -44,6 +44,18 @@ enum {
     IFN_SMALL_HALF = IFN_SMALL_LAYERS / 2
 };
 
+// Full wide tiles amortize projection launches. Preserve the 32-row
+// profile's dispatch on the tail, including its sub-16 scalar fallback.
+static inline size_t ifn_small_attention_chunk(size_t remaining) {
+    if (remaining >= IFN_SMALL_ATTENTION_ROWS)
+        return IFN_SMALL_ATTENTION_ROWS;
+#ifdef IFN_SMALL_ATTENTION_TILE
+    if (remaining > 32)
+        return 32;
+#endif
+    return remaining;
+}
+
 typedef struct {
     float hidden[IFN_SMALL_WIDTH];
     // Completed depth rows are normalized once. The live hidden row stays raw.

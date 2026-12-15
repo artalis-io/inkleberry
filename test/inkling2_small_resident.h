@@ -38,10 +38,8 @@ static ifn_status ifn_small_resident_window(ifn_small_text_lane *lane, size_t in
                     return IFN_FORMAT;
         }
     }
-    for (size_t start = 0; start < count; start += IFN_SMALL_ATTENTION_ROWS) {
-        size_t rows = count - start;
-        if (rows > IFN_SMALL_ATTENTION_ROWS)
-            rows = IFN_SMALL_ATTENTION_ROWS;
+    for (size_t start = 0; start < count;) {
+        const size_t rows = ifn_small_attention_chunk(count - start);
         const float *x = base + start * width;
         const size_t step = weights[12] ? stride : 0;
         const float *inputs[3] = {x, x + step, x + 2 * step};
@@ -49,6 +47,7 @@ static ifn_status ifn_small_resident_window(ifn_small_text_lane *lane, size_t in
                                                 prepared + start * width, rows);
         if (status)
             return status;
+        start += rows;
     }
     if (ifn_check_frames) {
         for (size_t r = 0; r < count; ++r) {

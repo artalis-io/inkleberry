@@ -477,10 +477,8 @@ static ifn_status ifn_small_layer_window(ifn_small_text_lane *lane, ifn_small_st
             return IFN_FORMAT;
 #endif
         prepared = lane->attention_rows + 3 * IFN_SMALL_ATTENTION_ROWS * IFN_SMALL_WIDTH;
-        for (size_t start = 0; start < count; start += IFN_SMALL_ATTENTION_ROWS) {
-            size_t rows = count - start;
-            if (rows > IFN_SMALL_ATTENTION_ROWS)
-                rows = IFN_SMALL_ATTENTION_ROWS;
+        for (size_t start = 0; start < count;) {
+            const size_t rows = ifn_small_attention_chunk(count - start);
             const size_t stride = rows * IFN_SMALL_WIDTH;
             float *base = lane->attention_rows;
             const float *inputs[3] = {base, base, base};
@@ -506,6 +504,7 @@ static ifn_status ifn_small_layer_window(ifn_small_text_lane *lane, ifn_small_st
                                              prepared + start * IFN_SMALL_WIDTH, rows);
             if (status)
                 return status;
+            start += rows;
         }
     }
     // Save draft inputs before any row updates its hidden state.
