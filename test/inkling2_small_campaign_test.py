@@ -227,19 +227,26 @@ class Campaign(unittest.TestCase):
         scored = json.loads((self.path.parent / "reset/pipeline.json").read_text())
         save("probe/after", "pipeline.json", scored)
         scored["joint_prompt"] = True
-        for r in scored["runs"]:
+        for i, r in enumerate(scored["runs"], 1):
+            r["tiers"] = [dict(prompt_windows=i*24)]*2
             r["prefill"].update(joint_layers=48, overlap_lower_seconds=0)
         save("probe/joint", "pipeline.json", scored)
         fresh = compare_turnover(self.path.parent, self.path.parent / "probe")
         self.assertEqual(list(fresh["samples"]), ["before", "joint", "after"])
         self.assertEqual(fresh["joint_width"], 4)
         scored["joint_width"] = 2
-        for r in scored["runs"]:
+        for i, r in enumerate(scored["runs"], 1):
+            r["tiers"] = [dict(prompt_windows=i*48)]*2
             r["prefill"].update(joint_layers=96, overlap_lower_seconds=.1)
         save("probe/joint", "pipeline.json", scored)
         paired = compare_turnover(self.path.parent, self.path.parent / "probe",
                                   self.path.parent / "probe/after")
         self.assertEqual(paired["joint_width"], 2)
+        scored["runs"][-1]["tiers"][1]["prompt_windows"] -= 1
+        save("probe/joint", "pipeline.json", scored)
+        with self.assertRaisesRegex(ValueError, "windows"):
+            compare_turnover(self.path.parent, self.path.parent / "probe")
+        scored["runs"][-1]["tiers"][1]["prompt_windows"] += 1
         scored["runs"][-1]["prefill"]["overlap_lower_seconds"] = 0
         save("probe/joint", "pipeline.json", scored)
         with self.assertRaisesRegex(ValueError, "overlap"):

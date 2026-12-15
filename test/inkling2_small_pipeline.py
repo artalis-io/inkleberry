@@ -502,6 +502,12 @@ def qualify(solo, pair, *, require_warm_ram=False):
             if joint and (pair["mode"] != "overlap" or len(outputs) != 4 or width not in (2, 4)
                           or phase_result.get("joint_layers") != 48*(4//width) or not 0 <= overlap <= seconds):
                 raise ValueError("Incomplete joint prompt evidence")
+            if joint:
+                windows = [tier["prompt_windows"] for tier in run.get("tiers", [])]
+                if (pair["layer_cut"] != 24 or pair["prefill_width"] != 128
+                        or any(len(prompt) != 128 for prompt in pair["prompts"][cohort])
+                        or windows != [(i+1)*24*(4//width)]*2):
+                    raise ValueError("Missing joint prompt windows")
             if pair["mode"] != "serial" and not (single_pair or (joint and width == 4)) and not 0 < overlap <= seconds:
                 raise ValueError(f"No measured {name} overlap for pair {i + 1}")
             if name == "wall":

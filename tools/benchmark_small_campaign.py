@@ -278,6 +278,7 @@ def compare_turnover(directory, joint=None, leading=None):
         if controls != report:
             raise ValueError("Admission control configuration differs")
         rows = []
+        previous = 0
         for r in runs:
             wall = r["wall"]
             if any(not 2 <= len(seq) <= 128 for seq in r["tokens"]):
@@ -285,6 +286,13 @@ def compare_turnover(directory, joint=None, leading=None):
             gaps = sorted(t * 1000 for lane in r["intervals"] for t in lane)
             row = dict(first_ttft=min(wall["ttft"]), last_ttft=max(wall["ttft"]), wall_s=wall["seconds"],
                        itl_ms=[gaps[math.ceil(q*len(gaps))-1] for q in (.5,.95,.99,1)])
+            row["overlap_lower_s"] = r["prefill"]["overlap_lower_seconds"]
+            if all("prompt_copy_ns" in t for t in r.get("tiers", [])) and r.get("tiers"):
+                total = sum(t["prompt_copy_ns"] for t in r["tiers"])
+                if total < previous:
+                    raise ValueError("Regressing upload counter")
+                row["upload_call_s"] = (total - previous)/1e9
+                previous = total
             for phase in ("prefill", "decode", "wall"):
                 data = r[phase]
                 traffic = data["experts"]
