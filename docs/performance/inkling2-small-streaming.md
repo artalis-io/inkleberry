@@ -254,3 +254,59 @@ The measured expert-stage gain includes direct uploads from a pinned
 layer. Integration must measure bounded staging, competition with
 live cache allocations, end-to-end TTFT and the effect on subsequent
 decode. No full-model speedup has yet been measured for this placement.
+
+## The transition from striped prefill to layer-owned decode
+
+A prefill speedup can make the first decode step slower. The current
+24/24 decode path needs the selected weights on the layer owner.
+After even/odd prefill about half of the survivors may be on its peer.
+Before moving any live cache, replay this transition at `655a56b`.
+
+```bash
+python3 -B tools/replay_small_placement.py \
+    "$RAW/ep1/cap-dev/long8192/prompt-0.jsonl" \
+    "$RAW/ep1/cap-held/long8192/prompt-0.jsonl" switch --handoff
+```
+
+Raw outputs are `ep1/switch/{dev,held}-handoff.json` in the
+[controller archive](inkling2-small-results.md#reproduction).
+Reserve the first seven windows per layer for a 7,168-row cold
+prefill and replay the final 1,024 rows in token-major order.
+This uses the fixed router trace of a teacher-forced prompt.
+It estimates cache traffic, without claiming agreement between
+prefill and generated decode routes. Prefix uploads total 264.65
+GiB for C and 255.21 GiB for Hungarian in both placements.
+
+Each branch starts from a copy of the exact same prefill LRUs for
+that placement, capped at 74 and 80 GiB of expert payload. Per step
+charge the device payload on each miss. The activation transfer
+model charges one FP32 input per split layer plus one returned FP32
+vector per remote pick. Model metadata and layer handoffs are excluded.
+No cache is flushed. The alternatives after stripe prefill are
+
+- **Layer** loads from host on a local miss, ignoring peer copies.
+- **Migrate** moves a peer hit to the layer owner, then drops the source.
+- **Borrow** runs a peer hit where it resides, loading new misses on
+  the layer owner.
+- **Stripe** retains even/odd execution for misses as well as hits.
+
+| Prompt | Prefill → decode | Host GiB first step | Host GiB first 128 | Host GiB all 1,024 | Peer GiB all 1,024 |
+|---|---|---:|---:|---:|---:|
+| C | Layer → layer | 2.95 | 88.66 | 284.67 | 0 |
+| C | Stripe → layer | 5.49 | 118.14 | 316.06 | 0 |
+| C | Stripe → migrate | 3.29 | 89.66 | 286.23 | 29.82 |
+| C | Stripe → borrow | 3.29 | 93.74 | 272.33 | 1.30 |
+| C | Stripe → stripe | 3.22 | 89.89 | 254.59 | 4.17 |
+| Hungarian | Layer → layer | 2.80 | 78.62 | 192.69 | 0 |
+| Hungarian | Stripe → layer | 5.37 | 106.80 | 224.34 | 0 |
+| Hungarian | Stripe → migrate | 3.02 | 80.72 | 196.39 | 27.95 |
+| Hungarian | Stripe → borrow | 3.02 | 80.86 | 200.65 | 1.83 |
+| Hungarian | Stripe → stripe | 2.97 | 80.57 | 189.22 | 4.28 |
+
+The simple switch adds 28–30 GiB of host reads by step 128. For
+Hungarian its extra 2.56 GiB in the first step alone would occupy
+one 53.55 GiB/s link for about 48 ms. A peer migration shifts most
+of the traffic to another link. Borrowing and continuing stripes
+reduce the byte count but introduce small cross-device operations
+at many layers. Their latency needs direct measurement. Compare
+first-to-second-token delay as well as TTFT during integration.
