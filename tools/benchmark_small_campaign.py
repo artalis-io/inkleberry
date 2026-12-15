@@ -64,6 +64,8 @@ def summarize(path, *, wall_only=False):
     signatures = {}
     samples = []
     for i, r in enumerate(report["runs"]):
+        if r.get("decode_capture"):
+            raise ValueError("Expert capture timings include diagnostic I/O")
         if paired:
             prompts = lengths
             intervals, tokens = r["intervals"], r["tokens"]

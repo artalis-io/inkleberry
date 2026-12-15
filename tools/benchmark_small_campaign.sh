@@ -2,7 +2,7 @@
 # Linux operator probe. Run at the checkout root under an exclusive reservation.
 set -euo pipefail
 : "${MODEL:?}" "${VERIFIED:?}" "${HOST:?}" "${CUDA:?}" "${OUT:?}" "${GPU0:?}" "${GPU1:?}"
-case ${1:-fast} in fast|quantum|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
+case ${1:-fast} in fast|quantum|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|capture-decode|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
 [[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held ]]
 [[ $GPU0 != "$GPU1" ]]
 [[ $(ulimit -l) = unlimited || $(ulimit -l) -ge 62914560 ]]
@@ -33,6 +33,7 @@ common=(--profile cpu-avx2-fp32-v1 --layer-cut 24 --cuda-gpu 0 --second-gpu 1
 # Mixed execution does not support the scalar post callback. Match both controls.
 case ${1:-fast} in
     schedule|schedule-trace|quantum) ;;
+    capture-decode) umask 077; export INKLEBERRY_SMALL_CAPTURE_DECODE=1 ;;
     *) common+=(--decode-post) ;;
 esac
 proof=(--logit-digest)
@@ -170,7 +171,7 @@ if [[ ${1:-} = serial ]]; then
     run serial "${panel[@]}" --alternate-prompt-ids "${b[@]:0:n}" --pipeline serial --repeat 7
     exit 0
 fi
-if [[ ${1:-} = rotation ]]; then
+if [[ ${1:-} = rotation || ${1:-} = capture-decode ]]; then
     run rotation "${panel[@]}" --alternate-prompt-ids "${b[@]:0:n}" \
         --extra-prompt-ids "${c[@]:0:n}" --extra-prompt-ids "${d[@]:0:n}" --repeat 4
     exit 0

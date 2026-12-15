@@ -1560,7 +1560,11 @@ def generate(args, library, loader, profile, caches):
     capture = os.getenv("INKLEBERRY_SMALL_CAPTURE_MOE") == "1"
     if capture and not (args.prompt_post and args.logit_digest and args.generate == 1):
         raise ValueError("Expert capture requires prompt post and a single digested prediction")
-    trace_enabled = capture or os.getenv("INKLEBERRY_SMALL_TRACE_PROMPT") == "1"
+    decode_capture = os.getenv("INKLEBERRY_SMALL_CAPTURE_DECODE") == "1"
+    if decode_capture and not (args.device_route and args.logit_digest and not args.decode_post
+                               and args.generate > 1 and args.prompt_moe and args.cuda_attention):
+        raise ValueError("Decode capture requires digested device routing with a separate CUDA convolution")
+    trace_enabled = capture or decode_capture or os.getenv("INKLEBERRY_SMALL_TRACE_PROMPT") == "1"
     eos = json.loads((args.model / "config.json").read_text()).get("eos_token_id", [])
     if isinstance(eos, int):
         eos = [eos]
@@ -1587,18 +1591,22 @@ def generate(args, library, loader, profile, caches):
             if ram:
                 ready = ram.counters()
             latencies = []
-            with mark(b"ifn_decode"):
+            records = ((args.output / f"decode-{run}.bin").open("xb") if decode_capture else nullcontext())
+            with records as loader.decode_trace, mark(b"ifn_decode"):
                 for _ in range(1, args.generate):
                     if tokens[-1] in eos:
                         break
                     start = time.monotonic()
                     tokens.append(step(tokens[-1], True))
                     latencies.append(time.monotonic() - start)
+            loader.decode_trace = None
             after = [cache.report() for cache in caches]
             results.append(dict(tokens=tokens, prefill_seconds=ttft, decode_seconds=latencies,
                                 expert_tiers=expert_traffic(before, after),
                                 prefill_expert_tiers=expert_traffic(before, boundary),
                                 decode_expert_tiers=expert_traffic(boundary, after)))
+            if decode_capture:
+                results[-1]["decode_capture"] = True
             if trace_enabled:
                 results[-1]["prompt_trace"] = True
             if args.long_prefill:
@@ -1730,6 +1738,10 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
         attention[owner(layer)].attention_rows(weights, inputs, layer, position, output, count)
 
     def device_convolution(taps, source, layer, position, branch, output):
+        # The ordered sum is complete here for both grouped and scalar fallback.
+        trace = getattr(loader, "decode_trace", None)
+        if trace is not None and branch == 1:
+            trace.write(C.string_at(source, HIDDEN * 4))
         attention[owner(layer)].convolution(taps, source, layer, position, branch, output)
 
     def routed(layer, expert, source, output):
@@ -1741,6 +1753,10 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
     def device_route(layer, weights, bias, source, logits, ids, coefficients, output, grouped):
         caches[owner(layer)].select(loader, layer, weights, bias, source, logits, ids,
                                     coefficients, output, grouped)
+        trace = getattr(loader, "decode_trace", None)
+        if trace is not None:
+            trace.write(struct.pack("<I8i8f", layer, *ids[:TOP_K], *coefficients[:TOP_K]))
+            trace.write(C.string_at(source, HIDDEN * 4))
 
     def decode_post(layer, weights, bias, source, ids, coefficients, output, grouped, taps, position):
         stage = owner(layer)
