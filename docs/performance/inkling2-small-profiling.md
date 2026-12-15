@@ -1274,3 +1274,40 @@ attribution proves a specific host bottleneck. More idle time can
 also result from shorter kernels exposing an existing wait. This
 trace gives no end-to-end speedup. Use unprofiled reversals for
 that decision.
+
+### Probe direct packed products for short groups
+
+The [Small diagnostic](../../test/inkling2_small_packed.cu) tests
+whether fusing unpack with a warp-level matrix multiply avoids the
+global FP16 matrix for tiny NVFP4 groups. Each warp owns eight output
+channels. Keep a single accumulator chain across K. Compare every
+FP32 bit against vector expansion plus the fixed cuBLASLt algorithm
+67 on synthetic inputs, seed 8543, then check unused rows for writes.
+Both K dimensions passed at every height from 1 to 16, including
+Compute Sanitizer memcheck on core-1. No dispatch changes.
+
+Reproduce with the combined build's flags under the same reservation.
+Raw commands, timings and memcheck output live under `pkverify1`.
+
+```bash
+sed 's/-shared //;s/inkling2_small_cuda_projections.cu/inkling2_small_packed.cu/;s/-o nv.so/-o packed/' "$RAW/combo1/build.sh" >operator.sh
+bash operator.sh
+compute-sanitizer --tool memcheck --error-exitcode 7 ./packed verify
+./packed
+```
+
+Median CUDA event microseconds per product over 11 samples of 40
+repetitions on the same weights. Fixed arm order and hot buffers make
+these a screening measurement only.
+
+| Rows | Gate/up control | Gate/up packed | Down control | Down packed |
+|---:|---:|---:|---:|---:|
+| 1 | 55.62 | 50.25 | 30.30 | 17.50 |
+| 4 | 55.66 | 53.42 | 31.53 | 18.40 |
+| 8 | 51.80 | 55.47 | 27.54 | 19.47 |
+| 16 | 41.16 | 58.54 | 25.80 | 20.86 |
+
+Reject blanket replacement. Gate/up regresses at 8 and 16. Even
+saving 13 microseconds on every one of the 10,730 short down groups
+would recover about 0.14 cumulative GPU seconds before overlap.
+No full-prompt, tail-latency or allocation benefit established.
