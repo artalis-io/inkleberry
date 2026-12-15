@@ -98,3 +98,88 @@ working set. This comparison cannot isolate the effect of width or
 attribute a speedup to the new prefill kernels. Keep the existing
 scheduler as the control and evaluate first-gap latency alongside
 expert traffic before choosing a serving width.
+
+## Does removing the prompt barrier solve the stall?
+
+**Hypothesis.** Let each request begin decoding immediately after
+its own prefill. If the cohort barrier dominates, early lanes should
+emit their second tokens sooner. The existing `run_pair` mixed mode
+already supports this experiment. Each stage still owns its full
+128-row prompt chunk. The same two GPU locks protect the same 24/24
+partition in all three arms. Mixed mode excludes `--decode-post`,
+so all arms omit it. No other change to the preceding held-out setup.
+
+Use `9da1657` for the timed panel in `sched1`, `89147fc` for analysis
+and `cd48b1f` for the separate stage capture in `sched2`. Relative
+paths below assume each checkout under the campaign root, original
+layerhost, held prompts and GPU reservation as above. See both
+`run.sh` files for the exact commands, lock and library paths.
+
+```bash
+export CUDA=$PWD/../expertch/nv.so SUITE=held
+for n in 2 4; do
+    export LANES=$n REFERENCE=$PWD/../qual1/heldfast/reference$n/generation.json
+    # In sched1 use schedule, in sched2 use schedule-trace instead.
+    OUT=$PWD/b$n bash tools/benchmark_small_campaign.sh schedule
+    # Timed panel only, with the analysis revision.
+    python3 -B test/inkling2_small_pipeline.py --require-warm-ram \
+        "$REFERENCE" b$n/{before,mixed,after}/pipeline.json
+    python3 -B tools/benchmark_small_campaign.py compare-schedule \
+        b$n/{before,mixed,after}/pipeline.json
+done
+```
+
+All 42 timed cohorts matched every independent token and full logit
+digest. No repeat required an expert file read. Median process storage
+reads were zero, maximum 140 KiB. Median expert uploads stayed at
+161.00 GiB for B=2 and 568.70 GiB for B=4 across all arms. These
+are prompt plus decode totals. Mixed mode has no separate decode phase.
+
+| Requests | Schedule | Output tok/s | Latest TTFT s | Worst first gap s | Pooled p99 gap ms |
+|---|---|---:|---:|---:|---:|
+| 2 | Barrier before | 22.543 | 4.705 | 1.778 | 90.5 |
+| 2 | Mixed | 22.591 | 4.712 | 1.752 | 87.4 |
+| 2 | Barrier after | 22.519 | 4.711 | 1.783 | 90.8 |
+| 4 | Barrier before | 16.589 | 10.525 | 6.850 | 235.8 |
+| 4 | Mixed | 16.567 | 10.572 | 6.848 | 233.3 |
+| 4 | Barrier after | 16.571 | 10.516 | 6.859 | 236.0 |
+
+Medians over six repeats after one cold cohort. Output counts all
+256 or 512 tokens divided by dispatch-to-last-completion wall time.
+Take the maximum across lanes before the median for both delay columns.
+Paired bootstrap 95% intervals for the mixed/control throughput ratio
+(10,000 resamples of repeat indices) were [1.00013, 1.02947] and
+[1.00047, 1.00485] for B=2, [0.99471, 1.00085] and [0.99554, 1.00118]
+for B=4. The small B=2 gain leaves a multi-second scheduling issue
+at B=4. Keep the current control.
+
+### Stage ownership during the first gap
+
+`first_gap_ownership` intersects the time before acquiring each
+decode stage with other lanes' prompt ownership of that same stage.
+It reads the existing monotonic spans after the timed region. The
+first wait starts at emission of token one and the second starts
+after releasing stage zero. The two intervals are disjoint. They
+include dispatch, so these intersections measure contention and
+cannot be interpreted as GPU busy time or guaranteed time saved.
+
+All six diagnostic cohorts matched the independent outputs and
+digests. The two warm replays per width give the following first
+lane measurements from `mixed/pipeline.json`. Read the first entry
+of `intervals[0]` and the pair in `first_gap_peer_prefill_s[0]`.
+
+| Width | Gap s | Peer prefill on stage 0 s | Peer prefill on stage 1 s | Share |
+|---|---:|---:|---:|---:|
+| 2 | 1.7461 | 0 | 1.6715 | 95.72% |
+| 2 | 1.7562 | 0 | 1.6812 | 95.73% |
+| 4 | 6.8004 | 2.7828 | 3.8634 | 97.73% |
+| 4 | 6.8045 | 2.7551 | 3.8987 | 97.79% |
+
+Both timed and diagnostic panels peaked at 86,076 / 89,108 MiB
+sampled across widths. No new GPU allocations were needed. At B=4
+peer prompts occupy both stages in succession while the early lane
+tries to advance. The next scheduling experiment should measure a
+smaller prefill quantum under the existing stage locks, checking
+the cost of lost expert reuse, latest TTFT and full-cohort wall
+time alongside the first and worst gaps. Shortening the quantum
+does not by itself guarantee fair lock acquisition.
