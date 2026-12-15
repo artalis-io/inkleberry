@@ -53,12 +53,13 @@ def stats(values):
     return [median(xs), xs[0], xs[-1]]
 
 
-def summarize(path):
+def summarize(path, *, wall_only=False):
     report = json.loads(path.read_text())
     paired = "mode" in report
+    mixed = report.get("mode") == "mixed"
     lengths = list(map(len, report["prompts"]))
     if (report.get("turnover_width") or report.get("prompt_turnover") or
-            paired and report["mode"] not in ("serial", "overlap")):
+            paired and report["mode"] not in ("serial", "overlap") and not (mixed and wall_only)):
         raise ValueError("Expected fixed prompts and separate prefill/decode intervals")
     signatures = {}
     samples = []
@@ -68,7 +69,7 @@ def summarize(path):
             intervals, tokens = r["intervals"], r["tokens"]
             wall = r["wall"]
             ttft, elapsed = wall["ttft"], wall["seconds"]
-            pre, dec = r["prefill"]["seconds"], r["decode"]["seconds"]
+            pre, dec = (None, None) if mixed else (r["prefill"]["seconds"], r["decode"]["seconds"])
             totals = wall["experts"]
             misses, uploaded = totals["misses"], totals["upload_bytes"]
             hits, storage = totals["hits"], totals.get("process_storage_read_bytes")
@@ -84,14 +85,15 @@ def summarize(path):
         useful = count - len(prompts)
         if (len(prompts) != len(tokens) or len(ttft) != len(prompts) or
                 any(len(seq) != len(gaps) + 1 for seq, gaps in zip(tokens, intervals, strict=True))
-                or paired and (count != wall["tokens"] or useful != r["decode"]["tokens"]
-                               or sum(prompts) != r["prefill"]["tokens"])):
+                or paired and count != wall["tokens"]
+                or paired and not mixed and (useful != r["decode"]["tokens"]
+                                              or sum(prompts) != r["prefill"]["tokens"])):
             raise ValueError("Inconsistent lane or phase counts")
         key = 0 if paired else i % len(lengths)
         signature = (tokens, r["logits_sha256"])
         if signatures.setdefault(key, signature) != signature:
             raise ValueError("Prediction or logit drift")
-        if (pre <= 0 or elapsed <= 0 or useful < 0 or (useful and dec <= 0)
+        if (elapsed <= 0 or useful < 0 or not mixed and (pre <= 0 or (useful and dec <= 0))
                 or any(not 0 < t <= elapsed for t in ttft)
                 or any(not 0 < t <= elapsed for lane in intervals for t in lane)):
             raise ValueError("Invalid phase timing")
@@ -103,7 +105,8 @@ def summarize(path):
         if hits + misses != positions * 384 or uploaded > demand:
             raise ValueError("Expert accounting requires ordinary target forwards")
         samples.append(dict(outputs=count, useful=useful, ttft=ttft, wall=elapsed,
-                            prefill=sum(prompts) / pre, decode=useful / dec if useful else None,
+                            prefill=None if mixed else sum(prompts) / pre,
+                            decode=useful / dec if useful and not mixed else None,
                             wall_tps=count / elapsed,
                             first_gap_ms=[v[0]*1000 if v else None for v in intervals],
                             max_gap_ms=[max(v)*1000 if v else None for v in intervals],
@@ -195,6 +198,36 @@ def compare_prefill(paths):
         if identity != reference:
             raise ValueError("Configuration, repetitions or predictions differ across arms")
         arms.append([x["prefill"] for x in result["runs"]])
+    return reversal(arms)
+
+
+def compare_schedule(paths):
+    """Only wall and emission timings remain comparable across a phase barrier."""
+    arms, reference = [], None
+    for path, mode in zip(paths, ("overlap", "mixed", "overlap"), strict=True):
+        report = json.loads(path.read_text())
+        runs = report.pop("runs")
+        if (report.pop("mode") != mode or len(runs) != 7 or report.get("paired_decode")
+                or len(report["prompts"]) not in (2, 4)
+                or any(min(map(len, r["tokens"])) < 2 for r in runs)):
+            raise ValueError("Expected fixed independent scheduling panel")
+        digests = runs[0]["logits_sha256"]
+        if len(digests) != len(report["prompts"]) or any(len(bytes.fromhex(d)) != 32 for d in digests):
+            raise ValueError("Expected a complete logit digest per lane")
+        identity = report, runs[0]["tokens"], digests
+        if reference is None:
+            reference = identity
+        if reference != identity:
+            raise ValueError("Schedule configuration or output differs")
+        arms.append(summarize(path, wall_only=True)["runs"])
+    return {key: reversal([[metric(r) for r in arm] for arm in arms]) for key, metric in (
+        ("wall_tps", lambda r: r["wall_tps"]),
+        ("worst_first_gap_ms", lambda r: max(r["first_gap_ms"])),
+        ("worst_gap_ms", lambda r: max(r["max_gap_ms"])),
+        ("last_ttft", lambda r: max(r["ttft"])))}
+
+
+def reversal(arms):
     before, candidate, after = arms
     n = len(candidate) - 1
     ratios = []
@@ -225,6 +258,8 @@ if __name__ == "__main__":
     analyze.add_argument("reports", nargs="+", type=Path)
     mtp = cmd.add_parser("compare-mtp")
     mtp.add_argument("reports", nargs=2, type=Path)
+    schedule = cmd.add_parser("compare-schedule")
+    schedule.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     compare = cmd.add_parser("compare-prefill")
     compare.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     args = parser.parse_args()
@@ -232,6 +267,8 @@ if __name__ == "__main__":
         prepare(args.model, args.out, args.suite, args.length)
     elif args.action == "compare-mtp":
         print(json.dumps(compare_mtp(*args.reports)))
+    elif args.action == "compare-schedule":
+        print(json.dumps(compare_schedule(args.reports)))
     elif args.action == "compare-prefill":
         print(json.dumps(compare_prefill(args.reports)))
     else:

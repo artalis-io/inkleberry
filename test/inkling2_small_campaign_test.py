@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from benchmark_small_campaign import compare_mtp, compare_prefill, summarize
+from benchmark_small_campaign import compare_mtp, compare_prefill, compare_schedule, summarize
 from analyze_small_campaign import direction, idle_attribution, utilization
 
 
@@ -123,6 +123,27 @@ class Campaign(unittest.TestCase):
     def test_drift(self):
         with self.assertRaises(ValueError):
             self.read(runs=[self.run_data, dict(self.run_data, logits_sha256=["a", "c"])])
+
+    def test_schedule_reversal(self):
+        paths = [self.path.with_name(f"{i}.json") for i in range(3)]
+        self.run_data["logits_sha256"] = ["ab"*32, "cd"*32]
+        for path, mode in zip(paths, ("overlap", "mixed", "overlap"), strict=True):
+            row = self.run_data.copy()
+            if mode == "mixed":
+                del row["decode"], row["prefill"]
+                row["intervals"] = [[.1, 3.9], [1]]
+            path.write_text(json.dumps(dict(mode=mode, prompts=[[1, 2], [3]], runs=[row]*7)))
+        result = compare_schedule(paths)
+        self.assertEqual(result["wall_tps"]["warm"][1][0], 1)
+        self.assertEqual(result["worst_first_gap_ms"]["warm"][1][0], 1000)
+        self.assertEqual(result["worst_gap_ms"]["warm"][1][0], 3900)
+        self.assertNotIn("decode", summarize(paths[1], wall_only=True)["repeat"])
+        data = json.loads(paths[1].read_text())
+        for override in [dict(mode="overlap"), dict(runs=data["runs"][:-1]),
+                         dict(prompts=[[2, 1], [3]]), dict(paired_decode=True)]:
+            paths[1].write_text(json.dumps({**data, **override}))
+            with self.assertRaises(ValueError):
+                compare_schedule(paths)
 
     def test_mixed(self):
         with self.assertRaises(ValueError):
