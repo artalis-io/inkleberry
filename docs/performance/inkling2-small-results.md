@@ -2457,3 +2457,91 @@ important remaining comparisons are first-use storage and allocation
 cost versus warm-model fresh prompts, and overlap of expert delivery
 with useful work. Revisit the wider tile decision only with repeated
 workload transitions under controlled storage conditions.
+
+### Preparing pinned expert sources for the first prompt
+
+At `a14cefa`, the 32K Hungarian control spent 10.985 s in pinned
+allocation on its first 36.030 s prefill. Even removing that entire
+interval with no downstream cost would yield about 1,308 tok/s on
+first use. Warm throughput has a different limit.
+
+Run scripts under the raw root on core-1 with the same reservation
+and guards as above. Each directory contains its own `run.sh`.
+Use a fresh output directory and preserve relative library paths.
+
+* `pinprobe1` allocated 256 NVFP4 payloads of 17,915,904 bytes each.
+  Over five passes, reversing order on alternate passes, median
+  allocation times for groups of 1, 8, 32 and 64 were 0.878, 0.727,
+  0.880 and 0.899 s. Larger slabs have no consistent advantage.
+* Both devices reported zero for `cudaDevAttrHostRegisterReadOnlySupported`.
+  Leave the checkpoint mapped privately and avoid registering file pages.
+* `regprobe2/read.c` compared 128 payloads (2.136 GiB) from a warmed
+  file mapping. Each arm ran five times in rotating order. Median time
+  to allocate and fill portable pinned buffers was 0.591 s. Copying
+  first into anonymous buffers with `MADV_HUGEPAGE`, then registering,
+  took 0.203 s. Both sustained about 53.6 GiB/s on each card tested
+  separately. Direct pageable copies sustained about 24.5 GiB/s.
+  The probe checked the last transferred payload on each GPU.
+  These numbers exclude teardown.
+
+The actual loader needs a stable destination **before** its read workers
+submit `preadv`. Test registration before filling at the real pin budget.
+Use `np32a`'s library, `NO_PEER_ACCESS=1`, no prefix reuse, three traced
+prefills per process. Each first prompt starts with empty expert caches.
+The warm columns are two observations, insufficient for a tail estimate.
+
+| Run | Allocation strategy | First s | Owner pin s | Reader wait s | First storage GiB | Warm s | Peak MiB GPU 0 / 1 |
+|---|---|---:|---:|---:|---:|---|---|
+| np32a | CUDA control | 36.030 | 10.985 | 0.369 | 0 | 14.681 / 15.105 | 90864 / 89314 |
+| reg32a | Register, huge pages requested | 37.273 | 11.667 | 0.450 | 0.240 | 15.112 / 14.672 | 90876 / 89310 |
+| reg32b | Register, ordinary pages | 34.399 | 8.371 | 0.505 | 1.451 | 14.636 / 14.657 | 90876 / 89312 |
+| reg32c | Background CUDA allocation | 38.244 | 4.627 | 2.148 | 0 | 14.681 / 15.175 | 90864 / 89314 |
+| reg32d | CUDA control | 36.498 | 10.946 | 0.413 | 0 | 14.675 / 15.154 | 90864 / 89314 |
+| reg32e | Register after each expert read | 37.510 | 3.475 | 8.959 | 0 | 14.671 / 14.700 | 90876 / 89312 |
+
+The owner column measures synchronous time inside the allocator. Work
+moved to another thread can still delay CUDA submissions or expose
+reader waits. Never add these columns to wall time. The huge-page arm
+coincided with system memory pressure (full avg10 reached 24.90%)
+and read another 0.123 GiB from storage on repeats. Reject it. The
+ordinary-page arm improved first time by 4.5–5.8% with different
+storage traffic. In `reg32c`, one worker started 2,048 allocations
+(34.17 GiB within the pin limit) at the first expert request. The
+smaller owner wait masked a slower overall result. Reject this too.
+
+In `reg32e`, each of four readers registered its ordinary-page
+destination after filling both banks and before publishing the expert.
+Reader waits grew by 8.55 s relative to `reg32d`. Reject this change.
+Across `reg32a` through `reg32e`, maximum RSS ranged from 309.6 to
+310.7 GiB. Every run passed the before/after transport checks and all
+15 prefills matched `mx32cap0` byte for byte on the 12,582,912 expert
+selections and 200,058 final logits per prompt. No boundary swap was
+observed. These are one-output-token prefill checks. They say nothing
+about sustained decode. Leave allocation unchanged. No warm speedup
+here justifies adding another buffer owner or changing the CUDA API.
+
+#### How much of the 32K prefill traffic can eviction policy avoid?
+
+On `reg32a`, union the expert IDs across both windows **within each
+layer** in `trial/long32768/prompt-0.jsonl`. Split each set by expert
+ID parity and multiply by the packed payload size (17,915,904 bytes
+before layer 40 and 32,845,824 thereafter). Subtract each device's
+observed peak expert bytes from `device-tiers.json` for an optimistic
+warm floor at that capacity. This assumes perfect foresight, fixed
+placement, unchanged weights and no transfers between expert caches.
+Compare with `runs[].prefill_expert_tiers[].expert_upload_bytes` in
+`generation.json`.
+
+| GPU | Distinct bytes | Peak expert bytes | Warm floor | Second prefill | Third prefill |
+|---|---:|---:|---:|---:|---:|
+| 0 | 149,376,835,584 | 69,203,165,184 | 80,173,670,400 | 82,344,480,768 | 84,849,721,344 |
+| 1 | 149,896,396,800 | 70,499,082,240 | 79,397,314,560 | 84,778,057,728 | 84,733,267,968 |
+
+Each first-use transfer total matched its distinct bytes exactly.
+Even an oracle could eliminate at most 4.5% and 5.9% of the respective
+warm uploads at these observed peaks. The configured 74/80 GiB limits
+are ceilings. Scratch, weights, sequence state and free-space reserves
+also compete for GPU memory. On this prompt, improving overlap or
+reducing live scratch has more room than changing eviction order.
+This bound applies to prompt scans only. Decode has a different reuse
+distance and expert distribution.
