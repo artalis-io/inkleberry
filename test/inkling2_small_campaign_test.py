@@ -135,6 +135,18 @@ class Campaign(unittest.TestCase):
         result = compare_prefill(paths)
         self.assertEqual(result["comparisons"][0]["paired_bootstrap_95"], [2, 2])
         self.assertEqual(result["comparisons"][1]["ratio"], 3)
+        with self.assertRaisesRegex(ValueError, "placement"):
+            compare_prefill(paths, prompt_ep="parallel")
+        original = paths[1].read_text()
+        trial = dict(json.loads(original), expert_placement="prompt-even-odd-parallel")
+        paths[1].write_text(json.dumps(trial))
+        with self.assertRaises(ValueError):
+            compare_prefill(paths)
+        self.assertEqual(compare_prefill(paths, prompt_ep="parallel"), result)
+        paths[1].write_text(json.dumps(dict(trial, prefill_profile="other")))
+        with self.assertRaises(ValueError):
+            compare_prefill(paths, prompt_ep="parallel")
+        paths[1].write_text(original)
         for override in [dict(prompts=[[2]]), dict(runs=data["runs"][:-1]),
                          dict(runs=[dict(run, prompt_trace=True)]*7),
                          dict(runs=[dict(run, logits_sha256="cd"*32)]*7)]:

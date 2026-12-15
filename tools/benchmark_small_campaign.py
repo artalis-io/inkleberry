@@ -236,13 +236,17 @@ def compare_mtp(control, candidate):
                                      for k in samples[0]} for i in range(2)])
 
 
-def compare_prefill(paths):
+def compare_prefill(paths, *, prompt_ep=None):
     """Fixed prompt A/B/A. Compare repeat positions, excluding each process start."""
     arms = []
     reference = None
-    for path in paths:
+    for index, path in enumerate(paths):
         result = summarize(path)
         config = json.loads(path.read_text())
+        if prompt_ep:
+            expected = "prompt-even-odd-" + prompt_ep if index == 1 else None
+            if config.pop("expert_placement", None) != expected:
+                raise ValueError("Expected layer / striped / layer expert placement")
         runs = config.pop("runs")
         if any(run.get("prompt_trace") for run in runs):
             raise ValueError("Route captures include diagnostic I/O")
@@ -432,6 +436,7 @@ if __name__ == "__main__":
     schedule.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     compare = cmd.add_parser("compare-prefill")
     compare.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
+    compare.add_argument("--prompt-ep", choices=("parallel", "serial"))
     args = parser.parse_args()
     if args.action == "prepare":
         prepare(args.model, args.out, args.suite, args.length)
@@ -442,7 +447,7 @@ if __name__ == "__main__":
     elif args.action == "compare-schedule":
         print(json.dumps(compare_schedule(args.reports, quantum=args.quantum, admission=args.admission)))
     elif args.action == "compare-prefill":
-        print(json.dumps(compare_prefill(args.reports)))
+        print(json.dumps(compare_prefill(args.reports, prompt_ep=args.prompt_ep)))
     else:
         for report in args.reports:
             print(json.dumps(summarize(report)))
