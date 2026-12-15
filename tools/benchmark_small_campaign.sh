@@ -80,6 +80,11 @@ if [[ ${1:-} = mtp ]]; then
     run mtp "${panel[@]}"
     python3 -B tools/benchmark_small_campaign.py compare-mtp \
         "$OUT/greedy/generation.json" "$OUT/mtp/verification.json" >"$OUT/mtp.json"
+    # Repeat greedy with the exact target library used for verification.
+    proof=(--logit-digest)
+    run greedy_after "${panel[@]}"
+    python3 -B tools/benchmark_small_campaign.py compare-mtp \
+        "$OUT/greedy_after/generation.json" "$OUT/mtp/verification.json" >"$OUT/mtp_after.json"
     exit 0
 fi
 if [[ ${1:-} = profile-long ]]; then
