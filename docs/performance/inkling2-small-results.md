@@ -2545,3 +2545,65 @@ also compete for GPU memory. On this prompt, improving overlap or
 reducing live scratch has more room than changing eviction order.
 This bound applies to prompt scans only. Decode has a different reuse
 distance and expert distribution.
+
+### Sending expert inputs while routing on core-1
+
+[Project Maya](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu)
+sends half inputs to its expert peer. The experimental single-component
+profile already rounds each activation with `__float22half2_rn` in
+`ifn_tc_gather`. Test moving that rounding across the link. Restrict
+the experiment to single-component TC for **both** expert formats,
+with routing still on the original FP32 inputs. Residual limbs would
+need the low component too.
+
+Two isolated builds from `a210eca` on core-1. The raw `run.sh` scripts
+contain the temporary source changes, compilation and comparison.
+Use the same guarded `np32a` configuration and library flags. Both
+use `NO_PEER_ACCESS=1`. No new mapping or larger device workspace.
+
+1. `routeep1` submitted the FP32 expert input copy on the peer stream
+   after the owner recorded an input-ready event. The router and its
+   host validation can execute during that transfer. Route descriptors
+   still wait for validated picks.
+2. `routeep2` first packed the rows into idle TC scratch. The peer
+   received 16-bit values into its own scratch and expanded them to
+   FP32 for the same gather. An event after the copy ordered the
+   owner's subsequent scratch reuse. The input payload fell from 27
+   to 13.5 GiB across 48 layers at 32,768 positions. At the measured
+   40.9 GiB/s link rate, this saves about 330 ms of copy time before
+   conversion overhead or overlap. Peer partial sums remain FP32.
+
+| Traced 32K Hungarian | First s | Warm 1 s | Warm 2 s | Warm route s | Warm stage s |
+|---|---:|---:|---:|---:|---:|
+| np32a control | 36.030 | 14.681 | 15.105 | 0.292 | 6.083 |
+| reg32d control | 36.498 | 14.675 | 15.154 | 0.294 | 6.104 |
+| routeep1 early FP32 | 36.388 | 14.473 | 14.942 | 0.369 | 5.839 |
+| routeep2 early FP16 | 36.290 | 14.317 | 14.780 | 0.327 | 5.705 |
+
+The last two columns average host intervals over the two replays,
+summing disjoint layer owners. Initiating the copy is charged to
+routing in both trials. The stage includes waiting for the peer.
+All processes reported zero storage reads for prefill and exactly
+278.720 / 155.692 / 157.934 GiB of expert uploads. Both trials matched
+the saved routes and full logits on all three prefills. A 2.4% warm
+gain on one traced prompt warrants a separate untraced check.
+
+At 21,800 positions use the development C prompt with tracing off,
+`LENGTH=21800 REPEAT=7 NO_PEER_ACCESS=1 WIDE_LT=0`. Run the original
+`np32a` library in `route21a`, then use the isolated `routeep2` library
+and matching driver in `route21b`. Both matched all seven predictions,
+logit digests and TC pick counts from `lta1`. No sampled boundary swap.
+Identical expert upload bytes for corresponding passes. Both reached
+90,868 / 89,312 MiB on the GPUs.
+
+| Trial | First s | First storage GiB | Warm median ± MAD tok/s | Worst warm s |
+|---|---:|---:|---:|---:|
+| Original | 33.265 | 0.604 | 1,939 ± 82 | 12.219 |
+| Early packed | 32.632 | 0 | 1,967 ± 56 | 11.639 |
+
+All six warm passes had zero process storage reads in both arms.
+The 1.5% difference is smaller than either MAD. First-use storage
+differs. Keep the existing implementation. These isolated prototypes
+borrow scratch and events under exclusive ownership and do not test
+cancellation. No evidence for changing the arithmetic of another
+profile or for a production speed claim.
