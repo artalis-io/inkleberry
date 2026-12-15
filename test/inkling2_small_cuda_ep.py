@@ -3,6 +3,8 @@
 
 import argparse
 from array import array
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import ctypes as C
 import math
@@ -106,6 +108,38 @@ def exercise(library, layer):
             for cache in caches:
                 if project(cache, selected) != expected:
                     raise AssertionError((layer, cache.projections.gpu, selected))
+
+        if hasattr(control.projections.lib, "ifn_small_cuda_scan_overwrite"):
+            # Recycle four slots per stripe, with immutable pinned source
+            # views kept alive until both uploaders drain after each pass.
+            selected = range(TOP_K)
+            expected = project(caches[0], selected)
+            sources = []
+            for slot in selected:
+                address = control.projections.allocate_source(size)
+                cleanup.callback(control.projections.free_source, address)
+                C.memset(address, 0x11 * (1 + slot % 5) if nvfp4 else 0x38 + slot % 7, size)
+                sources.append(address)
+
+            def stable(index, slot, views):
+                expert(index, slot, views)
+                for view in views:
+                    view.weights = sources[slot]
+
+            pool = cleanup.enter_context(ThreadPoolExecutor(max_workers=1))
+            previous = SimpleNamespace(expert_ram=None, expert=lambda _, slot, out: expert(layer, slot + 16, out))
+            for cache, peer in zip(caches, reversed(caches)):
+                cache.close()
+                cache.prompt_scan = cache.reuse_slots = True
+                cache.bind_stripe(peer, pool)
+                for slot in range(cache.projections.gpu, TOP_K, 2):
+                    cache.access(previous, layer + 1, slot)
+                cache.budget = cache.resident
+            loader.expert = stable
+            loader.expert_ram = SimpleNamespace(
+                entries=OrderedDict.fromkeys((layer, e) for e in selected), pinned=set())
+            if project(caches[0], selected) != expected or any(c.reused != 4 for c in caches):
+                raise AssertionError("Recycled scan slots differ from synchronous projections")
     print("Striped layer", layer, "matched all local, remote and mixed projections after abort")
 
 

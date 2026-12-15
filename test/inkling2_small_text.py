@@ -378,6 +378,7 @@ class DeviceExperts:
             raise ValueError("Decode overlap requires prompt overlap without rerouting")
         self.ep_peer = self.ep_pool = self.ep_picks = None
         self.prompt_scan = False
+        self.scan_dma = False
         self.scan_pair = ()
         self.prompt_overlap = prompt_overlap
         self.split_windows = self.early_picks = 0
@@ -533,8 +534,12 @@ class DeviceExperts:
                 self.lookahead_bytes += size
             elif recycled is not None:
                 try:
-                    gpu.check(gpu.lib.ifn_small_cuda_cache_overwrite(
-                        gpu.gpu, recycled, size, chunks, lengths, 4))
+                    if self.scan_dma and getattr(loader, "scan", False):
+                        gpu.check(gpu.lib.ifn_small_cuda_scan_overwrite(
+                            gpu.work, recycled, size, chunks, lengths, 4))
+                    else:
+                        gpu.check(gpu.lib.ifn_small_cuda_cache_overwrite(
+                            gpu.gpu, recycled, size, chunks, lengths, 4))
                 except BaseException:
                     gpu.check(gpu.lib.ifn_small_cuda_cache_free(gpu.gpu, recycled))
                     raise
@@ -666,6 +671,11 @@ class DeviceExperts:
         if self.ep_picks is not None:
             self.ep_picks.argtypes = [C.c_void_p, C.c_int, C.c_int]
             self.ep_picks.restype = C.POINTER(C.c_int)
+        if pool and self.prompt_scan and getattr(lib, "ifn_small_cuda_scan_overwrite", None):
+            lib.ifn_small_cuda_scan_overwrite.argtypes = [
+                C.c_void_p, C.c_void_p, C.c_size_t, C.POINTER(C.c_void_p), C.POINTER(C.c_size_t), C.c_size_t]
+            lib.ifn_small_cuda_scan_drain.argtypes = [C.c_void_p]
+            self.scan_dma = peer.scan_dma = True
         self.ep_pool = pool
         self.ep_peer = peer
 
@@ -684,13 +694,21 @@ class DeviceExperts:
                 else:
                     loader.expert(index, expert, views)
 
-        snapshot = SimpleNamespace(expert=resolve, expert_ram=SimpleNamespace(entries={}, pinned=ram.pinned))
+        snapshot = SimpleNamespace(expert=resolve, scan=True, expert_ram=SimpleNamespace(entries={}, pinned=ram.pinned))
 
         def stage(device):
+            cache = stripe[device]
+            try:
+                upload(device)
+            finally:
+                if cache.scan_dma is True:
+                    gpu = cache.projections
+                    gpu.check(gpu.lib.ifn_small_cuda_scan_drain(gpu.work))
+
+        def upload(device):
             for expert in picks:
                 if (expert & 1) == device:
-                    # Stop only between complete uploads. A descriptor must
-                    # be visible before the router can treat its slot as hot.
+                    # Return only after draining all previously submitted copies.
                     if stop is not None and stop.is_set():
                         break
                     if stripe[device].access(snapshot, layer, expert, prompt=True) is not None:
@@ -2131,8 +2149,8 @@ def run(args):
             from concurrent.futures import ThreadPoolExecutor
             pool = cleanup.enter_context(ThreadPoolExecutor(max_workers=1)) if args.prompt_ep == "parallel" else None
             for cache, peer in zip(caches, reversed(caches)):
-                cache.bind_stripe(peer, pool)
                 cache.prompt_scan = args.prompt_scan
+                cache.bind_stripe(peer, pool)
                 cleanup.callback(setattr, cache, "ep_peer", None)
         if args.pipeline:
             from inkling2_small_pipeline import benchmark

@@ -147,6 +147,11 @@ struct ifn_small_cuda_work {
 #ifdef IFN_SMALL_EP_SUM
     bool peer_sum = false;
 #endif
+#ifdef IFN_SMALL_SCAN_DMA
+    cudaStream_t uploads = nullptr;
+    cudaEvent_t published = nullptr;
+    int queued = 0;
+#endif
     bool waves = false;
     int wave_ready = 0, wave_done = 0;
 #endif
@@ -347,6 +352,21 @@ ifn_small_cuda_expert_destroy(ifn_small_cuda_work *work) {
     cudaError_t result = cudaSetDevice(work->gpu);
     if (result == cudaSuccess && work->stream)
         result = cudaStreamSynchronize(work->stream);
+#ifdef IFN_SMALL_SCAN_DMA
+    if (work->uploads) {
+        const auto drain = cudaStreamSynchronize(work->uploads);
+        if (result == cudaSuccess)
+            result = drain;
+        const auto destroy = cudaStreamDestroy(work->uploads);
+        if (result == cudaSuccess)
+            result = destroy;
+    }
+    if (work->published) {
+        const auto destroy = cudaEventDestroy(work->published);
+        if (result == cudaSuccess)
+            result = destroy;
+    }
+#endif
 #ifdef IFN_SMALL_FIXED_GEMM
     if (work->lt && cublasLtDestroy(work->lt) != CUBLAS_STATUS_SUCCESS && result == cudaSuccess)
         result = cudaErrorUnknown;
@@ -386,6 +406,10 @@ ifn_small_cuda_expert_create(int gpu, ifn_small_cuda_work **out) {
     work->gpu = gpu;
     cudaError_t status = [&] {
         IFN_SMALL_CUDA_TRY(cudaStreamCreateWithFlags(&work->stream, cudaStreamNonBlocking));
+#ifdef IFN_SMALL_SCAN_DMA
+        IFN_SMALL_CUDA_TRY(cudaStreamCreateWithFlags(&work->uploads, cudaStreamNonBlocking));
+        IFN_SMALL_CUDA_TRY(cudaEventCreateWithFlags(&work->published, cudaEventDisableTiming));
+#endif
 #ifdef IFN_SMALL_FIXED_GEMM
         if (cublasLtCreate(&work->lt) ||
             !work->fixed[0].prepare(work->lt, ifn_small_width, ifn_small_width) ||
@@ -1099,6 +1123,14 @@ static cudaError_t ifn_small_flush_wave(ifn_small_cuda_work *work) {
         return cudaSuccess;
     if (size > picks - first)
         return cudaErrorInvalidValue;
+#ifdef IFN_SMALL_SCAN_DMA
+    // A descriptor may already be visible. Only this stream consumes it
+    // during the protected scan, after the corresponding weights arrive.
+    if (work->queued) {
+        IFN_SMALL_CUDA_TRY(cudaEventRecord(work->published, work->uploads));
+        IFN_SMALL_CUDA_TRY(cudaStreamWaitEvent(work->stream, work->published, 0));
+    }
+#endif
     auto *order = work->order + first;
     for (int i = 0; i < picks; ++i) {
         const int id = work->ids[i];
@@ -1554,11 +1586,8 @@ static cudaError_t ifn_small_copy_chunks(uint8_t *memory, const void *const *chu
     return cudaSuccess;
 }
 
-// Only the stage owner can overwrite a retired, unlinked allocation.
-// On any failure the owner frees it without publishing a new descriptor.
-extern "C" __attribute__((visibility("default"))) int
-ifn_small_cuda_cache_overwrite(int gpu, void *memory, size_t bytes, const void *const *chunks,
-                               const size_t *sizes, size_t count) {
+static cudaError_t ifn_small_validate_slot(void *memory, size_t bytes, const void *const *chunks,
+                                            const size_t *sizes, size_t count) {
     if (!memory || !chunks || !sizes || count != 4)
         return cudaErrorInvalidValue;
     for (size_t i = 0; i < count; ++i) {
@@ -1568,6 +1597,53 @@ ifn_small_cuda_cache_overwrite(int gpu, void *memory, size_t bytes, const void *
     }
     if (bytes)
         return cudaErrorInvalidValue;
+    return cudaSuccess;
+}
+
+#ifdef IFN_SMALL_SCAN_DMA
+// One uploader owns the stripe. RAM views and retired destinations are
+// held through drain even when the speculative producer yields early.
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_scan_drain(ifn_small_cuda_work *work) {
+    if (!work)
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(cudaSetDevice(work->gpu));
+    if (work->queued) {
+        IFN_SMALL_CUDA_TRY(cudaStreamSynchronize(work->uploads));
+        work->queued = 0;
+    }
+    return cudaSuccess;
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_scan_overwrite(ifn_small_cuda_work *work, void *memory, size_t bytes,
+                              const void *const *chunks, const size_t *sizes, size_t count) {
+    if (!work)
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(ifn_small_validate_slot(memory, bytes, chunks, sizes, count));
+    IFN_SMALL_CUDA_TRY(cudaSetDevice(work->gpu));
+    if (work->queued == IFN_SMALL_PROMPT_WAVES)
+        IFN_SMALL_CUDA_TRY(ifn_small_cuda_scan_drain(work));
+    ++work->queued;
+    auto *dst = static_cast<uint8_t *>(memory);
+    for (size_t i = 0; i < count; ++i) {
+        const auto status = cudaMemcpyAsync(dst, chunks[i], sizes[i], cudaMemcpyHostToDevice, work->uploads);
+        if (status != cudaSuccess) {
+            IFN_SMALL_CUDA_TRY(ifn_small_cuda_scan_drain(work));
+            return status;
+        }
+        dst += sizes[i];
+    }
+    return cudaSuccess;
+}
+#endif
+
+// Only the stage owner can overwrite a retired, unlinked allocation.
+// On any failure the owner frees it without publishing a new descriptor.
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_cache_overwrite(int gpu, void *memory, size_t bytes, const void *const *chunks,
+                               const size_t *sizes, size_t count) {
+    IFN_SMALL_CUDA_TRY(ifn_small_validate_slot(memory, bytes, chunks, sizes, count));
     IFN_SMALL_CUDA_TRY(cudaSetDevice(gpu));
     return ifn_small_copy_chunks(static_cast<uint8_t *>(memory), chunks, sizes, count);
 }

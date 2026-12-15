@@ -179,6 +179,32 @@ class RefillTest(unittest.TestCase):
                     self.assertEqual((cache.misses, cache.evictions), (6, 1))
                     self.assertEqual(cache.hits, repeat * len(picks) // 2 - 4)
 
+    def test_striped_scan_drains_both_devices_on_copy_failure(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        lib = self.gpu.lib
+        lib.ifn_small_cuda_ep_picks.return_value = list(range(8)) * 2
+        self.loader.expert_ram = SimpleNamespace(
+            entries=OrderedDict.fromkeys((0, i) for i in range(8)), pinned={})
+        self.cache.prompt_overlap = True
+        with ExitStack() as stack:
+            peer = DeviceExperts(Mock(lib=lib, gpu=1), 16, 0, stack, device_route=True)
+            peer.projections.factors.return_value = (0, 0)
+            pool = stack.enter_context(ThreadPoolExecutor(max_workers=1))
+            for device, cache in enumerate((self.cache, peer)):
+                cache.budget = 16
+                cache.prompt_scan = cache.reuse_slots = True
+                cache.access(self.loader, 1, 10 + device, prompt=True)
+            self.cache.bind_stripe(peer, pool)
+            lib.ifn_small_cuda_scan_overwrite.side_effect = RuntimeError("DMA failed")
+            with self.assertRaisesRegex(RuntimeError, "DMA failed"):
+                self.cache.prompt(self.loader, 0, None, None, None, 2)
+            self.assertEqual(lib.ifn_small_cuda_scan_overwrite.call_count, 2)
+            self.assertCountEqual([c.args[0] for c in lib.ifn_small_cuda_scan_drain.call_args_list],
+                                  [self.gpu.work, peer.projections.work])
+            lib.ifn_small_cuda_ep_join.assert_not_called()
+            self.assertEqual(lib.ifn_small_cuda_prompt_abort.call_count, 2)
+
     def test_legacy_stripe_order_checked_before_issue(self):
         lib = self.gpu.lib
         self.cache.prompt_overlap = True
