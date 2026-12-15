@@ -186,11 +186,10 @@ class Profiles(unittest.TestCase):
             with self.assertRaises(ValueError):
                 tc.compare(*self.paths)
 
-    def test_mx_isolated_profile(self):
+    def _mx_pair(self, **settings):
         for i, directory in enumerate(self.paths):
             path = directory / "generation.json"
-            data = dict(json.loads(path.read_text()), prefill_profile="maya-nvfp4-residual-f32-v1",
-                        expert_window_rows=2048, dense_profile="bf16x3-k32-f32-v1")
+            data = dict(json.loads(path.read_text()), prefill_profile="maya-nvfp4-residual-f32-v1", **settings)
             if i:
                 data["mx_profile"] = "mxfp8-shift12-residual-f32-v1"
             for run in data["runs"]:
@@ -203,10 +202,27 @@ class Profiles(unittest.TestCase):
             rows[3][1], rows[41][1] = rows[41][1], rows[3][1]
             trace.write_text("".join(json.dumps(row) + "\n" for row in rows))
         self.assertEqual(tc.compare(*self.paths)["first_changed_route"]["layer"], 41)
+        return path, data
+
+    def test_mx_isolated_profile(self):
+        path, data = self._mx_pair(expert_window_rows=2048, dense_profile="bf16x3-k32-f32-v1")
         data["runs"][1]["tc_picks"][1] -= 1
         path.write_text(json.dumps(data))
         with self.assertRaisesRegex(ValueError, "dispatch"):
             tc.compare(*self.paths)
+
+    def test_mx_with_fixed_expert_and_dense_profiles(self):
+        path, data = self._mx_pair(
+            attention_profile="maya-flash-f16-f32kv-v1", attention_tile=128,
+            expert_gemm=dict(profile="lt-128col-nosplit-v1", algorithms=[[67, 67]] * 2),
+            expert_window_rows=8192, expert_placement="prompt-even-odd-parallel",
+            dense_profile="bf16x3-k8-f32-v1")
+        self.assertEqual(tc.compare(*self.paths)["mx_profile"], data["mx_profile"])
+        for change in (dict(expert_gemm=None), dict(attention_profile=None), dict(expert_window_rows=2048),
+                       dict(mx_profile="other"), dict(expert_placement=None), dict(dense_profile="bf16x3-k32-f32-v1")):
+            path.write_text(json.dumps({**data, **change}))
+            with self.assertRaises(ValueError):
+                tc.compare(*self.paths)
 
     def test_equal_winner_different_routes(self):
         result = tc.compare(*self.paths)

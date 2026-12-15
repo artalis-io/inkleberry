@@ -2313,10 +2313,12 @@ if __name__ == "__main__":
         parser.error("--prompt-ep requires long 24/24 overlapped CUDA prefill on GPUs 0/1 with four-row reuse")
     if args.dense_parts == 8 and not (args.fixed_gemm and args.flash):
         parser.error("--dense-parts 8 requires fixed GEMM and fused attention")
-    if args.fixed_gemm and (not args.dense_tc or args.mx_tc or not args.prompt_ep or args.generate != 1):
-        parser.error("--fixed-gemm requires striped dense TC prefill, no MX TC and one prediction")
-    if args.flash and (not args.dense_tc or args.mx_tc or not args.prompt_ep or args.generate != 1):
-        parser.error("--flash requires striped dense TC prefill, no MX TC and one prediction")
+    if args.mx_tc and args.fixed_gemm != args.flash:
+        parser.error("Combined MXFP8 experiments require both fixed GEMM and fused attention")
+    if args.fixed_gemm and (not args.dense_tc or not args.prompt_ep or args.generate != 1):
+        parser.error("--fixed-gemm requires striped dense TC prefill and one prediction")
+    if args.flash and (not args.dense_tc or not args.prompt_ep or args.generate != 1):
+        parser.error("--flash requires striped dense TC prefill and one prediction")
     if args.mx_tc and (args.maya_tc != "maya-nvfp4-residual-f32-v1" or not args.prompt_ep
                        or args.generate != 1):
         parser.error("--mx-tc requires striped residual prefill with a single prediction")
