@@ -247,3 +247,15 @@ ended with zero Compute Sanitizer memcheck errors on the 128-row
 split/refill suite. The 1,023-row test ran without the sanitizer.
 The local Small Python discovery suite passed all 82 tests.
 The alternate BLAS reduction requires a separate numerical decision.
+
+## Live expert parallelism on core-1
+
+For the experimental residual profile, the 8K C prompt reached
+228.23 warm tok/s with [concurrent striped uploads](inkling2-small-prefill.md#placement-reversal)
+and 263.59 with [layer-protected eviction](inkling2-small-streaming.md#protecting-a-layer-during-striped-prompt-scans).
+The neighboring layer controls measured 192.86 and 193.27.
+The scan trial's cold request achieved 127.90 tok/s. All figures
+measure input tokens through first prediction for one request.
+No decode, multi-user or matched Maya speed claim follows from them.
+Both switches remain off by default. Raw directories are
+`stripe1` through `stripe5` under the campaign root.

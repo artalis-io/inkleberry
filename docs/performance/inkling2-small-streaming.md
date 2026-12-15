@@ -675,3 +675,81 @@ python3 -B tools/bound_small_pinning.py "$RAW/turncap1/result/reference" \
 taskset -c 16,18 env OMP_PROC_BIND=TRUE ./upload <masks.txt >timings.csv
 python3 -B tools/summarize_small_upload.py .
 ```
+
+## Protecting a layer during striped prompt scans
+
+On the [live striped prefill fixture](inkling2-small-prefill.md#striped-expert-prefill-across-both-rtx-gpus),
+the 8K C prompt transferred 266.976 GiB on every pass with LRU.
+The cycle exceeds the device budget. By the time the same layer
+returns, the previous pass has lost all useful residency.
+
+The opt-in test in `5076eac` evicts the most recently touched slot
+outside the active layer. All chunks of that layer remain protected.
+This uses the fixed sweep order, without knowing any future route.
+It fails if the active layer cannot fit. On first fill this can keep
+early layers resident indefinitely. It should not be used as a general
+decode or multi-request policy. LRU remains the default.
+
+### Replay and live results on core-1
+
+Offline, `$RAW/stripe4/{replay,scan}.py` combine consecutive pairs of
+1,024-row windows from `ep1/cap-{dev,held}/long8192/prompt-0.jsonl`.
+These are earlier FP32 captures. Assign even and odd expert IDs to
+different devices and apply 75,776 / 81,920 MiB payload budgets.
+The modeled scan transfers 266.62 GiB on the first C prompt, 112.64
+on its repeat and 138.81 on switching to Hungarian. LRU needs 266.62,
+266.62 and 257.94 respectively. These estimates exclude allocator
+pressure and are not Hungarian throughput measurements.
+
+The live residual profile used the same placement and binary hashes
+across all arms. One first request and six repeats per process, fresh
+KV and no prefix reuse. The first LRU control is the placement trial
+in `stripe4`. The placement experiment's final layer control and
+a synthetic memcheck intervened before `stripe5`. The second LRU
+control immediately followed scan. The table reports throughput through
+first prediction and samples VRAM every 500 ms.
+
+| Eviction | Cold tok/s | Warm tok/s [min, max] | Warm median TTFT | Warm expert GiB | GPU0 / GPU1 MiB |
+|---|---:|---:|---:|---:|---:|
+| LRU | 121.65 | 228.23 [226.61, 228.83] | 35.893 s | 266.976 | 89116 / 89296 |
+| Layer-protected scan | 127.90 | 263.59 [260.34, 266.74] | 31.079 s | 117.302 | 89396 / 89298 |
+| LRU | 123.41 | 227.63 [227.55, 228.75] | 35.988 s | 266.976 | 89116 / 89294 |
+
+Matched warm speed ratios 1.1549 and 1.1580, paired bootstrap 95%
+intervals [1.1446, 1.1624] and [1.1459, 1.1657]. Uploads fell 56.1%.
+All cold uploads remained 266.976 GiB. First-request process storage
+reads varied from 94.8 to 122.4 GB, so the cold speeds cannot isolate
+eviction cost. All six warm scan passes recorded zero process storage
+reads. No warm scan payload came from pinned memory, versus 59.984 GiB
+for each LRU repeat. Check placement of the same bounded pin budget
+against actual misses before increasing it.
+
+To reproduce, use the same build and environment as the placement
+test. Run in a new directory with the prepared prompt files.
+
+```bash
+export PROMPT_EP=parallel
+for arm in before trial after; do
+    unset PROMPT_SCAN
+    if [[ $arm = trial ]]; then export PROMPT_SCAN=1; fi
+    LENGTH=8192 REPEAT=7 OUT="$PWD/$arm" bash tools/benchmark_small_campaign.sh extended
+done
+python3 -B tools/benchmark_small_campaign.py compare-prefill --prompt-scan \
+    {before,trial,after}/long8192/generation.json
+```
+
+`59c6169` checks the single policy difference. All five distinct timing
+arms across both experiments used the same host and CUDA library
+digests. Each of 35 predictions and complete logit hashes matched the
+residual reference. Raw comparisons are `stripe5/{placement,scan}.json`.
+The external queue script erroneously repeated a loop after the last
+control. Exclusive output directory creation rejected the duplicate
+and its error replaced the outer trial console log. Each original
+`.time` records exit 0. The per-arm command files, telemetry, hashes
+and generation reports remained intact and were independently rechecked.
+
+**Decision for review.** Retain both options in qualification only.
+Warm performance improved on this single repeated input. Fresh
+workload transitions, long continuations, decode handoff and concurrent
+request latency need independent qualification. Even the faster repeat
+takes 31.08 s against the initial 16.38 s objective.
