@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from benchmark_small_campaign import summarize
+from benchmark_small_campaign import compare_prefill, summarize
 from analyze_small_campaign import direction, utilization
 
 
@@ -37,6 +37,24 @@ class Campaign(unittest.TestCase):
         data = dict(mode="overlap", prompts=[[1, 2], [3]], runs=[self.run_data, self.run_data])
         self.path.write_text(json.dumps({**data, **extra}))
         return summarize(self.path)
+
+    def test_prefill_reversal(self):
+        ram = dict(process_storage_read_bytes=0)
+        run = dict(tokens=[7], logits_sha256="ab"*32, decode_seconds=[], prefill_seconds=5,
+                   expert_tiers=[dict(hits=384, misses=0, expert_upload_bytes=0)],
+                   prefill_ram=ram, decode_ram=ram)
+        paths = [self.path.with_name(f"{i}.json") for i in range(3)]
+        for path, seconds in zip(paths, [4, 2, 6], strict=True):
+            data = dict(prompts=[[1]], generate=1, runs=[run]+[dict(run, prefill_seconds=seconds)]*6)
+            path.write_text(json.dumps(data))
+        result = compare_prefill(paths)
+        self.assertEqual(result["comparisons"][0]["paired_bootstrap_95"], [2, 2])
+        self.assertEqual(result["comparisons"][1]["ratio"], 3)
+        for override in [dict(prompts=[[2]]), dict(runs=data["runs"][:-1]),
+                         dict(runs=[dict(run, logits_sha256="cd"*32)]*7)]:
+            paths[-1].write_text(json.dumps({**data, **override}))
+            with self.assertRaises(ValueError):
+                compare_prefill(paths)
 
     def test_denominators(self):
         result = self.read()

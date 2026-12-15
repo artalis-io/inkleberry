@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import math
+import random
 from pathlib import Path
 from statistics import median
 
@@ -120,6 +121,44 @@ def summarize(path):
                 repeat_itl_ms=[itl[math.ceil(q*len(itl))-1] for q in (.5,.95,.99)] if itl else [])
 
 
+def compare_prefill(paths):
+    """Fixed prompt A/B/A. Compare repeat positions, excluding each process start."""
+    arms = []
+    reference = None
+    for path in paths:
+        result = summarize(path)
+        config = json.loads(path.read_text())
+        runs = config.pop("runs")
+        if config.get("generate") != 1 or len(config["prompts"]) != 1:
+            raise ValueError("Expected one fixed prompt and one prediction")
+        first = runs[0]
+        digest = first["logits_sha256"]
+        if not isinstance(digest, str) or len(bytes.fromhex(digest)) != 32:
+            raise ValueError("Expected full logit digest")
+        identity = config, len(runs), first["tokens"], digest
+        if reference is None:
+            reference = identity
+        if identity != reference:
+            raise ValueError("Configuration, repetitions or predictions differ across arms")
+        arms.append([x["prefill"] for x in result["runs"]])
+    before, candidate, after = arms
+    n = len(candidate) - 1
+    ratios = []
+    rng = random.Random(127)
+    for control in (before, after):
+        item = dict(ratio=median(candidate[1:]) / median(control[1:]))
+        if n >= 6:
+            samples = []
+            for _ in range(10000):
+                indices = rng.choices(range(1, n + 1), k=n)
+                samples.append(median(candidate[i] for i in indices) / median(control[i] for i in indices))
+            samples.sort()
+            item["paired_bootstrap_95"] = [samples[250], samples[9749]]
+        ratios.append(item)
+    return dict(repeats=n, cold=[a[0] for a in arms], warm=[stats(a[1:]) for a in arms],
+                comparisons=ratios)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     cmd = parser.add_subparsers(dest="action", required=True)
@@ -130,9 +169,13 @@ if __name__ == "__main__":
     inputs.add_argument("length", type=int, choices=[128, 512, 2048, 4096, 8192, 16384, 21800, 32768])
     analyze = cmd.add_parser("summarize")
     analyze.add_argument("reports", nargs="+", type=Path)
+    compare = cmd.add_parser("compare-prefill")
+    compare.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     args = parser.parse_args()
     if args.action == "prepare":
         prepare(args.model, args.out, args.suite, args.length)
+    elif args.action == "compare-prefill":
+        print(json.dumps(compare_prefill(args.reports)))
     else:
         for report in args.reports:
             print(json.dumps(summarize(report)))
