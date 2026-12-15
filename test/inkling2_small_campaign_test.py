@@ -100,6 +100,16 @@ class Campaign(unittest.TestCase):
         self.assertEqual(result["repeat_itl_ms"], [2000, 3000, 3000])
         self.assertEqual(result["runs"][1]["lane_tps"], [.5, 1/3])
 
+    def test_lane_stall(self):
+        self.run_data["intervals"][0] = [3.9, .1]
+        result = self.read()
+        self.assertEqual(result["runs"][1]["first_gap_ms"], [3900, 3000])
+        self.assertEqual(result["runs"][1]["max_gap_ms"], [3900, 3000])
+        self.assertEqual(result["repeat"]["wall_tps"][0], 1)
+        self.run_data["wall"]["ttft"][0] = 2
+        with self.assertRaises(ValueError):
+            self.read()
+
     def test_phase_count(self):
         self.run_data["decode"]["tokens"] = 5
         with self.assertRaises(ValueError):

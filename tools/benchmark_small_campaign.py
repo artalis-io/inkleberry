@@ -95,12 +95,18 @@ def summarize(path):
                 or any(not 0 < t <= elapsed for t in ttft)
                 or any(not 0 < t <= elapsed for lane in intervals for t in lane)):
             raise ValueError("Invalid phase timing")
+        if paired and any(t + sum(lane) > elapsed + 1e-8
+                          for t, lane in zip(ttft, intervals, strict=True)):
+            raise ValueError("Lane completion outside wall interval")
         positions = sum(prompts) + useful
         demand = 8 * positions * (40 * resident_bytes(0) + 8 * resident_bytes(40))
         if hits + misses != positions * 384 or uploaded > demand:
             raise ValueError("Expert accounting requires ordinary target forwards")
         samples.append(dict(outputs=count, useful=useful, ttft=ttft, wall=elapsed,
                             prefill=sum(prompts) / pre, decode=useful / dec if useful else None,
+                            wall_tps=count / elapsed,
+                            first_gap_ms=[v[0]*1000 if v else None for v in intervals],
+                            max_gap_ms=[max(v)*1000 if v else None for v in intervals],
                             lane_tps=[len(v) / sum(v) if v else None for v in intervals],
                             hit_count=hits/(hits+misses), hit_bytes=1-uploaded/demand,
                             upload=uploaded, storage=storage,
@@ -113,7 +119,7 @@ def summarize(path):
     if not warm:
         return dict(prompts=lengths, runs=samples, repeat=None, repeat_itl_ms=None)
     itl = sorted(x * 1000 for s in warm for x in s["intervals"])
-    rates = {k: stats([s[k] for s in warm]) for k in ("prefill", "decode", "wall", "hit_count", "hit_bytes", "upload", "storage")
+    rates = {k: stats([s[k] for s in warm]) for k in ("prefill", "decode", "wall", "wall_tps", "hit_count", "hit_bytes", "upload", "storage")
              if all(s[k] is not None for s in warm)}
     for row in samples:
         del row["intervals"]
