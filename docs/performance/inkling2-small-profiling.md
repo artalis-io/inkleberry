@@ -1403,3 +1403,46 @@ PREFETCH_NEXT_MX=1 LENGTH=21800 OUT="$RAW/mxdiag1/ns1" bash tools/benchmark_smal
 python3 -B tools/analyze_small_submit.py "$RAW/pfyns1/ns1/long21800.sqlite" >reference.json
 python3 -B tools/analyze_small_submit.py "$RAW/mxdiag1/ns1/long21800.sqlite" >submit.json
 ```
+
+## Distinct expert staging at 21,800 positions
+
+Compare the second prompt from `asyncbase1` and `aggns1` on core-1.
+Use the same compact 16K build as the [timing runs](inkling2-small-results.md#collapse-repeated-expert-touches-during-protected-scans).
+The first trace analysis rejected genuine gathers larger than 8K.
+Reanalyze the same SQLite export with the window-aware reader from
+`e537851` or later. Both traces have 27,520 complete expert groups.
+
+```bash
+# From the corresponding run directory with the environment in run.sh
+LENGTH=21800 OUT="$PWD/ns1" bash tools/benchmark_small_campaign.sh profile-extended
+# Use agglong1 instead of tvc16 for the candidate.
+python3 -B tools/analyze_small_long.py --tc ns1/long21800.sqlite \
+    ../tvc16/trial/long21800 >ns1.json
+python3 -B tools/analyze_small_submit.py ns1/long21800.sqlite >submit.json
+```
+
+| Warm Nsight timeline, seconds | Original | Distinct touches |
+|---|---:|---:|
+| Prompt | 14.593 | 13.147 |
+| Kernel only | 6.830 | 6.927 |
+| Copy only | 4.122 | 4.101 |
+| Both | 1.059 | 1.085 |
+| Neither | 2.582 | 1.035 |
+
+The four activity rows partition the union across devices. Within
+the 96 expert callbacks, wall time fell from 6.379 to 4.869 s and
+idle time from 1.855 to 0.341 s. The 8,256 attention callbacks took
+6.875 and 6.937 s. Exposed expert copies occupied 3.286 and 3.272 s
+within the copy-only intervals. Both arms uploaded 59.91 GiB pinned
+and 90.72 GiB pageable expert data. The observed benefit came from
+closing idle gaps. Copy overlap barely changed.
+
+On the candidate, 1.831 s of exposed copies occurred in the eight
+MXFP8 layers, with 59.65 GiB of pageable uploads. Across all layers,
+1.792 s of exposed copies had no outstanding correlated kernel launch,
+1.438 s had a launch in progress and 0.041 s had a returned launch.
+These are submission states, not proof of why a GPU waited. Test
+bounded, event-ordered slot publication against the synchronous path.
+Keep the source pages and descriptors alive through completion,
+including cancellation and error exits. Measure fresh, partially
+backed windows separately from fully backed repeats.

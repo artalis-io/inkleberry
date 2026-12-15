@@ -1478,3 +1478,75 @@ Peak sampled GPU use was 89,116 / 89,298 MiB on the 16K controls,
 was about 345 GiB in each process. These are isolated single-request
 prefills with one prediction. They do not measure subsequent decode
 or concurrent sessions.
+
+## Collapse repeated expert touches during protected scans
+
+Maya [counts selections and visits distinct experts](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1399-L1477).
+Our striped path already grouped the GEMMs but replayed every cache
+access, including 8,371,200 picks at 21.8K. Host work could outlast
+the GPU waves even on windows with no missing experts.
+
+In `50a7aa5`, only for parallel scan windows with every selected
+expert backed by RAM, stage in first-use order and touch host and
+device queues in last-use order. Charge duplicate hits to the owning
+device. Active-layer slots cannot be evicted during the scan. Host
+entries cannot be inserted or evicted while the two uploaders run.
+This adds temporary host dictionaries bounded by the 384 experts.
+Partially backed windows, speculative upload cancellation, the
+CUDA binaries and numerical profile stay unchanged.
+
+### Timing and correctness
+
+Use the 16K compact vector configuration from `tvc16/run.sh` with
+`MAPPED_PAGES=1 PROMPT_PREFETCH=1 PREFETCH_YIELD=1`. Reproduce the
+three timing arms from `tvc16`, `agglong1` and `aggreturn1` under the raw
+root, each with its own `run.sh`. Controls use the previous cache
+path. The return checkout is `e537851`. All processes generate a
+single prediction per fresh sequence with no prefix reuse.
+
+```bash
+LENGTH=21800 REPEAT=7 OUT="$PWD/trial" bash tools/benchmark_small_campaign.sh extended
+python3 -B tools/benchmark_small_campaign.py compare-prefill \
+    "$RAW"/{tvc16,agglong1,aggreturn1}/trial/long21800/generation.json
+```
+
+| Arm | First tok/s | Warm median ± MAD tok/s | Warm range | Median / slowest warm s | Peak GPU MiB |
+|---|---:|---:|---:|---:|---:|
+| Original | 550.46 | 1622.32 ± 9.17 | 1613–1688 | 13.438 / 13.518 | 90882 / 89298 |
+| Distinct touches | 550.19 | 1879.87 ± 17.62 | 1860–1910 | 11.597 / 11.720 | 90882 / 89296 |
+| Return | 550.51 | 1622.32 ± 5.67 | 1590–1642 | 13.438 / 13.710 | 90882 / 89294 |
+
+All 21 predictions, logit digests and per-GPU counts matched.
+With six warm repetitions the gain was 15.9% against each control.
+Descriptive paired bootstrap ratio intervals were 1.124–1.171 and
+1.150–1.172 (`aggreturn1/comparison.json`). Median warm expert
+uploads were 151.176 GiB in each arm. The [trace](inkling2-small-profiling.md#distinct-expert-staging-at-21800-positions)
+attributes the gain to reduced idle time. No measurable cold benefit.
+
+### Alternating 16K workloads
+
+`aggcap1/pf1` reproduced all eight raw route files and logits from
+`tvheld1/tvcap1` byte for byte. `aggtim1/trial` repeated the panel
+without trace writes. See both run scripts for the exact environment.
+
+```bash
+PANEL_TRACE=0 OUT="$PWD/trial" bash tools/benchmark_small_campaign.sh tc-panel
+python3 -B tools/compare_small_tc.py --timing "$RAW/pf16/pf1/panel" trial/panel
+```
+
+| Pooled tok/s | Previous controls | Distinct touches |
+|---|---:|---:|
+| First | 452.93–455.43 | 453.69 |
+| Next three previously unseen | 1409.63–1413.97 | 1412.84 |
+| Four revisits | 1419.36–1436.58 | 1646.92 |
+| Seven after first | 1417.04–1424.90 | 1537.73 |
+
+The slowest post-first request took 11.893 s. Peak GPU use was
+90,878 / 89,302 MiB vs 89,116 / 89,298 in the two earlier timing
+controls. Preserve the observed 1,762 MiB increase on GPU 0 in
+capacity planning. This test does not isolate its cause. Maximum
+RSS was 361,701,484 KiB including mapped files. Zero process reads
+from storage, major faults or sampled swap. Retain the protected
+scan change for repeat workloads. The first visits still need
+a solution for windows with incomplete host residency. These
+short panels cannot support p99 claims.
