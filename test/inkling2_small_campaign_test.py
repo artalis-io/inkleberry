@@ -60,6 +60,7 @@ class Campaign(unittest.TestCase):
         self.assertEqual(result["comparisons"][0]["paired_bootstrap_95"], [2, 2])
         self.assertEqual(result["comparisons"][1]["ratio"], 3)
         for override in [dict(prompts=[[2]]), dict(runs=data["runs"][:-1]),
+                         dict(runs=[dict(run, prompt_trace=True)]*7),
                          dict(runs=[dict(run, logits_sha256="cd"*32)]*7)]:
             paths[-1].write_text(json.dumps({**data, **override}))
             with self.assertRaises(ValueError):

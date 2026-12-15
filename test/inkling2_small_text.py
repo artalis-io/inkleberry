@@ -1544,6 +1544,7 @@ def generate(args, library, loader, profile, caches):
     from inkling2_small_verify import cache_settings, first_token
 
     results = []
+    trace_enabled = os.getenv("INKLEBERRY_SMALL_TRACE_PROMPT") == "1"
     eos = json.loads((args.model / "config.json").read_text()).get("eos_token_id", [])
     if isinstance(eos, int):
         eos = [eos]
@@ -1559,7 +1560,7 @@ def generate(args, library, loader, profile, caches):
             # Diagnostic only. Trace I/O is inside TTFT, so never use these
             # runs as performance samples.
             trace = ((args.output / f"prompt-{run}.jsonl").open("x")
-                     if os.getenv("IFN_SMALL_TRACE_PROMPT") == "1" else nullcontext())
+                     if trace_enabled else nullcontext())
             with trace as loader.prompt_trace, mark(b"ifn_prompt"):
                 start = time.monotonic()
                 tokens = [first_token(step, prompt, args.prefill_width, args.prompt_last)]
@@ -1581,6 +1582,8 @@ def generate(args, library, loader, profile, caches):
                                 expert_tiers=expert_traffic(before, after),
                                 prefill_expert_tiers=expert_traffic(before, boundary),
                                 decode_expert_tiers=expert_traffic(boundary, after)))
+            if trace_enabled:
+                results[-1]["prompt_trace"] = True
             if args.long_prefill:
                 results[-1]["prompt_body_seconds"] = loader.head_start - start
             if ram:

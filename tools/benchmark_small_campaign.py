@@ -129,6 +129,8 @@ def compare_prefill(paths):
         result = summarize(path)
         config = json.loads(path.read_text())
         runs = config.pop("runs")
+        if any(run.get("prompt_trace") for run in runs):
+            raise ValueError("Route captures include diagnostic I/O")
         if config.get("generate") != 1 or len(config["prompts"]) != 1:
             raise ValueError("Expected one fixed prompt and one prediction")
         first = runs[0]
