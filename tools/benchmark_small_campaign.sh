@@ -59,6 +59,17 @@ run() {
     fi
     date -Is
 }
+admission() {
+    local reference=$1 arm
+    local -a policy
+    shift
+    for arm in before reset after; do
+        policy=()
+        if [[ $arm = reset ]]; then policy=(--frequency-rows 64 --frequency-mru --frequency-reset); fi
+        run "$arm" "$@" --pipeline overlap --pipeline-requests 4 --repeat 7 "${policy[@]}"
+        python3 -B test/inkling2_small_pipeline.py "$reference" "$OUT/$arm/pipeline.json"
+    done
+}
 if [[ ${1:-} = turnover ]]; then
     panel=(--generate 128 --prefill-width 128 --prompt-turnover)
     flag=--prompt-ids
@@ -71,12 +82,7 @@ if [[ ${1:-} = turnover ]]; then
     done <turnover/panel
     [[ $count = 28 ]]
     run reference "${panel[@]}" --repeat 28
-    for arm in before reset after; do
-        policy=()
-        if [[ $arm = reset ]]; then policy=(--frequency-rows 64 --frequency-mru --frequency-reset); fi
-        run "$arm" "${panel[@]}" --pipeline overlap --pipeline-requests 4 --repeat 7 "${policy[@]}"
-        python3 -B test/inkling2_small_pipeline.py "$OUT/reference/generation.json" "$OUT/$arm/pipeline.json"
-    done
+    admission "$OUT/reference/generation.json" "${panel[@]}"
     exit 0
 fi
 if [[ ${SUITE:-dev} = held ]]; then
@@ -193,14 +199,8 @@ if [[ ${1:-} = serial ]]; then
 fi
 if [[ ${1:-} = admission ]]; then
     : "${REFERENCE:?}"
-    panel+=(--alternate-prompt-ids "${b[@]:0:n}" --extra-prompt-ids "${c[@]:0:n}"
-            --extra-prompt-ids "${d[@]:0:n}" --pipeline overlap --pipeline-requests 4 --repeat 7)
-    for arm in before reset after; do
-        policy=()
-        if [[ $arm = reset ]]; then policy=(--frequency-rows 64 --frequency-mru --frequency-reset); fi
-        run "$arm" "${panel[@]}" "${policy[@]}"
-        python3 -B test/inkling2_small_pipeline.py "$REFERENCE" "$OUT/$arm/pipeline.json"
-    done
+    admission "$REFERENCE" "${panel[@]}" --alternate-prompt-ids "${b[@]:0:n}" \
+        --extra-prompt-ids "${c[@]:0:n}" --extra-prompt-ids "${d[@]:0:n}"
     exit 0
 fi
 if [[ ${1:-} = rotation || ${1:-} = capture-decode ]]; then

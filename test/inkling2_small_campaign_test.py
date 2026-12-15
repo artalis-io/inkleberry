@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from benchmark_small_campaign import compare_mtp, compare_prefill, compare_schedule, summarize
+from benchmark_small_campaign import compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_long import attention, projections
 from analyze_small_campaign import direction, idle_attribution, utilization
 
@@ -193,6 +193,41 @@ class Campaign(unittest.TestCase):
             paths[1].write_text(json.dumps({**data, **override}))
             with self.assertRaises(ValueError):
                 compare_schedule(paths)
+
+    def test_distinct_cohort_accounting(self):
+        def save(arm, filename, data):
+            path = self.path.parent / arm / filename
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(json.dumps(data))
+
+        prompts = [[i]*128 for i in range(28)]
+        settings = dict(prompts=prompts, profile="fp32", prefill_width=128, layer_cut=24)
+        controls = [dict(tokens=[i, 1], logits_sha256=f"{i:064x}") for i in range(28)]
+        save("reference", "generation.json", dict(settings, prompt_ids=prompts[0],
+             alternate_prompt_ids=prompts[1], generate=128, prompt_turnover=True, runs=controls))
+        traffic = dict(upload_bytes=1, pread_bytes=1, process_storage_read_bytes=0)
+        runs = []
+        for i in range(0, 28, 4):
+            group = controls[i:i+4]
+            t = 2 if i == 4 else 1
+            timing = dict(overlap_lower_seconds=.1, experts=traffic)
+            runs.append(dict(tokens=[r["tokens"] for r in group], intervals=[[t]]*4,
+                             logits_sha256=[r["logits_sha256"] for r in group],
+                             prefill=dict(timing, seconds=1, tokens=512),
+                             decode=dict(timing, seconds=t, tokens=4),
+                             wall=dict(timing, seconds=t+1, tokens=8, ttft=[1]*4)))
+        for arm in ("before", "reset", "after"):
+            enabled = arm == "reset"
+            data = dict(settings, mode="overlap", turnover_width=4, runs=runs, paired_decode=False,
+                        frequency_rows=64 if enabled else 0, frequency_cache=enabled,
+                        frequency_reset=enabled, frequency_mru=enabled)
+            save(arm, "pipeline.json", data)
+        result = compare_turnover(self.path.parent)
+        self.assertEqual(result["comparisons"]["decode"]["post_first_pooled_tps"], [24/7]*3)
+        runs[-1]["logits_sha256"][0] = "f"*64
+        save("after", "pipeline.json", data)
+        with self.assertRaisesRegex(ValueError, "logit"):
+            compare_turnover(self.path.parent)
 
     def test_admission_reversal(self):
         paths = [self.path.with_name(f"{i}.json") for i in range(3)]

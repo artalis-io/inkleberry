@@ -234,6 +234,65 @@ def compare_prefill(paths):
     return reversal(arms)
 
 
+def check_admission(report, index):
+    enabled = index == 1
+    if (report.get("frequency_prefill_only")
+            or report.pop("frequency_rows") != (64 if enabled else 0)
+            or any(report.pop(k) is not enabled for k in
+                   ("frequency_cache", "frequency_mru", "frequency_reset"))):
+        raise ValueError("Expected LRU, cohort frequency reset and LRU")
+
+
+def compare_turnover(directory):
+    """Compare equal work on disjoint cohorts. Never treat them as repeats."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
+    from inkling2_small_pipeline import qualify
+
+    solo = json.loads((directory / "reference/generation.json").read_text())
+    if (not solo.get("prompt_turnover") or len(solo["prompts"]) != 28
+            or any(len(p) != 128 for p in solo["prompts"]) or solo["generate"] != 128):
+        raise ValueError("Expected 28 independent 128-position controls")
+    controls = None
+    samples = {}
+    for index, name in enumerate(("before", "reset", "after")):
+        report = json.loads((directory / name / "pipeline.json").read_text())
+        if (report["mode"] != "overlap" or report["turnover_width"] != 4 or report["paired_decode"]
+                or report["profile"] != solo["profile"] or report["prefill_width"] != solo["prefill_width"]):
+            raise ValueError("Expected matching independent four-lane execution")
+        qualify(solo, report)
+        runs = report.pop("runs")
+        check_admission(report, index)
+        if controls is None:
+            controls = report
+        if controls != report:
+            raise ValueError("Admission control configuration differs")
+        rows = []
+        for r in runs:
+            wall = r["wall"]
+            if any(not 2 <= len(seq) <= 128 for seq in r["tokens"]):
+                raise ValueError("Invalid decode length")
+            gaps = sorted(t * 1000 for lane in r["intervals"] for t in lane)
+            row = dict(last_ttft=max(wall["ttft"]), wall_s=wall["seconds"],
+                       itl_ms=[gaps[math.ceil(q*len(gaps))-1] for q in (.5,.95,.99,1)])
+            for phase in ("prefill", "decode", "wall"):
+                data = r[phase]
+                traffic = data["experts"]
+                row[phase] = dict(tokens=data["tokens"], seconds=data["seconds"],
+                                  tps=data["tokens"]/data["seconds"], upload=traffic["upload_bytes"],
+                                  reads=traffic["pread_bytes"], storage=traffic["process_storage_read_bytes"])
+            rows.append(row)
+        samples[name] = rows
+    result = {}
+    for phase in ("prefill", "decode", "wall"):
+        arms = [[r[phase] for r in rows] for rows in samples.values()]
+        summary = reversal([[r["tps"] for r in arm] for arm in arms])
+        summary["post_first_pooled_tps"] = [
+            sum(r["tokens"] for r in arm[1:])/sum(r["seconds"] for r in arm[1:]) for arm in arms]
+        result[phase] = summary
+    return dict(samples=samples, comparisons=result)
+
+
 def compare_schedule(paths, *, quantum=False, admission=False):
     """Only wall and emission timings remain comparable across a phase barrier."""
     arms, reference = [], None
@@ -250,12 +309,9 @@ def compare_schedule(paths, *, quantum=False, admission=False):
                 or any(min(map(len, r["tokens"])) < 2 for r in runs)):
             raise ValueError("Expected fixed independent scheduling panel")
         if admission:
-            enabled = index == 1
-            if (len(report["prompts"]) != 4 or report.get("frequency_prefill_only")
-                    or report.pop("frequency_rows") != (64 if enabled else 0)
-                    or any(report.pop(k) is not enabled for k in
-                           ("frequency_cache", "frequency_mru", "frequency_reset"))):
-                raise ValueError("Expected LRU, cohort frequency reset and LRU")
+            if len(report["prompts"]) != 4:
+                raise ValueError("Expected four fixed requests")
+            check_admission(report, index)
         if quantum:
             length = len(report["prompts"][0])
             width = report.pop("prefill_width")
@@ -316,6 +372,8 @@ if __name__ == "__main__":
     inputs.add_argument("length", type=int, choices=[128, 512, 2048, 4096, 8192, 16384, 21800, 32768])
     analyze = cmd.add_parser("summarize")
     analyze.add_argument("reports", nargs="+", type=Path)
+    turnover = cmd.add_parser("compare-turnover")
+    turnover.add_argument("directory", type=Path)
     mtp = cmd.add_parser("compare-mtp")
     mtp.add_argument("reports", nargs=2, type=Path)
     schedule = cmd.add_parser("compare-schedule")
@@ -327,6 +385,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.action == "prepare":
         prepare(args.model, args.out, args.suite, args.length)
+    elif args.action == "compare-turnover":
+        print(json.dumps(compare_turnover(args.directory)))
     elif args.action == "compare-mtp":
         print(json.dumps(compare_mtp(*args.reports)))
     elif args.action == "compare-schedule":
