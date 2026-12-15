@@ -37,6 +37,29 @@ def direction(kind, source, dest):
     raise ValueError((kind, source, dest))
 
 
+def idle_attribution(events, start, end):
+    """Sweep half-open CUDA intervals. Attribute only gaps in device work."""
+    active = Counter()
+    idle = Counter()
+    previous = start
+    for time, delta, label in events:
+        if not previous <= time <= end:
+            raise ValueError("Unordered or out-of-range event")
+        if time > previous and not active["device"]:
+            owner = next(iter(active), "outside_runtime") if len(active) <= 1 else "multiple_runtime"
+            idle[owner] += time - previous
+        active[label] += delta
+        if active[label] < 0:
+            raise ValueError("Unmatched interval end")
+        if not active[label]:
+            del active[label]
+        previous = time
+    if active:
+        raise ValueError("Incomplete trace intervals")
+    idle["outside_runtime"] += end - previous
+    return {k: v / 1e9 for k, v in idle.most_common()}
+
+
 def analyze(db, interval):
     activity = activity_seconds(db, interval)
     devices = utilization(db.execute("""
@@ -47,10 +70,31 @@ def analyze(db, interval):
     duration = (interval[1] - interval[0]) / 1e9
     if abs(sum(devices["active_s"]) - devices["simultaneous_s"] + activity["neither"] - duration) > 1e-6:
         raise ValueError("Inconsistent device occupancy")
+    events = []
+    for a, b, label in db.execute("""
+        SELECT start,end,'device' FROM CUPTI_ACTIVITY_KIND_KERNEL WHERE start>=? AND end<=?
+        UNION ALL
+        SELECT start,end,'device' FROM CUPTI_ACTIVITY_KIND_MEMCPY WHERE start>=? AND end<=?
+        UNION ALL
+        SELECT k.start,k.end,s.value FROM CUPTI_ACTIVITY_KIND_RUNTIME k JOIN StringIds s ON s.id=k.nameId
+        WHERE k.start<? AND k.end>?""", interval * 2 + interval[::-1]):
+        if b > a:
+            events.extend(((max(a, interval[0]), 1, label), (min(b, interval[1]), -1, label)))
+    gaps = idle_attribution(sorted(events), *interval)
+    if abs(sum(gaps.values()) - activity["neither"]) > 1e-6:
+        raise ValueError("Inconsistent gap accounting")
     kernels = {name: [count, ns / 1e6] for name, count, ns in db.execute("""
         SELECT s.value,count(*),sum(k.end-k.start) FROM CUPTI_ACTIVITY_KIND_KERNEL k
         JOIN StringIds s ON s.id=k.shortName WHERE k.start>=? AND k.end<=?
         GROUP BY 1 ORDER BY 3 DESC""", interval)}
+    # Keep the actual specialization. The same short name covers NVFP4,
+    # MXFP8, different tile widths and both prefill and decode.
+    expert_grids = [dict(kernel=name, blocks_x=x, launches=count, tiles=tiles, seconds=ns / 1e9)
+                    for name, x, count, tiles, ns in db.execute("""
+        SELECT s.value,k.gridX,count(*),sum(k.gridY),sum(k.end-k.start)
+        FROM CUPTI_ACTIVITY_KIND_KERNEL k JOIN StringIds s ON s.id=k.demangledName
+        WHERE k.start>=? AND k.end<=? AND s.value LIKE '%ifn_small_exact_expert_linear<%'
+        GROUP BY 1,2 ORDER BY 5 DESC""", interval)]
     api = {name: [count, ns / 1e6] for name, count, ns in db.execute("""
         SELECT s.value,count(*),sum(k.end-k.start) FROM CUPTI_ACTIVITY_KIND_RUNTIME k
         JOIN StringIds s ON s.id=k.nameId WHERE k.start>=? AND k.end<=?
@@ -65,7 +109,7 @@ def analyze(db, interval):
         transfers[label] += size
         copies.append([gpu, label, src, count, size, ns / 1e6])
     return dict(duration_s=duration, activity_s=activity, devices=devices, transfers=dict(transfers),
-                copies=copies, kernels=kernels, runtime=api)
+                copies=copies, kernels=kernels, expert_grids=expert_grids, runtime=api, idle_s=gaps)
 
 
 def replay(path, reference):

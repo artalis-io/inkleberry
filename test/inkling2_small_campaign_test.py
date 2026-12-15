@@ -7,13 +7,22 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import compare_prefill, summarize
-from analyze_small_campaign import direction, utilization
+from analyze_small_campaign import direction, idle_attribution, utilization
 
 
 class Occupancy(unittest.TestCase):
     def test_overlap(self):
         rows = [(0, 8, 0), (1, 3, 0), (2, 9, 1), (4, 10, 0), (11, 12, 1)]
         self.assertEqual(utilization(rows, 0, 13), dict(active_s=[10e-9, 8e-9], simultaneous_s=7e-9))
+
+    def test_device_idle(self):
+        intervals = [(1, 6, "copy"), (2, 4, "device"), (3, 5, "device"),
+                     (5, 8, "free"), (8, 10, "free")]
+        events = sorted(event for a, b, name in intervals for event in [(a, 1, name), (b, -1, name)])
+        self.assertEqual(idle_attribution(events, 0, 12),
+                         dict(copy=1e-9, free=4e-9, outside_runtime=3e-9, multiple_runtime=1e-9))
+        with self.assertRaises(ValueError):
+            idle_attribution(events[:-1], 0, 12)
 
     def test_peer(self):
         self.assertEqual(direction(10, 1, 2), "h2d")
