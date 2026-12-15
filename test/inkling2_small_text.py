@@ -254,6 +254,14 @@ class WindowFrequency:
         self.queues = [OrderedDict() for _ in range(32)]
         self.touches = 0
 
+    def reset(self, entries):
+        """Forget popularity between joined cohorts. Retain all slots in LRU order."""
+        self.scores.clear()
+        for queue in self.queues:
+            queue.clear()
+        self.queues[0].update(dict.fromkeys(entries))
+        self.touches = 0
+
     def touch(self, key, entries, prompt):
         if self.touches >= 65536:
             # Age the bounded layer/expert table and restore LRU ties.
@@ -1917,6 +1925,8 @@ if __name__ == "__main__":
                         help="Project resident prompt picks during missing expert uploads")
     parser.add_argument("--frequency-cache", action="store_true",
                         help="Age per-window expert frequencies and favor scalar decode accesses")
+    parser.add_argument("--frequency-reset", action="store_true",
+                        help="Clear frequency history between independent pipeline cohorts")
     parser.add_argument("--frequency-mru", action="store_true",
                         help="Evict newest unprotected ties during frequency-scored group admission")
     parser.add_argument("--frequency-rows", type=int, default=0, choices=(16, 32, 64, 128),
@@ -2034,7 +2044,9 @@ if __name__ == "__main__":
         parser.error("Delayed pinning requires pinned sources and must fit the RAM budget")
     if args.reuse_slots and args.expert_vram_mib is None:
         parser.error("--reuse-slots requires an expert VRAM budget")
-    if args.frequency_prefill_only or args.frequency_rows or args.frequency_mru:
+    if args.frequency_reset and not args.pipeline:
+        parser.error("--frequency-reset requires the pipeline")
+    if args.frequency_prefill_only or args.frequency_rows or args.frequency_mru or args.frequency_reset:
         args.frequency_cache = True
     if args.frequency_cache and (not args.prompt_moe or not args.reuse_slots
                                  or not (args.logit_digest or args.mtp_reference)

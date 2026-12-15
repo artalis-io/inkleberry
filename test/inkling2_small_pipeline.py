@@ -270,6 +270,9 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
             start = iteration * lane_count if args.prompt_turnover else 0
             prompts = panel[start:start + lane_count]
             # All work from the previous cohort has joined. Preserve both LRUs.
+            if iteration and args.frequency_reset:
+                for cache in caches:
+                    cache.frequency.reset(cache.entries)
             if args.compare_reuse:
                 for cache in caches:
                     cache.reuse_slots = name == "pipeline"
@@ -333,6 +336,7 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                       reuse_slots=args.reuse_slots or (args.compare_reuse and name == "pipeline"),
                       prefill_width=width, prompt_moe=args.prompt_moe, prompt_overlap=args.prompt_overlap,
                       prompt_reuse=args.prompt_reuse, frequency_cache=args.frequency_cache,
+                      frequency_reset=args.frequency_reset,
                       frequency_mru=getattr(args, "frequency_mru", False),
                       frequency_rows=args.frequency_rows, frequency_prefill_only=args.frequency_prefill_only,
                       device_route=args.device_route, refill_group=args.refill_group,
