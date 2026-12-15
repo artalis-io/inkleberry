@@ -915,3 +915,54 @@ Keep as an optional research backend. There is no measurable warm
 speed advantage here. Different initial disk traffic prevents assigning
 the startup difference to the loader. No claim about cold disks,
 other memory budgets, production decode or other request mixes.
+
+### Independent staging rings for parallel scans
+
+Experimental at `fb305d7`. The [earlier replay](#why-bounded-staging-lost)
+used a shared team to pack a batch and then switched cards. It left
+both cards idle for longer despite faster uploads. Here each scan
+uploader owns two pinned slots, each large enough for a single MXFP8
+expert. The hypothesis is that both links can make progress while
+the host prepares subsequent misses. Every staged byte incurs an
+extra host read and write. Measure end-to-end prefill before deciding.
+
+Add `-DIFN_SMALL_SCAN_STAGE` to the [fresh slot build](inkling2-small-results.md#upload-newly-allocated-slots-on-the-scan-stream)
+with both `IFN_SMALL_SCAN_DMA` and `IFN_SMALL_SCAN_FRESH`.
+Use the same binary for direct and staged controls. Set `SCAN_STAGE=1`
+only for the staged arm of the two-device `tc-panel` campaign.
+The reader needs parallel striped scans and slot reuse. The command
+rejects multiple predictions, pipeline mode and MTP. The feature
+remains off by default.
+
+- The 61,432 MiB pin allowance covers 61,304 MiB of backing plus
+  four lazily allocated 32 MiB slots across both GPUs.
+- Existing pinned sources follow the direct upload path. The
+  protected scan packs the four pageable slices in slot order and
+  submits one contiguous H2D transfer. A CUDA event protects the
+  source until the copy completes. The existing compute-wave event
+  still protects consumption of the destination.
+- A failed submission drains the upload stream before returning.
+  Fresh slots are freed locally. Recycled slots stay with the
+  original owner for cleanup. The caller drains both uploaders on
+  abort or early prefetch yield.
+
+Qualification order on core-1 under the existing reservation guards:
+
+1. Run `compute-sanitizer --tool memcheck --error-exitcode 7 python3 -B test/inkling2_small_cuda_ep.py "$CUDA"`
+   with wave sizes 2 and 24. Both formats must match synchronous
+   projections for fresh slots and recycled slots.
+2. With the 24-wave build run the held-out 16K `tc-panel` capture
+   in both modes. Compare all eight route files and all eight final
+   logits byte for byte with the previous control. Verify that
+   `scan_stage_mib` is 128 only in the staged report and that both
+   cards report nonzero `staged_upload_bytes` over the panel.
+3. Disable capture with `PANEL_TRACE=0`. Run direct, staged and direct
+   again. Check each arm against its own capture with
+   `tools/compare_small_tc.py --timing`. Compare first, unseen and
+   revisit times, worst latency, throughput, memory peaks and storage
+   reads. The staged and directly pinned counts are disjoint subsets
+   of expert upload bytes. Remaining uploads use the ordinary fallback.
+
+Local host tests covered dispatch and accounting. A temporary
+delayed-copy stand-in exercised slot reuse and failure cleanup with
+ASan and UBSan. GPU qualification is pending.
