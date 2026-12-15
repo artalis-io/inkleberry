@@ -360,6 +360,7 @@ class DeviceExperts:
         self.split_groups = 0
         if decode_overlap and (not prompt_overlap or refill_group):
             raise ValueError("Decode overlap requires prompt overlap without rerouting")
+        self.ep_peer = self.ep_pool = None
         self.prompt_overlap = prompt_overlap
         self.split_windows = self.early_picks = 0
         if prompt_overlap:
@@ -593,7 +594,7 @@ class DeviceExperts:
         gpu = self.projections
         start = time.monotonic_ns()
         routes = (Route * count)()
-        select = (gpu.lib.ifn_small_cuda_prompt_overlap if self.prompt_overlap
+        select = (gpu.lib.ifn_small_cuda_prompt_overlap if self.prompt_overlap and self.ep_peer is None
                   else gpu.lib.ifn_small_cuda_prompt_routes)
         select.argtypes = [C.c_void_p, C.c_int, C.c_void_p, C.c_void_p, C.c_void_p,
                            C.POINTER(Route), C.c_int]
@@ -607,8 +608,40 @@ class DeviceExperts:
             self.prompt_windows += 1
         except BaseException:
             if self.prompt_overlap:
-                gpu.check(gpu.lib.ifn_small_cuda_prompt_abort(gpu.work))
+                try:
+                    gpu.check(gpu.lib.ifn_small_cuda_prompt_abort(gpu.work))
+                finally:
+                    if self.ep_peer is not None:
+                        gpu.check(gpu.lib.ifn_small_cuda_prompt_abort(self.ep_peer.projections.work))
             raise
+
+    def stage_stripes(self, loader, layer, stripe, picks):
+        # Only a fully RAM-resident layer window enters here. No insertions,
+        # unpins or eviction until both GPU uploaders have returned. Serialize
+        # checkpoint view resolution and replay host recency in route order.
+        from types import SimpleNamespace
+        ram = loader.expert_ram
+        lock = Lock()
+
+        def resolve(index, expert, views):
+            with lock:
+                loader.expert(index, expert, views)
+
+        snapshot = SimpleNamespace(expert=resolve, expert_ram=SimpleNamespace(entries={}, pinned=ram.pinned))
+
+        def stage(device):
+            for expert in picks:
+                if (expert & 1) == device:
+                    if stripe[device].access(snapshot, layer, expert, prompt=True) is not None:
+                        raise RuntimeError("Small prompt expert exceeds device budget")
+
+        other = self.ep_pool.submit(stage, 1)
+        try:
+            stage(0)
+        finally:
+            other.result()
+        for expert in picks:
+            ram.entries.move_to_end((layer, expert))
 
     def project_prompt(self, loader, layer, rows, routes, post=None, post_callback=None):
         gpu = self.projections
@@ -634,15 +667,28 @@ class DeviceExperts:
         ram = loader.expert_ram
         reads = (ram.window(loader, layer, selected) if getattr(ram, "reader", None)
                  else nullcontext())
-        with reads:
-            for expert in selected:
-                if self.access(loader, layer, expert, prompt=True, held=held) is not None:
-                    raise RuntimeError("Small prompt expert exceeds device budget")
+        stripe = (self, self)
+        peer = self.ep_peer
+        if peer is not None:
+            stripe = (self, peer) if gpu.gpu == 0 else (peer, self)
+            flags = (C.c_uint8 * EXPERTS)(*((layer, i) in peer.entries for i in range(EXPERTS)))
+            gpu.check(gpu.lib.ifn_small_cuda_ep_begin(gpu.work, peer.projections.work, flags))
+        if self.ep_pool and ram and all((layer, i) in ram.entries for i in set(picks)):
+            self.stage_stripes(loader, layer, stripe, picks)
+        else:
+            with reads:
+                for expert in selected:
+                    cache = stripe[expert & 1]
+                    if cache.access(loader, layer, expert, prompt=True, held=held) is not None:
+                        raise RuntimeError("Small prompt expert exceeds device budget")
         self.hits += len(picks) - len(selected)
-        if any((layer, expert) not in self.entries for expert in picks):
+        if any((layer, expert) not in stripe[expert & 1].entries for expert in picks):
             raise RuntimeError("Small prompt working set evicted during staging")
         missing = sum(route.missing.bit_count() for route in routes) if self.prompt_overlap else 0
-        if 0 < missing < len(picks):
+        if peer is not None:
+            gpu.check(gpu.lib.ifn_small_cuda_ep_join(gpu.work, peer.projections.work))
+            order = None
+        elif 0 < missing < len(picks):
             # Native selection already partitioned the two ranges.
             self.split_windows += 1
             self.early_picks += len(picks) - missing
@@ -1646,6 +1692,8 @@ def generate(args, library, loader, profile, caches):
                 results[-1]["logits_sha256"] = digest.hexdigest()
             print(f"Generation {run + 1}: {len(tokens)} output tokens, {sum(latencies):.3f}s decode", flush=True)
     numerical = {}
+    if args.prompt_ep:
+        numerical["expert_placement"] = "prompt-even-odd-" + args.prompt_ep
     if args.maya_tc:
         numerical["prefill_profile"] = args.maya_tc
         numerical["expert_window_rows"] = library.ifn_small_text_prompt_rows()
@@ -1729,6 +1777,16 @@ def run(args):
                                     args.decode_overlap, frequency_rows=args.frequency_rows,
                                     frequency_mru=args.frequency_mru)
                       for p, budget in zip(projections, budgets) if args.expert_vram_mib is not None]
+        if args.prompt_ep:
+            from concurrent.futures import ThreadPoolExecutor
+            pool = cleanup.enter_context(ThreadPoolExecutor(max_workers=1)) if args.prompt_ep == "parallel" else None
+            for cache, peer in zip(caches, reversed(caches)):
+                lib = cache.projections.lib
+                lib.ifn_small_cuda_ep_begin.argtypes = [C.c_void_p, C.c_void_p, C.POINTER(C.c_uint8)]
+                lib.ifn_small_cuda_ep_join.argtypes = [C.c_void_p, C.c_void_p]
+                cache.ep_pool = pool
+                cache.ep_peer = peer
+                cleanup.callback(setattr, cache, "ep_peer", None)
         if args.pipeline:
             from inkling2_small_pipeline import benchmark
             benchmark(args, library, profile, shards, projections, attention, caches, bind, token_step)
@@ -1956,6 +2014,7 @@ if __name__ == "__main__":
                         help="Group prompt expert projections across the prefill window")
     parser.add_argument("--prompt-reuse", type=int, choices=(1, 2, 4, 8), default=1,
                         help="Equal-expert row limit (8 requires both MMA projections)")
+    parser.add_argument("--prompt-ep", choices=("serial", "parallel"), help="Stripe long prompt experts over GPUs 0/1")
     parser.add_argument("--prompt-overlap", action="store_true",
                         help="Project resident prompt picks during missing expert uploads")
     parser.add_argument("--frequency-cache", action="store_true",
@@ -2103,6 +2162,10 @@ if __name__ == "__main__":
     if args.expert_lookahead and not (args.device_route and args.reuse_slots and args.expert_pinned_mib
                                       and args.logit_digest and not args.refill_group):
         parser.error("Lookahead needs device routing, reused slots, pinned RAM, logit digests and no group refill")
+    if args.prompt_ep and not (args.long_prefill and args.cuda_projections and args.prompt_overlap
+                               and args.prompt_reuse == 4 and args.cuda_gpu == 0 and args.second_gpu == 1
+                               and args.layer_cut == 24 and not args.frequency_cache):
+        parser.error("--prompt-ep requires long 24/24 overlapped CUDA prefill on GPUs 0/1 with four-row reuse")
     if args.maya_tc and not (args.cuda_projections and args.long_prefill and args.prompt_overlap
                              and args.prompt_reuse == 4 and args.prefill_width > 1):
         parser.error("--maya-tc requires long CUDA prefill with overlap and four-row reuse")

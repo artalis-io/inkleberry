@@ -19,6 +19,8 @@ class RefillTest(unittest.TestCase):
         self.resident = set()
         self.alter = False
         lib = Mock()
+        # Mock otherwise fabricates optional CUDA symbols on first lookup.
+        del lib.ifn_small_cuda_dense_rows, lib.ifn_small_cuda_maya_tc_picks
         lib.ifn_small_cuda_cache_info.side_effect = self.info
         lib.ifn_small_cuda_cache_upload.side_effect = self.allocate
         lib.ifn_small_cuda_route_update.side_effect = self.update
@@ -79,6 +81,40 @@ class RefillTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "evicted"):
             self.cache.prompt(self.loader, 0, None, None, None, 3)
         self.gpu.lib.ifn_small_cuda_prompt_project.assert_not_called()
+
+    def test_prompt_stripes_preserve_slots_and_join_before_reduction(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        def select(work, layer, weights, bias, source, routes, count):
+            for i, route in enumerate(routes):
+                route.ids[:] = range(i, TOP_K + i)
+
+        lib = self.gpu.lib
+        lib.ifn_small_cuda_prompt_routes.side_effect = select
+        self.cache.prompt_overlap = True
+        with ExitStack() as stack:
+            peer = DeviceExperts(Mock(lib=lib, gpu=1), 32, 0, stack, device_route=True)
+            peer.projections.factors.return_value = (0, 0)
+            self.cache.ep_peer = peer
+            self.cache.ep_pool = stack.enter_context(ThreadPoolExecutor(max_workers=1))
+            self.loader.expert_ram = SimpleNamespace(
+                entries=OrderedDict.fromkeys((0, i) for i in reversed(range(9))), pinned={})
+            for _ in range(2):
+                self.cache.prompt(self.loader, 0, None, None, None, 2)
+            self.assertEqual(list(self.loader.expert_ram.entries), [(0, i) for i in range(9)])
+            for device, cache in enumerate((self.cache, peer)):
+                self.assertEqual(list(cache.entries), [(0, i) for i in range(device, 9, 2)])
+                self.assertEqual(cache.misses + cache.hits, 16)
+            flags = lib.ifn_small_cuda_ep_begin.call_args.args[-1]
+            self.assertEqual(list(flags[:9]), [i % 2 for i in range(9)])
+            self.assertEqual(lib.ifn_small_cuda_ep_join.call_count, 2)
+            self.assertIsNone(lib.ifn_small_cuda_prompt_project.call_args.args[2])
+            lib.ifn_small_cuda_ep_join.side_effect = RuntimeError("join failed")
+            with self.assertRaisesRegex(RuntimeError, "join failed"):
+                self.cache.prompt(self.loader, 0, None, None, None, 2)
+            self.assertEqual(lib.ifn_small_cuda_prompt_project.call_count, 2)
+            self.assertEqual([c.args[0] for c in lib.ifn_small_cuda_prompt_abort.call_args_list],
+                             [self.gpu.work, peer.projections.work])
 
     def test_prompt_post_borrows_current_lane_and_aborts_on_error(self):
         def select(work, layer, weights, bias, source, routes, count):

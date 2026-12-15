@@ -37,6 +37,10 @@ case ${1:-fast} in
     *) common+=(--decode-post) ;;
 esac
 proof=(--logit-digest)
+if [[ -n ${PROMPT_EP:-} ]]; then
+    [[ ${1:-} = extended || ${1:-} = profile-extended || ${1:-} = tc-panel ]]
+    proof+=(--prompt-ep "$PROMPT_EP")
+fi
 if [[ -n ${MAYA_TC:-} ]]; then
     [[ ${1:-} = extended || ${1:-} = profile-extended || ${1:-} = tc-panel ]]
     proof+=(--maya-tc "$MAYA_TC")

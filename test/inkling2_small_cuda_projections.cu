@@ -1194,6 +1194,10 @@ ifn_small_cuda_decode_post(ifn_small_cuda_work *work, int layer, const uint8_t *
     return ifn_small_split_decode(work, layer, route);
 }
 
+#ifdef IFN_SMALL_PROMPT_EP
+#include "inkling2_small_cuda_ep.cuh"
+#endif
+
 static int ifn_small_finish_prompt(ifn_small_cuda_work *work, int layer, const int *order,
                                    float *output, int count, ifn_small_prompt_post *post,
                                    void *sequence, int position, const uint8_t *taps) {
