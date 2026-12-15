@@ -133,3 +133,86 @@ were 73.98/75.52 GiB VRAM and 283.32 GiB host. Sampled device peaks
 whole-process CPU 137%. The 8 GiB reserve reduces effective capacity.
 See `ext1` under the raw root. Cache misses at this prompt length
 cannot be inferred from total VRAM alone.
+
+## Reuse keys across prompt rows
+
+The [21,800-token trace](inkling2-small-profiling.md#21800-token-trace-and-architecture-review)
+put 129.12 s in attention. Each original query block independently
+walked the same key vectors. Reuse those reads without changing the order
+of any FP32 dot product, softmax denominator or value accumulation.
+This tests the attention component of the long-prompt gap. Even free
+attention would leave the original serial execution above 43.6 s, the
+budget for 500 tok/s at this length.
+
+The private Small probe at `62e05fb` clips each query once. A block
+loads 32 contiguous key vectors into padded shared storage and scores
+up to 16 causal queries. The original value path consumes the scores.
+Each block needs 16,512 shared bytes for keys. Each device reserves
+31 additional score vectors per head in ordinary builds, or
+`31 × 48 × capacity × 4` bytes. Extended builds already reserve them.
+Only multi-row, single-history, contiguous prefill enters this path.
+It adds two launches per tiled call. No change to Mini, the public
+interface, precision, checkpoint, layer ownership or decode policy.
+
+### Qualification
+
+Follow the long FP32 build in the [ledger](inkling2-small-results.md).
+Keep `-DIFN_SMALL_PROMPT_SOFTMAX` on for both builds and add only
+`-DIFN_SMALL_QUERY_TILE` to the candidate. Use the ordinary long build
+for prompts through 8K. Use the extended build for larger prompts.
+The isolated fixture now forces extended score storage in both arms.
+Raw scripts and reports live under `qtile/` in the same campaign root.
+
+The 28 local and global shapes matched independent scalar calls bit for bit.
+Three warm-ups, twelve timed repeats per shape. Medians in milliseconds
+for a single tile ending at the specified position count.
+
+| Scope | End | Rows | Control | Tiled | Control |
+|---|---:|---:|---:|---:|---:|
+| Local | 1,024 | 32 | 0.709 | 0.273 | 0.709 |
+| Global | 8,192 | 32 | 5.725 | 2.096 | 5.729 |
+| Global | 21,800 | 32 | 16.684 | 6.082 | 16.670 |
+| Global | 32,768 | 32 | 26.460 | 9.959 | 26.457 |
+
+For two rows ending at 33, the initial tiled path regressed from
+16 to 37 µs. Fall back through 32 positions and for two rows through
+8K. The measured short case returned to 16 µs. See `q4.before`,
+`q4.trial`, `q4.after`. Compute Sanitizer memcheck reported zero
+errors on the earlier always-tile tail variant (`san.log`).
+
+### Full-model prefill
+
+Run the same control, candidate and control commands as the softmax
+experiment above, with the two new builds. Keep the same host and
+disable prefix reuse. For 2K use seven runs per process. For 8K use
+three including the first due to runtime. Compare the three raw files
+in order with the following command from `492bcdf` or later.
+
+```bash
+python3 -B tools/benchmark_small_campaign.py compare-prefill \
+    "$RAW"/qtile/{before,opt,after}/long2048/generation.json
+python3 -B tools/benchmark_small_campaign.py compare-prefill \
+    "$RAW"/qtile/{before8,opt8,after8}/long8192/generation.json
+```
+
+| 2,048 | First tok/s | Warm tok/s median [range] | Median warm TTFT s |
+|---|---:|---:|---:|
+| Control | 42.99 | 88.54 [87.55, 88.80] | 23.130 |
+| Tiled | 46.36 | 93.21 [93.04, 93.73] | 21.972 |
+| Control | 44.23 | 88.47 [87.88, 88.91] | 23.149 |
+
+All 21 runs matched the original `long1` prediction and full logit digest.
+Median ratios were 1.0527 and 1.0535 with paired bootstrap 95% intervals
+[1.0504, 1.0598] and [1.0497, 1.0585]. Expert traffic stayed at
+237.98 GiB uploaded each pass. Median warm host copy calls took
+9.456 / 9.436 / 9.459 s with zero process storage reads on repeats.
+First passes read 139.57 / 82.51 / 73.61 GiB, so cold speed remains
+unresolved. Candidate sampled peaks were 87,840 and 89,292 MiB on the
+GPUs and 249.77 GiB process RSS. All of these rates include the first
+prediction. No decode intervals were timed.
+
+The 2K and 8K CUDA library hashes are
+`2f300aa723d1da1d80793876bde10e0438ca1859254c8cc055ca5f605246e864`
+(control) and
+`751a1dd478e47423f039f98a24c65989b803b0b889375a48ce114417a7b3c338`
+(tiled). Raw commands in `qtile/{base,tile}.lib.sh` and `qtile/run.sh`.
