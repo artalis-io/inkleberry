@@ -833,3 +833,36 @@ the number of residual components or changing the reduction tree
 would change our numerical profile. First measure a fused reduction
 that retains the existing addition tree, or separately qualify a
 single-component profile against the FP32 oracle.
+
+### All-layer expert GEMMs at 21,800 positions
+
+Replay the [48-layer experiment](inkling2-small-results.md#grouped-expert-prefill-across-all-48-layers)
+using `$RAW/mxns/run.sh`. With the same settings, set MX_TC=1, use
+`profile-extended` and compare against `mxlong/mxwide/long21800` via
+`tools/analyze_small_campaign.py`. First and warm prediction hashes
+matched. The following measurements are for the warm NVTX range.
+
+| Stage | Calls | Wall seconds | Neither GPU active, seconds | H2D GB | D2H GB | Peer GB |
+|---|---:|---:|---:|---:|---:|---:|
+| Before attention | | 3.155 | 0.777 | 19.624 | 25.746 | 2.009 |
+| Attention including projections and convolution | 8,256 | 8.680 | 0.863 | 25.716 | 19.287 | 0 |
+| Before experts | | 2.066 | 0.077 | 19.314 | 19.310 | 0 |
+| Experts | 144 | 20.021 | 3.129 | 179.176 | 19.358 | 95.681 |
+| Head and remainder | | 0.012 | 0.006 | 0.100 | 0.001 | 0 |
+| Total | | 33.935 | 4.852 | 243.931 | 83.703 | 97.690 |
+
+The time union was 17.035 s kernels alone, 10.926 s copies alone,
+1.122 s overlap and 4.852 s idle. Both devices were active for
+7.299 s. There were 645,293 kernel launches. The leading FP16 GEMM
+accounted for 7.181 cumulative seconds across 79,854 calls. NVFP4
+unpack used 3.297 s and the dense join 0.413 s. All peer transfers
+together occupied 1.793 cumulative seconds. Device durations overlap.
+
+There is still a repeated small projection. Of 131,153 BF16 non-shared
+linear launches, 130,800 had grid X=96 and 128 threads. They used
+3.655 device seconds. The shape and count match the 384-expert router
+(21,800 × 48 / 8). Grouping those launches across the prompt window
+can preserve the exact per-dot reduction. Even eliminating the entire
+3.655 s from the critical path would cap that isolated improvement at
+about 12.1%. Measure it before considering a peer reduction that would
+also change the expert addition order.

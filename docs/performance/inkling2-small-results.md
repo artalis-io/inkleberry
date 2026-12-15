@@ -483,3 +483,68 @@ The numerical evidence rules out treating the faster build as an
 exact replacement. Capture the pre-selection FP32 ranks and evaluate
 lower-margin continuations before making a profile decision. Mini,
 ordinary decode, MTP and serving were unchanged and not requalified.
+
+### Grouped expert prefill across all 48 layers
+
+At `e3143df` the diagnostics admit the [MXFP8 expansion](inkling2-small-prefill.md#mxfp8-final-eight-layers-on-tensor-cores)
+alongside fixed expert GEMMs and fused attention. Keep the 8K
+windows and eight-part dense profile constant. Only the last eight
+layers change. Instead of the exact expert linear path, gather each
+selected expert's rows and feed the same residual GEMM as the first
+40 layers. The weight encoding in storage and the cache stays
+unchanged. The FP16 expansion includes a reversible power-of-two
+shift. Activation rounding and reduction still differ from FP32.
+The older 2K-window MXFP8 screen had shown only a noisy 5.9% gain.
+
+Use `$RAW/mxwide/run.sh` for the CUDA build and operator test,
+`mxlong/run.sh` for isolated timings. Use the preceding campaign
+environment, the same `dbf4/layerhost.so`, and the same CUDA compile
+command from `dbf4/build.sh`, adding `-DIFN_SMALL_MX_TC` only for
+the candidate. In a reserved scratch checkout, set a fresh OUT for
+each arm and run the candidate followed by the control.
+
+```bash
+export DENSE_PARTS=8 FIXED_GEMM=1 DENSE_TC=1 FLASH=1
+export MAYA_TC=maya-nvfp4-residual-f32-v1 PROMPT_EP=parallel PROMPT_SCAN=1
+export PROMPT_PIN_AFTER_MIB=157696 HOST="$RAW/dbf4/layerhost.so"
+MX_TC=1 CUDA="$RAW/mxwide/nv.so" OUT="$PWD/mxwide" LENGTH=21800 REPEAT=7 \
+    bash tools/benchmark_small_campaign.sh extended
+MX_TC=0 CUDA="$RAW/dbf4/nv.so" OUT="$PWD/dbf4" LENGTH=21800 REPEAT=7 \
+    bash tools/benchmark_small_campaign.sh extended
+```
+
+Core-1, CUDA 13.5, 21,800 C tokens, fresh history, no prefix reuse,
+one prediction, no tracing. First request excludes worker startup.
+Median warm rates and sample standard deviations use the remaining six.
+
+| Grouped layers | First tok/s | Warm tok/s in order | Median ± SD | Warm median TTFT | Peak MiB GPU 0 / 1 |
+|---|---:|---|---:|---:|---:|
+| 48 | 286.36 | 617.04, 657.24, 655.48, 647.66, 661.57, 664.28 | 656.36 ± 17.38 | 33.21 s | 90,872 / 89,294 |
+| 40 | 249.41 | 552.66, 568.16, 564.04, 561.56, 554.97, 554.61 | 558.26 ± 6.18 | 39.05 s | 90,872 / 89,302 |
+
+Warm median gain **17.6%**. The pre-change six-repeat median was
+558.00. Gains paired by warm repetition index span 11.65–19.77%
+(median 15.95%, descriptive bootstrap 13.49–19.49% with the previous
+method). This does not measure between-worker variation. First-request
+rates vary with host caching. Peak process RSS was 304.7 vs 305.6 GiB.
+Each GPU's expert upload byte count matched exactly at every index.
+The first request uploaded 282.77 GiB combined, warm 148.84–150.13 GiB.
+Dispatch counters recorded 8,371,200 grouped picks per candidate request
+vs 6,976,000 per control. Both predicted 150497. Each profile was
+repeatable with a distinct full logit digest (prefixes `151f971f3ac3`
+and `c273c67b7fa9`). No decode, MTP, batch or tail latency claims.
+
+In `mxwide`, Compute Sanitizer memcheck passed both expansion banks
+for 254 finite codes and nine admitted exponents. The traced 8K C
+comparison against `dbf3` changed 23 of 3,145,728 selections, first
+at layer 43 position 514 (173 to 246). The earlier layers matched
+as required by the diagnostic. Relative L2 in final logits was
+3.38e-5, maximum absolute difference 0.000480, total variation
+2.78e-10. Both chose 9. This isolates MXFP8 relative to an already
+experimental numerical profile. It does not repair earlier FP32 drift.
+
+The 512-position held-out panel (`mxhold/run.sh`, `SUITE=held`,
+`tc-panel`) matched the eight-part control (`dbhold/dbf4/panel`)
+on all 786,432 selections and all four predictions, twice. Final
+total variation ranged from 1.44e-10 to 3.65e-8. These cases are
+below the fused attention threshold. Keep the experiment isolated.
