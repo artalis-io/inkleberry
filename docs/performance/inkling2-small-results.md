@@ -2018,3 +2018,50 @@ summed across devices rose from 0.35–0.37 to 0.82 s. The policy
 increased unused traffic and did not improve first use. Retain the
 opt-in trial for warm prefill only. One sequence of four inputs
 cannot establish a general default for dispatch.
+
+### Disabling expert pinning during mapped prefill
+
+The [overlap analysis](inkling2-small-profiling.md#results-for-the-retained-expert-trial)
+found 10.79 seconds of GPU idle time coincident with pinned allocations
+on first use. Check whether eliminating those calls improves time through
+the first prediction. At `482407b` use the `ranklong1` settings and
+libraries, including `SCAN_KEEP_ROWS=32`. To switch from the delayed
+pinning control to entirely mapped expert sources use:
+
+```bash
+unset PROMPT_PIN_AFTER_MIB
+EXPERT_PINNED_MIB=0 LENGTH=21800 REPEAT=7 bash tools/benchmark_small_campaign.sh extended
+```
+
+All four runs on core-1 used identical compiled library and model
+manifest hashes. The first control comes from the earlier experiment.
+Raw directories contain the guarded scripts. Rates are median ± MAD
+over six complete prefills after the first request. No KV reuse.
+
+| Arm | First s | Pin time s | First / subsequent process storage GiB | Warm tok/s | Worst warm s | Peak MiB GPU 0 / 1 |
+|---|---:|---:|---:|---:|---:|---:|
+| ranklong1 | 32.149 | 10.967 | 0 / 0 | 2053 ± 34 | 11.097 | 90868 / 89312 |
+| nopin1 | 32.006 | 0 | 15.36 / 0 | 1838 ± 15 | 12.847 | 89116 / 89304 |
+| pinback2 | 32.919 | 11.398 | 0 / 0.90 | 1700 ± 139 | 13.987 | 90868 / 89312 |
+| nopin2 | 32.282 | 0 | 16.25 / 0 | 1826 ± 10 | 12.895 | 90850 / 89296 |
+
+Both unpinned trials avoided all expert pin allocations. First expert
+H2D payload was 283.33 GiB throughout. Warm median uploads were 156.67
+GiB with pinning and 155.94 GiB without. Peak RSS including mappings
+was 308–309 GiB throughout. All 28 predictions, full logit digests
+and tensor-core selection counts matched across corresponding runs.
+No swap was observed at prompt boundaries.
+
+The first post-run comparison rejected the change in the nested
+delayed-pin setting. Rechecked the completed output (`nopin1/pincheck.ok`)
+and verified `(expert_pinned_mib, cache.pin_after_mib)` exactly equals
+`(61432, 157696)` or `(0, 0)` as appropriate. All other configuration
+fields matched. The dependent `pinback1` stopped before inference.
+The corrected comparison ran inline in `nopin2/run.sh`.
+
+Keep the pinned default. Host workload and storage traffic varied,
+including memory pressure during the return control. The controls
+bracket the warm trial rates. No consistent first-use gain survived
+the extra storage reads. A clean test of allocation overhead requires
+matching page residency and a quiet host. This experiment provides
+no evidence for an improvement in decode or batched generation.
