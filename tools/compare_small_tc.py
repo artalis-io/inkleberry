@@ -81,6 +81,12 @@ def compare(reference, candidate, index=0):
     if dense is not None and (dense != "bf16x3-k32-f32-v1" or profile != "maya-nvfp4-residual-f32-v1"):
         raise ValueError("Unexpected dense profile")
     mx = b.pop("mx_profile", None)
+    flash = b.pop("attention_profile", None)
+    if flash is not None:
+        if (flash != "maya-flash-f16-f32kv-v1" or mx is not None or not dense
+                or a.pop("dense_profile", None) != dense or a.get("prefill_profile") != profile
+                or not b.get("expert_window_rows") or b.get("attention_tile") not in (64, 128)):
+            raise ValueError("Expected matched dense control for flash experiment")
     if mx is not None:
         if (mx != "mxfp8-shift12-residual-f32-v1" or not dense or a.pop("dense_profile", None) != dense
                 or a.get("prefill_profile") != profile or not b.get("expert_window_rows")):
@@ -130,6 +136,8 @@ def compare(reference, candidate, index=0):
             missing[layer] += len(lost)
             by_position[position // 1024] += len(lost)
     diagnosis = {}
+    if flash:
+        diagnosis["attention_profile"] = flash
     if mx and first and first["layer"] <= 40:
         raise ValueError("Route changed before first MXFP8 expert output")
     if mx:

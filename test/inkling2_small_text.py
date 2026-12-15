@@ -1749,6 +1749,8 @@ def generate(args, library, loader, profile, caches):
         numerical["frame_mode"] = "checked" if args.frame_mode == 2 else "resident"
     if hasattr(library, "ifn_small_frame_shadow"):
         numerical["frame_shadow"] = True
+    if getattr(args, "flash", False):
+        numerical["attention_profile"] = "maya-flash-f16-f32kv-v1"
     if getattr(args, "dense_tc", False):
         numerical["dense_profile"] = "bf16x3-k32-f32-v1"
     if args.prompt_scan:
@@ -1777,6 +1779,12 @@ def check_attention_tile(host, cuda):
     device = getattr(cuda, "ifn_small_cuda_attention_tile", lambda: None)()
     if rows != device or rows not in (None, 64, 128):
         raise ValueError("Host and CUDA attention tiles differ")
+
+
+def check_flash_profile(library, enabled):
+    version = getattr(library, "ifn_small_cuda_flash_version", None)
+    if (version is not None) != enabled or (enabled and version() != 1):
+        raise ValueError("Flash attention profile and CUDA library differ")
 
 
 def check_dense_profile(library, enabled):
@@ -1857,6 +1865,7 @@ def run(args):
             for stage in attention:
                 check_attention_tile(library, stage.lib)
                 check_dense_profile(stage.lib, args.dense_tc)
+                check_flash_profile(stage.lib, args.flash)
             if args.retain_dense:
                 for stage in attention:
                     cleanup.enter_context(stage.retain_dense(args.resident_constants))
@@ -2098,6 +2107,8 @@ if __name__ == "__main__":
     for name in ("model", "verified", "library", "output"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--trace-cases", type=Path)
+    parser.add_argument("--flash", action="store_true",
+                        help="Experimental FP16 tensor-core attention with FP32 KV storage")
     parser.add_argument("--mx-tc", action="store_true",
                         help="Experimental residual tensor-core prefill on the final eight MXFP8 layers")
     parser.add_argument("--dense-tc", action="store_true",
@@ -2280,6 +2291,8 @@ if __name__ == "__main__":
                                and args.prompt_reuse == 4 and args.cuda_gpu == 0 and args.second_gpu == 1
                                and args.layer_cut == 24 and not args.frequency_cache):
         parser.error("--prompt-ep requires long 24/24 overlapped CUDA prefill on GPUs 0/1 with four-row reuse")
+    if args.flash and (not args.dense_tc or args.mx_tc or not args.prompt_ep or args.generate != 1):
+        parser.error("--flash requires striped dense TC prefill, no MX TC and one prediction")
     if args.mx_tc and (args.maya_tc != "maya-nvfp4-residual-f32-v1" or not args.prompt_ep
                        or args.generate != 1):
         parser.error("--mx-tc requires striped residual prefill with a single prediction")

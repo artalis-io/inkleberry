@@ -105,6 +105,30 @@ class Profiles(unittest.TestCase):
             with self.assertRaises(ValueError):
                 tc.compare(*self.paths)
 
+    def test_flash_profile(self):
+        from inkling2_small_text import check_flash_profile
+        from types import SimpleNamespace
+        control = SimpleNamespace()
+        candidate = SimpleNamespace(ifn_small_cuda_flash_version=lambda: 1)
+        check_flash_profile(control, False)
+        check_flash_profile(candidate, True)
+        for lib, enabled in ((control, True), (candidate, False),
+                             (SimpleNamespace(ifn_small_cuda_flash_version=lambda: 2), True)):
+            with self.assertRaises(ValueError):
+                check_flash_profile(lib, enabled)
+        for i, directory in enumerate(self.paths):
+            path = directory / "generation.json"
+            data = dict(json.loads(path.read_text()), prefill_profile="maya-nvfp4-residual-f32-v1",
+                        attention_tile=128, expert_window_rows=2048, dense_profile="bf16x3-k32-f32-v1")
+            if i:
+                data["attention_profile"] = "maya-flash-f16-f32kv-v1"
+            path.write_text(json.dumps(data))
+        self.assertEqual(tc.compare(*self.paths)["first_changed_route"]["layer"], 3)
+        for change in (dict(attention_profile="other"), dict(attention_tile=64), dict(mx_profile="other")):
+            path.write_text(json.dumps({**data, **change}))
+            with self.assertRaises(ValueError):
+                tc.compare(*self.paths)
+
     def test_mx_isolated_profile(self):
         for i, directory in enumerate(self.paths):
             path = directory / "generation.json"

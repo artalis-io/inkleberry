@@ -15,6 +15,10 @@
 extern "C" int ifn_small_cuda_attention_tile(void) { return IFN_SMALL_ATTENTION_ROWS; }
 #endif
 
+#ifdef IFN_SMALL_FLASH
+extern "C" int ifn_small_cuda_flash_version(void) { return 1; }
+#endif
+
 #ifdef IFN_SMALL_DENSE_TC
 #include "inkling2_small_dense_tc.cuh"
 extern "C" int ifn_small_cuda_dense_parts(void) { return ifn_dense_parts; }
@@ -405,6 +409,13 @@ __global__ void ifn_small_grouped_values(const float *scores, const float *value
 }
 #endif
 
+#ifdef IFN_SMALL_FLASH
+#if !defined(IFN_SMALL_ATTENTION_TILE) || !defined(IFN_SMALL_QUERY_TILE)
+#error "Small flash needs contiguous wide prefill tiles"
+#endif
+#include "project_maya/inkling2_small_flash.cuh"
+#endif
+
 cudaError_t ifn_small_prompt_attention(float *query, float *relative, const float *gate, const float *sink,
                                        const float *keys, const float *values, const __nv_bfloat16 *clip,
                                        const __nv_bfloat16 *bias, int capacity, int position, int count,
@@ -417,6 +428,11 @@ cudaError_t ifn_small_prompt_attention(float *query, float *relative, const floa
     if (end > 32 && (count > 2 || end > 8192)) {
         ifn_small_clip_queries<<<count, ifn_small_heads, 0, stream>>>(query, relative, clip, position, dynamic);
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
+#ifdef IFN_SMALL_FLASH
+        if (end >= 2048 && count % 64 == 0)
+            return ifn_flash_prompt(query, relative, gate, sink, keys, values, bias, capacity,
+                                    position, count, dynamic, scores, out, stream);
+#endif
         const int first = dynamic || position < ifn_small_window ? 0 : position + 1 - ifn_small_window;
         const dim3 tiles((end - first + 31) / 32, ifn_small_heads, (count + 15) / 16);
         ifn_small_score_tile<<<tiles, 128, 0, stream>>>(query, relative, keys, bias, capacity, position,
