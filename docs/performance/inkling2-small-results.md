@@ -1832,5 +1832,53 @@ one prediction. The earlier control ran in a separate session.
 The unseen prompts improved against both controls but the pooled
 warm rate was within the observed control variation. Keep this
 build opt-in. One sequence of eight inputs cannot establish tail
-percentiles or a throughput gain. Peak VRAM figures for the new
-arms were unavailable at reporting time after SSH timed out.
+percentiles or a throughput gain. Recovered GPU samples after SSH access resumed. Peaks in MiB on
+GPUs 0 and 1 were 90,878 / 89,312 in `freshtim1` and 89,124 /
+89,310 in `freshreturn1`. Expert peaks were 68.59 / 70.88 GiB
+in both arms.
+
+### Independent double-buffered uploaders
+
+**Reject staging as a default.** On core-1 at `5c0e010` the
+[independent 32 MiB slots](inkling2-small-streaming.md#independent-staging-rings-for-parallel-scans)
+cut warm prefill throughput by 16.3% against both direct controls.
+The four held-out 16,384-token prompts ran twice per process, with
+no prefix reuse. Each produced one prediction. Pooled rates use
+total input tokens over summed prefill time, including the first
+prediction. Slowest covers all seven requests after the first.
+
+| Arm | First s | Three unseen tok/s | Four revisits tok/s | Warm tok/s | Slowest s | Peak MiB GPU 0 / 1 |
+|---|---:|---:|---:|---:|---:|---:|
+| ringctl1 | 28.50 | 1755 | 1862 | 1814 | 10.01 | 90878 / 89312 |
+| ringtim1 | 32.16 | 1499 | 1535 | 1519 | 11.08 | 89124 / 89310 |
+| ringreturn1 | 28.50 | 1756 | 1862 | 1815 | 9.98 | 90878 / 89312 |
+
+The middle arm staged 115.71 GiB per warm request, with another
+57.31 GiB coming directly from pinned backing. Both GPUs used their
+rings. No pageable transfers bypassed them. This introduced a host
+read and write for each staged byte. Combined upload-call time across
+the two workers increased from 8.93 s to 12.95 s despite slightly
+lower mean H2D traffic (173.02 versus 174.12 GiB). This includes
+host packing, slot waits and CUDA API time, so it cannot isolate
+memcpy cost or be added to wall time. Peak RSS was 344.94, 345.07
+and 344.94 GiB respectively, including mapped pages. Expert peaks
+were 68.59 and 70.88 GiB on all arms. No observed process storage
+reads or prompt-boundary swap. These timings do not characterize
+decode or independent requests in a batch.
+
+Use the campaign root on core-1. `ringsan1/run.sh` built wave depths
+2 and 24, both with zero Compute Sanitizer memcheck errors. The
+24-wave CUDA library SHA-256 was
+`4a2296b43f0fda277193614c220c30932080c2893eab27b11aa74d2002dd2653`.
+Both capture arms matched all eight `tvheld1/tvcap1` route traces
+and logit files byte for byte. All 24 timed predictions and logit
+hashes matched their corresponding captures. The same CUDA and
+`wide16/layerhost.so` binaries served all three timing arms.
+Each directory's `run.sh` records its guarded launch. To recheck:
+
+```bash
+for pair in ringctlcap1:ringctl1 ringcap1:ringtim1 ringctlcap1:ringreturn1; do
+    python3 -B tools/compare_small_tc.py --timing \
+        "$RAW/${pair%:*}/dma/panel" "$RAW/${pair#*:}/dma/panel"
+done
+```

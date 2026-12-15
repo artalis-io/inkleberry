@@ -965,4 +965,5 @@ Qualification order on core-1 under the existing reservation guards:
 
 Local host tests covered dispatch and accounting. A temporary
 delayed-copy stand-in exercised slot reuse and failure cleanup with
-ASan and UBSan. GPU qualification is pending.
+ASan and UBSan. [GPU qualification](inkling2-small-results.md#independent-double-buffered-uploaders)
+passed numerical checks and regressed throughput. Keep direct uploads.
