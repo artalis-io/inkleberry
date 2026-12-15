@@ -564,3 +564,46 @@ slowed both formats. Increasing accumulator count alone is a poor
 candidate. Test sharing decoded weight tiles across warps while
 preserving each warp's original FP32 accumulation order, on the
 existing four-channel NVFP4 path first.
+
+## 8K shared-weight trace
+
+For the [reversal above](inkling2-small-prefill.md#end-to-end-8k-reversal),
+see `shmem4/profile.sh`, `control.json` and `candidate.json`. Use the
+trace reader at `22fcd8e`. Run separately from the benchmark.
+
+```bash
+HOST=$RAW/layerhost.so CUDA=$PWD/nv.so SUITE=dev LENGTH=8192 OUT=$PWD/ns \
+    bash tools/benchmark_small_campaign.sh profile-extended
+python3 -B tools/analyze_small_long.py ns/long8192.sqlite trial/long8192 >candidate.json
+python3 -B tools/analyze_small_long.py ../expertch/ns8/long8192.sqlite \
+    ../expertch/opt8r/long8192 >control.json
+```
+
+On the repeat, 139,361 full NVFP4 tiles covered 2,229,776 of
+2,621,440 picks (85.06%). Counting each tile once for up and once
+for down, the shared kernel took 10.462 s and remaining four-row
+groups took 1.646 s. The historical control spent 12.391 s on all
+four-row groups. Although the tile count fell substantially, each
+tile still performs the original FP32 accumulations. Aggregate
+useful NVFP4 arithmetic rose from 12.08 to 12.31 TFLOP/s.
+
+| Warm prompt phase, seconds | Previous trace | Shared |
+|---|---:|---:|
+| NVFP4 gate/up | 9.209 | 8.906 |
+| NVFP4 down | 4.617 | 4.662 |
+| MXFP8 projections | 5.659 | 5.671 |
+| Kernel only | 30.995 | 30.536 |
+| Copy only | 8.941 | 8.928 |
+| Overlap | 0.644 | 0.643 |
+| Neither | 11.130 | 11.112 |
+| Wall | 51.709 | 51.220 |
+
+Only the four activity intervals partition wall time. The projection
+rows are cumulative kernel measurements. The two traces are diagnostic
+samples. In particular there is no evidence here of a down-projection
+win on the real prompt. Even hiding every copy and host gap would
+leave 31.18 s of device computation at current rates against a target
+of 16.384 s. Advancing both GPUs on the same layer and raising
+effective arithmetic throughput are more consequential than another
+shared tile variant. The independently tested stripe replay remains
+a candidate for a separate, opt-in integration review.

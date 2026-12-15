@@ -422,3 +422,124 @@ more. Reprofile the combined path before attributing the remaining
 time. Maya's published 7.25–7.8 s is 16.5–17.7× shorter than our
 128.65 s median. Only the approximate length matches. See the
 [checkpoint and precision differences](inkling2-small-competitive-assessment.md).
+
+## Sharing decoded expert weights across warps
+
+The [21.8K execution profile](inkling2-small-profiling.md#how-much-wider-reuse-is-available)
+put 33.428 seconds in four-row NVFP4 projections. Four warps could share
+one decoded weight tile when an expert has at least 16 picks. Even
+eliminating all of those 33.428 seconds would leave 98.82 seconds in
+that trace. This experiment tests how much FP32 work can be recovered
+within the current arithmetic contract.
+
+At `f1d356c`, build the Small qualification fixture with
+`-DIFN_SMALL_SHARED_EXPERT` alongside `-DIFN_SMALL_EXPERT_CHANNELS`.
+The original four-channel build remains the control. Each warp
+produces one channel in shared memory and consumes four channels over
+its own four picks. The same lanes perform the same FP32 FMAs and
+warp reductions. The 64-column variant uses 1 KiB of shared memory
+per block, 56 registers/thread and no spills on sm_120a. No additional
+global workspace or persistent memory is allocated. The host packs
+full groups of 16 before the existing 4/2/1 tail in each residency
+slice. The original histogram counts logical four-row groups, including
+four per 16-pick tile. Use the trace reader at `22fcd8e` for actual
+grid counts. No public API, Mini, cache policy or live GPU ownership
+changes.
+
+### Full-tile screen
+
+Under the [core-1 reservation](inkling2-small-results.md#reproduction),
+see `shmem4/run.sh` for the exact commands, UUIDs and guards.
+
+```bash
+CUDA_HOME=/usr/local/cuda-13.5
+"$CUDA_HOME/bin/nvcc" -DIFN_SMALL_EXPERT_CHANNELS -DIFN_SMALL_SHARED_SCREEN \
+    -DIFN_SMALL_SHARED_EXPERT -std=c++20 -O3 --Werror all-warnings --fmad=false \
+    -Xptxas=-v -gencode arch=compute_120a,code=sm_120a -Itest -Icuda -Isrc \
+    test/inkling2_small_resident.cu cuda/kernels_gemv.cu -o screen
+export INKLEBERRY_TEST_GPU_UUID=$GPU0 INKLEBERRY_TEST_TIMEOUT_SECONDS=300
+python3 -B tools/run_cuda_smoke.py "$CUDA_HOME/lib64" ./screen --screen >screen.csv
+python3 -B tools/run_cuda_smoke.py "$CUDA_HOME/lib64" \
+    "$CUDA_HOME/bin/compute-sanitizer" --tool memcheck --error-exitcode 42 ./screen --check
+```
+
+All 3,538,944 randomized FP32 comparisons matched bitwise across up
+and down projections and three widths. The host test checks an odd
+slice offset with 19 picks followed by 0–63 picks for another expert
+in both formats. Compute Sanitizer memcheck reported zero errors.
+
+CUDA event timings in µs per 128 picks, summed across separately
+timed up and down projections. Each sample rotates over 64 banks in
+32 launches per projection. Three warm-ups precede 12 measurements.
+Each trial is divided by the mean of its adjacent controls. The 95%
+interval resamples 12 paired ratios with replacement 10,000 times
+(seed 127, median statistic). Lower ratios are better.
+
+| Columns | Control median | Trial min / median / max | Median time ratio [95%] |
+|---:|---:|---:|---:|
+| 64 | 800.94 | 689.42 / 693.45 / 694.66 | 0.866 [0.865, 0.866] |
+| 128 | 798.06 | 736.26 / 738.12 / 739.02 | 0.925 [0.924, 0.926] |
+| 256 | 799.14 | 751.05 / 754.41 / 756.00 | 0.944 [0.943, 0.945] |
+
+The earlier stand-alone screen (`shmem2/screen.csv`) gave 0.892,
+0.948 and 0.974 respectively. Both select the 64-column tile. These
+intervals capture within-run variation only.
+
+### Held-out expert replay
+
+`shmem3` repeated the [Hungarian activation replay](inkling2-small-streaming.md#full-model-activation-replay)
+with the 64-column kernel. The preliminary packer visited width eight
+before four. The final packer skips that redundant scan. Both emit
+the same full 16-pick groups and use four-row kernels on the remaining
+complete quads. Each placement reproduced all 1,811,939,328 FP32
+expert sums bitwise across 384 windows. The following times are sums
+of window durations in seconds. Each capture has one pass.
+
+| Placement | Earlier ep4 | Shared shmem3 |
+|---|---:|---:|
+| 24/24 | 24.110 | 23.617 |
+| Stripe | 13.684 | 13.464 |
+| Balanced | 13.629 | 13.364 |
+
+The 1.6–2.0% difference includes run-to-run drift. Use this replay
+for correctness. It excludes the rest of the model.
+
+### End-to-end 8K reversal
+
+At `f1d356c` run `shmem4/run.sh` under the same reservation. Build
+`shmem4/lib.sh` using the previous `expertch/nv.lib.sh` flags plus
+`-DIFN_SMALL_SHARED_EXPERT`. Use the original four-channel library
+before and after the trial. Under the campaign environment with
+`HOST=$RAW/layerhost.so` and the same C prompt in `dev/c`, the loop is
+
+```bash
+for run in before trial after; do
+    export CUDA=$RAW/expertch/nv.so
+    if [[ $run == trial ]]; then export CUDA=$PWD/nv.so; fi
+    SUITE=dev LENGTH=8192 REPEAT=7 OUT=$PWD/$run bash tools/benchmark_small_campaign.sh extended
+    python3 -B tools/benchmark_small_campaign.py summarize "$run/long8192/generation.json" >"$run.summary"
+done
+```
+
+All 21 first predictions matched `long1` on token ID and full logit digest
+`15a74e626cb64f3253e28d25976cd6d2674decdd6971e13073837c5298ef9a31`.
+The candidate library SHA-256 was
+`dcf39d2bf7672872b6c71ef149da54425e20527509a2bf5a31e0d7a26dada679`.
+Each pass uploaded exactly 286,281,216,000 expert bytes. Every pass
+recomputed the prompt. No prefix reuse or subsequent decode.
+
+| Arm | First TTFT s / reads GiB | Warm TTFT min / median / max s | Warm tok/s | Peak MiB GPU0 / GPU1 | RSS GiB |
+|---|---:|---:|---:|---:|---:|
+| Before | 97.78 / 78.54 | 50.90 / 50.96 / 51.83 | 160.76 | 89,028 / 89,294 | 280.64 |
+| Shared | 78.31 / 138.28 | 50.02 / 50.16 / 50.35 | 163.32 | 89,028 / 89,300 | 279.16 |
+| After | 77.44 / 124.82 | 50.79 / 50.87 / 50.98 | 161.04 | 89,028 / 89,296 | 281.39 |
+
+Each warm control observation is the mean of the same repeat index
+before and after. The ratio of median control TTFT to median trial
+TTFT was 1.0153×, saving 0.767 seconds. A percentile bootstrap
+resampling each six-value set independently 10,000 times (Python
+Random seed 127) gave 1.0132–1.0239×. This measures within-panel
+variability on one prompt. First passes differ in storage reads.
+Six repeats cannot establish p99. Keep the candidate opt-in. The
+gain is measurable but too small to justify further tile tuning in
+isolation.
