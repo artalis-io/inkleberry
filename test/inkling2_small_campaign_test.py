@@ -146,6 +146,17 @@ class Campaign(unittest.TestCase):
         paths[1].write_text(json.dumps(dict(trial, prefill_profile="other")))
         with self.assertRaises(ValueError):
             compare_prefill(paths, prompt_ep="parallel")
+        controls = [p.read_text() for p in paths]
+        for i, p in enumerate(paths):
+            item = dict(json.loads(original if i == 1 else controls[i]), expert_placement="prompt-even-odd-parallel")
+            if i == 1:
+                item["prompt_eviction"] = "previous-layer-mru-v1"
+            p.write_text(json.dumps(item))
+        self.assertEqual(compare_prefill(paths, prompt_scan=True), result)
+        with self.assertRaises(ValueError):
+            compare_prefill(paths, prompt_scan=True, prompt_ep="parallel")
+        for p, contents in zip(paths, controls, strict=True):
+            p.write_text(contents)
         paths[1].write_text(original)
         for override in [dict(prompts=[[2]]), dict(runs=data["runs"][:-1]),
                          dict(runs=[dict(run, prompt_trace=True)]*7),
