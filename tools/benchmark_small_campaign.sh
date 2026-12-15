@@ -58,6 +58,10 @@ fi
 if [[ ${MX_TC:-0} = 1 ]]; then
     proof+=(--mx-tc)
 fi
+if [[ -n ${DENSE_PARTS:-} ]]; then
+    [[ ${DENSE_TC:-0} = 1 ]]
+    proof+=(--dense-parts "$DENSE_PARTS")
+fi
 if [[ ${DENSE_TC:-0} = 1 ]]; then
     proof+=(--dense-tc)
 fi

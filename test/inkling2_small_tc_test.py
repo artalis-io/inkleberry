@@ -88,6 +88,28 @@ class Profiles(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_dense_profile(lib, enabled)
 
+    def test_dense_split_isolation(self):
+        from inkling2_small_text import check_dense_profile
+        from types import SimpleNamespace
+        lib = SimpleNamespace(ifn_small_cuda_dense_parts=lambda: 8)
+        check_dense_profile(lib, True, 8)
+        with self.assertRaises(ValueError):
+            check_dense_profile(lib, True)
+        for i, directory in enumerate(self.paths):
+            path = directory / "generation.json"
+            data = dict(json.loads(path.read_text()), prefill_profile="maya-nvfp4-residual-f32-v1",
+                        attention_profile="maya-flash-f16-f32kv-v1", attention_tile=128,
+                        expert_gemm=dict(profile="lt-128col-nosplit-v1", algorithms=[[67, 67]] * 2),
+                        expert_window_rows=8192, expert_placement="prompt-even-odd-parallel",
+                        dense_profile="bf16x3-k8-f32-v1" if i else "bf16x3-k32-f32-v1")
+            path.write_text(json.dumps(data))
+        self.assertEqual(tc.compare(*self.paths)["dense_profile"], "bf16x3-k8-f32-v1")
+        for change in (dict(expert_gemm=None), dict(attention_profile=None), dict(expert_window_rows=2048),
+                       dict(mx_profile="other"), dict(expert_placement=None), dict(dense_profile="other")):
+            path.write_text(json.dumps({**data, **change}))
+            with self.assertRaises(ValueError):
+                tc.compare(*self.paths)
+
     def test_dense_profile_diagnostics(self):
         for i, directory in enumerate(self.paths):
             path = directory / "generation.json"

@@ -5,7 +5,11 @@
 
 namespace {
 // Short independent accumulation chains reduce tensor-core truncation.
+#ifdef IFN_SMALL_DENSE_K8
+constexpr int ifn_dense_parts = 8;
+#else
 constexpr int ifn_dense_parts = 32;
+#endif
 
 struct ifn_small_dense_tc {
     static constexpr int elements = IFN_SMALL_ATTENTION_ROWS * 6144;

@@ -1754,7 +1754,7 @@ def generate(args, library, loader, profile, caches):
     if getattr(args, "flash", False):
         numerical["attention_profile"] = "maya-flash-f16-f32kv-v1"
     if getattr(args, "dense_tc", False):
-        numerical["dense_profile"] = "bf16x3-k32-f32-v1"
+        numerical["dense_profile"] = f"bf16x3-k{args.dense_parts}-f32-v1"
     if args.prompt_scan:
         numerical["prompt_eviction"] = "previous-layer-mru-v1"
     if args.prompt_ep:
@@ -1800,9 +1800,9 @@ def check_flash_profile(library, enabled):
         raise ValueError("Flash attention profile and CUDA library differ")
 
 
-def check_dense_profile(library, enabled):
+def check_dense_profile(library, enabled, expected=32):
     parts = getattr(library, "ifn_small_cuda_dense_parts", None)
-    if (parts is not None) != enabled or (enabled and parts() != 32):
+    if (parts is not None) != enabled or (enabled and parts() != expected):
         raise ValueError("Dense tensor-core profile and attention library differ")
 
 
@@ -1880,7 +1880,7 @@ def run(args):
                          for gpu, owned in zip(gpu_ids, ranges) if args.cuda_attention]
             for stage in attention:
                 check_attention_tile(library, stage.lib)
-                check_dense_profile(stage.lib, args.dense_tc)
+                check_dense_profile(stage.lib, args.dense_tc, args.dense_parts)
                 check_flash_profile(stage.lib, args.flash)
             if args.retain_dense:
                 for stage in attention:
@@ -2129,6 +2129,8 @@ if __name__ == "__main__":
                         help="Experimental FP16 tensor-core attention with FP32 KV storage")
     parser.add_argument("--mx-tc", action="store_true",
                         help="Experimental residual tensor-core prefill on the final eight MXFP8 layers")
+    parser.add_argument("--dense-parts", type=int, choices=(8, 32), default=32,
+                        help="Split count for the experimental BF16x3 prompt projection")
     parser.add_argument("--dense-tc", action="store_true",
                         help="Experimental BF16x3 split-K dense prefill on the residual expert profile")
     parser.add_argument("--maya-tc", choices=("maya-nvfp4-f16-f32-v1", "maya-nvfp4-residual-f32-v1"),
@@ -2309,6 +2311,8 @@ if __name__ == "__main__":
                                and args.prompt_reuse == 4 and args.cuda_gpu == 0 and args.second_gpu == 1
                                and args.layer_cut == 24 and not args.frequency_cache):
         parser.error("--prompt-ep requires long 24/24 overlapped CUDA prefill on GPUs 0/1 with four-row reuse")
+    if args.dense_parts == 8 and not (args.fixed_gemm and args.flash):
+        parser.error("--dense-parts 8 requires fixed GEMM and fused attention")
     if args.fixed_gemm and (not args.dense_tc or args.mx_tc or not args.prompt_ep or args.generate != 1):
         parser.error("--fixed-gemm requires striped dense TC prefill, no MX TC and one prediction")
     if args.flash and (not args.dense_tc or args.mx_tc or not args.prompt_ep or args.generate != 1):

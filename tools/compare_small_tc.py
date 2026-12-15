@@ -100,11 +100,28 @@ def compare(reference, candidate, index=0):
     a, b = [json.loads((d / "generation.json").read_text()) for d in (reference, candidate)]
     dense = b.pop("dense_profile", None)
     profile = b.pop("prefill_profile", None)
-    if dense is not None and (dense != "bf16x3-k32-f32-v1" or profile != "maya-nvfp4-residual-f32-v1"):
+    split_trial = dense == "bf16x3-k8-f32-v1"
+    if dense is not None and (dense not in ("bf16x3-k32-f32-v1", "bf16x3-k8-f32-v1")
+                              or profile != "maya-nvfp4-residual-f32-v1"):
         raise ValueError("Unexpected dense profile")
     mx = b.pop("mx_profile", None)
     flash = b.pop("attention_profile", None)
-    if flash is not None:
+    if split_trial or b.get("expert_window_rows") == 8192:
+        plan = b.get("expert_gemm")
+        algorithms = plan.get("algorithms") if isinstance(plan, dict) else None
+        if (not dense or b.get("expert_placement") not in ("prompt-even-odd-parallel", "prompt-even-odd-serial")
+                or not isinstance(algorithms, list) or len(algorithms) != 2 or algorithms[0] != algorithms[1]
+                or not isinstance(algorithms[0], list) or len(algorithms[0]) != 2
+                or any(type(i) is not int or i < 0 for pair in algorithms for i in pair)
+                or plan.get("profile") != "lt-128col-nosplit-v1"):
+            raise ValueError("Expected striped fixed GEMM with matching algorithms on both GPUs")
+    if split_trial:
+        if (flash != "maya-flash-f16-f32kv-v1" or a.pop("attention_profile", None) != flash
+                or mx is not None or b.get("attention_tile") not in (64, 128)
+                or a.pop("dense_profile", None) != "bf16x3-k32-f32-v1"
+                or a.get("prefill_profile") != profile or not b.get("expert_window_rows")):
+            raise ValueError("Expected matched 32-part control for dense split experiment")
+    elif flash is not None:
         if (flash != "maya-flash-f16-f32kv-v1" or mx is not None or not dense
                 or a.pop("dense_profile", None) != dense or a.get("prefill_profile") != profile
                 or not b.get("expert_window_rows") or b.get("attention_tile") not in (64, 128)):
@@ -121,8 +138,6 @@ def compare(reference, candidate, index=0):
     if a.get("dense_profile"):
         raise ValueError("Expected control with original dense projections")
     window = b.pop("expert_window_rows", None)
-    if window == 8192 and (not dense or not b.get("expert_gemm") or not b.get("expert_placement")):
-        raise ValueError("8K windows require striped fixed GEMM")
     if window is not None and window not in (128, 1024, 2048, 4096, 8192):
         raise ValueError("Unknown TC expert window")
     if (profile not in ("maya-nvfp4-f16-f32-v1", "maya-nvfp4-residual-f32-v1") or a.get("prefill_profile")
