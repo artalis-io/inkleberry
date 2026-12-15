@@ -11,6 +11,12 @@
 #include <cstring>
 #include <memory>
 #endif
+#ifdef IFN_SMALL_FIXED_GEMM
+#ifndef IFN_SMALL_MAYA_RESIDUAL
+#error "Fixed Small GEMM requires residual prompt operands"
+#endif
+#include "inkling2_small_fixed_gemm.cuh"
+#endif
 #include <cmath>
 #include <initializer_list>
 #include <new>
@@ -120,7 +126,12 @@ struct ifn_small_cuda_work {
     ifn_small_resident_weights *expert_table = nullptr;
     cudaStream_t stream = nullptr;
 #ifdef IFN_SMALL_MAYA_TC
+#ifdef IFN_SMALL_FIXED_GEMM
+    cublasLtHandle_t lt = nullptr;
+    ifn_small_fixed_gemm fixed[2];
+#else
     cublasHandle_t blas = nullptr;
+#endif
     unsigned long long tc_picks = 0;
 #endif
     int gpu = 0;
@@ -293,7 +304,10 @@ ifn_small_cuda_expert_destroy(ifn_small_cuda_work *work) {
     cudaError_t result = cudaSetDevice(work->gpu);
     if (result == cudaSuccess && work->stream)
         result = cudaStreamSynchronize(work->stream);
-#ifdef IFN_SMALL_MAYA_TC
+#ifdef IFN_SMALL_FIXED_GEMM
+    if (work->lt && cublasLtDestroy(work->lt) != CUBLAS_STATUS_SUCCESS && result == cudaSuccess)
+        result = cudaErrorUnknown;
+#elif defined(IFN_SMALL_MAYA_TC)
     if (work->blas && cublasDestroy(work->blas) != CUBLAS_STATUS_SUCCESS && result == cudaSuccess)
         result = cudaErrorUnknown;
 #endif
@@ -329,7 +343,12 @@ ifn_small_cuda_expert_create(int gpu, ifn_small_cuda_work **out) {
     work->gpu = gpu;
     cudaError_t status = [&] {
         IFN_SMALL_CUDA_TRY(cudaStreamCreateWithFlags(&work->stream, cudaStreamNonBlocking));
-#ifdef IFN_SMALL_MAYA_TC
+#ifdef IFN_SMALL_FIXED_GEMM
+        if (cublasLtCreate(&work->lt) ||
+            !work->fixed[0].prepare(work->lt, ifn_small_width, ifn_small_width) ||
+            !work->fixed[1].prepare(work->lt, ifn_small_width, ifn_small_intermediate))
+            return cudaErrorNotSupported;
+#elif defined(IFN_SMALL_MAYA_TC)
         if (cublasCreate(&work->blas) != CUBLAS_STATUS_SUCCESS ||
             cublasSetStream(work->blas, work->stream) != CUBLAS_STATUS_SUCCESS)
             return cudaErrorUnknown;
@@ -1084,6 +1103,12 @@ extern "C" __attribute__((visibility("default"))) int ifn_small_cuda_dense_rows(
 #endif
 
 #ifdef IFN_SMALL_MAYA_TC
+#ifdef IFN_SMALL_FIXED_GEMM
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_fixed_algorithm(const ifn_small_cuda_work *work, int index) {
+    return work && (index == 0 || index == 1) ? work->fixed[index].id : -1;
+}
+#endif
 extern "C" __attribute__((visibility("default"))) int ifn_small_cuda_maya_rows() {
     return IFN_SMALL_PROMPT_ROWS;
 }

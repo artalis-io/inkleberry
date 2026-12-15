@@ -7,6 +7,10 @@
 #include <cmath>
 #include <cstdio>
 #include <vector>
+#include <cstring>
+#ifdef IFN_SMALL_FIXED_GEMM
+#include "inkling2_small_fixed_gemm.cuh"
+#endif
 
 #define IFN_CHECK(expr) do { if ((expr) != 0) { std::fprintf(stderr, "Failed: %s\n", #expr); return 1; } } while (0)
 
@@ -60,6 +64,31 @@ int main() {
         }
         IFN_CHECK(cublasDestroy(handle));
     }
+#ifdef IFN_SMALL_FIXED_GEMM
+    cublasLtHandle_t handle;
+    IFN_CHECK(cublasLtCreate(&handle));
+    for (int k : {width, width / 2}) {
+        ifn_small_fixed_gemm plan;
+        IFN_CHECK(!plan.prepare(handle, width, k));
+        std::vector<float> full(width * tokens * limbs), prefix(full.size());
+        for (int n = tokens; n >= 1; --n) {
+            IFN_CHECK(!plan.run(handle, n * limbs, weights, inputs, output, nullptr));
+            const size_t bytes = n * limbs * width * sizeof(float);
+            IFN_CHECK(cudaMemcpy(prefix.data(), output, bytes, cudaMemcpyDeviceToHost));
+            if (n == tokens) {
+                full.swap(prefix);
+                for (float v : full)
+                    if (!std::isfinite(v))
+                        return 2;
+            } else if (std::memcmp(prefix.data(), full.data(), bytes)) {
+                std::fprintf(stderr, "Fixed reduction changed at k=%d rows=%d\n", k, n);
+                return 3;
+            }
+        }
+        std::printf("summary fixed k=%d algorithm=%d matched=%d\n", k, plan.id, tokens - 1);
+    }
+    IFN_CHECK(cublasLtDestroy(handle));
+#endif
     IFN_CHECK(cudaFree(weights));
     IFN_CHECK(cudaFree(inputs));
     IFN_CHECK(cudaFree(output));

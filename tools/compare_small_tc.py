@@ -42,6 +42,28 @@ def capture(directory, data, n, index):
     return logits, layers
 
 
+def prefix_diagnosis(directory):
+    data = json.loads((directory / "generation.json").read_text())
+    prompts = data["prompts"]
+    if (len(prompts) != 2 or len(data["runs"]) != 4 or data["generate"] != 1
+            or any(len(p) != 2048 for p in prompts)
+            or prompts[0][:2019] != prompts[1][:2019] or prompts[0][2019:] == prompts[1][2019:]):
+        raise ValueError("Expected two 2048-token prompts with a changed 29-token suffix")
+    _, a = capture(directory, data, 2048, 0)
+    _, b = capture(directory, data, 2048, 1)
+    first = None
+    changed = [0, 0]
+    for layer, (left, right) in enumerate(zip(a, b, strict=True)):
+        for position, (u, v) in enumerate(zip(left, right, strict=True)):
+            if u != v:
+                changed[int(position >= 2019)] += len(u - v)
+                if first is None and position < 2019:
+                    first = dict(layer=layer, position=position)
+    if not changed[1]:
+        raise ValueError("Perturbation did not change suffix routes")
+    return dict(prefix_changes=changed[0], suffix_changes=changed[1], first_prefix_change=first)
+
+
 def route_diagnosis(directories, first, selections, runs):
     """Report the FP64 replay even when it disagrees with device top-k."""
     layer, position = first["layer"], first["position"]
@@ -165,8 +187,17 @@ def compare(reference, candidate, index=0):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path)
-    parser.add_argument("candidate", type=Path)
+    parser.add_argument("candidate", type=Path, nargs="?")
+    parser.add_argument("--prefix", action="store_true", help="Check tc-prefix after changing the suffix")
     args = parser.parse_args()
+    if args.prefix:
+        if args.candidate:
+            parser.error("--prefix accepts only one capture")
+        result = prefix_diagnosis(args.reference)
+        print(json.dumps(result, indent=2))
+        raise SystemExit(int(result["prefix_changes"] != 0))
+    if not args.candidate:
+        parser.error("Expected reference and candidate captures")
     prompts = json.loads((args.reference / "generation.json").read_text())["prompts"]
     if not prompts:
         parser.error("No prompt captures")

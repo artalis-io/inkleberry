@@ -1749,6 +1749,8 @@ def generate(args, library, loader, profile, caches):
         numerical["frame_mode"] = "checked" if args.frame_mode == 2 else "resident"
     if hasattr(library, "ifn_small_frame_shadow"):
         numerical["frame_shadow"] = True
+    if getattr(args, "fixed_gemm", False):
+        numerical["expert_gemm"] = dict(profile="lt-128col-nosplit-v1", algorithms=args.fixed_algorithms)
     if getattr(args, "flash", False):
         numerical["attention_profile"] = "maya-flash-f16-f32kv-v1"
     if getattr(args, "dense_tc", False):
@@ -1779,6 +1781,17 @@ def check_attention_tile(host, cuda):
     device = getattr(cuda, "ifn_small_cuda_attention_tile", lambda: None)()
     if rows != device or rows not in (None, 64, 128):
         raise ValueError("Host and CUDA attention tiles differ")
+
+
+def fixed_algorithms(device, enabled):
+    get_id = getattr(device.lib, "ifn_small_cuda_fixed_algorithm", None)
+    if (get_id is not None) != enabled:
+        raise ValueError("Fixed GEMM requires matching --fixed-gemm and CUDA build")
+    if enabled:
+        ids = [get_id(device.work, i) for i in range(2)]
+        if min(ids) < 0:
+            raise ValueError("Invalid fixed GEMM algorithm")
+        return ids
 
 
 def check_flash_profile(library, enabled):
@@ -1845,6 +1858,9 @@ def run(args):
         with mark(b"ifn_device_setup"):
             projections = [CudaProjections(args.cuda_projections, gpu, cleanup) for gpu in gpu_ids
                            if args.cuda_projections]
+            args.fixed_algorithms = [fixed_algorithms(d, args.fixed_gemm) for d in projections]
+            if args.fixed_gemm and len(set(map(tuple, args.fixed_algorithms))) != 1:
+                raise ValueError("Different fixed GEMM algorithms across GPUs")
             for device in projections:
                 validate = getattr(device.lib, "ifn_small_cuda_mx_scales", None)
                 if (validate is not None) != args.mx_tc:
@@ -2107,6 +2123,8 @@ if __name__ == "__main__":
     for name in ("model", "verified", "library", "output"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--trace-cases", type=Path)
+    parser.add_argument("--fixed-gemm", action="store_true",
+                        help="Fix one cuBLASLt algorithm per residual expert projection")
     parser.add_argument("--flash", action="store_true",
                         help="Experimental FP16 tensor-core attention with FP32 KV storage")
     parser.add_argument("--mx-tc", action="store_true",
@@ -2291,6 +2309,8 @@ if __name__ == "__main__":
                                and args.prompt_reuse == 4 and args.cuda_gpu == 0 and args.second_gpu == 1
                                and args.layer_cut == 24 and not args.frequency_cache):
         parser.error("--prompt-ep requires long 24/24 overlapped CUDA prefill on GPUs 0/1 with four-row reuse")
+    if args.fixed_gemm and (not args.dense_tc or args.mx_tc or not args.prompt_ep or args.generate != 1):
+        parser.error("--fixed-gemm requires striped dense TC prefill, no MX TC and one prediction")
     if args.flash and (not args.dense_tc or args.mx_tc or not args.prompt_ep or args.generate != 1):
         parser.error("--flash requires striped dense TC prefill, no MX TC and one prediction")
     if args.mx_tc and (args.maya_tc != "maya-nvfp4-residual-f32-v1" or not args.prompt_ep

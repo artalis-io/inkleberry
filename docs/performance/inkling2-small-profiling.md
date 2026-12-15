@@ -778,8 +778,10 @@ convolution, short tiles and transfers remain inside the callback.
 
 The largest named device costs were the MXFP8 linear path (14.607 s),
 NVFP4 expansion (10.310 s across 212,522 launches) and the dense join
-(4.121 s). A further 6.377 s is labelled Kernel2 in the short-name
-report. Do not attribute it to a single operation without correlation.
+(4.121 s). Join `CUPTI_ACTIVITY_KIND_KERNEL.demangledName` to `StringIds.id` inside
+the same warm prompt interval to separate the 6.377 s labelled Kernel2.
+CUTLASS BF16 256×128 accounts for 6.357 s (49,200 calls), FP16 128×256
+for 0.020 s (162 calls).
 Device totals overlap. There were 173,046 split-K reduction launches
 and 25,441 runtime stream synchronizations. Their cumulative times
 cannot be added to wall time. Expert callbacks occupy 59% of this

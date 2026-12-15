@@ -96,13 +96,19 @@ __global__ void ifn_tc_scatter(const float *y, const int *idx, float *out,
 }
 
 static cudaError_t ifn_tc_gemm(ifn_small_cuda_work *work, int rows, int k) {
-    const float one = 1.f, zero = 0.f;
     auto *p = work->prompt;
+#ifdef IFN_SMALL_FIXED_GEMM
+    auto &plan = work->fixed[k == ifn_small_intermediate];
+    return plan.run(work->lt, rows * ifn_small_tc_limbs, p->tc_weights, p->tc_rows, p->up, work->stream)
+               ? cudaSuccess : cudaErrorUnknown;
+#else
+    const float one = 1.f, zero = 0.f;
     const auto status = cublasGemmEx(work->blas, CUBLAS_OP_T, CUBLAS_OP_N,
         ifn_small_width, rows * ifn_small_tc_limbs, k, &one, p->tc_weights, CUDA_R_16F, k,
         p->tc_rows, CUDA_R_16F, k, &zero, p->up, CUDA_R_32F, ifn_small_width,
         CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT);
     return status == CUBLAS_STATUS_SUCCESS ? cudaSuccess : cudaErrorUnknown;
+#endif
 }
 
 static cudaError_t ifn_maya_tc_range(ifn_small_cuda_work *work, const ifn_small_resident_weights *table,

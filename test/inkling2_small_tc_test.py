@@ -105,6 +105,41 @@ class Profiles(unittest.TestCase):
             with self.assertRaises(ValueError):
                 tc.compare(*self.paths)
 
+    def test_prefix_diagnosis(self):
+        path = self.paths[0] / "generation.json"
+        data = dict(prompts=[[0] * 2048, [0] * 2019 + [1] * 29], generate=1, runs=[{}] * 4)
+        path.write_text(json.dumps(data))
+        a = [[{0}] * 2048 for _ in range(48)]
+        b = [row.copy() for row in a]
+        with patch.object(tc, "capture", side_effect=lambda *args: ([], [a, b][args[-1]])):
+            with self.assertRaisesRegex(ValueError, "did not change"):
+                tc.prefix_diagnosis(path.parent)
+            b[0][2019] = {1}
+            self.assertEqual(tc.prefix_diagnosis(path.parent)["prefix_changes"], 0)
+            b[12][2018] = {2}
+            self.assertEqual(tc.prefix_diagnosis(path.parent),
+                             dict(prefix_changes=1, suffix_changes=1,
+                                  first_prefix_change=dict(layer=12, position=2018)))
+            data["prompts"][1][0] = 3
+            path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "Expected two"):
+                tc.prefix_diagnosis(path.parent)
+
+    def test_fixed_algorithm_guard(self):
+        from inkling2_small_text import fixed_algorithms
+        from types import SimpleNamespace
+        device = SimpleNamespace(lib=SimpleNamespace(), work=object())
+        self.assertIsNone(fixed_algorithms(device, False))
+        with self.assertRaises(ValueError):
+            fixed_algorithms(device, True)
+        device.lib.ifn_small_cuda_fixed_algorithm = lambda work, i: [7, 9][i]
+        self.assertEqual(fixed_algorithms(device, True), [7, 9])
+        with self.assertRaises(ValueError):
+            fixed_algorithms(device, False)
+        device.lib.ifn_small_cuda_fixed_algorithm = lambda work, i: -1
+        with self.assertRaises(ValueError):
+            fixed_algorithms(device, True)
+
     def test_flash_profile(self):
         from inkling2_small_text import check_flash_profile
         from types import SimpleNamespace

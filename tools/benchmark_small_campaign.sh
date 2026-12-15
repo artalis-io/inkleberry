@@ -2,7 +2,7 @@
 # Linux operator probe. Run at the checkout root under an exclusive reservation.
 set -euo pipefail
 : "${MODEL:?}" "${VERIFIED:?}" "${HOST:?}" "${CUDA:?}" "${OUT:?}" "${GPU0:?}" "${GPU1:?}"
-case ${1:-fast} in fast|tc-panel|affinity-reference|affinity|turnover|joint-turnover|capture-turnover|admission|quantum|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|capture-decode|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
+case ${1:-fast} in fast|tc-panel|tc-prefix|affinity-reference|affinity|turnover|joint-turnover|capture-turnover|admission|quantum|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|capture-decode|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
 [[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held ]]
 [[ $GPU0 != "$GPU1" ]]
 [[ $(ulimit -l) = unlimited || $(ulimit -l) -ge 62914560 ]]
@@ -38,7 +38,7 @@ case ${1:-fast} in
 esac
 proof=(--logit-digest)
 if [[ -n ${PROMPT_EP:-} ]]; then
-    [[ ${1:-} = extended || ${1:-} = profile-extended || ${1:-} = tc-panel ]]
+    [[ ${1:-} = extended || ${1:-} = profile-extended || ${1:-} = tc-panel || ${1:-} = tc-prefix ]]
     proof+=(--prompt-ep "$PROMPT_EP")
 fi
 if [[ ${PROMPT_SCAN:-0} = 1 ]]; then
@@ -48,6 +48,9 @@ fi
 if [[ -n ${PROMPT_PIN_AFTER_MIB:-} ]]; then
     [[ ${PROMPT_SCAN:-0} = 1 && $PROMPT_PIN_AFTER_MIB =~ ^[1-9][0-9]*$ ]]
     proof+=(--pin-after-mib "$PROMPT_PIN_AFTER_MIB")
+fi
+if [[ ${FIXED_GEMM:-0} = 1 ]]; then
+    proof+=(--fixed-gemm)
 fi
 if [[ ${FLASH:-0} = 1 ]]; then
     proof+=(--flash)
@@ -59,7 +62,7 @@ if [[ ${DENSE_TC:-0} = 1 ]]; then
     proof+=(--dense-tc)
 fi
 if [[ -n ${MAYA_TC:-} ]]; then
-    [[ ${1:-} = extended || ${1:-} = profile-extended || ${1:-} = tc-panel ]]
+    [[ ${1:-} = extended || ${1:-} = profile-extended || ${1:-} = tc-panel || ${1:-} = tc-prefix ]]
     proof+=(--maya-tc "$MAYA_TC")
 fi
 run() {
@@ -162,6 +165,14 @@ else
 fi
 profile=0
 if [[ ${1:-} = profile* ]]; then profile=1; fi
+if [[ ${1:-} = tc-prefix ]]; then
+    # Change the final 29 tokens in the same attention tile and expert window.
+    export INKLEBERRY_SMALL_TRACE_PROMPT=1 OMP_NUM_THREADS=8
+    [[ ${#a[@]} -ge 2048 && ${#b[@]} -ge 29 ]]
+    run prefix --generate 1 --head-on-first --long-prefill --prefill-width 2048 --repeat 4 \
+        --prompt-ids "${a[@]:0:2048}" --alternate-prompt-ids "${a[@]:0:2019}" "${b[@]:0:29}"
+    exit 0
+fi
 if [[ ${1:-} = tc-panel ]]; then
     export INKLEBERRY_SMALL_TRACE_PROMPT=1 OMP_NUM_THREADS=8
     for length in "${#a[@]}" "${#b[@]}" "${#c[@]}" "${#d[@]}"; do [[ $length -ge 512 ]]; done
