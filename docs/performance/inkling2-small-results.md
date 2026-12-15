@@ -1790,3 +1790,47 @@ cannot help subsequent uploads. The trial/control throughput ratios
 were 0.976 and 0.985, with paired bootstrap 95% intervals of
 0.932–1.014 and 0.941–1.027. Keep the existing placement. This test
 does not measure fully pinned backing or multi-token decode.
+
+### Upload newly allocated slots on the scan stream
+
+At `aca05e4` test whether the same [Maya-style upload overlap](inkling2-small-competitive-assessment.md#what-still-differs-after-porting-the-expert-arithmetic)
+that covers recycled slots also helps fresh allocations. Add
+`-DIFN_SMALL_SCAN_FRESH` to the `dmacap1` build with
+`-DIFN_SMALL_SCAN_DMA`. Only the protected parallel scan submits
+fresh copies this way. Keep ordinary cudaMalloc, the retirement
+rules, pageable fallback, DMA depth, four chunks and synchronous
+non-scan path unchanged. Allocation can still synchronize work.
+No extra slot pool or pinned memory was requested. The host's hard
+locked-memory limit was 65,928,864 KiB. No limit changes.
+
+Raw scripts and logs on core-1 under the campaign root:
+
+- `freshsan1/run.sh` built wave depths 2 and 24. Compute Sanitizer
+  memcheck reported zero errors for both. The two-GPU fixture now
+  empties both stripes after the recycle check and repeats the
+  projection on fresh slots in NVFP4 and MXFP8. Wave 24 CUDA SHA-256
+  was `133a706c49b38acfc6494db8f632cd99dae1fa8c92dcc0dc6348c500f8287917`.
+- `freshcap1/run.sh` used that build and `wide16/layerhost.so`.
+  All eight 16K held-out prompt route traces and full logits matched
+  `tvheld1/tvcap1/panel` byte for byte. Host injection checks that
+  failed submissions leave neither stripe published, drain both
+  uploaders and allow a retry.
+- `freshtim1/run.sh` and `freshreturn1/run.sh` ran the same
+  `tc-panel` with `PANEL_TRACE=0`, then checked each timing run
+  against `freshcap1/dma/panel` via `tools/compare_small_tc.py --timing`.
+  The return used the previous `dmacap1/nv.so`. Both timing arms
+  reported zero major faults and zero filesystem inputs.
+
+| Build | First tok/s | Three unseen pooled | Four revisits pooled | Seven warm pooled | Slowest warm s |
+|---|---:|---:|---:|---:|---:|
+| Earlier control pooltim1/shared | 572 | 1712 | 1853 | 1790 | 10.65 |
+| freshtim1/dma | 563 | 1780 | 1800 | 1791 | 9.75 |
+| freshreturn1/dma | 572 | 1690 | 1789 | 1745 | 10.67 |
+
+Rates are total input tokens divided by total prefill seconds to
+one prediction. The earlier control ran in a separate session.
+The unseen prompts improved against both controls but the pooled
+warm rate was within the observed control variation. Keep this
+build opt-in. One sequence of eight inputs cannot establish tail
+percentiles or a throughput gain. Peak VRAM figures for the new
+arms were unavailable at reporting time after SSH timed out.
