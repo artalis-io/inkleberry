@@ -589,7 +589,7 @@ class DeviceExperts:
             raise RuntimeError("Incomplete Small group refill")
         return True
 
-    def prompt(self, loader, layer, weights, bias, rows, count, post=None):
+    def prompt(self, loader, layer, weights, bias, rows, count, post=None, *, post_callback=None):
         gpu = self.projections
         start = time.monotonic_ns()
         routes = (Route * count)()
@@ -600,7 +600,7 @@ class DeviceExperts:
         try:
             gpu.check(select(gpu.work, layer, gpu.router_address(layer, weights), bias, rows, routes, count))
             selected = time.monotonic_ns()
-            staged = self.project_prompt(loader, layer, rows, routes, post)
+            staged = self.project_prompt(loader, layer, rows, routes, post, post_callback)
             self.prompt_project_ns += time.monotonic_ns() - staged
             self.prompt_stage_ns += staged - selected
             self.prompt_route_ns += selected - start
@@ -610,7 +610,7 @@ class DeviceExperts:
                 gpu.check(gpu.lib.ifn_small_cuda_prompt_abort(gpu.work))
             raise
 
-    def project_prompt(self, loader, layer, rows, routes, post=None):
+    def project_prompt(self, loader, layer, rows, routes, post=None, post_callback=None):
         gpu = self.projections
         count = len(routes)
         # Preserve token/slot order for LRU. The stage lock covers all
@@ -656,7 +656,7 @@ class DeviceExperts:
             sequence, taps, position = post
             project = gpu.lib.ifn_small_cuda_prompt_project_post
             types.extend([C.c_void_p, C.c_void_p, C.c_int, C.c_void_p])
-            extra = (sequence.lib.ifn_small_cuda_mlp_post, sequence.sequence, position, taps)
+            extra = (post_callback or sequence.lib.ifn_small_cuda_mlp_post, sequence.sequence, position, taps)
         project.argtypes = types
         tensors = getattr(loader, "expert_capture", None)
         if tensors is not None:
@@ -1988,6 +1988,8 @@ if __name__ == "__main__":
                         choices=(1, 2, 3, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 21800, 32768),
                         help="CUDA prompt chunk size (above 128 build host and CUDA with -DIFN_SMALL_WIDE_PROMPT)")
     experiment = parser.add_mutually_exclusive_group()
+    parser.add_argument("--joint-prompt", action="store_true",
+                        help="Group four independent 128-row expert windows in the Small probe")
     parser.add_argument("--pipeline-requests", type=int, choices=(2, 4), default=2)
     experiment.add_argument("--compare-reuse", action="store_true",
                             help="Bracket exact-size expert allocation reuse with fresh allocations")
@@ -2156,4 +2158,10 @@ if __name__ == "__main__":
                               and args.expert_ram_mib is not None):
         parser.error("Pipeline requires two GPUs, two prompts, resident dense weights, a device "
                      "head, an expert RAM budget and at least two generated tokens")
+    if args.joint_prompt and not (args.pipeline == "overlap" and args.pipeline_requests == 4
+            and args.prompt_post and args.prompt_last and args.attention_post and args.logit_digest
+            and args.layer_cut == 24 and args.prefill_width == 128 and args.generate
+            and not (args.compare_reuse or args.compare_decode or args.compare_prefill)
+            and all(len(p) == 128 for p in args.prompts)):
+        parser.error("--joint-prompt requires independent four-lane digested 128-row post windows")
     run(args)

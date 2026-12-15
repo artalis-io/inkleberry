@@ -2,7 +2,7 @@
 # Linux operator probe. Run at the checkout root under an exclusive reservation.
 set -euo pipefail
 : "${MODEL:?}" "${VERIFIED:?}" "${HOST:?}" "${CUDA:?}" "${OUT:?}" "${GPU0:?}" "${GPU1:?}"
-case ${1:-fast} in fast|turnover|capture-turnover|admission|quantum|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|capture-decode|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
+case ${1:-fast} in fast|turnover|joint-turnover|capture-turnover|admission|quantum|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|capture-decode|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
 [[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held ]]
 [[ $GPU0 != "$GPU1" ]]
 [[ $(ulimit -l) = unlimited || $(ulimit -l) -ge 62914560 ]]
@@ -70,7 +70,7 @@ admission() {
         python3 -B test/inkling2_small_pipeline.py "$reference" "$OUT/$arm/pipeline.json"
     done
 }
-if [[ ${1:-} = turnover || ${1:-} = capture-turnover ]]; then
+if [[ ${1:-} = joint-turnover || ${1:-} = turnover || ${1:-} = capture-turnover ]]; then
     panel=(--generate 128 --prefill-width 128 --prompt-turnover)
     flag=--prompt-ids
     count=0
@@ -81,6 +81,18 @@ if [[ ${1:-} = turnover || ${1:-} = capture-turnover ]]; then
         if [[ $count = 1 ]]; then flag=--alternate-prompt-ids; else flag=--extra-prompt-ids; fi
     done <turnover/panel
     [[ $count = 28 ]]
+    if [[ $1 = joint-turnover ]]; then
+        : "${REFERENCE:?}"
+        panel+=(--pipeline overlap --pipeline-requests 4 --repeat 7
+                --frequency-rows 64 --frequency-mru --frequency-reset)
+        for arm in joint after; do
+            extra=()
+            if [[ $arm = joint ]]; then extra=(--joint-prompt); fi
+            run "$arm" "${panel[@]}" "${extra[@]}"
+            python3 -B test/inkling2_small_pipeline.py "$REFERENCE" "$OUT/$arm/pipeline.json"
+        done
+        exit 0
+    fi
     run reference "${panel[@]}" --repeat 28
     if [[ $1 = capture-turnover ]]; then exit 0; fi
     admission "$OUT/reference/generation.json" "${panel[@]}"

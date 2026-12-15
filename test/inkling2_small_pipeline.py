@@ -169,13 +169,18 @@ def first_gap_ownership(lanes, ready):
     return result
 
 
-def run_pair(pool, lanes, prompts, limit, eos, mixed, paired=False, counters=None):
+def run_pair(pool, lanes, prompts, limit, eos, mixed, paired=False, counters=None, joint=None):
     """Time a cohort from dispatch to completion, including any barrier."""
     if paired and (mixed or len(lanes) % 2):
         raise ValueError("Paired decode requires an even cohort and completed prefills")
 
     def generate(i, lane):
-        ready = lane.prefill(prompts[i])
+        try:
+            ready = lane.prefill(prompts[i])
+        except BaseException:
+            if joint:
+                joint.ready.abort()
+            raise
         if mixed:
             lane.decode(limit, eos)
         return ready
@@ -184,6 +189,10 @@ def run_pair(pool, lanes, prompts, limit, eos, mixed, paired=False, counters=Non
     with mark(b"ifn_mixed" if mixed else b"ifn_prompt"):
         first, ready, start = phase(pool, lanes, generate)
     run = {}
+    if joint:
+        if joint.layer != 48:
+            raise RuntimeError("Incomplete joint prompt")
+        first["joint_layers"] = joint.layer
     if mixed:
         wall = first
     else:
@@ -287,6 +296,12 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                         share = owner.lib.ifn_small_cuda_sequence_share_dense
                         share.argtypes = [C.c_void_p, C.c_void_p]
                         owner.check(share(child.sequence, owner.sequence))
+                joint = None
+                if args.joint_prompt:
+                    from inkling2_small_joint import JointPrompt
+                    joint = JointPrompt(lanes, caches, args.layer_cut, args.prefill_width)
+                    for i in range(len(lanes)):
+                        joint.attach(cohort, i)
                 for i, lane in enumerate(lanes):
                     lane.prompt_last = args.prompt_last
                     lane.prefill_width = widths[name]
@@ -305,7 +320,7 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                 pool = (cohort.enter_context(ThreadPoolExecutor(max_workers=len(lanes)))
                         if args.pipeline != "serial" else None)
                 run = run_pair(pool, lanes, prompts, args.generate, eos, args.pipeline == "mixed",
-                               paired, lambda: expert_counters(caches, banks))
+                               paired, lambda: expert_counters(caches, banks), joint)
                 if args.logit_digest:
                     run["logits_sha256"] = [digest.hexdigest() for digest in digests]
                 run["tiers"] = [cache.report() for cache in caches]
@@ -341,6 +356,8 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                       frequency_rows=args.frequency_rows, frequency_prefill_only=args.frequency_prefill_only,
                       device_route=args.device_route, refill_group=args.refill_group,
                       runs=runs[name])
+        if args.joint_prompt:
+            report["joint_prompt"] = True
         if args.pin_layers:
             report["pin_layers"] = sorted(set(args.pin_layers))
         (args.output / f"{name}.json").write_text(json.dumps(report, indent=2) + "\n")
@@ -471,7 +488,11 @@ def qualify(solo, pair, *, require_warm_ram=False):
             overlap = phase_result["overlap_lower_seconds"]
             if single_pair and overlap != 0:
                 raise ValueError("A single decode pair cannot overlap stages")
-            if pair["mode"] != "serial" and not single_pair and not 0 < overlap <= seconds:
+            joint = name == "prefill" and pair.get("joint_prompt")
+            if joint and (pair["mode"] != "overlap" or len(outputs) != 4
+                          or phase_result.get("joint_layers") != 48 or not 0 <= overlap <= seconds):
+                raise ValueError("Incomplete joint prompt evidence")
+            if pair["mode"] != "serial" and not (single_pair or joint) and not 0 < overlap <= seconds:
                 raise ValueError(f"No measured {name} overlap for pair {i + 1}")
             if name == "wall":
                 for ids, ttft, intervals in zip(outputs, phase_result["ttft"], run["intervals"], strict=True):
