@@ -7,11 +7,22 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
-from analyze_small_long import attention, projections, tc_projections
+from analyze_small_long import attention, label_uploads, projections, tc_projections
 from analyze_small_campaign import direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
 class Occupancy(unittest.TestCase):
+    def test_layer_major_uploads(self):
+        rows = [dict() for _ in range(144)]
+        label_uploads(rows, 21800, 8192)
+        self.assertEqual(rows[96], dict(layer=32, window=0, offset=0, positions=8192))
+        self.assertEqual(rows[-1], dict(layer=47, window=2, offset=16384, positions=5416))
+        label_uploads(rows, 16385, 8192)
+        self.assertEqual(rows[1]["positions"], 8191)
+        self.assertEqual(rows[2]["positions"], 2)
+        with self.assertRaises(ValueError):
+            label_uploads(rows[:-1], 16385, 8192)
+
     def test_overlap(self):
         rows = [(0, 8, 0), (1, 3, 0), (2, 9, 1), (4, 10, 0), (11, 12, 1)]
         self.assertEqual(utilization(rows, 0, 13), dict(active_s=[10e-9, 8e-9], simultaneous_s=7e-9))
@@ -267,6 +278,20 @@ class Campaign(unittest.TestCase):
         run["prefetch"]["upload_bytes"] = 100
         candidate.write_text(json.dumps(data))
         self.assertEqual(compare_prefill(paths, prompt_prefetch=True)["repeats"], 1)
+
+        data["prefetch_min_rows"] = 8192
+        self.path.write_text(json.dumps(data))
+        data["prompt_prefetch"] = "previous-window-yield-v1"
+        candidate.write_text(json.dumps(data))
+        with self.assertRaises(ValueError):
+            compare_prefill(paths, prefetch_yield=True)
+        run["prefetch"]["deferred"] = 1
+        candidate.write_text(json.dumps(data))
+        self.assertEqual(compare_prefill(paths, prefetch_yield=True)["repeats"], 1)
+        with self.assertRaises(ValueError):
+            compare_prefill(paths, prefetch_yield=True, prompt_prefetch=True)
+        with self.assertRaises(ValueError):
+            compare_prefill([candidate, self.path, candidate], prefetch_yield=True)
 
     def test_prefill_reversal(self):
         ram = dict(process_storage_read_bytes=0)

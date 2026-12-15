@@ -244,13 +244,25 @@ def compare_mtp(control, candidate):
 
 
 def compare_prefill(paths, *, prompt_ep=None, prompt_scan=False, pin_after_mib=None,
-                    resident_frames=False, device_rows=False, pin_mx=False, prompt_prefetch=False):
+                    resident_frames=False, device_rows=False, pin_mx=False, prompt_prefetch=False, prefetch_yield=False):
     """Fixed prompt A/B/A. Compare repeat positions, excluding each process start."""
     arms = []
     reference = None
     for index, path in enumerate(paths):
         result = summarize(path)
         config = json.loads(path.read_text())
+        if prefetch_yield:
+            expected = "previous-window-yield-v1" if index == 1 else "previous-window-ram-v1"
+            if (prompt_prefetch or resident_frames or device_rows or prompt_ep or prompt_scan
+                    or pin_mx or pin_after_mib is not None
+                    or config.pop("prompt_prefetch", None) != expected
+                    or config.get("prefetch_min_rows") != 8192
+                    or config.get("expert_placement") != "prompt-even-odd-parallel"
+                    or config.get("prompt_eviction") != "previous-layer-mru-v1"
+                    or any(r.get("prompt_swap_bytes") != [0, 0] for r in config["runs"])
+                    or not any(r["prefetch"]["upload_bytes"] for r in config["runs"][1:])
+                    or index == 1 and not any(r["prefetch"].get("deferred", 0) > 0 for r in config["runs"][1:])):
+                raise ValueError("Expected active prefetch with deferral on the middle arm")
         if prompt_prefetch:
             expected = "previous-window-ram-v1" if index == 1 else None
             if (resident_frames or device_rows or prompt_ep or prompt_scan or pin_mx or pin_after_mib is not None
@@ -482,6 +494,7 @@ if __name__ == "__main__":
     compare.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     compare.add_argument("--prompt-ep", choices=("parallel", "serial"))
     compare.add_argument("--prompt-prefetch", action="store_true")
+    compare.add_argument("--prefetch-yield", action="store_true")
     compare.add_argument("--prompt-scan", action="store_true")
     compare.add_argument("--pin-after-mib", type=int)
     compare.add_argument("--resident-frames", action="store_true")
@@ -500,7 +513,7 @@ if __name__ == "__main__":
         print(json.dumps(compare_prefill(args.reports, prompt_ep=args.prompt_ep, prompt_scan=args.prompt_scan,
                                          pin_after_mib=args.pin_after_mib, resident_frames=args.resident_frames,
                                          device_rows=args.device_rows, pin_mx=args.pin_mx,
-                                         prompt_prefetch=args.prompt_prefetch)))
+                                         prompt_prefetch=args.prompt_prefetch, prefetch_yield=args.prefetch_yield)))
     else:
         for report in args.reports:
             print(json.dumps(summarize(report)))

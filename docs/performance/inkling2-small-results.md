@@ -1133,3 +1133,51 @@ return arm does not establish a speed win. The panel cannot estimate
 tail latency or decode speed. Saving even the entire remaining 1,152
 MiB rank buffer per card solely to enlarge residency looks unlikely
 to close the multi-second gap. Prioritize overlap and useful compute.
+
+### Yielding to the router during previous-window prefetch
+
+[Hypothesis and protocol](inkling2-small-prefill.md#yield-speculative-transfers-when-attention-finishes).
+At 8K, all three `pfyieldcap1` runs matched `combo1` byte for byte
+on route traces and final logits. The first request had no predictions
+to prefetch. The two repeats deferred 2,452 and 2,587 expert uploads.
+
+Use the same combined scalar build in all three processes. Under the
+campaign guards run the following with the combined arithmetic exports.
+Each arm uses mapped pageable backing, no prefix reuse and the same
+21,800-token C prompt. Raw per-process commands are in each run.sh.
+
+```bash
+export MAPPED_PAGES=1 PROMPT_PREFETCH=1 LENGTH=21800 REPEAT=7
+for arm in pfmap1 pfyield1 pfmapreturn1; do
+    export PREFETCH_YIELD=0
+    if [[ $arm = pfyield1 ]]; then export PREFETCH_YIELD=1; fi
+    OUT="$RAW/$arm/trial" bash tools/benchmark_small_campaign.sh extended
+done
+python3 -B tools/benchmark_small_campaign.py compare-prefill --prefetch-yield \
+    "$RAW"/{pfmap1,pfyield1,pfmapreturn1}/trial/long21800/generation.json
+```
+
+| Warm metric, six repeats per arm | Wait before | Yield | Wait after |
+|---|---:|---:|---:|
+| Median tok/s ± MAD | 1416.17 ± 3.83 | 1423.13 ± 6.64 | 1414.71 ± 5.14 |
+| Minimum–maximum tok/s | 1412–1421 | 1377–1437 | 1402–1424 |
+| Median seconds through first prediction | 15.394 | 15.318 | 15.409 |
+| Median seconds waiting at router | 1.957 | 0.022 | 1.953 |
+| Median prefetched GiB | 136.60 | 79.49 | 136.60 |
+| Median GiB unused in predicted window | 5.55 | 0.75 | 5.55 |
+| Median total expert H2D GiB | 149.68 | 149.68 | 149.68 |
+| Sampled peak MiB per card, including startup | 90866 / 89108 | 90866 / 89300 | 90866 / 89290 |
+
+All 21 requests produced token 150497 and the same full logit digest.
+First requests measured 528.98, 529.80 and 528.42 tok/s. Warm repeats
+recorded zero process storage reads and all requests sampled zero swap.
+The candidate deferred a median 2,890 predicted uploads. The sum of
+demand misses and predicted uploads stayed identical at every warm
+repeat index. Fewer unused predictions within the current window did
+not reduce total PCIe bytes across the request.
+
+The paired bootstrap 95% intervals for the two throughput ratios were
+0.988–1.010 and 0.994–1.009. Both include parity. The slowest warm
+candidate request also took longer than either control's slowest.
+Leave the cutoff off by default. Six observations do not support
+p99 conclusions. No decode timing follows from a single prediction.

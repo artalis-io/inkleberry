@@ -807,7 +807,7 @@ class PrefetchTest(unittest.TestCase):
         for _ in range(3):
             self.plan.start(self.loader, 1)
         self.pool.submit.assert_called_once_with(self.caches[0].stage_stripes,
-                                                 self.loader, 1, self.caches, (0, 2))
+                                                 self.loader, 1, self.caches, (0, 2), None)
         with self.assertRaises(RuntimeError):
             self.plan.observe(1, [0])
         self.caches[0].entries.update({(1, 0): (10, 4), (1, 2): (20, 4)})
@@ -820,6 +820,42 @@ class PrefetchTest(unittest.TestCase):
         self.plan.reset(8192)
         self.plan.start(self.loader, 1)
         self.assertEqual(self.plan.uploads, (4,))
+
+    def test_yield_drains_inflight_and_defers_unstarted(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        ready = Barrier(3, timeout=5)
+        ids = (0, 1, 2, 3)
+        ram = SimpleNamespace(entries=OrderedDict.fromkeys((1, e) for e in ids), pinned={})
+        loader = SimpleNamespace(layer_index=1, expert_ram=ram)
+        with ThreadPoolExecutor(max_workers=1) as stripe, ThreadPoolExecutor(max_workers=1) as pool:
+            plan = PromptPrefetch(pool, self.caches, yield_to_route=True)
+            plan.reset(8192)
+            plan.history[1] = ids
+            self.caches[0].ep_pool = stripe
+            self.caches[0].stage_stripes = DeviceExperts.stage_stripes.__get__(self.caches[0])
+
+            def access(snapshot, layer, expert, prompt):
+                ready.wait()
+                self.assertTrue(plan.stop.wait(5))
+                cache = self.caches[expert & 1]
+                cache.entries[layer, expert] = (10, 4)
+                cache.misses += 1
+
+            for cache in self.caches:
+                cache.entries.clear()
+                cache.access.side_effect = access
+            plan.start(loader, 1)
+            ready.wait()
+            plan.join()
+            self.assertEqual(plan.uploads, (0, 1))
+            self.assertEqual(list(ram.entries), [(1, 2), (1, 3), (1, 0), (1, 1)])
+            plan.observe(1, [1, 2, 3])
+            self.assertEqual(plan.stats["deferred"], 2)
+            self.assertEqual(plan.stats["upload_bytes"], 8)
+            self.assertEqual(plan.stats["unused_bytes"], 4)
+            self.assertEqual([cache.misses for cache in self.caches], [0, 0])
 
     def test_short_prompt_clears_and_does_not_train_prefetch(self):
         for length in (8191, 512, 8192):

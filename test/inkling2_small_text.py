@@ -16,7 +16,7 @@ import math
 import mmap
 import os
 import time
-from threading import Lock
+from threading import Event, Lock
 from pathlib import Path
 import struct
 import sys
@@ -668,7 +668,7 @@ class DeviceExperts:
         self.ep_pool = pool
         self.ep_peer = peer
 
-    def stage_stripes(self, loader, layer, stripe, picks):
+    def stage_stripes(self, loader, layer, stripe, picks, stop=None):
         # Only a fully RAM-resident layer window enters here. No insertions,
         # unpins or eviction until both GPU uploaders have returned. Serialize
         # checkpoint view resolution and replay host recency in route order.
@@ -685,6 +685,10 @@ class DeviceExperts:
         def stage(device):
             for expert in picks:
                 if (expert & 1) == device:
+                    # Stop only between complete uploads. A descriptor must
+                    # be visible before the router can treat its slot as hot.
+                    if stop is not None and stop.is_set():
+                        break
                     if stripe[device].access(snapshot, layer, expert, prompt=True) is not None:
                         raise RuntimeError("Small prompt expert exceeds device budget")
 
@@ -693,8 +697,13 @@ class DeviceExperts:
             stage(0)
         finally:
             other.result()
+        if stop is not None:
+            # The predictor only submits distinct misses. Scan eviction
+            # protects this layer through both workers' final publication.
+            picks = tuple(e for e in picks if (layer, e) in stripe[e & 1].entries)
         for expert in picks:
             ram.entries.move_to_end((layer, expert))
+        return picks
 
     def project_prompt(self, loader, layer, rows, routes, post=None, post_callback=None):
         gpu = self.projections
@@ -1342,7 +1351,8 @@ class PromptPrefetch:
     """
     MIN_ROWS = 8192
 
-    def __init__(self, executor, caches):
+    def __init__(self, executor, caches, *, yield_to_route=False):
+        self.stop = Event() if yield_to_route else None
         self.executor = executor
         self.caches = caches
         self.history = {}
@@ -1359,6 +1369,8 @@ class PromptPrefetch:
         if not self.enabled:
             self.history.clear()
         self.stats = dict(upload_bytes=0, unused_bytes=0, uploads=0, unused=0, wait_ns=0)
+        if self.stop is not None:
+            self.stats["deferred"] = 0
 
     def start(self, loader, layer):
         if self.layer == layer:  # Further attention tiles in the same window.
@@ -1370,13 +1382,20 @@ class PromptPrefetch:
                              if (layer, e) in loader.expert_ram.entries
                              and (layer, e) not in self.caches[e & 1].entries)
         if self.uploads:
+            if self.stop is not None:
+                self.stop.clear()
             self.future = self.executor.submit(self.caches[0].stage_stripes,
-                                               loader, layer, self.caches, self.uploads)
+                                               loader, layer, self.caches, self.uploads, self.stop)
 
     def join(self):
         if self.future is not None:
             start = time.monotonic_ns()
-            self.future.result()
+            if self.stop is not None:
+                self.stop.set()
+            completed = self.future.result()
+            if self.stop is not None:
+                self.stats["deferred"] += len(self.uploads) - len(completed)
+                self.uploads = completed
             self.stats["wait_ns"] += time.monotonic_ns() - start
             self.future = None
 
@@ -1899,7 +1918,8 @@ def generate(args, library, loader, profile, caches):
     if args.mapped_pages:
         numerical["pageable_backing"] = "private-shard-willneed-v1"
     if args.prompt_prefetch:
-        numerical["prompt_prefetch"] = "previous-window-ram-v1"
+        numerical["prompt_prefetch"] = ("previous-window-yield-v1" if args.prefetch_yield
+                                         else "previous-window-ram-v1")
         numerical["prefetch_min_rows"] = PromptPrefetch.MIN_ROWS
     if args.prompt_scan:
         numerical["prompt_eviction"] = "previous-layer-mru-v1"
@@ -2212,7 +2232,7 @@ def capture(args, identity, shards, library, profile, cases, ram, cuda, attentio
                         raise ValueError("Prompt prefetch requires non-evicting RAM")
                     # Drain on error before closing mapped weights or RAM.
                     with ThreadPoolExecutor(max_workers=1) as executor:
-                        loader.prefetch = PromptPrefetch(executor, caches)
+                        loader.prefetch = PromptPrefetch(executor, caches, yield_to_route=args.prefetch_yield)
                         generate(args, library, loader, profile, caches)
                 else:
                     generate(args, library, loader, profile, caches)
@@ -2324,6 +2344,7 @@ if __name__ == "__main__":
                         help="Group prompt expert projections across the prefill window")
     parser.add_argument("--prompt-reuse", type=int, choices=(1, 2, 4, 8), default=1,
                         help="Equal-expert row limit (8 requires both MMA projections)")
+    parser.add_argument("--prefetch-yield", action="store_true", help="Stop speculative uploads at the router fence")
     parser.add_argument("--prompt-prefetch", action="store_true", help="Stage prior picks during attention")
     parser.add_argument("--prompt-scan", action="store_true", help="Protect current layer and evict newest other slots")
     parser.add_argument("--prompt-ep", choices=("serial", "parallel"), help="Stripe long prompt experts over GPUs 0/1")
@@ -2479,6 +2500,8 @@ if __name__ == "__main__":
     if args.expert_lookahead and not (args.device_route and args.reuse_slots and args.expert_pinned_mib
                                       and args.logit_digest and not args.refill_group):
         parser.error("Lookahead needs device routing, reused slots, pinned RAM, logit digests and no group refill")
+    if args.prefetch_yield and not args.prompt_prefetch:
+        parser.error("--prefetch-yield requires --prompt-prefetch")
     if args.prompt_prefetch and not (args.prompt_scan and args.prompt_ep == "parallel" and args.prompt_reads
                                      and args.expert_ram_mib and args.generate == 1 and args.ep_sum
                                      and not args.verify_mtp and not args.expert_lookahead and not args.pipeline):

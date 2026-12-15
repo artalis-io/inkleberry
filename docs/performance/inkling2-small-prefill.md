@@ -2469,3 +2469,38 @@ The extended fixture in `compactdecode1` also forces one resident and
 seven missing experts on a singleton before replaying it fully resident.
 Both control and compact builds produced bit-identical split and hot
 outputs on layers 0 and 40, with zero memcheck errors.
+
+### Yield speculative transfers when attention finishes
+
+Maya [fences groups of predicted uploads](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1484-L1515)
+on the compute stream. The previous-window predictor in our Small
+qualification driver waits for every predicted upload before routing.
+The earlier `pfatt2` first warm repeat waited 1.972 s on this join.
+Eliminating that entire wait on a 15.4 s prompt would yield about
+1,623 tok/s if the deferred work were entirely hidden. Actual demand
+may still need most of those bytes.
+
+Test an earlier handoff to the existing refill waves. With both
+`PROMPT_PREFETCH=1` and `PREFETCH_YIELD=1`, each stripe checks a
+stop event before starting another predicted expert. When attention
+finishes, the owner sets the event and drains both workers. At most
+one upload per device can still be in progress or past its last check.
+No descriptor becomes eligible for routing until the worker has
+finished the upload and published that descriptor. No cache mutation
+runs concurrently with the router. A worker error fails the request.
+
+The candidate list contains only distinct misses from non-evicting
+RAM. The current layer is protected from eviction throughout staging.
+After both workers finish, intersect the predictions with resident
+slots in the original order. Only these completed uploads count as
+prefetch, replay host recency or adjust demand miss counters. Count
+the remaining predictions as deferred. Routing can pick any of them
+for ordinary wave refill. The cutoff depends on relative CPU and GPU
+timing, so traffic can vary even when logits agree exactly.
+
+The CPU regression in `test/inkling2_small_refill.py` uses a barrier
+to put both uploaders inside an access before the owner calls join.
+It checks that two in-flight transfers complete and the other two
+are deferred. One completed transfer goes unused. Run the existing
+8K route capture with private mapped pages and both flags before
+timing any candidate.
