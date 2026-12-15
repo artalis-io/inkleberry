@@ -753,3 +753,54 @@ Warm performance improved on this single repeated input. Fresh
 workload transitions, long continuations, decode handoff and concurrent
 request latency need independent qualification. Even the faster repeat
 takes 31.08 s against the initial 16.38 s objective.
+
+## Delayed pinning on the two-device scan
+
+The scan retained early layers on the GPUs. First-touch pinning
+therefore served zero warm expert uploads. In `9143849` the campaign
+can instead defer host pinning until the host cache has committed
+157,696 MiB, the sum of both device expert budgets. This is a fixed
+threshold, not an oracle for future misses. It uses the existing
+loader, 61,432 MiB pin cap, 352 GiB host cache and unchanged CUDA
+binaries. Only the opt-in striped scan experiment selects it.
+
+On core-1, `$RAW/pinstripe1/{before,trial,after}` repeated the same
+8,192-token C prompt seven times per process with fresh KV. Each
+process includes one cold request. Warm throughput is the median and
+range over the other six requests, through first prediction. These
+are single-request prefill rates.
+
+| Pin placement | Cold tok/s | Warm tok/s [min, max] | Warm median TTFT | Peak pinned GiB | GPU peaks MiB |
+|---|---:|---:|---:|---:|---:|
+| First touch | 125.38 | 263.75 [260.43, 267.52] | 31.060 s | 59.984 | 89396 / 89290 |
+| After 154 GiB | 124.56 | 276.17 [270.88, 279.96] | 29.663 s | 59.987 | 89394 / 89300 |
+| First touch | 127.41 | 264.46 [260.34, 267.06] | 30.977 s | 59.984 | 89396 / 89296 |
+
+Both warm ratios cleared parity, 1.0471 [1.0317, 1.0576] and 1.0443
+[1.0298, 1.0522] with paired bootstrap 95% intervals. The total
+median expert upload stayed at 117.302 GiB. Delayed pinning supplied
+59.56 GiB of the first warm upload and 56.26 GiB of the last. None of
+the six warm trial requests recorded a process storage read. Peak RSS
+was 282.0 GiB in the trial and within 0.2 GiB of either control.
+GPU peaks are 500 ms samples. The pinned figures cover expert backing.
+
+All 21 full logit digests matched the [residual profile](inkling2-small-prefill.md#placement-reversal).
+The cold trial was slower than both controls. Initial pinning took
+11.50 s versus 10.92 and 11.06 s, with different physical read
+volumes. Keep this option for repeat-workload tests only. Neither
+the delay threshold nor the result generalizes to other cache sizes,
+unseen workloads or sustained serving without further measurements.
+
+With the same libraries and prepared inputs as the placement panel,
+use a new output directory and run the following from the fixture root.
+
+```bash
+export PROMPT_EP=parallel PROMPT_SCAN=1
+for arm in before trial after; do
+    unset PROMPT_PIN_AFTER_MIB
+    if [[ $arm = trial ]]; then export PROMPT_PIN_AFTER_MIB=157696; fi
+    LENGTH=8192 REPEAT=7 OUT="$PWD/$arm" bash tools/benchmark_small_campaign.sh extended
+done
+python3 -B tools/benchmark_small_campaign.py compare-prefill --pin-after-mib 157696 \
+    {before,trial,after}/long8192/generation.json
+```

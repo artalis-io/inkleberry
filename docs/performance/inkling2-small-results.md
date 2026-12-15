@@ -259,3 +259,13 @@ measure input tokens through first prediction for one request.
 No decode, multi-user or matched Maya speed claim follows from them.
 Both switches remain off by default. Raw directories are
 `stripe1` through `stripe5` under the campaign root.
+
+### Pinned transfer placement
+
+On the same 8K C input, [delaying pinning](inkling2-small-streaming.md#delayed-pinning-on-the-two-device-scan)
+raised median warm prefill to 276.17 tok/s versus 263.75 and 264.46.
+First-request throughput was 124.56 tok/s. All 21 complete logit
+hashes matched the experimental residual control.
+[Callback timing](inkling2-small-profiling.md#where-the-striped-8k-pass-stalls)
+accounts for 9.015 s of inactivity on the instrumented warm request.
+The raw timing and profile directories are `pinstripe1` and `pinstripe2`.

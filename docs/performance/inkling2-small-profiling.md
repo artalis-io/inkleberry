@@ -607,3 +607,56 @@ of 16.384 s. Advancing both GPUs on the same layer and raising
 effective arithmetic throughput are more consequential than another
 shared tile variant. The independently tested stripe replay remains
 a candidate for a separate, opt-in integration review.
+
+## Where the striped 8K pass stalls
+
+In `d7e50d1` the optional NVTX trace tags synchronous attention,
+prompt expert, stage transfer and head callbacks. The analyzer intersects
+each interval with the union of all device kernel and copy intervals.
+Gaps between callbacks are assigned to the next callback's **before**
+bucket, including initial setup after the prompt marker. They include
+host work, scheduling, callback overhead and waiting. They do not
+measure an individual CPU function. The wall intervals are disjoint.
+
+Reproduce with the [delayed pinning environment](inkling2-small-streaming.md#delayed-pinning-on-the-two-device-scan)
+and the uninstrumented trial report as the independent reference.
+
+```bash
+export PROMPT_EP=parallel PROMPT_SCAN=1 PROMPT_PIN_AFTER_MIB=157696
+LENGTH=8192 OUT=$PWD/ns bash tools/benchmark_small_campaign.sh profile-extended
+python3 -B tools/analyze_small_campaign.py ns/long8192.sqlite \
+    "$RAW/pinstripe1/trial/long8192" >ns.json
+```
+
+The two replay predictions and logit hashes matched the uninstrumented
+trial. Warm request in `$RAW/pinstripe2/ns.json` on core-1, in seconds.
+
+| Interval | Calls | Wall | Neither GPU active |
+|---|---:|---:|---:|
+| Before attention | | 3.952 | 3.952 |
+| Attention including projections and convolution | 12,288 | 11.612 | 1.000 |
+| Before expert submission | | 1.988 | 1.988 |
+| Experts including routing, refills, ordered sum and convolution | 192 | 13.862 | 1.876 |
+| Stage handoff | 8,192 | 0.236 | 0.177 |
+| Head | 1 | 0.001 | <0.001 |
+| Other gaps and tail | | 0.023 | 0.023 |
+| Total | | 31.675 | 9.015 |
+
+The cross-device union was 17.377 s kernel only, 4.019 s copy only,
+1.264 s overlapping and 9.015 s neither. Both GPUs were active
+together for 6.420 s. CUPTI recorded 144,055,631,184 H2D bytes,
+15,278,028,264 D2H and 36,594,393,480 peer. The trace is slower
+than the uninstrumented median. Exclude it from timing comparisons.
+
+**Decision for review.** The 5.94 s between submissions before attention
+and experts accounts for 65.9% of the observed idle time. In
+[the stage loop](../../test/inkling2_small_text.c), host
+`ifn_small_attention_inputs` and `ifn_small_mlp_input` read frame
+history, mix across depth and apply RMS normalization. The host also
+updates residuals between windows. Test a device-resident frame path
+on the owning stage with the original ordered arithmetic as the oracle.
+Compare every frame component at block transitions before attaching
+it to the expert path. Avoid a change to the installed runtime.
+Even deleting all 9.015 idle seconds leaves 22.66 s of device work
+in this trace, above the 16.384 s target. Dense projections, attention
+and expert work will also need improvements.
