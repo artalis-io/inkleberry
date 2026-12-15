@@ -359,6 +359,23 @@ class Campaign(unittest.TestCase):
         candidate.write_text(json.dumps(data))
         self.assertEqual(compare_prefill(paths, prefetch_next_mx=True)["repeats"], 1)
 
+    def test_matching_logits_cannot_hide_route_drift(self):
+        ram = dict(process_storage_read_bytes=0)
+        run = dict(tokens=[7], logits_sha256="ab"*32, decode_seconds=[], prefill_seconds=5,
+                   expert_tiers=[dict(hits=384, misses=0, expert_upload_bytes=0)],
+                   prefill_ram=ram, decode_ram=ram, prompt_trace=True)
+        self.path.write_text(json.dumps(dict(prompts=[[1], [2]], generate=1, runs=[run]*4)))
+        traces = [self.path.with_name(f"prompt-{i}.jsonl") for i in range(4)]
+        for i, trace in enumerate(traces):
+            trace.write_text(json.dumps([0, [i % 2]]))
+        summarize(self.path)
+        traces[2].write_text("[0,[3]]")
+        with self.assertRaisesRegex(ValueError, "route drift at run 2"):
+            summarize(self.path)
+        traces[2].unlink()
+        with self.assertRaisesRegex(ValueError, "Missing prompt route"):
+            summarize(self.path)
+
     def test_wide_gemm_reversal(self):
         ram = dict(process_storage_read_bytes=0)
         run = dict(tokens=[7], logits_sha256="ab" * 32, decode_seconds=[], prefill_seconds=5,

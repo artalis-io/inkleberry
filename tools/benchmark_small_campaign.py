@@ -147,6 +147,7 @@ def summarize(path, *, wall_only=False):
             paired and report["mode"] not in ("serial", "overlap") and not (mixed and wall_only)):
         raise ValueError("Expected fixed prompts and separate prefill/decode intervals")
     signatures = {}
+    routes = {}
     samples = []
     for i, r in enumerate(report["runs"]):
         if r.get("decode_capture"):
@@ -180,6 +181,20 @@ def summarize(path, *, wall_only=False):
         signature = (tokens, r["logits_sha256"])
         if signatures.setdefault(key, signature) != signature:
             raise ValueError("Prediction or logit drift")
+        # Identical logits can hide a divergent intermediate trace.
+        # Compare recorded routes only within repetitions of the same prompt.
+        digest = None
+        if r.get("prompt_trace"):
+            trace = path.with_name(f"prompt-{i}.jsonl")
+            if not trace.is_file() or not trace.stat().st_size:
+                raise ValueError(f"Missing prompt route capture at run {i}")
+            sha = hashlib.sha256()
+            with trace.open("rb") as stream:
+                for block in iter(lambda: stream.read(1 << 20), b""):
+                    sha.update(block)
+            digest = sha.digest()
+        if routes.setdefault(key, digest) != digest:
+            raise ValueError(f"Prompt route drift at run {i}")
         if (elapsed <= 0 or useful < 0 or not mixed and (pre <= 0 or (useful and dec <= 0))
                 or any(not 0 < t <= elapsed for t in ttft)
                 or any(not 0 < t <= elapsed for lane in intervals for t in lane)):
