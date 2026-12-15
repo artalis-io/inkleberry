@@ -2326,3 +2326,134 @@ all three 32K captures with both transfers staged. All six staged
 captures across the two plans matched the original Hungarian route
 and logit hashes above. Keep direct peer qualification suspended
 until both directions pass data checks and the pinned traces reproduce.
+
+### Explicit Small transport without peer mapping
+
+On December 16 at `62f5bae` we isolated the copy failure by varying
+one CUDA call in fresh processes. core-1 reported driver 620.70.10,
+CUDA 13.5 for the build, identity mappings for both IOMMU groups
+and peer capability in both directions. No relevant Xid appeared
+in the kernel journal for the incident. Capability alone failed
+to predict payload integrity.
+
+Use `ltpeer1/check.cu` for direct access. For `ltpeer2/check.cu`
+omit only `cudaDeviceEnablePeerAccess(0,0)` on GPU 1. Each process
+tests eight 288 MiB copies split evenly between directions and
+synchronous and asynchronous APIs. In `ltpeer3` alternate the two
+executables twice with fresh CUDA contexts. All 16 copies with
+explicit mapping failed every word. All 16 without mapping passed
+every word. This isolates an activation condition on this host.
+The physical cause and the transport CUDA chooses internally
+without mapping remain unknown.
+
+The private Small driver now accepts `--no-peer-access`. This skips
+explicit mapping at creation. Both model libraries continue to use
+the same CUDA copy calls. Start a fresh process for every arm.
+Never retry a failed request in another mode. Both transport
+choices require bidirectional payload checks and matching reference
+outputs. The independent request pipeline already passes a private
+host frame between stages and rejects this option. Mini and the
+public provider are unchanged.
+
+Use the earlier Small 16K expert window setup and rebuild both
+CUDA libraries from the current sources with the flags in
+`np32a/build.sh` and `np32b/build.sh`. Keep `wide16/layerhost.so`
+and its frame library. Set CUDA to the corresponding build and
+use separate output directories.
+
+```bash
+export NO_PEER_ACCESS=1 SUITE=held INKLEBERRY_SMALL_TRACE_PROMPT=1
+export PREFETCH_NEXT_MX=0 SCAN_KEEP_ROWS=32 MAPPED_PAGES=1
+export PREFETCH_YIELD=1 PROMPT_PREFETCH=1
+WIDE_LT="$trial" LENGTH=32768 REPEAT=3 bash tools/benchmark_small_campaign.sh extended
+python3 -B tools/benchmark_small_campaign.py summarize "$OUT/long32768/generation.json"
+for i in 0 1 2; do
+    cmp "$OUT/long32768/prompt-$i.jsonl" "$RAW/mx32cap0/trial/long32768/prompt-0.jsonl"
+    cmp "$OUT/long32768/logits-$i.f32" "$RAW/mx32cap0/trial/long32768/logits-0.f32"
+done
+```
+
+All six Hungarian captures in `np32a` (original) and `np32b` (wide)
+matched the original 12,582,912 expert selections and 200,058 final
+logits byte for byte. All predicted 60732. These are traced
+correctness checks through one prediction. They are excluded from
+throughput comparisons.
+
+For temporal verification, set `NO_PEER_ACCESS=1` and repeat the
+[short-context test](#short-context-speculation-and-independent-requests).
+Rebuild both the greedy control and the verification CUDA library
+with the handoff guard. See `npmtp1/run.sh` for the two build
+commands and reuse the pinned `qual2/draft.so`. The two greedy
+controls and MTP replay each matched all 14 original cases, 896
+tokens and every logit digest. MTP committed 882 tokens after
+the first predictions over 497 steps, accepting 385 of 490 proposals.
+Every proposal, accepted length, correction and discard matched.
+This covers short speculative decode and rollback only.
+
+The initial post-run script compared entire blocks, including the
+elapsed time of each step, and failed. The corrected comparison
+`npmtp1/check-outcomes.sh` requires positive elapsed times and
+compares every other block field for equality with `qual2`.
+Both built-in greedy comparisons also passed. System memory PSI
+full avg10 reached 29.95% during this experiment. Exclude these
+timings from performance claims.
+
+For 90 KiB layer handoffs, build the existing standalone C transport
+test as above. In `np90`, alternate `./handoff --unmapped` and
+`./handoff --staged` five times in fresh processes. Median of five
+1,000-copy means was 12.085 µs (12.060–12.178) without mapping and
+13.243 µs (13.207–13.294) with explicit host staging. The program
+compares the final destination payload after each loop.
+
+In `npdev1` use the 21,800-token development command above with
+`NO_PEER_ACCESS=1 WIDE_LT=1 CUDA=$RAW/np32b/nv.so`, tracing off.
+All seven runs matched ltb1 on predictions, logit digests and
+tensor-core selection counts. The first request took 50.211 s
+(434 tok/s) with 61.53 GiB of process storage reads and 283.33 GiB
+of expert uploads. The next six recorded zero storage reads and
+156.67 GiB median expert uploads. Warm median was 2,048 ± 42 tok/s
+(MAD), worst warm time 11.041 s. Peak device usage was 90,868 /
+89,312 MiB. The earlier mapped run had zero first-use storage reads,
+so these first requests cannot isolate the cost of the transport.
+
+For 16,384-token workload transitions, use the same environment with
+`SUITE=held PANEL_LENGTH=16384 PANEL_TRACE=0 NO_PEER_ACCESS=1`.
+Run `bash tools/benchmark_small_campaign.sh tc-panel` with
+`WIDE_LT=0,1,0` in sequence, selecting the matching library and
+new OUT for each call. The exact commands and comparison against
+`rankcap1/dma` are in `nppanel1/run.sh`. Inputs are Hungarian, math,
+extraction and legal, followed by revisits in that order. Treat
+these previously exercised prompts as development data. All 24
+predictions, tensor-core selection counts and logit digests matched
+the saved captures. No prefix reuse or sampled boundary swap.
+
+| Plan | First tok/s | Three unseen | Four revisits | Pooled warm | Worst warm s | Storage GiB | GPU peaks MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Original before | 530 | 1718 | 1866 | 1799 | 9.879 | 20.34 | 90880 / 89314 |
+| Wide | 562 | 1963 | 1901 | 1927 | 9.127 | 0 | 89124 / 89310 |
+| Original after | 561 | 2004 | 1866 | 1923 | 9.354 | 0 | 90880 / 89310 |
+
+Divide positions by summed prefill seconds for each cohort. Only
+the last two arms had zero process storage reads throughout. Wide
+improved revisits by 1.9% but lost 2.1% on unseen prompts against
+that control. Legal took 8.549 s versus 7.842 s. The warm aggregate
+gain of 0.2% is too small to justify a default change. Each arm
+contains just one transition of each kind. No tail claim.
+
+In `npbw1` the unmapped 288 MiB isolated probe measured six
+transfers per direction and API, checking every destination word
+on every run. All 24 passed. Time from copy submission to device
+completion, excluding source initialization and readback. Discard
+the first sample per cell. Median async rates were 40.95 / 40.88
+GiB/s for 0 → 1 and 1 → 0. Sync rates were 40.97 / 40.78 GiB/s.
+At that rate the input and partial sum alone for 21,800 positions
+(35.93 GiB, both FP32) take about 0.88 s of cumulative transfer time.
+This estimate excludes routes, frame handoff and concurrent expert
+uploads. It is not additive to wall time.
+
+Retain the explicit unmapped option for guarded experiments on this
+machine. Direct mapped operation remains unqualified. The most
+important remaining comparisons are first-use storage and allocation
+cost versus warm-model fresh prompts, and overlap of expert delivery
+with useful work. Revisit the wider tile decision only with repeated
+workload transitions under controlled storage conditions.
