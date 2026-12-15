@@ -6,7 +6,7 @@ The 48-layer loop and cached positions execute in native code.
 """
 
 import argparse
-from collections import OrderedDict, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from contextlib import ExitStack, contextmanager, nullcontext
 import ctypes as C
 import hashlib
@@ -749,8 +749,20 @@ class DeviceExperts:
         ram = loader.expert_ram
         reads = (ram.window(loader, layer, selected) if getattr(ram, "reader", None)
                  else nullcontext())
+        check = picks
         if self.ep_pool and ram and all((layer, i) in ram.entries for i in set(picks)):
-            self.stage_stripes(loader, layer, stripe, picks)
+            if self.prompt_scan:
+                # The active layer cannot be evicted during a scan. Upload in
+                # first-use order and replay only the last touch of each slot.
+                # All intervening references are hits, even under pressure.
+                check = Counter(picks)
+                self.stage_stripes(loader, layer, stripe, check)
+                for expert in reversed(dict.fromkeys(reversed(picks))):
+                    cache = stripe[expert & 1]
+                    cache.touch(ram, (layer, expert))
+                    cache.hits += check[expert] - 1
+            else:
+                self.stage_stripes(loader, layer, stripe, picks)
         else:
             with reads:
                 for expert in selected:
@@ -758,7 +770,7 @@ class DeviceExperts:
                     if cache.access(loader, layer, expert, prompt=True, held=held) is not None:
                         raise RuntimeError("Small prompt expert exceeds device budget")
         self.hits += len(picks) - len(selected)
-        if any((layer, expert) not in stripe[expert & 1].entries for expert in picks):
+        if any((layer, expert) not in stripe[expert & 1].entries for expert in check):
             raise RuntimeError("Small prompt working set evicted during staging")
         missing = sum(route.missing.bit_count() for route in routes) if self.prompt_overlap and peer is None else 0
         if peer is not None:

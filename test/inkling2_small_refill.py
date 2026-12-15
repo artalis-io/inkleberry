@@ -145,6 +145,40 @@ class RefillTest(unittest.TestCase):
             self.assertEqual([c.args[0] for c in lib.ifn_small_cuda_prompt_abort.call_args_list],
                              [self.gpu.work, peer.projections.work])
 
+    def test_parallel_scan_replays_last_touch_and_counts_each_lane(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        starts = [2, 1, 0, 2, 0, 1, 0]
+        picks = [e for start in starts for e in range(start, start + TOP_K)]
+        order = list(reversed(dict.fromkeys(reversed(picks))))
+
+        def select(work, layer, weights, bias, source, routes, count):
+            for start, route in zip(starts, routes, strict=True):
+                route.ids[:] = range(start, start + TOP_K)
+
+        lib = self.gpu.lib
+        lib.ifn_small_cuda_prompt_routes.side_effect = select
+        self.cache.prompt_overlap = True
+        ram = SimpleNamespace(entries=OrderedDict.fromkeys((0, i) for i in range(10)), pinned={})
+        self.loader.expert_ram = ram
+        with ExitStack() as stack:
+            peer = DeviceExperts(Mock(lib=lib, gpu=1), 20, 0, stack, device_route=True)
+            peer.projections.factors.return_value = (0, 0)
+            self.cache.ep_peer = peer
+            self.cache.ep_pool = stack.enter_context(ThreadPoolExecutor(max_workers=1))
+            for device, cache in enumerate((self.cache, peer)):
+                cache.prompt_scan = True
+                cache.budget = 20
+                cache.access(self.loader, 1, device + 10, prompt=True)
+                cache.access(self.loader, 0, device, prompt=True)
+            for repeat in (1, 2):
+                self.cache.prompt(self.loader, 0, None, None, None, len(starts))
+                self.assertEqual(list(ram.entries), [(0, i) for i in order])
+                for device, cache in enumerate((self.cache, peer)):
+                    self.assertEqual(list(cache.entries), [(0, i) for i in order if i % 2 == device])
+                    self.assertEqual((cache.misses, cache.evictions), (6, 1))
+                    self.assertEqual(cache.hits, repeat * len(picks) // 2 - 4)
+
     def test_legacy_stripe_order_checked_before_issue(self):
         lib = self.gpu.lib
         self.cache.prompt_overlap = True
