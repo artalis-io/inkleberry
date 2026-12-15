@@ -756,7 +756,7 @@ ifn_small_cuda_attention_post(ifn_small_cuda_sequence *s) {
 static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *const *w,
                                    const float *const *inputs, int layer, int position,
                                    float *output, int count, ifn_small_cuda_sequence *peer,
-                                   int peer_position) {
+                                   int peer_position, bool device_rows = false) {
     const int steps = peer ? 1 : count;
     if (!s || s->failed || (s->dense && s->dense->failed) || !w || !inputs || !output ||
         layer < s->first || layer >= s->end || position < 0 ||
@@ -800,7 +800,9 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
         // The input scratch stays read-only across K, V and Q. Most layers
         // supply the same rows for all three. Never reuse across calls.
         const auto upload = [&](int index) {
-            return cudaMemcpyAsync(input, inputs[index], bytes, cudaMemcpyHostToDevice, s->stream);
+            return cudaMemcpyAsync(input, inputs[index], bytes,
+                                   device_rows ? cudaMemcpyDeviceToDevice : cudaMemcpyHostToDevice,
+                                   s->stream);
         };
         for (int i = 0; i < 2; ++i) {
             if (i == 0 || inputs[2] != inputs[1])
@@ -878,7 +880,7 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
             }
         }
         return cudaMemcpyAsync(output, s->attention_post ? input : result, bytes,
-                               cudaMemcpyDeviceToHost, s->stream);
+                               device_rows ? cudaMemcpyDeviceToDevice : cudaMemcpyDeviceToHost, s->stream);
     }();
     const cudaError_t completion = cudaStreamSynchronize(s->stream);
     s->failed = status != cudaSuccess || completion != cudaSuccess;
@@ -904,6 +906,13 @@ ifn_small_cuda_attention_rows(ifn_small_cuda_sequence *s, const uint8_t *const *
                               const float *const *inputs, int layer, int position, float *output,
                               int count) {
     return ifn_small_attention_run(s, w, inputs, layer, position, output, count, nullptr, 0);
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_attention_device_rows(ifn_small_cuda_sequence *s, const uint8_t *const *w,
+                                     const float *const *inputs, int layer, int position,
+                                     float *output, int count) {
+    return ifn_small_attention_run(s, w, inputs, layer, position, output, count, nullptr, 0, true);
 }
 
 extern "C" __attribute__((visibility("default"))) int

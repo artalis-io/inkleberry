@@ -624,6 +624,8 @@ class DeviceExperts:
         routes = (Route * count)()
         select = (gpu.lib.ifn_small_cuda_prompt_overlap if self.prompt_overlap and self.ep_peer is None
                   else gpu.lib.ifn_small_cuda_prompt_routes)
+        if getattr(loader, "device_rows", False):
+            select = gpu.lib.ifn_small_cuda_prompt_device_routes
         select.argtypes = [C.c_void_p, C.c_int, C.c_void_p, C.c_void_p, C.c_void_p,
                            C.POINTER(Route), C.c_int]
         try:
@@ -740,7 +742,8 @@ class DeviceExperts:
         project = gpu.lib.ifn_small_cuda_prompt_project
         if post is not None:
             sequence, taps, position = post
-            project = gpu.lib.ifn_small_cuda_prompt_project_post
+            project = (gpu.lib.ifn_small_cuda_prompt_device_post if getattr(loader, "device_rows", False)
+                       else gpu.lib.ifn_small_cuda_prompt_project_post)
             types.extend([C.c_void_p, C.c_void_p, C.c_int, C.c_void_p])
             extra = (post_callback or sequence.lib.ifn_small_cuda_mlp_post, sequence.sequence, position, taps)
         project.argtypes = types
@@ -942,8 +945,9 @@ class CudaAttention:
         self.check(self.lib.ifn_small_cuda_attention_step(
             self.sequence, weights, inputs, layer, position, output))
 
-    def attention_rows(self, weights, inputs, layer, position, output, count):
-        rows = self.lib.ifn_small_cuda_attention_rows
+    def attention_rows(self, weights, inputs, layer, position, output, count, *, device=False):
+        rows = (self.lib.ifn_small_cuda_attention_device_rows if device
+                else self.lib.ifn_small_cuda_attention_rows)
         rows.argtypes = self.lib.ifn_small_cuda_attention_step.argtypes + [C.c_int]
         self.check(rows(self.sequence, weights, inputs, layer, position, output, count))
 
@@ -1746,7 +1750,7 @@ def generate(args, library, loader, profile, caches):
     if hasattr(library, "ifn_small_text_attention_tile"):
         numerical["attention_tile"] = library.ifn_small_text_attention_tile()
     if getattr(args, "frame_mode", 0):
-        numerical["frame_mode"] = "checked" if args.frame_mode == 2 else "resident"
+        numerical["frame_mode"] = {1: "resident", 2: "checked", 3: "device_rows"}[args.frame_mode]
     if hasattr(library, "ifn_small_frame_shadow"):
         numerical["frame_shadow"] = True
     if getattr(args, "fixed_gemm", False):
@@ -1826,9 +1830,12 @@ def run(args):
             args.long_prefill and args.cuda_gpu == 0 and args.second_gpu == 1
             and args.layer_cut == 24 and args.prompt_post and args.attention_post):
         raise ValueError("Frame experiment requires two-device 24/24 long prefill with both post callbacks")
-    if args.frame_mode and (args.frame_mode not in (1, 2) or
+    if args.frame_mode and (args.frame_mode not in (1, 2, 3) or
                             any(not 2 <= len(p) <= args.prefill_width for p in args.prompts)):
         raise ValueError("Resident frames require a single predicting window per prompt")
+    if args.frame_mode == 3 and (not args.prompt_ep or os.getenv("INKLEBERRY_SMALL_ROUTE_PROBE")
+                                 or os.getenv("INKLEBERRY_SMALL_CAPTURE_MOE") == "1"):
+        raise ValueError("Device frame rows require striped prompt experts without host row capture")
     library.ifn_small_text_create.argtypes = [C.c_size_t, C.c_char_p, C.c_size_t, C.c_bool]
     library.ifn_small_text_create.restype = C.c_void_p
     library.ifn_small_text_destroy.argtypes = [C.c_void_p]
@@ -1931,6 +1938,7 @@ def run(args):
 def bind(args, shards, ram, cuda, attention, caches, handoff):
     loader = Loader(shards, args.output, ram)
     loader.cuda_attention = attention
+    loader.device_rows = getattr(args, "frame_mode", 0) == 3
     loader.attention_post = args.attention_post
     loader.head_device = cuda[0 if args.head_on_first else -1] if args.device_head else None
 
@@ -1955,7 +1963,8 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
 
     @trace_stage(b"ifn_stage_attention")
     def device_rows(weights, inputs, layer, position, output, count):
-        attention[owner(layer)].attention_rows(weights, inputs, layer, position, output, count)
+        attention[owner(layer)].attention_rows(weights, inputs, layer, position, output, count,
+                                                device=loader.device_rows)
 
     def device_convolution(taps, source, layer, position, branch, output):
         # The ordered sum is complete here for both grouped and scalar fallback.

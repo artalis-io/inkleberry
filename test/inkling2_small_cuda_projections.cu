@@ -742,10 +742,9 @@ void ifn_small_prompt_router(const __nv_bfloat16 *matrix, const float *input, fl
 
 // The host owns the LRU. Return all routes in one transfer, then allow
 // slot updates under the stage lock before reading any weight pointers.
-extern "C" __attribute__((visibility("default"))) int
-ifn_small_cuda_prompt_routes(ifn_small_cuda_work *work, int layer, const uint8_t *matrix,
+static int ifn_small_prompt_select(ifn_small_cuda_work *work, int layer, const uint8_t *matrix,
                              const float *bias, const float *input, ifn_small_route *routes,
-                             int count) {
+                             int count, cudaMemcpyKind direction) {
     if (!work || !work->expert_table || !matrix || !bias || !input || !routes ||
         layer < 0 || layer >= ifn_small_router_layers || count < 2 ||
         count > IFN_SMALL_PROMPT_ROWS || work->pending_rows)
@@ -757,7 +756,7 @@ ifn_small_cuda_prompt_routes(ifn_small_cuda_work *work, int layer, const uint8_t
     const auto stream = work->stream;
     const cudaError_t status = [&] {
         IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(p->input, input, count * ifn_small_width * sizeof(float),
-                                           cudaMemcpyHostToDevice, stream));
+                                           direction, stream));
         IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(work->router_bias, bias,
                                            ifn_small_router_experts * sizeof(float),
                                            cudaMemcpyHostToDevice, stream));
@@ -786,6 +785,20 @@ ifn_small_cuda_prompt_routes(ifn_small_cuda_work *work, int layer, const uint8_t
         work->pending_rows = count;
     }
     return status == cudaSuccess ? completion : status;
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_prompt_routes(ifn_small_cuda_work *work, int layer, const uint8_t *matrix,
+                             const float *bias, const float *input, ifn_small_route *routes,
+                             int count) {
+    return ifn_small_prompt_select(work, layer, matrix, bias, input, routes, count, cudaMemcpyHostToDevice);
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_prompt_device_routes(ifn_small_cuda_work *work, int layer, const uint8_t *matrix,
+                             const float *bias, const float *input, ifn_small_route *routes,
+                             int count) {
+    return ifn_small_prompt_select(work, layer, matrix, bias, input, routes, count, cudaMemcpyDeviceToDevice);
 }
 
 #ifdef IFN_SMALL_MX_TC
@@ -1280,7 +1293,8 @@ ifn_small_cuda_decode_post(ifn_small_cuda_work *work, int layer, const uint8_t *
 
 static int ifn_small_finish_prompt(ifn_small_cuda_work *work, int layer, const int *order,
                                    float *output, int count, ifn_small_prompt_post *post,
-                                   void *sequence, int position, const uint8_t *taps) {
+                                   void *sequence, int position, const uint8_t *taps,
+                                   cudaMemcpyKind direction = cudaMemcpyDeviceToHost) {
     if (!work || count < 1 || count != work->pending_rows || layer != work->pending_layer ||
         !output || (work->early ? order != nullptr : order == nullptr))
         return cudaErrorInvalidValue;
@@ -1328,7 +1342,7 @@ static int ifn_small_finish_prompt(ifn_small_cuda_work *work, int layer, const i
             IFN_SMALL_CUDA_TRY(post(sequence, work->gpu, layer, position, taps, count,
                                     p->input, p->output, stream));
         return cudaMemcpyAsync(output, post ? p->output : p->input, count * ifn_small_width * sizeof(float),
-                               cudaMemcpyDeviceToHost, stream);
+                               direction, stream);
     }();
     const auto completion = ifn_small_cuda_prompt_abort(work);
     return status == cudaSuccess ? completion : status;
@@ -1359,6 +1373,16 @@ ifn_small_cuda_prompt_project_post(ifn_small_cuda_work *work, int layer, const i
     if (!post)
         return cudaErrorInvalidValue;
     return ifn_small_finish_prompt(work, layer, order, output, count, post, sequence, position, taps);
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_prompt_device_post(ifn_small_cuda_work *work, int layer, const int *order,
+                                   float *output, int count, ifn_small_prompt_post *post,
+                                   void *sequence, int position, const uint8_t *taps) {
+    if (!post)
+        return cudaErrorInvalidValue;
+    return ifn_small_finish_prompt(work, layer, order, output, count, post, sequence, position, taps,
+                                   cudaMemcpyDeviceToDevice);
 }
 
 extern "C" __attribute__((visibility("default"))) int

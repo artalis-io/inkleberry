@@ -71,6 +71,15 @@ extern "C" int ifn_small_frames_create(ifn_small_frames **out, int length) {
     return cudaSuccess;
 }
 
+// Only the current layer may borrow the result tile. Attention consumes
+// all branches for a chunk before replacing branch zero. The expert
+// callback likewise finishes reading the router input before writing.
+extern "C" float *ifn_small_frames_rows(ifn_small_frames *f, int layer) {
+    if (!f || layer < 0 || layer >= IFN_SMALL_LAYERS)
+        return nullptr;
+    return f->scratch[layer >= IFN_SMALL_HALF] + 3 * ifn_tile;
+}
+
 // Phase 0 prepares attention, 1 consumes attention and prepares experts,
 // 2 adds expert output and optionally reads the frame for the CPU oracle.
 extern "C" int ifn_small_frames_run(ifn_small_frames *f, int layer, int offset, int rows,
@@ -89,7 +98,10 @@ extern "C" int ifn_small_frames_run(ifn_small_frames *f, int layer, int offset, 
     auto *state = f->base[gpu] + size_t(offset) * ifn_width * (gpu ? ifn_depth : ifn_first_depth);
     auto *hidden = state + (count - 1) * size;
     auto *mixed = f->scratch[gpu];
-    auto *result = mixed + 3 * ifn_tile;
+    auto *result = ifn_small_frames_rows(f, layer);
+    const bool borrowed = data == result;
+    if (borrowed && check)
+        return cudaErrorInvalidValue;
     auto *q = result + 3 * ifn_tile;
     auto *gain = reinterpret_cast<uint16_t *>(q + 3 * ifn_width);
     auto *scores = q + 6 * ifn_width;
@@ -100,12 +112,12 @@ extern "C" int ifn_small_frames_run(ifn_small_frames *f, int layer, int offset, 
         IFN_FRAME_TRY(cudaMemcpyPeer(state, 1, from, 0, size_t(size) * ifn_first_depth * sizeof(float)));
     }
     if (phase || !layer) {
-        if (phase)
+        if (phase && !borrowed)
             IFN_FRAME_TRY(cudaMemcpy(mixed, data, size * sizeof(float), cudaMemcpyHostToDevice));
-        else
+        else if (!phase)
             IFN_FRAME_TRY(cudaMemcpy2D(mixed, ifn_width * sizeof(float), frames, sizeof(*frames),
                 ifn_width * sizeof(float), rows, cudaMemcpyHostToDevice));
-        ifn_frame_update<<<size / 256, 256>>>(hidden, mixed, rows, !phase || (phase == 1 && boundary));
+        ifn_frame_update<<<size / 256, 256>>>(hidden, borrowed && phase ? result : mixed, rows, !phase || (phase == 1 && boundary));
         IFN_FRAME_TRY(cudaGetLastError());
     }
     if (phase == 2) {
@@ -146,5 +158,8 @@ extern "C" int ifn_small_frames_run(ifn_small_frames *f, int layer, int offset, 
         ifn_frame_archive<<<size / 256, 256>>>(state + archived * size, norm, rows);
         IFN_FRAME_TRY(cudaGetLastError());
     }
+    // Callbacks use independent streams and synchronize before returning.
+    if (borrowed)
+        return cudaStreamSynchronize(nullptr);
     return cudaMemcpy(data, result, branches * size * sizeof(float), cudaMemcpyDeviceToHost);
 }

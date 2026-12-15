@@ -7,6 +7,13 @@ int ifn_small_frames_free(struct ifn_small_frames *);
 int ifn_small_frames_run(struct ifn_small_frames *, int, int, int, const uint8_t *const *,
                          ifn_small_frame *, float *, int, bool);
 
+#ifdef IFN_SMALL_DEVICE_ROWS
+#ifdef IFN_SMALL_FRAME_CHECK
+#error "Frame shadow comparisons require host rows"
+#endif
+float *ifn_small_frames_rows(struct ifn_small_frames *, int);
+#endif
+
 #ifdef IFN_SMALL_FRAME_CHECK
 static const bool ifn_check_frames = true;
 #else
@@ -14,7 +21,11 @@ static const bool ifn_check_frames = false;
 #endif
 
 __attribute__((visibility("default"))) int ifn_small_text_frame_mode(void) {
+#ifdef IFN_SMALL_DEVICE_ROWS
+    return 3;
+#else
     return ifn_check_frames ? 2 : 1;
+#endif
 }
 
 static ifn_status ifn_small_resident_window(ifn_small_text_lane *lane, size_t index,
@@ -22,8 +33,13 @@ static ifn_status ifn_small_resident_window(ifn_small_text_lane *lane, size_t in
         size_t position, const ifn_small_projection_ops *ops, void *ctx) {
     const size_t width = IFN_SMALL_WIDTH, stride = count * width;
     const int offset = (int)(position - lane->position);
+#ifdef IFN_SMALL_DEVICE_ROWS
+    float *base = ifn_small_frames_rows(lane->resident, index);
+    float *prepared = base;
+#else
     float *base = lane->attention_rows;
     float *prepared = base + 3 * stride;
+#endif
     if (ifn_small_frames_run(lane->resident, index, offset, count, weights, frames,
                              base, 0, ifn_check_frames))
         return IFN_FORMAT;
