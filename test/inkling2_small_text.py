@@ -87,6 +87,22 @@ class ResidentWeights(C.Structure):
     ]
 
 
+def reference_rank(source, weights, bias):
+    """Replay the router from captured FP32 inputs and original BF16 rows."""
+    x = struct.unpack(f"<{HIDDEN}f", source)
+    offsets = struct.unpack(f"<{EXPERTS}f", C.string_at(bias, 4 * EXPERTS))
+    ranks = []
+    for expert, offset in enumerate(offsets):
+        raw = C.string_at(weights + expert * 2 * HIDDEN, 2 * HIDDEN)
+        expanded = bytearray(4 * HIDDEN)
+        expanded[2::4], expanded[3::4] = raw[::2], raw[1::2]
+        row = struct.unpack(f"<{HIDDEN}f", expanded)
+        dot = math.fsum(a * b for a, b in zip(row, x))
+        e = math.exp(-abs(dot))
+        ranks.append((1 if dot >= 0 else e) / (1 + e) + offset)
+    return ranks
+
+
 class Route(C.Structure):
     _fields_ = [("ids", C.c_int * 8), ("coefficients", C.c_float * 8), ("missing", C.c_uint)]
 
@@ -608,6 +624,18 @@ class DeviceExperts:
                            C.POINTER(Route), C.c_int]
         try:
             gpu.check(select(gpu.work, layer, gpu.router_address(layer, weights), bias, rows, routes, count))
+            probes = getattr(loader, "route_probes", None)
+            if probes:
+                for index in range(count):
+                    point = (layer, post[2] + index)
+                    if point in probes:
+                        source = C.string_at(rows + index * HIDDEN * 4, HIDDEN * 4)
+                        record = dict(layer=layer, position=point[1], ids=list(routes[index].ids),
+                                      coefficients=list(routes[index].coefficients),
+                                      rank=reference_rank(source, weights, bias),
+                                      inputs=struct.unpack(f"<{HIDDEN}f", source))
+                        with probes.pop(point).open("x") as stream:
+                            json.dump(record, stream, allow_nan=False)
             selected = time.monotonic_ns()
             staged = self.project_prompt(loader, layer, rows, routes, post, post_callback)
             self.prompt_project_ns += time.monotonic_ns() - staged
@@ -1634,6 +1662,9 @@ def generate(args, library, loader, profile, caches):
                                and args.generate > 1 and args.prompt_moe and args.cuda_attention):
         raise ValueError("Decode capture requires digested device routing with a separate CUDA convolution")
     trace_enabled = capture or decode_capture or os.getenv("INKLEBERRY_SMALL_TRACE_PROMPT") == "1"
+    points = os.getenv("INKLEBERRY_SMALL_ROUTE_PROBE")
+    if points and not (trace_enabled and args.prompt_post and args.long_prefill):
+        raise ValueError("Route probes require traced long prompt postprocessing")
     save_logits = trace_enabled and args.long_prefill and args.logit_digest
     eos = json.loads((args.model / "config.json").read_text()).get("eos_token_id", [])
     if isinstance(eos, int):
@@ -1659,10 +1690,17 @@ def generate(args, library, loader, profile, caches):
             trace = ((args.output / f"prompt-{run}.jsonl").open("x")
                      if trace_enabled else nullcontext())
             tensors = ((args.output / "experts.bin").open("xb") if capture and run == 0 else nullcontext())
+            if points:
+                loader.route_probes = {
+                    (layer, position): args.output / f"router-{run}-{layer}-{position}.json"
+                    for layer, position in (map(int, pair.split(":")) for pair in points.split(","))
+                }
             with trace as loader.prompt_trace, tensors as loader.expert_capture, mark(b"ifn_prompt"):
                 start = time.monotonic()
                 tokens = [first_token(step, prompt, args.prefill_width, args.prompt_last)]
                 ttft = time.monotonic() - start
+            if points and loader.route_probes:
+                raise ValueError("Route probe outside prompt")
             loader.prompt_trace = loader.expert_capture = None
             boundary = [cache.report() for cache in caches]
             if ram:

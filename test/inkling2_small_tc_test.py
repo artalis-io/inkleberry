@@ -39,6 +39,32 @@ class Profiles(unittest.TestCase):
                             ids[-1] += i
                         print(json.dumps([layer, ids]), file=stream)
 
+    def test_router_replay(self):
+        import ctypes as C
+        import inkling2_small_text as fixture
+        weights = (C.c_uint16 * 4)(0x3f80, 0xc000, 0xbf80, 0x4000)
+        bias = (C.c_float * 2)(0.25, -0.5)
+        with patch.multiple(fixture, HIDDEN=2, EXPERTS=2):
+            ranks = fixture.reference_rank(struct.pack("<2f", 1, 1),
+                                           C.addressof(weights), C.addressof(bias))
+        self.assertAlmostEqual(ranks[0], 0.51894142137)
+        self.assertAlmostEqual(ranks[1], 0.23105857863)
+
+    def test_probe_comparison(self):
+        for i, directory in enumerate(self.paths):
+            ids = list(range(7)) + [7+i]
+            rank = [1.0] * 7 + [0.5, 0.4+i]
+            sample = dict(layer=3, position=1, ids=ids, rank=rank, inputs=[0, i])
+            for j in range(2):
+                (directory / f"router-{j}-3-1.json").write_text(json.dumps(sample))
+        with patch.multiple(tc, HIDDEN=2, EXPERTS=9):
+            probe = tc.compare(*self.paths)["router_probe"]
+            self.assertEqual(probe["input_max_abs"], 1)
+            self.assertTrue(all(r["matches_device"] for r in probe["fp64"]))
+            (self.paths[1] / "router-1-3-1.json").write_text("{}")
+            with self.assertRaisesRegex(ValueError, "Non-repeatable"):
+                tc.compare(*self.paths)
+
     def test_dense_profile_guard(self):
         from inkling2_small_text import check_dense_profile
         from types import SimpleNamespace

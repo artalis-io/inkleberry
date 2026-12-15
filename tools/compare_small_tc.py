@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 import struct
 
-from inkling2_small_reference import EXPERTS, TOP_K, VOCAB
+from inkling2_small_reference import EXPERTS, HIDDEN, TOP_K, VOCAB
 
 
 def capture(directory, data, n, index):
@@ -40,6 +40,38 @@ def capture(directory, data, n, index):
     if any(len(layer) != n for layer in layers):
         raise ValueError("Incomplete route trace")
     return logits, layers
+
+
+def route_diagnosis(directories, first, selections, runs):
+    """Report the FP64 replay even when it disagrees with device top-k."""
+    layer, position = first["layer"], first["position"]
+    samples = []
+    summary = []
+    for directory, expected in zip(directories, selections, strict=True):
+        files = [directory / f"router-{i}-{layer}-{position}.json" for i in runs]
+        if not any(path.exists() for path in files):
+            continue
+        raw = files[0].read_bytes()
+        if any(path.read_bytes() != raw for path in files[1:]):
+            raise ValueError("Non-repeatable router capture")
+        record = json.loads(raw)
+        rank, x = record["rank"], record["inputs"]
+        if (record["layer"] != layer or record["position"] != position
+                or record["ids"] != sorted(expected) or len(rank) != EXPERTS or len(x) != HIDDEN
+                or not all(map(math.isfinite, rank + x))):
+            raise ValueError("Inconsistent router probe")
+        order = sorted(range(EXPERTS), key=rank.__getitem__, reverse=True)
+        a, b = order[TOP_K-1:TOP_K+1]
+        summary.append(dict(boundary=[a, b], margin=rank[a]-rank[b],
+                            matches_device=set(order[:TOP_K]) == expected))
+        samples.append(x)
+    if not samples:
+        return None
+    if len(samples) != 2:
+        raise ValueError("Missing paired router probe")
+    delta = [a-b for a, b in zip(*samples, strict=True)]
+    return dict(fp64=summary, input_max_abs=max(map(abs, delta)),
+                input_rms=math.sqrt(math.fsum(v*v for v in delta)/len(delta)))
 
 
 def compare(reference, candidate, index=0):
@@ -86,6 +118,13 @@ def compare(reference, candidate, index=0):
                 first = dict(layer=layer, position=position, removed=sorted(lost), added=sorted(v-u))
             missing[layer] += len(lost)
             by_position[position // 1024] += len(lost)
+    diagnosis = {}
+    if first:
+        selections = [rows[first["layer"]][first["position"]] for rows in (ref, tc)]
+        runs = range(index, len(a["runs"]), len(a["prompts"]))
+        replay = route_diagnosis((reference, candidate), first, selections, runs)
+        if replay:
+            diagnosis["router_probe"] = replay
     top = [sorted(range(VOCAB), key=v.__getitem__, reverse=True)[:5] for v in (x, y)]
     def log_sum_exp(values):
         peak = max(values)
@@ -94,7 +133,7 @@ def compare(reference, candidate, index=0):
     lx, ly = log_sum_exp(x), log_sum_exp(y)
     kl = math.fsum(math.exp(i-lx) * ((i-lx)-(j-ly)) for i, j in zip(x, y, strict=True))
     tv = 0.5 * math.fsum(abs(math.exp(i-lx) - math.exp(j-ly)) for i, j in zip(x, y, strict=True))
-    return dict(profile=profile, dense_profile=dense, expert_window_rows=window, tokens=n,
+    return dict(**diagnosis, profile=profile, dense_profile=dense, expert_window_rows=window, tokens=n,
                 total_variation=tv, first_changed_route=first, changed_picks_per_1024=by_position,
                 top5=top, kl_ref_tc=kl, max_abs=max(abs(i-j) for i, j in zip(x, y)),
                 changed_picks_by_layer=missing, overlap=1-sum(missing)/(48*n*TOP_K))
