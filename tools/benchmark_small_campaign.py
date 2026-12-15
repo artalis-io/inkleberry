@@ -236,13 +236,19 @@ def compare_mtp(control, candidate):
                                      for k in samples[0]} for i in range(2)])
 
 
-def compare_prefill(paths, *, prompt_ep=None, prompt_scan=False):
+def compare_prefill(paths, *, prompt_ep=None, prompt_scan=False, pin_after_mib=None):
     """Fixed prompt A/B/A. Compare repeat positions, excluding each process start."""
     arms = []
     reference = None
     for index, path in enumerate(paths):
         result = summarize(path)
         config = json.loads(path.read_text())
+        if pin_after_mib is not None:
+            if (pin_after_mib <= 0 or prompt_scan or prompt_ep
+                    or config.get("prompt_eviction") != "previous-layer-mru-v1"
+                    or config.get("expert_placement") != "prompt-even-odd-parallel"
+                    or config.get("cache", {}).pop("pin_after_mib", None) != (pin_after_mib if index == 1 else 0)):
+                raise ValueError("Expected fixed striped scan with one delayed pin arm")
         if prompt_scan:
             expected = "previous-layer-mru-v1" if index == 1 else None
             if (config.pop("prompt_eviction", None) != expected or not config.get("expert_placement")
@@ -443,6 +449,7 @@ if __name__ == "__main__":
     compare.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     compare.add_argument("--prompt-ep", choices=("parallel", "serial"))
     compare.add_argument("--prompt-scan", action="store_true")
+    compare.add_argument("--pin-after-mib", type=int)
     args = parser.parse_args()
     if args.action == "prepare":
         prepare(args.model, args.out, args.suite, args.length)
@@ -453,7 +460,8 @@ if __name__ == "__main__":
     elif args.action == "compare-schedule":
         print(json.dumps(compare_schedule(args.reports, quantum=args.quantum, admission=args.admission)))
     elif args.action == "compare-prefill":
-        print(json.dumps(compare_prefill(args.reports, prompt_ep=args.prompt_ep, prompt_scan=args.prompt_scan)))
+        print(json.dumps(compare_prefill(args.reports, prompt_ep=args.prompt_ep, prompt_scan=args.prompt_scan,
+                                         pin_after_mib=args.pin_after_mib)))
     else:
         for report in args.reports:
             print(json.dumps(summarize(report)))

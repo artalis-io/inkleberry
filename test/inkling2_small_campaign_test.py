@@ -155,6 +155,18 @@ class Campaign(unittest.TestCase):
         self.assertEqual(compare_prefill(paths, prompt_scan=True), result)
         with self.assertRaises(ValueError):
             compare_prefill(paths, prompt_scan=True, prompt_ep="parallel")
+        for i, p in enumerate(paths):
+            item = dict(json.loads(p.read_text()), prompt_eviction="previous-layer-mru-v1",
+                        cache=dict(pin_after_mib=154 if i == 1 else 0))
+            p.write_text(json.dumps(item))
+        self.assertEqual(compare_prefill(paths, pin_after_mib=154), result)
+        with self.assertRaises(ValueError):
+            compare_prefill(paths, pin_after_mib=153)
+        with self.assertRaises(ValueError):
+            compare_prefill(paths, prompt_scan=True, pin_after_mib=154)
+        paths[1].write_text(json.dumps(dict(item, cache=dict(pin_after_mib=154, new_budget=20))))
+        with self.assertRaises(ValueError):
+            compare_prefill(paths, pin_after_mib=154)
         for p, contents in zip(paths, controls, strict=True):
             p.write_text(contents)
         paths[1].write_text(original)
