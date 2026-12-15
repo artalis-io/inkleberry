@@ -1968,3 +1968,53 @@ last eight layer intervals (59.65 to 32.52 GiB) into the first 40
 from 12,399 to 2,111. These instrumented runs support better overlap
 as an explanation. The trace perturbs the host submission schedule,
 so use the smaller uninstrumented gain above for throughput.
+
+### Frozen retention threshold on repository excerpts
+
+Keep the threshold of 32 from `eddd6e6` unchanged. The new panel
+uses the first 16,384 tokens of four separate inputs from `5b63624`
+(C, documentation, Python and CUDA, twice in order). No templated
+repetitions or KV reuse. This tests warm expert retention across
+workload changes through one prediction, without measuring decode.
+Use the same experimental arithmetic as the previous scan test.
+
+On core-1 each directory contains the exact guarded `run.sh` and
+`input.sha256`. All five manifests matched. The binaries are
+`wide16/layerhost.so` and `ringsan1/nv.so` as before. Prepare a new
+directory per arm and use the panel settings from those scripts.
+
+```bash
+python3 -B tools/benchmark_small_campaign.py prepare "$MODEL" corpus corpus 16384
+export SUITE=corpus PANEL_LENGTH=16384 PANEL_TRACE=1
+# Leave SCAN_KEEP_ROWS unset for controls. Set it to 32 for the trial.
+bash tools/benchmark_small_campaign.sh tc-panel
+# In separate fresh directories, set PANEL_TRACE=0 for timed runs.
+for pair in ccap1:cctl1 ckcap1:cktim1 ccap1:creturn1; do
+    python3 -B tools/compare_small_tc.py --timing \
+        "$RAW/${pair%:*}/dma/panel" "$RAW/${pair#*:}/dma/panel"
+done
+```
+
+All eight pairs of captured route files and binary logits matched
+byte for byte. All 24 timed predictions matched their captures,
+including logit hashes and tensor-core picks. All timed prompt storage
+read counters were zero. First prompt times exclude initialization.
+Rates divide total input tokens by total prefill seconds for each
+subset. Unseen covers requests 2–4 and revisit covers 5–8.
+
+| Arm | First s | Unseen tok/s | Revisit tok/s | All warm tok/s | Worst warm s | Mean warm H2D / unused prediction GiB | GPU peaks MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| cctl1 | 30.86 | 1614 | 1663 | 1641 | 10.44 | 194.47 / 3.52 | 89122 / 89314 |
+| cktim1 | 30.89 | 1680 | 1719 | 1702 | 9.91 | 195.23 / 5.42 | 90880 / 89312 |
+| creturn1 | 30.94 | 1614 | 1565 | 1586 | 11.92 | 194.24 / 3.29 | 90880 / 89312 |
+
+Use the lower 3.7% gain against the first control for planning.
+The last CUDA revisit in the return arm was unusually slow during
+a period of changing host load. Keeping requests 2–7 across all
+three arms gives 1,633 / 1,710 / 1,627 tok/s. Expert payload peaks
+were 68.73 / 71.78 GiB on both configurations. Peak host RSS was
+about 362.5 GiB including mapped pages. Mean warm eviction handling
+summed across devices rose from 0.35–0.37 to 0.82 s. The policy
+increased unused traffic and did not improve first use. Retain the
+opt-in trial for warm prefill only. One sequence of four inputs
+cannot establish a general default for dispatch.

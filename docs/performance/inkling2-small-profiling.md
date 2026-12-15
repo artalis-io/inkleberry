@@ -1586,3 +1586,40 @@ operator runs on both GPUs, its time appears once. Distinct operations
 on opposite cards are grouped under `mixed`. These intervals describe
 the observed schedule. A kernel change can also move later work or
 expose a waiting transfer, so verify any speedup with untraced runs.
+
+#### Results for the retained-expert trial
+
+Ran the comparison above at `55bdcb5` on core-1. Raw JSON in
+`partition55/{control,candidate}.json`. Both trace replays reconciled
+their inputs, predictions, logit hashes and expert transfer counts
+with the matching timing arms. Times below are wall seconds on
+the second 21,800-position prefill. Each interval belongs to one
+row. Copies include all recorded memcpy operations on either GPU.
+
+| Kernel activity | Control alone | Control with copies | Keep 32 alone | Keep 32 with copies |
+|---|---:|---:|---:|---:|
+| Expert group on one card | 0.636 | 0.139 | 0.447 | 0.212 |
+| Expert groups on both cards | 1.944 | 0.226 | 1.655 | 0.600 |
+| Attention including bias, packing and scores | 1.435 | 0.353 | 0.987 | 0.811 |
+| Other nvjet products | 1.047 | 0.276 | 0.676 | 0.653 |
+| Frame kernels | 0.838 | 0.043 | 0.777 | 0.108 |
+| Router dense tile | 0.412 | 0.060 | 0.325 | 0.150 |
+| Stripe reduction | 0.108 | 0 | 0.106 | 0 |
+| Other or mixed kernels | 0.396 | 0.087 | 0.284 | 0.203 |
+| No kernel | 1.109 | 3.993 | 0.749 | 2.037 |
+
+For this grouping classify validated NVFP4 and MXFP8 operations as
+expert groups. Attention includes names containing flash, score_tile,
+clip_queries, grouped_values or attention_state. Group remaining
+nvjet names separately from split-K reduction. Frame names start
+with ifn_frame. Mixed means different categories overlapped.
+
+The trial spent 2.255 of 2.914 expert-only-category seconds executing
+experts on both GPUs. Scatter consumed 184 ms cumulative device time,
+so removing it alone cannot explain a multi-second difference.
+On first use the trial took 32.001 s and spent 13.620 s without
+a kernel or copy. Of that idle interval 10.789 s coincided solely
+with cudaHostAlloc runtime calls. The 3,420 calls totaled 10.898 s.
+On the warm replay the corresponding idle attribution was zero.
+This motivates a separate test of the host pin budget. It does
+not establish that reducing pins will improve warm performance.
