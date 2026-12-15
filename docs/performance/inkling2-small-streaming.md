@@ -416,3 +416,105 @@ and queues only 14 ms of simultaneous H2D across the sweep. The
 trace does not assign individual idle gaps to specific CPU routines.
 The fully pinned result above is an optimistic transfer case. Use
 the pageable stripe result when planning the conservative trial.
+
+## Two concurrent pageable uploads on core-1
+
+The previous trace showed no simultaneous uploads from a single
+submitter. At `de65e16eb0822dfb489e7d285cf44690ee4ff343` the third arm
+keeps the stripe map and four DMA slices per expert. Two OpenMP threads
+each select their own GPU and submit its misses to its stream. They
+join before the same peer exchange, projections and ordered sum.
+This isolates submission concurrency from changes in arithmetic,
+placement and application-managed pinning.
+
+Raw [campaign directories](inkling2-small-results.md#reproduction)
+are `parallel1` and `parallelprof1`. Each contains its exact `run.sh`.
+Use the same GPU guards, checkpoint receipt and `ep4/inputs` as above.
+The timing binary SHA-256 was
+`bf741fca4c9969c0aff05934625658b74c874e9b0200c45de2b9ff46bc014f73`.
+Reproduce in Bash with the campaign environment and CUDA 13.5.
+
+```bash
+export OMP_NUM_THREADS=2 OMP_DYNAMIC=FALSE OMP_WAIT_POLICY=PASSIVE
+flags=(-DIFN_SMALL_WIDE_PROMPT -DIFN_SMALL_EXPERT_CHANNELS
+       -DIFN_SMALL_PLACEMENT_CONCURRENT -Xcompiler=-fopenmp -std=c++20
+       -O3 --Werror all-warnings --fmad=false -gencode arch=compute_120a,code=sm_120a
+       -Itest -Icuda -Isrc test/inkling2_small_placement.cu cuda/kernels_gemv.cu)
+nvcc "${flags[@]}" -o placement
+nvcc -DIFN_SMALL_PLACEMENT_PROFILE "${flags[@]}" -o profile
+replay() {
+    taskset -c 16-23 python3 -B test/inkling2_small_placement_stream.py \
+        "$MODEL" "$VERIFIED" ./placement "inputs/$1.txt" inputs/stripe.map \
+        inputs/balanced.map "$2.csv" "${@:3}"
+}
+replay held check --capture ../ep4/capture/long8192/experts.bin
+replay dev dev
+replay held held
+python3 -B tools/summarize_small_placement.py dev.csv held.csv
+# Run the Nsight commands in the preceding section using this profile binary.
+```
+
+All three arms matched every captured Hungarian FP32 expert sum
+bitwise, 384 windows × 1,024 positions × 4,608 channels per arm.
+Miss slots were poisoned before each check. Timing used checkpoint
+weights, recorded routes and seeded fixture inputs with exact output
+agreement between arms. Each layer runs one warmup and six measured
+passes through eight windows. First-use tracking resets each pass.
+Policy order rotates. Timed work excludes file reads, input and
+descriptor preparation, output readback and comparisons. Each process
+held a single pageable layer with no explicit pinned slots. Peak RSS
+was 12.14 GiB on each prompt. All arms share the
+same preallocated device buffers.
+
+| 8K prompt | Placement and submitters | Median sweep s [min, max] | Speedup vs layer [95%] | Window p50 / p95 / p99 ms |
+|---|---|---:|---:|---:|
+| C | Layer, one | 31.000 [30.989, 31.015] | 1 | 50.0 / 233.4 / 392.2 |
+| C | Stripe, one | 22.434 [22.431, 22.444] | 1.382 [1.3814, 1.3824] | 31.7 / 214.3 / 350.5 |
+| C | Stripe, two | 21.303 [21.296, 21.311] | 1.455 [1.4548, 1.4556] | 31.2 / 193.6 / 326.7 |
+| Hungarian | Layer, one | 30.400 [30.380, 30.428] | 1 | 49.7 / 222.2 / 331.3 |
+| Hungarian | Stripe, one | 22.120 [22.106, 22.133] | 1.374 [1.3735, 1.3751] | 32.0 / 204.9 / 293.9 |
+| Hungarian | Stripe, two | 21.032 [21.029, 21.039] | 1.445 [1.4449, 1.4463] | 31.7 / 185.1 / 273.7 |
+
+The second submitter improved expert-stage throughput over one
+striped submitter by 1.0531× [1.0530, 1.0533] and 1.0518×
+[1.0510, 1.0522]. Same paired bootstrap as above. Intervals describe
+repeatability within each prompt. The 48 first windows (window index
+modulo eight equals zero) accounted for 82.1% and 77.0% of upload
+bytes by first-use expert size. Their median summed durations fell
+from 10.718 to 9.761 seconds and 9.864 to 8.982 seconds.
+
+### What changed on the critical path
+
+The single Hungarian diagnostic sweep in `parallelprof1/overlap.json`
+used the same ranges as the staging trial. All arms uploaded exactly
+276,958,973,952 weight bytes. Both striped arms sent 138,218,213,376
+to GPU 0 and 138,740,760,576 to GPU 1 and exchanged 36,826,951,680
+peer bytes. The layer arm exchanged zero peer bytes.
+
+| Duration in seconds | Layer | Stripe, one | Stripe, two |
+|---|---:|---:|---:|
+| Window wall sum | 30.786 | 22.397 | 21.278 |
+| Any device activity | 29.048 | 20.654 | 20.891 |
+| Neither GPU active in ranges | 1.738 | 1.743 | 0.387 |
+| Both GPUs active | 0 | 8.819 | 15.065 |
+| Kernel union | 19.686 | 10.904 | 10.885 |
+| Simultaneous kernels | 0 | 8.639 | 8.610 |
+| Upload union | 9.362 | 9.365 | 9.610 |
+| Simultaneous uploads | 0 | 0 | 6.283 |
+
+Only the active union and neither-active times partition the wall
+interval. Concurrent submission removed 1.356 s of gaps while the
+active union grew 0.237 s. The same bytes divided by the union of
+active upload intervals gave 27.54 and 26.84 GiB/s respectively.
+The two streams clearly overlap, yet achieve no aggregate bandwidth
+gain on this pageable source. This trace cannot distinguish driver
+staging costs from contention for host memory.
+
+**Decision.** Retain as an isolated comparison. Two submitters
+consistently improve the striped replay, but even eliminating every
+remaining idle interval would save under 2% here. Prioritize a
+review of expert ownership and direct transfers from already pinned
+cache entries before adding submission threads to the runtime. An
+integrated trial must account for placement changes, metadata,
+miss handling, and contention with concurrent requests. These
+sweep times cannot establish whole-model TTFT or decode throughput.

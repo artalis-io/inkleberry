@@ -11,7 +11,10 @@ from statistics import median
 import sys
 
 
-def summarize(rows, windows=384, *, staging=False):
+def summarize(rows, windows=384, *, staging=False, concurrent=False):
+    if staging and concurrent:
+        raise ValueError("Mixed placement modes")
+    variant = "concurrent" if concurrent else "staged" if staging else "balanced"
     sweeps = {i: [[], [], []] for i in range(-1, 6)}
     for repeat, window, policy, elapsed in rows:
         rep, index, mode = int(repeat), int(window), int(policy)
@@ -25,7 +28,7 @@ def summarize(rows, windows=384, *, staging=False):
     rng = random.Random(127)
     totals = [[sum(sweeps[i][mode]) for i in range(6)] for mode in range(3)]
     result = {}
-    for mode, name in enumerate(("layer", "stripe", "staged" if staging else "balanced")):
+    for mode, name in enumerate(("layer", "stripe", variant)):
         series = totals[mode]
         intervals = sorted(x*1000 for i in range(6) for x in sweeps[i][mode])
         item = dict(seconds=series, median=median(series), window_ms=[
@@ -35,7 +38,7 @@ def summarize(rows, windows=384, *, staging=False):
             for _ in range(10000):
                 ids = rng.choices(range(6), k=6)
                 ratios.append(median(totals[0][j] for j in ids) / median(series[j] for j in ids))
-                if staging and mode == 2:
+                if (staging or concurrent) and mode == 2:
                     direct.append(median(totals[1][j] for j in ids) / median(series[j] for j in ids))
             if direct:
                 direct.sort()
@@ -80,12 +83,16 @@ def profile(db, windows=384):
     """Sweep the policy ranges once. Exclude setup, weight reads and result checks."""
     from analyze_small_campaign import direction, utilization
 
-    staging = db.execute("SELECT 1 FROM NVTX_EVENTS WHERE text='ifn_ep_staged' LIMIT 1").fetchone()
-    policies = ("layer", "stripe", "staged" if staging else "balanced")
+    variants = db.execute("""
+        SELECT DISTINCT text FROM NVTX_EVENTS
+        WHERE text IN ('ifn_ep_staged','ifn_ep_concurrent','ifn_ep_balanced')""").fetchall()
+    if len(variants) != 1:
+        raise ValueError("Mixed placement modes or missing variant")
+    policies = ("layer", "stripe", variants[0][0].removeprefix("ifn_ep_"))
     totals = {p: Counter() for p in policies}
     ranges = db.execute("""
         SELECT start,end,text FROM NVTX_EVENTS
-        WHERE text IN ('ifn_ep_layer','ifn_ep_stripe','ifn_ep_balanced','ifn_ep_staged') ORDER BY start""")
+        WHERE text IN ('ifn_ep_layer','ifn_ep_stripe','ifn_ep_balanced','ifn_ep_staged','ifn_ep_concurrent') ORDER BY start""")
     events = db.execute("""
         SELECT start,end,deviceId,NULL,NULL,NULL,0 FROM CUPTI_ACTIVITY_KIND_KERNEL
         UNION ALL
@@ -144,6 +151,7 @@ if __name__ == "__main__":
                 print(json.dumps(resident_groups(data)))
                 continue
             staging = header == ["repeat", "window", "staging_policy", "seconds"]
-            if not staging and header != ["repeat", "window", "policy", "seconds"]:
+            concurrent = header == ["repeat", "window", "concurrent_policy", "seconds"]
+            if not staging and not concurrent and header != ["repeat", "window", "policy", "seconds"]:
                 raise ValueError("Unexpected placement header")
-            print(json.dumps(summarize(data, staging=staging)))
+            print(json.dumps(summarize(data, staging=staging, concurrent=concurrent)))

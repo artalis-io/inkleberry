@@ -75,6 +75,10 @@ class Placement(unittest.TestCase):
                 for rep in range(-1, 6) for mode in range(3)]
         self.assertEqual(summarize(rows, 1)["balanced"]["interval"], [2, 2])
         staged = summarize(rows, 1, staging=True)
+        concurrent = summarize(rows, 1, concurrent=True)
+        self.assertEqual(concurrent["concurrent"], staged["staged"])
+        with self.assertRaises(ValueError):
+            summarize(rows, 1, concurrent=True, staging=True)
         self.assertNotIn("balanced", staged)
         self.assertEqual(staged["staged"]["vs_stripe_interval"], [1.5, 1.5])
         for bad in (rows[:-1], rows+[rows[-1]], [(0, 0, -1, 1)], [(1, 0, 1, float("nan"))]):
@@ -111,6 +115,8 @@ class Placement(unittest.TestCase):
         self.assertEqual(result["device_both_s"], 6e-9)
         db.execute("UPDATE NVTX_EVENTS SET text='ifn_ep_staged' WHERE text='ifn_ep_balanced'")
         self.assertEqual(profile(db, 1)["staged"]["windows"], 1)
+        db.execute("UPDATE NVTX_EVENTS SET text='ifn_ep_concurrent' WHERE text='ifn_ep_staged'")
+        self.assertEqual(profile(db, 1)["concurrent"]["windows"], 1)
         db.execute("INSERT INTO NVTX_EVENTS VALUES (31,40,'ifn_ep_balanced')")
         with self.assertRaisesRegex(ValueError, "Mixed placement"):
             profile(db, 1)
