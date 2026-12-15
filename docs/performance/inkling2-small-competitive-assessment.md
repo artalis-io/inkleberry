@@ -671,3 +671,41 @@ Hiding all of those intervals alone still leaves about 20.91 s in
 that trace. Neither deeper prefetch nor wider windows can account for
 the observed difference on present evidence. Measure arithmetic and
 reduction changes separately against the preserved FP32 reference.
+
+### What remains after per-GPU sums?
+
+At the [published revision](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L3585-L3600)
+Maya separates the attention slice from the expert pass. Its default
+512-position attention slice would invoke the layer attention routine
+2,064 times at 21,800 positions with 16K passes (43 × 48). Its
+[scratch loan](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L2244-L2249)
+excludes dual GPUs. The exact benchmark flags are unknown. Maya
+[still synchronizes routes on the host](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L2364-L2400)
+once per layer per pass. It queues the next layer's prefetch after
+submitting the current experts.
+
+Second 21,800-position prompt, Nsight wall intervals on core-1
+(`ifn_prompt.callbacks` in the raw reports). These intervals include
+waiting. Never add cumulative kernel times to them.
+
+| Experimental profile | Attention, projections and conv | Experts incl. routing and copies | Remaining | Total |
+|---|---:|---:|---:|---:|
+| Rank order, `bulkep2/bulkep2.json` | 6.968 s | 12.814 s | 1.760 s | 21.542 s |
+| Per-GPU sums, `sum2/ns.json` | 7.112 s | 11.658 s | 1.378 s | 20.148 s |
+
+Both issued 8,256 attention callbacks (172 × 48 at 128 rows) and
+144 expert callbacks. Four times the attention calls does not imply
+four times the arithmetic. Only 0.169 s inside the second profile's
+attention callbacks had neither kernels nor copies running. Compare
+matrix shapes, scratch traffic and history updates at 128 and 512
+rows with expert scheduling held fixed. Check causal masking,
+sliding-window boundaries and router selections before timing.
+
+[Unprofiled warm medians](inkling2-small-results.md#per-gpu-reduction-trial)
+were 20.40 and 19.35 seconds. The latter is 2.48–2.67× Maya's
+published fresh-prompt time. This compares length only. The per-GPU
+sum changed routing on the 8K regression. The earlier single-input
+expert and dense trials saved 1.22 and 2.07 seconds independently
+against an older control. These savings cannot be added to predict
+a combined result. Neither changing cache policy alone nor eliminating
+the attention stage alone explains the full observed difference.
