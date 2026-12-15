@@ -243,7 +243,7 @@ def check_admission(report, index):
         raise ValueError("Expected LRU, cohort frequency reset and LRU")
 
 
-def compare_turnover(directory, joint=None):
+def compare_turnover(directory, joint=None, leading=None):
     """Compare equal work on disjoint cohorts. Never treat them as repeats."""
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
@@ -256,8 +256,11 @@ def compare_turnover(directory, joint=None):
     controls = None
     samples = {}
     arms = [directory / "before", directory / "reset", directory / "after"]
+    if leading is not None and joint is None:
+        raise ValueError("Alternate leading control requires a joint panel")
+    width = None
     if joint is not None:
-        arms = [directory / "reset", joint / "joint", joint / "after"]
+        arms = [leading or directory / "reset", joint / "joint", joint / "after"]
     for index, arm in enumerate(arms):
         report = json.loads((arm / "pipeline.json").read_text())
         if (report["mode"] != "overlap" or report["turnover_width"] != 4 or report["paired_decode"]
@@ -267,6 +270,8 @@ def compare_turnover(directory, joint=None):
         runs = report.pop("runs")
         if report.pop("joint_prompt", False) is not (joint is not None and index == 1):
             raise ValueError("Unexpected joint prompt arm")
+        if joint is not None and index == 1:
+            width = report.pop("joint_width", 4)
         check_admission(report, index if joint is None else 1)
         if controls is None:
             controls = report
@@ -287,7 +292,7 @@ def compare_turnover(directory, joint=None):
                                   tps=data["tokens"]/data["seconds"], upload=traffic["upload_bytes"],
                                   reads=traffic["pread_bytes"], storage=traffic["process_storage_read_bytes"])
             rows.append(row)
-        samples[arm.name] = rows
+        samples[("before", "joint", "after")[index] if joint is not None else arm.name] = rows
     result = {}
     for phase in ("prefill", "decode", "wall"):
         arms = [[r[phase] for r in rows] for rows in samples.values()]
@@ -298,7 +303,7 @@ def compare_turnover(directory, joint=None):
         summary["post_first_pooled_tps"] = [
             sum(r["tokens"] for r in arm[1:])/sum(r["seconds"] for r in arm[1:]) for arm in arms]
         result[phase] = summary
-    return dict(samples=samples, comparisons=result)
+    return dict(samples=samples, comparisons=result, joint_width=width)
 
 
 def compare_schedule(paths, *, quantum=False, admission=False):
@@ -383,6 +388,7 @@ if __name__ == "__main__":
     turnover = cmd.add_parser("compare-turnover")
     turnover.add_argument("directory", type=Path)
     turnover.add_argument("--joint", type=Path, help="Joint pass and matching scored control directory")
+    turnover.add_argument("--leading", type=Path, help="Preceding scored control arm for a joint probe")
     mtp = cmd.add_parser("compare-mtp")
     mtp.add_argument("reports", nargs=2, type=Path)
     schedule = cmd.add_parser("compare-schedule")
@@ -395,7 +401,7 @@ if __name__ == "__main__":
     if args.action == "prepare":
         prepare(args.model, args.out, args.suite, args.length)
     elif args.action == "compare-turnover":
-        print(json.dumps(compare_turnover(args.directory, args.joint)))
+        print(json.dumps(compare_turnover(args.directory, args.joint, args.leading)))
     elif args.action == "compare-mtp":
         print(json.dumps(compare_mtp(*args.reports)))
     elif args.action == "compare-schedule":

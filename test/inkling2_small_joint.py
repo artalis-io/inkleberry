@@ -1,6 +1,6 @@
 """Fixed-cohort prompt expert experiment. No shared attention or convolution state."""
 import ctypes as C
-from threading import Barrier
+from threading import Barrier, Event
 
 from inkling2_small_text import HIDDEN, PromptPost
 
@@ -15,8 +15,8 @@ class JointPrompt:
     """One bounded window per lane. Never wait for peers while holding a stage."""
 
     def __init__(self, lanes, caches, cut, rows):
-        if len(lanes) != 4 or rows != 128 or cut != 24:
-            raise ValueError("Expected four 128-row lanes with a 24/24 split")
+        if len(lanes) not in (2, 4) or rows != 128 or cut != 24:
+            raise ValueError("Expected two or four 128-row lanes with a 24/24 split")
         self.lanes = lanes
         self.caches = caches
         self.cut = cut
@@ -25,6 +25,7 @@ class JointPrompt:
         self.buffer = C.create_string_buffer(self.stride * len(lanes))
         self.slots = [None] * len(lanes)
         self.layer = 0
+        self.second_stage = Event()
         self.ready = Barrier(len(lanes), self.project, timeout=120)
 
     def attach(self, stack, i):
@@ -51,6 +52,10 @@ class JointPrompt:
         # layer callback, so none can reuse a frame or advance its sequence.
         layer = self.layer
         stage = int(layer >= self.cut)
+        if layer == self.cut:
+            # Every member handed off its private frames. The other group
+            # can now fill stage zero without competing for its expert cache.
+            self.second_stage.set()
         leader = self.lanes[0]
         leader.acquire(stage)
         try:

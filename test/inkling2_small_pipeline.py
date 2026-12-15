@@ -176,10 +176,15 @@ def run_pair(pool, lanes, prompts, limit, eos, mixed, paired=False, counters=Non
 
     def generate(i, lane):
         try:
+            if joint and len(joint) == 2 and i >= 2:
+                if not joint[0].second_stage.wait(timeout=180) or joint[0].ready.broken:
+                    raise RuntimeError("Leading prompt pair failed to hand off")
             ready = lane.prefill(prompts[i])
         except BaseException:
             if joint:
-                joint.ready.abort()
+                for group in joint:
+                    group.ready.abort()
+                    group.second_stage.set()
             raise
         if mixed:
             lane.decode(limit, eos)
@@ -190,9 +195,9 @@ def run_pair(pool, lanes, prompts, limit, eos, mixed, paired=False, counters=Non
         first, ready, start = phase(pool, lanes, generate)
     run = {}
     if joint:
-        if joint.layer != 48:
+        if any(group.layer != 48 for group in joint):
             raise RuntimeError("Incomplete joint prompt")
-        first["joint_layers"] = joint.layer
+        first["joint_layers"] = sum(group.layer for group in joint)
     if mixed:
         wall = first
     else:
@@ -299,9 +304,12 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                 joint = None
                 if args.joint_prompt:
                     from inkling2_small_joint import JointPrompt
-                    joint = JointPrompt(lanes, caches, args.layer_cut, args.prefill_width)
-                    for i in range(len(lanes)):
-                        joint.attach(cohort, i)
+                    width = args.joint_prompt
+                    joint = [JointPrompt(lanes[i:i+width], caches, args.layer_cut, args.prefill_width)
+                             for i in range(0, len(lanes), width)]
+                    for group in joint:
+                        for i in range(width):
+                            group.attach(cohort, i)
                 for i, lane in enumerate(lanes):
                     lane.prompt_last = args.prompt_last
                     lane.prefill_width = widths[name]
@@ -358,6 +366,7 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                       runs=runs[name])
         if args.joint_prompt:
             report["joint_prompt"] = True
+            report["joint_width"] = args.joint_prompt
         if args.pin_layers:
             report["pin_layers"] = sorted(set(args.pin_layers))
         (args.output / f"{name}.json").write_text(json.dumps(report, indent=2) + "\n")
@@ -489,10 +498,11 @@ def qualify(solo, pair, *, require_warm_ram=False):
             if single_pair and overlap != 0:
                 raise ValueError("A single decode pair cannot overlap stages")
             joint = name == "prefill" and pair.get("joint_prompt")
-            if joint and (pair["mode"] != "overlap" or len(outputs) != 4
-                          or phase_result.get("joint_layers") != 48 or not 0 <= overlap <= seconds):
+            width = pair.get("joint_width", 4)
+            if joint and (pair["mode"] != "overlap" or len(outputs) != 4 or width not in (2, 4)
+                          or phase_result.get("joint_layers") != 48*(4//width) or not 0 <= overlap <= seconds):
                 raise ValueError("Incomplete joint prompt evidence")
-            if pair["mode"] != "serial" and not (single_pair or joint) and not 0 < overlap <= seconds:
+            if pair["mode"] != "serial" and not (single_pair or (joint and width == 4)) and not 0 < overlap <= seconds:
                 raise ValueError(f"No measured {name} overlap for pair {i + 1}")
             if name == "wall":
                 for ids, ttft, intervals in zip(outputs, phase_result["ttft"], run["intervals"], strict=True):

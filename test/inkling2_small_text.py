@@ -1988,8 +1988,8 @@ if __name__ == "__main__":
                         choices=(1, 2, 3, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 21800, 32768),
                         help="CUDA prompt chunk size (above 128 build host and CUDA with -DIFN_SMALL_WIDE_PROMPT)")
     experiment = parser.add_mutually_exclusive_group()
-    parser.add_argument("--joint-prompt", action="store_true",
-                        help="Group four independent 128-row expert windows in the Small probe")
+    parser.add_argument("--joint-prompt", type=int, nargs="?", const=4, choices=(2, 4),
+                        help="Group two or four independent 128-row expert windows in the Small probe")
     parser.add_argument("--pipeline-requests", type=int, choices=(2, 4), default=2)
     experiment.add_argument("--compare-reuse", action="store_true",
                             help="Bracket exact-size expert allocation reuse with fresh allocations")

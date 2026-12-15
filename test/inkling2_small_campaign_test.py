@@ -231,7 +231,19 @@ class Campaign(unittest.TestCase):
             r["prefill"].update(joint_layers=48, overlap_lower_seconds=0)
         save("probe/joint", "pipeline.json", scored)
         fresh = compare_turnover(self.path.parent, self.path.parent / "probe")
-        self.assertEqual(list(fresh["samples"]), ["reset", "joint", "after"])
+        self.assertEqual(list(fresh["samples"]), ["before", "joint", "after"])
+        self.assertEqual(fresh["joint_width"], 4)
+        scored["joint_width"] = 2
+        for r in scored["runs"]:
+            r["prefill"].update(joint_layers=96, overlap_lower_seconds=.1)
+        save("probe/joint", "pipeline.json", scored)
+        paired = compare_turnover(self.path.parent, self.path.parent / "probe",
+                                  self.path.parent / "probe/after")
+        self.assertEqual(paired["joint_width"], 2)
+        scored["runs"][-1]["prefill"]["overlap_lower_seconds"] = 0
+        save("probe/joint", "pipeline.json", scored)
+        with self.assertRaisesRegex(ValueError, "overlap"):
+            compare_turnover(self.path.parent, self.path.parent / "probe")
         scored["runs"][-1]["prefill"]["joint_layers"] = 47
         save("probe/joint", "pipeline.json", scored)
         with self.assertRaisesRegex(ValueError, "Incomplete joint"):

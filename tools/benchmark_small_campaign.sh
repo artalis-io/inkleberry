@@ -87,7 +87,7 @@ if [[ ${1:-} = joint-turnover || ${1:-} = turnover || ${1:-} = capture-turnover 
                 --frequency-rows 64 --frequency-mru --frequency-reset)
         for arm in joint after; do
             extra=()
-            if [[ $arm = joint ]]; then extra=(--joint-prompt); fi
+            if [[ $arm = joint ]]; then extra=(--joint-prompt "${JOINT_WIDTH:-4}"); fi
             run "$arm" "${panel[@]}" "${extra[@]}"
             python3 -B test/inkling2_small_pipeline.py "$REFERENCE" "$OUT/$arm/pipeline.json"
         done

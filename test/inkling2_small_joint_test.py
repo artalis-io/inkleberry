@@ -59,7 +59,7 @@ class JointTest(unittest.TestCase):
             pool = stack.enter_context(ThreadPoolExecutor(max_workers=4))
             # The harness requires a complete 48-layer pass. Exercise just
             # one layer and make sure it refuses to advance to decode.
-            run_pair(pool, self.lanes, list(range(4)), 2, [], False, joint=self.joint)
+            run_pair(pool, self.lanes, list(range(4)), 2, [], False, joint=[self.joint])
 
     def test_scatter(self):
         with self.assertRaisesRegex(RuntimeError, "Incomplete joint"):
@@ -75,6 +75,20 @@ class JointTest(unittest.TestCase):
         self.assertTrue(self.joint.ready.broken)
         self.assertTrue(all(lane.stage is None for lane in self.lanes))
         self.assertFalse(any(lock.locked() for lock in self.lanes[0].locks))
+
+    def test_leading_pair_failure_unblocks_trailing_pair(self):
+        groups = [JointPrompt(self.lanes[i:i+2], [self, self], 24, 128) for i in (0, 2)]
+        entered = []
+        def fail(i):
+            entered.append(i)
+            raise ValueError("No handoff")
+        for lane in self.lanes:
+            lane.prefill = fail
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            with self.assertRaisesRegex(ValueError, "No handoff"):
+                run_pair(pool, self.lanes, list(range(4)), 2, [], False, joint=groups)
+        self.assertEqual(sorted(entered), [0, 1])
+        self.assertTrue(all(g.ready.broken and g.second_stage.is_set() for g in groups))
 
     def test_abort_before_join(self):
         self.check_abort("early")
