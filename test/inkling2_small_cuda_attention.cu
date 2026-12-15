@@ -318,6 +318,10 @@ __global__ void ifn_small_attention_state(float *query, float *relative, const f
         }
         __syncthreads();
     }
+#ifdef IFN_SMALL_VALUE_HEADS
+    if constexpr (Precomputed)
+        return; // Normalized scores feed a separate grouped value pass.
+#endif
     float result = 0.0f;
     for (int i = 0; i < count; ++i) {
         const float *value = values + ((first + i) % capacity) * ifn_small_kv + kv_start;
@@ -331,6 +335,43 @@ __global__ void ifn_small_attention_state(float *query, float *relative, const f
     const float x = gate[start + channel], e = expf(-fabsf(x));
     out[start + channel] = result * (x >= 0.0f ? 1.0f / (1.0f + e) : e / (1.0f + e));
 }
+
+#ifdef IFN_SMALL_VALUE_HEADS
+#if !defined(IFN_SMALL_PROMPT_SOFTMAX) || !defined(IFN_SMALL_QUERY_TILE)
+#error "Grouped values need normalized scores and contiguous prompt KV"
+#endif
+// Neighbouring heads in one KV group share the causal interval. Load each
+// value once and preserve the order of every channel's FP32 sum.
+constexpr int ifn_value_heads = IFN_SMALL_VALUE_HEADS;
+static_assert((ifn_small_heads / ifn_small_kv_heads) % ifn_value_heads == 0);
+
+__global__ void ifn_small_grouped_values(const float *scores, const float *values,
+                                         const float *gate, float *out, int capacity,
+                                         int position, bool dynamic) {
+    const int row = blockIdx.y, channel = threadIdx.x;
+    const int head = blockIdx.x * ifn_value_heads;
+    const int kv = head / (ifn_small_heads / ifn_small_kv_heads);
+    const int end = position + row + 1;
+    const int count = dynamic ? end : min(end, ifn_small_window);
+    const int base = row * ifn_small_heads + head;
+    scores += size_t(base) * capacity;
+    values += (end - count) * ifn_small_kv + kv * ifn_small_head + channel;
+    float sums[ifn_value_heads]{};
+#pragma unroll 4
+    for (int i = 0; i < count; ++i) {
+        const float v = values[i * ifn_small_kv];
+#pragma unroll
+        for (int h = 0; h < ifn_value_heads; ++h)
+            sums[h] += scores[h * capacity + i] * v;
+    }
+#pragma unroll
+    for (int h = 0; h < ifn_value_heads; ++h) {
+        const int index = (base + h) * ifn_small_head + channel;
+        const float x = gate[index], e = expf(-fabsf(x));
+        out[index] = sums[h] * (x >= 0.0f ? 1.0f / (1.0f + e) : e / (1.0f + e));
+    }
+}
+#endif
 
 cudaError_t ifn_small_prompt_attention(float *query, float *relative, const float *gate, const float *sink,
                                        const float *keys, const float *values, const __nv_bfloat16 *clip,
@@ -351,6 +392,12 @@ cudaError_t ifn_small_prompt_attention(float *query, float *relative, const floa
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
         ifn_small_attention_state<true, false, true><<<grid, ifn_small_head, 0, stream>>>(
             query, relative, gate, sink, keys, values, clip, bias, capacity, position, dynamic, scores, out);
+#ifdef IFN_SMALL_VALUE_HEADS
+        IFN_SMALL_CUDA_TRY(cudaGetLastError());
+        const dim3 groups(ifn_small_heads / ifn_value_heads, count);
+        ifn_small_grouped_values<<<groups, ifn_small_head, 0, stream>>>(
+            scores, values, gate, out, capacity, position, dynamic);
+#endif
         return cudaGetLastError();
     }
 #elif defined(IFN_SMALL_EXTENDED_PROMPT)
