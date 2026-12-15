@@ -11,8 +11,7 @@ struct ifn_small_fixed_gemm {
     cublasLtMatmulAlgo_t algo{};
     int id = -1;
 
-    bool prepare(cublasLtHandle_t handle, int width, int k) {
-        constexpr uint64_t columns = 128; // 64 tokens, two activation components
+    bool prepare(cublasLtHandle_t handle, int width, int k, uint64_t columns = 128) {
         cublasLtMatmulPreferenceOpaque_t preference{};
         cublasLtMatmulHeuristicResult_t choice{};
         int count = 0;
@@ -33,6 +32,16 @@ struct ifn_small_fixed_gemm {
             return false;
         algo = choice.algo;
         return true;
+    }
+
+    bool matches(int expected_tile) const {
+        int tile = 0, stages = 0;
+        return id == 67 &&
+               !cublasLtMatmulAlgoConfigGetAttribute(&algo, CUBLASLT_ALGO_CONFIG_TILE_ID,
+                                                      &tile, sizeof(tile), nullptr) &&
+               !cublasLtMatmulAlgoConfigGetAttribute(&algo, CUBLASLT_ALGO_CONFIG_STAGES_ID,
+                                                      &stages, sizeof(stages), nullptr) &&
+               tile == expected_tile && stages == 35;
     }
 
     bool run(cublasLtHandle_t handle, uint64_t columns, const void *weights, const void *inputs,
