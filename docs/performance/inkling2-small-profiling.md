@@ -1113,3 +1113,67 @@ finite block scale. All three 8K route traces and final logit arrays
 matched `bulkep1/capture` byte for byte. Process swap reached
 21,180,133,376 bytes at sampled boundaries. Discard these timings.
 Keep disabled pending an uncontaminated profile and timing reversal.
+
+### Concurrency of expert uploads
+
+`tools/analyze_small_campaign.py --striped` additionally reports
+`upload_overlap` for each marked prompt with expert callbacks.
+The existing `expert_uploads` union answers whether *any* GPU ran
+a kernel during an expert upload. Per-device exposure instead counts
+upload time without a kernel on the receiving device. These can differ
+when one GPU is computing while its peer uploads. The intersection of
+both GPUs' upload intervals is the sum of their individual busy unions
+minus the combined busy union. All durations use CUDA activity records.
+Neither metric measures how much faster a future implementation will
+run. A kernel can overlap DMA while competing for memory bandwidth.
+
+Recompute under the [campaign environment](inkling2-small-results.md#reproduction).
+
+```bash
+for arm in sum2 combotrace; do
+    python3 -B tools/analyze_small_campaign.py --striped \
+      "$RAW/$arm/ns/long21800.sqlite" "$RAW/$arm/trial/long21800" > "$arm.json"
+done
+```
+
+The reader rejects a replay whose predicted tokens or logit hashes
+differ from its own timing run. Expert upload bytes must reconcile
+with cache counters. The two profiles can differ from one another.
+The first request includes RAM population. The second repeats the
+same input with histories reset and prefix reuse disabled.
+
+The original `combolong/ns` replay swapped 21,297,434,624 bytes
+at the first prompt boundary. Reject its timings. `combotrace`
+repeated just the trace with the same binary and a link to
+`combolong/trial`. Both prompts had zero sampled process swap at
+both boundaries. The predictions and logit hashes reproduced.
+
+| Trace, seconds | Wall | Attention stage | Expert stage | Expert upload without kernels on either GPU | Both GPUs uploading |
+|---|---:|---:|---:|---:|---:|
+| Summed residual, first | 58.831 | 8.855 | 48.505 | 14.718 | 0 |
+| Combined, first | 55.969 | 6.779 | 47.737 | 15.257 | 0 |
+| Summed residual, repeat | 20.148 | 7.112 | 11.658 | 2.920 | 2.610 |
+| Combined, repeat | 16.283 | 4.576 | 10.382 | 3.289 | 2.618 |
+
+The repeat saved 2.536 seconds in attention including projections
+and convolution, and 1.276 in the expert stage. Exposed expert copies
+actually increased by 0.369 seconds. Combined arithmetic changed
+routing, so the two traces do not isolate any individual kernel.
+
+On the combined first pass, 223.35 GiB pageable and 59.97 GiB pinned
+expert traffic passed through the serial staging path. Neither GPU
+ran kernels or copies for 26.038 seconds across the entire prompt.
+This includes host waits and preparation. It cannot all be assigned
+to storage. On repeat, 89.25 GiB pageable and 59.91 GiB pinned moved.
+GPU 0 overlapped 0.507 of its 3.367 upload seconds with local kernels,
+GPU 1 overlapped 0.526 of 3.428. The uploads already overlap each
+other much more than they overlap local compute.
+
+Removing every exposed upload interval from the repeat with everything
+else unchanged would leave 12.995 seconds (about 1,678 tok/s). This
+optimistic subtraction cannot explain Maya's published time. Measure
+[one-layer prefetch](inkling2-small-competitive-assessment.md#when-does-each-engine-move-experts)
+alongside expert unpack and grouped product efficiency. The 66,658
+`ifn_tc_unpack` launches accounted for 3.250 seconds of **summed**
+device work, which overlaps across GPUs and cannot be subtracted
+from wall time.

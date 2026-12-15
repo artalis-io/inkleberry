@@ -8,7 +8,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_long import attention, projections
-from analyze_small_campaign import direction, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff
+from analyze_small_campaign import direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff
 
 
 class Occupancy(unittest.TestCase):
@@ -51,6 +51,18 @@ class Occupancy(unittest.TestCase):
         for bad in [[(1, 3, None, 0)], [(9, 13, 1, 100)], [(2, 9, 2, 90)], events[1::-1]]:
             with self.assertRaises(ValueError):
                 expert_uploads(spans, bad)
+
+    def test_expert_copy_and_compute_on_distinct_devices(self):
+        events = [(1, 8, 0, 1, 70), (2, 6, 1, None, 0), (4, 9, 1, 0, 50),
+                  (5, 7, 0, None, 0), (5, 6, 0, 1, 10)]
+        windows, overlap = expert_overlap([(1, 10)], iter(events))
+        self.assertEqual(windows, [dict(pinned_bytes=80, pageable_bytes=50, exposed_s=3e-9, overlap_s=5e-9)])
+        self.assertEqual(overlap["devices"], [
+            dict(pinned_bytes=80, pageable_bytes=0, exposed_s=5e-9, overlap_s=2e-9),
+            dict(pinned_bytes=0, pageable_bytes=50, exposed_s=3e-9, overlap_s=2e-9)])
+        self.assertAlmostEqual(overlap["simultaneous_upload_s"], 4e-9, places=15)
+        with self.assertRaises(ValueError):
+            expert_overlap([(1, 10)], [(1, 3, 2, 1, 100)])
 
     def test_striped_gaps_exclude_overlapping_work(self):
         width = 4608 * 4

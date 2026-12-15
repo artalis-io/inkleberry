@@ -955,3 +955,44 @@ and zero selections in the first 2019 positions (`comboheld/prefix.json`).
 Exclude prefix timings due to 17,008,615,424 bytes of sampled swap.
 The panel and traced 8K runs sampled zero swap. Predicting five
 confident next tokens leaves multi-token accuracy unresolved.
+
+### Combined trial at 21,800 positions
+
+Compare the earlier summed residual control `sum2/trial` and
+`combolong/trial`. Both ran the same C input without prefix reuse,
+8K expert windows, 128-row projections, two GPU owners split 24/24,
+even/odd expert placement, per-GPU sums and fixed expert algorithm
+67 on both GPUs. Change only the activation profiles as a bundle.
+For timings run in the [combined environment](inkling2-small-prefill.md#combined-one-component-trial).
+
+```bash
+LENGTH=21800 REPEAT=7 OUT="$PWD/trial" bash "$bench" extended
+LENGTH=21800 OUT="$PWD/ns" bash "$bench" profile-extended
+```
+
+| Measurement | Summed residual | Combined |
+|---|---:|---:|
+| First pass tok/s | 382.36 | 416.91 |
+| First pass seconds | 57.015 | 52.290 |
+| First pass process storage reads, bytes | 141845942272 | 118578139136 |
+| Warm median tok/s ± MAD | 1126.55 ± 3.04 | 1360.42 ± 8.23 |
+| Warm median seconds through prediction | 19.351 | 16.024 |
+| Warm expert H2D GiB | 148.82–150.14 | 149.14–150.44 |
+| GPU peak MiB | 90876 / 89300 | 90866 / 89300 |
+| Final logit SHA-256 prefix | 19ba77ec96e0e2 | 600d8bb3bddb6e |
+
+Combined warm samples in order were 1311.95, 1358.47, 1371.99,
+1371.40, 1362.37 and 1354.95 tok/s. All seven predictions were
+150497 and all seven logit digests matched within the profile.
+Prompt boundary swap samples were zero. Expert pread bytes were
+zero on all warm replays. The process still recorded 18,837,504
+storage bytes on the first warm replay. The cold processes had
+different storage traffic and the OS page cache was left intact.
+
+The warm improvement was 20.76% against the earlier summed control.
+There was no subsequent control reversal. Expert selections and
+logits changed. Keep this a diagnostic. At the same length, 16.024 s
+is 2.05–2.21 times Maya's published fresh-prompt time. Checkpoints,
+KV precision, inputs and cache conditions differ. No generation,
+inter-token latency, MTP or concurrent-request result follows from
+these single-prediction runs.

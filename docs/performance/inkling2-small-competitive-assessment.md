@@ -709,3 +709,37 @@ expert and dense trials saved 1.22 and 2.07 seconds independently
 against an older control. These savings cannot be added to predict
 a combined result. Neither changing cache policy alone nor eliminating
 the attention stage alone explains the full observed difference.
+
+### When does each engine move experts?
+
+The [combined arithmetic trial](inkling2-small-results.md) takes
+16.024 s for a warm 21,800-token replay. It already groups tokens by
+expert, runs single-input tensor-core products on eligible matrices
+and returns one partial sum per GPU. These changes narrowed the gap
+without matching Maya's precision, residency or prompt. The remaining
+difference includes **when transfers start**.
+
+- In [Maya's layer loop](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L2337-L2398),
+  each card queues predicted misses for the next layer on a copy
+  stream after the current expert work is submitted. The initial
+  layer is primed before attention. Both devices use GPU 0's routing
+  history. The host still waits for actual top-k indices.
+- [The predictor](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1365-L1398)
+  initially considers every owned, uncached expert. Once a layer has
+  enough samples it uses the estimated chance of at least one selection
+  in this pass (default threshold 0.999). Events fence groups of copies.
+  Upstream comments report deeper lookahead increased traffic from 244
+  to 328 GiB and time from 8.05 to 9.73 s. This is a separate experiment
+  from the published 7.25–7.8 s benchmark.
+- In [our prompt driver](../../test/inkling2_small_text.py),
+  `project_prompt` gets this layer's actual picks before staging.
+  `stage_stripes` submits to the GPUs concurrently only when **every**
+  selected host entry is present. Otherwise one caller walks the
+  selections while the reader manages RAM residency. The reader's
+  checkpoint lookahead does not preload the next GPU layer.
+
+A controlled scheduling experiment should record demand misses,
+useful and unused prefetch bytes, displaced hits, and stall time
+on each card. Keep the same expert capacity, activation arithmetic
+and order of combination. Test unseen prompts and transitions as
+well as repeats. Do not use the test prompt's future picks as input.

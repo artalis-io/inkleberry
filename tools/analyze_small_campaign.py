@@ -167,6 +167,39 @@ def expert_uploads(spans, activities):
             for r in totals]
 
 
+def expert_overlap(spans, activities):
+    """Separate overlap on the upload destination from work on its peer.
+
+    Return the original per-callback wall unions alongside per-device
+    unions. Only the latter can overlap each other. The intersection
+    follows by inclusion-exclusion, without adding GPU times to wall time.
+    """
+    devices = [[], []]
+
+    def collect():
+        for start, end, gpu, source, size in activities:
+            if gpu not in (0, 1):
+                raise ValueError("Unexpected expert upload device")
+            event = start, end, source, size
+            devices[gpu].append(event)
+            yield event
+
+    windows = expert_uploads(spans, collect())
+    totals = []
+    for device in devices:
+        rows = expert_uploads(spans, device)
+        fields = ("pinned_bytes", "pageable_bytes", "exposed_s", "overlap_s")
+        totals.append({k: sum(row[k] for row in rows) for k in fields})
+
+    # Nsight timestamps have integer nanosecond resolution.
+    busy = [round((d["exposed_s"] + d["overlap_s"]) * 1e9) for d in totals]
+    union = sum(round((r["exposed_s"] + r["overlap_s"]) * 1e9) for r in windows)
+    both = sum(busy) - union
+    if not 0 <= both <= min(busy):
+        raise ValueError("Inconsistent device upload union")
+    return windows, dict(devices=totals, simultaneous_upload_s=both / 1e9)
+
+
 def striped_handoff(rows, local_sum=False):
     """Measure one striped callback. Check the declared peer protocol."""
     peers = [(a, b, size) for a, b, kind, size in rows if kind == "peer"]
@@ -307,10 +340,10 @@ def analyze(db, interval, striped=False, local_sum=False):
             elements = 4608 * 2304
             sizes = [elements // 32, elements // 16, elements // 8,
                      elements // 2, elements, elements * 2]
-            detail["expert_uploads"] = expert_uploads(spans, db.execute("""
-                SELECT start,end,NULL,0 FROM CUPTI_ACTIVITY_KIND_KERNEL WHERE start>=? AND end<=?
+            detail["expert_uploads"], detail["upload_overlap"] = expert_overlap(spans, db.execute("""
+                SELECT start,end,deviceId,NULL,0 FROM CUPTI_ACTIVITY_KIND_KERNEL WHERE start>=? AND end<=?
                 UNION ALL
-                SELECT start,end,srcKind,bytes FROM CUPTI_ACTIVITY_KIND_MEMCPY
+                SELECT start,end,deviceId,srcKind,bytes FROM CUPTI_ACTIVITY_KIND_MEMCPY
                 WHERE start>=? AND end<=? AND bytes IN (?,?,?,?,?,?)
                 AND (copyKind=1 OR (copyKind=10 AND srcKind=1 AND dstKind=2))
                 ORDER BY 1""", (*interval, *interval, *sizes)))
