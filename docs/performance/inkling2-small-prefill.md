@@ -847,3 +847,125 @@ candidate. The 0.41 s warm median cost on 8K is small relative to
 the improvement in routing agreement on these inputs. Do not select
 either profile implicitly. End-to-end continuation, longer held-out
 contexts, batched and speculative execution remain unqualified.
+
+## Striped expert prefill across both RTX GPUs
+
+**Question.** Does the overlap in the [isolated placement replay](inkling2-small-streaming.md#split-expert-placement-on-the-captured-8k-prompts)
+survive in a real forward pass? The earlier residual tensor-core
+profile still serialized the two cards. Inspired by the per-layer
+expert split in [Maya's Small implementation](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f398b73/src/ik2/ik2_main.cu),
+this trial assigns even IDs to GPU 0 and odd IDs to GPU 1. No upstream
+source was copied for this scheduling experiment.
+
+The [fixture](../../test/inkling2_small_cuda_ep.cuh) keeps attention,
+convolution, routing and sequence state on the original 24/24 split.
+The peer receives the normalized rows and route packets once per
+window. Each device launches independent refill waves. After projection
+the peer packs its contributions into retired gate/up scratch. The owner
+reuses its own scratch to receive them, scatters into the original slots
+and performs the usual rank-ordered FP32 reduction. No partial sums
+cross devices. Stream drains protect the lifetime of the borrowed
+buffers. The fixture reserves both devices for a single request.
+
+Serial staging issues both GPUs' uploads from the calling thread.
+Parallel staging adds one upload worker only when **every** expert in
+the current window is already backed by host RAM. The loader serializes
+view resolution, both workers join before eviction of host backing,
+and the host LRU follows the original pick order. A RAM miss falls
+back to the ordered reader. The device caches still use LRU by default.
+The driver only admits this experiment for one long prefill ending
+with the first prediction. No change to Mini, the installed ABI,
+decode placement, MTP or serving.
+
+### FP32 placement check
+
+The 2,048-token C input in `$RAW/stripe{1,2}/screen` produced the same
+prediction and complete logit SHA-256 as the FP32 control
+`be2798719c2590bf9c6ec548b339b2eb998074a23ac52b99dfdf101f3522a820`
+on all six requests. Each process paid for 237.98 GiB of expert
+uploads per request. Warm throughput includes the head and first
+prediction. Two repeats per process make these screening data only.
+
+| Placement | First request tok/s | Warm tok/s | Median warm TTFT |
+|---|---:|---:|---:|
+| Layer split, earlier maya1 | 51.44 | 115.49 | 17.735 s |
+| Striped, serial uploads | 47.16 | 106.27 | 19.272 s |
+| Striped, parallel warm uploads | 47.43 | 133.79 | 15.309 s |
+
+The serial variant regressed. Splitting compute alone does not
+justify the peer copies. The parallel variant warrants a longer test.
+The cold process here has empty application caches. Linux may serve
+the checkpoint from page cache.
+
+### Residual profile trace
+
+On core-1, `$RAW/stripe3/ns.json` covers an 8,192-token C prompt.
+The warm Nsight Systems replay took 37.792 s. GPU 0 was active for
+17.721 s and GPU 1 for 18.495 s. Both were active for 9.017 s,
+counting kernels and copies. The disjoint intervals were 17.295 s
+kernel only, 8.445 s copy only, 1.460 s overlapping kernels and copies,
+and 10.592 s neither. Of the latter, 8.115 s was outside traced CUDA
+runtime calls. This does not identify a CPU function.
+
+CUPTI recorded 304,344,073,344 bytes H2D, 15,278,028,264 D2H and
+36,594,393,480 peer. The two devices projected 1,314,886 and 1,306,554
+NVFP4 picks. They received 133.484 and 133.492 GiB of expert payload.
+The aggregate MXFP8 linear, dense tile and NVFP4 unpack kernel durations
+were 5.340, 4.844 and 3.776 s. They overlap other work. No hardware
+tensor utilization percentage is inferred. Even with free kernels the
+copy-only and inactive intervals in this schedule total 19.04 s, above
+the 16.384 s budget for 500 tok/s. The trace is diagnostic and excluded
+from the uninstrumented timing panel.
+
+### Placement reversal
+
+`d877bf3` supplies the placement fixture. `408e3fc` checks matching
+controls. Build the residual profile as above with the additional
+NVCC define `-DIFN_SMALL_PROMPT_EP` in **all** arms. Use the same
+host library, 2,048-row expert windows, 24-expert refill threshold,
+unaltered weights and FP32 KV. Each process starts with empty
+application caches and runs one 8,192-token C prompt seven times.
+Every request uses fresh sequence state. No prefix reuse. The table
+shows cold throughput followed by the median and range of six warm
+runs. Rates divide input length by time through the first prediction.
+VRAM is the maximum sampled device usage in MiB at 500 ms intervals.
+
+| Placement | Cold tok/s | Warm tok/s [min, max] | Warm median TTFT | GPU0 / GPU1 MiB |
+|---|---:|---:|---:|---:|
+| Layer split | 109.27 | 192.86 [190.49, 193.03] | 42.477 s | 89552 / 89298 |
+| Striped parallel | 121.65 | 228.23 [226.61, 228.83] | 35.893 s | 89116 / 89296 |
+| Layer split | 117.02 | 193.27 [192.78, 193.35] | 42.386 s | 89552 / 89298 |
+
+Relative to each control, warm speed ratios were 1.1834 and 1.1809.
+Paired bootstrap 95% intervals over repetition positions were
+[1.1779, 1.1925] and [1.1777, 1.1822]. They describe timing noise
+on this input only. These runs do not establish p99 or decode
+performance. All 21 next-token predictions were 9 and all full
+logit digests matched the earlier residual control
+`99be695e5f6d621c90c2482a95b4f731e870bf96e8e3ee7a2eb99bd015a7d1a8`.
+This agreement is within the experimental profile. Its differences
+from FP32 remain as recorded above.
+
+Raw data in `$RAW/stripe4/{before,trial,after}` includes generation
+records, commands, binary hashes and GPU telemetry. The dual-device
+[synthetic projection test](../../test/inkling2_small_cuda_ep.py)
+from `4ef0440` exercised both layer formats, both owners, all-local,
+all-remote and mixed inputs, 129 rows, repeat use and recovery from
+an injected refill error. The initial single-device wrapper hid GPU 1
+and failed setup. The corrected `stripe4/memcheck.sh` preflighted
+each UUID and ran the test with both devices visible. Compute Sanitizer
+memcheck reported zero errors for each of the exact and residual
+libraries. This covers the synthetic fixture, not a full checkpoint
+under memcheck.
+
+```bash
+unset PROMPT_EP PROMPT_SCAN
+for arm in before trial after; do
+    unset PROMPT_EP
+    if [[ $arm = trial ]]; then export PROMPT_EP=parallel; fi
+    LENGTH=8192 REPEAT=7 OUT="$PWD/$arm" bash tools/benchmark_small_campaign.sh extended
+done
+python3 -B tools/benchmark_small_campaign.py compare-prefill --prompt-ep parallel \
+    {before,trial,after}/long8192/generation.json
+compute-sanitizer --tool memcheck --error-exitcode 7 python3 -B test/inkling2_small_cuda_ep.py "$CUDA"
+```
