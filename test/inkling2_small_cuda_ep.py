@@ -132,6 +132,8 @@ def exercise(library, layer):
                 cache.close()
                 cache.prompt_scan = cache.reuse_slots = True
                 cache.bind_stripe(peer, pool)
+                if hasattr(control.projections.lib, "ifn_small_cuda_scan_staged"):
+                    cache.enable_scan_staging()
                 for slot in range(cache.projections.gpu, TOP_K, 2):
                     cache.access(previous, layer + 1, slot)
                 cache.budget = cache.resident

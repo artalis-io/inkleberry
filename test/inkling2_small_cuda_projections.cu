@@ -32,7 +32,24 @@
 #error "Residual operands require the Maya TC profile"
 #endif
 
+#define IFN_SMALL_CUDA_TRY(operation)                                                              \
+    do {                                                                                           \
+        auto ifn_error = (operation);                                                              \
+        if (ifn_error != cudaSuccess)                                                              \
+            return ifn_error;                                                                      \
+    } while (0)
+
+#ifdef IFN_SMALL_SCAN_STAGE
+#if !defined(IFN_SMALL_SCAN_DMA) || !defined(IFN_SMALL_SCAN_FRESH)
+#error "Scan staging requires fresh slot DMA"
+#endif
+#include <cstring>
+#endif
+
 namespace {
+#ifdef IFN_SMALL_SCAN_STAGE
+#include "inkling2_small_scan_stage.cuh"
+#endif
 #ifdef IFN_SMALL_MAYA_RESIDUAL
 constexpr int ifn_small_tc_limbs = 2;
 #elif defined(IFN_SMALL_MAYA_TC)
@@ -151,6 +168,9 @@ struct ifn_small_cuda_work {
     cudaStream_t uploads = nullptr;
     cudaEvent_t published = nullptr;
     int queued = 0;
+#ifdef IFN_SMALL_SCAN_STAGE
+    ifn_small_scan_stage staging;
+#endif
 #endif
     bool waves = false;
     int wave_ready = 0, wave_done = 0;
@@ -282,13 +302,6 @@ __global__ void ifn_small_expert_activation(const float *up, float *activation,
     activation[index] = (4.0f * tanhf(gate / 4.0f)) * sigmoid * (25.0f * tanhf(value / 25.0f));
 }
 
-#define IFN_SMALL_CUDA_TRY(operation)                                                              \
-    do {                                                                                           \
-        auto ifn_error = (operation);                                                              \
-        if (ifn_error != cudaSuccess)                                                              \
-            return ifn_error;                                                                      \
-    } while (0)
-
 #if defined(IFN_SMALL_MMA_DOWN) && !defined(IFN_SMALL_MMA_UP)
 #error "IFN_SMALL_MMA_DOWN requires IFN_SMALL_MMA_UP"
 #endif
@@ -361,6 +374,11 @@ ifn_small_cuda_expert_destroy(ifn_small_cuda_work *work) {
         if (result == cudaSuccess)
             result = destroy;
     }
+#ifdef IFN_SMALL_SCAN_STAGE
+    const auto release = work->staging.release();
+    if (result == cudaSuccess)
+        result = release;
+#endif
     if (work->published) {
         const auto destroy = cudaEventDestroy(work->published);
         if (result == cudaSuccess)
@@ -1586,9 +1604,9 @@ static cudaError_t ifn_small_copy_chunks(uint8_t *memory, const void *const *chu
     return cudaSuccess;
 }
 
-static cudaError_t ifn_small_validate_slot(void *memory, size_t bytes, const void *const *chunks,
-                                            const size_t *sizes, size_t count) {
-    if (!memory || !chunks || !sizes || count != 4)
+static cudaError_t ifn_small_validate_chunks(size_t bytes, const void *const *chunks,
+                                              const size_t *sizes, size_t count) {
+    if (!chunks || !sizes || count != 4)
         return cudaErrorInvalidValue;
     for (size_t i = 0; i < count; ++i) {
         if (!chunks[i] || !sizes[i] || sizes[i] > bytes)
@@ -1615,16 +1633,48 @@ ifn_small_cuda_scan_drain(ifn_small_cuda_work *work) {
     return cudaSuccess;
 }
 
+static int ifn_small_scan_begin(ifn_small_cuda_work *work) {
+    IFN_SMALL_CUDA_TRY(cudaSetDevice(work->gpu));
+    if (work->queued == IFN_SMALL_PROMPT_WAVES)
+        IFN_SMALL_CUDA_TRY(ifn_small_cuda_scan_drain(work));
+    ++work->queued;
+    return cudaSuccess;
+}
+
+#ifdef IFN_SMALL_SCAN_STAGE
+// A null input requests a fresh cache slot. Recycled slots stay owned
+// by the caller on error. Drain even if event publication itself fails.
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_scan_staged(ifn_small_cuda_work *work, size_t bytes, const void *const *chunks,
+                            const size_t *sizes, size_t count, void **target) {
+    if (!work || !target || bytes > ifn_small_scan_stage::capacity)
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(ifn_small_validate_chunks(bytes, chunks, sizes, count));
+    IFN_SMALL_CUDA_TRY(ifn_small_scan_begin(work));
+    void *slot = *target;
+    if (!slot)
+        IFN_SMALL_CUDA_TRY(cudaMalloc(&slot, bytes));
+    const auto status = work->staging.upload(work->uploads, slot, bytes, chunks, sizes);
+    if (status != cudaSuccess) {
+        const int drain = ifn_small_cuda_scan_drain(work);
+        if (!*target)
+            cudaFree(slot);
+        return drain == cudaSuccess ? status : drain;
+    }
+    *target = slot;
+    return cudaSuccess;
+}
+#endif
+
 extern "C" __attribute__((visibility("default"))) int
 ifn_small_cuda_scan_overwrite(ifn_small_cuda_work *work, void *memory, size_t bytes,
                               const void *const *chunks, const size_t *sizes, size_t count) {
     if (!work)
         return cudaErrorInvalidValue;
-    IFN_SMALL_CUDA_TRY(ifn_small_validate_slot(memory, bytes, chunks, sizes, count));
-    IFN_SMALL_CUDA_TRY(cudaSetDevice(work->gpu));
-    if (work->queued == IFN_SMALL_PROMPT_WAVES)
-        IFN_SMALL_CUDA_TRY(ifn_small_cuda_scan_drain(work));
-    ++work->queued;
+    if (!memory)
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(ifn_small_validate_chunks(bytes, chunks, sizes, count));
+    IFN_SMALL_CUDA_TRY(ifn_small_scan_begin(work));
     auto *dst = static_cast<uint8_t *>(memory);
     for (size_t i = 0; i < count; ++i) {
         const auto status = cudaMemcpyAsync(dst, chunks[i], sizes[i], cudaMemcpyHostToDevice, work->uploads);
@@ -1665,7 +1715,9 @@ ifn_small_cuda_scan_upload(ifn_small_cuda_work *work, size_t bytes, const void *
 extern "C" __attribute__((visibility("default"))) int
 ifn_small_cuda_cache_overwrite(int gpu, void *memory, size_t bytes, const void *const *chunks,
                                const size_t *sizes, size_t count) {
-    IFN_SMALL_CUDA_TRY(ifn_small_validate_slot(memory, bytes, chunks, sizes, count));
+    if (!memory)
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(ifn_small_validate_chunks(bytes, chunks, sizes, count));
     IFN_SMALL_CUDA_TRY(cudaSetDevice(gpu));
     return ifn_small_copy_chunks(static_cast<uint8_t *>(memory), chunks, sizes, count);
 }

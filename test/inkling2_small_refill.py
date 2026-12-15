@@ -277,6 +277,44 @@ class RefillTest(unittest.TestCase):
             self.cache.access(self.loader, 1, 10, prompt=True)
             lib.ifn_small_cuda_cache_upload.assert_called_once()
 
+    def test_staged_scan_bypasses_pinned_sources_and_reuses_retired_slots(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        lib = self.gpu.lib
+        ram = self.loader.expert_ram = SimpleNamespace(
+            entries=OrderedDict.fromkeys((layer, i) for layer in (0, 1) for i in range(layer * 8, layer * 8 + 8)),
+            pinned={(0, 0), (0, 1)})
+        self.cache.prompt_scan = self.cache.reuse_slots = True
+        self.cache.budget = 16
+
+        def upload(work, size, chunks, sizes, count, out):
+            if not out._obj.value:
+                self.allocate(work, chunks, sizes, count, out)
+
+        with ExitStack() as stack:
+            peer = DeviceExperts(Mock(lib=lib, gpu=1), 16, 0, stack, device_route=True)
+            peer.projections.factors.return_value = (0, 0)
+            peer.prompt_scan = peer.reuse_slots = True
+            with self.assertRaisesRegex(RuntimeError, "requires CUDA scan DMA"):
+                self.cache.enable_scan_staging()
+            lib.ifn_small_cuda_scan_upload = Mock(side_effect=upload)
+            lib.ifn_small_cuda_scan_staged = Mock(side_effect=upload)
+            self.cache.bind_stripe(peer, stack.enter_context(ThreadPoolExecutor(max_workers=1)))
+            for cache in [self.cache, peer]:
+                cache.enable_scan_staging()
+            self.cache.stage_stripes(self.loader, 0, [self.cache, peer], range(8))
+            self.assertEqual(lib.ifn_small_cuda_scan_upload.call_count, len(ram.pinned))
+            self.assertEqual(lib.ifn_small_cuda_scan_staged.call_count, 6)
+            self.cache.stage_stripes(self.loader, 1, [self.cache, peer], range(8, 16))
+            self.assertEqual(lib.ifn_small_cuda_scan_staged.call_count, 14)
+            self.assertEqual(self.serial, 8)
+            for cache in [self.cache, peer]:
+                report = cache.report()
+                self.assertEqual(report["staged_upload_bytes"], 28)
+                self.assertEqual(report["pinned_upload_bytes"], 4)
+                self.assertEqual(report["expert_upload_bytes"], 32)
+            self.assertEqual(lib.ifn_small_cuda_scan_drain.call_count, 4)
+
     def test_partial_scan_reads_first_occurrences_before_lending_views(self):
         from concurrent.futures import ThreadPoolExecutor
 

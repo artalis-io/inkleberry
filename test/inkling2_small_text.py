@@ -382,6 +382,8 @@ class DeviceExperts:
         self.scan_bytes = [0, 0]
         self.scan_dma = False
         self.scan_upload = None
+        self.scan_staged = None
+        self.staged_bytes = 0
         self.scan_pair = ()
         self.prompt_overlap = prompt_overlap
         self.split_windows = self.early_picks = 0
@@ -546,6 +548,7 @@ class DeviceExperts:
                 self.pinned_uploads += size
             gpu = self.projections
             pointer = C.c_void_p(recycled)
+            staged = self.scan_staged if not pinned and getattr(loader, "scan", False) else None
             copy_start = time.monotonic_ns()
             if pending:
                 pointer.value = self.lookahead.consume(key, addresses[0], size)
@@ -553,7 +556,9 @@ class DeviceExperts:
                 self.lookahead_bytes += size
             elif recycled is not None:
                 try:
-                    if self.scan_dma and getattr(loader, "scan", False):
+                    if staged is not None:
+                        gpu.check(staged(gpu.work, size, chunks, lengths, 4, C.byref(pointer)))
+                    elif self.scan_dma and getattr(loader, "scan", False):
                         gpu.check(gpu.lib.ifn_small_cuda_scan_overwrite(
                             gpu.work, recycled, size, chunks, lengths, 4))
                     else:
@@ -566,12 +571,15 @@ class DeviceExperts:
             elif size > self.budget or info.value < minimum + size:
                 return views
             elif self.scan_upload is not None and getattr(loader, "scan", False):
-                gpu.check(self.scan_upload(gpu.work, size, chunks, lengths, 4, C.byref(pointer)))
+                upload = staged if staged is not None else self.scan_upload
+                gpu.check(upload(gpu.work, size, chunks, lengths, 4, C.byref(pointer)))
             else:
                 gpu.check(gpu.lib.ifn_small_cuda_cache_upload(
                     gpu.gpu, chunks, lengths, 4, C.byref(pointer)))
             elapsed = time.monotonic_ns() - copy_start
             self.upload_call_ns += elapsed
+            if staged is not None and not pending:
+                self.staged_bytes += size
             if prompt:
                 self.prompt_copy_ns += elapsed
                 if pinned:
@@ -706,6 +714,13 @@ class DeviceExperts:
                 self.scan_upload = peer.scan_upload = upload
         self.ep_pool = pool
         self.ep_peer = peer
+
+    def enable_scan_staging(self):
+        staged = getattr(self.projections.lib, "ifn_small_cuda_scan_staged", None)
+        if self.scan_upload is None or staged is None:
+            raise RuntimeError("Small scan staging requires CUDA scan DMA with fresh and staged slots")
+        staged.argtypes = self.scan_upload.argtypes
+        self.scan_staged = staged
 
     def stage_stripes(self, loader, layer, stripe, picks, stop=None, prepared=None):
         # Only a fully RAM-resident layer window enters here. No insertions,
@@ -969,7 +984,8 @@ class DeviceExperts:
                     pinned_victims=self.victims.choices if self.victims else 0,
                     hits=self.hits, misses=self.misses, evictions=self.evictions,
                     expert_upload_bytes=self.uploaded, pinned_upload_bytes=self.pinned_uploads,
-                    lookahead_bytes=self.lookahead_bytes, group_hits=self.group_hits,
+                    staged_upload_bytes=self.staged_bytes, lookahead_bytes=self.lookahead_bytes,
+                    group_hits=self.group_hits,
                     route_misses=self.route_misses, refilled_groups=self.refilled, reused_slots=self.reused)
 
 
@@ -1892,7 +1908,7 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
 def expert_traffic(start, end):
     """Difference cumulative stage counters at two quiescent boundaries."""
     fields = ("hits", "misses", "evictions", "expert_upload_bytes", "group_hits",
-              "route_misses", "refilled_groups", "reused_slots", "pinned_upload_bytes",
+              "route_misses", "refilled_groups", "reused_slots", "pinned_upload_bytes", "staged_upload_bytes",
               "lookahead_bytes", "pinned_victims", "prompt_windows", "prompt_route_ns",
               "prompt_stage_ns", "prompt_copy_ns", "prompt_project_ns",
               "prompt_load_ns", "prompt_evict_ns", "prompt_pinned_copy_ns")
@@ -2040,6 +2056,8 @@ def generate(args, library, loader, profile, caches):
         numerical["prefetch_min_rows"] = PromptPrefetch.MIN_ROWS
     if args.prompt_scan:
         numerical["prompt_eviction"] = "previous-layer-mru-v1"
+        if args.scan_stage:
+            numerical["scan_stage_mib"] = 128
         if args.scan_mx_percent:
             numerical["scan_mx_percent"] = args.scan_mx_percent
     if args.prompt_ep:
@@ -2198,6 +2216,8 @@ def run(args):
                 cache.prompt_scan = args.prompt_scan
                 cache.scan_mx_percent = args.scan_mx_percent
                 cache.bind_stripe(peer, pool)
+                if args.scan_stage:
+                    cache.enable_scan_staging()
                 cleanup.callback(setattr, cache, "ep_peer", None)
         if args.pipeline:
             from inkling2_small_pipeline import benchmark
@@ -2207,7 +2227,9 @@ def run(args):
             return
         ram = None
         if args.expert_ram_mib is not None:
-            ram = ExpertRAM(args.expert_ram_mib << 20, args.expert_pinned_mib << 20,
+            # Two 32 MiB slots per GPU come out of the existing pin allowance.
+            pin_mib = args.expert_pinned_mib - (128 if args.scan_stage else 0)
+            ram = ExpertRAM(args.expert_ram_mib << 20, pin_mib << 20,
                             projections[0] if args.expert_pinned_mib else None,
                             pin_after=args.pin_after_mib << 20, pin_layers=args.pin_layers,
                             lazy_pages=args.lazy_pages, mapped_pages=args.mapped_pages)
@@ -2468,6 +2490,7 @@ if __name__ == "__main__":
     parser.add_argument("--prefetch-next-mx", action="store_true", help="Stage next MX layer in later attention windows")
     parser.add_argument("--prefetch-yield", action="store_true", help="Stop speculative uploads at the router fence")
     parser.add_argument("--prompt-prefetch", action="store_true", help="Stage prior picks during attention")
+    parser.add_argument("--scan-stage", action="store_true", help="Reserve 128 MiB of pins for two GPU upload rings")
     parser.add_argument("--scan-mx-percent", type=int, default=0,
                         help="Split striped scan VRAM by weight format (MXFP8 percentage, zero shares all slots)")
     parser.add_argument("--prompt-scan", action="store_true", help="Protect current layer and evict newest other slots")
@@ -2632,6 +2655,10 @@ if __name__ == "__main__":
                                      and args.expert_ram_mib and args.generate == 1 and args.ep_sum
                                      and not args.verify_mtp and not args.expert_lookahead and not args.pipeline):
         parser.error("--prompt-prefetch requires parallel scan, summed experts and RAM reads for one prediction")
+    if args.scan_stage and not (args.prompt_scan and args.prompt_ep == "parallel" and args.prompt_reads
+                                and args.reuse_slots and args.generate == 1 and not args.verify_mtp
+                                and not args.pipeline and args.expert_pinned_mib > 128):
+        parser.error("--scan-stage requires parallel scan, RAM reads, reuse, >128 MiB pins and one prediction")
     if args.scan_mx_percent and not (0 < args.scan_mx_percent < 100 and args.prompt_scan
                                      and args.reuse_slots and args.generate == 1 and not args.verify_mtp):
         parser.error("--scan-mx-percent requires 1..99, scan slot reuse and one prediction")

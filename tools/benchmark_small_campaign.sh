@@ -51,6 +51,9 @@ if [[ ${PROMPT_SCAN:-0} = 1 ]]; then
     [[ -n ${PROMPT_EP:-} ]]
     proof+=(--prompt-scan)
 fi
+if [[ ${SCAN_STAGE:-0} = 1 ]]; then
+    proof+=(--scan-stage)
+fi
 if [[ -n ${SCAN_MX_PERCENT:-} ]]; then
     [[ ${PROMPT_SCAN:-0} = 1 && $SCAN_MX_PERCENT =~ ^[1-9][0-9]?$ ]]
     proof+=(--scan-mx-percent "$SCAN_MX_PERCENT")
