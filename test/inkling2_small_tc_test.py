@@ -39,6 +39,35 @@ class Profiles(unittest.TestCase):
                             ids[-1] += i
                         print(json.dumps([layer, ids]), file=stream)
 
+    def test_dense_profile_guard(self):
+        from inkling2_small_text import check_dense_profile
+        from types import SimpleNamespace
+        control = SimpleNamespace()
+        candidate = SimpleNamespace(ifn_small_cuda_dense_parts=lambda: 32)
+        check_dense_profile(control, False)
+        check_dense_profile(candidate, True)
+        for lib, enabled in ((control, True), (candidate, False),
+                             (SimpleNamespace(ifn_small_cuda_dense_parts=lambda: 16), True)):
+            with self.assertRaises(ValueError):
+                check_dense_profile(lib, enabled)
+
+    def test_dense_profile_diagnostics(self):
+        for i, directory in enumerate(self.paths):
+            path = directory / "generation.json"
+            data = dict(json.loads(path.read_text()), prefill_profile="maya-nvfp4-residual-f32-v1",
+                        expert_window_rows=2048)
+            if i:
+                data["dense_profile"] = "bf16x3-k32-f32-v1"
+            path.write_text(json.dumps(data))
+        result = tc.compare(*self.paths)
+        self.assertEqual(result["dense_profile"], "bf16x3-k32-f32-v1")
+        self.assertEqual(result["changed_picks_by_layer"][3], 1)
+        for change in (dict(expert_window_rows=128), dict(dense_profile="other"),
+                       dict(prefill_profile="maya-nvfp4-f16-f32-v1")):
+            path.write_text(json.dumps({**data, **change}))
+            with self.assertRaises(ValueError):
+                tc.compare(*self.paths)
+
     def test_equal_winner_different_routes(self):
         result = tc.compare(*self.paths)
         self.assertEqual(result["changed_picks_by_layer"][3], 1)

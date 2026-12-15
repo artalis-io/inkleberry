@@ -1705,6 +1705,8 @@ def generate(args, library, loader, profile, caches):
         numerical["frame_mode"] = "checked" if args.frame_mode == 2 else "resident"
     if hasattr(library, "ifn_small_frame_shadow"):
         numerical["frame_shadow"] = True
+    if getattr(args, "dense_tc", False):
+        numerical["dense_profile"] = "bf16x3-k32-f32-v1"
     if args.prompt_scan:
         numerical["prompt_eviction"] = "previous-layer-mru-v1"
     if args.prompt_ep:
@@ -1722,6 +1724,12 @@ def generate(args, library, loader, profile, caches):
              expert_lookahead=args.expert_lookahead,
              reuse_slots=args.reuse_slots, expert_pinned_mib=args.expert_pinned_mib, runs=results),
         indent=2) + "\n")
+
+
+def check_dense_profile(library, enabled):
+    parts = getattr(library, "ifn_small_cuda_dense_parts", None)
+    if (parts is not None) != enabled or (enabled and parts() != 32):
+        raise ValueError("Dense tensor-core profile and attention library differ")
 
 
 def run(args):
@@ -1788,6 +1796,8 @@ def run(args):
             ranges = [(0, 48)] if len(gpu_ids) == 1 else [(0, args.layer_cut), (args.layer_cut, 48)]
             attention = [CudaAttention(args.cuda_attention, gpu, *owned, args.resident_dense)
                          for gpu, owned in zip(gpu_ids, ranges) if args.cuda_attention]
+            for stage in attention:
+                check_dense_profile(stage.lib, args.dense_tc)
             if args.retain_dense:
                 for stage in attention:
                     cleanup.enter_context(stage.retain_dense(args.resident_constants))
@@ -2029,6 +2039,8 @@ if __name__ == "__main__":
     for name in ("model", "verified", "library", "output"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--trace-cases", type=Path)
+    parser.add_argument("--dense-tc", action="store_true",
+                        help="Experimental BF16x3 split-K dense prefill on the residual expert profile")
     parser.add_argument("--maya-tc", choices=("maya-nvfp4-f16-f32-v1", "maya-nvfp4-residual-f32-v1"),
                         help="Experimental NVFP4 prefill with FP16 operands")
     parser.add_argument("--profile", default="cpu-scalar-fp32-v1")
@@ -2207,6 +2219,9 @@ if __name__ == "__main__":
                                and args.prompt_reuse == 4 and args.cuda_gpu == 0 and args.second_gpu == 1
                                and args.layer_cut == 24 and not args.frequency_cache):
         parser.error("--prompt-ep requires long 24/24 overlapped CUDA prefill on GPUs 0/1 with four-row reuse")
+    if args.dense_tc and (args.maya_tc != "maya-nvfp4-residual-f32-v1" or not args.long_prefill
+                          or args.prefill_width < 16 or not args.cuda_attention):
+        parser.error("--dense-tc requires residual CUDA long prefill with at least 16 rows")
     if args.maya_tc and not (args.cuda_projections and args.long_prefill and args.prompt_overlap
                              and args.prompt_reuse == 4 and args.prefill_width > 1):
         parser.error("--maya-tc requires long CUDA prefill with overlap and four-row reuse")

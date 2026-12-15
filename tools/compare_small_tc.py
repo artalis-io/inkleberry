@@ -44,7 +44,17 @@ def capture(directory, data, n, index):
 
 def compare(reference, candidate, index=0):
     a, b = [json.loads((d / "generation.json").read_text()) for d in (reference, candidate)]
+    dense = b.pop("dense_profile", None)
     profile = b.pop("prefill_profile", None)
+    if dense is not None and (dense != "bf16x3-k32-f32-v1" or profile != "maya-nvfp4-residual-f32-v1"):
+        raise ValueError("Unexpected dense profile")
+    if dense and a.get("prefill_profile") == profile:
+        if a.get("expert_window_rows") != b.get("expert_window_rows"):
+            raise ValueError("Mismatched dense experiment windows")
+        a.pop("prefill_profile")
+        a.pop("expert_window_rows", None)
+    if a.get("dense_profile"):
+        raise ValueError("Expected control with original dense projections")
     window = b.pop("expert_window_rows", None)
     if window is not None and window not in (128, 1024, 2048, 4096):
         raise ValueError("Unknown TC expert window")
@@ -72,7 +82,8 @@ def compare(reference, candidate, index=0):
 
     lx, ly = log_sum_exp(x), log_sum_exp(y)
     kl = math.fsum(math.exp(i-lx) * ((i-lx)-(j-ly)) for i, j in zip(x, y, strict=True))
-    return dict(profile=profile, expert_window_rows=window, tokens=n, top5=top, kl_ref_tc=kl, max_abs=max(abs(i-j) for i, j in zip(x, y)),
+    return dict(profile=profile, dense_profile=dense, expert_window_rows=window, tokens=n,
+                top5=top, kl_ref_tc=kl, max_abs=max(abs(i-j) for i, j in zip(x, y)),
                 changed_picks_by_layer=missing, overlap=1-sum(missing)/(48*n*TOP_K))
 
 

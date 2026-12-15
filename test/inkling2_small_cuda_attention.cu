@@ -11,6 +11,11 @@
 #include <initializer_list>
 #include <new>
 
+#ifdef IFN_SMALL_DENSE_TC
+#include "inkling2_small_dense_tc.cuh"
+extern "C" int ifn_small_cuda_dense_parts(void) { return ifn_dense_parts; }
+#endif
+
 namespace {
 constexpr int ifn_small_heads = 48;
 constexpr int ifn_small_head = 128;
@@ -44,6 +49,10 @@ struct ifn_small_cuda_sequence {
     int next_conv[IFN_SMALL_LAYERS][2]{};
     bool failed = false;
     cudaStream_t stream = nullptr;
+#ifdef IFN_SMALL_DENSE_TC
+    cublasHandle_t blas = nullptr;
+    ifn_small_dense_tc *tc = nullptr;
+#endif
     float *kv = nullptr, *kv_conv = nullptr, *post_conv = nullptr;
     float *scratch = nullptr;
     __nv_bfloat16 *matrix = nullptr, *bias = nullptr, *clip = nullptr;
@@ -487,6 +496,11 @@ cudaError_t ifn_small_device_bf16(ifn_small_cuda_sequence *s, const uint8_t *wei
     __nv_bfloat16 *matrix = s->matrix;
     IFN_SMALL_CUDA_TRY(ifn_small_stage_bf16(s->stream, s->dense, layer, slot, weights,
                                             size_t(rows) * cols * 2, matrix));
+#ifdef IFN_SMALL_DENSE_TC
+    // Keep decode, verification, small side projections and paired requests on the control.
+    if (rows >= 768 && count >= 16)
+        return ifn_dense_product(s->blas, s->stream, s->tc, matrix, input, out, rows, cols, count);
+#endif
 #ifdef IFN_SMALL_WIDE_DENSE
     if (count >= 16 && rows % 16 == 0 && cols % 8 == 0) {
         const int tiles = count / 16;
@@ -575,6 +589,15 @@ ifn_small_cuda_sequence_destroy(ifn_small_cuda_sequence *s) {
     cudaError_t result = cudaSetDevice(s->gpu);
     if (result == cudaSuccess && s->stream)
         result = cudaStreamSynchronize(s->stream);
+#ifdef IFN_SMALL_DENSE_TC
+    if (s->blas && cublasDestroy(s->blas) != CUBLAS_STATUS_SUCCESS && !result)
+        result = cudaErrorUnknown;
+    if (s->tc) {
+        const auto status = cudaFree(s->tc);
+        if (!result)
+            result = status;
+    }
+#endif
     for (void *buffer : {static_cast<void *>(s->scratch), static_cast<void *>(s->kv),
                          static_cast<void *>(s->kv_conv), static_cast<void *>(s->post_conv),
                          static_cast<void *>(s->matrix), static_cast<void *>(s->bias),
@@ -651,6 +674,12 @@ ifn_small_cuda_sequence_create_range(int gpu, int capacity, int first, int end, 
     const size_t scratch = IFN_SMALL_ATTENTION_ROWS * row + score_rows * ifn_small_heads * capacity;
     const cudaError_t status = [&] {
         IFN_SMALL_CUDA_TRY(cudaStreamCreateWithFlags(&s->stream, cudaStreamNonBlocking));
+#ifdef IFN_SMALL_DENSE_TC
+        if (cublasCreate(&s->blas) != CUBLAS_STATUS_SUCCESS ||
+            cublasSetStream(s->blas, s->stream) != CUBLAS_STATUS_SUCCESS)
+            return cudaErrorUnknown;
+        IFN_SMALL_CUDA_TRY(cudaMalloc(&s->tc, sizeof(*s->tc)));
+#endif
         IFN_SMALL_CUDA_TRY(cudaMalloc(&s->kv, sizeof(float) * kv_elements));
         IFN_SMALL_CUDA_TRY(cudaMalloc(&s->kv_conv, sizeof(float) * 2 * ifn_small_history_slots * count * ifn_small_kv));
         IFN_SMALL_CUDA_TRY(cudaMalloc(&s->post_conv, sizeof(float) * 2 * ifn_small_history_slots * count * IFN_SMALL_WIDTH));
