@@ -52,8 +52,11 @@ def placement(training):
     return plans
 
 
-def replay(trace, owners, budgets):
-    caches = [Cache(n, resident_bytes) for n in budgets]
+def replay(trace, owners, budgets, *, caches=None):
+    if caches is None:
+        caches = [Cache(n, resident_bytes) for n in budgets]
+    elif [c.budget for c in caches] != budgets or any(c.entries or c.miss_bytes for c in caches):
+        raise ValueError("Expected empty matching caches")
     picks = [0, 0]
     critical_picks = critical_bytes = peer = 0
     peak = [0, 0]
@@ -80,11 +83,81 @@ def replay(trace, owners, budgets):
                 peak=peak, evictions=[c.evictions for c in caches])
 
 
+def transition(caches, steps, owners, *, policy="reload"):
+    """Continue loaded LRUs in token order. Optionally move wrong-device hits over P2P."""
+    if policy not in ("reload", "migrate", "borrow"):
+        raise ValueError("Unknown placement handoff")
+    rows = []
+    for layers in steps:
+        if len(layers) != 48 or any(len(ids) != 8 for ids in layers):
+            raise ValueError("Incomplete continuation")
+        upload = [0, 0]
+        wrong = peer = active = hits = moved = 0
+        for layer, ids in enumerate(layers):
+            remote = 0
+            assigned = []
+            for expert in ids:
+                gpu = owners[layer][expert]
+                key = layer, expert
+                size = resident_bytes(layer)
+                active += size
+                source = None
+                if key in caches[gpu].entries:
+                    hits += 1
+                elif key in caches[1-gpu].entries:
+                    wrong += size
+                    if policy == "borrow":
+                        # Only use a peer for this expert while it remains cached.
+                        gpu = 1-gpu
+                        hits += 1
+                    elif policy == "migrate":
+                        source = caches[1-gpu]
+                        moved += size
+                    else:
+                        upload[gpu] += size
+                else:
+                    upload[gpu] += size
+                caches[gpu].access(key)
+                if source is not None:
+                    source.bytes -= source.entries.pop(key)
+                remote += gpu != int(layer >= 24)
+                assigned.append((gpu, key))
+            if any(key not in caches[gpu].entries for gpu, key in assigned):
+                raise ValueError("Insufficient budget for one decode layer")
+            if remote:
+                peer += (1 + remote) * 4608 * 4
+        rows.append(dict(upload=sum(upload), gpu0=upload[0], gpu1=upload[1],
+                         wrong_device=wrong, hits=hits, active=active, peer=peer, moved=moved))
+    return rows
+
+
+def handoff(trace, plans, budgets):
+    """Reserve the final window per layer as a fixed, teacher-forced continuation."""
+    from copy import deepcopy
+    groups = [[] for _ in range(48)]
+    for layer, picks in trace:
+        groups[layer].append(picks)
+    if len({len(g) for g in groups}) != 1 or len(groups[0]) < 2:
+        raise ValueError("Expected a complete prompt and continuation")
+    tail = [group.pop() for group in groups]
+    steps = [[picks[i:i+8] for picks in tail] for i in range(0, 8192, 8)]
+    prefix = [(layer, ids) for layer, group in enumerate(groups) for ids in group]
+    for prefill in ("layer", "stripe"):
+        caches = [Cache(n, resident_bytes) for n in budgets]
+        start = replay(prefix, plans[prefill], budgets, caches=caches)
+        modes = ("layer", "migrate", "borrow", "stripe") if prefill == "stripe" else ("layer",)
+        for decode in modes:
+            target = plans["stripe" if decode == "stripe" else "layer"]
+            rows = transition(deepcopy(caches), steps, target, policy=decode if decode in ("migrate", "borrow") else "reload")
+            yield dict(prefill=prefill, decode=decode, prefix_upload=start["uploaded"], steps=rows)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dev", type=Path)
     parser.add_argument("held", type=Path)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--handoff", action="store_true", help="Also replay final 1024 rows in token order")
     parser.add_argument("--rows", type=int, default=8192)
     parser.add_argument("--vram-mib", nargs=2, type=int, default=[75776, 81920])
     args = parser.parse_args()
@@ -92,6 +165,9 @@ def main():
     plans = placement(traces["dev"])
     args.out.mkdir()
     for name, trace in traces.items():
+        if args.handoff:
+            with (args.out / (name + "-handoff.json")).open("x") as f:
+                json.dump(list(handoff(trace, plans, [n << 20 for n in args.vram_mib])), f)
         with (args.out / (name + ".txt")).open("x") as f:
             for layer, ids in trace:
                 print(layer, *ids, file=f)

@@ -8,7 +8,8 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from replay_small_placement import placement, replay, windows
+from replay_small_placement import placement, replay, windows, handoff, transition
+from analyze_small_routes import Cache
 from inkling2_small_blocks import resident_bytes
 from summarize_small_placement import profile, summarize
 
@@ -30,6 +31,40 @@ class Placement(unittest.TestCase):
             self.assertEqual(result["sum_window_max_upload"]*2, sum(whole["uploaded"]))
             self.assertEqual(sum(result["uploaded"]), sum(whole["uploaded"]))
 
+    def test_wrong_device_reload(self):
+        step = [list(range(8)) for _ in range(48)]
+        trace = list(enumerate(step))
+        plans = placement(trace)
+        caps = [1 << 34] * 2
+        caches = [Cache(n, resident_bytes) for n in caps]
+        replay(trace, plans["stripe"], caps, caches=caches)
+        with self.assertRaises(ValueError):
+            replay(trace, plans["stripe"], caps, caches=caches)
+        from copy import deepcopy
+        keep, = transition(deepcopy(caches), [step], plans["stripe"])
+        self.assertEqual((keep["upload"], keep["hits"], keep["peer"]), (0, 384, 48*5*4608*4))
+        borrow, = transition(deepcopy(caches), [step], plans["layer"], policy="borrow")
+        self.assertEqual((borrow["hits"], borrow["peer"], borrow["upload"]), (384, keep["peer"], 0))
+        self.assertEqual(borrow["moved"], 0)
+        moved = deepcopy(caches)
+        before = sum(c.bytes for c in moved)
+        one, two = transition(moved, [step, step], plans["layer"], policy="migrate")
+        self.assertEqual((one["upload"], two["upload"], two["moved"]), (0, 0, 0))
+        self.assertEqual(sum(c.bytes for c in moved), before)
+        for gpu, cache in enumerate(moved):
+            self.assertEqual(cache.bytes, sum(cache.entries.values()))
+            self.assertTrue(all(int(layer >= 24) == gpu for layer, _ in cache.entries))
+        first, second = transition(caches, [step, step], plans["layer"])
+        self.assertEqual(first["wrong_device"], one["moved"])
+        self.assertEqual(first["hits"], 192)
+        self.assertEqual(first["wrong_device"], 4*sum(resident_bytes(i) for i in range(48)))
+        self.assertEqual(first["upload"], first["wrong_device"])
+        self.assertEqual((second["upload"], second["hits"], second["peer"]), (0, 384, 0))
+        with self.assertRaises(ValueError):
+            transition(caches, [step[:-1]], plans["stripe"])
+        with self.assertRaises(ValueError):
+            list(handoff(trace, plans, caps))
+
     def test_budget(self):
         trace = [(0, list(range(8)))]
         with self.assertRaises(ValueError):
@@ -39,6 +74,9 @@ class Placement(unittest.TestCase):
         rows = [(rep, 0, mode, 20 if rep < 0 else 4-mode)
                 for rep in range(-1, 6) for mode in range(3)]
         self.assertEqual(summarize(rows, 1)["balanced"]["interval"], [2, 2])
+        staged = summarize(rows, 1, staging=True)
+        self.assertNotIn("balanced", staged)
+        self.assertEqual(staged["staged"]["vs_stripe_interval"], [1.5, 1.5])
         for bad in (rows[:-1], rows+[rows[-1]], [(0, 0, -1, 1)], [(1, 0, 1, float("nan"))]):
             with self.assertRaises(ValueError):
                 summarize(bad, 1)
@@ -61,6 +99,12 @@ class Placement(unittest.TestCase):
         self.assertEqual(result["kernel_both_s"], 3e-9)
         self.assertEqual(result["upload_both_s"], 2e-9)
         self.assertEqual(result["device_both_s"], 6e-9)
+        db.execute("UPDATE NVTX_EVENTS SET text='ifn_ep_staged' WHERE text='ifn_ep_balanced'")
+        self.assertEqual(profile(db, 1)["staged"]["windows"], 1)
+        db.execute("INSERT INTO NVTX_EVENTS VALUES (31,40,'ifn_ep_balanced')")
+        with self.assertRaisesRegex(ValueError, "Mixed placement"):
+            profile(db, 1)
+        db.execute("DELETE FROM NVTX_EVENTS WHERE start=31")
         db.execute("INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL VALUES (18,21,0)")
         with self.assertRaises(ValueError):
             profile(db, 1)
