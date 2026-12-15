@@ -313,6 +313,36 @@ class Profiles(unittest.TestCase):
             with self.assertRaises(ValueError):
                 tc.compare(*self.paths)
 
+    def test_combined_requires_direct_ranked_control(self):
+        for i, directory in enumerate(self.paths):
+            path = directory / "generation.json"
+            operand = "f16" if i else "residual"
+            data = dict(json.loads(path.read_text()), prefill_profile=f"maya-nvfp4-{operand}-f32-v1",
+                        mx_profile=f"mxfp8-shift12-{operand}-f32-v1", expert_window_rows=8192,
+                        dense_profile="bf16-rn-direct-f32-v1", attention_profile="maya-flash-f16-f32kv-v1",
+                        attention_tile=128, expert_placement="prompt-even-odd-parallel",
+                        expert_gemm=dict(profile="lt-128col-nosplit-v1", algorithms=[[67, 67]] * 2))
+            if i:
+                data["expert_reduction"] = "stripe-f32-v1"
+            for run in data["runs"]:
+                run["tc_picks"] = [384, 384]
+            path.write_text(json.dumps(data))
+        self.assertEqual(tc.compare(*self.paths)["first_changed_route"]["layer"], 3)
+        control = self.paths[0] / "generation.json"
+        baseline = json.loads(control.read_text())
+        for change in (dict(expert_reduction="stripe-f32-v1"), dict(dense_profile="bf16x3-k8-f32-v1"),
+                       dict(mx_profile="mxfp8-shift12-f16-f32-v1")):
+            control.write_text(json.dumps({**baseline, **change}))
+            with self.assertRaises(ValueError):
+                tc.compare(*self.paths)
+        control.write_text(json.dumps(baseline))
+        for trace in directory.glob("prompt-*.jsonl"):
+            lines = trace.read_text().splitlines()
+            lines[0] = json.dumps([0, list(range(8)) + list(range(1, 9))])
+            trace.write_text("\n".join(lines))
+        with self.assertRaisesRegex(ValueError, "before first expert"):
+            tc.compare(*self.paths)
+
     def test_oracle_drift_requires_same_checkpoint_and_prompts(self):
         for directory in self.paths:
             path = directory / "generation.json"

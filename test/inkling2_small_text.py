@@ -2358,12 +2358,17 @@ if __name__ == "__main__":
                                and args.prompt_reuse == 4 and args.cuda_gpu == 0 and args.second_gpu == 1
                                and args.layer_cut == 24 and not args.frequency_cache):
         parser.error("--prompt-ep requires long 24/24 overlapped CUDA prefill on GPUs 0/1 with four-row reuse")
-    if args.ep_sum and not (args.prompt_ep and args.mx_tc and args.fixed_gemm and args.dense_parts == 8
-                            and args.maya_tc == "maya-nvfp4-residual-f32-v1"):
-        parser.error("--ep-sum requires the striped fixed-GEMM all-layer residual K8 profile")
+    residual = args.maya_tc == "maya-nvfp4-residual-f32-v1"
+    single = args.maya_tc == "maya-nvfp4-f16-f32-v1" and args.mx_tc and args.fixed_gemm
+    # The combined diagnostic changes expert arithmetic relative to the
+    # direct BF16 control. Keep the one-axis experiments separately gated.
+    combined = args.ep_sum and args.dense_parts == 1 and single
+    if args.ep_sum and not (args.prompt_ep and args.mx_tc and args.fixed_gemm and
+                            (combined or (args.dense_parts == 8 and residual))):
+        parser.error("--ep-sum requires fixed striped all-layer K8 residual or direct BF16 with FP16 experts")
     if args.dense_parts == 1 and not (args.fixed_gemm and args.flash and args.mx_tc
-                                      and args.maya_tc == "maya-nvfp4-residual-f32-v1"):
-        parser.error("Direct BF16 requires fixed GEMM, fused attention and all-layer residual experts")
+                                      and (combined or residual)):
+        parser.error("Direct BF16 requires fixed fused all-layer residual experts or summed FP16 experts")
     if args.dense_parts == 8 and not (args.fixed_gemm and args.flash):
         parser.error("--dense-parts 8 requires fixed GEMM and fused attention")
     if args.mx_tc and args.fixed_gemm != args.flash:
@@ -2372,8 +2377,6 @@ if __name__ == "__main__":
         parser.error("--fixed-gemm requires striped dense TC prefill and one prediction")
     if args.flash and (not args.dense_tc or not args.prompt_ep or args.generate != 1):
         parser.error("--flash requires striped dense TC prefill and one prediction")
-    residual = args.maya_tc == "maya-nvfp4-residual-f32-v1"
-    single = args.maya_tc == "maya-nvfp4-f16-f32-v1" and args.mx_tc and args.fixed_gemm
     if args.mx_tc and (not (residual or single) or not args.prompt_ep or args.generate != 1):
         parser.error("--mx-tc requires striped residual or fixed FP16 prefill with a single prediction")
     if args.dense_tc and (not (residual or single) or not args.long_prefill

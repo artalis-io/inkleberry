@@ -928,3 +928,30 @@ The cap recovers 12 expert slots per GPU relative to uniform 512.
 Keep the cap in the optional 512 build. Retain the 128-row control.
 Two warm observations with tracing and no reversal do not establish
 a speedup. No bounded 21.8K timing, decode or tail-latency claim.
+
+### Combined dense and expert activation trial
+
+See the [combined trial](inkling2-small-prefill.md#combined-one-component-trial).
+Memcheck passed local, remote and mixed selections for NVFP4 and
+MXFP8 on both owners after an injected abort (`combo1/check.log`).
+The traced 8K run repeated all logits and route packets three times.
+Against direct BF16 with residual experts, layer zero agreed. Layer 1
+at position 317 switched expert 364 to 134. Across the prompt
+741,678 selections changed. Top five final IDs agreed with both that
+control and the FP32 oracle.
+
+| Input | Matched FP32 winner | Missing picks vs FP32 | Final total variation vs FP32 |
+|---|---:|---:|---:|
+| C, 8192 | 9 | 749826 / 3145728 | 6.45e-6 |
+| Hungarian, 512 | 4509 | 29871 / 196608 | 1.71e-6 |
+| Math, 512 | 149880 | 20711 / 196608 | 1.51e-5 |
+| Extraction, 512 | 156313 | 33433 / 196608 | 1.59e-4 |
+| Legal, 512 | 74537 | 36258 / 196608 | 1.83e-3 |
+
+The four held-out prompts repeated twice with exact self-agreement.
+See `combo1/{oracle,drifts}.json` and `comboheld/{oracle,held}.json`.
+Changing the last 29 IDs of 2048 changed 10,548 suffix selections
+and zero selections in the first 2019 positions (`comboheld/prefix.json`).
+Exclude prefix timings due to 17,008,615,424 bytes of sampled swap.
+The panel and traced 8K runs sampled zero swap. Predicting five
+confident next tokens leaves multi-token accuracy unresolved.

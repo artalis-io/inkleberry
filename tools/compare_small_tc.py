@@ -131,12 +131,13 @@ def compare(reference, candidate, index=0):
     single = profile == "maya-nvfp4-f16-f32-v1" and dense is not None
     mx = b.pop("mx_profile", None)
     reduction = b.pop("expert_reduction", None)
-    if reduction is not None and (reduction != "stripe-f32-v1" or not split_trial or single
+    combined = direct and single and reduction == "stripe-f32-v1"
+    if reduction is not None and (reduction != "stripe-f32-v1" or not (combined or (split_trial and not single))
                                   or "expert_reduction" in a):
         raise ValueError("Expected rank-ordered control for striped reduction")
     all_layers = single or direct or reduction is not None
     control = "maya-nvfp4-residual-f32-v1" if single else profile
-    if all_layers and (not (split_trial or direct) or (single and direct)
+    if all_layers and (not (split_trial or direct) or (single and direct and not combined)
                        or a.pop("mx_profile", None) != "mxfp8-shift12-residual-f32-v1"
                        or not mx or not b.get("expert_gemm")):
         raise ValueError("Expected matched all-layer residual control")
@@ -155,7 +156,9 @@ def compare(reference, candidate, index=0):
             raise ValueError("Expected striped fixed GEMM with matching algorithms on both GPUs")
     if mx is not None:
         expected_mx = "mxfp8-shift12-f16-f32-v1" if single else "mxfp8-shift12-residual-f32-v1"
-        expected_dense = "bf16x3-k8-f32-v1" if direct else dense
+        # For the combined trial require identical dense arithmetic so even
+        # layer zero remains an exact sentinel before any expert runs.
+        expected_dense = "bf16x3-k8-f32-v1" if direct and not combined else dense
         if (mx != expected_mx or not dense or a.pop("dense_profile", None) != expected_dense
                 or a.get("prefill_profile") != control or not b.get("expert_window_rows")
                 or a.pop("attention_profile", None) != flash):

@@ -2324,3 +2324,47 @@ per stage relative to uniform 512. The 128-row and smaller builds
 keep their original workspace dimensions. The single-component
 BF16 experiment has no partials and uses its original dispatch.
 See `tilebound1/{operator,build,run}.sh` for the individual commands.
+
+### Combined one-component trial
+
+This private one-prediction profile tests the joint cost of dense
+and expert activation precision at 128 projection rows. It reuses
+the [single-component experiments](#isolating-activation-arithmetic)
+and [per-GPU reduction](#optional-per-gpu-sums). Both GPUs still read
+the pinned original checkpoint. The expert GEMMs each take a single
+FP16 activation per assignment, including the shifted MXFP8 path.
+The dense path rounds activations to BF16 and retains the original
+BF16 matrices. Each GPU returns one FP32 sum per token. This differs
+from Maya's GGUF checkpoint, FP16 dense inputs and FP16 KV history.
+
+Rebuild the `sum1` CUDA library from the same Small sources with
+`-DIFN_SMALL_DENSE_DIRECT` replacing `-DIFN_SMALL_DENSE_K8` and
+remove `-DIFN_SMALL_MAYA_RESIDUAL`. Keep `-DIFN_SMALL_EP_SUM`.
+Use the campaign reservation, receipt and model environment in
+[reproduction](inkling2-small-results.md#reproduction). Raw scripts
+are `combo1/run.sh`, `comboheld/run.sh` and `combolong/run.sh` under
+that root. The CUDA library SHA-256 on core-1 was
+`b9c5552d547d365178355ef81a6538215d9e6d90dffc35c3f12186755cfd4d2d`.
+
+```bash
+export HOST="$RAW/drows1/layerhost.so" CUDA="$RAW/combo1/nv.so"
+export PROMPT_EP=parallel PROMPT_SCAN=1 PROMPT_PIN_AFTER_MIB=157696
+export MX_TC=1 FLASH=1 FIXED_GEMM=1 DENSE_TC=1 DENSE_PARTS=1
+export MAYA_TC=maya-nvfp4-f16-f32-v1 EP_SUM=1
+bench=tools/benchmark_small_campaign.sh
+INKLEBERRY_SMALL_TRACE_PROMPT=1 LENGTH=8192 REPEAT=3 OUT="$PWD/capture" bash "$bench" extended
+python3 -B tools/compare_small_tc.py "$RAW/directbf1/capture/long8192" capture/long8192
+python3 -B tools/compare_small_tc.py --oracle "$RAW/dense4/capture-exact/long8192" capture/long8192
+SUITE=held OUT="$PWD/check" bash "$bench" tc-panel
+python3 -B tools/compare_small_tc.py "$RAW/singlehold1/directbf1/panel" check/panel
+python3 -B tools/compare_small_tc.py --oracle "$RAW/dense4/exact/panel" check/panel
+OUT="$PWD/perturb" bash "$bench" tc-prefix
+python3 -B tools/compare_small_tc.py --prefix perturb/prefix
+```
+
+Compare routing first with direct BF16 dense inputs, two expert
+components and globally ordered sums. Layer zero must match before
+the first changed expert operation. The comparator rejects a split
+dense control, mismatched expert formats, incomplete dispatch or
+different fixed algorithms. The separate FP32 check measures drift
+including the dense change. Neither check promotes the profile.
