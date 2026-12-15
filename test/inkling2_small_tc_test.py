@@ -58,6 +58,50 @@ class Profiles(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "dispatch"):
                 tc.compare_windows(*self.paths)
 
+    def test_direct_window_groups(self):
+        n = 8193
+        paths = [d / "generation.json" for d in self.paths]
+        for path, width, calls in zip(paths, (8192, 16384), (48, 24), strict=True):
+            run = dict(tc_picks=[n * 192] * 2, logits_sha256="ab" * 32,
+                       prefill_expert_tiers=[dict(prompt_windows=calls)] * 2)
+            data = dict(prompts=[[1] * n], runs=[run, run], generate=1, frame_mode="device_rows",
+                        expert_window_rows=width, mx_profile="mxfp8-shift12-f16-f32-v1",
+                        prefill_profile="maya-nvfp4-f16-f32-v1", expert_placement="prompt-even-odd-parallel",
+                        expert_gemm=dict(profile="lt-128col-nosplit-v1", algorithms=[[67, 67]] * 2))
+            path.write_text(json.dumps(data))
+        # The last two tokens select the same new experts in the two-row tail.
+        routes = [[set(range(8))] * (n - 2) + [set(range(8, 16))] * 2] * 48
+        with patch.object(tc, "capture", return_value=([], routes)):
+            groups = tc.compare_windows(*self.paths)["expert_groups"]
+            self.assertEqual(groups[8192], dict(nvfp4=640, mxfp8=128))
+            self.assertEqual(groups[8192], groups[16384])
+            data["prefill_profile"] = "maya-nvfp4-residual-f32-v1"
+            path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "direct"):
+                tc.compare_windows(*self.paths)
+
+    def test_window_panel_checks_every_repeat(self):
+        n = 16384
+        for directory, width in zip(self.paths, (8192, 16384), strict=True):
+            runs = [dict(tc_picks=[n * 192] * 2, logits_sha256=str(i % 4) * 64,
+                         prefill_expert_tiers=[dict(prompt_windows=24 * n // width)] * 2)
+                    for i in range(8)]
+            data = dict(prompts=[[i] * n for i in range(4)], runs=runs, generate=1, frame_mode="device_rows",
+                        expert_window_rows=width, mx_profile="mxfp8-shift12-residual-f32-v1")
+            path = directory / "generation.json"
+            path.write_text(json.dumps(data))
+        with patch.object(tc, "capture", return_value=([], [])):
+            arm = tc.compare_windows(*self.paths, index=3, prompts=4)
+            self.assertEqual((arm["logits_sha256"], arm["repeats"]), ("3" * 64, 2))
+            runs[7]["tc_picks"] = [n * 192 - 1, n * 192 + 1]
+            path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "dispatch"):
+                tc.compare_windows(*self.paths, index=3, prompts=4)
+            runs.pop()
+            path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "repeats"):
+                tc.compare_windows(*self.paths, index=3, prompts=4)
+
     def test_router_replay(self):
         import ctypes as C
         import inkling2_small_text as fixture

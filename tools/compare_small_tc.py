@@ -42,30 +42,50 @@ def capture(directory, data, n, index):
     return logits, layers
 
 
-def compare_windows(reference, candidate):
+def compare_windows(reference, candidate, *, index=0, prompts=1):
     """Require identical routes and binary logits despite different packet boundaries."""
     baseline = None
+    groups = {}
     for directory, width in ((reference, 8192), (candidate, 16384)):
         data = json.loads((directory / "generation.json").read_text())
+        direct = data.get("mx_profile") == "mxfp8-shift12-f16-f32-v1"
+        if direct and (data.get("prefill_profile") != "maya-nvfp4-f16-f32-v1"
+                       or data.get("expert_placement") != "prompt-even-odd-parallel"
+                       or data.get("expert_gemm") != dict(profile="lt-128col-nosplit-v1",
+                                                          algorithms=[[67, 67]] * 2)):
+            raise ValueError("Unexpected direct expert configuration")
         if (data.pop("expert_window_rows") != width or data["generate"] != 1
-                or len(data["prompts"]) != 1 or data.get("frame_mode") != "device_rows"
-                or data.get("mx_profile") != "mxfp8-shift12-residual-f32-v1"):
+                or len(data["prompts"]) != prompts or data.get("frame_mode") != "device_rows"
+                or (not direct and data.get("mx_profile") != "mxfp8-shift12-residual-f32-v1")):
             raise ValueError("Expected 8K and 16K device-row windows")
-        n = len(data["prompts"][0])
+        if len(data["runs"]) < 2 * prompts or len(data["runs"]) % prompts:
+            raise ValueError("Incomplete window repeats")
+        n = len(data["prompts"][index])
         if n <= 8192:
             raise ValueError("Prompt must cross the original window boundary")
-        _, routes = capture(directory, data, n, 0)
-        runs = data.pop("runs")
+        _, routes = capture(directory, data, n, index)
+        # Count distinct experts per layer and dispatch, including the
+        # driver's split that avoids a final single-row dispatch.
+        totals = dict(nvfp4=0, mxfp8=0)
+        for layer, picks in enumerate(routes):
+            offset = 0
+            while offset < n:
+                end = min(n, offset + width - (n - offset == width + 1))
+                totals["nvfp4" if layer < 40 else "mxfp8"] += len(set().union(*picks[offset:end]))
+                offset = end
+        groups[width] = totals
+        runs = data.pop("runs")[index::prompts]
         for run in runs:
             counts = [t["prompt_windows"] for t in run["prefill_expert_tiers"]]
             if (counts != [24 * math.ceil(n / width)] * 2 or len(run["tc_picks"]) != 2
-                    or sum(run["tc_picks"]) != n * TOP_K * 48):
+                    or sum(run["tc_picks"]) != n * TOP_K * 48 or run["tc_picks"] != runs[0]["tc_picks"]):
                 raise ValueError("Incomplete expert window dispatch")
         observed = data, len(runs), runs[0]["tc_picks"], runs[0]["logits_sha256"], routes
         if baseline is not None and observed != baseline:
             raise ValueError("Window configuration, logits or selections differ")
         baseline = observed
-    return dict(tokens=n, repeats=len(runs), selections=n * TOP_K * 48, logits_sha256=runs[0]["logits_sha256"])
+    return dict(tokens=n, repeats=len(runs), selections=n * TOP_K * 48,
+                logits_sha256=runs[0]["logits_sha256"], expert_groups=groups)
 
 
 def prefix_diagnosis(directory):
@@ -288,6 +308,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--oracle", action="store_true", help="Report drift against archived FP32 prompts")
     mode.add_argument("--windows", action="store_true", help="Require exact 8K and 16K window agreement")
+    mode.add_argument("--window-panel", action="store_true", help="Compare all four long tc-panel prompts")
     mode.add_argument("--prefix", action="store_true", help="Check tc-prefix after changing the suffix")
     args = parser.parse_args()
     if args.prefix:
@@ -300,6 +321,10 @@ if __name__ == "__main__":
         parser.error("Expected reference and candidate captures")
     if args.oracle:
         print(json.dumps(oracle_drift(args.reference, args.candidate), indent=2))
+        raise SystemExit(0)
+    if args.window_panel:
+        print(json.dumps([compare_windows(args.reference, args.candidate, index=i, prompts=4)
+                          for i in range(4)]))
         raise SystemExit(0)
     if args.windows:
         print(json.dumps(compare_windows(args.reference, args.candidate)))

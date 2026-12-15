@@ -202,10 +202,12 @@ if [[ ${1:-} = tc-prefix ]]; then
 fi
 if [[ ${1:-} = tc-panel ]]; then
     export INKLEBERRY_SMALL_TRACE_PROMPT=1 OMP_NUM_THREADS=8
-    for length in "${#a[@]}" "${#b[@]}" "${#c[@]}" "${#d[@]}"; do [[ $length -ge 512 ]]; done
-    run panel --generate 1 --head-on-first --long-prefill --prefill-width 512 --repeat 8 \
-        --prompt-ids "${a[@]:0:512}" --alternate-prompt-ids "${b[@]:0:512}" \
-        --extra-prompt-ids "${c[@]:0:512}" --extra-prompt-ids "${d[@]:0:512}"
+    n=${PANEL_LENGTH:-512}
+    [[ $n = 512 || $n = 16384 ]]
+    for length in "${#a[@]}" "${#b[@]}" "${#c[@]}" "${#d[@]}"; do [[ $length -ge $n ]]; done
+    run panel --generate 1 --head-on-first --long-prefill --prefill-width "$n" --repeat 8 \
+        --prompt-ids "${a[@]:0:n}" --alternate-prompt-ids "${b[@]:0:n}" \
+        --extra-prompt-ids "${c[@]:0:n}" --extra-prompt-ids "${d[@]:0:n}"
     exit 0
 fi
 if [[ ${1:-} = mtp ]]; then
