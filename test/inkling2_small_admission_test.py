@@ -1,4 +1,5 @@
 """Small cache replay must retain weights across score resets and protect active groups."""
+from itertools import combinations, product
 from pathlib import Path
 import sys
 import tempfile
@@ -6,6 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from inkling2_small_blocks import resident_bytes
+from bound_small_turnover import floor
 from replay_small_admission import Slots, panels, read_steps, run
 from replay_small_placement import placement
 from replay_small_turnover import phase, replay
@@ -68,6 +70,27 @@ class Admission(unittest.TestCase):
         self.assertEqual(hot[1]["prefill"]["critical"], 0)
         with self.assertRaises(ValueError):
             list(replay(panel[:3], layer, [16*size]*2, "reset", 4, 4))
+
+    def test_fractional_bound_against_exhaustive_byte_caches(self):
+        pages = ({0, 1}, {2}, {3, 4})
+        # Enumerate every four-step schedule with a three-byte cache.
+        def cost(groups):
+            states = {frozenset(): 0}
+            for group in groups:
+                need = set().union(*(pages[k] for k in group))
+                nxt = {}
+                for state, total in states.items():
+                    price = total + len(need - state)
+                    for keep in combinations(state - need, min(len(state - need), 3-len(need))):
+                        target = frozenset(need.union(keep))
+                        nxt[target] = min(price, nxt.get(target, price))
+                states = nxt
+            return min(states.values())
+
+        for groups in product(({0}, {1}, {2}, {0, 1}, {1, 2}), repeat=4):
+            self.assertEqual(floor(groups, 3, lambda k: len(pages[k]))["empty"], cost(groups))
+        with self.assertRaises(ValueError):
+            floor([{0, 2}], 3, lambda k: len(pages[k]))
 
     def test_disjoint_panels(self):
         for width in (1, 2, 4, 8):
