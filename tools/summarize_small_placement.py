@@ -11,7 +11,7 @@ from statistics import median
 import sys
 
 
-def summarize(rows, windows=384):
+def summarize(rows, windows=384, *, staging=False):
     sweeps = {i: [[], [], []] for i in range(-1, 6)}
     for repeat, window, policy, elapsed in rows:
         rep, index, mode = int(repeat), int(window), int(policy)
@@ -25,16 +25,22 @@ def summarize(rows, windows=384):
     rng = random.Random(127)
     totals = [[sum(sweeps[i][mode]) for i in range(6)] for mode in range(3)]
     result = {}
-    for mode, name in enumerate(("layer", "stripe", "balanced")):
+    for mode, name in enumerate(("layer", "stripe", "staged" if staging else "balanced")):
         series = totals[mode]
         intervals = sorted(x*1000 for i in range(6) for x in sweeps[i][mode])
         item = dict(seconds=series, median=median(series), window_ms=[
             intervals[math.ceil(q*len(intervals))-1] for q in (0.50, 0.95, 0.99)])
         if mode:
-            ratios = []
+            ratios, direct = [], []
             for _ in range(10000):
                 ids = rng.choices(range(6), k=6)
                 ratios.append(median(totals[0][j] for j in ids) / median(series[j] for j in ids))
+                if staging and mode == 2:
+                    direct.append(median(totals[1][j] for j in ids) / median(series[j] for j in ids))
+            if direct:
+                direct.sort()
+                item.update(vs_stripe=median(totals[1])/median(series),
+                            vs_stripe_interval=[direct[250], direct[9749]])
             ratios.sort()
             item.update(speedup=median(totals[0])/median(series), interval=[ratios[250], ratios[9749]])
         result[name] = item
@@ -45,11 +51,12 @@ def profile(db, windows=384):
     """Sweep the policy ranges once. Exclude setup, weight reads and result checks."""
     from analyze_small_campaign import direction, utilization
 
-    policies = ("layer", "stripe", "balanced")
+    staging = db.execute("SELECT 1 FROM NVTX_EVENTS WHERE text='ifn_ep_staged' LIMIT 1").fetchone()
+    policies = ("layer", "stripe", "staged" if staging else "balanced")
     totals = {p: Counter() for p in policies}
     ranges = db.execute("""
         SELECT start,end,text FROM NVTX_EVENTS
-        WHERE text IN ('ifn_ep_layer','ifn_ep_stripe','ifn_ep_balanced') ORDER BY start""")
+        WHERE text IN ('ifn_ep_layer','ifn_ep_stripe','ifn_ep_balanced','ifn_ep_staged') ORDER BY start""")
     events = db.execute("""
         SELECT start,end,deviceId,NULL,NULL,NULL,0 FROM CUPTI_ACTIVITY_KIND_KERNEL
         UNION ALL
@@ -61,7 +68,10 @@ def profile(db, windows=384):
         if start < previous or not end or end <= start:
             raise ValueError("Invalid placement range")
         previous = end
-        t = totals[name.removeprefix("ifn_ep_")]
+        key = name.removeprefix("ifn_ep_")
+        if key not in totals:
+            raise ValueError("Mixed placement modes")
+        t = totals[key]
         t["windows"] += 1
         t["elapsed_s"] += (end-start)/1e9
         operations, kernels, uploads = [], [], []
@@ -100,6 +110,8 @@ if __name__ == "__main__":
             continue
         with Path(filename).open() as source:
             data = csv.reader(source)
-            if next(data) != ["repeat", "window", "policy", "seconds"]:
+            header = next(data)
+            staging = header == ["repeat", "window", "staging_policy", "seconds"]
+            if not staging and header != ["repeat", "window", "policy", "seconds"]:
                 raise ValueError("Unexpected placement header")
-            print(json.dumps(summarize(data)))
+            print(json.dumps(summarize(data, staging=staging)))

@@ -10,6 +10,9 @@
 #include <fstream>
 #include <iomanip>
 #include <vector>
+#ifdef IFN_SMALL_PLACEMENT_STAGING
+#include <omp.h>
+#endif
 #ifdef IFN_SMALL_PLACEMENT_PROFILE
 #include <nvtx3/nvToolsExt.h>
 #endif
@@ -52,11 +55,17 @@ struct ifn_host_layer {
     size_t offsets[4], sizes[4];
     float factors[2][384]{};
     bool seen[384]{};
+    bool poison = false;
     std::vector<int> misses;
 
     void read(std::istream &layout, bool nv) {
-        if (!data)
+        if (!data) {
+#ifdef IFN_SMALL_PLACEMENT_STAGING
+            data = new uint8_t[capacity];
+#else
             ifn_check(cudaHostAlloc(&data, capacity, cudaHostAllocPortable));
+#endif
+        }
         const auto start = std::chrono::steady_clock::now();
         size_t used = 0;
         for (int i = 0; i < 4; ++i) {
@@ -92,12 +101,23 @@ struct ifn_host_layer {
     }
 
     ~ifn_host_layer() {
+#ifdef IFN_SMALL_PLACEMENT_STAGING
+        delete[] data;
+#else
         if (data)
             ifn_check(cudaFreeHost(data));
+#endif
     }
 };
 
+#ifdef IFN_SMALL_PLACEMENT_STAGING
+#include "inkling2_small_staging.cuh"
+#endif
+
 struct ifn_device {
+#ifdef IFN_SMALL_PLACEMENT_STAGING
+    ifn_stage_ring ring;
+#endif
     int id;
     cudaStream_t stream;
     ifn_small_prompt_work *p;
@@ -119,6 +139,9 @@ struct ifn_device {
 
     explicit ifn_device(int gpu) : id(gpu) {
         select();
+#ifdef IFN_SMALL_PLACEMENT_STAGING
+        ring.init();
+#endif
         int peer;
         ifn_check(cudaDeviceCanAccessPeer(&peer, id, 1-id));
         ifn_require(peer, "Direct peer access required");
@@ -160,24 +183,30 @@ struct ifn_device {
         ifn_check(cudaDeviceSynchronize());
     }
 
+    void upload(const ifn_host_layer &host, bool nv, int expert, const uint8_t *slot) {
+        for (int i = 0; i < 4; ++i) {
+            const int part = i % 2;
+            auto *base = part ? scale_bytes[nv] : packed[nv];
+            const size_t stride = host.sizes[part] + host.sizes[part + 2];
+            auto *dst = base + expert * stride + (i >= 2 ? host.sizes[part] : 0);
+            const auto *src = slot ? slot + host.offsets[i] / 384
+                                   : host.data + host.offsets[i] + expert * host.sizes[i];
+            ifn_check(cudaMemcpyAsync(dst, src, host.sizes[i], cudaMemcpyHostToDevice, stream));
+        }
+    }
+
     void stage(const ifn_host_layer &host, bool nv, const int *map) {
         select();
-        for (int expert : host.misses) {
-            if (map[expert] != id)
-                continue;
-            for (int i = 0; i < 4; ++i) {
-                const int part = i % 2;
-                auto *base = part ? scale_bytes[nv] : packed[nv];
-                const size_t stride = host.sizes[part] + host.sizes[part + 2];
-                auto *dst = base + expert * stride + (i >= 2 ? host.sizes[part] : 0);
-                const auto *src = host.data + host.offsets[i] + expert * host.sizes[i];
-                ifn_check(cudaMemcpyAsync(dst, src, host.sizes[i], cudaMemcpyHostToDevice, stream));
-            }
-        }
+        for (int expert : host.misses)
+            if (map[expert] == id)
+                upload(host, nv, expert, nullptr);
     }
 
     ~ifn_device() {
         select();
+#ifdef IFN_SMALL_PLACEMENT_STAGING
+        ring.release();
+#endif
         ifn_check(cudaStreamDestroy(stream));
         for (auto *ptr : buffers)
             ifn_check(cudaFree(ptr));
@@ -225,17 +254,38 @@ double ifn_run(ifn_device &owner, ifn_device &peer, const std::vector<ifn_small_
         else
             ifn_check(cudaMemcpy(d.returned, remote.work.order, remote.count * sizeof(int), cudaMemcpyHostToDevice));
         ifn_check(cudaMemset(d.p->output, 0xff, sizeof(d.p->output)));
+        // A previous policy can leave the correct payload in this slot.
+        // Overwrite every miss before each captured correctness check.
+        if (host.poison) {
+            const size_t weights = host.sizes[0] + host.sizes[2];
+            const size_t scales = host.sizes[1] + host.sizes[3];
+            for (int id : host.misses) {
+                if (map[id] != d.id)
+                    continue;
+                ifn_check(cudaMemsetAsync(d.packed[nv] + id * weights, 0, weights, d.stream));
+                ifn_check(cudaMemsetAsync(d.scale_bytes[nv] + id * scales, 0xff, scales, d.stream));
+            }
+        }
         ifn_check(cudaDeviceSynchronize());
     };
     upload(peer, remote);
     upload(owner, local);
 #ifdef IFN_SMALL_PLACEMENT_PROFILE
+#ifdef IFN_SMALL_PLACEMENT_STAGING
+    constexpr const char *names[] = {"ifn_ep_layer", "ifn_ep_stripe", "ifn_ep_staged"};
+#else
     constexpr const char *names[] = {"ifn_ep_layer", "ifn_ep_stripe", "ifn_ep_balanced"};
+#endif
     nvtxRangePushA(names[policy]);
 #else
     (void)policy;
 #endif
     const auto begin = std::chrono::steady_clock::now();
+#ifdef IFN_SMALL_PLACEMENT_STAGING
+    if (policy == 2)
+        ifn_stage_both(owner, peer, host, nv, map);
+    else
+#endif
     if (host.data) {
         // Each stream orders reads after its own DMA. Both streams drain
         // before any host layer can be reused.
@@ -310,6 +360,19 @@ int main(int argc, char **argv) {
         if (policy)
             ifn_require((input >> std::ws).eof(), "Trailing placement");
     }
+#ifdef IFN_SMALL_PLACEMENT_STAGING
+    ifn_require(argc >= 5, "Staging requires a checkpoint layout");
+    std::memcpy(maps[2], maps[1], sizeof(maps[1]));
+    int threads = 0;
+#pragma omp parallel
+    {
+#pragma omp single
+        threads = omp_get_num_threads();
+    }
+    ifn_require(threads == 8, "Staging requires eight CPU threads");
+    std::fprintf(stderr, "staging threads=%d pinned_bytes=%zu\n", threads,
+                 4 * ifn_stage_ring::batch * ifn_stage_ring::capacity);
+#endif
     std::ifstream input(argv[1]);
     std::vector<std::vector<ifn_small_route>> windows(48 * 8, std::vector<ifn_small_route>(rows));
     for (int i = 0; i < 48 * 8; ++i) {
@@ -333,6 +396,7 @@ int main(int argc, char **argv) {
     std::ifstream capture;
     std::vector<float> expected;
     if (argc == 6) {
+        host.poison = true;
         capture.open(argv[5], std::ios::binary);
         expected.resize(rows * width);
     }
@@ -343,7 +407,11 @@ int main(int argc, char **argv) {
         value = float(int(seed >> 16) - 32768) / 32768.f;
     }
     const size_t bytes = x.size() * sizeof(float);
+#ifdef IFN_SMALL_PLACEMENT_STAGING
+    std::puts("repeat,window,staging_policy,seconds");
+#else
     std::puts("repeat,window,policy,seconds");
+#endif
     // With a real checkpoint, finish all repetitions for the current
     // layer before replacing its bounded host backing.
 #ifdef IFN_SMALL_PLACEMENT_PROFILE
