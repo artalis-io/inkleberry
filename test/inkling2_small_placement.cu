@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: Apache-2.0
+// Isolated two-device replay of recorded Small expert windows. The synthetic
+// resident banks isolate arithmetic and peer handoff from weight streaming.
+#include "inkling2_small_cuda_projections.cu"
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <vector>
+
+namespace {
+constexpr int rows = IFN_SMALL_PROMPT_ROWS, picks = rows * 8, width = ifn_small_width;
+static_assert(rows == 1024);
+static_assert(ifn_small_router_top == 8);
+
+void ifn_require(bool ok, const char *why) {
+    if (!ok) {
+        std::fprintf(stderr, "%s\n", why);
+        std::exit(1);
+    }
+}
+
+void ifn_check(cudaError_t status) {
+    ifn_require(status == cudaSuccess, cudaGetErrorString(status));
+}
+
+// Return the individual remote contributions. Only the original layer
+// owner performs the final, slot-ordered FP32 reduction.
+template<bool Gather>
+__global__ void ifn_transfer_slots(float *compact, float *full, const int *order) {
+    const int offset = blockIdx.x * blockDim.x + threadIdx.x;
+    const int i = blockIdx.y * width + offset;
+    const int j = order[blockIdx.y] * width + offset;
+    if constexpr (Gather)
+        compact[i] = full[j];
+    else
+        full[j] = compact[i];
+}
+
+struct ifn_device {
+    int id;
+    cudaStream_t stream;
+    ifn_small_prompt_work *p;
+    ifn_small_resident_weights *tables[2];
+    float *compact, *sum;
+    int *returned;
+    std::vector<void *> buffers;
+
+    void select() const { ifn_check(cudaSetDevice(id)); }
+
+    template<class T> T *allocate(size_t n) {
+        T *ptr;
+        ifn_check(cudaMalloc(&ptr, n * sizeof(T)));
+        buffers.push_back(ptr);
+        return ptr;
+    }
+
+    explicit ifn_device(int gpu) : id(gpu) {
+        select();
+        int peer;
+        ifn_check(cudaDeviceCanAccessPeer(&peer, id, 1-id));
+        ifn_require(peer, "Direct peer access required");
+        ifn_check(cudaDeviceEnablePeerAccess(1-id, 0));
+        ifn_check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+        p = allocate<ifn_small_prompt_work>(1);
+        compact = allocate<float>(picks * width);
+        returned = allocate<int>(picks);
+        sum = allocate<float>(rows * width);
+        for (int nv : {0, 1}) {
+            std::vector<ifn_small_resident_weights> bank;
+            const size_t up = size_t(width) * width, down = up / 2;
+            const int divisor = nv ? 2 : 1, scale = nv ? 16 : 32;
+            auto *weights = allocate<uint8_t>(384 * (up + down) / divisor);
+            auto *scales = allocate<uint8_t>(384 * (up + down) / scale);
+            ifn_check(cudaMemset(scales, nv ? 0x38 : 117, 384 * (up + down) / scale));
+            for (int i = 0; i < 384; ++i) {
+                auto *w = weights + i * (up + down) / divisor;
+                auto *s = scales + i * (up + down) / scale;
+                ifn_check(cudaMemset(w, (nv ? 0x21 : 0x30) + i % 17, (up + down) / divisor));
+                bank.push_back({w, s, w + up / divisor, s + up / scale, 0.001f, 0.001f, nv});
+            }
+            tables[nv] = allocate<ifn_small_resident_weights>(384);
+            ifn_check(cudaMemcpy(tables[nv], bank.data(), bank.size() * sizeof(bank[0]), cudaMemcpyHostToDevice));
+        }
+        ifn_check(cudaDeviceSynchronize());
+    }
+
+    ~ifn_device() {
+        select();
+        ifn_check(cudaStreamDestroy(stream));
+        for (auto *ptr : buffers)
+            ifn_check(cudaFree(ptr));
+        ifn_check(cudaDeviceDisablePeerAccess(1-id));
+    }
+};
+
+struct ifn_group {
+    ifn_small_cuda_work work{};
+    int count = 0;
+    ifn_small_tiles tiles{};
+
+    void pack(const std::vector<ifn_small_route> &routes, const int *map, int gpu) {
+        work.reuse = 4;
+        for (int i = 0; i < picks; ++i) {
+            work.ids[i] = routes[i / 8].ids[i % 8];
+            if (map[work.ids[i]] == gpu)
+                work.order[count++] = i;
+        }
+        std::stable_sort(work.order, work.order + count, [&](int i, int j) { return work.ids[i] < work.ids[j]; });
+        tiles = ifn_small_pack_tiles(&work, work.order, count, work.order);
+    }
+
+    void launch(ifn_device &d, bool nv) const {
+        if (!count)
+            return;
+        d.select();
+        ifn_check(nv ? ifn_small_project_prompt<true>(d.p, d.tables[1], 0, count, tiles, d.stream, rows)
+                     : ifn_small_project_prompt<false>(d.p, d.tables[0], 0, count, tiles, d.stream, rows));
+    }
+};
+
+double ifn_run(ifn_device &owner, ifn_device &peer, const std::vector<ifn_small_route> &routes,
+               const int *map, bool nv) {
+    ifn_group local, remote;
+    local.pack(routes, map, owner.id);
+    remote.pack(routes, map, peer.id);
+    // Control metadata preloaded identically before each timed computation.
+    auto upload = [&](ifn_device &d, const ifn_group &g) {
+        d.select();
+        ifn_check(cudaMemcpy(d.p->routes, routes.data(), sizeof(d.p->routes), cudaMemcpyHostToDevice));
+        ifn_check(cudaMemcpy(d.p->order, g.work.order, g.count * sizeof(int), cudaMemcpyHostToDevice));
+        if (d.id == peer.id)
+            ifn_check(cudaMemset(d.p->input, 0xff, sizeof(d.p->input)));
+        else
+            ifn_check(cudaMemcpy(d.returned, remote.work.order, remote.count * sizeof(int), cudaMemcpyHostToDevice));
+        ifn_check(cudaMemset(d.p->output, 0xff, sizeof(d.p->output)));
+        ifn_check(cudaDeviceSynchronize());
+    };
+    upload(peer, remote);
+    upload(owner, local);
+    const auto begin = std::chrono::steady_clock::now();
+    if (remote.count) {
+        peer.select();
+        ifn_check(cudaMemcpyPeerAsync(peer.p->input, peer.id, owner.p->input, owner.id,
+                                      sizeof(peer.p->input), peer.stream));
+        remote.launch(peer, nv);
+        ifn_transfer_slots<true><<<dim3(width / 128, remote.count), 128, 0, peer.stream>>>(
+            peer.compact, peer.p->output, peer.p->order);
+        ifn_check(cudaGetLastError());
+        ifn_check(cudaMemcpyPeerAsync(owner.compact, owner.id, peer.compact, peer.id,
+                                      size_t(remote.count) * width * sizeof(float), peer.stream));
+    }
+    local.launch(owner, nv);
+    if (remote.count) {
+        peer.select();
+        ifn_check(cudaStreamSynchronize(peer.stream));
+        owner.select();
+        ifn_transfer_slots<false><<<dim3(width / 128, remote.count), 128, 0, owner.stream>>>(
+            owner.compact, owner.p->output, owner.returned);
+        ifn_check(cudaGetLastError());
+    }
+    ifn_small_accumulate_selected<<<dim3(width / 128, rows), 128, 0, owner.stream>>>(
+        owner.sum, owner.p->output, owner.p->routes);
+    ifn_check(cudaGetLastError());
+    ifn_check(cudaStreamSynchronize(owner.stream));
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    ifn_require(argc == 4, "usage: placement TRACE STRIPE_MAP BALANCED_MAP");
+    int maps[3][48][384];
+    for (int policy = 0; policy < 3; ++policy) {
+        std::ifstream input;
+        if (policy)
+            input.open(argv[policy+1]);
+        for (int layer = 0; layer < 48; ++layer) {
+            for (int &gpu : maps[policy][layer]) {
+                gpu = layer >= 24;
+                if (policy)
+                    ifn_require((input >> gpu) && (gpu == 0 || gpu == 1), "Invalid placement");
+            }
+        }
+        if (policy)
+            ifn_require((input >> std::ws).eof(), "Trailing placement");
+    }
+    std::ifstream input(argv[1]);
+    std::vector<std::vector<ifn_small_route>> windows(48 * 8, std::vector<ifn_small_route>(rows));
+    for (int i = 0; i < 48 * 8; ++i) {
+        int layer;
+        ifn_require((input >> layer) && layer == i/8, "Expected 8K layer-major capture");
+        for (auto &row : windows[i]) {
+            for (int k = 0; k < 8; ++k) {
+                int &id = row.ids[k];
+                ifn_require((input >> id) && id >= 0 && id < 384 && (!k || row.ids[k-1] < id), "Invalid route");
+                row.coefficients[k] = (k+1.f) / 36.f;
+            }
+        }
+    }
+    ifn_require((input >> std::ws).eof(), "Trailing routes");
+    ifn_device first(0), second(1);
+    std::vector<float> x(rows * width), reference(x.size()), result(x.size());
+    unsigned seed = 127;
+    for (float &value : x) {
+        seed = 1664525u * seed + 1013904223u;
+        value = float(int(seed >> 16) - 32768) / 32768.f;
+    }
+    const size_t bytes = x.size() * sizeof(float);
+    std::puts("repeat,window,policy,seconds");
+    for (int rep = -1; rep < 6; ++rep) {
+        for (int i = 0; i < 48 * 8; ++i) {
+            const int layer = i / 8;
+            auto &owner = layer < 24 ? first : second;
+            auto &peer = layer < 24 ? second : first;
+            owner.select();
+            ifn_check(cudaMemcpy(owner.p->input, x.data(), bytes, cudaMemcpyHostToDevice));
+            ifn_check(cudaDeviceSynchronize());
+            for (int side = 0; side < 3; ++side) {
+                const int policy = (i + rep + 1 + side) % 3;
+                const double elapsed = ifn_run(owner, peer, windows[i], maps[policy][layer], layer < 40);
+                auto &y = side ? result : reference;
+                ifn_check(cudaMemcpy(y.data(), owner.sum, bytes, cudaMemcpyDeviceToHost));
+                if (!side && rep < 0)
+                    for (float value : y)
+                        ifn_require(std::isfinite(value), "Nonfinite control output");
+                if (side)
+                    ifn_require(!std::memcmp(reference.data(), result.data(), bytes), "Placement drift");
+                std::printf("%d,%d,%d,%.9f\n", rep, i, policy, elapsed);
+            }
+            if (i % 8 == 7)
+                std::fflush(stdout);
+        }
+    }
+}

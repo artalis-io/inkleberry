@@ -8,6 +8,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from replay_small_placement import placement, replay, windows
 from inkling2_small_blocks import resident_bytes
+from summarize_small_placement import summarize
 
 
 class Placement(unittest.TestCase):
@@ -31,6 +32,14 @@ class Placement(unittest.TestCase):
         trace = [(0, list(range(8)))]
         with self.assertRaises(ValueError):
             replay(trace, placement(trace)["stripe"], [3*resident_bytes(0)]*2)
+
+    def test_sweeps(self):
+        rows = [(rep, 0, mode, 20 if rep < 0 else 4-mode)
+                for rep in range(-1, 6) for mode in range(3)]
+        self.assertEqual(summarize(rows, 1)["balanced"]["interval"], [2, 2])
+        for bad in (rows[:-1], rows+[rows[-1]], [(0, 0, -1, 1)], [(1, 0, 1, float("nan"))]):
+            with self.assertRaises(ValueError):
+                summarize(bad, 1)
 
     def test_partial(self):
         with tempfile.TemporaryDirectory() as d:
