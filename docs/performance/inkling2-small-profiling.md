@@ -396,3 +396,171 @@ a measured full-model result or a bound. The 500 tok/s target would
 still need about 26 additional seconds removed or overlapped. Keep the
 24/24 control and LRU. Require actual checkpoint execution, full logits,
 routing, rollback and mixed-length tests before replacing either.
+
+## Combined 21,800-token profile
+
+**Question.** After the [matched full-model runs](inkling2-small-prefill.md#21800-token-full-model-check),
+does attention still dominate? On core-1 use the same verified candidate
+and checkout as `longq1`, with driver at `fa5e8cc`. The unprofiled
+warm TTFT median was 128.65 s. The separate Nsight replay took 159.934 s
+on the first prompt and 132.248 s on the repeat. Both token IDs and
+complete logit hashes matched the original extended control. Peak
+device samples were 90,878 / 89,290 MiB. No model code changed.
+
+Under the [campaign reservation and environment](inkling2-small-results.md#reproduction),
+run from `longq1`. See `ns.sh`, `ns.log`, `ns/` and `ns-summary.json`.
+The analysis at `c1c7923` also handles the original and 8K traces.
+
+```bash
+sha256sum -c out/hashes
+HOST=$PWD/../extended/layerhost.so CUDA=$PWD/extended-nv.so SUITE=dev \
+    OUT=$PWD/ns LENGTH=21800 bash tools/benchmark_small_campaign.sh profile-extended
+python3 -B tools/analyze_small_long.py ns/long21800.sqlite out/long21800 >ns.json
+python3 -B tools/analyze_small_long.py ../nsext/long21800.sqlite ../ext1/long21800 >base.json
+python3 -B tools/analyze_small_long.py ../expertch/ns8/long8192.sqlite \
+    ../expertch/opt8r/long8192 >opt8.json
+```
+
+The analyzer matches the order in `ifn_small_project_prompt` on each
+device and stream. Every gate/up grid needs a corresponding down
+grid around an activation of the correct length. It verifies all
+8,371,200 picks by device and checkpoint format. Attention attribution
+uses 48 sequential layers, global every sixth, 32 queries per launch
+and eight in the last tile. It checks score dimensions and layer
+ownership against the observed grids. This interpretation is specific
+to the single-pass 24/24 FP32 driver.
+
+### Warm trace accounting
+
+| Elapsed seconds | Original | Combined |
+|---|---:|---:|
+| Kernel only | 222.320 | 96.073 |
+| Kernel and copy simultaneously | 1.033 | 0.992 |
+| Copy only | 14.304 | 10.838 |
+| Neither | 26.997 | 24.345 |
+| Total | 264.653 | 132.248 |
+
+Both runs show zero simultaneous kernel or copy activity across
+devices. In the combined run GPU0 was active 48.261 s, GPU1 59.643 s.
+The kernel sum below agrees with the kernel union to within 1 µs.
+Include the 0.992 s overlap only once. The following times are
+cumulative kernel seconds across both devices.
+
+| Component | Original | Combined |
+|---|---:|---:|
+| Global attention | 93.482 | 17.283 |
+| Local attention | 35.641 | 8.097 |
+| NVFP4 gate/up | 40.353 | 24.969 |
+| NVFP4 down | 20.758 | 12.596 |
+| MXFP8 gate/up | 9.958 | 10.288 |
+| MXFP8 down | 5.142 | 5.310 |
+| Dense tiles | 12.952 | 13.399 |
+| Linear remainder, router and head | 3.622 | 3.634 |
+| Convolutions | 1.004 | 1.041 |
+| Expert activation | 0.171 | 0.173 |
+| KV preparation | 0.155 | 0.160 |
+| Combination and selection | 0.115 | 0.117 |
+
+Global query clipping, scoring and state took 0.145 / 4.272 / 12.866 s.
+Local equivalents took 0.747 / 2.354 / 4.996 s. The combined profile
+added 65,376 launches for clipping and scoring. Total launches rose
+to 613,611 (28.15 per token) while attention time fell 80.3%.
+The 64,757 stream synchronizations consumed 142 ms of host API time.
+Only 95 ms of idle time overlapped these waits. Of 24.345 s with no
+recorded device activity, 17.491 s lay outside traced runtime calls,
+4.666 s inside synchronous or asynchronous host copy APIs and 1.892 s
+inside malloc, free or memory queries. Reclaimable CPU work cannot
+be inferred from idle time alone.
+
+Transfer volume matched the original byte for byte. H2D was
+351,261,269,952 bytes including 304,212,049,920 expert bytes,
+D2H 40,655,533,032 and peer 2,009,088,000. Pinned H2D on GPU0
+sustained 56.99 GB/s. Pageable H2D reached 31.65 / 30.02 GB/s on
+GPU0 / GPU1 by summed copy times. Only 8.2% of elapsed time was
+exclusive to copies.
+
+### Implications for 500 tok/s
+
+Expert projections took 40.2% of wall time, attention 19.2% and
+dense plus remaining linears 12.9%. Useful body arithmetic per
+wall second rose from 3.07 to 6.14 TFLOP/s. The original FP32
+reduction order is intact. NVFP4 refers to stored weights. The
+exact expert kernel decodes them and uses FP32 FMA. It does not
+perform native FP4 tensor-core products.
+
+| Bank | Picks | Tiles per projection | Picks/tile | Useful TFLOP/s before → after | Logical weight reads |
+|---|---:|---:|---:|---:|---:|
+| NVFP4 | 6,976,000 | 1,864,509 | 3.74 | 7.27 → 11.83 | 33.40 TB |
+| MXFP8 | 1,395,200 | 374,365 | 3.73 | 5.89 → 5.70 | 12.30 TB |
+
+Read estimates multiply tile counts by one payload including both
+projections and scales. This gives 889 and 788 GB/s of logical
+weight demand. Actual DRAM traffic depends on cache hits and memory
+transactions. Hardware counter access remains unavailable. These
+are useful math and logical traffic estimates, not measured DRAM
+bandwidth or tensor-core utilization.
+
+The target allows 43.6 s. Removing all exposed copies and idle
+time still leaves 97.065 s of kernel work, about 225 tok/s at
+the measured serial rates. Even ideal division across two equally
+fast GPUs gives 48.53 s or 449 tok/s. This sensitivity calculation
+holds kernel rates fixed and ignores communication. A further
+1.11× kernel speedup is necessary even under those assumptions.
+Applying the 8K resident stripe ratio of 1.82× only to the 53.162 s
+of expert projections yields about 201 tok/s, with everything else
+fixed. Neither estimate is a measured full-model result.
+
+**Decision for review.** Dual-device expert placement alone cannot
+meet the target at current rates. Keep the 24/24 fallback. Evaluate
+more reuse per exact expert weight decode on real routing groups
+and quantify the cost of irregular tails before integrating any new
+ownership scheme. A tensor-core profile with a different reduction
+order remains a separate numerical decision.
+
+### How much wider reuse is available?
+
+In the 21,800-token trace the four-row groups alone account for
+33.428 s NVFP4 and 14.155 s MXFP8, 89.5% of projection time. The
+remaining one- and two-row groups account for 5.58 s. Optimize the
+large groups first. Use the actual 8K captures from `ep1` for the
+following independent routing calculation. Each group consists of
+picks for the same expert within one 1,024-row window. Count a full
+tile at the given width, then decompose the remainder into powers of
+two. No padding or merging across windows.
+
+```bash
+PYTHONPATH=tools python3 -B - "$RAW/ep1" <<'PY'
+from collections import Counter
+from pathlib import Path
+import sys
+from replay_small_placement import windows
+
+for suite in ("dev", "held"):
+    path = Path(sys.argv[1]) / ("cap-" + suite) / "long8192/prompt-0.jsonl"
+    trace = list(windows(path, 8192))
+    for mx in (False, True):
+        groups = [v for layer, ids in trace if (layer >= 40) == mx
+                  for v in Counter(ids).values()]
+        for width in (4, 8, 16, 32):
+            full = sum(v // width * width for v in groups)
+            tiles = sum(v // width + (v % width).bit_count() for v in groups)
+            print(suite, mx, width, full / sum(groups), tiles)
+PY
+```
+
+Set `RAW` to the campaign root. The C four-row counts agree exactly
+with the 8K trace. The following wider counts describe opportunity
+before placement or staging splits. They are not timing predictions.
+
+| 8K input | Bank | Tiles at 4 / 8 / 16 | Picks in full groups of 16 |
+|---|---|---:|---:|
+| C | NVFP4 | 698,234 / 396,546 / 257,185 | 85.06% |
+| C | MXFP8 | 140,423 / 80,513 / 53,000 | 83.96% |
+| Hungarian | NVFP4 | 701,088 / 401,269 / 262,894 | 84.46% |
+| Hungarian | MXFP8 | 138,370 / 77,156 / 48,316 | 88.01% |
+
+The [prior exact eight-row experiment](../design/inkling2-small.md#resident-screen)
+slowed both formats. Increasing accumulator count alone is a poor
+candidate. Test sharing decoded weight tiles across warps while
+preserving each warp's original FP32 accumulation order, on the
+existing four-channel NVFP4 path first.
