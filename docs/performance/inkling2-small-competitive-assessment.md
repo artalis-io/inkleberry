@@ -874,3 +874,45 @@ order on each card and compare all routes and logits before using the
 freed space for residency or larger passes. Measure the effect of those
 two uses separately. Immediate scatter adds launches and can regress
 small groups. Record both wall time and peak allocations.
+
+### Rechecking Maya after the 16K scan changes
+
+Use the [revision introducing the benchmark](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/docs/INKLING2.md#L194-L221)
+for attribution. The exact executable and flags are unavailable.
+[Later source](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/src/ik2/ik2_main.cu#L14193-L14199)
+selects a different default for two cards. The reported run used
+`IK2_EP=1`. Its 42 tok/s is single-request decode. There is no
+corresponding independent-request throughput figure in that table.
+
+At 21,800 positions Maya reports 7.25–7.8 s for a fresh prompt.
+[Our experimental profile](inkling2-small-results.md#retaining-high-demand-pageable-experts-during-scans)
+took 32.15 s on its first C prompt and 10.62 s median on six
+replays with warm experts and no prefix reuse. The latter is 2.82–3.37 s
+longer, even with repeat locality. The prompts, expert residency at
+entry, checkpoint and KV precision differ. These timings do not
+establish a normalized engine speed ratio.
+
+| Decision | Maya at the reporting revision | Small experimental path on core-1 |
+|---|---|---|
+| Traversal | [Prompt passes](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L3585-L3598) each traverse all layers. | [Every window of a layer](../../test/inkling2_small_text.c#L580-L600) runs before the next layer. This lets the tail reuse that layer's experts. Both paths group tokens by expert. |
+| Ownership | GPU 0 owns dense, KV and routing. [Expert assignment](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L2563-L2595) uses a hash or optional historical pick counts. | Dense ownership changes at layer 24. Expert ID parity assigns both cards work in every layer. Changing stripes changes FP32 partial sums and requires numerical qualification. |
+| Overlap | [One layer ahead](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L2337-L2398) from fully pinned expert backing (~323 GiB). With insufficient history it can issue copies even on first use. | [PromptPrefetch](../../test/inkling2_small_text.py) uses past picks during attention and yields at routing. Mapped backing has a bounded pinned subset. First use has no pick history. |
+| Compute | [Expand GGUF weights to FP16, gather rows, GEMM, scatter immediately](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1485-L1529). Both GEMMs accumulate in FP32. | Original NVFP4/MXFP8 checkpoint, experimental tensor-core projections and FP32 KV. [Compact scratch](../../test/inkling2_small_cuda_projections.cu#L103-L135) still keeps eight output slots per row because waves can finish out of order. |
+| Peer link | FP16 input and FP32 partial sum. | [FP32 input, route descriptors and FP32 partial sum](../../test/inkling2_small_cuda_ep.cuh). Extra input alone is 21,800 × 48 × 4,608 × 2 bytes, or 8.98 GiB. |
+
+At 16,384 rows the eight output slots reserve 2,304 MiB per card.
+One FP32 accumulator would use 288 MiB, saving at most 2,016 MiB
+before reordering buffers. A direct scatter in arrival order would
+break cache-independent accumulation. Test bounded ordered retirement
+and measure the cost of waiting for missing experts first.
+
+The [warm trace](inkling2-small-results.md#retaining-high-demand-pageable-experts-during-scans)
+contains 7.994 s with a kernel active on at least one device. Simply
+removing every interval with no kernel running still leaves a longer
+trace than Maya's reported wall time if kernel scheduling is held
+fixed. This is a diagnostic on an instrumented replay, not a hardware
+limit. Separate first-use transfer delays from warm critical-path
+work. Measure overlap between the two GPUs and time in expert unpack,
+GEMM and combine before replacing the scheduler. No evidence here
+supports pinning the whole model, deeper speculative lookahead or
+changing KV precision.
