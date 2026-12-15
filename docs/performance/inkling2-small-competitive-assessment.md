@@ -8,6 +8,52 @@ start of the campaign is excluded. No Mini or serving changes.
 
 ## What Maya actually does differently · 15 December
 
+### Current comparison after the 16K window change
+
+Both engines group prompt tokens by expert. The latest [Small trial](inkling2-small-results.md)
+uses two windows per layer at 21,800 positions. Its warm control
+(`tvc16`) reached 1,622 tok/s through the first prediction, about
+13.44 s. [Maya §6.1](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/docs/INKLING2.md#61-measured)
+reports 7.25–7.8 s for a fresh 21.8K prompt, or roughly 2,795–3,007
+tok/s. The apparent 1.72–1.85× gap compares different inputs,
+precision and potentially different expert residency. Both exclude
+prefix hits. Maya's UD-Q4_K_XL GGUF and FP16 KV differ from our
+original NVFP4/MXFP8 checkpoint and FP32 KV. Our experimental
+tensor-core prefill evaluates one prediction only. It cannot update
+the decode comparison or qualify multi-token behavior.
+
+The most relevant differences in the publication revision are in
+[ik2_main.cu](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu).
+
+| Decision | Maya | Small experimental path |
+|---|---|---|
+| Expert scheduling | Lines 1399–1531 count picks, group by expert and reserve each missing slot once. The compute stream waits at the first dependent expert on an event for up to 24 uploads. | [Striped staging](../../test/inkling2_small_text.py) issues resident work early. [Route publication](../../test/inkling2_small_cuda_projections.cu) fences each descriptor. A 24-expert compute wave can still require many individual host waits. |
+| Backing and slots | Lines 785–943 allocate fixed pools by slot size. Packed expert backing allows a single asynchronous copy in the contiguous case. The published run uses pinned host backing. | The device cache can recycle matching retired slots. Changes in size or free-space pressure can force frees and allocations. Four weight/scale chunks use synchronous copy calls. Only part of the host backing is pinned. |
+| Lookahead | Lines 1365–1398 and 2330–2401 start next-layer copies after submitting current experts. With history, the default threshold is 0.999 estimated probability of use. Deeper lookahead hurt upstream. | The selected predictor replays the previous window for this layer during attention and yields to demand. [Early MX and frequency filtering](inkling2-small-results.md) did not establish a win. |
+| Ownership | Lines 248–266 keep attention, KV and dense weights on GPU 0 in EP mode. An optional warm routing profile balances expert ownership by frequency, otherwise a hash chooses the owner. | Attention and KV follow the 24/24 split. Experts alternate by ID. Moving owners can change the order of FP32 partial sums and requires a separate numerical check. |
+
+The warm 21.8K Nsight capture at `301e80c` (`asyncbase1/ns1.json`)
+contains **27,520 expert groups and 55,040 expert GEMMs** for
+8,371,200 picks. The 14.593 s trace includes 6.830 s of kernels
+alone, 1.059 s of concurrent kernels and copies, 4.122 s of copies
+alone and 2.582 s of neither. These are unions across both cards.
+The 3.286 s of exposed expert uploads are already included in the
+copy-only time. The last eight MXFP8 layers account for 1.822 s
+of those uploads and 59.65 GiB of pageable traffic. The first 40
+layers account for 1.465 s and 31.07 GiB. This attribution uses
+the callback window containing the upload. The trace also records
+2,901 CUDA allocations and 3,268 frees across the prompt.
+
+At fixed kernel durations, eliminating every idle and copy-only
+interval would still leave 7.889 s in this instrumented run. This
+is a diagnostic bound for that timeline. Closing the gap likely
+requires both better overlap and shorter device execution. Test
+bounded upload groups with explicit slot lifetimes before changing
+expert ownership. Moving the same pinned budget to the final layers
+alone [failed its earlier control](inkling2-small-streaming.md#reassigning-the-pinned-budget-to-mxfp8-layers).
+
+### Earlier comparison at the device-row milestone
+
 At 21,800 tokens the [GPU-resident row experiment](inkling2-small-results.md#device-row-transport)
 reached **946.71 tok/s** with warm expert caches (23.03 s median of
 six repeats) against 736.43 and 742.40 using host transfers. No prefix
