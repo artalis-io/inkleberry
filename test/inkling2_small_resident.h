@@ -1,0 +1,76 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
+ * Opt-in Small long-prefill fixture. The checked build maintains a
+ * separate host history for every row and compares at all three phases. */
+struct ifn_small_frames;
+int ifn_small_frames_create(struct ifn_small_frames **, int);
+int ifn_small_frames_free(struct ifn_small_frames *);
+int ifn_small_frames_run(struct ifn_small_frames *, int, int, int, const uint8_t *const *,
+                         ifn_small_frame *, float *, int, bool);
+
+#ifdef IFN_SMALL_FRAME_CHECK
+static const bool ifn_check_frames = true;
+#else
+static const bool ifn_check_frames = false;
+#endif
+
+__attribute__((visibility("default"))) int ifn_small_text_frame_mode(void) {
+    return ifn_check_frames ? 2 : 1;
+}
+
+static ifn_status ifn_small_resident_window(ifn_small_text_lane *lane, size_t index,
+        const uint8_t *const *weights, ifn_small_frame *frames, size_t count,
+        size_t position, const ifn_small_projection_ops *ops, void *ctx) {
+    const size_t width = IFN_SMALL_WIDTH, stride = count * width;
+    const int offset = (int)(position - lane->position);
+    float *base = lane->attention_rows;
+    float *prepared = base + 3 * stride;
+    if (ifn_small_frames_run(lane->resident, index, offset, count, weights, frames,
+                             base, 0, ifn_check_frames))
+        return IFN_FORMAT;
+    if (ifn_check_frames) {
+        for (size_t r = 0; r < count; ++r) {
+            float expected[3 * IFN_SMALL_WIDTH];
+            if (ifn_small_attention_inputs(weights, index, frames + r, expected, width))
+                return IFN_FORMAT;
+            for (size_t b = 0; b < (weights[12] ? 3u : 1u); ++b)
+                if (memcmp(expected + b * width, base + b * stride + r * width,
+                           width * sizeof(float)))
+                    return IFN_FORMAT;
+        }
+    }
+    for (size_t start = 0; start < count; start += IFN_SMALL_ATTENTION_ROWS) {
+        size_t rows = count - start;
+        if (rows > IFN_SMALL_ATTENTION_ROWS)
+            rows = IFN_SMALL_ATTENTION_ROWS;
+        const float *x = base + start * width;
+        const size_t step = weights[12] ? stride : 0;
+        const float *inputs[3] = {x, x + step, x + 2 * step};
+        ifn_status status = ops->attention_rows(ctx, weights, inputs, index, position + start,
+                                                prepared + start * width, rows);
+        if (status)
+            return status;
+    }
+    if (ifn_check_frames) {
+        for (size_t r = 0; r < count; ++r) {
+            float residual[IFN_SMALL_WIDTH];
+            memcpy(residual, prepared + r * width, sizeof residual);
+            if (ifn_small_mlp_input(weights, index, frames + r, residual, base + r * width))
+                return IFN_FORMAT;
+            memcpy(frames[r].hidden, residual, sizeof residual);
+        }
+    }
+    if (ifn_small_frames_run(lane->resident, index, offset, count, weights, frames,
+                             prepared, 1, ifn_check_frames) ||
+        (ifn_check_frames && memcmp(base, prepared, stride * sizeof(float))))
+        return IFN_FORMAT;
+    ifn_status status = lane->prompt_post(ctx, index, weights[22], weights[23], prepared,
+                                          count, weights[21], position);
+    if (status)
+        return status;
+    if (ifn_check_frames)
+        for (size_t r = 0; r < count; ++r)
+            for (size_t i = 0; i < width; ++i)
+                frames[r].hidden[i] = prepared[r * width + i] + frames[r].hidden[i];
+    return ifn_small_frames_run(lane->resident, index, offset, count, weights, frames,
+                                prepared, 2, ifn_check_frames) ? IFN_FORMAT : IFN_OK;
+}

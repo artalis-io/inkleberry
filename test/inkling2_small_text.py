@@ -1701,6 +1701,8 @@ def generate(args, library, loader, profile, caches):
                 results[-1]["logits_sha256"] = digest.hexdigest()
             print(f"Generation {run + 1}: {len(tokens)} output tokens, {sum(latencies):.3f}s decode", flush=True)
     numerical = {}
+    if getattr(args, "frame_mode", 0):
+        numerical["frame_mode"] = "checked" if args.frame_mode == 2 else "resident"
     if hasattr(library, "ifn_small_frame_shadow"):
         numerical["frame_shadow"] = True
     if args.prompt_scan:
@@ -1736,10 +1738,15 @@ def run(args):
             raise RuntimeError("Expected the pinned, unchanged checkpoint verification receipt")
         shards = Shards(args.model)
     library = C.CDLL(str(args.library.resolve()))
-    if hasattr(library, "ifn_small_frame_shadow") and not (
+    args.frame_mode = (library.ifn_small_text_frame_mode()
+                       if hasattr(library, "ifn_small_text_frame_mode") else 0)
+    if (args.frame_mode or hasattr(library, "ifn_small_frame_shadow")) and not (
             args.long_prefill and args.cuda_gpu == 0 and args.second_gpu == 1
             and args.layer_cut == 24 and args.prompt_post and args.attention_post):
-        raise ValueError("Frame shadow requires two-device 24/24 long prefill with both post callbacks")
+        raise ValueError("Frame experiment requires two-device 24/24 long prefill with both post callbacks")
+    if args.frame_mode and (args.frame_mode not in (1, 2) or
+                            any(not 2 <= len(p) <= args.prefill_width for p in args.prompts)):
+        raise ValueError("Resident frames require a single predicting window per prompt")
     library.ifn_small_text_create.argtypes = [C.c_size_t, C.c_char_p, C.c_size_t, C.c_bool]
     library.ifn_small_text_create.restype = C.c_void_p
     library.ifn_small_text_destroy.argtypes = [C.c_void_p]
@@ -1925,10 +1932,19 @@ def capture(args, identity, shards, library, profile, cases, ram, cuda, attentio
 
     def report_tiers():
         if caches or handoff:
+            transfer = dict(calls=handoff.calls, peer_bytes=handoff.bytes) if handoff else None
+            if args.frame_mode:
+                if handoff.calls:
+                    raise RuntimeError("Unexpected host frame handoff")
+                rows = library.ifn_small_text_prompt_rows()
+                lengths = [len(args.prompts[i % len(args.prompts)]) for i in range(args.repeat)]
+                transfer = dict(transport="native-frames", callback_calls=0,
+                                planned_peer_bytes=5 * HIDDEN * 4 * sum(lengths),
+                                planned_calls=sum((n + rows - 1) // rows for n in lengths))
             (args.output / "device-tiers.json").write_text(json.dumps(
                 dict(experts=[cache.report() for cache in caches],
                      ram=ram.report() if ram else None,
-                     handoff=dict(calls=handoff.calls, peer_bytes=handoff.bytes) if handoff else None),
+                     handoff=transfer),
                 indent=2) + "\n")
 
     if args.generate:

@@ -184,7 +184,15 @@ class Campaign(unittest.TestCase):
         for p, contents in zip(paths, controls, strict=True):
             p.write_text(contents)
         paths[1].write_text(original)
-        for override in [dict(frame_shadow=True), dict(prompts=[[2]]), dict(runs=data["runs"][:-1]),
+        with self.assertRaises(ValueError):
+            compare_prefill(paths, resident_frames=True)
+        paths[1].write_text(json.dumps(dict(json.loads(original), frame_mode="resident")))
+        self.assertEqual(compare_prefill(paths, resident_frames=True), result)
+        with self.assertRaises(ValueError):
+            compare_prefill(paths, resident_frames=True, prompt_scan=True)
+        paths[1].write_text(original)
+        for override in [dict(frame_shadow=True), dict(frame_mode="checked"),
+                         dict(prompts=[[2]]), dict(runs=data["runs"][:-1]),
                          dict(runs=[dict(run, prompt_trace=True)]*7),
                          dict(runs=[dict(run, logits_sha256="cd"*32)]*7)]:
             paths[-1].write_text(json.dumps({**data, **override}))

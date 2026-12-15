@@ -72,6 +72,9 @@ typedef struct {
     size_t capacity, position, committed;
     bool failed, device_attention, attention_post;
     float *taps;
+#ifdef IFN_SMALL_RESIDENT_FRAMES
+    struct ifn_small_frames *resident;
+#endif
     float *attention_rows;
     size_t attention_capacity;
 } ifn_small_text_lane;
@@ -443,6 +446,10 @@ typedef struct {
 #include "inkling2_small_frame_shadow.h"
 #endif
 
+#ifdef IFN_SMALL_RESIDENT_FRAMES
+#include "inkling2_small_resident.h"
+#endif
+
 static ifn_status ifn_small_layer_window(ifn_small_text_lane *lane, ifn_small_stage *stage,
                                          size_t index, const uint8_t *const *weights,
                                          ifn_small_frame *frames, size_t count, size_t base_position,
@@ -451,6 +458,10 @@ static ifn_status ifn_small_layer_window(ifn_small_text_lane *lane, ifn_small_st
                                          ifn_small_observe_fn observe, void *ctx,
                                          const ifn_small_peer *peer) {
     ifn_status status;
+#ifdef IFN_SMALL_RESIDENT_FRAMES
+    if (lane->resident)
+        return ifn_small_resident_window(lane, index, weights, frames, count, base_position, ops, ctx);
+#endif
     // Tile the projections independently of the prompt MoE window.
     // Verification and paired decode already fit in a single tile.
     float *prepared = NULL;
@@ -601,6 +612,10 @@ static ifn_status ifn_small_text_forward(ifn_small_text_lane *lane, const ifn_sm
     const size_t window = count > IFN_SMALL_PROMPT_ROWS ? IFN_SMALL_PROMPT_ROWS : count;
     if (window > 1 && ops && ops->attention_rows && window > lane->attention_capacity) {
         size_t rows = 3 * IFN_SMALL_ATTENTION_ROWS + window;
+#ifdef IFN_SMALL_RESIDENT_FRAMES
+        if (rows < 4 * window)
+            rows = 4 * window;
+#endif
         float *scratch = realloc(lane->attention_rows, rows * IFN_SMALL_WIDTH * sizeof(float));
         if (!scratch)
             return IFN_LIMIT;
@@ -629,17 +644,22 @@ static ifn_status ifn_small_text_forward(ifn_small_text_lane *lane, const ifn_sm
     if (status)
         return status;
     if (lane->stages[1].first < lane->stages[1].end) {
-        const size_t bytes = ifn_small_handoff_bytes(lane->stages[1].first);
-        for (size_t row = 0; row < count; ++row) {
-            if (ops && ops->handoff) {
-                status = ops->handoff(ctx, first + row, second + row, bytes);
-                if (status)
-                    return status;
-            } else {
-                memcpy(second + row, first + row, bytes);
+#ifdef IFN_SMALL_RESIDENT_FRAMES
+        if (!lane->resident)
+#endif
+        {
+            const size_t bytes = ifn_small_handoff_bytes(lane->stages[1].first);
+            for (size_t row = 0; row < count; ++row) {
+                if (ops && ops->handoff) {
+                    status = ops->handoff(ctx, first + row, second + row, bytes);
+                    if (status)
+                        return status;
+                } else {
+                    memcpy(second + row, first + row, bytes);
+                }
             }
+            first = second;
         }
-        first = second;
         status = ifn_small_stage_forward(lane, &lane->stages[1], first, count, load_layer,
                                          load_expert, ops, observe, ctx, peer);
         if (status)
@@ -728,9 +748,22 @@ ifn_small_prompt_window(ifn_small_text_lane *lane, const ifn_small_text_weights 
         !scratch || bytes < 2 * count * sizeof(*scratch) || lane->position + count > IFN_SMALL_MAX_PROMPT ||
         lane->committed != lane->position)
         return IFN_INVALID_ARGUMENT;
+#ifdef IFN_SMALL_RESIDENT_FRAMES
+    if (count > 1 && logits && !lane->taps && lane->prompt_post && lane->attention_post &&
+        ops && ops->attention_rows && lane->stages[1].first == IFN_SMALL_HALF &&
+        ifn_small_frames_create(&lane->resident, (int)count))
+        return IFN_LIMIT;
+#endif
     ifn_status status = ifn_small_text_forward(lane, text, load_layer, load_expert, ops, NULL,
                                                NULL, NULL, final, logits, count, scratch,
                                                scratch + count, NULL, NULL);
+#ifdef IFN_SMALL_RESIDENT_FRAMES
+    if (ifn_small_frames_free(lane->resident)) {
+        lane->failed = true;
+        status = IFN_FORMAT;
+    }
+    lane->resident = NULL;
+#endif
     if (!status)
         lane->committed = lane->position - (logits != NULL);
     return status;

@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
- * Standalone arithmetic probe. No model execution or cache ownership. */
+ * Small frame arithmetic for shadow and resident prompt probes. */
 #include "inkling2_small_handoff.h"
 #include <cuda_runtime.h>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 
 namespace {
@@ -128,6 +129,30 @@ void ifn_frame_softmax(float *scores, int rows, int count, int branches) {
 
 #define IFN_FRAME_TRY(op) do { cudaError_t e = (op); if (e != cudaSuccess) return e; } while (0)
 
+static cudaError_t ifn_frame_project(int rows, int count, int archived, int branches,
+    const float *state, float *mixed, float *result, const float *q, const uint16_t *gain,
+    float *scores, float *norm, float *final_norm, float *host) {
+    const int size = rows * ifn_width, n = rows * branches * count;
+    const int blocks = (rows + 31) / 32;
+    if (q) {
+        ifn_frame_rms<<<dim3(blocks, count - archived), 32>>>(state + archived * size, norm, rows);
+        ifn_frame_scores<<<dim3(blocks, count, branches), 32>>>(state, norm, q, scores, rows, archived);
+        IFN_FRAME_TRY(cudaMemcpy(host, scores, n * sizeof(float), cudaMemcpyDeviceToHost));
+        ifn_frame_softmax(host, rows, count, branches);
+        IFN_FRAME_TRY(cudaMemcpy(scores, host, n * sizeof(float), cudaMemcpyHostToDevice));
+        ifn_frame_mix<<<dim3(size / 256, branches), 256>>>(state, norm, scores, mixed, rows, archived, count);
+    }
+    const float *input = q ? mixed : state;
+    ifn_frame_rms<<<dim3(blocks, branches), 32>>>(input, final_norm, rows);
+    ifn_frame_finish<<<dim3(size / 256, branches), 256>>>(input, final_norm, gain, result, rows);
+    IFN_FRAME_TRY(cudaGetLastError());
+    return cudaSuccess;
+}
+
+#ifdef IFN_SMALL_RESIDENT_FRAMES
+#include "inkling2_small_resident.cuh"
+#endif
+
 extern "C" int ifn_small_cuda_frame_probe(int layer, int rows, const ifn_small_frame *frames,
     const float *attention, const uint8_t *const *weights, float *output) {
     if (layer < 0 || layer >= IFN_SMALL_LAYERS || rows < 1 || rows > IFN_SMALL_PROMPT_ROWS ||
@@ -173,20 +198,8 @@ extern "C" int ifn_small_cuda_frame_probe(int layer, int rows, const ifn_small_f
         const auto start = std::chrono::steady_clock::now();
         ifn_frame_pack<<<dim3(ifn_width / 32, (rows + 31) / 32, count), dim3(32, 8)>>>(
             source, attention ? post : nullptr, state, rows, archived, boundary);
-        const int blocks = (rows + 31) / 32;
-        if (query) {
-            ifn_frame_rms<<<dim3(blocks, count - archived), 32>>>(state + archived * size, norm, rows);
-            ifn_frame_scores<<<dim3(blocks, count, branches), 32>>>(state, norm, q, scores, rows, archived);
-            IFN_FRAME_TRY(cudaMemcpy(host.get(), scores, n * sizeof(float), cudaMemcpyDeviceToHost));
-            ifn_frame_softmax(host.get(), rows, count, branches);
-            IFN_FRAME_TRY(cudaMemcpy(scores, host.get(), n * sizeof(float), cudaMemcpyHostToDevice));
-            ifn_frame_mix<<<dim3(size / 256, branches), 256>>>(state, norm, scores, mixed, rows, archived, count);
-        } else {
-            mixed = state;
-        }
-        ifn_frame_rms<<<dim3(blocks, branches), 32>>>(mixed, final_norm, rows);
-        ifn_frame_finish<<<dim3(size / 256, branches), 256>>>(mixed, final_norm, gain, result, rows);
-        IFN_FRAME_TRY(cudaGetLastError());
+        IFN_FRAME_TRY(ifn_frame_project(rows, count, archived, branches, state, mixed, result,
+            query ? q : nullptr, gain, scores, norm, final_norm, host.get()));
         IFN_FRAME_TRY(cudaStreamSynchronize(nullptr));
         const auto elapsed = std::chrono::steady_clock::now() - start;
         IFN_FRAME_TRY(cudaMemcpy(output, result, branches * size * sizeof(float), cudaMemcpyDeviceToHost));
