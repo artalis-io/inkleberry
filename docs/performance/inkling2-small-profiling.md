@@ -707,3 +707,36 @@ occupies almost that entire budget, and each 32-row attention tile
 still traverses values independently for the six heads per KV group.
 Prioritize shared attention work and wider matrix execution. Eliminating
 the remaining host round trips alone cannot close this gap.
+
+## Split-K and wide attention at 21,800 positions
+
+Run `$RAW/width6/run.sh` as described in the
+[wide tile screen](inkling2-small-prefill.md#wide-tiles-at-21800-positions).
+The final arm runs `LENGTH=21800 OUT=$PWD/ns bash tools/benchmark_small_campaign.sh profile-extended`
+and `python3 -B tools/analyze_small_campaign.py ns/long21800.sqlite trial/long21800 >ns.json`.
+Both profiled predictions and logit hashes matched the uninstrumented trial.
+The trace is excluded from throughput results. The older resident-frame
+trace above is a different numerical profile.
+
+| Warm interval | Calls | Wall s | Both GPUs idle s | H2D GB | D2H GB | Peer GB |
+|---|---:|---:|---:|---:|---:|---:|
+| Before attention | | 2.884 | 0.425 | 19.714 | 25.746 | 2.009 |
+| Attention including projections and convolution | 8,256 | 31.031 | 0.909 | 25.716 | 19.287 | 0 |
+| Before experts | | 2.252 | 0.112 | 19.325 | 19.310 | 0 |
+| Experts | 528 | 30.727 | 3.018 | 174.719 | 19.358 | 95.715 |
+| Head and remainder | | 0.008 | 0.005 | 0.024 | 0.001 | 0 |
+| Total | | 66.902 | 4.469 | 239.498 | 83.703 | 97.725 |
+
+The first run took 103.276 s. The warm run had 50.483 s of kernel
+work alone, 10.445 s of copies alone, 1.505 s of both and 4.469 s
+of neither. GPU 0 was active for 37.539 s and GPU 1 for 40.239 s,
+including 15.345 s together. Removing all idle and copy-only intervals
+would still leave 51.988 s, exceeding the 43.6 s budget for 500 tok/s.
+
+Across 1,285,208 warm launches, the MXFP8 expert linear path used
+14.748 cumulative device seconds in 1,812 calls and the NVFP4 weight
+expansion used 10.329 s in 212,794 calls. Grouped values used 7.301 s,
+score tiles 6.644 s, attention state 2.751 s and dense join 4.152 s.
+The kernel times overlap. These are priorities for isolation, not
+additive wall-time savings. The 8,256 attention calls are 48 layers
+times 170 full tiles and two tail calls per layer.

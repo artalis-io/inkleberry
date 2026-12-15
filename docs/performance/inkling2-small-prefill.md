@@ -1580,3 +1580,53 @@ Keep 128 as an opt-in experimental tile for longer-prompt profiling.
 The test cannot establish tail latency, decode speed or gains on
 independent requests. The FP32 checks establish preservation on this
 prompt only. The numerical gap between profiles remains.
+
+### Wide tiles at 21,800 positions
+
+On core-1, `$RAW/width5/run.sh` used the split-K residual profile from
+`67eee67` with `IFN_SMALL_EXTENDED_PROMPT` on host and device. The
+first 128-row trial **failed** the logit check. All three predictions
+were token 150497, yet all three hashes started with `1c464a0a`
+instead of `a4bf16ad`. Stop that reversal and exclude its 334.98 and
+335.38 warm tok/s results. Unlike 8K, this input ends with 40 rows
+after full tiles. The control calls the dense path on 32 and then
+the short path on 8. The initial wider implementation submitted 40
+together, changing the numerical dispatch.
+
+`24b205e` schedules full wide tiles followed by the original 32-row
+tail schedule in both host paths. Run `$RAW/width6/run.sh` to reuse
+the identical CUDA binaries and opening control, rebuild just the
+wide host driver and repeat the trial, closing control and profile.
+All nine timed predictions and full logit digests now agree across
+tile widths. This is a within-profile comparison, independent of
+the outstanding FP32 versus tensor-core differences.
+
+| Rows | First tok/s | Warm tok/s | Median warm TTFT s | Peak expert MiB 0 / 1 |
+|---|---:|---|---:|---:|
+| 32 before | 200.52 | 300.08, 306.39 | 71.90 | 72,533 / 74,512 |
+| 128 corrected | 204.32 | 318.49, 332.05 | 67.05 | 71,952 / 73,931 |
+| 32 after | 198.90 | 302.07, 306.28 | 71.67 | 72,533 / 74,512 |
+
+Wide tiles improved the median of two warm observations by about
+7% against both controls. This is a screen with insufficient samples
+for a confidence interval or tail estimate. The free-space reserve
+reduced expert residency by 581 MiB per device. Warm misses rose by
+34 on each device per run, adding 1.135 GiB of expert uploads. No
+prefix reuse. Timing runs generated one prediction and establish
+neither decode performance nor full routing agreement at this length.
+
+### Separate 4K expert staging screen
+
+In `$RAW/pairw1`, apply `partition.patch` to `67eee67` and use
+`run.sh`. With `IFN_SMALL_PASS_4K` on all three builds and
+`IFN_SMALL_TC_PAIRED_WINDOWS` on the projection library, the fixture
+gathered each NVFP4 expert once across 4,096 positions, retaining two
+2,048-position GEMM partitions. This targets repeated weight expansion
+without changing the original checkpoint. The three 8K runs matched
+all route selections and logits against `width1/capture`. The 21,800
+trial reproduced the **uncorrected** wide control's digest, so it
+cannot qualify against the corrected control. Warm rates were 340.22
+and 340.62 versus 334.98 and 335.38, a 1.6% screen gain. Warm expert
+uploads rose from 144.69 / 146.00 to 146.59 / 147.86 GiB. Keep
+2,048 rows. The larger scratch, additional code and inconclusive
+speedup do not justify retaining this patch in the fixture.
