@@ -216,3 +216,51 @@ The 2K and 8K CUDA library hashes are
 (control) and
 `751a1dd478e47423f039f98a24c65989b803b0b889375a48ce114417a7b3c338`
 (tiled). Raw commands in `qtile/{base,tile}.lib.sh` and `qtile/run.sh`.
+
+### 8K reversal and repeatability
+
+The first comparison (`qtile/run8.sh`) produced 121.00 / 122.38 /
+120.35 warm tok/s. The two tiled observations were 107.01 and 137.75.
+The corresponding host copy calls took 27.275 and 10.918 s despite
+equal uploads, zero expert RAM misses and at most 22.4 MB of process
+storage reads. This is a timing correlation. The cause of the stall
+remains open. Keep both observations and treat this screen as inconclusive.
+
+Repeat the whole experiment with `LENGTH=8192 REPEAT=7` per arm.
+See `qtile/run8r.sh`, `qtile/vm8r.log` and the command below.
+The first observation in each process includes lazy weight loading.
+Each subsequent pass recomputes all 8,192 positions from scratch
+with warm expert backing. No KV prefix reuse.
+
+```bash
+python3 -B tools/benchmark_small_campaign.py compare-prefill \
+    "$RAW"/qtile/{before8r,opt8r,after8r}/long8192/generation.json
+```
+
+| 8,192 | First tok/s | Warm tok/s median [range] | Median warm TTFT s | Warm TTFT samples s |
+|---|---:|---:|---:|---|
+| Control | 88.16 | 120.50 [117.35, 121.74] | 67.986 | 69.809, 68.269, 68.614, 67.703, 67.290, 67.314 |
+| Tiled | 96.94 | 137.48 [135.93, 137.64] | 59.588 | 59.547, 59.519, 59.578, 59.709, 60.266, 59.597 |
+| Control | 91.31 | 122.10 [110.71, 122.78] | 67.094 | 66.721, 67.109, 67.079, 66.889, 68.804, 73.995 |
+
+Median ratios 1.1409 and 1.1260, paired bootstrap 95% intervals
+[1.1230, 1.1619] and [1.1205, 1.1965]. These describe six repeats
+within each process on one development prompt. They cannot establish
+a production tail latency bound or generalize across prompt families.
+All 30 observations across both experiments matched `long1/long8192`
+on prompt, first predicted token and full logits SHA-256. No claims
+about subsequent decode, speculative acceptance or held-out accuracy.
+
+Expert uploads remained 266.62 GiB per pass. Median warm copy calls
+took 10.966 / 10.909 / 10.923 s. First process storage reads varied
+from 102.06 to 116.97 GiB. Tiled sampled peaks were 89,028 / 89,108
+MiB versus 88,982 / 89,302 MiB in both controls. Peak host RSS was
+279.82 / 281.17 / 281.39 GiB. The extra score buffer costs 46.51 MiB
+per GPU at capacity 8,193, independent of sampled peaks. Remain opt-in
+pending held-out, longer-context and mixed-history qualification.
+
+At 500 tok/s the complete 8K request has a 16.384 s budget. The
+original trace spent 28.063 s on expert projections alone. The warm
+candidate would have to remove another 43.20 s. Reprofile before
+changing ownership or numerical contracts. Reusing keys addresses
+only part of the gap.
