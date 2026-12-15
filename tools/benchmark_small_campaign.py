@@ -287,6 +287,9 @@ def compare_turnover(directory):
     for phase in ("prefill", "decode", "wall"):
         arms = [[r[phase] for r in rows] for rows in samples.values()]
         summary = reversal([[r["tps"] for r in arm] for arm in arms])
+        summary["distinct_after_first"] = summary.pop("repeats")
+        summary["first_cohort"] = summary.pop("cold")
+        summary["post_first_median_min_max"] = summary.pop("warm")
         summary["post_first_pooled_tps"] = [
             sum(r["tokens"] for r in arm[1:])/sum(r["seconds"] for r in arm[1:]) for arm in arms]
         result[phase] = summary

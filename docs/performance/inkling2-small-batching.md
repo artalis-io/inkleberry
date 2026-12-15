@@ -558,3 +558,80 @@ safety. The multi-second stalls and 31.35 tok/s versus the initial
 90 tok/s B=4 objective still call for joint expert execution and
 independent scheduling experiments. This run used separate histories
 and stage overlap, without a shared expert multiplication across lanes.
+
+## Fresh requests with a changing workload on core-1
+
+**Question.** Does the four-lane result above require seeing the same
+prompts again? Freeze the policy and replace every lane in every cohort.
+Revision `0db91ff8d8f361ff4ad59a23087b197c4a4130e7` generated 28
+distinct 128-token inputs with the pinned tokenizer. Each cohort takes
+one C, Python and documentation excerpt from that revision and one
+numbered task (agent, Hungarian, JSON, legal, math, English, extraction).
+Rotate lane positions. The numbered tasks reuse template families with
+new values. This is a fixed test of workload transitions, not a random
+sample of customer traffic.
+
+The ordered input SHA-256 is
+`6d8b38219fb386658f9c61abc4d5934f31f29df1865bee6a03746d7d04f888b8`.
+Raw evidence is in `turn1` under the same core-1 campaign directory,
+including `manifest`, `run.sh`, `results.log`, `turnover/panel` and
+`result/{reference,before,reset,after}`. Use the previous campaign
+environment, the pinned tokenizer dependencies for preparation, and
+the current analysis tool for comparison.
+
+```bash
+PYTHONPATH="$TOKENIZER_DEPS" python3 -B tools/benchmark_small_campaign.py \
+    prepare "$MODEL" turnover turnover 128
+OUT="$PWD/result" bash tools/benchmark_small_campaign.sh turnover
+python3 -B tools/benchmark_small_campaign.py compare-turnover result > summary.json
+```
+
+All 84 pipeline requests matched the 28 independent greedy runs on
+all 128 outputs and logit digests. The same 24/24 split and payload
+budgets applied in all four processes. Each process began with empty
+expert caches. Compare cohorts 2–7 (the last 24 requests in solo order).
+They use new prompts and retain expert residency. Each arm contributes
+3,072 prompt tokens and 3,048 useful decode tokens. Pooled rates divide
+total work by total phase time. Wall throughput includes all outputs
+and prompt time. As above, timers exclude cohort setup.
+
+| Measurement | Solo LRU | B=4 LRU before | B=4 local scores | B=4 LRU after |
+|---|---:|---:|---:|---:|
+| Pooled prefill tok/s | 22.44 | 28.65 | 37.93 | 29.96 |
+| Pooled decode tok/s | 19.20 | 18.53 | 21.27 | 18.84 |
+| Pooled wall tok/s | 10.39 | 11.31 | 13.70 | 11.62 |
+| Prefill expert uploads GiB | 2,389 | 2,574 | 1,783 | 2,574 |
+| Decode expert uploads GiB | 1,195 | 3,284 | 2,607 | 3,286 |
+| Process storage reads GiB | 37.60 | 53.08 | 25.07 | 24.96 |
+| Peak process RSS GiB | 345.4 | 341.9 | 348.0 | 348.0 |
+
+| Cohort measurement | LRU before | Local scores | LRU after |
+|---|---:|---:|---:|
+| First cohort wall seconds | 88.22 | 72.64 | 76.72 |
+| Subsequent decode tok/s, median [range] | 19.02 [16.74–19.43] | 21.63 [18.56–23.02] | 19.25 [17.01–19.97] |
+| Median last lane TTFT seconds | 18.20 | 13.53 | 16.95 |
+| Pooled inter-token p50 / p95 / p99 ms | 210 / 286 / 374 | 183 / 251 / 336 | 208 / 281 / 346 |
+| Maximum gap seconds | 12.42 | 7.92 | 12.34 |
+
+Peak sampled GPU memory across the session was 86,076 / 90,856 MiB.
+All pipeline arms pinned 59.97 GiB of expert payload. Each requested
+52.67 GiB of additional expert reads after the first cohort. OS cache
+state varied. The second control had almost identical physical read
+volume to the candidate. Against that control the candidate reduced
+prefill uploads by 30.7% and decode uploads by 20.7%. All six subsequent
+cohorts improved on both controls in both phases. Paired resampling
+over those six distinct inputs gives a 95% interval of 1.106–1.155×
+for median decode rate versus the second control. This describes
+input sensitivity within one ordered panel. Carried cache state makes
+adjacent observations dependent.
+
+**Decision.** Keep the candidate available for B=4 qualification.
+Its 12.9% pooled decode improvement over the second control falls short
+of the 25% repeat-panel gain. Four concurrent lanes provide just 1.11×
+the solo decode throughput on this work. They upload 2.18× the solo
+decode bytes, or 0.855 GiB per useful token. Of 2,607 GiB uploaded,
+only 417 GiB came from pinned backing. At 90 tok/s this demand would
+require 77 GiB/s of sustained useful transfers before any contention.
+A joint expert path should measure the union across lanes, uploads
+per useful token and both links together. Preserve the existing
+independent references and review ownership before integration.
