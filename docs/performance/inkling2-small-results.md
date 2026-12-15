@@ -2065,3 +2065,91 @@ bracket the warm trial rates. No consistent first-use gain survived
 the extra storage reads. A clean test of allocation overhead requires
 matching page residency and a quiet host. This experiment provides
 no evidence for an improvement in decode or batched generation.
+
+### Revisit next-layer expert prefetch after retention changes
+
+At `aa8e7a6` retry [next-layer staging](inkling2-small-prefill.md#stage-the-next-mxfp8-layer-in-later-attention-windows)
+with 16K windows, asynchronous scan uploads, tiled convolution and
+`SCAN_KEEP_ROWS=32`. [Maya](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L2337-L2398)
+issues next-layer copies after submitting current experts.
+Here the second attention window of layers 39–46 is the opportunity
+to stage the following layer's known MXFP8 misses. This requires
+a prior visit and stable RAM backing. One-window prompts have no
+such opportunity.
+
+The warm `partition55/candidate.json` trace exposed 0.749 s of
+expert transfers in the first windows of layers 40–47. Sum
+`expert_uploads[].exposed_s` where layer ≥ 40 and window = 0.
+Even eliminating that interval at no cost yields only 7.5% more
+throughput on the 10.780 s trace at fixed surrounding costs.
+
+On core-1 use the `ranklong1` settings. Keep the same 24/24 split,
+expert stripes, checkpoint, mapped RAM, delayed pinning, Direct BF16
+dense profile, FP16 expert products and FP32 KV. Each raw directory
+contains a guarded `run.sh`. Set `PREFETCH_NEXT_MX` to 0, 1, 0
+in order. All timed prompts go through their first prediction with
+no reused prefix. Warm rates are medians ± MAD over six repetitions.
+
+```bash
+LENGTH=21800 REPEAT=7 bash tools/benchmark_small_campaign.sh extended
+python3 -B tools/benchmark_small_campaign.py compare-prefill --prefetch-next-mx \
+    "$RAW"/{mxra1,mxrb1,mxrc1}/trial/long21800/generation.json
+```
+
+| C prompt, 21,800 | First s | Warm tok/s | Worst warm s | Median H2D / early GiB | GPU peaks MiB |
+|---|---:|---:|---:|---:|---:|
+| mxra1 | 32.603 | 2033 ± 27 | 11.217 | 156.67 / 0 | 90868 / 89312 |
+| mxrb1 | 31.797 | 2097 ± 28 | 10.653 | 157.06 / 7.37 | 90868 / 89314 |
+| mxrc1 | 31.862 | 2057 ± 33 | 11.062 | 156.67 / 0 | 90868 / 89314 |
+
+The trial moved 6.76–8.17 GiB earlier on every warm request. This
+traffic is included in H2D. Median gains were 3.14% and 1.94%, with
+paired bootstrap 95% ratio intervals [0.996, 1.048] and [0.984,
+1.038]. Both include parity. All 21 predictions, logit digests and
+tensor-core pick counts matched. No process storage reads or swap
+at the sampled prompt boundaries. First visits had no early uploads.
+
+Repeat on the templated Hungarian library records from `held`.
+This family has been used at 16K. The 32K test exercises two full
+expert windows at each of 48 layers. It does not measure typical
+Hungarian prompts. Use separate checkout directories for each run.
+
+```bash
+python3 -B tools/benchmark_small_campaign.py prepare "$MODEL" held held 32768
+export SUITE=held LENGTH=32768
+# Capture first in mx32cap0 and mx32cap1 with PREFETCH_NEXT_MX=0 and 1.
+INKLEBERRY_SMALL_TRACE_PROMPT=1 REPEAT=3 bash tools/benchmark_small_campaign.sh extended
+# Then run mx32a, mx32b and mx32c with PREFETCH_NEXT_MX=0, 1 and 0.
+INKLEBERRY_SMALL_TRACE_PROMPT=0 REPEAT=7 bash tools/benchmark_small_campaign.sh extended
+python3 -B tools/benchmark_small_campaign.py compare-prefill --prefetch-next-mx \
+    "$RAW"/{mx32a,mx32b,mx32c}/trial/long32768/generation.json
+```
+
+| Hungarian prompt, 32,768 | First s | Warm tok/s | Worst warm s | Median H2D / early GiB | GPU peaks MiB |
+|---|---:|---:|---:|---:|---:|
+| mx32a | 35.606 | 2263 ± 10 | 14.801 | 159.21 / 0 | 90864 / 89312 |
+| mx32b | 35.955 | 2258 ± 3 | 14.538 | 163.73 / 19.13 | 90864 / 89314 |
+| mx32c | 35.602 | 2263 ± 11 | 14.811 | 159.21 / 0 | 90864 / 89312 |
+
+First use achieved 911–920 tok/s before any prior expert history.
+All 21 timed runs recorded zero process storage reads and no swap
+at the sampled boundaries. Peak host RSS including mappings was
+310.8 GiB. Each of six captures had identical route packets and
+binary logits. `compare_small_tc.capture` checked 12,582,912 expert
+selections and 200,058 finite logits per configuration. Greedy
+token 60732, full logit digests and tensor-core pick counts matched
+the timed runs. This establishes scheduling equivalence within the
+experimental profile only.
+
+- Input SHA-256 `959e3a252172a5d528d669221b204b12755e4ac7293cb32af921e769f07b0f32`
+- Routes SHA-256 `1db6778d4e58eb2e6bf46fc7e1e5da7a4d71a84b50f8896c4496680b7471cd7c`
+- Logits SHA-256 `f2459ba8bb2c79576ddce4cdc6cb745574fe023423cd14ce053bc52a1b214092`
+
+The warm ratio was 0.997 against both controls. Paired bootstrap
+95% intervals were [0.9884, 1.0245] and [0.9878, 1.0248].
+Median unused predictions rose from 6.20 / 6.25 to 7.36 GiB.
+The slowest of six repeats improved by 0.26–0.27 s. This sample
+cannot establish tail latency. Leave next-layer staging disabled
+by default. Moving more bytes earlier failed to improve throughput
+consistently and increased total transfers. The scope ends with the
+first predicted token, before any decode or MTP verification.
