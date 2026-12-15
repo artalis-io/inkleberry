@@ -588,3 +588,41 @@ are sensitive to page-cache state and both processes had fewer major
 faults than the earlier screen. No sustained cold-start claim.
 Retain the opt-in tile for further tests. It preserves the measured
 experimental profile, including its limitations relative to FP32.
+
+### Device row transport
+
+Using the [borrowed frame tile](inkling2-small-prefill.md#gpu-resident-row-handoff)
+at 5a60b73, repeat the preceding 21,800-token C workload without
+prefix reuse. Compare to the preceding tiled control, then return to
+the host transport with the same CUDA library as the candidate.
+The new arms use the same GPU settings, checkpoint, cache sizes and
+arithmetic. Each process starts with empty expert caches and runs one
+initial and six warm requests. Each request ends with one prediction.
+
+| Transport | First tok/s | Warm tok/s in order | Median ± sample SD | Median warm TTFT |
+|---|---:|---|---:|---:|
+| Host, preceding | 325.43 | 702.32, 735.08, 727.84, 737.78, 738.63, 740.52 | 736.43 ± 14.43 | 29.60 s |
+| Device | 368.71 | 762.38, 939.06, 946.20, 947.23, 950.41, 953.32 | 946.71 ± 75.62 | 23.03 s |
+| Host, return | 317.71 | 711.38, 741.61, 741.39, 744.31, 743.20, 746.31 | 742.40 ± 13.18 | 29.36 s |
+
+Median warm ratios were 1.286 [1.184, 1.300] and 1.275 [1.171,
+1.279] with descriptive paired bootstrap 95% intervals. The slowest
+warm device sample took 28.60 s and recorded 2.26 GB process storage
+reads despite zero expert RAM misses. Six warm observations do not
+establish tail percentiles. Keep the first repeat in the sample.
+Peak GPU memory was 90,872 / 89,296 MiB vs 90,872 / 89,294 on
+return. Peak RSS was 301.4 vs 306.2 GiB. All 21 prediction and
+logit hashes matched. Per-repeat grouped expert counts and upload
+bytes matched. The device transport remains opt-in for long prompt
+qualification. No change to decode, batch scheduling or MTP.
+
+Use `$RAW/dlong/run.sh` for the two new runs. With the preceding
+environment, select `CUDA=$RAW/drows1/nv.so`, use the device host
+library from `drows1` then the original host library from `dbf4`.
+Use a fresh output directory per arm. Recheck the recorded runs
+with the comparator at 081bfb3.
+
+```bash
+python3 -B tools/benchmark_small_campaign.py compare-prefill --device-rows \
+  "$RAW"/{rtlong/rtile,dlong/drows1,dlong/rtile}/long21800/generation.json
+```

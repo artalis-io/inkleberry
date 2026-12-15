@@ -2059,3 +2059,53 @@ The exact winner already had probability 0.999986. Agreement on that
 single prediction says little about harder continuations. The two
 experimental arms also share other arithmetic changes versus FP32,
 including fused attention and residual expert GEMMs.
+
+## GPU-resident row handoff
+
+The [tiled router replay](inkling2-small-profiling.md#router-replay-and-remaining-activation-transfers)
+identified 83.58 GB of activation traffic in each direction during
+a 21,800-token request. At 31.762 s profiled wall and 11.744 s with
+copies alone, eliminating **all** exposed copy time would give 1.59×
+at fixed kernel and idle time. Expert uploads and peer copies remain
+necessary in this implementation. The experiment isolates one change
+inspired by [Maya's layer loop](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L2341-L2401).
+
+At 5a60b73 compile the resident host fixture with the extra
+`-DIFN_SMALL_DEVICE_ROWS`. Rebuild its frame library and both CUDA
+fixtures at the same revision. No change to serving, Mini or the
+installed ABI. The qualification driver records `frame_mode=device_rows`
+and requires the striped expert path. Host activation captures and
+route probes must use the original transport. Compact route traces
+remain available.
+
+The [frame owner](../../test/inkling2_small_resident.cuh) lends its
+existing result tile to one layer window at a time. Each attention
+chunk consumes Q/K/V inputs before replacing its own slice of the
+first branch. The frame update consumes that result before projecting
+the next input. The expert router copies that input into its private
+device scratch before expert staging. Only the completed, convolved
+sum is written back. The callbacks synchronize their own streams
+before returning, and frame projection synchronizes before lending.
+This preserves the existing accumulation order and needs no new GPU
+allocation. The CPU still owns frame softmax, expert grouping and
+cache admission. The device-local copies and callback barriers remain
+measurable costs.
+
+On core-1 see `$RAW/drows1/{frame,host,build,run,san2}.sh`. The first
+sanitizer launcher exposed only GPU 0 and failed at device selection.
+The corrected launcher checked each device independently, then ran
+Compute Sanitizer memcheck on the pair. All 48 layers matched across
+host and borrowed rows, whole 33-row windows and 31+2 splits, with
+zero errors. The test hashes each phase's projections and the final
+frame. The three 8,192-token C traces in `drows1/capture` matched
+`rtile/capture` byte for byte for all 3,145,728 expert IDs per run
+and the entire next-token logit vector. These checks isolate the
+transport change within the experimental profile.
+
+For the held-out panel, `$RAW/dhold/retry.sh` used the same device
+libraries and `SUITE=held` with `tc-panel`. Four distinct 512-token
+inputs ran twice. All eight routing traces and logit vectors matched
+`mxhold/capture/panel` byte for byte. This compares the combined tile
+and handoff against the previous experimental host dispatcher.
+See [throughput](inkling2-small-results.md#device-row-transport)
+and [device activity](inkling2-small-profiling.md#measured-effect-of-device-rows).

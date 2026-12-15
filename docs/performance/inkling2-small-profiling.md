@@ -917,3 +917,40 @@ Measure expert upload overlap separately. The current trace has
 sizes of 21,233,664 and 10,616,832 bytes. Their cumulative 5.758 s
 includes concurrent work. Preserving rank-ordered expert combination
 avoids introducing another numerical change during this comparison.
+
+### Measured effect of device rows
+
+At 081bfb3 the second 21,800-token request in
+`$RAW/dns/ns/long21800.sqlite` confirmed the predicted saving exactly.
+The SSH stream closed during profiling. The remote capture completed
+and the two predictions and hashes passed offline verification.
+Analyze with `python3 -B tools/analyze_small_campaign.py ns/long21800.sqlite ../rtlong/rtile/long21800`
+from the archived fixture directory. Use the
+[separate unprofiled runs](inkling2-small-results.md#device-row-transport)
+to compare throughput.
+
+| Warm prompt | Host rows | Device rows |
+|---|---:|---:|
+| Wall seconds | 31.762 | 23.831 |
+| Kernels only | 13.570 | 13.632 |
+| Copies only | 11.744 | 4.771 |
+| Overlap | 1.181 | 1.156 |
+| Neither | 5.267 | 4.272 |
+| H2D GB | 243.931 | 160.353 |
+| D2H GB | 83.703 | 0.125 |
+| Local D2D GB | 0 | 83.578 |
+| Peer GB | 97.690 | 97.690 |
+| Kernel launches | 514,685 | 514,685 |
+
+Each direction lost 83,578,060,800 bytes of host traffic. Local device
+copies consumed 94 ms cumulative across both cards. Attention callbacks
+fell from 8.782 to 6.818 s and expert callbacks from 17.450 to 14.998 s.
+The expert stage still includes 3.049 s with both devices idle.
+Pageable uploads across all stages carried 96.035 GB in 5.518 cumulative
+device seconds, pinned uploads 64.318 GB in 1.178 s. Peer traffic used
+1.809 s. These durations overlap. The next comparison should isolate
+overlap of expert staging with current-layer work. Eliminating even
+all 4.771 copy-only seconds at fixed compute and idle time would only
+yield 1.25×. Further gains require reducing exposed compute or idle
+intervals. The 79,854 leading GEMMs and 66,502 NVFP4 expansions still
+accounted for 7.201 and 3.300 cumulative seconds respectively.
