@@ -140,6 +140,12 @@ static bool ifn_small_stage_init(ifn_small_stage *stage, size_t first, size_t en
     return true;
 }
 
+#ifdef IFN_SMALL_ATTENTION_TILE
+__attribute__((visibility("default"))) int ifn_small_text_attention_tile(void) {
+    return IFN_SMALL_ATTENTION_ROWS;
+}
+#endif
+
 /* Tensor-core GEMM selection depends on the number of rows routed
  * together. Expose the compiled window to the qualification driver. */
 __attribute__((visibility("default"))) int ifn_small_text_prompt_rows(void) {

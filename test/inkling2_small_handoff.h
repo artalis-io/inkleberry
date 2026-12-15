@@ -7,7 +7,12 @@
 enum {
     // Only the verifier can rewind. Wider committed tiles are opt-in.
     IFN_SMALL_TEMPORAL_ROWS = 4,
-#ifdef IFN_SMALL_WIDE_DENSE
+#ifdef IFN_SMALL_ATTENTION_TILE
+#if !defined(IFN_SMALL_WIDE_DENSE) || !defined(IFN_SMALL_LONG_PROMPT) || (IFN_SMALL_ATTENTION_TILE != 64 && IFN_SMALL_ATTENTION_TILE != 128)
+#error "Wider attention tiles require the long prompt dense fixture"
+#endif
+    IFN_SMALL_ATTENTION_ROWS = IFN_SMALL_ATTENTION_TILE,
+#elif defined(IFN_SMALL_WIDE_DENSE)
     IFN_SMALL_ATTENTION_ROWS = 32,
 #else
     IFN_SMALL_ATTENTION_ROWS = 8,

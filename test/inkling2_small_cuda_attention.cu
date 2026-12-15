@@ -11,6 +11,10 @@
 #include <initializer_list>
 #include <new>
 
+#ifdef IFN_SMALL_ATTENTION_TILE
+extern "C" int ifn_small_cuda_attention_tile(void) { return IFN_SMALL_ATTENTION_ROWS; }
+#endif
+
 #ifdef IFN_SMALL_DENSE_TC
 #include "inkling2_small_dense_tc.cuh"
 extern "C" int ifn_small_cuda_dense_parts(void) { return ifn_dense_parts; }

@@ -65,6 +65,17 @@ class Profiles(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Non-repeatable"):
                 tc.compare(*self.paths)
 
+    def test_attention_tile_guard(self):
+        from inkling2_small_text import check_attention_tile
+        from types import SimpleNamespace
+        host = SimpleNamespace(ifn_small_text_attention_tile=lambda: 128)
+        gpu = SimpleNamespace(ifn_small_cuda_attention_tile=lambda: 128)
+        check_attention_tile(host, gpu)
+        check_attention_tile(None, None)
+        for pair in [(host, None), (None, gpu), (host, SimpleNamespace(ifn_small_cuda_attention_tile=lambda: 64))]:
+            with self.assertRaisesRegex(ValueError, "attention tiles"):
+                check_attention_tile(*pair)
+
     def test_dense_profile_guard(self):
         from inkling2_small_text import check_dense_profile
         from types import SimpleNamespace

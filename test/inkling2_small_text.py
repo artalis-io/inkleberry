@@ -1739,6 +1739,8 @@ def generate(args, library, loader, profile, caches):
                 results[-1]["logits_sha256"] = digest.hexdigest()
             print(f"Generation {run + 1}: {len(tokens)} output tokens, {sum(latencies):.3f}s decode", flush=True)
     numerical = {}
+    if hasattr(library, "ifn_small_text_attention_tile"):
+        numerical["attention_tile"] = library.ifn_small_text_attention_tile()
     if getattr(args, "frame_mode", 0):
         numerical["frame_mode"] = "checked" if args.frame_mode == 2 else "resident"
     if hasattr(library, "ifn_small_frame_shadow"):
@@ -1762,6 +1764,13 @@ def generate(args, library, loader, profile, caches):
              expert_lookahead=args.expert_lookahead,
              reuse_slots=args.reuse_slots, expert_pinned_mib=args.expert_pinned_mib, runs=results),
         indent=2) + "\n")
+
+
+def check_attention_tile(host, cuda):
+    rows = getattr(host, "ifn_small_text_attention_tile", lambda: None)()
+    device = getattr(cuda, "ifn_small_cuda_attention_tile", lambda: None)()
+    if rows != device or rows not in (None, 64, 128):
+        raise ValueError("Host and CUDA attention tiles differ")
 
 
 def check_dense_profile(library, enabled):
@@ -1835,6 +1844,7 @@ def run(args):
             attention = [CudaAttention(args.cuda_attention, gpu, *owned, args.resident_dense)
                          for gpu, owned in zip(gpu_ids, ranges) if args.cuda_attention]
             for stage in attention:
+                check_attention_tile(library, stage.lib)
                 check_dense_profile(stage.lib, args.dense_tc)
             if args.retain_dense:
                 for stage in attention:

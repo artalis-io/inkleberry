@@ -43,7 +43,8 @@ struct ifn_fixture {
 }
 
 int main() {
-    constexpr int rows = 32, capacity = 32768, rel = ifn_small_heads * ifn_small_rel;
+    constexpr int rows = IFN_SMALL_ATTENTION_ROWS > 32 ? IFN_SMALL_ATTENTION_ROWS : 32;
+    constexpr int capacity = 32768, rel = ifn_small_heads * ifn_small_rel;
     constexpr int width = ifn_small_q, bytes = rows * width * sizeof(float);
     ifn_fixture data;
     const auto *q = data.make(rows * width), *r = data.make(rows * rel);
@@ -59,7 +60,8 @@ int main() {
     ifn_check(cudaEventCreate(&stop));
     for (bool global : {false, true}) {
         for (int end : {32, 129, 1024, 1039, 4096, 8192, 8193, 16384, 21800, 32768, 33, 1025, 8195, 21801}) {
-            const int count = end == 33 ? 2 : end == 1025 ? 7 : end == 8195 ? 17 : end == 21801 ? 31 : rows;
+            const int count = end == 33 ? 2 : end == 1025 ? 7 : end == 8195 ? 17 : end == 21801 ? 31 :
+                              end < rows ? end : rows;
             const int pos = end - count;
             const size_t used = count * width * sizeof(float);
             auto reset = [&]() {
