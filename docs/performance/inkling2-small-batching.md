@@ -725,3 +725,115 @@ GiB. The 2,468 GiB stripe estimate could therefore fall by **at most
 admission, causal prediction and actual prompt residency restrict
 the achievable gain further. The byte model matched exhaustive cache
 state enumeration on 625 short variable-size schedules.
+
+## Joint prefill on live CUDA histories
+
+**Result.** The upload reduction reproduced on core-1. Neither group
+size demonstrated a throughput win. Keep independent prefill as the
+control. Retain the joint paths only in the Small qualification driver.
+
+The experiment joins independent rows at the input of the expert
+projection for each layer. Every request runs attention on its own
+sequence. Once all members release their stage lock, one owner packs
+the rows and invokes the existing CUDA route, stage, project and
+ordered reduction path. The post callback runs each lane's convolution
+on its own slice and history on the producer stream. Workers rendezvous
+again on the next layer. A failed lane breaks the barrier. A projection
+failure discards the cohort. There is no slot reuse on failure.
+Neither the CUDA kernels nor the C decoder changed.
+
+A single four-way group leaves little opportunity to overlap stages.
+A second experiment processes two pairs. The trailing pair can enter
+GPU 0 once both leading lanes have reached GPU 1. This keeps 24/24
+ownership, 74/80 GiB expert budgets, local scoring and independent
+decode fixed. The new host packing scratch totals 9 MiB per cohort.
+Only the four-request, aligned 128-token prefill case is supported
+by this experiment. No continuous admission or prefix reuse.
+
+### Reproduction
+
+Use the [campaign environment](inkling2-small-results.md#reproduction),
+original libraries and original turnover inputs under the same reservation.
+Raw directories `joint1` (four-way, `fe666b5`) and `joint2` (two pairs,
+`f6511a0`) contain exact scripts, manifests, per-process commands, timing,
+GPU samples and per-lane results. Analysis with `671a270` checks the
+per-device window counts as well as predictions, logit digests, overlap
+and traffic. The first leading control is the earlier scored `turn1`
+arm. The control between experiments serves both comparisons.
+
+```bash
+export HOST="$RAW/layerhost.so" CUDA="$RAW/expertch/nv.so"
+export REFERENCE="$RAW/turn1/result/reference/generation.json"
+# One command per fresh checkout with turnover linked to $RAW/turn1/turnover.
+# fe666b5 in joint1
+OUT=$PWD/result bash tools/benchmark_small_campaign.sh joint-turnover
+# f6511a0 in joint2
+JOINT_WIDTH=2 OUT=$PWD/result bash tools/benchmark_small_campaign.sh joint-turnover
+# Analyze both from the current checkout.
+python3 -B tools/benchmark_small_campaign.py compare-turnover "$RAW/turn1/result" \
+    --joint "$RAW/joint1/result"
+python3 -B tools/benchmark_small_campaign.py compare-turnover "$RAW/turn1/result" \
+    --leading "$RAW/joint1/result/after" --joint "$RAW/joint2/result"
+```
+
+All 112 newly measured generations (14,336 outputs) matched their
+independent controls, including first cohorts. Every GPU completed
+96 prompt windows per independent cohort, 24 per four-way cohort
+and 48 per two-pair cohort. The paired schedule also demonstrated
+stage overlap during every prefill. Local tests cover lane order,
+partial scatter failure, early failure and waiting-pair release.
+
+### Measurements
+
+Columns follow run order. The first cohort fills caches. Remaining
+rows summarize the next six distinct cohorts with 3,072 prompt tokens
+and 3,048 useful decode tokens per arm. Rates use pooled work and time.
+
+| Metric | Independent | Four-way | Independent | Two pairs | Independent |
+|---|---:|---:|---:|---:|---:|
+| First cohort wall s | 72.64 | 73.81 | 74.54 | 69.49 | 71.84 |
+| Prefill tok/s | 37.93 | 38.31 | 37.73 | 37.36 | 37.77 |
+| Decode tok/s | 21.27 | 21.35 | 21.08 | 21.34 | 21.19 |
+| Output tok/s incl. prefill | 13.70 | 13.78 | 13.59 | 13.65 | 13.64 |
+| Prefill upload GiB | 1,783 | 1,278 | 1,784 | 1,583 | 1,784 |
+| Decode upload GiB | 2,607 | 2,609 | 2,607 | 2,608 | 2,607 |
+| Process storage reads GiB | 25.07 | 27.60 | 34.70 | 26.62 | 50.15 |
+| Median earliest TTFT s | 6.16 | 13.28 | 6.15 | 10.49 | 6.16 |
+| Median latest TTFT s | 13.53 | 13.29 | 13.60 | 13.45 | 13.57 |
+| Inter-token p50 ms | 183 | 182 | 185 | 183 | 184 |
+| Inter-token p95 ms | 251 | 250 | 254 | 251 | 251 |
+| Inter-token p99 ms | 336 | 293 | 336 | 308 | 321 |
+| Longest gap s | 7.92 | 0.48 | 8.03 | 4.31 | 8.02 |
+| Peak process RSS GiB | 348.0 | 343.6 | 347.9 | 341.0 | 346.4 |
+
+Pinned expert payload peaked at 59.97 GiB. Maximum sampled GPU usage
+across the two new sessions was 86,076 / 90,856 MiB. Process storage
+reads varied despite equal expert read demand. The OS page cache was
+left intact.
+
+Four-way median prefill was 38.53 tok/s [34.48, 41.07]. The 95% paired
+bootstrap intervals for the ratio to the preceding and following
+controls were [0.941, 1.074] and [0.948, 1.075]. Two pairs gave
+38.07 [33.77, 40.52] with ratios [0.942, 1.043] and [0.935, 1.043].
+These intervals describe six matched inputs with carried cache state.
+
+| Mean seconds per subsequent cohort | Independent | Four-way | Independent | Two pairs | Independent |
+|---|---:|---:|---:|---:|---:|
+| Prefill wall | 13.50 | 13.36 | 13.57 | 13.70 | 13.56 |
+| Cumulative upload calls | 16.49 | 9.48 | 16.56 | 13.60 | 16.56 |
+| Stage ownership overlap lower bound | 7.19 | 0.00 | 7.23 | 4.05 | 7.23 |
+
+Upload calls are host intervals summed across both owners. Overlap is
+the positive excess of cumulative stage lock time over phase elapsed
+time. These are overlapping diagnostics, not additive latency buckets
+or direct DMA measurements. Four-way grouping cut uploads by 28.3%
+and cumulative upload time by about seven seconds. It also forfeited
+about seven seconds of concurrent stage work. Two pairs recovered
+partial concurrency but only saved 11.3% of the upload bytes. The
+shorter gaps after the first token came at the expense of later first
+emissions. Neither schedule removes the all-prefill completion barrier.
+
+**Next decision.** A wider prompt group alone cannot recover the
+lost overlap here. Evaluate concurrent expert ownership on both GPUs
+within a layer before changing the runtime. Preserve the independent
+pipeline and test first emission as well as total elapsed time.
