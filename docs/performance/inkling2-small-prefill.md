@@ -2421,3 +2421,51 @@ logits, traced inputs, and a trial without speculative uploads. Demand
 hit counts and hit bytes credit completed prefetch. Physical transfer
 bytes include all speculative traffic. Unused bytes refer to the
 immediately following selection only. A later window may use them.
+
+### Compact projection scratch for all-layer tensor cores
+
+The [Maya comparison](inkling2-small-competitive-assessment.md#what-is-still-materially-different-after-single-component-gemms)
+suggests shrinking temporary matrices to the maximum rows for one
+expert. In the Small qualification build, add `-DIFN_SMALL_COMPACT_TC`
+to the combined single-component build. It requires fixed GEMMs,
+tensor cores on MXFP8 layers too, and per-GPU sums. No changes to the
+CPU driver, numerical profile, Mini, decode kernels or provider.
+
+Each expert receives at most one assignment per position. The
+existing range check bounds the matrix row count before the gather.
+Gate/up and down already reuse one allocation in stream order.
+After projection, the same allocation holds one partial sum per
+position. Only a singleton fallback uses the FP32 activation array
+and needs eight rows. At 8,192 positions with one operand per row,
+up goes from 1,152 to 144 MiB and activation from 576 MiB to 72 KiB.
+The combined reduction is 1,583.93 MiB per device.
+
+Keep the per-pick output. The cache-resident set executes first,
+followed by groups of misses. Their arrival order depends on residency.
+Immediate addition in that order would make the floating-point
+reduction depend on the cache. Maya's immediate addition depends on
+its ordered expert execution. Our delayed reduction preserves the
+existing order across refill waves and under peer-only execution.
+
+On core-1, `compact1/run.sh` builds from `combo1/build.sh`, adds
+only the compact flag, and runs the following checks after acquisition.
+
+```bash
+compute-sanitizer --tool memcheck --error-exitcode 7 python3 -B test/inkling2_small_cuda_ep.py "$CUDA"
+MAPPED_PAGES=1 LENGTH=8192 REPEAT=3 OUT=$PWD/capture INKLEBERRY_SMALL_TRACE_PROMPT=1 bash tools/benchmark_small_campaign.sh extended
+for i in 0 1 2; do
+    for f in prompt-$i.jsonl logits-$i.f32; do
+        cmp "$RAW/combo1/capture/long8192/$f" "capture/long8192/$f"
+    done
+done
+```
+
+Memcheck reported zero errors for both synthetic layer formats,
+including injected refill failure, local, remote and mixed routing.
+All three full prompt traces and logits matched byte for byte.
+Each request selected token 9 and sampled zero swap.
+
+The extended fixture in `compactdecode1` also forces one resident and
+seven missing experts on a singleton before replaying it fully resident.
+Both control and compact builds produced bit-identical split and hot
+outputs on layers 0 and 40, with zero memcheck errors.

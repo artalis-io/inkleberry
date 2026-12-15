@@ -92,8 +92,22 @@ struct ifn_small_prompt_work {
 #ifdef IFN_SMALL_MMA_DOWN
     int2 ranges[picks];
 #endif
+#ifdef IFN_SMALL_COMPACT_TC
+#if !defined(IFN_SMALL_EP_SUM) || !defined(IFN_SMALL_FIXED_GEMM) || !defined(IFN_SMALL_MX_TC)
+#error "Compact scratch requires all-layer fixed GEMM and per-device reduction"
+#endif
+    // A projection owns at most one assignment per token. Both GEMMs
+    // and the subsequent peer sum reuse up on the same stream. Only the
+    // one-row fallback still addresses all eight slots of activation.
+    static_assert(IFN_SMALL_PROMPT_ROWS >= ifn_small_router_top);
+    float up[IFN_SMALL_PROMPT_ROWS * ifn_small_tc_limbs * ifn_small_width];
+    float activation[ifn_small_router_top * ifn_small_intermediate];
+#else
     float up[picks * ifn_small_width];
     float activation[picks * ifn_small_intermediate];
+#endif
+    // Residency waves can complete out of expert order. Preserve all
+    // slots until the deterministic reduction, even in compact mode.
     float output[picks * ifn_small_width];
 #ifdef IFN_SMALL_MAYA_ROWS
     float maya_rows[IFN_SMALL_PROMPT_ROWS * ifn_small_width];
@@ -1018,6 +1032,11 @@ cudaError_t ifn_small_prompt_range(ifn_small_cuda_work *work, int first, int pic
 #ifdef IFN_SMALL_MAYA_TC
     if (ifn_small_tc_prompt(work))
         return ifn_maya_tc_range(work, table, first, picks);
+#ifdef IFN_SMALL_COMPACT_TC
+    if (work->pending_rows != 1 || first < 0 || first > ifn_small_router_top ||
+        picks < 0 || picks > ifn_small_router_top - first)
+        return cudaErrorInvalidValue;
+#endif
 #endif
     const auto tiles = work->early && !first ? work->prefix : work->suffix;
 #ifdef IFN_SMALL_MAYA_ROWS

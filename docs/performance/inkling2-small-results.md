@@ -1086,3 +1086,50 @@ ranges of −1.28% to +3.59% and −0.75% to +3.59% over six repeat
 positions (`vreturn/comparison.json`). Keep vector stores optional.
 Faster unpack alone fails to establish a repeatable wall-time win.
 No decode, tail latency or multi-request claim.
+
+### Compact scratch and expert capacity
+
+The [projection scratch trial](inkling2-small-prefill.md#compact-projection-scratch-for-all-layer-tensor-cores)
+tests two separate hypotheses. Reducing the allocation should lower
+peak memory at fixed cache capacity. Allowing extra residency might
+reduce transfer volume enough to shorten prefill. Both use the scalar
+weight expansion, single-component operands, 8K expert passes, 128-row
+attention, per-card sums and mapped pageable backing. No prompt prefetch
+or prefix reuse. Benchmark one 21,800-token C input through prediction.
+Keep the first process request separate from six warm repeats.
+
+Use the combined profile exports and exclusive guards in the raw
+`compactfix1/run.sh` and `compactgain1/run.sh`. With the compact
+CUDA library selected, the first arm increases the reserve by the
+rounded savings to hold residency fixed. The second keeps the normal
+reserve. Each arm uses a new output directory and process.
+
+```bash
+export CUDA="$RAW/compact1/nv.so" MAPPED_PAGES=1 LENGTH=21800 REPEAT=7
+sed 's/--reserve-vram-mib 8192/--reserve-vram-mib 9776/' tools/benchmark_small_campaign.sh >"$OUTSIDE/fixed.sh"
+OUT="$OUTSIDE/fixed" bash "$OUTSIDE/fixed.sh" extended
+OUT="$OUTSIDE/gain" bash tools/benchmark_small_campaign.sh extended
+```
+
+| Raw run | First tok/s | Warm median tok/s ± MAD | Median warm s | Peak MiB GPU 0 / 1 |
+|---|---:|---:|---:|---:|
+| maptrial1 control | 501.71 | 1368.97 ± 2.45 | 15.924 | 90866 / 89296 |
+| compactfix1, fixed capacity | 516.60 | 1368.24 ± 3.13 | 15.933 | 89282 / 87710 |
+| compactgain1, normal reserve | 529.85 | 1374.42 ± 1.43 | 15.861 | 90866 / 89296 |
+
+The fixed-capacity arm matched every per-GPU upload count in bytes
+and saved 1,584 / 1,586 MiB of sampled peak usage. Its six warm
+rates were 1372.22, 1365.96, 1364.24, 1369.60, 1366.88 and 1379.01.
+At the normal reserve the cache took the space back. Warm rates were
+1373.11, 1373.89, 1374.94, 1366.00, 1375.97 and 1377.21. Warm uploads
+fell by 2.94 GiB per prompt. All 21 predictions matched token 150497
+and the full logit digest. All sampled zero process swap. The first
+control read 4.14 GB from storage and both compact starts read zero.
+These starts cannot isolate cold-cache performance.
+
+Keep compact scratch optional for memory headroom. The 0.45% warm
+difference between reserve settings on one repeated prompt without a
+return arm does not establish a speed win. The panel cannot estimate
+tail latency or decode speed. Saving even the entire remaining 1,152
+MiB rank buffer per card solely to enlarge residency looks unlikely
+to close the multi-second gap. Prioritize overlap and useful compute.

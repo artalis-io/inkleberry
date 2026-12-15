@@ -9,7 +9,7 @@ import math
 from pathlib import Path
 from types import SimpleNamespace
 
-from inkling2_small_text import CudaProjections, DeviceExperts, EXPERTS, HIDDEN, TOP_K, View
+from inkling2_small_text import CudaProjections, DeviceExperts, EXPERTS, HIDDEN, Route, TOP_K, View
 
 
 def exercise(library, layer):
@@ -37,13 +37,13 @@ def exercise(library, layer):
 
     loader = SimpleNamespace(expert=expert, expert_ram=None)
     with ExitStack() as cleanup:
-        def make(gpu):
+        def make(gpu, decode=False):
             device = CudaProjections(library, gpu, cleanup)
             return DeviceExperts(device, 2 << 30, 0, cleanup, device_route=True,
-                                 prompt_overlap=True, prompt_reuse=4)
+                                 prompt_overlap=True, prompt_reuse=4, decode_overlap=decode)
 
         caches = [make(0), make(1)]
-        control = make(0)
+        control = make(0, decode=True)
         for owner, peer in zip(caches, reversed(caches)):
             owner.bind_stripe(peer)
 
@@ -69,6 +69,32 @@ def exercise(library, layer):
         else:
             raise AssertionError("Missing refill failure")
         loader.expert = expert
+        # Exercise the singleton fallback with one resident pick and
+        # seven missing picks, including the last activation slot.
+        project(control, range(TOP_K))
+        bias = (C.c_float * EXPERTS)()
+        for slot in [0, *range(TOP_K, 2 * TOP_K - 1)]:
+            bias[slot] = 1
+
+        def decode(split):
+            output = vector()
+            route = Route()
+            gpu = control.projections
+            gpu.check(gpu.lib.ifn_small_cuda_decode_overlap(
+                gpu.work, layer, gpu.router_address(layer, C.addressof(matrix)),
+                bias, inputs[0], C.byref(route), None, output))
+            if route.missing.bit_count() != (TOP_K - 1 if split else 0):
+                raise AssertionError("Unexpected singleton residency")
+            if split:
+                for slot in route.ids:
+                    control.access(loader, layer, slot)
+                gpu.check(gpu.lib.ifn_small_cuda_prompt_project(gpu.work, layer, None, output, 1))
+            if not all(math.isfinite(x) for x in output) or not any(output):
+                raise AssertionError("Invalid singleton projection")
+            return bytes(output)
+
+        if decode(True) != decode(False):
+            raise AssertionError("Split singleton differs from resident execution")
         for selected in (range(TOP_K), range(0, 2 * TOP_K, 2), range(1, 2 * TOP_K, 2), range(TOP_K)):
             if hasattr(control.projections.lib, "ifn_small_cuda_ep_sum_version") and selected == range(TOP_K):
                 # The zero router gives unit coefficients. Pad each stripe
