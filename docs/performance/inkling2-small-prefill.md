@@ -369,3 +369,56 @@ sampled GPU memory. Peak host RSS was 280.68 / 280.00 / 278.22 GiB.
 Retain as opt-in. This one development prompt cannot establish
 tail latency, held-out accuracy, long generation, MTP or batch
 behavior. No rollout or release change.
+
+## 21,800-token full-model check
+
+Does the 8K result survive the dynamic attention scaling boundary?
+Use the original `ext1` 21,800-token C continuation, identical extended
+host library, 24/24 split and unchanged cache settings. No KV prefix
+reuse. Each fresh sequence ends after the first greedy prediction.
+Build the CUDA library at `fa5e8cc` with the three candidate flags
+plus the original extended flags. See `longq1/build.sh`, `run.sh`,
+`out` and `summary.json` under the [raw root](inkling2-small-results.md).
+An initial queued launcher exited before building because its prerequisite
+two-lane run was still in progress. The rerun acquired the reservation
+after both width panels completed. No GPU trials were discarded.
+
+```bash
+# From longq1, with the campaign environment and dev linked to ../extended/dev
+/usr/local/cuda-13.5/bin/nvcc -DIFN_SMALL_PROMPT_SOFTMAX -DIFN_SMALL_QUERY_TILE \
+    -DIFN_SMALL_EXPERT_CHANNELS -DIFN_SMALL_LONG_PROMPT -DIFN_SMALL_EXTENDED_PROMPT \
+    -DIFN_SMALL_WIDE_PROMPT -DIFN_SMALL_WIDE_DENSE -DIFN_SMALL_GROUP_STATE \
+    -std=c++20 -O3 --Werror all-warnings --fmad=false -gencode arch=compute_120a,code=sm_120a \
+    -Xcompiler=-fPIC -shared -Itest -Icuda -Isrc test/inkling2_small_cuda_attention.cu \
+    test/inkling2_small_cuda_projections.cu cuda/kernels_gemv.cu \
+    -Xlinker=--no-undefined -o extended-nv.so
+HOST=$PWD/../extended/layerhost.so CUDA=$PWD/extended-nv.so SUITE=dev \
+    OUT=$PWD/out LENGTH=21800 bash tools/benchmark_small_campaign.sh extended
+python3 -B tools/benchmark_small_campaign.py summarize out/long21800/generation.json
+```
+
+| Build | First TTFT s | First tok/s | Repeat TTFT s | Repeat tok/s | GPU0 / GPU1 peak MiB | RSS GiB |
+|---|---:|---:|---|---|---|---:|
+| Original extended | 280.13 | 77.82 | 256.93 / 256.23 | 84.85 / 85.08 | 90,866 / 89,302 | 301.38 |
+| Combined candidate | 165.97 | 131.35 | 128.82 / 128.48 | 169.23 / 169.67 | 90,866 / 89,294 | 304.57 |
+
+The two reports match on every top-level field except runs. All six
+predictions agree and have the same complete logit SHA-256
+`544e6f8562aa8f63a8c7f48dac7d4151217cc72b5a2b3d384461b9534e35b20c`.
+Candidate library SHA-256
+`8d67220d4c6cc60e88ce20939d3afac62dd1ce73cb9dd653c65bf64cb642c3b8`.
+Expert uploads were exactly 304,212,049,920 bytes every pass. Initial
+process reads were 98.16 / 100.52 GiB. Repeat reads were below 20 MiB.
+
+Median repeat throughput rose from 84.96 to 169.45 tok/s (1.99×).
+This historical comparison has two repeats per build, no interleaved
+reversal and no tail estimate. It verifies the first prediction at
+this length. Sustained decode at this context remains untested.
+
+The 500 tok/s target requires 43.6 s, leaving 85.05 s to remove.
+Even eliminating the ideal serialized upload cost at 53 GiB/s would
+save only 5.35 s if the link were saturated. Actual staging can cost
+more. Reprofile the combined path before attributing the remaining
+time. Maya's published 7.25–7.8 s is 16.5–17.7× shorter than our
+128.65 s median. Only the approximate length matches. See the
+[checkpoint and precision differences](inkling2-small-competitive-assessment.md).
