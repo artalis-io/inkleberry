@@ -714,3 +714,136 @@ conversion. They do not measure free-running model quality or imply
 that either implementation is more accurate. Keep this path
 diagnostic-only. A production change would need review of the
 reduction contract and independent router, state and logit checks.
+
+## Experimental Maya tensor-core profiles
+
+Implemented in `a49db7d` with window checks and a held-out panel in
+`3f186af`. The [MIT-derived qualification path](../../test/project_maya/inkling2_small_tc.cuh)
+uses [Maya's gemm16 orientation](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/src/ik2/ik2_main.cu#L548-L562)
+and cuBLAS on the executor's own CUDA stream. The FP32 reference is
+unchanged and remains the default. Neither test profile is a serving mode.
+
+* `maya-nvfp4-f16-f32-v1` expands packed NVFP4 times the per-block
+  scale to FP16. Gathered inputs and the capped SwiGLU result round to
+  FP16. Matrix products accumulate in FP32. Global scales are applied
+  after each product. The output scatters to the original rank for the
+  existing ordered FP32 sum. Every selected group in multi-row NVFP4
+  prefill takes the same path, including short tails.
+* `maya-nvfp4-residual-f32-v1` also passes the FP16 rounding residual
+  of each input and SwiGLU value as a second row. The two products
+  share weights, and their FP32 outputs are added before scaling.
+  This reduces rounding at the operand boundaries. It changes the GEMM
+  shape and preserves neither exact products nor the original sum order.
+* The final eight MXFP8 layers, dense projections, attention, KV state,
+  single-token decode and Mini are outside the experiment. No original
+  checkpoint bytes are changed. There is no new library ABI.
+
+### Reproduce
+
+Use the [campaign environment](inkling2-small-results.md) and a reserved
+pair of RTX PRO 6000 GPUs. Raw directories under `$RAW` are `tc1`
+(initial plain build), `tc2` (residual), `tc3` (instrumented plain),
+`tc4` (4K window), `tc5` (window guard) and `tchold` (held-out).
+Each has a `run.sh`. Also see `tc{1,2}/trial.sh` for the 8K timing
+panels. The initial screening flag was replaced by named profiles.
+For a fresh build from the Small fixture root use these substitutions
+on the existing host and CUDA commands from the previous section.
+
+```bash
+# Choose one matching pair. Exact control uses maya1/nv.so and unset MAYA_TC.
+export MAYA_TC=maya-nvfp4-residual-f32-v1
+extra=-DIFN_SMALL_MAYA_RESIDUAL
+# For plain instead use MAYA_TC=maya-nvfp4-f16-f32-v1 and extra=''
+window=-DIFN_SMALL_MACRO_PROMPT
+ln -s "$RAW/small-avx2.o" small-avx2.o
+sed "s/-DIFN_SMALL_WIDE_PROMPT/$window/" "$RAW/layerhost.sh" | bash
+sed "s@/nvcc @/nvcc $window -DIFN_SMALL_MAYA_TC $extra -DIFN_SMALL_PROMPT_WAVES=24 @;s/-o nv.so/-lcublas -o nv.so/" \
+    "$RAW/expertch/nv.lib.sh" | bash
+export HOST=$PWD/layerhost.so CUDA=$PWD/nv.so
+LENGTH=8192 REPEAT=7 OUT=$PWD/trial bash tools/benchmark_small_campaign.sh extended
+python3 -B tools/benchmark_small_campaign.py summarize trial/long8192/generation.json
+SUITE=held OUT=$PWD/candidate bash tools/benchmark_small_campaign.sh tc-panel
+SUITE=held MAYA_TC= CUDA=$RAW/maya1/nv.so OUT=$PWD/reference bash tools/benchmark_small_campaign.sh tc-panel
+python3 -B tools/compare_small_tc.py reference/panel candidate/panel
+```
+
+The driver checks the loaded library, limb count, host/device sweep
+width and the expected 40 × 8 expert picks per prompt token.
+Keep the same sweep geometry for comparisons. Earlier captures have
+the window in build scripts and observed per-device window counts.
+Current TC results include `expert_window_rows` explicitly. Trace
+capture writes raw logits and routing in the private run directory.
+Exclude trace and profiler runs from rates.
+
+### 8,192-token C prefill on core-1
+
+Full prompt to first prediction, one initial run then six fresh
+prefills reusing only expert residency. Medians and warm ranges below.
+Independent campaigns, without an interleaved speedup confidence
+interval across numerical profiles. Model loading is excluded.
+
+| Profile, 2,048-row window | First tok/s | Warm tok/s [range] | Median warm TTFT s | Peak MiB 0 / 1 | Median expert upload GiB |
+|---|---:|---:|---:|---:|---:|
+| Exact Maya port | 116.64 | 175.46 [175.38, 175.60] | 46.688 | 89526 / 89298 | 266.62 |
+| Plain | 113.78 | 194.81 [192.26, 195.20] | 42.052 | 89534 / 89290 | 266.67 |
+| Residual | 115.03 | 192.92 [189.75, 193.49] | 42.462 | 89552 / 89298 | 266.98 |
+
+Each profile repeated its own full logit digest and predicted token 9.
+The digests differ across profiles. Plain with `IFN_SMALL_PASS_4K`
+on both builds took 74.37 s initially, then 41.12 and 40.43 s
+(199.22 and 202.63 tok/s). Its hash changed again. The 4K run is a
+screen only. No tail latency or generation quality inference.
+
+### What changed on the GPU
+
+Warm Nsight Systems replays, `maya1/ns.json` and `tc3/ns.json`.
+Both match their respective uninstrumented full logit hashes.
+
+| Seconds in mutually exclusive intervals | Exact | Plain |
+|---|---:|---:|
+| Kernel only | 27.513 | 21.930 |
+| Copy only | 8.087 | 8.753 |
+| Both | 1.852 | 0.789 |
+| Neither | 10.678 | 11.631 |
+
+The plain build dispatched 1,572,864 and 1,048,576 NVFP4 selections
+on GPU 0 and GPU 1. Of 77,896 projection calls, 77,888 SM120 MMA
+launches accounted for 1.167 s. Unpacking took 3.712 s, MXFP8
+projections 5.545 s, dense tiles 4.844 s. These are cumulative
+durations already included in the table. Both devices had zero
+simultaneous activity. No hardware tensor utilization percentage
+is inferred. The 20.38 s of copy-only and neither intervals alone
+exceed the 16.38 s budget for 500 tok/s. Removing GEMMs cannot close
+this gap. Prioritize asynchronous transfer and scheduling across
+both devices before further GEMM tuning.
+
+### Numerical evidence and disposition
+
+One next-token distribution after each actual prefill. Reference and
+both profiles repeated the 2K input three times and the 512-token
+held-out inputs twice. Captures had stable route and logit hashes
+within each configuration. All first predictions agreed. Count a
+changed pick as a reference expert absent from the candidate's top
+eight at the same layer and input position. KL is computed over the
+full next-token vocabulary in nats, reference to trial.
+
+| Input | Plain pick overlap | Residual pick overlap | Plain KL | Residual KL |
+|---|---:|---:|---:|---:|
+| C, 2,048 | 83.3022% | 96.9694% | 1.34e-7 | 3.65e-8 |
+| Hungarian, 512 | 94.2017% | 99.9934% | 1.19e-6 | 6.76e-11 |
+| Math, 512 | 92.9749% | 100% | 5.21e-7 | 2.04e-14 |
+| Extraction, 512 | 85.6410% | 100% | 1.44e-5 | 1.19e-12 |
+| Legal, 512 | 88.7792% | 99.9873% | 2.82e-4 | 4.83e-10 |
+
+On the four held-out templates, residual changed 38 of 786,432
+selections versus 75,504 for plain. The worst absolute logit difference
+was 0.02056 for residual and 2.48809 for plain. On the 2K C input the
+first route difference moved from layer 2 to layer 20, zero-based.
+The residual profile still differed by up to 0.60224 on an individual
+logit there. The low KL on a confident prediction does not establish
+long-generation quality. The 8K C input was checked for top-1 and
+repeatability only. Keep the residual variant as the experimental
+candidate. The 0.41 s warm median cost on 8K is small relative to
+the improvement in routing agreement on these inputs. Do not select
+either profile implicitly. End-to-end continuation, longer held-out
+contexts, batched and speculative execution remain unqualified.
