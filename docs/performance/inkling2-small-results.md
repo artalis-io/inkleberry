@@ -330,3 +330,15 @@ and full logits matched that split-K control. These are experimental
 Small measurements on core-1 with fresh sequence state. The original
 FP32 profile and Mini remain unchanged. See `width5`, `width6`,
 `pairw1`, `rowv1` and `rowv2`. No new decode or serving results.
+
+### Experimental fused attention, core-1
+
+[Operator and full prompt measurements](inkling2-small-prefill.md#fused-attention-with-fp32-history)
+for `36769c7` live in `$RAW/flash{1,2,3,4}`. Fused attention
+retains FP32 KV history and packs temporary FP16 operands. On 21,800
+C tokens the first request reached 244.34 tok/s and two warm expert
+cache requests averaged 425.86 tok/s (51.19 s), up 24.2% from the
+earlier 342.95 tok/s control. The first prediction matched. At 8K,
+548,065 of 3,145,728 expert selections differed from the residual
+control. Keep the experiment out of the default profile. No new
+generation, decode, batching or Mini claims.

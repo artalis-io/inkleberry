@@ -1778,3 +1778,100 @@ Maximum absolute logit difference was 0.00025219, relative L2
 does not qualify generation. The 5.9% warm screen gain has high
 dispersion and no cold benefit. Keep this as a separate experiment,
 outside the exact profile. No change to Mini, decode or serving.
+
+### Fused attention with FP32 history
+
+At `36769c7`, the Small qualification fixture can run the Blackwell
+[Project Maya attention algorithm](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_kernels.cu#L818-L1211).
+The [adaptation](../../test/project_maya/inkling2_small_flash.cuh)
+retains the MIT notices and [license](../../test/project_maya/LICENSE).
+It omits Hopper-specific code. This is a separate numerical experiment.
+The FP32 path remains the default. No Mini, serving, checkpoint or
+persistent history format changes.
+
+#### Hypothesis and implementation
+
+The 21.8K trace measured 16.7 cumulative device seconds for score,
+state and value kernels. Combine those operations in 64 × 64 query/key
+tiles using tensor-core products, FP32 accumulation and online softmax.
+Clip the same queries and relative projections first. Form FP32 relative
+bias for the last 1,024 distances. Pack temporary half operands into
+the existing score allocation, converting only the visible KV range.
+Merge the partial results with the learned sink and apply the gate.
+Only full multiples of 64 queries ending at or beyond position count
+2,048 enter this path. Use four splits globally, two locally. Keep the
+original short and tail path. No speculative verification or decode
+dispatch changes.
+
+Build the `rowv2/build.sh` profile with the additional flag
+`-DIFN_SMALL_FLASH`. Require a matching explicit `--flash` and
+`--dense-tc`, striped EP, residual experts, no MX TC and one output.
+The campaign wrapper accepts `FLASH=1`. Reproduce with
+`$RAW/flash2/run.sh` using the existing `rowv2/layerhost.so`.
+The raw 8K capture uses `INKLEBERRY_SMALL_TRACE_PROMPT=1`, the 21.8K
+screen omits it. Compare from `$RAW/flash2` with
+
+```sh
+python3 -B tools/compare_small_tc.py ../union8ctrl/capture/long8192 capture/long8192
+```
+
+#### CUDA event screen
+
+`$RAW/flash3` built the separate operator diagnostic with
+`build.sh` and the unmodified byte-comparison test with
+`../rowv1/q4.sh`. Use the idle guard and run `./q4`, `./flash`,
+`./q4` in order. The screen includes clipping, transient packing,
+bias projection, attention and gating. Median milliseconds per 128
+queries after three warmups and twelve measured samples per shape.
+
+| Attention | End | FP32 before | Fused | FP32 after |
+|---|---:|---:|---:|---:|
+| Local | 8,192 | 0.651 | 0.114 | 0.653 |
+| Local | 21,800 | 0.651 | 0.114 | 0.651 |
+| Local | 32,768 | 0.651 | 0.114 | 0.653 |
+| Global | 8,192 | 4.592 | 0.312 | 4.584 |
+| Global | 21,800 | 15.277 | 0.726 | 15.282 |
+| Global | 32,768 | 22.849 | 1.064 | 22.808 |
+
+Both FP32 controls passed all 28 cases. The final diagnostic in
+`flash4/run.sh` adds a causal test to the 24 local/global cases.
+For each eligible case, zero the final 29 K/V rows. Require an actual
+change in the suffix and identical output bytes in the prefix.
+This passed. Ineligible cases still require byte agreement against
+scalar attention. The fused error measurements are diagnostic only.
+
+#### Full-model screen
+
+| Prompt / attention | First tok/s | Warm tok/s | Peak MiB GPU 0 / 1 |
+|---|---:|---|---|
+| 8K control | 124.51 | 348.63, 365.15 | 90,834 / 89,302 |
+| 8K fused | 144.64 | 394.56, 397.45 | 90,848 / 89,242 |
+| 21.8K control | 218.15 | 342.98, 342.92 | 90,880 / 89,300 |
+| 21.8K fused | 244.34 | 424.25, 427.47 | 90,878 / 89,294 |
+
+The 21.8K candidate took 89.221, 51.385 and 50.998 seconds.
+It uploaded 282.69, 143.67 and 144.99 GiB of experts. Warm throughput
+rose 24.2% against the earlier control. Only two warm observations,
+no tail latency conclusion. All three final predictions matched
+150497 with a repeatable, changed logit digest `ce30d8ee…`.
+
+At 8K the control and candidate both predicted 9, yet 548,065 of
+3,145,728 expert selections differed. The first layer changed four
+selections, starting at position 5,372 (225 to 376). Final relative
+L2 error was 0.07844, maximum absolute logit difference 0.97548,
+total variation 1.027e-6 and KL 1.873e-7. The control here is the
+2K residual profile with FP32 attention. It is not the whole-model
+FP32 oracle. Do not promote based on these first predictions.
+
+A later discrepancy also affects positions preceding the first
+eligible attention tile. Layer 19 changed a selection at position
+1,218. Inspecting the first 2,048-row window shows changed expert
+group sizes beginning in layer 2. This warrants separate investigation
+of the matrix reduction and of whole-model prefix invariance.
+
+Across the final 24 operator cases the maximum relative L2 was
+0.000291 and the maximum absolute difference was 0.001499. The first
+Compute Sanitizer command used invalid filter syntax and did not run.
+The corrected `flash4/mem.sh` used `--kernel-name 'regex=.*flash.*'`
+with `--launch-count 60`. It completed with zero reported errors
+(`flash4/mem.out`). This was a targeted check, not model memcheck.
