@@ -96,6 +96,47 @@ class RefillTest(unittest.TestCase):
         cache.access(self.loader, 3, 5)
         self.assertEqual(list(cache.entries), [(2, 3), (2, 4), (3, 5)])
 
+    def test_scan_format_caps_recycle_only_matching_slots(self):
+        cache = self.cache
+        cache.prompt_scan = cache.reuse_slots = True
+        cache.budget = 16
+        cache.scan_mx_percent = 50
+
+        def expert(layer, index, views):
+            self.expert(layer, index, views)
+            if layer >= 40:
+                views[0].weight_bytes += 4
+
+        self.loader.expert = expert
+        for layer, index in ((0, 0), (1, 1), (40, 2), (2, 3), (41, 4)):
+            cache.access(self.loader, layer, index, prompt=True)
+        self.assertEqual(list(cache.entries), [(0, 0), (2, 3), (41, 4)])
+        self.assertEqual(cache.scan_bytes, [8, 8])
+        self.assertEqual((cache.reused, cache.resident, cache.peak), (2, 16, 16))
+        self.assertEqual([c.args[2] for c in self.gpu.lib.ifn_small_cuda_cache_overwrite.call_args_list],
+                         [4, 8])
+        with self.assertRaisesRegex(RuntimeError, "scan layer"):
+            cache.access(self.loader, 41, 5, prompt=True)
+        self.assertEqual(cache.scan_bytes, [8, 8])
+        cache.close()
+        self.assertEqual(cache.scan_bytes, [0, 0])
+
+    def test_scan_format_protects_lookahead_and_rejects_undersized_pool(self):
+        cache = self.cache
+        cache.prompt_scan = cache.reuse_slots = True
+        cache.budget = 16
+        cache.scan_mx_percent = 25
+        cache.access(self.loader, 40, 1, prompt=True)
+        cache.scan_pair = (40, 41)
+        with self.assertRaisesRegex(RuntimeError, "scan layer"):
+            cache.access(self.loader, 41, 2, prompt=True)
+        self.assertEqual(cache.scan_bytes, [0, 4])
+        cache.close()
+        cache.scan_mx_percent = 10
+        with self.assertRaisesRegex(RuntimeError, "exceeds its scan pool"):
+            cache.access(self.loader, 40, 3, prompt=True)
+        self.assertFalse(cache.entries)
+
     def test_scan_holds_both_layers_during_lookahead(self):
         cache = self.cache
         cache.prompt_scan = True

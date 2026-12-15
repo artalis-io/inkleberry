@@ -378,6 +378,8 @@ class DeviceExperts:
             raise ValueError("Decode overlap requires prompt overlap without rerouting")
         self.ep_peer = self.ep_pool = self.ep_picks = None
         self.prompt_scan = False
+        self.scan_mx_percent = 0
+        self.scan_bytes = [0, 0]
         self.scan_dma = False
         self.scan_pair = ()
         self.prompt_overlap = prompt_overlap
@@ -419,7 +421,7 @@ class DeviceExperts:
     def needs_eviction(self, size, free):
         return self.resident + size > self.budget or free < self.reserve + (2 << 20) + size
 
-    def evict(self, reuse_bytes=0, pinned=None, held=(), *, scan_layer=None):
+    def evict(self, reuse_bytes=0, pinned=None, held=(), *, scan_layer=None, pool=None):
         order = self.entries
         if self.segments:
             # Under reserve pressure even the protected list may have to shrink.
@@ -431,7 +433,8 @@ class DeviceExperts:
         if scan_layer is not None:
             # In a cyclic sweep the layer just visited has the longest
             # distance to its next use. Protect every chunk of this layer.
-            key = next((k for k in reversed(order) if k[0] != scan_layer and k[0] not in self.scan_pair), None)
+            key = next((k for k in reversed(order) if k[0] != scan_layer and k[0] not in self.scan_pair
+                        and (pool is None or (k[0] >= 40) == pool)), None)
             if key is None:
                 raise RuntimeError("Small scan layer exceeds device budget")
         if self.victims and reuse_bytes:
@@ -458,6 +461,8 @@ class DeviceExperts:
         if self.victims:
             self.victims.forget(key, size)
         self.resident -= size
+        if self.scan_mx_percent:
+            self.scan_bytes[key[0] >= 40] -= size
         self.evictions += 1
         return pointer if size == reuse_bytes else None
 
@@ -507,14 +512,27 @@ class DeviceExperts:
             minimum = self.reserve + (2 << 20)
             chunks = (C.c_void_p * 4)(*addresses)
             lengths = (C.c_size_t * 4)(*sizes)
-            while not pending and self.entries and self.needs_eviction(size, info.value):
+            # Grow the two pools on demand. At the class limit retire
+            # only a matching slot, keeping the global free-space reserve.
+            mx = layer >= 40
+            limit = self.budget
+            if prompt and self.scan_mx_percent:
+                share = self.scan_mx_percent if mx else 100 - self.scan_mx_percent
+                limit = self.budget * share // 100
+                if size > limit:
+                    raise RuntimeError("Small expert exceeds its scan pool")
+            while not pending and self.entries:
+                full = prompt and self.scan_mx_percent and self.scan_bytes[mx] + size > limit
+                if not full and not self.needs_eviction(size, info.value):
+                    break
                 # Only reuse a retired slot within the byte budget and free-space reserve.
                 reuse = self.reuse_slots and self.resident <= self.budget and info.value >= minimum
                 if prompt:
                     evict_start = time.perf_counter_ns()
                 recycled = self.evict(size if reuse else 0,
                                       loader.expert_ram.pinned if self.victims else None, held,
-                                      scan_layer=layer if prompt and self.prompt_scan else None)
+                                      scan_layer=layer if prompt and self.prompt_scan else None,
+                                      pool=mx if full else None)
                 if prompt:
                     self.prompt_evict_ns += time.perf_counter_ns() - evict_start
                 if recycled is not None:
@@ -563,6 +581,8 @@ class DeviceExperts:
             if self.victims:
                 self.victims.touch(key, size, loader.expert_ram.pinned)
             self.resident += size
+            if self.scan_mx_percent:
+                self.scan_bytes[mx] += size
             self.peak = max(self.peak, self.resident)
             # Register ownership before publication so a failed route
             # update still leaves a discoverable slot for cleanup.
@@ -2012,6 +2032,8 @@ def generate(args, library, loader, profile, caches):
         numerical["prefetch_min_rows"] = PromptPrefetch.MIN_ROWS
     if args.prompt_scan:
         numerical["prompt_eviction"] = "previous-layer-mru-v1"
+        if args.scan_mx_percent:
+            numerical["scan_mx_percent"] = args.scan_mx_percent
     if args.prompt_ep:
         numerical["expert_placement"] = "prompt-even-odd-" + args.prompt_ep
     if getattr(args, "ep_sum", False):
@@ -2166,6 +2188,7 @@ def run(args):
             pool = cleanup.enter_context(ThreadPoolExecutor(max_workers=1)) if args.prompt_ep == "parallel" else None
             for cache, peer in zip(caches, reversed(caches)):
                 cache.prompt_scan = args.prompt_scan
+                cache.scan_mx_percent = args.scan_mx_percent
                 cache.bind_stripe(peer, pool)
                 cleanup.callback(setattr, cache, "ep_peer", None)
         if args.pipeline:
@@ -2437,6 +2460,8 @@ if __name__ == "__main__":
     parser.add_argument("--prefetch-next-mx", action="store_true", help="Stage next MX layer in later attention windows")
     parser.add_argument("--prefetch-yield", action="store_true", help="Stop speculative uploads at the router fence")
     parser.add_argument("--prompt-prefetch", action="store_true", help="Stage prior picks during attention")
+    parser.add_argument("--scan-mx-percent", type=int, default=0,
+                        help="Split striped scan VRAM by weight format (MXFP8 percentage, zero shares all slots)")
     parser.add_argument("--prompt-scan", action="store_true", help="Protect current layer and evict newest other slots")
     parser.add_argument("--prompt-ep", choices=("serial", "parallel"), help="Stripe long prompt experts over GPUs 0/1")
     parser.add_argument("--prompt-overlap", action="store_true",
@@ -2599,6 +2624,9 @@ if __name__ == "__main__":
                                      and args.expert_ram_mib and args.generate == 1 and args.ep_sum
                                      and not args.verify_mtp and not args.expert_lookahead and not args.pipeline):
         parser.error("--prompt-prefetch requires parallel scan, summed experts and RAM reads for one prediction")
+    if args.scan_mx_percent and not (0 < args.scan_mx_percent < 100 and args.prompt_scan
+                                     and args.reuse_slots and args.generate == 1 and not args.verify_mtp):
+        parser.error("--scan-mx-percent requires 1..99, scan slot reuse and one prediction")
     if args.prompt_scan and (not args.prompt_ep or args.protected_percent or args.prefer_pinned_victim
                              or args.slot_window != 1):
         parser.error("--prompt-scan requires striped prefill without other victim policies")

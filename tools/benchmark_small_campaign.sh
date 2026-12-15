@@ -29,7 +29,8 @@ common=(--profile cpu-avx2-fp32-v1 --layer-cut 24 --cuda-gpu 0 --second-gpu 1
         --prompt-post --resident-constants --retain-dense --prompt-reads --prompt-read-depth 4
         --decode-overlap --reuse-slots --expert-pinned-mib 61432
         --expert-ram-mib 360448 --prompt-moe --prompt-overlap
-        --expert-vram-mib 75776 --second-vram-mib 81920 --prompt-reuse 4)
+        --expert-vram-mib "${EXPERT_VRAM_MIB:-75776}" --second-vram-mib "${SECOND_VRAM_MIB:-81920}"
+        --prompt-reuse 4)
 if [[ ${MAPPED_PAGES:-0} = 1 ]]; then
     common+=(--mapped-pages)
 else
@@ -49,6 +50,10 @@ fi
 if [[ ${PROMPT_SCAN:-0} = 1 ]]; then
     [[ -n ${PROMPT_EP:-} ]]
     proof+=(--prompt-scan)
+fi
+if [[ -n ${SCAN_MX_PERCENT:-} ]]; then
+    [[ ${PROMPT_SCAN:-0} = 1 && $SCAN_MX_PERCENT =~ ^[1-9][0-9]?$ ]]
+    proof+=(--scan-mx-percent "$SCAN_MX_PERCENT")
 fi
 if [[ ${PROMPT_PREFETCH:-0} = 1 ]]; then
     proof+=(--prompt-prefetch)
