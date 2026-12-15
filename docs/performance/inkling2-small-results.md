@@ -1591,3 +1591,72 @@ wave passed Compute Sanitizer memcheck with zero errors. The test
 compares NVFP4 and MXFP8 projections on recycled destinations with
 synchronous results, including mixed stripes. Host tests separately
 inject a copy failure and verify both workers drain before abort.
+
+## Parallel staging for incomplete RAM windows
+
+At `0934cfc` the full-capacity reader resolves missing views once in
+first-use order. The GPU workers borrow them only during the sweep.
+Previously, one missing RAM bank forced a serial traversal of all
+picks. A constrained host budget still uses the original serial
+eviction path. No new pinned budget or model copy is required.
+
+The preliminary version in `primecap1` charged a host hit when
+looking up each newly prepared bank a second time. Discard its
+counter results. Passing resolved views directly fixed that
+accounting. The corrected `readycap2/{sync,dma}` runs recorded
+14,437 misses and zero hits in the first request, followed by
+1,514, 900 and 264 misses for the next three and none on revisits.
+Both repeated all eight reference routing and logit files exactly.
+The capture processes incurred storage reads. Use the separate
+timing runs below for comparisons.
+
+Reproduce with `readycap2/run.sh` and `readytim2/run.sh` on core-1.
+The panel length is 16,384, the suite is `held`, the prompt order is
+Hungarian, math, extraction and legal twice. Keep the compact vector
+configuration, mapped backing, previous-window prefetch and yield.
+The sync library is `tvcap1/nv.so`, the async library is
+`dmacap1/nv.so`. Check each timing arm against its own capture.
+
+```bash
+for d in sync dma; do
+    python3 -B tools/compare_small_tc.py --timing \
+        "$RAW/readycap2/$d/panel" "$RAW/readytim2/$d/panel"
+done
+```
+
+| Timing only | First tok/s | Three unseen tok/s | Four revisits tok/s | Seven after first tok/s | Slowest after first s |
+|---|---:|---:|---:|---:|---:|
+| Previous, sync | 453.69 | 1412.84 | 1646.92 | 1537.73 | 11.893 |
+| Prepared, sync | 557.48 | 1651.37 | 1623.41 | 1635.28 | 11.032 |
+| Prepared, async | 560.68 | 1677.64 | 1779.75 | 1734.51 | 10.844 |
+
+Rates pool input positions over prefill time including the first
+prediction. All 16 new timing outputs matched captured logits hashes,
+tokens and per-GPU projection counts. Both processes peaked at
+89,124 / 89,314 MiB sampled GPU use and approximately 345 GiB host
+RSS including mappings. Both recorded zero storage reads, major
+faults and sampled swap. The earlier baseline is `aggtim1/trial`.
+
+Resolving missing views raised synchronous unseen throughput by
+16.9% and reduced revisit throughput by 1.4%. With both changes
+the corresponding differences were +18.7% and +8.1%. Async had
+a slower worst unseen request than prepared sync (10.844 versus
+10.103 s). Mean expert uploads after the first request changed
+from 178.55 GiB to 174.46 GiB between the prepared arms. Predicted
+uploads fell from 147.39 to 102.09 GiB and unused predictions
+from 12.66 to 8.93 GiB. Yield timing changes which transfers become
+demand work. This comparison includes those scheduling effects.
+These are exploratory results on a reused panel with one sample per
+family per pass. Keep the synchronous build available for comparisons.
+
+**Combined 21.8K check.** Reproduce with `readylong1/run.sh` at
+`0934cfc` and the same async binary. First request 31.615 s
+(689.54 tok/s), down from 39.596 s with async alone. Six warm
+repetitions reached 1,915.97 ± 18.88 tok/s (median ± MAD), range
+1,876.55–1,941.20. Median / slowest warm times were 11.378 /
+11.617 s. All seven outputs, logits hashes and per-device picks
+matched both preceding implementations. First request 14,917
+host misses and zero hits, followed by zero misses. No process
+storage reads or sampled swap. Peak sampled GPU use 90,882 /
+89,314 MiB. This first request starts with empty expert caches
+and a populated OS page cache. It does not measure SSD startup.

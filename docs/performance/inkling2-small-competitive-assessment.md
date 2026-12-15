@@ -13,10 +13,12 @@ start of the campaign is excluded. No Mini or serving changes.
 Both engines group prompt tokens by expert. The latest [Small trial](inkling2-small-results.md)
 uses two windows per layer at 21,800 positions. [Collapsing redundant cache touches](inkling2-small-results.md#collapse-repeated-expert-touches-during-protected-scans)
 raised warm repeated throughput from 1,622 to **1,880 tok/s**
-through the first prediction (11.60 s). The first request took
-39.62 s. Three new 16K inputs in a warm process pooled 1,413 tok/s. [Maya §6.1](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/docs/INKLING2.md#61-measured)
+through the first prediction (11.60 s). With [parallel first-use staging and experimental DMA](inkling2-small-results.md#parallel-staging-for-incomplete-ram-windows),
+the first request took 31.62 s with no process storage reads.
+Warm repeats reached **1,916 tok/s** (11.38 s) and three new 16K
+inputs in a warm process pooled 1,678 tok/s. [Maya §6.1](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/docs/INKLING2.md#61-measured)
 reports 7.25–7.8 s for a fresh 21.8K prompt, or roughly 2,795–3,007
-tok/s. The apparent 1.49–1.60× warm-repeat gap compares different inputs,
+tok/s. The apparent 1.46–1.57× warm-repeat gap compares different inputs,
 precision and potentially different expert residency. Both exclude
 prefix hits. Maya's UD-Q4_K_XL GGUF and FP16 KV differ from our
 original NVFP4/MXFP8 checkpoint and FP32 KV. Our experimental
