@@ -201,16 +201,23 @@ def compare_prefill(paths):
     return reversal(arms)
 
 
-def compare_schedule(paths):
+def compare_schedule(paths, *, quantum=False):
     """Only wall and emission timings remain comparable across a phase barrier."""
     arms, reference = [], None
-    for path, mode in zip(paths, ("overlap", "mixed", "overlap"), strict=True):
+    modes = ("mixed",)*3 if quantum else ("overlap", "mixed", "overlap")
+    for index, (path, mode) in enumerate(zip(paths, modes, strict=True)):
         report = json.loads(path.read_text())
         runs = report.pop("runs")
         if (report.pop("mode") != mode or len(runs) != 7 or report.get("paired_decode")
                 or len(report["prompts"]) not in (2, 4)
                 or any(min(map(len, r["tokens"])) < 2 for r in runs)):
             raise ValueError("Expected fixed independent scheduling panel")
+        if quantum:
+            length = len(report["prompts"][0])
+            width = report.pop("prefill_width")
+            if (length % 2 or any(len(p) != length for p in report["prompts"])
+                    or width != (length // 2 if index == 1 else length)):
+                raise ValueError("Expected full, half and full prefill widths")
         digests = runs[0]["logits_sha256"]
         if len(digests) != len(report["prompts"]) or any(len(bytes.fromhex(d)) != 32 for d in digests):
             raise ValueError("Expected a complete logit digest per lane")
@@ -220,11 +227,17 @@ def compare_schedule(paths):
         if reference != identity:
             raise ValueError("Schedule configuration or output differs")
         arms.append(summarize(path, wall_only=True)["runs"])
-    return {key: reversal([[metric(r) for r in arm] for arm in arms]) for key, metric in (
+    result = {key: reversal([[metric(r) for r in arm] for arm in arms]) for key, metric in (
         ("wall_tps", lambda r: r["wall_tps"]),
         ("worst_first_gap_ms", lambda r: max(r["first_gap_ms"])),
         ("worst_gap_ms", lambda r: max(r["max_gap_ms"])),
-        ("last_ttft", lambda r: max(r["ttft"])))}
+        ("first_ttft", lambda r: min(r["ttft"])),
+        ("last_ttft", lambda r: max(r["ttft"])),
+        ("mean_second_token_s", lambda r: (sum(r["ttft"]) + sum(r["first_gap_ms"]) / 1000)
+         / len(r["ttft"])))}
+    # Fully resident controls can have zero uploads, so report absolute traffic.
+    result["warm_upload_bytes"] = [stats([r["upload"] for r in arm[1:]]) for arm in arms]
+    return result
 
 
 def reversal(arms):
@@ -259,6 +272,7 @@ if __name__ == "__main__":
     mtp = cmd.add_parser("compare-mtp")
     mtp.add_argument("reports", nargs=2, type=Path)
     schedule = cmd.add_parser("compare-schedule")
+    schedule.add_argument("--quantum", action="store_true", help="Check mixed full/half/full chunk sizes")
     schedule.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     compare = cmd.add_parser("compare-prefill")
     compare.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
@@ -268,7 +282,7 @@ if __name__ == "__main__":
     elif args.action == "compare-mtp":
         print(json.dumps(compare_mtp(*args.reports)))
     elif args.action == "compare-schedule":
-        print(json.dumps(compare_schedule(args.reports)))
+        print(json.dumps(compare_schedule(args.reports, quantum=args.quantum)))
     elif args.action == "compare-prefill":
         print(json.dumps(compare_prefill(args.reports)))
     else:

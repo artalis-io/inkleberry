@@ -145,6 +145,23 @@ class Campaign(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare_schedule(paths)
 
+    def test_quantum_requires_matched_full_half_full(self):
+        paths = [self.path.with_name(f"{i}.json") for i in range(3)]
+        row = dict(self.run_data, logits_sha256=["ab"*32, "cd"*32])
+        del row["decode"], row["prefill"]
+        row["wall"]["experts"]["hits"] = 11 * 384
+        data = dict(mode="mixed", prompts=[[1]*4, [2]*4], runs=[row]*7)
+        for path, width in zip(paths, (4, 2, 4), strict=True):
+            path.write_text(json.dumps(dict(data, prefill_width=width)))
+        result = compare_schedule(paths, quantum=True)
+        self.assertEqual(result["mean_second_token_s"]["warm"][1][0], 4)
+        self.assertEqual(result["warm_upload_bytes"][1], [0, 0, 0])
+        for extra in [dict(prefill_width=4), dict(prefill_width=2, mode="overlap"),
+                      dict(prefill_width=2, prompts=[[2]*4, [1]*4])]:
+            paths[1].write_text(json.dumps({**data, **extra}))
+            with self.assertRaises(ValueError):
+                compare_schedule(paths, quantum=True)
+
     def test_mixed(self):
         with self.assertRaises(ValueError):
             self.read(mode="mixed")
