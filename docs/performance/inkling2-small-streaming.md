@@ -30,3 +30,41 @@ pin limit is much lower than the checkpoint size. Retain the bounded
 SSD fallback and measure page faults and process I/O, including on warm
 runs. Any policy change must survive unseen prompts and transitions
 without hurting decode residency. LRU remains the default.
+
+## Split expert placement on the captured 8K prompts
+
+Replay all 384 windows per input, 8,192 picks each, with one byte-bounded
+LRU per GPU. Each prompt begins with empty expert caches. Use 75,776
+and 81,920 MiB caps and the exact device payload per expert. The replay
+uses payload budgets only. It cannot predict allocator fragmentation
+or reserve-triggered evictions. For the 24/24 control it reproduces the
+observed upload bytes exactly on both devices in all three repetitions
+of each prompt. The NVFP4 denominators stay on the host.
+
+| Prompt | Policy | Uploaded GiB GPU0 / GPU1 | Sum of larger upload per window GiB | Larger pick count per window, summed / total | Extra peer GiB |
+|---|---|---:|---:|---:|---:|
+| C | Layer | 112.79 / 153.83 | 266.62 | 100% | 0 |
+| C | Stripe | 133.27 / 133.35 | 142.59 | 55.54% | 33.35 |
+| C | Balanced | 133.08 / 133.54 | 140.61 | 50.96% | 33.82 |
+| Hungarian | Layer | 111.64 / 146.30 | 257.94 | 100% | 0 |
+| Hungarian | Stripe | 128.73 / 129.21 | 138.39 | 55.59% | 34.30 |
+| Hungarian | Balanced | 128.86 / 129.08 | 138.65 | 54.97% | 33.10 |
+
+Stripe assigns expert ID modulo two. Balanced ranks each layer's
+experts by C-prompt pick count and assigns each consecutive pair
+to opposite devices, heavier first to the less loaded side. Both use
+192 experts per device per layer. Freeze the map before evaluating the
+Hungarian input. Development and held-out are generated continuation
+prompts from the [campaign tool](../../tools/benchmark_small_campaign.py).
+They do not represent a production workload distribution.
+
+The larger upload column gives a hypothetical byte cost with independent
+equal-speed links and a barrier per window. It does not measure overlap.
+At 53.55 GiB/s per fully pinned link the Hungarian stripe would need
+at least 2.58 s versus 4.82 s for the layer control under those assumptions.
+Only about 60 GiB may be pinned in this campaign. The earlier profile
+found substantial asymmetry in pageable transfers. No policy removes
+any bytes of H2D demand in this replay. Peer payload counts the full
+FP32 input per split window plus one vector per returned expert pick.
+It excludes metadata and the existing trunk handoff. For the isolated
+CUDA timings and scope see [profiling](inkling2-small-profiling.md).

@@ -275,3 +275,124 @@ costs for NVFP4 and MXFP8 to partition that work. A static half of the
 expert IDs on each GPU need not balance either bytes or compute. Return
 a change to ownership or execution scheduling for review before wiring
 it into the model. The current layer split remains the oracle.
+
+## Dual-GPU expert placement experiment
+
+**Question.** Can both devices contribute to one prompt while preserving
+the owner's exact slot reduction? The previous 8K trace spent 19.485 s
+in expert projections and recorded zero simultaneous device work.
+Perfect two-way arithmetic splitting could save at most 9.74 s of
+that component with identical per-GPU rates. Test the cost of returning
+all remote contributions individually before considering a model change.
+
+**Method.** Capture ordered expert IDs on the C development prompt
+and the Hungarian holdout. Use the same `nv.so` and host as the
+[8K reversal](inkling2-small-prefill.md#full-model-8k-reversal). The
+trace writes inside the prefill interval. Exclude capture timings.
+All three passes per input matched on full route content, first token
+and logits digest. The C prompt also matched the uninstrumented control.
+No independent Hungarian reference was run here.
+
+Use `180978a`, the [campaign environment](inkling2-small-results.md)
+and two idle GPUs under one reservation. Keep all data outside Git.
+Raw inputs and plans on core-1 are under `ep1` in the campaign root.
+The original captures at `6a3d9dc` used `IFN_SMALL_TRACE_PROMPT`.
+The current spelling below follows the project environment convention.
+
+```bash
+export CUDA=$PWD/nv.so
+for suite in dev held; do
+    INKLEBERRY_SMALL_TRACE_PROMPT=1 SUITE=$suite OUT=$PWD/cap-$suite LENGTH=8192 \
+        bash tools/benchmark_small_campaign.sh extended
+    d=cap-$suite/long8192
+    cmp "$d/prompt-0.jsonl" "$d/prompt-1.jsonl"
+    cmp "$d/prompt-0.jsonl" "$d/prompt-2.jsonl"
+done
+python3 -B tools/replay_small_placement.py cap-dev/long8192/prompt-0.jsonl \
+    cap-held/long8192/prompt-0.jsonl inputs >plans.jsonl
+nvcc -DIFN_SMALL_WIDE_PROMPT -DIFN_SMALL_EXPERT_CHANNELS -std=c++20 -O3 \
+    --Werror all-warnings --fmad=false -gencode arch=compute_120a,code=sm_120a \
+    -Itest -Icuda -Isrc test/inkling2_small_placement.cu cuda/kernels_gemv.cu -o placement
+export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES="$GPU0,$GPU1"
+export LD_LIBRARY_PATH=/usr/local/cuda-13.5/lib64
+for suite in dev held; do
+    for gpu in "$GPU0" "$GPU1"; do
+        INKLEBERRY_TEST_GPU_UUID=$gpu python3 -B tools/run_cuda_smoke.py "$LD_LIBRARY_PATH" /bin/true
+    done
+    timeout 900 ./placement "inputs/$suite.txt" inputs/stripe.map inputs/balanced.map >"$suite.csv"
+done
+python3 -B tools/summarize_small_placement.py dev.csv held.csv
+```
+
+Route SHA-256 values in order are
+`167acec0949d1c10c5c8f00fb237f9ca3c31a6c1014b949bc2ba43328772ef87`
+and `c53fe1f2c2862ba44a5d058e97d1d64c96f867a742d91f43789611de031e7c70`.
+
+The [fixture](../../test/inkling2_small_placement.cu) uses the real
+Small grouped projection, activation and ordered combination kernels.
+Synthetic resident banks reproduce the packed shapes of one layer of
+each format on each device. Inputs are deterministic FP32 values.
+Routing coefficients are synthetic. This measures a resident expert
+stage only. Before timing, prepare dispatch lists, upload metadata,
+poison outputs and remote input, and synchronize. Exclude checkpoint
+access, cache misses, routing, CPU grouping and result checks.
+Include peer input copy, both expert projections, activation, return
+packing, peer copy, synchronization, scatter and ordered reduction on
+the layer owner. No change to model execution or production ownership.
+
+Each pass rotates policy order on every window. Compare all 4,718,592
+combined floats bytewise between policies for each window and reject
+nonfinite warm-up results. The [placement model](inkling2-small-streaming.md#split-expert-placement-on-the-captured-8k-prompts)
+accounts for missing weight transfers separately. Do not add its
+hypothetical transfer times to the resident timings.
+
+### Resident results and decision
+
+Raw `ep2/{dev,held}.csv` from `180978a`. Binary SHA-256
+`f65dc73f0c1e27149890ca052189a3b695934ca83ac2c8ab3d978796ee82101d`.
+Discard one full warm-up, then sum the 384 timed windows separately
+for each policy in each of six sweeps. Speed intervals are paired
+bootstrap ratios of medians over sweep indices (10,000 resamples,
+Python Random(127), 95%). Window percentiles pool all 2,304 timed
+windows per policy. These are expert-stage latencies, not token
+intervals. Trial variation on two fixed prompts does not measure
+uncertainty across workloads.
+
+| Input | Placement | Seconds median [range] | Relative speed [interval] | Window p50 / p95 / p99 ms |
+|---|---|---:|---:|---:|
+| C | Layer | 20.653 [20.507, 20.670] | 1 | 46.44 / 94.41 / 95.81 |
+| C | Stripe | 11.325 [11.277, 11.332] | 1.824 [1.820, 1.824] | 26.06 / 49.07 / 55.29 |
+| C | Balanced | 10.488 [10.438, 10.493] | 1.969 [1.966, 1.971] | 23.58 / 47.53 / 48.62 |
+| Hungarian | Layer | 20.353 [20.344, 20.384] | 1 | 46.09 / 92.19 / 93.23 |
+| Hungarian | Stripe | 11.258 [11.254, 11.265] | 1.808 [1.807, 1.809] | 25.45 / 50.03 / 60.94 |
+| Hungarian | Balanced | 11.257 [11.250, 11.267] | 1.808 [1.807, 1.809] | 24.64 / 56.86 / 59.73 |
+
+All 5,376 three-way window comparisons including warm-ups matched
+bitwise. The fixture samples in `ep2/samples.csv` show 19,698 and
+19,722 MiB used during the C sweep. These figures cover synthetic
+banks replicated for the three policies, not the live model footprint.
+After both runs the GPUs returned to 2 and 26 MiB and zero utilization.
+The HS metrics unit was running and the previously stopped vLLM
+unit stayed inactive.
+
+The preliminary `ep1` run copied the return map after the setup barrier.
+Move this copy before synchronization to guarantee metadata readiness
+independently of pageable copy behavior. Discard its timings for
+qualification. Its stripe medians were 11.290 and 11.267 s, consistent
+with the corrected measurement.
+
+**Decision for review.** Prefer alternating expert IDs for an isolated
+weight-streaming prototype. The trained map won on development but
+saved only 0.63 ms across the entire held-out sweep and raised its p95
+window time. Stripe also costs 34.30 GiB of extra peer traffic on the
+holdout. Check concurrent H2D contention with these peer returns before
+changing any model ownership.
+
+As a sensitivity estimate, applying the C stripe ratio to the measured
+19.485 s projection component alone would save 8.80 s. Applied to the
+51.184 s unprofiled C median with everything else unchanged, that gives
+about 193 tok/s. This mixes trace and replay measurements. It is not
+a measured full-model result or a bound. The 500 tok/s target would
+still need about 26 additional seconds removed or overlapped. Keep the
+24/24 control and LRU. Require actual checkpoint execution, full logits,
+routing, rollback and mixed-length tests before replacing either.
