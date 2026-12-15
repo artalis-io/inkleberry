@@ -319,3 +319,14 @@ against surrounding 32-row split-K controls. Peak GPU 0 usage rose
 reproduced both first switches between numerical profiles. Changing
 tile width preserved routes and logits within each tested profile.
 See `router1` and `width1` through `width4` under the raw directory.
+
+### 21,800-token C prefill after the tile correction
+
+The [four-query screen](inkling2-small-prefill.md#share-full-attention-values-across-adjacent-queries)
+at `69bbb93` reached 342.95 warm tok/s, 63.57 s median TTFT, against
+303.24 and 304.18 tok/s in the two original 32-row controls. The
+first request reached 218.15 tok/s. All three next-token predictions
+and full logits matched that split-K control. These are experimental
+Small measurements on core-1 with fresh sequence state. The original
+FP32 profile and Mini remain unchanged. See `width5`, `width6`,
+`pairw1`, `rowv1` and `rowv2`. No new decode or serving results.

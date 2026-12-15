@@ -1630,3 +1630,39 @@ and 340.62 versus 334.98 and 335.38, a 1.6% screen gain. Warm expert
 uploads rose from 144.69 / 146.00 to 146.59 / 147.86 GiB. Keep
 2,048 rows. The larger scratch, additional code and inconclusive
 speedup do not justify retaining this patch in the fixture.
+
+### Share full-attention values across adjacent queries
+
+The [wide trace](inkling2-small-profiling.md#split-k-and-wide-attention-at-21800-positions)
+spent 7.301 cumulative seconds on grouped values. At `69bbb93`,
+`-DIFN_SMALL_VALUE_ROWS=4` with `-DIFN_SMALL_VALUE_HEADS=2` assigns
+four consecutive queries and two heads to each channel thread. All
+four queries share the first query's entire prefix. Finish each
+query's causal suffix separately. Keep the existing ordered FP32
+multiply and add, one-row handling of sliding windows and fallback
+when the tile does not divide evenly. No additional device buffers.
+Only the opt-in Small prompt fixture uses this path.
+
+Core-1 isolated screen in `$RAW/rowv1/run.sh`. Compare the 128-row
+control in `width2/v2` with two and four queries in `q2.sh` and
+`q4.sh`. Three warmups then twelve CUDA event samples per shape.
+All 28 shapes in every arm matched scalar output bytes. Global
+attention median milliseconds per 128 positions, including score
+and normalization work, follow.
+
+| End | Control | Two queries | Four queries | Control |
+|---|---:|---:|---:|---:|
+| 8,192 | 5.345 | 4.705 | 4.578 | 5.334 |
+| 21,800 | 17.291 | 15.567 | 15.259 | 17.230 |
+| 32,768 | 26.179 | 23.541 | 22.762 | 26.106 |
+
+`$RAW/rowv2/run.sh` rebuilds the scalar comparison plus tail test,
+then uses the corrected host from `width6` and adds only the four-row
+define to `width5/build.sh`. The unprofiled 21,800-token full-model
+run took 218.15 tok/s initially and 342.98 / 342.92 warm. Median
+warm TTFT fell to 63.566 s from 67.050 s for the corrected 128-row
+control. Expert uploads were unchanged, with peaks of 90,880 /
+89,300 MiB total GPU usage. Each prediction and logit digest matched
+the original 32-row split-K control. Keep the option for further
+qualification. Two warm samples on one input do not establish tails,
+other workload performance, routing agreement or generation quality.
