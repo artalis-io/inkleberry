@@ -1491,3 +1491,55 @@ and the actual placement of copies still constrain overlap. The
 implementation is an experiment. A follow-up should compare
 per-size slot pools and event-ordered descriptor updates, tracking
 bytes completed before routing and the tail after routing separately.
+
+## Slot reuse versus descriptor publication
+
+Use the second prompt from `dmans1/ns1/long21800.sqlite` with the
+16K DMA build. Count copies of 48 bytes (the resident weights
+descriptor size) with copyKind 1 inside the NVTX prompt range.
+Match correlation IDs to CUPTI runtime rows, ordered by start,
+then check the next call on the same globalTid. This size-based
+classification could include other payloads of exactly 48 bytes.
+
+The 14,828 small copies consumed 14.99 ms of cumulative device work.
+Their host calls took 72.42 ms in aggregate. For 14,827 calls the
+immediately following operation was a stream synchronization,
+totaling another 95.40 ms. The same trace has 2,901 cudaMalloc
+and 3,268 cudaFree calls totaling 1.721 s across host threads.
+These are overlapping intervals. Within the GPU-idle partition,
+only 39 ms and 48 ms were attributed exclusively to malloc and
+free, respectively. Removing even every descriptor call and its
+immediate wait at fixed surrounding costs could directly recover
+only about 1.3% of the 13.080 s trace. Indirect overlap changes
+would require separate evidence. Retain the publication fence.
+
+### Experiment with size-specific slots
+
+[Maya's allocation strategy](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L785-L869)
+allocates slot pools by payload size. In `690bfe2` we test the
+reuse mechanism independently of arena allocation. Small grows
+each class on demand, permits a separate MXFP8 byte cap and keeps
+each allocation individually owned. At a class limit the newest
+unprotected matching slot is retired and recycled. Both classes
+remain subject to the same global free-space reserve. With no
+split requested the cache remains shared. Scope is one prediction
+in the protected scan experiment only.
+
+Equal slots per layer suggest roughly 27% of bytes for the final
+eight layers. An alternative 50% share favors the heavier transfers.
+A demand-only replay used effective GPU budgets of 68 and 73 GiB
+and the four 16K captures from `readycap2/dma`, twice in order.
+Within each layer, remove requested keys from their device and
+size pool, evict newest remaining entries to fit, then restore the
+requested keys. This approximation excludes prediction and pressure.
+It estimated about 42 versus 11 GiB of MXFP8 transfers on revisits
+for 27% versus 50%. The actual timing runs include both effects.
+
+For each run, let N be the sum of both devices' prefill misses plus
+completed prefetch uploads. The controller removes all speculative
+uploads from demand misses. Let T be total expert upload bytes.
+The two payloads have sizes A = 4,608 × 6,912 × 9/16 for NVFP4
+and B = 4,608 × 6,912 × 33/32 for MXFP8. Validate that
+(T − N × A) / (B − A) is integral and in [0, N]. This gives the
+MXFP8 upload count. N minus both devices' reused slots gives fresh
+expert allocations. These metrics cover the expert path only.

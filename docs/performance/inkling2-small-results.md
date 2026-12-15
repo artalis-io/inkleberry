@@ -1660,3 +1660,100 @@ host misses and zero hits, followed by zero misses. No process
 storage reads or sampled swap. Peak sampled GPU use 90,882 /
 89,314 MiB. This first request starts with empty expert caches
 and a populated OS page cache. It does not measure SSD startup.
+
+## Does separating expert slots pay off?
+
+At `690bfe2`, compare the [two-class scan experiment](inkling2-small-profiling.md#slot-reuse-versus-descriptor-publication)
+with the shared cache using identical prepared views, async
+uploads, 16K expert windows and a four-family panel of 16K inputs.
+Percentages are MXFP8 shares of each configured device cache.
+The allocator also honors the free-space reserve. Peak expert
+payload reached only about 68–71 GiB under 74/80 GiB limits.
+A second experiment fixes both budgets at 66 GiB, leaving headroom
+to isolate the effect of eliminating almost all slot churn.
+
+| GiB limits | MX share | First tok/s | Three unseen | Four revisits | Pooled seven | Slowest warm s | Peak device MiB |
+|---|---|---:|---:|---:|---:|---:|---|
+| 74/80 | Shared, earlier | 560.68 | 1677.64 | 1779.75 | 1734.51 | 10.84 | 89124 / 89314 |
+| 74/80 | 27% | 577.50 | 1758.08 | 1673.54 | 1708.75 | 10.56 | 90868 / 89282 |
+| 74/80 | 50% | 578.85 | 1792.55 | 1773.39 | 1781.55 | 9.38 | 90236 / 89268 |
+| 74/80 | Shared, return | 571.65 | 1712.04 | 1852.72 | 1789.69 | 10.65 | 89126 / 89310 |
+| 66/66 | 27% | 577.26 | 1753.08 | 1715.27 | 1731.27 | 9.81 | 87640 / 87052 |
+| 66/66 | 50% | 578.52 | 1790.87 | 1776.40 | 1782.57 | 9.40 | 87132 / 86544 |
+| 66/66 | Shared | 569.09 | 1788.12 | 1842.13 | 1818.59 | 9.24 | 88094 / 87510 |
+
+After the first request, average the following over seven requests.
+The counts cover both devices. Uploads include unused predictions.
+Eviction seconds sum host work across two threads and can overlap.
+
+| GiB limits | MX share | NVFP4 GiB | MXFP8 GiB | Fresh allocations | Frees | Eviction s |
+|---|---|---:|---:|---:|---:|---:|
+| 74/80 | Shared, earlier | 126.68 | 47.79 | 1396.7 | 1600.7 | 0.72 |
+| 74/80 | 27% | 128.09 | 48.65 | 1333.0 | 1410.6 | 0.66 |
+| 74/80 | 50% | 149.69 | 22.01 | 137.1 | 178.1 | 0.25 |
+| 74/80 | Shared, return | 126.62 | 47.78 | 848.3 | 1052.3 | 0.54 |
+| 66/66 | 27% | 132.54 | 47.25 | 0 | 0 | 0.23 |
+| 66/66 | 50% | 157.22 | 18.65 | 6.9 | 0 | 0.21 |
+| 66/66 | Shared | 131.50 | 45.66 | 371.9 | 579.4 | 0.34 |
+
+With 66 GiB per device the 27% split eliminated all fresh warm
+allocations and still lost 4.8% of throughput. The 50% split shifted
+almost as many bytes to NVFP4 as it saved on MXFP8. At 74/80 the
+pooled 50% result is between controls. At 66/66 it trails shared by
+2.0%. Retain shared allocation. The sample is too small to select
+a default capacity or claim a tail percentile. Skip an eager arena
+rewrite based on these results.
+
+**Reproduction.** Use `poolcap1` (27, 50), `pooltim1` (27, 50,
+shared), `poolcap66` (shared, 27, 50) and `pooltim66` (27, 50,
+shared) under the raw root. See each `run.sh` for preflight, exact
+commands and environment. Use the same `dmacap1/nv.so` and
+`wide16/layerhost.so` in all arms. The shared capture for the first
+budget is `readycap2/dma`. For example, with the panel environment
+and suite from `poolcap66/run.sh` use the following in a new directory.
+
+```bash
+export EXPERT_VRAM_MIB=67584 SECOND_VRAM_MIB=67584 SCAN_MX_PERCENT=50
+OUT="$PWD/capture" bash tools/benchmark_small_campaign.sh tc-panel
+PANEL_TRACE=0 OUT="$PWD/timing" bash tools/benchmark_small_campaign.sh tc-panel
+python3 -B tools/compare_small_tc.py --timing capture/panel timing/panel
+```
+
+Unset `SCAN_MX_PERCENT` for shared slots. Unset both VRAM variables
+for the original limits. All 40 new captures reproduced the control
+routing and FP32 logit files byte for byte. All 48 timing-only runs
+matched the corresponding predictions, hash and per-device picks.
+None recorded process storage reads or sampled swap. These checks
+are against the experimental arithmetic profile.
+
+### Repeated 21.8K prompt
+
+Use the same 21.8K configuration as `readylong1`. Set
+`SCAN_MX_PERCENT=50` for `poollong1`. For `shared66long1`, unset
+that variable and set `EXPERT_VRAM_MIB=67584 SECOND_VRAM_MIB=67584`.
+For `poolreturn1` leave all three unset. Each run script includes
+the guards and the identical CUDA library. All 28 outputs match
+on token ID, logit digest and per-device projection counts. All
+process storage reads and sampled swap were zero.
+
+| Raw arm | First tok/s | Six warm median ± MAD tok/s | Range | Median / slowest s | Upload / pinned GiB | Peak GPU MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| readylong1 | 689.54 | 1915.97 ± 18.88 | 1877–1941 | 11.378 / 11.617 | 151.18 / 59.76 | 90882 / 89314 |
+| poollong1 | 694.52 | 1867.09 ± 23.78 | 1841–1912 | 11.676 / 11.844 | 150.82 / 32.50 | 90860 / 89102 |
+| shared66long1 | 691.88 | 1916.21 ± 18.96 | 1705–1938 | 11.377 / 12.786 | 151.52 / 59.74 | 89674 / 89108 |
+| poolreturn1 | 690.10 | 1916.43 ± 18.22 | 1875–1945 | 11.376 / 11.627 | 151.18 / 59.76 | 90882 / 89312 |
+
+The 50% split saved 0.36 GiB of median traffic but shifted roughly
+27 GiB away from pinned sources. Retiring a different set of slots
+changes which host pages are on the transfer path. A fixed pinning
+threshold can be poorly aligned with a different residency policy.
+The 66 GiB shared arm matched median performance but its first warm
+request took 12.786 s with 3,242 frees and 1.51 s of summed host
+eviction time. Keep that observation. The other five repeats had
+530–587 frees and 0.31–0.33 s of eviction work.
+
+**Decision.** Leave shared slots and the existing budgets as defaults.
+The smaller shared budget merits a broader fresh-input test. The next
+transfer experiment should measure pinned coverage and exposed copy
+time together under a fixed byte budget. Neither hit counts nor the
+number of allocations predicts performance reliably on its own.
