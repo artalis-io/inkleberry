@@ -378,6 +378,8 @@ class DeviceExperts:
             raise ValueError("Decode overlap requires prompt overlap without rerouting")
         self.ep_peer = self.ep_pool = self.ep_picks = None
         self.prompt_scan = False
+        self.scan_keep_rows = 0
+        self.scan_cold = OrderedDict()
         self.scan_mx_percent = 0
         self.scan_bytes = [0, 0]
         self.scan_dma = False
@@ -424,6 +426,16 @@ class DeviceExperts:
     def needs_eviction(self, size, free):
         return self.resident + size > self.budget or free < self.reserve + (2 << 20) + size
 
+    def rank_scan(self, layer, counts, pinned):
+        # Both uploaders have joined. Reconsider even unused predictions and
+        # stale slots from the last visit. Pinned sources are cheap to reload.
+        for expert in range(EXPERTS - 1, -1, -1):
+            key = (layer, expert)
+            if key in self.entries:
+                self.scan_cold.pop(key, None)
+                if counts[expert] < self.scan_keep_rows or key in pinned:
+                    self.scan_cold[key] = None
+
     def evict(self, reuse_bytes=0, pinned=None, held=(), *, scan_layer=None, pool=None):
         order = self.entries
         if self.segments:
@@ -436,7 +448,9 @@ class DeviceExperts:
         if scan_layer is not None:
             # In a cyclic sweep the layer just visited has the longest
             # distance to its next use. Protect every chunk of this layer.
-            key = next((k for k in reversed(order) if k[0] != scan_layer and k[0] not in self.scan_pair
+            queues = (self.scan_cold, order) if self.scan_keep_rows else (order,)
+            key = next((k for queue in queues for k in reversed(queue)
+                        if k[0] != scan_layer and k[0] not in self.scan_pair
                         and (pool is None or (k[0] >= 40) == pool)), None)
             if key is None:
                 raise RuntimeError("Small scan layer exceeds device budget")
@@ -457,6 +471,8 @@ class DeviceExperts:
         if size != reuse_bytes:
             self.projections.check(self.projections.lib.ifn_small_cuda_cache_free(self.projections.gpu, pointer))
         del self.entries[key]
+        if self.scan_keep_rows:
+            self.scan_cold.pop(key, None)
         if self.frequency:
             self.frequency.forget(key)
         if self.segments:
@@ -838,6 +854,9 @@ class DeviceExperts:
                     cache = stripe[expert & 1]
                     cache.touch(ram, (layer, expert))
                     cache.hits += check[expert] - 1
+                if self.scan_keep_rows:
+                    for cache in stripe:
+                        cache.rank_scan(layer, check, ram.pinned)
             else:
                 self.stage_stripes(loader, layer, stripe, picks)
         else:
@@ -2056,6 +2075,8 @@ def generate(args, library, loader, profile, caches):
         numerical["prefetch_min_rows"] = PromptPrefetch.MIN_ROWS
     if args.prompt_scan:
         numerical["prompt_eviction"] = "previous-layer-mru-v1"
+        if args.scan_keep_rows:
+            numerical["scan_keep_rows"] = args.scan_keep_rows
         if args.scan_stage:
             numerical["scan_stage_mib"] = 128
         if args.scan_mx_percent:
@@ -2214,6 +2235,7 @@ def run(args):
             pool = cleanup.enter_context(ThreadPoolExecutor(max_workers=1)) if args.prompt_ep == "parallel" else None
             for cache, peer in zip(caches, reversed(caches)):
                 cache.prompt_scan = args.prompt_scan
+                cache.scan_keep_rows = args.scan_keep_rows
                 cache.scan_mx_percent = args.scan_mx_percent
                 cache.bind_stripe(peer, pool)
                 if args.scan_stage:
@@ -2490,6 +2512,8 @@ if __name__ == "__main__":
     parser.add_argument("--prefetch-next-mx", action="store_true", help="Stage next MX layer in later attention windows")
     parser.add_argument("--prefetch-yield", action="store_true", help="Stop speculative uploads at the router fence")
     parser.add_argument("--prompt-prefetch", action="store_true", help="Stage prior picks during attention")
+    parser.add_argument("--scan-keep-rows", type=int, default=0,
+                        help="Prefer retaining pageable experts used by at least this many window rows")
     parser.add_argument("--scan-stage", action="store_true", help="Reserve 128 MiB of pins for two GPU upload rings")
     parser.add_argument("--scan-mx-percent", type=int, default=0,
                         help="Split striped scan VRAM by weight format (MXFP8 percentage, zero shares all slots)")
@@ -2655,6 +2679,11 @@ if __name__ == "__main__":
                                      and args.expert_ram_mib and args.generate == 1 and args.ep_sum
                                      and not args.verify_mtp and not args.expert_lookahead and not args.pipeline):
         parser.error("--prompt-prefetch requires parallel scan, summed experts and RAM reads for one prediction")
+    if args.scan_keep_rows and not (0 < args.scan_keep_rows <= 16384 and args.prompt_scan
+                                     and args.prompt_ep == "parallel" and args.prompt_reads
+                                     and args.generate == 1 and not args.verify_mtp and not args.pipeline
+                                     and not args.scan_stage and not args.scan_mx_percent):
+        parser.error("--scan-keep-rows needs 1..16384, parallel scan and RAM reads for one prediction")
     if args.scan_stage and not (args.prompt_scan and args.prompt_ep == "parallel" and args.prompt_reads
                                 and args.reuse_slots and args.generate == 1 and not args.verify_mtp
                                 and not args.pipeline and args.expert_pinned_mib > 128):

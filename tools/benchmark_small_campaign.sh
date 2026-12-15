@@ -51,6 +51,10 @@ if [[ ${PROMPT_SCAN:-0} = 1 ]]; then
     [[ -n ${PROMPT_EP:-} ]]
     proof+=(--prompt-scan)
 fi
+if [[ -n ${SCAN_KEEP_ROWS:-} ]]; then
+    [[ $SCAN_KEEP_ROWS =~ ^[1-9][0-9]*$ ]]
+    proof+=(--scan-keep-rows "$SCAN_KEEP_ROWS")
+fi
 if [[ ${SCAN_STAGE:-0} = 1 ]]; then
     proof+=(--scan-stage)
 fi

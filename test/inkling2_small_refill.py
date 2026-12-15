@@ -1,6 +1,6 @@
 """Small CUDA cache scheduling checks with host stand-ins for allocations and launches."""
 
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from contextlib import ExitStack
 from types import SimpleNamespace
 import unittest
@@ -96,6 +96,45 @@ class RefillTest(unittest.TestCase):
         self.assertEqual(list(cache.entries), [(2, 2), (2, 3), (2, 4)])
         cache.access(self.loader, 3, 5)
         self.assertEqual(list(cache.entries), [(2, 3), (2, 4), (3, 5)])
+
+    def test_rank_scan_prefers_pageable_hot_and_reconsiders_unused_entries(self):
+        cache = self.cache
+        cache.prompt_scan = cache.reuse_slots = True
+        cache.scan_keep_rows = 32
+        cache.budget = 16
+        for i in range(3):
+            cache.access(self.loader, 0, i, prompt=True)
+        cache.rank_scan(0, Counter({0: 32, 1: 31, 2: 99}), {(0, 2)})
+        self.assertEqual(set(cache.scan_cold), {(0, 1), (0, 2)})
+        cache.access(self.loader, 1, 3, prompt=True)
+        cache.rank_scan(1, Counter({3: 40}), set())
+        cache.access(self.loader, 2, 4, prompt=True)
+        self.assertNotIn((0, 1), cache.entries)
+        self.assertEqual(set(cache.scan_cold), {(0, 2)})
+        cache.rank_scan(0, Counter({2: 32}), set())
+        self.assertEqual(set(cache.scan_cold), {(0, 0)})
+        cache.access(self.loader, 2, 5, prompt=True)
+        self.assertFalse(cache.scan_cold)
+        self.assertNotIn((0, 0), cache.entries)
+        cache.access(self.loader, 2, 6, prompt=True)
+        self.assertNotIn((1, 3), cache.entries)
+        self.assertEqual(cache.reused, 3)
+
+    def test_rank_scan_protects_active_and_prefetched_layers(self):
+        cache = self.cache
+        cache.prompt_scan = True
+        cache.scan_keep_rows = 8
+        cache.budget = 12
+        for i in range(3):
+            cache.access(self.loader, i, i, prompt=True)
+            cache.rank_scan(i, Counter(), set())
+        cache.scan_pair = (1, 2)
+        with self.assertRaisesRegex(RuntimeError, "scan layer"):
+            cache.access(self.loader, 0, 3, prompt=True)
+        cache.access(self.loader, 2, 3, prompt=True)
+        self.assertEqual(set(cache.scan_cold), {(1, 1), (2, 2)})
+        cache.close()
+        self.assertFalse(cache.scan_cold)
 
     def test_scan_format_caps_recycle_only_matching_slots(self):
         cache = self.cache
