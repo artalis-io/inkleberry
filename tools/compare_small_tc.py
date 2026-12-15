@@ -74,7 +74,18 @@ def compare(reference, candidate, index=0):
                 raise ValueError("Expert window counts differ")
     x, ref = capture(reference, a, n, index)
     y, tc = capture(candidate, b, n, index)
-    missing = [sum(len(i - j) for i, j in zip(r, t, strict=True)) for r, t in zip(ref, tc, strict=True)]
+    missing = [0] * len(ref)
+    by_position = [0] * ((n + 1023) // 1024)
+    first = None
+    for layer, (left, right) in enumerate(zip(ref, tc, strict=True)):
+        for position, (u, v) in enumerate(zip(left, right, strict=True)):
+            if u == v:
+                continue
+            lost = u - v
+            if first is None:
+                first = dict(layer=layer, position=position, removed=sorted(lost), added=sorted(v-u))
+            missing[layer] += len(lost)
+            by_position[position // 1024] += len(lost)
     top = [sorted(range(VOCAB), key=v.__getitem__, reverse=True)[:5] for v in (x, y)]
     def log_sum_exp(values):
         peak = max(values)
@@ -82,7 +93,9 @@ def compare(reference, candidate, index=0):
 
     lx, ly = log_sum_exp(x), log_sum_exp(y)
     kl = math.fsum(math.exp(i-lx) * ((i-lx)-(j-ly)) for i, j in zip(x, y, strict=True))
+    tv = 0.5 * math.fsum(abs(math.exp(i-lx) - math.exp(j-ly)) for i, j in zip(x, y, strict=True))
     return dict(profile=profile, dense_profile=dense, expert_window_rows=window, tokens=n,
+                total_variation=tv, first_changed_route=first, changed_picks_per_1024=by_position,
                 top5=top, kl_ref_tc=kl, max_abs=max(abs(i-j) for i, j in zip(x, y)),
                 changed_picks_by_layer=missing, overlap=1-sum(missing)/(48*n*TOP_K))
 

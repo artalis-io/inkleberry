@@ -73,6 +73,10 @@ class Profiles(unittest.TestCase):
         self.assertEqual(result["changed_picks_by_layer"][3], 1)
         self.assertEqual(result["overlap"], 1 - 1 / 768)
         self.assertGreater(result["kl_ref_tc"], 0)
+        self.assertGreater(result["total_variation"], 0)
+        self.assertEqual(result["changed_picks_per_1024"], [1])
+        self.assertEqual(result["first_changed_route"],
+                         dict(layer=3, position=1, removed=[7], added=[8]))
 
     def test_incomplete_or_unstable_capture(self):
         for name in ("logits-1.f32", "prompt-0.jsonl"):
