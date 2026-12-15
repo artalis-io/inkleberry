@@ -234,3 +234,16 @@ correctness testing and investigation of target verification costs.
 They do not justify enabling speculation by default. This test checks
 the committed prediction sequence through repeated rejections. It
 does not inspect every intermediate KV or convolution element.
+
+## Maya and Strata prefill follow-up on core-1
+
+[Experiment details and numerical review](inkling2-small-prefill.md#project-maya-expert-scheduling-and-cuda-port).
+Signed commits `d125d04`, `0179227` and `8e65fe3`. Under the same
+campaign raw directory see `wave1`, `maya1` and `maya2`.
+The FP32 Maya port at 8,192 tokens achieved 175.46 warm tok/s
+versus 170.63 and 170.56 on its matched scheduling controls.
+No default changed. Both `wave1/check.log` and `maya1/check.log`
+ended with zero Compute Sanitizer memcheck errors on the 128-row
+split/refill suite. The 1,023-row test ran without the sanitizer.
+The local Small Python discovery suite passed all 82 tests.
+The alternate BLAS reduction requires a separate numerical decision.
