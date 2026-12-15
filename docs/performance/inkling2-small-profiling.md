@@ -866,3 +866,54 @@ can preserve the exact per-dot reduction. Even eliminating the entire
 3.655 s from the critical path would cap that isolated improvement at
 about 12.1%. Measure it before considering a peer reduction that would
 also change the expert addition order.
+
+### Router replay and remaining activation transfers
+
+Repeat the preceding Nsight screen at d7b296d using
+`$RAW/rns/run.sh` and the tiled CUDA fixture. See
+`$RAW/rns/ns/long21800.sqlite` and the last prompt in
+`$RAW/rns/ns.json`. Both output digests matched the unprofiled runs.
+Use the [unprofiled repetitions](inkling2-small-results.md#tiled-prompt-router)
+for speed comparisons.
+
+| Warm 21,800-token prompt | Previous | Tiled |
+|---|---:|---:|
+| Wall seconds | 33.935 | 31.762 |
+| Kernels only | 17.035 | 13.570 |
+| Copies only | 10.926 | 11.744 |
+| Concurrent copies and kernels | 1.122 | 1.181 |
+| Neither | 4.852 | 5.267 |
+| Both GPUs active, subset of busy time | 7.299 | 7.596 |
+| Kernel launches | 645,293 | 514,685 |
+| Expert callback wall seconds | 20.021 | 17.450 |
+
+The entire launch difference matches the router. Its 130,800
+eight-row grids averaged 27.9 µs each. The two 8,192-row windows
+used 96 grids of 24 × 512 blocks, the 5,416-row window used 48 grids
+of 24 × 338, and its eight-row remainder used 48 original grids.
+The 144 large grids together took 0.159 cumulative device seconds
+(1.10 ms per grid). The remainder took about 1 ms total.
+The leading GEMM and unpack kernels remained at 7.195 and 3.300
+cumulative seconds respectively. None of these durations should
+be added to the wall-time partition above.
+
+Traffic was unchanged at 243.931 GB H2D, 83.703 GB D2H and
+97.690 GB peer. The [frame fixture](../../test/inkling2_small_resident.cuh)
+returns rows through host memory to the
+[attention](../../test/inkling2_small_cuda_attention.cu) and
+[expert](../../test/inkling2_small_cuda_projections.cu) fixtures,
+which also return outputs through host memory. Counting FP32 rows
+at width 4,608 gives 25.716 GB for 64 attention input branches
+and 19.287 GB each for attention output, expert input and expert
+output. This accounts for approximately 83.58 GB **each way**.
+It excludes compact routing and frame control data. This byte
+estimate is an opportunity ceiling, not a time saving.
+
+Prioritize a same-device handoff experiment with explicit borrowed
+buffer lifetimes, a host fallback and unchanged frame arithmetic.
+Check layer outputs, selected experts and logits before timing.
+Measure expert upload overlap separately. The current trace has
+40.960 GB and 39.548 GB of pageable uploads at the two large copy
+sizes of 21,233,664 and 10,616,832 bytes. Their cumulative 5.758 s
+includes concurrent work. Preserving rank-ordered expert combination
+avoids introducing another numerical change during this comparison.

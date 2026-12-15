@@ -548,3 +548,43 @@ The 512-position held-out panel (`mxhold/run.sh`, `SUITE=held`,
 on all 786,432 selections and all four predictions, twice. Final
 total variation ranged from 1.44e-10 to 3.65e-8. These cases are
 below the fused attention threshold. Keep the experiment isolated.
+
+### Tiled prompt router
+
+At `d7b296d` compile with `-DIFN_SMALL_ROUTER_TILE` in addition to
+the 48-layer settings above. `$RAW/rtile/build.sh` builds the CUDA
+fixture. `operator.sh` builds the [bitwise test](../../test/inkling2_small_router_tile.cu).
+The [shared Small tile](../../test/inkling2_small_dense_tile.cuh)
+was moved verbatim from the Small attention fixture. Each warp
+retains the original dot order and reduction. The router now covers
+all full 16-row tiles of a window in one grid. The existing dispatcher
+handles any remainder. Single-row decode and Mini are unchanged.
+
+The CUDA fixture and Compute Sanitizer memcheck passed 13 shapes
+from 2 to 8,192 rows, including 5,416 and 8,191. Every logit matched
+the original BF16 dispatcher. Three traced 8K C requests in `rtile`
+matched all route packets and logits byte for byte against `mxwide`.
+The two warm rates were 606.63 and 635.01 vs 545.10 and 577.81 tok/s.
+This is agreement with the all-layer experimental arithmetic.
+
+Use the same 21.8K command as above with MX_TC=1 on both arms.
+Set CUDA to `$RAW/rtile/nv.so` then `$RAW/mxwide/nv.so`, each with
+a fresh output directory. See `$RAW/rtlong/run.sh`. Compare each
+request with `mxlong/mxwide`. All 14 predictions, final logit hashes,
+grouped selection counts and per-device expert upload bytes matched
+the earlier run. The longer runs did not capture individual route IDs.
+
+| Router | First tok/s | Warm tok/s in order | Median ± sample SD | Median warm TTFT |
+|---|---:|---|---:|---:|
+| Tiled | 325.43 | 702.32, 735.08, 727.84, 737.78, 738.63, 740.52 | 736.43 ± 14.43 | 29.60 s |
+| Prior | 301.40 | 630.79, 660.17, 661.59, 663.96, 662.89, 665.40 | 662.24 ± 13.19 | 32.92 s |
+
+The earlier control reached 656.36 tok/s. Warm median improvement
+against the return control was 11.2%. Per-index gains ranged from
+10.01% to 11.43% with median 11.31% (descriptive bootstrap interval
+10.57–11.39% using the previous method). Both peaked at 90,872 and
+89,300 MiB. Host RSS was 306.2 vs 301.2 GiB. First-request timings
+are sensitive to page-cache state and both processes had fewer major
+faults than the earlier screen. No sustained cold-start claim.
+Retain the opt-in tile for further tests. It preserves the measured
+experimental profile, including its limitations relative to FP32.
