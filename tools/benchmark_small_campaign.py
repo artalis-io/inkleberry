@@ -55,16 +55,43 @@ def turnover_inputs(tokenizer):
             yield ids
 
 
+def affinity_holdout(tokenizer):
+    """Fixed body excerpts, independent of the original header-heavy turnover panel."""
+    root = Path(__file__).resolve().parents[1]
+    sources = {
+        "src/model/{}.c": "chat inkling safetensors stream tokenizer tokenizer_load vision_model",
+        "cuda/{}.cu": "cuda_abi kernels_dspark kernels_gemv kernels_inkling kernels_prefill vision_block vision_fp32",
+        "tools/{}.py": "check_audit_boundaries cohort_soak compare_numerics generate_cuda_abi "
+                       "investigate_pi model_release qualify_context",
+        "docs/{}.md": "build cohort-soak conversation-streaming serving-operations "
+                      "provider-batching precision-tradeoff serving-lifecycle",
+    }
+    prompts = []
+    for pattern, stems in sources.items():
+        for stem in stems.split():
+            text = (root / pattern.format(stem)).read_text()
+            ids = tokenizer.encode(text, add_special_tokens=False).ids
+            start = len(ids) // 2
+            row = ids[start:start+128]
+            if len(row) != 128:
+                raise ValueError(f"Short holdout input: {stem}")
+            prompts.append(row)
+    if len(set(map(tuple, prompts))) != 28:
+        raise ValueError("Duplicate holdout input")
+    random.Random(127).shuffle(prompts)
+    return prompts
+
+
 def prepare(model, out, suite, length):
     from tokenizers import Tokenizer, __version__
     path = model / "tokenizer.json"
     if __version__ != TOKENIZERS_VERSION or hashlib.sha256(path.read_bytes()).hexdigest() != PIN["sha256"]["tokenizer.json"]:
         raise ValueError("Use the pinned tokenizer and version")
     tokenizer = Tokenizer.from_file(str(path))
-    if suite == "turnover":
+    if suite in ("turnover", "affinity-holdout"):
         if length != 128:
             raise ValueError("Turnover uses 128 positions")
-        prompts = list(turnover_inputs(tokenizer))
+        prompts = affinity_holdout(tokenizer) if suite == "affinity-holdout" else list(turnover_inputs(tokenizer))
         out.mkdir()
         (out / "panel").write_text("".join(" ".join(map(str, ids)) + "\n" for ids in prompts))
         return
@@ -389,7 +416,7 @@ if __name__ == "__main__":
     inputs = cmd.add_parser("prepare")
     inputs.add_argument("model", type=Path)
     inputs.add_argument("out", type=Path)
-    inputs.add_argument("suite", choices=["dev", "held", "turnover"])
+    inputs.add_argument("suite", choices=["dev", "held", "turnover", "affinity-holdout"])
     inputs.add_argument("length", type=int, choices=[128, 512, 2048, 4096, 8192, 16384, 21800, 32768])
     analyze = cmd.add_parser("summarize")
     analyze.add_argument("reports", nargs="+", type=Path)

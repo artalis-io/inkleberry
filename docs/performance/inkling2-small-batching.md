@@ -837,3 +837,144 @@ emissions. Neither schedule removes the all-prefill completion barrier.
 lost overlap here. Evaluate concurrent expert ownership on both GPUs
 within a layer before changing the runtime. Preserve the independent
 pipeline and test first emission as well as total elapsed time.
+
+## Prompt similarity for an existing backlog
+
+**Decision.** Retain this as a throughput benchmark. Keep the current
+scheduler unchanged. On the [28-request panel](#fresh-requests-with-a-changing-workload-on-core-1)
+on core-1, all three matched sets of eight requests finished sooner
+with grouping. Six of the 24 requests had longer
+modeled waits for the first token. The worst penalty was 28.28 seconds. An
+interactive service needs a queue-delay budget before using this idea.
+
+### Why change membership?
+
+An exploratory replay on the recorded routes found no improvement
+from shortening the frequency half-life. At the 24/24 split, resetting
+scores between cohorts and aging every 65,536 touches during prefill,
+decode aging at 65,536 / 32,768 / 16,384 / 8,192 / 4,096 / 2,048
+touches gave 2,466 / 2,475 / 2,531 / 2,710 / 2,927 / 3,621 GiB of
+modeled decode uploads. With striped ownership and joint width four
+the corresponding values were 2,468 / 2,479 / 2,533 / 2,712 / 2,944 /
+3,602 GiB. Changing the scalar increment from four to one, two,
+eight or sixteen also increased decode traffic on both layouts.
+Reject those variants. The scratch sweeps in `decay1` used source
+substitution in the offline replay only. See `trial.py`, `trial2.py`,
+`out` and `out2` with `PYTHONPATH=tools`.
+
+Grouping by prompt overlap instead reduced simulated layer-split
+decode demand to 1,635 GiB in a preliminary rolling eight-request
+lookahead (`decay1/order.py`, `grouping`). The rolling version could
+defer requests repeatedly. The hardware test below limits deferral to
+one four-request cohort. The panel informed the hypothesis and is now
+development data. Qualification needs disjoint inputs.
+
+### What changed on the GPUs?
+
+Only request order. Keep the cold cohort unchanged. Within each
+subsequent eight-request block, enumerate the 35 partitions into two
+groups of four with the oldest in the first. Maximize the sum of
+within-group pairwise multiset intersections of adjacent token pairs.
+Use input order to break ties and preserve relative order within
+each group. The algorithm sees only prompt tokens, with no route
+traces, expected completions or task labels. It forms cohorts ahead
+of the timer. No prefix reuse or joint projection. No serving changes.
+
+Inputs include code with shared header text and templated tasks.
+The ordered IDs of the three scored blocks follow (zero-based).
+
+```text
+ 4  7 10 11   |  5  6  8  9
+12 15 18 19   | 13 14 16 17
+20 21 24 27   | 22 23 25 26
+```
+
+All arms use independent strict FP32 histories, 74/80 GiB expert
+budgets, per-cohort frequency reset and the same GPU libraries.
+All 84 generations matched their independently generated 128-token
+sequences and full logit digests. The analyzer recomputes membership
+from the original reference and checks the corresponding lane identities.
+
+| Six post-cold cohorts | FIFO before | Similarity | FIFO after |
+|---|---:|---:|---:|
+| Pooled prefill tok/s | 37.02 | 41.48 | 38.09 |
+| Pooled decode tok/s | 21.37 | 25.99 | 21.44 |
+| Pooled output tok/s incl. prefill | 13.62 | 16.05 | 13.79 |
+| Prefill median [range] tok/s | 37.84 [31.80, 41.34] | 44.71 [34.15, 47.87] | 38.14 [33.58, 41.46] |
+| Decode median [range] tok/s | 21.72 [18.64, 23.06] | 27.23 [21.19, 29.99] | 21.82 [18.72, 23.19] |
+| Per-request median after first token, tok/s | 4.78 | 5.82 | 4.79 |
+| Prefill uploads GiB | 1,783.9 | 1,613.8 | 1,783.8 |
+| Decode uploads GiB | 2,607.4 | 1,887.6 | 2,607.3 |
+| Process storage reads GiB | 53.77 | 51.19 | 51.12 |
+| Inter-token p50 / p95 / p99 ms | 182 / 250 / 321 | 149 / 216 / 266 | 182 / 248 / 318 |
+| Maximum inter-token gap s | 8.05 | 8.14 | 8.03 |
+| Median TTFT from cohort start s | 10.69 | 9.59 | 10.34 |
+| Modeled TTFT from block start p50 / p95 s | 16.10 / 56.39 | 11.51 / 42.42 | 15.25 / 54.30 |
+| Modeled completion from block start p50 / p95 s | 43.35 / 80.88 | 31.02 / 68.12 | 42.39 / 78.79 |
+
+Each process also ran the same first four requests. Their wall times
+were 74.19 / 73.04 / 70.50 s. Process RSS peaked at 340.7 / 348.0 /
+348.0 GiB. Pinned payload peaked at 59.97 GiB per arm and 500 ms GPU
+samples peaked at 86,076 / 90,842 MiB over the session.
+
+Pooled decode divides 3,048 post-first tokens by summed decode times.
+Pooled end-to-end rates divide 3,072 outputs by summed cohort wall
+times. Individual decode rates include the delay after first emission
+while other lanes finish prefill. The queue calculation assumes all
+eight requests were present when a block started, adding the first
+cohort wall duration to the second cohort. No arrival simulation,
+HTTP or scheduler overhead. Compare by original request ID. Against
+the trailing FIFO control, modeled time to first token changed by
+−44.64 to +28.28 s and completion by −49.62 to +27.87 s.
+
+Reordering changes the work of individual cohorts. Only whole
+eight-request blocks remain paired. Enumerating all 27 resamples of
+the three pairs gives the following pooled ratios and full resampling
+ranges. Three distinct blocks cannot establish general confidence.
+
+| Throughput | vs before | vs after |
+|---|---:|---:|
+| Prefill | 1.121 [1.056, 1.170] | 1.089 [1.049, 1.128] |
+| Decode | 1.216 [1.171, 1.286] | 1.212 [1.165, 1.281] |
+| End-to-end | 1.179 [1.126, 1.228] | 1.165 [1.119, 1.223] |
+
+### Reproduce
+
+Use the [campaign environment](inkling2-small-results.md#reproduction),
+the same idle-device guards and the frozen input file from `turn1`.
+The original host and CUDA library hashes begin `05194e55ccd5` and
+`606c1f938fcd`. The branch fixture used engine revision `de65e16`
+with local benchmark scripts. Raw `affinity1/run.sh`, `manifest` and
+`result/` contain the exact commands, hashes, GPU samples and individual
+runs. Script hashes for the runner and partitioner respectively are
+`932dda84dbaa2036f57040e046f1afd28e2afd103d145c8a53a86528d7536c22`
+and `477e6a88ba4e2f9e31a823bdd1ac1bc003630042ca224782f6b0e8bac0860568`.
+
+```bash
+export HOST=$RAW/layerhost.so CUDA=$RAW/expertch/nv.so
+export REFERENCE=$RAW/turn1/result/reference/generation.json
+ln -s "$RAW/turn1/turnover" turnover
+OUT=$PWD/result bash tools/benchmark_small_campaign.sh affinity
+python3 -B tools/summarize_small_affinity.py "$REFERENCE" result >summary.json
+```
+
+### Held-out request order
+
+In `affinity2` use the affinity holdout generator and run
+`affinity-reference` into `solo` first. Use its reference in the same
+three-arm test above. The shuffled panel contains 28 different 128-token
+body excerpts from C, CUDA, Python and Markdown. SHA-256 of the panel
+is `6d9afbf0d16e54b1aca276ba2a86f9ceaf989d56b1bb1b40880311db086833e9`.
+All three arms passed the independent reference check. Rates over the
+last 24 requests, in tokens/s, were as follows.
+
+| Order | Prefill | Decode | Output over wall time | p95 queued TTFT s |
+|---|---:|---:|---:|---:|
+| FIFO before | 45.17 | 26.62 | 16.83 | 43.82 |
+| Grouped | 44.49 | 27.70 | 17.15 | 44.36 |
+| FIFO after | 44.79 | 26.42 | 16.70 | 44.08 |
+
+The gain over the first control shrank to 4.1% for decode and 1.9%
+over wall time. One request waited an extra 27.74 seconds versus FIFO.
+Preserve FIFO. Raw commands and timing records are in `affinity2/run.sh`,
+`affinity2/solo` and `affinity2/result` under the campaign directory.
