@@ -178,3 +178,59 @@ automatic admission, serving code or the public ABI. GPU reservation
 ended with 2/26 MiB used and both devices at 0% utilization. The HS
 metrics unit remained running and the previously inactive inference
 unit remained inactive.
+
+## Short-context speculation and independent requests
+
+The [held-out concurrency results](inkling2-small-batching.md#short-held-out-qualification-after-the-prefill-changes)
+cover independent B=1/2/4. The following temporal width-two test
+serves one request at a time. The verifier's 128-position bound
+permits 64 prompt tokens and 64 outputs here. Do not extrapolate
+these timings to long contexts or to general request batching.
+
+Use the environment at the top of this ledger, the same candidate
+and held prompts as the concurrency run, and the isolated checkout
+`qual2`. Build the draft from `6f07946`. The initial greedy and MTP
+arms used that revision (`qual2/run.sh`, `heldmtp`). A second greedy
+control used the candidate CUDA library (`qual2/after.sh`,
+`heldafter`). The combined recipe in `acf43b3` runs all three arms
+in order and writes the two comparisons under a single fresh OUT.
+
+```bash
+/usr/local/cuda-13.5/bin/nvcc -std=c++20 -O3 --Werror all-warnings --fmad=false \
+    -gencode arch=compute_120a,code=sm_120a -Xcompiler=-fPIC -shared \
+    -Itest -Icuda -Isrc test/inkling2_small_cuda_draft.cu cuda/kernels_inkling.cu \
+    test/inkling2_small_cuda_projections.cu cuda/kernels_gemv.cu \
+    -Xlinker=--no-undefined -o draft.so
+CONTROL=$PWD/../fp-tile-linked.so CUDA=$PWD/../expertch/nv.so DRAFT=$PWD/draft.so \
+    SUITE=held OUT=$PWD/verify bash tools/benchmark_small_campaign.sh mtp
+```
+
+Alternate Hungarian and math prompts seven times each per process.
+Exclude each prompt's first encounter from the warm summaries. Every
+request generated 64 tokens, of which 63 count toward decode.
+Width two proposes at most one draft token per verification and
+commits an accepted token plus bonus, a correction, or a budget tail.
+The last Hungarian step needed only the target. Rejected rows are
+excluded from useful output. Timings include proposal and verification.
+
+| Prompt | Original greedy tok/s | MTP tok/s [range] | Same-library greedy tok/s [range] | Accepted / proposed | Useful / verification |
+|---|---:|---|---|---:|---:|
+| Hungarian | 23.02 | 18.90 [18.89–18.91] | 23.01 [22.82–23.02] | 24 / 38 | 63 / 39 = 1.615 |
+| Math | 28.16 | 28.52 [28.47–28.54] | 28.27 [28.26–28.35] | 31 / 32 | 63 / 32 = 1.969 |
+
+All 14 verification runs matched both independent controls on tokens
+and logit digests. Hungarian discarded 14 of 77 target rows per
+request. Median draft calls totaled 400 ms and expert uploads rose
+from 19.37 GiB in the original greedy run to 25.23 GiB. Math discarded
+one of 64 rows, spent 336 ms proposing, and uploaded 10.49 GiB versus
+10.12 GiB. These are expert payload counters. GPU usage sampled
+during the original greedy and MTP arms peaked at 89,148 / 89,108 MiB.
+Block times do not establish streaming token latency.
+
+**Decision.** Keep greedy as the control. Against the matching library,
+MTP lost 17.85% on Hungarian and gained only 0.88% on math even with
+31 of 32 proposals accepted. These two examples support continued
+correctness testing and investigation of target verification costs.
+They do not justify enabling speculation by default. This test checks
+the committed prediction sequence through repeated rejections. It
+does not inspect every intermediate KV or convolution element.
