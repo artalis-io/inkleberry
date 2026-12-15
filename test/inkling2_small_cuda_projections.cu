@@ -1636,6 +1636,28 @@ ifn_small_cuda_scan_overwrite(ifn_small_cuda_work *work, void *memory, size_t by
     }
     return cudaSuccess;
 }
+
+#ifdef IFN_SMALL_SCAN_FRESH
+// Fresh allocations retain cache_free ownership. The uploader holds the
+// source views until scan_drain, just as it does for a retired slot.
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_scan_upload(ifn_small_cuda_work *work, size_t bytes, const void *const *chunks,
+                           const size_t *sizes, size_t count, void **out) {
+    if (!work || !out || !bytes)
+        return cudaErrorInvalidValue;
+    *out = nullptr;
+    IFN_SMALL_CUDA_TRY(cudaSetDevice(work->gpu));
+    void *slot = nullptr;
+    IFN_SMALL_CUDA_TRY(cudaMalloc(&slot, bytes));
+    const int status = ifn_small_cuda_scan_overwrite(work, slot, bytes, chunks, sizes, count);
+    if (status != cudaSuccess) {
+        cudaFree(slot);
+        return status;
+    }
+    *out = slot;
+    return cudaSuccess;
+}
+#endif
 #endif
 
 // Only the stage owner can overwrite a retired, unlinked allocation.

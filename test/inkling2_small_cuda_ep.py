@@ -140,6 +140,11 @@ def exercise(library, layer):
                 entries=OrderedDict.fromkeys((layer, e) for e in selected), pinned=set())
             if project(caches[0], selected) != expected or any(c.reused != 4 for c in caches):
                 raise AssertionError("Recycled scan slots differ from synchronous projections")
+            if hasattr(control.projections.lib, "ifn_small_cuda_scan_upload"):
+                for cache in caches:
+                    cache.close()
+                if project(caches[0], selected) != expected or any(c.reused != 4 for c in caches):
+                    raise AssertionError("Fresh scan slots differ from synchronous projections")
     print("Striped layer", layer, "matched all local, remote and mixed projections after abort")
 
 

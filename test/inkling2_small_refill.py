@@ -21,6 +21,7 @@ class RefillTest(unittest.TestCase):
         lib = Mock()
         # Mock otherwise fabricates optional CUDA symbols on first lookup.
         del lib.ifn_small_cuda_dense_rows, lib.ifn_small_cuda_maya_tc_picks
+        del lib.ifn_small_cuda_scan_upload
         lib.ifn_small_cuda_cache_info.side_effect = self.info
         lib.ifn_small_cuda_cache_upload.side_effect = self.allocate
         lib.ifn_small_cuda_route_update.side_effect = self.update
@@ -245,6 +246,36 @@ class RefillTest(unittest.TestCase):
                                   [self.gpu.work, peer.projections.work])
             lib.ifn_small_cuda_ep_join.assert_not_called()
             self.assertEqual(lib.ifn_small_cuda_prompt_abort.call_count, 2)
+
+    def test_fresh_scan_dma_failure_never_publishes_and_retry_drains(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        lib = self.gpu.lib
+        lib.ifn_small_cuda_scan_upload = Mock(side_effect=RuntimeError("fresh DMA failed"))
+        self.loader.expert_ram = SimpleNamespace(
+            entries=OrderedDict.fromkeys((0, i) for i in range(8)), pinned={})
+        self.cache.prompt_scan = True
+        with ExitStack() as stack:
+            peer = DeviceExperts(Mock(lib=lib, gpu=1), 32, 0, stack, device_route=True)
+            peer.projections.factors.return_value = (0, 0)
+            self.cache.bind_stripe(peer, stack.enter_context(ThreadPoolExecutor(max_workers=1)))
+            with self.assertRaisesRegex(RuntimeError, "fresh DMA failed"):
+                self.cache.stage_stripes(self.loader, 0, [self.cache, peer], range(8))
+            self.assertFalse(self.resident)
+            self.assertFalse(self.cache.entries or peer.entries)
+            self.assertEqual(lib.ifn_small_cuda_scan_drain.call_count, 2)
+
+            def upload(work, size, chunks, sizes, count, out):
+                self.assertEqual(size, sum(sizes))
+                self.allocate(work, chunks, sizes, count, out)
+
+            lib.ifn_small_cuda_scan_upload.side_effect = upload
+            self.cache.stage_stripes(self.loader, 0, [self.cache, peer], range(8))
+            self.assertEqual(self.resident, set(range(8)))
+            self.assertEqual(lib.ifn_small_cuda_scan_drain.call_count, 4)
+            lib.ifn_small_cuda_cache_upload.assert_not_called()
+            self.cache.access(self.loader, 1, 10, prompt=True)
+            lib.ifn_small_cuda_cache_upload.assert_called_once()
 
     def test_partial_scan_reads_first_occurrences_before_lending_views(self):
         from concurrent.futures import ThreadPoolExecutor

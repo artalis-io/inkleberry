@@ -381,6 +381,7 @@ class DeviceExperts:
         self.scan_mx_percent = 0
         self.scan_bytes = [0, 0]
         self.scan_dma = False
+        self.scan_upload = None
         self.scan_pair = ()
         self.prompt_overlap = prompt_overlap
         self.split_windows = self.early_picks = 0
@@ -564,6 +565,8 @@ class DeviceExperts:
                 self.reused += 1
             elif size > self.budget or info.value < minimum + size:
                 return views
+            elif self.scan_upload is not None and getattr(loader, "scan", False):
+                gpu.check(self.scan_upload(gpu.work, size, chunks, lengths, 4, C.byref(pointer)))
             else:
                 gpu.check(gpu.lib.ifn_small_cuda_cache_upload(
                     gpu.gpu, chunks, lengths, 4, C.byref(pointer)))
@@ -696,6 +699,11 @@ class DeviceExperts:
                 C.c_void_p, C.c_void_p, C.c_size_t, C.POINTER(C.c_void_p), C.POINTER(C.c_size_t), C.c_size_t]
             lib.ifn_small_cuda_scan_drain.argtypes = [C.c_void_p]
             self.scan_dma = peer.scan_dma = True
+            upload = getattr(lib, "ifn_small_cuda_scan_upload", None)
+            if upload is not None:
+                upload.argtypes = [C.c_void_p, C.c_size_t, C.POINTER(C.c_void_p), C.POINTER(C.c_size_t),
+                                   C.c_size_t, C.POINTER(C.c_void_p)]
+                self.scan_upload = peer.scan_upload = upload
         self.ep_pool = pool
         self.ep_peer = peer
 
