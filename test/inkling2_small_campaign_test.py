@@ -305,6 +305,17 @@ class Campaign(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare_prefill([candidate, self.path, candidate], prefetch_yield=True)
 
+        self.path.write_text(json.dumps(data))
+        data["prompt_prefetch"] = "next-mx-yield-v1"
+        for invalid in (0, 101):
+            run["prefetch"]["early_bytes"] = invalid
+            candidate.write_text(json.dumps(data))
+            with self.assertRaises(ValueError):
+                compare_prefill(paths, prefetch_next_mx=True)
+        run["prefetch"]["early_bytes"] = 80
+        candidate.write_text(json.dumps(data))
+        self.assertEqual(compare_prefill(paths, prefetch_next_mx=True)["repeats"], 1)
+
     def test_prefill_reversal(self):
         ram = dict(process_storage_read_bytes=0)
         run = dict(tokens=[7], logits_sha256="ab"*32, decode_seconds=[], prefill_seconds=5,

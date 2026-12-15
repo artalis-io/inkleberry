@@ -2504,3 +2504,54 @@ It checks that two in-flight transfers complete and the other two
 are deferred. One completed transfer goes unused. Run the existing
 8K route capture with private mapped pages and both flags before
 timing any candidate.
+
+### Stage the next MXFP8 layer in later attention windows
+
+[The transfer breakdown](inkling2-small-profiling.md#router-cutoff-and-layer-locality)
+shows that the first window at each MXFP8 layer accounts for
+1.896 s of exposed transfers in the 15.761 s cutoff trace. Hiding
+every one at no cost would yield about 1,572 tok/s. That upper
+estimate assumes fixed execution elsewhere. The opportunity exists
+because Small finishes every window of a layer before advancing.
+[Maya's prefetch loop](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L2337-L2398)
+also looks one layer ahead.
+
+In the Small qualification driver, add `PREFETCH_NEXT_MX=1` to
+the router cutoff. Only consecutive windows of layers 39 through 46
+change. Their attention callbacks predict misses for the next layer
+from that layer's previous picks. No prediction is made without
+history. The first window still fetches for the current layer. Each
+stripe may finish one in-flight upload after attention. Both workers
+must finish before routing. This keeps the GPU ownership model intact.
+
+The loader accepts only the adjacent MXFP8 layer and requires an
+existing non-evicting RAM entry. It resolves views directly from that
+entry. Existing demand lookup still rejects cross-layer requests.
+No host staging buffer or extra GPU allocation is required. Protect
+both source and destination layers from scan eviction during staging
+and subsequent demand refills. If no eligible victim remains, the
+experiment fails closed. On reaching the next layer, charge each
+completed transfer once and check usage against its actual first
+window. Deferred predictions can recur across windows. Their count
+measures scheduling decisions, not unique misses.
+
+The 16,384-token C capture compares `mxcap0` with `mxcap1`. Set
+`MAPPED_PAGES=1 PROMPT_PREFETCH=1 PREFETCH_YIELD=1` for both with
+the combined scalar library, then vary only `PREFETCH_NEXT_MX`.
+
+```bash
+for i in 0 1; do
+    PREFETCH_NEXT_MX=$i INKLEBERRY_SMALL_TRACE_PROMPT=1 LENGTH=16384 REPEAT=3 \
+        OUT="$RAW/mxcap$i/capture" bash tools/benchmark_small_campaign.sh extended
+done
+for i in 0 1 2; do
+    for f in prompt-$i.jsonl logits-$i.f32; do
+        cmp "$RAW"/mxcap{0,1}/capture/long16384/"$f"
+    done
+done
+```
+
+All three pairs of traces and full logit files matched byte for byte.
+All six requests chose 197036 and sampled zero swap. The two warm
+candidate requests moved 781 and 655 uploads earlier (23.89 and
+20.04 GiB). The first request had no predictions to advance.

@@ -378,6 +378,7 @@ class DeviceExperts:
             raise ValueError("Decode overlap requires prompt overlap without rerouting")
         self.ep_peer = self.ep_pool = self.ep_picks = None
         self.prompt_scan = False
+        self.scan_pair = ()
         self.prompt_overlap = prompt_overlap
         self.split_windows = self.early_picks = 0
         if prompt_overlap:
@@ -429,7 +430,7 @@ class DeviceExperts:
         if scan_layer is not None:
             # In a cyclic sweep the layer just visited has the longest
             # distance to its next use. Protect every chunk of this layer.
-            key = next((k for k in reversed(order) if k[0] != scan_layer), None)
+            key = next((k for k in reversed(order) if k[0] != scan_layer and k[0] not in self.scan_pair), None)
             if key is None:
                 raise RuntimeError("Small scan layer exceeds device budget")
         if self.victims and reuse_bytes:
@@ -678,7 +679,10 @@ class DeviceExperts:
 
         def resolve(index, expert, views):
             with lock:
-                loader.expert(index, expert, views)
+                if stop is not None and index != loader.layer_index:
+                    loader.next_mx_expert(index, expert, views)
+                else:
+                    loader.expert(index, expert, views)
 
         snapshot = SimpleNamespace(expert=resolve, expert_ram=SimpleNamespace(entries={}, pinned=ram.pinned))
 
@@ -1351,7 +1355,11 @@ class PromptPrefetch:
     """
     MIN_ROWS = 8192
 
-    def __init__(self, executor, caches, *, yield_to_route=False):
+    def __init__(self, executor, caches, *, yield_to_route=False, next_mx=False):
+        if next_mx and not yield_to_route:
+            raise ValueError("Cross-layer staging requires the router cutoff")
+        self.next_mx = next_mx
+        self.ahead = ()
         self.stop = Event() if yield_to_route else None
         self.executor = executor
         self.caches = caches
@@ -1361,8 +1369,9 @@ class PromptPrefetch:
         self.reset(0)
 
     def reset(self, prompt_rows):
-        if self.layer is not None:
+        if self.layer is not None or self.ahead:
             raise RuntimeError("Unfinished Small prefetch")
+        self.previous = None
         # Short transitions showed high miss amplification. Do not
         # speculate or carry selection history across those requests.
         self.enabled = prompt_rows >= self.MIN_ROWS
@@ -1371,6 +1380,8 @@ class PromptPrefetch:
         self.stats = dict(upload_bytes=0, unused_bytes=0, uploads=0, unused=0, wait_ns=0)
         if self.stop is not None:
             self.stats["deferred"] = 0
+        if self.next_mx:
+            self.stats.update(early_uploads=0, early_bytes=0)
 
     def start(self, loader, layer):
         if self.layer == layer:  # Further attention tiles in the same window.
@@ -1378,14 +1389,26 @@ class PromptPrefetch:
         if self.layer is not None or layer != loader.layer_index:
             raise RuntimeError("Small prefetch crossed a layer boundary")
         self.layer = layer
-        self.uploads = tuple(e for e in self.history.get(layer, ())
-                             if (layer, e) in loader.expert_ram.entries
-                             and (layer, e) not in self.caches[e & 1].entries)
+        self.target = layer
+        if self.next_mx:
+            # Consecutive windows of this layer retain their experts.
+            # Use that attention time for the next MXFP8 layer instead.
+            if self.enabled and self.previous == layer and 39 <= layer < 47:
+                self.target += 1
+            if self.ahead and self.target != self.previous + 1:
+                raise RuntimeError("Skipped prefetched Small layer")
+        self.uploads = tuple(e for e in self.history.get(self.target, ())
+                             if (self.target, e) in loader.expert_ram.entries
+                             and (self.target, e) not in self.caches[e & 1].entries)
+        if self.next_mx:
+            protect = self.target != layer and (self.uploads or self.ahead)
+            for cache in self.caches:
+                cache.scan_pair = (layer, self.target) if protect else ()
         if self.uploads:
             if self.stop is not None:
                 self.stop.clear()
             self.future = self.executor.submit(self.caches[0].stage_stripes,
-                                               loader, layer, self.caches, self.uploads, self.stop)
+                                               loader, self.target, self.caches, self.uploads, self.stop)
 
     def join(self):
         if self.future is not None:
@@ -1405,6 +1428,17 @@ class PromptPrefetch:
         if not self.enabled:
             self.layer = None
             return
+        self.previous = layer
+        if self.target != layer:
+            self.ahead += self.uploads
+            self.stats["early_uploads"] += len(self.uploads)
+            self.stats["early_bytes"] += sum(self.caches[e & 1].entries[self.target, e][1]
+                                             for e in self.uploads)
+            self.uploads = ()
+        elif self.ahead:
+            # Account only once, against actual demand at the destination.
+            self.uploads = self.ahead + self.uploads
+            self.ahead = ()
         selected = dict.fromkeys(picks)
         for e in self.uploads:
             cache = self.caches[e & 1]
@@ -1529,6 +1563,14 @@ class Loader:
         else:
             buffers = self.expert_ram.banks((layer, expert), banks)
             self.expert_views(banks, out, buffers)
+
+    def next_mx_expert(self, layer, expert, out):
+        # No file mapping or checkpoint read on a speculative layer.
+        key = (layer, expert)
+        if (layer != self.layer_index + 1 or not 40 <= layer < 48 or
+                self.expert_ram is None or key not in self.expert_ram.entries):
+            raise RuntimeError("Next MX expert requires resident RAM")
+        self.expert_views(self.expert_extents(layer, expert), out, self.expert_ram.entries[key][1])
 
     def expert_extents(self, layer, expert):
         banks = []
@@ -1918,7 +1960,8 @@ def generate(args, library, loader, profile, caches):
     if args.mapped_pages:
         numerical["pageable_backing"] = "private-shard-willneed-v1"
     if args.prompt_prefetch:
-        numerical["prompt_prefetch"] = ("previous-window-yield-v1" if args.prefetch_yield
+        numerical["prompt_prefetch"] = ("next-mx-yield-v1" if args.prefetch_next_mx else
+                                         "previous-window-yield-v1" if args.prefetch_yield
                                          else "previous-window-ram-v1")
         numerical["prefetch_min_rows"] = PromptPrefetch.MIN_ROWS
     if args.prompt_scan:
@@ -2232,7 +2275,8 @@ def capture(args, identity, shards, library, profile, cases, ram, cuda, attentio
                         raise ValueError("Prompt prefetch requires non-evicting RAM")
                     # Drain on error before closing mapped weights or RAM.
                     with ThreadPoolExecutor(max_workers=1) as executor:
-                        loader.prefetch = PromptPrefetch(executor, caches, yield_to_route=args.prefetch_yield)
+                        loader.prefetch = PromptPrefetch(executor, caches, yield_to_route=args.prefetch_yield,
+                                                         next_mx=args.prefetch_next_mx)
                         generate(args, library, loader, profile, caches)
                 else:
                     generate(args, library, loader, profile, caches)
@@ -2344,6 +2388,7 @@ if __name__ == "__main__":
                         help="Group prompt expert projections across the prefill window")
     parser.add_argument("--prompt-reuse", type=int, choices=(1, 2, 4, 8), default=1,
                         help="Equal-expert row limit (8 requires both MMA projections)")
+    parser.add_argument("--prefetch-next-mx", action="store_true", help="Stage next MX layer in later attention windows")
     parser.add_argument("--prefetch-yield", action="store_true", help="Stop speculative uploads at the router fence")
     parser.add_argument("--prompt-prefetch", action="store_true", help="Stage prior picks during attention")
     parser.add_argument("--prompt-scan", action="store_true", help="Protect current layer and evict newest other slots")
@@ -2500,6 +2545,8 @@ if __name__ == "__main__":
     if args.expert_lookahead and not (args.device_route and args.reuse_slots and args.expert_pinned_mib
                                       and args.logit_digest and not args.refill_group):
         parser.error("Lookahead needs device routing, reused slots, pinned RAM, logit digests and no group refill")
+    if args.prefetch_next_mx and not args.prefetch_yield:
+        parser.error("--prefetch-next-mx requires --prefetch-yield")
     if args.prefetch_yield and not args.prompt_prefetch:
         parser.error("--prefetch-yield requires --prompt-prefetch")
     if args.prompt_prefetch and not (args.prompt_scan and args.prompt_ep == "parallel" and args.prompt_reads

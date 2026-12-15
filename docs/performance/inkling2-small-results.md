@@ -1181,3 +1181,49 @@ The paired bootstrap 95% intervals for the two throughput ratios were
 candidate request also took longer than either control's slowest.
 Leave the cutoff off by default. Six observations do not support
 p99 conclusions. No decode timing follows from a single prediction.
+
+### Next-layer MXFP8 staging
+
+The [earlier upload experiment](inkling2-small-prefill.md#stage-the-next-mxfp8-layer-in-later-attention-windows)
+failed the sustained activity requirement. Keep it off. All 14
+predictions and logit hashes matched, including both starts. Warm
+repeats issued zero process storage reads and sampled zero swap.
+A first warm repeat alone substantially overstates the available work.
+
+| Warm repeat | Control tok/s | Candidate tok/s | MX uploads control / candidate | Candidate MX uploads moved earlier | Candidate recycled slots / uploads |
+|---|---:|---:|---:|---:|---:|
+| 1 | 1416.13 | 1418.60 | 2158 / 2158 | 1371 | 5946 / 7140 |
+| 2 | 1419.44 | 1332.10 | 1812 / 1617 | 942 | 4141 / 7657 |
+| 3 | 1423.77 | 1428.02 | 1468 / 1069 | 533 | 7540 / 8084 |
+| 4 | 1428.44 | 1431.51 | 1152 / 530 | 245 | 8035 / 8503 |
+| 5 | 1433.13 | 1429.96 | 848 / 62 | 62 | 8803 / 8867 |
+| 6 | 1429.70 | 1292.32 | 545 / 0 | 0 | 4468 / 8915 |
+
+Control median 1,426.10 tok/s (MAD 5.13), trial 1,423.31 (MAD 7.42).
+Both peaked at 90,866 / 89,300 MiB. On repeats 2 and 6
+cumulative eviction time across both cards increased from 0.327 and
+0.326 seconds to 2.239 and 2.695 seconds. These times overlap. The
+slowest candidate repeat took 16.87 s vs 15.39 s for the slowest
+control. Six repeats cannot estimate p99. The altered victim order
+changed residency across repeats. In the last repeat every physical
+upload was NVFP4. The absence of early MX uploads there is consistent
+with the lack of MX misses. Review slot turnover before extending this
+approach across formats.
+
+For these one-prediction requests, physical upload count N is reported
+demand misses plus completed prefetch uploads. The two fixed payload
+sizes uniquely determine the split. Compute MX count from total expert
+bytes B as (B − N × 17,915,904) / (32,845,824 − 17,915,904).
+Every observed result was integral and in [0,N].
+
+Raw runs are `mxctrl1` and `mxcand1` on core-1. Use the same
+exports as the router cutoff, including `PREFETCH_YIELD=1`. No
+prefix reuse. The second command completes all repetitions. The
+subsequent activity check in `mxcand1/run.sh` rejects zero early
+bytes on the last warm request, preventing the queued return arm
+and promotion comparison. No reversal or statistical gain claimed.
+
+```bash
+PREFETCH_NEXT_MX=0 OUT="$RAW/mxctrl1/trial" bash tools/benchmark_small_campaign.sh extended
+PREFETCH_NEXT_MX=1 OUT="$RAW/mxcand1/trial" bash tools/benchmark_small_campaign.sh extended
+```

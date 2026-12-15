@@ -57,6 +57,10 @@ if [[ ${PREFETCH_YIELD:-0} = 1 ]]; then
     [[ ${PROMPT_PREFETCH:-0} = 1 ]]
     proof+=(--prefetch-yield)
 fi
+if [[ ${PREFETCH_NEXT_MX:-0} = 1 ]]; then
+    [[ ${PREFETCH_YIELD:-0} = 1 ]]
+    proof+=(--prefetch-next-mx)
+fi
 if [[ -n ${PROMPT_PIN_AFTER_MIB:-} ]]; then
     [[ ${PROMPT_SCAN:-0} = 1 && $PROMPT_PIN_AFTER_MIB =~ ^[1-9][0-9]*$ ]]
     proof+=(--pin-after-mib "$PROMPT_PIN_AFTER_MIB")

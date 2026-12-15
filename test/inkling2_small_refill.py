@@ -96,6 +96,21 @@ class RefillTest(unittest.TestCase):
         cache.access(self.loader, 3, 5)
         self.assertEqual(list(cache.entries), [(2, 3), (2, 4), (3, 5)])
 
+    def test_scan_holds_both_layers_during_lookahead(self):
+        cache = self.cache
+        cache.prompt_scan = True
+        cache.budget = 12
+        for layer in (38, 39, 40):
+            cache.access(self.loader, layer, layer, prompt=True)
+        cache.scan_pair = (39, 40)
+        cache.access(self.loader, 39, 1, prompt=True)
+        self.assertEqual(list(cache.entries), [(39, 39), (40, 40), (39, 1)])
+        with self.assertRaisesRegex(RuntimeError, "scan layer"):
+            cache.access(self.loader, 40, 2, prompt=True)
+        cache.scan_pair = ()
+        cache.access(self.loader, 40, 2, prompt=True)
+        self.assertIn((40, 40), cache.entries)
+
     def test_prompt_stripes_preserve_slots_and_join_before_reduction(self):
         from concurrent.futures import ThreadPoolExecutor
 
@@ -856,6 +871,43 @@ class PrefetchTest(unittest.TestCase):
             self.assertEqual(plan.stats["upload_bytes"], 8)
             self.assertEqual(plan.stats["unused_bytes"], 4)
             self.assertEqual([cache.misses for cache in self.caches], [0, 0])
+
+    def test_next_mx_accounting_at_destination(self):
+        plan = PromptPrefetch(self.pool, self.caches, yield_to_route=True, next_mx=True)
+        plan.reset(21800)
+        plan.history[40] = (2, 4, 6)
+        self.loader.layer_index = 39
+        self.loader.expert_ram.entries = {(40, 2), (40, 4)}
+        plan.start(self.loader, 39)
+        self.pool.submit.assert_not_called()
+        plan.observe(39, [1])
+        for e in (2, 4):
+            plan.start(self.loader, 39)
+            self.assertEqual(plan.target, 40)
+            self.assertEqual(self.caches[0].scan_pair, (39, 40))
+            self.caches[0].entries[40, e] = (10, 4)
+            self.caches[0].misses += 1
+            self.pool.submit.return_value.result.return_value = (e,)
+            plan.join()
+            plan.observe(39, [1])
+        self.assertEqual(plan.ahead, (2, 4))
+        self.assertEqual(plan.stats["uploads"], 0)
+        with self.assertRaisesRegex(RuntimeError, "Unfinished"):
+            plan.reset(8192)
+        self.loader.layer_index = 40
+        plan.start(self.loader, 40)
+        self.assertEqual(self.caches[0].scan_pair, ())
+        plan.observe(40, [4])
+        self.assertEqual(plan.stats["early_bytes"], 8)
+        self.assertEqual(plan.stats["upload_bytes"], 8)
+        self.assertEqual(plan.stats["unused_bytes"], 4)
+        self.assertEqual(self.caches[0].misses, 0)
+        plan.reset(21800)
+        self.loader.layer_index = 47
+        for _ in range(2):
+            plan.start(self.loader, 47)
+            self.assertEqual(plan.target, 47)
+            plan.observe(47, [1])
 
     def test_short_prompt_clears_and_does_not_train_prefetch(self):
         for length in (8191, 512, 8192):

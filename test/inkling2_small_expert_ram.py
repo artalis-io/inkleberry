@@ -385,6 +385,29 @@ class ExpertRAMTest(unittest.TestCase):
             finally:
                 loader.layer_files.close()
 
+    def test_next_mx_requires_adjacent_resident_bank(self):
+        loader = Loader(None, None, self.cache)
+        self.addCleanup(loader.layer_files.close)
+        loader.layer_index = 39
+        buffers = object()
+        self.cache.entries[(39, 0)] = self.cache.entries[(40, 0)] = self.cache.entries[(41, 0)] = (1, buffers)
+        with patch.object(loader, "expert_extents", return_value="banks") as extents, \
+                patch.object(loader, "expert_views") as views:
+            for layer, expert in ((41, 0), (40, 1), (39, 0)):
+                with self.assertRaisesRegex(RuntimeError, "resident RAM"):
+                    loader.next_mx_expert(layer, expert, None)
+            loader.layer_index = 38
+            with self.assertRaisesRegex(RuntimeError, "resident RAM"):
+                loader.next_mx_expert(39, 0, None)
+            extents.assert_not_called()
+            loader.layer_index = 39
+            loader.next_mx_expert(40, 0, None)
+            extents.assert_called_once_with(40, 0)
+            views.assert_called_once_with("banks", None, buffers)
+            self.assertEqual(self.cache.misses, 0)
+            with self.assertRaisesRegex(RuntimeError, "outside the current layer"):
+                loader.expert(40, 0, None)
+
     def test_reads_exact_ranges_and_evicts_least_recently_used(self):
         first = self.get("a", 1, 3)
         self.assertEqual(self.get("b", 6, 3), b"ghi")
