@@ -35,6 +35,11 @@ common=(--profile cpu-avx2-fp32-v1 --layer-cut 24 --cuda-gpu 0 --second-gpu 1
         --expert-ram-mib 360448 --prompt-moe --prompt-overlap
         --expert-vram-mib "${EXPERT_VRAM_MIB:-75776}" --second-vram-mib "${SECOND_VRAM_MIB:-81920}"
         --prompt-reuse 4)
+outputs=${TC_OUTPUTS:-1}
+if [[ $outputs != 1 ]]; then
+    [[ ${1:-} = extended && $outputs =~ ^[1-9][0-9]{0,4}$ ]]
+    common+=(--continue-tc)
+fi
 case ${NO_PEER_ACCESS:-0} in
     0) ;;
     1) common+=(--no-peer-access) ;;
@@ -279,7 +284,8 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
     [[ ${REPEAT:-3} = 3 || ${REPEAT:-3} = 7 ]]
     repeats=${REPEAT:-3}
     if [[ $profile = 1 ]]; then repeats=2; fi
-    run "long$n" --generate 1 --head-on-first --long-prefill --prefill-width "$n" \
+    (( n + outputs <= 32769 ))
+    run "long$n" --generate "$outputs" --head-on-first --long-prefill --prefill-width "$n" \
         --repeat "$repeats" --prompt-ids "${a[@]:0:n}"
     exit 0
 fi

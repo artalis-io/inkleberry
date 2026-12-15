@@ -2003,9 +2003,11 @@ def generate(args, library, loader, profile, caches):
             initial = ram.counters()
         digest = hashlib.sha256() if args.logit_digest else None
 
+        prefilling = True
+
         def record(scores):
             digest.update(scores)
-            if save_logits:
+            if save_logits and prefilling:
                 with (args.output / f"logits-{run}.f32").open("xb") as file:
                     file.write(scores)
 
@@ -2021,12 +2023,22 @@ def generate(args, library, loader, profile, caches):
                     (layer, position): args.output / f"router-{run}-{layer}-{position}.json"
                     for layer, position in (map(int, pair.split(":")) for pair in points.split(","))
                 }
+            if args.continue_tc:
+                before_calls, before_bytes = loader.handoff.calls, loader.handoff.bytes
             if args.long_prefill:
                 swap_before = prompt_swap_bytes()
             with trace as loader.prompt_trace, tensors as loader.expert_capture, mark(b"ifn_prompt"):
                 start = time.monotonic()
                 tokens = [first_token(step, prompt, args.prefill_width, args.prompt_last)]
                 ttft = time.monotonic() - start
+                prefilling = False
+                if args.long_prefill:
+                    body = loader.head_start - start
+                    if args.continue_tc:
+                        if loader.handoff.calls != before_calls:
+                            raise RuntimeError("Unexpected host frame handoff during TC prefill")
+                        first_digest = digest.hexdigest()
+                    swap_ready = prompt_swap_bytes()
             if points and loader.route_probes:
                 raise ValueError("Route probe outside prompt")
             loader.prompt_trace = loader.expert_capture = None
@@ -2043,6 +2055,9 @@ def generate(args, library, loader, profile, caches):
                     tokens.append(step(tokens[-1], True))
                     latencies.append(time.monotonic() - start)
             loader.decode_trace = None
+            if args.continue_tc and (loader.handoff.calls - before_calls != len(latencies) or
+                                     loader.handoff.bytes - before_bytes != len(latencies) * 5 * HIDDEN * 4):
+                raise RuntimeError("Unexpected scalar frame handoff count")
             after = [cache.report() for cache in caches]
             results.append(dict(tokens=tokens, prefill_seconds=ttft, decode_seconds=latencies,
                                 expert_tiers=expert_traffic(before, after),
@@ -2061,8 +2076,11 @@ def generate(args, library, loader, profile, caches):
             if trace_enabled:
                 results[-1]["prompt_trace"] = True
             if args.long_prefill:
-                results[-1]["prompt_body_seconds"] = loader.head_start - start
-                results[-1]["prompt_swap_bytes"] = [swap_before, prompt_swap_bytes()]
+                results[-1]["prompt_body_seconds"] = body
+                results[-1]["prompt_swap_bytes"] = [swap_before, swap_ready]
+                if args.continue_tc:
+                    results[-1]["prefill_logits_sha256"] = first_digest
+                    results[-1]["decode_swap_bytes"] = [swap_ready, prompt_swap_bytes()]
             if ram:
                 results[-1]["prefill_ram"] = ram_traffic(initial, ready)
                 results[-1]["decode_ram"] = ram_traffic(ready, ram.counters())
@@ -2107,6 +2125,8 @@ def generate(args, library, loader, profile, caches):
         numerical["expert_placement"] = "prompt-even-odd-" + args.prompt_ep
     if getattr(args, "ep_sum", False):
         numerical["expert_reduction"] = "stripe-f32-v1"
+    if args.continue_tc:
+        numerical["continuation"] = "scalar-layer-owner-v1"
     if args.maya_tc:
         numerical["prefill_profile"] = args.maya_tc
         if args.mx_tc:
@@ -2184,6 +2204,8 @@ def run(args):
     if args.frame_mode == 3 and (not args.prompt_ep or os.getenv("INKLEBERRY_SMALL_ROUTE_PROBE")
                                  or os.getenv("INKLEBERRY_SMALL_CAPTURE_MOE") == "1"):
         raise ValueError("Device frame rows require striped prompt experts without host row capture")
+    if args.continue_tc and args.frame_mode != 3:
+        raise ValueError("TC continuation requires device frame rows")
     if args.prompt_prefetch and args.frame_mode != 3:
         raise ValueError("Prompt prefetch requires device rows")
     library.ifn_small_text_create.argtypes = [C.c_size_t, C.c_char_p, C.c_size_t, C.c_bool]
@@ -2400,13 +2422,15 @@ def capture(args, identity, shards, library, profile, cases, ram, cuda, attentio
         if caches or handoff:
             transfer = dict(calls=handoff.calls, peer_bytes=handoff.bytes) if handoff else None
             if args.frame_mode:
-                if handoff.calls:
+                if not args.continue_tc and handoff.calls:
                     raise RuntimeError("Unexpected host frame handoff")
                 rows = library.ifn_small_text_prompt_rows()
                 lengths = [len(args.prompts[i % len(args.prompts)]) for i in range(args.repeat)]
                 transfer = dict(transport="native-frames", callback_calls=0,
                                 planned_peer_bytes=5 * HIDDEN * 4 * sum(lengths),
                                 planned_calls=sum((n + rows - 1) // rows for n in lengths))
+                if args.continue_tc:
+                    transfer.update(callback_calls=handoff.calls, callback_bytes=handoff.bytes)
             (args.output / "device-tiers.json").write_text(json.dumps(
                 dict(experts=[cache.report() for cache in caches],
                      ram=ram.report() if ram else None,
@@ -2601,6 +2625,8 @@ if __name__ == "__main__":
                         help="Keep immutable attention matrices across generation requests")
     parser.add_argument("--long-prefill", action="store_true",
                         help="Measure one prediction up to 8192 tokens, or 32768 with the extended probe")
+    parser.add_argument("--continue-tc", action="store_true",
+                        help="Measure scalar decode from the experimental striped TC prompt history")
     parser.add_argument("--device-head", action="store_true")
     parser.add_argument("--head-on-first", action="store_true",
                         help="Place the solo generation output head on the first of two GPUs")
@@ -2709,15 +2735,21 @@ if __name__ == "__main__":
         parser.error("--prefetch-next-mx requires --prefetch-yield")
     if args.prefetch_yield and not args.prompt_prefetch:
         parser.error("--prefetch-yield requires --prompt-prefetch")
+    if args.continue_tc and not (args.long_prefill and args.generate > 1 and args.ep_sum
+                                 and args.dense_parts == 1 and args.prompt_scan and args.prompt_reads
+                                 and args.prompt_ep == "parallel" and args.device_route and args.decode_overlap
+                                 and args.logit_digest and not args.verify_mtp and not args.pipeline):
+        parser.error("--continue-tc needs single-component striped scan prefill and scalar CUDA decode")
+    prompt_run = args.generate == 1 or args.continue_tc
     if args.prompt_prefetch and not (args.prompt_scan and args.prompt_ep == "parallel" and args.prompt_reads
-                                     and args.expert_ram_mib and args.generate == 1 and args.ep_sum
+                                     and args.expert_ram_mib and prompt_run and args.ep_sum
                                      and not args.verify_mtp and not args.expert_lookahead and not args.pipeline):
-        parser.error("--prompt-prefetch requires parallel scan, summed experts and RAM reads for one prediction")
+        parser.error("--prompt-prefetch requires parallel scan, summed experts and RAM reads for one prediction or --continue-tc")
     if args.scan_keep_rows and not (0 < args.scan_keep_rows <= 16384 and args.prompt_scan
                                      and args.prompt_ep == "parallel" and args.prompt_reads
-                                     and args.generate == 1 and not args.verify_mtp and not args.pipeline
+                                     and prompt_run and not args.verify_mtp and not args.pipeline
                                      and not args.scan_stage and not args.scan_mx_percent):
-        parser.error("--scan-keep-rows needs 1..16384, parallel scan and RAM reads for one prediction")
+        parser.error("--scan-keep-rows needs 1..16384, parallel scan and RAM reads for one prediction or --continue-tc")
     if args.scan_stage and not (args.prompt_scan and args.prompt_ep == "parallel" and args.prompt_reads
                                 and args.reuse_slots and args.generate == 1 and not args.verify_mtp
                                 and not args.pipeline and args.expert_pinned_mib > 128):
@@ -2749,12 +2781,12 @@ if __name__ == "__main__":
         parser.error("--dense-parts 8 requires fixed GEMM and fused attention")
     if args.mx_tc and args.fixed_gemm != args.flash:
         parser.error("Combined MXFP8 experiments require both fixed GEMM and fused attention")
-    if args.fixed_gemm and (not args.dense_tc or not args.prompt_ep or args.generate != 1):
-        parser.error("--fixed-gemm requires striped dense TC prefill and one prediction")
-    if args.flash and (not args.dense_tc or not args.prompt_ep or args.generate != 1):
-        parser.error("--flash requires striped dense TC prefill and one prediction")
-    if args.mx_tc and (not (residual or single) or not args.prompt_ep or args.generate != 1):
-        parser.error("--mx-tc requires striped residual or fixed FP16 prefill with a single prediction")
+    if args.fixed_gemm and (not args.dense_tc or not args.prompt_ep or not prompt_run):
+        parser.error("--fixed-gemm requires striped dense TC prefill and one prediction or --continue-tc")
+    if args.flash and (not args.dense_tc or not args.prompt_ep or not prompt_run):
+        parser.error("--flash requires striped dense TC prefill and one prediction or --continue-tc")
+    if args.mx_tc and (not (residual or single) or not args.prompt_ep or not prompt_run):
+        parser.error("--mx-tc requires striped residual or fixed FP16 prefill with a single prediction or --continue-tc")
     if args.dense_tc and (not (residual or single) or not args.long_prefill
                           or args.prefill_width < 16 or not args.cuda_attention):
         parser.error("--dense-tc requires compatible CUDA long prefill with at least 16 rows")
@@ -2795,9 +2827,9 @@ if __name__ == "__main__":
     if args.prefill_width > 1024 and not (args.long_prefill and args.attention_post):
         parser.error("Layer-major spans require --long-prefill and --attention-post")
     if args.long_prefill:
-        if (not args.cuda_attention or not args.device_head or not args.prompt_last or args.generate != 1
+        if (not args.cuda_attention or not args.device_head or not args.prompt_last or not prompt_run
                 or args.pipeline or args.verify_mtp or not args.logit_digest):
-            parser.error("--long-prefill needs solo CUDA prompt-last, device head, digests and --generate 1")
+            parser.error("--long-prefill needs solo CUDA prompt-last, device head, digests and --generate 1 or --continue-tc")
         context_limit = 32769
     if args.alternate_prompt_ids and not args.generate:
         parser.error("--alternate-prompt-ids requires generation")

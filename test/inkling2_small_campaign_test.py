@@ -264,6 +264,28 @@ class Campaign(unittest.TestCase):
         self.path.write_text(json.dumps({**data, **extra}))
         return summarize(self.path)
 
+    def test_continuation_counts_only_scalar_steps_and_checks_boundary(self):
+        ram = dict(process_storage_read_bytes=0)
+        run = dict(tokens=[7, 8, 9], logits_sha256="ab"*32, prefill_logits_sha256="cd"*32,
+                   decode_seconds=[0.1, 0.4], prefill_seconds=2, prompt_body_seconds=1.9,
+                   prompt_swap_bytes=[0, 0], decode_swap_bytes=[0, 0],
+                   expert_tiers=[dict(hits=4*384, misses=0, expert_upload_bytes=0)],
+                   prefill_ram=ram, decode_ram=ram)
+
+        def sample(**changes):
+            data = dict(prompts=[[1, 2]], frame_mode="device_rows", generate=3,
+                        continuation="scalar-layer-owner-v1", runs=[run, dict(run, **changes)])
+            self.path.write_text(json.dumps(data))
+            return summarize(self.path)["runs"][1]
+
+        result = sample()
+        self.assertEqual((result["ttft"], result["useful"], result["decode"]), ([2], 2, 4))
+        for change in (dict(prefill_logits_sha256="ac"*32), dict(prefill_logits_sha256=None),
+                       dict(prompt_body_seconds=2.1), dict(decode_swap_bytes=[0, 4096]),
+                       dict(prompt_swap_bytes=[4096, 0]), dict(tokens=[7, 8])):
+            with self.assertRaises(ValueError):
+                sample(**change)
+
     def test_speculative_accounting(self):
         prompts = [[x]*64 for x in range(2)]
         sig = dict(tokens=[7, 8, 9, 10], logits_sha256="ab"*32)

@@ -178,7 +178,17 @@ def summarize(path, *, wall_only=False):
                                               or sum(prompts) != r["prefill"]["tokens"])):
             raise ValueError("Inconsistent lane or phase counts")
         key = 0 if paired else i % len(lengths)
-        signature = (tokens, r["logits_sha256"])
+        first = r.get("prefill_logits_sha256")
+        if report.get("continuation") or first is not None:
+            if (paired or report.get("continuation") != "scalar-layer-owner-v1"
+                    or report.get("frame_mode") != "device_rows"
+                    or not 1 <= count <= report["generate"] or report["generate"] <= 1
+                    or not isinstance(first, str) or len(first) != 64
+                    or any(c not in "0123456789abcdef" for c in first)
+                    or not 0 < r["prompt_body_seconds"] <= pre
+                    or r.get("prompt_swap_bytes") != [0, 0] or r.get("decode_swap_bytes") != [0, 0]):
+                raise ValueError("Invalid TC continuation evidence or sampled swap")
+        signature = (tokens, r["logits_sha256"], first)
         if signatures.setdefault(key, signature) != signature:
             raise ValueError("Prediction or logit drift")
         # Identical logits can hide a divergent intermediate trace.
