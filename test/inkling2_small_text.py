@@ -2135,6 +2135,8 @@ def generate(args, library, loader, profile, caches):
         numerical["expert_placement"] = "prompt-even-odd-" + args.prompt_ep
     if getattr(args, "ep_sum", False):
         numerical["expert_reduction"] = "stripe-f32-v1"
+    if args.cuda_attention and hasattr(loader.cuda_attention[0].lib, "ifn_small_cuda_decode_tile_version"):
+        numerical["decode_attention"] = "contiguous-query-tile-v1"
     if args.continue_tc:
         numerical["continuation"] = "scalar-layer-owner-v1"
         if args.decode_local_lru:
@@ -2157,7 +2159,10 @@ def generate(args, library, loader, profile, caches):
         indent=2) + "\n")
 
 
-def check_attention_tile(host, cuda):
+def check_attention_tile(host, cuda, *, continuation=False):
+    tile = getattr(cuda, "ifn_small_cuda_decode_tile_version", None)
+    if tile is not None and (tile() != 1 or not continuation):
+        raise ValueError("Decode tile experiment requires TC continuation")
     rows = getattr(host, "ifn_small_text_attention_tile", lambda: None)()
     device = getattr(cuda, "ifn_small_cuda_attention_tile", lambda: None)()
     if rows != device or rows not in (None, 64, 128, 512):
@@ -2273,7 +2278,7 @@ def run(args):
             attention = [CudaAttention(args.cuda_attention, gpu, *owned, args.resident_dense)
                          for gpu, owned in zip(gpu_ids, ranges) if args.cuda_attention]
             for stage in attention:
-                check_attention_tile(library, stage.lib)
+                check_attention_tile(library, stage.lib, continuation=args.continue_tc)
                 check_dense_profile(stage.lib, args.dense_tc, args.dense_parts)
                 check_flash_profile(stage.lib, args.flash)
             if args.retain_dense:

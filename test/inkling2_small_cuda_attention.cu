@@ -15,6 +15,13 @@
 extern "C" int ifn_small_cuda_attention_tile(void) { return IFN_SMALL_ATTENTION_ROWS; }
 #endif
 
+#ifdef IFN_SMALL_DECODE_TILE
+#if !defined(IFN_SMALL_LONG_PROMPT) || !defined(IFN_SMALL_QUERY_TILE) || !defined(IFN_SMALL_PROMPT_SOFTMAX) || defined(IFN_SMALL_SCALAR_ATTENTION)
+#error "Decode tiles require contiguous KV, tiled scores and ordered parallel softmax"
+#endif
+extern "C" int ifn_small_cuda_decode_tile_version(void) { return 1; }
+#endif
+
 #ifdef IFN_SMALL_FLASH
 extern "C" int ifn_small_cuda_flash_version(void) { return 1; }
 #endif
@@ -874,7 +881,13 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
         constexpr dim3 grid(1), block(ifn_small_heads);
 #else
         constexpr dim3 grid(ifn_small_heads), block(ifn_small_head);
+#ifdef IFN_SMALL_DECODE_TILE
+        // Long-prompt history never wraps. A single query can use the
+        // existing causal path too. Paired lanes have distinct KV banks.
+        if (!peer) {
+#else
         if (!peer && count > 1) {
+#endif
             for (int start = 0; start < count; start += ifn_small_score_rows) {
                 const int left = count - start;
                 const int n = left < ifn_small_score_rows ? left : ifn_small_score_rows;

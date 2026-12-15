@@ -51,8 +51,14 @@ int main() {
     ifn_check(cudaEventCreate(&stop));
     for (bool global : {false, true}) {
         for (int end : {32, 129, 1024, 1039, 4096, 8192, 8193, 16384, 21800, 32768, 33, 1025, 8195, 21801}) {
+#ifdef IFN_SMALL_BENCH_SINGLE_QUERY
+            // Compare a single query with the original scalar path below,
+            // including the 8192/8193 dispatch boundary and sliding heads.
+            constexpr int count = 1;
+#else
             const int count = end == 33 ? 2 : end == 1025 ? 7 : end == 8195 ? 17 : end == 21801 ? 31 :
                               end < rows ? end : rows;
+#endif
             const int pos = end - count;
             const size_t used = count * width * sizeof(float);
             auto reset = [&]() {
