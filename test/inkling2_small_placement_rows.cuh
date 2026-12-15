@@ -10,7 +10,7 @@ void ifn_measure_rows(ifn_device &owner, ifn_device &peer, int window, const int
     std::vector<float> x(lanes * width), result(lanes * width), reference(lanes * width);
     std::vector<ifn_small_route> sample(lanes);
     for (int j = 0; j < lanes; ++j) {
-        const int row = j * (rows / lanes) + 37;
+        const int row = rows == lanes ? j : j * (rows / lanes) + 37;
         sample[j] = routes[row];
         std::copy_n(inputs.data() + row * width, width, x.data() + j * width);
         std::copy_n(expected.data() + row * width, width, reference.data() + j * width);

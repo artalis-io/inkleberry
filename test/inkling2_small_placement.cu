@@ -18,8 +18,16 @@
 #endif
 
 namespace {
-constexpr int rows = IFN_SMALL_PROMPT_ROWS, picks = rows * 8, width = ifn_small_width;
+#ifdef IFN_SMALL_PLACEMENT_DECODE
+#ifndef IFN_SMALL_PLACEMENT_ROWS
+#error "Decode replay requires the resident row comparison"
+#endif
+constexpr int rows = 8, windows_per_layer = 127;
+#else
+constexpr int rows = IFN_SMALL_PROMPT_ROWS, windows_per_layer = 8;
 static_assert(rows == 1024);
+#endif
+constexpr int picks = rows * 8, width = ifn_small_width;
 static_assert(ifn_small_router_top == 8);
 
 void ifn_require(bool ok, const char *why) {
@@ -381,10 +389,10 @@ int main(int argc, char **argv) {
                  4 * ifn_stage_ring::batch * ifn_stage_ring::capacity);
 #endif
     std::ifstream input(argv[1]);
-    std::vector<std::vector<ifn_small_route>> windows(48 * 8, std::vector<ifn_small_route>(rows));
-    for (int i = 0; i < 48 * 8; ++i) {
+    std::vector<std::vector<ifn_small_route>> windows(48 * windows_per_layer, std::vector<ifn_small_route>(rows));
+    for (int i = 0; i < 48 * windows_per_layer; ++i) {
         int layer;
-        ifn_require((input >> layer) && layer == i/8, "Expected 8K layer-major capture");
+        ifn_require((input >> layer) && layer == i/windows_per_layer, "Expected layer-major capture");
         for (auto &row : windows[i]) {
             for (int k = 0; k < 8; ++k) {
                 int &id = row.ids[k];
@@ -429,18 +437,18 @@ int main(int argc, char **argv) {
 #else
     const int passes = argc == 6 ? 1 : 7;
 #endif
-    const int per_layer = passes * 8;
+    const int per_layer = passes * windows_per_layer;
     for (int step = 0; step < per_layer * 48; ++step) {
-        const int rep = (streaming ? step / 8 % passes : step / (48 * 8)) - 1;
-        const int i = streaming ? step / per_layer * 8 + step % 8 : step % (48 * 8);
-        const int layer = i / 8;
+        const int rep = (streaming ? step / windows_per_layer % passes : step / (48 * windows_per_layer)) - 1;
+        const int i = streaming ? step / per_layer * windows_per_layer + step % windows_per_layer : step % (48 * windows_per_layer);
+        const int layer = i / windows_per_layer;
         if (streaming) {
             if (step % per_layer == 0) {
                 host.read(layout, layer < 40);
                 first.bind(host, layer < 40);
                 second.bind(host, layer < 40);
             }
-            if (i % 8 == 0)
+            if (i % windows_per_layer == 0)
                 std::fill_n(host.seen, 384, false);
             host.select(windows[i]);
         }
@@ -470,9 +478,13 @@ int main(int argc, char **argv) {
 #endif
         }
 #ifdef IFN_SMALL_PLACEMENT_ROWS
-        ifn_measure_rows(owner, peer, i, maps, windows[i], x, expected);
+        // Qualify every step. Time eight evenly spaced samples per layer.
+        constexpr int interval = (windows_per_layer + 7) / 8;
+        if ((i % windows_per_layer) % interval == 0)
+            ifn_measure_rows(owner, peer, layer * 8 + (i % windows_per_layer) / interval,
+                             maps, windows[i], x, expected);
 #endif
-        if (i % 8 == 7)
+        if ((i + 1) % windows_per_layer == 0)
             std::fflush(stdout);
     }
     if (!expected.empty())
