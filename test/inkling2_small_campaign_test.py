@@ -4,12 +4,32 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from benchmark_small_campaign import compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
+from benchmark_small_campaign import corpus_inputs, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, label_uploads, projections, tc_projections
 from analyze_small_campaign import direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
+
+
+class Corpus(unittest.TestCase):
+    def test_order_and_truncation(self):
+        tokenizer = Mock()
+        tokenizer.encode.side_effect = [Mock(ids=[i, 1, 2]) for i in range(4)]
+        inputs = corpus_inputs(tokenizer, 2)
+        self.assertEqual(list(inputs), ["c", "docs", "python", "cuda"])
+        self.assertEqual(list(inputs.values()), [[i, 1] for i in range(4)])
+        for call in tokenizer.encode.call_args_list:
+            self.assertTrue(call.args[0])
+            self.assertEqual(call.kwargs, {"add_special_tokens": False})
+
+    def test_reject_short_and_duplicate_prefixes(self):
+        for ids in ([1], [1, 2, 4]):
+            tokenizer = Mock()
+            tokenizer.encode.side_effect = [Mock(ids=[1, 2, 3]), Mock(ids=ids)]
+            with self.assertRaisesRegex(ValueError, "docs"):
+                corpus_inputs(tokenizer, 2)
 
 
 class Occupancy(unittest.TestCase):

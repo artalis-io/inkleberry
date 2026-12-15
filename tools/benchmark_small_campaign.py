@@ -82,12 +82,37 @@ def affinity_holdout(tokenizer):
     return prompts
 
 
+def corpus_inputs(tokenizer, length):
+    """Fixed, non-repeating repository excerpts for retention qualification."""
+    root = Path(__file__).resolve().parents[1]
+    sources = {
+        "c": ("src/model/{}.c", "weights_recipe tokenizer tokenizer_load stream inkling"),
+        "docs": ("docs/{}.md", "serving-contract serving-operations inference-abi serving-vision release-readiness"),
+        "python": ("tools/{}.py", "qualify_mixed_http qualify_cohort_http qualify_http fixed_cohort_soak"),
+        "cuda": ("cuda/{}.cu", "kernels_prefill kernels_dspark"),
+    }
+    prompts = {}
+    for name, (pattern, stems) in sources.items():
+        text = "\n\n".join((root / pattern.format(stem)).read_text(encoding="utf-8") for stem in stems.split())
+        ids = tokenizer.encode(text, add_special_tokens=False).ids[:length]
+        if len(ids) != length or ids in prompts.values():
+            raise ValueError(f"Short or duplicate corpus prompt: {name}")
+        prompts[name] = ids
+    return prompts
+
+
 def prepare(model, out, suite, length):
     from tokenizers import Tokenizer, __version__
     path = model / "tokenizer.json"
     if __version__ != TOKENIZERS_VERSION or hashlib.sha256(path.read_bytes()).hexdigest() != PIN["sha256"]["tokenizer.json"]:
         raise ValueError("Use the pinned tokenizer and version")
     tokenizer = Tokenizer.from_file(str(path))
+    if suite == "corpus":
+        prompts = corpus_inputs(tokenizer, length)
+        out.mkdir()
+        for name, ids in prompts.items():
+            (out / name).write_text(" ".join(map(str, ids)) + "\n")
+        return
     if suite in ("turnover", "affinity-holdout"):
         if length != 128:
             raise ValueError("Turnover uses 128 positions")
@@ -484,7 +509,7 @@ if __name__ == "__main__":
     inputs = cmd.add_parser("prepare")
     inputs.add_argument("model", type=Path)
     inputs.add_argument("out", type=Path)
-    inputs.add_argument("suite", choices=["dev", "held", "turnover", "affinity-holdout"])
+    inputs.add_argument("suite", choices=["dev", "held", "corpus", "turnover", "affinity-holdout"])
     inputs.add_argument("length", type=int, choices=[128, 512, 2048, 4096, 8192, 16384, 21800, 32768])
     analyze = cmd.add_parser("summarize")
     analyze.add_argument("reports", nargs="+", type=Path)

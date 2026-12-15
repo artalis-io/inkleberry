@@ -3,7 +3,7 @@
 set -euo pipefail
 : "${MODEL:?}" "${VERIFIED:?}" "${HOST:?}" "${CUDA:?}" "${OUT:?}" "${GPU0:?}" "${GPU1:?}"
 case ${1:-fast} in fast|tc-panel|tc-prefix|affinity-reference|affinity|turnover|joint-turnover|capture-turnover|admission|quantum|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|capture-decode|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
-[[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held ]]
+[[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held || ( ${SUITE:-dev} = corpus && ${1:-} = tc-panel ) ]]
 [[ $GPU0 != "$GPU1" ]]
 [[ $(ulimit -l) = unlimited || $(ulimit -l) -ge 62914560 ]]
 [[ $(nvidia-smi --query-gpu=uuid --format=csv,noheader -i 0) = "$GPU0" ]]
@@ -191,7 +191,12 @@ if [[ ${1:-} = joint-turnover || ${1:-} = turnover || ${1:-} = capture-turnover 
     admission "$OUT/reference/generation.json" "${panel[@]}"
     exit 0
 fi
-if [[ ${SUITE:-dev} = held ]]; then
+if [[ ${SUITE:-dev} = corpus ]]; then
+    read -ra a <corpus/c
+    read -ra b <corpus/docs
+    read -ra c <corpus/python
+    read -ra d <corpus/cuda
+elif [[ ${SUITE:-dev} = held ]]; then
     read -ra a <held/hungarian
     read -ra b <held/math
     read -ra c <held/extraction
