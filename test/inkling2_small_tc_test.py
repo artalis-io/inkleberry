@@ -126,6 +126,38 @@ class Profiles(unittest.TestCase):
             with self.assertRaises(ValueError):
                 tc.check_panel(ref, timed)
 
+    def test_staged_panel_requires_both_devices_and_separate_byte_counts(self):
+        ref, timed = self.paths
+        run = json.loads((ref / "generation.json").read_text())["runs"][0]
+        ram = dict(process_storage_read_bytes=0)
+        tiers = [dict(gpu=i, hits=383, misses=1, expert_upload_bytes=100,
+                      pinned_upload_bytes=30, staged_upload_bytes=50+i) for i in range(2)]
+        run.update(decode_seconds=[], prefill_seconds=1, expert_tiers=tiers, prefill_expert_tiers=tiers,
+                   tc_picks=[384, 384], prefill_ram=ram, decode_ram=ram, prompt_swap_bytes=[0, 0])
+        data = dict(prompts=[[i, 1] for i in range(4)], generate=1, runs=[run] * 8,
+                    scan_stage_mib=128, expert_pinned_mib=61432, expert_placement="prompt-even-odd-parallel")
+        for i in range(8):
+            for name in ("logits-{}.f32", "prompt-{}.jsonl"):
+                (ref / name.format(i)).write_bytes((ref / name.format(0)).read_bytes())
+        (ref / "generation.json").write_text(json.dumps(data))
+        del run["prompt_trace"]
+        path = timed / "generation.json"
+        path.write_text(json.dumps(data))
+        warm = tc.check_panel(ref, timed)["warm"]
+        self.assertEqual(warm["pinned"], [210, 210])
+        self.assertEqual(warm["staged"], [350, 357])
+        self.assertEqual(warm["pageable"], [140, 133])
+        for bad in (0, -1, 71, 0.5):
+            tiers[1]["staged_upload_bytes"] = bad
+            path.write_text(json.dumps(data))
+            with self.assertRaises(ValueError):
+                tc.check_panel(ref, timed)
+        tiers[1]["staged_upload_bytes"] = 51
+        run["expert_tiers"] = list(reversed(tiers))
+        path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "total uploads"):
+            tc.check_panel(ref, timed)
+
     def test_router_replay(self):
         import ctypes as C
         import inkling2_small_text as fixture

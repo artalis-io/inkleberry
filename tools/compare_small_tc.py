@@ -88,6 +88,32 @@ def compare_windows(reference, candidate, *, index=0, prompts=1):
                 logits_sha256=runs[0]["logits_sha256"], expert_groups=groups)
 
 
+def scan_traffic(runs):
+    """Distinguish pinned backing, explicit staging and ordinary pageable uploads."""
+    totals = [0, 0]
+    traffic = []
+    for run in runs:
+        tiers = run["prefill_expert_tiers"]
+        if [t["gpu"] for t in tiers] != [0, 1]:
+            raise ValueError("Expected both scan uploaders")
+        # One prediction means there are no decode transfers.
+        if tiers != run["expert_tiers"]:
+            raise ValueError("Scan traffic differs from total uploads")
+        row = []
+        for t in tiers:
+            uploaded, pinned, staged = (t[k] for k in (
+                "expert_upload_bytes", "pinned_upload_bytes", "staged_upload_bytes"))
+            if (any(type(x) is not int or x < 0 for x in (uploaded, pinned, staged))
+                    or pinned + staged > uploaded):
+                raise ValueError("Inconsistent scan transfer counters")
+            totals[t["gpu"]] += staged
+            row.append((pinned, staged, uploaded - pinned - staged))
+        traffic.append(row)
+    if not all(totals):
+        raise ValueError("No staged copies observed on one or both GPUs")
+    return traffic
+
+
 def check_panel(reference, candidate):
     """Match untraced timing to a repeated, fully captured four-prompt panel."""
     from benchmark_small_campaign import summarize
@@ -109,11 +135,23 @@ def check_panel(reference, candidate):
         if any(run[k] != ref[k] for k in ("tokens", "tc_picks", "logits_sha256")):
             raise ValueError("Timed panel differs from capture")
 
+    traffic = None
+    if "scan_stage_mib" in data:
+        if (data["scan_stage_mib"] != 128 or data["expert_pinned_mib"] <= 128
+                or data["expert_placement"] != "prompt-even-odd-parallel"):
+            raise ValueError("Unexpected staged scan configuration")
+        scan_traffic(data["runs"])
+        traffic = scan_traffic(runs)
+
     def phase(start, stop):
         part = samples[start:stop]
-        return dict(prefill=sum(len(prompts[i % 4]) for i in range(start, stop)) / sum(x["wall"] for x in part),
-                    slowest=max(x["wall"] for x in part), storage=sum(x["storage"] for x in part),
-                    upload=sum(x["upload"] for x in part))
+        result = dict(prefill=sum(len(prompts[i % 4]) for i in range(start, stop)) / sum(x["wall"] for x in part),
+                      slowest=max(x["wall"] for x in part), storage=sum(x["storage"] for x in part),
+                      upload=sum(x["upload"] for x in part))
+        if traffic is not None:
+            for j, name in enumerate(("pinned", "staged", "pageable")):
+                result[name] = [sum(row[gpu][j] for row in traffic[start:stop]) for gpu in (0, 1)]
+        return result
 
     return dict(first=phase(0, 1), unseen=phase(1, 4), revisited=phase(4, 8), warm=phase(1, 8))
 
