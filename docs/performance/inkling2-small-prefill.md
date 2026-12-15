@@ -1496,3 +1496,43 @@ and expert outputs on identical hidden states and test more ambiguous
 continuations. The large long-prompt drift already present in the
 residual control remains unresolved. Wider tiles must also be compared
 under the original arithmetic to isolate scheduling gains.
+
+### Router replay at the first two switches
+
+Use the diagnostic at `4b3ed88` on core-1 with the same three builds
+and the 8,192-token C input above. The probe reads the actual FP32
+router input immediately after device selection and before the
+in-place expert step. It expands each of the 384 BF16 checkpoint
+rows exactly, computes a dot product with Python double products and
+`math.fsum`, then applies sigmoid and the FP32 correction bias in
+double precision. These are replay margins between ranks eight and
+nine. They are **not** device FP32 scores.
+
+```bash
+export INKLEBERRY_SMALL_TRACE_PROMPT=1
+export INKLEBERRY_SMALL_ROUTE_PROBE=0:7648,1:7648,13:5600,14:5600
+# Run each profile as in $RAW/router1/run.sh with LENGTH=8192 REPEAT=3.
+for pair in exact-pre pre-dense; do
+    python3 -B tools/compare_small_tc.py "${pair%-*}/long8192" \
+        "${pair#*-}/long8192" >"$pair.json"
+done
+```
+
+| First switch | Earlier profile, ranks 8/9 | Later profile, ranks 8/9 | Input RMS difference | Largest input difference |
+|---|---|---|---:|---:|
+| FP32 → residual, L1 at 7648 | 222/359, gap 2.875e-7 | 359/222, gap 2.367e-7 | 1.371e-6 | 7.212e-6 |
+| Residual → split-K, L14 at 5600 | 4/100, gap 1.242e-9 | 100/4, gap 6.150e-8 | 4.959e-7 | 1.892e-6 |
+
+The FP64 top eight agree with the device for each side of both
+switches. FP32 and residual inputs at L0 position 7648 were identical.
+Residual and split-K already differed at L13 position 5600 (RMS
+4.455e-7) while selecting the same experts. The inputs alone suffice
+to reverse both decisions. This explains the two first switches without
+requiring an error in the selector. It does not establish that all
+later changes are benign or isolate the first arithmetic difference.
+Keep the FP32 oracle and exclude all probe runs from timing.
+
+Each profile reproduced its previous route packets and logits byte
+for byte across all three runs. The comparison also checks repeated
+probe records, including IDs and coefficients, at the switch.
+Raw files are under `$RAW/router1/{pre,dense,exact}/long8192`.
