@@ -1666,3 +1666,50 @@ control. Expert uploads were unchanged, with peaks of 90,880 /
 the original 32-row split-K control. Keep the option for further
 qualification. Two warm samples on one input do not establish tails,
 other workload performance, routing agreement or generation quality.
+
+### Replaying the same experts across four windows
+
+Hypothesis from the [Maya comparison](inkling2-small-competitive-assessment.md).
+If a compressed expert is already resident, expanding it into FP16 again
+still costs device traffic. Hold the arithmetic fixed while moving that
+expansion outside four consecutive 2,048-row matrix partitions.
+
+Isolated core-1 screen based on `37171cd` using the corrected 128-row
+attention fixture, four-query values, striped EP, residual NVFP4,
+split-K dense and 24-miss waves. No MXFP8 arithmetic changes. The
+reference is the experimental 2K residual profile, not the FP32 oracle.
+Use `$RAW/{union8a,union8b,union8ctrl}/run.sh` in that order. Each script
+runs `INKLEBERRY_SMALL_TRACE_PROMPT=1 LENGTH=8192 REPEAT=3` in extended
+mode, new history on each run. These rates include trace capture.
+The first request starts with empty expert caches. Two repeats are a
+screen only. Reproduce the comparison from `$RAW` with
+`python3 union8a/review.py union8ctrl union8b union8a`.
+
+| Expert window / GEMM partition | First tok/s | Warm tok/s | Peak MiB GPU 0 / 1 | Changed selections | Final logits |
+|---|---:|---:|---:|---:|---|
+| 2K / 2K control | 124.51 | 348.63, 365.15 | 90,834 / 89,302 | 0 | reference |
+| 8K / 8K | 141.19 | 412.44, 394.73 | 90,864 / 89,302 | 490,752 | relative L2 0.0811 |
+| 8K / 2K | 146.87 | 394.63, 388.71 | 90,866 / 89,298 | 0 | byte identical |
+
+Changed selections count missing expert IDs per position and layer
+out of 3,145,728. Sorting the IDs and counting unequal array positions
+would overcount substitutions. The first 8K / 8K difference replaces
+320 with 325 at layer 1, position 2,491, zero-based. All three profiles
+predicted token 9. Reject unpartitioned execution for this contract.
+
+In the 8K / 2K arm the stable gather, weight expansion, activation and
+scatter run across the union. Only the two GEMMs split by original
+token position. This restores all 48 layers' selections and all 200,058
+final logits for all three runs. NVFP4 groups fall from 38,963 to
+11,658. The warm screen improves 9.7%. Group count does not measure
+expert uploads. Near-equal peak allocations reflect the fixed overall
+budget, which also pays for larger temporary buffers.
+
+The source deltas remain isolated in `union8{a,b}/window.patch`.
+The partitioned patch SHA-256 is
+`6299d9163237e7fc243160204e5bbc6c211122bc159c72a52082afbe93bcef82`.
+The prototype reuses the 4K build switch in a scratch checkout. It
+does not qualify an unrestricted 8K launch. In particular 8,192 rows
+times eight picks can exceed CUDA grid Y in a single unsplit activation
+launch. A retained implementation must bound such launches and test
+irregular tails and alternate placements.
