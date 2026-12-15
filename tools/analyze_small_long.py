@@ -107,7 +107,7 @@ def projections(rows, n):
                                for k in picks})
 
 
-def tc_projections(rows, n):
+def tc_projections(rows, n, width=8192):
     """Match complete single-component gather-to-scatter groups in stream order."""
     rows = iter(rows)
     groups = {}
@@ -118,7 +118,7 @@ def tc_projections(rows, n):
             if name.startswith("ifn_tc_") or name == "ifn_mx_expand":
                 raise ValueError("Orphaned expert launch")
             continue
-        if not 1 <= count <= min(n, 8192) or y != 1 or gpu not in (0, 1):
+        if not 1 <= count <= min(n, width, 16384) or y != 1 or gpu not in (0, 1):
             raise ValueError("Invalid expert gather")
         expand, up, activation, contract, down, scatter = [next(rows, ()) for _ in range(6)]
         if any(row[1:3] != (gpu, stream) for row in (expand, up, activation, contract, down, scatter)):
@@ -140,7 +140,7 @@ def tc_projections(rows, n):
                 raise ValueError("Mixed NVFP4 unpack profiles")
             nv_grid = expand[3]
         picks[fmt] += count
-        bucket = next(limit for limit in (16, 32, 64, 128, 256, 512, 8192) if count <= limit)
+        bucket = next(limit for limit in (16, 32, 64, 128, 256, 512, 8192, 16384) if count <= limit)
         stat = groups.setdefault((fmt, bucket), Counter())
         stat.update(groups=1, picks=count, gather_ns=gather, up_unpack_ns=expand[-1],
                     up_ns=up[-1], activation_ns=activation[-1], down_unpack_ns=contract[-1],
@@ -183,7 +183,7 @@ def breakdown(path, reference, tc=False):
                 arm["tc_groups"] = tc_projections(db.execute("""
                     SELECT s.value,deviceId,streamId,gridX,gridY,end-start
                     FROM CUPTI_ACTIVITY_KIND_KERNEL k JOIN StringIds s ON s.id=k.shortName
-                    WHERE start>=? AND end<=? ORDER BY deviceId,streamId,start""", interval), n)
+                    WHERE start>=? AND end<=? ORDER BY deviceId,streamId,start""", interval), n, data["expert_window_rows"])
                 continue
             arm["attention_s"] = attention(db.execute("""
                 SELECT s.value,deviceId,gridX,gridY,gridZ,end-start

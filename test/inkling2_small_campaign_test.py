@@ -137,12 +137,12 @@ class Occupancy(unittest.TestCase):
 
 class LongTrace(unittest.TestCase):
     def test_tc_groups_validate_stream_shape_and_coverage(self):
-        def group(device, name, grid):
+        def group(device, name, grid, count=65):
             def row(kernel, x, y=1):
                 return kernel, device, 14, x, y, 100
-            gemm = row("nvjet_sm120_hss_mma_64x64x64_6", 16, 9)
-            return [row("ifn_tc_gather", 65), row(name, grid), gemm, row("ifn_tc_swiglu", 585),
-                    row(name, grid // 2), gemm, row("ifn_tc_scatter", 65)]
+            gemm = row("nvjet_sm120_hss_mma_64x64x64_6", 8 * ((count + 63) // 64), 9)
+            return [row("ifn_tc_gather", count), row(name, grid), gemm, row("ifn_tc_swiglu", 9 * count),
+                    row(name, grid // 2), gemm, row("ifn_tc_scatter", count)]
 
         for grid in (5184, 10368):
             rows = group(0, "ifn_tc_unpack", grid) * 320 + group(1, "ifn_mx_expand", 10368) * 64
@@ -157,6 +157,11 @@ class LongTrace(unittest.TestCase):
                 bad[2] = (*rows[2][:column], value, *rows[2][column+1:])
                 with self.assertRaises(ValueError):
                     tc_projections(bad, 65)
+
+        wide = group(0, "ifn_tc_unpack", 5184, 16384) * 320 + group(1, "ifn_mx_expand", 10368, 16384) * 64
+        self.assertEqual(tc_projections(wide, 16384, 16384)[0]["max_rows"], 16384)
+        with self.assertRaisesRegex(ValueError, "Invalid expert gather"):
+            tc_projections(wide, 16384, 8192)
 
     def test_partial_attention_tile(self):
         rows = []
