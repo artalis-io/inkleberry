@@ -996,3 +996,57 @@ is 2.05–2.21 times Maya's published fresh-prompt time. Checkpoints,
 KV precision, inputs and cache conditions differ. No generation,
 inter-token latency, MTP or concurrent-request result follows from
 these single-prediction runs.
+
+### Previous-window staging at 21,800 positions
+
+[Method and reproduction](inkling2-small-prefill.md#previous-window-ram-prefetch)
+and [profile](inkling2-small-profiling.md#staging-during-attention).
+Experimental diagnostic only. Both library binaries are unchanged from
+the combined trial. Source base `e7eb505`, signed implementation
+`18013e3`. The timing arm predates the short-prompt guard in that
+commit. With 21,800 positions the guard is inactive.
+
+- `pfatt1/capture` matched `combo1/capture` byte for byte for all
+  three 8192-token routing traces and logit vectors. On the first
+  request there was no prediction history. All 11,901 uploads selected
+  ahead of the subsequent two passes were used immediately.
+- `pfatt2/trial` reproduced the full logit digest, winner 150497 and
+  tensor-core selection counts in all seven runs against
+  `combolong/trial`. Both sampled zero swap. Both peaked at
+  90,866 / 89,300 MiB and transferred the same expert bytes per
+  request. The trial prefetched 820.13 GiB over six repeats, of
+  which 33.08 GiB were unused in the immediate window. Waiting for
+  both uploaders before routing cost 1.81–2.00 s per repeat.
+- Before the guard, `pfattheld/capture` matched all eight routing
+  traces and logit vectors in `comboheld/capture`. Cycling Hungarian,
+  math, extraction and legal prompts twice at 512 positions increased
+  expert H2D over the seven transitions from 615.81 to 820.36 GiB
+  (+33.2%). Reject this strategy on short prompts. With the guard,
+  `pfshort/capture` matched the demand-only per-device byte counts,
+  routes and logits on all eight requests. Speculative bytes were zero.
+  Do not use capture timings. The guarded panel also recorded up to
+  4,223,238,144 bytes of process swap.
+- Reject `pfattreturn/trial` for timing. The first prompt ended with
+  17,119,674,368 bytes of process swap. A subsequent preflight
+  refused to start under memory pressure. No system settings changed.
+
+The trial recorded 377.84 tok/s on startup and warm rates of 1366.19,
+1418.89, 1420.56, 1410.17, 1433.45 and 1431.49 tok/s. The warm
+median was 1419.73 ± 10.66 MAD (15.355 s through prediction). The
+first prompt did no prefetch. Its 124,428,357,632 storage bytes
+differ from the original control's 118,578,139,136. Do not infer
+a cold benefit or regression from these single starts.
+
+The clean reversal is `pfreverse3/trial` at `18013e3`. All 21
+predictions across the retained three arms reproduced the full logit
+digest and sampled zero swap. The reversal recorded 385.67 tok/s on
+startup and 1368.54 warm (1329.07–1373.35). Against demand-only
+controls before and after, warm median throughput rose 4.36% and
+3.74%. Paired bootstrap 95% ranges over six repeat indices were
++3.14–5.51% and +2.99–4.42% (`pfreverse3/comparison.json`).
+These describe repeat variability on one fixed input. Different
+prompts, cold performance and generated-token latency remain open.
+
+Keep the guarded strategy opt-in for further experiments. Check
+long unseen transitions before adopting it. The small gain and
+limited observed overlap give no reason to extend lookahead depth.
