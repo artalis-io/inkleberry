@@ -47,6 +47,35 @@ def summarize(rows, windows=384, *, staging=False):
     return result
 
 
+def resident_groups(rows, windows=384):
+    """Compare equal-work sweeps, each covering eight rows in every window."""
+    sweeps = {(batch, mode): [[] for _ in range(7)] for batch in (1, 2, 4, 8) for mode in (0, 1)}
+    for repeat, window, batch, policy, elapsed in rows:
+        key = int(batch), int(policy)
+        index, rep, seconds = int(window), int(repeat), float(elapsed)
+        if (key not in sweeps or rep not in range(-1, 6) or index != len(sweeps[key][rep+1])
+                or not math.isfinite(seconds) or seconds <= 0):
+            raise ValueError("Invalid group observation")
+        sweeps[key][rep+1].append(seconds)
+    if any(len(series) != windows for cell in sweeps.values() for series in cell):
+        raise ValueError("Incomplete group sweep")
+    totals = {k: list(map(sum, cell[1:])) for k, cell in sweeps.items()}
+    result = {}
+    for (batch, mode), series in totals.items():
+        name = "stripe" if mode else "layer"
+        item = dict(seconds=series, median=median(series))
+        for label, base in (("vs_layer", (batch, 0)), ("vs_single", (1, mode))):
+            rng = random.Random(127)
+            ratios = []
+            for _ in range(10000):
+                ids = rng.choices(range(6), k=6)
+                ratios.append(median(totals[base][i] for i in ids) / median(series[i] for i in ids))
+            ratios.sort()
+            item[label] = [median(totals[base])/median(series), ratios[250], ratios[9749]]
+        result[f"{name}_{batch}"] = item
+    return result
+
+
 def profile(db, windows=384):
     """Sweep the policy ranges once. Exclude setup, weight reads and result checks."""
     from analyze_small_campaign import direction, utilization
@@ -111,6 +140,9 @@ if __name__ == "__main__":
         with Path(filename).open() as source:
             data = csv.reader(source)
             header = next(data)
+            if header == ["repeat", "window", "rows", "policy", "seconds"]:
+                print(json.dumps(resident_groups(data)))
+                continue
             staging = header == ["repeat", "window", "staging_policy", "seconds"]
             if not staging and header != ["repeat", "window", "policy", "seconds"]:
                 raise ValueError("Unexpected placement header")

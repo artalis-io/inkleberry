@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from replay_small_placement import placement, replay, windows, handoff, transition
 from analyze_small_routes import Cache
 from inkling2_small_blocks import resident_bytes
-from summarize_small_placement import profile, summarize
+from summarize_small_placement import profile, summarize, resident_groups
 
 
 class Placement(unittest.TestCase):
@@ -80,6 +80,16 @@ class Placement(unittest.TestCase):
         for bad in (rows[:-1], rows+[rows[-1]], [(0, 0, -1, 1)], [(1, 0, 1, float("nan"))]):
             with self.assertRaises(ValueError):
                 summarize(bad, 1)
+
+    def test_resident_groups(self):
+        rows = [(rep, 0, batch, mode, (2-mode)/batch if rep >= 0 else 50)
+                for rep in range(-1, 6) for batch in (1, 2, 4, 8) for mode in (0, 1)]
+        group = resident_groups(rows, 1)["stripe_4"]
+        self.assertEqual(group["vs_layer"], [2, 2, 2])
+        self.assertEqual(group["vs_single"], [4, 4, 4])
+        for bad in (rows[:-1], rows + rows[:1], [(1, 0, 3, 0, 1)], [(1, 0, 4, 0, float("nan"))]):
+            with self.assertRaises(ValueError):
+                resident_groups(bad, 1)
 
     def test_profile(self):
         db = sqlite3.connect(":memory:")
