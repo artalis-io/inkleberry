@@ -2,6 +2,7 @@
 """Compare Small's striped prompt with the same one-device arithmetic, without a checkpoint."""
 
 import argparse
+from array import array
 from contextlib import ExitStack
 import ctypes as C
 import math
@@ -27,7 +28,8 @@ def exercise(library, layer):
         assert index == layer
         # The device upload is synchronous. Consecutive slots get different
         # weights so returning a different rank or row changes the sum.
-        C.memset(weights, (0x11 * (1 + slot % 5)) if nvfp4 else (0x38 + slot % 7), size)
+        pattern = (0x11 * (1 + slot % 5)) if nvfp4 else (0x38 + slot % 7)
+        C.memset(weights, pattern if slot < 2 * TOP_K else 0, size)
         for bank in range(2):
             views[bank] = View(C.addressof(weights), C.addressof(scales), C.addressof(outer),
                                size >> bank, C.sizeof(scales) >> bank, 4, 1, HIDDEN, HIDDEN >> bank,
@@ -68,7 +70,13 @@ def exercise(library, layer):
             raise AssertionError("Missing refill failure")
         loader.expert = expert
         for selected in (range(TOP_K), range(0, 2 * TOP_K, 2), range(1, 2 * TOP_K, 2), range(TOP_K)):
-            expected = project(control, selected)
+            if hasattr(control.projections.lib, "ifn_small_cuda_ep_sum_version") and selected == range(TOP_K):
+                # The zero router gives unit coefficients. Pad each stripe
+                # with zero experts and add the two control sums in FP32.
+                halves = [array("f", project(control, [*selected[i::2], *range(16, 20)])) for i in (0, 1)]
+                expected = array("f", (a + b for a, b in zip(*halves, strict=True))).tobytes()
+            else:
+                expected = project(control, selected)
             for cache in caches:
                 if project(cache, selected) != expected:
                     raise AssertionError((layer, cache.projections.gpu, selected))

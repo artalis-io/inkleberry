@@ -1798,6 +1798,8 @@ def generate(args, library, loader, profile, caches):
         numerical["prompt_eviction"] = "previous-layer-mru-v1"
     if args.prompt_ep:
         numerical["expert_placement"] = "prompt-even-odd-" + args.prompt_ep
+    if getattr(args, "ep_sum", False):
+        numerical["expert_reduction"] = "stripe-f32-v1"
     if args.maya_tc:
         numerical["prefill_profile"] = args.maya_tc
         if args.mx_tc:
@@ -1905,6 +1907,9 @@ def run(args):
             if args.fixed_gemm and len(set(map(tuple, args.fixed_algorithms))) != 1:
                 raise ValueError("Different fixed GEMM algorithms across GPUs")
             for device in projections:
+                version = getattr(device.lib, "ifn_small_cuda_ep_sum_version", None)
+                if (version is not None) != args.ep_sum or (version is not None and version() != 1):
+                    raise ValueError("Striped reduction requires matching --ep-sum and CUDA build")
                 validate = getattr(device.lib, "ifn_small_cuda_mx_scales", None)
                 if (validate is not None) != args.mx_tc:
                     raise ValueError("MXFP8 TC requires matching --mx-tc and CUDA build")
@@ -2164,6 +2169,7 @@ if __name__ == "__main__":
     for name in ("model", "verified", "library", "output"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--trace-cases", type=Path)
+    parser.add_argument("--ep-sum", action="store_true", help="Experimental FP32 sum per GPU before peer return")
     parser.add_argument("--fixed-gemm", action="store_true",
                         help="Fix one cuBLASLt algorithm per expert projection")
     parser.add_argument("--flash", action="store_true",
@@ -2352,6 +2358,9 @@ if __name__ == "__main__":
                                and args.prompt_reuse == 4 and args.cuda_gpu == 0 and args.second_gpu == 1
                                and args.layer_cut == 24 and not args.frequency_cache):
         parser.error("--prompt-ep requires long 24/24 overlapped CUDA prefill on GPUs 0/1 with four-row reuse")
+    if args.ep_sum and not (args.prompt_ep and args.mx_tc and args.fixed_gemm and args.dense_parts == 8
+                            and args.maya_tc == "maya-nvfp4-residual-f32-v1"):
+        parser.error("--ep-sum requires the striped fixed-GEMM all-layer residual K8 profile")
     if args.dense_parts == 1 and not (args.fixed_gemm and args.flash and args.mx_tc
                                       and args.maya_tc == "maya-nvfp4-residual-f32-v1"):
         parser.error("Direct BF16 requires fixed GEMM, fused attention and all-layer residual experts")

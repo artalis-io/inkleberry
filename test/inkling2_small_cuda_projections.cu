@@ -130,6 +130,9 @@ struct ifn_small_cuda_work {
     // order array remains alive until the execution stream is drained.
     int early = 0;
 #ifdef IFN_SMALL_PROMPT_WAVES
+#ifdef IFN_SMALL_EP_SUM
+    bool peer_sum = false;
+#endif
     bool waves = false;
     int wave_ready = 0, wave_done = 0;
 #endif
@@ -1104,6 +1107,9 @@ ifn_small_cuda_prompt_abort(ifn_small_cuda_work *work) {
     IFN_SMALL_CUDA_TRY(cudaStreamSynchronize(work->stream));
     work->pending_rows = work->early = 0;
 #ifdef IFN_SMALL_PROMPT_WAVES
+#ifdef IFN_SMALL_EP_SUM
+    work->peer_sum = false;
+#endif
     work->waves = false;
     work->wave_ready = work->wave_done = 0;
 #endif
@@ -1298,6 +1304,9 @@ ifn_small_cuda_decode_post(ifn_small_cuda_work *work, int layer, const uint8_t *
     return ifn_small_split_decode(work, layer, route);
 }
 
+#if defined(IFN_SMALL_EP_SUM) && !defined(IFN_SMALL_PROMPT_EP)
+#error "Local sums require striped prompts"
+#endif
 #ifdef IFN_SMALL_PROMPT_EP
 #include "inkling2_small_cuda_ep.cuh"
 #endif
@@ -1344,8 +1353,14 @@ static int ifn_small_finish_prompt(ifn_small_cuda_work *work, int layer, const i
             }
             IFN_SMALL_CUDA_TRY(ifn_small_prompt_range(work, work->early, picks - work->early));
         }
-        ifn_small_accumulate_selected<<<dim3(ifn_small_width / 128, count), 128, 0, stream>>>(
-            p->input, p->output, p->routes);
+#ifdef IFN_SMALL_EP_SUM
+        if (work->peer_sum)
+            ifn_small_ep_reduce<<<dim3(ifn_small_width / 128, count), 128, 0, stream>>>(
+                p->input, p->output, p->routes, work->gpu, p->up);
+        else
+#endif
+            ifn_small_accumulate_selected<<<dim3(ifn_small_width / 128, count), 128, 0, stream>>>(
+                p->input, p->output, p->routes);
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
         // The per-pick output is dead after accumulation. Reuse its first
         // count rows for the ordered sequence convolution.

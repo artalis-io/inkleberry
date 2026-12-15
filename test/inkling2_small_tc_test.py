@@ -270,6 +270,26 @@ class Profiles(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "dispatch"):
             tc.compare(*self.paths)
 
+    def test_striped_sum_requires_rank_control(self):
+        for i, directory in enumerate(self.paths):
+            path = directory / "generation.json"
+            data = dict(json.loads(path.read_text()), prefill_profile="maya-nvfp4-residual-f32-v1",
+                        mx_profile="mxfp8-shift12-residual-f32-v1", expert_window_rows=8192,
+                        dense_profile="bf16x3-k8-f32-v1", attention_profile="maya-flash-f16-f32kv-v1",
+                        attention_tile=128, expert_placement="prompt-even-odd-parallel",
+                        expert_gemm=dict(profile="lt-128col-nosplit-v1", algorithms=[[67, 67]] * 2))
+            if i:
+                data["expert_reduction"] = "stripe-f32-v1"
+            for run in data["runs"]:
+                run["tc_picks"] = [384, 384]
+            path.write_text(json.dumps(data))
+        self.assertEqual(tc.compare(*self.paths)["expert_reduction"], "stripe-f32-v1")
+        for change in (dict(expert_reduction="unknown"), dict(dense_profile="bf16-rn-direct-f32-v1"),
+                       dict(prefill_profile="maya-nvfp4-f16-f32-v1")):
+            path.write_text(json.dumps({**data, **change}))
+            with self.assertRaises(ValueError):
+                tc.compare(*self.paths)
+
     def test_direct_dense_only(self):
         for i, directory in enumerate(self.paths):
             path = directory / "generation.json"

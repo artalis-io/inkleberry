@@ -130,12 +130,16 @@ def compare(reference, candidate, index=0):
     direct = dense == "bf16-rn-direct-f32-v1"
     single = profile == "maya-nvfp4-f16-f32-v1" and dense is not None
     mx = b.pop("mx_profile", None)
-    all_layers = single or direct
+    reduction = b.pop("expert_reduction", None)
+    if reduction is not None and (reduction != "stripe-f32-v1" or not split_trial or single
+                                  or "expert_reduction" in a):
+        raise ValueError("Expected rank-ordered control for striped reduction")
+    all_layers = single or direct or reduction is not None
     control = "maya-nvfp4-residual-f32-v1" if single else profile
     if all_layers and (not (split_trial or direct) or (single and direct)
                        or a.pop("mx_profile", None) != "mxfp8-shift12-residual-f32-v1"
                        or not mx or not b.get("expert_gemm")):
-        raise ValueError("Expected matched all-layer residual control for single-component trial")
+        raise ValueError("Expected matched all-layer residual control")
     if dense is not None and (not (split_trial or direct or dense == "bf16x3-k32-f32-v1")
                               or control != "maya-nvfp4-residual-f32-v1"):
         raise ValueError("Unexpected dense profile")
@@ -218,7 +222,9 @@ def compare(reference, candidate, index=0):
     diagnosis = {}
     if flash:
         diagnosis["attention_profile"] = flash
-    if single and first and first["layer"] == 0:
+    if reduction:
+        diagnosis["expert_reduction"] = reduction
+    if (single or reduction) and first and first["layer"] == 0:
         raise ValueError("Route changed before first expert output")
     if mx and not all_layers and first and first["layer"] <= 40:
         raise ValueError("Route changed before first MXFP8 expert output")

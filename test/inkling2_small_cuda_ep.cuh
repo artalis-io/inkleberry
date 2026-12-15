@@ -5,6 +5,23 @@
 #endif
 
 namespace {
+#ifdef IFN_SMALL_EP_SUM
+// Experimental order: ascending expert ID per stripe, then one FP32
+// addition. Never read uninitialized slots belonging to the other GPU.
+__global__ void ifn_small_ep_reduce(float *sum, const float *out, const ifn_small_route *routes,
+                                    int gpu, const float *peer) {
+    const int row = blockIdx.y;
+    const int channel = blockIdx.x * blockDim.x + threadIdx.x;
+    const int index = row * ifn_small_width + channel;
+    float value = 0.0f;
+    for (int slot = 0; slot < ifn_small_router_top; ++slot) {
+        if ((routes[row].ids[slot] & 1) == gpu)
+            value += out[(row * ifn_small_router_top + slot) * ifn_small_width + channel] *
+                     routes[row].coefficients[slot];
+    }
+    sum[index] = peer ? value + peer[index] : value;
+}
+#else
 // Recycle the dead gate/up rows as a packed return buffer on each GPU.
 template<bool gather>
 __global__ void ifn_small_ep_move(float *packed, float *slots, const int *order) {
@@ -18,12 +35,20 @@ __global__ void ifn_small_ep_move(float *packed, float *slots, const int *order)
         slots[dst] = packed[src];
 }
 
+#endif
+
 cudaError_t ifn_small_ep_wave(ifn_small_cuda_work *work) {
     IFN_SMALL_CUDA_TRY(cudaSetDevice(work->gpu));
     work->waves = true;
     return ifn_small_flush_wave(work);
 }
 } // namespace
+
+#ifdef IFN_SMALL_EP_SUM
+extern "C" __attribute__((visibility("default"))) int ifn_small_cuda_ep_sum_version() {
+    return 1;
+}
+#endif
 
 // Borrow the validated host selection only during this owner's current
 // prompt. The controller snapshots it before staging can change slots.
@@ -79,21 +104,33 @@ ifn_small_cuda_ep_join(ifn_small_cuda_work *owner, ifn_small_cuda_work *peer) {
     if (owner->wave_done + remote != picks)
         return cudaErrorInvalidValue;
     if (remote) {
-        static_assert(ifn_small_width % 256 == 0);
-        const dim3 grid = ifn_small_pick_grid(ifn_small_width / 256, remote);
         auto *p = peer->prompt;
         auto *q = owner->prompt;
+#ifdef IFN_SMALL_EP_SUM
+        const int rows = owner->pending_rows;
+        ifn_small_ep_reduce<<<dim3(ifn_small_width / 128, rows), 128, 0, peer->stream>>>(
+            p->up, p->output, p->routes, peer->gpu, nullptr);
+#else
+        static_assert(ifn_small_width % 256 == 0);
+        const dim3 grid = ifn_small_pick_grid(ifn_small_width / 256, remote);
         ifn_small_ep_move<true><<<grid, 256, 0, peer->stream>>>(p->up, p->output, p->order);
+#endif
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
         IFN_SMALL_CUDA_TRY(cudaStreamSynchronize(peer->stream));
         IFN_SMALL_CUDA_TRY(cudaSetDevice(owner->gpu));
         // Stream order retires all local users of order and up before reuse.
+#ifdef IFN_SMALL_EP_SUM
+        IFN_SMALL_CUDA_TRY(cudaMemcpyPeerAsync(q->up, owner->gpu, p->up,
+            peer->gpu, rows * ifn_small_width * sizeof(float), owner->stream));
+        owner->peer_sum = true;
+#else
         IFN_SMALL_CUDA_TRY(cudaMemcpyPeerAsync(q->order, owner->gpu, p->order,
             peer->gpu, remote * sizeof(int), owner->stream));
         IFN_SMALL_CUDA_TRY(cudaMemcpyPeerAsync(q->up, owner->gpu, p->up,
             peer->gpu, remote * ifn_small_width * sizeof(float), owner->stream));
         ifn_small_ep_move<false><<<grid, 256, 0, owner->stream>>>(q->up, q->output, q->order);
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
+#endif
         IFN_SMALL_CUDA_TRY(cudaStreamSynchronize(owner->stream));
     }
     IFN_SMALL_CUDA_TRY(ifn_small_cuda_prompt_abort(peer));

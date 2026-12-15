@@ -167,17 +167,23 @@ def expert_uploads(spans, activities):
             for r in totals]
 
 
-def striped_handoff(rows):
-    """Measure one striped callback. Require the current four-copy peer protocol."""
+def striped_handoff(rows, local_sum=False):
+    """Measure one striped callback. Check the declared peer protocol."""
     peers = [(a, b, size) for a, b, kind, size in rows if kind == "peer"]
-    if len(peers) != 4:
-        raise ValueError("Expected peer input, routes, order and outputs")
-    (start, _, inputs), (_, _, routes), (_, _, order), (ret, stop, outputs) = peers
+    if len(peers) != (3 if local_sum else 4):
+        raise ValueError("Unexpected peer copy count")
+    (start, _, inputs), (_, _, routes), (ret, stop, outputs) = peers[0], peers[1], peers[-1]
     width = HIDDEN * 4
     route_bytes = (2 * TOP_K + 1) * 4  # IDs, coefficients and missing mask
-    if (inputs <= 0 or inputs % width or routes != inputs // width * route_bytes
-            or order <= 0 or order % 4 or outputs != order // 4 * width or outputs > inputs * TOP_K):
-        raise ValueError("Invalid striped extent")
+    if inputs <= 0 or inputs % width or routes != inputs // width * route_bytes:
+        raise ValueError("Invalid striped input")
+    if local_sum:
+        if outputs != inputs:
+            raise ValueError("Invalid stripe sum size")
+    else:
+        order = peers[2][2]
+        if order <= 0 or order % 4 or outputs != order // 4 * width or outputs > inputs * TOP_K:
+            raise ValueError("Invalid striped extent")
     ends = [b for _, b, kind, size in rows if kind == "d2h" and size == routes]
     if len(ends) != 1 or not ends[0] <= start:
         raise ValueError("Missing or ambiguous route packet")
@@ -200,7 +206,7 @@ def striped_handoff(rows):
                 input_bytes=inputs, return_bytes=outputs)
 
 
-def striped_summary(spans, events):
+def striped_summary(spans, events, local_sum=False):
     totals = Counter()
     events = iter(events)
     row = next(events, None)
@@ -214,11 +220,11 @@ def striped_summary(spans, events):
                 raise ValueError("Activity crosses striped callback")
             rows.append((a, b, direction(kind, src, dst) if kind is not None else "kernel", size))
             row = next(events, None)
-        totals.update(striped_handoff(rows))
+        totals.update(striped_handoff(rows, local_sum))
     return dict(totals)
 
 
-def analyze(db, interval, striped=False):
+def analyze(db, interval, striped=False, local_sum=False):
     activity = activity_seconds(db, interval)
     devices = utilization(db.execute("""
         SELECT start,end,deviceId FROM CUPTI_ACTIVITY_KIND_KERNEL WHERE start>=? AND end<=?
@@ -293,7 +299,7 @@ def analyze(db, interval, striped=False):
                 SELECT start,end,NULL,NULL,NULL,0 FROM CUPTI_ACTIVITY_KIND_KERNEL WHERE start>=? AND end<=?
                 UNION ALL
                 SELECT start,end,copyKind,srcKind,dstKind,bytes FROM CUPTI_ACTIVITY_KIND_MEMCPY
-                WHERE start>=? AND end<=? ORDER BY 1""", interval * 2))
+                WHERE start>=? AND end<=? ORDER BY 1""", interval * 2), local_sum)
         if spans:
             # Down has 2304 rows, gate/up twice that. NVFP4 packs two
             # weights per byte, MXFP8 one. Scale blocks hold 16 or 32
@@ -330,7 +336,9 @@ def replay(path, reference, striped=False):
             ORDER BY start"""))
         if [r[0] for r in ranges] != ["ifn_checkpoint_index", "ifn_device_setup"] + ["ifn_prompt", "ifn_decode"] * len(runs):
             raise ValueError("Missing or incomplete NVTX ranges")
-        phases = [dict(phase=name, **analyze(db, (a, b), striped and name == "ifn_prompt")) for name, a, b in ranges]
+        local_sum = raw.get("expert_reduction") == "stripe-f32-v1"
+        phases = [dict(phase=name, **analyze(db, (a, b), striped and name == "ifn_prompt", local_sum))
+                  for name, a, b in ranges]
         if striped and any("striped" not in p for p in phases[2::2]):
             raise ValueError("Missing striped callbacks")
         if raw.get("frame_mode") == "device_rows":
@@ -347,6 +355,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sqlite", type=Path)
     parser.add_argument("reference", type=Path)
-    parser.add_argument("--striped", action="store_true", help="Require four peer copies per expert callback")
+    parser.add_argument("--striped", action="store_true", help="Check peer copies against the declared expert reduction")
     args = parser.parse_args()
     print(json.dumps(replay(args.sqlite, args.reference, args.striped), indent=2))

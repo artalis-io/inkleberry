@@ -63,6 +63,16 @@ class Occupancy(unittest.TestCase):
             with self.assertRaises(ValueError):
                 striped_handoff(bad)
 
+    def test_striped_partial_sum_extent(self):
+        width = 4608 * 4
+        rows = [(0, 1, "d2h", 136), (6, 8, "peer", 2 * width), (8, 9, "peer", 136),
+                (12, 16, "peer", 2 * width)]
+        self.assertEqual(striped_handoff(rows, True)["return_bytes"], 2 * width)
+        with self.assertRaises(ValueError):
+            striped_handoff(rows)
+        with self.assertRaises(ValueError):
+            striped_handoff(rows[:-1] + [(12, 16, "peer", 3 * width)], True)
+
     def test_device_idle(self):
         intervals = [(1, 6, "copy"), (2, 4, "device"), (3, 5, "device"),
                      (5, 8, "free"), (8, 10, "free")]
