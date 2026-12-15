@@ -1536,3 +1536,47 @@ Each profile reproduced its previous route packets and logits byte
 for byte across all three runs. The comparison also checks repeated
 probe records, including IDs and coefficients, at the switch.
 Raw files are under `$RAW/router1/{pre,dense,exact}/long8192`.
+
+### Wider committed attention tiles
+
+At `409b5a1`, add `-DIFN_SMALL_ATTENTION_TILE=128` to **both** the
+host long-prefill fixture and its CUDA attention library. The driver
+rejects mismatched builds and records the explicit tile size. The
+2,048-row expert window, striped placement, FP32 history, causal mask
+and head count stay fixed. A wider tile cuts the number of attention
+callbacks for 8,192 rows from 12,288 to 3,072 across 48 layers. It also
+widens the split-K GEMM. The score scratch grows by 144 MiB at 8,193
+positions per sequence (rounded). The split-K build additionally
+grows projection scratch by about 219 MiB. No change to Mini, the
+default Small build or public API.
+
+Reproduce on core-1 with `$RAW/width4/run.sh`. It builds the candidate
+using `host.sh` and `build.sh` and uses `resident2/layerhost.so` and
+`dense4/nv.so` for the two controls. The 8K C input, 24/24 split and
+expert settings match the split-K trial above. Each request starts
+new sequence history. Warm refers to the expert cache only.
+
+- `width1/capture` reproduced the split-K control and `width3/capture`
+  reproduced the FP32 control. All three route traces and complete
+  logit arrays matched byte for byte per profile. The exploratory
+  split-K build predates the tile metadata check.
+- `width2/att.sh` and `width2/att.out` cover 28 local and global shapes
+  through 32K with scalar byte comparisons, including partial tiles.
+  These are attention tests. Full-model comparisons here only cover 8K.
+- Exclude traces and the preliminary `width1/trial` from the reversal.
+  The latter reached 361.47 warm tok/s with the same prediction hash.
+
+| Attention rows | Cold tok/s | Warm tok/s median [range] | Warm median TTFT s | Peak MiB GPU 0 / 1 |
+|---|---:|---:|---:|---:|
+| 32 before | 132.62 | 333.24 [317.46, 334.54] | 24.583 | 90,458 / 89,302 |
+| 128 | 138.42 | 361.03 [352.94, 362.04] | 22.691 | 90,834 / 89,300 |
+| 32 after | 132.78 | 334.05 [331.34, 335.84] | 24.524 | 90,458 / 89,304 |
+
+All 21 first predictions and complete logit hashes matched the prior
+split-K run. Six warm observations per arm give 8.34% and 8.08%
+gains. Paired bootstrap 95% intervals are 7.86–11.93% and 7.18–8.14%
+respectively. Individual samples are in `width4/{pre,dense,post}`.
+Keep 128 as an opt-in experimental tile for longer-prompt profiling.
+The test cannot establish tail latency, decode speed or gains on
+independent requests. The FP32 checks establish preservation on this
+prompt only. The numerical gap between profiles remains.

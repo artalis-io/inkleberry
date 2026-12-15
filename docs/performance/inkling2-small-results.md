@@ -309,3 +309,13 @@ same five leading predictions on the held-out panel and 8K C prompt.
 [Long-prompt routing](inkling2-small-prefill.md#long-prompt-routing-drift)
 showed 86.4% expert selection overlap with FP32 for both experimental
 profiles. Neither is qualified as a replacement. No serving changes.
+
+### Wider attention tiles on core-1
+
+[128-row prefill](inkling2-small-prefill.md#wider-committed-attention-tiles)
+at `409b5a1` reached 361.03 warm tok/s on 8K C input, up 8.08–8.34%
+against surrounding 32-row split-K controls. Peak GPU 0 usage rose
+376 MiB. The [FP64 router replay](inkling2-small-prefill.md#router-replay-at-the-first-two-switches)
+reproduced both first switches between numerical profiles. Changing
+tile width preserved routes and logits within each tested profile.
+See `router1` and `width1` through `width4` under the raw directory.
