@@ -184,7 +184,7 @@ class Campaign(unittest.TestCase):
         for p, contents in zip(paths, controls, strict=True):
             p.write_text(contents)
         paths[1].write_text(original)
-        for override in [dict(prompts=[[2]]), dict(runs=data["runs"][:-1]),
+        for override in [dict(frame_shadow=True), dict(prompts=[[2]]), dict(runs=data["runs"][:-1]),
                          dict(runs=[dict(run, prompt_trace=True)]*7),
                          dict(runs=[dict(run, logits_sha256="cd"*32)]*7)]:
             paths[-1].write_text(json.dumps({**data, **override}))

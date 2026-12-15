@@ -113,6 +113,8 @@ def stats(values):
 
 def summarize(path, *, wall_only=False):
     report = json.loads(path.read_text())
+    if report.get("frame_shadow"):
+        raise ValueError("Frame shadow includes untimed qualification work")
     paired = "mode" in report
     mixed = report.get("mode") == "mixed"
     lengths = list(map(len, report["prompts"]))

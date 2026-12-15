@@ -439,6 +439,10 @@ typedef struct {
     ifn_small_projection_ops ops;
 } ifn_small_peer;
 
+#ifdef IFN_SMALL_FRAME_SHADOW
+#include "inkling2_small_frame_shadow.h"
+#endif
+
 static ifn_status ifn_small_layer_window(ifn_small_text_lane *lane, ifn_small_stage *stage,
                                          size_t index, const uint8_t *const *weights,
                                          ifn_small_frame *frames, size_t count, size_t base_position,
@@ -451,6 +455,10 @@ static ifn_status ifn_small_layer_window(ifn_small_text_lane *lane, ifn_small_st
     // Verification and paired decode already fit in a single tile.
     float *prepared = NULL;
     if (count > 1 && ops && ops->attention_rows) {
+#ifdef IFN_SMALL_FRAME_SHADOW
+        if (ifn_small_frame_shadow(index, weights, frames, count, NULL))
+            return IFN_FORMAT;
+#endif
         prepared = lane->attention_rows + 3 * IFN_SMALL_ATTENTION_ROWS * IFN_SMALL_WIDTH;
         for (size_t start = 0; start < count; start += IFN_SMALL_ATTENTION_ROWS) {
             size_t rows = count - start;
@@ -490,6 +498,10 @@ static ifn_status ifn_small_layer_window(ifn_small_text_lane *lane, ifn_small_st
                    frames[row].hidden, sizeof frames[row].hidden);
     }
     if (prepared && lane->attention_post && lane->prompt_post) {
+#ifdef IFN_SMALL_FRAME_SHADOW
+        if (ifn_small_frame_shadow(index, weights, frames, count, prepared))
+            return IFN_FORMAT;
+#endif
         // Convolution has already run on the device. Only these rows are
         // independent until the stage owner submits the expert window.
         ifn_status errors[IFN_SMALL_PROMPT_ROWS];

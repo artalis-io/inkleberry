@@ -1701,6 +1701,8 @@ def generate(args, library, loader, profile, caches):
                 results[-1]["logits_sha256"] = digest.hexdigest()
             print(f"Generation {run + 1}: {len(tokens)} output tokens, {sum(latencies):.3f}s decode", flush=True)
     numerical = {}
+    if hasattr(library, "ifn_small_frame_shadow"):
+        numerical["frame_shadow"] = True
     if args.prompt_scan:
         numerical["prompt_eviction"] = "previous-layer-mru-v1"
     if args.prompt_ep:
@@ -1734,6 +1736,10 @@ def run(args):
             raise RuntimeError("Expected the pinned, unchanged checkpoint verification receipt")
         shards = Shards(args.model)
     library = C.CDLL(str(args.library.resolve()))
+    if hasattr(library, "ifn_small_frame_shadow") and not (
+            args.long_prefill and args.cuda_gpu == 0 and args.second_gpu == 1
+            and args.layer_cut == 24 and args.prompt_post and args.attention_post):
+        raise ValueError("Frame shadow requires two-device 24/24 long prefill with both post callbacks")
     library.ifn_small_text_create.argtypes = [C.c_size_t, C.c_char_p, C.c_size_t, C.c_bool]
     library.ifn_small_text_create.restype = C.c_void_p
     library.ifn_small_text_destroy.argtypes = [C.c_void_p]
