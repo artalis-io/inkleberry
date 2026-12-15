@@ -1757,3 +1757,36 @@ The smaller shared budget merits a broader fresh-input test. The next
 transfer experiment should measure pinned coverage and exposed copy
 time together under a fixed byte budget. Neither hit counts nor the
 number of allocations predicts performance reliably on its own.
+
+### Retest MX-only pinning after asynchronous staging
+
+At `1eaa346` the hypothesis was that pinning layers 40–47 would
+hide more of the 1.735 exposed seconds in those layers on the warm
+`dmans1` timeline. Keep the 61,432 MiB limit, mapped backing, original
+weights, 74/80 GiB expert caches, 16K windows and the same experimental
+tensor-core binaries as `poolreturn1`. Set `PROMPT_PIN_MX=1` only for
+`mxlong1`. Each arm starts a new process and evaluates one prediction
+on the same 21,800 positions seven times with no prefix reuse. First
+timings exclude process setup. Raw commands are in each arm's
+`run.sh` under the campaign root.
+
+| Arm | First s | Warm tok/s median ± MAD | Slowest warm s | Median pinned upload GiB | Peak MiB GPU 0 / 1 |
+|---|---:|---:|---:|---:|---:|
+| poolreturn1 | 31.590 | 1916 ± 18 | 11.627 | 59.76 | 90882 / 89312 |
+| mxlong1 | 31.689 | 1870 ± 42 | 12.163 | 40.09 | 90872 / 89322 |
+| pinreturn1 | 32.205 | 1898 ± 22 | 11.745 | 59.76 | 90882 / 89314 |
+
+```bash
+python3 -B tools/benchmark_small_campaign.py compare-prefill --pin-mx \
+  "$RAW"/{poolreturn1,mxlong1,pinreturn1}/trial/long21800/generation.json
+```
+
+All 21 predictions, full logit hashes and tensor-core pick counts
+agreed. No process storage reads or sampled prompt-boundary swap.
+Median warm uploads were 151.18 GiB throughout. Pinned upload volume
+in the trial fell from 58.86 to 16.67 GiB over six repeats even though
+the allocation limit was fixed. Pinning weights that remain in VRAM
+cannot help subsequent uploads. The trial/control throughput ratios
+were 0.976 and 0.985, with paired bootstrap 95% intervals of
+0.932–1.014 and 0.941–1.027. Keep the existing placement. This test
+does not measure fully pinned backing or multi-token decode.

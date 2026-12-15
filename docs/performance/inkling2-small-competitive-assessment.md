@@ -30,10 +30,52 @@ The most relevant differences in the publication revision are in
 
 | Decision | Maya | Small experimental path |
 |---|---|---|
-| Expert scheduling | Lines 1399–1531 count picks, group by expert and reserve each missing slot once. The compute stream waits at the first dependent expert on an event for up to 24 uploads. | [Striped staging](../../test/inkling2_small_text.py) issues resident work early. [Route publication](../../test/inkling2_small_cuda_projections.cu) fences each descriptor. A 24-expert compute wave can still require many individual host waits. |
-| Backing and slots | Lines 785–943 allocate fixed pools by slot size. Packed expert backing allows a single asynchronous copy in the contiguous case. The published run uses pinned host backing. | The device cache can recycle matching retired slots. Changes in size or free-space pressure can force frees and allocations. Four weight/scale chunks use synchronous copy calls. Only part of the host backing is pinned. |
+| Expert scheduling | Lines 1399–1531 count picks, group by expert and reserve each missing slot once. The compute stream waits at the first dependent expert on an event for up to 24 uploads. | [Striped staging](../../test/inkling2_small_text.py) issues resident work early. [Route publication](../../test/inkling2_small_cuda_projections.cu) fences each descriptor. The optional DMA path fences recycled slots at compute-wave boundaries. |
+| Backing and slots | Lines 785–943 allocate fixed pools by slot size. Packed expert backing allows a single asynchronous copy in the contiguous case. The published run uses pinned host backing. | The device cache can recycle matching retired slots. Changes in size or free-space pressure can force frees and allocations. The experimental [DMA path](../../test/inkling2_small_cuda_projections.cu) queues four chunks for eligible reused slots. Other paths retain synchronous copies. Only part of the host backing is pinned. |
 | Lookahead | Lines 1365–1398 and 2330–2401 start next-layer copies after submitting current experts. With history, the default threshold is 0.999 estimated probability of use. Deeper lookahead hurt upstream. | The selected predictor replays the previous window for this layer during attention and yields to demand. [Early MX and frequency filtering](inkling2-small-results.md) did not establish a win. |
 | Ownership | Lines 248–266 keep attention, KV and dense weights on GPU 0 in EP mode. An optional warm routing profile balances expert ownership by frequency, otherwise a hash chooses the owner. | Attention and KV follow the 24/24 split. Experts alternate by ID. Moving owners can change the order of FP32 partial sums and requires a separate numerical check. |
+
+### What still differs after porting the expert arithmetic
+
+The [published Small expert loop](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1442-L1517)
+and [our experimental loop](../../test/project_maya/inkling2_small_tc.cuh)
+both gather an expert's rows, expand weights, run two FP16-input
+products with FP32 accumulation around SwiGLU, then scatter. Maya
+adds weighted rows in expert order to one FP32 accumulator per token.
+Our scatter writes one result per pick for subsequent combination.
+Changing the sum order can change later routing. The newer
+[Maya batch shortcut](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/src/ik2/ik2_main.cu#L2986-L2998)
+requires a single GPU and zero misses. It cannot explain the published
+two-card result.
+
+The outer loops differ. Maya [finishes all layers for one pass](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L3585-L3599)
+before starting the next. [Borrowing expert cache for a larger pass](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L2244-L2250)
+is disabled in dual mode. [Small](../../test/inkling2_small_text.c#L573-L601)
+finishes both windows of a layer before advancing. Preserve this
+locality. In the warm `dmans1/ns1.json` trace, group the last
+`ifn_prompt` record's `expert_uploads` by offset across all 48 layers.
+
+| Positions | Pinned GiB | Pageable GiB | Expert copy time with neither GPU executing kernels |
+|---|---:|---:|---:|
+| First 16,384 | 59.659 | 89.837 | 3.162 s |
+| Remaining 5,416 | 0.250 | 0.882 | 0.011 s |
+
+Attribution follows callback intervals, including speculative uploads.
+The second window accounts for under 1% of upload bytes. Combining
+windows might save repeated weight expansion and launches, with little
+PCIe traffic left to save there. The 13.080 s trace has 8.024 s with
+at least one active kernel, 3.986 s of copies alone and 1.070 s of
+neither. The 55,040 expert GEMMs cost 4.020 cumulative GPU seconds,
+which overlap other work. Maya's timing cannot be obtained by
+subtracting that sum from wall time.
+
+[Maya's single-token EP path](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1880-L1986)
+starts GPU 1 first to cover the return trip. Each GPU partitions
+its picks into hits and misses, runs fused gate/up/SwiGLU and down
+for the hits while transfers are under way, then waits for the misses.
+GPU 0 combines the two sets of rows. This is a separate scheduling
+experiment for decode. A prefill-only result gives no evidence that
+the same policy improves multi-token execution or MTP rollback.
 
 The warm 21.8K Nsight capture at `301e80c` (`asyncbase1/ns1.json`)
 contains **27,520 expert groups and 55,040 expert GEMMs** for
