@@ -716,6 +716,30 @@ ifn_small_cuda_route_group(ifn_small_cuda_work *work, int layer, const uint8_t *
                                     nullptr, nullptr, 0, nullptr);
 }
 
+namespace {
+#ifdef IFN_SMALL_ROUTER_TILE
+#include "inkling2_small_dense_tile.cuh"
+#endif
+
+void ifn_small_prompt_router(const __nv_bfloat16 *matrix, const float *input, float *logits,
+                             int count, cudaStream_t stream) {
+#ifdef IFN_SMALL_ROUTER_TILE
+    static_assert(ifn_small_router_experts % 16 == 0 && ifn_small_width % 8 == 0);
+    const int full = count / 16 * 16;
+    if (full) {
+        ifn_small_dense_tile<<<dim3(ifn_small_router_experts / 16, full / 16), 128, 0, stream>>>(
+            matrix, input, logits, ifn_small_router_experts, ifn_small_width);
+        input += full * ifn_small_width;
+        logits += full * ifn_small_router_experts;
+        count -= full;
+    }
+#endif
+    if (count)
+        ifn_cuda::ifn_cuda_launch_bf16_linear(matrix, input, logits, count,
+                                             ifn_small_router_experts, ifn_small_width, stream);
+}
+} // namespace
+
 // The host owns the LRU. Return all routes in one transfer, then allow
 // slot updates under the stage lock before reading any weight pointers.
 extern "C" __attribute__((visibility("default"))) int
@@ -737,10 +761,8 @@ ifn_small_cuda_prompt_routes(ifn_small_cuda_work *work, int layer, const uint8_t
         IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(work->router_bias, bias,
                                            ifn_small_router_experts * sizeof(float),
                                            cudaMemcpyHostToDevice, stream));
-        // The shared BF16 dispatcher tiles up to eight inputs per launch.
-        // Each row retains its own FP32 accumulator and warp reduction.
-        ifn_cuda::ifn_cuda_launch_bf16_linear(reinterpret_cast<const __nv_bfloat16 *>(matrix),
-            p->input, p->logits, count, ifn_small_router_experts, ifn_small_width, stream);
+        ifn_small_prompt_router(reinterpret_cast<const __nv_bfloat16 *>(matrix),
+                                p->input, p->logits, count, stream);
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
         ifn_small_select_resident<<<count, 128, 0, stream>>>(
             p->logits, work->router_bias, work->expert_table + layer * ifn_small_router_experts,
