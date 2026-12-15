@@ -660,3 +660,50 @@ it to the expert path. Avoid a change to the installed runtime.
 Even deleting all 9.015 idle seconds leaves 22.66 s of device work
 in this trace, above the 16.384 s target. Dense projections, attention
 and expert work will also need improvements.
+
+## 21,800 positions with resident frames
+
+The [extended screen](inkling2-small-prefill.md#extended-resident-frame-screen)
+uses the same host and CUDA libraries for the timed trial and trace.
+With the trial environment in `$RAW/resident3` run the commands below.
+Use the analyzer at `01bf060` or later. Both profiled predictions and
+logit hashes matched the uninstrumented trial.
+
+```bash
+LENGTH=21800 OUT=$PWD/ns bash tools/benchmark_small_campaign.sh profile-extended
+python3 -B tools/analyze_small_campaign.py ns/long21800.sqlite trial/long21800 >ns.json
+```
+
+The analyzer reconciles CUPTI bytes with synchronous callback spans
+using device timestamps. A copy crossing a span boundary is counted once
+in a separate category. No such crossings occurred in this warm pass.
+The buckets before callbacks include GPU frame work and host scheduling.
+Units below are seconds and decimal GB.
+
+| Warm interval | Calls | Wall | Neither GPU busy | H2D | D2H | Peer |
+|---|---:|---:|---:|---:|---:|---:|
+| Before attention | | 3.762 | 1.122 | 19.714 | 25.746 | 2.009 |
+| Attention including projections and convolution | 32,736 | 42.904 | 2.681 | 25.716 | 19.287 | 0 |
+| Before experts | | 2.448 | 0.184 | 19.325 | 19.310 | 0 |
+| Expert callbacks | 528 | 31.468 | 3.461 | 172.811 | 19.358 | 95.715 |
+| Head and remainder | 1 | 0.008 | 0.005 | 0.024 | 0.001 | 0 |
+| Total | | 80.589 | 7.453 | 237.590 | 83.703 | 97.725 |
+
+The warm trace measured 61.263 s kernel only, 10.428 s copy only,
+1.446 s overlap and 7.453 s neither. Both GPUs were active together
+for 15.153 s. Device activity totaled 42.943 and 45.347 s. The cold
+trace took 121.836 s with 35.637 s idle, 32.329 s of that inside
+expert callbacks. Never include these instrumented samples in speed ratios.
+
+Cumulative work across 1,529,679 warm kernel launches includes 17.943 s
+in attention state, 6.623 s in score tiles, 12.991 s in dense tiles,
+3.622 s in the smaller BF16 linear path, 14.735 s in exact expert
+projections and 10.332 s in tensor-core weight unpacking. These numbers
+overlap. They are not independent amounts of recoverable time.
+
+Even removing every copy-only and idle interval leaves 62.709 s of
+kernel activity. The 500 tok/s target requires 43.6 s. Attention alone
+occupies almost that entire budget, and each 32-row attention tile
+still traverses values independently for the six heads per KV group.
+Prioritize shared attention work and wider matrix execution. Eliminating
+the remaining host round trips alone cannot close this gap.

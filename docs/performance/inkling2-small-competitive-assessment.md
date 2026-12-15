@@ -6,6 +6,14 @@ The [campaign tools](../../tools/benchmark_small_campaign.sh) are separate
 from the engine. A prompt-softmax candidate already in flight at the
 start of the campaign is excluded. No Mini or serving changes.
 
+**Follow-up on 15 December.** At the same 21,800-token length the
+[experimental tensor-core profile with resident frames](inkling2-small-prefill.md#extended-resident-frame-screen)
+measured 116.39 s on the first request and 76.55 s on repeats.
+Maya's published 7.25–7.8 s is 9.8–10.6× faster than our repeats,
+or 14.9–16.1× faster than our first request. The short screen matches
+length and device count only. Maya does not specify the initial expert
+cache contents. The original FP32 measurements below remain the baseline.
+
 ## Executive summary
 
 1. **Solo decode.** On strict FP32 with the original weights we measured

@@ -286,4 +286,7 @@ with host history. First request throughput was 132.52 tok/s.
 All 21 full logit hashes matched within the experimental residual
 profile. The 2K checked builds separately matched the original FP32
 and residual controls. No change to Mini, decode or default arithmetic.
-The 21.8K Maya comparison still needs an extended run of this build.
+The [21.8K follow-up](inkling2-small-prefill.md#extended-resident-frame-screen)
+reached 187.30 tok/s first and 284.80 warm. The six full logit digests
+matched within that profile. See `resident3` for builds, commands and
+individual measurements.

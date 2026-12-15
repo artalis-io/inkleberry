@@ -1187,3 +1187,49 @@ and reported zero errors. This check covers the frame kernels only.
 Retain the opt-in fixture for profiling. The host callback boundaries
 still move full activation matrices. Measure these costs and the
 expert critical path on a longer prompt before changing interfaces.
+
+### Extended resident frame screen
+
+Use `f36ad09` in a fresh directory with the [campaign environment](inkling2-small-results.md#reproduction).
+The [8K fixture](#reproduce-the-resident-trials) needs
+`-DIFN_SMALL_EXTENDED_PROMPT` on all three builds. Keep the 2,048-row
+expert window and 32-row attention tile. Link `dev` to
+`$RAW/extended/dev`. The control and experimental hosts use the same
+attention and expert library. The exact build scripts are in
+`$RAW/resident3/{run,build,control,host}.sh`.
+
+```bash
+export CUDA=$PWD/nv.so MAYA_TC=maya-nvfp4-residual-f32-v1
+export PROMPT_EP=parallel PROMPT_SCAN=1 PROMPT_PIN_AFTER_MIB=157696
+export HOST=$PWD/control.so
+LENGTH=21800 REPEAT=3 OUT=$PWD/before bash tools/benchmark_small_campaign.sh extended
+export HOST=$PWD/layerhost.so
+LENGTH=21800 REPEAT=3 OUT=$PWD/trial bash tools/benchmark_small_campaign.sh extended
+```
+
+All six requests used the exact 21,800 C token IDs in `longq1/out`
+with new sequence state, no prefix reuse, and one greedy output.
+The first request includes an empty expert cache. The other two
+retain weights. Process and checkpoint initialization precede TTFT.
+
+| Host | First TTFT s | Repeat TTFT s | First tok/s | Repeat tok/s | Peak GPU0 / GPU1 MiB |
+|---|---:|---|---:|---|---|
+| Host history | 127.389 | 87.150 / 86.966 | 171.13 | 250.14 / 250.67 | 90,878 / 89,298 |
+| GPU history | 116.389 | 76.646 / 76.445 | 187.30 | 284.42 / 285.17 | 90,870 / 89,292 |
+
+All predictions returned token 150497 and SHA-256
+`a7a0fe6a9b1690775b4ac0e65cb391995d7f7eb43468d41c49eab869a53875ab`
+over the full logits. The original FP32 profile picked the same token
+with a different digest. This exercise covers the dynamic attention
+transition beyond 8,192 positions, ten full windows and a 1,320-row
+tail. It does not qualify subsequent decode.
+
+Warm throughput improved 13.7% in this two-arm screen. It is supporting
+evidence for the 8K reversal, with too few observations for tail claims.
+Warm expert uploads rose from 138.19 to 143.57 GiB as history competed
+for VRAM. Pinned host memory peaked at 59.98 GiB in both arms. First
+process storage reads were 145,978,740,736 and 187,049,869,312 bytes.
+Repeat reads stayed below 8 MiB. The persistent gap against
+[Maya §6.1](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/docs/INKLING2.md#61-measured)
+cannot be explained by cold storage reads alone. Maya uses UD-Q4_K_XL,
+FP16 KV and pinned experts. Its exact input IDs and cache state are unknown.
