@@ -8,8 +8,8 @@ from threading import Event, Lock
 from types import SimpleNamespace
 import unittest
 
-from inkling2_small_pipeline import (Lane, check_banks, check_traffic, expert_counters, first_gap_ownership, phase,
-                                    qualify, run_pair, split_budget)
+from inkling2_small_pipeline import (Lane, check_admission, check_banks, check_pair_windows, check_traffic,
+                                    expert_counters, first_gap_ownership, phase, qualify, run_pair, split_budget)
 
 
 class PipelineTest(unittest.TestCase):
@@ -217,9 +217,9 @@ class PipelineTest(unittest.TestCase):
             qualify(solo, pair, require_warm_ram=True)
 
     def test_prompt_turnover_checks_each_lane_and_its_own_timing(self):
-        for width in (2, 4):
+        for width in (2, 4, 8):
             prompts = [[i] * (i + 1) for i in range(2 * width)]
-            controls = [dict(tokens=[10 + i] * (i + 2), logits_sha256=str(i) * 64)
+            controls = [dict(tokens=[10 + i] * (i + 2), logits_sha256=f"{i:064x}")
                         for i in range(len(prompts))]
             solo = dict(prompt_ids=prompts[0], alternate_prompt_ids=prompts[1],
                         prompts=prompts, layer_cut=24, prompt_turnover=True, runs=controls)
@@ -233,6 +233,14 @@ class PipelineTest(unittest.TestCase):
                                  decode=dict(seconds=.5, tokens=n, overlap_lower_seconds=.2)))
             pair = dict(mode="overlap", prompts=prompts, turnover_width=width, layer_cut=24, runs=runs)
             self.assertEqual(qualify(solo, pair), dict(prefill=[n], decode=[2 * n]))
+            if width == 8:
+                for invalid in (dict(pair, mode="mixed"), dict(pair, paired_decode=True)):
+                    with self.assertRaisesRegex(ValueError, "turnover"):
+                        qualify(solo, invalid)
+                digests = runs[-1]["logits_sha256"]
+                bad = dict(runs[-1], logits_sha256=digests[:-1] + [digests[0]])
+                with self.assertRaisesRegex(ValueError, "logit"):
+                    qualify(solo, dict(pair, runs=[runs[0], bad]))
             with self.assertRaisesRegex(ValueError, "turnover"):
                 qualify(solo, dict(pair, turnover_width=0))
             with self.assertRaisesRegex(ValueError, "turnover"):
@@ -246,6 +254,22 @@ class PipelineTest(unittest.TestCase):
             runs[1]["prefill"]["tokens"] = runs[0]["prefill"]["tokens"]
             with self.assertRaisesRegex(ValueError, "timing"):
                 qualify(solo, pair)
+
+    def test_joint_expert_counts_exclude_retired_lanes(self):
+        # Only one and three paired steps. The other three steps are scalar.
+        outputs = [[1, 2], [1, 2, 3], [1] * 6, [1] * 4]
+        reports = [
+            dict(paired_decode=True, joint_decode=i == 1, turnover_width=4, layer_cut=24,
+                 prefill_width=128, prompts=[[i] * 128 for i in range(8)],
+                 runs=[dict(tokens=outputs, tiers=[dict(prompt_windows=n + offset) for _ in range(2)])
+                       for offset in (0, 384)])
+            for i, n in enumerate((96, 288, 384))]
+        check_pair_windows(reports)
+        with self.assertRaisesRegex(ValueError, "paired"):
+            check_pair_windows(reports[1:] + reports[:1])
+        reports[1]["runs"][1]["tiers"][1]["prompt_windows"] -= 24
+        with self.assertRaisesRegex(ValueError, "window count"):
+            check_pair_windows(reports)
 
     def test_four_distinct_controls(self):
         prompts = [[i] for i in range(4)]
@@ -386,6 +410,18 @@ class PipelineTest(unittest.TestCase):
         self.assertNotIn("prefill", run)
         self.assertEqual(run["wall"]["tokens"], 6)
         self.assertTrue(all(not lock.locked() for lock in self.locks))
+
+    def test_bounded_admission_includes_queue_and_releases_at_eos(self):
+        # The second lane finishes first, the third finishes at its first token.
+        wall = dict(queue_s=[0, 0, 2, 3], ttft=[1, 1, 3, 4])
+        gaps = [[3], [1], [], [2]]
+        check_admission(2, wall, gaps)
+        for starts in ([0, 0, 1, 3], [0, 0, 2, 2.5]):
+            with self.assertRaisesRegex(ValueError, "active request"):
+                check_admission(2, dict(wall, queue_s=starts), gaps)
+        for starts in ([0], [0, -1, 2, 3], [0, 0, 3, 3], [0, 0, float("nan"), 3]):
+            with self.assertRaisesRegex(ValueError, "admission"):
+                check_admission(2, dict(wall, queue_s=starts), gaps)
 
     def test_first_interval_includes_barrier(self):
         lane = self.lanes[0]

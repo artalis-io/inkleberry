@@ -175,6 +175,8 @@ def run_pair(pool, lanes, prompts, limit, eos, mixed, paired=False, counters=Non
         raise ValueError("Paired decode requires an even cohort and completed prefills")
 
     def generate(i, lane):
+        if mixed:
+            lane.admitted = monotonic()
         try:
             if joint and len(joint) == 2 and i >= 2:
                 if not joint[0].second_stage.wait(timeout=180) or joint[0].ready.broken:
@@ -200,6 +202,7 @@ def run_pair(pool, lanes, prompts, limit, eos, mixed, paired=False, counters=Non
         first["joint_layers"] = sum(group.layer for group in joint)
     if mixed:
         wall = first
+        wall["queue_s"] = [lane.admitted - start for lane in lanes]
     else:
         boundary = counters() if counters else None
         with mark(b"ifn_decode"):
@@ -292,7 +295,8 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                     cache.reuse_slots = name == "pipeline"
             with ExitStack() as cohort:
                 digests = [hashlib.sha256() for _ in lanes] if args.logit_digest else [None] * len(lanes)
-                paired = args.compare_decode and name == "pipeline"
+                paired = args.compare_decode and (args.joint_decode or name == "pipeline")
+                grouped = args.joint_decode and name == "pipeline"
                 natives = [cohort.enter_context(lane.loader.lane(
                     library, len(prompt) + args.generate, profile, args.layer_cut))
                     for lane, prompt in zip(lanes, prompts, strict=True)]
@@ -315,7 +319,7 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                     lane.prefill_width = widths[name]
                     peer = None
                     if paired and i % 2 == 0:
-                        peer = (natives[i + 1], lanes[i + 1].loader, digests[i + 1].update)
+                        peer = (natives[i + 1], lanes[i + 1].loader, digests[i + 1].update, grouped)
                     step = cohort.enter_context(token_step(
                         args, library, lane.loader, natives[i], peer=peer,
                         inspect=digests[i].update if digests[i] else None))
@@ -325,7 +329,7 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                         lane.step = step
                         lane.paired = None
                 # Join all workers before closing any mapping, lane or CUDA buffer.
-                pool = (cohort.enter_context(ThreadPoolExecutor(max_workers=len(lanes)))
+                pool = (cohort.enter_context(ThreadPoolExecutor(max_workers=args.mixed_workers or len(lanes)))
                         if args.pipeline != "serial" else None)
                 run = run_pair(pool, lanes, prompts, args.generate, eos, args.pipeline == "mixed",
                                paired, lambda: expert_counters(caches, banks), joint)
@@ -353,7 +357,7 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                       prompt_last=args.prompt_last, prompt_reads=args.prompt_reads, prompt_read_depth=args.prompt_read_depth,
                       lazy_pages=args.lazy_pages,
                       retain_dense=args.retain_dense,
-                      paired_decode=args.compare_decode and name == "pipeline",
+                      paired_decode=args.compare_decode and (args.joint_decode or name == "pipeline"),
                       expert_ram_mib=args.expert_ram_mib, expert_pinned_mib=args.expert_pinned_mib,
                       expert_lookahead=args.expert_lookahead,
                       reuse_slots=args.reuse_slots or (args.compare_reuse and name == "pipeline"),
@@ -364,6 +368,10 @@ def benchmark(args, library, profile, shards, cuda, attention, caches, bind, tok
                       frequency_rows=args.frequency_rows, frequency_prefill_only=args.frequency_prefill_only,
                       device_route=args.device_route, refill_group=args.refill_group,
                       runs=runs[name])
+        if args.mixed_workers:
+            report["mixed_workers"] = args.mixed_workers
+        if args.joint_decode:
+            report["joint_decode"] = name == "pipeline"
         if args.joint_prompt:
             report["joint_prompt"] = True
             report["joint_width"] = args.joint_prompt
@@ -423,7 +431,8 @@ def qualify(solo, pair, *, require_warm_ram=False):
     prompts = solo.get("prompts", [solo["prompt_ids"], solo["alternate_prompt_ids"]])
     turnover = pair.get("turnover_width", 0)
     if turnover or solo.get("prompt_turnover"):
-        if (type(turnover) is not int or turnover not in (2, 4)
+        if (type(turnover) is not int or turnover not in (2, 4, 8)
+                or (turnover == 8 and (pair["mode"] != "overlap" or pair.get("paired_decode")))
                 or len(prompts) != turnover * len(pair["runs"])
                 or len(set(map(tuple, prompts))) != len(prompts) or not solo.get("prompt_turnover")):
             raise ValueError("Invalid turnover panel")
@@ -449,6 +458,10 @@ def qualify(solo, pair, *, require_warm_ram=False):
         raise ValueError("Missing turnover logit digests")
     if pair.get("paired_decode") and (not digests[0] or pair["mode"] != "overlap"):
         raise ValueError("Missing paired decode control")
+    workers = pair.get("mixed_workers")
+    if workers is not None and (type(workers) is not int or workers not in (2, 4)
+                                or pair["mode"] != "mixed" or turnover != 4):
+        raise ValueError("Invalid mixed worker count")
     phases = [] if pair["mode"] == "mixed" else ["prefill", "decode"]
     if pair["mode"] == "mixed" or "wall" in pair["runs"][0]:
         phases.append("wall")
@@ -511,6 +524,8 @@ def qualify(solo, pair, *, require_warm_ram=False):
             if pair["mode"] != "serial" and not (single_pair or (joint and width == 4)) and not 0 < overlap <= seconds:
                 raise ValueError(f"No measured {name} overlap for pair {i + 1}")
             if name == "wall":
+                if workers is not None:
+                    check_admission(workers, phase_result, run["intervals"])
                 for ids, ttft, intervals in zip(outputs, phase_result["ttft"], run["intervals"], strict=True):
                     if (len(intervals) != len(ids) - 1 or not 0 < ttft <= seconds
                             or any(not 0 < t <= seconds for t in intervals)
@@ -521,6 +536,55 @@ def qualify(solo, pair, *, require_warm_ram=False):
     return rates
 
 
+def check_admission(workers, wall, intervals):
+    """Count active requests from worker entry through final emission."""
+    events = []
+    queued = wall.get("queue_s", [])
+    if len(queued) != len(intervals):
+        raise ValueError("Missing request admission times")
+    for start, first, gaps in zip(queued, wall["ttft"], intervals, strict=True):
+        if not 0 <= start < first:
+            raise ValueError("Invalid request admission time")
+        events.extend(((start, 1), (first + sum(gaps), -1)))
+    active = 0
+    for _, delta in sorted(events):
+        active += delta
+        if active > workers:
+            raise ValueError("Exceeded active request bound")
+
+
+def check_pair_windows(reports):
+    """Reconcile both stages' cumulative expert windows in execution order."""
+    if len(reports) != 3:
+        raise ValueError("Need leading and trailing paired controls")
+    controls = []
+    for index, report in enumerate(reports):
+        settings = report.copy()
+        del settings["runs"]
+        if (settings.pop("joint_decode", None) is not (index == 1)
+                or settings.get("paired_decode") is not True or settings.get("turnover_width") != 4
+                or settings.get("layer_cut") != 24 or settings.get("prefill_width") != 128
+                or any(len(prompt) != 128 for prompt in settings["prompts"])):
+            raise ValueError("Expected paired 24/24 decode and 128-row prompt windows")
+        controls.append(settings)
+    if controls[0] != controls[1] or controls[1] != controls[2]:
+        raise ValueError("Mismatched paired controls")
+    expected = 0
+    for triple in zip(*(r["runs"] for r in reports), strict=True):
+        for index, run in enumerate(triple):
+            # One prompt window per lane and layer. A shorter member
+            # retires at EOS, leaving a scalar tail with no joint windows.
+            outputs = run["tokens"]
+            expected += 24 * 4
+            if index == 1:
+                steps = sum(min(len(a), len(b)) - 1 for a, b in zip(outputs[::2], outputs[1::2]))
+                if steps <= 0:
+                    raise ValueError("No paired steps")
+                expected += 24 * steps
+            if [tier["prompt_windows"] for tier in run["tiers"]] != [expected, expected]:
+                raise ValueError("Incorrect joint expert window count")
+
+
 if __name__ == "__main__":
     import argparse
     from pathlib import Path
@@ -529,10 +593,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Check paired generations and report warm tok/s")
     parser.add_argument("--require-warm-ram", action="store_true",
                         help="Require a cold fill, no RAM evictions and zero expert reads on repeats")
+    parser.add_argument("--check-pair-windows", action="store_true")
     parser.add_argument("solo", type=Path)
     parser.add_argument("pairs", type=Path, nargs="+")
     args = parser.parse_args()
     control = json.loads(args.solo.read_text())
-    for path in args.pairs:
-        rates = qualify(control, json.loads(path.read_text()), require_warm_ram=args.require_warm_ram)
+    reports = [json.loads(path.read_text()) for path in args.pairs]
+    if args.check_pair_windows:
+        check_pair_windows(reports)
+    for path, report in zip(args.pairs, reports):
+        rates = qualify(control, report, require_warm_ram=args.require_warm_ram)
         print(path, {key: median(values) for key, values in rates.items()})
