@@ -1311,3 +1311,51 @@ pageable weights. Upload-call time sums two workers and includes
 event waits and CUDA API costs. It cannot be added to wall time or
 attributed solely to memcpy. The sample supports keeping direct
 uploads on this machine. It does not characterize other CPUs.
+
+## Split the bounded pin budget across decode owners
+
+[The concurrent trace](inkling2-small-profiling.md#why-early-resident-execution-hides-almost-no-dma)
+had no pinned expert uploads on GPU 0 during the C/docs continuation.
+[Maya](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L2337-L2398)
+uses fully pinned expert backing. Can a fixed subset reduce transfer
+time on both cards under our existing 61,432 MiB cap?
+
+The scratch arm replaced the 157,696 MiB first-touch delay in ExpertRAM.
+An expert is eligible when its prompt stripe differs from its decode
+owner and one third of that stripe is selected by a fixed rotation.
+The predicate is `expert % 2 != int(layer >= 24) and (expert // 2 + layer) % 3 == 0`.
+No routing traces trained the selection. Cache budgets, kernels, LRU,
+stage locks and prompt predictor were unchanged. Actual occupancy and
+miss sequences can vary, so this measures the complete policy.
+
+Use the [four-arm comparison](inkling2-small-batching.md#reproduce-the-four-arm-check)
+with the last operand before `--stage-controls` replaced by
+`"$RAW/stagepin$i/balanced/pair8192/interleaved.json"`. Both raw
+directories contain run.sh and experiment.patch based on 972d76a.
+The scratch driver SHA-256 is
+`bd606ab74ee207a68a265c69247b004d4cd126891bf52d80acb85114208bf6c5`.
+Only these trials set IFN_BALANCED=1. Verify pin_trial is remote-third-v1
+for each run. Both panels passed all six independent token, logit
+digest and TC pick checks, with zero measured swap. Each line contains
+two warm request pairs after one cold pair. The delayed figures are
+the preceding layerstage controls, without an order reversal.
+
+| Workload / placement | Pinned decode uploads GPU 0 / 1 GiB | Prefill tok/s | Aggregate decode tok/s | Output/s incl. prefill | p95 / max ITL ms |
+|---|---:|---:|---:|---:|---:|
+| Repository delayed | 0 / 77.02 | 1150.09 | 22.14 | 9.95 | 149 / 339 |
+| Repository distributed | 45.02 / 44.54 | 1232.81 | 22.46 | 10.41 | 146 / 323 |
+| Mixed delayed | 0 / 72.36 | 1348.43 | 30.68 | 12.53 | 109 / 298 |
+| Mixed distributed | 24.34 / 38.65 | 1281.85 | 29.97 | 12.04 | 108 / 296 |
+
+Cold pair prefill increased from 31.41 to 34.61 s and 31.58 to 34.63 s.
+Distributed pinned payload peaked at 61,227,601,920 and 59,621,142,528
+bytes versus 64,407,674,880 delayed. Peak RSS was 380,708,704 and
+368,390,412 KiB. Sampled GPU peaks were 89,116 / 89,306 MiB and
+90,692 / 91,266 MiB. Decode uploads per transition changed from
+885.69 to 872.36 MiB and from 505.89 to 509.11 MiB.
+
+**Reject the fixed rotation.** Warm output rate rose 4.6% on repository
+inputs and fell 3.9% on mixed inputs. Distributing pinning across both
+owners reduced total pinned decode coverage in the mixed run. Neither
+panel establishes a repeatable speedup. Keep delayed pinning and test
+earlier submission separately from source selection.
