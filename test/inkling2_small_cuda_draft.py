@@ -58,6 +58,13 @@ def compare(values, path):
     return dict(name=path.name, rms=rms, max_abs=max(errors), passed=rms <= .001 and max(errors) <= .02)
 
 
+def expand_embedding(pointer):
+    """Expand little-endian BF16 by copying the high halves of zeroed FP32 words."""
+    source = (C.c_uint16 * HIDDEN).from_address(pointer)
+    words = (C.c_uint32 * HIDDEN)()
+    memoryview(words).cast("B").cast("H")[1::2] = memoryview(source).cast("B").cast("H")
+    return words
+
 
 @contextmanager
 def proposer(model, shards, library, *, reuse=False):
@@ -90,7 +97,7 @@ def proposer(model, shards, library, *, reuse=False):
             if not 1 <= count <= 7:
                 raise ValueError("Invalid draft output count")
             pointer, _ = shards.read(maps, "embed.weight", "BF16", (PADDED_VOCAB, HIDDEN), anchor)
-            embed = (C.c_uint32 * HIDDEN)(*(x << 16 for x in (C.c_uint16 * HIDDEN).from_address(pointer)))
+            embed = expand_embedding(pointer)
             states = ((C.c_float * (8 * HIDDEN)) * 5)()
             logits = ((C.c_float * VOCAB) * count)()
             ids = (C.c_int * count)()

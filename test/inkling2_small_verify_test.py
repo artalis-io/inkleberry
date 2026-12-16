@@ -13,6 +13,13 @@ from inkling2_small_verify import first_token, grouped, prefill, qualify, verify
 
 
 class VerifyTest(unittest.TestCase):
+    def test_draft_embedding_all_bf16_patterns(self):
+        from inkling2_small_cuda_draft import HIDDEN, expand_embedding
+
+        for first in range(0, 65536, HIDDEN):
+            words = (C.c_uint16 * HIDDEN)(*range(first, first + HIDDEN))
+            self.assertEqual(list(expand_embedding(C.addressof(words))), [v << 16 for v in words])
+
     def run_case(self, limit, eos, reject=None):
         history = []
         anchors = []

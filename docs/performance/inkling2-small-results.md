@@ -3520,3 +3520,36 @@ draft replay with `--tool racecheck` against qual2/draft.so produced
 38 exact calls and zero hazards, errors or warnings. The four-warp
 library SHA-256 is
 `e5d34993057f63d1f9126e822e381e00e82914e985991314f5f06cafea14ad22`.
+
+### Anchor embedding expansion in the verifier
+
+In draftprof2, the median interval between the last device-to-host
+logits copy and the next mix kernel was 1.612 ms. This includes
+host processing and other transfers. The Python harness used a loop
+over 4,608 BF16 words per anchor. A strided memoryview copy into
+the high halves of zeroed FP32 words preserves all 65,536 bit
+patterns. The buffer size is unchanged. This improvement applies
+only to the qualification harness.
+
+In draftprof3, run `guard python3 -B replay.py` with PYTHONPATH=test.
+The replay loaded both Python adapters against the same draftprof2
+library and alternated which ran first. All 266 matched calls agreed
+on hidden states, raw scores and tokens. Excluding one warmup pair,
+the median total for 38 proposals fell from 246.65 to 228.69 ms.
+The comparison of returned arrays ran outside each timed interval.
+
+In mtpctx3, `bash cached.sh mtp` reran only the cached arm with
+the mtpctx2 archived controls. To reproduce independently run the
+full mtpctx1 recipe with the four-warp draft library. The 14 new
+requests matched both greedy controls and all archived draft
+dispositions. Sampled peaks were 89,136 / 89,108 MiB.
+
+| Prompt | Total proposal ms, median | Proposal p95 ms | Useful decode tok/s, median | New range |
+|---|---:|---:|---:|---:|
+| Hungarian | 268.7 → 242.3 | 7.21 → 6.56 | 19.70 → 19.85 | 19.78–19.89 |
+| Math | 227.4 → 204.2 | 7.27 → 6.51 | 29.54 → 30.07 | 30.00–30.16 |
+
+Keep the copy. The two changes together improved draft time by
+about 19% versus cached mtpctx1. Hungarian remains slower than
+same-library greedy (23.03 tok/s), while math is faster (27.92
+tok/s greedy). No change to default decoding.
