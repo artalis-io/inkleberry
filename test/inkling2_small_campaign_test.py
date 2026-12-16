@@ -1,6 +1,7 @@
 """Accounting tests for independent Small prompt and decode phases."""
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 import sys
 import tempfile
@@ -11,10 +12,45 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, kernel_partition, label_uploads, logical_traffic, projections, tc_projections
-from analyze_small_campaign import continuation, joint_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
+from analyze_small_campaign import continuation, joint_continuation, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
 class Continuation(unittest.TestCase):
+    def test_concurrent_scalar_stages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db = root / "probe.sqlite"
+            (root / "probe").mkdir()
+            row = dict(tokens=[0, 1], logits_sha256="ab"*32, prefill_logits_sha256="cd"*32, tc_picks=[384, 384])
+            run = dict(lanes=[row, row], swap_bytes=[0, 0, 0], paired_steps=0, stage_trial="two-stage-handoff-v1",
+                       decode_expert_tiers=[dict(gpu=i, expert_upload_bytes=331776) for i in range(2)])
+            data = dict(tc_interleave="scalar", generate=2, runs=[run]*3)
+            for path in (root, root / "probe"):
+                (path / "interleaved.json").write_text(json.dumps(data))
+            with closing(sqlite3.connect(db)) as con:
+                con.execute("CREATE TABLE NVTX_EVENTS(start,end,globalTid,text)")
+                half = ["layer", "device_attention", "decode_post"] * 24
+                labels = half + ["handoff"] + half + ["head"]
+                con.executemany("INSERT INTO NVTX_EVENTS VALUES (?,?,?,?)",
+                                [(t+2*i, t+2*i+1, t, "ifn_stage_"+label)
+                                 for t in (1, 2) for i, label in enumerate(labels)])
+                con.execute("CREATE TABLE CUPTI_ACTIVITY_KIND_KERNEL(start,end,deviceId)")
+                con.execute("INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL VALUES (2,7,0),(4,9,1)")
+                con.execute("CREATE TABLE CUPTI_ACTIVITY_KIND_MEMCPY(start,end,deviceId,srcKind,dstKind,bytes,copyKind)")
+                con.execute("INSERT INTO CUPTI_ACTIVITY_KIND_MEMCPY VALUES (7,10,0,1,2,331776,1),(8,11,1,1,2,331776,1)")
+                con.commit()
+                result = stage_continuation(db, root)
+                self.assertEqual(result["kernels"]["simultaneous_s"], 3e-9)
+                self.assertEqual(result["activity_s"]["overlap"], 2e-9)
+                con.execute("DELETE FROM CUPTI_ACTIVITY_KIND_MEMCPY WHERE deviceId=1")
+                con.commit()
+                with self.assertRaisesRegex(ValueError, "expert uploads"):
+                    stage_continuation(db, root)
+                con.execute("DELETE FROM NVTX_EVENTS WHERE globalTid=1 AND text='ifn_stage_head'")
+                con.commit()
+                with self.assertRaisesRegex(ValueError, "callbacks"):
+                    stage_continuation(db, root)
+
     def test_pair_refill_time_uses_last_finish_on_each_gpu(self):
         rows = [(2, 8, 0, 0, 6), (3, 5, 1, 1, 2), (6, 9, 1, 1, 3), (10, 11, 0, None, 0)]
         result = pair_refill_timing([(0, 11)], rows)

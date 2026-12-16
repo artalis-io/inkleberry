@@ -2272,3 +2272,58 @@ value products, query clipping, score tile and attention state took
 showed 1.190 ms for the same 48 clip calls. Each uses just one block
 for the whole row. This is a repeatable opportunity of at most 2.8%
 of step time with the rest of the schedule fixed.
+
+## Overlap during independent Small continuations
+
+The [four schedules](inkling2-small-batching.md#reproduce-the-four-arm-check)
+separate prompt order from decode concurrency. Hold alternating prefill
+fixed and trace the first warm C/documentation pair on core-1. Each
+request has already emitted a first token from 8K prefill. Both execute
+127 scalar transitions. The control alternates complete steps. The
+candidate lets the two requests occupy different layer stages at once.
+Both use the same clipping kernel and disable explicit peer mapping.
+
+| Time in seconds | Alternating steps | Overlapped stages |
+|---|---:|---:|
+| First layer entry to last head exit | 20.590 | 13.532 |
+| Kernel only | 5.078 | 2.725 |
+| Copy only | 8.939 | 6.948 |
+| Kernel and copy | 0.002 | 1.740 |
+| Neither recorded | 6.572 | 2.119 |
+| Both cards executing kernels | 0 | 0.609 |
+| Both cards uploading experts | 0 | 2.282 |
+| Expert upload with neither card executing kernels | 8.844 | 6.907 |
+
+Only the first four activity categories partition elapsed time. The
+last three rows intersect those categories. The interval excludes
+work outside the outer stage edges. Uncovered time can include host
+work, submission gaps and profiler overhead. Use uninstrumented rates
+for throughput. These are individual captures, not estimates of variance.
+
+The largest change was 4.453 s less time with neither tracked activity.
+Kernel busy time on GPU 0 stayed near 2.60 s and GPU 1 near 2.47 s.
+Expert uploads barely changed (289,437,401,088 vs 289,452,331,008 bytes).
+Both cards transferring at once cost bandwidth per device. The union
+of exposed and hidden expert uploads on GPU 0 rose from 4.800 to
+5.822 s and on GPU 1 from 4.044 to 5.085 s. Nearly all hiding was
+across devices. On the same device only 12 microseconds of upload
+overlapped kernels in the candidate. Unhidden expert copies still
+occupied 51% of the window. Measure earlier bounded upload submission
+against resident computation before adding more workers. This does
+not measure single-request speedup or a grouped expert GEMM.
+
+### Replay
+
+Under the same RAW root as the four arms, each trace directory retains
+its scratch run.sh based on 146a8c6. The capture enables local profile=1
+inside run() for the extended pair fixture and uses the existing Nsight
+Systems ifn_decode NVTX trigger. Each command checks all three pairs
+against the unprofiled histories, validates the stage sequence by thread
+and reconciles device upload bytes with the first warm pair counters.
+
+```bash
+python3 -B tools/analyze_small_campaign.py --stages \
+    "$RAW/layerstagetrace1/candidate/pair8192.sqlite" "$RAW/layerstage1/candidate/pair8192"
+python3 -B tools/analyze_small_campaign.py --stages \
+    "$RAW/layerstagetrace2/control/pair8192.sqlite" "$RAW/layerstage1/control/pair8192"
+```

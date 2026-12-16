@@ -5,6 +5,7 @@ from collections import Counter
 import json
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 from statistics import median
 
 from analyze_small_prefill import activity_seconds
@@ -458,6 +459,57 @@ def joint_continuation(path, reference):
         return dict(pair_steps=len(steps), pair_uploads=uploads, pair_overlap=overlap, **result)
 
 
+def stage_continuation(path, reference):
+    """Use device unions for concurrent callbacks on the first warm TC pair."""
+    trial = json.loads((path.with_suffix("") / "interleaved.json").read_text())
+    control = json.loads((reference / "interleaved.json").read_text())
+    runs, original = trial.pop("runs"), control.pop("runs")
+    if (trial != control or trial.get("tc_interleave") != "scalar"
+            or len(runs) != 3 or len(original) != len(runs) or trial["generate"] < 2):
+        raise ValueError("Mismatched stage replay")
+    steps = trial["generate"] - 1
+    tag = original[1].get("stage_trial")
+    for run, baseline in zip(runs, original):
+        if (len(run["lanes"]) != 2 or len(baseline["lanes"]) != 2
+                or run["swap_bytes"] != [0, 0, 0] or run["paired_steps"] != 0
+                or tag not in (None, "two-stage-handoff-v1")
+                or run.get("stage_trial") != tag or baseline.get("stage_trial") != tag
+                or any(len(row["tokens"]) != steps + 1
+                       or any(row[k] != ref[k] for k in ("tokens", "logits_sha256", "prefill_logits_sha256", "tc_picks"))
+                       for row, ref in zip(run["lanes"], baseline["lanes"]))):
+            raise ValueError("Invalid stage replay")
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        # The NVTX range that triggered capture can be absent. Scalar
+        # ownership spans are nested across lanes, so use only their edges.
+        ranges = list(db.execute("""
+            SELECT start,end,globalTid,text FROM NVTX_EVENTS
+            WHERE text IN ('ifn_stage_layer','ifn_stage_head','ifn_stage_handoff',
+                           'ifn_stage_device_attention','ifn_stage_decode_post') ORDER BY start"""))
+        expected = ["ifn_stage_layer", "ifn_stage_device_attention", "ifn_stage_decode_post"] * 24
+        expected = expected + ["ifn_stage_handoff"] + expected + ["ifn_stage_head"]
+        threads = {t for _, _, t, _ in ranges}
+        if len(threads) != (2 if tag else 1):
+            raise ValueError("Wrong number of stage owners")
+        for thread in threads:
+            events = [(a, b, label) for a, b, t, label in ranges if t == thread]
+            if ([label for _, _, label in events] != expected * (steps if tag else 2 * steps)
+                    or any(a >= b or (i and events[i-1][1] > a) for i, (a, b, _) in enumerate(events))):
+                raise ValueError("Incomplete stage callbacks")
+        interval = ranges[0][0], max(b for _, b, _, _ in ranges)
+        activity = activity_seconds(db, interval)
+        kernels = utilization(db.execute("""
+            SELECT start,end,deviceId FROM CUPTI_ACTIVITY_KIND_KERNEL
+            WHERE start>=? AND end<=? ORDER BY start""", interval), *interval)
+        (uploads,), overlap = expert_overlap([interval], expert_events(db, interval))
+        tiers = runs[1]["decode_expert_tiers"]
+        if ([t["gpu"] for t in tiers] != [0, 1] or min(kernels["active_s"]) <= 0
+                or any(d["pinned_bytes"] + d["pageable_bytes"] != t["expert_upload_bytes"]
+                       for d, t in zip(overlap["devices"], tiers))):
+            raise ValueError("Mismatched stage activity or expert uploads")
+        return dict(steps_per_lane=steps, duration_s=(interval[1] - interval[0]) / 1e9,
+                    activity_s=activity, kernels=kernels, uploads=uploads, overlap=overlap)
+
+
 def continuation(path, reference):
     """First request only. Reconcile the entire generation before timing its steps."""
     trial = json.loads((path.with_suffix("") / "generation.json").read_text())
@@ -526,11 +578,14 @@ if __name__ == "__main__":
     parser.add_argument("sqlite", type=Path)
     parser.add_argument("reference", type=Path)
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--stages", action="store_true", help="Analyze two long scalar histories")
     modes.add_argument("--paired", action="store_true", help="Analyze first warm independent paired decode")
     modes.add_argument("--continuation", action="store_true", help="Analyze a TC scalar continuation trace")
     modes.add_argument("--striped", action="store_true", help="Check peer copies against the declared expert reduction")
     args = parser.parse_args()
-    if args.paired:
+    if args.stages:
+        print(json.dumps(stage_continuation(args.sqlite, args.reference), indent=2))
+    elif args.paired:
         print(json.dumps(joint_continuation(args.sqlite, args.reference), indent=2))
     elif args.continuation:
         print(json.dumps(continuation(args.sqlite, args.reference), indent=2))
