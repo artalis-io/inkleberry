@@ -21,9 +21,19 @@ reports 7.25–7.8 s for a fresh 21.8K prompt, or roughly 2,795–3,007
 tok/s. The apparent 1.46–1.57× warm-repeat gap compares different inputs,
 precision and potentially different expert residency. Both exclude
 prefix hits. Maya's UD-Q4_K_XL GGUF and FP16 KV differ from our
-original NVFP4/MXFP8 checkpoint and FP32 KV. Our experimental
-tensor-core prefill evaluates one prediction only. It cannot update
-the decode comparison or qualify multi-token behavior.
+original NVFP4/MXFP8 checkpoint and FP32 KV. Those prefill-only
+measurements stopped at the first prediction.
+
+A [subsequent 64-token continuation](inkling2-small-results.md#one-query-attention-after-a-long-prompt)
+using the experimental prefill and tiled scalar attention measured
+1,758 tok/s through the first token and 14.69 tok/s for subsequent
+tokens on warm 21.8K Hungarian repeats. The first request reached
+682 and 9.57 tok/s respectively. Maya’s reported 42 tok/s is 2.86×
+the warm continuation rate, with unmatched context and residency.
+The older short warm decode result cannot predict this workload.
+The main remaining scheduling difference in decode is Maya’s
+concurrent expert execution on both cards. Our scalar continuation
+switches to layer ownership after striped prefill.
 
 The most relevant differences in the publication revision are in
 [ik2_main.cu](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu).

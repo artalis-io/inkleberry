@@ -2679,3 +2679,105 @@ independent model-quality or speculative verification conclusion.
 The prompt and decode profiles differ. Keep remote-first opt-in
 pending fresh workloads. The 2K control used the same C excerpt
 generator and checkpoint as 8K.
+
+
+### One-query attention after a long prompt
+
+The original scalar kernel serializes the maximum, exponentials and
+denominator on channel 0 of each head. It also recomputes each
+normalized weight per output channel. `c8a840a` reuses the existing
+parallel maximum and exponentials with the same causal FP32 denominator
+order and a single division per score. Above 8,192 positions, reuse
+the tiled key loads and grouped value path as well. A single query
+cannot enter the 64-query fused path. Require contiguous long-prompt
+KV. Paired lanes retain the original dispatch. The original build
+and Mini remain unchanged.
+
+On GPU 0 the `attstep1` scratch fixture used the same deterministic
+inputs and resets for all arms. Three warm-ups and twelve timed
+CUDA-event samples per cell. Medians in microseconds per layer.
+Every timed output matched the original scalar bytes.
+
+| Global end | Original before | Parallel softmax | Prompt path | Original after |
+|---:|---:|---:|---:|---:|
+| 4,096 | 1113 | 432 | 422 | 1112 |
+| 8,192 | 2216 | 848 | 831 | 2216 |
+| 8,193 | 2220 | 850 | 522 | 2219 |
+| 16,384 | 7804 | 2142 | 1896 | 7804 |
+| 21,800 | 10675 | 2878 | 2590 | 10673 |
+| 32,768 | 16619 | 4838 | 4489 | 16633 |
+
+Sliding heads at 21,800 took 287 / 119 / 90 / 287 µs. Multiplying
+the isolated difference by 40 local and eight global layers gives
+about 73 ms per token at this length. This is a sensitivity estimate.
+Actual clock rates, KV strides, input distributions and cache state
+differ in the model.
+
+For the reproducible single-query comparison, add
+`-DIFN_SMALL_DECODE_TILE -DIFN_SMALL_BENCH_SINGLE_QUERY` to the
+`np32a` CUDA flags, compile `test/inkling2_small_attention_bench.cu`
+and `cuda/kernels_gemv.cu` as an executable with the same link flags.
+See `attstep2/operator.sh`. Run `./att` then
+`compute-sanitizer --tool memcheck --error-exitcode 19 ./att`.
+All 28 cases passed on core-1, including 8,192/8,193, uneven ends
+and 32,768. Zero reported memory errors in that fixture.
+
+For actual generations rebuild `np32a` with only
+`-DIFN_SMALL_DECODE_TILE` added. Use the same command as the preceding
+section with `DECODE_LOCAL_LRU=1 TC_OUTPUTS=64 REPEAT=3`. Both 8K C
+arms use `LENGTH=8192`. For Hungarian use `SUITE=held LENGTH=21800`
+with the first 21,800 positions of the 32K Hungarian file. This
+excerpt was previously used for routing checks. The first attempted
+Hungarian script (`trans21ctrl`) stopped before inference because it
+looked for an earlier 8K receipt under the wrong length. Corrected
+scripts are in the raw directories below.
+
+Each row covers one first request and two full prompt repeats.
+Prefill includes the first prediction. Decode counts 63 subsequent
+steps per request. Warm rates pool both repeats and the percentiles
+use nearest rank across 126 intervals. Uploads count only the
+decode expert payload, averaged across warm requests.
+
+| Run | First prefill tok/s | First decode tok/s | Warm prefill tok/s | Warm decode tok/s | Warm ITL p50/95/99 ms | Warm upload GiB | Peak MiB GPU 0 / 1 |
+|---|---:|---:|---:|---:|---|---:|---|
+| 8K C original `trans8b` | 301.3 | 7.32 | 979.1 | 9.69 | 102 / 122 / 145 | 38.18 | 90866 / 89316 |
+| 8K C tiled `trans8tile` | 302.9 | 10.19 | 986.6 | 15.41 | 63 / 84 / 107 | 38.18 | 89130 / 89312 |
+| 21.8K HU original `trans21a` | 684.9 | 5.49 | 1766.5 | 6.82 | 144 / 164 / 195 | 26.31 | 92750 / 94274 |
+| 21.8K HU tiled `trans21b` | 682.4 | 9.57 | 1758.0 | 14.69 | 65 / 86 / 117 | 26.31 | 92752 / 94274 |
+
+The tiled continuation improves warm decode by 59% and 115%.
+The warm Hungarian request averaged 16.69 s including prefill,
+down from 21.58 s. First use still took 38.53 s. All three
+64-token outputs per arm matched the corresponding control,
+including prompt and generation logit hashes and TC pick counts.
+Hungarian hash prefixes were `5f9ffcca3937` and `380b947bcd42`.
+No process storage reads or boundary swap observed. Keep the
+experimental build for further tests. These are two repeated
+inputs, with no evidence yet on MTP, mixed workloads or paired
+decode for this combination.
+
+### Memory at the next prompt
+
+The 8 GiB reserve applies at expert allocation. It does not cover
+future frame allocations. In `trans21b/trial/gpu.csv` at 01:01:33.296
+and 01:01:51.310 CET both devices briefly exceed that target at the
+start of the second and third prompts. GPU 1 rises from 89,094 to
+94,274 MiB, leaving 3,613 MiB. GPU 0 rises by 3,648 MiB.
+[`ifn_small_frames_create`](../../test/inkling2_small_resident.cuh)
+requests 3,646 and 5,179 MiB respectively for 21,800 rows, depths
+5 and 9 and a 16,384-row scratch tile. The prompt frees the frames
+before scalar continuation, allowing the expert cache to grow into
+that space. Sampling every 500 ms can miss these excursions.
+
+A scratch control (`trans21cap2/run.sh`) temporarily limited each
+cache's byte budget to its resident expert bytes at the end of
+prefill and restored the original budgets after scalar generation.
+`trans21cap1` failed a script anchor check before inference. The
+corrected run matched all three control token sequences, both logit
+hashes and dispatch counts. Warm decode reached 14.40 tok/s with
+29.23 GiB of uploads per request and 68 / 88 / 102 ms intervals.
+Warm prefill reached 1,735 tok/s. GPU 1 peaked at 89,312 MiB but
+GPU 0 still reached 91,294 MiB at 01:04:18.516. Reject this as
+a reserve guarantee. Account for all outstanding allocations before
+admitting another prompt, including temporary buffers beyond frames.
+No cap change retained in the driver.
