@@ -2,6 +2,7 @@
 """Decompose a 24/24 Small FP32 or striped tensor-core prefill trace by launch geometry."""
 import argparse
 from collections import Counter
+from itertools import islice
 import json
 from pathlib import Path
 import re
@@ -150,8 +151,34 @@ def kernel_partition(interval, kernels, copies):
             for (g0, g1, copy), ns in sorted(cells.items())]
 
 
-def tc_projections(rows, n, width=8192, *, timeline=None):
-    """Match complete single-component gather-to-scatter groups in stream order."""
+def native_projection(tile, limit, wide):
+    """Validate a four-plane tile using the logical row count at scatter."""
+    if len(tile) != 8 or any(r[1:3] != tile[0][1:3] for r in tile) or tile[0][1] not in (0, 1):
+        raise ValueError("Incomplete native stream")
+    count = tile[-1][3]
+    if not 1 <= count <= limit:
+        raise ValueError("Invalid native tile size")
+    padded = (4 * count + 15) // 16 * 16
+    for offset, k, final, grid in ((0, 4608, "ifn_native_activate", count * 9),
+                                   (4, 2304, "ifn_native_scatter", count)):
+        retile, pack, gemm, fold = tile[offset:offset+4]
+        blocks = (count + padded - 4 * count) * (k // 16)
+        m, n, depth = (64, 64, 256) if offset == 0 else (128, 32, 256)
+        if wide and count > 128:
+            m, n, depth = 256, 128, 128
+        shape = f"nvjet_sm120_oosss_mma_{m}x{n}x{depth}_"
+        gemm_grid = (8 * ((padded + n - 1) // n), (4608 // m + 7) // 8)
+        if (retile[0] != "ifn_retile" or retile[3:5] != (4608 * k // 4096, 1)
+                or pack[0] != "ifn_pack" or pack[3:5] != ((blocks + 255) // 256, 1)
+                or not gemm[0].startswith(shape) or not gemm[0].endswith("_vec16_ue4m3_TNNN")
+                or gemm[3:5] != gemm_grid
+                or fold[0] != final or fold[3:5] != (grid, 1)):
+            raise ValueError("Mismatched native projection")
+    return count
+
+
+def tc_projections(rows, n, width=8192, *, timeline=None, native=False, wide=False):
+    """Match complete expert projections in stream order, counting MX separately."""
     rows = iter(rows)
     groups = {}
     picks = Counter()
@@ -163,6 +190,20 @@ def tc_projections(rows, n, width=8192, *, timeline=None):
 
     for first in rows:
         name, gpu, stream, count, y, gather = first[:6]
+        if native and name == "ifn_retile":
+            tile = [first, *islice(rows, 7)]
+            count = native_projection(tile, min(n, width // 4), wide)
+            picks["nvfp4"] += count
+            bucket = next(limit for limit in (16, 32, 64, 128, 256, 512, 8192) if count <= limit)
+            stat = groups.setdefault(("nvfp4x4", bucket), Counter())
+            stat.update(tiles=1, picks=count)
+            labels = ("up_retile", "up_pack", "up", "activation", "down_retile", "down_pack", "down", "scatter")
+            for label, row in zip(labels, tile, strict=True):
+                record(row, "nvfp4x4_" + label)
+                stat[label + "_ns"] += row[5]
+            continue
+        if name in ("ifn_retile", "ifn_pack", "ifn_native_activate", "ifn_native_scatter"):
+            raise ValueError("Unexpected native launch")
         if name != "ifn_tc_gather":
             if name.startswith("ifn_tc_") or name == "ifn_mx_expand":
                 raise ValueError("Orphaned expert launch")
@@ -185,6 +226,8 @@ def tc_projections(rows, n, width=8192, *, timeline=None):
                     or gemm[3:5] != (8 * ((count + 63) // 64), 9)):
                 raise ValueError("Expected fixed single-component SM120 GEMM")
         fmt = "nvfp4" if expand[0] == "ifn_tc_unpack" else "mxfp8"
+        if native and fmt == "nvfp4":
+            raise ValueError("Unexpected expanded NVFP4 tile")
         if fmt == "nvfp4":
             if nv_grid is not None and nv_grid != expand[3]:
                 raise ValueError("Mixed NVFP4 unpack profiles")
@@ -201,7 +244,10 @@ def tc_projections(rows, n, width=8192, *, timeline=None):
                     down_ns=down[5], scatter_ns=scatter[5])
     if picks != {"nvfp4": n * 40 * 8, "mxfp8": n * 8 * 8}:
         raise ValueError("Incomplete striped expert selections")
-    return [dict(format=fmt, max_rows=limit, unpack_up_grid=nv_grid if fmt == "nvfp4" else 10368, **stats) for (fmt, limit), stats in sorted(groups.items())]
+    for (fmt, _), stats in groups.items():
+        if fmt != "nvfp4x4":
+            stats["unpack_up_grid"] = nv_grid if fmt == "nvfp4" else 10368
+    return [dict(format=fmt, max_rows=limit, **stats) for (fmt, limit), stats in sorted(groups.items())]
 
 
 def label_uploads(rows, n, width):
@@ -223,12 +269,15 @@ def label_uploads(rows, n, width):
         row.update(layer=layer, window=window, offset=offset, positions=count)
 
 
-def tc_partition(db, interval, arm, n, width):
+def tc_partition(db, interval, arm, n, width, *, native=False, wide=False):
     timeline = []
     arm["tc_groups"] = tc_projections(db.execute("""
-        SELECT s.value,deviceId,streamId,gridX,gridY,end-start,start
+        SELECT CASE WHEN s.value GLOB 'nvjet_sm120_oosss_*' THEN d.value ELSE s.value END,
+               deviceId,streamId,gridX,gridY,end-start,start
         FROM CUPTI_ACTIVITY_KIND_KERNEL k JOIN StringIds s ON s.id=k.shortName
-        WHERE start>=? AND end<=? ORDER BY deviceId,streamId,start""", interval), n, width, timeline=timeline)
+        LEFT JOIN StringIds d ON d.id=k.demangledName
+        WHERE start>=? AND end<=? ORDER BY deviceId,streamId,start""", interval),
+        n, width, timeline=timeline, native=native, wide=wide)
     cells = kernel_partition(interval, timeline, db.execute("""
         SELECT start,end FROM CUPTI_ACTIVITY_KIND_MEMCPY
         WHERE start>=? AND end<=?""", interval))
@@ -365,7 +414,11 @@ def breakdown(path, reference, tc=False):
                 label_uploads(arm["expert_uploads"], n, data["expert_window_rows"])
                 if unmapped:
                     arm["logical_bytes"] = unmapped_traffic(db, interval, arm)
-                tc_partition(db, interval, arm, n, data["expert_window_rows"])
+                native = data.get("prefill_profile") == "native-nvfp4x4-f32-v1"
+                wide = data.get("expert_gemm", {}).get("profile") == "lt-e2m1x4-128-1024col-cut128-nosplit-v1"
+                if wide and not native:
+                    raise ValueError("Wide native plans require four components")
+                tc_partition(db, interval, arm, n, data["expert_window_rows"], native=native, wide=wide)
                 continue
             arm["attention_s"] = attention(db.execute("""
                 SELECT s.value,deviceId,gridX,gridY,gridZ,end-start
@@ -388,7 +441,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sqlite", type=Path)
     parser.add_argument("reference", type=Path)
-    parser.add_argument("--tc", action="store_true", help="Striped one-component SM120 expert groups")
+    parser.add_argument("--tc", action="store_true", help="Striped SM120 expert projections")
     parser.add_argument("--paired-prefill", action="store_true", help="First warm alternating 8K prompt pair")
     args = parser.parse_args()
     if args.paired_prefill:

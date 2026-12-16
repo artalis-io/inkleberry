@@ -28,6 +28,16 @@ struct ifn_small_nvfp4_gemm {
                                                      &split, sizeof(split), nullptr) && split <= 1;
     }
 
+    bool matches(int tile, int stages) const {
+        int value = 0;
+        auto same = [&](cublasLtMatmulAlgoConfigAttributes_t key, int expected) {
+            return !cublasLtMatmulAlgoConfigGetAttribute(&choice.algo, key, &value, sizeof(value), nullptr) &&
+                   value == expected;
+        };
+        return same(CUBLASLT_ALGO_CONFIG_ID, 67) && same(CUBLASLT_ALGO_CONFIG_TILE_ID, tile) &&
+               same(CUBLASLT_ALGO_CONFIG_STAGES_ID, stages);
+    }
+
     bool run(cublasLtHandle_t handle, int padded, const uint8_t *w, const uint8_t *q, float *y,
              cudaStream_t stream, float alpha = 1.f/16.f, float beta = 0.f) {
         const uint64_t columns = padded;

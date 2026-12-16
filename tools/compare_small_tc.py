@@ -42,6 +42,42 @@ def capture(directory, data, n, index):
     return logits, layers
 
 
+def compare_launches(reference, candidate, *, native_wide=False):
+    """Same profile and window, one launch policy change at a time."""
+    baseline = None
+    for trial, directory in enumerate((reference, candidate)):
+        data = json.loads((directory / "generation.json").read_text())
+        if native_wide:
+            plan = "lt-e2m1x4-128-1024col-cut128-nosplit-v1" if trial else "lt-e2m1x4-128col-nosplit-v1"
+            if (data.get("prefill_profile") != "native-nvfp4x4-f32-v1"
+                    or data.pop("expert_gemm", None) != dict(profile=plan, tile_rows=5504)):
+                raise ValueError("Unexpected native plan or scratch limit")
+        if (native_wide or trial) and data.pop("flash_group", None) != 512:
+            raise ValueError("Missing 512-row attention group")
+        if ("flash_group" in data or data.get("attention_tile") != 512
+                or data.get("attention_profile") != "maya-flash-f16-f32kv-v1"
+                or data.get("expert_window_rows") != 22016 or len(data["prompts"]) != 1
+                or data.get("generate") != 1 or data.get("cache", {}).get("no_peer_access") is not True):
+            raise ValueError("Expected single-pass flash capture")
+        n = len(data["prompts"][0])
+        if not 16384 < n <= 22016:
+            raise ValueError("Expected long single-pass prompt")
+        capture(directory, data, n, 0)
+        runs = data.pop("runs")
+        picks = runs[0]["tc_picks"]
+        if (len(picks) != 2 or sum(picks) != n * TOP_K * 48
+                or any(run["tc_picks"] != picks for run in runs)):
+            raise ValueError("Inconsistent device counts")
+        # capture checked every repeat including the complete route packets.
+        routes = hashlib.sha256((directory / "prompt-0.jsonl").read_bytes()).hexdigest()
+        observed = data, len(runs), picks, runs[0]["logits_sha256"], routes
+        if baseline is not None and observed != baseline:
+            raise ValueError("Flash configuration, routes or logits differ")
+        baseline = observed
+    return dict(tokens=n, repeats=len(runs), selections=sum(picks),
+                logits_sha256=runs[0]["logits_sha256"], routes_sha256=routes)
+
+
 def compare_direct(reference, candidate):
     """Check a changing prompt suite with fixed 128-row direct products."""
     controls = []
@@ -459,6 +495,8 @@ if __name__ == "__main__":
     mode.add_argument("--native", action="store_true", help="Report native FP4x4 vs FP16 prefill drift")
     mode.add_argument("--oracle", action="store_true", help="Report drift against archived FP32 prompts")
     mode.add_argument("--direct", action="store_true", help="Check direct 128 vs split 512 prompt traces")
+    mode.add_argument("--native-wide", action="store_true", help="Check fixed vs adaptive native FP4x4 plans")
+    mode.add_argument("--flash-group", action="store_true", help="Check 128 vs 512 grouped attention traces")
     mode.add_argument("--native-single-pass", action="store_true", help="Compare native NVFP4x4 16384 and 22016 windows")
     mode.add_argument("--single-pass", action="store_true", help="Compare 16384 and 22016 row expert windows")
     mode.add_argument("--windows", action="store_true", help="Require exact 8K and 16K window agreement")
@@ -486,6 +524,9 @@ if __name__ == "__main__":
     if args.window_panel:
         print(json.dumps([compare_windows(args.reference, args.candidate, index=i, prompts=4)
                           for i in range(4)]))
+        raise SystemExit(0)
+    if args.flash_group or args.native_wide:
+        print(json.dumps(compare_launches(args.reference, args.candidate, native_wide=args.native_wide)))
         raise SystemExit(0)
     if args.direct:
         print(json.dumps(compare_direct(args.reference, args.candidate)))

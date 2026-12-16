@@ -14,7 +14,7 @@ from inkling2_small_text import (CudaProjections, DeviceExperts, EXPERTS, HIDDEN
 
 def check(device, cleanup, model, capture, layer, large):
     lib, work = device.lib, device.work
-    check_native_profile(lib, NATIVE_FP4)
+    version = check_native_profile(lib, NATIVE_FP4)
     cache = DeviceExperts(device, 0, 0, cleanup, device_route=True, prompt_reuse=4,
                           decode_overlap=True, prompt_overlap=True)
     expert, x = inputs(capture, layer, 17)
@@ -43,7 +43,14 @@ def check(device, cleanup, model, capture, layer, large):
     saved = None
     # Ties select 0..7 with unit coefficients. Alternate early and late
     # contribution and replace the active descriptor between windows.
-    for n, slot, missing in [(17, 0, 7), (17, 7, 7)] + ([(4097, 3, 5)] if large else []):
+    cases = [(17, 0, 7), (17, 7, 7)]
+    if version == 2:
+        # Exercise the last narrow and first wide logical rows with
+        # identical input data, including an initially absent expert.
+        cases.extend([(128, 3, 5), (129, 5, 5)])
+    if large:
+        cases.append((4097, 3, 5))
+    for n, slot, missing in cases:
         rows = np.arange(n) % len(x)
         data = x[rows].copy()
         routes = (Route * n)()

@@ -4025,3 +4025,254 @@ selection counts with zero sampled swap. The first request took
 per prompt and 8.43 GiB of total process storage reads. Peak samples
 were 90,850 / 89,310 MiB. A concurrent GGUF download and unmatched
 cache conditions preclude a performance claim from this pilot.
+
+### Grouping four Small attention tiles · 16 December 2026
+
+The [matched timeline](inkling2-small-profiling.md#matched-prefill-timelines-against-maya--16-december-2026)
+showed substantially more launches than Maya. In the 512-row direct
+attention configuration, four consecutive 128-row flash calls packed
+overlapping K/V regions. Use one launch per 512-row group while keeping
+the same 64-query CTA boundaries, causal key limits, split count,
+FP32 history, dense projections and scalar tail. Enable only in the
+Small test library with `-DIFN_SMALL_FLASH_512` alongside
+`-DIFN_SMALL_ATTENTION_TILE=512 -DIFN_SMALL_FLASH`. The output
+records `flash_group=512`. The ungrouped build remains the control.
+
+The first grouping starts at position 2,048. Require a full 512
+queries and capacity at least 8,192. The compile-time bound reserves
+one float per two packed Q elements, one per K/V pair per channel,
+1,024 bias entries per query and head and at most four split
+partials of 130 floats. At minimum capacity, 47,906,816 floats
+fit within 50,331,648. K/V storage grows more slowly than the
+existing 128-row score scratch. No new allocation in the forward.
+
+Use the win22build CUDA configuration, substituting the above flag
+in the grouped arm. For the standalone fixture use the same defines,
+include paths and arithmetic flags as the library, compiling
+`test/inkling2_small_flash_group.cu cuda/kernels_gemv.cu` as an
+executable with cuBLAS and cuBLASLt. See flash512qual/check.sh and
+build.sh on core-1. Under a reserved GPU run
+
+```bash
+compute-sanitizer --tool memcheck --error-exitcode 77 ./flash
+```
+
+All 12 comparisons against four 128-row calls passed under memcheck
+with zero reported errors. Both local and global layers used capacities
+8,192 and 32,768 and positions 2,048, 2,177 and capacity minus 512.
+Perturbing the final value changed the last output and left earlier
+outputs byte-identical. The full-model pilots ran outside memcheck.
+
+With `TC_TURNOVER=0 REPEAT=3 LENGTH=21800 TC_OUTPUTS=1` and
+`INKLEBERRY_SMALL_TRACE_PROMPT=1`, flash512test/capture matched
+win22build/one byte for byte for every prompt route file and FP32 logit
+file. Switch off capture, set `TC_TURNOVER=solo REPEAT=7` and use
+`bash tools/benchmark_small_campaign.sh extended` in each fresh process.
+All 21 initial predictions, logit digests and per-device selection
+counts matched win22a/one with zero sampled swap. Same 61,432 MiB
+pin budget, 22,016 expert rows and unmapped peer handoff.
+
+| flash512aba arm | First s | Six fresh tok/s | Median / worst s | Storage GiB over six | Peak MiB by GPU |
+|---|---:|---:|---:|---:|---:|
+| Original before | 30.27 | 1,832 | 10.74 / 18.32 | 53.12 | 90,872 / 89,310 |
+| Grouped | 29.95 | 2,262 | 9.71 / 10.09 | 0 | 90,872 / 89,310 |
+| Original after | 30.23 | 2,216 | 9.89 / 10.30 | 0 | 89,124 / 89,314 |
+
+Exclude the storage-heavy first control from speedup claims.
+Grouped won all six comparisons with the return control, a pooled
+2.1% gain. That comparison has one quiet process per arm.
+Under Nsight Systems, flash512ns versus win22ns, the mean number
+of flash launches fell from 7,440 to 1,968. Across flash, bias,
+packing, combine and query clipping, cumulative device time fell
+from 1.325 s to 1.051 s. These overlapping device costs are separate
+from wall time. The pilot build was c78348320a4c. Retain the change
+as a test-only option pending further independent workloads.
+
+The guarded rebuild in flash512qual (8a7850d4c107) passed the same
+seven full-model comparisons and recorded the group size in the
+report. Its first request took 30.01 s. The remaining six pooled
+2,255 tok/s with median / worst 9.67 / 10.30 s, zero process storage
+reads and sampled GPU peaks of 89,124 / 89,312 MiB. This checks only
+the Small direct FP16 expert arm. No NVFP4x4, decode, or independent
+batch speedup is inferred.
+
+### Native NVFP4x4 with grouped attention · 16 December 2026
+
+The four-component CUDA arm now has a separate integration check for
+512-row flash launches. Start from the native22check 22,016-row build
+and add `-DIFN_SMALL_FLASH_512` for the candidate. Keep the 128-row
+dense products, the native expert plan with 5,504 logical rows per
+tile, 61,432 MiB pin budget and unmapped transfers. The launch group
+is the only allowed report configuration difference. Both sides use
+the same numerical profile. Neither is the FP32 oracle.
+
+Repeat the trace command from the native window check for each
+build. On core-1 under the campaign raw root the control and candidate
+directories are native22trace/candidate and native512scale/capture.
+
+```bash
+python3 -B tools/compare_small_tc.py --flash-group \
+    "$CONTROL/long21800" "$CANDIDATE/long21800"
+```
+
+All three repeats per build preserved all 8,371,200 selections
+and the entire next-token FP32 vector on the 21,800-token C prompt.
+Route file SHA-256 starts with 2ac2a37a6cbb and logits with
+e7c0a0348f66. No claim of identical arithmetic across profiles.
+
+For timing, disable trace capture and use `TC_TURNOVER=solo REPEAT=7`
+with `MAYA_TC=native-nvfp4x4-f32-v1` and the extended command.
+The script native512scale/run.sh alternates CUDA libraries
+3aa9f80b9f0a, a6624cac2b21 and 3aa9f80b9f0a on host 2c1ac6dc7d38.
+Each fresh process sees C followed by English, TypeScript, JSON,
+math, legal and extraction. No prefix reuse. The six-request rate
+excludes C and includes the first prediction on each prompt.
+
+| Native arm | First s | Six fresh tok/s | Median / worst s | Mean upload GiB | GPU peaks MiB |
+|---|---:|---:|---:|---:|---:|
+| 128 before | 30.46 | 2,046 | 10.22 / 12.30 | 180.12 | 90,850 / 89,312 |
+| 512 | 30.17 | 2,096 | 10.02 / 12.00 | 179.58 | 89,124 / 89,312 |
+| 128 after | 30.42 | 2,053 | 10.20 / 12.23 | 180.16 | 90,850 / 89,312 |
+
+All 21 first predictions, final logit digests and per-GPU selection
+counts matched native22probe/native. Zero sampled swap. The first
+control read 0.72 GiB from storage on the six changing prompts.
+The other two read zero. Grouping won all six comparisons against
+the return control, with a pooled 2.1% gain. One process per arm.
+Keep grouping as an option for the native experiment. The comparable
+grouped-attention FP16 control with fixed matrix plans achieved
+2,249–2,264 tok/s on the same input IDs in wide22scale. Native still
+trails by roughly 7%. No change to decode, MTP, Mini or serving.
+
+### Choosing native NVFP4x4 plans by routed rows · 16 December 2026
+
+The [native timeline](inkling2-small-profiling.md#where-the-four-component-profile-spends-time--16-december-2026)
+identified the products as the largest contributor to the four-plane
+penalty. Can larger cuBLASLt tiles reduce that cost without changing
+the way activations are split, rounded or recombined?
+
+On core-1 use native512ns/extended/long21800.sqlite, second
+`ifn_prompt` range (English, development). Count launches of
+`ifn_native_scatter` by gridX across both GPUs, sorting numerically
+by gridX. Unlike an expert histogram, this counts multiple tiles
+of one expert separately. Input columns are logical rows and frequency.
+See nativeLt1/run.sh, sizes SHA-256
+`66a443c4cfce35abcec6628558608cbe3f7392f8eee5ecd7614ee322b3378017`.
+Exactly 6,033 of 12,437 tiles exceeded 128 rows, accounting for
+6,789,516 of 6,976,000 assignments. Only layers 0–39 enter this replay.
+
+```bash
+/usr/local/cuda-13.5/bin/nvcc -std=c++20 -O3 --Werror all-warnings --fmad=false \
+    -arch=sm_120a -lcublasLt test/inkling2_small_native_replay.cu -o replay
+INKLEBERRY_TEST_GPU_UUID=$GPU1 python3 -B tools/run_cuda_smoke.py \
+    /usr/local/cuda-13.5/lib64 ./replay --check < sizes > check1.log
+INKLEBERRY_TEST_GPU_UUID=$GPU0 python3 -B tools/run_cuda_smoke.py \
+    /usr/local/cuda-13.5/lib64 ./replay < sizes > timing.log
+```
+
+All seven plans matched the fixed 128-column product bitwise for
+both K dimensions at all 2,237 observed logical sizes on each device.
+Synthetic packed bytes and finite scales use seed 8543. Each shape
+has its own reference call. Use nativeLt1 for timing. After sharing
+the parser, comparator and CUDA event loop, nativeLttest repeated
+the native checks on GPU 1 and both FP16 replay widths on GPU 0.
+
+Sum of five-pass median event milliseconds per bucket and projection
+on GPU 0. Plan selection width is in **physical columns**, while the
+cutoff counts **logical rows** before four-plane packing and padding.
+
+| Plan selection width | Up to 128 rows | Above 128 |
+|---:|---:|---:|
+| 128 | 173 | 3,741 |
+| 512 | 209 | 2,351 |
+| 1,024 | 362 | 2,178 |
+| 2,048 | 219 | 2,283 |
+| 4,096 | 219 | 2,295 |
+| 8,192 | 220 | 2,306 |
+| 16,384 | 313 | 2,243 |
+
+Choosing 1,024 columns only above 128 rows saves 39.9% of isolated
+product time in this replay. The 1.56 s saving on one device would
+translate to about 0.78 s per request with perfectly balanced work
+and no overlap. Transfers, packing, state updates and folding remain.
+
+The opt-in `-DIFN_SMALL_NVFP4X4_WIDE` requires `-DIFN_SMALL_NVFP4X4`.
+It prepares two extra descriptors per executor, reuses all device
+scratch and checks algorithm 67, no split-K and zero workspace. The
+short plans must have tiles 15 and 16 with stage ID 37. Both wider
+plans require tile 24 and stage ID 36. Unexpected settings fail the
+first native preparation. The test driver records the profile as
+`lt-e2m1x4-128-1024col-cut128-nosplit-v1`. MXFP8 plans stay fixed.
+
+For the integrated trace use the grouped flash recipe above, with
+and without the wide flag. Under the raw root, compare native512scale
+and nativeLtfull. The new library is e42261697537. The same 21,800
+token C prompt produced byte-identical route files and final FP32
+vectors for all three repeats with each plan.
+
+```bash
+python3 -B tools/compare_small_tc.py --native-wide \
+    "$CONTROL/capture/long21800" "$CANDIDATE/capture/long21800"
+```
+
+Use the same untraced rotation as native512scale. Raw directory
+nativeLtfull contains run.sh, first, wide and after. The reported
+first request excludes model setup. Each rate pools the next six
+distinct 21,800-token inputs with one predicted token each.
+
+| Plan | First s | Fresh tok/s | Median / worst TTFT s | Upload GiB per prompt | GPU peaks MiB |
+|---|---:|---:|---:|---:|---:|
+| Fixed before | 30.15 | 2,100 | 9.99 / 11.95 | 179.57 | 89,126 / 89,310 |
+| Adaptive | 29.94 | 2,208 | 9.51 / 11.24 | 179.46 | 90,850 / 89,310 |
+| Fixed after | 30.14 | 2,098 | 9.99 / 11.97 | 179.54 | 89,124 / 89,310 |
+
+All 21 matched the native512scale grouped build on first token,
+final logit digest and per-device assignment counts. No sampled swap,
+major faults or process storage reads on the six changing requests.
+The candidate won all six comparisons against both controls, 5.2%
+and 5.3% pooled. One process per arm limits generalization. GPU 0
+showed a higher peak than in either adjacent control. The original
+grouped build also reached 90,850 MiB in other runs. The new plans
+request zero workspace. A measured peak is not an allocation bound.
+
+Retain the switch for further qualification. The fastest separate
+FP16 run (2,292 tok/s) was still 3.8% faster. Do not select either
+arithmetic profile based on prompt length or the number of users.
+
+#### Independent histories and boundary checks
+
+In nativeLtpair, repeat native07 with the wide flag added, using
+the same 8,192-row reservation, original attention grouping and
+unchanged host 3fbad19eb6ed. Library e6cab98dece7. The six inputs
+include an 8,191-token tail. Follow the earlier serial / protected
+commands with `TC_TURNOVER=corpus`. The pair comparator matched
+all 768 generated tokens, prefill and continuation logit digests
+and tensor-core counts against isolated runs. The isolated runs
+also matched native07/serial on those fields, with the plan tag
+as the sole configuration change.
+
+| Four warm requests | Prefill tok/s | Aggregate decode tok/s | ITL p50 / p95 / p99 ms | Worst gap s |
+|---|---:|---:|---:|---:|
+| Serial | 749 | 16.00 | 55.5 / 116.6 / 163.1 | 0.21 |
+| Protected pair | 1,033 | 16.10 | 120.3 / 184.3 / 246.4 | 8.11 |
+
+Each arm measures 508 transitions after first predictions.
+Serial prefill incurred 6.75 GiB of process reads, paired prefill
+zero. These are correctness and scheduling checks. No decode speedup
+claim. The cohort still pauses the first lane for prompt admission.
+
+See nativeLtmem/run.sh for the guarded command on both wide builds.
+With the pinned model and existing ep4/capture/long8192 inputs run
+
+```bash
+compute-sanitizer --tool memcheck --leak-check full --error-exitcode 7 \
+    python3 -B test/inkling2_small_nvfp4_route.py "$CUDA" "$MODEL" "$CAPTURE"
+```
+
+Both runs reported zero errors and zero leaked allocations on
+layers 0, 19 and 39. The controlled expert test checks 17 rows,
+128 and 129 against the same repeated 17 inputs, including a
+missing active slot. Both sides of the crossover matched the
+original rows exactly and passed the existing FP64 relative L2
+gate of 0.0002. The 8K build also passed 4,097 rows with
+`--large` outside memcheck. Full prompts ran outside memcheck.

@@ -46,6 +46,15 @@ static cudaError_t ifn_native_range(ifn_small_cuda_work *work, int first, int pi
         if (!work->native[0].prepare(work->lt, C, C, 128, ws, xs) ||
             !work->native[1].prepare(work->lt, F, C, 128, ws, xs))
             return cudaErrorNotSupported;
+#ifdef IFN_SMALL_NVFP4X4_WIDE
+        // Pin both shape classes to the zero-workspace plans checked on SM120.
+        for (int down = 0; down < 2; ++down) {
+            auto &wide = work->native_wide[down];
+            if (!work->native[down].matches(down ? 16 : 15, 37) ||
+                !wide.prepare(work->lt, down ? F : C, C, 1024, ws, xs) || !wide.matches(24, 36))
+                return cudaErrorNotSupported;
+        }
+#endif
         IFN_SMALL_CUDA_TRY(cudaMemsetAsync(&p->native_invalid, 0, sizeof(int), stream));
         work->native_ready = true;
     }
@@ -64,6 +73,12 @@ static cudaError_t ifn_native_range(ifn_small_cuda_work *work, int first, int pi
             const int n = stop-first < limit ? stop-first : limit;
             const int padded = (parts*n+15)/16*16;
             const int *idx = p->order + first;
+            auto *plans = work->native;
+#ifdef IFN_SMALL_NVFP4X4_WIDE
+            // The crossover is in logical routed rows, before four-plane packing.
+            if (n > 128)
+                plans = work->native_wide;
+#endif
             for (int down = 0; down < 2; ++down) {
                 const int k = down ? F : C;
                 const int blocks = n*k/16;
@@ -72,7 +87,7 @@ static cudaError_t ifn_native_range(ifn_small_cuda_work *work, int first, int pi
                     down ? h : p->input, q, xs, k, blocks, parts, down ? nullptr : idx, ifn_small_router_top,
                     padded, &p->native_invalid);
                 IFN_SMALL_CUDA_TRY(cudaGetLastError());
-                if (!work->native[down].run(work->lt, padded, down ? slot.down : slot.up, q, p->up, stream))
+                if (!plans[down].run(work->lt, padded, down ? slot.down : slot.up, q, p->up, stream))
                     return cudaErrorUnknown;
                 if (!down)
                     ifn_native_activate<<<n*F/256, 256, 0, stream>>>(p->up, h, n*C, slot.up_outer);

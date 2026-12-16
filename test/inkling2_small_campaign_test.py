@@ -11,7 +11,7 @@ from unittest.mock import Mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import compare_prefetch_turnover, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
-from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, projections, tc_projections
+from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
 from analyze_small_campaign import continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
@@ -443,6 +443,52 @@ class LongTrace(unittest.TestCase):
                 self.assertEqual(tc_projections(wide, n, n)[0]["max_rows"], n)
             with self.assertRaisesRegex(ValueError, "Invalid expert gather"):
                 tc_projections(wide, n, bound)
+
+    def test_native_tiles_count_logical_rows_and_require_both_products(self):
+        def row(name, x, y=1):
+            return name, 0, 7, x, y, 100
+
+        # 65 logical rows need 272 columns including 12 rows of padding.
+        up = row("nvjet_sm120_oosss_mma_64x64x256_4_vec16_ue4m3_TNNN", 40, 9)
+        down = row("nvjet_sm120_oosss_mma_128x32x256_4_vec16_ue4m3_TNNN", 72, 5)
+        tile = [row("ifn_retile", 5184), row("ifn_pack", 87), up, row("ifn_native_activate", 585),
+                row("ifn_retile", 2592), row("ifn_pack", 44), down, row("ifn_native_scatter", 65)]
+        mx = row("nvjet_sm120_hss_mma_64x64x64_6", 16, 9)
+        rows = tile * 320 + [row("ifn_tc_gather", 65), row("ifn_mx_expand", 10368),
+                             mx, row("ifn_tc_swiglu", 585), row("ifn_mx_expand", 5184),
+                             mx, row("ifn_tc_scatter", 65)] * 64
+        timeline = []
+        groups = tc_projections([(*r, i * 120) for i, r in enumerate(rows)], 65, native=True, timeline=timeline)
+        self.assertEqual(len(timeline), len(rows))
+        self.assertEqual(timeline[2][-1], "nvfp4x4_up")
+        nv = groups[1]
+        self.assertEqual((nv["tiles"], nv["picks"], nv["down_pack_ns"]), (320, 320 * 65, 32000))
+        with self.assertRaises(ValueError):
+            tc_projections(rows, 65)
+        for bad in (tile[:-1], rows[8:], [*tile[:5], row("ifn_pack", 43), *rows[6:]],
+                    [*tile[:6], mx, *rows[7:]], [*tile[:7], row("ifn_native_scatter", 66), *rows[8:]]):
+            with self.assertRaises(ValueError):
+                tc_projections(bad, 65, native=True)
+
+    def test_native_plan_crossover_uses_logical_rows(self):
+        def row(name, x, y=1):
+            return name, 0, 7, x, y, 100
+
+        for count in (128, 129):
+            up = row("nvjet_sm120_oosss_mma_64x64x256_4_vec16_ue4m3_TNNN", 64, 9)
+            down = row("nvjet_sm120_oosss_mma_128x32x256_4_vec16_ue4m3_TNNN", 128, 5)
+            wide = row("nvjet_sm120_oosss_mma_256x128x128_3_vec16_ue4m3_TNNN", 40, 3)
+            tile = [row("ifn_retile", 5184), row("ifn_pack", 144 if count == 128 else 159),
+                    up if count == 128 else wide, row("ifn_native_activate", 9 * count),
+                    row("ifn_retile", 2592), row("ifn_pack", 72 if count == 128 else 80),
+                    down if count == 128 else wide, row("ifn_native_scatter", count)]
+            self.assertEqual(native_projection(tile, 5504, True), count)
+            if count == 129:
+                with self.assertRaises(ValueError):
+                    native_projection(tile, 5504, False)
+            tile[2] = wide if count == 128 else up
+            with self.assertRaises(ValueError):
+                native_projection(tile, 5504, True)
 
     def test_partial_attention_tile(self):
         rows = []

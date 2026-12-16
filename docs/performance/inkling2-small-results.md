@@ -3553,3 +3553,64 @@ Keep the copy. The two changes together improved draft time by
 about 19% versus cached mtpctx1. Hungarian remains slower than
 same-library greedy (23.03 tok/s), while math is faster (27.92
 tok/s greedy). No change to default decoding.
+
+### Wider FP16 plans at 22,016 expert rows · 16 December 2026
+
+Does the earlier 16K crossover survive the larger window? This is
+a control for the Small experiments. Four-component NVFP4 uses
+different operands and plans. Keep the two measurements separate.
+
+On core-1, use the replay commands above with
+`-DIFN_SMALL_PASS_22016`. Build the two-column input from the
+second `ifn_prompt` range of flash512ns/extended/long21800.sqlite.
+Count launches of `ifn_tc_gather` by gridX on both GPUs and sort by
+ascending gridX. See lt22screen/run.sh and sizes (SHA-256
+`99b6deb34b48e32558d2e9443b332a2c691639ab5543e1acf7017068577ce3d0`).
+On the English prompt, 4,131 of 14,666 groups exceeded 512 rows,
+accounting for 7,320,760 of 8,371,200 selections (87.5% rounded).
+All five plans produced bitwise identical synthetic projection
+outputs for both K dimensions and all 2,550 observed row counts
+on each GPU. Maximum group size was 21,117.
+
+GPU 0 replay, sum of five-pass median CUDA event milliseconds
+per bucket and projection, using the observed frequencies.
+
+| Plan columns | Up and down through 512 rows | Above 512 rows |
+|---:|---:|---:|
+| 128 | 838 | 2,945 |
+| 512 | 953 | 2,167 |
+| 1,024 | 1,728 | 2,048 |
+| 2,048 | 1,775 | 2,039 |
+| 4,096 | 1,777 | 2,044 |
+
+Keep the existing 128 / 1,024 crossover for this trial. The larger
+groups save 30.5% of isolated product time. Doubling the wider plan
+again would save under 0.5% on those groups. Neither projection
+replay includes weight preparation, cache misses or interleaved DMA.
+
+For full-model timing on the same host, start with the flash512qual
+build and add `-DIFN_SMALL_WIDE_LT` only for the middle process.
+Use `WIDE_LT=0`, then 1, then 0, with `NO_PEER_ACCESS=1 TC_TURNOVER=solo
+LENGTH=21800 REPEAT=7 TC_OUTPUTS=1` and the extended campaign.
+See wide22scale/run.sh. The control library was 8a7850d4c107,
+the wider one bc91facf37cf and the host 2c1ac6dc7d38.
+Peak memory is sampled across the entire process.
+
+| Arm | First s | Six fresh tok/s | Median / worst s | Mean upload GiB | GPU peaks MiB |
+|---|---:|---:|---:|---:|---:|
+| Fixed before | 30.04 | 2,264 | 9.53 / 10.09 | 179.74 | 89,124 / 89,314 |
+| Wider | 29.94 | 2,292 | 9.53 / 10.11 | 179.40 | 90,872 / 89,310 |
+| Fixed after | 30.03 | 2,249 | 9.68 / 10.32 | 179.56 | 90,872 / 89,310 |
+
+All 21 first predictions, final logit digests and per-GPU selection
+counts matched flash512qual. Zero sampled swap and zero process
+storage reads during the six changing prompts in each arm. The
+wider plan won four of six prompts versus the first process and
+all six versus the last. Pooled gains of 1.2% and 1.9% are small.
+Keep the wider plan optional. One process per arm gives limited
+evidence of repeatability.
+
+The separate wide22trace/capture run also matched win22build/one
+byte for byte for each of the three 21,800-token C route files and
+FP32 logit files. Use the same candidate with `TC_TURNOVER=0 REPEAT=3
+INKLEBERRY_SMALL_TRACE_PROMPT=1` for this check.

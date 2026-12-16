@@ -44,6 +44,13 @@ extern "C" int ifn_small_cuda_decode_tile_version(void) { return 1; }
 extern "C" int ifn_small_cuda_flash_version(void) { return 1; }
 #endif
 
+#ifdef IFN_SMALL_FLASH_512
+#if !defined(IFN_SMALL_FLASH) || IFN_SMALL_ATTENTION_TILE != 512
+#error "Grouped flash requires 512-row Small prompt attention"
+#endif
+extern "C" int ifn_small_cuda_flash_group(void) { return 512; }
+#endif
+
 #ifdef IFN_SMALL_DIRECT_128
 #if !defined(IFN_SMALL_DENSE_TC) || !defined(IFN_SMALL_DENSE_DIRECT) || IFN_SMALL_ATTENTION_TILE != 512
 #error "128-row direct products require the 512-row BF16 attention experiment"
@@ -552,6 +559,20 @@ __global__ void ifn_small_grouped_values(const float *scores, const float *value
 #include "project_maya/inkling2_small_flash.cuh"
 #endif
 
+#ifdef IFN_SMALL_FLASH_512
+// Each CTA still owns 64 causal queries with the original split count.
+// Only group complete tiles past the flash threshold. Budget Q, K/V,
+// bias and four global split results against the 128-row score scratch.
+static int ifn_small_flash_tile(int position, int count, int capacity) {
+    constexpr int rows = IFN_SMALL_ATTENTION_ROWS, minimum = 8192;
+    constexpr int packed_q = rows * ifn_small_q / 2;
+    constexpr int partial = rows * ifn_small_heads * (ifn_small_window + 4 * (kFaD + 2));
+    constexpr int spare = ifn_small_score_rows * ifn_small_heads - ifn_small_kv;
+    static_assert(packed_q + partial <= minimum * spare);
+    return position >= 2048 && count == rows && capacity >= minimum ? rows : ifn_small_score_rows;
+}
+#endif
+
 cudaError_t ifn_small_prompt_attention(float *query, float *relative, const float *gate, const float *sink,
                                        const float *keys, const float *values, const __nv_bfloat16 *clip,
                                        const __nv_bfloat16 *bias, int capacity, int position, int count,
@@ -1014,9 +1035,14 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
 #else
         if (!peer && count > 1) {
 #endif
-            for (int start = 0; start < count; start += ifn_small_score_rows) {
+#ifdef IFN_SMALL_FLASH_512
+            const int tile = ifn_small_flash_tile(position, count, s->kv_capacity[layer]);
+#else
+            constexpr int tile = ifn_small_score_rows;
+#endif
+            for (int start = 0; start < count; start += tile) {
                 const int left = count - start;
-                const int n = left < ifn_small_score_rows ? left : ifn_small_score_rows;
+                const int n = left < tile ? left : tile;
                 IFN_SMALL_CUDA_TRY(ifn_small_prompt_attention(
                     query + start * ifn_small_q, relative + start * rel, gate + start * ifn_small_q,
                     sink + start * ifn_small_heads, bank(0, 0), bank(1, 0), clip, bias,

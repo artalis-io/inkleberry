@@ -27,6 +27,9 @@
 #endif
 #include "inkling2_small_fixed_gemm.cuh"
 #endif
+#if defined(IFN_SMALL_NVFP4X4_WIDE) && !defined(IFN_SMALL_NVFP4X4)
+#error "Wide native plans require the NVFP4x4 profile"
+#endif
 #ifdef IFN_SMALL_NVFP4X4
 #if !defined(IFN_SMALL_COMPACT_TC) || \
     (!defined(IFN_SMALL_PASS_22016) && !defined(IFN_SMALL_PASS_16K) && !defined(IFN_SMALL_PASS_8K)) || \
@@ -223,6 +226,9 @@ struct ifn_small_cuda_work {
     ifn_small_fixed_gemm fixed[2];
 #ifdef IFN_SMALL_NVFP4X4
     ifn_small_nvfp4_gemm native[2];
+#ifdef IFN_SMALL_NVFP4X4_WIDE
+    ifn_small_nvfp4_gemm native_wide[2];
+#endif
     bool native_ready = false;
     // cuBLASLt needs direct pointers. Mirror only successfully published slots.
     ifn_small_resident_weights native_slots[ifn_small_nvfp4_layers][ifn_small_router_experts]{};
@@ -1315,7 +1321,11 @@ ifn_small_cuda_fixed_algorithm(const ifn_small_cuda_work *work, int index) {
 #endif
 #ifdef IFN_SMALL_NVFP4X4
 extern "C" __attribute__((visibility("default"))) int ifn_small_cuda_nvfp4x4_version() {
+#ifdef IFN_SMALL_NVFP4X4_WIDE
+    return 2;
+#else
     return 1;
+#endif
 }
 #endif
 extern "C" __attribute__((visibility("default"))) int ifn_small_cuda_maya_rows() {

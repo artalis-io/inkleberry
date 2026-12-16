@@ -42,13 +42,13 @@ class Profiles(unittest.TestCase):
     def test_native_profile_identification(self):
         from inkling2_small_text import check_native_profile, NATIVE_FP4
         from types import SimpleNamespace
-        for version in (None, 1, 2):
+        for version in (None, 1, 2, 3):
             lib = SimpleNamespace()
             if version is not None:
                 lib.ifn_small_cuda_nvfp4x4_version = lambda: version
             for profile in (None, "maya-nvfp4-f16-f32-v1", NATIVE_FP4):
-                if version == (1 if profile == NATIVE_FP4 else None):
-                    check_native_profile(lib, profile)
+                if version in ((1, 2) if profile == NATIVE_FP4 else (None,)):
+                    self.assertEqual(check_native_profile(lib, profile), version)
                 else:
                     with self.assertRaisesRegex(ValueError, "Mismatched"):
                         check_native_profile(lib, profile)
@@ -169,6 +169,39 @@ class Profiles(unittest.TestCase):
             path.write_text(json.dumps(data))
             with self.assertRaisesRegex(ValueError, "unmapped"):
                 tc.compare_windows(*self.paths, single_pass=True)
+
+    def test_grouped_flash_keeps_native_profile_and_exact_routes(self):
+        n = 21800
+        run = dict(tc_picks=[n * 192] * 2, logits_sha256="ab" * 32)
+        data = dict(prompts=[[1] * n], runs=[run, run], generate=1, attention_tile=512,
+                    expert_window_rows=22016, cache=dict(no_peer_access=True),
+                    attention_profile="maya-flash-f16-f32kv-v1", prefill_profile="native-nvfp4x4-f32-v1")
+        (self.paths[0] / "generation.json").write_text(json.dumps(data))
+        path = self.paths[1] / "generation.json"
+        data["flash_group"] = 512
+        path.write_text(json.dumps(data))
+        with patch.object(tc, "capture"):
+            with self.assertRaisesRegex(ValueError, "routes"):
+                tc.compare_launches(*self.paths)
+            (self.paths[1] / "prompt-0.jsonl").write_bytes((self.paths[0] / "prompt-0.jsonl").read_bytes())
+            self.assertEqual(tc.compare_launches(*self.paths)["selections"], n * 384)
+            for key, value in (("prefill_profile", "maya-nvfp4-f16-f32-v1"), ("flash_group", 128)):
+                path.write_text(json.dumps({**data, key: value}))
+                with self.assertRaises(ValueError):
+                    tc.compare_launches(*self.paths)
+
+            data["expert_gemm"] = dict(profile="lt-e2m1x4-128col-nosplit-v1", tile_rows=5504)
+            (self.paths[0] / "generation.json").write_text(json.dumps(data))
+            path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "plan"):
+                tc.compare_launches(*self.paths, native_wide=True)
+            data["expert_gemm"]["profile"] = "lt-e2m1x4-128-1024col-cut128-nosplit-v1"
+            path.write_text(json.dumps(data))
+            self.assertEqual(tc.compare_launches(*self.paths, native_wide=True)["tokens"], n)
+            data["expert_gemm"]["tile_rows"] = 4096
+            path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "scratch"):
+                tc.compare_launches(*self.paths, native_wide=True)
 
     def test_native_single_pass_checks_both_tile_sizes_and_profile(self):
         n = 21800
@@ -482,7 +515,14 @@ class Profiles(unittest.TestCase):
         control = SimpleNamespace()
         candidate = SimpleNamespace(ifn_small_cuda_flash_version=lambda: 1)
         check_flash_profile(control, False)
-        check_flash_profile(candidate, True)
+        self.assertIsNone(check_flash_profile(candidate, True))
+        grouped = SimpleNamespace(ifn_small_cuda_flash_version=lambda: 1, ifn_small_cuda_flash_group=lambda: 512)
+        self.assertEqual(check_flash_profile(grouped, True), 512)
+        with self.assertRaises(ValueError):
+            check_flash_profile(grouped, False)
+        grouped.ifn_small_cuda_flash_group = lambda: 256
+        with self.assertRaises(ValueError):
+            check_flash_profile(grouped, True)
         for lib, enabled in ((control, True), (candidate, False),
                              (SimpleNamespace(ifn_small_cuda_flash_version=lambda: 2), True)):
             with self.assertRaises(ValueError):

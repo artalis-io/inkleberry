@@ -2866,3 +2866,210 @@ versus 1.70–2.29 s. That prompt also recorded 1.52 GiB of process
 reads and 13,898 major faults. Concurrent Maya checkpoint downloads
 and variable allocation churn prevent attributing the wall delta
 to window width alone. Use the unprofiled trials for rates.
+
+## Matched prefill timelines against Maya · 16 December 2026
+
+**Exposed expert transfers were almost identical in these two traces.**
+The larger opportunity is in the kernel-active intervals and gaps
+between submissions. Faster raw copies alone cannot account for
+the observed difference under the same overlap pattern.
+
+Use the [matched panel](inkling2-small-competitive-assessment.md#all-nine-shards-and-matched-three-round-prefill)
+on core-1. Compare win22ns/extended with the separate Maya ef17e5a
+trace build. Keep the same unmapped peer setting on both. In the
+Maya raw root, trial3/timing.patch adds an NVTX range named
+`maya_prompt` around the existing prefill timer. No changes inside
+the timer. The instrumented build SHA-256 is
+93457c7f939d5b3a8d927b0aba580ab134abc69d778a5c4824052f9cd7cbb485.
+The first wrapper failed reading its child PID before collecting a
+usable trace. Use trial4/run.sh, with the saved stdin trial3/once.in.
+The postprocessor picked up an older local module after capture.
+trial4/post.sh exported the existing trace with Python safe path
+enabled. No inference rerun. Use the same Nsight Systems 2026.5.2
+options on both builds, `--sample=none --cpuctxsw=none --trace=cuda,nvtx`.
+
+```bash
+python3 -B tools/analyze_small_maya.py "$RAW/win22ns/extended" \
+    "$MAYA_ROOT/trial4/rotation" "$MAYA_ROOT/trial3/once.in" > timeline.json
+```
+
+The analyzer checks the exact seven-request input stream, all
+first-token IDs, a pinned two-device startup, zero cached positions,
+range count and elapsed time. It checks Inkleberry bytes against
+per-device counters. Maya uses whole packed slots. The two slot
+sizes must cover at least 99% of host uploads in each range.
+Results under profmatch1/timeline.json. Average only the last six
+requests, each a distinct 21,800-token prompt. The earlier Inkleberry
+trace includes storage traffic and allocator churn. These are
+diagnostic timelines, not a simultaneous A/B or a serving benchmark.
+
+| Mean per fresh prompt | Inkleberry direct FP16 | Maya |
+|---|---:|---:|
+| Kernel only, s | 3.206 | 3.772 |
+| Kernel and copy, s | 3.848 | 1.082 |
+| Copy only, s | 2.270 | 2.215 |
+| Neither kernel nor copy, s | 1.868 | 0.856 |
+| Total wall, s | 11.192 | 7.924 |
+
+Those four cells partition wall time across **both** devices.
+The following quantities intersect those cells and each other.
+
+| Mean per fresh prompt | Inkleberry direct FP16 | Maya |
+|---|---:|---:|
+| Kernels active on either device, s | 7.054 | 4.854 |
+| Kernels active on both devices, s | 1.717 | 1.037 |
+| Expert payload, GiB | 178.91 | 278.66 |
+| Of which pinned, GiB | 58.41 | 278.66 |
+| Expert DMA without any kernel, s | 2.178 | 2.189 |
+| Expert DMA overlapping kernels, s | 3.845 | 1.077 |
+| Concurrent uploads to both devices, s | 3.079 | 1.943 |
+| Upload GiB per active DMA second, GPU 0 / 1 | 19.76 / 19.60 | 53.50 / 53.47 |
+
+The last row averages per-request device payload divided by the
+union of expert copy intervals on that device. The Maya total differs
+from the independent counter run due to cache and schedule variation.
+Its faster DMA and lower overlap leave almost the same exposed time.
+The 3.268 s gap partitions into 2.200 s more kernel-active wall time,
+1.012 s more without a kernel or copy and 0.056 s more copy-only time.
+This does not prove that hiding or removing individual activities
+would save their full measured duration. In particular, changing
+copy speed also changes the amount of time kernels compete with DMA.
+
+Across the six-request span, kernel short names containing mma, gemm
+or splitK account for 4.83 vs 3.23 cumulative GPU seconds per request.
+The 77.84 GiB of Inkleberry device-local copies versus 3.0 GiB in
+Maya look expensive by volume, but the two dominant Inkleberry copy
+sizes together consume only 82 ms of summed device work. The flash
+kernel ran 7,440 vs 2,064 times per request. Test wider query groups
+while holding the original arithmetic, KV layout and split count.
+
+### Where the four-component profile spends time · 16 December 2026
+
+On core-1, replay the grouped-attention 21,800-token panel with
+`profile-extended` instead of `extended`. Use the same controls as the
+[native integration run](inkling2-small-prefill.md#native-nvfp4x4-with-grouped-attention--16-december-2026).
+In the campaign raw root the two trace / timing reference pairs are
+flash512ns / flash512aba/wide and native512ns / native512scale/wide.
+The FP16 capture used the pilot grouped build. For each pair run
+
+```bash
+python3 -B tools/analyze_small_long.py --tc \
+  "$TRACE/extended/long21800.sqlite" "$REFERENCE/long21800" >break512.json
+```
+
+All seven first predictions, logit digests and per-device counts
+matched each profile's timing run. The native trace checks eight
+ordered launches per tile on one stream. It validates the full
+UE4M3 kernel names and grids for 64×64×256 up and 128×32×256 down.
+Short names truncate the K dimension. Scatter supplies the logical
+row count. Require 6,976,000 assignments in the first 40 layers
+and 1,395,200 in the final eight for every prompt. Multiple tiles
+of one expert count separately.
+
+Mean cumulative GPU seconds over prompts 2–7 across both devices.
+These include overlapping work. Expert selections can differ between
+profiles, and this is one capture per profile.
+
+| Work | Expanded FP16 | Native NVFP4x4 |
+|---|---:|---:|
+| Gather and unpack, or pack and retile | 0.437 | 0.310 |
+| Gate and up product | 1.939 | 2.446 |
+| Activation including any component fold | 0.067 | 0.239 |
+| Down product | 1.040 | 1.507 |
+| Scatter including any component fold | 0.134 | 0.320 |
+| First 40 layers, expert projections and preparation | 3.617 | 4.821 |
+| Final eight MXFP8 layers, same categories | 0.723 | 0.865 |
+
+For each native scatter of R logical rows the products use
+16 × ceil(4R / 16) columns. This yields 167,886,768 physical columns
+over 41,856,000 assignments across six prompts. At two operations
+per multiply-add, 2 × 4,608 × (4,608 + 2,304) per column, the mean
+work rises from 444.38 to 1,782.43 TFLOP. Dividing by the cumulative
+product time gives about 149 versus 451 TFLOP/s per active device.
+These are shape estimates, not hardware counters. The native products
+execute roughly three times the arithmetic per second but require
+four times the work. They account for 0.973 s of the 1.203 s extra
+cumulative time in the first 40 layers. The four-plane arithmetic
+preserves the experimental profile's activation accuracy.
+
+Disjoint wall seconds from the same NVTX ranges, averaged over
+the six changing prompts. Either device counts as active.
+
+| Profile | Kernels alone | Copies alone | Both | Neither | Total |
+|---|---:|---:|---:|---:|---:|
+| Expanded FP16 | 3.054 | 1.475 | 3.740 | 1.589 | 9.857 |
+| Native NVFP4x4 | 3.648 | 1.170 | 4.052 | 1.526 | 10.396 |
+
+Exposed expert uploads fell from 1.384 to 1.079 s in the separate
+timeline.json accounting. They are part of copy-only time. More
+overlap hid some of the arithmetic cost. The unprofiled campaign
+still favors FP16. Keep the FP32 reference and the current defaults.
+For the next native experiment, target product geometry and FP32
+intermediate traffic while keeping all four components and fold
+order fixed. Dropping components requires a separate numerical decision.
+
+### Native plan crossover on the same six fresh prompts
+
+Reproduce the preceding timeline with nativeLtns and timing reference
+nativeLtfull/wide. The two traces differ only in cuBLASLt plan policy.
+Both use grouped flash attention and the same four-plane arithmetic.
+The tool checks the full UE4M3 kernel names and launch grids against
+the report. Through 128 logical rows use the two original kernels.
+Above that limit both products must use 256×128×128 tiles. A replay
+using an assumed K depth of 256 for the wide tile failed validation.
+The full demangled name in the SQLite trace established depth 128.
+The corrected analyzer passed the original capture.
+
+| Mean seconds per 21,800-token request | Fixed | Adaptive |
+|---|---:|---:|
+| Gate and up, cumulative | 2.446 | 1.438 |
+| Down, cumulative | 1.507 | 0.839 |
+| First 40 layers, all expert stages, cumulative | 4.821 | 3.156 |
+| Last eight layers, all expert stages, cumulative | 0.865 | 0.864 |
+| Kernels alone, wall | 3.648 | 2.978 |
+| Copies alone, wall | 1.170 | 1.523 |
+| Kernels and copies together, wall | 4.052 | 3.694 |
+| Neither, wall | 1.526 | 1.632 |
+| Total profiled wall | 10.396 | 9.828 |
+
+The 42.4% reduction in cumulative native GEMM time agrees in direction
+with the isolated English replay. The same 1,782.43 TFLOP per prompt
+now corresponds to about 783 TFLOP/s per active device, estimated from
+physical matrix dimensions. Native products alone now beat the fixed
+FP16 products on cumulative device time. Whole-prompt wall time still
+includes the rest of the model and both devices.
+
+Of the 1.523 s with copies alone, 1.433 s was exposed expert upload
+time, up from 1.079 s. Removing expert compute also removed some
+coverage for DMA. A useful next test is to identify exactly which
+uploads strand both GPUs, by layer, cache tier and prefetch status.
+The 1.632 s with neither activity needs separate attribution before
+treating it as recoverable. See the [unprofiled comparison](inkling2-small-prefill.md#choosing-native-nvfp4x4-plans-by-routed-rows--16-december-2026).
+
+#### Upload attribution
+
+Run `PYTHONPATH=tools python3 -B ../nativeLtns/exposed.py` from each
+trace directory under the raw root. The script reuses expert_events
+and expert_uploads on each interval from the preceding expert
+callback's end (prompt start for layer 0) to this callback's end.
+This includes prefetch and reports time by execution interval.
+A DMA event alone does not identify a demand miss versus a prediction.
+
+Compute the union with no simultaneous kernels on either GPU,
+first across both sources and then for each source individually.
+Subtract the pinned union from the total for pageable-only time,
+and vice versa. The residual is simultaneous use of both sources.
+Mean seconds across the six changing prompts.
+
+| Layers | Fixed exposed | Adaptive exposed | Pageable only | Pinned only | Both |
+|---|---:|---:|---:|---:|---:|
+| 0–23 | 0.217 | 0.474 | 0.474 | 0 | 0 |
+| 24–39 | 0.118 | 0.211 | 0.178 | 0.025 | 0.008 |
+| 40–47 | 0.745 | 0.747 | 0.676 | 0.056 | 0.015 |
+
+The last eight layers account for 52% of exposed time after the
+change, although the increase occurred almost entirely in the first
+40 layers. Pageable-only intervals total 1.329 s. This does not imply
+all that time can be saved by pinning. In particular the
+[earlier MX-only experiment](inkling2-small-results.md#retest-mx-only-pinning-after-asynchronous-staging)
+lost useful pinned hits. Keep the memory caps and placement unchanged.

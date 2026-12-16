@@ -42,8 +42,10 @@ NATIVE_FP4 = "native-nvfp4x4-f32-v1"
 
 def check_native_profile(lib, profile):
     marker = getattr(lib, "ifn_small_cuda_nvfp4x4_version", None)
-    if (marker is not None) != (profile == NATIVE_FP4) or (marker is not None and marker() != 1):
+    version = marker() if marker is not None else None
+    if (marker is not None) != (profile == NATIVE_FP4) or (marker is not None and version not in (1, 2)):
         raise ValueError("Mismatched native NVFP4x4 prefill profile")
+    return version
 
 
 class TextWeights(C.Structure):
@@ -2455,10 +2457,14 @@ def write_generation(args, library, loader, results):
         numerical["expert_gemm"] = dict(profile=gemm_profile, algorithms=args.fixed_algorithms)
         if args.maya_tc == NATIVE_FP4:
             numerical["mx_gemm"] = numerical.pop("expert_gemm")
-            numerical["expert_gemm"] = dict(profile="lt-e2m1x4-128col-nosplit-v1",
+            plan = ("lt-e2m1x4-128-1024col-cut128-nosplit-v1" if args.native_version == 2
+                    else "lt-e2m1x4-128col-nosplit-v1")
+            numerical["expert_gemm"] = dict(profile=plan,
                                              tile_rows=library.ifn_small_text_prompt_rows() // 4)
     if getattr(args, "flash", False):
         numerical["attention_profile"] = "maya-flash-f16-f32kv-v1"
+        if getattr(args, "flash_group", None):
+            numerical["flash_group"] = args.flash_group
     if getattr(args, "dense_tc", False):
         numerical["dense_profile"] = ("bf16-rn-direct-f32-v1" if args.dense_parts == 1
                                           else f"bf16x3-k{args.dense_parts}-f32-v1")
@@ -2557,8 +2563,11 @@ def fixed_algorithms(device, enabled, wide=False):
 
 def check_flash_profile(library, enabled):
     version = getattr(library, "ifn_small_cuda_flash_version", None)
-    if (version is not None) != enabled or (enabled and version() != 1):
+    group = getattr(library, "ifn_small_cuda_flash_group", None)
+    if ((version is not None) != enabled or (enabled and version() != 1)
+            or (group is not None and (not enabled or group() != 512))):
         raise ValueError("Flash attention profile and CUDA library differ")
+    return 512 if group is not None else None
 
 
 def check_dense_profile(library, enabled, expected=32):
@@ -2643,7 +2652,10 @@ def run(args):
                     raise ValueError("MXFP8 TC requires matching --mx-tc and CUDA build")
                 if validate is not None:
                     validate.argtypes = [C.c_void_p, C.c_size_t]
-                check_native_profile(device.lib, args.maya_tc)
+                native_version = check_native_profile(device.lib, args.maya_tc)
+                if native_version != getattr(args, "native_version", native_version):
+                    raise ValueError("Different native plans across devices")
+                args.native_version = native_version
                 if hasattr(device.lib, "ifn_small_cuda_maya_tc_picks") != bool(args.maya_tc):
                     raise ValueError("Maya TC requires matching --maya-tc and CUDA build")
                 if args.maya_tc:
@@ -2658,7 +2670,7 @@ def run(args):
             for stage in attention:
                 check_attention_tile(library, stage.lib, continuation=args.continue_tc)
                 args.dense_chunk = check_dense_profile(stage.lib, args.dense_tc, args.dense_parts)
-                check_flash_profile(stage.lib, args.flash)
+                args.flash_group = check_flash_profile(stage.lib, args.flash)
             if args.retain_dense:
                 for stage in attention:
                     cleanup.enter_context(stage.retain_dense(args.resident_constants))
