@@ -2438,7 +2438,7 @@ def write_generation(args, library, loader, results):
 
 def check_attention_tile(host, cuda, *, continuation=False):
     tile = getattr(cuda, "ifn_small_cuda_decode_tile_version", None)
-    if tile is not None and (tile() not in (1, 2) or not continuation):
+    if tile is not None and (tile() not in (1, 2, 3) or not continuation):
         raise ValueError("Decode tile experiment requires TC continuation")
     rows = getattr(host, "ifn_small_text_attention_tile", lambda: None)()
     device = getattr(cuda, "ifn_small_cuda_attention_tile", lambda: None)()

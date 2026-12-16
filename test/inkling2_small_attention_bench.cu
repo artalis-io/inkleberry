@@ -46,6 +46,33 @@ int main() {
     auto *query = data.make(rows * width), *relative = data.make(rows * rel);
     auto *scores = data.make(rows * ifn_small_heads * capacity), *out = data.make(rows * width);
     std::vector<float> expected(rows * width), actual(rows * width);
+#ifdef IFN_SMALL_DECODE_CLIP
+    // Exercise both sides of the limit and the zero norm directly. A
+    // saturated softmax could otherwise conceal a changed query element.
+    for (int end : {1024, 8192, 8193, 32768}) {
+        for (int vector : {width, rel}) {
+            const int size = vector / ifn_small_heads;
+            for (int i = 0; i < vector; ++i)
+                expected[i] = float(i % 7 - 3) * ((i / size) % 3);
+            ifn_check(cudaMemcpy(vector == width ? query : relative, expected.data(),
+                                 vector * sizeof(float), cudaMemcpyHostToDevice));
+        }
+        auto *reference_q = out, *reference_rel = out + width;
+        ifn_check(cudaMemcpy(reference_q, query, width * sizeof(float), cudaMemcpyDeviceToDevice));
+        ifn_check(cudaMemcpy(reference_rel, relative, rel * sizeof(float), cudaMemcpyDeviceToDevice));
+        ifn_small_clip_queries<<<1, ifn_small_heads>>>(reference_q, reference_rel, clip, end - 1, true);
+        ifn_check(cudaGetLastError());
+        ifn_small_clip_one<<<dim3(ifn_small_heads, 2), ifn_small_head>>>(query, relative, clip, end - 1, true);
+        ifn_check(cudaGetLastError());
+        ifn_check(cudaMemcpy(expected.data(), out, (width + rel) * sizeof(float), cudaMemcpyDeviceToHost));
+        ifn_check(cudaMemcpy(actual.data(), query, width * sizeof(float), cudaMemcpyDeviceToHost));
+        ifn_check(cudaMemcpy(actual.data() + width, relative, rel * sizeof(float), cudaMemcpyDeviceToHost));
+        if (std::memcmp(expected.data(), actual.data(), (width + rel) * sizeof(float))) {
+            std::fprintf(stderr, "Clipped query mismatch at end=%d\n", end);
+            return 1;
+        }
+    }
+#endif
     cudaEvent_t start, stop;
     ifn_check(cudaEventCreate(&start));
     ifn_check(cudaEventCreate(&stop));

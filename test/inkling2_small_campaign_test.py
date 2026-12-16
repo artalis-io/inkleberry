@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from benchmark_small_campaign import corpus_inputs, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
+from benchmark_small_campaign import corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, kernel_partition, label_uploads, logical_traffic, projections, tc_projections
 from analyze_small_campaign import continuation, joint_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
@@ -422,6 +422,32 @@ class Campaign(unittest.TestCase):
             else:
                 with self.assertRaisesRegex(ValueError, "peer"):
                     summarize(self.path)
+
+    def test_decode_clip_requires_matched_controls_and_full_predictions(self):
+        ram = dict(process_storage_read_bytes=0)
+        row = dict(tokens=[7, 8], logits_sha256="ab"*32, prefill_logits_sha256="cd"*32,
+                   decode_seconds=[0.1], prefill_seconds=2, prompt_body_seconds=1.9,
+                   tc_picks=[384, 384], prompt_swap_bytes=[0, 0], decode_swap_bytes=[0, 0],
+                   expert_tiers=[dict(hits=3*384, misses=0, expert_upload_bytes=0)],
+                   prefill_ram=ram, decode_ram=ram)
+        control = dict(prompts=[[1, 2]], frame_mode="device_rows", generate=2,
+                       continuation="scalar-layer-owner-v1", runs=[row]*7,
+                       decode_attention="contiguous-query-tile-v2")
+        candidate = dict(control, decode_attention="contiguous-query-tile-v3")
+        self.path.write_text(json.dumps(control))
+        other = self.path.with_name("candidate.json")
+
+        def compare(**changes):
+            other.write_text(json.dumps(dict(candidate, **changes)))
+            return compare_decode_clip([self.path, other, self.path])
+
+        for change in (dict(prompts=[[2, 1]]), dict(runs=[row]*6), dict(generate=3),
+                       dict(runs=[dict(row, logits_sha256="ef"*32)]*7),
+                       dict(runs=[dict(row, tc_picks=[0, 0])]*7)):
+            with self.assertRaises(ValueError):
+                compare(**change)
+        for arm in compare()["decode"]["comparisons"]:
+            self.assertEqual(arm["paired_bootstrap_95"], [1, 1])
 
     def test_peer_comparison_requires_two_directions_and_exact_outputs(self):
         ram = dict(process_storage_read_bytes=0)

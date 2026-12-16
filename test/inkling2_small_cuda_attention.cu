@@ -18,6 +18,9 @@ extern "C" int ifn_small_cuda_attention_tile(void) { return IFN_SMALL_ATTENTION_
 #if defined(IFN_SMALL_DECODE_PRODUCTS) && (!defined(IFN_SMALL_DECODE_TILE) || !defined(IFN_SMALL_VALUE_HEADS))
 #error "Single-query products require tiled decode with normalized scores"
 #endif
+#if defined(IFN_SMALL_DECODE_CLIP) && !defined(IFN_SMALL_DECODE_PRODUCTS)
+#error "Decode clip requires staged single-query attention"
+#endif
 #ifdef IFN_SMALL_PAIR_TILE
 #ifndef IFN_SMALL_DECODE_PRODUCTS
 #error "Pair tiles require the qualified single-query product path"
@@ -28,7 +31,9 @@ extern "C" int ifn_small_cuda_pair_tile_version(void) { return 1; }
 #if !defined(IFN_SMALL_LONG_PROMPT) || !defined(IFN_SMALL_QUERY_TILE) || !defined(IFN_SMALL_PROMPT_SOFTMAX) || defined(IFN_SMALL_SCALAR_ATTENTION)
 #error "Decode tiles require contiguous KV, tiled scores and ordered parallel softmax"
 #endif
-#ifdef IFN_SMALL_DECODE_PRODUCTS
+#ifdef IFN_SMALL_DECODE_CLIP
+extern "C" int ifn_small_cuda_decode_tile_version(void) { return 3; }
+#elif defined(IFN_SMALL_DECODE_PRODUCTS)
 extern "C" int ifn_small_cuda_decode_tile_version(void) { return 2; }
 #else
 extern "C" int ifn_small_cuda_decode_tile_version(void) { return 1; }
@@ -246,6 +251,38 @@ __global__ void ifn_small_attention_state(float *query, float *relative, const f
 
 #else
 #ifdef IFN_SMALL_QUERY_TILE
+#ifdef IFN_SMALL_DECODE_CLIP
+// A single row leaves the prompt grid with only one block. Give each
+// head and relative vector a block, retaining the serial FP32 sum.
+__global__ void ifn_small_clip_one(float *q, float *rel, const __nv_bfloat16 *clip,
+                                   int position, bool dynamic) {
+    __shared__ float squares[ifn_small_head];
+    __shared__ float scale;
+    const bool relative = blockIdx.y != 0;
+    const int width = relative ? ifn_small_rel : ifn_small_head;
+    const int offset = blockIdx.x * width;
+    float *x = (relative ? rel : q) + offset;
+    const int i = threadIdx.x;
+    float v = 0.0f;
+    if (i < width) {
+        v = x[i] * __bfloat162float(clip[(relative ? ifn_small_q : 0) + offset + i]);
+        squares[i] = __fmul_rn(v, v);
+    }
+    __syncthreads();
+    if (i == 0) {
+        float sum = 0.0f;
+        for (int j = 0; j < width; ++j)
+            sum = __fadd_rn(sum, squares[j]);
+        const float tau = dynamic ? 1.0f + 0.1f * logf(fmaxf(float(position + 1) / 8192.0f, 1.0f)) : 1.0f;
+        const float limit = relative ? 8.0f : 22.627416997969522f;
+        scale = fminf(1.0f, limit / (sqrtf(sum) + 1e-6f)) * tau;
+    }
+    __syncthreads();
+    if (i < width)
+        x[i] = v * scale;
+}
+#endif
+
 // Clipping mutates the query, so finish it once
 // before launching independent key tiles on the same stream.
 __global__ void ifn_small_clip_queries(float *q, float *rel, const __nv_bfloat16 *clip, int position, bool dynamic) {
@@ -522,7 +559,13 @@ cudaError_t ifn_small_prompt_attention(float *query, float *relative, const floa
     tiled |= count == 1 && end >= ifn_small_window;
 #endif
     if (end > 32 && tiled) {
-        ifn_small_clip_queries<<<count, ifn_small_heads, 0, stream>>>(query, relative, clip, position, dynamic);
+#ifdef IFN_SMALL_DECODE_CLIP
+        if (count == 1)
+            ifn_small_clip_one<<<dim3(ifn_small_heads, 2), ifn_small_head, 0, stream>>>(
+                query, relative, clip, position, dynamic);
+        else
+#endif
+            ifn_small_clip_queries<<<count, ifn_small_heads, 0, stream>>>(query, relative, clip, position, dynamic);
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
 #ifdef IFN_SMALL_FLASH
         if (end >= 2048 && count % 64 == 0)

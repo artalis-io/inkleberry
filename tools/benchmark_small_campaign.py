@@ -589,6 +589,34 @@ def compare_schedule(paths, *, quantum=False, admission=False):
     return result
 
 
+def compare_decode_clip(paths):
+    """Bracket single-row clip v3 with v2 at fixed prompt, budget and arithmetic."""
+    reports = [json.loads(p.read_text()) for p in paths]
+    runs = [r.pop("runs") for r in reports]
+    before, candidate, after = reports
+    if (before != after or before.get("decode_attention") != "contiguous-query-tile-v2"
+            or candidate != dict(before, decode_attention="contiguous-query-tile-v3")
+            or before.get("continuation") != "scalar-layer-owner-v1" or len(before["prompts"]) != 1
+            or len(runs[0]) < 7 or len({len(arm) for arm in runs}) != 1):
+        raise ValueError("Mismatched clip controls or insufficient warm repeats")
+    reference = runs[0][0]
+    digest = reference.get("logits_sha256")
+    if (not isinstance(digest, str) or len(digest) != 64
+            or any(c not in "0123456789abcdef" for c in digest)):
+        raise ValueError("Invalid clip logit digest")
+    for arm in runs:
+        for row in arm:
+            if (len(row["tokens"]) != before["generate"] or not row.get("tc_picks")
+                    or any(row[k] != reference[k] for k in
+                           ("tokens", "logits_sha256", "prefill_logits_sha256", "tc_picks"))):
+                raise ValueError("Incomplete or divergent clip prediction")
+    panels = [summarize(path) for path in paths]
+    result = {key: reversal([[r[key] for r in panel["runs"]] for panel in panels])
+              for key in ("prefill", "decode", "wall_tps")}
+    result["warm_itl_ms"] = [p["repeat_itl_ms"] for p in panels]
+    return result
+
+
 def reversal(arms):
     before, candidate, after = arms
     n = len(candidate) - 1
@@ -625,6 +653,8 @@ if __name__ == "__main__":
     turnover.add_argument("directory", type=Path)
     turnover.add_argument("--joint", type=Path, help="Joint pass and matching scored control directory")
     turnover.add_argument("--leading", type=Path, help="Preceding scored control arm for a joint probe")
+    clip = cmd.add_parser("compare-decode-clip")
+    clip.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     peer = cmd.add_parser("compare-peer")
     peer.add_argument("reports", nargs=2, type=Path, metavar="REPORT")
     mtp = cmd.add_parser("compare-mtp")
@@ -652,6 +682,8 @@ if __name__ == "__main__":
         print(json.dumps(compare_mixed(args.directory, args.reference)))
     elif args.action == "compare-turnover":
         print(json.dumps(compare_turnover(args.directory, args.joint, args.leading)))
+    elif args.action == "compare-decode-clip":
+        print(json.dumps(compare_decode_clip(args.reports), allow_nan=False))
     elif args.action == "compare-peer":
         print(json.dumps(compare_peer(*args.reports)))
     elif args.action == "compare-mtp":

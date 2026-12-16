@@ -203,15 +203,12 @@ class Profiles(unittest.TestCase):
     def test_decode_tile_requires_qualified_continuation(self):
         from inkling2_small_text import check_attention_tile
         from types import SimpleNamespace
-        gpu = SimpleNamespace(ifn_small_cuda_decode_tile_version=lambda: 1)
-        check_attention_tile(None, gpu, continuation=True)
-        with self.assertRaisesRegex(ValueError, "TC continuation"):
-            check_attention_tile(None, gpu)
-        gpu.ifn_small_cuda_decode_tile_version = lambda: 2
-        check_attention_tile(None, gpu, continuation=True)
-        with self.assertRaisesRegex(ValueError, "TC continuation"):
-            check_attention_tile(None, gpu)
-        gpu.ifn_small_cuda_decode_tile_version = lambda: 3
+        for version in (1, 2, 3):
+            gpu = SimpleNamespace(ifn_small_cuda_decode_tile_version=lambda: version)
+            check_attention_tile(None, gpu, continuation=True)
+            with self.assertRaisesRegex(ValueError, "TC continuation"):
+                check_attention_tile(None, gpu)
+        gpu.ifn_small_cuda_decode_tile_version = lambda: 4
         with self.assertRaisesRegex(ValueError, "TC continuation"):
             check_attention_tile(None, gpu, continuation=True)
 
