@@ -188,6 +188,7 @@ def qualify(args, library, loader, profile, token_step, caches=(), *, native=Non
     runs = []
     reuse = getattr(args, "draft_reuse", False)
     token_only = getattr(args, "draft_token_only", False)
+    striped = getattr(args, "verify_striped", False)
     with proposer(args.model, loader.shards, args.verify_mtp, reuse=reuse, token_only=token_only) as predict:
         for i in range(args.repeat):
             prompt = args.prompts[i % len(args.prompts)] if reference else (
@@ -244,8 +245,11 @@ def qualify(args, library, loader, profile, token_step, caches=(), *, native=Non
                         if sum(counts) != 48 * len(prompt) * 8 or loader.handoff.calls != calls:
                             raise RuntimeError("Incomplete native MTP prefill")
                         evidence = dict(prefill_logits_sha256=digest.hexdigest(), tc_picks=counts)
-                        for c in caches:
-                            c.prefer_decode_layers(args.layer_cut)
+                        if striped:
+                            loader.remote_picks = loader.parallel_refills = 0
+                        else:
+                            for c in caches:
+                                c.prefer_decode_layers(args.layer_cut)
                     ready_pins = [c.pinned_uploads for c in caches]
                     before = [c.uploaded for c in caches]
                     if taps is not None and width > 1:
@@ -275,6 +279,8 @@ def qualify(args, library, loader, profile, token_step, caches=(), *, native=Non
                                 ids != ref[:len(ids)] for ids, ref in zip(draft, proposals)):
                             raise RuntimeError(f"Draft drift in {mode} run {i}")
                     uploads = [c.uploaded - n for c, n in zip(caches, before)]
+                    if striped:
+                        evidence.update(remote_picks=loader.remote_picks, parallel_refills=loader.parallel_refills)
                     runs.append(dict(**evidence, case=i, mode=mode, prompt=prompt, tokens=tokens, blocks=blocks,
                                      dense_rows=dense, draft_prefix=prefix, decode_upload_bytes=uploads,
                                      decode_pinned_bytes=[c.pinned_uploads - n for c, n in zip(caches, ready_pins)],
@@ -287,7 +293,8 @@ def qualify(args, library, loader, profile, token_step, caches=(), *, native=Non
         dict(**({"native_target": native} if native else {}), target_width=width,
              prefill_width=chunk, target=PIN["revision"], mtp=MTP_SHA256,
              **({"pin_decode": True} if getattr(args, "pin_decode", False) else {}),
-             **({"target_experts": "temporal-pair-v1"} if getattr(args, "verify_grouped", False) else {}),
+             **({"target_experts": "temporal-stripe-keep4-v1" if striped else "temporal-pair-v1"}
+                if getattr(args, "verify_grouped", False) else {}),
              **({"draft_pick": "device-first-max-v1"} if token_only else {}),
              **({"draft_history": "committed-tiles8-v1"} if reuse else {}),
              no_peer_access=getattr(args, "no_peer_access", False),

@@ -815,6 +815,29 @@ class Campaign(unittest.TestCase):
         compare_mtp(native, self.path)
         with self.assertRaises(ValueError):
             compare_mtp(control, self.path)
+        striped = self.path.with_name("striped.json")
+        separate = self.path.with_name("separate.json")
+        native.write_text(json.dumps(dict(reference, **profile, cache=dict(no_peer_access=True))))
+        rows = [dict(r, dense_rows=True) for r in verification["runs"]]
+        base = dict(verification, no_peer_access=True, runs=rows, draft_pick="device-first-max-v1",
+                    draft_history="committed-tiles8-v1")
+        separate.write_text(json.dumps(base))
+
+        def compare_striped(**changes):
+            records = [dict(r, remote_picks=21000, parallel_refills=100) for r in rows]
+            records[0].update(changes)
+            striped.write_text(json.dumps(dict(base, target_experts="temporal-stripe-keep4-v1", runs=records)))
+            return compare_mtp(native, striped, separate=separate)
+
+        compare_striped()
+        for change in (dict(remote_picks=0), dict(remote_picks=63*48*16), dict(parallel_refills=63*48+1)):
+            with self.assertRaises(ValueError):
+                compare_striped(**change)
+        stale = [dict(rows[0], prefill_logits_sha256="ff"*32), *rows[1:]]
+        separate.write_text(json.dumps(dict(base, runs=stale)))
+        with self.assertRaisesRegex(ValueError, "control prefill mismatch"):
+            compare_striped()
+        native.write_text(json.dumps(dict(reference, **profile)))
         for override in (dict(tc_picks=[24575, 24577]), dict(prefill_logits_sha256="bb"*32)):
             verification["runs"][0].update(evidence | override)
             self.path.write_text(json.dumps(verification))

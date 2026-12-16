@@ -2503,3 +2503,123 @@ lost 9.4% overall, including a 13.99 s outlier. Even over its last
 20 requests reset lost 5.45 s and won only five. Lower decode bytes
 alone did not predict time saved. Reject reset as the default and
 keep the option confined to qualification.
+
+## Four-component prefill to grouped MTP1 · 16 December 2026
+
+The [native MTP qualification](inkling2-small-results.md#four-component-native-prefill-into-mtp1-16-december-2026)
+found 922 MiB of expert uploads per committed documentation transition.
+How much comes from handing the even/odd prefill stripes to a 24/24
+layer-owned decode? Check the first verification, the next three
+and the rest separately. Each step commits one or two tokens.
+The C prompt commits eight tokens in its first four steps. The
+documentation prompt commits four. The latter transfers 18.27 GiB
+over those steps, about 16% of its decode traffic. Even eliminating
+all four transfers would leave substantial work in the next 75 steps.
+
+These are scratch interventions on ebff448. They reuse the existing
+CUDA library, model, 128+128 corpus, unmapped peers and memory budgets.
+All trials retain the scalar local tail. The first generation of each
+input is excluded from warm medians. A subsequent prompt can benefit
+from expert residency, with no reuse of KV or previous outputs.
+
+* Local uses the qualified prefill scan and prioritizes evicting
+  off-stage layers at the handoff.
+* Stripe preserves prefill placement for two-row verification. Pass
+  `striped=True, parallel=True` to the existing pair projection,
+  bind the stripe entry point and omit the handoff recency change.
+  Refill both GPUs concurrently when both sides miss with RAM backing.
+  Scatter contributions into their original slots before the ordered
+  reduction. Both positions still advance one convolution history.
+* Owner uses local decode. During prompt scan, mark the completed
+  layer's expert slots cold on the GPU that will not own it in
+  decode. Use the existing scan queue, protecting the active layer.
+* Demand uses Stripe with cold priority for slots selected fewer
+  than four times in the just-processed layer, regardless of pinning.
+  This threshold is specific to the 128-row experiment.
+
+The raw root is `campaign-1797288641400` on core-1. Compare
+`tcMtpGroupCorpus`, `tcMtpStripeC1`, `tcMtpOwnerC1` and
+`tcMtpRankC1` respectively. The experiment identifiers and edits are
+in each experimental directory's `placement` and `run.sh`. The
+scratch JSON inherits the control's numerical labels. Use those
+directory identifiers to distinguish physical placement. Replay
+the accounting from each directory using the checker at 385321c.
+
+```sh
+python3 -B "$repo/tools/benchmark_small_campaign.py" compare-mtp \
+    verify/greedy/generation.json verify/mtp_grouped/verification.json \
+    --separate verify/mtp_token/verification.json >handoffSummary.json
+```
+
+Times are warm medians over six runs. Total is the median of each
+request's TTFT plus decode. p99 is pooled verification block time
+including proposal, target and commit. It measures internal steps,
+which can deliver multiple tokens together.
+
+| Prompt | Placement | Prompt GiB | Decode MiB/transition | First 4 steps GiB | TTFT s | Decode tok/s [range] | Total s | p99 ms |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| C | Local | 110.55 | 673.66 | 21.19 | 5.351 | 19.837 [19.823–19.858] | 11.751 | 452.5 |
+| C | Owner | 110.55 | 665.10 | 20.64 | 5.342 | 20.015 [19.960–20.025] | 11.693 | 448.3 |
+| C | Stripe | 63.62 | 758.19 | 27.17 | 2.749 | 18.260 [18.223–18.283] | 9.705 | 505.0 |
+| C | Demand | 64.82 | 485.36 | 5.62 | 2.786 | 23.617 [23.600–23.645] | 8.163 | 196.5 |
+| Docs | Local | 107.17 | 922.37 | 18.27 | 4.058 | 14.675 [14.654–14.683] | 12.712 | 409.7 |
+| Docs | Owner | 107.17 | 914.10 | 17.93 | 4.061 | 14.809 [14.801–14.819] | 12.637 | 388.7 |
+| Docs | Stripe | 72.62 | 959.93 | 21.32 | 2.533 | 13.742 [13.731–13.767] | 11.777 | 444.4 |
+| Docs | Demand | 72.18 | 678.24 | 5.09 | 2.467 | 16.595 [16.576–16.601] | 10.120 | 213.0 |
+
+Reject Owner. It improved total time by less than 1% in both cases.
+Stripe cut the cost of the following prefill, but increased decode
+traffic and slowed verification. Demand retained that prefill advantage
+and recovered much of the first four steps. Their cumulative target
+time fell from 1,201 to 383 ms on C and 1,038 to 389 ms on docs
+versus Local. After those steps docs still uploaded 658 MiB per
+transition and spent 6.75 seconds in the target. Further handoff
+work alone cannot address most of this cost.
+
+All three alternatives reproduced each local run's prefill digest,
+per-device TC counts, committed logit digest, tokens, proposals,
+acceptances, corrections and discards. Maximum observed VRAM across
+the four arms was 89,988 / 89,992 MiB. Maximum process RSS was
+278,522,372 KiB. No reported process swaps. The first cold C request
+took about 24.9 s locally and 23.5 s with Demand. Warm TTFT savings
+depend on expert reuse across requests.
+
+### Integrated candidate
+
+Use the native MTP recipe with `MTP_GROUPED=1 MTP_STRIPED=1`.
+The last arm adds `--verify-grouped --verify-striped`. It reuses
+the ordered pair reduction for two consecutive target rows,
+advances one history and checks the same greedy target as Local.
+The `native_target` field identifies the greedy comparison profile.
+The verifier's actual placement is `target_experts=temporal-stripe-keep4-v1`.
+Remote picks count selected expert slots on the other GPU. Parallel
+refills count layer visits with simultaneous RAM-backed refill work.
+The checker rejects inconsistent prefill evidence and invalid counts.
+
+Recheck the integrated arm against the saved controls in
+`tcMtpKeepDev1` and `tcMtpKeepCorpus1`. Each uses symlinks to the
+completed local arms, a new process for the candidate and no prompt
+prefix cache. Both used the same binary hashes as native MTP.
+Run the command above with `verify/mtp_striped/verification.json`
+as candidate. The timings are sequential comparisons on four unique
+prompts with alternating repetitions. Only C and docs informed the
+selection between these three placement experiments.
+
+| Input | Decode tok/s [range] | vs Local | TTFT s | Total s | p99 ms | Remote picks | Parallel refills |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Dev A | 23.572 [23.521–23.597] | +24.4% | 3.416 | 8.802 | 230.3 | 23,664 | 441 |
+| Dev B | 25.434 [25.286–25.465] | +24.5% | 2.345 | 7.343 | 213.3 | 24,125 | 298 |
+| C | 23.583 [23.529–23.605] | +18.9% | 2.781 | 8.168 | 193.4 | 23,795 | 478 |
+| Docs | 16.561 [16.554–16.574] | +12.9% | 2.465 | 10.134 | 212.6 | 28,460 | 768 |
+
+The integrated candidate matched 3,584 committed token IDs and
+all 28 prefill and continuation digests against same-profile greedy.
+Every proposal and disposition matched grouped Local, including
+266 discarded positions. Peak sampled GPU usage was 89,508 / 89,386
+MiB with maximum process RSS 278,515,696 KiB and no reported swaps.
+Docs exceeded greedy's 15.876 tok/s on this panel. That comparison
+combines speculation and placement. Local versus Demand holds
+speculation fixed. Keep Demand available only for explicit Small
+qualification. A 128-row selection threshold needs separate
+evaluation at larger widths, on unseen prompts and under concurrent
+requests before extending it beyond this driver.

@@ -7,6 +7,8 @@ case ${1:-fast} in fast|tc-panel|tc-prefix|affinity-reference|affinity|mixed-tur
    ( ${SUITE:-dev} = corpus && ( ${1:-} = tc-panel || ${1:-} = mtp ||
       ( ${1:-} = extended && ${TC_VERIFY:-0} = 1 ) ) ) ]]
 [[ $GPU0 != "$GPU1" ]]
+[[ ${MTP_STRIPED:-0} = 0 || ( ${MTP_STRIPED:-0} = 1 && ${1:-} = extended &&
+                             ${TC_VERIFY:-0} = 1 && ${MTP_GROUPED:-0} = 1 ) ]]
 if [[ ${TC_TURNOVER:-0} = rounds ]]; then
     [[ ${1:-} = extended && -z ${TC_PAIR:-} && ${TC_OUTPUTS:-1} = 1 ]]
 fi
@@ -352,6 +354,12 @@ if [[ ${1:-} = extended && ${TC_VERIFY:-0} = 1 ]]; then
         python3 -B tools/benchmark_small_campaign.py compare-mtp \
             "$OUT/greedy/generation.json" "$OUT/mtp_grouped/verification.json" \
             --separate "$OUT/mtp_token/verification.json" >"$OUT/mtp_grouped.json"
+    fi
+    if [[ ${MTP_STRIPED:-0} = 1 ]]; then
+        run mtp_striped "${panel[@]}" --verify-grouped --verify-striped
+        python3 -B tools/benchmark_small_campaign.py compare-mtp \
+            "$OUT/greedy/generation.json" "$OUT/mtp_striped/verification.json" \
+            --separate "$OUT/mtp_token/verification.json" >"$OUT/mtp_striped.json"
     fi
     exit 0
 fi

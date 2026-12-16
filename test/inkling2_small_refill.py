@@ -114,6 +114,19 @@ class RefillTest(unittest.TestCase):
         cache.access(self.loader, 3, 5)
         self.assertEqual(list(cache.entries), [(2, 3), (2, 4), (3, 5)])
 
+    def test_striped_mtp_rank_retains_hot_pinned_slots_only_while_demanded(self):
+        cache = self.cache
+        cache.prompt_scan = cache.reuse_slots = cache.scan_keep_pinned = True
+        cache.scan_keep_rows = 4
+        cache.budget = 16
+        for i in range(3):
+            cache.access(self.loader, 0, i, prompt=True)
+        pinned = {(0, 0), (0, 1)}
+        cache.rank_scan(0, Counter({0: 4, 1: 3, 2: 4}), pinned)
+        self.assertEqual(set(cache.scan_cold), {(0, 1)})
+        cache.rank_scan(0, Counter({1: 4}), pinned)
+        self.assertEqual(set(cache.scan_cold), {(0, 0), (0, 2)})
+
     def test_rank_scan_prefers_pageable_hot_and_reconsiders_unused_entries(self):
         cache = self.cache
         cache.prompt_scan = cache.reuse_slots = True

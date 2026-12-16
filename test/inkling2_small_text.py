@@ -395,6 +395,7 @@ class DeviceExperts:
         self.prompt_scan = False
         self.scan_recycle = False
         self.scan_keep_rows = 0
+        self.scan_keep_pinned = False
         self.scan_cold = OrderedDict()
         self.scan_mx_percent = 0
         self.scan_bytes = [0, 0]
@@ -499,7 +500,7 @@ class DeviceExperts:
             key = (layer, expert)
             if key in self.entries:
                 self.scan_cold.pop(key, None)
-                if counts[expert] < self.scan_keep_rows or key in pinned:
+                if counts[expert] < self.scan_keep_rows or (not self.scan_keep_pinned and key in pinned):
                     self.scan_cold[key] = None
 
     def evict(self, reuse_bytes=0, pinned=None, held=(), *, scan_layer=None, pool=None):
@@ -765,8 +766,8 @@ class DeviceExperts:
     @trace_stage(b"ifn_stage_joint")
     def pair(self, loader, layer, weights, bias, rows, count, *, striped=False, parallel=False, temporal=None):
         """One LRU sweep, with separate weighted sums for each row."""
-        if count != 2 or (temporal and (striped or parallel)):
-            raise ValueError("Expected two decode rows and local ownership for temporal verification")
+        if count != 2 or (parallel and not striped):
+            raise ValueError("Expected two decode rows and striped placement for parallel refill")
         gpu = self.projections
         routes = (Route * 2)()
         trace = getattr(loader, "continuation", None)
@@ -2743,7 +2744,9 @@ def run(args):
             for cache, peer in zip(caches, reversed(caches)):
                 cache.prompt_scan = args.prompt_scan
                 cache.scan_recycle = args.scan_recycle
-                cache.scan_keep_rows = args.scan_keep_rows
+                # Temporal stripes retain hot experts even on pinned backing.
+                cache.scan_keep_pinned = getattr(args, "verify_striped", False)
+                cache.scan_keep_rows = 4 if cache.scan_keep_pinned else args.scan_keep_rows
                 cache.scan_mx_percent = args.scan_mx_percent
                 cache.bind_stripe(peer, pool)
                 if args.decode_peer:
@@ -2881,18 +2884,20 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
             # One request, two temporal rows. Keep decode expert arithmetic
             # and advance one convolution history in position order.
             caches[stage].pair(loader, layer, weights, bias, rows, count,
+                               striped=striped_verify, parallel=striped_verify,
                                temporal=(attention[stage], taps, position))
         else:
             caches[stage].prompt(loader, layer, weights, bias, rows, count, (attention[stage], taps, position))
 
     native_group = getattr(args, "verify_grouped", False) and args.continue_tc
+    striped_verify = native_group and getattr(args, "verify_striped", False)
     if native_group:
         loader.shared_picks = 0
     if native_group or getattr(args, "tc_interleave", None) in ("joint", "stripe"):
         for cache in caches:
             lib = cache.projections.lib
             lib.ifn_small_cuda_pair_routes.argtypes = lib.ifn_small_cuda_route_group.argtypes[:6]
-            if args.tc_interleave == "stripe":
+            if striped_verify or args.tc_interleave == "stripe":
                 lib.ifn_small_cuda_pair_stripe.argtypes = [C.c_void_p, *lib.ifn_small_cuda_pair_routes.argtypes,
                                                            C.POINTER(C.c_uint8)]
 
@@ -3203,6 +3208,8 @@ if __name__ == "__main__":
                             help="Bracket independent paired decode with pipelined scalar controls")
     experiment.add_argument("--compare-prefill", action="store_true",
                             help="Interleave single-row controls around pipeline prompt chunks")
+    parser.add_argument("--verify-striped", action="store_true",
+                        help="Keep prompt stripes for paired MTP targets, retaining slots with 4+ prompt selections")
     parser.add_argument("--verify-grouped", action="store_true",
                         help="Share the expert window across two consecutive MTP target rows")
     parser.add_argument("--draft-token-only", action="store_true",
@@ -3303,6 +3310,8 @@ if __name__ == "__main__":
     if args.decode_local_lru and not args.continue_tc:
         parser.error("--decode-local-lru requires --continue-tc")
     native_verify = bool(args.continue_tc and args.verify_mtp)
+    if args.verify_striped and not (native_verify and args.verify_grouped and args.no_peer_access):
+        parser.error("--verify-striped requires grouped native MTP and unmapped transfers")
     if native_verify and not (args.maya_tc == NATIVE_FP4 and args.mtp_reference
             and args.target_width == 2 and args.draft_token_only and args.decode_local_lru
             and args.decode_post and not (args.prompt_prefetch or args.tc_rank_prompt or args.tc_interleave

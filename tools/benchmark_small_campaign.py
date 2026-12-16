@@ -497,17 +497,28 @@ def compare_mtp(control, candidate, *, uncached=None, captured=None, separate=No
                     or len(b["prefill_logits_sha256"]) != 64
                     or b["prefill_logits_sha256"] != a["prefill_logits_sha256"]):
                 raise ValueError("Native prefill evidence mismatch")
+    placement = trial.get("target_experts", "temporal-pair-v1")
+    if placement == "temporal-stripe-keep4-v1":
+        if not native or trial.get("no_peer_access") is not True:
+            raise ValueError("Striped verification requires unmapped native prefill")
+        for run in trial["runs"]:
+            layers = sum(b["rows"] == 2 for b in run["blocks"]) * 48
+            remote, refills = run.get("remote_picks"), run.get("parallel_refills")
+            if (type(remote) is not int or not 0 < remote < layers * 16
+                    or type(refills) is not int or not 0 <= refills <= layers):
+                raise ValueError("Invalid striped verification counters")
+    elif placement != "temporal-pair-v1":
+        raise ValueError("Invalid target expert placement")
     controls = [(path, key, value) for path, key, value in (
         (uncached, "draft_history", "committed-tiles8-v1"),
         (captured, "draft_pick", "device-first-max-v1"),
-        (separate, "target_experts", "temporal-pair-v1")) if path is not None]
+        (separate, "target_experts", placement)) if path is not None]
     if len(controls) > 1:
         raise ValueError("Compare only one draft change at a time")
     if "draft_pick" in trial and (trial["draft_pick"] != "device-first-max-v1"
                                   or trial.get("draft_history") != "committed-tiles8-v1"):
         raise ValueError("Invalid draft token profile")
-    if "target_experts" in trial and (trial["target_experts"] != "temporal-pair-v1"
-                                      or "draft_pick" not in trial or separate is None):
+    if "target_experts" in trial and ("draft_pick" not in trial or separate is None):
         raise ValueError("Grouped verification requires a separate-row control")
     if controls:
         path, key, value = controls[0]
@@ -517,6 +528,8 @@ def compare_mtp(control, candidate, *, uncached=None, captured=None, separate=No
                 != {k: v for k, v in baseline.items() if k != "runs"}):
             raise ValueError("Mismatched draft cache profiles")
         for a, b in zip(baseline["runs"], trial["runs"], strict=True):
+            if native and any(a.get(k) != b[k] for k in ("prefill_logits_sha256", "tc_picks")):
+                raise ValueError("Native verifier control prefill mismatch")
             if separate is not None and not (a.get("dense_rows") is True and b.get("dense_rows") is True):
                 raise ValueError("Both verifier arms must group dense rows")
             for key in ("case", "prompt", "tokens", "logits_sha256", "mode", "draft_prefix"):
