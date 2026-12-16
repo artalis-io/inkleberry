@@ -2123,3 +2123,33 @@ major and minor fault deltas to prefill_ram and decode_ram on systems
 with getrusage. These include all worker threads and any other process
 mappings. Use the existing process_storage_read_bytes alongside them.
 A major fault does not correspond to a fixed number of SSD bytes.
+
+### One-miss allocation headroom · 16 December 2026
+
+A/B/A in core-1 `winpulse1` under the campaign raw root. Source at
+4c4db37 with a scratch-only change in the Python driver. Reuse the
+win22build direct FP16 libraries and the seven distinct 21,800-token
+prompts from win22a. When a demand miss in prompt scan with slot
+reuse entered below the reserve plus 2 MiB, charge another 2 MiB to
+the eviction check for this miss only. Keep the actual reserve and
+the reuse guard unchanged. The hypothesis was that one more eviction
+could restore reuse on subsequent misses without permanent slack.
+The instrumented script is in winpulse1/run.sh. The patched driver
+has SHA-256 7e7350a4da4b3daca0b67a4ca8b769fce2a8702f4929d050a2d4414d70c29e6f.
+
+| Arm | First TTFT s | Fresh tok/s | Median / worst TTFT s | GPU 1 guard entries | GPU 1 reused slots | Storage GiB |
+|---|---:|---:|---:|---:|---:|---:|
+| Control | 34.32 | 2,109 | 10.14 / 12.00 | 1,506 | 25,362 | 1.65 |
+| One miss | 32.74 | 2,000 | 10.18 / 14.12 | 335 | 26,451 | 7.80 |
+| Control | 36.88 | 1,917 | 11.61 / 12.24 | 2,845 | 23,739 | 8.90 |
+
+Fresh rates pool the six remaining prompts. Counts and process
+storage reads sum those six prefills. GPU 1 stayed above the actual
+reserve at these entries. The extra margin alone triggered 188
+evictions. The highest sampled memory was 90,872 / 89,314 MiB
+across the controls and 89,128 / 89,314 MiB in the trial. All 21
+predictions, full logit digests and per-device selection counts
+matched win22a/one with zero sampled swap. Paired bootstrap throughput
+ratios were 0.948 [0.901, 0.989] and 1.043 [0.957, 1.118]. Storage
+traffic varied during the concurrent GGUF download. No consistent
+end-to-end improvement. Retain the original policy.
