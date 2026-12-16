@@ -2787,3 +2787,183 @@ the existing singleton path. Implementing the option would need
 explicit native layer cursors and ownership at stage handoff, plus
 qualification for cancellation, error unwinding and new arrivals.
 The suspended Python stacks do not provide those guarantees.
+
+## NVFP4x4 overlap on independent Hungarian, math, legal and extraction prompts
+
+16 December 2026 on core-1. Does the earlier repository workload's
+overlap gain depend on frequent expert misses? Keep the original
+checkpoint, native four-component prefill and FP32 decode arithmetic.
+The scheduling changes are confined to disposable qualification
+drivers. Mini, the public API and serving policy are unchanged.
+
+Each arm starts a fresh process. Warm up on C and English
+(8,192 / 8,191 tokens). Then run Hungarian/math and legal/extraction,
+all 8,192 tokens, no prefix reuse. Each history has 128 generated
+tokens. Rates pool 32,768 measured input tokens, 508 committed decode
+transitions and 512 outputs. Arrival time is common to both lanes.
+First-token time includes waiting for the other lane. All timings
+are internal to the qualification driver.
+
+### Reproduce
+
+Source 014ed53 with checker fd03433. Under the same core-1 raw
+root, `tcMixRef1/results/pair8192/generation.json` is the new
+independent reference. The per-arm run.sh records the exact
+transformation and input hashes. Use fresh directories, the
+native07/env.sh reservation and guard, nativeLtpair/nv.so
+(e6cab98dece7) and dense512pair/layerhost.so (3fbad19eb6ed).
+For scalar arms apply the checked layerstage1/experiment.patch
+(309c95e2551d) with the hunk selection in nativeSeqStage8/run.sh
+for sequential prompts and nativeStagePair8b/run.sh for alternating
+prompts. The next-layer flag requires that scratch transformation.
+Use the following settings after sourcing the environment.
+
+```bash
+export CUDA=$RAW/nativeLtpair/nv.so HOST=$RAW/dense512pair/layerhost.so
+export MAYA_TC=native-nvfp4x4-f32-v1 NO_PEER_ACCESS=1 EXPERT_PINNED_MIB=61432
+export OPENBLAS_NUM_THREADS=6 OMP_NUM_THREADS=6 TC_OUTPUTS=128 DECODE_LOCAL_LRU=1
+export LENGTH=8192 REPEAT=3 SUITE=dev TC_TURNOVER=1
+unset IFN_STAGE_OVERLAP PREFETCH_NEXT_MX
+# Use TC_PAIR=serial or protected on the unmodified driver.
+# Scalar scratch only, add PREFETCH_NEXT_MX=1 for alternating
+# admission and IFN_STAGE_OVERLAP=1 for concurrent decode.
+TC_PAIR=scalar OUT="$PWD/results" bash tools/benchmark_small_campaign.sh extended
+```
+
+The two overlap drivers record the existing per-lane lock intervals
+relative to pair arrival, after stopping the decode timer. For each
+transition the checker requires three exclusive intervals in order
+(GPU 0 layers, GPU 1 layers, GPU 0 head), between the previous and
+next emissions. It checks same-stage exclusion across both requests
+and intersects the two interval lists. A capture must cover both
+overlap arms including warm-up. Old uninstrumented panels retain
+their existing checks. A separate cache trial cannot be used to
+attribute a scheduling gain.
+
+```bash
+panel=results/pair8192/interleaved.json
+python3 -B test/inkling2_small_tc_pair.py \
+  "$RAW/tcMixRef1/results/pair8192/generation.json" \
+  "$RAW/tcMixAltOverlap1/$panel" --stage-controls \
+  "$RAW/tcMixSeqSerial1/$panel" "$RAW/tcMixSeqOverlap1/$panel" \
+  "$RAW/tcMixAltSerial1/$panel"
+```
+
+### Timing and stage occupancy
+
+Raw comparison output is tcMixRef1/stage_report.json. All four
+schedules matched the six serial histories on output IDs, prompt and
+committed logit digests and per-GPU Tensor Core counts. Both overlap
+schedules also passed all 2,286 stage interval checks each, including
+the startup pair. No measured process storage reads or boundary
+swaps. Across the four arms the peak GPU samples reached 90,870 /
+91,268 MiB and RSS reached 367,989,056 KiB.
+
+| Admission | Overlap | Prompt GiB | Prefill tok/s | Decode tok/s | Decode MiB/transition | Output/s | ITL p50/p95/p99/max ms |
+|---|---|---:|---:|---:|---:|---:|---|
+| Sequential | No | 789.28 | 945 | 19.64 | 514.78 | 8.44 | 94/169/209/8309 |
+| Sequential | Yes | 789.38 | 946 | 31.26 | 514.91 | 10.04 | 58/113/140/8308 |
+| Alternating + next layer | No | 474.93 | 1310 | 19.70 | 499.12 | 10.08 | 93/170/197/301 |
+| Alternating + next layer | Yes | 474.98 | 1390 | 31.00 | 500.57 | 12.81 | 59/115/151/305 |
+
+Holding prefill policy fixed, overlap improved aggregate decode
+by 59.2% and 57.4%. With both requests active that's about 15.6 and
+15.5 tokens/s per request. The combined configuration finished both
+pairs in 39.97 s versus 60.68 s for sequential scalar execution.
+Prefill finishes before overlap starts in each pair. The difference
+between 1,310 and 1,390 prefill tokens/s includes a slower second
+measured prompt pair in the non-overlap arm. Do not attribute this
+difference directly to decode overlap.
+
+| Schedule | Measured decode s | Both stages held s | Neither held s | Head reacquisition s |
+|---|---:|---:|---:|---:|
+| Sequential + overlap | 16.25 | 15.19 | 0.008 | 0.91 |
+| Alternating + overlap | 16.39 | 15.31 | 0.008 | 0.90 |
+
+These are exclusive host reservations for each layer stage. Joint
+ownership (93.5% and 93.4%) includes host scheduling and waits.
+Head reacquisition measures elapsed time between releasing GPU 1
+and obtaining GPU 0 for the head. It overlaps the other request's
+work. Do not add it to the wall interval or infer device utilization
+from lock ownership.
+
+| Pair | Sequential scalar TTFT s | Combined TTFT s | Combined token two s | Completion before → after s |
+|---|---:|---:|---:|---:|
+| Hungarian/math | 9.91 / 17.76 | 11.72 / 11.86 | 12.03 / 12.08 | 30.94 → 20.33 |
+| Legal/extraction | 8.86 / 17.06 | 11.62 / 11.73 | 11.83 / 11.91 | 29.74 → 19.64 |
+
+Alternating the prompt layers under the same overlap policy moves
+the first request's first token later by 1.83 and 2.77 s. The second
+request starts receiving output 5.86 and 5.32 s sooner. The first
+request no longer waits for a complete second prefill between its
+first two tokens. These are simultaneous arrivals only.
+
+### Comparison with protected striped B=2
+
+The existing `TC_PAIR=protected` driver in tcMixProtected1 combines
+the two requests' expert work, uses a protected LRU and finishes one
+prompt before starting the other. It matched the same serial oracle
+and recorded zero measured storage reads. It reached 1,233 prefill,
+25.02 aggregate decode and 10.89 end-to-end output tokens/s. The
+combined scalar-stage experiment reached 31.00 (+23.9%) and 12.81
+(+17.6%) respectively, despite uploading 501 versus 369 MiB per
+transition. Its p99 interval increased from 139 to 151 ms while its
+maximum dropped from 6,868 to 305 ms. Its first lane paid 4.35 s
+and 5.16 s more to start. Mean TTFT over both lanes increased by
+1.07 and 2.13 s. This comparison changes placement, cache policy
+and execution order together. Only the four-way test above isolates
+the decode overlap effect.
+
+### Prompt frequency during overlapped NVFP4x4 continuations
+
+Hold the combined scheduler fixed and repeat the earlier
+[local frequency trial](#prompt-frequency-with-overlapping-gpu-stages)
+using the four-component profile. The previous FP16 test was sensitive
+to storage activity. Here the mixed panel uses LRU first and repository
+excerpts use frequency first. The simple policy sums both prompt
+histograms, assigns each GPU only its 24 layers and calls the existing
+`DeviceExperts.prompt_frequency` context manager during decode.
+Each local expert starts with four times the integer square root of
+its prompt count divided by four (rounded down before multiplying,
+capped at 28). A decode hit contributes four points. Timing includes
+initializing scores and restoring LRU at the end of the pair.
+
+Reproduction uses the combined schedule above. Apply frequency.patch
+from either candidate to the disposable stage driver with spans
+enabled. The driver SHA-256 prefixes after transformation are
+f152fb47b8f1 for LRU and 3da5d7898cf7 for frequency. Use
+`TC_TURNOVER=1` for tcMixAltOverlap1 and tcMixAltFreq1.
+Use `TC_TURNOVER=corpus` and the checked cktim1 excerpts for
+tcCodeAltFreq1 and tcCodeAltLru1. Each raw directory records the
+exact transformations in run.sh. Compare to tcMixRef1 or nativeLtpair
+respectively. The extra `cache_trial=stage-local-sqrt7` tag is
+required on every frequency run. Keep these out of the four-way
+schedule comparison.
+
+| Pair panel | Policy | Prefill tok/s | Decode tok/s | Output/s | Prompt GiB | Decode MiB/transition | ITL p50/p95/p99/max ms |
+|---|---|---:|---:|---:|---:|---:|---|
+| Mixed | LRU | 1390 | 31.00 | 12.81 | 474.98 | 500.57 | 59/115/151/305 |
+| Mixed | Frequency | 1380 | 34.59 | 13.32 | 477.22 | 394.89 | 51/105/141/304 |
+| Repository | LRU | 1244 | 21.57 | 10.26 | 533.02 | 918.36 | 87/154/201/343 |
+| Repository | Frequency | 1240 | 23.76 | 10.71 | 536.48 | 787.32 | 78/131/200/346 |
+
+Run `bash verify_cache.sh` in tcMixRef1 to write tcMix-cache-results.json
+and tcCode-cache-results.json. The script aligns the serial prefetch
+label after checking it, then verifies each run against its own
+panel's serial reference. All four arms passed the output, logit
+digest and stage checks, including warm-up (3,072 output IDs).
+Measured process storage reads were zero. Peak samples across these
+arms reached 90,870 / 91,270 MiB GPU and 379,880,396 KiB RSS.
+
+On mixed prompts the frequency policy reduced decode uploads by
+21.1% and raised aggregate decode by 11.6%. Repository prompts
+showed 14.3% fewer bytes and 10.2% higher decode throughput.
+Both paid slightly more for the next prompt. Including prompt time
+the gains narrowed to 4.0% and 4.4% respectively. The repository
+worst interval rose by 3 ms despite the improved median.
+
+Keep LRU as the default. These are two measured pairs per panel
+in one process per arm. The result warrants testing stage-local
+retention under longer workload transitions before changing cache
+policy. The overlap experiment also requires a decision on the
+first lane's extra wait and safe stage handoff before native integration.
