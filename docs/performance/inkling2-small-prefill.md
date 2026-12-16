@@ -3518,3 +3518,19 @@ for layer in 0 13 38; do
 done
 probe_rows --layer 0 --parts 4 --fixed-1024 --rows 17 128 512 1024 2048 4096
 ```
+
+**Integrated plan check.** native11/run.sh builds a disposable 16K
+variant of de2a90e. Change both native `prepare` calls' 128 columns to
+1,024 and label the GEMM `lt-e2m1x4-1024col-nosplit-v1`. Its binary
+SHA-256 was `a68f836f805be7b5a7fc93887d10731eace3ffdf52cb7feb01f1453e17958d4a`.
+The controlled routing check passed. Compared with native02, all seven
+prompt route files (58,598,400 selections), logit files, predictions and
+dispatch totals matched byte for byte. The timed rerun matched its
+own trace with no swap. TTFTs were 33.72 s first, then 14.17, 11.22,
+11.12, 10.43, 10.76 and 11.19 s. The six fresh requests averaged
+1,899 tok/s, 168.11 GiB of expert uploads each. Peak GPU usage was
+90,866 / 89,310 MiB. This single run falls inside the 128-column
+between-run range and below both FP16 runs. Keep 1,024 as a reproducible
+operator option. There is insufficient evidence to change the integrated
+default or add another runtime switch. Neither plan demonstrates the
+speed or cross-profile compatibility needed to replace FP16.
