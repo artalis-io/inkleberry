@@ -3279,3 +3279,80 @@ runs of this one prompt. First prefill was 1.5–1.7% slower. Warm
 prefill changed by less than 0.04%. Retain the opt-in v3 path for
 Small qualification. No default changes. See also the
 [two-history screen](inkling2-small-batching.md#single-row-clipping-with-two-independent-histories--16-december).
+
+### First-use allocation versus GPU work at 21,800 positions · 16 December
+
+On core-1, `d0b1c92`, test whether a smaller pinned pool improves
+first-use prefill when the host page cache is already warm. Use the
+original checkpoint, experimental single-component tensor-core profile,
+FP32 KV, 24/24 split and striped experts. The C prompt traverses two
+windows per layer (16,384 and 5,416). Each new process starts with
+empty expert caches. Two repeats reuse expert residency, with no prefix
+reuse. Time to the first prediction excludes process and device setup.
+
+| Trial | Pin limit MiB | First s | Pin allocator s | First tok/s | Replay s | Replay tok/s | Peak GPU MiB |
+|---|---:|---:|---:|---:|---|---|---|
+| fresh218b | 61432 | 31.597 | 10.969 | 690 | 10.580 / 10.476 | 2060 / 2081 | 90868 / 89312 |
+| fresh218pin16 | 16384 | 25.200 | 3.041 | 865 | 11.183 / 11.288 | 1949 / 1931 | 90866 / 89312 |
+| fresh218ret | 61432 | 31.680 | 11.007 | 688 | 10.565 / 10.504 | 2063 / 2075 | 90868 / 89314 |
+
+All three processes uploaded 283.325 GiB of expert data initially.
+Of this, 59.970 GiB was pinned in the controls and 15.985 GiB in
+the trial. Replay uploads increased from 149.802 / 151.435 GiB to
+153.618 / 154.761 GiB. Maximum process RSS was 323,501,492 KiB.
+Zero measured process storage reads and zero boundary swap in all
+nine runs. A smaller pinned pool changes which experts stay resident
+as well as allocation time. The 7.93 s allocator reduction yielded
+6.40 s less first-use wall time against the initial control.
+
+**Trace.** A separate Nsight Systems process at the control setting
+recorded these mutually exclusive wall seconds across both GPUs.
+
+| Request | Kernels only | Copies only | Both | Neither | Wall |
+|---|---:|---:|---:|---:|---:|
+| First | 6.200 | 9.150 | 1.980 | 14.504 | 31.834 |
+| Replay | 5.252 | 1.372 | 2.690 | 1.681 | 10.995 |
+
+Of the first request's idle time, 10.863 s coincided exclusively
+with CUDA host allocation. Expert transfers without an active kernel
+occupied 8.421 s initially and 1.259 s on replay. Within these
+intervals, 8.333 and 1.124 s respectively had no pending or running
+kernel launch. Do not add these subsets to the table. The first
+request spent 8.180 s running kernels on at least one device versus
+7.942 s on replay. Most of the extra time is outside compute.
+Even perfect overlap at this replay kernel schedule yields about
+2,745 tok/s. Closing the remaining gap to Maya's published range
+also needs less kernel time or more concurrent GPU work.
+
+**Reproduction.** Under the core-1 campaign root
+`campaign-1797288641400`, each trial retains its guarded `run.sh`,
+input commands, hashes, GPU samples and output. Use the same
+`wide16/layerhost.so`, `np32a/nv.so`, `NO_PEER_ACCESS=1`,
+`SCAN_KEEP_ROWS=32`, `PROMPT_PIN_AFTER_MIB=157696`,
+`LENGTH=21800 REPEAT=3 TC_OUTPUTS=1` and the table's
+`EXPERT_PINNED_MIB`. Run `bash tools/benchmark_small_campaign.sh extended`.
+In the control also run `profile-extended` with its own output directory.
+Use the updated analysis tools from this commit on the saved trace.
+
+```bash
+cd "$RAW/fresh218b"
+python3 -B "$SRC/tools/analyze_small_long.py" --tc profile-extended/long21800.sqlite extended/long21800 >ns2.json
+python3 -B "$SRC/tools/analyze_small_submit.py" profile-extended/long21800.sqlite >submit.json
+```
+
+The initial `fresh218a` preflight stopped because a continuation-only
+decode tile was loaded for one prediction. The corrected control
+completed inference and export, then the original direct-peer analyzer
+rejected the transfer count. Reanalysis validated both physical legs
+by CUDA call, payload, order and GPU ownership across 96 expert
+callbacks per prompt. Logical peer traffic was 40,654,732,800 bytes
+per prompt. Durations use the physical timeline. All eleven predictions,
+selection counts and full logit digests matched
+`600d8bb3bddb6e217718df0e4c9a8c51439637f5a2d891345487d2f2674a4bf3`.
+
+**Decision.** Keep the current default for persistent execution.
+The 16 GiB setting improved first-use rate by 25% but slowed replay
+throughput by about 6%. Two replays give no reliable tail estimate.
+The next scheduling experiment should measure whether ready experts
+can run while outstanding groups transfer. Preserve deterministic
+combination order. This test covers prefill through one prediction only.

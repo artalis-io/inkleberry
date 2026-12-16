@@ -11,7 +11,7 @@ from unittest.mock import Mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
-from analyze_small_long import attention, kernel_partition, label_uploads, logical_traffic, projections, tc_projections
+from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, projections, tc_projections
 from analyze_small_campaign import continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
@@ -374,6 +374,16 @@ class Occupancy(unittest.TestCase):
 
 
 class LongTrace(unittest.TestCase):
+    def test_unmapped_stripe_order_and_owner(self):
+        for layer, owner in ((23, 0), (24, 1)):
+            upload = dict(layer=layer, positions=3)
+            payload = 3 * 4608 * 4
+            legs = [(owner, payload), (owner, 3 * 68), (1 - owner, payload)]
+            check_stripe_legs(legs, upload)
+            for bad in (legs[:-1], legs[::-1], legs + legs, [legs[0], (owner, 68), legs[2]]):
+                with self.assertRaises(ValueError):
+                    check_stripe_legs(bad, upload)
+
     def test_unmapped_peer_transfers(self):
         src = (1, 123, "cudaMemcpyPeerAsync_v4000", 0, 2, 100)
         dst = (1, 123, "cudaMemcpyPeerAsync_v4000", 1, 1, 100)

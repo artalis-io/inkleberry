@@ -268,6 +268,53 @@ def logical_traffic(rows, transfers):
     return dict(totals)
 
 
+def peer_legs(db, interval):
+    return db.execute("""
+            SELECT m.globalPid,m.correlationId,s.value,m.deviceId,m.copyKind,m.bytes
+            FROM CUPTI_ACTIVITY_KIND_MEMCPY m LEFT JOIN CUPTI_ACTIVITY_KIND_RUNTIME r
+            ON m.globalPid=(r.globalTid & ~16777215) AND m.correlationId=r.correlationId
+            LEFT JOIN StringIds s ON s.id=r.nameId
+            WHERE m.start>=? AND m.end<=? AND m.srcKind=2 AND m.dstKind=2 AND m.copyKind IN (1,2) ORDER BY m.start
+            """, interval)
+
+
+def check_stripe_legs(legs, upload):
+    """Check one leg order for each striped FP32 sum. Keep physical timings separate."""
+    n = upload["positions"]
+    owner = int(upload["layer"] >= 24)
+    payload = n * 4608 * 4
+    expected = [(owner, payload), (owner, n * 17 * 4), (1 - owner, payload)]
+    if legs != expected:
+        raise ValueError("Unexpected unmapped striped handoff")
+
+
+def unmapped_traffic(db, interval, arm):
+    # Correlate both legs across the entire prompt, including non-expert handoffs.
+    totals = logical_traffic(peer_legs(db, interval), arm["transfers"])
+    spans = db.execute("SELECT start,end FROM NVTX_EVENTS WHERE text='ifn_stage_experts' "
+                       "AND start>=? AND end<=? ORDER BY start", interval)
+    copies = iter(db.execute("""
+        SELECT start,end,deviceId,bytes,copyKind FROM CUPTI_ACTIVITY_KIND_MEMCPY
+        WHERE start>=? AND end<=? AND srcKind=2 AND dstKind=2 AND copyKind IN (1,2) ORDER BY start
+        """, interval))
+    row = next(copies, None)
+    for (start, end), upload in zip(spans, arm["expert_uploads"], strict=True):
+        outbound, inbound = [], []
+        while row and row[0] < end:
+            if row[1] > start:
+                if row[0] < start or row[1] > end:
+                    raise ValueError("Peer copy crosses expert callback")
+                _, _, gpu, size, kind = row
+                if kind == 2:
+                    outbound.append((gpu, size))
+                else:
+                    inbound.append((1 - gpu, size))
+            row = next(copies, None)
+        check_stripe_legs(outbound, upload)
+        check_stripe_legs(inbound, upload)
+    return totals
+
+
 def paired_prefill(path, reference):
     """Check and attribute the first warm C/docs pair from the alternating-layer fixture."""
     trial = json.loads((path.with_suffix("") / "interleaved.json").read_text())
@@ -287,13 +334,7 @@ def paired_prefill(path, reference):
     with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
         interval, = db.execute("SELECT start,end FROM NVTX_EVENTS WHERE text='ifn_pair_prefill'")
         arm = analyze(db, interval, prefetch=True)
-        arm["logical_bytes"] = logical_traffic(db.execute("""
-            SELECT m.globalPid,m.correlationId,s.value,m.deviceId,m.copyKind,m.bytes
-            FROM CUPTI_ACTIVITY_KIND_MEMCPY m LEFT JOIN CUPTI_ACTIVITY_KIND_RUNTIME r
-            ON m.globalPid=(r.globalTid & ~16777215) AND m.correlationId=r.correlationId
-            LEFT JOIN StringIds s ON s.id=r.nameId
-            WHERE m.start>=? AND m.end<=? AND m.srcKind=2 AND m.dstKind=2 AND m.copyKind IN (1,2)
-            """, interval), arm["transfers"])
+        arm["logical_bytes"] = logical_traffic(peer_legs(db, interval), arm["transfers"])
         label_uploads(arm["expert_uploads"], 16384, 8192)
         for lane, record in enumerate(runs[1]["lanes"]):
             observed = sum(row["pageable_bytes"] + row["pinned_bytes"] for row in arm["expert_uploads"][lane::2])
@@ -304,8 +345,15 @@ def paired_prefill(path, reference):
 
 
 def breakdown(path, reference, tc=False):
-    summary = replay(path, reference, striped=tc)
     data = json.loads((reference / "generation.json").read_text())
+    unmapped = tc and data.get("cache", {}).get("no_peer_access")
+    if unmapped:
+        trace = json.loads((path.with_suffix("") / "generation.json").read_text())
+        if not trace["cache"]["no_peer_access"] or trace["expert_reduction"] != "stripe-f32-v1":
+            raise ValueError("Unmapped stripe trace differs from reference transport")
+    if unmapped and data.get("expert_reduction") != "stripe-f32-v1":
+        raise ValueError("Expected unmapped FP32 stripe sums")
+    summary = replay(path, reference, striped=tc and not unmapped)
     n, = map(len, data["prompts"])
     if n < 64 or data["layer_cut"] != 24 or data["prefill_width"] != n or data["generate"] != 1:
         raise ValueError("Expected single-pass 24/24 prefill")
@@ -314,6 +362,8 @@ def breakdown(path, reference, tc=False):
         for arm, interval in zip((s for s in summary if s["phase"] == "ifn_prompt"), ranges, strict=True):
             if tc:
                 label_uploads(arm["expert_uploads"], n, data["expert_window_rows"])
+                if unmapped:
+                    arm["logical_bytes"] = unmapped_traffic(db, interval, arm)
                 tc_partition(db, interval, arm, n, data["expert_window_rows"])
                 continue
             arm["attention_s"] = attention(db.execute("""
