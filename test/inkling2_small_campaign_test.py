@@ -522,6 +522,24 @@ class Campaign(unittest.TestCase):
         self.path.write_text(json.dumps({**data, **extra}))
         return summarize(self.path)
 
+    def test_solo_turnover_requires_distinct_inputs_and_never_reports_repeats(self):
+        ram = dict(process_storage_read_bytes=0)
+        run = dict(tokens=[7, 8], logits_sha256="ab"*32, decode_seconds=[0.1], prefill_seconds=2,
+                   expert_tiers=[dict(hits=2*384, misses=0, expert_upload_bytes=0)],
+                   prefill_ram=ram, decode_ram=ram)
+        data = dict(prompts=[[1], [2]], runs=[run, run], prompt_turnover=True)
+        self.path.write_text(json.dumps(data))
+        with self.assertRaises(ValueError):
+            summarize(self.path)
+        result = summarize(self.path, solo_turnover=True)
+        self.assertEqual(len(result["runs"]), 2)
+        self.assertIsNone(result["repeat"])
+        for invalid in (dict(prompts=[[1], [1]]), dict(runs=[run]), dict(mode="overlap"),
+                        dict(prompt_turnover=False), dict(prompts=[[], [1]])):
+            self.path.write_text(json.dumps(dict(data, **invalid)))
+            with self.assertRaisesRegex(ValueError, "unique solo"):
+                summarize(self.path, solo_turnover=True)
+
     def test_continuation_counts_only_scalar_steps_and_checks_boundary(self):
         ram = dict(process_storage_read_bytes=0)
         run = dict(tokens=[7, 8, 9], logits_sha256="ab"*32, prefill_logits_sha256="cd"*32,

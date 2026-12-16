@@ -2686,3 +2686,124 @@ outside the frame kernels contribute to TTFT differences. No
 decode gain established from 42 warm intervals per arm. Retain the
 fast path for opt-in experiments with short windows. This screen
 does not qualify a default switch or a change to Mini.
+
+### Preserve first-window demand across requests · 16 December
+
+The seven-row tail exposed a scheduling issue larger than the kernel
+gain. The last window replaces the per-layer demand history, so a
+handful of rows seeds the next 8K scan. The experimental
+`--prefetch-first-window` keeps each first window's distinct expert
+IDs in order for the next prompt. Further windows within a request
+still use the most recent window. A short prompt clears both histories.
+The extra state is bounded by 48 × 384 expert IDs and tuple overhead.
+It pins no additional weights, adds no CUDA allocations and leaves
+victim selection and numerical order alone.
+
+The qualification driver requires same-layer yielding prefetch.
+For the [campaign launcher](../../tools/benchmark_small_campaign.sh),
+set `PROMPT_PREFETCH=1 PREFETCH_YIELD=1 PREFETCH_FIRST_WINDOW=1`
+alongside the normal parallel scan settings. Do not combine with
+`PREFETCH_NEXT_MX`. Reports add `prefetch_seed=previous-first-window-v1`
+only for this option. With no flag the prior policy remains active.
+
+The first exploratory run, `frametailhistory1`, used the preceding
+8,199-token Hungarian comparison with the default CUDA frame build.
+It changed only the history seed in scratch. The output metadata
+there predates the new seed field. All 56 tokens, both digests, TC
+counts and per-card upload bytes matched `frametailafter1`.
+Prefetch completed 23,180 uploads on the six repeats (zero unused)
+versus 3,805 (three unused). Median warm TTFT fell from 7.292 to
+6.263 s. Median prefill rose from 1,124 to 1,309 tok/s (+16.4%).
+First use stayed near 322 tok/s. This compares one control and one
+trial. Both use a process with initialized weights and fresh VRAM
+expert caches on request one, with no prefix reuse. Peak candidate
+RSS was 292,266,628 KiB and sampled GPU peaks 90,702 / 91,272 MiB.
+
+#### Reproduction and C-source confirmation
+
+Use the same reserved two-card environment and 8K host build
+as the preceding tail run, with the original frame kernels.
+The launcher now accepts 8,199 IDs and selects a 16,384 input
+limit. Prepare the 32K dev and held inputs first. From the
+isolated campaign directory with separate empty output paths,
+run each arm with `PREFETCH_FIRST_WINDOW` set to 0 and 1.
+
+```sh
+export PROMPT_PREFETCH=1 PREFETCH_YIELD=1 LENGTH=8199 TC_OUTPUTS=8 REPEAT=7
+export SUITE=dev NO_PEER_ACCESS=1
+OUT="$PWD/repeat" bash tools/benchmark_small_campaign.sh extended
+TC_TURNOVER=solo OUT="$PWD/unique" bash tools/benchmark_small_campaign.sh extended
+python3 -B tools/benchmark_small_campaign.py summarize repeat/long8199/generation.json
+python3 -B tools/benchmark_small_campaign.py summarize --solo-turnover unique/long8199/generation.json
+```
+
+With the opt-in driver, `devtailctrl1` and `devtailfirst1` matched
+all 56 outputs, both hashes, TC counts, sampled swap (zero) and
+each GPU's prompt and decode bytes. No measured storage reads.
+Warm prompt transfers totaled 826.505 GiB in each arm. The number
+of completed early transfers rose from 4,158 to 22,232 across
+six replays. Both had zero unused. Peak GPU samples 90,702 /
+91,266 MiB in both arms. Peak RSS 303,288,112 / 303,291,408 KiB.
+
+| Repeated C | First TTFT s | Warm prefill tok/s median [range] | Warm decode tok/s | ITL p95 / p99 ms |
+|---|---:|---:|---:|---:|
+| Last window | 26.010 | 1099 [1077–1199] | 10.21 | 151.7 / 160.8 |
+| First window | 25.947 | 1280 [1235–1342] | 10.20 | 151.9 / 159.5 |
+
+The 16.5% increase is for **warm prefill**. Only seven decode
+transitions per request contribute to the median and 42 to each
+arm's latency percentiles. Neither table estimates long decode
+performance. No claim of a cold-start improvement.
+
+#### Changing input on every request
+
+`TC_TURNOVER=solo` supplies seven distinct 8,199-token inputs in
+order. Exclude the initial C request from pooled throughput. Divide
+49,194 input positions by the sum of the next six TTFTs. Each
+transition occurs once per process. The arms reuse no prefix state.
+
+The initial launch scripts in `turntailctrl1` and `turntailfirst1`
+completed inference, then exited unsuccessfully when the fixed-input
+summarizer rejected turnover. Both saved reports were subsequently
+validated using the explicit `summarize --solo-turnover` option.
+It rejects duplicates and requires exactly one input per run.
+It produces individual timings and no repeat estimate. Use
+`python3 -B ../devtailfirst1/compare.py turntailctrl1 turntailfirst1`
+in the archived trial directory for the separate cross-arm checks.
+
+The first-window trial and initial control matched on all 56 output
+tokens, both hashes, TC counts and zero swap. Prompt and decode
+transfer bytes differed. Of 21,774 early uploads, 3,310 went unused
+(60.03 GiB), up from 459 of 5,428 (8.92 GiB). Total prompt traffic
+rose from 1,018.49 to 1,070.08 GiB across the six transitions.
+The legal prompt took 9.205 s versus 8.963 s. Candidate peak RSS
+375,709,816 KiB, GPU peaks 90,852 / 91,268 MiB. Process storage
+reads were 344.13 MiB on the initial control and zero on the
+candidate, so storage conditions also differed.
+
+The final control `turntailafter1` used the maintained launcher.
+It matched all 56 candidate outputs, both hashes and TC counts,
+with zero process storage reads on both sides. Both controls had
+identical prompt and decode bytes. Decode uploads rose from 106.95
+to 107.25 GiB with the candidate. Times below are TTFT in seconds.
+
+| Input | Control | First window | Control again |
+|---|---:|---:|---:|
+| C, initial | 26.009 | 26.014 | 25.971 |
+| English | 8.570 | 7.579 | 8.568 |
+| TypeScript | 8.274 | 7.637 | 8.233 |
+| JSON | 8.872 | 8.005 | 8.849 |
+| Math | 8.207 | 7.727 | 8.217 |
+| Legal | 8.963 | 9.205 | 8.951 |
+| Extraction | 9.345 | 8.758 | 9.347 |
+| Pooled fresh prefill after C, tok/s | 941.87 | 1005.79 | 943.07 |
+| Pooled decode after C, tok/s | 6.54 | 6.55 | 6.55 |
+| Decode p95 / p99 ITL, ms | 236 / 257 | 235 / 243 | 236 / 257 |
+
+**Decision.** Keep first-window prediction opt-in. The 6.65% pooled
+gain against the final control came with 5.1% more prompt traffic
+and a regression on one transition. Keep the existing eviction
+policy. Before expanding prediction, measure whether limiting
+first-window selection to frequently used experts recovers most
+of the gain with less speculative traffic. Recheck multi-window
+prompts with substantial tails and different transition orders.

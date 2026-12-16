@@ -157,14 +157,19 @@ def prompt_uploads(row):
     return predicted["uploads"] + misses
 
 
-def summarize(path, *, wall_only=False):
+def summarize(path, *, wall_only=False, solo_turnover=False):
     report = json.loads(path.read_text())
     if report.get("frame_shadow") or report.get("frame_mode") == "checked":
         raise ValueError("Frame validation includes CPU oracle work")
     paired = "mode" in report
     mixed = report.get("mode") == "mixed"
     lengths = list(map(len, report["prompts"]))
-    if (report.get("turnover_width") or report.get("prompt_turnover") or
+    if solo_turnover:
+        if (paired or report.get("turnover_width") or report.get("prompt_turnover") is not True
+                or len(lengths) != len(report["runs"]) or not all(lengths)
+                or len(set(map(tuple, report["prompts"]))) != len(lengths)):
+            raise ValueError("Expected one unique solo prompt per run")
+    elif (report.get("turnover_width") or report.get("prompt_turnover") or
             paired and report["mode"] not in ("serial", "overlap") and not (mixed and wall_only)):
         raise ValueError("Expected fixed prompts and separate prefill/decode intervals")
     signatures = {}
@@ -669,6 +674,7 @@ if __name__ == "__main__":
     inputs.add_argument("length", type=int, choices=[128, 512, 2048, 4096, 8192, 16384, 21800, 32768])
     analyze = cmd.add_parser("summarize")
     analyze.add_argument("reports", nargs="+", type=Path)
+    analyze.add_argument("--solo-turnover", action="store_true", help="Require a distinct prompt for every solo request")
     mixed = cmd.add_parser("compare-mixed")
     mixed.add_argument("directory", type=Path)
     mixed.add_argument("reference", type=Path)
@@ -721,4 +727,4 @@ if __name__ == "__main__":
                                          prefetch_next_mx=args.prefetch_next_mx, wide_lt=args.wide_lt)))
     else:
         for report in args.reports:
-            print(json.dumps(summarize(report)))
+            print(json.dumps(summarize(report, solo_turnover=args.solo_turnover), allow_nan=False))

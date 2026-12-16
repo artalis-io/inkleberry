@@ -1594,7 +1594,10 @@ class PromptPrefetch:
     """
     MIN_ROWS = 8192
 
-    def __init__(self, executor, caches, *, yield_to_route=False, next_mx=False):
+    def __init__(self, executor, caches, *, yield_to_route=False, next_mx=False, first_window=False):
+        if first_window and (not yield_to_route or next_mx):
+            raise ValueError("First-window staging requires same-layer router cutoff")
+        self.first = {} if first_window else None
         if next_mx and not yield_to_route:
             raise ValueError("Cross-layer staging requires the router cutoff")
         self.next_mx = next_mx
@@ -1616,6 +1619,12 @@ class PromptPrefetch:
         self.enabled = prompt_rows >= self.MIN_ROWS
         if not self.enabled:
             self.history.clear()
+            if self.first is not None:
+                self.first.clear()
+        elif self.first is not None:
+            # Seed the next request from each first window. A short tail
+            # remains useful within this request but must not replace it.
+            self.history = self.first.copy()
         self.stats = dict(upload_bytes=0, unused_bytes=0, uploads=0, unused=0, wait_ns=0)
         if self.stop is not None:
             self.stats["deferred"] = 0
@@ -1667,6 +1676,7 @@ class PromptPrefetch:
         if not self.enabled:
             self.layer = None
             return
+        first_window = self.previous != layer
         self.previous = layer
         if self.target != layer:
             self.ahead += self.uploads
@@ -1690,6 +1700,8 @@ class PromptPrefetch:
                 self.stats["unused"] += 1
                 self.stats["unused_bytes"] += size
         self.history[layer] = tuple(selected)
+        if self.first is not None and first_window:
+            self.first[layer] = self.history[layer]
         self.layer = None
 
 
@@ -2394,6 +2406,8 @@ def write_generation(args, library, loader, results):
                                          "previous-window-yield-v1" if args.prefetch_yield
                                          else "previous-window-ram-v1")
         numerical["prefetch_min_rows"] = PromptPrefetch.MIN_ROWS
+        if args.prefetch_first_window:
+            numerical["prefetch_seed"] = "previous-first-window-v1"
     if args.prompt_scan:
         numerical["prompt_eviction"] = "previous-layer-mru-v1"
         if args.scan_keep_rows:
@@ -2797,7 +2811,8 @@ def capture(args, identity, shards, library, profile, cases, ram, cuda, attentio
                     # Drain on error before closing mapped weights or RAM.
                     with ThreadPoolExecutor(max_workers=1) as executor:
                         loader.prefetch = PromptPrefetch(executor, caches, yield_to_route=args.prefetch_yield,
-                                                         next_mx=args.prefetch_next_mx)
+                                                         next_mx=args.prefetch_next_mx,
+                                                         first_window=args.prefetch_first_window)
                         if args.tc_interleave:
                             with ExitStack() as pair:
                                 states = [CudaAttention(args.cuda_attention, a.gpu, a.first, a.end)
@@ -2921,6 +2936,8 @@ if __name__ == "__main__":
                         help="Group prompt expert projections across the prefill window")
     parser.add_argument("--prompt-reuse", type=int, choices=(1, 2, 4, 8), default=1,
                         help="Equal-expert row limit (8 requires both MMA projections)")
+    parser.add_argument("--prefetch-first-window", action="store_true",
+                        help="Seed same-layer prefetch with the preceding prompt's first window")
     parser.add_argument("--prefetch-next-mx", action="store_true", help="Stage next MX layer in later attention windows")
     parser.add_argument("--prefetch-yield", action="store_true", help="Stop speculative uploads at the router fence")
     parser.add_argument("--prompt-prefetch", action="store_true", help="Stage prior picks during attention")
@@ -3103,6 +3120,8 @@ if __name__ == "__main__":
     if args.expert_lookahead and not (args.device_route and args.reuse_slots and args.expert_pinned_mib
                                       and args.logit_digest and not args.refill_group):
         parser.error("Lookahead needs device routing, reused slots, pinned RAM, logit digests and no group refill")
+    if args.prefetch_first_window and (not args.prefetch_yield or args.prefetch_next_mx):
+        parser.error("--prefetch-first-window requires --prefetch-yield without --prefetch-next-mx")
     if args.prefetch_next_mx and not args.prefetch_yield:
         parser.error("--prefetch-next-mx requires --prefetch-yield")
     if args.prefetch_yield and not args.prompt_prefetch:

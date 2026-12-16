@@ -1165,6 +1165,38 @@ class PrefetchTest(unittest.TestCase):
         self.plan.start(self.loader, 1)
         self.assertEqual(self.plan.uploads, (4,))
 
+    def test_first_window_survives_short_tail_only_until_next_prompt(self):
+        plan = PromptPrefetch(self.pool, self.caches, yield_to_route=True, first_window=True)
+        self.loader.expert_ram.entries = set()
+        plan.reset(8199)
+        for picks in ([2, 0, 2], [4], [3]):
+            plan.start(self.loader, 1)
+            plan.observe(1, picks)
+        self.assertEqual(plan.history[1], (3,))
+        self.loader.layer_index = 2
+        plan.start(self.loader, 2)
+        plan.observe(2, [1, 0])
+        plan.reset(8199)
+        self.assertEqual(plan.history, {1: (2, 0), 2: (1, 0)})
+        self.loader.layer_index = 1
+        self.loader.expert_ram.entries = {(1, 0), (1, 2), (1, 3)}
+        plan.start(self.loader, 1)
+        self.assertEqual(plan.uploads, (2, 0))
+        self.pool.submit.return_value.result.return_value = ()
+        plan.join()
+        plan.observe(1, [4])
+        plan.reset(8192)
+        self.assertEqual(plan.history[1], (4,))
+        plan.reset(127)
+        plan.reset(8192)
+        self.assertEqual(plan.history, {})
+
+    def test_first_window_requires_same_layer_cutoff(self):
+        with self.assertRaises(ValueError):
+            PromptPrefetch(self.pool, self.caches, first_window=True)
+        with self.assertRaises(ValueError):
+            PromptPrefetch(self.pool, self.caches, yield_to_route=True, next_mx=True, first_window=True)
+
     def test_yield_drains_inflight_and_defers_unstarted(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier

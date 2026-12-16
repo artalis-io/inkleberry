@@ -103,6 +103,10 @@ if [[ ${PREFETCH_YIELD:-0} = 1 ]]; then
     [[ ${PROMPT_PREFETCH:-0} = 1 ]]
     proof+=(--prefetch-yield)
 fi
+if [[ ${PREFETCH_FIRST_WINDOW:-0} = 1 ]]; then
+    [[ ${PREFETCH_YIELD:-0} = 1 && ${PREFETCH_NEXT_MX:-0} = 0 ]]
+    proof+=(--prefetch-first-window)
+fi
 if [[ ${PREFETCH_NEXT_MX:-0} = 1 ]]; then
     [[ ${PREFETCH_YIELD:-0} = 1 ]]
     proof+=(--prefetch-next-mx)
@@ -332,7 +336,12 @@ fi
 if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
     export OMP_NUM_THREADS=8
     n=${LENGTH:?}
-    [[ $n = 2048 || $n = 8192 || $n = 16384 || $n = 21800 || $n = 32768 ]]
+    case $n in
+        2048|8192|16384|21800|32768) width=$n ;;
+        # One full 8K scan followed by a seven-row tail in the same forward.
+        8199) [[ -z ${TC_PAIR:-} ]]; width=16384 ;;
+        *) exit 2 ;;
+    esac
     [[ ${#a[@]} -ge $n ]]
     [[ ${REPEAT:-3} = 3 || ${REPEAT:-3} = 7 ]]
     repeats=${REPEAT:-3}
@@ -372,8 +381,19 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
             --repeat "$repeats" "${options[@]}" --prompt-ids "${a[@]:0:n}" --alternate-prompt-ids "${b[@]:0:n-1}"
         exit 0
     fi
-    run "long$n" --generate "$outputs" --head-on-first --long-prefill --prefill-width "$n" \
-        --repeat "$repeats" --prompt-ids "${a[@]:0:n}"
+    options=()
+    if [[ ${TC_TURNOVER:-0} = solo ]]; then
+        [[ ${SUITE:-dev} = dev && $repeats = 7 && $n = 8199 ]]
+        options+=(--prompt-turnover --alternate-prompt-ids "${b[@]:0:n}")
+        for file in dev/typescript dev/json held/math held/legal held/extraction; do
+            read -ra next_ids <"$file"
+            [[ ${#next_ids[@]} -ge $n ]]
+            options+=(--extra-prompt-ids "${next_ids[@]:0:n}")
+        done
+        [[ ${#b[@]} -ge $n ]]
+    fi
+    run "long$n" --generate "$outputs" --head-on-first --long-prefill --prefill-width "$width" \
+        --repeat "$repeats" --prompt-ids "${a[@]:0:n}" "${options[@]}"
     exit 0
 fi
 if [[ ${1:-} = long ]]; then
