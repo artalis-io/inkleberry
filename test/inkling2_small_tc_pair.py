@@ -197,6 +197,51 @@ def pair_summary(panel):
                                       for t in r["prefill_expert_tiers"]) / 2**30)
 
 
+def stage_ownership(run):
+    """Check exclusive stage intervals and measure concurrent ownership, not GPU busy time."""
+    spans = run["stage_spans"]
+    if len(spans) != 2 or len(run["lanes"]) != 2 or run.get("stage_trial") != "two-stage-handoff-v1":
+        raise ValueError("Expected two staged histories")
+    start = run["wall_seconds"] - run["decode_seconds"]
+    stages = [[], []]
+    head_delay = 0.
+    for history, lane in zip(spans, run["lanes"], strict=True):
+        times = lane["emissions"]
+        if len(history) != 3 * (len(times) - 1):
+            raise ValueError("Missing ownership interval")
+        for i, (stage, begin, end) in enumerate(history):
+            step, phase = divmod(i, 3)
+            lower = history[i-1][2] if phase else max(start, times[step])
+            if (type(stage) is not int or stage != (0, 1, 0)[phase] or not lower <= begin < end <= times[step+1]
+                    or not isfinite(end)):
+                raise ValueError("Invalid ownership order or emission boundary")
+            if phase == 2:
+                head_delay += begin - lower
+            stages[stage].append((begin, end))
+
+    # The two lists have disjoint intervals internally. Intersect them
+    # once so time with both stages held is counted only once.
+    for intervals in stages:
+        intervals.sort()
+        if any(a[1] > b[0] for a, b in zip(intervals, intervals[1:])):
+            raise ValueError("Conflicting ownership on one stage")
+    held = [sum(b - a for a, b in seq) for seq in stages]
+    both = 0.
+    i = j = 0
+    while i < len(stages[0]) and j < len(stages[1]):
+        a, b = stages[0][i]
+        c, d = stages[1][j]
+        both += max(0., min(b, d) - max(a, c))
+        if b <= d:
+            i += 1
+        else:
+            j += 1
+    if not both:
+        raise ValueError("No concurrent stage ownership")
+    return dict(held_s=held, both_s=both, neither_s=run["decode_seconds"] - sum(held) + both,
+                head_reacquire_s=head_delay)
+
+
 def stage_comparison(serial, sequential, alternating):
     """Check all four combinations of prompt order and stage overlap."""
     # The historical oracle reserved 16K rows and used the V2 decoder.
@@ -208,6 +253,7 @@ def stage_comparison(serial, sequential, alternating):
             or not serial.get("prompt_turnover") or serial.get("generate") != 128
             or list(map(len, serial["prompts"])) != [8192, 8191] + [8192] * 4):
         raise ValueError("Expected serial 8K turnover reference")
+    timed = any("stage_spans" in r for panel in (*sequential, *alternating) for r in panel["runs"])
     result = {}
     for prefix, arms in (("sequential", sequential), ("alternating", alternating)):
         prefetch = serial["prompt_prefetch"] if prefix == "sequential" else "pair-next-layer-yield-v1"
@@ -218,6 +264,8 @@ def stage_comparison(serial, sequential, alternating):
                 raise ValueError("Expected independent scalar steps")
             qualify(ref, panel)
             for run in panel["runs"]:
+                if "cache_trial" in run:
+                    raise ValueError("Cache trial would confound stage comparison")
                 if (run.get("stage_trial") != ("two-stage-handoff-v1" if policy == "candidate" else None)
                         or sum(r["prefill_seconds"] for r in run["lanes"]) + run["decode_seconds"] > run["wall_seconds"]):
                     raise ValueError("Incorrect stage tag or timing")
@@ -227,7 +275,13 @@ def stage_comparison(serial, sequential, alternating):
                             or not lane["ttft"] <= run["wall_seconds"] - run["decode_seconds"] < lane["emissions"][1]):
                         raise ValueError("Incomplete or mistimed prompt schedule")
                     check_prompt_tiers(lane)
-            result[prefix + "_" + policy] = pair_summary(panel)
+            summary = pair_summary(panel)
+            if timed:
+                if any(("stage_spans" in r) != (policy == "candidate") for r in panel["runs"]):
+                    raise ValueError("Incomplete ownership evidence")
+                if policy == "candidate":
+                    summary["ownership"] = [stage_ownership(r) for r in panel["runs"]][1:]
+            result[prefix + "_" + policy] = summary
     return result
 
 

@@ -3,7 +3,8 @@ from copy import deepcopy
 import unittest
 from unittest.mock import patch
 
-from inkling2_small_tc_pair import alternate, prefetch_comparison, rank_prompt, qualify, stage_comparison, warm_rates
+from inkling2_small_tc_pair import (alternate, prefetch_comparison, rank_prompt, qualify,
+                                     stage_comparison, stage_ownership, warm_rates)
 
 
 class PairTest(unittest.TestCase):
@@ -82,6 +83,23 @@ class PairTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Incomplete"):
                 warm_rates(data)
 
+    def test_exclusive_stage_ownership_and_head_reacquisition(self):
+        run = dict(stage_trial="two-stage-handoff-v1", wall_seconds=12, decode_seconds=10,
+                   lanes=[dict(emissions=[1, 9]), dict(emissions=[2, 12])],
+                   stage_spans=[[[0, 2, 4], [1, 4, 6], [0, 7, 8]],
+                                [[0, 4, 7], [1, 7, 9], [0, 9, 10]]])
+        self.assertEqual(stage_ownership(run), dict(held_s=[7, 4], both_s=3, neither_s=2,
+                                                    head_reacquire_s=1))
+        for index, span in [(0, [0, 3, 7]), (1, [0, 7, 9]), (2, [0, 8, 10]),
+                            (2, [0, 9, 13]), (2, [0, 9, float("nan")])]:
+            bad = deepcopy(run)
+            bad["stage_spans"][1][index] = span
+            with self.assertRaises(ValueError):
+                stage_ownership(bad)
+        run["stage_spans"][0].pop()
+        with self.assertRaises(ValueError):
+            stage_ownership(run)
+
     def test_stage_comparison(self):
         serial, base = self.turnover_fixture()
         serial["decode_attention"] = "contiguous-query-tile-v2"
@@ -109,6 +127,14 @@ class PairTest(unittest.TestCase):
 
         reference = compare(alternating)
         self.assertEqual(len(reference), 4)
+        incomplete = deepcopy(alternating)
+        incomplete[1]["runs"][0]["stage_spans"] = []
+        with self.assertRaisesRegex(ValueError, "Incomplete ownership"):
+            compare(incomplete)
+        confounded = deepcopy(alternating)
+        confounded[1]["runs"][0]["cache_trial"] = "stage-local-sqrt7"
+        with self.assertRaisesRegex(ValueError, "confound"):
+            compare(confounded)
         same = dict(serial, decode_attention="contiguous-query-tile-v3", expert_window_rows=8192)
         self.assertEqual(stage_comparison(same, [base, overlap], alternating), reference)
         with self.assertRaisesRegex(ValueError, "reference"):
