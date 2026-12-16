@@ -2521,3 +2521,39 @@ excess traffic after startup. Check which experts survive the second
 prefill before tuning grouped kernels. Sampled peaks were 90,878 /
 89,314 MiB in the pair process and 89,126 / 89,312 MiB in serial.
 The paired runs reported zero swap.
+
+### Prompt frequency with overlapping GPU stages
+
+Does the optional eviction trial in 23394e2 still help when independent
+requests overlap at the 24/24 layer cut? The disposable two-stage driver
+from `layerstage1` applied the same prompt frequency scores to each
+GPU's local layers. Both arms used the same 8K expert window, next-layer
+prefetch, FP16 tensor-core prefill, no explicit peer mapping and 8 GiB
+reserve per card. Each arm ran three independent pairs with 128 outputs per lane.
+The first pair used 8192/8191 inputs, the rest 8192/8192. Rates exclude the startup pair and pool
+the remaining two pairs (508 transitions, 512 outputs including first
+predictions). The output column includes prefill. Gaps use lane emission
+timestamps.
+
+| Panel, execution order | Prefill tok/s | Decode tok/s | Output tok/s | Prompt uploads GiB | Decode MiB/transition | p50/p95/p99/max gap ms |
+|---|---:|---:|---:|---:|---:|---|
+| Repository, frequency | 1049 | 22.98 | 9.60 | 536.3 | 760 | 80/137/220/388 |
+| Repository, LRU | 1153 | 21.64 | 9.87 | 534.1 | 885 | 85/155/207/352 |
+| Mixed, LRU | 1109 | 28.96 | 10.88 | 474.2 | 506 | 61/122/160/345 |
+| Mixed, frequency | 1193 | 32.07 | 11.82 | 479.4 | 400 | 54/113/163/315 |
+
+All 24 lane outputs and logit digests matched their serial controls
+(`protectedcorpus1`, `stripefresh1`) after accounting for the archived
+attention tile, prefetch and window configuration differences. Sampled
+peaks across the four runs were 90,880 and 91,270 MiB. Process storage
+reads during prefill varied from 1.60 to 6.30 GB. Both second arms
+prefilled faster, so order and page-cache state confound attribution.
+Frequency reduced decode uploads on both panels, but net output changed
+by −2.7% and +8.7%. Keep LRU and leave this combination in scratch.
+
+Reproduction on the same host uses `bash run.sh` in fresh copies of
+`freqstage1` and `freqstage2` under the campaign RAW root with their
+sibling dependencies. Both generated drivers hash to
+`5639b3086309911e390c2b52061075080463820cc49eed2755a2d13dd27842bf`.
+Each arm retains `pair8192/interleaved.json`, `gpu.csv` and command
+receipts. The session logs contain the checks and pooled rates.
