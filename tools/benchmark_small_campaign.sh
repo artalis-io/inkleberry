@@ -85,6 +85,12 @@ case ${DECODE_LOCAL_LRU:-0} in
         ;;
     *) exit 2 ;;
 esac
+if [[ -n ${INKLEBERRY_SMALL_DECODE_STAGE:-} || -n ${INKLEBERRY_SMALL_STAGE_CPUS:-} ]]; then
+    [[ ${1:-} = extended && $pins -le 61426 && -f ${INKLEBERRY_SMALL_DECODE_STAGE:-} ]]
+    [[ ${INKLEBERRY_SMALL_STAGE_CPUS:-} =~ ^[0-9]+(,[0-9]+){6}$ ]]
+    IFS=, read -ra stage_cpus <<<"$INKLEBERRY_SMALL_STAGE_CPUS"
+    common+=(--decode-stage "$INKLEBERRY_SMALL_DECODE_STAGE" --stage-cpus "${stage_cpus[@]}")
+fi
 case ${NO_PEER_ACCESS:-0} in
     0) ;;
     1) common+=(--no-peer-access) ;;

@@ -655,6 +655,7 @@ class DeviceExperts:
             gpu = self.projections
             pointer = C.c_void_p(recycled)
             staged = self.scan_staged if not pinned and getattr(loader, "scan", False) else None
+            refill = None if pinned or prompt else getattr(loader, "decode_stage", None)
             copy_start = time.monotonic_ns()
             if pending:
                 pointer.value = self.lookahead.consume(key, addresses[0], size)
@@ -662,7 +663,9 @@ class DeviceExperts:
                 self.lookahead_bytes += size
             elif recycled is not None:
                 try:
-                    if staged is not None:
+                    if refill is not None:
+                        refill(gpu.gpu, size, chunks, lengths, C.byref(pointer))
+                    elif staged is not None:
                         gpu.check(staged(gpu.work, size, chunks, lengths, 4, C.byref(pointer)))
                     elif self.scan_dma and getattr(loader, "scan", False):
                         gpu.check(gpu.lib.ifn_small_cuda_scan_overwrite(
@@ -676,6 +679,8 @@ class DeviceExperts:
                 self.reused += 1
             elif size > self.budget or info.value < minimum + size:
                 return views
+            elif refill is not None:
+                refill(gpu.gpu, size, chunks, lengths, C.byref(pointer))
             elif self.scan_upload is not None and getattr(loader, "scan", False):
                 upload = staged if staged is not None else self.scan_upload
                 gpu.check(upload(gpu.work, size, chunks, lengths, 4, C.byref(pointer)))
@@ -684,7 +689,7 @@ class DeviceExperts:
                     gpu.gpu, chunks, lengths, 4, C.byref(pointer)))
             elapsed = time.monotonic_ns() - copy_start
             self.upload_call_ns += elapsed
-            if staged is not None and not pending:
+            if (staged is not None or refill is not None) and not pending:
                 self.staged_bytes += size
             if prompt:
                 self.prompt_copy_ns += elapsed
@@ -2200,7 +2205,30 @@ def prompt_swap_bytes(status=Path("/proc/self/status")):
     return None
 
 
-def generate(args, library, loader, profile, caches):
+@contextmanager
+def decode_staging(path, cpus):
+    lib = C.CDLL(str(path.resolve()))
+    ptr = C.c_void_p
+    lib.ifn_stage_open.argtypes = [C.POINTER(ptr), C.POINTER(C.c_int)]
+    lib.ifn_stage_upload.argtypes = [ptr, C.c_int, C.c_size_t, ptr, ptr, C.POINTER(ptr)]
+    lib.ifn_stage_close.argtypes = [ptr]
+    stage = ptr()
+    if lib.ifn_stage_open(C.byref(stage), (C.c_int * 7)(*cpus)):
+        raise RuntimeError("Cannot initialize decode staging workers or CUDA buffers")
+
+    def upload(*args):
+        error = lib.ifn_stage_upload(stage, *args)
+        if error:
+            raise RuntimeError(f"Decode staging failed with CUDA error {error}")
+
+    try:
+        yield upload
+    finally:
+        if lib.ifn_stage_close(stage):
+            raise RuntimeError("Failed to release decode staging resources")
+
+
+def generate(args, library, loader, profile, caches, refill=None):
     from inkling2_small_verify import first_token
     from inkling2_small_tc_pair import rank_prompt
 
@@ -2306,6 +2334,9 @@ def generate(args, library, loader, profile, caches):
             decode_step = trace_stage(b"ifn_scalar_step")(step) if args.continue_tc else step
             phase = b"ifn_warm_decode" if run == 1 and os.getenv("PROFILE_WARM") == "1" else b"ifn_decode"
             with records as loader.decode_trace, mark(phase), ExitStack() as scoped:
+                if refill is not None:
+                    loader.decode_stage = refill
+                    scoped.callback(delattr, loader, "decode_stage")
                 if energy:
                     decode_mj = read_energy()
                 for _ in range(1, args.generate):
@@ -2570,6 +2601,9 @@ def numerical_settings(args, library, loader):
         numerical["decode_attention"] = f"contiguous-query-tile-v{version}"
     if args.continue_tc:
         numerical["continuation"] = "scalar-layer-owner-v1"
+        if args.decode_stage:
+            numerical["decode_stage"] = dict(cpus=args.stage_cpus, pinned_mib=6, chunk_mib=1,
+                                             sha256=hashlib.sha256(args.decode_stage.read_bytes()).hexdigest())
         if args.decode_peer:
             numerical["decode_peer"] = "mixed-remote-hits-v1"
         if args.decode_local_lru:
@@ -3006,6 +3040,9 @@ def capture(args, identity, shards, library, profile, cases, ram, cuda, attentio
                                 generate_interleaved(args, library, (loader, child), profile, caches)
                         else:
                             generate(args, library, loader, profile, caches)
+                elif args.decode_stage:
+                    with decode_staging(args.decode_stage, args.stage_cpus) as refill:
+                        generate(args, library, loader, profile, caches, refill)
                 else:
                     generate(args, library, loader, profile, caches)
         finally:
@@ -3254,7 +3291,18 @@ if __name__ == "__main__":
     parser.add_argument("--pipeline", choices=("serial", "overlap", "mixed"))
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--layer-cut", type=int, choices=range(6, 49, 6), default=48)
+    parser.add_argument("--decode-stage", type=Path)
+    parser.add_argument("--stage-cpus", type=int, nargs=7)
     args = parser.parse_args()
+    if bool(args.decode_stage) != bool(args.stage_cpus):
+        parser.error("--decode-stage and --stage-cpus must be used together")
+    if args.decode_stage and not (
+            args.continue_tc and args.tc_rank_prompt and args.no_peer_access and args.logit_digest
+            and not (args.verify_mtp or args.tc_interleave or args.decode_peer or args.expert_lookahead
+                     or args.prompt_prefetch or args.pipeline)
+            and 0 <= args.expert_pinned_mib <= 61426 and len(set(args.stage_cpus)) == 7
+            and all(0 <= cpu < 1024 for cpu in args.stage_cpus)):
+        parser.error("Staging requires ranked scalar decode, seven distinct CPU IDs and 6 MiB pin headroom")
     if args.expert_ram_mib is not None and args.expert_ram_mib < 0:
         parser.error("--expert-ram-mib must be nonnegative")
     if (args.second_gpu is not None and

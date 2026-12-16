@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from benchmark_small_campaign import compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
+from benchmark_small_campaign import compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
 from analyze_small_campaign import refill_bounds, scalar_post_spans, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
@@ -800,6 +800,38 @@ class Campaign(unittest.TestCase):
                 compare(**change)
         for arm in compare()["decode"]["comparisons"]:
             self.assertEqual(arm["paired_bootstrap_95"], [1, 1])
+
+    def test_stage_reversal_requires_exact_traffic_and_pins(self):
+        ram = dict(process_storage_read_bytes=0)
+        tiers = [dict(gpu=i, hits=575, misses=1, expert_upload_bytes=10,
+                      pinned_upload_bytes=4, staged_upload_bytes=0) for i in range(2)]
+        row = dict(tokens=[7, 8], logits_sha256="ab"*32, prefill_logits_sha256="cd"*32,
+                   decode_seconds=[0.1], prefill_seconds=2, prompt_body_seconds=1.9,
+                   tc_picks=[384, 384], prompt_swap_bytes=[0, 0], decode_swap_bytes=[0, 0],
+                   expert_tiers=tiers, prefill_expert_tiers=tiers, decode_expert_tiers=tiers,
+                   prefill_ram=ram, decode_ram=ram)
+        control = dict(prompts=[[1, 2]], frame_mode="device_rows", generate=2, expert_pinned_mib=61424,
+                       continuation="scalar-layer-owner-v1", runs=[row]*7)
+        self.path.write_text(json.dumps(control))
+        other = self.path.with_name("candidate.json")
+        stage = dict(cpus=list(range(7)), chunk_mib=1, pinned_mib=6, sha256="ad"*32)
+        staged = [dict(t, staged_upload_bytes=6) for t in tiers]
+
+        def compare(**changes):
+            test = dict(row, decode_expert_tiers=staged)
+            test.update(changes)
+            other.write_text(json.dumps(dict(control, decode_stage=stage, runs=[test]*7)))
+            return compare_decode_stage([self.path, other, self.path])
+
+        self.assertIn("decode", compare())
+        for change in (dict(decode_expert_tiers=tiers), dict(prefill_expert_tiers=staged),
+                       dict(decode_expert_tiers=[dict(t, hits=573) for t in staged]),
+                       dict(tokens=[7, 9])):
+            with self.assertRaises(ValueError):
+                compare(**change)
+        stage["pinned_mib"] = 7
+        with self.assertRaises(ValueError):
+            compare()
 
     def test_peer_comparison_requires_two_directions_and_exact_outputs(self):
         ram = dict(process_storage_read_bytes=0)

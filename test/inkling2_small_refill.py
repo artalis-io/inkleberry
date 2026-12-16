@@ -739,6 +739,41 @@ class RefillTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cache.enable_lookahead(stack)
 
+    def test_decode_stage_only_for_pageable_decode_misses(self):
+        cache = self.cache
+        cache.reuse_slots = True
+        cache.budget = 12
+        self.loader.expert_ram = SimpleNamespace(pinned={(0, 1)}, entries={})
+        seen = []
+
+        def refill(gpu, size, chunks, lengths, pointer):
+            seen.append((gpu, size, pointer._obj.value))
+            if pointer._obj.value is None:
+                self.allocate(gpu, chunks, lengths, 4, pointer)
+            else:
+                self.assertNotIn(0, self.resident)
+
+        self.loader.decode_stage = refill
+        cache.access(self.loader, 0, 0, prompt=True)
+        cache.access(self.loader, 0, 1)
+        cache.access(self.loader, 0, 2)
+        cache.access(self.loader, 0, 2)
+        cache.access(self.loader, 0, 3)
+        self.assertEqual(seen, [(0, 4, None), (0, 4, 100)])
+        self.assertEqual((cache.staged_bytes, cache.pinned_uploads, cache.uploaded), (8, 4, 16))
+        self.assertEqual(self.resident, {1, 2, 3})
+
+    def test_failed_decode_stage_never_publishes_recycled_slot(self):
+        cache = self.cache
+        cache.reuse_slots = True
+        cache.budget = 4
+        cache.access(self.loader, 0, 0)
+        self.loader.decode_stage = Mock(side_effect=RuntimeError("transfer failed"))
+        with self.assertRaisesRegex(RuntimeError, "transfer failed"):
+            cache.access(self.loader, 0, 1)
+        self.assertFalse(self.resident or cache.entries or cache.staged_bytes)
+        self.gpu.lib.ifn_small_cuda_cache_free.assert_called_once_with(0, 100)
+
     def test_reuse_retires_lru_before_overwrite(self):
         cache = self.cache
         cache.reuse_slots = True

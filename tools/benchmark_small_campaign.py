@@ -910,17 +910,55 @@ def compare_decode_clip(paths):
             or before.get("continuation") != "scalar-layer-owner-v1" or len(before["prompts"]) != 1
             or len(runs[0]) < 7 or len({len(arm) for arm in runs}) != 1):
         raise ValueError("Mismatched clip controls or insufficient warm repeats")
+    return scalar_reversal(paths, before, runs)
+
+
+def compare_decode_stage(paths):
+    """Only pageable decode transfers may change path between matching controls."""
+    reports = [json.loads(p.read_text()) for p in paths]
+    runs = [r.pop("runs") for r in reports]
+    before, candidate, after = reports
+    stage = candidate.pop("decode_stage", {})
+    digest = stage.get("sha256", "")
+    cpus = stage.get("cpus", [])
+    if (before != after or before != candidate or "decode_stage" in before
+            or before.get("continuation") != "scalar-layer-owner-v1" or len(before["prompts"]) != 1
+            or len(runs[0]) < 7 or len({len(arm) for arm in runs}) != 1
+            or stage.get("chunk_mib") != 1 or stage.get("pinned_mib") != 6
+            or len(cpus) != 7 or any(type(c) is not int or not 0 <= c < 1024 for c in cpus)
+            or len(set(cpus)) != 7 or not 0 <= before["expert_pinned_mib"] <= 61426
+            or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest)):
+        raise ValueError("Mismatched staging controls, budget or provenance")
+    for rows in zip(*runs, strict=True):
+        for phase in ("prefill_expert_tiers", "decode_expert_tiers"):
+            arms = [row[phase] for row in rows]
+            if any([entry["gpu"] for entry in arm] != [0, 1] for arm in arms):
+                raise ValueError("Missing staging device")
+            for left, trial, right in zip(*arms, strict=True):
+                for key in ("expert_upload_bytes", "pinned_upload_bytes", "hits", "misses"):
+                    if not 0 <= left[key] == trial[key] == right[key]:
+                        raise ValueError("Different cache workload")
+                pageable = trial["expert_upload_bytes"] - trial["pinned_upload_bytes"]
+                counts = [t["staged_upload_bytes"] for t in (left, trial, right)]
+                if (pageable < 0 or (phase == "decode_expert_tiers" and
+                        (not pageable or counts != [0, pageable, 0])) or
+                        (phase == "prefill_expert_tiers" and counts != [0, 0, 0])):
+                    raise ValueError("Unexpected staged traffic")
+    return scalar_reversal(paths, before, runs)
+
+
+def scalar_reversal(paths, before, runs):
     reference = runs[0][0]
     digest = reference.get("logits_sha256")
     if (not isinstance(digest, str) or len(digest) != 64
             or any(c not in "0123456789abcdef" for c in digest)):
-        raise ValueError("Invalid clip logit digest")
+        raise ValueError("Invalid scalar logit digest")
     for arm in runs:
         for row in arm:
             if (len(row["tokens"]) != before["generate"] or not row.get("tc_picks")
                     or any(row[k] != reference[k] for k in
                            ("tokens", "logits_sha256", "prefill_logits_sha256", "tc_picks"))):
-                raise ValueError("Incomplete or divergent clip prediction")
+                raise ValueError("Incomplete or divergent scalar prediction")
     panels = [summarize(path) for path in paths]
     result = {key: reversal([[r[key] for r in panel["runs"]] for panel in panels])
               for key in ("prefill", "decode", "wall_tps")}
@@ -967,6 +1005,8 @@ if __name__ == "__main__":
     turnover.add_argument("--leading", type=Path, help="Preceding scored control arm for a joint probe")
     clip = cmd.add_parser("compare-decode-clip")
     clip.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
+    stage = cmd.add_parser("compare-decode-stage")
+    stage.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     pins = cmd.add_parser("compare-decode-pins")
     pins.add_argument("reports", nargs=2, type=Path, metavar="REPORT")
     admission = cmd.add_parser("compare-solo-admission")
@@ -1005,6 +1045,8 @@ if __name__ == "__main__":
         print(json.dumps(compare_turnover(args.directory, args.joint, args.leading)))
     elif args.action == "compare-decode-clip":
         print(json.dumps(compare_decode_clip(args.reports), allow_nan=False))
+    elif args.action == "compare-decode-stage":
+        print(json.dumps(compare_decode_stage(args.reports), allow_nan=False))
     elif args.action == "compare-decode-pins":
         print(json.dumps(compare_decode_pins(*args.reports), allow_nan=False))
     elif args.action == "compare-solo-admission":
