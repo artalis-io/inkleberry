@@ -242,9 +242,20 @@ def warm_rates(panel):
     prompts = panel["prompts"]
     inputs = sum(len(prompts[i % len(prompts)]) for i in range(2, 2 + len(rows)))
     uploaded = sum(t["expert_upload_bytes"] for g in groups for t in g["decode_expert_tiers"])
+    storage = {}
+    phases = ("prefill_ram", "decode_ram")
+    if any(key in g for g in groups for key in phases):
+        if any(key not in g for g in groups for key in phases):
+            raise ValueError("Incomplete paired RAM snapshots")
+        for key in phases:
+            values = [g[key]["process_storage_read_bytes"] for g in groups]
+            if any(n is not None and (type(n) is not int or n < 0) for n in values):
+                raise ValueError("Invalid process storage byte delta")
+            storage[key.split("_")[0]] = None if None in values else sum(values)
     return dict(prefill_tps=inputs / sum(row["prefill_seconds"] for row in rows),
                 decode_tps=len(gaps) / seconds, output_tps=(len(rows) + len(gaps)) / wall,
                 decode_upload_mib_per_transition=uploaded / len(gaps) / 2**20,
+                process_storage_read_bytes=storage or None,
                 itl_ms=[1000 * gaps[ceil(q * len(gaps)) - 1] for q in (.5, .95, .99, 1)])
 
 

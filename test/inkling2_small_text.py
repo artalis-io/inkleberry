@@ -2273,6 +2273,9 @@ def generate_interleaved(args, library, loaders, profile, caches):
     if isinstance(eos, int):
         eos = [eos]
     owner, child = loaders
+    ram = owner.expert_ram
+    if ram is not child.expert_ram:
+        raise ValueError("Interleaved histories require a shared RAM tier")
     tracing = os.getenv("INKLEBERRY_SMALL_TRACE_CONTINUATION") == "1"
     if tracing and args.tc_interleave not in ("joint", "stripe"):
         raise ValueError("Interleaved continuation trace requires joint decode")
@@ -2302,6 +2305,8 @@ def generate_interleaved(args, library, loaders, profile, caches):
             before = [c.report() for c in caches]
             swap = [prompt_swap_bytes()]
             records = []
+            if ram:
+                initial_ram = ram.counters()
             start = time.monotonic()
             trace_pair = tracing and args.tc_interleave == "stripe"
             prompt_lanes = []
@@ -2337,6 +2342,8 @@ def generate_interleaved(args, library, loaders, profile, caches):
                     extra = dict(striped=True, pinned=list(owner.expert_ram.pinned),
                                  demand=owner.prompt_demand, prompt_lanes=prompt_lanes)
                 owner.continuation = []
+            if ram:
+                ready_ram = ram.counters()
             decode_start = time.monotonic()
             for cache in caches:
                 if args.tc_rank_prompt:
@@ -2351,6 +2358,8 @@ def generate_interleaved(args, library, loaders, profile, caches):
                 with mark(b"ifn_decode") if iteration == 1 else nullcontext():
                     paired_steps = alternate(steps, records, args.generate, eos, start, paired)
             end = time.monotonic()
+            if ram:
+                final_ram = ram.counters()
             swap.append(prompt_swap_bytes())
             count = sum(len(r["tokens"]) - 1 for r in records)
             if handoff.calls - calls != count or handoff.bytes - size != count * 5 * HIDDEN * 4:
@@ -2361,6 +2370,9 @@ def generate_interleaved(args, library, loaders, profile, caches):
             after = [c.report() for c in caches]
             runs.append(dict(lanes=records, paired_steps=paired_steps, wall_seconds=end - start, decode_seconds=end - decode_start,
                              swap_bytes=swap, decode_expert_tiers=expert_traffic(before, after)))
+            if ram:
+                runs[-1]["prefill_ram"] = ram_traffic(initial_ram, ready_ram)
+                runs[-1]["decode_ram"] = ram_traffic(ready_ram, final_ram)
             if args.tc_interleave in ("joint", "stripe"):
                 tiles = {key: sum(v["prompt_tiles"][key] - u["prompt_tiles"][key]
                                   for u, v in zip(before, after)) for key in ("single", "pair", "tc_picks")}

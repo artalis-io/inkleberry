@@ -62,6 +62,26 @@ class PairTest(unittest.TestCase):
                 emissions=[t, *range(3, 130)], prefill_expert_tiers=tiers(len(prompt)), schedule="lockstep-48-v1"))
         return serial, base
 
+    def test_warm_storage_counts_both_phases_once_per_pair(self):
+        serial, trial = self.turnover_fixture()
+        for data in (serial, trial):
+            self.assertIsNone(warm_rates(data)["process_storage_read_bytes"])
+            for index, row in enumerate(data["runs"]):
+                row.update(prefill_ram=dict(process_storage_read_bytes=index),
+                           decode_ram=dict(process_storage_read_bytes=2*index))
+            count = 14 if data is serial else 3
+            self.assertEqual(warm_rates(data)["process_storage_read_bytes"],
+                             dict(prefill=count, decode=2*count))
+            row["prefill_ram"]["process_storage_read_bytes"] = None
+            self.assertEqual(warm_rates(data)["process_storage_read_bytes"],
+                             dict(prefill=None, decode=2*count))
+            row["decode_ram"]["process_storage_read_bytes"] = -1
+            with self.assertRaisesRegex(ValueError, "storage"):
+                warm_rates(data)
+            del row["decode_ram"]
+            with self.assertRaisesRegex(ValueError, "Incomplete"):
+                warm_rates(data)
+
     def test_stage_comparison(self):
         serial, base = self.turnover_fixture()
         serial["decode_attention"] = "contiguous-query-tile-v2"
