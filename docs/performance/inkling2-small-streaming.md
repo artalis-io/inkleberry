@@ -2008,3 +2008,50 @@ wait behind the second prefill. Keep the two-stage experiment as
 the higher-throughput comparison. These samples cover two 8K
 requests and 128 outputs each. They do not test longer-term score
 aging, larger cohorts, or MTP.
+
+## Transfer cost by format on six fresh long prompts
+
+In the [turn218ns capture](inkling2-small-prefill.md#trace-of-the-loaded-worker),
+layers 40–47 accounted for 0.598 s of the mean 1.742 s of exposed
+expert transfers on a warm 21,800-token request. Reproduce by averaging
+the sum of `expert_uploads[].exposed_s` for layer >= 40 over the last
+six ifn_prompt records in ns-final.json. Removing only that exposure
+would improve the 11.579 s instrumented baseline by at most 5.4%.
+The older MX-only pinned trial lost pinned coverage on repeated
+requests. Keep the 61,432 MiB delayed pin placement unchanged.
+Can we retain MXFP8 slots in VRAM instead? Each costs 32,845,824
+bytes versus 17,915,904 bytes for NVFP4.
+
+At 541f126 use the [fresh prompt rotation](inkling2-small-prefill.md#all-layer-lookahead-on-fresh-prompts)
+with ordinary same-layer prefetch and the dense512real2 binaries.
+`mxret1/run.sh` creates a disposable driver
+(`0e6c1013daa204d2a33ada6fe4f185394a1c465f1d1abd64c92adef38b1fd17b`).
+Keep the minimum selection count at 32 for NVFP4. Change only the
+MXFP8 cutoff for retaining unpinned experts after each window from
+32 to 16 and back to 32. Pinned experts stay cheap eviction targets.
+Each arm uses a fresh process. Exclude its first C prompt from rates
+and traffic. Sum both GPU payload counters over the next six inputs.
+The trial counters mx_upload and mx_pinned correspond to
+mxfp8_upload_bytes and mxfp8_pinned_upload_bytes in 514261f.
+
+| Arm | First TTFT s | Fresh tok/s | Worst fresh s | Total GiB | Pinned GiB | MX GiB | Pinned MX GiB | Storage GiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| control | 34.61 | 1973 | 12.50 | 1009.68 | 329.52 | 187.27 | 24.81 | 0.15 |
+| mx | 34.12 | 1842 | 12.85 | 1002.72 | 320.59 | 171.21 | 23.37 | 3.38 |
+| after | 33.36 | 1857 | 12.94 | 1006.35 | 329.23 | 186.63 | 24.84 | 7.17 |
+
+All 21 predictions, logit digests and TC pick counts matched
+dense512real2. Sampled peaks were at most 90,868 / 89,312 MiB.
+Prompt boundaries showed zero swap. The concurrent Maya download
+and variable storage reads complicate timing attribution. Reject
+the policy. It reduced MX transfers but increased pageable uploads
+to 682.13 GiB versus 680.16 and 677.12 GiB.
+
+The JSON and math prompts in mx also exposed a slot reuse collapse.
+GPU 1 reused only 388 of 4,642 uploads and 276 of 4,368. The first
+control reused 4,520 of 4,666 and 4,317 of 4,444 respectively.
+To derive upload counts, sum the two formats' bytes divided by
+their respective payload sizes. Across both workers summed eviction
+time rose from 0.36 and 0.35 s to 2.17 and 2.19 s. These overlapping
+host intervals cannot be added to wall time. Check the allocator
+reserve condition before attributing these stalls to PCIe bandwidth.
