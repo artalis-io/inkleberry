@@ -3980,3 +3980,90 @@ final comparison in `reviewFinal.json`. These links reuse evidence
 only. Trials shared neither process state nor prompt caches across
 arms. Host, frame, expert and draft binary SHA-256 prefixes were
 761322d0e554, 10fdd80287c5, e6cab98dece7 and 1c5fafaea686.
+
+### Native MTP at the 1,024-position rollback limit · 16 December 2026
+
+Can grouped verification still improve decode when the prompt is
+seven times longer and cache turnover is higher? Run the original
+four-component Small profile on 896 input and 128 output tokens.
+No prefix reuse. The verifier reserves 1,024 positions. Generating
+the last output requires 1,023 committed target input positions.
+The host fixture separately exercises commit at the exact limit.
+
+Build the C host, frame library and CUDA draft with
+`-DIFN_SMALL_DRAFT_1024` in place of `-DIFN_SMALL_DRAFT_256`.
+Keep the target CUDA library and checkpoint unchanged. Reject a
+mixed host/draft pair. The two macros are mutually exclusive.
+The default build still uses 128 positions. The 1,024 build adds
+228 MiB of draft scratch and projected K/V capacity compared with
+256 (768 extra positions of 14 × 4,608 + 13 × 1,024 floats) and
+108 MiB of host tap storage for the longer request. Attention
+scores add 3 KiB of shared memory per draft attention block.
+
+Raw artifacts on core-1 under campaign-1797288641400:
+
+- tcWindowBuild1 contains frame.sh, host.sh and build.sh.
+  Host, frame, draft and target SHA-256 prefixes are b71eb4e3ebec,
+  481de5bf0ec4, 39a18ef66023 and e6cab98dece7.
+- tcWindowHost1 exercised the host schedule, one-row rejection,
+  replay, failed second stage and capacity boundary both directly
+  and with ASan/UBSan (Python leak checks disabled).
+- tcWindowFrames1 compared all 48 layers and taps across 1,024 and
+  1,022+2 rows. Earlier 128 and 126+2 also matched.
+- tcWindowBuild1 compared cached draft execution to the prior
+  256 build on 62 calls. Another 86 calls through 1,024 positions
+  matched full recomputation on states, logits and proposals under
+  Compute Sanitizer memcheck with zero errors. The boundary fixture
+  tiles captured taps. The generation runs use real target histories.
+- tcWindowDev1/negative.sh checks rejection of an old host, old
+  draft, mismatched window and an unsupported generation length.
+  Each failed with argument status 2 before creating output.
+
+Use the preceding native recipe with the new HOST and DRAFT, the
+same CUDA, `LENGTH=896`, `TC_OUTPUTS=128` and `MTP_GROUPED=1`.
+Run both suites in separate output directories. The harness
+requires the matching 1,024-row prefill width and counts 344,064
+expert selections per prompt. Check the two MTP arms against
+independent greedy runs and check every grouped block against
+the separate-expert verifier for proposal and rollback agreement.
+
+Raw panels tcWindowDev1 and tcWindowCorpus1 contain run.sh,
+trial.log and verify/ with command receipts, captures, comparison
+JSON and telemetry. Run `bash ../tcWindowDev1/report.sh` inside
+either directory. Each arm alternates two prompts seven times per
+process. Report the six warm medians per prompt, excluding the first
+encounter. Decode counts 127 committed transitions. Total output/s
+includes the first prediction and prompt time, excluding startup.
+
+| Prompt | Greedy tok/s | MTP tok/s | Grouped MTP tok/s (range) | vs greedy | Accepted | Greedy / grouped TTFT s | Greedy / grouped total output/s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Dev A | 14.925 | 15.497 | 16.337 (16.330–16.352) | +9.5% | 63/63 | 5.89 / 5.99 | 8.89 / 9.30 |
+| Dev B | 15.042 | 15.597 | 16.402 (16.394–16.424) | +9.0% | 63/63 | 6.00 / 6.10 | 8.86 / 9.25 |
+| C | 13.673 | 13.685 | 14.430 (14.413–14.445) | +5.5% | 61/66 | 7.63 / 7.12 | 7.56 / 8.04 |
+| Documentation | 13.985 | 13.298 | 14.082 (14.073–14.085) | +0.7% | 54/73 | 7.33 / 7.46 | 7.80 / 7.77 |
+
+Each MTP arm matched every same-profile greedy output and both
+logit digests (28 histories, 3,584 output tokens per arm). The
+verifiers agreed on proposals and dispositions, including 168
+discarded rows. On documentation, accepted blocks saved 1,108 ms
+while corrections cost 1,045 ms. Grouped expert uploads rose from
+865 to 926 MiB per committed transition versus greedy. On C the
+corresponding savings and penalty were 769 and 278 ms. Keep MTP
+opt-in. These four fixed continuations give no general acceptance
+guarantee. The 896-token timing does not measure large-prompt
+throughput.
+
+Peak samples across all arms reached 90,048 / 90,870 MiB GPU and
+327,795,140 KiB RSS. No swaps. Warm greedy process storage reads
+were zero. Whole-process file input counts on the corpus were
+34,480 for greedy, 256 for separate verification and zero grouped.
+Do not infer a prefill benefit from the C TTFT difference.
+
+The next boundary is `ifn_small_cuda_sequence_commit`. It currently
+enforces a 1,024-position end limit even though IFN_SMALL_LONG_PROMPT
+reserves distinct slots through the full context on each layer.
+Before going further, prove that accepted rows remain addressable
+after rejection on every layer, bound rewinds by retained convolution
+history and keep compact rings protected. Test scalar versus grouped
+attention across the 1,024-position dispatch change. No rollback
+guard was relaxed in this experiment.

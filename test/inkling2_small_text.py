@@ -3326,8 +3326,8 @@ if __name__ == "__main__":
             and args.target_width == 2 and args.draft_token_only and args.decode_local_lru
             and args.decode_post and not (args.prompt_prefetch or args.tc_rank_prompt or args.tc_interleave
                                           or args.decode_peer or args.scan_keep_rows)
-            and args.prefill_width == 128 and args.generate == 128):
-        parser.error("Native MTP needs 128+128, independent control, local LRU and token-only verification")
+            and args.prefill_width in (128, 1024) and args.generate == 128):
+        parser.error("Native MTP needs 128+128 or 896+128, independent control, local LRU and token-only verification")
     if args.continue_tc and not (args.long_prefill and args.generate > 1 and args.ep_sum
                                  and args.dense_parts == 1 and args.prompt_scan and args.prompt_reads
                                  and args.prompt_ep == "parallel" and args.device_route and args.decode_overlap
@@ -3457,8 +3457,8 @@ if __name__ == "__main__":
                                      or len(set(map(tuple, prompts))) != len(prompts)):
             parser.error("--prompt-rotation needs at least two complete rounds of unique prompts")
         args.prompts = prompts
-        if native_verify and any(len(p) != 128 for p in prompts):
-            parser.error("Native MTP requires a single 128-row prompt window")
+        if native_verify and any(len(p) != (896 if args.prefill_width == 1024 else 128) for p in prompts):
+            parser.error("Native MTP requires matching single-window inputs")
         if args.trace_cases or any(not prompt or len(prompt) + args.generate > context_limit
                                    or any(not 0 <= t < VOCAB for t in prompt) for prompt in prompts):
             parser.error(f"Generation requires valid prompt IDs and at most {context_limit} positions")
@@ -3516,16 +3516,17 @@ if __name__ == "__main__":
         parser.error("Grouped targets require --verify-mtp and --device-head")
     if args.verify_mtp and (args.pipeline or not args.cuda_attention or args.cuda_gpu != 0
                             or args.generate < 2 or not args.prompt_ids
-                            or max(map(len, prompts)) + args.generate > 256):
-        parser.error("MTP verification requires CUDA GPU 0, 2+ outputs and at most 256 positions")
+                            or max(map(len, prompts)) + args.generate > (1024 if native_verify else 256)):
+        parser.error("MTP verification requires CUDA GPU 0, 2+ outputs within the supported rollback window")
     if args.verify_mtp and max(map(len, prompts)) + args.generate > 128:
         if not args.mtp_reference:
             parser.error("Extended MTP requires an independent greedy reference")
+        required = 1024 if max(map(len, prompts)) + args.generate > 256 else 256
         for path, symbol in ((args.library, "ifn_small_text_verify_capacity"),
                              (args.verify_mtp, "ifn_small_draft_capacity")):
             capacity = getattr(C.CDLL(str(path.resolve())), symbol, None)
-            if capacity is None or capacity() != 256:
-                parser.error("Extended MTP requires host and draft built with IFN_SMALL_DRAFT_256")
+            if capacity is None or capacity() != required:
+                parser.error(f"Extended MTP requires host and draft built with IFN_SMALL_DRAFT_{required}")
     if args.pipeline and not (args.second_gpu is not None and args.alternate_prompt_ids
                               and args.generate >= 2 and args.resident_dense and args.device_head
                               and args.expert_ram_mib is not None):

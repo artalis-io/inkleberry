@@ -164,7 +164,7 @@ extern "C" int ifn_small_frames_run(ifn_small_frames *f, int layer, int offset, 
     return cudaMemcpy(data, result, branches * size * sizeof(float), cudaMemcpyDeviceToHost);
 }
 
-#ifdef IFN_SMALL_DRAFT_256
+#if defined(IFN_SMALL_DRAFT_256) || defined(IFN_SMALL_DRAFT_1024)
 // After phase 2 the scratch tile is idle. Tap the hidden row feeding
 // the next block's last layer. The eighth tap needs the CPU depth mix.
 extern "C" int ifn_small_frames_capture(ifn_small_frames *f, int layer, int offset, int rows,

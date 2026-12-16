@@ -293,7 +293,7 @@ if __name__ == "__main__":
     assert run(lib, [2], post=True, verify=True) == run(lib, [1, 1], post=True)
     run(lib, [2], post=True, verify=True, fail_project=True)
     capacity = lib.ifn_small_text_verify_capacity()
-    assert capacity in (128, 256)
+    assert capacity in (128, 256, 1024)
     run(lib, [capacity], post=True, verify=True)
     assert run(lib, [capacity - 1], post=True, verify=True) == run(lib, [1] * (capacity - 1), post=True)
     baseline = run(lib, [4] * 33 + [1])

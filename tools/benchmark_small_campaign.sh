@@ -335,12 +335,14 @@ if [[ ${1:-} = tc-panel ]]; then
     exit 0
 fi
 if [[ ${1:-} = extended && ${TC_VERIFY:-0} = 1 ]]; then
-    [[ $outputs = 128 && ${LENGTH:?} = 128 && ${MAYA_TC:?} = native-nvfp4x4-f32-v1 &&
-       ${DECODE_LOCAL_LRU:-0} = 1 && ${NO_PEER_ACCESS:-0} = 1 && ${#a[@]} -ge 128 && ${#b[@]} -ge 128 ]]
+    n=${LENGTH:?}
+    case "$n" in 128) width=128 ;; 896) width=1024 ;; *) exit 2 ;; esac
+    [[ $outputs = 128 && ${MAYA_TC:?} = native-nvfp4x4-f32-v1 &&
+       ${DECODE_LOCAL_LRU:-0} = 1 && ${NO_PEER_ACCESS:-0} = 1 && ${#a[@]} -ge $n && ${#b[@]} -ge $n ]]
     [[ ${MTP_GROUPED:-0} =~ ^[01]$ && ${PROMPT_PREFETCH:-0} = 0 && -z ${SCAN_KEEP_ROWS:-} ]]
     sha256sum "${DRAFT:?}" >>"$OUT/hashes"
-    panel=(--generate 128 --long-prefill --prefill-width 128 --repeat 14
-           --prompt-ids "${a[@]:0:128}" --alternate-prompt-ids "${b[@]:0:128}")
+    panel=(--generate 128 --long-prefill --prefill-width "$width" --repeat 14
+           --prompt-ids "${a[@]:0:n}" --alternate-prompt-ids "${b[@]:0:n}")
     run greedy "${panel[@]}"
     [[ ${proof[0]} = --logit-digest ]]
     proof=("${proof[@]:1}")

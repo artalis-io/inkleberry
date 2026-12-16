@@ -8,7 +8,11 @@ enum {
     // Only the verifier can rewind. Wider committed tiles are opt-in.
     IFN_SMALL_TEMPORAL_ROWS = 4,
     // Speculative rewinds must stay inside the 1024-position KV window.
-#ifdef IFN_SMALL_DRAFT_256
+#if defined(IFN_SMALL_DRAFT_1024) && defined(IFN_SMALL_DRAFT_256)
+#error "Select one verifier capacity"
+#elif defined(IFN_SMALL_DRAFT_1024)
+    IFN_SMALL_VERIFY_CONTEXT = 1024,
+#elif defined(IFN_SMALL_DRAFT_256)
     IFN_SMALL_VERIFY_CONTEXT = 256,
 #else
     IFN_SMALL_VERIFY_CONTEXT = 128,

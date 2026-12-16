@@ -470,14 +470,16 @@ def compare_mtp(control, candidate, *, uncached=None, captured=None, separate=No
     ref, trial = (json.loads(path.read_text()) for path in (control, candidate))
     prompts = ref["prompts"]
     length = ref["generate"]
+    full_window = length == 128 and set(map(len, prompts)) == {896} and "prefill_profile" in ref
+    inputs, width = (896, 1024) if full_window else (length, length)
     if (length not in (64, 128) or len(prompts) != 2 or prompts[0] == prompts[1]
-            or set(map(len, prompts)) != {length} or len(ref["runs"]) != 14
-            or (length == 128 and (ref.get("prefill_width") != length or trial.get("prefill_width") != length))
+            or set(map(len, prompts)) != {inputs} or len(ref["runs"]) != 14
+            or (length == 128 and (ref.get("prefill_width") != width or trial.get("prefill_width") != width))
             or trial["target"] != ref["revision"] or not trial["independent_greedy"]
             or trial.get("no_peer_access", False) != ref.get("cache", {}).get("no_peer_access", False)
             or trial.get("pin_decode", False) != ref.get("cache", {}).get("pin_decode", False)
             or trial["target_width"] != 2):
-        raise ValueError("Expected matched 64+64 or 128+128 width-two verification")
+        raise ValueError("Expected matched 64+64, 128+128 or native 896+128 width-two verification")
     native = trial.get("native_target")
     if native is not None or "prefill_profile" in ref:
         if (not isinstance(native, dict) or native.get("prefill_profile") != "native-nvfp4x4-f32-v1"
@@ -493,7 +495,7 @@ def compare_mtp(control, candidate, *, uncached=None, captured=None, separate=No
         for a, b in zip(ref["runs"], trial["runs"], strict=True):
             counts = b["tc_picks"]
             if (len(counts) != 2 or any(type(n) is not int or n <= 0 for n in counts)
-                    or sum(counts) != length * 48 * 8 or counts != a["tc_picks"]
+                    or sum(counts) != inputs * 48 * 8 or counts != a["tc_picks"]
                     or len(b["prefill_logits_sha256"]) != 64
                     or b["prefill_logits_sha256"] != a["prefill_logits_sha256"]):
                 raise ValueError("Native prefill evidence mismatch")

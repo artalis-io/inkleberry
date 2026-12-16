@@ -815,6 +815,18 @@ class Campaign(unittest.TestCase):
         compare_mtp(native, self.path)
         with self.assertRaises(ValueError):
             compare_mtp(control, self.path)
+        wide = [[i]*896 for i in range(2)]
+        counts = [896 * 24 * 8]*2
+        native.write_text(json.dumps(dict(reference, **profile, prompts=wide, prefill_width=1024,
+                                          runs=[dict(r, tc_picks=counts) for r in reference["runs"]])))
+        candidate = dict(verification, prefill_width=1024, runs=[
+            dict(r, prompt=wide[i%2], tc_picks=counts) for i, r in enumerate(verification["runs"])])
+        self.path.write_text(json.dumps(candidate))
+        self.assertEqual(compare_mtp(native, self.path)["runs"][0]["useful"], 127)
+        for bad in (dict(candidate, prefill_width=128), dict(candidate, runs=verification["runs"])):
+            self.path.write_text(json.dumps(bad))
+            with self.assertRaises(ValueError):
+                compare_mtp(native, self.path)
         striped = self.path.with_name("striped.json")
         separate = self.path.with_name("separate.json")
         native.write_text(json.dumps(dict(reference, **profile, cache=dict(no_peer_access=True))))

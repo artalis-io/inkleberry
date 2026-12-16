@@ -765,7 +765,7 @@ ifn_small_prompt_window(ifn_small_text_lane *lane, const ifn_small_text_weights 
         return IFN_INVALID_ARGUMENT;
 #ifdef IFN_SMALL_RESIDENT_FRAMES
     bool resident = !lane->taps;
-#ifdef IFN_SMALL_DRAFT_256
+#if defined(IFN_SMALL_DRAFT_256) || defined(IFN_SMALL_DRAFT_1024)
     resident = resident || lane->capacity <= IFN_SMALL_VERIFY_CONTEXT;
 #endif
     if (count > 1 && logits && resident && lane->prompt_post && lane->attention_post &&

@@ -107,6 +107,8 @@ def run(library, check_resident=False, rows=33, control=None):
     lib = C.CDLL(str(library.resolve()))
     rng = random.Random(13)
     lower, upper = (4, 130) if check_resident else (1, 128)
+    if check_resident and hasattr(lib, "ifn_small_frames_capture"):
+        upper = 1024
     if control:
         lower, upper = 2, 130
     if not lower <= rows <= upper:
@@ -168,6 +170,6 @@ if __name__ == "__main__":
     mode.add_argument("--resident", action="store_true")
     mode.add_argument("--benchmark-against", type=Path, help="resident control library for 2–130 rows")
     parser.add_argument("--rows", type=int, default=33,
-                        help="1–128 rows, or 4–130 with --resident, within the compiled window")
+                        help="1–128 rows, or 4–130 with --resident (up to 1024 with a matching tap build)")
     args = parser.parse_args()
     run(args.library, args.resident, args.rows, args.benchmark_against)
