@@ -130,6 +130,8 @@ def cache_settings(args):
         settings["prompt_reuse"] = args.prompt_reuse
     if getattr(args, "frequency_cache", False):
         settings["frequency_cache"] = True
+        if getattr(args, "frequency_reset", False):
+            settings["frequency_reset"] = True
         if getattr(args, "frequency_mru", False):
             settings["frequency_mru"] = True
         if getattr(args, "frequency_rows", 0):

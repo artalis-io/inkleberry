@@ -69,6 +69,10 @@ class Admission(unittest.TestCase):
                 self.assertEqual(r["prefill"]["gpu0"], 64*size//width)
                 self.assertEqual(r["decode"]["gpu0"], 64*size//width)
                 self.assertEqual(r["decode"]["gpu1"], 0)
+        solo = list(replay(panel[:3], layer, [16*size]*2, "reset", 1, 1, cohort_size=1))
+        self.assertEqual([r["cohort"] for r in solo], [0, 1, 2])
+        self.assertEqual([r["prefill"]["gpu0"] for r in solo], [16*size, 0, 0])
+        self.assertEqual([r["decode"]["gpu0"] for r in solo], [0, 0, 0])
         hot = list(replay(panel, layer, [16*size]*2, "reset", 4, 4))
         self.assertEqual(hot[1]["prefill"]["critical"], 0)
         with self.assertRaises(ValueError):

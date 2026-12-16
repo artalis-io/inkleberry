@@ -575,6 +575,25 @@ class RefillTest(unittest.TestCase):
                 return cache.misses
         self.assertLess(replay(True), replay(False))
 
+    def test_reset_preserves_device_slots_and_forgets_evicted_popularity(self):
+        with ExitStack() as stack:
+            cache = DeviceExperts(self.gpu, 8, 0, stack, frequency_cache=True, frequency_mru=True)
+            for i in [0, 0, 1, 2, 0]:
+                cache.access(self.loader, 0, i)
+            slots = list(cache.entries.items())
+            self.assertEqual(list(cache.entries), [(0, 2), (0, 0)])
+            self.assertIn((0, 1), cache.frequency.scores)
+            cache.frequency.reset(cache.entries)
+            self.assertEqual(list(cache.entries.items()), slots)
+            self.assertEqual(list(cache.frequency.queues[0]), list(cache.entries))
+            self.assertFalse(any(cache.frequency.queues[1:]) or cache.frequency.scores)
+            before = cache.uploaded
+            cache.access(self.loader, 0, 2)
+            self.assertEqual(cache.uploaded, before)
+            cache.access(self.loader, 0, 1)
+            self.assertEqual(cache.frequency.scores[0, 1], 4)
+            self.assertNotIn((0, 0), cache.entries)
+
     def test_frequency_aging_and_slot_cleanup(self):
         with ExitStack() as stack:
             for conflict in (dict(slot_window=2), dict(protected_percent=50), dict(prefer_pinned=True)):

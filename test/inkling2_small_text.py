@@ -2233,6 +2233,10 @@ def generate(args, library, loader, profile, caches):
                 swap_before = prompt_swap_bytes()
             with trace as loader.prompt_trace, tensors as loader.expert_capture, mark(b"ifn_prompt"):
                 start = time.monotonic()
+                if run and args.frequency_reset:
+                    # Charge rebuilding the queues to TTFT. No device slot moves.
+                    for cache in caches:
+                        cache.frequency.reset(cache.entries)
                 with ram.pageable_prompt() if getattr(args, "pin_decode", False) else nullcontext():
                     tokens = [first_token(step, prompt, args.prefill_width, args.prompt_last)]
                 ttft = time.monotonic() - start
@@ -3072,7 +3076,7 @@ if __name__ == "__main__":
     parser.add_argument("--frequency-cache", action="store_true",
                         help="Age per-window expert frequencies and favor scalar decode accesses")
     parser.add_argument("--frequency-reset", action="store_true",
-                        help="Clear frequency history between independent pipeline cohorts")
+                        help="Clear frequency history between solo requests or pipeline cohorts")
     parser.add_argument("--frequency-mru", action="store_true",
                         help="Evict newest unprotected ties during frequency-scored group admission")
     parser.add_argument("--frequency-rows", type=int, default=0, choices=(16, 32, 64, 128),
@@ -3231,8 +3235,10 @@ if __name__ == "__main__":
         parser.error("Delayed pinning requires pinned sources and must fit the RAM budget")
     if args.reuse_slots and args.expert_vram_mib is None:
         parser.error("--reuse-slots requires an expert VRAM budget")
-    if args.frequency_reset and not args.pipeline:
-        parser.error("--frequency-reset requires the pipeline")
+    if args.frequency_reset and not args.pipeline and not (
+            args.prompt_turnover and args.generate and args.logit_digest
+            and not (args.verify_mtp or args.tc_interleave or args.continue_tc)):
+        parser.error("--frequency-reset requires digested solo turnover or the pipeline")
     if args.frequency_prefill_only or args.frequency_rows or args.frequency_mru or args.frequency_reset:
         args.frequency_cache = True
     if args.frequency_cache and (not args.prompt_moe or not args.reuse_slots

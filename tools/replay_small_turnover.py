@@ -62,18 +62,20 @@ def phase(caches, owners, steps, width, prompt, *, on_layer=None):
     return dict(counters, multiplicity=dict(histogram))
 
 
-def replay(lanes, owners, budgets, policy, prefill_width, decode_width):
+def replay(lanes, owners, budgets, policy, prefill_width, decode_width, *, cohort_size=4):
+    if cohort_size not in (1, 4):
+        raise ValueError("Expected solo or four-request replay")
     caches = [Slots(n, policy) for n in budgets]
-    for start in range(0, len(lanes), 4):
-        cohort = lanes[start:start+4]
-        if len(cohort) != 4:
+    for start in range(0, len(lanes), cohort_size):
+        cohort = lanes[start:start+cohort_size]
+        if len(cohort) != cohort_size:
             raise ValueError("Incomplete turnover cohort")
         for cache in caches:
             cache.boundary()
         prompts, decode = zip(*cohort, strict=True)
         pre = phase(caches, owners, [prompts], prefill_width, True)
         dec = phase(caches, owners, zip(*decode, strict=True), decode_width, False)
-        yield dict(cohort=start//4, prefill=pre, decode=dec)
+        yield dict(cohort=start//cohort_size, prefill=pre, decode=dec)
 
 
 def main():
@@ -81,10 +83,18 @@ def main():
     parser.add_argument("capture", type=Path)
     parser.add_argument("reference", type=Path)
     parser.add_argument("--vram-mib", nargs=2, type=int, default=[75776, 81920])
+    parser.add_argument("--solo", action="store_true",
+                        help="Complete each request before the next, testing layer-local admission")
     args = parser.parse_args()
     lanes = load(args.capture, args.reference)
     budgets = [n << 20 for n in args.vram_mib]
     plans = placement([])
+    if args.solo:
+        for policy in ("lru", "reset", "mru", "age"):
+            rows = list(replay(lanes, plans["layer"], budgets, policy, 1, 1, cohort_size=1))
+            print(json.dumps(dict(policy=policy, owners="layer", budgets=budgets,
+                                  prefill_width=1, decode_width=1, cohort_size=1, rows=rows)), flush=True)
+        return
     for policy in ("lru", "reset"):
         for name in ("layer", "stripe"):
             for pre, dec in ((1, 1), (1, 2), (1, 4), (2, 4), (4, 4)):

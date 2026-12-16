@@ -247,6 +247,11 @@ if [[ ${1:-} = width-turnover ]]; then
 fi
 if [[ ${1:-} = affinity-reference ]]; then
     read_turnover turnover/panel
+    case ${SOLO_ADMISSION:-lru} in
+        lru) ;;
+        reset) panel+=(--frequency-rows 64 --frequency-mru --frequency-reset) ;;
+        *) exit 2 ;;
+    esac
     run reference "${panel[@]}" --repeat 28
     exit 0
 fi

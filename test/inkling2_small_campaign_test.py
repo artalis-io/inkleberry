@@ -642,7 +642,7 @@ class Campaign(unittest.TestCase):
                                                    ttft_s=[4, 1, 7], upload_bytes=0, storage_bytes=8))
 
     def test_pinning_charges_first_and_fresh_separately(self):
-        from benchmark_small_campaign import compare_decode_pins
+        from benchmark_small_campaign import compare_decode_pins, compare_solo_cache
 
         control = self.path.with_name("pins.json")
         ram = dict(process_storage_read_bytes=0)
@@ -666,6 +666,16 @@ class Campaign(unittest.TestCase):
             self.path.write_text(json.dumps(dict(trial, **override)))
             with self.assertRaises(ValueError):
                 compare_decode_pins(control, self.path)
+
+        admission = dict(frequency_cache=True, frequency_rows=64, frequency_mru=True, frequency_reset=True)
+        self.path.write_text(json.dumps(dict(data, cache=admission)))
+        original, candidate = compare_solo_cache(control, self.path, reset=True)
+        self.assertEqual(original, candidate)
+        for override in (dict(frequency_reset=False), dict(frequency_rows=128),
+                         dict(frequency_mru=False), dict(pin_decode=True)):
+            self.path.write_text(json.dumps(dict(data, cache=dict(admission, **override))))
+            with self.assertRaises(ValueError):
+                compare_solo_cache(control, self.path, reset=True)
 
     def test_solo_turnover_requires_distinct_inputs_and_never_reports_repeats(self):
         ram = dict(process_storage_read_bytes=0)

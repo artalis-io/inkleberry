@@ -2423,3 +2423,83 @@ requests only six improved end to end. Pinning on the first decode
 miss predicts future transfers poorly when prompts change. Keep
 DECODE_PIN as a qualification switch for repeat workload studies.
 Reject it as a general replacement for first-touch allocation.
+
+### Resetting popularity on independent solo requests · 16 December 2026
+
+Does clearing expert popularity at a request boundary preserve useful
+resident weights while limiting pollution from the previous workload?
+Reuse first-touch pinning, the same RAM cache and the same GPU slots.
+Rebuild frequency queues from the surviving keys, with every score
+initially zero. Charge the rebuild to prefill. Count each expert at
+most once per 64 prompt rows and break ties by evicting the newest
+unprotected entry. The default stays LRU.
+
+First replay the development capture after checking it against the
+first-touch control. Use the campaign raw root from the previous
+experiment. Sum gpu0 and gpu1 per phase for requests 2–28. Start
+empty and process the first request before measuring the remainder.
+
+```bash
+PYTHONPATH=test:tools python3 -B tools/replay_small_turnover.py \
+    "$RAW/turncap1/result/reference" "$RAW/mtpPinTurn/arm0/reference" --solo
+```
+
+| Simulated GPU admission | Prefill GiB | Decode GiB |
+|---|---:|---:|
+| LRU | 2,630.41 | 1,282.61 |
+| Keep scores across requests | 1,693.78 | 2,547.81 |
+| Divide scores by four between requests | 1,994.39 | 1,702.17 |
+| Reset between requests | 2,459.87 | 1,192.28 |
+
+The payload model in soloCache1/solo.jsonl ignores slot fragmentation,
+allocator pressure and transfer timing. Only reset reduced traffic in
+both phases. Qualify it against LRU on core-1 using the same short
+FP32 greedy target and budgets as the decode pinning trial. These are
+independent 128-input, 128-output requests with no prefix reuse. The
+native four-component long-prompt results are reported separately
+in [prefill](inkling2-small-prefill.md).
+
+```bash
+for arm in reset lru; do
+    SOLO_ADMISSION=$arm OUT="$PWD/$arm" NO_PEER_ACCESS=1 \
+        bash tools/benchmark_small_campaign.sh affinity-reference
+done
+python3 -B tools/benchmark_small_campaign.py compare-solo-admission \
+    lru/reference/generation.json reset/reference/generation.json
+```
+
+Development compares mtpPinTurn/arm0 with soloReset1/scored on
+turn1/turnover. The second panel uses affinity2/turnover in
+soloResetHeld, running reset first, then LRU. Each directory includes
+run.sh and the candidate directories include review.sh. The second
+panel shuffles different C, CUDA, Python and Markdown inputs.
+
+Both comparisons matched every output token and committed logit digest
+(56 requests, 7,168 tokens). Except for the first row, pool requests
+2–28 separately by panel with 3,429 decode intervals per arm.
+
+| Measure | Development LRU | Reset | Second LRU | Reset |
+|---|---:|---:|---:|---:|
+| First request total, s | 40.65 | 47.09 | 48.16 | 46.26 |
+| Prefill total, s | 148.73 | 148.03 | 122.97 | 146.40 |
+| Decode total, s | 182.19 | 178.86 | 180.81 | 185.93 |
+| Combined, s | 330.92 | 326.89 | 303.78 | 332.33 |
+| Decode tok/s | 18.82 | 19.17 | 18.96 | 18.44 |
+| Token p95, ms | 86.42 | 84.77 | 84.56 | 88.55 |
+| Prefill uploads, GiB | 2,687.36 | 2,530.66 | 2,144.14 | 2,194.16 |
+| Decode uploads, GiB | 1,352.35 | 1,246.43 | 1,373.28 | 1,275.78 |
+| Process storage reads, GiB | 92.12 | 44.02 | 122.81 | 112.93 |
+
+Peak GPU use sampled 85,728 / 89,108 MiB except for development
+reset where GPU 1 reached 90,848 MiB. Peak host RSS in table order
+was 357,866,492 / 364,663,144 / 357,945,000 / 351,247,516 KiB.
+All processes reported zero swaps. Storage reads varied substantially
+across the single process per arm, particularly during startup.
+
+Reset won 22 of 27 development requests and saved 1.2% overall after
+startup. On request 24 the sum of prefill copy timers rose from 4.63
+to 8.80 seconds despite 6.43 GiB fewer uploads. The second panel
+lost 9.4% overall, including a 13.99 s outlier. Even over its last
+20 requests reset lost 5.45 s and won only five. Lower decode bytes
+alone did not predict time saved. Reject reset as the default and
+keep the option confined to qualification.

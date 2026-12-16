@@ -347,24 +347,33 @@ def summarize(path, *, wall_only=False, solo_turnover=False):
 
 
 def compare_decode_pins(control, candidate):
-    """Match distinct requests and charge pinning, prefill and decode to the same arm."""
+    return compare_solo_cache(control, candidate, reset=False)
+
+
+def compare_solo_cache(control, candidate, *, reset):
+    """Match distinct requests and charge prefill and decode to the same arm."""
     base, trial = [json.loads(path.read_text()) for path in (control, candidate)]
     rows = [report.pop("runs") for report in (base, trial)]
-    if (trial["cache"].pop("pin_decode", None) is not True or base != trial
-            or not base["expert_pinned_mib"] or base["generate"] < 2):
-        raise ValueError("Expected matched first-touch and decode pin settings")
+    policy = (dict(frequency_cache=True, frequency_rows=64, frequency_mru=True, frequency_reset=True)
+              if reset else dict(pin_decode=True))
+    for key, value in policy.items():
+        if key in base["cache"] or trial["cache"].pop(key, None) != value:
+            raise ValueError("Unexpected solo cache policy")
+    if (base != trial or not base["expert_pinned_mib"] or base["generate"] < 2
+            or reset and (base["cache"].get("pin_decode") or base["cache"].get("frequency_prefill_only"))):
+        raise ValueError("Mismatched solo cache settings")
     for a, b in zip(*rows, strict=True):
         digest = a["logits_sha256"]
         if (not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest)
                 or digest != b["logits_sha256"] or a["tokens"] != b["tokens"]):
-            raise ValueError("Decode pinning changed target output")
+            raise ValueError("Solo cache policy changed target output")
         for r in (a, b):
             for pre, dec, total in zip(r["prefill_expert_tiers"], r["decode_expert_tiers"],
                                        r["expert_tiers"], strict=True):
                 for key in ("expert_upload_bytes", "pinned_upload_bytes"):
                     if pre[key] + dec[key] != total[key]:
                         raise ValueError("Phase traffic does not match request total")
-    if any(t["pinned_upload_bytes"] for t in rows[1][0]["prefill_expert_tiers"]):
+    if not reset and any(t["pinned_upload_bytes"] for t in rows[1][0]["prefill_expert_tiers"]):
         raise ValueError("Decode pins were used before the first decode")
 
     def phase(items):
@@ -912,6 +921,8 @@ if __name__ == "__main__":
     clip.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     pins = cmd.add_parser("compare-decode-pins")
     pins.add_argument("reports", nargs=2, type=Path, metavar="REPORT")
+    admission = cmd.add_parser("compare-solo-admission")
+    admission.add_argument("reports", nargs=2, type=Path, metavar="REPORT")
     peer = cmd.add_parser("compare-peer")
     peer.add_argument("reports", nargs=2, type=Path, metavar="REPORT")
     mtp = cmd.add_parser("compare-mtp")
@@ -948,6 +959,8 @@ if __name__ == "__main__":
         print(json.dumps(compare_decode_clip(args.reports), allow_nan=False))
     elif args.action == "compare-decode-pins":
         print(json.dumps(compare_decode_pins(*args.reports), allow_nan=False))
+    elif args.action == "compare-solo-admission":
+        print(json.dumps(compare_solo_cache(*args.reports, reset=True), allow_nan=False))
     elif args.action == "compare-peer":
         print(json.dumps(compare_peer(*args.reports)))
     elif args.action == "compare-mtp":
