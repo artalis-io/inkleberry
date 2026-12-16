@@ -2457,3 +2457,67 @@ Keep this as a screening result. The roughly 2–3% decode gain
 does not establish an isolated win on matched transfer schedules.
 Capture cache keys at each prefill boundary before attributing
 differences in the next continuation to the dispatch change.
+
+### Split direct products with two independent requests · 16 December
+
+Source `4af15f1`, same checkpoint and device guards as the
+[direct prompt trace](inkling2-small-prefill.md#split-direct-products-independent-routing-check--16-december).
+Raw `dense512pair/{build.sh,host.sh,run.sh,check.log,serial,protected,paired.json}`
+in the same campaign. CUDA SHA-256
+`dfb688ab2f50312ec724d7abef65e0e6124aa8c1f78b877ae697781736adb112`.
+The 8K build retained v3 decode attention, private query tiles and
+512/128 attention/direct products. Direct-chunk memcheck passed
+with zero reported errors. After the guarded setup in run.sh:
+
+```bash
+export TC_OUTPUTS=128 DECODE_LOCAL_LRU=1 LENGTH=8192 REPEAT=3 SUITE=dev
+export TC_TURNOVER=corpus DECODE_PEER=0 NO_PEER_ACCESS=1
+for mode in serial protected; do
+  OUT="$PWD/$mode" TC_PAIR=$mode bash tools/benchmark_small_campaign.sh extended
+done
+python3 -B test/inkling2_small_tc_pair.py serial/pair8192/generation.json \
+  protected/pair8192/interleaved.json
+```
+
+All six prompt histories matched in serial versus protected pairs
+and against the corresponding archived 128-row pair (`clipb2/candidate`).
+Checked every output token, prefill and continuation logit hashes,
+and per-GPU TC picks. The six serial results also matched the earlier
+`protectedcorpus1/serial` control with 16K expert reservation and v2
+decode attention. No speculative verification.
+
+| After the first pair | Prefill tok/s | Aggregate decode tok/s | Output incl. prefill tok/s | Decode MiB/transition | ITL p50/p95/p99 ms |
+|---|---:|---:|---:|---:|---|
+| Serial 512/128 | 776 | 16.40 | 7.00 | 707 | 54 / 109 / 156 |
+| Archived pair 128/128 | 1,020 | 16.30 | 8.08 | 828 | 116 / 187 / 254 |
+| Pair 512/128 | 1,043 | 16.23 | 8.15 | 830 | 116 / 189 / 249 |
+
+Each pair emits 256 tokens including two first predictions. Decode
+counts 254 subsequent transitions per pair. All three pair rates in
+order were 19.55, 14.45 and 18.53 tok/s. The last two pairs average
+8.12 tok/s per lane during decode. Each prompt is distinct. The
+first pair starts with empty caches. Serial and protected runs have
+different placement and eviction policies, so the difference cannot
+be assigned to batching alone.
+
+The maximum observed gap after the first pair was 8.163 seconds.
+Lane zero's first prediction precedes lane one's prefill. The decode
+clock excludes that wait, while the emission timestamps include it.
+This still precludes treating the pair as a latency-qualified serving
+path. The archived comparison gives directional evidence of better
+prefill and no decode gain. Two post-startup pairs do not establish
+a performance regression or a release percentile.
+
+| Pair | Shared picks / 97,536 | Hit rate by selection | Decode uploads GiB | Same two serial runs GiB |
+|---|---:|---:|---:|---:|
+| 1 | 4,722 | 91.21% | 161.9 | 164.9 |
+| 2 | 1,481 | 86.23% | 249.4 | 192.4 |
+| 3 | 2,405 | 91.10% | 162.3 | 158.3 |
+
+Shared picks count duplicate selections within each two-row dispatch.
+Only 1.52% of picks in the slowest pair could share an expert at
+the same step. The second pair accounts for about 57 of the 61 GiB
+excess traffic after startup. Check which experts survive the second
+prefill before tuning grouped kernels. Sampled peaks were 90,878 /
+89,314 MiB in the pair process and 89,126 / 89,312 MiB in serial.
+The paired runs reported zero swap.

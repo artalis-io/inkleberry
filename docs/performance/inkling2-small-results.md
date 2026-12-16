@@ -3356,3 +3356,39 @@ throughput by about 6%. Two replays give no reliable tail estimate.
 The next scheduling experiment should measure whether ready experts
 can run while outstanding groups transfer. Preserve deterministic
 combination order. This test covers prefill through one prediction only.
+
+### Split attention tile, 8K solo continuation · 16 December
+
+On `rtx-85b4`, `4af15f1`, raw `dense512solo/run.sh` and
+`{control,candidate}/long8192/generation.json` in the
+[direct trace campaign](inkling2-small-prefill.md#split-direct-products-independent-routing-check--16-december).
+The control uses `clipb2/nv.so` and `pairwindow8k1/layerhost.so`.
+The candidate uses `dense512pair/{nv.so,layerhost.so}`. Both supply
+the pair kernels but run one request at a time. Use separate OUT
+directories with the archived environment and GPU guards.
+
+```bash
+NO_PEER_ACCESS=1 DECODE_PEER=0 DECODE_LOCAL_LRU=ranked SUITE=dev \
+  LENGTH=8192 REPEAT=3 TC_OUTPUTS=512 bash tools/benchmark_small_campaign.sh extended
+```
+
+| C prompt | Control 128/128 | Split 512/128 |
+|---|---:|---:|
+| First prefill / decode s | 25.947 / 23.650 | 25.583 / 23.344 |
+| Repeat prefill tok/s | 968.53 | 969.34 |
+| Repeat decode tok/s | 24.35 | 24.37 |
+| Repeat output incl. prefill tok/s | 17.39 | 17.40 |
+| Repeat ITL p50 / p95 / p99 ms | 39.92 / 54.78 / 65.29 | 39.90 / 55.86 / 65.14 |
+| Repeat decode upload MiB/transition | 299.64 | 300.38 |
+| Sampled peak MiB per GPU | 89,128 / 89,314 | 90,700 / 91,248 |
+
+Both arms matched the original `ranksolo8k1` tokens, prompt and
+continuation logit digests and TC counts on every run. Zero process
+storage reads and zero recorded prompt swap. Rates pool two repeats
+of the same C input after first use, with 511 decode transitions
+per run. At this length the observed differences are below 0.1%
+for both throughput measures. Retain the split as experimental.
+The 21.8K improvement does not generalize to this workload.
+[Independent pairs](inkling2-small-batching.md#split-direct-products-with-two-independent-requests--16-december)
+also matched. The existing 128-position MTP fixture cannot exercise
+a 512-row prompt tile. This trial supplies no MTP evidence.
