@@ -1865,3 +1865,43 @@ allocations. At the observed peak of 95,358 MiB on a 97,887 MiB GPU,
 only 2,529 MiB remained. Avoid extending the trial to larger contexts
 without measuring transient demand. Keep production, default reserves,
 Mini and numerical profiles unchanged.
+
+### Where does paired decode spend the extra 57 GiB? · 16 December
+
+Compare the existing striped capture with new isolated continuations
+using the same 8K split build. On core-1 use the guarded environment
+of `dense512residency/run.sh` through corpus verification, followed
+by the commands below. Raw serial capture in `serialdecomp1`. The
+analyzer checks serial qualification, then compares both eight-ID
+lists at every layer on every step, preserving order. All 292,608
+selections matched. Ignore traced timings.
+
+```bash
+TC_PAIR=serial INKLEBERRY_SMALL_TRACE_CONTINUATION=1 OUT="$PWD/serial" \
+  bash tools/benchmark_small_campaign.sh extended
+python3 -B tools/analyze_small_pair_uploads.py serial/pair8192 \
+  ../dense512residency/protected/pair8192 >decomp.jsonl
+```
+
+Charge one first fill per distinct key missing from the executing
+GPU at decode entry. For the two isolated requests count the two
+starting caches independently. The layer owner in serial may have
+to fetch an expert even if it is resident on the other GPU. The
+`remote` field counts that subset of first fills. The remainder
+of measured uploads (`extra`) includes both repeat fills and
+loading a formerly resident expert evicted before its first use.
+The callback records bytes per group, so individual victims cannot
+be identified. All figures below are payload GiB.
+
+| Requests | Serial first | Pair first | Serial extra | Pair extra | Serial total | Pair total |
+|---|---:|---:|---:|---:|---:|---:|
+| C / English | 142.85 | 80.78 | 22.01 | 81.13 | 164.86 | 161.92 |
+| C / docs | 139.47 | 106.82 | 52.93 | 142.60 | 192.40 | 249.42 |
+| Python / CUDA | 118.10 | 84.73 | 40.22 | 77.64 | 158.32 | 162.37 |
+
+For C / docs the pair saved 32.65 GiB at entry but spent 89.67 GiB
+more beyond first fills. Extra traffic increased 46.47 GiB in
+layers 0–23, 15.73 in 24–39 and 27.47 in 40–47. All three groups
+contribute. The schedules also differ in placement and eviction.
+This attributes the observed gap without claiming that all the
+additional bytes can be eliminated.

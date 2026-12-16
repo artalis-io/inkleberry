@@ -10,6 +10,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import summarize
 from analyze_small_union import timings
+from analyze_small_pair_uploads import compare
 from replay_small_decode import HEADER, VECTOR, RECORD, LAYERS, STEPS, PROVENANCE, record, traffic, verify
 from replay_small_placement import placement
 from replay_small_continuation import StripeCache, prompt_survival, prompt_union, replay, residency_floor
@@ -74,6 +75,31 @@ class Decode(unittest.TestCase):
         before[0].append([0, 0])
         with self.assertRaisesRegex(ValueError, "resident stripe"):
             prompt_survival(trace, 2, [total, total])
+
+    def test_pair_upload_attribution(self):
+        # Both histories pick 0..7 twice. Each isolated layer owner
+        # must fetch the four peers even though the stripes cover all.
+        initial = [[[l, e] for l in range(48) for e in range(g, 8, 2)] for g in range(2)]
+        ids = list(range(8))
+        solo = dict(initial=initial, routes=[[l, ids, 4*resident_bytes(l) if i == 0 else 0, 1, 0]
+                                           for i in range(2) for l in range(48)])
+        pair = dict(initial=initial, width=2, striped=True, pinned=[], demand=[{"1": 1}]*48,
+                    routes=[[l, ids*2, 0, 1, 0] for l in range(48)]*2)
+        totals = [4*sum(resident_bytes(l) for l in range(start, start+24)) for start in (0, 24)]
+        size = resident_bytes(47)
+        pair["routes"][-1] = [47, ids*2, size, 1, 0]
+        counts = [[size, 0], totals, totals]
+        row = compare(pair, solo, solo, 2, counts)[47]
+        self.assertEqual(row["serial"]["remote"], 8*size)
+        self.assertEqual(row["serial"]["first"], 8*size)
+        self.assertEqual(row["pair"]["extra"], size)
+        self.assertEqual(row["pair"]["first"], 0)
+        pair["routes"][-1][1] = ids + list(range(1, 9))
+        with self.assertRaisesRegex(ValueError, "history differs"):
+            compare(pair, solo, solo, 2, counts)
+        pair["routes"][-1][1] = ids + list(range(2, 10))
+        with self.assertRaisesRegex(ValueError, "ownership"):
+            compare(pair, solo, solo, 2, counts)
 
     def test_seeded_residency_floor(self):
         # Both rows reuse the same eight picks per layer. Prompt stripes
