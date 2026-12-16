@@ -3978,3 +3978,50 @@ The Maya download remained active. Keep last-window prediction
 unchanged. Retest the two-prompt candidate without download pressure
 on held-out transitions before adopting it. The fixed rotation
 cannot establish a general tail benefit or steady-state hit rate.
+
+### Four-component native NVFP4 in one expert window · 16 December 2026
+
+Keep this combination opt-in. The original FP32 oracle, Mini, decode,
+MTP, checkpoint bytes and the public API are unchanged. The native
+control is the 16,384-row experimental NVFP4x4 profile. It has its own
+numerical contract, distinct from the direct FP16 and FP32 paths.
+
+The 22,016-row window can hold the four product planes for 5,504
+routed rows per expert tile using the existing scratch layout.
+A compile-time check covers 128-column scale alignment. Use the
+win22build configuration with `-DIFN_SMALL_NVFP4X4` added to CUDA,
+the corresponding host and frame window, and unmapped peer copies.
+Repeat once per build with separate output roots, keeping the
+16,384-row host, frame and native CUDA builds together in the control.
+
+```bash
+MAYA_TC=native-nvfp4x4-f32-v1 NO_PEER_ACCESS=1 TC_TURNOVER=0 REPEAT=3 \
+    LENGTH=21800 TC_OUTPUTS=1 INKLEBERRY_SMALL_TRACE_PROMPT=1 \
+    bash tools/benchmark_small_campaign.sh extended
+python3 -B tools/compare_small_tc.py --native-single-pass \
+    control/long21800 candidate/long21800
+```
+
+On core-1, native22trace and native22check/trace.json matched all
+8,371,200 selected expert IDs by layer and token and every final
+FP32 logit byte over three repetitions on each side. The output digest
+was e7c0a0348f6606cb4215a3fe2203d7c59b014a17deede2026b34d1781ac849ae.
+Of the 12,436 NVFP4 layer/expert groups, 156 exceeded 5,504 rows.
+The largest had 20,294. Counts below describe logical groups, which
+can each require several GEMMs.
+
+| Window | Native groups | MXFP8 groups | Total |
+|---|---:|---:|---:|
+| 16,384 | 22,862 | 4,579 | 27,441 |
+| 22,016 | 12,436 | 2,461 | 14,897 |
+
+The scratch build (226638074a45) and rebuilt qualification library
+(3aa9f80b9f0a) emitted identical cuobjdump instruction lines. A
+separate trace-free pilot, native22probe/native against native03/native,
+matched all seven first predictions, logit digests and per-GPU
+selection counts with zero sampled swap. The first request took
+35.06 s. The next six distinct prompts pooled 1,878 tok/s with
+10.67 s median and 14.46 s worst TTFT, 178.98 GiB of expert uploads
+per prompt and 8.43 GiB of total process storage reads. Peak samples
+were 90,850 / 89,310 MiB. A concurrent GGUF download and unmatched
+cache conditions preclude a performance claim from this pilot.

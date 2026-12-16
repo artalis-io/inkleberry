@@ -78,21 +78,30 @@ def compare_direct(reference, candidate):
     return dict(prompts=len(left["prompts"]), selections=total)
 
 
-def compare_windows(reference, candidate, *, index=0, prompts=1, single_pass=False):
+def compare_windows(reference, candidate, *, index=0, prompts=1, single_pass=False, native=False):
     """Require identical routes and binary logits despite different packet boundaries."""
     baseline = None
     groups = {}
+    if native and not single_pass:
+        raise ValueError("Native window comparison requires single-pass mode")
     widths = (16384, 22016) if single_pass else (8192, 16384)
     for directory, width in zip((reference, candidate), widths, strict=True):
         data = json.loads((directory / "generation.json").read_text())
         direct = data.get("mx_profile") == "mxfp8-shift12-f16-f32-v1"
         if single_pass and (not direct or data.get("cache", {}).get("no_peer_access") is not True):
             raise ValueError("Expected unmapped direct expert execution")
-        if direct and (data.get("prefill_profile") != "maya-nvfp4-f16-f32-v1"
-                       or data.get("expert_placement") != "prompt-even-odd-parallel"
-                       or data.get("expert_gemm") != dict(profile="lt-128col-nosplit-v1",
-                                                          algorithms=[[67, 67]] * 2)):
-            raise ValueError("Unexpected direct expert configuration")
+        if direct:
+            control = dict(profile="lt-128col-nosplit-v1", algorithms=[[67, 67]] * 2)
+            profile = "native-nvfp4x4-f32-v1" if native else "maya-nvfp4-f16-f32-v1"
+            if (data.get("prefill_profile") != profile
+                    or data.get("expert_placement") != "prompt-even-odd-parallel"
+                    or data.get("mx_gemm" if native else "expert_gemm") != control):
+                raise ValueError("Unexpected direct expert configuration")
+            if native:
+                # The four components share the window's FP32 scratch.
+                plan = dict(profile="lt-e2m1x4-128col-nosplit-v1", tile_rows=width // 4)
+                if data.pop("expert_gemm", None) != plan:
+                    raise ValueError("Unexpected native tile or GEMM plan")
         if (data.pop("expert_window_rows") != width or data["generate"] != 1
                 or len(data["prompts"]) != prompts or data.get("frame_mode") != "device_rows"
                 or (not direct and data.get("mx_profile") != "mxfp8-shift12-residual-f32-v1")):
@@ -450,6 +459,7 @@ if __name__ == "__main__":
     mode.add_argument("--native", action="store_true", help="Report native FP4x4 vs FP16 prefill drift")
     mode.add_argument("--oracle", action="store_true", help="Report drift against archived FP32 prompts")
     mode.add_argument("--direct", action="store_true", help="Check direct 128 vs split 512 prompt traces")
+    mode.add_argument("--native-single-pass", action="store_true", help="Compare native NVFP4x4 16384 and 22016 windows")
     mode.add_argument("--single-pass", action="store_true", help="Compare 16384 and 22016 row expert windows")
     mode.add_argument("--windows", action="store_true", help="Require exact 8K and 16K window agreement")
     mode.add_argument("--timing", action="store_true", help="Verify and summarize a timing-only panel against capture")
@@ -480,8 +490,10 @@ if __name__ == "__main__":
     if args.direct:
         print(json.dumps(compare_direct(args.reference, args.candidate)))
         raise SystemExit(0)
-    if args.windows or args.single_pass:
-        print(json.dumps(compare_windows(args.reference, args.candidate, single_pass=args.single_pass)))
+    if args.windows or args.single_pass or args.native_single_pass:
+        print(json.dumps(compare_windows(args.reference, args.candidate,
+                                        single_pass=args.single_pass or args.native_single_pass,
+                                        native=args.native_single_pass)))
         raise SystemExit(0)
     prompts = json.loads((args.reference / "generation.json").read_text())["prompts"]
     if not prompts:

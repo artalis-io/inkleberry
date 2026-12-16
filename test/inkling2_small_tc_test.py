@@ -170,6 +170,29 @@ class Profiles(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unmapped"):
                 tc.compare_windows(*self.paths, single_pass=True)
 
+    def test_native_single_pass_checks_both_tile_sizes_and_profile(self):
+        n = 21800
+        for directory, width, calls in zip(self.paths, (16384, 22016), (48, 24), strict=True):
+            run = dict(tc_picks=[n * 192] * 2, logits_sha256="ab" * 32,
+                       prefill_expert_tiers=[dict(prompt_windows=calls)] * 2)
+            data = dict(prompts=[[1] * n], runs=[run, run], generate=1, frame_mode="device_rows",
+                        expert_window_rows=width, mx_profile="mxfp8-shift12-f16-f32-v1",
+                        cache=dict(no_peer_access=True), prefill_profile="native-nvfp4x4-f32-v1",
+                        expert_placement="prompt-even-odd-parallel",
+                        mx_gemm=dict(profile="lt-128col-nosplit-v1", algorithms=[[67, 67]] * 2),
+                        expert_gemm=dict(profile="lt-e2m1x4-128col-nosplit-v1", tile_rows=width // 4))
+            path = directory / "generation.json"
+            path.write_text(json.dumps(data))
+        with patch.object(tc, "capture", return_value=([], [[set(range(8))] * n] * 48)):
+            result = tc.compare_windows(*self.paths, single_pass=True, native=True)
+            self.assertEqual(result["selections"], n * 384)
+            with self.assertRaisesRegex(ValueError, "direct"):
+                tc.compare_windows(*self.paths, single_pass=True)
+            data["expert_gemm"]["tile_rows"] = 4096
+            path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "tile"):
+                tc.compare_windows(*self.paths, single_pass=True, native=True)
+
     def test_window_panel_checks_every_repeat(self):
         n = 16384
         for directory, width in zip(self.paths, (8192, 16384), strict=True):

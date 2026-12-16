@@ -28,9 +28,10 @@
 #include "inkling2_small_fixed_gemm.cuh"
 #endif
 #ifdef IFN_SMALL_NVFP4X4
-#if !defined(IFN_SMALL_COMPACT_TC) || (!defined(IFN_SMALL_PASS_16K) && !defined(IFN_SMALL_PASS_8K)) || \
+#if !defined(IFN_SMALL_COMPACT_TC) || \
+    (!defined(IFN_SMALL_PASS_22016) && !defined(IFN_SMALL_PASS_16K) && !defined(IFN_SMALL_PASS_8K)) || \
     defined(IFN_SMALL_MAYA_RESIDUAL) || defined(IFN_SMALL_WIDE_LT)
-#error "Native NVFP4x4 requires compact 8K or 16K fixed FP16 control"
+#error "Native NVFP4x4 requires compact 8K, 16K or 22016-row fixed FP16 control"
 #endif
 #include <cuda_fp4.h>
 #include "inkling2_small_nvfp4_gemm.cuh"

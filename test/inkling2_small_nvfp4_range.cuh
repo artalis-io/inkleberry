@@ -33,6 +33,8 @@ static cudaError_t ifn_native_range(ifn_small_cuda_work *work, int first, int pi
     const auto stream = work->stream;
     // Alias only the inactive FP16 temporaries. One expert tile at a
     // time, no new VRAM reservation and no persistent unpacked weights.
+    // A complete four-plane tile must also cover whole 128-column scale blocks.
+    static_assert(limit*parts == IFN_SMALL_PROMPT_ROWS && limit*parts % 128 == 0);
     static_assert(limit*parts*C*sizeof(float) <= sizeof(p->up));
     static_assert((C+limit*parts)*C/16 <= sizeof(p->tc_weights));
     static_assert(limit*parts*C/2 + limit*F*sizeof(float) <= sizeof(p->tc_rows));
