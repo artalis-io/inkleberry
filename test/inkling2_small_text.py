@@ -2073,6 +2073,7 @@ def generate(args, library, loader, profile, caches):
                 initial_keys = [list(cache.entries) for cache in caches]
                 loader.continuation = []
             records = ((args.output / f"decode-{run}.bin").open("xb") if decode_capture else nullcontext())
+            decode_step = trace_stage(b"ifn_scalar_step")(step) if args.continue_tc else step
             with records as loader.decode_trace, mark(b"ifn_decode"):
                 for _ in range(1, args.generate):
                     if tokens[-1] in eos:
@@ -2081,7 +2082,7 @@ def generate(args, library, loader, profile, caches):
                     if not latencies and args.decode_local_lru:
                         for cache in caches:
                             cache.prefer_decode_layers(args.layer_cut)
-                    tokens.append(step(tokens[-1], True))
+                    tokens.append(decode_step(tokens[-1], True))
                     latencies.append(time.monotonic() - start)
             loader.decode_trace = None
             if args.continue_tc and (loader.handoff.calls - before_calls != len(latencies) or

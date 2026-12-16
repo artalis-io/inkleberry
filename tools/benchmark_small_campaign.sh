@@ -37,7 +37,7 @@ common=(--profile cpu-avx2-fp32-v1 --layer-cut 24 --cuda-gpu 0 --second-gpu 1
         --prompt-reuse 4)
 outputs=${TC_OUTPUTS:-1}
 if [[ $outputs != 1 ]]; then
-    [[ ${1:-} = extended && $outputs =~ ^[1-9][0-9]{0,4}$ ]]
+    [[ ( ${1:-} = extended || ${1:-} = profile-extended ) && $outputs =~ ^[1-9][0-9]{0,4}$ ]]
     common+=(--continue-tc)
 fi
 case ${DECODE_PEER:-0} in
@@ -142,7 +142,12 @@ run() {
                "$OUT/$name" --cuda-projections "$CUDA" --cuda-attention "$CUDA" "${common[@]}" "${proof[@]}" "$@")
     if [[ ${profile:-0} = 1 ]]; then
         export IFN_SMALL_NVTX=1
-        cmd=(nsys profile --sample=none --cpuctxsw=none --trace=cuda,nvtx
+        local capture=()
+        if [[ $outputs != 1 ]]; then
+            export NSYS_NVTX_PROFILER_REGISTER_ONLY=0
+            capture=(--capture-range=nvtx --nvtx-capture=ifn_decode --capture-range-end=stop)
+        fi
+        cmd=(nsys profile "${capture[@]}" --sample=none --cpuctxsw=none --trace=cuda,nvtx
              --output="$OUT/$name" "${cmd[@]}")
     fi
     printf '%q ' "${cmd[@]}" >"$OUT/$name.cmd"
@@ -293,7 +298,10 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
     [[ ${#a[@]} -ge $n ]]
     [[ ${REPEAT:-3} = 3 || ${REPEAT:-3} = 7 ]]
     repeats=${REPEAT:-3}
-    if [[ $profile = 1 ]]; then repeats=2; fi
+    if [[ $profile = 1 ]]; then
+        repeats=2
+        if [[ $outputs != 1 ]]; then repeats=1; fi
+    fi
     (( n + outputs <= 32769 ))
     run "long$n" --generate "$outputs" --head-on-first --long-prefill --prefill-width "$n" \
         --repeat "$repeats" --prompt-ids "${a[@]:0:n}"

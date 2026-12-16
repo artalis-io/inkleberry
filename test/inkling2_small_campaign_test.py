@@ -1,5 +1,6 @@
 """Accounting tests for independent Small prompt and decode phases."""
 import json
+import sqlite3
 from pathlib import Path
 import sys
 import tempfile
@@ -10,7 +11,38 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import corpus_inputs, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, kernel_partition, label_uploads, projections, tc_projections
-from analyze_small_campaign import direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
+from analyze_small_campaign import continuation, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
+
+
+class Continuation(unittest.TestCase):
+    def test_exact_replay_step_partition_and_missing_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db = root / "probe.sqlite"
+            (root / "probe").mkdir()
+            row = dict(tokens=list(range(130)), decode_seconds=[0.1]*129,
+                       logits_sha256="ab"*32, prefill_logits_sha256="cd"*32,
+                       tc_picks=[384, 384], prompt_swap_bytes=[0, 0], decode_swap_bytes=[0, 0])
+            data = dict(continuation="scalar-layer-owner-v1", runs=[row])
+            path = root / "probe" / "generation.json"
+            path.write_text(json.dumps(data))
+            (root / "generation.json").write_text(json.dumps(dict(data, runs=[row, row])))
+            with sqlite3.connect(db) as con:
+                con.execute("CREATE TABLE NVTX_EVENTS(start,end,text)")
+                con.executemany("INSERT INTO NVTX_EVENTS VALUES (?,?,'ifn_scalar_step')",
+                                [(i*20, i*20+10) for i in range(129)])
+            with unittest.mock.patch("analyze_small_campaign.analyze", return_value={}) as analyze:
+                spans = continuation(db, root)
+                self.assertEqual([(s["first"], s["last"]) for s in spans], [(1,63), (64,127), (128,129)])
+                self.assertEqual(analyze.call_args.args[1], (2540, 2570))
+            with sqlite3.connect(db) as con:
+                con.execute("DELETE FROM NVTX_EVENTS WHERE start=0")
+            with self.assertRaisesRegex(ValueError, "step trace"):
+                continuation(db, root)
+            row["logits_sha256"] = "ee"*32
+            path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "replay"):
+                continuation(db, root)
 
 
 class Corpus(unittest.TestCase):

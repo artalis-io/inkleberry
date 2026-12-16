@@ -366,6 +366,35 @@ def analyze(db, interval, striped=False, local_sum=False, prefetch=False):
                 copies=copies, kernels=kernels, expert_grids=expert_grids, runtime=api, idle_s=gaps)
 
 
+def continuation(path, reference):
+    """First request only. Reconcile the entire generation before timing its steps."""
+    trial = json.loads((path.with_suffix("") / "generation.json").read_text())
+    control = json.loads((reference / "generation.json").read_text())
+    runs, original = trial.pop("runs"), control.pop("runs")
+    if (trial != control or trial.get("continuation") != "scalar-layer-owner-v1"
+            or len(runs) != 1 or not original):
+        raise ValueError("Mismatched continuation profile")
+    run = runs[0]
+    if (len(run["tokens"]) < 2 or len(run["decode_seconds"]) != len(run["tokens"]) - 1
+            or run.get("continuation_trace") or run["decode_swap_bytes"] != [0, 0]
+            or run["prompt_swap_bytes"] != [0, 0]
+            or any(run[k] != original[0][k] for k in ("tokens", "logits_sha256", "prefill_logits_sha256", "tc_picks"))):
+        raise ValueError("Invalid continuation replay")
+    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+        steps = list(db.execute("""
+            SELECT start,end FROM NVTX_EVENTS WHERE text='ifn_scalar_step' ORDER BY start"""))
+        if (len(steps) != len(run["decode_seconds"]) or any(a >= b for a, b in steps)
+                or any(a[1] > b[0] for a, b in zip(steps, steps[1:]))):
+            raise ValueError("Incomplete scalar step trace")
+        result = []
+        for start, end in ((0, 63), (63, 127), (127, len(steps))):
+            if start < len(steps):
+                last = min(len(steps), end)
+                interval = (steps[start][0], steps[last-1][1])
+                result.append(dict(first=start+1, last=last, **analyze(db, interval)))
+        return result
+
+
 def replay(path, reference, striped=False):
     output = path.with_suffix("")
     name = "pipeline.json" if (output / "pipeline.json").exists() else "generation.json"
@@ -404,6 +433,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sqlite", type=Path)
     parser.add_argument("reference", type=Path)
-    parser.add_argument("--striped", action="store_true", help="Check peer copies against the declared expert reduction")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--continuation", action="store_true", help="Analyze a TC scalar continuation trace")
+    modes.add_argument("--striped", action="store_true", help="Check peer copies against the declared expert reduction")
     args = parser.parse_args()
-    print(json.dumps(replay(args.sqlite, args.reference, args.striped), indent=2))
+    if args.continuation:
+        print(json.dumps(continuation(args.sqlite, args.reference), indent=2))
+    else:
+        print(json.dumps(replay(args.sqlite, args.reference, args.striped), indent=2))
