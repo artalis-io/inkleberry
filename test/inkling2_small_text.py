@@ -967,8 +967,12 @@ class DeviceExperts:
             if not ids:
                 raise RuntimeError("Missing Small prompt selection")
             picks = ids[:count * TOP_K]
+        # A protected scan uploads once per expert. Counter preserves first
+        # use, so prefetch accounting and RAM checks can share its keys.
+        # Keep the original sequence for the trace and last-touch replay.
+        scan_counts = Counter(picks) if self.ep_pool and self.prompt_scan else None
         if getattr(loader, "prefetch", None):
-            loader.prefetch.observe(layer, picks)
+            loader.prefetch.observe(layer, scan_counts if scan_counts is not None else picks)
         trace = getattr(loader, "prompt_trace", None)
         if trace is not None:
             trace.write(json.dumps([layer, picks], separators=(",", ":")) + "\n")
@@ -985,11 +989,11 @@ class DeviceExperts:
                  else nullcontext())
         check = picks
         prepared = {}
-        if self.ep_pool and self.prompt_scan and getattr(ram, "reader", None):
+        if scan_counts is not None and getattr(ram, "reader", None):
             # The reader is enabled only with full backing capacity. Resolve
             # first-use misses in route order before lending both stripes
             # their stable RAM views. Limited RAM keeps serial eviction.
-            missing_ids = [i for i in dict.fromkeys(picks) if (layer, i) not in ram.entries]
+            missing_ids = [i for i in scan_counts if (layer, i) not in ram.entries]
             if missing_ids:
                 with reads:
                     for i in missing_ids:
@@ -997,12 +1001,12 @@ class DeviceExperts:
                         loader.expert(layer, i, prepared[i])
                 if any((layer, i) not in ram.entries for i in missing_ids):
                     raise RuntimeError("Small scan lost a prepared RAM entry")
-        if self.ep_pool and ram and all((layer, i) in ram.entries for i in set(picks)):
-            if self.prompt_scan:
+        if self.ep_pool and ram and all((layer, i) in ram.entries for i in (scan_counts or set(picks))):
+            if scan_counts is not None:
                 # The active layer cannot be evicted during a scan. Upload in
                 # first-use order and replay only the last touch of each slot.
                 # All intervening references are hits, even under pressure.
-                check = Counter(picks)
+                check = scan_counts
                 self.stage_stripes(loader, layer, stripe, check, prepared=prepared)
                 for expert in reversed(dict.fromkeys(reversed(picks))):
                     cache = stripe[expert & 1]

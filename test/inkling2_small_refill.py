@@ -386,6 +386,7 @@ class RefillTest(unittest.TestCase):
             self.expert(layer, i, views)
 
         self.loader.expert = resolve
+        self.loader.prefetch = Mock()
         self.cache.prompt_overlap = self.cache.prompt_scan = True
         with ExitStack() as stack:
             peer = DeviceExperts(Mock(lib=lib, gpu=1), 32, 0, stack, device_route=True)
@@ -394,6 +395,12 @@ class RefillTest(unittest.TestCase):
             with patch.object(self.cache, "stage_stripes", wraps=self.cache.stage_stripes) as stage:
                 self.cache.prompt(self.loader, 0, None, None, None, 2)
                 stage.assert_called_once()
+                counts = stage.call_args.args[3]
+                self.loader.prefetch.observe.assert_called_once_with(0, counts)
+                self.assertIs(self.loader.prefetch.observe.call_args.args[1], counts)
+                self.assertEqual(list(counts), list(dict.fromkeys(picks)))
+                self.assertEqual(counts, Counter(picks))
+                self.assertEqual(self.cache.hits + peer.hits, 6)
             calls = [c.args[0] for c in ram.banks.call_args_list]
             self.assertEqual(calls[:7], [(0, i) for i in (3, 4, 6, 7, 8, 9, 1)])
             self.assertCountEqual(calls, [(0, i) for i in range(10)])

@@ -1375,3 +1375,83 @@ backing. Also separate attention and expert compute before attributing
 the gap to registration alone. Do not copy the 323 GiB pin policy
 into a shared service. Both GPUs returned to idle, metrics stayed
 active and the inference service remained in its prior inactive state.
+
+### Matched native NVFP4x4 rotation after prompt scan changes
+
+Core-1, 16 December 2026. Reuse the [matched panel](#all-nine-shards-and-matched-three-round-prefill)
+and the two original peer-unmapped CUDA devices. The first six
+changing prompts and the 14 revisits require separate denominators.
+For example, the older 2,095 tok/s measurement describes revisits.
+Maya's corresponding fresh and revisit rates differ too.
+
+Start from the 22,016-row native adaptive plan, grouped attention
+and [same-size slot recycling](inkling2-small-streaming.md#apply-the-growth-margin-only-to-growth-in-a-prompt-scan).
+Control driver d2eb72d, SHA-256 ef15b966ad31. The second driver
+(f93711b1f81d) counts expert IDs once per layer after starting
+the resident waves. Share those ordered keys across previous-window
+accounting, RAM availability checks and both upload queues. Keep
+the original pick order for tracing, last touches and reduction.
+This removes redundant scans of 8,371,200 picks per request.
+[Changing the order itself](inkling2-small-streaming.md#ordering-predicted-uploads-on-the-four-component-path)
+gave little benefit. No kernel changes between arms.
+
+Scripts and raw data under mxguardRotation22 and mxcountRotation22
+in the campaign directory. Each run.sh uses the same nativeLtfull
+library e42261697537 and host 2c1ac6dc7d38, a new process and
+the win22a environment. Each core command after setup is
+
+```bash
+MAYA_TC=native-nvfp4x4-f32-v1 NO_PEER_ACCESS=1 SCAN_KEEP_ROWS=32 \
+  SCAN_RECYCLE=1 EXPERT_PINNED_MIB=61432 TC_TURNOVER=rounds \
+  LENGTH=21800 REPEAT=7 TC_OUTPUTS=1 SUITE=dev OUT="$PWD/wide" \
+  bash tools/benchmark_small_campaign.sh extended
+python3 -B tools/benchmark_small_campaign.py summarize wide/long21800/generation.json
+```
+
+Use the rotation field from 24d8baf or later. Each phase pools
+tokens over total seconds. TTFT includes the first prediction
+and excludes model initialization. All prompts reset sequence state.
+
+| Native profile | First s | Fresh tok/s | Fresh TTFT median / max s | Revisit tok/s | Revisit TTFT median / max s |
+|---|---:|---:|---:|---:|---:|
+| Control | 30.111 | 2,289 | 9.511 / 9.978 | 2,290 | 9.545 / 9.840 |
+| Shared counts | 29.718 | 2,344 | 9.291 / 9.735 | 2,335 | 9.329 / 9.656 |
+
+Every prompt improved in this pair of processes. The relative gains
+were 2.37% fresh and 1.96% on revisits. Both arms sampled 90,850 /
+89,310 MiB GPU peaks and about 363.3 GiB peak host RSS. No process
+storage reads or boundary swap. Mean expert uploads stayed at
+179.03 GiB fresh and 183.63 vs 183.55 GiB on revisits. Each arm
+matched matchnat1/rotation on tokenized inputs, 21 first predictions,
+logit digests and per-GPU assignment counts. Seven distinct prompts
+and one process per arm limit confidence beyond this panel.
+
+Against the archived Maya run (2,821 fresh and 2,801 revisits), the
+new rates are 16.9% and 16.6% lower respectively. Different weights,
+KV precision, memory registration and timer endpoints still apply.
+This comparison covers single-request prefill only.
+
+#### Independent 8K histories
+
+mxcountPair8/run.sh uses the nativeLtpair CUDA and host libraries
+(e6cab98dece7 and 3fbad19eb6ed) with the shared-count driver.
+Use native07/env.sh and the verified cktim1 corpus as in nativeLtpair.
+Keep scan recycling off for this continuation test.
+
+```bash
+MAYA_TC=native-nvfp4x4-f32-v1 NO_PEER_ACCESS=1 TC_OUTPUTS=128 \
+  DECODE_LOCAL_LRU=1 LENGTH=8192 REPEAT=3 SUITE=dev TC_TURNOVER=corpus \
+  TC_PAIR=protected OUT="$PWD/protected" bash tools/benchmark_small_campaign.sh extended
+python3 -B test/inkling2_small_tc_pair.py ../nativeLtpair/serial/pair8192/generation.json \
+  protected/pair8192/interleaved.json
+```
+
+All three pairs including the 8,191-token tail matched independent
+tokens (768 total), logit digests and dispatch counts. Over four warm
+requests the protected pair delivered 1,045 prefill tok/s and 16.09
+aggregate decode tok/s (508 transitions), versus 1,033 and 16.10
+in the archived protected run. No process storage reads in the
+warm sample. Peak GPU samples reached 90,870 / 89,312 MiB. Token
+intervals were 119.9 / 183.5 / 248.8 ms at p50 / p95 / p99.
+Admission still produced an 8.07 s maximum. Treat this as a
+regression check only. No decode timing improvement established.
