@@ -145,7 +145,7 @@ def qualify(serial, trial, *, peer=False, window8k=False):
         raise ValueError("No remote execution")
 
 
-def prefetch_comparison(serial, control, candidate):
+def prefetch_comparison(serial, control, candidate, *, sequential=None):
     """Compare the two isolated alternating-layer fixtures against one serial oracle."""
     previous = "previous-window-yield-v1"
     if (control.get("prompt_prefetch") != previous
@@ -158,18 +158,25 @@ def prefetch_comparison(serial, control, candidate):
         return {k: v for k, v in panel.items() if k not in ("runs", "prompt_prefetch")}
     if settings(candidate) != settings(control):
         raise ValueError("Other prefetch arm settings differ")
-    qualify(serial, control, window8k=True)
-    qualify(serial, dict(candidate, prompt_prefetch=previous), window8k=True)
-    for panel in (control, candidate):
+    # The original comparison uses a 16K serial build. A three-way
+    # timing comparison requires a matching 8K reservation throughout.
+    arms = [("control", control), ("candidate", candidate)]
+    if sequential is not None:
+        if (control.get("expert_window_rows") != 8192 or control.get("prefill_width") != 8192
+                or settings(sequential) != settings(control) or sequential.get("prompt_prefetch") != previous):
+            raise ValueError("Expected matched sequential 8K arm")
+        arms.insert(0, ("sequential", sequential))
+    for name, panel in arms:
+        qualify(serial, dict(panel, prompt_prefetch=previous), window8k=sequential is None)
         for run in panel["runs"]:
             if (run["paired_steps"] != panel["generate"] - 1
                     or sum(r["prefill_seconds"] for r in run["lanes"]) + run["decode_seconds"] > run["wall_seconds"]):
                 raise ValueError("Incomplete paired workload")
             for lane in run["lanes"]:
-                if lane.get("schedule") != "lockstep-48-v1":
-                    raise ValueError("Invalid alternating prefill schedule")
+                if lane.get("schedule") != (None if name == "sequential" else "lockstep-48-v1"):
+                    raise ValueError("Invalid prefill schedule")
                 check_prompt_tiers(lane)
-    return dict(control=pair_summary(control), candidate=pair_summary(candidate))
+    return {name: pair_summary(panel) for name, panel in arms}
 
 
 def check_prompt_tiers(lane):
@@ -192,8 +199,11 @@ def pair_summary(panel):
 
 def stage_comparison(serial, sequential, alternating):
     """Check all four combinations of prompt order and stage overlap."""
-    if (serial.get("decode_attention") != "contiguous-query-tile-v2"
-            or serial.get("expert_window_rows") != 16384 or serial.get("prefill_width") != 8192
+    # The historical oracle reserved 16K rows and used the V2 decoder.
+    # Also accept an identical 8K V3 build. Never mix the other settings.
+    layout = (serial.get("decode_attention"), serial.get("expert_window_rows"))
+    if (layout not in (("contiguous-query-tile-v2", 16384), ("contiguous-query-tile-v3", 8192))
+            or serial.get("prefill_width") != 8192
             or serial.get("prompt_prefetch") != "previous-window-yield-v1"
             or not serial.get("prompt_turnover") or serial.get("generate") != 128
             or list(map(len, serial["prompts"])) != [8192, 8191] + [8192] * 4):
@@ -272,12 +282,16 @@ if __name__ == "__main__":
     parser.add_argument("--window8k", action="store_true",
                         help="Check a striped 8K build against a 16K control on single-window prompts")
     parser.add_argument("--prefetch-control", type=Path, help="Matched 8K alternating-layer control")
+    parser.add_argument("--sequential-control", type=Path,
+                        help="Also compare sequential admission using the same 8K serial oracle")
     parser.add_argument("--stage-controls", type=Path, nargs=3,
                         metavar=("SEQUENTIAL", "OVERLAP", "ALTERNATING"),
                         help="Check combined trial against the other three schedule combinations")
     args = parser.parse_args()
     control = json.loads(args.serial.read_text())
     panel = json.loads(args.trial.read_text())
+    if args.sequential_control and not args.prefetch_control:
+        parser.error("--sequential-control requires --prefetch-control")
     if args.stage_controls:
         if args.peer or args.window8k or args.prefetch_control:
             parser.error("Stage comparison requires only the serial oracle and four scalar arms")
@@ -288,7 +302,8 @@ if __name__ == "__main__":
         if args.peer or args.window8k:
             parser.error("The prefetch comparison already selects the striped 8K fixture")
         baseline = json.loads(args.prefetch_control.read_text())
-        print(json.dumps(prefetch_comparison(control, baseline, panel), allow_nan=False))
+        sequential = json.loads(args.sequential_control.read_text()) if args.sequential_control else None
+        print(json.dumps(prefetch_comparison(control, baseline, panel, sequential=sequential), allow_nan=False))
         raise SystemExit
     qualify(control, panel, peer=args.peer, window8k=args.window8k)
     print(f'{len(panel["runs"])} pairs matched independent tokens, logits and TC dispatch')

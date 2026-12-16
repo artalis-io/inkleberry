@@ -2657,3 +2657,133 @@ existing lock scope. This observation is specific to these two
 independent histories at a time. Process major faults varied from
 24,495 to 40,652 during concurrent checkpoint downloads. The small
 throughput differences alone cannot establish a regression.
+
+### Four-component NVFP4x4 admission and decode scheduling
+
+On 16 December, repeat the earlier alternating-layer and stage
+handoff experiments on core-1 with the same Small numerical profile
+throughout. The [sequential admission control](inkling2-small-competitive-assessment.md#independent-8k-histories)
+used a single GPU owner to complete the first prompt and emit one
+prediction, then processed the entire second prompt. Both subsequent
+predictions waited for that prefill. The first long gap therefore
+belongs in the observed token interval distribution.
+
+All arms share the 02f48d5 driver base, nativeLtpair/nv.so
+(e6cab98dece7), dense512pair/layerhost.so (3fbad19eb6ed), original
+checkpoint, unmapped peer handoff, 8K expert window, 8 GiB reserve,
+61,432 MiB pin cap and the same six corpus inputs. No prefix reuse.
+The serial oracle is nativeLtpair/serial/pair8192/generation.json.
+The warm-up includes an 8,191-token tail. Exclude only the first pair
+from timing. Two warm pairs each emit 2 × 128 tokens. Count 508
+post-prompt transitions for aggregate decode and all 512 emissions
+for output per wall second. TTFT and time to token two start at
+simultaneous arrival. No HTTP, cancellation or speculative decode.
+
+The scratch scripts reside under the same campaign root as the
+original layer experiments. Each run.sh takes the deployment lock
+and verifies the corpus. The command after native07/env.sh and
+the host and CUDA overrides is
+
+```bash
+MAYA_TC=native-nvfp4x4-f32-v1 NO_PEER_ACCESS=1 TC_OUTPUTS=128 \
+  DECODE_LOCAL_LRU=1 LENGTH=8192 REPEAT=3 SUITE=dev TC_TURNOVER=corpus \
+  TC_PAIR=protected OUT="$PWD/protected" bash tools/benchmark_small_campaign.sh extended
+```
+
+#### Keeping the striped decode path
+
+mxcountPair8 runs the unmodified driver. nativeLayerPair8b uses
+pairlayers2/layer-order.patch (SHA-256 9376e9929601). The first
+application failed before GPU use due to changed surrounding lines.
+The successful script checks the exact removed block before replacing
+it. This alternates two suspended prompt stacks at 48 layer boundaries.
+Each layer has one active owner. Both histories reuse resident slots.
+nativeAheadPair8 also uses the scale and prefetch patch from
+pairahead1/run.sh (0ecdaa8cbcdc) with PREFETCH_NEXT_MX=1. The second
+lane can fetch the next layer during attention. Both layers remain
+protected, and only RAM-backed views with known scales qualify.
+The original prompt stack and these two experimental drivers have
+SHA-256 prefixes f93711b1f81d, ad6d06baa810 and 88eac48fdb4e.
+
+```bash
+ref=nativeLtpair/serial/pair8192/generation.json
+panel=protected/pair8192/interleaved.json
+python3 -B test/inkling2_small_tc_pair.py "$ref" "nativeAheadPair8/$panel" \
+    --prefetch-control "nativeLayerPair8b/$panel" --sequential-control "mxcountPair8/$panel"
+```
+
+| Admission | Prompt GiB | Prefill tok/s | Decode tok/s | Output/s | ITL p50 / p95 / p99 / max ms |
+|---|---:|---:|---:|---:|---|
+| Sequential | 726.11 | 1,045 | 16.09 | 8.12 | 120 / 183 / 249 / 8,073 |
+| Alternating | 390.76 | 1,295 | 15.90 | 8.94 | 122 / 192 / 262 / 459 |
+| Alternating + next layer | 399.92 | 1,423 | 15.91 | 9.32 | 121 / 190 / 266 / 454 |
+
+| Pair | Sequential TTFT s | Next-layer TTFT s | Token two before → after s | Both finished before → after s |
+|---|---|---|---:|---:|
+| C/docs | 8.92 / 16.66 | 12.34 / 12.43 | 17.00 → 12.79 | 34.45 → 30.53 |
+| Python/CUDA | 7.88 / 14.86 | 10.50 / 10.59 | 15.19 → 10.89 | 28.63 → 24.40 |
+
+Under both alternating schedules, later initial service on lane zero
+buys earlier completion for both requests. Next-layer prefetch
+increased prompt traffic 2.3% over plain alternation yet improved
+prefill 9.9%. Against sequential prompts it increased output/s by
+14.8%. Its p95 and p99 intervals grew slightly while its maximum
+fell sharply. Do not select an interactive policy from maxima alone.
+
+#### Changing the decode schedule independently
+
+The four scalar trials use TC_PAIR=scalar instead of protected.
+They reuse layerstage1/experiment.patch (309c95e2551d). Each script
+checks the patch digest and exact source matches before execution.
+The original prompt handoff and 24/24 decode boundaries are unchanged.
+Sequential controls use driver 2fb87498514b. Alternating controls
+use e489acec366e and PREFETCH_NEXT_MX=1. For each driver switch
+IFN_STAGE_OVERLAP from unset to 1. GPU 0 can begin the other
+history once GPU 1 owns the completed handoff. Both steps run
+their own scalar arithmetic. No joint product or joint sampling.
+The combined configuration ran first, followed by alternating
+prefill alone, sequential scalar and sequential with overlap.
+
+```bash
+python3 -B test/inkling2_small_tc_pair.py "$ref" "nativeStagePair8b/$panel" \
+    --stage-controls "nativeSeqScalar8/$panel" "nativeSeqStage8/$panel" \
+    "nativeScalarPair8/$panel"
+```
+
+| Admission | Overlap | Prompt GiB | Prefill tok/s | Decode tok/s | Output/s | ITL p50 / p95 / p99 / max ms |
+|---|---|---:|---:|---:|---:|---|
+| Sequential | No | 961.49 | 785 | 14.14 | 6.58 | 134 / 213 / 346 / 10,297 |
+| Sequential | Yes | 961.61 | 785 | 21.69 | 7.84 | 86 / 149 / 206 / 10,324 |
+| Alternating + next layer | No | 533.54 | 1,231 | 14.15 | 8.19 | 133 / 219 / 289 / 387 |
+| Alternating + next layer | Yes | 532.99 | 1,231 | 21.41 | 10.17 | 87 / 155 / 201 / 343 |
+
+Stage overlap raised decode by 53.4% and 51.4% at essentially
+unchanged upload volume within each schedule (924 and 918 MiB
+per transition). It left the admission stall intact on sequential
+prompts. The combined experiment improved end-to-end output/s
+by 25.3% over the original protected striped control. Compared
+with striped decode using the same alternating prefill policy it
+spent more on prefill (533 vs 400 GiB) but both pairs completed
+earlier (27.35 vs 30.53 s and 22.99 vs 24.40 s).
+
+For the combined schedule, C/docs received first tokens at
+13.50 / 13.59 s and Python/CUDA at 12.93 / 13.02 s. Relative to
+the initial striped control, lane zero thus waited about 4.58 and
+5.05 seconds longer respectively. Lane one improved by 3.06 and
+1.84 seconds, so mean TTFT increased for both pairs. Both pairs received all second
+tokens before 14 s.
+
+All seven arms matched the six serial histories on 768 output IDs,
+prefill and final logit hashes and per-GPU Tensor Core counts.
+The paired validators checked per-phase expert accounting,
+timestamps and boundary swap. No measured warm process storage
+reads. Sampled GPU peaks across all arms reached 90,870 / 91,266
+MiB. The maximum is over two warm pairs per arm. These observations
+cannot establish latency percentiles across production requests.
+
+Keep the scheduler changes in scratch for review. The result supports
+a throughput option for requests already queued together. Retain
+the existing singleton path. Implementing the option would need
+explicit native layer cursors and ownership at stage handoff, plus
+qualification for cancellation, error unwinding and new arrivals.
+The suspended Python stacks do not provide those guarantees.

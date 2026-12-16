@@ -107,7 +107,14 @@ class PairTest(unittest.TestCase):
         def compare(arms):
             return stage_comparison(serial, [base, overlap], arms)
 
-        self.assertEqual(len(compare(alternating)), 4)
+        reference = compare(alternating)
+        self.assertEqual(len(reference), 4)
+        same = dict(serial, decode_attention="contiguous-query-tile-v3", expert_window_rows=8192)
+        self.assertEqual(stage_comparison(same, [base, overlap], alternating), reference)
+        with self.assertRaisesRegex(ValueError, "reference"):
+            stage_comparison(dict(same, expert_window_rows=16384), [base, overlap], alternating)
+        with self.assertRaisesRegex(ValueError, "controls"):
+            stage_comparison(dict(same, expert_gemm="other"), [base, overlap], alternating)
         with self.assertRaisesRegex(ValueError, "stage tag"):
             compare(alternating[::-1])
         for key, value in (("schedule", None), ("logits_sha256", "a"*64), ("ttft", 4)):
@@ -118,6 +125,28 @@ class PairTest(unittest.TestCase):
         alternating[0]["decode_attention"] = serial["decode_attention"]
         with self.assertRaisesRegex(ValueError, "controls"):
             compare(alternating)
+
+    def test_three_way_prompt_admission(self):
+        serial, base = self.turnover_fixture()
+        ahead = dict(base, prompt_prefetch="pair-next-layer-yield-v1")
+        sequential = deepcopy(base)
+        for run in sequential["runs"]:
+            for lane in run["lanes"]:
+                del lane["schedule"]
+        def compare():
+            return prefetch_comparison(serial, base, ahead, sequential=sequential)
+        with self.assertRaises(ValueError):
+            compare()
+        serial["expert_window_rows"] = 8192
+        result = compare()
+        self.assertEqual(list(result), ["sequential", "control", "candidate"])
+        self.assertEqual(result["sequential"]["second_token"], [3]*4)
+        for change in (dict(prefill_width=4096), dict(prompt_prefetch="unknown")):
+            with self.assertRaises(ValueError):
+                prefetch_comparison(serial, base, ahead, sequential=dict(sequential, **change))
+        sequential["runs"][1]["lanes"][0]["schedule"] = "lockstep-48-v1"
+        with self.assertRaisesRegex(ValueError, "schedule"):
+            compare()
 
     def test_prefetch_comparison(self):
         serial, base = self.turnover_fixture()
