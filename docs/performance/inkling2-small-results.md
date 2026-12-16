@@ -2781,3 +2781,71 @@ GPU 0 still reached 91,294 MiB at 01:04:18.516. Reject this as
 a reserve guarantee. Account for all outstanding allocations before
 admitting another prompt, including temporary buffers beyond frames.
 No cap change retained in the driver.
+
+### Which GPU should execute a decode expert?
+
+[Maya dispatches experts on both devices](inkling2-small-competitive-assessment.md#what-still-differs-after-porting-the-expert-arithmetic).
+We tested the traffic implications of keeping Small's prefill
+ownership through decode. The replay in `2b08609` uses each device's
+ordered resident keys immediately before scalar continuation and the
+actual 48 × 8 expert choices per step. Each run starts from its own
+measured snapshot. The warm snapshots reflect **earlier layer-local
+decode**. This measures a policy switch at the boundary. Sustained
+striping could produce a different distribution.
+
+Repeat the preceding tiled runs with
+`INKLEBERRY_SMALL_TRACE_CONTINUATION=1` and replace the timing
+summary with `python3 -B tools/replay_small_continuation.py trial/long21800`
+(or `trial/long8192`). Raw scripts, private traces and generation
+reports on core-1 are under `eptrace21c` and `eptrace8b`. Use the
+committed replay on the generation directory to obtain all three
+policies. The scripts used the earlier stripe-only analysis and
+checked output parity. No tokens or trace data are committed.
+
+* Measured is the sum of actual expert payload bytes on both cards.
+  The replay checks each card against the generation counters.
+* All simulations fix each LRU budget at its post-prompt occupancy.
+  The live decoder can use space released by the prompt. The
+  difference between measured and local estimates shows the scale
+  of this and other allocator effects.
+* Local moves remote layers to the eviction front and fills on the
+  layer owner. Stripe retains even/odd ownership without reordering.
+  Peer hits uses the same eviction order as local and delegates only
+  if the local card misses and the other already holds the weights.
+* Exchange counts one 4,608-element FP32 input per delegated layer
+  and one FP32 output per delegated expert to preserve ordered sums.
+  This is a payload estimate excluding metadata and synchronization.
+
+| Input and run | Measured GiB | Local GiB | Stripe GiB | Peer hits GiB | Stripe exchange MiB | Peer hits exchange MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| C 8K first | 79.73 | 80.29 | 48.85 | 50.10 | 263.3 | 170.1 |
+| C repeat 1 | 37.52 | 41.60 | 72.86 | 38.44 | 263.3 | 6.9 |
+| C repeat 2 | 38.84 | 41.97 | 69.05 | 39.77 | 263.3 | 4.2 |
+| Hungarian 21.8K first | 70.48 | 70.84 | 40.13 | 41.62 | 269.5 | 178.0 |
+| Hungarian repeat 1 | 24.60 | 29.01 | 53.94 | 26.34 | 269.5 | 13.7 |
+| Hungarian repeat 2 | 28.02 | 31.21 | 49.64 | 30.18 | 269.5 | 9.1 |
+
+Across 63 steps per continuation, the observed route, projection
+and fused post callbacks plus scalar fallback consumed 4.284 of
+6.175 s and 3.831 of 6.516 s on first use. Warm shares were
+4.468 of 8.221 s (54%) and 3.240 of 8.580 s (38%). These include
+host waits and instrumentation. They do not measure pure GPU work.
+Even removing these callbacks entirely at unchanged remaining
+times would cap warm decode at about 33.6 and 23.6 tok/s.
+
+The peer-hit policy reduced modeled first-use uploads by 38% and
+41% versus equal-budget local, with 6% lower warm traffic in both
+cases. On first use it required 2,264 and 2,287 remote layer calls
+out of 3,024. Latency per call matters even with small payloads.
+On warm inputs it delegated only 94–290 layers. Test that policy
+before replacing the layer split. Keep the local control. No live
+throughput, repeated policy feedback or numerical claim for either
+alternative follows from replay.
+
+All six captures matched control tokens, prompt and generation
+logit hashes and prompt TC counts. Earlier `eptrace21a` shadowed a
+RAM counter in diagnostic code. `eptrace21b` and `eptrace8a` omitted
+scalar fallback transfers, detected by per-device reconciliation.
+Discarded all three. The corrected captures include every fallback.
+133 Small tests and the repository audit passed. Both cards returned
+to idle with the initial service state unchanged.
