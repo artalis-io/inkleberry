@@ -346,6 +346,49 @@ def summarize(path, *, wall_only=False, solo_turnover=False):
     return result
 
 
+def compare_decode_pins(control, candidate):
+    """Match distinct requests and charge pinning, prefill and decode to the same arm."""
+    base, trial = [json.loads(path.read_text()) for path in (control, candidate)]
+    rows = [report.pop("runs") for report in (base, trial)]
+    if (trial["cache"].pop("pin_decode", None) is not True or base != trial
+            or not base["expert_pinned_mib"] or base["generate"] < 2):
+        raise ValueError("Expected matched first-touch and decode pin settings")
+    for a, b in zip(*rows, strict=True):
+        digest = a["logits_sha256"]
+        if (not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest)
+                or digest != b["logits_sha256"] or a["tokens"] != b["tokens"]):
+            raise ValueError("Decode pinning changed target output")
+        for r in (a, b):
+            for pre, dec, total in zip(r["prefill_expert_tiers"], r["decode_expert_tiers"],
+                                       r["expert_tiers"], strict=True):
+                for key in ("expert_upload_bytes", "pinned_upload_bytes"):
+                    if pre[key] + dec[key] != total[key]:
+                        raise ValueError("Phase traffic does not match request total")
+    if any(t["pinned_upload_bytes"] for t in rows[1][0]["prefill_expert_tiers"]):
+        raise ValueError("Decode pins were used before the first decode")
+
+    def phase(items):
+        gaps = sorted(t for r in items for t in r["decode_seconds"])
+        elapsed = sum(gaps)
+        if not gaps:
+            raise ValueError("Missing decode intervals")
+        prefill = sum(r["prefill_seconds"] for r in items)
+        result = dict(requests=len(items), useful=len(gaps), prefill_s=prefill, decode_s=elapsed,
+                      decode_tps=len(gaps) / elapsed, wall_s=prefill + elapsed,
+                      p95_ms=1000 * gaps[math.ceil(.95 * len(gaps)) - 1])
+        for name in ("prefill", "decode"):
+            stages = [t for r in items for t in r[name + "_expert_tiers"]]
+            if not stages or any(not 0 <= t["pinned_upload_bytes"] <= t["expert_upload_bytes"] for t in stages):
+                raise ValueError("Invalid pinned upload count")
+            result[name] = {k: sum(t[k] for t in stages) for k in ("expert_upload_bytes", "pinned_upload_bytes")}
+            result[name]["storage_bytes"] = sum(r[name + "_ram"]["process_storage_read_bytes"] for r in items)
+        return result
+
+    for path in (control, candidate):
+        summarize(path, solo_turnover=True)
+    return [dict(first=phase(arm[:1]), fresh=phase(arm[1:])) for arm in rows]
+
+
 def compare_peer(control, candidate):
     """Require the same prompt and scalar numerical path, with live work on both peers."""
     local, peer = [json.loads(p.read_text()) for p in (control, candidate)]
@@ -411,6 +454,7 @@ def compare_mtp(control, candidate, *, uncached=None, captured=None, separate=No
             or ref["generate"] != 64 or len(ref["runs"]) != 14
             or trial["target"] != ref["revision"] or not trial["independent_greedy"]
             or trial.get("no_peer_access", False) != ref.get("cache", {}).get("no_peer_access", False)
+            or trial.get("pin_decode", False) != ref.get("cache", {}).get("pin_decode", False)
             or trial["target_width"] != 2):
         raise ValueError("Expected matched 64+64 width-two verification")
     controls = [(path, key, value) for path, key, value in (
@@ -866,6 +910,8 @@ if __name__ == "__main__":
     turnover.add_argument("--leading", type=Path, help="Preceding scored control arm for a joint probe")
     clip = cmd.add_parser("compare-decode-clip")
     clip.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
+    pins = cmd.add_parser("compare-decode-pins")
+    pins.add_argument("reports", nargs=2, type=Path, metavar="REPORT")
     peer = cmd.add_parser("compare-peer")
     peer.add_argument("reports", nargs=2, type=Path, metavar="REPORT")
     mtp = cmd.add_parser("compare-mtp")
@@ -900,6 +946,8 @@ if __name__ == "__main__":
         print(json.dumps(compare_turnover(args.directory, args.joint, args.leading)))
     elif args.action == "compare-decode-clip":
         print(json.dumps(compare_decode_clip(args.reports), allow_nan=False))
+    elif args.action == "compare-decode-pins":
+        print(json.dumps(compare_decode_pins(*args.reports), allow_nan=False))
     elif args.action == "compare-peer":
         print(json.dumps(compare_peer(*args.reports)))
     elif args.action == "compare-mtp":

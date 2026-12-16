@@ -45,6 +45,14 @@ common=(--profile cpu-avx2-fp32-v1 --layer-cut 24 --cuda-gpu 0 --second-gpu 1
         --expert-ram-mib 360448 --prompt-moe --prompt-overlap
         --expert-vram-mib "${EXPERT_VRAM_MIB:-75776}" --second-vram-mib "${SECOND_VRAM_MIB:-81920}"
         --prompt-reuse 4)
+case ${DECODE_PIN:-0} in
+    0) ;;
+    1)
+        [[ ( ${1:-} = mtp || ${1:-} = affinity-reference ) && $pins != 0 ]]
+        common+=(--pin-decode)
+        ;;
+    *) exit 2 ;;
+esac
 outputs=${TC_OUTPUTS:-1}
 case ${PROFILE_WARM:-0} in
     0) ;;

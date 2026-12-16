@@ -641,6 +641,32 @@ class Campaign(unittest.TestCase):
         self.assertEqual(phases["revisits"], dict(requests=6, tokens=8, seconds=24, pooled_tps=8/24,
                                                    ttft_s=[4, 1, 7], upload_bytes=0, storage_bytes=8))
 
+    def test_pinning_charges_first_and_fresh_separately(self):
+        from benchmark_small_campaign import compare_decode_pins
+
+        control = self.path.with_name("pins.json")
+        ram = dict(process_storage_read_bytes=0)
+        tiers = [dict(hits=767, misses=1, expert_upload_bytes=10, pinned_upload_bytes=4)]
+        run = dict(tokens=[7, 8], logits_sha256="ab"*32, decode_seconds=[.5], prefill_seconds=2,
+                   expert_tiers=[dict(tiers[0], expert_upload_bytes=20)],
+                   prefill_expert_tiers=[dict(tiers[0], pinned_upload_bytes=0)], decode_expert_tiers=tiers,
+                   prefill_ram=ram, decode_ram=ram)
+        data = dict(prompts=[[1], [2]], runs=[dict(run, prefill_seconds=10), run], prompt_turnover=True,
+                    generate=2, expert_pinned_mib=1, cache={})
+        control.write_text(json.dumps(data))
+        trial = dict(data, cache=dict(pin_decode=True))
+        self.path.write_text(json.dumps(trial))
+        _, report = compare_decode_pins(control, self.path)
+        self.assertEqual(report["first"]["wall_s"], 10.5)
+        self.assertEqual(report["fresh"]["wall_s"], 2.5)
+        self.assertEqual(report["fresh"]["decode"]["pinned_upload_bytes"], 4)
+        for override in (dict(cache={}), dict(expert_pinned_mib=2),
+                         dict(runs=[run, dict(run, logits_sha256="cd"*32)]),
+                         dict(runs=[run, dict(run, decode_expert_tiers=[dict(tiers[0], pinned_upload_bytes=11)])])):
+            self.path.write_text(json.dumps(dict(trial, **override)))
+            with self.assertRaises(ValueError):
+                compare_decode_pins(control, self.path)
+
     def test_solo_turnover_requires_distinct_inputs_and_never_reports_repeats(self):
         ram = dict(process_storage_read_bytes=0)
         run = dict(tokens=[7, 8], logits_sha256="ab"*32, decode_seconds=[0.1], prefill_seconds=2,

@@ -132,7 +132,7 @@ class VerifyTest(unittest.TestCase):
         import hashlib
 
         calls = []
-        cache = SimpleNamespace(uploaded=0)
+        cache = SimpleNamespace(uploaded=0, pinned_uploads=0)
 
         @contextmanager
         def stepper(args, library, loader, lane, *, taps, inspect, dense_rows):
@@ -141,6 +141,7 @@ class VerifyTest(unittest.TestCase):
             def step(token, predict):
                 calls[-1].append(token)
                 cache.uploaded += 1
+                cache.pinned_uploads += token == 1
                 if predict:
                     inspect(b"x")
                     return 1
@@ -178,6 +179,12 @@ class VerifyTest(unittest.TestCase):
             for trial in data["runs"]:
                 self.assertEqual(trial["prefill_upload_bytes"], [1])
                 self.assertEqual(trial["decode_upload_bytes"], [2])
+                self.assertEqual(trial["prefill_pinned_bytes"], [0])
+                self.assertEqual(trial["decode_pinned_bytes"], [2])
+            args.pin_decode = True
+            with self.assertRaisesRegex(ValueError, "Mismatched"):
+                run()
+            args.pin_decode = False
             args.no_peer_access = True
             self.assertTrue(cache_settings(args)["no_peer_access"])
             with self.assertRaisesRegex(ValueError, "Mismatched"):

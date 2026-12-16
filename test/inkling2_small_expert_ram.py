@@ -216,6 +216,30 @@ class ExpertRAMTest(unittest.TestCase):
             self.assertEqual((cache.peak_locked, cache.read_bytes), (8, 24))
         self.assertFalse(self.live)
 
+    def test_pin_decode_skips_new_prompt_sources_even_on_error(self):
+        self.live = {}
+        cache = ExpertRAM(24, 8, self, lazy_pages=True)
+        parts = [(1, 1, [(self.data, 0, 4), (self.data, 4, 4)])]
+        loader = SimpleNamespace(expert_extents=lambda *_: parts)
+        with cache.files:
+            cache.enable_reads(24, 2)
+            with self.assertRaisesRegex(RuntimeError, "prompt failed"), cache.pageable_prompt():
+                with cache.window(loader, 0, [0, 1]):
+                    first = cache.banks((0, 0), parts)
+                    self.assertFalse(cache.pinned)
+                    raise RuntimeError("prompt failed")
+            self.assertFalse(cache.pending or cache.pinned)
+            with cache.window(loader, 0, [0, 1, 2]):
+                self.assertIs(cache.banks((0, 0), parts), first)
+                decoded = cache.banks((0, 1), parts)
+                cache.banks((0, 2), parts)
+            self.assertEqual(list(cache.pinned), [(0, 1)])
+            with cache.pageable_prompt():
+                self.assertIs(cache.banks((0, 1), parts), decoded)
+            self.assertEqual((cache.peak_locked, cache.allocations), (8, 1))
+            self.assertEqual(bytes(next(iter(self.live.values()))), b"abcdefgh")
+        self.assertFalse(self.live)
+
     def test_pin_after_keeps_first_payload_pageable(self):
         for delay, budget in ((-1, 8), (17, 8), (12, 0)):
             with self.assertRaises(ValueError):

@@ -1,5 +1,6 @@
 """Small greedy MTP verification with a serial oracle and bounded temporal blocks."""
 
+from contextlib import nullcontext
 import ctypes as C
 import hashlib
 import json
@@ -100,6 +101,8 @@ def cache_settings(args):
         settings["no_peer_access"] = True
     if getattr(args, "head_on_first", False):
         settings["head_on_first"] = True
+    if getattr(args, "pin_decode", False):
+        settings["pin_decode"] = True
     if getattr(args, "pin_layers", ()):
         settings["pin_layers"] = sorted(set(args.pin_layers))
     if getattr(args, "prompt_last", False):
@@ -219,12 +222,15 @@ def qualify(args, library, loader, profile, token_step, caches=()):
                                 memoryview(taps).cast("B")[:positions * 8 * HIDDEN * 4])
                         return ids
 
+                    pins = [c.pinned_uploads for c in caches]
                     initial = [c.uploaded for c in caches]
                     start = monotonic()
-                    anchor = first_token(step, prompt, chunk if trial else 1,
-                                         dense and getattr(args, "prompt_last", False))
+                    with loader.expert_ram.pageable_prompt() if getattr(args, "pin_decode", False) else nullcontext():
+                        anchor = first_token(step, prompt, chunk if trial else 1,
+                                             dense and getattr(args, "prompt_last", False))
                     positions = len(prompt)
                     ready = monotonic()
+                    ready_pins = [c.pinned_uploads for c in caches]
                     before = [c.uploaded for c in caches]
                     if taps is not None and width > 1:
                         seal(positions, positions, 0)
@@ -255,12 +261,15 @@ def qualify(args, library, loader, profile, token_step, caches=()):
                     uploads = [c.uploaded - n for c, n in zip(caches, before)]
                     runs.append(dict(case=i, mode=mode, prompt=prompt, tokens=tokens, blocks=blocks,
                                      dense_rows=dense, draft_prefix=prefix, decode_upload_bytes=uploads,
+                                     decode_pinned_bytes=[c.pinned_uploads - n for c, n in zip(caches, ready_pins)],
+                                     prefill_pinned_bytes=[b - a for a, b in zip(pins, ready_pins)],
                                      prefill_upload_bytes=[b - a for a, b in zip(initial, before)],
                                      logits_sha256=observed[1], prefill=ready-start, decode=elapsed))
                     print(i, mode, len(tokens), sum(b["accepted"] for b in blocks),
                           len(blocks), round(elapsed, 3), flush=True)
     (args.output / "verification.json").write_text(json.dumps(
         dict(target_width=width, prefill_width=chunk, target=PIN["revision"], mtp=MTP_SHA256,
+             **({"pin_decode": True} if getattr(args, "pin_decode", False) else {}),
              **({"target_experts": "temporal-pair-v1"} if getattr(args, "verify_grouped", False) else {}),
              **({"draft_pick": "device-first-max-v1"} if token_only else {}),
              **({"draft_history": "committed-tiles8-v1"} if reuse else {}),

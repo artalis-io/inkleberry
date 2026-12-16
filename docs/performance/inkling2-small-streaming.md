@@ -2304,3 +2304,122 @@ moved 4.24 GiB off demand while increasing total traffic and leaving
 throughput flat. Ranking saved 1.34 GiB of unused transfers against
 the histogram control but improved rate by only 0.23% in one trial.
 Neither ordering change merits integration. Keep first-use order.
+
+### Reserve source pinning for decode misses · 2026-12-16
+
+First-touch pinning served none of the warm Hungarian decode traffic
+in the short MTP panel. A 64-token prompt loaded 104.66 GiB of expert
+payloads before the first prediction, more than the entire 61,432 MiB
+pin allowance. Most of the pinned backing therefore benefited prefill.
+At the measured 53.55 GiB/s per link, 19.37 GiB of serial Hungarian
+greedy uploads alone would take at least 362 ms even with all sources
+pinned. At 27.54 GiB/s the same division gives 703 ms. This is a
+copy model. It excludes submission overhead, cache work and overlap.
+
+**Experiment.** The stage owner disallows new pinned RAM destinations
+during prefill. The existing pinned allocation budget is available
+again on the first decode step. A RAM hit never changes backing.
+Experts already pinned remain available in later prefills and
+evictions still release them. The scoped override unwinds even on
+a failed asynchronous read window. No prompt identity or future
+route is used. GPU LRU, precision, CUDA libraries, model and host
+limits are unchanged. This option is restricted to the single-request
+qualification driver. It does not change independent batching.
+
+On core-1 use the [grouped verifier setup](inkling2-small-results.md#group-the-two-temporal-target-rows-for-small-mtp)
+with checkout 3de2aee plus this change. Set OUT to a separate new
+directory per arm and use the generation and verification JSON for
+the same process configuration. To run the full control ladder use
+
+```sh
+SUITE=held MTP_DRAFT_REUSE=1 MTP_TOKEN_ONLY=1 MTP_GROUPED=1 \
+    DECODE_PIN=1 NO_PEER_ACCESS=1 bash tools/benchmark_small_campaign.sh mtp
+```
+
+Set DECODE_PIN=0 for first touch. Actual runs used the shortened
+mtpPin1 and mtpPinCtrl run.sh / quick.sh scripts in that order.
+Each ran greedy and grouped MTP in separate processes with the
+same target library 9400a83d3c37 and host 9ddb0a9c8734. The
+grouped arm checked the same-policy greedy control. From each
+directory run `bash ../mtpPin1/review.sh` to compare with the
+previously qualified mtpgroupQual result. All 896 tokens and
+committed logit digests matched per arm, as did all 490 MTP
+proposal dispositions. Prefix reuse disabled. Each median covers
+six warm runs, 64 input and 64 output tokens, 63 useful transitions.
+
+| Prompt / method | Decode tok/s | Pinned decode GiB | Total decode GiB | Prefill s | Request s | p95 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| Hungarian greedy | 23.22 → 28.74 | 0 → 19.35 | 19.37 → 19.35 | 1.917 → 2.528 | 4.630 → 4.722 | 58.14 → 42.12 |
+| Hungarian MTP | 21.73 → 28.20 | 0 → 25.20 | 25.23 → 25.20 | 1.962 → 2.613 | 4.864 → 4.848 | 101.44 → 70.04 |
+| Math greedy | 27.98 → 30.83 | 0.83 → 8.32 | 10.12 → 10.12 | 2.164 → 2.155 | 4.415 → 4.199 | 45.37 → 37.18 |
+| Math MTP | 33.11 → 36.92 | 1.24 → 8.32 | 10.50 → 10.49 | 2.138 → 2.128 | 4.039 → 3.835 | 85.09 → 67.71 |
+
+Arrows show first touch → decode reservation. P95 measures greedy
+token intervals or MTP block durations respectively. Median request
+time includes prefill through first prediction and all subsequent
+decode. Small differences in total payload remain. The measured
+Hungarian greedy decode gain exceeds the simple copy-time delta.
+No isolated PCIe speedup can be inferred from these wall timings.
+
+The first Hungarian TTFT fell from 18.31 to 11.91 s for greedy
+and 18.25 to 11.46 s for MTP. Allocation work moved into decode.
+First-request decode took 9.05 → 10.16 s and 9.18 → 11.40 s.
+The worst interval on those cold requests rose from 303 to 338 ms
+and from 371 to 520 ms respectively. Peak pinned payload fell
+from 59.98 GiB to 36.62 / 42.16 GiB. Maximum sampled GPU usage was
+89,150 / 89,108 MiB and max RSS 208,483,064 KiB. No swaps. The
+control recorded no filesystem inputs. The trial recorded 12,799,816
+and 330,888 GNU time filesystem inputs. All warm greedy requests had
+zero measured process storage reads. Repetition and differing cold
+I/O make this insufficient evidence for a default change.
+
+#### Changing requests · first touch remains the default
+
+Use the same host, CUDA library and held hardware settings with
+turn1/turnover/panel linked as turnover/panel. File SHA-256
+`6d8b38219fb386658f9c61abc4d5934f31f29df1865bee6a03746d7d04f888b8`.
+Raw evidence under mtpPinTurn includes run.sh, review.sh, process
+timings, GPU samples and both reports. The comparison rejects
+configuration changes outside pin placement, mismatched outputs,
+repeated prompts and unreconciled transfer counters.
+
+```sh
+for arm in 0 1; do
+    DECODE_PIN=$arm OUT="$PWD/arm$arm" NO_PEER_ACCESS=1 \
+        bash tools/benchmark_small_campaign.sh affinity-reference
+done
+python3 -B tools/benchmark_small_campaign.py compare-decode-pins \
+    arm0/reference/generation.json arm1/reference/generation.json
+```
+
+All 28 distinct 128-token inputs matched across arms on 3,584
+generated tokens and every committed logit digest. The table
+pools requests 2–28, counting 3,429 useful decode transitions.
+This is the short FP32 verification campaign's greedy target with
+128-row prefill, separate from the long NVFP4x4 prompt benchmarks.
+
+| Measure | First touch | Decode reservation |
+|---|---:|---:|
+| First request including prefill, s | 40.65 | 45.90 |
+| Remaining prefill total, s | 148.73 | 154.73 |
+| Remaining decode total, s | 182.19 | 186.28 |
+| Remaining requests total, s | 330.92 | 341.01 |
+| Decode tok/s | 18.82 | 18.41 |
+| Token p95, ms | 86.4 | 95.3 |
+| Pinned / total prefill GiB | 545.10 / 2,687.36 | 348.29 / 2,687.33 |
+| Pinned / total decode GiB | 344.39 / 1,352.35 | 340.70 / 1,352.20 |
+| Process storage reads, GiB | 92.12 | 150.60 |
+
+Sampled GPU peaks were 85,728 / 89,108 MiB and 85,728 / 90,872 MiB.
+Peak RSS was 357,866,492 and 364,606,876 KiB. Both processes reported
+zero swaps. System-wide swap in use rose by about 2 MiB during the
+trial. Peak expert pinning stayed below 60 GiB in both arms.
+
+One process per arm and unequal storage reads limit causal attribution.
+In the last 20 requests neither arm spent time allocating pins. Storage
+reads were closer at 19.50 / 21.15 GiB. Reserving pins then saved 0.85 s
+in decode and lost 3.44 s in prefill. Across the 27 post-startup
+requests only six improved end to end. Pinning on the first decode
+miss predicts future transfers poorly when prompts change. Keep
+DECODE_PIN as a qualification switch for repeat workload studies.
+Reject it as a general replacement for first-touch allocation.

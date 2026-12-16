@@ -1377,6 +1377,7 @@ class ExpertRAM:
         self.page_maps = {} if mapped_pages else None
         self.mapped_bytes = 0
         self.lazy_pages = lazy_pages
+        self.allow_pin = True
         self.pinned_budget = pinned_budget
         self.allocator = allocator
         self.pinned = {}
@@ -1528,12 +1529,21 @@ class ExpertRAM:
             self.release_source(key)
             raise
 
+    @contextmanager
+    def pageable_prompt(self):
+        # Keep existing pinned sources. Only first-touch allocation changes.
+        previous, self.allow_pin = self.allow_pin, False
+        try:
+            yield
+        finally:
+            self.allow_pin = previous
+
     def targets(self, key, banks, size):
         # Only the stage owner allocates pinned memory. The reader fills the
         # final cache buffers directly, including the pageable amax scalars.
         payload = sum(n for _, _, extents in banks for _, _, n in extents[:2])
         view = None
-        if ((not self.pin_layers or key[0] in self.pin_layers)
+        if (self.allow_pin and (not self.pin_layers or key[0] in self.pin_layers)
                 and self.committed_bytes() >= self.pin_after and size <= self.budget
                 and payload <= self.pinned_budget - self.locked):
             start = time.perf_counter_ns()
@@ -2223,7 +2233,8 @@ def generate(args, library, loader, profile, caches):
                 swap_before = prompt_swap_bytes()
             with trace as loader.prompt_trace, tensors as loader.expert_capture, mark(b"ifn_prompt"):
                 start = time.monotonic()
-                tokens = [first_token(step, prompt, args.prefill_width, args.prompt_last)]
+                with ram.pageable_prompt() if getattr(args, "pin_decode", False) else nullcontext():
+                    tokens = [first_token(step, prompt, args.prefill_width, args.prompt_last)]
                 ttft = time.monotonic() - start
                 prefilling = False
                 if args.long_prefill:
@@ -3026,6 +3037,8 @@ if __name__ == "__main__":
     parser.add_argument("--expert-vram-mib", type=int)
     parser.add_argument("--expert-pinned-mib", type=int, default=0,
                         help="Page-locked subset of the expert RAM budget, split evenly in pipeline mode")
+    parser.add_argument("--pin-decode", action="store_true",
+                        help="Reserve bounded pinning for experts first loaded during decode")
     parser.add_argument("--pin-layers", type=int, nargs="+", default=(), choices=range(48),
                         help="Restrict pinned expert RAM to these zero-based model layers")
     parser.add_argument("--pin-after-mib", type=int, default=0,
@@ -3207,6 +3220,10 @@ if __name__ == "__main__":
     if args.expert_pinned_mib and (args.expert_vram_mib is None or
                                    not 0 < args.expert_pinned_mib <= (args.expert_ram_mib or 0)):
         parser.error("Pinned expert sources require a VRAM cache and must fit the RAM budget")
+    if args.pin_decode and (not args.expert_pinned_mib or not args.generate or args.generate < 2
+                            or args.pipeline or args.tc_interleave or args.pin_after_mib or args.pin_layers
+                            or not (args.logit_digest or args.mtp_reference)):
+        parser.error("--pin-decode needs bounded pins and digested solo or MTP decode without other pin policies")
     if args.pin_layers and not args.expert_pinned_mib:
         parser.error("--pin-layers requires --expert-pinned-mib")
     if args.pin_after_mib and (args.pin_after_mib < 0 or not args.expert_pinned_mib
