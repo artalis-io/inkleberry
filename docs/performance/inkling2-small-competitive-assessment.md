@@ -1006,3 +1006,54 @@ loaded-worker trace would recover at most 1.74 seconds with the
 remaining schedule fixed. The next comparison needs to account for
 dense execution as well as data movement. These numbers give no
 new evidence about decode, MTP or concurrent requests.
+
+### Which multi-GPU Maya path are we comparing? · 16 December
+
+Rechecked upstream at [f8cbd3e0](https://github.com/mw00/project-maya/tree/f8cbd3e0ba75bd661664dc146ea64ec5ea1017fb).
+Three configurations matter for this comparison.
+
+* The [published 7.25–7.8 s and 42 tok/s](https://github.com/mw00/project-maya/blob/f8cbd3e0ba75bd661664dc146ea64ec5ea1017fb/docs/INKLING2.md#L195-L206)
+  still refer to UD-Q4_K_XL, FP16 KV, pinned experts and IK2_EP=1.
+  The newer [setup defaults](https://github.com/mw00/project-maya/blob/f8cbd3e0ba75bd661664dc146ea64ec5ea1017fb/docs/INKLING2.md#L757-L783)
+  use IQ2_XXS-mix with a reported 142 GiB resident footprint. That
+  fits across these cards. Our original expert payload alone is
+  350.26 GiB. Running that setup would answer a different question.
+* [IK2_PF_GPU1](https://github.com/mw00/project-maya/blob/f8cbd3e0ba75bd661664dc146ea64ec5ea1017fb/src/ik2/ik2_main.cu#L4321-L4325)
+  optionally computes GPU 1's resident misses from GPU 0's perspective
+  and returns a partial sum. CUDA requires explicit opt-in and at least
+  [32 rows](https://github.com/mw00/project-maya/blob/f8cbd3e0ba75bd661664dc146ea64ec5ea1017fb/src/ik2/ik2_main.cu#L4471-L4489).
+* [PFX](https://github.com/mw00/project-maya/blob/f8cbd3e0ba75bd661664dc146ea64ec5ea1017fb/src/ik2/ik2_main.cu#L5598-L5608)
+  is enabled on eligible offload splits by default. EP, TP and PF_GPU1
+  exclude it. [pfx_plan](https://github.com/mw00/project-maya/blob/f8cbd3e0ba75bd661664dc146ea64ec5ea1017fb/src/ik2/ik2_main.cu#L5800-L5853)
+  leaves resident experts on their cards. It assigns RAM experts in
+  descending order of demand to minimize estimated layer finish time.
+  It charges for input, expert copies, computation and returning FP32
+  rows. GPU 0 combines individual results in expert order. Attributing
+  the published EP speed to this newer scheduler would be incorrect.
+
+The split 512/128 trial averaged 10.74 s per fresh 21,800-token input
+after startup (2,031 tok/s). Maya's published rate is 1.38–1.48×
+higher at that length. Different input, precision and initial residency
+still prevent a controlled comparison. No local Maya timing is implied.
+
+**Measured placement, modeled traffic.** In the seven captures under
+`dense512routes/candidate/long21800`, for each [layer, picks] JSONL
+packet let E and O count even and odd expert IDs respectively. The
+sum of max(E,O) over the 96 packets per prompt exceeded half the
+total picks by 8.45–11.51%. This is a row-count imbalance under a
+uniform row-cost assumption. It cannot predict elapsed time with
+unequal GEMM sizes, staging costs and cache hits.
+
+Holding placement fixed, sum O in layers 0–23 and E in 24–47. Returning
+that many full FP32 outputs at 4,608 channels costs 71.11–73.05 GiB per
+prompt. A single FP32 partial per layer and token costs 17.96 GiB.
+Both estimates exclude inputs and protocol overhead. These are payload
+estimates for our traces, not measured Maya PCIe counters.
+
+**Decision.** First investigate scheduling late RAM misses within
+the current stripes. [Our reduction](../../test/inkling2_small_cuda_ep.cuh#L11-L23)
+sums even and odd IDs separately. Moving experts between GPUs changes
+those partial sums unless we also route their outputs back to the
+original reduction slots. Any cross-stripe experiment must account
+for those bytes and preserve the qualified arithmetic. The measured
+row imbalance alone gives little reason to move every remote output.

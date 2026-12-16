@@ -39,6 +39,32 @@ class Profiles(unittest.TestCase):
                             ids[-1] += i
                         print(json.dumps([layer, ids]), file=stream)
 
+    def test_direct_rotating_capture(self):
+        ref, split = self.paths
+        run = dict(tc_picks=[512 * 192] * 2, tokens=[5], prompt_trace=True,
+                   logits_sha256=hashlib.sha256((ref / "logits-0.f32").read_bytes()).hexdigest())
+        data = dict(prompts=[[10] * 512, [11] * 512], prompt_turnover=True, generate=1,
+                    dense_profile="bf16-rn-direct-f32-v1", runs=[run, run], attention_tile=128)
+        (ref / "generation.json").write_text(json.dumps(data))
+        data.update(attention_tile=512, dense_chunk=128)
+        (split / "generation.json").write_text(json.dumps(data))
+        routes = "".join(json.dumps([layer, list(range(8)) * 512]) + "\n" for layer in range(48))
+        for i in range(2):
+            for path in self.paths:
+                (path / f"prompt-{i}.jsonl").write_text(routes)
+        with self.assertRaisesRegex(ValueError, "logits-0"):
+            tc.compare_direct(ref, split)
+        for i in range(2):
+            (split / f"logits-{i}.f32").write_bytes((ref / f"logits-{i}.f32").read_bytes())
+        self.assertEqual(tc.compare_direct(ref, split)["selections"], 2 * 512 * 384)
+        (split / "prompt-1.jsonl").write_text(routes.replace(", 7]", ", 8]", 1))
+        with self.assertRaisesRegex(ValueError, "prompt-1"):
+            tc.compare_direct(ref, split)
+        data["dense_chunk"] = 512
+        (split / "generation.json").write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "split"):
+            tc.compare_direct(ref, split)
+
     def test_window_comparison(self):
         n = 8193
         for directory, width, calls in zip(self.paths, (8192, 16384), (48, 24), strict=True):

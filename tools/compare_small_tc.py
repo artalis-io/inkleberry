@@ -42,6 +42,42 @@ def capture(directory, data, n, index):
     return logits, layers
 
 
+def compare_direct(reference, candidate):
+    """Check a changing prompt suite with fixed 128-row direct products."""
+    controls = []
+    for path, tile, chunk in ((reference, 128, None), (candidate, 512, 128)):
+        data = json.loads((path / "generation.json").read_text())
+        prompts = data["prompts"]
+        if (data.pop("attention_tile") != tile or data.pop("dense_chunk", None) != chunk
+                or data.get("dense_profile") != "bf16-rn-direct-f32-v1"
+                or data.get("prompt_turnover") is not True or data["generate"] != 1
+                or len(data["runs"]) != len(prompts) or len(prompts) < 2
+                or len(set(map(tuple, prompts))) != len(prompts)):
+            raise ValueError("Expected distinct direct prompts with 128 and split 512 tiles")
+        controls.append(data)
+    left, right = controls
+    if {k: v for k, v in left.items() if k != "runs"} != {k: v for k, v in right.items() if k != "runs"}:
+        raise ValueError("Direct prompt inputs or configuration differ")
+    total = 0
+    for i, prompt in enumerate(left["prompts"]):
+        n = len(prompt)
+        if n < 512:
+            raise ValueError("Direct capture must exercise a full attention tile")
+        # Same expert windows, so require even packet boundaries to match.
+        capture(reference, left, n, i)
+        for name in (f"logits-{i}.f32", f"prompt-{i}.jsonl"):
+            if (reference / name).read_bytes() != (candidate / name).read_bytes():
+                raise ValueError(f"Direct capture differs in {name}")
+        a, b = left["runs"][i], right["runs"][i]
+        picks = a["tc_picks"]
+        if (b.get("prompt_trace") is not True or len(picks) != 2 or min(picks) < 0
+                or sum(picks) != n * TOP_K * 48
+                or any(a[k] != b[k] for k in ("tc_picks", "tokens", "logits_sha256"))):
+            raise ValueError("Direct prediction or dispatch differs")
+        total += sum(picks)
+    return dict(prompts=len(left["prompts"]), selections=total)
+
+
 def compare_windows(reference, candidate, *, index=0, prompts=1):
     """Require identical routes and binary logits despite different packet boundaries."""
     baseline = None
@@ -375,6 +411,7 @@ if __name__ == "__main__":
     parser.add_argument("candidate", type=Path, nargs="?")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--oracle", action="store_true", help="Report drift against archived FP32 prompts")
+    mode.add_argument("--direct", action="store_true", help="Check direct 128 vs split 512 prompt traces")
     mode.add_argument("--windows", action="store_true", help="Require exact 8K and 16K window agreement")
     mode.add_argument("--timing", action="store_true", help="Verify and summarize a timing-only panel against capture")
     mode.add_argument("--window-panel", action="store_true", help="Compare all four long tc-panel prompts")
@@ -397,6 +434,9 @@ if __name__ == "__main__":
     if args.window_panel:
         print(json.dumps([compare_windows(args.reference, args.candidate, index=i, prompts=4)
                           for i in range(4)]))
+        raise SystemExit(0)
+    if args.direct:
+        print(json.dumps(compare_direct(args.reference, args.candidate)))
         raise SystemExit(0)
     if args.windows:
         print(json.dumps(compare_windows(args.reference, args.candidate)))

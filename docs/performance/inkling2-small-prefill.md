@@ -3136,3 +3136,36 @@ throughput improved 4.4–4.5% over both controls. Traffic also decreased
 slightly, so this is a whole-path measurement. Require independent
 route traces, long continuations, MTP and multi-request qualification
 before considering promotion. No default, ABI or Mini changes.
+
+### Split direct products, independent routing check · 16 December
+
+Source `4af15f1`, host `rtx-85b4`, checkpoint
+`885d78bfca61a7e9a498e33cfa7ad35850533b8c`. Raw files below
+`/data/scratch/ifn-small-cuda-expert.w5A5zpgX/profile-src/campaign-1797288641400/dense512routes`.
+The archived run.sh supplies the guarded environment and paths.
+Repeat once per build with separate output directories and the
+same suite, GPU order, 16K expert windows and no peer mapping.
+
+```bash
+INKLEBERRY_SMALL_TRACE_PROMPT=1 NO_PEER_ACCESS=1 EXPERT_PINNED_MIB=61432 \
+  TC_TURNOVER=solo SUITE=dev LENGTH=21800 REPEAT=7 TC_OUTPUTS=1 \
+  bash tools/benchmark_small_campaign.sh extended
+python3 -B tools/compare_small_tc.py --direct \
+  control/long21800 candidate/long21800
+```
+
+All 58,598,400 expert IDs (seven prompts × 21,800 rows × 48 layers
+× eight picks) matched byte for byte including packet boundaries.
+All seven first predictions and complete FP32 logit files matched.
+The comparator validates the reference IDs and finite logits before
+checking candidate file equality. It checks ordered prompt identity,
+profile configuration, GPU counts, predictions and SHA-256 metadata.
+The trace records sorted selections, so this cannot establish equality
+of router coefficients or rankings before sorting.
+
+Each arm also matched its untraced control (`turn218ret` and
+`dense512real2`) in configuration, tokens, logit digests and pick
+counts, with zero prompt swap recorded. Exclude these new trace
+runs from timing because they write JSONL within TTFT. This is
+agreement inside the experimental profile. The scalar discrepancy
+above remains open.
