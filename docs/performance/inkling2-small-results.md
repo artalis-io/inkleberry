@@ -3453,3 +3453,70 @@ guard /usr/local/cuda-13.5/bin/compute-sanitizer --tool memcheck --error-exitcod
   python3 -B test/inkling2_small_draft_reuse.py "$MODEL" "$VERIFIED" \
   ../../../mtp-prefix.hg76i4/live-2 ../qual2/draft.so ../mtpctx1/draft.so
 ```
+
+### Parallel keys inside Small draft attention
+
+On core-1, `draftprof1` replayed the positions and anchors of
+`mtpctx1/verify/mtp/verification.json` run index 2 five times with
+one proposal per draft call and context reuse. Each pass started
+at position 64. Input taps are the first live-2 prompt repeated to
+fill 128 slots. This isolates execution cost and cannot test acceptance.
+The five attention calls per proposal accounted for 1.038 ms of the
+7.570 ms mean interval between first and last kernels (total span
+divided by 190 proposals). Eliminating them entirely would save at
+most 13.7% of that span with other costs fixed.
+
+The old kernel assigned one warp per head, with a 136-float private
+score array per thread. The new block uses four warps for disjoint
+keys and a single 544-byte shared array. Each dot keeps the same
+warp sum. The softmax denominator and value accumulation still visit
+positions in order. All eight draft rows retain mutual attention.
+No change to the target, checkpoint representation or Mini kernels.
+
+Rebuild draft.so as above. In the archived profile directories use
+`guard nsys profile --trace=cuda --sample=none --cpuctxsw=none --export=sqlite -o trace python3 -B replay.py`
+with a fresh output name and PYTHONPATH=test. Verify the loaded
+library paths in each replay. The traces include startup copies,
+excluded from the kernel interval. To reproduce the device times
+in microseconds per proposal from each trace.sqlite:
+
+```sql
+SELECT s.value, COUNT(*), SUM(k.end-k.start)/190000.0
+FROM CUPTI_ACTIVITY_KIND_KERNEL k JOIN StringIds s ON s.id=k.shortName
+GROUP BY s.value;
+```
+
+| Replay | Attention launches | Attention µs | All kernels µs | Span µs |
+|---|---:|---:|---:|---:|
+| draftprof1, one warp | 950 | 1038 | 5918 | 7570 |
+| draftprof2, four warps | 950 | 272 | 5133 | 6957 |
+
+The equivalent replay saved 766 µs in attention. Launch count stayed
+at 20,965 across the five passes. The full span dropped 8.1%.
+Afterward, BF16 projections alone accounted for about 4.57 ms per
+proposal. The vocabulary projection averaged 1.121 ms for a
+200,058 × 4,608 BF16 matrix, or 1.64 TB/s of logical weights.
+This estimate does not measure physical DRAM traffic.
+
+`mtpctx2` repeated the mtpctx1 campaign using draftprof2/draft.so
+with the same Python embedding expansion. Compare the cached arms.
+Both matched the archived target tokens, logit digests and complete
+proposal dispositions. For six warm requests per prompt:
+
+| Prompt | Total proposal ms, median | Proposal p95 ms | Useful decode tok/s, median | New range |
+|---|---:|---:|---:|---:|
+| Hungarian | 299.0 → 268.7 | 8.19 → 7.21 | 19.45 → 19.70 | 19.48–19.72 |
+| Math | 250.0 → 227.4 | 8.11 → 7.27 | 29.60 → 29.54 | 29.45–29.58 |
+
+The cached processes reported 65,695,304 and 89,900,184 filesystem
+input units respectively (GNU time), zero swap and unchanged sampled
+peaks of 89,148 / 89,108 MiB through these arms. One uncached Hungarian
+decode took 4.245 s. The per-process counters cannot attribute that
+outlier to a specific cause. Retain the attention change for the
+consistent reduction in proposal cost. No broad decode speedup claim.
+
+Both greedy controls matched all 14 cases. Repeating the direct
+draft replay with `--tool racecheck` against qual2/draft.so produced
+38 exact calls and zero hazards, errors or warnings. The four-warp
+library SHA-256 is
+`e5d34993057f63d1f9126e822e381e00e82914e985991314f5f06cafea14ad22`.

@@ -65,32 +65,36 @@ __global__ void ifn_draft_rotate(float *rows, int start) {
     rows[i + 64] = a * sinf(angle) + b * cosf(angle);
 }
 
-// One warp per query head. All eight draft rows attend to each other.
+// Four warps share a query head. Keep each dot's warp reduction and
+// both position-ordered sums identical to the single-warp reference.
 __global__ void ifn_draft_attention(const float *q, const float *k, const float *v,
                                      int length, float *output) {
-    const int lane = threadIdx.x, row = blockIdx.x;
-    const int group = (row % 48) / 6;
-    float scores[ifn_context + ifn_rows];
-    float maximum = -INFINITY;
-    for (int j = 0; j < length; ++j) {
+    const int d = threadIdx.x, row = blockIdx.x;
+    const int lane = d % 32, group = (row % 48) / 6;
+    __shared__ float scores[ifn_context + ifn_rows];
+    for (int j = d / 32; j < length; j += 4) {
         float dot = 0;
-        for (int d = lane; d < 128; d += 32)
-            dot = fmaf(q[row * 128 + d], k[j * ifn_k + group * 128 + d], dot);
+        for (int i = lane; i < 128; i += 32)
+            dot = fmaf(q[row * 128 + i], k[j * ifn_k + group * 128 + i], dot);
         const float total = ifn_cuda::ifn_cuda_warp_sum(dot);
-        scores[j] = __shfl_sync(0xffffffffu, total, 0) * rsqrtf(128.0f);
+        if (!lane)
+            scores[j] = total * rsqrtf(128.0f);
+    }
+    __syncthreads();
+    float maximum = -INFINITY;
+    for (int j = 0; j < length; ++j)
         maximum = fmaxf(maximum, scores[j]);
-    }
-    float sum = 0;
-    for (int j = 0; j < length; ++j) {
+    __syncthreads();
+    for (int j = d; j < length; j += 128)
         scores[j] = expf(scores[j] - maximum);
+    __syncthreads();
+    float sum = 0;
+    for (int j = 0; j < length; ++j)
         sum += scores[j];
-    }
-    for (int d = lane; d < 128; d += 32) {
-        float value = 0;
-        for (int j = 0; j < length; ++j)
-            value = fmaf(scores[j] / sum, v[j * ifn_k + group * 128 + d], value);
-        output[row * 128 + d] = value;
-    }
+    float value = 0;
+    for (int j = 0; j < length; ++j)
+        value = fmaf(scores[j] / sum, v[j * ifn_k + group * 128 + d], value);
+    output[row * 128 + d] = value;
 }
 
 __global__ void ifn_draft_silu(float *gate, const float *up) {
@@ -154,7 +158,7 @@ void ifn_draft_block(ifn_draft_scratch *s, const ifn_draft_layer &w, int layer, 
                    ifn_rows * 8, 128);
     ifn_draft_rotate<<<dim3(48, ifn_rows), 64>>>(s->attended, positions);
     ifn_draft_rotate<<<dim3(8, positions + ifn_rows), 64>>>(s->up, 0);
-    ifn_draft_attention<<<ifn_rows * 48, 32>>>(s->attended, s->up, values, positions + ifn_rows, s->q);
+    ifn_draft_attention<<<ifn_rows * 48, 128>>>(s->attended, s->up, values, positions + ifn_rows, s->q);
     ifn_draft_linear(w.o, s->q, s->residual, ifn_rows, ifn_h, ifn_q, true);
     ifn_draft_norm(s->residual, w.post_norm, s->normalized, ifn_rows);
     ifn_draft_linear(w.gate, s->normalized, s->gate, ifn_rows, ifn_ff);
