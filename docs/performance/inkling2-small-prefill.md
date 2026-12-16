@@ -3283,3 +3283,238 @@ See the [earlier timing bound](inkling2-small-competitive-assessment.md)
 before estimating model impact. The earlier 2.375 s union includes
 overlapped work within an 11.579 s instrumented prompt. Even a free
 replacement could only remove that union under a fixed schedule.
+
+### Routed four-component native prefill · 16 December 2026
+
+**Keep experimental.** The faster isolated products did not improve
+whole-prompt throughput on this rotation. In two opposite run orders
+the existing FP16 expert arm averaged 1,959 tok/s, versus 1,861 tok/s
+for NVFP4x4. Native trailed by 5.0%. The result includes cache turnover
+and unequal process disk reads. It cannot isolate kernel speed.
+
+Integration in `ec61fc3` on top of `d59a629`. The control expands
+original NVFP4 expert weights to FP16. Opt in with both
+`-DIFN_SMALL_NVFP4X4` and `--maya-tc native-nvfp4x4-f32-v1` on the
+Small test driver. Library and command line must agree. Keep the
+unmapped peer handoff. No new public mode or ABI. The profile only
+changes multi-row prefill experts in layers 0–39. MXFP8 layers retain
+the fixed FP16 product, and scalar and joint decode keep their arithmetic.
+A one-row temporal tail follows the existing scalar dispatch.
+
+Each device mirrors its successfully published descriptors so cuBLASLt
+can address the original resident weights directly. Eviction clears
+the mirror with the descriptor. Gather in the activation packer using
+the sorted assignment permutation. Retile checkpoint scales on device.
+Choose a zero-workspace nonsplit GEMM once per projection at 128 columns,
+then vary N. Fold the four FP32 products inside gated activation and
+scatter. The normal ordered expert reduction still owns coefficients.
+The stream reuses the inactive half-precision buffers for the packed
+operand, scales and FP32 hidden rows. A 16K window admits up to 4,096
+routed rows per tile, an 8K window up to 2,048. Pad the final product
+to 16 columns. The descriptor mirror costs 720 KiB per device on this
+host. A sticky range flag rejects nonfinite inputs and magnitudes over
+168 at the next counter read. Only the test driver uses this path.
+
+#### Dual RTX fresh prompts
+
+Host rtx-85b4, same pinned original checkpoint as above. Each arm
+started a new process. No prefix reuse. C first, then six distinct
+21,800-token prompts per process. Report first-token wall time including
+the final prediction, excluding model initialization. First request
+separate. Fresh rate is 130,800 divided by the six elapsed seconds.
+Each row covers single-request prefill.
+
+| Run | Profile | First s | Next six TTFTs in order (s) | Fresh tok/s |
+|---|---|---:|---|---:|
+| native03 first | NVFP4x4 | 38.45 | 13.84, 11.27, 11.08, 10.49, 10.85, 10.94 | 1,910 |
+| native03 second | FP16 | 31.36 | 12.04, 11.60, 11.41, 10.56, 11.09, 11.05 | 1,931 |
+| native06 first | FP16 | 31.39 | 12.59, 10.86, 10.80, 10.22, 10.61, 10.71 | 1,988 |
+| native06 second | NVFP4x4 | 31.31 | 14.76, 11.63, 11.94, 10.94, 11.15, 11.68 | 1,814 |
+
+Across the twelve fresh requests per profile, median TTFT was 11.21 s
+native and 10.95 s control. Mean expert uploads were 168.03 and
+168.45 GiB respectively. Aggregate measured process storage reads on
+those requests were 13.30 and 11.40 GiB. The upstream checkpoint
+download remained active on the host. Peak sampled GPU usage across
+both orders reached 90,866 / 89,314 MiB native and 90,864 / 89,312 MiB
+control. All 28 timed requests reproduced their own traced prediction,
+logit SHA-256 and per-device pick counts, with zero prompt swap recorded.
+
+Across prompts 2–7, count occurrences per expert within each traced
+NVFP4 layer packet. Of 41,856,000 assignments in the native trace,
+75.96% fell in groups larger than 512. The 131,591 nonempty groups
+require 132,821 tiles. At 2 × 4,608 × (4,608 + 2,304) operations per
+row, useful GEMM work is 444.38 TFLOP per prompt. Four components
+rounded to 16 columns require 1,786.51 TFLOP. The two FP32 output
+matrices together rise from 239.5 GiB to roughly 963 GiB of logical
+stores before folding per prompt. These are counts from matrix shapes,
+not hardware counters. The extra rows preserve activation accuracy at a
+substantial cost even though weight bytes are unchanged.
+
+#### Numerical checks
+
+* In native02 versus dense512routes/candidate, all seven first
+  predictions agreed. Layer 0 had identical selections. Across the
+  network 13,582,047 of 58,598,400 selected IDs changed (23.18%,
+  counting set replacements within a row). Maximum next-token total
+  variation was 0.0000276 and maximum absolute logit difference was
+  6.12. The prompts strongly favor their top token. No exact route
+  or logit equivalence claim.
+* native04 replayed four held-out 512-token prompts twice. Full logits
+  and route packets repeated exactly within the profile, and all four
+  predictions matched the archived FP32 oracle. Worst total variation
+  from that oracle was 0.003871 versus 0.001832 in the earlier combined
+  FP16 experiment. The oracle comparison includes dense and attention
+  differences. Changing only the last 29 tokens of 2,048 changed
+  10,581 suffix picks and zero prefix picks.
+* native05 uses actual checkpoint tensors and 17 captured inputs with
+  controlled routing to isolate the GPU projection, activation and
+  scatter. Identical results across early and late residency, slot
+  replacement and a 4,097-row repetition crossing the scratch boundary.
+  Expert relative L2 against FP64 was 0.0000775, 0.0000989 and 0.0001161
+  in layers 0, 19 and 39. Compute Sanitizer memcheck on the 17-row
+  cases reported zero errors and zero leaks. This is separate from
+  memory checking a full-model run.
+
+#### Reproducing the integrated checks
+
+Under the same raw root as the operator experiment, native01/build.sh
+produced `4b6209a5fd86a76e432fdc1696296dfbcaff52a743dd334af0d8e3479dcdad7a`.
+The original integration only enabled the 16K build. The checked-in
+version derives the tile limit from the build window and additionally
+accepts the 8K paired build. Use the same host window and attention
+tile as CUDA. Each raw directory contains a run.sh, log and source
+snapshot. The driver now explicitly requires unmapped peers for this
+profile. All integrated tests already used that setting.
+
+On a reserved host with the pinned checkpoint, verified manifest,
+device UUIDs, token fixtures and campaign host libraries prepared,
+the equivalent 16K build is:
+
+```bash
+defs=(NVFP4X4 DIRECT_128 SCAN_DMA VECTOR_UNPACK TILE_CONV EP_SUM
+      ROUTER_TILE MX_TC DENSE_DIRECT COMPACT_TC PASS_16K FIXED_GEMM
+      FLASH VALUE_ROWS=4 ATTENTION_TILE=512 EXTENDED_PROMPT DENSE_TC
+      VALUE_HEADS=2 MACRO_PROMPT PROMPT_EP MAYA_TC PROMPT_WAVES=24
+      PROMPT_SOFTMAX QUERY_TILE EXPERT_CHANNELS LONG_PROMPT WIDE_PROMPT
+      WIDE_DENSE GROUP_STATE)
+/usr/local/cuda-13.5/bin/nvcc "${defs[@]/#/-DIFN_SMALL_}" -std=c++20 -O3 \
+  --Werror all-warnings --fmad=false -gencode arch=compute_120a,code=sm_120a \
+  -Xcompiler=-fPIC -shared -Itest -Icuda -Isrc test/inkling2_small_cuda_attention.cu \
+  test/inkling2_small_cuda_projections.cu cuda/kernels_gemv.cu \
+  -Xlinker=--no-undefined -lcublas -lcublasLt -o nv.so
+export CUDA=$PWD/nv.so HOST=$PWD/../dense512split/tilehost/layerhost.so
+export MAYA_TC=native-nvfp4x4-f32-v1 NO_PEER_ACCESS=1 PROMPT_EP=parallel
+export FLASH=1 DENSE_TC=1 EP_SUM=1 FIXED_GEMM=1 DENSE_PARTS=1 MX_TC=1
+export PROMPT_SCAN=1 PROMPT_PIN_AFTER_MIB=157696 SCAN_KEEP_ROWS=32
+export PREFETCH_YIELD=1 MAPPED_PAGES=1 PROMPT_PREFETCH=1 EXPERT_PINNED_MIB=61432
+for arm in trace timed; do
+  OUT=$PWD/$arm INKLEBERRY_SMALL_TRACE_PROMPT=$([[ $arm == trace ]] && echo 1 || echo 0) \
+    TC_TURNOVER=solo SUITE=dev LENGTH=21800 REPEAT=7 TC_OUTPUTS=1 \
+    bash tools/benchmark_small_campaign.sh extended
+done
+python3 -B tools/compare_small_tc.py --native \
+  ../dense512routes/candidate/long21800 trace/long21800
+python3 -B tools/benchmark_small_campaign.py summarize --solo-turnover \
+  timed/long21800/generation.json
+SUITE=held OUT=$PWD/capture bash tools/benchmark_small_campaign.sh tc-panel
+python3 -B tools/compare_small_tc.py --oracle ../dense4/exact/panel capture/panel
+OUT=$PWD/perturb bash tools/benchmark_small_campaign.sh tc-prefix
+python3 -B tools/compare_small_tc.py --prefix perturb/prefix
+python3 -B test/inkling2_small_nvfp4_route.py "$CUDA" "$MODEL" \
+  ../ep4/capture/long8192 --large
+```
+
+For the 16K control omit NVFP4X4 and select
+`MAYA_TC=maya-nvfp4-f16-f32-v1`. The two timing directories use
+`native/long21800` and `control/long21800` and the matching raw captures
+are native02/candidate and dense512routes/candidate. In each arm require
+equal generation metadata except runs and exact agreement of tokens,
+logits_sha256 and tc_picks at every index with its own trace. Reject
+timings containing prompt traces or nonzero prompt_swap_bytes.
+
+#### Longer continuations
+
+native07 uses the 8K paired build (dense512pair/build.sh with
+`-DIFN_SMALL_NVFP4X4`) and dense512pair/layerhost.so. Reuse the
+pinned corpus hashes in cktim1/input.sha256. The serial comparison
+with dense512pair/serial used identical token IDs and settings apart
+from the declared arithmetic. All six first tokens matched. Three
+of six 128-token continuations matched throughout. The documentation,
+Python and CUDA continuations first differed at generated tokens 3,
+105 and 6 respectively (one-based). For example, the CUDA completions
+continued a numeric type differently. Free generation after the first
+difference no longer has a shared history. This does not establish
+which continuation is correct. The profile fails an exact cross-profile
+token requirement even when the first token agrees.
+
+```bash
+export TC_OUTPUTS=128 DECODE_LOCAL_LRU=1 LENGTH=8192 REPEAT=3 SUITE=dev TC_TURNOVER=corpus
+for arm in serial protected; do
+  TC_PAIR=$arm OUT=$PWD/$arm bash tools/benchmark_small_campaign.sh extended
+done
+python3 -B test/inkling2_small_tc_pair.py serial/pair8192/generation.json \
+  protected/pair8192/interleaved.json
+```
+
+Within NVFP4x4, all three independent pairs matched the corresponding
+serial runs on every token (768 total), prefill and continuation logit
+digests, and tensor-core dispatch counts. Use native07/paired.json for
+the raw summary. The established comparator excludes the first pair.
+The remaining four inputs were distinct 8,192-token code and documentation
+prompts. The 8,191-token input was in the excluded first pair. Every
+request generated 128 tokens. Each warm arm therefore measured 508
+decode transitions after its four first tokens.
+
+| Within-profile execution | Prefill tok/s | Aggregate decode tok/s | Output tok/s including prefill | ITL p50 / p95 / p99 ms |
+|---|---:|---:|---:|---:|
+| Serial | 762 | 16.05 | 6.86 | 55.5 / 111.7 / 163.6 |
+| Protected pair | 1,030 | 16.06 | 8.05 | 120.1 / 185.1 / 248.6 |
+
+The maximum paired inter-token gap was 8.18 s because one lane waits
+while the other prompt prefills. This is a fixed two-history scheduling
+check, with serial prompt admission and different cache policies.
+Neither interactive fairness nor MTP integration follows from it.
+The earlier release decode numbers used different prompt and cache
+conditions. Do not substitute these rates for those measurements.
+
+native08 rebuilt both 16K arms after enabling the 8K qualification
+variant. The native build passed the controlled routed check and the
+refactored shared cuBLASLt wrapper reproduced the original layer 19
+operator errors and payload hashes for 1, 17, 128 and 512 rows.
+
+#### Why the isolated speedup did not carry over
+
+The original probe chose its native GEMM at the actual padded product
+shape. The routed implementation pins one algorithm per projection at
+128 columns. Those are different experiments. Recheck on the same
+8,192-token source with the probe's `--fixed-128` or `--fixed-1024`
+switch. These refer to the number of columns supplied to the heuristic,
+not the number of prompt rows or the GPU tile size. Execution still
+uses four times the actual rows, padded to a multiple of 16.
+
+Median gate/up plus down microseconds including expansion or packing.
+native09 covers the busiest experts in layers 0, 13 and 38. native10
+isolates the alternative plan in layer 0. Keep its FP16 control separate.
+
+| Routed rows | FP16, 3 layers | Native 128, 3 layers | FP16, layer 0 | Native 1024, layer 0 |
+|---:|---:|---:|---:|---:|
+| 128 | 69.29 | 86.93 | 69.52 | 78.09 |
+| 512 | 228.41 | 270.01 | 229.12 | 175.62 |
+| 1,024 | 405.42 | 576.73 | 406.97 | 374.99 |
+| 2,048 | 793.11 | 1,273.19 | 798.28 | 788.91 |
+| 4,096 | 1,652.22 | 2,730.25 | 1,664.17 | 1,750.07 |
+
+At 4,096 rows the 128-column plan takes 65% longer than FP16 and
+delivers 61% of its throughput. Packing alone cannot explain this.
+The arm with already packed inputs and scales still takes 2,625 µs
+including fold. The 1,024-column plan recovered much of the loss.
+Layer 0 input digests and projection and propagated error statistics
+matched between the native plans on all five shared sizes.
+
+```bash
+for layer in 0 13 38; do
+  probe_rows --layer "$layer" --parts 4 --fixed-128 --rows 128 512 1024 2048 4096
+done
+probe_rows --layer 0 --parts 4 --fixed-1024 --rows 17 128 512 1024 2048 4096
+```

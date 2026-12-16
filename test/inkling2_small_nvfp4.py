@@ -102,14 +102,14 @@ def metrics(y, ref):
                 cosine=float(np.sum(y*ref)/(np.linalg.norm(y)*np.linalg.norm(ref))))
 
 
-def run(probe, data, w, x, parts, fixed=False):
+def run(probe, data, w, x, parts, fixed=0):
     n, k = x.shape
     if not np.isfinite(x).all() or abs(x).max() > 168:
         raise ValueError("Fixed activation gain out of range")
     payload = data + x.astype("<f4").tobytes()
     cmd = [probe, str(n), str(k), str(parts)]
     if fixed:
-        cmd.append("--fixed-128")
+        cmd.append(f"--fixed-{fixed}")
     p = subprocess.run(cmd, input=payload, capture_output=True, timeout=90)
     if p.returncode:
         raise RuntimeError(p.stderr.decode())
@@ -143,7 +143,10 @@ def main():
     parser.add_argument("probe", type=Path)
     parser.add_argument("--layer", type=int, choices=range(40), required=True)
     parser.add_argument("--parts", type=int, default=1, choices=range(1, 5))
-    parser.add_argument("--fixed-128", action="store_true", help="Use the integrated 128-column GEMM plan")
+    plans = parser.add_mutually_exclusive_group()
+    for columns in (128, 1024):
+        plans.add_argument(f"--fixed-{columns}", action="store_const", const=columns, dest="fixed",
+                           help=f"Use a fixed {columns}-column native GEMM plan")
     parser.add_argument("--rank", type=int, default=1, help="1-based routing frequency rank")
     parser.add_argument("--rows", type=int, nargs="+", required=True)
     args = parser.parse_args()
@@ -156,7 +159,7 @@ def main():
     down, v, _ = projection(args.model, args.layer, e, "w2")
 
     def measure(data, weights, rows):
-        return run(args.probe.resolve(), data, weights, rows, args.parts, args.fixed_128)
+        return run(args.probe.resolve(), data, weights, rows, args.parts, args.fixed)
 
     for n in args.rows:
         first, ref, half, native = measure(up, w, x[:n])
@@ -167,7 +170,7 @@ def main():
         _, _, _, native_out = measure(down, v, activate(native, scale).astype("<f4"))
         target = h @ v.T
         print(json.dumps(dict(parts=args.parts, rank=args.rank, layer=args.layer, expert=e, rows=n,
-                              fixed_128=args.fixed_128, up=first, down=second,
+                              plan_columns=args.fixed, up=first, down=second,
                               expert_fp16=metrics(half_out, target), expert_nvfp4=metrics(native_out, target)),
                          allow_nan=False), flush=True)
 

@@ -57,7 +57,13 @@ template<class T> static T *ifn_buffer(size_t count, bool input=false) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 4 && (argc != 5 || std::strcmp(argv[4], "--fixed-128"))) return 2;
+    if (argc != 4 && argc != 5) return 2;
+    int plan = 0;
+    if (argc == 5) {
+        if (!std::strcmp(argv[4], "--fixed-128")) plan = 128;
+        else if (!std::strcmp(argv[4], "--fixed-1024")) plan = 1024;
+        else return 2;
+    }
     const int n = std::atoi(argv[1]), k = std::atoi(argv[2]);
     if (n < 1 || n > 4096 || (k != 4608 && k != 2304)) return 2;
     const int parts = std::atoi(argv[3]);
@@ -78,7 +84,7 @@ int main(int argc, char **argv) {
     ifn_small_fixed_gemm base;
     IFN_TRY(!base.prepare(handle, ifn_width, k) || base.id != 67);
     ifn_small_nvfp4_gemm native;
-    IFN_TRY(!native.prepare(handle, k, ifn_width, argc == 5 ? 128 : padded, ws, xs));
+    IFN_TRY(!native.prepare(handle, k, ifn_width, plan ? plan : padded, ws, xs));
     auto run = [&](int arm) {
         if (!arm) {
             ifn_expand<<<weights/2048,256>>>(w, s, half_w);
