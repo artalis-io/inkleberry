@@ -2862,3 +2862,68 @@ in a fixed order cannot resolve the 1.1% spread between these two
 candidates. Do not extrapolate this short-tail case to Maya's 21.8K
 result. Prioritize a fresh 21.8K trace separating first-use backing
 and staging from the GPU work shared with replays.
+
+### Can the first experts start sooner? · 16 December
+
+The [21.8K control trace](inkling2-small-results.md#first-use-allocation-versus-gpu-work-at-21800-positions--16-december)
+isolates the opportunity. Sum `exposed_s` in
+`fresh218b/ns2.json` over `expert_uploads` by `window`. The first
+16,384 rows of each layer account for 8.384 of 8.421 s of expert
+copies without a concurrent kernel on the first request. The remaining
+5,416 rows account for 0.037 s. Replay gives 1.257 and 0.002 s.
+The corresponding expert volumes are 279.31 / 4.02 GiB on first use
+and 148.30 / 1.52 GiB on replay. Faster tail staging has little scope
+to improve this workload.
+
+Classify each nonempty kernel interval in `kernel_partition` by how
+many GPU labels contain an `nvfp4_` or `mxfp8_` operation. The
+first request spent 4.954 / 1.370 / 1.856 s with zero, one or two
+GPUs running expert kernels. Replay spent 5.017 / 0.680 / 2.245 s.
+The zero category includes other GPU work only. This explains why
+speeding up the expert math alone has limited upside on a replay.
+
+The existing [striped path](../../test/inkling2_small_cuda_ep.cuh)
+launches resident work during route preparation. As misses arrive,
+`ifn_small_flush_wave` waits on the upload stream's event and schedules
+the next group on that GPU. Final reduction stays in route order.
+Test three independent changes at `a733539` in scratch on core-1
+with the preceding control's 61,432 MiB pin budget.
+
+* `freshready1` replaces the full-window host read barrier for wholly
+  unseen layers with per-expert futures. One producer resolves
+  non-evicting RAM views in route order. Each uploader waits for its
+  next view. Drain both workers and the producer before recency replay.
+* `freshwork1` keeps the barrier and stages in descending order of
+  current token count per expert, retaining first-use order for ties.
+* `freshwave8` keeps host scheduling unchanged and rebuilds the exact
+  archived `np32a` sources with `IFN_SMALL_PROMPT_WAVES=8` instead
+  of 24. This also reduces the outstanding upload limit. The effect
+  of launch timing alone cannot be inferred.
+
+Use each directory's `run.sh` under the same campaign root. These
+are single-factor scratch variants of the same `extended` benchmark.
+The controls are the last unmodified 60 GiB trial before the variants
+and a fresh return to it. Windows and quantization remain fixed.
+
+| Trial | First s | Pin allocator s | Replay 1 / 2 s | Peak MiB GPU 0 / 1 |
+|---|---:|---:|---|---|
+| fresh218ret | 31.680 | 11.007 | 10.565 / 10.504 | 90868 / 89314 |
+| freshready1 | 31.025 | 11.310 | 10.547 / 10.465 | 90868 / 89298 |
+| freshwork1 | 31.518 | 10.952 | 10.552 / 10.469 | 90868 / 89314 |
+| freshwave8 | 31.652 | 10.971 | 10.549 / 10.452 | 90868 / 89312 |
+| freshreadyret | 31.577 | 10.952 | 10.570 / 10.467 | 90868 / 89312 |
+
+All 15 first predictions, full logit digests and per-format pick counts
+matched. Per-device total and pinned expert upload bytes were identical
+at corresponding positions. Zero measured process storage reads and
+zero prompt boundary swap. Peak RSS across all arms was 323,408,952 KiB.
+
+**Decision.** Reject all three for promotion. Per-expert publication
+saved 0.55–0.66 s on one first-use observation, under 2.1% of elapsed
+time. That evidence does not justify another concurrent ownership
+path. No variant saved even 0.06 s at either replay position against
+either control. Keep the 24-expert threshold. The trace's expert
+callback wall time drops from 25.849 to 5.410 s between first use
+and replay. Establish how much persists on unseen 21.8K prompts
+in an initialized worker before changing the lifetime of pinned RAM.
+These observations do not cover sustained decode or batch throughput.
