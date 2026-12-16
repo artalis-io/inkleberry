@@ -12,7 +12,7 @@ from benchmark_small_campaign import summarize
 from analyze_small_union import timings
 from replay_small_decode import HEADER, VECTOR, RECORD, LAYERS, STEPS, PROVENANCE, record, traffic, verify
 from replay_small_placement import placement
-from replay_small_continuation import StripeCache, prompt_union, replay
+from replay_small_continuation import StripeCache, prompt_union, replay, residency_floor
 from inkling2_small_blocks import resident_bytes
 
 
@@ -53,6 +53,43 @@ class Decode(unittest.TestCase):
         lane["prefill_expert_tiers"][1]["expert_upload_bytes"] -= 1
         with self.assertRaisesRegex(ValueError, "totals"):
             stats()
+
+    def test_seeded_residency_floor(self):
+        # Both rows reuse the same eight picks per layer. Prompt stripes
+        # can retain everything, layer owners must load the other half.
+        initial = [[[l, e] for l in range(48) for e in range(g, 8, 2)] for g in range(2)]
+        routes = [[l, list(range(8)) * 2, 0, 100, 0] for l in range(48)]
+        trace = dict(initial=initial, routes=routes * 2, width=2)
+        capacity = sum(4 * resident_bytes(l) for l in range(48))
+        roomy = [2 * capacity] * 2
+        fixed = residency_floor(trace, 2, [0, 0])
+        grown = residency_floor(trace, 2, [0, 0], roomy)
+        for g in range(2):
+            first = sum(4 * resident_bytes(l) for l in range(24*g, 24*(g+1)))
+            self.assertEqual(fixed["stripe"][g]["minimum"], 0)
+            self.assertEqual(fixed["initial_owner"][g]["minimum"], 0)
+            self.assertEqual(fixed["local"][g]["compulsory"], first)
+            self.assertEqual(grown["local"][g], dict(initial=capacity, capacity=roomy[g],
+                                                     compulsory=first, minimum=first, reload=0, lru=first))
+        self.assertGreater(fixed["local"][1]["reload"], 0)
+        for devices in fixed.values():
+            for record in devices:
+                self.assertGreaterEqual(record["lru"], record["minimum"])
+        with self.assertRaisesRegex(ValueError, "reconcile"):
+            residency_floor(trace, 2, [0, 1])
+
+    def test_initial_owner_assigns_new_picks_to_layer_owner(self):
+        initial = [[[l, e] for l in range(48) for e in range(8)] for _ in range(2)]
+        routes = [[l, list(range(8)), 0, 100, 0] for l in range(48)]
+        size = resident_bytes(0)
+        # New odd pick for GPU 0. Existing even pick is only on GPU 1.
+        initial[0].remove([0, 0])
+        routes[0][1][-1] = 9
+        routes[0][2] = 2 * size
+        result = residency_floor(dict(initial=initial, routes=routes), 1, [2 * size, 0])
+        self.assertEqual([r["compulsory"] for r in result["local"]], [2 * size, 0])
+        self.assertEqual([r["compulsory"] for r in result["stripe"]], [size, size])
+        self.assertEqual([r["compulsory"] for r in result["initial_owner"]], [size, 0])
 
     def test_continuation(self):
         initial = [[[layer, e] for layer in range(48) for e in range(g, 8, 2)] for g in range(2)]

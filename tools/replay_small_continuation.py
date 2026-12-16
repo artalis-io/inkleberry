@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from analyze_small_routes import Cache
+from bound_small_turnover import floor
 from inkling2_small_blocks import resident_bytes
 
 
@@ -183,6 +184,54 @@ def replay(trace, steps, actual, *, mode="stripe", cut=24, budgets=None):
                 uploading_callback_ns=upload_callback)
 
 
+def residency_floor(trace, steps, actual, budgets=None):
+    """Fixed starting placement, byte-granular oracle. Keep joint selections atomic."""
+    stats = replay(trace, steps, actual, budgets=budgets)
+    result = {}
+    for mode in ("local", "stripe", "initial_owner"):
+        # Prepend the exact initial resident set as a compulsory first
+        # group. Charging it once and subtracting it seeds the oracle.
+        groups = [[dict.fromkeys(map(tuple, keys))] for keys in trace["initial"]]
+
+        def owner(key):
+            layer, expert = key
+            gpu = expert % 2 if mode == "stripe" else int(layer >= 24)
+            # Freeze this assignment for the whole decode, even on reload.
+            if mode == "initial_owner" and key not in groups[gpu][0] and key in groups[1-gpu][0]:
+                return 1 - gpu
+            return gpu
+
+        for layer, ids, *_ in trace["routes"]:
+            selected = [{}, {}]
+            for expert in ids:
+                key = (layer, expert)
+                selected[owner(key)][key] = None
+            for gpu, keys in enumerate(selected):
+                if keys:
+                    groups[gpu].append(keys)
+        devices = []
+        for gpu, stream in enumerate(groups):
+            initial = stats["initial_bytes"][gpu]
+            capacity = stats["budgets"][gpu]
+            bounds = floor(stream, capacity, lambda k: resident_bytes(k[0]))
+            # Same starting slots, retire inaccessible keys first, then
+            # apply online LRU in first-pick order with every active slot held.
+            cache = StripeCache()
+            cache.budget = capacity
+            for key in sorted(stream[0], key=lambda k: owner(k) == gpu):
+                cache.access(key)
+            cache.miss_bytes = 0
+            for group in stream[1:]:
+                for key in group:
+                    cache.select(key, group)
+            devices.append(dict(initial=initial, capacity=capacity, lru=cache.miss_bytes,
+                                compulsory=bounds["distinct"] - initial,
+                                reload=bounds["empty"] - bounds["distinct"],
+                                minimum=bounds["empty"] - initial))
+        result[mode] = devices
+    return result
+
+
 def prompt_union(trace, lanes, lengths):
     """Count transfers for deferred admission of both prompts, with a fixed starting cache."""
     def payload(keys):
@@ -263,11 +312,15 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("--budget-mib", type=int, nargs=2, metavar=("GPU0", "GPU1"),
                         help="simulate LRU growth beyond post-prompt payload to these limits")
+    parser.add_argument("--residency-floor", action="store_true",
+                        help="compare seeded transfer floors for layer, stripe and initial ownership")
     parser.add_argument("--prompt-union", action="store_true", help="bound joint prompt upload traffic")
     parser.add_argument("--joint", action="store_true", help="replay paired independent expert windows")
     parser.add_argument("--local-cut", type=int, choices=range(1, 48), nargs="+",
                         help="simulate local expert traffic at these layer cuts only, with fixed cache bytes")
     args = parser.parse_args()
+    if args.residency_floor and (args.prompt_union or args.local_cut):
+        parser.error("--residency-floor selects all ownership models without prompt replay")
     if args.prompt_union and not args.joint:
         parser.error("--prompt-union requires --joint")
     budgets = [n << 20 for n in args.budget_mib] if args.budget_mib else None
@@ -309,6 +362,11 @@ def main():
             picks = 8 * sum(map(len, prompts))
             if args.local_cut or len(prompts) != 2 or any(sum(row.values()) != picks for row in trace["demand"]):
                 raise ValueError("Invalid striped prompt totals")
+        if args.residency_floor:
+            print(json.dumps(dict(run=i, steps=steps, width=trace.get("width", 1),
+                                  **residency_floor(trace, steps, actual, budgets))))
+            continue
+        if trace.get("striped"):
             if args.prompt_union:
                 print(json.dumps(dict(run=i, **prompt_union(trace, run["lanes"], list(map(len, prompts))))))
                 continue

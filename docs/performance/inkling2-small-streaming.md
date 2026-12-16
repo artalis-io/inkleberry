@@ -1359,3 +1359,58 @@ inputs and fell 3.9% on mixed inputs. Distributing pinning across both
 owners reduced total pinned decode coverage in the mixed run. Neither
 panel establishes a repeatable speedup. Keep delayed pinning and test
 earlier submission separately from source selection.
+
+## Separating compulsory transfers from avoidable reloads
+
+How much can eviction alone change after prefill? Use the actual
+post-prompt contents on each GPU. Feed those keys as the first group
+to the existing byte-level [offline bound](../../tools/bound_small_turnover.py)
+and subtract their initial load. At each subsequent layer the entire
+active selection must fit, including both rows for joint decode.
+Duplicate picks count once. The oracle can retain fractions of an
+expert and evict bytes in order of farthest future use. Only the
+offline tool reads future routes. It reports compulsory first loads
+on the assigned device, minimum reloads and their sum. Compare with
+online whole-expert LRU using the same fixed assignment, retaining
+current selections, retiring inaccessible entries first and touching
+each distinct expert in first-pick order.
+
+- Local assigns layers 0–23 to GPU 0 and the rest to GPU 1.
+- Stripe assigns by expert parity, even for later reloads.
+- Initial owner prefers local if present, otherwise keeps an existing
+  peer copy there. Experts absent on both GPUs go to the layer owner.
+  Freeze that decision throughout the continuation.
+
+All columns below give **offline minimum / online LRU GiB**, summed
+across devices. Each device's capacity defaults to its captured
+starting payload. These are counterfactual byte counts. They exclude
+peer results, synchronization and allocator growth. Comparing rows
+does not simulate how changing ownership affects the next prompt.
+
+| Capture and run | Local | Stripe | Initial owner |
+|---|---:|---:|---:|
+| soloroute1 first | 142.56 / 213.63 | 75.67 / 153.62 | 103.05 / 307.09 |
+| soloroute1 repeat 1 | 79.06 / 157.98 | 120.91 / 196.22 | 76.63 / 155.83 |
+| soloroute1 repeat 2 | 81.08 / 159.66 | 118.83 / 193.70 | 79.31 / 158.13 |
+| stripehist1 Hungarian/math | 120.46 / 174.41 | 69.37 / 151.21 | 71.44 / 149.68 |
+| stripehist1 legal/extraction | 118.80 / 159.29 | 58.88 / 129.18 | 65.35 / 128.57 |
+| pairunion1 run 1 | 182.23 / 294.54 | 134.28 / 281.53 | 136.07 / 286.97 |
+| pairunion1 run 2 | 139.78 / 195.61 | 88.45 / 181.40 | 92.13 / 183.46 |
+| tcjointtrace1 run 1 | 137.07 / 260.99 | 128.63 / 269.60 | 121.70 / 251.39 |
+| tcjointtrace1 run 2 | 137.33 / 261.28 | 128.48 / 269.53 | 121.63 / 251.28 |
+
+The first solo layer-local minimum includes 127.06 GiB absent on
+the target GPU. Even perfect eviction can only affect the rest.
+After prior layer-local decode, the two repeats start with just
+58.25 and 60.78 GiB compulsory on the layer owners. Fixed striping
+then adds over 48 GiB of compulsory demand on each repeat. A rule
+based solely on preserving the initial peer location can also do
+poorly online, as the first solo row shows. Keep placement decisions
+separate from eviction and use the actual preceding request mix.
+
+```bash
+python3 -B tools/replay_small_continuation.py --residency-floor "$RAW/soloroute1/trial/long8192"
+for path in stripehist1/parallel pairunion1/protected tcjointtrace1/joint; do
+    python3 -B tools/replay_small_continuation.py --joint --residency-floor "$RAW/$path/pair8192" || exit 1
+done
+```
