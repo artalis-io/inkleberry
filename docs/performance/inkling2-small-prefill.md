@@ -2846,7 +2846,7 @@ from that window's demand. These bytes are already included in H2D.
 | Eight picks | 1023.23 | 1049.55 | 39.51 | 7.949 | 8.221 | 235 / 242 |
 
 All three timed candidates matched both controls on the 56 generated
-tokens, prefill and continuation logit hashes and per-format selection
+tokens, prefill and continuation logit hashes and per-GPU selection
 counts. Zero swap and zero measured process storage reads. Initial
 TTFT ranged from 25.928 to 25.963 s. Across candidates the highest
 sampled GPU memory was 90,852 / 91,270 MiB and peak RSS was
@@ -2913,7 +2913,7 @@ and a fresh return to it. Windows and quantization remain fixed.
 | freshwave8 | 31.652 | 10.971 | 10.549 / 10.452 | 90868 / 89312 |
 | freshreadyret | 31.577 | 10.952 | 10.570 / 10.467 | 90868 / 89312 |
 
-All 15 first predictions, full logit digests and per-format pick counts
+All 15 first predictions, full logit digests and per-GPU pick counts
 matched. Per-device total and pinned expert upload bytes were identical
 at corresponding positions. Zero measured process storage reads and
 zero prompt boundary swap. Peak RSS across all arms was 323,408,952 KiB.
@@ -2984,7 +2984,7 @@ zero-read return, 39.03 of 40.08 extra GiB came from unused uploads.
 Keep first-window prediction opt-in. The 8,199-row gain depends on
 a seven-row tail and does not generalize to this sequence.
 
-All 21 first predictions, full logit digests and per-format expert
+All 21 first predictions, full logit digests and per-GPU expert
 pick counts agreed across corresponding inputs. No sampled process
 swap. Peak RSS including mappings reached 381,427,612 KiB. The
 initial request spent 10.96 s allocating pinned sources. Across
@@ -3026,3 +3026,113 @@ Even eliminating all copy-only and idle intervals at this kernel
 schedule leaves 7.977 s, about 2,733 tok/s. This is a fixed-schedule
 estimate from an instrumented run. The attention callback, which
 includes dense projections and other work, averaged 4.302 s.
+
+### Isolating the 512-row direct BF16 path · 16 December
+
+The earlier [wide projection trial](#wide-projections-with-bounded-attention-scratch)
+used split components. Recheck the [Maya tile size](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L3585-L3597)
+on the current direct BF16 experimental profile. The 21.8K fresh
+trace attributes 0.670, 0.346 and 0.160 s on average to three
+SM120 TSS MMA kernel names, plus 0.168 s to split-K reduction.
+Those are exclusive wall intervals with only that kernel name
+active, classified by Nsight short name. They motivate testing
+dense product geometry but do not identify a math error.
+
+Use the 21,800-token C control `fresh218b/extended` (128 rows,
+one initial prompt followed by two replays). On core-1 under the
+same campaign root, see `dense512screen3/run.sh` for builds,
+reservation and comparison. Host sources come from `wide16` with
+the 512-capable handoff header from `np32a`, whose text driver
+was checked byte-identical. Use `np32a`'s CUDA sources and build
+flags, changing `IFN_SMALL_ATTENTION_TILE` to 512 on both sides.
+Earlier attempts `dense512screen` and `dense512screen2` stopped
+before inference due to the older host header and an unresolved
+relative AVX2 object symlink respectively.
+
+**Reject the uniform change.** All three first tokens matched, but
+all three logit hashes changed from `600d8bb3…` to `e7add5ef…`.
+The GPU selection totals changed from 4,164,709 / 4,206,491 to
+4,165,485 / 4,205,715. This net shift cannot count how many individual
+routing decisions changed. Observed times were 30.723, 10.317 and
+11.247 s. They do not qualify a speedup. Peak GPU memory was
+90,880 / 89,314 MiB. No sampled swap or measured process disk reads.
+
+**Isolation.** Keep 512 rows everywhere except the direct BF16 path
+in `ifn_dense_product`. In `dense512split/run.sh` each full 512-row
+call uses four consecutive 128-row products on the same stream and
+advances contiguous input and output offsets. Retain the wide
+attention scratch, frame library, 128-row score tiles and tail logic.
+This restored all three reference first tokens, full logit digests
+and per-GPU selection totals. Times were 31.057, 10.162 and 10.353 s.
+The split retained the wider path's scheduling outside those products.
+The result implicates the direct dense product geometry on this
+fixture. It does not identify a specific cuBLAS accumulation order
+or establish which numerical result is closer to an FP32 oracle.
+
+#### Changing-input check and opt-in reproduction
+
+Run the same seven-prompt rotation as above. `dense512turn` reused
+the scratch split. `dense512ret` returned to unmodified 128 rows.
+The maintained variant instead advances the direct product input
+and output pointers in the attention dispatcher. The existing
+stream owns the operand scratch throughout. Neither the FP32
+reference nor Mini uses this switch.
+
+Build the current Small CUDA probe using `dense512real/build.sh`
+(the 512 build flags above plus `-DIFN_SMALL_DIRECT_128`).
+Use `dense512split/tilehost/layerhost.so` as before. The CUDA library
+reports a product chunk size of 128 and generation reports carry
+`dense_chunk=128` separately from `attention_tile=512`. The latter
+alone cannot identify compatible arithmetic. Use the same
+`NO_PEER_ACCESS=1` and GPU guards as the baseline. From the
+checkout root on the reserved device:
+
+```bash
+compute-sanitizer --tool memcheck --error-exitcode 7 python3 -B \
+  test/inkling2_small_cuda_state.py "$CUDA" --direct-chunk
+TC_TURNOVER=solo SUITE=dev LENGTH=21800 REPEAT=7 TC_OUTPUTS=1 \
+  bash tools/benchmark_small_campaign.sh extended
+```
+
+The focused memcheck in `dense512real2/check.log` reported zero errors.
+For two opposite last values, all 512 projected rows and the following
+scalar row matched four 128-row calls byte for byte. Perturbing row 512
+left the previous 511 outputs unchanged and changed both row 512 and
+its continuation. This tests causality at fixed arithmetic separately
+from equivalence to the scalar implementation.
+
+**Open scalar comparison.** The original `--wide-dense --long-prompt`
+fixture failed its exact scalar comparison on both `np32a` and
+`dense512real` (see `dense512check`). Both memcheck logs contain
+zero memory errors. The test stops at that assertion, so later
+checks in that invocation did not run. In `dense512why` the first
+failing group starts at zero-based position 36, the first 16-row
+group eligible for direct BF16. Its first scalar result was
+0.03947357088327408 versus 0.03955078125 grouped. All 16 differences
+were identical between libraries. Every grouped value matched
+round-to-nearest-even BF16 of the corresponding scalar result.
+This explains this fixture's first mismatch. Preserve the existing
+assertion and keep the direct profile experimental.
+
+| Trial | Attention / direct rows | First s | Fresh tok/s | Expert H2D GiB | Peak GPU MiB |
+|---|---|---:|---:|---:|---|
+| turn218ret | 128 / 128 | 31.587 | 1944.89 | 1015.14 | 90868 / 89312 |
+| dense512turn | 512 / 128 scratch | 30.966 | 2033.86 | 1011.41 | 89124 / 89316 |
+| dense512ret | 128 / 128 | 31.568 | 1942.99 | 1015.29 | 89128 / 89314 |
+| dense512real2 | 512 / 128 maintained | 30.951 | 2030.67 | 1011.43 | 89126 / 89314 |
+
+The maintained CUDA SHA-256 was
+`a103b8ca7fe0d68a1728d9a935c7884153fd192274ad12dd1555c0150f00ac22`.
+All four arms matched on seven corresponding first tokens, full
+logit hashes and per-GPU pick counts. Only the tile and chunk
+identifiers differed in generation configuration. Peak RSS was
+381,427,612 KiB. Zero measured process storage reads and sampled swap.
+The maintained path's slowest post-startup TTFT was 11.552 s versus
+11.559 and 11.574 s. One observation per transition cannot establish
+a latency percentile.
+
+**Decision.** Retain the opt-in split for further testing. Pooled
+throughput improved 4.4–4.5% over both controls. Traffic also decreased
+slightly, so this is a whole-path measurement. Require independent
+route traces, long continuations, MTP and multi-request qualification
+before considering promotion. No default, ABI or Mini changes.

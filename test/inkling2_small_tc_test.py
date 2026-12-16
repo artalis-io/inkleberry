@@ -228,6 +228,17 @@ class Profiles(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_dense_profile(lib, enabled)
 
+    def test_direct_dense_chunk_is_explicit_and_requires_wide_attention(self):
+        from inkling2_small_text import check_dense_profile
+        from types import SimpleNamespace
+        lib = SimpleNamespace(ifn_small_cuda_dense_parts=lambda: 1, ifn_small_cuda_attention_tile=lambda: 512)
+        self.assertIsNone(check_dense_profile(lib, True, 1))
+        lib.ifn_small_cuda_dense_chunk = lambda: 128
+        self.assertEqual(check_dense_profile(lib, True, 1), 128)
+        lib.ifn_small_cuda_attention_tile = lambda: 128
+        with self.assertRaisesRegex(ValueError, "dense chunk"):
+            check_dense_profile(lib, True, 1)
+
     def test_dense_split_isolation(self):
         from inkling2_small_text import check_dense_profile
         from types import SimpleNamespace

@@ -10,7 +10,7 @@ import math
 from inkling2_small_text import CudaAttention, HIDDEN
 
 
-def attention_isolation(first, second, share=None, global_layer=None, wide=False, long_prompt=False):
+def equal_score_weights():
     query_width, value_width = 6144, 1024
     # Zero scores give each value and the sink equal weight. Only the
     # first output coordinate reads an attended value.
@@ -23,6 +23,49 @@ def attention_isolation(first, second, share=None, global_layer=None, wide=False
     C.memmove(output, bf16_one, 2)
     weights = (C.c_void_p * 24)(*[C.addressof(zero)] * 12)
     weights[2], weights[6] = C.addressof(value), C.addressof(output)
+    # Retain all three backing buffers for the lifetime of the pointer array.
+    weights.backing = (zero, value, output)
+    return weights
+
+
+def direct_chunk_probe(library, gpu):
+    """Compare like arithmetic across tiles and perturb only the last input."""
+    stage = CudaAttention(library, gpu)
+    if (stage.lib.ifn_small_cuda_dense_chunk() != 128 or stage.lib.ifn_small_cuda_dense_parts() != 1
+            or stage.lib.ifn_small_cuda_attention_tile() != 512):
+        raise ValueError("Expected direct 128-row products and 512-row attention")
+    weights = equal_score_weights()
+    vector = C.c_float * HIDDEN
+
+    def project(width, last):
+        source, result = (vector * width)(), (vector * width)()
+        inputs = (C.c_void_p * 3)(*[C.addressof(source)] * 3)
+        output = bytearray()
+        with stage.lane(513):
+            for start in range(0, 512, width):
+                for i, row in enumerate(source):
+                    row[0] = last if start + i == 511 else (1 if (start + i) % 2 else -1)
+                stage.attention_rows(weights, inputs, 0, start, result, width)
+                output.extend(bytes(result))
+            source[0][0] = 1
+            stage.attention_rows(weights, inputs, 0, 512, result, 1)
+            output.extend(bytes(result[0]))
+        return output
+
+    positive, negative = project(512, 1), project(512, -1)
+    if positive != project(128, 1) or negative != project(128, -1):
+        raise AssertionError("Chunked products changed a projected row or continuation")
+    row = C.sizeof(vector)
+    if positive[:511*row] != negative[:511*row]:
+        raise AssertionError("Future value changed an earlier row")
+    if positive[511*row:512*row] == negative[511*row:512*row] or positive[512*row:] == negative[512*row:]:
+        raise AssertionError("Missing perturbed value or its history")
+    print("Direct dense chunk, causal prefix and scalar continuation passed")
+
+
+def attention_isolation(first, second, share=None, global_layer=None, wide=False, long_prompt=False):
+    weights = equal_score_weights()
+    zero, value, output = weights.backing
     vector = C.c_float * HIDDEN
 
     def advance(sequence, position, sign):
@@ -422,5 +465,11 @@ if __name__ == "__main__":
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--wide-dense", action="store_true")
     parser.add_argument("--long-prompt", action="store_true")
+    parser.add_argument("--direct-chunk", action="store_true", help="Run the separate direct BF16 chunk probe")
     args = parser.parse_args()
-    run(args.library, args.gpu, args.wide_dense, args.long_prompt)
+    if args.direct_chunk:
+        if args.wide_dense or args.long_prompt:
+            parser.error("Use --direct-chunk on its own")
+        direct_chunk_probe(args.library, args.gpu)
+    else:
+        run(args.library, args.gpu, args.wide_dense, args.long_prompt)

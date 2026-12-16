@@ -44,6 +44,13 @@ extern "C" int ifn_small_cuda_decode_tile_version(void) { return 1; }
 extern "C" int ifn_small_cuda_flash_version(void) { return 1; }
 #endif
 
+#ifdef IFN_SMALL_DIRECT_128
+#if !defined(IFN_SMALL_DENSE_TC) || !defined(IFN_SMALL_DENSE_DIRECT) || IFN_SMALL_ATTENTION_TILE != 512
+#error "128-row direct products require the 512-row BF16 attention experiment"
+#endif
+extern "C" int ifn_small_cuda_dense_chunk(void) { return 128; }
+#endif
+
 #ifdef IFN_SMALL_DENSE_TC
 #include "inkling2_small_dense_tc.cuh"
 extern "C" int ifn_small_cuda_dense_parts(void) { return ifn_dense_parts; }
@@ -650,8 +657,18 @@ cudaError_t ifn_small_device_bf16(ifn_small_cuda_sequence *s, const uint8_t *wei
                                             size_t(rows) * cols * 2, matrix));
 #ifdef IFN_SMALL_DENSE_TC
     // Keep decode, verification, small side projections and paired requests on the control.
-    if (rows >= 768 && count >= 16)
+    if (rows >= 768 && count >= 16) {
+#ifdef IFN_SMALL_DIRECT_128
+        // Preserve the control's cuBLAS geometry. Stream order protects the shared operands.
+        while (count > 128) {
+            IFN_SMALL_CUDA_TRY(ifn_dense_product(s->blas, s->stream, s->tc, matrix, input, out, rows, cols, 128));
+            input += 128 * cols;
+            out += 128 * rows;
+            count -= 128;
+        }
+#endif
         return ifn_dense_product(s->blas, s->stream, s->tc, matrix, input, out, rows, cols, count);
+    }
 #endif
 #ifdef IFN_SMALL_WIDE_DENSE
     if (count >= 16 && rows % 16 == 0 && cols % 8 == 0) {

@@ -2399,6 +2399,8 @@ def write_generation(args, library, loader, results):
     if getattr(args, "dense_tc", False):
         numerical["dense_profile"] = ("bf16-rn-direct-f32-v1" if args.dense_parts == 1
                                           else f"bf16x3-k{args.dense_parts}-f32-v1")
+    if getattr(args, "dense_chunk", None):
+        numerical["dense_chunk"] = args.dense_chunk
     if args.mapped_pages:
         numerical["pageable_backing"] = "private-shard-willneed-v1"
     if args.prompt_prefetch:
@@ -2496,6 +2498,11 @@ def check_dense_profile(library, enabled, expected=32):
     parts = getattr(library, "ifn_small_cuda_dense_parts", None)
     if (parts is not None) != enabled or (enabled and parts() != expected):
         raise ValueError("Dense tensor-core profile and attention library differ")
+    chunk = getattr(library, "ifn_small_cuda_dense_chunk", None)
+    if chunk is not None:
+        if not enabled or expected != 1 or chunk() != 128 or library.ifn_small_cuda_attention_tile() != 512:
+            raise ValueError("Unexpected Small direct dense chunk")
+        return 128
 
 
 def run(args):
@@ -2582,7 +2589,7 @@ def run(args):
                          for gpu, owned in zip(gpu_ids, ranges) if args.cuda_attention]
             for stage in attention:
                 check_attention_tile(library, stage.lib, continuation=args.continue_tc)
-                check_dense_profile(stage.lib, args.dense_tc, args.dense_parts)
+                args.dense_chunk = check_dense_profile(stage.lib, args.dense_tc, args.dense_parts)
                 check_flash_profile(stage.lib, args.flash)
             if args.retain_dense:
                 for stage in attention:
