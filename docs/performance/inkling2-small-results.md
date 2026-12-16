@@ -3000,3 +3000,282 @@ to 91,568 / 92,120 MiB. The kernel uses 8 KiB per block on-chip,
 with no additional persistent buffers. The temporary reserve issue
 remains. Retain v2 for further testing. No claim for paired,
 speculative, Mini, server or untested workload performance.
+
+### Fixed-budget layer cut replay
+
+A 24/24 split gives equal layer counts and very unequal transfer
+volumes in [sustained decode](inkling2-small-profiling.md#scalar-decode-gaps-and-bf16-projections).
+Test whether moving layers to the first card alone avoids reloading
+experts. Run the following in a fresh campaign directory. Raw outputs
+are in `localcuts1` on core-1. Each row gives the modeled sum of
+expert uploads in GiB at each cut. The default cut reproduced the
+previous local replay on all six traces.
+
+```sh
+for path in peercost512a/trial/long8192 eptrace21c/trial/long21800
+do
+  python3 -B tools/replay_small_continuation.py "../$path" --local-cut 24 25 26 27 28 29 30
+done
+```
+
+| Request | 24 | 25 | 26 | 27 | 28 | 29 | 30 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| C 511 steps, first | 229.14 | 220.10 | 215.01 | 219.24 | 218.92 | 220.42 | 229.44 |
+| C repeat 1 | 205.62 | 200.54 | 195.40 | 203.27 | 204.12 | 206.76 | 331.27 |
+| C repeat 2 | 194.02 | 190.61 | 187.51 | 191.53 | 193.66 | 197.20 | 323.03 |
+| Hungarian 63 steps, first | 70.84 | 71.41 | 71.88 | 73.05 | 73.73 | 74.50 | 75.58 |
+| Hungarian repeat 1 | 29.01 | 28.02 | 26.26 | 24.91 | 29.51 | 34.16 | 38.90 |
+| Hungarian repeat 2 | 31.21 | 30.71 | 29.73 | 28.74 | 33.33 | 37.94 | 42.33 |
+
+Keep 24/24 for now. Moving two layers cuts repeat C bytes by 4.2%
+pooled, yet raises first Hungarian traffic. Moving six increases
+repeat C traffic by 64%. No cut in this sweep consistently addresses
+the bottleneck. This model fixes each device's post-prompt occupancy,
+initial keys and actual expert choices. It changes only local eviction
+priority and expert ownership. It cannot predict timing, KV, dense
+placement costs, reallocation headroom or the next prompt's residency.
+Measured bytes always reconcile against the recorded 24/24 split.
+
+[Maya's two-device single-token scheduler](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/src/ik2/ik2_main.cu#L11849-L11932)
+partitions each layer's experts, starts remote work first, processes
+hits while misses copy and returns rows in pick order for combination.
+The key opportunity is concurrent expert **computation**, including
+resident experts. Delegating only local misses that hit on the peer
+does little once the local cache fills. Keep this distinction in a
+future controlled test. The earlier parity replay already shows why
+blindly striping every expert can sacrifice too much locality.
+
+### Scalar decode controls after staged attention
+
+The [callback trace](inkling2-small-profiling.md#scalar-decode-gaps-and-bf16-projections)
+identified two bounded experiments. Each changes one factor from
+the `prod512c` and `prod21hu` controls above, using their original
+three-run commands and CUDA v2 product kernel. Controls were recorded
+earlier, so small changes may include timing noise. No prefix reuse,
+no paired or MTP results.
+
+* Softcap. [Maya's argmax path](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/src/ik2/ik2_main.cu#L3612-L3635)
+  can return just the selected ID. Small qualification hashes every
+  post-softcap FP32 logit and resolves ties in order. Preserve this
+  check and divide the independent scalar tanhf calls across the
+  existing bounded OpenMP team. Add `-DIFN_SMALL_PARALLEL_SOFTCAP`
+  to the `wide16/host.sh` parallel rows build and set HOST to its
+  layerhost.so. Raw directories are `soft1b` and `soft2`. The first
+  build attempt in `soft1` stopped before inference because the
+  shell expanded an unset ORIGIN. Preserve literal `$ORIGIN` for ld.
+* Slot search. To reduce allocator churn in mixed-format refills,
+  set each cache's existing `slot_window` to 16 immediately after
+  `prefer_decode_layers`, then back to 1 after the decode loop.
+  This scratch-only change in `slot16d1/run.sh` and `slot16hu/run.sh`
+  never changes prompt scan policy. Do not combine the regular
+  `--slot-window` CLI option with prompt scan.
+
+| Input / output | Arm | First decode tok/s | Warm decode tok/s | Warm ITL p50/95/99 ms | Warm decode uploads GiB/request | Peak MiB GPU 0/1 |
+|---|---|---:|---:|---|---:|---|
+| C 8192 / 512 | Control | 20.40 | 22.29 | 43/62/72 | 168.11 | 91568/92120 |
+| | Softcap | 20.86 | 22.72 | 42/61/71 | 168.11 | 90872/89312 |
+| | Slot search | 20.90 | 22.95 | 42/60/71 | 168.97 | 91562/92132 |
+| Hungarian 21800 / 64 | Control | 11.81 | 20.31 | 46/67/98 | 26.31 | 92750/94274 |
+| | Softcap | 11.97 | 20.75 | 45/66/100 | 26.31 | 92750/94274 |
+| | Slot search | 11.80 | 20.39 | 46/67/100 | 26.33 | 92764/94274 |
+
+All 12 experimental runs matched control tokens, first and full
+logit hashes and prompt tensor-core counts. Softcap also matched
+per-device decode upload bytes exactly. No measured process storage
+reads or swap changes. No change in allocated GPU buffers for
+softcap. Peak differences reflect sampling and allocation timing.
+Keep parallel softcap opt-in. The 1.9–2.2% warm gains do not
+justify a default change. The slot experiment raises traffic and
+the Hungarian improvement is below 0.5%, so retain ordinary LRU.
+Hungarian first TTFT was 32.758 s with softcap and 31.907 s with
+slot search. Neither is evidence of improved prefill.
+
+### Demand ranking on the solo continuation
+
+The [striped pair replay](inkling2-small-streaming.md#prompt-demand-as-a-decode-eviction-signal--16-december)
+suggested testing the same prompt ranking on the original single
+request. The solo experiment first orders slots by prompt demand,
+then preserves that order within each half when it moves off-stage
+layers to the eviction front. Both operations are timed inside the
+first decode interval. No expert moves between devices.
+
+Use `prod512c/run.sh` with `DECODE_LOCAL_LRU=ranked` in place of
+`DECODE_LOCAL_LRU=1` for the same C 8,192 input and 512 predictions.
+The candidate script in `ranksolo1` checks all three runs against
+`prod512c`, including identical settings except for the eviction
+policy, first and full logits, TC picks, tokens and zero process swap.
+Both used the same staged-attention CUDA binary. This is a historical
+control comparison, with two warm repetitions per process.
+
+| Policy | First decode s | Warm decode s | Warm tok/s | ITL p50 / p95 / p99 ms | Warm decode uploads GiB |
+|---|---:|---|---:|---|---|
+| Off-stage first | 25.052 | 22.927 / 22.926 | 22.29 | 43.08 / 61.91 / 72.26 | 167.70 / 168.52 |
+| Prompt rank within stage | 24.970 | 22.359 / 22.348 | 22.86 | 42.34 / 58.79 / 70.37 | 158.38 / 159.13 |
+
+Warm prefill rates were 953.87 and 955.08 tok/s. The longest warm
+interval increased from 136.38 to 141.49 ms. Sampled peaks on GPU 0 /
+1 were 91,568 / 92,120 and 89,132 / 89,310 MiB. The candidate recorded
+17,195,008 process storage bytes in the first decode. Neither arm
+recorded storage reads in warm decode. The 2.6% warm rate increase
+and 5.6% traffic reduction warrant retaining the qualification switch.
+Leave ordinary solo LRU as the default. No MTP was used here.
+
+A fixed-capacity replay of hit protection alone on `eptrace8b` and
+`eptrace21c` showed no change in upload bytes over the short
+continuations (`stripehist1/solo.py`). Keep hit protection separate
+from the solo experiment.
+
+## Solo scratch and decode residency · 16 December
+
+The first long solo test used the same 16K expert workspace for every
+length. On a prompt of 8,192 rows, both 8K and 16K run one expert
+window per layer. Can we recover decode capacity without splitting a
+single window? Replaying the three 511-step routes from
+`peercost512a` with local LRU and 1,536 MiB more space per GPU
+projected 11.53 / 11.43 / 10.68 GiB fewer uploads. That model used
+different initial eviction order and fixed budgets. It does not
+predict elapsed time.
+
+On core-1, `ranksolo8k1/run.sh` repeats `ranksolo1` with
+`IFN_SMALL_PASS_8K` replacing `IFN_SMALL_PASS_16K` in the matching host
+and CUDA builds. The smaller build also uses narrow grid indexing.
+Keep the same 8 GiB reserve per card, demand ranking, 24/24 decode,
+original checkpoint, TC profile, FP32 history and no prefix reuse.
+Both use `NO_PEER_ACCESS=1` and `DECODE_PEER=0`. Reproduce with the
+[ranked solo setup](#demand-ranking-on-the-solo-continuation)
+and `LENGTH=8192 REPEAT=3 TC_OUTPUTS=512 DECODE_LOCAL_LRU=ranked bash tools/benchmark_small_campaign.sh extended`.
+Raw generation files are under each run's `trial/long8192`.
+
+| C prompt, 512 outputs | 16K control | 8K |
+|---|---:|---:|
+| First prefill / decode s | 25.996 / 24.970 | 25.942 / 24.051 |
+| Warm prefill tok/s | 955.08 | 968.05 |
+| Warm decode s | 22.359 / 22.348 | 21.548 / 21.570 |
+| Warm decode tok/s | 22.86 | 23.70 |
+| Warm output/s including prefill | 16.55 | 17.05 |
+| Warm ITL p50 / p95 / p99 ms | 42.34 / 58.79 / 70.37 | 40.97 / 56.36 / 66.75 |
+| Warm decode uploads GiB | 158.38 / 159.13 | 147.65 / 149.53 |
+| Sampled peak GPU 0 / 1 MiB | 89132 / 89310 | 89134 / 89312 |
+
+All three runs matched every generated token, prompt and continuation
+logit digests and TC pick counts. Neither process swapped. The first
+control recorded 17,195,008 storage bytes. Both warm arms recorded zero.
+The warm rates pool two repeats after the first generation, counting
+511 intervals per repeat. Warm decode upload volume fell 6.4% and
+throughput rose 3.7% at essentially unchanged peak allocation. First
+maximum gap increased from 246.06 to 251.52 ms. Keep 8K as a short
+prompt benchmark option. These separate processes with a historical
+control do not establish a general launch policy for longer prompts.
+
+## Parallel clipping for a single attention row · 16 December
+
+The [8K trace](inkling2-small-profiling.md#accounting-for-solo-time-outside-expert-dispatch--16-december)
+found 1.195 ms per token in a one-block clip launch repeated 48 times.
+`IFN_SMALL_DECODE_CLIP` adds a version 3 continuation option on top
+of version 2. Each query head and its relative vector have separate
+blocks. Each thread multiplies its channel by a BF16 weight and
+stores its squared product in shared memory. One thread adds those
+squares in channel order, then the block applies the same scale.
+The two barriers include threads outside the 16-channel relative
+vector. The existing path still handles multi-row calls. A single
+row at a prompt tail can take the new path.
+
+### Qualification
+
+On core-1 with CUDA 13.5, add `-DIFN_SMALL_DECODE_CLIP` to
+`products2/operator.sh` (single-query fixture) and
+`ranksolo8k1/build.sh` (8K library). Retain `--fmad=false`.
+The first scalar build is `clipone1/nv.so`, SHA-256
+`cc93acd1e774bd7e3cac95318eb982f1f4080f35c2f7ce6c93360995813bbb3e`.
+Raw commands are in the campaign's `clipone1`, `clipchecks1` and
+`clipchecks2` directories.
+
+```sh
+compute-sanitizer --tool memcheck --error-exitcode 19 ./att
+for mode in synccheck racecheck; do
+    compute-sanitizer --tool "$mode" --kernel-name kns=ifn_small_clip_one \
+        --error-exitcode 19 ./att || exit 1
+done
+```
+
+All 28 local and global cases matched scalar attention bitwise,
+including 8192/8193 and 32768 positions. The expanded fixture also
+compared the clipped vectors directly at 1024, 8192, 8193 and 32768,
+including zero norm and amplified inputs. Memcheck passed. The first
+synccheck invocation used an unsupported filter spelling and the
+dependent `clipb1` run stopped before inference. With the corrected
+filter both synccheck and racecheck passed on the expanded binary.
+Measured median µs for one complete attention call, 12 samples per
+case after three warmups (`clipone1`).
+
+| Positions | v2 before | v3 | v2 after |
+|---|---:|---:|---:|
+| Local 8192 | 53.2 | 33.8 | 54.3 |
+| Global 8192 | 221.2 | 201.7 | 221.2 |
+| Global 21800 | 693.7 | 670.2 | 693.2 |
+| Global 32768 | 1637.4 | 1613.3 | 1636.4 |
+
+### C 8192 / 512 screen
+
+Repeat `ranksolo8k1` with only the new CUDA binary (`cliprank1`).
+Across the first and both warm requests, all 512 predictions,
+first and full FP32 logit hashes, TC pick counts and each GPU's
+decode upload bytes matched. No recorded storage reads or swap.
+Each rate pools the two warm repeats. Controls ran earlier.
+
+| Measure | v2 | v3 |
+|---|---:|---:|
+| First prefill / decode s | 25.942 / 24.051 | 25.954 / 23.666 |
+| Warm decode s | 21.548 / 21.570 | 20.954 / 20.978 |
+| Warm decode tok/s | 23.70 | 24.37 |
+| Warm prefill tok/s | 968.05 | 969.48 |
+| Output/s including prompt | 17.05 | 17.41 |
+| ITL p50 / p95 / p99 ms | 40.97 / 56.36 / 66.75 | 39.84 / 55.17 / 65.64 |
+| Sampled peak GPU 0 / 1 MiB | 89134 / 89312 | 90688 / 91268 |
+
+Observed 2.8% higher decode throughput. One sample per GPU in the
+candidate exceeded the control peak. The next highest samples were
+89,132 / 89,310 MiB. Expert payload high water marks matched exactly
+(78,743,384,064 and 81,024,675,840 bytes). The kernel adds 516 bytes
+of static shared memory per block and no persistent buffers. Sampling
+does not establish the cause of the higher peak.
+
+### Hungarian 8192 / 128 reversal
+
+On the separate Hungarian input, `cliphu1/run.sh` used the same
+8K reservation and ranked local eviction. From the campaign root
+use the same launch environment as `cliprank1` with `SUITE=held`,
+`REPEAT=7`, `LENGTH=8192`, `TC_OUTPUTS=128`. Use the 8K
+`pairwindow8k1/layerhost.so` in all three processes. Run
+`bash tools/benchmark_small_campaign.sh extended` in order with
+`CUDA` pointing to `ranksolo8k1/nv.so`, `clipone1/nv.so` and
+`ranksolo8k1/nv.so` and separate OUT paths. Binary hashes and
+full argument vectors are in each arm's `hashes` and `long8192.cmd`.
+From the maintained checkout, run
+
+```bash
+python3 -B tools/benchmark_small_campaign.py compare-decode-clip \
+  "$RAW"/cliphu1/{before,candidate,after}/long8192/generation.json
+```
+
+| Measure | v2 before | v3 | v2 after |
+|---|---:|---:|---:|
+| First prefill tok/s | 322.21 | 317.51 | 323.14 |
+| First decode tok/s | 16.89 | 17.35 | 16.91 |
+| Warm decode median [range] | 25.56 [24.94–26.52] | 26.29 [25.70–27.40] | 25.59 [24.97–26.57] |
+| Warm prefill median tok/s | 1045.60 | 1045.35 | 1045.70 |
+| Warm median output/s including prompt | 10.00 | 10.11 | 10.00 |
+| Warm ITL p50 / p95 / p99 ms | 37.35 / 54.10 / 66.82 | 36.24 / 52.67 / 65.94 | 37.22 / 53.86 / 66.70 |
+| Sampled peak GPU 0 / 1 MiB | 90678 / 91270 | 90692 / 91270 | 90696 / 91270 |
+
+All 21 requests produced 128 outputs and matched on tokens, full
+and first logit hashes and prompt pick counts. Corresponding per-GPU
+decode uploads were identical. No warm process storage reads or
+sampled swap. The six warm samples per arm each count 127 intervals.
+Paired bootstrap of median decode rates by repeat index gives +2.86%
+[+2.47%, +3.20%] versus before and +2.75% [+2.01%, +3.07%] versus
+after (95%, 10,000 resamples). These intervals describe repeated
+runs of this one prompt. First prefill was 1.5–1.7% slower. Warm
+prefill changed by less than 0.04%. Retain the opt-in v3 path for
+Small qualification. No default changes. See also the
+[two-history screen](inkling2-small-batching.md#single-row-clipping-with-two-independent-histories--16-december).

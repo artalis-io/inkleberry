@@ -1811,3 +1811,464 @@ overlapping. The copy filter is a payload proxy for this trace.
 
 GPU 1 carries 88.4% of these bytes. The last eight layers alone
 do not explain the skew. See the [placement replay](inkling2-small-results.md#fixed-budget-layer-cut-replay).
+
+### Can the existing prefill frame projections accelerate scalar decode?
+
+The two gaps around attention in `hottrace4` sum to 3.513 ms per
+step. Even eliminating both would only move a 43.94 ms step to
+40.43 ms (24.7 tok/s). This is an upper bound on the opportunity
+from moving the work in these gaps alone.
+
+On core-1, `framestep3` times `ifn_frame_project` after input
+packing and one warmup, with 16 calls per layer and phase.
+`framestep4` stages independent channel products into 18 KiB
+of shared memory per block and folds them on one thread in the
+original order. Both include the host libm score round trip.
+Allocation, initial upload, packing, final export and comparison
+are excluded. Values are the sums of 96 mean times, in ms for the
+whole row group. Inputs are synthetic (seed 13). Each run checked
+both phases of all 48 layers against the CPU implementation and
+tested rejection and recovery after an infinite gain.
+
+| Rows | Existing projection | Parallel products with ordered sum |
+|---:|---:|---:|
+| 1 | 25.370 | 5.091 |
+| 2 | 25.841 | 5.109 |
+| 4 | 26.186 | 5.180 |
+| 8 | 26.552 | 5.493 |
+| 16 | 26.633 | 5.723 |
+| 32 | 26.900 | 7.161 |
+| 128 | 28.677 | 11.323 |
+
+The candidate already exceeds the entire singleton gap with inputs
+resident. Keep CPU frame preparation for scalar decode. At two rows
+the arithmetic costs 2.55 ms per row. That leaves under 1 ms per row
+for gathering and returning state if replacing two serial CPU calls.
+The existing independent pipeline does not dynamically gather rows.
+
+The scratch implementations and build commands remain in the campaign
+directories above (`run.sh`, `frame-*.csv`). For a fresh numerical check
+with either instrumented shadow library, run the following from the
+checkout with the library path in `HOST`.
+
+```sh
+for rows in 1 2 4 8 16 32 128; do
+    python3 -B test/inkling2_small_cuda_frame.py "$HOST" --rows "$rows" || exit 1
+done
+```
+
+The bracketed repeat in `lanecheck1` ran all seven sizes on each
+arm. One row took 25.350 / 5.083 / 25.337 ms and two rows took
+25.699 / 5.111 / 25.700 ms (control / candidate / control).
+All 2,016 layer-phase checks passed. The decision for singleton
+decode stands. No experimental frame kernel entered the runtime.
+
+## Two-card decode latency by dependency · 16 December
+
+The [independent-pair captures](inkling2-small-batching.md#where-the-second-card-helps-and-where-it-waits)
+contain 6,096 joint callbacks per arm. Group device events by enclosing
+callback and device. An upload is one of the six bank sizes checked by
+`analyze_small_campaign.py --paired`. Each projection wave has one
+activation separating equal counts of up and down kernels. The last
+wave in a callback with misses consumes the newly uploaded experts.
+The diagnostic scripts live under `$RAW/pairreturn8a`. Run with Python 3
+from there. Pass `../stripeprof2/joint ../stripeprof1/parallel` to
+`pair_timing.py`. The other three scripts use the sibling paths directly.
+
+| Median by device and callback, µs | Joint layer owner | Striped concurrent |
+|---|---:|---:|
+| Entry to first weight copy on that GPU | 223.5 | 447.1 |
+| First copy start minus last resident down end | −279.4 | +96.3 |
+| Last copy end to first missing up start | 34.7 | 70.9 |
+| Absolute skew between final uploads, both devices missing | — | 686.0 |
+
+In 73.8% of 7,513 striped device visits with both waves the first copy
+started **after** the last resident kernel finished. The local rate was
+26.1% of 4,796. In 2,495 visits both cards uploaded weights. Advancing
+the faster card's missed projections by the upload skew could shift at
+most 0.140 s of that work into the other GPU's copy window, summed over
+visits (`pair_bound.py`, minimum of skew and earlier GPU's missing
+projection span). The gain on the critical path could be much smaller.
+
+`pair_wall.py` partitions the 5,029 striped callbacks with misses from
+entry through route selection (0.491 s), to first weight transfer
+(1.933 s), through final weight transfer (9.380 s), through final
+expert projection (0.704 s), to ordered combine (0.247 s) and through
+exit (0.085 s). The first-to-last transfer span includes intervening
+launches, gaps and resident work. Its duration exceeds the DMA union.
+The corresponding spans for 4,804 local callbacks with misses were
+0.141, 1.618, 9.621, 0.639, 0.001 and 0.068 s.
+
+`pair_pin.py` divides bytes by cumulative device copy time separately
+by source kind. Striped pageable copies moved 184.32 GiB at 21.44
+GiB/s and pinned copies moved 60.62 GiB at 52.69 GiB/s. The layer
+owner reached 27.89 and 52.70 GiB/s respectively. Pricing pageable
+copies at the observed pinned rate while retaining all per-GPU gaps
+and taking the later finish per callback gives 6.04 s instead of
+9.38 s striped. This sensitivity estimate ignores shared bandwidth
+contention and the cost of staging or pinning. It does not justify
+locking the whole checkpoint. `pair_layers.py` shows pageable traffic
+distributed across the model, including 49.71 GiB on layers 0–7 and
+25.30 GiB on layers 44–47. Moving a single pin range cannot cover it.
+
+The paired analyzer reports `pair_refills` for direct reproduction of
+the source totals, first-to-last window and final-upload skew. The
+first upload on **either** GPU began at median +402.7 µs striped.
+The table above counts each participating device separately. Both
+captures passed the 48-callback check per step and per-card byte
+reconciliation.
+
+### Two separate scheduling experiments
+
+Start with `stripepaircheck1` and the [pair recipe](inkling2-small-batching.md#reproducing-the-pair-experiments)
+using `TC_PAIR=parallel TC_TURNOVER=0`. Use `tc8pair1/serial` as
+the correctness oracle. Archived scripts, independent patches and
+diagnostics are in `pairreturn8a`. Apply each patch separately with
+`patch -p2` at the source root. Use the corresponding archived
+`build.sh` and `run.sh` files, with new output paths. The original
+build uses a host wait before returning packed rows and another before
+returning control to the ordered projection.
+
+- `return-event.patch` adds `IFN_SMALL_PAIR_RETURN_EVENT`. The peer
+  writes to a disjoint spare region of the owner's output and order
+  arrays, records an event and gates scatter on the owner stream.
+  Both sender and receiver drain before reuse. No new allocations.
+  Raw build and memcheck in `pairreturn1`, timing in
+  `pairreturn8a/{event,control}`. CUDA SHA256
+  `392fc911497ae1e3c3ec0dd3599b71347eb8dbc85003a7f45781c6834b36fe1c`.
+- `ready-wave.patch` adds `IFN_SMALL_PAIR_READY_WAVE`. Each uploader
+  issues its missing projections when its final descriptor arrives.
+  The original peer handoff remains. No extra storage. Raw build
+  and memcheck in `pairready1`, timing in `pairready8a/ready`.
+  CUDA SHA256
+  `fae92518448ca46dbd7853b83ddce6b4462b8e8fdd00168ca4b921c25e2abf27`.
+
+| Two warm pairs | Decode s by pair | Aggregate tok/s | ITL p95 / p99 ms | Prefill tok/s | GPU peaks MiB |
+|---|---|---:|---|---:|---|
+| Earlier control | 17.629 / 17.629 | 14.41 | 171.98 / 202.21 | 1051.05 | 89134 / 89316 |
+| Event return | 17.546 / 17.543 | 14.48 | 170.94 / 202.32 | 1054.43 | 91568 / 92132 |
+| Fresh control | 17.605 / 17.623 | 14.42 | 175.76 / 202.14 | 1054.73 | 91568 / 89320 |
+| Independent miss wave | 17.363 / 17.507 | 14.57 | 171.09 / 201.16 | 1053.90 | 89134 / 89322 |
+
+Both experiments passed synthetic scalar comparisons across devices
+and both formats, Compute Sanitizer memcheck (zero errors) and all
+six real histories against serial tokens, first and full logit digests
+and TC dispatch. All three new processes peaked near 331.6 GiB RSS,
+had zero filesystem inputs and uploaded 987.34 MiB per warm transition.
+Peaks are sampled and include prefill. The longest interval between
+emissions stayed above 8 s because prompt admission still blocks decode.
+
+**Reject both changes for the maintained path.** Improvements of 0.4%
+and 1.0% over the fresh control are small at two measured pairs per
+process, with no evidence of improved worst-case service. Preserve the
+raw patches for reproduction. The next high-value question is how
+much of the 9.38 s transfer window can be removed by avoiding misses
+at fixed capacity. Any replacement must also preserve the next
+prompt's locality on unseen workload transitions.
+
+## Alternating 8K layers on two independent histories
+
+Core-1 raw `pairlayersns1/run.sh` uses the isolated
+[alternating layer fixture](inkling2-small-batching.md#layer-alternating-prefill-feasibility-on-core-1)
+with the protected corpus preset, 3 pairs and 128 outputs per lane.
+The sole capture range `ifn_pair_prefill` brackets the first warm
+pair (C/docs) from immediately before scheduling through retirement
+of the second prefill. The profiler stops before decode. Compare
+against `pairlayers2`, which uses the same scheduler without tracing.
+Both arms passed the single-window serial comparison on all six lanes.
+Use a fresh destination for the guarded run, then analyze with
+
+```sh
+python3 -B tools/analyze_small_long.py --paired-prefill \
+  "$RAW/pairlayersns1/protected/pair8192.sqlite" \
+  "$RAW/pairlayers2/protected/pair8192" >paired.json
+```
+
+The analyzer checks the unprofiled histories, every seven-launch
+expert sequence, selection totals, and both lanes' upload counters.
+Each layer has two successive windows, one per lane. It also checks
+the disjoint kernel and copy partition against the device union.
+The raw trace took 15.118 s compared with 13.483 s unprofiled.
+Use the trace for attribution only. Profiling added about 12%.
+
+| Activity anywhere on the two GPUs | Wall s |
+|---|---:|
+| Kernel, no copy | 5.680 |
+| Kernel and copy | 1.136 |
+| Copy, no kernel | 5.656 |
+| Neither | 2.645 |
+
+Of the 400,649 launches, 32,335 expert groups account for 226,345.
+At least one expert kernel ran for 3.00 s including overlap, with
+both GPUs running expert groups for 1.52 s. Attention kernels with
+names containing flash, score_tile, clip_queries, grouped_values or
+attention_state occupied 1.39 s. Other nvjet products occupied 0.98 s
+and frame kernels 0.68 s. These times are subsets of the table.
+Measured simultaneous device activity including copies was 4.72 s.
+Of the 2.645 s without kernels or copies, 2.118 s fell inside expert
+callbacks. Idle here includes runtime work and waits.
+
+| Lane and layer range | Pageable GiB | Pinned GiB | Exposed upload s | Upload with kernel s |
+|---|---:|---:|---:|---:|
+| First, 0–39 | 100.60 | 27.67 | 3.527 | 0.644 |
+| First, 40–47 | 45.27 | 0 | 1.592 | 0.152 |
+| Second, 0–39 | 11.26 | 5.39 | 0.283 | 0.255 |
+| Second, 40–47 | 5.72 | 0 | 0.144 | 0.081 |
+
+The main opportunity is first-lane expert delivery. Exposed expert
+uploads occupied 5.546 s of the 5.656 copy-only seconds. Only 33.05
+of 195.91 GiB came from pinned sources. Keep the 61,432 MiB pin cap.
+No evidence here supports changing attention precision.
+
+### Logical versus physical copy accounting
+
+On this unmapped run, Nsight emitted two records for each of 290
+peer calls, one device-to-host leg and one host-to-device leg with
+both memory kinds set to device. `logical_bytes` matches process and
+correlation ID, the peer runtime API, opposite devices and identical
+sizes before counting each payload once. The capture contains
+196.26 GiB logical H2D, 90.78 MiB D2H, 58.50 GiB local D2D and
+28.46 GiB between devices. The raw `transfers` field preserves both
+legs for auditing. Neither the logical count nor CUPTI's short
+leg intervals establish physical PCIe bandwidth.
+
+### Carrying history across an uneven prompt pair
+
+The warm-up has 8,192 and 8,191 tokens. Resetting the shared predictor
+on the shorter length cleared the entire history at the 8,192-row
+threshold. That left the C/docs pair with no first-lane prediction.
+Try keeping the history for this pair only, then test descending
+frequency instead of first-use order. This predicts expert weights
+and never reuses prior user KV state.
+
+Raw `pairpredict1/run.sh` changes the isolated fixture's reset from
+the minimum to the maximum of these two lengths. `pairpredict2/run.sh`
+also replaces the predictor's selection order with
+`tuple(e for e, n in Counter(picks).most_common())`. Retain the same
+C/docs and Python/CUDA panel, GPU guards, comparison and controls
+as `pairlayers2`. Each arm ran once with two measured pairs.
+
+| Run | C/docs s | Python/CUDA s | Prefill tok/s | Decode tok/s | Output/s incl. prefill | Prompt uploads GiB | ITL p95 / p99 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| pairlayers2 | 13.483 | 11.915 | 1290.19 | 15.74 | 8.88 | 390.70 | 197 / 271 |
+| pairpredict1 | 12.344 | 11.975 | 1347.45 | 15.73 | 9.04 | 396.24 | 196 / 268 |
+| pairpredict2 | 12.494 | 11.990 | 1338.36 | 15.75 | 9.02 | 394.30 | 196 / 265 |
+
+Both trials matched all six serial histories, including token arrays,
+logit digests and TC dispatch. Each peaked near 362 GiB RSS with zero
+process swap or filesystem inputs. Peak GPU MiB were 90690 / 91266
+and 90694 / 91244. Frequency ordering reduced unused predictions
+across the two pairs from 19.50 to 16.28 GiB but cost 0.7% in
+pooled prefill versus first use. Unused means unused by the predicted
+lane. The second lane can still hit that expert.
+
+Keep first-use order for subsequent experiments. Preserving history
+improved pooled prefill 4.4% and end-to-end throughput 1.8% with
+5.54 GiB more traffic. Only C/docs improved. This does not justify
+changing the global threshold or enabling predictions for a short
+lane beside an arbitrarily long prompt. Test heterogeneous pairs
+separately before recommending a scheduling policy.
+
+## Use second-lane attention to fetch the next layer
+
+The first lane accounted for 5.119 s of the 5.546 s of exposed
+expert uploads in the alternating C/docs trace. After that lane
+has completed a layer the second lane finds most of its experts
+resident. Test spending its attention interval on next-layer hits
+predicted from the preceding pair. Compare to the maximum-length
+reset and first-use predictor above. No new pinned stage.
+
+In the isolated fixture, the second visit to layer L targets L+1
+for L = 0 through 46. Restrict candidates to prior selections
+still backed by the host cache and absent from the correct GPU.
+Both lanes share only immutable weight metadata and expert slots.
+Cache NVFP4 per-bank scale denominators from actual layer loads
+before using them in speculative lookups. A missing scale, missing
+RAM entry or non-adjacent lookup is fatal. Retain the current and
+predicted layers through the sweep, stop submitting at routing,
+drain both uploaders and verify at the destination. Discount
+speculative misses in the interval that submitted them. Credit
+usefulness against actual picks at the destination. The initial
+pair has no prior history and performs no speculative transfers.
+
+All four raw directories below have a guarded `run.sh` recording
+the isolated source transformation and full settings. Use a fresh
+destination under the same raw root. Both arms include the metadata
+cache and counter changes. The test driver reuses the next-MX
+switch only in this isolated copy and records the all-layer trial
+as `pair-next-layer-yield-v1`. Do not use the ordinary next-MX
+switch to reproduce these results on an unmodified driver.
+
+| Patched test/inkling2_small_text.py | SHA256 |
+|---|---|
+| Control | `9ef73933b0a1eb4cfc06925ac407cea22a065e27206f3162107903e41b9129c9` |
+| One layer ahead | `050ef8a5c954e4a506d8b85b022f86bcb5bb9531e33d06f3ffc09d06605166a5` |
+
+The repository pair ran candidate first. The mixed pair reverses
+the order. Each process warms with 8,192 and 8,191 tokens and
+then processes two pairs of 8,192-token inputs with 128 outputs
+per lane. There are 32,768 measured input tokens, 508 decode
+transitions and 512 outputs. The comparison checks both arms
+against serial execution and rejects mismatched configuration,
+dispatch counts, lane totals, token arrays, logit digests or swaps.
+
+```sh
+for i in 1 2; do
+  ref=protectedcorpus1
+  if [ "$i" = 2 ]; then ref=stripefresh1; fi
+  python3 -B test/inkling2_small_tc_pair.py \
+    --prefetch-control "$RAW/pairaheadctl$i/protected/pair8192/interleaved.json" \
+    "$RAW/$ref/serial/pair8192/generation.json" \
+    "$RAW/pairahead$i/protected/pair8192/interleaved.json" || exit 1
+done
+```
+
+| Raw run | Prefill tok/s | Aggregate decode tok/s | Output/s incl. prefill | Upload GiB in prefill | ITL p95 / p99 ms | GPU peaks MiB |
+|---|---:|---:|---:|---:|---|---|
+| pairaheadctl1 | 1348.40 | 15.78 | 9.06 | 396.26 | 196 / 266 | 89122 / 89308 |
+| pairahead1 | 1472.52 | 15.75 | 9.39 | 400.79 | 196 / 273 | 90696 / 91256 |
+| pairaheadctl2 | 1534.70 | 24.09 | 12.06 | 337.55 | 113 / 144 | 90702 / 91260 |
+| pairahead2 | 1656.67 | 23.99 | 12.50 | 344.79 | 114 / 150 | 90698 / 91256 |
+
+| Input | Control TTFT left / right s | Trial TTFT left / right s | Wall s control / trial |
+|---|---|---|---|
+| C/docs | 12.24 / 12.34 | 11.30 / 11.40 | 30.51 / 29.62 |
+| Python/CUDA | 11.86 / 11.96 | 10.75 / 10.85 | 25.99 / 24.88 |
+| Hungarian/math | 10.62 / 10.75 | 9.81 / 9.93 | 21.78 / 21.01 |
+| Legal/extraction | 10.48 / 10.60 | 9.73 / 9.85 | 20.66 / 19.94 |
+
+All four processes matched their six serial histories. Peak RSS
+was about 362 GiB on the repository panel and 350 GiB on templates.
+No swaps or process filesystem inputs were observed. Warm-up prefill
+took 31.38 s in both repository runs and 31.37 / 31.45 s on templates.
+The trial moved 145.15 GiB and 139.10 GiB one layer early, including
+speculation that did not pay off. Total warm prompt traffic rose
+1.1% and 2.1%. Prefill improved 9.2% and 7.9%, with end-to-end
+throughput up about 3.6% in each panel. This measures a scheduling
+benefit despite extra transfers. Exact overlap requires a separate
+trace of the trial.
+
+Keep as a candidate for already queued independent requests. Both
+decode rates decreased slightly and both p99 intervals increased.
+One process per configuration and panel cannot establish stable
+tail behavior. No effect on first use was demonstrated. Keep the
+native scheduling decision separate from this experimental fixture.
+
+## What would perfect expert residency buy in solo decode?
+
+On core-1, `soloroute1` repeats the [8K solo workspace run](inkling2-small-results.md#solo-scratch-and-decode-residency--16-december)
+with `INKLEBERRY_SMALL_TRACE_CONTINUATION=1`. Reuse the same CUDA and host
+libraries. The initial LRU snapshot now mirrors prompt demand ranking
+before replay partitions by layer. The real first step still pays for
+ranking. The standard timing summarizer correctly refused diagnostic
+I/O. Running the final comparison in `soloroute1/run.sh` separately
+confirmed all three 512-token sequences, both logit digests and pick
+counts against the 16K control. Use the untraced run for throughput.
+
+Each warm repeat had 511 steps of 48 blocking `decode_post` callbacks.
+The table reports actual upload bytes and elapsed seconds inside
+`DeviceExperts.select`. Excess is the sum over uploading calls of
+elapsed time minus that layer's median zero-upload time in the same
+repeat. Every layer has at least 254 zero-upload observations. The
+difference includes refill, host scheduling, synchronization and
+changed projection paths. It does not isolate DMA time.
+
+| Owner and layers | Upload GiB | Callback s | Estimated excess s |
+|---|---:|---:|---:|
+| GPU 0, 0–23 NVFP4 | 16.40 / 16.44 | 3.18 / 3.24 | 0.84 / 0.89 |
+| GPU 1, 24–39 NVFP4 | 78.79 / 80.69 | 4.68 / 4.73 | 3.11 / 3.16 |
+| GPU 1, 40–47 MXFP8 | 52.46 / 52.40 | 3.37 / 3.35 | 2.23 / 2.21 |
+
+GPU 1 carries 89% of uploads. Outside the callback, 10.37 s per
+repeat remains. Replacing uploading calls with hit medians would
+leave 15.42 / 15.42 s, about **30.2 ms per step or 33.1 tok/s**.
+This is a sensitivity estimate. It assumes all other work stays
+fixed. Even this optimistic scenario needs another 6.4 ms per step
+to match [Maya's published 42 tok/s](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/docs/INKLING2.md#61-measured).
+The checkpoint, KV precision, prompt and timing conditions differ.
+
+Reproduce from `soloroute1` with the following commands.
+
+```sh
+python3 -B tools/replay_small_continuation.py trial/long8192 --local-cut 24 25 26 27 28 29 30
+python3 - <<'PY'
+import json, statistics
+from pathlib import Path
+p = Path('trial/long8192')
+for i in (1, 2):
+    rows = json.loads((p / f'continuation-{i}.json').read_text())['routes']
+    for lo, hi in [(0, 24), (24, 40), (40, 48)]:
+        volume = elapsed = excess = 0
+        for layer in range(lo, hi):
+            group = rows[layer::48]
+            assert len(group) == 511 and all(row[0] == layer for row in group)
+            hit = statistics.median(ns for _, _, b, ns, _ in group if not b)
+            for _, _, b, ns, _ in group:
+                volume += b
+                elapsed += ns
+                if b:
+                    excess += ns - hit
+        print(i, lo, volume / 2**30, elapsed / 1e9, excess / 1e9)
+PY
+```
+
+Moving the cut to 26 lowers simulated warm uploads from 158.0 / 159.7
+to 151.1 / 153.2 GiB. Even the control model overstates live traffic
+by about 10 GiB because it freezes the initial payload budget. Keep
+24/24. Profile the 20.3 ms per step outside these callbacks and the
+cost of single-device resident computation before changing placement.
+
+## Accounting for solo time outside expert dispatch · 16 December
+
+The uninstrumented ranked 8K workspace is `ranksolo8k1`. Reproduce the
+first request's trace with the same environment, `profile-extended`
+instead of `extended` and the existing NVTX decorators. The original
+`hot8rank1/run.sh` added a second copy of five decorators that are now
+in the tree. The analyzer rejected their nested ranges. The diagnostic
+`hot8rank1/outer.sh` verified strict same-thread and same-label nesting
+in each adjacent pair and removed only the 73,683 duplicate inner
+ranges in a derived SQLite copy. The original capture is intact.
+The normal analyzer then passed the full token, first and full logit
+hash, pick count, swap and step checks. For a fresh capture without
+duplicate instrumentation use the original database directly.
+
+```sh
+python3 -B tools/analyze_small_campaign.py trial/long8192.sqlite \
+  ../ranksolo8k1/trial/long8192 --continuation >segments.json
+```
+
+Mean milliseconds per step from the final segment (128–511), first
+generation. Instrumentation and first-use residency differ from the
+warm miss trace above. Inactive time is contained in wall time.
+
+| Host interval | Wall ms | Both GPUs inactive ms |
+|---|---:|---:|
+| Layer callback | 0.145 | 0.145 |
+| Before attention | 1.814 | 1.814 |
+| Attention including projections | 13.300 | 1.058 |
+| Before routed experts | 1.529 | 1.529 |
+| Router, experts and post-convolution | 22.023 | 6.175 |
+| GPU handoff | 0.049 | 0.039 |
+| Head callback | 1.208 | 0.070 |
+| Before layer callback including inter-step work | 2.635 | 2.635 |
+| Other | 0.053 | 0.053 |
+
+Of 42.756 ms total, 20.733 ms lies outside the expert callback.
+Attention alone takes 64% of that remainder. To inspect cumulative
+kernel time in the original trace, join CUPTI kernel short names and
+sum durations starting with step 128. This capture ends at decode.
+
+```sql
+SELECT s.value, count(*), sum(k.end-k.start) / 384000000.0 AS ms_per_step
+FROM CUPTI_ACTIVITY_KIND_KERNEL k JOIN StringIds s ON s.id=k.shortName
+WHERE k.start >= (SELECT start FROM NVTX_EVENTS WHERE text='ifn_scalar_step'
+                  ORDER BY start LIMIT 1 OFFSET 127)
+GROUP BY s.value ORDER BY ms_per_step DESC;
+```
+
+BF16 projections across all stages took 8.395 ms. The attention
+value products, query clipping, score tile and attention state took
+1.954, 1.195, 0.942 and 0.686 ms respectively. The old 16K trace
+showed 1.190 ms for the same 48 clip calls. Each uses just one block
+for the whole row. This is a repeatable opportunity of at most 2.8%
+of step time with the rest of the schedule fixed.

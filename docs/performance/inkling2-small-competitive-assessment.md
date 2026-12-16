@@ -24,16 +24,30 @@ prefix hits. Maya's UD-Q4_K_XL GGUF and FP16 KV differ from our
 original NVFP4/MXFP8 checkpoint and FP32 KV. Those prefill-only
 measurements stopped at the first prediction.
 
-A [subsequent 64-token continuation](inkling2-small-results.md#one-query-attention-after-a-long-prompt)
-using the experimental prefill and tiled scalar attention measured
-1,758 tok/s through the first token and 14.69 tok/s for subsequent
-tokens on warm 21.8K Hungarian repeats. The first request reached
-682 and 9.57 tok/s respectively. Maya’s reported 42 tok/s is 2.86×
-the warm continuation rate, with unmatched context and residency.
-The older short warm decode result cannot predict this workload.
-The main remaining scheduling difference in decode is Maya’s
-concurrent expert execution on both cards. Our scalar continuation
-switches to layer ownership after striped prefill.
+With [staged single-query products](inkling2-small-results.md#single-query-attention-with-staged-fp32-products)
+the 21,800-token Hungarian request took 31.905 s to first prediction
+on first use and averaged 12.343 s on two repeats (1,766 tok/s).
+Subsequent decode advanced at 11.81 and 20.31 tok/s respectively
+(63 steps each). The previous warm rate was 14.69. Maya’s 42 tok/s
+is about 2.07 times the new warm result, with unmatched context and
+residency. No paired baseline appears in its published Small table.
+
+The solo control returns to one layer owner at a time for decode.
+The [512-token run](inkling2-small-profiling.md) spent 43.94 ms per
+late decode transition with no simultaneous device activity. At
+42 tok/s the **entire** budget would be 23.81 ms. Even eliminating
+the 8.46 ms of copy-only time would leave 35.48 ms. Maya starts
+the remote GPU early and overlaps resident picks with uploads.
+[Selective remote hits](inkling2-small-results.md#longer-continuation-on-the-same-c-prompt)
+alone gave 18.19 versus 18.41 tok/s on the earlier attention build.
+The [two-history comparison](inkling2-small-batching.md#where-the-second-card-helps-and-where-it-waits)
+kept both cards active for 3.39 of 18.23 s with striped decode.
+Yet the time spent uploading expert weights without concurrent kernels
+grew from 6.08 to 7.40 s. This costs decode throughput on repeated
+C and English despite improving cache locality for the next prompt.
+Maya's separate copy stream, device events and fixed cache slots
+remain important differences. The paired experiment cannot predict
+a solo speedup.
 
 The most relevant differences in the publication revision are in
 [ik2_main.cu](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu).
@@ -341,8 +355,10 @@ optional `--compare-decode` arm instead uses `decode_with` for two
 independent model rows, with scalar retirement tails. The `mixed` mode
 has no common phase barrier. Neither is MTP. With four requests the
 pipeline can repeat the two prompts in reverse order unless four distinct
-prompts are supplied. The campaign supplies four. Eight lanes, dynamic
-admission, slot recycling and prefix reuse are unavailable in this driver.
+prompts are supplied. The campaign supplies four. The subsequent
+[turnover screen](inkling2-small-batching.md#independent-request-turnover-at-two-four-and-eight-lanes)
+extends independent overlap to eight distinct requests. Dynamic
+admission, slot recycling and prefix reuse remain unavailable in this driver.
 The Mini service's published B=2 cohort contract does not qualify Small.
 
 ## External source audit

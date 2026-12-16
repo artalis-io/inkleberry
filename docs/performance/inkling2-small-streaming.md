@@ -1025,3 +1025,289 @@ mean wall times are close to local execution. The controls came
 from the preceding experiment. This is a screening result on one
 prompt, with no claim about other thresholds or workload families.
 No promotion code was retained.
+
+### Locality versus concurrent scalar expert execution
+
+The [callback trace](inkling2-small-profiling.md#scalar-decode-gaps-and-bf16-projections)
+at 8K shows only one active device at a time in ordinary layer-local
+decode. [Maya](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/src/ik2/ik2_main.cu#L11849-L11932)
+partitions experts between devices within a layer and copies remote
+rows back together. The original Small selective peer path sends
+one 18 KiB message per remote expert. Only a mixed route with a
+peer hit can use it. Changing which picks go remote and how their
+results return are separate experiments.
+
+**Where to place experts.** Replayed local LRU with even/odd placement
+only inside selected layer ranges using `peercost512a` (scratch
+replay in `stripecheck1/run.sh`). As in the
+[cut replay](inkling2-small-results.md#fixed-budget-layer-cut-replay),
+the input snapshot, bytes and routes are fixed. Keeping all eight
+MXFP8 layers striped increases modeled warm C uploads to 373 and
+368 GiB from 206 and 194. The last two layers alone give 198 and
+186 GiB. A layer's maximum of two upload volumes is an optimistic
+overlap estimate. Actual refill, device switches and GPU projection
+still need timing.
+
+Raw `suffix46c/run.sh` tests placement on both GPUs with the existing
+individual return copies. Prefer parity on layers 46–47 at the
+post-prompt reorder. On a mixed miss there, load even picks on GPU 0
+before delegating, preserve existing local hits and keep the normal
+all-miss fallback. No new CUDA code. The run's scratch policy tag
+was rejected by the standard summary parser. Kept the parser strict
+and ran the script's independent generation checks directly. All three
+512-token outputs, first and full logits hashes and TC pick counts
+matched `prod512c`. GPU 0 handled 4,098 delegated rows in 1,021 calls
+per request. Measured first uploads fell from 211.64 to 201.47 GiB
+and repeat uploads from 168.11 to 161.60 GiB/request. Repeat decode
+rose from 22.29 to 22.47 tok/s but full repeat time changed from
+31.51 to 31.59 s. Warm p95 was 60 ms versus 62. Peaks were
+90,872/89,312 MiB. No measured process reads or swap delta.
+Reject this policy. No scheduling or admission changes retained.
+
+**How to return rows.** On build `products2`, a fully resident
+four/four NVFP4 split took about 174 µs against 164 µs all local
+in `residentEP2`. MXFP8 took 210 µs against 262 µs. Four separate
+copies give up to three removable startups per layer. At 13.3 µs
+per historical staged 90 KiB handoff that is roughly 40 µs of
+opportunity before packing overhead. This is a scale estimate,
+not a measured 18 KiB link latency. Even 40 µs saved at every
+layer would save just 1.92 ms per token.
+
+Add `-DIFN_SMALL_DECODE_PACK` to the `products2` build.
+Reuse the existing prompt gather and scatter kernels when the peer
+owns all outstanding slots and at least two rows. Gather into dead
+gate/up scratch and return one contiguous FP32 buffer to the unused
+second output row of the owner's prompt workspace. Wait for peer
+completion before scattering on the owner stream. The ordered
+reduction still reads each original slot. Validate the order before
+launch. A single remote row or a pending local refill keeps the old
+copies. No extra persistent allocation, format change or Mini change.
+The packed binary SHA-256 from `residentPack1/build.sh` is
+`4e23e71a31b1ae933fc380cad9c8bbde700e1284734ab1a7ac602c3cfbfa3828`.
+Control `products2/nv.so` is
+`ecf65e25d3e37719f91d470536539af1f9eb926939bd7aac69b9024b98ae9216`.
+
+Use the campaign lock, both UUID guards and both visible devices.
+The single-device smoke wrapper hides GPU 1 if used to launch
+the test itself (`residentEP1` stopped with invalid device ordinal).
+Use the wrapper for each idle check before running the pair.
+
+```sh
+python3 -B test/inkling2_small_cuda_ep.py "$CUDA" --resident-decode
+```
+
+**8K C screen.** Use the [staged attention](inkling2-small-results.md#single-query-attention-with-staged-fp32-products)
+environment, both GPU guards, `wide16/layerhost.so`, and either
+`products2/nv.so` or `residentPack1/nv.so` as CUDA. Set a new OUT
+for each invocation. Scripts and hashes live in `pack8control` and
+`pack8trial`. Retain the source archive with each executable. The
+test-only pack flag is recorded in the CUDA build and hash, not the
+numerical profile ID, which is the same in both runs.
+
+```sh
+DECODE_PEER=1 DECODE_LOCAL_LRU=1 NO_PEER_ACCESS=1 TC_OUTPUTS=512 \
+  LENGTH=8192 REPEAT=3 bash tools/benchmark_small_campaign.sh extended
+python3 -B tools/benchmark_small_campaign.py compare-peer \
+  "$RAW/prod512c/trial/long8192/generation.json" "$OUT/long8192/generation.json"
+```
+
+| Request | Peer calls | Delegated rows | Individual decode s | Packed decode s | Saved ms |
+|---|---:|---:|---:|---:|---:|
+| First | 18366 | 54792 | 24.938 | 24.581 | 357.1 |
+| Repeat 1 | 4618 | 9756 | 23.615 | 23.545 | 69.4 |
+| Repeat 2 | 1552 | 3801 | 22.882 | 22.873 | 8.4 |
+
+Calls and rows include all delegated work, including individual copies.
+Both runs matched the independent layer-local control `prod512c` for
+all tokens, prompt and full logit digests and TC counts. Both peer
+runs matched each other's peer counters and per-card prefill and decode
+expert bytes on all three requests. No process storage reads or swap
+changes reported. Sampled peaks were 91,558/92,122 MiB vs 90,872/89,312.
+Throughput across the 511 first-request intervals went from 20.49 to
+20.79 tok/s and p95 stayed at 68 ms. Across the next 1,022 intervals,
+21.98 became 22.02 tok/s and p95 stayed at 65 ms. Warm prefill
+changed from 1,054 to 1,052 tok/s. Warm end-to-end times averaged
+31.02 and 31.00 s. No evidence of a steady-state win with two warm
+requests per arm. The local v2 rate was 22.29 tok/s. Keep the
+transfer experiment opt-in, with layer-local decode as the control.
+
+**Controlled resident timings.** In `residentPack5`, run
+`--resident-decode` in three fresh processes (individual, packed,
+individual). Both cards store all eight synthetic experts before timing.
+Hide selected owner descriptors between cases. Each sample times
+the scalar router through retrieval of the ordered projection, with
+host dispatch and status checks. It excludes cache refills and
+post-convolution. Vary eight input vectors and routing coefficients.
+Check every output byte against the fully local path. Each cell has
+160 timed calls per mask and direction after initial warmup. The
+raw logs retain nine masks, including 1–7 remote rows, and both
+directions. These are operator times in microseconds on core-1.
+
+| Format / owner | Remote mask | Control p50 | Packed p50 | Control after p50 | Packed p95 |
+|---|---|---:|---:|---:|---:|
+| NVFP4 / 0 | 0 | 164.3 | 163.7 | 163.3 | 165.5 |
+| NVFP4 / 0 | 0x11 | 135.6 | 137.0 | 135.7 | 141.8 |
+| NVFP4 / 0 | 0x55 | 173.5 | 137.0 | 173.5 | 144.8 |
+| NVFP4 / 1 | 0x55 | 175.5 | 144.8 | 173.6 | 146.3 |
+| MXFP8 / 1 | 0 | 261.5 | 262.4 | 260.8 | 262.8 |
+| MXFP8 / 1 | 0x11 | 209.5 | 209.6 | 209.4 | 212.3 |
+| MXFP8 / 1 | 0x55 | 210.5 | 171.4 | 202.4 | 173.7 |
+| MXFP8 / 0 | 0x55 | 209.3 | 171.5 | 209.1 | 173.6 |
+
+At a fixed four/four split the gain survives both adjacent controls.
+Two remote rows show no consistent gain. Even with perfect residency
+and four remote picks everywhere, substituting the measured 0x55
+medians for the packed build's all-local times would save about
+1.70 ms per token (24 NVFP4 layers owned by GPU 0, 16 by GPU 1 and
+8 MXFP8 by GPU 1). The actual remote-hit distribution and partial
+residency reduce the opportunity. The operator result alone cannot
+explain the published Maya decode gap.
+
+**Memory and failure checks.** The first full timing loop under
+Compute Sanitizer (`residentPack2`) exceeded 240 seconds. The next
+guard (`residentPack3`) refused a busy device while CUDA released
+memory. After both cards returned to idle, the original striped
+prefill and abort fixture (`residentPack4`) passed. The shorter
+`residentPack5` memory check removes timing repetitions, retains
+all inputs and masks, and includes abort followed by partial local
+refill. Both formats and directions passed with zero reported errors.
+
+```sh
+compute-sanitizer --tool memcheck --error-exitcode 19 \
+  python3 -B test/inkling2_small_cuda_ep.py "$CUDA" --check-resident
+```
+
+## Prompt demand as a decode eviction signal · 16 December
+
+The first pair used 243.88 GiB of expert uploads during decode.
+Only 82.90 GiB were absent on first use starting from the actual
+post-prompt cache. Even with perfect foresight, those bytes must be
+supplied for these placements. The larger total includes experts
+evicted before a subsequent reference. Can the two prompt routing
+histograms help keep those experts resident?
+
+The qualification driver records both prompts into one counter per
+layer, resets those counters for each pair and captures the initial
+device key order, pinned sources and subsequent selected IDs. The
+trace does not use outputs from a future request to rank slots.
+The simulation checks all 48 layers per step, 8 unique picks per row,
+pair overlap, prompt count totals, initial placement and aggregate
+uploaded bytes. It protects the current selection on each card. The
+real CUDA allocator can grow the cache or reclaim slots under pressure.
+The two simulation capacities measure sensitivity to that difference.
+
+Use the [pair recipe](inkling2-small-batching.md#reproducing-the-pair-experiments)
+and an empty destination. Raw capture on core-1 is
+`stripehist1/parallel/pair8192`. Exclude capture timings.
+
+```sh
+TC_TURNOVER=1 TC_PAIR=parallel INKLEBERRY_SMALL_TRACE_CONTINUATION=1 \
+  OUT="$capture" bash tools/benchmark_small_campaign.sh extended
+python3 -B test/inkling2_small_tc_pair.py "$RAW/stripefresh1/serial/pair8192/generation.json" \
+  "$capture/pair8192/interleaved.json"
+python3 -B tools/replay_small_continuation.py --joint "$capture/pair8192"
+python3 -B tools/replay_small_continuation.py --joint "$capture/pair8192" --budget-mib 75776 81920
+```
+
+All six traced histories matched the independent serial runs. Simulated
+decode upload GiB below use the same observed post-prompt contents in
+each column. Each row represents 254 transitions.
+
+| Requests | Capacity GiB | LRU | Prompt rank | Rank by cost | Protected | Compulsory |
+|---|---:|---:|---:|---:|---:|---:|
+| C, English | 136.88 | 263.68 | 246.97 | 246.88 | 182.28 | 82.90 |
+| Hungarian, math | 136.87 | 151.21 | 132.74 | 132.92 | 113.06 | 66.39 |
+| Legal, extraction | 136.91 | 129.18 | 107.50 | 108.26 | 99.73 | 57.18 |
+| C, English | 154.00 | 188.58 | 175.41 | 175.47 | 145.07 | 82.90 |
+| Hungarian, math | 154.00 | 96.93 | 85.42 | 85.79 | 86.85 | 66.39 |
+| Legal, extraction | 154.00 | 87.53 | 76.92 | 77.34 | 74.96 | 57.18 |
+
+- Prompt rank initializes LRU once per pair. More frequent experts
+  start nearer the protected end. Ties keep their previous recency.
+- Cost halves the score of pinned experts to approximate their lower
+  reload cost. Upload traffic changes little. Keep this in replay only.
+- Protected starts from prompt rank. An initially resident expert
+  earns protection on its first decode hit. Newly loaded experts
+  enter probation and need a later hit. The protected segment holds
+  at most 90% of initial resident bytes on each GPU. Demotions return
+  to probation. The segment expires at the end of the decode phase.
+  The live experiment reuses the existing segmented LRU for this
+  interval and keeps the normal prefill scan rules.
+
+The protected fraction came from a development sweep
+(`stripehist1/segprobe.py`, fractions 0, .25, .5, .75, .9, .95).
+C/English traffic flattened around .90. These transitions informed
+the experiment, so they cannot serve as independent release evidence.
+The 154 GiB rows assume every nominal cache byte is usable. They
+exclude allocator constraints, synchronization and copy contention.
+Always check timing on the live stack.
+
+## Bounded staging with alternating prompt lanes
+
+**Reject the paired staging variant.** The [two-slot rings](#independent-staging-rings-for-parallel-scans)
+previously lost 16.3% on single-history 16K prefill. The new
+[paired trace](inkling2-small-profiling.md#alternating-8k-layers-on-two-independent-histories)
+had 162.85 GiB of pageable transfers and 5.55 s of exposed expert
+uploads on the C/docs pair. The two-lane test asks whether the
+longer lifetime of each layer and predictor overlap can absorb
+the cost of an extra host copy.
+
+Raw `pairring1/run.sh` on core-1 reproduces the guarded experiment.
+Use a fresh campaign subdirectory with the same verified corpus.
+Apply the `pairpredict1` experimental schedule (first-use prediction
+and maximum-length reset). In that isolated driver permit staging
+with scan retention and striped TC continuation for this test.
+Keep the checked-in staging eligibility rules unchanged. Rebuild
+the 8K projection library with `IFN_SMALL_SCAN_FRESH` and
+`IFN_SMALL_SCAN_STAGE` alongside `IFN_SMALL_SCAN_DMA` for both arms.
+The resulting CUDA SHA256 was
+`556cb489143c9226ed0a1ed3465a2172510164f02efa5c94e024bc352f3da6b8`.
+The host came from `pairwindow8k1/layerhost.so`.
+
+After the GPU guards and common settings in the raw script, use
+
+```sh
+compute-sanitizer --tool memcheck --error-exitcode 7 python3 -B test/inkling2_small_cuda_ep.py "$CUDA"
+python3 -B test/inkling2_small_cuda_ep.py "$CUDA" --check-parallel
+export TC_TURNOVER=corpus TC_PAIR=protected LENGTH=8192 REPEAT=3 TC_OUTPUTS=128
+SCAN_STAGE=0 EXPERT_PINNED_MIB=61304 OUT="$PWD/direct" bash tools/benchmark_small_campaign.sh extended
+SCAN_STAGE=1 EXPERT_PINNED_MIB=61432 OUT="$PWD/staged" bash tools/benchmark_small_campaign.sh extended
+```
+
+The staged arm reserves 128 MiB of its allowance for four 32 MiB
+buffers. Both arms have 61,304 MiB available to pin expert backing.
+Both passed the six serial histories against `protectedcorpus1`,
+including token sequences, first and full logit digests and TC
+pick counts. The raw verifier checks the expected pin cap and
+`scan_stage_mib` before reconciling them for the single-window
+comparison. It checks every lane and GPU for complete staging of
+pageable prompt uploads in the staged arm, zero in the direct arm
+and zero staging in decode. Memcheck passed both formats, and
+parallel paired projections matched scalar on both devices.
+
+| Measure | Direct | Two-slot staging |
+|---|---:|---:|
+| Warm-up pair prefill s | 31.371 | 35.740 |
+| C/docs prefill s | 12.314 | 15.320 |
+| Python/CUDA prefill s | 11.894 | 14.935 |
+| Warm prefill tok/s | 1353.60 | 1083.06 |
+| Warm aggregate decode tok/s | 15.75 | 15.74 |
+| Output/s including prompt | 9.07 | 8.19 |
+| ITL p50 / p95 / p99 ms | 119.69 / 197.30 / 269.26 | 120.66 / 195.77 / 268.68 |
+| Warm prompt upload GiB | 395.83 | 394.81 |
+| Warm directly pinned / staged GiB | 73.17 / 0 | 73.13 / 321.68 |
+| Warm summed upload-call s | 23.76 | 34.50 |
+| Peak GPU 0 / 1 MiB | 90880 / 91260 | 90686 / 91260 |
+| Peak host RSS GiB | 362.00 | 362.12 |
+
+Each arm used one fresh process and two measured pairs with prefix
+reuse off. No observed filesystem inputs or process swaps. The first
+tokens on the two measured pairs arrived at 12.21 / 12.31 and
+11.79 / 11.89 s with direct upload, versus 15.20 / 15.32 and
+14.82 / 14.93 s with staging. Pooled prefill fell 20.0% and useful
+end-to-end output fell 9.7%. Decode changed by less than 0.1%.
+The trial adds 321.68 GiB each of host reads and writes to pack
+pageable weights. Upload-call time sums two workers and includes
+event waits and CUDA API costs. It cannot be added to wall time or
+attributed solely to memcpy. The sample supports keeping direct
+uploads on this machine. It does not characterize other CPUs.
