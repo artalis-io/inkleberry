@@ -858,6 +858,31 @@ class RefillTest(unittest.TestCase):
         cache.close()
         self.gpu.lib.ifn_small_cuda_cache_free.assert_called_once_with(0, 100)
 
+    def test_scan_recycle_respects_reserve_and_growth_margin(self):
+        cache = self.cache
+        cache.reuse_slots = cache.prompt_scan = cache.scan_recycle = True
+        cache.reserve = 1 << 20
+        cache.access(self.loader, 0, 0)
+        self.free = cache.reserve
+        cache.access(self.loader, 1, 1, prompt=True)
+        self.assertEqual((cache.reused, self.serial, cache.resident), (1, 1, 4))
+        self.free -= 1
+        self.assertIsNotNone(cache.access(self.loader, 2, 2, prompt=True))
+        self.free = cache.reserve + (2 << 20)
+        self.assertIsNotNone(cache.access(self.loader, 3, 3, prompt=True))
+        self.assertEqual((cache.reused, self.serial, cache.resident), (1, 1, 0))
+
+    def test_scan_margin_unchanged_for_decode_and_default(self):
+        cache = self.cache
+        cache.reuse_slots = cache.prompt_scan = True
+        for prompt in (True, False):
+            cache.scan_recycle = not prompt
+            self.free = 8 << 20
+            cache.access(self.loader, 0, 0)
+            self.free = (2 << 20) - 1
+            self.assertIsNotNone(cache.access(self.loader, 1, 1, prompt=prompt))
+            self.assertEqual((cache.reused, cache.resident), (0, 0))
+
     def test_reuse_rejects_size_change_or_low_memory(self):
         cache = self.cache
         cache.reuse_slots = True

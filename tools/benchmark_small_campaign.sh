@@ -99,6 +99,9 @@ if [[ -n ${SCAN_KEEP_ROWS:-} ]]; then
     [[ $SCAN_KEEP_ROWS =~ ^[1-9][0-9]*$ ]]
     proof+=(--scan-keep-rows "$SCAN_KEEP_ROWS")
 fi
+if [[ ${SCAN_RECYCLE:-0} = 1 ]]; then
+    proof+=(--scan-recycle)
+fi
 if [[ ${SCAN_STAGE:-0} = 1 ]]; then
     proof+=(--scan-stage)
 fi

@@ -165,6 +165,26 @@ def prompt_uploads(row):
     return predicted["uploads"] + misses
 
 
+def prompt_slots(tiers, uploads):
+    """Separate recycled and newly allocated expert slots per GPU, including prefetch."""
+    devices = {}
+    for tier in tiers:
+        gpu, size, mx, reused, evicted, ns = (tier.get(k) for k in (
+            "gpu", "expert_upload_bytes", "mxfp8_upload_bytes", "reused_slots", "evictions", "prompt_evict_ns"))
+        if (any(type(v) is not int or v < 0 for v in (gpu, size, mx, reused, evicted, ns))
+                or gpu in devices or mx > size):
+            raise ValueError("Invalid prompt slot counters")
+        small, rem = divmod(size - mx, resident_bytes(0))
+        large, tail = divmod(mx, resident_bytes(40))
+        if rem or tail or reused > min(evicted, small + large):
+            raise ValueError("Invalid per-device upload or reuse")
+        devices[gpu] = dict(gpu=gpu, nvfp4=small, mxfp8=large, reused=reused,
+                            fresh=small + large - reused, freed=evicted - reused, eviction_ns=ns)
+    if sum(d["fresh"] + d["reused"] for d in devices.values()) != uploads:
+        raise ValueError("Device slot totals differ from physical uploads")
+    return list(devices.values())
+
+
 def summarize(path, *, wall_only=False, solo_turnover=False):
     report = json.loads(path.read_text())
     if report.get("frame_shadow") or report.get("frame_mode") == "checked":
@@ -294,6 +314,9 @@ def summarize(path, *, wall_only=False, solo_turnover=False):
                 samples[-1]["prompt_upload_bytes"] = sum(
                     t["expert_upload_bytes"] for t in r["prefill_expert_tiers"])
                 samples[-1]["prefetch"] = r["prefetch"]
+                tiers = r["prefill_expert_tiers"]
+                if any("mxfp8_upload_bytes" in t for t in tiers):
+                    samples[-1]["prompt_slots"] = prompt_slots(tiers, samples[-1]["prompt_uploads"])
     if len(samples) < 2:
         raise ValueError("Need cold and repeat observations")
     # Solo rotations are independent controls. Never pool unseen prompts

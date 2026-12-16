@@ -2153,3 +2153,109 @@ matched win22a/one with zero sampled swap. Paired bootstrap throughput
 ratios were 0.948 [0.901, 0.989] and 1.043 [0.957, 1.118]. Storage
 traffic varied during the concurrent GGUF download. No consistent
 end-to-end improvement. Retain the original policy.
+
+### Where does it pay to keep an expert? · 16 December 2026
+
+The [wide native trace](inkling2-small-profiling.md#upload-attribution)
+shows 0.747 s of exposed upload time in layers 40–47 despite those
+layers holding only a quarter of the prompt's upload traffic.
+With a single 22,016-row window, every layer competes for the same
+two caches. The 32-row threshold was originally tested with smaller
+windows. On the first C prompt, before excluding pinned sources,
+the first 29 layers alone have 98.3 GiB selected at least 32 times,
+versus 80.5 GiB at 96. The last eight layers have 51.6 GiB at 32.
+Sum the number of qualifying IDs in each layer of
+nativeLtfull/capture/long21800/prompt-0.jsonl, charging 17,915,904
+bytes before layer 40 and 32,845,824 thereafter.
+
+Two scratch probes use the same arithmetic, original weights, RAM,
+VRAM, 61,432 MiB pin budget, unmapped handoff and seven changing
+21,800-token inputs as nativeLtfull/wide. Use each run.sh under the
+core-1 campaign root with CUDA e42261697537 and host 2c1ac6dc7d38.
+The first request is excluded from all columns except first latency.
+Volumes average both devices' combined traffic per remaining request.
+Each pilot is one process. No process reads from storage or major
+faults over the six changing prompts, and no sampled swap.
+
+| Policy | First s | Fresh tok/s | Median / worst s | Total GiB | MX GiB | Unused GiB |
+|---|---:|---:|---:|---:|---:|---:|
+| nativeLtfull/wide | 29.94 | 2,208 | 9.51 / 11.24 | 179.46 | 45.11 | 18.10 |
+| mxguard96 | 30.16 | 2,231 | 9.47 / 11.29 | 179.84 | 33.46 | 18.32 |
+| mxcold1 | 29.99 | 2,224 | 9.49 / 11.21 | 179.62 | 45.16 | 18.03 |
+
+The first pilot used 96 rows for NVFP4 only. This displaced almost
+exactly as many bytes as it saved. The second started from the 32-row
+control and preferred a same-format cold victim over other cold
+victims when reuse was possible. Both preserved the control's
+predictions, logit digests and per-GPU selection counts. Neither
+justifies a new cache policy. Keep both patches outside the repository.
+
+On TypeScript the control and the second pilot both recycled just
+954 slots on GPU 1 out of 4,855 and 4,856 evictions respectively.
+Worker time inside eviction reached 1.74 and 1.70 s. With the 96-row
+cutoff the churn moved to English, where GPU 1 recycled only 482
+of 5,019 evictions. The matching rule cannot help when the free-space
+guard prevents reuse. These worker timings overlap other work.
+
+#### Why reuse fell on GPU 1
+
+Same seven-prompt rotation and libraries as nativeLtfull/wide.
+In each directory run `bash run.sh` from the campaign root's
+named subdirectory. Keep GPU 0 at 74 GiB and vary only the GPU 1
+expert payload limit. Fresh slots count physical uploads that
+did not reuse a retired slot, including prefetch. The slot counters
+in `summarize(path, solo_turnover=True)` check byte divisibility
+for each weight format, recycling against evictions and total
+uploads against the demand and prediction counters.
+
+| Run | GPU 1 cap GiB | Peak payload GiB | Fresh slots on TypeScript | Six fresh tok/s | Worst s |
+|---|---:|---:|---:|---:|---:|
+| nativeLtfull | 80 | 67.660 | 3,846 | 2,208 | 11.24 |
+| mxcap68 | 68 | 67.660 | 3,846 | 2,208 | 11.25 |
+| mxcap66 | 66 | 65.991 | 3,844 | 2,212 | 11.22 |
+
+The lower limit constrained peak residency yet left the same stall.
+In mxwhy1, log counters at each demand miss using the existing
+free-memory observation. See trace-1.jsonl, snapshots 4 and 7.
+On English, 813 misses saw less than 8,194 MiB free. On TypeScript
+3,600 of 4,800 misses did. Both minima were 8,193.88 MiB. No
+observation on those two prompts was below the 8,192 MiB reserve
+on GPU 1. Its payload peaked at 64.47 GiB during the latter prompt.
+The growth margin was blocking even same-size reuse. Other phases
+did see free memory below the reserve, including GPU 0 at the start
+of English. This reserve governs expert allocation only.
+
+#### Apply the growth margin only to growth in a prompt scan
+
+Repeat the 16K reuse experiment at the 22,016-row reservation on
+the wide four-component build. For an identical-size retired slot
+allow overwrite when free memory is at least the reserve and live
+payload is within budget. Keep the 2 MiB margin for allocations.
+The test driver requires slot reuse, scan retention and one prediction.
+Default, decode and lookahead paths keep their existing guard.
+
+Run the nativeLtfull/wide configuration with the extended campaign,
+`SCAN_KEEP_ROWS=32` and `SCAN_RECYCLE=0` or `1`. See mxguardQual22/run.sh
+for the integrated switch. mxreuse1 used an equivalent scratch edit.
+Compare turnover_identity after checking and removing only the
+experiment field (scan_recycle=reserve-only-v1 in the integrated run).
+All arms use unmapped peer transfers. Worker eviction seconds sum
+GPU 1's host-side eviction time over the six changing prompts.
+
+| Run | Recycle at reserve | First s | Fresh tok/s | Median / worst s | GPU 1 fresh slots | Eviction s | Mean upload GiB |
+|---|---|---:|---:|---:|---:|---:|---:|
+| nativeLtfull/wide | Off | 29.94 | 2,208 | 9.51 / 11.24 | 6,253 | 3.67 | 179.46 |
+| mxreuse1 | On | 29.98 | 2,290 | 9.48 / 10.10 | 1,682 | 1.55 | 179.01 |
+| mxguardReturn22 | Off | 29.99 | 2,209 | 9.51 / 11.25 | 6,256 | 3.63 | 179.46 |
+| mxguardQual22 | On | 29.98 | 2,289 | 9.50 / 10.07 | 1,682 | 1.52 | 179.02 |
+
+All four rotations agreed on predictions, final logit hashes and
+per-device assignment counts across seven prompts. No swap at
+prompt boundaries. No process storage reads or major faults on
+the six fresh prompts. Both the return control and integrated run
+peaked at 90,850 / 89,314 MiB. On TypeScript, GPU 1 needed 272
+fresh slots versus 3,844 in the return control. The first two warm
+requests account for nearly all the 3.6% pooled gain. The median
+changed by just 15 ms. Keep the switch experimental given the
+earlier 16K reversal and limited prompt mix. This measures prefill
+through first prediction only. No decode or model-quality claim.

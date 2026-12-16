@@ -393,6 +393,7 @@ class DeviceExperts:
             raise ValueError("Decode overlap requires prompt overlap without rerouting")
         self.ep_peer = self.ep_pool = self.ep_picks = None
         self.prompt_scan = False
+        self.scan_recycle = False
         self.scan_keep_rows = 0
         self.scan_cold = OrderedDict()
         self.scan_mx_percent = 0
@@ -599,6 +600,8 @@ class DeviceExperts:
                 self.projections.gpu, C.byref(info)))
             recycled = None
             minimum = self.reserve + (2 << 20)
+            # A retired slot of identical size needs no allocation margin.
+            recycle_min = self.reserve if prompt and self.prompt_scan and self.scan_recycle else minimum
             chunks = (C.c_void_p * 4)(*addresses)
             lengths = (C.c_size_t * 4)(*sizes)
             # Grow the two pools on demand. At the class limit retire
@@ -615,7 +618,7 @@ class DeviceExperts:
                 if not full and not self.needs_eviction(size, info.value):
                     break
                 # Only reuse a retired slot within the byte budget and free-space reserve.
-                reuse = self.reuse_slots and self.resident <= self.budget and info.value >= minimum
+                reuse = self.reuse_slots and self.resident <= self.budget and info.value >= recycle_min
                 if prompt:
                     evict_start = time.perf_counter_ns()
                 recycled = self.evict(size if reuse else 0,
@@ -2481,6 +2484,8 @@ def write_generation(args, library, loader, results):
             numerical["prefetch_seed"] = "previous-first-window-v1"
     if args.prompt_scan:
         numerical["prompt_eviction"] = "previous-layer-mru-v1"
+        if args.scan_recycle:
+            numerical["scan_recycle"] = "reserve-only-v1"
         if args.scan_keep_rows:
             numerical["scan_keep_rows"] = args.scan_keep_rows
         if args.scan_stage:
@@ -2689,6 +2694,7 @@ def run(args):
             pool = cleanup.enter_context(ThreadPoolExecutor(max_workers=1)) if args.prompt_ep == "parallel" else None
             for cache, peer in zip(caches, reversed(caches)):
                 cache.prompt_scan = args.prompt_scan
+                cache.scan_recycle = args.scan_recycle
                 cache.scan_keep_rows = args.scan_keep_rows
                 cache.scan_mx_percent = args.scan_mx_percent
                 cache.bind_stripe(peer, pool)
@@ -3028,6 +3034,8 @@ if __name__ == "__main__":
     parser.add_argument("--prefetch-next-mx", action="store_true", help="Stage next MX layer in later attention windows")
     parser.add_argument("--prefetch-yield", action="store_true", help="Stop speculative uploads at the router fence")
     parser.add_argument("--prompt-prefetch", action="store_true", help="Stage prior picks during attention")
+    parser.add_argument("--scan-recycle", action="store_true",
+                        help="Apply the extra 2 MiB scan margin only to new allocations")
     parser.add_argument("--scan-keep-rows", type=int, default=0,
                         help="Prefer retaining pageable experts used by at least this many window rows")
     parser.add_argument("--scan-stage", action="store_true", help="Reserve 128 MiB of pins for two GPU upload rings")
@@ -3234,6 +3242,8 @@ if __name__ == "__main__":
                                      and args.expert_ram_mib and prompt_run and args.ep_sum
                                      and not args.verify_mtp and not args.expert_lookahead and not args.pipeline):
         parser.error("--prompt-prefetch requires parallel scan, summed experts and RAM reads for one prediction or --continue-tc")
+    if args.scan_recycle and not (args.scan_keep_rows and args.reuse_slots and args.generate == 1):
+        parser.error("--scan-recycle requires scan retention, slot reuse and one prediction")
     if args.scan_keep_rows and not (0 < args.scan_keep_rows <= 16384 and args.prompt_scan
                                      and args.prompt_ep == "parallel" and args.prompt_reads
                                      and prompt_run and not args.verify_mtp and not args.pipeline

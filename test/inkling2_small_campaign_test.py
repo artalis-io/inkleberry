@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from benchmark_small_campaign import compare_prefetch_turnover, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
+from benchmark_small_campaign import compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
 from analyze_small_campaign import continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
@@ -793,6 +793,22 @@ class Campaign(unittest.TestCase):
         status.write_text("VmSwap: 1 MB\n")
         with self.assertRaises(ValueError):
             prompt_swap_bytes(status)
+
+    def test_device_slot_reuse_counts_both_formats_including_prefetch(self):
+        small, large = 17915904, 32845824
+        first = dict(gpu=0, expert_upload_bytes=small + large, mxfp8_upload_bytes=large,
+                     reused_slots=1, evictions=3, prompt_evict_ns=99)
+        second = dict(first, gpu=1, expert_upload_bytes=2 * small, mxfp8_upload_bytes=0, reused_slots=2)
+        tiers = [first, second]
+        slots = prompt_slots(tiers, 4)
+        self.assertEqual(slots[0], dict(gpu=0, nvfp4=1, mxfp8=1, fresh=1, reused=1, freed=2, eviction_ns=99))
+        self.assertEqual(slots[1]["fresh"], 0)
+        for bad in (dict(gpu=0), dict(reused_slots=3), dict(evictions=1), dict(prompt_evict_ns=-1),
+                    dict(mxfp8_upload_bytes=small), dict(expert_upload_bytes=2 * small + 1), dict(gpu=True)):
+            with self.assertRaises(ValueError):
+                prompt_slots([first, dict(second, **bad)], 4)
+        with self.assertRaises(ValueError):
+            prompt_slots(tiers, 3)
 
     def test_unused_prefetch_must_be_a_subset_of_physical_uploads(self):
         small, large = 17915904, 32845824
