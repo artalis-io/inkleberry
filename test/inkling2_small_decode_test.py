@@ -12,7 +12,7 @@ from benchmark_small_campaign import summarize
 from analyze_small_union import timings
 from replay_small_decode import HEADER, VECTOR, RECORD, LAYERS, STEPS, PROVENANCE, record, traffic, verify
 from replay_small_placement import placement
-from replay_small_continuation import StripeCache, prompt_union, replay, residency_floor
+from replay_small_continuation import StripeCache, prompt_survival, prompt_union, replay, residency_floor
 from inkling2_small_blocks import resident_bytes
 
 
@@ -53,6 +53,27 @@ class Decode(unittest.TestCase):
         lane["prefill_expert_tiers"][1]["expert_upload_bytes"] -= 1
         with self.assertRaisesRegex(ValueError, "totals"):
             stats()
+
+    def test_prompt_survival_counts_unique_decode_keys(self):
+        # The second prefill trades expert 0 for 8. Both lanes reuse 1..7.
+        after = [[[0, 8]], [[0, 1]]]
+        before = [[[0, 0]], [[0, 1]]]
+        for gpu in range(2):
+            for rows in (before, after):
+                rows[gpu].extend([47, e] for e in range(10 + gpu, 20, 2))
+        routes = [[l, list(range(8)) + list(range(1, 9)),
+                   (7 if l == 0 else 9) * resident_bytes(l), 100, 0] for l in range(48)]
+        trace = dict(initial=after, routes=routes * 2, width=2, striped=True, pinned=[],
+                     demand=[{"1": 1}] * 48, prompt_lanes=[{}, dict(resident=before)])
+        total = sum(row[2] for row in routes)
+        size = resident_bytes(0)
+        stats = prompt_survival(trace, 2, [total, total])
+        self.assertEqual(stats, dict(resident=2*size+10*resident_bytes(47), unique=total+2*size, dropped=size,
+                                     first_lost=size, second_gained=size,
+                                     compulsory=total, above_floor=total))
+        before[0].append([0, 0])
+        with self.assertRaisesRegex(ValueError, "resident stripe"):
+            prompt_survival(trace, 2, [total, total])
 
     def test_seeded_residency_floor(self):
         # Both rows reuse the same eight picks per layer. Prompt stripes

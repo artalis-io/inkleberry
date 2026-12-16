@@ -9,6 +9,13 @@ case ${1:-fast} in fast|tc-panel|tc-prefix|affinity-reference|affinity|mixed-tur
 # unchanged so that both arms of a comparison require the same host.
 pins=${EXPERT_PINNED_MIB-61432}
 [[ $pins =~ ^(0|[1-9][0-9]{0,4})$ && $pins -le 61432 ]] || exit 2
+# Capacity A/B only for the fixed 8K protected pair fixture. Keep the
+# normal reserve on every other workload, including longer contexts.
+reserve=${PAIR_RESERVE_MIB-8192}
+if [[ $reserve != 8192 ]]; then
+    [[ $reserve = 4096 && ${1:-} = extended && ${TC_PAIR:-} = protected &&
+       ${LENGTH:-} = 8192 && ${TC_OUTPUTS:-} = 128 && ${NO_PEER_ACCESS:-} = 1 ]] || exit 2
+fi
 [[ $(ulimit -l) = unlimited || $(ulimit -l) -ge 62914560 ]]
 [[ $(nvidia-smi --query-gpu=uuid --format=csv,noheader -i 0) = "$GPU0" ]]
 [[ $(nvidia-smi --query-gpu=uuid --format=csv,noheader -i 1) = "$GPU1" ]]
@@ -28,7 +35,7 @@ nvidia-smi --query-gpu=timestamp,index,memory.used,utilization.gpu,clocks.sm,pow
     --format=csv -lms 500 >"$OUT/gpu.csv" &
 monitor=$!
 common=(--profile cpu-avx2-fp32-v1 --layer-cut 24 --cuda-gpu 0 --second-gpu 1
-        --resident-dense --device-head --reserve-vram-mib 8192 --resident-router
+        --resident-dense --device-head --reserve-vram-mib "$reserve" --resident-router
         --resident-group --device-route --prompt-last --attention-post
         --prompt-post --resident-constants --retain-dense --prompt-reads --prompt-read-depth 4
         --decode-overlap --reuse-slots --expert-pinned-mib "$pins"

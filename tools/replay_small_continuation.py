@@ -232,19 +232,20 @@ def residency_floor(trace, steps, actual, budgets=None):
     return result
 
 
+def stripes(rows):
+    if len(rows) != 2:
+        raise ValueError("Expected two device stripes")
+    for gpu, row in enumerate(rows):
+        for layer, expert in row:
+            if not (0 <= layer < 48 and 0 <= expert < 384 and expert % 2 == gpu):
+                raise ValueError("Invalid prompt stripe")
+            yield layer, expert
+
+
 def prompt_union(trace, lanes, lengths):
     """Count transfers for deferred admission of both prompts, with a fixed starting cache."""
     def payload(keys):
         return sum(resident_bytes(layer) for layer, _ in keys)
-
-    def stripes(rows):
-        if len(rows) != 2:
-            raise ValueError("Expected two device stripes")
-        for gpu, row in enumerate(rows):
-            for layer, expert in row:
-                if not (0 <= layer < 48 and 0 <= expert < 384 and expert % 2 == gpu):
-                    raise ValueError("Invalid prompt stripe")
-                yield layer, expert
 
     pair = trace["prompt_lanes"]
     if len(pair) != 2 or len(trace["demand"]) != 48:
@@ -305,6 +306,36 @@ def prompt_union(trace, lanes, lengths):
                 repeated_shared=payload(common_uploads),
                 peak_layer=[max(payload(k for k in union if k[0] == layer and k[1] % 2 == gpu)
                                 for layer in range(48)) for gpu in range(2)])
+
+
+def prompt_survival(trace, steps, actual):
+    """Measure which unique decode keys lane two displaced or brought in."""
+    if not trace.get("striped") or len(trace["prompt_lanes"]) != 2:
+        raise ValueError("Expected two striped prompt lanes")
+
+    def snapshot(rows):
+        keys = set(stripes(rows))
+        if len(keys) != sum(map(len, rows)):
+            raise ValueError("Duplicate resident stripe entry")
+        return keys
+
+    checked = replay(trace, steps, actual, mode="protected")
+    before = snapshot(trace["prompt_lanes"][1]["resident"])
+    after = snapshot(trace["initial"])
+    lanes = [{(layer, e) for layer, ids, *_ in trace["routes"] for e in ids[start:start+8]}
+             for start in (0, 8)]
+    union = lanes[0] | lanes[1]
+
+    def size(keys):
+        return sum(resident_bytes(layer) for layer, _ in keys)
+
+    missing = size(union - after)
+    if missing != checked["compulsory"] or missing > sum(actual):
+        raise ValueError("Inconsistent decode upload floor")
+    return dict(resident=size(after), unique=size(union), dropped=size(before - after),
+                first_lost=size((before - after) & lanes[0]),
+                second_gained=size((after - before) & lanes[1]),
+                compulsory=missing, above_floor=sum(actual) - missing)
 
 
 def main():
@@ -368,7 +399,8 @@ def main():
             continue
         if trace.get("striped"):
             if args.prompt_union:
-                print(json.dumps(dict(run=i, **prompt_union(trace, run["lanes"], list(map(len, prompts))))))
+                union = prompt_union(trace, run["lanes"], list(map(len, prompts)))
+                print(json.dumps(dict(run=i, **union, survival=prompt_survival(trace, steps, actual))))
                 continue
             for mode in ("stripe", "demand", "cost", "protected"):
                 stats = replay(trace, steps, actual, mode=mode, budgets=budgets)
