@@ -3594,3 +3594,104 @@ for g, card in enumerate(cards):
     print(g, [round(x/2**30, 3) for x in (b, actual[0], sum(actual[1:])/6,
           (best-actual[0])/6, (sum(actual)-best)/6)])
 ```
+
+### In-place accumulation of the four NVFP4 components · 16 December
+
+The native path keeps four weight products live until activation or
+scatter. Test a smaller working set with the same four residuals and
+the same fold order. For each projection, pack once, issue four
+cuBLASLt products into the same FP32 matrix with alpha starting at
+1/16 and decreasing eightfold each time. Use beta zero then one.
+At 4,096 rows this addresses 72 MiB of output instead of 288 MiB.
+It still writes four results and reads three partial sums. It also
+issues three more GEMMs per projection. Neither a fourfold reduction
+in HBM traffic nor a reduction in reserved VRAM follows.
+
+Reproduce with the operator build above and the same 8K capture.
+The optional fifth timing includes retile, pack and all four products.
+Require complete FP32 value equality against the ordinary native
+product plus fold before accepting timing. Retain the independent
+FP64 check. Only complete 128-row scale tiles are valid in this probe.
+
+```bash
+for layer in 0 13 38; do
+  probe_rows --layer "$layer" --parts 4 --fixed-1024 --accumulate \
+    --rows 128 512 1024 2048 4096
+done
+```
+
+Raw native12 selected a descriptor per plane. Native14 reuses one
+descriptor and updates the scale pointer, as in the integrated trial.
+Use the median across layers of the sum of median gate/up and down
+times, in microseconds. Each projection records 11 samples of 32 calls.
+
+| Rows | FP16 | Wide native | In-place native |
+|---:|---:|---:|---:|
+| 128 | 69.39 | 78.12 | 257.52 |
+| 512 | 228.49 | 175.46 | 265.12 |
+| 1,024 | 405.68 | 376.17 | 336.20 |
+| 2,048 | 793.91 | 786.50 | 662.51 |
+| 4,096 | 1,651.61 | 1,747.93 | 1,506.73 |
+
+Native14 passed all 15 cases including propagated down projections.
+The largest relative L2 error against the FP64 quantized product
+on the same-input projections was 4.38e-8 rounded up. Separate
+descriptors gave the same crossover in native12. Keep short products
+together. The last three sizes benefit from in-place accumulation.
+
+#### Whole-prompt check
+
+Native13/run.sh applies the variant only in scratch to the native11
+build. On each expert tile of at least 1,024 rows, round its row count
+up to a multiple of 128, zero the extra FP4 values and scales on each
+plane, then call `accumulate` for gate/up and down. Activation and
+scatter read just the single result matrix and ignore padded rows.
+Retain the original fold on smaller tiles. This changes 11,271 of
+132,821 tiles covering 23,733,743 of 41,856,000 routed rows in the
+six fresh prompts. Rounded plane sizes add at most 1.52% to aggregate
+native GEMM work. The binary SHA-256 was
+`6ba5a5340c6101c66671db71ffbba508da1b74cb3fa3eed536c84673c867885d`.
+
+Tested the boundary at 1,023/1,024/1,025 rows and the tile limit
+at 4,095 and 4,097 rows, including eviction and reinstallation in
+the controlled fixture. The three layers matched the 17-row baseline.
+The seven complete trace files and logit files matched native02
+byte for byte. This preserves the experimental profile's results on
+these inputs, including its previously observed drift from FP16.
+
+Native16 ran Compute Sanitizer memcheck with full leak checking on
+the 128-row layer 19 down projection using the new fifth arm. Zero
+errors. The unchanged four-arm probe on gate/up reproduced the
+native10 output file. The CUDA probe rejected both an unaligned
+17-row input and a three-component request with exit code 2.
+
+Run native11 and native13 in separate fresh processes with the same
+host library, command and 21,800-token rotation as above. Use the
+matching arithmetic label from each build. No request reused a
+prefix. Raw timings in `$RAW/<run>/long21800/generation.json`.
+Fresh throughput excludes C. Storage counts are process reads across
+the following six requests. The upstream download was active.
+
+| Run | Variant | First s | Fresh tok/s | Median fresh TTFT s | Reads GiB |
+|---|---|---:|---:|---:|---:|
+| native11/timed | Wide | 33.72 | 1,899 | 11.15 | 2.82 |
+| native13/timed | In-place ≥1,024 | 31.94 | 1,924 | 11.05 | 3.17 |
+| native15/native11 | Wide | 31.64 | 1,747 | 12.10 | 19.45 |
+| native15/native13 | In-place ≥1,024 | 32.46 | 1,932 | 10.93 | 3.22 |
+| native17/native13 | In-place ≥1,024 | 31.53 | 1,913 | 11.00 | 3.90 |
+| native17/native11 | Wide | 31.22 | 1,961 | 10.92 | 1.86 |
+
+Across all six rotations, each corresponding request matched the
+wide control on prompt IDs, first prediction, logit hash and per-GPU
+TC picks. Zero recorded prompt swap. Peak sampled GPU usage across
+rotations reached 90,866 / 89,314 MiB under either policy. Mean fresh
+uploads ranged from 167.79 to 168.36 GiB per prompt.
+
+**Decision.** Retain the optional operator measurement in `4d23382`.
+Leave the threshold dispatch in scratch. The projection gains at
+large aligned sizes did not give a reproducible whole-prompt gain.
+The candidate gained 10.6% in native15 with a 16.23 GiB storage
+imbalance, then lost 2.5% in reversed order in native17. Both
+second processes read fewer bytes. The earlier separate runs differed
+by 1.3%. These rotations cannot isolate a small dispatch effect.
+No decode, MTP or concurrent request speedup measured here.
