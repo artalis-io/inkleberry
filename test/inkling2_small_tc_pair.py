@@ -66,7 +66,8 @@ def qualify(serial, trial, *, peer=False, window8k=False):
     if parallel and mode != "stripe":
         raise ValueError("Invalid parallel refill configuration")
     if mode == "stripe":
-        policies = ("stripe-lru-v1", "stripe-prompt-count-lru-v1", "stripe-prompt-count-slru90-v1")
+        policies = ("stripe-lru-v1", "stripe-prompt-count-lru-v1", "stripe-prompt-count-slru90-v1",
+                    "stripe-prompt-sqrt-lfu7-v1")
         if config.get("decode_eviction") not in policies or serial.get("decode_eviction") != "remote-layers-first-v1":
             raise ValueError("Invalid placement comparison")
         config["decode_eviction"] = serial["decode_eviction"]

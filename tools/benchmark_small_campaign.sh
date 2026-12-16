@@ -380,6 +380,7 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
         esac
         case $TC_PAIR in
             serial) repeats=$((2 * repeats)) ;;
+            frequency) options+=(--tc-interleave stripe --tc-parallel-refill --tc-rank-prompt --tc-prompt-frequency) ;;
             protected) options+=(--tc-interleave stripe --tc-parallel-refill --tc-rank-prompt --tc-protect-hits) ;;
             ranked) options+=(--tc-interleave stripe --tc-parallel-refill --tc-rank-prompt) ;;
             parallel) options+=(--tc-interleave stripe --tc-parallel-refill) ;;

@@ -443,6 +443,27 @@ class DeviceExperts:
                 self.entries.move_to_end(key, last=False)
 
     @contextmanager
+    def prompt_frequency(self, demand):
+        """Seed decode scores from both prompts. Only resident slots survive pair exit."""
+        if self.segments or self.frequency or self.victims or self.slot_window != 1:
+            raise ValueError("Incompatible decode eviction policies")
+        counts = WindowFrequency()
+        # One decode hit is four points. Give even the busiest prompt
+        # expert room to earn a higher score after the first token.
+        counts.scores = {(layer, e): 4 * min(7, math.isqrt(n) // 4)
+                         for layer, row in enumerate(demand) for e, n in row.items()}
+        for key in self.entries:
+            counts.queues[counts.scores.get(key, 0)][key] = None
+        self.frequency = counts
+        try:
+            yield
+        finally:
+            self.frequency = None
+            for queue in counts.queues:
+                for key in queue:
+                    self.entries.move_to_end(key)
+
+    @contextmanager
     def protect_decode_hits(self, percent=90):
         """Protect second touches for this decode only. Keep real slot ownership unchanged."""
         if self.segments or self.frequency or self.victims or self.slot_window != 1:
@@ -2355,6 +2376,9 @@ def generate_interleaved(args, library, loaders, profile, caches):
                 if args.tc_protect_hits:
                     for cache in caches:
                         decode.enter_context(cache.protect_decode_hits())
+                elif args.tc_prompt_frequency:
+                    for cache in caches:
+                        decode.enter_context(cache.prompt_frequency(owner.prompt_demand))
                 with mark(b"ifn_decode") if iteration == 1 else nullcontext():
                     paired_steps = alternate(steps, records, args.generate, eos, start, paired)
             end = time.monotonic()
@@ -2458,6 +2482,8 @@ def write_generation(args, library, loader, results):
     if args.tc_rank_prompt:
         numerical["decode_eviction"] = ("stripe-prompt-count-lru-v1" if args.tc_interleave
                                          else "local-prompt-count-lru-v1")
+    if args.tc_prompt_frequency:
+        numerical["decode_eviction"] = "stripe-prompt-sqrt-lfu7-v1"
     if args.tc_protect_hits:
         numerical["decode_eviction"] = ("stripe-prompt-count-slru90-v1" if args.tc_interleave
                                          else "local-prompt-count-slru95-v1")
@@ -3035,6 +3061,8 @@ if __name__ == "__main__":
                         help="Evict off-stage experts first at the striped prompt to scalar decode boundary")
     parser.add_argument("--tc-protect-hits", action="store_true",
                         help="Protect demand-ranked decode hits (95%% solo, 90%% striped pairs)")
+    parser.add_argument("--tc-prompt-frequency", action="store_true",
+                        help="Seed striped decode frequency scores from both prompt histograms")
     parser.add_argument("--tc-rank-prompt", action="store_true",
                         help="Initialize decode LRU by increasing prompt demand")
     parser.add_argument("--tc-parallel-refill", action="store_true",
@@ -3288,6 +3316,9 @@ if __name__ == "__main__":
     if args.mixed_workers is not None and not (args.pipeline == "mixed" and args.pipeline_requests == 4
                                                and args.prompt_turnover and args.repeat >= 2):
         parser.error("--mixed-workers requires repeated four-lane mixed turnover")
+    if args.tc_prompt_frequency and not (args.tc_interleave == "stripe" and args.tc_rank_prompt
+                                         and args.slot_window == 1 and not args.tc_protect_hits):
+        parser.error("--tc-prompt-frequency requires ranked paired stripes without hit protection")
     if args.tc_protect_hits and not (args.tc_rank_prompt and args.slot_window == 1):
         parser.error("--tc-protect-hits requires demand ranking and ordinary slots")
     if args.tc_rank_prompt and not (args.tc_interleave in (None, "stripe") and args.decode_local_lru

@@ -933,6 +933,35 @@ class RefillTest(unittest.TestCase):
             lib.ifn_small_cuda_prompt_abort.assert_called_once_with(self.gpu.work)
             self.assertEqual(lib.ifn_small_cuda_prompt_project.call_count, 1)
 
+    def test_prompt_frequency_survives_eviction_but_not_pair_exit(self):
+        cache = self.cache
+        for e in range(8):
+            cache.access(self.loader, 0, e)
+        with self.assertRaisesRegex(RuntimeError, "aborted"):
+            with cache.prompt_frequency([{0: 1600, 1: 16, 8: 64}]):
+                counts = cache.frequency
+                self.assertEqual(counts.scores, {(0, 0): 28, (0, 1): 4, (0, 8): 8})
+                cache.access(self.loader, 0, 8)
+                self.assertNotIn((0, 2), cache.entries)
+                self.assertEqual(counts.scores[0, 8], 12)
+                cache.access(self.loader, 0, 0)
+                self.assertEqual(counts.scores[0, 0], 31)
+                for e in range(9, 16):
+                    cache.access(self.loader, 0, e)
+                self.assertNotIn((0, 1), cache.entries)
+                cache.access(self.loader, 0, 1)
+                self.assertEqual(counts.scores[0, 1], 8)
+                raise RuntimeError("aborted")
+        self.assertIsNone(cache.frequency)
+        self.assertEqual(len(cache.entries), 8)
+        self.assertEqual(next(reversed(cache.entries)), (0, 0))
+        with cache.prompt_frequency([{}]):
+            self.assertFalse(cache.frequency.scores)
+            self.assertEqual(list(cache.frequency.queues[0]), list(cache.entries))
+            with self.assertRaisesRegex(ValueError, "Incompatible"):
+                with cache.protect_decode_hits():
+                    self.fail("mixed two eviction policies")
+
     def test_solo_decode_protection_uses_actual_starting_bytes(self):
         for expert in range(5):
             self.cache.access(self.loader, 0, expert)

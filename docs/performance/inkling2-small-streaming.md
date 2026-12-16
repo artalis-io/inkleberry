@@ -1905,3 +1905,106 @@ layers 0–23, 15.73 in 24–39 and 27.47 in 40–47. All three groups
 contribute. The schedules also differ in placement and eviction.
 This attributes the observed gap without claiming that all the
 additional bytes can be eliminated.
+
+### Can prompt frequency reduce paired reloads?
+
+**Screen.** Replay the three development captures above with
+fixed post-prompt payload capacity on each stripe. Hold each full
+selection across refills. With 60/75/85/90/95/98% hit protection,
+the best C / docs replay used 75% (254.7 GiB vs 260.6 at 90%).
+That setting raised C / English to 180.0 from 170.1 GiB. Keep
+the existing 90% as control. Replay ignores dynamic free capacity
+and allocator costs. Use measured transfers for policy comparisons.
+
+Instead give each expert a small initial score from the sum of
+both prompt counts, including keys outside VRAM. A decode visit
+increases the score. Scores survive eviction until the pair exits.
+This retains a signal for experts selected by either request
+without knowing the continuation. In a development screen of
+prior strengths 0, 1, 2, 4 and 8 times the square root of the
+count divided by 256 (division inside the square root), choose
+4 with an eight-visit saturation limit. This modeled 149.4,
+239.2 and 155.3 GiB respectively versus 170.1, 260.6 and 172.4
+for segmented LRU. The observed trial uses the existing 32
+score buckets with the small discretization difference below.
+
+**Reproduction.** On core-1 use the `dense512residency` 8K
+environment above without tracing, 128 outputs and the normal
+8 GiB reserve. Use `TC_TURNOVER=corpus` for repository inputs and
+`TC_TURNOVER=1` for mixed. Raw `sqrtpair1/run.sh` preserves the
+scratch transformation, `experiment.patch` SHA-256
+`8491ecfdbb7403e717a05d6a57c3cc4b820798b63f90751e4c65d12254f1f4f5`.
+In the candidate only, replace the paired decode protection context
+with a temporary `WindowFrequency` per GPU, seeded after
+`rank_prompt`. Assign each (layer, expert) with prompt count n
+the score `4 * min(7, isqrt(n) // 4)`, otherwise zero. Append
+residents in the existing order to their score queues. Standard
+decode touches add four up to 31, evict lowest first with LRU
+ties. Both measured stripes stay below the 65,536-touch aging
+interval. On exit restore ordinary eviction and reorder survivors
+by ascending queue and recency before the next prompt. Clear all
+scores. Charge setup and teardown to decode.
+
+The candidate declares `stripe-prompt-sqrt-lfu7-v1`. The updated
+serial comparator checked every recorded arm under its actual
+policy label. Use the same mixed-panel oracle adjustments as the
+preceding reserve trial. No change to
+checkpoint, routing, decode arithmetic, workspace or memory limits.
+
+**Initial evidence.** The two measured repository pairs went from
+830.14 to 763.28 MiB/transition, aggregate decode from 16.25 to
+17.05 tok/s and output including prompts from 8.15 to 8.35 tok/s.
+C / docs moved 230.40 GiB instead of 249.44. The initial mixed
+trial moved 333.52 vs 373.50 MiB/transition but fell from 24.83 to
+23.73 decode tok/s and from 10.76 to 9.76 including prompts.
+These comparisons use archived controls with zero recorded process
+storage reads. The two candidate processes read 4.81 and 21.40 GiB.
+Those values include startup.
+
+**Mixed reversal.** Rerun both policies in each order. In
+`sqrtpair2` read process I/O around each phase in scratch. In
+`sqrtpair3` use the equivalent quiescent RAM snapshots added in
+`83c8391`. Each arm starts a fresh process, then runs the initial
+C / English pair and two mixed pairs. Pool the latter two only,
+508 transitions, 512 useful tokens and 32,768 prompt tokens per
+row. The last column sums warm process storage reads in MiB,
+separating prompt and continuation. These counters do not measure
+the host-to-device uploads in the preceding column.
+
+| Run / policy | Prefill tok/s | Aggregate decode tok/s | Output/s incl. prefill | ITL p50 / p95 / p99 ms | Maximum gap s | Upload MiB/transition | Storage MiB P / D |
+|---|---:|---:|---:|---|---:|---:|---|
+| 2 first / frequency | 1,198 | 25.41 | 10.78 | 72 / 113 / 157 | 6.54 | 333.70 | 577.64 / 0.56 |
+| 2 second / segmented | 1,214 | 23.93 | 10.59 | 79 / 120 / 146 | 6.57 | 373.64 | 521.95 / 6.52 |
+| 3 first / segmented | 1,212 | 23.93 | 10.58 | 79 / 118 / 156 | 6.59 | 373.69 | 781.49 / 7.57 |
+| 3 second / frequency | 1,161 | 25.47 | 10.60 | 73 / 113 / 156 | 7.49 | 333.59 | 2,352.32 / 0.50 |
+
+All four arms matched the six serial histories including complete
+logit hashes. No recorded swap. Across these arms sampled VRAM
+peaked at 90,878 / 91,264 MiB. On these repeated inputs decode
+improved 6.2% and 6.4% with 10.7% fewer uploaded bytes. Output
+including prefill rose only 1.8% and 0.2%. P99 was worse in run 2
+and the worst gap increased in run 3. No general latency win.
+The earlier mixed trial's reads were not split by phase so the
+cause of its slower decode remains unresolved.
+
+**Decision.** Retain as a qualification-only alternative. No change
+to the default scheduling or eviction policy. In the same guarded
+environment, the maintained benchmark in `sqrtpair4` used
+
+```bash
+TC_PAIR=frequency TC_TURNOVER=corpus OUT="$PWD/corpus1" \
+  bash tools/benchmark_small_campaign.sh extended
+python3 -B test/inkling2_small_tc_pair.py \
+  ../dense512pair/serial/pair8192/generation.json corpus1/pair8192/interleaved.json
+```
+
+All six lanes matched the serial oracle. Warm decode was 16.92
+aggregate tok/s, 763.18 MiB per transition, p95 184 ms, p99
+266 ms. The two measured pairs read 3,661,770,752 bytes during
+prefill and 3,903,488 during decode. Including prompts the result
+was only 8.16 output tok/s with a worst gap of 8.48 s. Retention
+helps transfer volume but cannot remove the alternating decoder's
+wait behind the second prefill. Keep the two-stage experiment as
+the higher-throughput comparison. These samples cover two 8K
+requests and 128 outputs each. They do not test longer-term score
+aging, larger cohorts, or MTP.

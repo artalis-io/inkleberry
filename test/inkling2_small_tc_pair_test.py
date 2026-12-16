@@ -184,6 +184,7 @@ class PairTest(unittest.TestCase):
                 qualify(local, parallel)
                 qualify(local, dict(parallel, decode_eviction="stripe-prompt-count-lru-v1"))
                 qualify(local, dict(parallel, decode_eviction="stripe-prompt-count-slru90-v1"))
+                qualify(local, dict(parallel, decode_eviction="stripe-prompt-sqrt-lfu7-v1"))
                 wide = dict(local, expert_window_rows=16384, prefill_width=8192)
                 compact = dict(parallel, expert_window_rows=8192, prefill_width=8192)
                 with self.assertRaises(ValueError):
