@@ -1531,3 +1531,125 @@ The direction reproduced on C (+3.6% decode and +2.2% wall rate,
 94 ms slower mean warm TTFT). Keep this as a qualification option.
 The earlier Hungarian and two-request results do not support a
 general default change. Neither variant changes the inference ABI.
+
+## Keeping experts on their prompt GPU through solo decode · 16 December
+
+**Keep the layer-owned control.** The one-row experiment shortened
+the complete request for both repeated prompts. It also slowed warm
+generation. The gain came primarily from leaving a better cache for
+the *next* prompt. This distinction matters for interactive serving.
+
+### Test and limits
+
+[Maya's expert ownership](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L248-L266)
+motivated testing stable per-expert owners on both cards. The first
+C trace had a compulsory upload floor of 142.56 GiB by layer and
+75.67 GiB by stripe. Even 66.89 GiB saved at 107.1 GiB/s aggregate
+only represents 0.62 s of ideal link service. Neither placement
+guarantees that rate or that volume. The following requests can
+start from different cache contents.
+
+From 86ebcfda46da9260bb9d5b5d6a612c8aa1a177fa, specialize the
+two-history test helper in a scratch copy to one row. Keep each
+expert on GPU (expert ID modulo two) through the continuation, remove
+the layer ownership preference at handoff and allow concurrent refills
+on dual misses backed by RAM. Preserve the 24/24 attention split,
+original pick order, FP32 combination, v3 attention, demand ranking
+and LRU. This tests placement together with the dispatch it requires.
+It does not isolate a particular kernel or reproduce Maya's arithmetic.
+
+Both arms ran the experimental TC prompt, original checkpoint
+885d78bf, FP32 KV and one greedy history. Explicit peer access stayed
+off. VRAM expert budgets were 74 / 80 GiB, RAM budget 352 GiB and
+pin budget 61,432 MiB. Every request computed all 8,192 positions.
+First means empty process expert caches after initialization. Warm
+means the same prompt after a complete generation, without prefix
+reuse. Each output count includes the first prediction. Decode uses
+511 C or 127 Hungarian intervals. Wall rate counts outputs over
+time to first prediction plus decode, excluding process setup.
+
+### First request
+
+| Input | Ownership | TTFT s | Decode upload GiB | Decode tok/s | ITL p95 / p99 ms | Wall output/s |
+|---|---|---:|---:|---:|---:|---:|
+| C | Layer | 25.95 | 203.77 | 21.59 | 85.27 / 133.27 | 10.32 |
+| C | Stripe | 26.01 | 140.24 | 23.79 | 53.77 / 61.80 | 10.78 |
+| Hungarian | Layer | 25.80 | 85.74 | 17.35 | 134.86 / 154.48 | 3.87 |
+| Hungarian | Stripe | 25.43 | 40.36 | 24.65 | 54.03 / 57.05 | 4.19 |
+
+### Warm repeats
+
+Pooled rates, mean TTFT, total expert uploads by phase across
+two C repeats or six Hungarian repeats, nearest-rank pooled ITL.
+
+| Input | Ownership | TTFT s | Prompt / decode GiB | Decode tok/s | ITL p95 / p99 ms | Wall output/s |
+|---|---|---:|---:|---:|---:|---:|
+| C | Layer | 8.45 | 396.22 / 297.18 | 24.37 | 55.17 / 65.64 | 17.41 |
+| C | Stripe | 5.71 | 252.43 / 272.04 | 23.36 | 56.04 / 64.55 | 18.56 |
+| Hungarian | Layer | 7.83 | 1110.46 / 187.01 | 26.38 | 52.67 / 65.94 | 10.12 |
+| Hungarian | Stripe | 5.35 | 687.39 / 179.02 | 25.58 | 52.39 / 60.57 | 12.41 |
+
+On warm C, GPU 0 / 1 decode uploads shifted from 32.84 / 264.34 GiB
+to 151.12 / 120.92 GiB. Balanced traffic alone did not improve
+decode. Of 24,528 layer visits per C continuation, only 756, 699
+and 690 used the concurrent refill branch. Each continuation routed
+97,429 of 196,224 picks remotely. The next profile should measure
+the remote join and descriptor publication on resident visits against
+the upload time saved on misses. The counters alone cannot attribute
+the additional latency.
+
+### Reproduction and integrity
+
+Raw root on core-1 is
+`/data/scratch/ifn-small-cuda-expert.w5A5zpgX/profile-src/campaign-1797288641400`.
+Use `cliprank1/trial` and `cliphu1/candidate` as the earlier v3
+controls and `solostripe1/trial` and `solostripehu1/trial` as the
+experimental arms. Each contains `long8192.cmd` with the full prompt
+IDs and `long8192/generation.json` with timings and counts. Use
+the parent directory's `run.sh` in a new scratch copy of the base
+revision alongside those directories. The C experiment builds the
+library used for both runs. Its `experiment.patch` records the
+scratch changes. The striped driver's per-run
+`stripe_trial=solo-stripe-parallel-v1` identifies placement. Do not
+infer placement from the inherited local eviction flag.
+
+```bash
+LENGTH=8192 REPEAT=3 TC_OUTPUTS=512 DECODE_LOCAL_LRU=ranked \
+  bash tools/benchmark_small_campaign.sh extended
+# Separate output directory, same guarded environment
+SUITE=held LENGTH=8192 REPEAT=7 TC_OUTPUTS=128 DECODE_LOCAL_LRU=ranked \
+  bash tools/benchmark_small_campaign.sh extended
+```
+
+All ten experimental requests matched the controls on all 2,432
+output tokens, first and complete logit digests and TC pick counts.
+No sampled swap. Peak RSS was 298,731,696 / 286,879,324 KiB for
+C / Hungarian. Sampled GPU 0 / 1 peaks were 89,134 / 89,312 MiB
+and 90,692 / 91,258 MiB respectively. The candidate CUDA library
+SHA-256 was `1ee74ea5127c859c82659d3771f50cc40fbf3b332d7e222400d68c72a41294d3`.
+The FP32 oracle, Mini and inference ABI were unchanged.
+
+### Recheck against the unchanged v3 driver
+
+The later Hungarian control in `solostripehucontrol1/trial` matched
+all seven earlier control outputs, both digests and pick counts.
+The first control came from an earlier session. The stripe and later
+control ran back to back under the same reservation procedure.
+
+| Warm median [range] | Prefill through prediction tok/s | Decode tok/s | Wall output/s |
+|---|---:|---:|---:|
+| C layer | 969 [969–970] | 24.37 [24.36–24.39] | 17.41 [17.40–17.41] |
+| C stripe | 1434 [1431–1436] | 23.36 [23.23–23.50] | 18.56 [18.47–18.65] |
+| Hungarian layer earlier | 1045 [1040–1056] | 26.29 [25.70–27.40] | 10.12 [10.01–10.24] |
+| Hungarian stripe | 1533 [1524–1540] | 25.63 [25.20–25.76] | 12.42 [12.33–12.47] |
+| Hungarian layer later | 1045 [1040–1054] | 26.38 [25.71–27.40] | 10.12 [10.02–10.26] |
+
+Paired bootstrap of the Hungarian median ratios by warm repeat
+index (Python Random seed 310, 10,000 resamples of six indices,
+95% percentile intervals) gives wall gains of 22.75% [21.07, 24.29]
+and 22.71% [21.08, 24.40] versus earlier and later controls.
+Decode changes were −2.51% [−6.41, −0.16] and −2.82% [−6.63, −0.20].
+These intervals cover repeats of one prompt. C has only two warm
+samples and a 4.1% pooled decode regression. Neither panel establishes
+a fresh-prompt advantage across workload transitions. Keep the
+experiment outside the maintained driver.

@@ -8,7 +8,18 @@ start of the campaign is excluded. No Mini or serving changes.
 
 ## What Maya actually does differently · 15 December
 
-### Current comparison after the 16K window change
+### Solo expert placement update · 16 December
+
+The [one-row stripe experiment](inkling2-small-streaming.md#keeping-experts-on-their-prompt-gpu-through-solo-decode--16-december)
+kept each expert on its prompt GPU during generation. The 8K C
+request improved from 21.59 to 23.79 tok/s on first decode. Warm
+decode fell from 24.37 to 23.36 tok/s even though the next full
+prefill fell from 8.45 to 5.71 s. Both cards now serve experts
+during a single continuation. This still leaves a large gap to
+Maya's reported 42 tok/s at unmatched conditions. There is no
+new 21.8K or independent batch measurement in this experiment.
+
+### Comparison after the 16K window change
 
 Both engines group prompt tokens by expert. The latest [Small trial](inkling2-small-results.md)
 uses two windows per layer at 21,800 positions. [Collapsing redundant cache touches](inkling2-small-results.md#collapse-repeated-expert-touches-during-protected-scans)
