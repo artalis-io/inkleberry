@@ -310,7 +310,7 @@ def summarize(path, *, wall_only=False, solo_turnover=False):
                             intervals=[x for lane in intervals for x in lane]))
         if not paired and "prefill_expert_tiers" in r and "uploads" in r.get("prefetch", {}):
             samples[-1]["prompt_uploads"] = prompt_uploads(r)
-            if solo_turnover:
+            if solo_turnover or "prompt_rounds" in report:
                 samples[-1]["prompt_upload_bytes"] = sum(
                     t["expert_upload_bytes"] for t in r["prefill_expert_tiers"])
                 samples[-1]["prefetch"] = r["prefetch"]
@@ -329,8 +329,21 @@ def summarize(path, *, wall_only=False, solo_turnover=False):
              if all(s[k] is not None for s in warm)}
     for row in samples:
         del row["intervals"]
-    return dict(prompts=lengths, runs=samples, repeat=rates,
-                repeat_itl_ms=[itl[math.ceil(q*len(itl))-1] for q in (.5,.95,.99)] if itl else [])
+    result = dict(prompts=lengths, runs=samples, repeat=rates,
+                  repeat_itl_ms=[itl[math.ceil(q*len(itl))-1] for q in (.5,.95,.99)] if itl else [])
+    if "prompt_rounds" in report:
+        # Match the external replay timer. Pool tokens and elapsed seconds
+        # separately so long or slow prompts receive their actual weight.
+        def phase(rows, tokens):
+            seconds = [r["ttft"][0] for r in rows]
+            return dict(requests=len(rows), tokens=tokens, seconds=sum(seconds),
+                        pooled_tps=tokens / sum(seconds), ttft_s=stats(seconds),
+                        upload_bytes=sum(r["upload"] for r in rows),
+                        storage_bytes=sum(r["storage"] for r in rows))
+        result["rotation"] = dict(first=phase(samples[:1], lengths[0]),
+                                  fresh=phase(samples[1:len(lengths)], sum(lengths[1:])),
+                                  revisits=phase(warm, sum(lengths) * (rounds - 1)))
+    return result
 
 
 def compare_peer(control, candidate):

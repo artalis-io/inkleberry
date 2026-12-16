@@ -626,6 +626,21 @@ class Campaign(unittest.TestCase):
             with self.assertRaises(ValueError):
                 summarize(self.path)
 
+    def test_rotation_pools_elapsed_time_and_distinguishes_fresh_from_revisits(self):
+        def row(n, seconds):
+            return dict(tokens=[7], logits_sha256="ab"*32, decode_seconds=[], tc_picks=[192*n]*2,
+                        expert_tiers=[dict(hits=384*n, misses=0, expert_upload_bytes=0)],
+                        prompt_swap_bytes=[0, 0], prefill_seconds=seconds,
+                        prefill_ram=dict(process_storage_read_bytes=n), decode_ram=dict(process_storage_read_bytes=0))
+        data = dict(prompts=[[1], [2, 3], [4]], generate=1, prompt_rounds=3,
+                    runs=[row(n, t) for n, t in zip([1, 2, 1]*3, [100, 8, 1, 1, 2, 3, 5, 6, 7])])
+        self.path.write_text(json.dumps(data))
+        phases = summarize(self.path)["rotation"]
+        self.assertEqual(phases["first"]["seconds"], 100)
+        self.assertEqual(phases["fresh"]["pooled_tps"], 3/9)
+        self.assertEqual(phases["revisits"], dict(requests=6, tokens=8, seconds=24, pooled_tps=8/24,
+                                                   ttft_s=[4, 1, 7], upload_bytes=0, storage_bytes=8))
+
     def test_solo_turnover_requires_distinct_inputs_and_never_reports_repeats(self):
         ram = dict(process_storage_read_bytes=0)
         run = dict(tokens=[7, 8], logits_sha256="ab"*32, decode_seconds=[0.1], prefill_seconds=2,

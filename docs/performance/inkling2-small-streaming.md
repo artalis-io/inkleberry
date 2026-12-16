@@ -2259,3 +2259,48 @@ requests account for nearly all the 3.6% pooled gain. The median
 changed by just 15 ms. Keep the switch experimental given the
 earlier 16K reversal and limited prompt mix. This measures prefill
 through first prediction only. No decode or model-quality claim.
+
+### Ordering predicted uploads on the four-component path
+
+The previous prompt's first-use order reaches the router cutoff
+with about 18 GiB of unused predictions and 61 GiB still to upload
+on demand. A perfect predictor at the same speculative byte volume
+could convert at most those 18 GiB into earlier useful transfers.
+Even that assumes no changes in residency. Dividing by the measured
+107.1 GiB/s aggregate pinned bandwidth gives 168 ms of ideal copy
+work. Pageable sources can take longer. Critical-path savings depend
+on overlap. See [upload attribution](inkling2-small-profiling.md#upload-attribution).
+
+Starting from d2eb72d, keep the mxguardQual22 setup, with scan
+recycling, router cutoff, identical GPU libraries and RAM limits.
+Use each trial's run.sh in its own directory. All order changes
+were isolated to the test driver. Each policy observes completed
+routes only. No prediction participates in numerical selection.
+
+* mxpriorRank22 sorts the prior window's IDs by descending picks
+  with first-use tie breaking, building a second Counter.
+* mxpriorUnion22 appends IDs from one further window back that
+  were absent on the last visit, retaining first-use order.
+* mxpriorHist22 uses the pick histogram already needed for cache
+  retention to supply both prefetch accounting and frequency order.
+* mxpriorHistBase22 supplies the same histogram but keeps first-use
+  order. Both histogram pilots still deduplicate for RAM checks.
+
+One first prompt and six changing 21,800-token inputs per process.
+GiB per changing input, averaged across requests and summed over GPUs.
+
+| Trial | First s | Fresh tok/s | Median / max s | H2D | Unused | Demand |
+|---|---:|---:|---:|---:|---:|---:|
+| mxguardQual22 | 29.98 | 2,289 | 9.50 / 10.07 | 179.02 | 17.74 | 60.53 |
+| mxpriorRank22 | 30.18 | 2,264 | 9.62 / 10.16 | 177.64 | 16.41 | 59.16 |
+| mxpriorUnion22 | 29.96 | 2,289 | 9.60 / 9.98 | 182.22 | 20.94 | 56.29 |
+| mxpriorHist22 | 29.89 | 2,320 | 9.39 / 9.89 | 177.63 | 16.40 | 59.14 |
+| mxpriorHistBase22 | 30.08 | 2,314 | 9.40 / 9.93 | 179.01 | 17.74 | 60.58 |
+
+Predictions, final logit digests and both GPU assignment counts
+matched for every input. No sampled swap, and zero process reads
+from storage or major faults on the changing prompts. The union
+moved 4.24 GiB off demand while increasing total traffic and leaving
+throughput flat. Ranking saved 1.34 GiB of unused transfers against
+the histogram control but improved rate by only 0.23% in one trial.
+Neither ordering change merits integration. Keep first-use order.
