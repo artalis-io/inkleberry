@@ -363,6 +363,7 @@ class DeviceExperts:
         self.segments = SegmentedLRU(budget * protected_percent // 100) if protected_percent else None
         self.victims = PinnedVictims() if prefer_pinned else None
         self.reused = self.pinned_uploads = self.lookahead_bytes = 0
+        self.mx_uploads = self.mx_pinned_uploads = 0
         self.lookahead = None
         if reuse_slots:
             projections.lib.ifn_small_cuda_cache_overwrite.argtypes = [
@@ -626,6 +627,10 @@ class DeviceExperts:
             pinned = loader.expert_ram is not None and key in loader.expert_ram.pinned
             if pinned:
                 self.pinned_uploads += size
+            if mx:
+                self.mx_uploads += size
+                if pinned:
+                    self.mx_pinned_uploads += size
             gpu = self.projections
             pointer = C.c_void_p(recycled)
             staged = self.scan_staged if not pinned and getattr(loader, "scan", False) else None
@@ -1144,6 +1149,7 @@ class DeviceExperts:
                     pinned_victims=self.victims.choices if self.victims else 0,
                     hits=self.hits, misses=self.misses, evictions=self.evictions,
                     expert_upload_bytes=self.uploaded, pinned_upload_bytes=self.pinned_uploads,
+                    mxfp8_upload_bytes=self.mx_uploads, mxfp8_pinned_upload_bytes=self.mx_pinned_uploads,
                     staged_upload_bytes=self.staged_bytes, lookahead_bytes=self.lookahead_bytes,
                     group_hits=self.group_hits,
                     route_misses=self.route_misses, refilled_groups=self.refilled, reused_slots=self.reused)
@@ -2101,6 +2107,7 @@ def expert_traffic(start, end):
     """Difference cumulative stage counters at two quiescent boundaries."""
     fields = ("hits", "misses", "evictions", "expert_upload_bytes", "group_hits",
               "route_misses", "refilled_groups", "reused_slots", "pinned_upload_bytes", "staged_upload_bytes",
+              "mxfp8_upload_bytes", "mxfp8_pinned_upload_bytes",
               "lookahead_bytes", "pinned_victims", "prompt_windows", "prompt_route_ns",
               "prompt_stage_ns", "prompt_copy_ns", "prompt_project_ns",
               "prompt_load_ns", "prompt_evict_ns", "prompt_pinned_copy_ns")

@@ -800,6 +800,20 @@ class RefillTest(unittest.TestCase):
         self.assertEqual(self.cache.resident, 23 * 4)
         self.gpu.lib.ifn_small_cuda_cache_free.assert_called_once_with(0, 1400)
 
+    def test_phase_bytes_by_expert_format_and_source(self):
+        self.loader.expert_ram = SimpleNamespace(entries=OrderedDict(), pinned={(39, 0), (40, 1)})
+        before = [self.cache.report()]
+        for layer, expert in ((39, 0), (40, 1), (40, 2), (40, 1)):
+            self.cache.access(self.loader, layer, expert)
+        boundary = [self.cache.report()]
+        self.cache.access(self.loader, 39, 3)
+        self.cache.access(self.loader, 40, 2)
+        pre, = expert_traffic(before, boundary)
+        post, = expert_traffic(boundary, [self.cache.report()])
+        keys = ("expert_upload_bytes", "pinned_upload_bytes", "mxfp8_upload_bytes", "mxfp8_pinned_upload_bytes")
+        self.assertEqual([pre[k] for k in keys], [12, 8, 8, 4])
+        self.assertEqual([post[k] for k in keys], [4, 0, 0, 0])
+
     def test_phase_traffic_partitions_a_warm_request(self):
         self.pinned_slots(16, [2, 3, 16])
         start = [self.cache.report()]
