@@ -13,7 +13,7 @@ from analyze_small_union import timings
 from analyze_small_pair_uploads import compare
 from replay_small_decode import HEADER, VECTOR, RECORD, LAYERS, STEPS, PROVENANCE, record, traffic, verify
 from replay_small_placement import placement
-from replay_small_continuation import StripeCache, prompt_survival, prompt_union, replay, residency_floor
+from replay_small_continuation import StripeCache, prompt_survival, prompt_union, replay, residency_floor, selection_coverage
 from inkling2_small_blocks import resident_bytes
 
 
@@ -54,6 +54,21 @@ class Decode(unittest.TestCase):
         lane["prefill_expert_tiers"][1]["expert_upload_bytes"] -= 1
         with self.assertRaisesRegex(ValueError, "totals"):
             stats()
+
+    def test_demand_coverage_counts_repeated_picks_and_charges_shared_slots_once(self):
+        trace = dict(pinned=[[0, 0]], prompt_lanes=[dict(demand=[{"0": 4, "1": 3}]),
+                                                    dict(demand=[{"0": 5, "1": 4}])],
+                     routes=[[0, list(range(8)) + list(range(1, 9))]] * 2)
+        size = resident_bytes(0)
+        both = selection_coverage(trace, 4, keep_pinned=True)
+        self.assertEqual(both["lanes"], [dict(payload=size, covered=2, picks=16),
+                                         dict(payload=2*size, covered=2, picks=16)])
+        self.assertEqual(both["union_bytes"], [size, size])
+        cold = selection_coverage(trace, 4, keep_pinned=False)
+        self.assertEqual(cold["union_bytes"], [0, size])
+        self.assertEqual(cold["lanes"][0]["covered"], 0)
+        with self.assertRaises(ValueError):
+            selection_coverage(trace, 0, keep_pinned=True)
 
     def test_prompt_survival_counts_unique_decode_keys(self):
         # The second prefill trades expert 0 for 8. Both lanes reuse 1..7.

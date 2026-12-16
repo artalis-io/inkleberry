@@ -338,6 +338,27 @@ def prompt_survival(trace, steps, actual):
                 compulsory=missing, above_floor=sum(actual) - missing)
 
 
+def selection_coverage(trace, cutoff, *, keep_pinned):
+    """After prompt_union and prompt_survival checks, score demand without simulating hits."""
+    if cutoff <= 0 or len(trace["prompt_lanes"]) != 2 or not trace["routes"]:
+        raise ValueError("Expected positive cutoff and two nonempty histories")
+    pinned = set(map(tuple, trace["pinned"]))
+    hot = []
+    result = []
+    for i, lane in enumerate(trace["prompt_lanes"]):
+        keys = {(layer, int(e)) for layer, row in enumerate(lane["demand"])
+                for e, count in row.items() if count >= cutoff}
+        if not keep_pinned:
+            keys -= pinned
+        hot.append(keys)
+        picks = Counter((layer, e) for layer, ids, *_ in trace["routes"] for e in ids[8*i:8*i+8])
+        result.append(dict(payload=sum(resident_bytes(l) for l, _ in keys),
+                           covered=sum(picks[k] for k in keys), picks=sum(picks.values())))
+    union = hot[0] | hot[1]
+    return dict(cutoff=cutoff, keep_pinned=keep_pinned, lanes=result,
+                union_bytes=[sum(resident_bytes(l) for l, e in union if e % 2 == g) for g in (0, 1)])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
@@ -346,12 +367,16 @@ def main():
     parser.add_argument("--residency-floor", action="store_true",
                         help="compare seeded transfer floors for layer, stripe and initial ownership")
     parser.add_argument("--prompt-union", action="store_true", help="bound joint prompt upload traffic")
+    parser.add_argument("--prompt-cutoffs", type=int, nargs="+", metavar="ROWS",
+                        help="report per-lane demand coverage and striped payload with --prompt-union")
     parser.add_argument("--joint", action="store_true", help="replay paired independent expert windows")
     parser.add_argument("--local-cut", type=int, choices=range(1, 48), nargs="+",
                         help="simulate local expert traffic at these layer cuts only, with fixed cache bytes")
     args = parser.parse_args()
     if args.residency_floor and (args.prompt_union or args.local_cut):
         parser.error("--residency-floor selects all ownership models without prompt replay")
+    if args.prompt_cutoffs and not args.prompt_union:
+        parser.error("--prompt-cutoffs requires --prompt-union")
     if args.prompt_union and not args.joint:
         parser.error("--prompt-union requires --joint")
     budgets = [n << 20 for n in args.budget_mib] if args.budget_mib else None
@@ -400,7 +425,11 @@ def main():
         if trace.get("striped"):
             if args.prompt_union:
                 union = prompt_union(trace, run["lanes"], list(map(len, prompts)))
-                print(json.dumps(dict(run=i, **union, survival=prompt_survival(trace, steps, actual))))
+                result = dict(run=i, **union, survival=prompt_survival(trace, steps, actual))
+                if args.prompt_cutoffs:
+                    result["coverage"] = [selection_coverage(trace, n, keep_pinned=keep)
+                                          for n in args.prompt_cutoffs for keep in (False, True)]
+                print(json.dumps(result))
                 continue
             for mode in ("stripe", "demand", "cost", "protected"):
                 stats = replay(trace, steps, actual, mode=mode, budgets=budgets)
