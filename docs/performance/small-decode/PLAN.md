@@ -264,3 +264,158 @@ each other on ID sequence and digests. Energy collection was disabled
 on the two preceding panels. No cross-panel speed comparison.
 Both cards returned to idle. The pre-existing inference service stayed
 inactive and host metrics remained active.
+
+## 17 December · Pageable expert refill
+
+The scalar trace above leaves 235 MiB per transition in pageable
+memory on generated C. At 23 versus 45 GiB/s that difference alone
+could save about 4.9 ms per step, assuming no additional host stalls.
+A 25 ms step still requires work beyond staging.
+
+### CPU placement screen
+
+Raw directories dec17dma1, dec17dmaSpread and dec17dmaWC under the
+campaign root. Each run.sh contains the standalone probe, build and
+UUID guard. The first two use the same probe.c (SHA-256 b7275e00efed).
+Run each GPU separately. Use eight OpenMP threads, active waiting and
+32 payloads with four discontiguous extents per sample. Rotate five
+chunk sizes from 256 KiB through 4 MiB and two store policies between
+synchronous controls. Compare the last payload of each sample byte
+for byte. Drop one warm-up and take eight sample medians. Each cell
+shows microseconds per expert on GPU 0 / GPU 1.
+
+| Upload | NVFP4 17,915,904 B | MXFP8 32,845,824 B |
+|---|---:|---:|
+| Synchronous, spread, first control | 740 / 734 | 1,278 / 1,276 |
+| 1 MiB chunks, cores 16–23 | 687 / 685 | 1,256 / 1,258 |
+| 1 MiB chunks, cores 4,12,20,28,36,44,52,60 | 372 / 363 | 655 / 654 |
+| Spread, non-temporal stores | 499 / 500 | 915 / 913 |
+| Spread, write-combined buffers, ordinary stores | 495 / 494 | 914 / 912 |
+| Synchronous, spread, return control | 744 / 736 | 1,283 / 1,279 |
+
+The fastest setup used ordinary memcpy and one thread per L3 group.
+Each of three pinned slots waits for its own copy event before reuse.
+This screen reads anonymous memory and keeps workers active. The
+decoder reads mapped weights and can incur faults and worker wakeups.
+
+### Scalar integration
+
+Use the generated C scalar command above with `TC_OUTPUTS=128`,
+`EXPERT_PINNED_MIB=61424` and `INKLEBERRY_SMALL_ENERGY=1` for every
+arm. In the middle process only, build the test helper and export
+the two staging variables before launching the campaign.
+
+```bash
+c=/usr/local/cuda-13.5
+gcc -O3 -std=c11 -Wall -Wextra -Werror -fPIC -shared -pthread \
+  -I"$c/include" test/inkling2_small_decode_stage.c -L"$c/lib64" \
+  -Wl,-rpath,"$c/lib64" -lcudart -o stage.so
+export INKLEBERRY_SMALL_DECODE_STAGE=$PWD/stage.so
+export INKLEBERRY_SMALL_STAGE_CPUS=4,12,28,36,44,52,60
+```
+
+Reserve the seven additional cores explicitly on core-1. These
+workers bind outside the owner's 16–23 CPU mask. The owner copies
+one eighth of each chunk. Workers wait briefly between chunks and
+sleep between bursts. Each device owns three 1 MiB pinned buffers
+and one nonblocking stream. This brings combined explicit expert
+pins to 61,430 MiB within the previous 61,432 MiB limit. Existing
+pinned experts bypass staging. The owner retires any old reader
+before reuse and drains the stream before publishing the replacement.
+Only the CPU copy and DMA of different chunks overlap within one
+expert. No next-expert prediction, cache policy or arithmetic change.
+
+Scratch screen dec17Control1 / dec17Chunk1 / dec17Control2 used a
+temporary copy team. Warm medians 18.33 / 22.46 / 18.55 tok/s.
+The first control incurred 12.92 GiB of process reads across warm
+requests. The second control had zero. Exclude dec17ChunkB (three
+pilot requests) and dec17ChunkA (scratch compilation error).
+
+The maintained implementation is 9cda18f. Launch under the same
+two-device lock after separately checking each UUID with the idle
+guard. The first sanitizer wrapper (dec17StageCheck1) masked GPU 1
+and failed on invalid device ordinal. dec17StageCheck2 preserved
+both devices and reported zero CUDA memcheck errors.
+
+```bash
+gcc -O3 -std=c11 -Wall -Wextra -Werror -pthread -I"$c/include" \
+  test/inkling2_small_decode_stage_test.c -L"$c/lib64" \
+  -Wl,-rpath,"$c/lib64" -lcudart -o stage-test
+"$c/bin/compute-sanitizer" --tool memcheck --error-exitcode 99 \
+  ./stage-test 4 12 28 36 44 52 60
+```
+
+The test exercises partial worker creation failure, a rejected size
+mismatch and 32 byte-checked uploads per GPU with fresh and reused
+slots. Inputs include sub-stripe, exact chunk and nonaligned tails.
+
+### Matched results
+
+Run from the campaign root with the comparison tool at 9cda18f.
+The first control uses the prior scalar driver at 6921478. The
+return control uses the updated driver with staging off.
+
+```bash
+python3 -B tools/benchmark_small_campaign.py compare-decode-stage \
+  {dec17Control2,dec17Stage1,dec17Control3}/trial/long8192/generation.json
+```
+
+All three arms used the same loaded host and CUDA libraries
+(3fbad19eb6ed and e6cab98dece7). Each process served seven requests,
+each with a fresh 8,192-token prefill and 127 committed decode
+transitions. The first output is charged to TTFT. Warm figures use
+six request medians and pooled nearest-rank token intervals. Board
+energy excludes the extra CPU work. CPU is whole-process including
+startup, with 100% representing one core.
+
+| Generated C | First tok/s | Warm tok/s | TTFT s | p50 / p95 / p99 ms | J/transition | CPU |
+|---|---:|---:|---:|---:|---:|---:|
+| Before | 14.58 | 18.55 | 9.56 | 46.58 / 101.39 / 153.08 | 14.92 | 126% |
+| Staged | 18.56 | 22.59 | 9.53 | 40.09 / 73.39 / 109.73 | 13.26 | 182% |
+| After | 14.72 | 18.57 | 9.55 | 46.54 / 101.34 / 153.42 | 14.90 | 126% |
+
+Warm decode improved 21.75% and 21.61% against the two controls.
+Paired bootstrap 95% intervals were +21.40–21.94% and +21.19–22.07%.
+These quantify repeatability on one prompt. All warm arms recorded
+zero process storage reads and median 566.08 MiB per transition,
+170.08 MiB already pinned. The candidate staged all 399,763,537,920
+pageable decode bytes across seven requests. Tokens, both logit hashes,
+prompt pick counts, hits, misses and per-device upload bytes matched.
+Peak sampled VRAM was 89,198 / 89,316 MiB versus 90,692 / 91,254 MiB
+in controls. Sampling can miss transient peaks. Peak RSS was
+296,848,060 KiB versus 296,810,104 / 296,808,624 KiB.
+
+### Held-out Hungarian
+
+Same recipe with `SUITE=held` throughout and no tuning. Raw directory
+dec17HuStage1 includes run.sh, comparison.json and dev-comparison.json.
+From that directory run the following command.
+
+```bash
+python3 -B tools/benchmark_small_campaign.py compare-decode-stage \
+  {before,staged,after}/long8192/generation.json
+```
+
+| Hungarian | First tok/s | Warm tok/s | TTFT s | p50 / p95 / p99 ms | J/transition | CPU |
+|---|---:|---:|---:|---:|---:|---:|
+| Before | 14.14 | 21.32 | 9.45 | 37.84 / 93.79 / 122.97 | 13.60 | 118% |
+| Staged | 18.95 | 25.30 | 9.43 | 34.53 / 70.69 / 79.54 | 12.44 | 170% |
+| After | 12.05 | 21.06 | 9.45 | 40.61 / 96.34 / 148.22 | 13.71 | 126% |
+
+Both comparisons passed the same output, traffic and slot accounting
+checks. Warm throughput improved 18.66% and 20.14%. Paired bootstrap
+95% intervals were +16.31–23.12% and +17.55–35.13%. Warm median
+397.89 MiB per transition included 114.36 MiB already pinned. The
+first control recorded 0.734 GiB process reads across warm requests.
+The candidate and return control recorded zero. Peak sampled candidate
+VRAM 90,854 / 91,264 MiB and RSS 287,014,668 KiB. Both GPUs returned
+to idle, metrics stayed active and inference remained inactive.
+
+Retain as an opt-in scalar experiment. The additional CPU demand and
+core reservation matter on a shared host. The main gain comes from
+moving the same bytes faster. There is still no overlap between
+separate misses in this uploader. At 25.30 tok/s the Hungarian run
+takes 39.5 ms per step and needs another 14.5 ms reduction to reach
+40 tok/s. Measure the remaining critical path with staging active
+before changing expert scheduling. Longer continuations, the 21,800
+fresh rotation, MTP and independent requests remain separate gates.
