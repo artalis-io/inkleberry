@@ -3053,3 +3053,23 @@ compute or host delays. Before changing the 24/24 split, profile
 the first transition and isolate GPU 0 head reacquisition. Retain
 frequency as a throughput candidate pending reverse-order repeats
 and tail checks. Keep default LRU and the native scheduler unchanged.
+
+The recorded stage spans already localize the worst gap on pair 6.
+Subtract the first lane's first emission from wall minus decode time
+for the initial wait. Subtract that decode start from the first
+ownership interval's start for the pre-acquisition delay.
+
+| First lane, first transition in ms | LRU | Frequency |
+|---|---:|---:|
+| Remaining prefill and handoff | 183.3 | 181.3 |
+| Decode start to first stage acquisition | 2.7 | 82.2 |
+| GPU 0 layer reservation | 104.1 | 99.8 |
+| GPU 1 layer reservation | 106.4 | 121.8 |
+| Head reacquisition | 67.0 | 54.3 |
+| Head reservation | 3.7 | 3.7 |
+
+The extra delay occurs before first acquisition. Head reacquisition
+actually improved on this transition. The other five frequency
+pairs spent 8.3–11.1 ms before first acquisition. Instrument score
+construction, worker startup and host scheduling separately before
+attributing the outlier to any one of them.
