@@ -2765,3 +2765,46 @@ This leaves scalar embedding time unmeasured. Neither this run
 nor the preceding NVTX profile permits removing validation costs
 from reported throughput. The biggest single group is the 3.31 ms
 of scalar frame work. See the [short-window CUDA comparison](inkling2-small-prefill.md#short-window-frame-reductions--16-december).
+
+### Split dense prefill on six changing 21,800-token inputs · 16 December
+
+The earlier turn218ns capture measured the 128-row configuration.
+On core-1, `ns512a/run.sh` repeats the rotation with 512-row attention
+and 128-row direct products. Use dense512real2's environment and
+the experiment scripts from be1ee0f. CUDA library SHA-256 starts
+with 728d1ead6366 and the host library with d8155a32048a. Both
+GPUs used unmapped handoffs. Expert pin budget was 61,432 MiB.
+
+```bash
+bash tools/benchmark_small_campaign.sh profile-extended
+python3 -B tools/analyze_small_long.py --tc extended/long21800.sqlite \
+  ../dense512real2/extended/long21800 >ns.json
+python3 -B tools/analyze_small_submit.py extended/long21800.sqlite >submit.json
+```
+
+All seven first tokens, logit hashes and per-device TC picks matched
+the unprofiled baseline with zero observed prompt swap. Excluding
+the cold C input, each prompt had 2,208 attention callbacks and
+96 expert callbacks. Mean expert uploads were 84.34 GiB on GPU 0
+and 83.66 GiB on GPU 1. Intersecting both timelines gives the
+following mutually exclusive mean seconds per request.
+
+| Activity | turn218ns | ns512a |
+|---|---:|---:|
+| Kernel only | 4.880 | 4.612 |
+| Kernel and copy together | 3.097 | 2.800 |
+| Copy only | 1.852 | 3.203 |
+| Neither | 1.750 | 2.143 |
+| Total | 11.579 | 12.759 |
+
+Mean attention callback time fell from 4.302 to 3.745 s. The expert
+callbacks rose from 5.898 to 7.614 s. The latter include 3.102 s
+of exposed expert uploads, of which 2.761 s had no pending launch.
+Neither callback time nor upload time is additive to the table.
+Two requests issued 4,293 and 4,065 cudaFree calls and reused only
+511 and 599 GPU 1 slots. The other four issued 317–1,030 frees.
+The first four changing inputs read 0.54–1.29 GiB each from storage,
+versus 0.20 and 0.16 GiB on the last two. The last two exposed only
+1.96 and 2.09 s of expert transfers. Use these traces to locate
+variation. They do not isolate a regression in the new attention
+path. A concurrent Maya weight download was active.
