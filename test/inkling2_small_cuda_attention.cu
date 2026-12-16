@@ -15,11 +15,18 @@
 extern "C" int ifn_small_cuda_attention_tile(void) { return IFN_SMALL_ATTENTION_ROWS; }
 #endif
 
+#if defined(IFN_SMALL_DECODE_PRODUCTS) && (!defined(IFN_SMALL_DECODE_TILE) || !defined(IFN_SMALL_VALUE_HEADS))
+#error "Single-query products require tiled decode with normalized scores"
+#endif
 #ifdef IFN_SMALL_DECODE_TILE
 #if !defined(IFN_SMALL_LONG_PROMPT) || !defined(IFN_SMALL_QUERY_TILE) || !defined(IFN_SMALL_PROMPT_SOFTMAX) || defined(IFN_SMALL_SCALAR_ATTENTION)
 #error "Decode tiles require contiguous KV, tiled scores and ordered parallel softmax"
 #endif
+#ifdef IFN_SMALL_DECODE_PRODUCTS
+extern "C" int ifn_small_cuda_decode_tile_version(void) { return 2; }
+#else
 extern "C" int ifn_small_cuda_decode_tile_version(void) { return 1; }
+#endif
 #endif
 
 #ifdef IFN_SMALL_FLASH
@@ -233,7 +240,7 @@ __global__ void ifn_small_attention_state(float *query, float *relative, const f
 
 #else
 #ifdef IFN_SMALL_QUERY_TILE
-// For multi-row prefill only. Clipping mutates the query, so finish it once
+// Clipping mutates the query, so finish it once
 // before launching independent key tiles on the same stream.
 __global__ void ifn_small_clip_queries(float *q, float *rel, const __nv_bfloat16 *clip, int position, bool dynamic) {
     const int row = blockIdx.x, head = threadIdx.x;
@@ -391,6 +398,51 @@ __global__ void ifn_small_attention_state(float *query, float *relative, const f
 #if !defined(IFN_SMALL_PROMPT_SOFTMAX) || !defined(IFN_SMALL_QUERY_TILE)
 #error "Grouped values need normalized scores and contiguous prompt KV"
 #endif
+#ifdef IFN_SMALL_DECODE_PRODUCTS
+// Single query, contiguous KV. Parallelize products across positions.
+// Only warp zero accumulates, in the original causal order.
+__global__ void ifn_small_value_products(const float *scores, const float *values,
+                                        const float *gate, float *out, int capacity,
+                                        int position, bool dynamic) {
+    constexpr int tile = 64, lanes = 8;
+    __shared__ float partial[tile][32];
+    const int head = blockIdx.x;
+    const int channel = blockIdx.y * 32 + threadIdx.x;
+    const int kv = head / (ifn_small_heads / ifn_small_kv_heads);
+    const int end = position + 1;
+    const int count = dynamic ? end : min(end, ifn_small_window);
+    scores += size_t(head) * capacity;
+    values += (end - count) * ifn_small_kv + kv * ifn_small_head + channel;
+    float sum = 0.0f;
+    for (int base = 0; base < count; base += tile) {
+#pragma unroll
+        for (int j = 0; j < tile; j += lanes) {
+            const int r = j + threadIdx.y;
+            const int i = base + r;
+            if (i < count)
+                partial[r][threadIdx.x] = __fmul_rn(values[i * ifn_small_kv], scores[i]);
+        }
+        __syncthreads();
+        if (threadIdx.y == 0) {
+            if (base + tile <= count) {
+#pragma unroll
+                for (int i = 0; i < tile; ++i)
+                    sum = __fadd_rn(sum, partial[i][threadIdx.x]);
+            } else {
+                for (int i = 0; i < count - base; ++i)
+                    sum = __fadd_rn(sum, partial[i][threadIdx.x]);
+            }
+        }
+        __syncthreads();
+    }
+    if (threadIdx.y == 0) {
+        const int index = head * ifn_small_head + channel;
+        const float x = gate[index], e = expf(-fabsf(x));
+        out[index] = sum * (x >= 0.0f ? 1.0f / (1.0f + e) : e / (1.0f + e));
+    }
+}
+#endif
+
 // Neighbouring heads in one KV group share the causal interval. Load each
 // value once and preserve the order of every channel's FP32 sum.
 constexpr int ifn_value_heads = IFN_SMALL_VALUE_HEADS;
@@ -459,7 +511,11 @@ cudaError_t ifn_small_prompt_attention(float *query, float *relative, const floa
 #ifdef IFN_SMALL_QUERY_TILE
     // Multi-row callers guarantee a contiguous (not wrapped) KV prefix.
     // Avoid two extra launches when there are very few keys to reuse.
-    if (end > 32 && (count > 2 || end > 8192)) {
+    bool tiled = count > 2 || end > 8192;
+#ifdef IFN_SMALL_DECODE_PRODUCTS
+    tiled |= count == 1 && end >= ifn_small_window;
+#endif
+    if (end > 32 && tiled) {
         ifn_small_clip_queries<<<count, ifn_small_heads, 0, stream>>>(query, relative, clip, position, dynamic);
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
 #ifdef IFN_SMALL_FLASH
@@ -476,6 +532,13 @@ cudaError_t ifn_small_prompt_attention(float *query, float *relative, const floa
             query, relative, gate, sink, keys, values, clip, bias, capacity, position, dynamic, scores, out);
 #ifdef IFN_SMALL_VALUE_HEADS
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
+#ifdef IFN_SMALL_DECODE_PRODUCTS
+        if (count == 1) {
+            ifn_small_value_products<<<dim3(ifn_small_heads, ifn_small_head / 32), dim3(32, 8), 0, stream>>>(
+                scores, values, gate, out, capacity, position, dynamic);
+            return cudaGetLastError();
+        }
+#endif
         constexpr int groups = ifn_small_heads / ifn_value_heads;
         if (dynamic && count % ifn_value_rows == 0) {
             ifn_small_grouped_values<ifn_value_rows><<<dim3(groups, count / ifn_value_rows), ifn_small_head, 0, stream>>>(

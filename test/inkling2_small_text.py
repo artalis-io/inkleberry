@@ -2162,7 +2162,8 @@ def generate(args, library, loader, profile, caches):
     if getattr(args, "ep_sum", False):
         numerical["expert_reduction"] = "stripe-f32-v1"
     if args.cuda_attention and hasattr(loader.cuda_attention[0].lib, "ifn_small_cuda_decode_tile_version"):
-        numerical["decode_attention"] = "contiguous-query-tile-v1"
+        version = loader.cuda_attention[0].lib.ifn_small_cuda_decode_tile_version()
+        numerical["decode_attention"] = f"contiguous-query-tile-v{version}"
     if args.continue_tc:
         numerical["continuation"] = "scalar-layer-owner-v1"
         if args.decode_peer:
@@ -2189,7 +2190,7 @@ def generate(args, library, loader, profile, caches):
 
 def check_attention_tile(host, cuda, *, continuation=False):
     tile = getattr(cuda, "ifn_small_cuda_decode_tile_version", None)
-    if tile is not None and (tile() != 1 or not continuation):
+    if tile is not None and (tile() not in (1, 2) or not continuation):
         raise ValueError("Decode tile experiment requires TC continuation")
     rows = getattr(host, "ifn_small_text_attention_tile", lambda: None)()
     device = getattr(cuda, "ifn_small_cuda_attention_tile", lambda: None)()

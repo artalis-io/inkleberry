@@ -208,6 +208,10 @@ class Profiles(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "TC continuation"):
             check_attention_tile(None, gpu)
         gpu.ifn_small_cuda_decode_tile_version = lambda: 2
+        check_attention_tile(None, gpu, continuation=True)
+        with self.assertRaisesRegex(ValueError, "TC continuation"):
+            check_attention_tile(None, gpu)
+        gpu.ifn_small_cuda_decode_tile_version = lambda: 3
         with self.assertRaisesRegex(ValueError, "TC continuation"):
             check_attention_tile(None, gpu, continuation=True)
 
