@@ -143,7 +143,7 @@ def cache_settings(args):
     return settings
 
 
-def greedy_reference(args):
+def greedy_reference(args, native=None):
     """Match the independent greedy panel before loading the draft or timing any requests."""
     from inkling2_small_reference import PROVENANCE
 
@@ -156,6 +156,9 @@ def greedy_reference(args):
             or report.get("cache") != cache_settings(args)
             or len(report.get("runs", [])) != args.repeat):
         raise ValueError("Mismatched greedy reference")
+    if bool(native) != ("prefill_profile" in report) or any(
+            report.get(k) != v for k, v in (native or {}).items()):
+        raise ValueError("Mismatched prefill profile")
     expected = []
     for run in report["runs"]:
         digest = run.get("logits_sha256")
@@ -166,7 +169,7 @@ def greedy_reference(args):
     return expected
 
 
-def qualify(args, library, loader, profile, token_step, caches=()):
+def qualify(args, library, loader, profile, token_step, caches=(), *, native=None):
     from inkling2_small_cuda_draft import HIDDEN, proposer
     from inkling2_small_mtp import MTP_SHA256, PIN
 
@@ -177,7 +180,7 @@ def qualify(args, library, loader, profile, token_step, caches=()):
     compare = getattr(args, "compare_dense", False)
     chunk = getattr(args, "prefill_width", 1)
     compare_draft = getattr(args, "compare_draft", False)
-    reference = greedy_reference(args) if getattr(args, "mtp_reference", None) else None
+    reference = greedy_reference(args, native) if getattr(args, "mtp_reference", None) else None
     modes = ("verify",) if reference else ("control", "verify", "repeat")
     if compare or compare_draft:
         candidate = "dense" if compare else "prefix"
@@ -226,12 +229,23 @@ def qualify(args, library, loader, profile, token_step, caches=()):
 
                     pins = [c.pinned_uploads for c in caches]
                     initial = [c.uploaded for c in caches]
+                    if native:
+                        picks = [c.report()["prompt_tiles"]["tc_picks"] for c in caches]
+                        calls = loader.handoff.calls
                     start = monotonic()
                     with loader.expert_ram.pageable_prompt() if getattr(args, "pin_decode", False) else nullcontext():
                         anchor = first_token(step, prompt, chunk if trial else 1,
                                              dense and getattr(args, "prompt_last", False))
                     positions = len(prompt)
                     ready = monotonic()
+                    evidence = {}
+                    if native:
+                        counts = [c.report()["prompt_tiles"]["tc_picks"] - n for c, n in zip(caches, picks)]
+                        if sum(counts) != 48 * len(prompt) * 8 or loader.handoff.calls != calls:
+                            raise RuntimeError("Incomplete native MTP prefill")
+                        evidence = dict(prefill_logits_sha256=digest.hexdigest(), tc_picks=counts)
+                        for c in caches:
+                            c.prefer_decode_layers(args.layer_cut)
                     ready_pins = [c.pinned_uploads for c in caches]
                     before = [c.uploaded for c in caches]
                     if taps is not None and width > 1:
@@ -261,7 +275,7 @@ def qualify(args, library, loader, profile, token_step, caches=()):
                                 ids != ref[:len(ids)] for ids, ref in zip(draft, proposals)):
                             raise RuntimeError(f"Draft drift in {mode} run {i}")
                     uploads = [c.uploaded - n for c, n in zip(caches, before)]
-                    runs.append(dict(case=i, mode=mode, prompt=prompt, tokens=tokens, blocks=blocks,
+                    runs.append(dict(**evidence, case=i, mode=mode, prompt=prompt, tokens=tokens, blocks=blocks,
                                      dense_rows=dense, draft_prefix=prefix, decode_upload_bytes=uploads,
                                      decode_pinned_bytes=[c.pinned_uploads - n for c, n in zip(caches, ready_pins)],
                                      prefill_pinned_bytes=[b - a for a, b in zip(pins, ready_pins)],
@@ -270,7 +284,8 @@ def qualify(args, library, loader, profile, token_step, caches=()):
                     print(i, mode, len(tokens), sum(b["accepted"] for b in blocks),
                           len(blocks), round(elapsed, 3), flush=True)
     (args.output / "verification.json").write_text(json.dumps(
-        dict(target_width=width, prefill_width=chunk, target=PIN["revision"], mtp=MTP_SHA256,
+        dict(**({"native_target": native} if native else {}), target_width=width,
+             prefill_width=chunk, target=PIN["revision"], mtp=MTP_SHA256,
              **({"pin_decode": True} if getattr(args, "pin_decode", False) else {}),
              **({"target_experts": "temporal-pair-v1"} if getattr(args, "verify_grouped", False) else {}),
              **({"draft_pick": "device-first-max-v1"} if token_only else {}),

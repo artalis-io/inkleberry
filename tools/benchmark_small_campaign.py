@@ -468,6 +468,25 @@ def compare_mtp(control, candidate, *, uncached=None, captured=None, separate=No
             or trial.get("pin_decode", False) != ref.get("cache", {}).get("pin_decode", False)
             or trial["target_width"] != 2):
         raise ValueError("Expected matched 64+64 or 128+128 width-two verification")
+    native = trial.get("native_target")
+    if native is not None or "prefill_profile" in ref:
+        if (not isinstance(native, dict) or native.get("prefill_profile") != "native-nvfp4x4-f32-v1"
+                or native.get("frame_mode") != "device_rows" or native.get("continuation") != "scalar-layer-owner-v1"
+                or length != 128 or not isinstance(native.get("expert_gemm"), dict)
+                or native["expert_gemm"].get("profile") not in (
+                    "lt-e2m1x4-128col-nosplit-v1", "lt-e2m1x4-128-1024col-cut128-nosplit-v1")
+                or not isinstance(native.get("mx_gemm"), dict)
+                or native["mx_gemm"].get("profile") != "lt-128col-nosplit-v1"
+                or not native.get("dense_profile") or not native.get("attention_profile")
+                or any(ref.get(k) != v for k, v in native.items())):
+            raise ValueError("Mismatched native verifier profile")
+        for a, b in zip(ref["runs"], trial["runs"], strict=True):
+            counts = b["tc_picks"]
+            if (len(counts) != 2 or any(type(n) is not int or n <= 0 for n in counts)
+                    or sum(counts) != length * 48 * 8 or counts != a["tc_picks"]
+                    or len(b["prefill_logits_sha256"]) != 64
+                    or b["prefill_logits_sha256"] != a["prefill_logits_sha256"]):
+                raise ValueError("Native prefill evidence mismatch")
     controls = [(path, key, value) for path, key, value in (
         (uncached, "draft_history", "committed-tiles8-v1"),
         (captured, "draft_pick", "device-first-max-v1"),

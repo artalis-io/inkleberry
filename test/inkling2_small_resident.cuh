@@ -163,3 +163,34 @@ extern "C" int ifn_small_frames_run(ifn_small_frames *f, int layer, int offset, 
         return cudaStreamSynchronize(nullptr);
     return cudaMemcpy(data, result, branches * size * sizeof(float), cudaMemcpyDeviceToHost);
 }
+
+#ifdef IFN_SMALL_DRAFT_256
+// After phase 2 the scratch tile is idle. Tap the hidden row feeding
+// the next block's last layer. The eighth tap needs the CPU depth mix.
+extern "C" int ifn_small_frames_capture(ifn_small_frames *f, int layer, int offset, int rows,
+                                        ifn_small_frame *frames, float *taps) {
+    if (!f || !frames || !taps || layer < 0 || layer >= IFN_SMALL_LAYERS ||
+        offset < 0 || rows < 2 || rows > IFN_SMALL_PROMPT_ROWS ||
+        offset > f->length - rows || f->length > IFN_SMALL_VERIFY_CONTEXT)
+        return cudaErrorInvalidValue;
+    const bool final = layer == IFN_SMALL_LAYERS - 1;
+    const int block = layer / IFN_SMALL_BLOCK;
+    if (!final && (layer % IFN_SMALL_BLOCK != IFN_SMALL_BLOCK - 2 || block >= IFN_SMALL_BLOCKS - 1))
+        return cudaErrorInvalidValue;
+    const int gpu = layer >= IFN_SMALL_HALF;
+    IFN_FRAME_TRY(cudaSetDevice(gpu));
+    const auto *state = f->base[gpu] + size_t(offset) * ifn_width * (gpu ? ifn_depth : ifn_first_depth);
+    const int size = rows * ifn_width;
+    const size_t bytes = ifn_width * sizeof(float);
+    for (int d = 0; d < (final ? ifn_depth : 1); ++d) {
+        const int src = d ? d - 1 : block + 1;
+        ifn_frame_unpack<<<size / 256, 256>>>(state + src * size, rows, f->scratch[gpu], false);
+        IFN_FRAME_TRY(cudaGetLastError());
+        float *out = final ? (d ? frames->normalized_blocks[d - 1] : frames->hidden)
+                           : taps + block * ifn_width;
+        IFN_FRAME_TRY(cudaMemcpy2D(out, final ? sizeof(*frames) : IFN_SMALL_BLOCKS * bytes,
+                                   f->scratch[gpu], bytes, bytes, rows, cudaMemcpyDeviceToHost));
+    }
+    return cudaSuccess;
+}
+#endif

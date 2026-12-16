@@ -10,7 +10,7 @@ import time
 from inkling2_small_text import HIDDEN
 
 
-def resident(lib, frames, weights, query, windows, *, device=False, samples=None):
+def resident(lib, frames, weights, query, windows, *, device=False, samples=None, capture=False):
     """Feed projections back as synthetic post outputs. Compare partitions bytewise."""
     owner = C.c_void_p()
     create, step, free = lib.ifn_small_frames_create, lib.ifn_small_frames_run, lib.ifn_small_frames_free
@@ -27,6 +27,10 @@ def resident(lib, frames, weights, query, windows, *, device=False, samples=None
     history = type(frames).from_buffer_copy(frames)
     row_bytes = HIDDEN * C.sizeof(C.c_float)
     data = (C.c_float * (max(windows) * 3 * HIDDEN))()
+    if capture:
+        read = lib.ifn_small_frames_capture
+        read.argtypes = [C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_void_p, C.c_void_p]
+        taps = (C.c_float * (sum(windows) * 8 * HIDDEN))()
     digest = hashlib.sha256()
     elapsed = 0
     if create(C.byref(owner), sum(windows)):
@@ -47,6 +51,15 @@ def resident(lib, frames, weights, query, windows, *, device=False, samples=None
             for count in windows:
                 source = C.byref(history, offset * 9 * row_bytes)
                 for phase in range(3):
+                    if capture and phase:
+                        # Supply a known residual at each boundary, then exact
+                        # integer increments. Keep the final norm archive live.
+                        for r in range(count):
+                            value = (layer + offset + r + 1 if phase == 1 and layer % 6 == 0 else phase)
+                            C.memmove(C.addressof(data) + r * row_bytes,
+                                      bytes(C.c_float(value)) * HIDDEN, row_bytes)
+                        if device and copy(tile, data, count * row_bytes, 1):
+                            raise AssertionError("Synthetic input upload failed")
                     if samples is not None:
                         start_ns = time.perf_counter_ns()
                     if step(owner, layer, offset, count, weights, source, tile, phase, False):
@@ -61,9 +74,25 @@ def resident(lib, frames, weights, query, windows, *, device=False, samples=None
                         for b in range(branches):
                             start = C.addressof(data) + b * count * row_bytes
                             outputs[phase * 3 + b].extend(C.string_at(start, count * row_bytes))
+                if capture and (layer in range(4, 41, 6) or layer == 47):
+                    dest = C.byref(taps, offset * 8 * row_bytes)
+                    if read(owner, layer, offset, count, source, dest):
+                        raise AssertionError(("Tap export failed", layer))
                 offset += count
             for output in outputs:
                 digest.update(output)
+        if capture:
+            for r in range(sum(windows)):
+                for b in range(8):
+                    # 1 + 2 at block start and 4 * (1 + 2) through layer 4.
+                    expected = 0 if b == 7 else 6 * b + r + 15
+                    actual = C.string_at(C.addressof(taps) + (8 * r + b) * row_bytes, row_bytes)
+                    if actual != bytes(C.c_float(expected)) * HIDDEN:
+                        raise AssertionError(("Incorrect tap", r, b))
+                last = C.string_at(C.addressof(history) + r * 9 * row_bytes, row_bytes)
+                if last != bytes(C.c_float(42 + r + 18)) * HIDDEN:
+                    raise AssertionError(("Incorrect last hidden", r))
+            digest.update(history)
         digest.update(C.string_at(C.addressof(history) + (sum(windows) - 1) * 9 * row_bytes,
                                   9 * row_bytes))
         if samples is not None:
@@ -108,6 +137,10 @@ def run(library, check_resident=False, rows=33, control=None):
         for device, windows in [(False, [rows - 2, 2]), (True, [rows]), (True, [rows - 2, 2])]:
             if reference != resident(lib, frames, weights, query, windows, device=device):
                 raise AssertionError(("Frame history depends on transport or split", device, windows))
+        if hasattr(lib, "ifn_small_frames_capture"):
+            reference = resident(lib, frames, weights, query, [rows], capture=True)
+            if resident(lib, frames, weights, query, [rows - 2, 2], device=True, capture=True) != reference:
+                raise AssertionError("Taps or final frames changed across split transport")
         print(f"All 48 resident layers matched across {rows} and {rows - 2}+2 rows")
         return
     compare = lib.ifn_small_frame_shadow

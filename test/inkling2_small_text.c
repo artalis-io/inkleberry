@@ -764,7 +764,11 @@ ifn_small_prompt_window(ifn_small_text_lane *lane, const ifn_small_text_weights 
         lane->committed != lane->position)
         return IFN_INVALID_ARGUMENT;
 #ifdef IFN_SMALL_RESIDENT_FRAMES
-    if (count > 1 && logits && !lane->taps && lane->prompt_post && lane->attention_post &&
+    bool resident = !lane->taps;
+#ifdef IFN_SMALL_DRAFT_256
+    resident = resident || lane->capacity <= IFN_SMALL_VERIFY_CONTEXT;
+#endif
+    if (count > 1 && logits && resident && lane->prompt_post && lane->attention_post &&
         ops && ops->attention_rows && lane->stages[1].first == IFN_SMALL_HALF &&
         ifn_small_frames_create(&lane->resident, (int)count))
         return IFN_LIMIT;

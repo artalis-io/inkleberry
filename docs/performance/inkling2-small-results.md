@@ -3903,3 +3903,80 @@ process swaps. Single process per arm, fixed order, four unique
 prompts. Retain the wider build for qualification. Keep speculative
 execution explicit. No claim about longer prompts, mixed arrivals,
 streaming tail latency or the NVFP4 handoff.
+
+## Four-component native prefill into MTP1 (16 December 2026)
+
+Can the striped NVFP4x4 prefill feed the existing draft without
+replaying the prompt, and can two temporal positions share expert
+work? Tested the Small qualification driver on core-1, two RTX PRO
+6000 Blackwell Max-Q GPUs, from 43ddc88 plus this change. Mini and
+the default scalar reference are unchanged.
+
+The opt-in 256-position build reads seven hidden states after layers
+4, 10, 16, 22, 28, 34 and 40 (zero based). After layer 47 it returns
+the hidden state and eight normalized blocks for the last depth mix.
+This adds 36 MiB of D2H per 128-row prompt, charged to TTFT. The
+readback reuses device scratch. Two temporal verification positions
+use the decode attention and expert arithmetic with one ordered
+convolution history. Only the prefill uses four-component NVFP4.
+This is one request per step, including speculative correction.
+
+Reproduce with the existing campaign environment and matched 256
+host, frame and draft builds. Add `-DIFN_SMALL_DRAFT_256` to both
+the resident-frame and device-row host builds. Use a fresh output
+path per suite and the verified corpus token files for `corpus`.
+
+```sh
+unset SCAN_KEEP_ROWS PREFETCH_YIELD PROMPT_PREFETCH
+export MAYA_TC=native-nvfp4x4-f32-v1 NO_PEER_ACCESS=1 EXPERT_PINNED_MIB=61432
+export PROMPT_EP=parallel PROMPT_SCAN=1 PROMPT_PIN_AFTER_MIB=157696 MAPPED_PAGES=1
+export FLASH=1 DENSE_TC=1 EP_SUM=1 FIXED_GEMM=1 DENSE_PARTS=1 MX_TC=1
+export OPENBLAS_NUM_THREADS=6 OMP_NUM_THREADS=6 TC_OUTPUTS=128 DECODE_LOCAL_LRU=1
+export LENGTH=128 TC_TURNOVER=0 TC_VERIFY=1 MTP_GROUPED=1
+for suite in dev corpus; do
+    SUITE=$suite OUT="$PWD/verify-$suite" bash tools/benchmark_small_campaign.sh extended
+done
+```
+
+Per arm, one process alternates two 128-token inputs seven times
+each, no prefix reuse. Warm medians exclude the first encounter of
+each prompt. Decode counts 127 committed transitions after the first
+token. MTP includes draft, verification and correction. The middle
+column groups temporal attention only. The last throughput column
+also groups target experts. Draft acceptance is per generation.
+
+| Prompt | Greedy tok/s | MTP tok/s | MTP grouped tok/s (range) | vs greedy | Accepted | Greedy / grouped TTFT s |
+|---|---:|---:|---:|---:|---:|---:|
+| Dev A | 17.345 | 17.799 | 18.952 (18.944–18.963) | +9.3% | 63/63 | 5.12 / 5.15 |
+| Dev B | 18.653 | 19.161 | 20.426 (20.412–20.438) | +9.5% | 63/63 | 3.41 / 3.42 |
+| C | 18.767 | 18.527 | 19.837 (19.823–19.858) | +5.7% | 59/67 | 5.27 / 5.35 |
+| Documentation | 15.876 | 13.760 | 14.675 (14.654–14.683) | −7.6% | 48/78 | 3.93 / 4.06 |
+
+Scalar attention in the initial MTP pilot reached 16.430 and
+17.576 tok/s on the development inputs. Sharing expert work in
+addition to attention improved verifier throughput another 6–7%
+across all four inputs. On documentation, accepted blocks saved
+about 723 ms while corrections cost an extra 1,379 ms compared
+with the same greedy transitions. Expert uploads rose from 787 to
+922 MiB per committed transition. Keep speculation opt-in. This
+short test cannot predict long-context prefill or concurrent service.
+
+All 28 grouped runs matched independent same-profile greedy output
+(3,584 tokens), prefill and committed logit digests, including 266
+discarded draft positions. Both MTP arms agreed on proposals and
+dispositions. The prefill counted all 49,152 routed selections per
+request with matching per-device totals. Split and unsplit resident
+capture matched for 5, 127, 128 and 129 rows. Compute Sanitizer
+memcheck reported zero errors on 128 versus 126+2. Sampled grouped
+peaks were 89,184 / 89,982 MiB on the GPUs. Grouped process RSS
+peaked at 278,517,292 KiB with zero reported swaps.
+
+Raw artifacts under core-1 campaign-1797288641400 include
+`tcTap3/{host,frame}.sh`, `tcTapMem`, `tcMtp1` (scalar pilot and
+greedy), `tcMtp3` (attention), `tcMtpCorpus` (both controls),
+`tcMtpGroup1` and `tcMtpGroupCorpus` (grouped). Each grouped
+directory links completed controls under `verify/` and records the
+final comparison in `reviewFinal.json`. These links reuse evidence
+only. Trials shared neither process state nor prompt caches across
+arms. Host, frame, expert and draft binary SHA-256 prefixes were
+761322d0e554, 10fdd80287c5, e6cab98dece7 and 1c5fafaea686.

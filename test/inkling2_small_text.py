@@ -763,10 +763,10 @@ class DeviceExperts:
         return True
 
     @trace_stage(b"ifn_stage_joint")
-    def pair(self, loader, layer, weights, bias, rows, count, *, striped=False, parallel=False):
+    def pair(self, loader, layer, weights, bias, rows, count, *, striped=False, parallel=False, temporal=None):
         """One LRU sweep, with separate weighted sums for each row."""
-        if count != 2:
-            raise ValueError("Expected two independent rows")
+        if count != 2 or (temporal and (striped or parallel)):
+            raise ValueError("Expected two decode rows and local ownership for temporal verification")
         gpu = self.projections
         routes = (Route * 2)()
         trace = getattr(loader, "continuation", None)
@@ -809,7 +809,13 @@ class DeviceExperts:
                 loader.remote_picks += sum(t is peer for t in targets)
             elif sum(route.missing.bit_count() for route in routes) in (0, len(picks)):
                 order = (C.c_int * len(picks))(*sorted(range(len(picks)), key=picks.__getitem__))
-            gpu.check(gpu.lib.ifn_small_cuda_prompt_project(gpu.work, layer, order, rows, count))
+            if temporal is None:
+                gpu.check(gpu.lib.ifn_small_cuda_prompt_project(gpu.work, layer, order, rows, count))
+            else:
+                sequence, taps, position = temporal
+                gpu.check(gpu.lib.ifn_small_cuda_prompt_project_post(
+                    gpu.work, layer, order, rows, count, sequence.lib.ifn_small_cuda_mlp_post,
+                    sequence.sequence, position, taps))
             loader.shared_picks += len(picks) - len(held)
             if trace is not None:
                 uploaded = self.uploaded + (peer.uploaded if peer else 0) - before
@@ -2102,6 +2108,17 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
             yield step, decode_pair
             return
 
+        # Only the prefill window owns device frame rows. Verification
+        # consumes host frames even when both temporal rows share a launch.
+        target_ops = ops
+        if args.continue_tc:
+            def temporal(weights, inputs, layer, position, output, count):
+                owner = int(layer >= args.layer_cut)
+                loader.cuda_attention[owner].attention_rows(weights, inputs, layer, position,
+                                                           output, count, device=False)
+
+            target_ops = ProjectionOps.from_buffer_copy(ops)
+            target_ops.attention_rows = DeviceRows(loader.checked(temporal))
         run = library.ifn_small_text_verify
         run.argtypes = library.ifn_small_text_step.argtypes[:5] + [
             head_type, C.c_size_t, C.c_void_p, C.c_size_t, C.c_void_p, C.c_void_p]
@@ -2119,7 +2136,7 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
             joint = grouped_run is not None and len(inputs) == 2
             extra = (loader.prompt_moe,) if joint else ()
             if loader.step(grouped_run if joint else run, lane, rows(inputs), loader.load_layer, loader.load_expert,
-                           ops, project, len(inputs), scratch, C.sizeof(scratch),
+                           target_ops, project, len(inputs), scratch, C.sizeof(scratch),
                            finals, scores, *extra):
                 raise loader.error or RuntimeError("Grouped target failed")
             return winners(len(inputs))
@@ -2469,9 +2486,7 @@ def generate_interleaved(args, library, loaders, profile, caches):
     write_generation(args, library, owner, runs)
 
 
-def write_generation(args, library, loader, results):
-    from inkling2_small_verify import cache_settings
-
+def numerical_settings(args, library, loader):
     numerical = {}
     if hasattr(library, "ifn_small_text_attention_tile"):
         numerical["attention_tile"] = library.ifn_small_text_attention_tile()
@@ -2555,6 +2570,13 @@ def write_generation(args, library, loader, results):
             numerical["tc_pair_attention"] = "legacy" if tile is None else f"private-query-v{tile()}"
     if args.prompt_rotation:
         numerical["prompt_rounds"] = args.repeat // len(args.prompts)
+    return numerical
+
+
+def write_generation(args, library, loader, results):
+    from inkling2_small_verify import cache_settings
+
+    numerical = numerical_settings(args, library, loader)
     name = "interleaved.json" if args.tc_interleave else "generation.json"
     (args.output / name).write_text(json.dumps(
         dict(PROVENANCE, **numerical, profile=args.profile, generate=args.generate, cache=cache_settings(args),
@@ -2855,9 +2877,18 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
         if loader.prefetch:
             loader.prefetch.join()
         stage = owner(layer)
-        caches[stage].prompt(loader, layer, weights, bias, rows, count, (attention[stage], taps, position))
+        if native_group and position:
+            # One request, two temporal rows. Keep decode expert arithmetic
+            # and advance one convolution history in position order.
+            caches[stage].pair(loader, layer, weights, bias, rows, count,
+                               temporal=(attention[stage], taps, position))
+        else:
+            caches[stage].prompt(loader, layer, weights, bias, rows, count, (attention[stage], taps, position))
 
-    if getattr(args, "tc_interleave", None) in ("joint", "stripe"):
+    native_group = getattr(args, "verify_grouped", False) and args.continue_tc
+    if native_group:
+        loader.shared_picks = 0
+    if native_group or getattr(args, "tc_interleave", None) in ("joint", "stripe"):
         for cache in caches:
             lib = cache.projections.lib
             lib.ifn_small_cuda_pair_routes.argtypes = lib.ifn_small_cuda_route_group.argtypes[:6]
@@ -2921,7 +2952,8 @@ def capture(args, identity, shards, library, profile, cases, ram, cuda, attentio
         try:
             if args.verify_mtp:
                 from inkling2_small_verify import qualify
-                qualify(args, library, loader, profile, token_step, caches)
+                settings = numerical_settings(args, library, loader) if args.continue_tc else None
+                qualify(args, library, loader, profile, token_step, caches, native=settings)
             else:
                 if args.prompt_prefetch:
                     from concurrent.futures import ThreadPoolExecutor
@@ -3270,10 +3302,17 @@ if __name__ == "__main__":
         parser.error("--decode-peer requires local LRU, unmapped peers and decode post")
     if args.decode_local_lru and not args.continue_tc:
         parser.error("--decode-local-lru requires --continue-tc")
+    native_verify = bool(args.continue_tc and args.verify_mtp)
+    if native_verify and not (args.maya_tc == NATIVE_FP4 and args.mtp_reference
+            and args.target_width == 2 and args.draft_token_only and args.decode_local_lru
+            and args.decode_post and not (args.prompt_prefetch or args.tc_rank_prompt or args.tc_interleave
+                                          or args.decode_peer or args.scan_keep_rows)
+            and args.prefill_width == 128 and args.generate == 128):
+        parser.error("Native MTP needs 128+128, independent control, local LRU and token-only verification")
     if args.continue_tc and not (args.long_prefill and args.generate > 1 and args.ep_sum
                                  and args.dense_parts == 1 and args.prompt_scan and args.prompt_reads
                                  and args.prompt_ep == "parallel" and args.device_route and args.decode_overlap
-                                 and args.logit_digest and not args.verify_mtp and not args.pipeline):
+                                 and (args.logit_digest or native_verify) and not args.pipeline):
         parser.error("--continue-tc needs striped scan prefill and scalar CUDA decode")
     prompt_run = args.generate == 1 or args.continue_tc
     if args.prompt_prefetch and not (args.prompt_scan and args.prompt_ep == "parallel" and args.prompt_reads
@@ -3367,7 +3406,7 @@ if __name__ == "__main__":
         parser.error("Layer-major spans require --long-prefill and --attention-post")
     if args.long_prefill:
         if (not args.cuda_attention or not args.device_head or not args.prompt_last or not prompt_run
-                or args.pipeline or args.verify_mtp or not args.logit_digest):
+                or args.pipeline or not (native_verify or args.logit_digest)):
             parser.error("--long-prefill needs solo CUDA prompt-last, device head, digests and --generate 1 or --continue-tc")
         context_limit = 32769
     if args.alternate_prompt_ids and not args.generate:
@@ -3399,6 +3438,8 @@ if __name__ == "__main__":
                                      or len(set(map(tuple, prompts))) != len(prompts)):
             parser.error("--prompt-rotation needs at least two complete rounds of unique prompts")
         args.prompts = prompts
+        if native_verify and any(len(p) != 128 for p in prompts):
+            parser.error("Native MTP requires a single 128-row prompt window")
         if args.trace_cases or any(not prompt or len(prompt) + args.generate > context_limit
                                    or any(not 0 <= t < VOCAB for t in prompt) for prompt in prompts):
             parser.error(f"Generation requires valid prompt IDs and at most {context_limit} positions")

@@ -3,7 +3,9 @@
 set -euo pipefail
 : "${MODEL:?}" "${VERIFIED:?}" "${HOST:?}" "${CUDA:?}" "${OUT:?}" "${GPU0:?}" "${GPU1:?}"
 case ${1:-fast} in fast|tc-panel|tc-prefix|affinity-reference|affinity|mixed-turnover|pair-turnover|width-turnover|turnover|joint-turnover|capture-turnover|admission|quantum|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|capture-decode|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
-[[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held || ( ${SUITE:-dev} = corpus && ( ${1:-} = tc-panel || ${1:-} = mtp ) ) ]]
+[[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held ||
+   ( ${SUITE:-dev} = corpus && ( ${1:-} = tc-panel || ${1:-} = mtp ||
+      ( ${1:-} = extended && ${TC_VERIFY:-0} = 1 ) ) ) ]]
 [[ $GPU0 != "$GPU1" ]]
 if [[ ${TC_TURNOVER:-0} = rounds ]]; then
     [[ ${1:-} = extended && -z ${TC_PAIR:-} && ${TC_OUTPUTS:-1} = 1 ]]
@@ -328,6 +330,29 @@ if [[ ${1:-} = tc-panel ]]; then
     run panel --generate 1 --head-on-first --long-prefill --prefill-width "$n" --repeat 8 \
         --prompt-ids "${a[@]:0:n}" --alternate-prompt-ids "${b[@]:0:n}" \
         --extra-prompt-ids "${c[@]:0:n}" --extra-prompt-ids "${d[@]:0:n}"
+    exit 0
+fi
+if [[ ${1:-} = extended && ${TC_VERIFY:-0} = 1 ]]; then
+    [[ $outputs = 128 && ${LENGTH:?} = 128 && ${MAYA_TC:?} = native-nvfp4x4-f32-v1 &&
+       ${DECODE_LOCAL_LRU:-0} = 1 && ${NO_PEER_ACCESS:-0} = 1 && ${#a[@]} -ge 128 && ${#b[@]} -ge 128 ]]
+    [[ ${MTP_GROUPED:-0} =~ ^[01]$ && ${PROMPT_PREFETCH:-0} = 0 && -z ${SCAN_KEEP_ROWS:-} ]]
+    sha256sum "${DRAFT:?}" >>"$OUT/hashes"
+    panel=(--generate 128 --long-prefill --prefill-width 128 --repeat 14
+           --prompt-ids "${a[@]:0:128}" --alternate-prompt-ids "${b[@]:0:128}")
+    run greedy "${panel[@]}"
+    [[ ${proof[0]} = --logit-digest ]]
+    proof=("${proof[@]:1}")
+    proof+=(--verify-mtp "$DRAFT" --target-width 2 --draft-prefix --draft-reuse
+            --draft-token-only --mtp-reference "$OUT/greedy/generation.json")
+    run mtp_token "${panel[@]}"
+    python3 -B tools/benchmark_small_campaign.py compare-mtp \
+        "$OUT/greedy/generation.json" "$OUT/mtp_token/verification.json" >"$OUT/mtp_token.json"
+    if [[ ${MTP_GROUPED:-0} = 1 ]]; then
+        run mtp_grouped "${panel[@]}" --verify-grouped
+        python3 -B tools/benchmark_small_campaign.py compare-mtp \
+            "$OUT/greedy/generation.json" "$OUT/mtp_grouped/verification.json" \
+            --separate "$OUT/mtp_token/verification.json" >"$OUT/mtp_grouped.json"
+    fi
     exit 0
 fi
 if [[ ${1:-} = mtp ]]; then

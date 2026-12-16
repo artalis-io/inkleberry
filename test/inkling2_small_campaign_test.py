@@ -799,6 +799,27 @@ class Campaign(unittest.TestCase):
             self.path.write_text(json.dumps(bad))
             with self.assertRaises(ValueError):
                 compare_mtp(control, self.path)
+        profile = dict(prefill_profile="native-nvfp4x4-f32-v1", frame_mode="device_rows",
+                       continuation="scalar-layer-owner-v1",
+                       expert_gemm=dict(profile="lt-e2m1x4-128col-nosplit-v1"),
+                       mx_gemm=dict(profile="lt-128col-nosplit-v1"),
+                       dense_profile="bf16-rn-direct-f32-v1", attention_profile="maya-flash-f16-f32kv-v1")
+        evidence = dict(prefill_logits_sha256="ba"*32, tc_picks=[24576, 24576])
+        native = self.path.with_name("native.json")
+        reference = json.loads(control.read_text())
+        for row in reference["runs"]:
+            row.update(evidence)
+        native.write_text(json.dumps(dict(reference, **profile)))
+        verification = dict(trial, native_target=profile, runs=[dict(row, **evidence) for row in runs])
+        self.path.write_text(json.dumps(verification))
+        compare_mtp(native, self.path)
+        with self.assertRaises(ValueError):
+            compare_mtp(control, self.path)
+        for override in (dict(tc_picks=[24575, 24577]), dict(prefill_logits_sha256="bb"*32)):
+            verification["runs"][0].update(evidence | override)
+            self.path.write_text(json.dumps(verification))
+            with self.assertRaises(ValueError):
+                compare_mtp(native, self.path)
         blocks[-1].update(rows=2, proposals=[3], correction=127, discarded=1)
         self.path.write_text(json.dumps(trial))
         with self.assertRaises(ValueError):

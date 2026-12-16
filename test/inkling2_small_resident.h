@@ -4,6 +4,9 @@
 struct ifn_small_frames;
 int ifn_small_frames_create(struct ifn_small_frames **, int);
 int ifn_small_frames_free(struct ifn_small_frames *);
+#ifdef IFN_SMALL_DRAFT_256
+int ifn_small_frames_capture(struct ifn_small_frames *, int, int, int, ifn_small_frame *, float *);
+#endif
 int ifn_small_frames_run(struct ifn_small_frames *, int, int, int, const uint8_t *const *,
                          ifn_small_frame *, float *, int, bool);
 
@@ -86,6 +89,15 @@ static ifn_status ifn_small_resident_window(ifn_small_text_lane *lane, size_t in
         for (size_t r = 0; r < count; ++r)
             for (size_t i = 0; i < width; ++i)
                 frames[r].hidden[i] = prepared[r * width + i] + frames[r].hidden[i];
-    return ifn_small_frames_run(lane->resident, index, offset, count, weights, frames,
-                                prepared, 2, ifn_check_frames) ? IFN_FORMAT : IFN_OK;
+    if (ifn_small_frames_run(lane->resident, index, offset, count, weights, frames,
+                             prepared, 2, ifn_check_frames))
+        return IFN_FORMAT;
+#ifdef IFN_SMALL_DRAFT_256
+    if (lane->taps && (index == IFN_SMALL_LAYERS - 1 ||
+        (index % IFN_SMALL_BLOCK == IFN_SMALL_BLOCK - 2 && index < IFN_SMALL_LAYERS - IFN_SMALL_BLOCK)) &&
+        ifn_small_frames_capture(lane->resident, index, offset, count, frames,
+                                 lane->taps + position * IFN_SMALL_BLOCKS * width))
+        return IFN_FORMAT;
+#endif
+    return IFN_OK;
 }
