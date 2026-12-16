@@ -2623,3 +2623,119 @@ speculation fixed. Keep Demand available only for explicit Small
 qualification. A 128-row selection threshold needs separate
 evaluation at larger widths, on unseen prompts and under concurrent
 requests before extending it beyond this driver.
+
+## Does short-prompt retention transfer to concurrent 8K requests?
+
+16 December 2026. Keep two independent histories, the existing
+protected paired decode policy and sequential prefill. The
+[128-token temporal verifier](#integrated-candidate) encouraged
+retaining frequently selected experts regardless of pinned backing.
+Here each lane has its own prompt histogram. At the end of each
+prefill layer the second prompt can change the priority assigned by
+the first. Decode still ranks the surviving slots by combined demand
+and protects repeated hits up to 90% of initial resident payload.
+
+### Working set estimate
+
+Use the earlier dense512residency trace only to size candidates. It
+has different arithmetic from this live NVFP4x4 run. The replay in
+b5c0f8b checks both prompt inventories, uploaded bytes and decode
+routes. Count one payload per expert selected at least N times by
+either prompt. Measure separately what fraction of each lane's later
+decode selections its own frequent set covers. This is potential
+reuse. Eviction and misses can still occur.
+
+```sh
+PYTHONPATH=test:tools python3 -B tools/replay_small_continuation.py \
+  "$RAW/dense512residency/protected/pair8192" --joint --prompt-union \
+  --prompt-cutoffs 32 128 192 256
+```
+
+| Threshold | C/docs GiB GPU 0 / 1 | C/docs coverage % | Python/CUDA GiB GPU 0 / 1 | Python/CUDA coverage % |
+|---|---:|---:|---:|---:|
+| 32, prioritize pageable | 103.7 / 103.5 | 79.1 / 78.2 | 97.3 / 96.0 | 79.2 / 78.4 |
+| 32, include pinned | 125.1 / 125.7 | 98.2 / 96.7 | 117.1 / 117.1 | 97.9 / 97.1 |
+| 128, include pinned | 85.7 / 85.9 | 88.2 / 84.1 | 76.0 / 75.1 | 88.2 / 84.9 |
+| 192, include pinned | 67.6 / 69.1 | 80.7 / 76.6 | 58.8 / 58.2 | 80.5 / 76.2 |
+| 256, include pinned | 54.7 / 54.5 | 73.7 / 69.6 | 46.5 / 46.3 | 73.5 / 68.8 |
+
+A proportional cutoff of 256 (4 × 8192 / 128) leaves substantial
+space under the historical ~141 GiB combined resident payload.
+At 128, the combined set for C/docs exceeds both cards' expert
+budgets. The 192 case targets the space between these extremes.
+
+### Live qualification
+
+Use the prior core-1 campaign root, source 868c37f, the
+`nativeLtpair/nv.so` four-component library and
+`dense512pair/layerhost.so`. Each trial takes the same lock,
+verifies corpus hashes, and uses an empty process with unmapped
+peer transfers, 61,432 MiB pin cap and 8 GiB reserve per card.
+The raw run.sh and trial.sh record the exact invocations. After
+loading native07/env.sh, setting the two binaries and linking the
+verified corpus, the main benchmark settings are
+
+```sh
+MAYA_TC=native-nvfp4x4-f32-v1 NO_PEER_ACCESS=1 EXPERT_PINNED_MIB=61432 \
+  OPENBLAS_NUM_THREADS=6 OMP_NUM_THREADS=6 LENGTH=8192 REPEAT=3 SUITE=dev \
+  TC_OUTPUTS=128 DECODE_LOCAL_LRU=1 TC_TURNOVER=corpus TC_PAIR=protected \
+  SCAN_KEEP_ROWS="$cutoff" OUT="$PWD/protected" bash tools/benchmark_small_campaign.sh extended
+```
+
+The control automatically ranks pinned slots cold. The other
+directories include keep.patch to set scan_keep_pinned and pass
+the configured cutoff to both device caches. The scratch JSON
+records the threshold. The placement file identifies the pin
+policy. The checker verifies the exact threshold change against
+the 32-row serial oracle before comparing all other settings.
+
+Exclude the initial 8,192 / 8,191 pair from timing. Pool two warm
+pairs with 32,768 input tokens, 508 committed transitions and 512
+outputs including the first prediction per lane. Prompt throughput
+sums the sequential prefill intervals. Decode throughput is aggregate.
+Per-lane intervals include lane zero waiting through the second
+prompt. Storage reads are process byte counters over measured pairs.
+
+| Raw directory | Cutoff | Prompt GiB | Decode MiB/transition | Prefill tok/s | Decode tok/s | Output/s | ITL p50/p95/p99/max ms |
+|---|---|---:|---:|---:|---:|---:|---|
+| tcKeepPairA | 32 control | 726.03 | 847.39 | 958.51 | 15.96 | 7.74 | 121/187/259/8837 |
+| tcKeepPairB | 32 pinned | 703.12 | 855.99 | 1044.86 | 15.78 | 8.04 | 120/194/260/8125 |
+| tcKeepPairC | 256 pinned | 708.18 | 831.11 | 998.49 | 16.01 | 7.92 | 119/189/234/9220 |
+| tcKeepPairD | 128 pinned | 705.04 | 797.82 | 1031.45 | 16.31 | 8.12 | 117/183/221/7981 |
+| tcKeepPairReturn | 32 control | 726.04 | 847.39 | 1050.25 | 16.11 | 8.15 | 120/184/247/8020 |
+| tcKeepPairE | 192 pinned | 706.13 | 817.73 | 1038.76 | 16.13 | 8.11 | 118/185/226/7954 |
+
+The first control read 14,212,218,880 bytes during measured prefill
+and 64,241,664 during decode. Every other arm recorded zero for both.
+Use the return control for warm comparisons. Its C/docs TTFT was
+8.84 / 16.52 s and Python/CUDA TTFT was 7.88 / 14.79 s. At cutoff
+128 the corresponding values were 8.91 / 16.67 s and 7.66 / 15.21 s.
+The 128 case reduced prompt and decode bytes by 2.9% and 5.8%.
+It uploaded only 69.39 GiB of pinned weights during decode versus
+93.83 GiB on the return control. Pageable decode traffic was
+essentially unchanged at about 326.5 GiB. Most of the bytes saved
+were from the cheaper tier.
+
+The handoff is a limited optimization target for this panel. From
+the second lane's initial emission to its fifth emission, the return
+control spent 5.41% and 6.41% of decode time. At 128 those fractions
+fell to 4.30% and 5.02%. Even making the first four steps free would
+leave at least 93% of the current decode time. For the other lane,
+the roughly eight-second stall is dominated by the second prefill.
+A different cache threshold cannot remove that ordering constraint.
+
+All 36 histories matched the six serial controls in
+`nativeLtpair/serial/pair8192/generation.json` on 4,608 generated
+IDs, prefill and committed logit digests and per-GPU Tensor Core counts.
+The paired checks passed prompt and decode accounting, emission order
+and zero boundary swap. Sampled peaks across all arms reached
+90,874 / 91,264 MiB on the GPUs and 379,965,512 KiB process RSS.
+These six runs used the same six histories. Two measured pairs per
+arm cannot support production tail or statistical significance claims.
+
+**Decision.** Leave the paired policy unchanged. No trial improved
+output per wall second over the return control. The best decode result
+was only 1.24% higher and came with a longer combined prefill.
+Keep the short MTP result scoped to its own profile. The
+[stage overlap experiment](inkling2-small-batching.md#four-component-nvfp4x4-admission-and-decode-scheduling)
+remains a stronger lead for throughput.
