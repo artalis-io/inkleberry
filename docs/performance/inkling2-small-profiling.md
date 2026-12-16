@@ -2355,3 +2355,74 @@ It does not attribute the entire gap to Python. Moving existing
 resident launches later just to raise the overlap fraction would risk
 lengthening the critical path. A useful test needs to advance the
 first copy while retaining slot ownership and final reduction order.
+
+### Advancing the first upload · 16 December
+
+The first-transfer delay on the two devices totaled 0.436 and
+0.964 s respectively in their mixed-route intervals. Even removing
+both completely could save at most 1.400 s of 13.532 s with all
+other durations fixed, and some of these waits overlap. Test whether
+we can recover any of that before investing in native integration.
+
+The scratch trial launches the first miss on the existing upload
+stream immediately after the resident launch returns to the host.
+Only use a source already in the full RAM cache and an unselected
+oldest victim of matching size when eviction is needed. Retire its
+descriptor before reuse, hold both source and slot, compare all four
+pointers and sizes against the ordinary loader, drain DMA before
+publication and release on failure. Keep the same delayed pin budget
+and reduction. This uses the existing scan stream during decode
+under exclusive stage ownership. No new CUDA allocation is required.
+
+The analyzer now checks all four checkpoint components per expert,
+matches each device's miss and route counts, and partitions the
+time from the resident down kernel's end to the refilled gate/up
+kernel's start. Times below are cumulative seconds **per card**
+for mixed routes only. DMA is the union inside this gap. Within
+counts gaps between components of one expert and between counts
+gaps across experts. None of these gaps necessarily means device
+idle time.
+
+| GPU / launch | Before first | Within | Between | After last | DMA | Median signed gap µs |
+|---|---:|---:|---:|---:|---:|---:|
+| 0 ordinary | 0.436 | 1.098 | 0.625 | 0.120 | 5.810 | 86.50 |
+| 0 earlier | 0.194 | 1.052 | 0.806 | 0.305 | 5.807 | 28.72 |
+| 1 ordinary | 0.964 | 0.512 | 0.871 | 0.144 | 5.079 | 197.41 |
+| 1 earlier | 0.868 | 0.484 | 0.931 | 0.220 | 5.058 | 189.09 |
+
+On the C/docs replay, first uploads starting before resident
+completion rose from 4/7770 to 1141/7777. Same-device overlap grew
+to just 1.10 ms on GPU 0 and 27.48 ms on GPU 1. Gaps after the
+first submission grew. Trace duration moved from 13.532 to
+13.596 s. Actual traced upload volume varied slightly (289.45 vs
+289.22 decimal GB). Both traces matched all six histories against
+their own unprofiled runs. The profile does not support using
+early-start count as an optimization target.
+
+```bash
+python3 -B tools/analyze_small_campaign.py --stages \
+    "$RAW/earlystagetrace1/early/pair8192.sqlite" "$RAW/earlystage1/early/pair8192"
+```
+
+Use the [four-arm check](inkling2-small-batching.md#reproduce-the-four-arm-check)
+with the combined arm replaced by
+`$RAW/earlystage$i/early/pair8192/interleaved.json`. Both scratch
+directories preserve run.sh, experiment.patch and the modified test
+driver (SHA-256 `faebbf4d79bed0fd2dde5d703c2c19ecb1829d1b96f98d2c84d8271e33fc5e34`).
+The base revision is 8fcf3d7. The tag is first_trial=immediate-reuse-v1.
+Both arms matched six independent reference histories per panel,
+including first and full logit digests. Both excluded the first
+pair. Warm aggregate rates count 508 transitions and 512 outputs.
+
+| Panel | Submission | Prefill tok/s | Decode tok/s | Output/s incl. prefill | p95 / max ITL ms |
+|---|---|---:|---:|---:|---:|
+| Repository | Normal | 1150.09 | 22.14 | 9.95 | 149 / 339 |
+| Repository | First miss early | 1144.41 | 22.09 | 9.92 | 150 / 344 |
+| Mixed | Normal | 1348.43 | 30.68 | 12.53 | 109 / 298 |
+| Mixed | First miss early | 1345.02 | 30.69 | 12.51 | 111 / 298 |
+
+Earlier submission peaked at 379,595,888 and 367,342,648 KiB RSS
+with sampled GPU peaks of 90,690 / 91,266 and 90,690 / 91,270 MiB.
+These single panels against the preceding controls showed no
+material gain. Reject the extra ownership path. Peak RAM includes
+mapped files. No prefix reuse or change to Mini was involved.

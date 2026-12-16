@@ -202,13 +202,16 @@ def expert_overlap(spans, activities):
     return windows, dict(devices=totals, simultaneous_upload_s=both / 1e9)
 
 
-def expert_events(db, interval):
+def expert_layouts():
     # Down has 2304 rows, gate/up twice that. NVFP4 packs two
     # weights per byte, MXFP8 one. Scale blocks hold 16 or 32
     # weights. A size threshold would include cold router loads.
-    elements = 4608 * 2304
-    sizes = [elements // 32, elements // 16, elements // 8,
-             elements // 2, elements, elements * 2]
+    n = HIDDEN * 2304
+    return ((n, n // 8, n // 2, n // 16), (2 * n, n // 16, n, n // 32))
+
+
+def expert_events(db, interval):
+    sizes = sorted({size for layout in expert_layouts() for size in layout})
     return db.execute("""
         SELECT start,end,deviceId,NULL,0 FROM CUPTI_ACTIVITY_KIND_KERNEL WHERE start>=? AND end<=?
         UNION ALL
@@ -464,36 +467,60 @@ def split_delay(spans, projections, uploads):
     kernels, copies = iter(projections), iter(uploads)
     kernel, copy = next(kernels, None), next(copies, None)
     delay = []
+    before = between = within = after = busy = 0
+    layouts = expert_layouts()
     fallback = 0
     previous = 0
     for a, b in spans:
         if not previous <= a < b:
             raise ValueError("Overlapping decode callbacks")
         previous = b
-        ends = []
+        ops = []
         while kernel and kernel[0] < b:
             if not a <= kernel[0] < kernel[1] <= b:
                 raise ValueError("Projection outside decode callback")
-            ends.append(kernel[1])
+            ops.append(kernel)
             kernel = next(kernels, None)
-        first = None
+        payload = []
         while copy and copy[0] < b:
             if not a <= copy[0] < copy[1] <= b:
                 raise ValueError("Upload outside decode callback")
-            if first is None:
-                first = copy[0]
+            payload.append(copy)
             copy = next(copies, None)
+        # Each refill copies gate/up weights and scales, then down weights and scales.
+        for i in range(0, len(payload), 4):
+            sizes = tuple(n for _, _, n in payload[i:i+4])
+            if sizes not in layouts:
+                raise ValueError("Unexpected Small expert copy layout")
         # One gate/up and down for a uniform route, two pairs for a split.
-        if len(ends) == 4 and first is not None:
-            delay.append(first - ends[1])
-        elif len(ends) == 2 * TOP_K and first is not None:
+        if len(ops) == 4 and payload:
+            left, right = ops[1][1], ops[2][0]
+            if left > right or any(end > right for _, end, _ in payload):
+                raise ValueError("Refill after dependent projection")
+            delay.append(payload[0][0] - left)
+            # Partition the gap between the two projection pairs on this card.
+            # Ignore DMA hidden before resident completion. Union overlapping copies.
+            cursor = left
+            for i, (start, end, _) in enumerate(payload):
+                if i == 0:
+                    before += max(0, start - cursor)
+                elif i % 4:
+                    within += max(0, start - cursor)
+                else:
+                    between += max(0, start - cursor)
+                busy += max(0, end - max(start, cursor))
+                cursor = max(cursor, end)
+            after += right - cursor
+        elif len(ops) == 2 * TOP_K and payload:
             fallback += 1  # Scalar access for every expert.
-        elif len(ends) != 2 or first is not None:
+        elif len(ops) != 2 or payload:
             raise ValueError("Incomplete expert projections or missing split refill")
     if kernel or copy:
         raise ValueError("Unassigned expert activity")
     return dict(mixed=len(delay), fallback=fallback, early=sum(d < 0 for d in delay),
-                median_gap_us=median(delay) / 1000 if delay else None)
+                median_gap_us=median(delay) / 1000 if delay else None,
+                refill_s=dict(before=before / 1e9, within=within / 1e9, between=between / 1e9,
+                              after=after / 1e9, busy=busy / 1e9))
 
 
 def stage_continuation(path, reference):
@@ -550,9 +577,9 @@ def stage_continuation(path, reference):
                        for d, t in zip(overlap["devices"], tiers))):
             raise ValueError("Mismatched stage activity or expert uploads")
         copies = [[], []]
-        for a, b, gpu, pinned, _ in expert_events(db, interval):
+        for a, b, gpu, pinned, size in expert_events(db, interval):
             if pinned is not None:
-                copies[gpu].append((a, b))
+                copies[gpu].append((a, b, size))
         delays = []
         for gpu in (0, 1):
             kernels_by_time = db.execute("""
@@ -560,7 +587,11 @@ def stage_continuation(path, reference):
                 JOIN StringIds s ON s.id=k.shortName
                 WHERE s.value='ifn_small_exact_expert_linear' AND k.deviceId=?
                 AND k.start>=? AND k.end<=? ORDER BY k.start""", (gpu, *interval))
-            delays.append(split_delay(sorted(spans[gpu]), kernels_by_time, copies[gpu]))
+            timing = split_delay(sorted(spans[gpu]), kernels_by_time, copies[gpu])
+            if (timing["mixed"] + timing["fallback"] != tiers[gpu]["route_misses"]
+                    or len(copies[gpu]) != 4 * tiers[gpu]["misses"]):
+                raise ValueError("Mismatched route or expert miss count")
+            delays.append(timing)
         return dict(steps_per_lane=steps, split_delays=delays, duration_s=(interval[1] - interval[0]) / 1e9,
                     activity_s=activity, kernels=kernels, uploads=uploads, overlap=overlap)
 

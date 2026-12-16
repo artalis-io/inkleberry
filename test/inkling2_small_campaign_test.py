@@ -16,15 +16,33 @@ from analyze_small_campaign import continuation, joint_continuation, split_delay
 
 
 class Continuation(unittest.TestCase):
+    def chunks(self, *intervals):
+        sizes = (10616832, 1327104, 5308416, 663552)
+        return [(a, b, size) for (a, b), size in zip(intervals, sizes, strict=True)]
+
     def test_full_miss_and_resident_decode_callbacks(self):
         spans = [(0, 40), (40, 50)]
         kernels = [(t, t + 1) for t in range(4, 36, 2)] + [(41, 43), (45, 48)]
-        self.assertEqual(split_delay(spans, kernels, [(0, 4)]),
-                         dict(mixed=0, fallback=1, early=0, median_gap_us=None))
+        self.assertEqual(split_delay(spans, kernels, self.chunks((0, 1), (1, 2), (2, 3), (3, 4))),
+                         dict(mixed=0, fallback=1, early=0, median_gap_us=None,
+                              refill_s=dict(before=0, within=0, between=0, after=0, busy=0)))
         with self.assertRaisesRegex(ValueError, "Incomplete expert"):
-            split_delay(spans, kernels[:-1], [(0, 4)])
+            split_delay(spans, kernels[:-1], self.chunks((0, 1), (1, 2), (2, 3), (3, 4)))
         with self.assertRaisesRegex(ValueError, "outside decode"):
-            split_delay(spans, kernels, [(0, 41)])
+            split_delay(spans, kernels, [(0, 41, 10616832)])
+
+    def test_split_dma_partition(self):
+        ops = [(0, 3), (3, 10), (40, 43), (45, 50)]
+        spans = [(0, 51)]
+        result = split_delay(spans, ops, self.chunks((4, 14), (12, 19), (25, 28), (28, 30)))
+        self.assertEqual(result["refill_s"], dict(before=0, within=6e-9, between=0, after=10e-9, busy=14e-9))
+        result = split_delay(spans, ops, self.chunks((15, 17), (17, 18), (18, 19), (19, 20)) +
+                             self.chunks((25, 26), (26, 27), (27, 30), (30, 35)))
+        self.assertEqual(result["refill_s"], dict(before=5e-9, within=0, between=5e-9, after=5e-9, busy=15e-9))
+        with self.assertRaisesRegex(ValueError, "copy layout"):
+            split_delay(spans, ops, [(15, 17, 10616832)])
+        with self.assertRaisesRegex(ValueError, "dependent"):
+            split_delay(spans, ops, self.chunks((16, 17), (17, 18), (18, 19), (19, 41)))
 
     def test_concurrent_scalar_stages(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -33,7 +51,7 @@ class Continuation(unittest.TestCase):
             (root / "probe").mkdir()
             row = dict(tokens=[0, 1], logits_sha256="ab"*32, prefill_logits_sha256="cd"*32, tc_picks=[384, 384])
             run = dict(lanes=[row, row], swap_bytes=[0, 0, 0], paired_steps=0, stage_trial="two-stage-handoff-v1",
-                       decode_expert_tiers=[dict(gpu=i, expert_upload_bytes=331776) for i in range(2)])
+                       decode_expert_tiers=[dict(gpu=i, expert_upload_bytes=17915904, misses=1, route_misses=1) for i in range(2)])
             data = dict(tc_interleave="scalar", generate=2, runs=[run]*3)
             for path in (root, root / "probe"):
                 (path / "interleaved.json").write_text(json.dumps(data))
@@ -57,13 +75,23 @@ class Continuation(unittest.TestCase):
                 con.execute("CREATE TABLE CUPTI_ACTIVITY_KIND_KERNEL(start,end,deviceId,shortName)")
                 con.executemany("INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL VALUES (?,?,?,?)", projections)
                 con.execute("CREATE TABLE CUPTI_ACTIVITY_KIND_MEMCPY(start,end,deviceId,srcKind,dstKind,bytes,copyKind)")
-                con.execute("INSERT INTO CUPTI_ACTIVITY_KIND_MEMCPY VALUES (1504,1508,0,1,2,331776,1),(1506,1509,1,1,2,331776,1)")
+                for gpu, t in enumerate((1504, 1506)):
+                    con.executemany("INSERT INTO CUPTI_ACTIVITY_KIND_MEMCPY VALUES (?,?,?,1,2,?,1)",
+                                    [(a, b, gpu, n) for a, b, n in self.chunks(*[(i, i+1) for i in range(t, t+4)])])
                 con.commit()
                 result = stage_continuation(db, root)
                 self.assertEqual(result["kernels"]["simultaneous_s"], 100e-9)
                 self.assertEqual(result["activity_s"]["overlap"], 1e-9)
                 self.assertEqual([x["early"] for x in result["split_delays"]], [1, 0])
                 self.assertEqual([x["median_gap_us"] for x in result["split_delays"]], [-.001, .001])
+                trial = root / "probe" / "interleaved.json"
+                for key in ("route_misses", "misses"):
+                    wrong = json.loads((root / "interleaved.json").read_text())
+                    wrong["runs"][1]["decode_expert_tiers"][1][key] += 1
+                    trial.write_text(json.dumps(wrong))
+                    with self.assertRaisesRegex(ValueError, "miss count"):
+                        stage_continuation(db, root)
+                trial.write_text(json.dumps(data))
                 con.execute("DELETE FROM CUPTI_ACTIVITY_KIND_MEMCPY WHERE deviceId=1")
                 con.commit()
                 with self.assertRaisesRegex(ValueError, "expert uploads"):
