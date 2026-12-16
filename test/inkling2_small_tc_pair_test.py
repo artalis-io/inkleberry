@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from inkling2_small_tc_pair import (alternate, prefetch_comparison, rank_prompt, qualify,
-                                     stage_comparison, stage_ownership, warm_rates)
+                                     retention_comparison, stage_comparison, stage_ownership, warm_rates)
 
 
 class PairTest(unittest.TestCase):
@@ -99,6 +99,37 @@ class PairTest(unittest.TestCase):
         run["stage_spans"][0].pop()
         with self.assertRaises(ValueError):
             stage_ownership(run)
+
+    def test_stage_retention_comparison(self):
+        serial, lru = self.turnover_fixture()
+        for data in (serial, lru):
+            data.update(prefill_profile="native-nvfp4x4-f32-v1", expert_window_rows=8192)
+        lru.update(tc_interleave="scalar", prompt_prefetch="pair-next-layer-yield-v1",
+                   decode_eviction=serial["decode_eviction"])
+        for run in lru["runs"]:
+            run.update(paired_steps=0, stage_trial="two-stage-handoff-v1", stage_spans=[[], []])
+            for key in ("remote_picks", "shared_picks", "decode_tiles"):
+                del run[key]
+            for i, lane in enumerate(run["lanes"]):
+                lane["emissions"] = [lane["ttft"], *(t - (1-i)*.125 for t in range(4, 131))]
+                for step in range(3, 130):
+                    t = step + i * .25
+                    run["stage_spans"][i].extend([[0, t, t+.25], [1, t+.25, t+.5], [0, t+.5, t+.625]])
+        frequency = deepcopy(lru)
+        for run in frequency["runs"]:
+            run["cache_trial"] = "stage-local-sqrt7"
+        result = retention_comparison(serial, lru, frequency)
+        self.assertEqual(result["lru"], result["frequency"])
+        self.assertEqual(len(result["lru"]["pairs"]), 2)
+        for key, value in (("cache_trial", None), ("stage_spans", []), ("stage_trial", None)):
+            bad = deepcopy(frequency)
+            bad["runs"][0][key] = value
+            with self.assertRaises(ValueError):
+                retention_comparison(serial, lru, bad)
+        with self.assertRaises(ValueError):
+            retention_comparison(serial, frequency, lru)
+        with self.assertRaisesRegex(ValueError, "reference"):
+            retention_comparison(dict(serial, prefill_profile="other"), lru, frequency)
 
     def test_stage_comparison(self):
         serial, base = self.turnover_fixture()

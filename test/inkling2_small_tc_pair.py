@@ -242,6 +242,46 @@ def stage_ownership(run):
                 head_reacquire_s=head_delay)
 
 
+def _stage_arm(ref, panel, alternating, overlap, cache=None):
+    if panel.get("tc_interleave") != "scalar" or "tc_pair_attention" in panel:
+        raise ValueError("Expected independent scalar steps")
+    qualify(ref, panel)
+    for run in panel["runs"]:
+        if run.get("cache_trial") != cache or (cache is None and "cache_trial" in run):
+            raise ValueError("Cache trial would confound stage comparison")
+        if (run.get("stage_trial") != ("two-stage-handoff-v1" if overlap else None)
+                or sum(r["prefill_seconds"] for r in run["lanes"]) + run["decode_seconds"] > run["wall_seconds"]):
+            raise ValueError("Incorrect stage tag or timing")
+        for lane in run["lanes"]:
+            if (lane.get("schedule") != ("lockstep-48-v1" if alternating else None)
+                    or len(lane["tokens"]) != panel["generate"]
+                    or not lane["ttft"] <= run["wall_seconds"] - run["decode_seconds"] < lane["emissions"][1]):
+                raise ValueError("Incomplete or mistimed prompt schedule")
+            check_prompt_tiers(lane)
+    return pair_summary(panel)
+
+
+def retention_comparison(serial, lru, frequency):
+    """Compare cache policy with identical arithmetic, prompt order and stage overlap."""
+    lengths = list(map(len, serial["prompts"]))
+    if (serial.get("prefill_profile") != "native-nvfp4x4-f32-v1"
+            or serial.get("prompt_prefetch") != "previous-window-yield-v1"
+            or serial.get("prefill_width") != 8192 or serial.get("expert_window_rows") != 8192
+            or serial.get("generate") != 128 or not serial.get("prompt_turnover")
+            or len(lengths) not in (6, 14) or lengths != [8192, 8191] + [8192] * (len(lengths) - 2)):
+        raise ValueError("Expected NVFP4x4 serial turnover reference")
+    ref = dict(serial, prompt_prefetch="pair-next-layer-yield-v1")
+    result = {}
+    for name, panel, tag in (("lru", lru, None), ("frequency", frequency, "stage-local-sqrt7")):
+        summary = _stage_arm(ref, panel, True, True, tag)
+        summary["ownership"] = [stage_ownership(r) for r in panel["runs"]][1:]
+        summary["pairs"] = [dict(decode_s=r["decode_seconds"], wall_s=r["wall_seconds"],
+                                 upload_bytes=sum(t["expert_upload_bytes"] for t in r["decode_expert_tiers"]))
+                            for r in panel["runs"][1:]]
+        result[name] = summary
+    return result
+
+
 def stage_comparison(serial, sequential, alternating):
     """Check all four combinations of prompt order and stage overlap."""
     # The historical oracle reserved 16K rows and used the V2 decoder.
@@ -260,22 +300,7 @@ def stage_comparison(serial, sequential, alternating):
         ref = dict(serial, decode_attention="contiguous-query-tile-v3", expert_window_rows=8192,
                    prompt_prefetch=prefetch)
         for policy, panel in zip(("control", "candidate"), arms, strict=True):
-            if panel.get("tc_interleave") != "scalar" or "tc_pair_attention" in panel:
-                raise ValueError("Expected independent scalar steps")
-            qualify(ref, panel)
-            for run in panel["runs"]:
-                if "cache_trial" in run:
-                    raise ValueError("Cache trial would confound stage comparison")
-                if (run.get("stage_trial") != ("two-stage-handoff-v1" if policy == "candidate" else None)
-                        or sum(r["prefill_seconds"] for r in run["lanes"]) + run["decode_seconds"] > run["wall_seconds"]):
-                    raise ValueError("Incorrect stage tag or timing")
-                for lane in run["lanes"]:
-                    if (lane.get("schedule") != ("lockstep-48-v1" if prefix == "alternating" else None)
-                            or len(lane["tokens"]) != panel["generate"]
-                            or not lane["ttft"] <= run["wall_seconds"] - run["decode_seconds"] < lane["emissions"][1]):
-                        raise ValueError("Incomplete or mistimed prompt schedule")
-                    check_prompt_tiers(lane)
-            summary = pair_summary(panel)
+            summary = _stage_arm(ref, panel, prefix == "alternating", policy == "candidate")
             if timed:
                 if any(("stage_spans" in r) != (policy == "candidate") for r in panel["runs"]):
                     raise ValueError("Incomplete ownership evidence")
@@ -341,9 +366,16 @@ if __name__ == "__main__":
     parser.add_argument("--stage-controls", type=Path, nargs=3,
                         metavar=("SEQUENTIAL", "OVERLAP", "ALTERNATING"),
                         help="Check combined trial against the other three schedule combinations")
+    parser.add_argument("--retention-control", type=Path, help="Matched LRU control for stage-local frequency")
     args = parser.parse_args()
     control = json.loads(args.serial.read_text())
     panel = json.loads(args.trial.read_text())
+    if args.retention_control:
+        if args.peer or args.window8k or args.prefetch_control or args.sequential_control or args.stage_controls:
+            parser.error("Retention comparison requires only the serial oracle, LRU and frequency")
+        lru = json.loads(args.retention_control.read_text())
+        print(json.dumps(retention_comparison(control, lru, panel), allow_nan=False))
+        raise SystemExit
     if args.sequential_control and not args.prefetch_control:
         parser.error("--sequential-control requires --prefetch-control")
     if args.stage_controls:

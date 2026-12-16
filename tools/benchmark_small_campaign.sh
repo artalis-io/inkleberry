@@ -449,13 +449,25 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
         options=()
         case ${TC_TURNOVER:-0} in
             0) ;;
-            1|corpus)
-                [[ ${SUITE:-dev} = dev && $repeats = 3 && $n -le 8192 ]]
+            1|corpus|transitions)
+                [[ ${SUITE:-dev} = dev && $n -le 8192 ]]
                 options+=(--prompt-turnover)
                 files=(held/hungarian held/math held/legal held/extraction)
                 if [[ $TC_TURNOVER = corpus ]]; then files=(corpus/c corpus/docs corpus/python corpus/cuda); fi
+                if [[ $TC_TURNOVER = transitions ]]; then
+                    [[ $repeats = 7 && $n = 8192 ]]
+                    # Change both topic and lane. Revisit sources with disjoint token ranges.
+                    files=(held/hungarian corpus/c corpus/docs held/math
+                           held/legal corpus/cuda corpus/python held/extraction
+                           corpus/c held/hungarian held/math corpus/docs)
+                else
+                    [[ $repeats = 3 ]]
+                fi
+                i=0
                 for file in "${files[@]}"; do
                     read -ra next_ids <"$file"
+                    if (( i >= 8 )); then next_ids=("${next_ids[@]:n:n}"); fi
+                    (( ++i ))
                     [[ ${#next_ids[@]} -ge $n ]]
                     options+=(--extra-prompt-ids "${next_ids[@]:0:n}")
                 done
