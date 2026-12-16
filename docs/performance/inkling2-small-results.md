@@ -3392,3 +3392,64 @@ The 21.8K improvement does not generalize to this workload.
 [Independent pairs](inkling2-small-batching.md#split-direct-products-with-two-independent-requests--16-december)
 also matched. The existing 128-position MTP fixture cannot exercise
 a 512-row prompt tile. This trial supplies no MTP evidence.
+
+### Small draft context reuse (mtpctx1)
+
+Hypothesis: consecutive speculative steps repeat the five draft layers'
+context projections for every committed position. Keep the unrotated
+FP32 keys and values for complete eight-row tiles. Reproject partial
+tiles to preserve the original launch shape, overwrite all speculative
+suffixes and repeat normalization and RoPE. The verifier owns the
+append-only tap array. A different array, non-increasing length or
+failed step invalidates reuse. The cache adds 5.3125 MiB on GPU 0.
+This is a short-context draft experiment independent of the four-component
+NVFP4 prompt profile. It does not extend the 128-position verifier.
+
+Use the short-context build command above for draft.so and the two
+unmapped target libraries from npmtp1. The raw campaign directory is
+`mtpctx1/verify`. Run with fresh OUT in the guarded environment.
+
+```bash
+HOST=$PWD/../layerhost.so CONTROL=$PWD/../npmtp1/fp-tile-linked.so \
+  CUDA=$PWD/../npmtp1/nv.so DRAFT=$PWD/draft.so NO_PEER_ACCESS=1 \
+  SUITE=held MTP_DRAFT_REUSE=1 OUT=$PWD/verify bash tools/benchmark_small_campaign.sh mtp
+```
+
+The two MTP arms matched the original npmtp1 run on all 896 tokens,
+target logit digests and 497 block dispositions including every rejected
+proposal. Both accepted 385/490 proposals. The stricter proposal comparator
+was replayed after capture. Rates below use six warm observations per
+prompt, 63 useful transitions each. Proposal time excludes target-only
+tails. Individual proposal p95 pools the six warm runs.
+
+| Prompt | Projected context rows per run | Median total proposal ms | Proposal p95 ms | Decode tok/s, uncached → cached (ranges) |
+|---|---:|---:|---:|---|
+| Hungarian | 3465 → 249 | 396.7 → 299.0 | 11.76 → 8.19 | 18.95 (18.76–18.99) → 19.45 (19.40–19.46) |
+| Math | 3011 → 243 | 335.3 → 250.0 | 11.66 → 8.11 | 28.34 (28.28–28.39) → 29.60 (29.51–29.64) |
+
+Row counts follow from the observed accepted lengths and tile rule.
+They count positions processed per layer. The five layers also project
+the eight draft positions each step. These p95s measure proposal calls
+only. The harness does not capture streaming latency. Sampled GPU peaks
+through the MTP arms were 89,148 / 89,108 MiB. Cache state, background
+I/O and fixed arm order limit timing attribution.
+
+Both greedy controls matched every output and logit digest. The
+same-library control after MTP measured 23.03 and 27.94 tok/s
+respectively. Keep reuse optional. Hungarian still loses to greedy
+with 14 rejected proposals per request, while math benefits from
+31 of 32 proposals accepted. Rejection cost remains material.
+
+The separate `mtpctxcheck1` replay compared the archived uncached
+draft library with the new cached one. All 38 calls matched every
+byte of the five layer observations and raw logits, and every proposal
+ID. CUDA memcheck reported zero errors. The test tiles two real target
+tap captures to exercise boundaries through 128, repeated and shortened
+histories and a new array. This qualifies cache behavior, without
+establishing long-context model quality.
+
+```bash
+guard /usr/local/cuda-13.5/bin/compute-sanitizer --tool memcheck --error-exitcode 7 \
+  python3 -B test/inkling2_small_draft_reuse.py "$MODEL" "$VERIFIED" \
+  ../../../mtp-prefix.hg76i4/live-2 ../qual2/draft.so ../mtpctx1/draft.so
+```

@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Compare cached Small MTP with an independent, uncached CUDA build."""
+
+import argparse
+import ctypes as C
+import json
+from pathlib import Path
+
+from inkling2_small_cuda_draft import proposer
+from inkling2_small_mtp import MTP_SHA256
+from inkling2_small_reference import HIDDEN, PIN, checkpoint_identity
+from inkling2_small_text import Shards
+
+
+def check(model, receipt, source, reference, candidate):
+    identity = checkpoint_identity(model)
+    if json.loads(receipt.read_text()) != dict(sha256=PIN["sha256"], files=identity):
+        raise ValueError("Unverified checkpoint")
+    report = json.loads((source / "verification.json").read_text())
+    if report["target"] != PIN["revision"] or report["mtp"] != MTP_SHA256:
+        raise ValueError("Incompatible captures")
+    row = 8 * HIDDEN * C.sizeof(C.c_float)
+    checked = 0
+    with proposer(model, Shards(model), reference) as plain, \
+            proposer(model, Shards(model), candidate, reuse=True) as cached:
+        for case in range(2):
+            run = next(r for r in report["runs"] if r["case"] == case)
+            raw = (source / f"prompt-{case}.f32").read_bytes()
+            length = len(run["prompt"])
+            if len(raw) != row * length or not 2 <= length <= 128:
+                raise ValueError("Incomplete prompt capture")
+            # Tile real taps for boundary coverage only. Start the second
+            # request above the previous length to exercise identity checks.
+            history = (C.c_float * (128 * 8 * HIDDEN)).from_buffer_copy(raw * (127 // length + 1))
+            for i, size in enumerate([length, 7, 8, 9, 15, 16, 18, 24, 25, 63, 64, 65,
+                                      119, 120, 127, 128, 16, 16, 17]):
+                if i == 17:
+                    C.memmove(C.addressof(history), raw[row:], row)
+                count = i % 7 + 1
+                args = size, history, run["tokens"][0], count
+                states, logits, tokens = plain(*args)
+                actual, scores, ids = cached(*args)
+                if bytes(actual) != bytes(states) or bytes(scores) != bytes(logits) or ids != tokens:
+                    raise RuntimeError(f"Draft drift at case={case} positions={size} count={count}")
+                checked += 1
+    if checkpoint_identity(model) != identity:
+        raise ValueError("Checkpoint changed during replay")
+    return checked
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("model", "receipt", "source", "reference", "candidate"):
+        parser.add_argument(name, type=Path)
+    print(json.dumps({"exact_calls": check(**vars(parser.parse_args()))}))

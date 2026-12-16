@@ -3103,6 +3103,8 @@ if __name__ == "__main__":
                             help="Bracket independent paired decode with pipelined scalar controls")
     experiment.add_argument("--compare-prefill", action="store_true",
                             help="Interleave single-row controls around pipeline prompt chunks")
+    parser.add_argument("--draft-reuse", action="store_true",
+                        help="Cache complete eight-row draft context tiles between proposals")
     experiment.add_argument("--draft-prefix", action="store_true",
                             help="Compute only draft predictions consumed by each target block")
     experiment.add_argument("--compare-draft", action="store_true",
@@ -3356,6 +3358,8 @@ if __name__ == "__main__":
         parser.error("Chunked prompts require CUDA generation up to 1024 prompt positions")
     if (args.compare_dense or args.compare_draft or args.draft_prefix) and args.target_width == 1:
         parser.error("Draft prefixes and projection comparisons require grouped targets")
+    if args.draft_reuse and not (args.verify_mtp and args.draft_prefix and args.mtp_reference):
+        parser.error("--draft-reuse requires prefix verification against independent greedy logits")
     if args.target_width > 1 and not (args.verify_mtp and args.device_head):
         parser.error("Grouped targets require --verify-mtp and --device-head")
     if args.verify_mtp and (args.pipeline or not args.cuda_attention or args.cuda_gpu != 0

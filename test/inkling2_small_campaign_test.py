@@ -672,8 +672,8 @@ class Campaign(unittest.TestCase):
         control = self.path.with_name("greedy.json")
         control.write_text(json.dumps(dict(revision="pin", prompts=prompts, generate=64,
                                            runs=[dict(**sig, decode_seconds=[1]*3)]*14)))
-        blocks = [dict(rows=2, proposals=[4], accepted=0, correction=8, discarded=1),
-                  dict(rows=2, proposals=[9], accepted=1, correction=None, discarded=0)]
+        blocks = [dict(rows=2, proposals=[4], accepted=0, correction=8, discarded=1, seconds=.25),
+                  dict(rows=2, proposals=[9], accepted=1, correction=None, discarded=0, seconds=.125)]
         runs = [dict(**sig, case=i, prompt=prompts[i%2], mode="verify", draft_prefix=True,
                      blocks=blocks, decode=2) for i in range(14)]
 
@@ -685,9 +685,19 @@ class Campaign(unittest.TestCase):
 
         warm = compare()["warm"][1]
         data = json.loads(self.path.read_text())
+        cached = self.path.with_name("cached.json")
+        candidate = dict(data, draft_history="committed-tiles8-v1")
+        cached.write_text(json.dumps(candidate))
+        compare_mtp(control, cached, uncached=self.path)
+        # A different rejected token leaves the target stream unchanged.
+        candidate["runs"][0]["blocks"][0]["proposals"] = [5]
+        cached.write_text(json.dumps(candidate))
+        with self.assertRaisesRegex(ValueError, "changed proposal"):
+            compare_mtp(control, cached, uncached=self.path)
         self.path.write_text(json.dumps(dict(data, no_peer_access=True)))
         with self.assertRaisesRegex(ValueError, "matched"):
             compare_mtp(control, self.path)
+        self.assertEqual(warm["draft_ms"][0], 375)
         self.assertEqual(warm["per_step"][0], 1.5)
         self.assertEqual(warm["mtp"][0], 1.5)
         self.assertEqual(warm["accepted"][0], 1)

@@ -60,7 +60,8 @@ def compare(values, path):
 
 
 @contextmanager
-def proposer(model, shards, library):
+def proposer(model, shards, library, *, reuse=False):
+    """Reuse only with the verifier's append-only, request-owned tap array."""
     alpha = (C.c_float * 48)(*(a for _, row, _, _ in parameters(model) for a in row))
     with ExitStack() as stack:
         maps = Maps(stack)
@@ -77,7 +78,15 @@ def proposer(model, shards, library):
 
         weights = load(model, shards, maps, upload)
 
+        previous, committed = None, 0
+        if reuse:
+            cache = C.c_void_p()
+            step = device.lib.ifn_small_draft_step
+            step.argtypes = capture.argtypes + [C.c_int, C.POINTER(C.c_void_p), C.c_int]
+            stack.callback(lambda: device.free_router(cache) if cache.value else None)
+
         def predict(positions, history, anchor, count=7):
+            nonlocal previous, committed
             if not 1 <= count <= 7:
                 raise ValueError("Invalid draft output count")
             pointer, _ = shards.read(maps, "embed.weight", "BF16", (PADDED_VOCAB, HIDDEN), anchor)
@@ -86,7 +95,15 @@ def proposer(model, shards, library):
             logits = ((C.c_float * VOCAB) * count)()
             ids = (C.c_int * count)()
             args = weights, positions, history, alpha, embed, anchor, states, logits, ids
-            if count == 7:
+            if reuse:
+                if not isinstance(history, C.Array) or history._type_ is not C.c_float or len(history) < positions*8*HIDDEN:
+                    raise ValueError("Incomplete committed tap storage")
+                # Retain the array itself so a recycled address cannot match.
+                start = committed // 8 * 8 if previous is history and committed < positions else 0
+                previous, committed = None, 0
+                device.check(step(*args, count, C.byref(cache), start))
+                previous, committed = history, positions
+            elif count == 7:
                 device.check(capture(*args))
             else:
                 prefix = device.lib.ifn_small_draft_prefix

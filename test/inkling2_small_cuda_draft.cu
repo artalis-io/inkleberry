@@ -35,9 +35,16 @@ struct ifn_draft_scratch {
     float delta[ifn_h], logits[ifn_vocab];
 };
 
-__global__ void ifn_draft_mix(ifn_draft_scratch *s) {
+// Request-local projections of committed target taps. The suffix after
+// positions holds the eight draft rows, overwritten on every proposal.
+struct ifn_draft_history {
+    float k[5][(ifn_context + ifn_rows) * ifn_k];
+    float v[5][(ifn_context + ifn_rows) * ifn_k];
+};
+
+__global__ void ifn_draft_mix(ifn_draft_scratch *s, int start) {
     const int channel = blockIdx.x * blockDim.x + threadIdx.x;
-    const int row = blockIdx.y, mix = blockIdx.z;
+    const int row = start + blockIdx.y, mix = blockIdx.z;
     float x = 0;
     for (int i = 0; i < 8; ++i)
         x = fmaf(s->alpha[8 * mix + i], s->taps[(row * 8 + i) * ifn_h + channel], x);
@@ -125,26 +132,29 @@ void ifn_draft_linear(ifn_weight matrix, const float *x, float *y, int batch, in
     ifn_cuda::ifn_cuda_launch_linear(w, x, y, batch, add, nullptr);
 }
 
-void ifn_draft_block(ifn_draft_scratch *s, const ifn_draft_layer &w, int layer, int positions) {
+void ifn_draft_block(ifn_draft_scratch *s, const ifn_draft_layer &w, int layer, int positions,
+                     ifn_draft_history *history, int start) {
+    auto *keys = history ? history->k[layer] : s->k;
+    auto *values = history ? history->v[layer] : s->v;
     // Existing linear kernels accept at most eight rows per launch.
-    for (int first = 0; first < positions; first += ifn_rows) {
+    for (int first = start; first < positions; first += ifn_rows) {
         const int count = min(ifn_rows, positions - first);
         ifn_draft_norm(s->mixed[layer] + first * ifn_h, w.context_norm, s->context, count);
-        ifn_draft_linear(w.ctx_k, s->context, s->k + first * ifn_k, count, ifn_k);
-        ifn_draft_linear(w.ctx_v, s->context, s->v + first * ifn_k, count, ifn_k);
+        ifn_draft_linear(w.ctx_k, s->context, keys + first * ifn_k, count, ifn_k);
+        ifn_draft_linear(w.ctx_v, s->context, values + first * ifn_k, count, ifn_k);
     }
     ifn_draft_norm(s->residual, w.input_norm, s->normalized, ifn_rows);
     ifn_draft_linear(w.q, s->normalized, s->q, ifn_rows, ifn_q);
-    ifn_draft_linear(w.k, s->normalized, s->k + positions * ifn_k, ifn_rows, ifn_k);
-    ifn_draft_linear(w.v, s->normalized, s->v + positions * ifn_k, ifn_rows, ifn_k);
+    ifn_draft_linear(w.k, s->normalized, keys + positions * ifn_k, ifn_rows, ifn_k);
+    ifn_draft_linear(w.v, s->normalized, values + positions * ifn_k, ifn_rows, ifn_k);
     // RMSNorm uses distinct input and output buffers.
     ifn_draft_norm(s->q, w.q_norm, s->attended, ifn_rows * 48, 128);
-    ifn_draft_norm(s->k, w.ctx_k_norm, s->up, positions * 8, 128);
-    ifn_draft_norm(s->k + positions * ifn_k, w.k_norm, s->up + positions * ifn_k,
+    ifn_draft_norm(keys, w.ctx_k_norm, s->up, positions * 8, 128);
+    ifn_draft_norm(keys + positions * ifn_k, w.k_norm, s->up + positions * ifn_k,
                    ifn_rows * 8, 128);
     ifn_draft_rotate<<<dim3(48, ifn_rows), 64>>>(s->attended, positions);
     ifn_draft_rotate<<<dim3(8, positions + ifn_rows), 64>>>(s->up, 0);
-    ifn_draft_attention<<<ifn_rows * 48, 32>>>(s->attended, s->up, s->v, positions + ifn_rows, s->q);
+    ifn_draft_attention<<<ifn_rows * 48, 32>>>(s->attended, s->up, values, positions + ifn_rows, s->q);
     ifn_draft_linear(w.o, s->q, s->residual, ifn_rows, ifn_h, ifn_q, true);
     ifn_draft_norm(s->residual, w.post_norm, s->normalized, ifn_rows);
     ifn_draft_linear(w.gate, s->normalized, s->gate, ifn_rows, ifn_ff);
@@ -157,9 +167,13 @@ void ifn_draft_block(ifn_draft_scratch *s, const ifn_draft_layer &w, int layer, 
 // Standalone capture only. The caller validates weights and owns device
 // pointers until this synchronous call finishes. Observations are on host.
 extern "C" __attribute__((visibility("default"))) int
-ifn_small_draft_prefix(const ifn_draft_model *model, int positions, const float *taps,
+ifn_small_draft_step(const ifn_draft_model *model, int positions, const float *taps,
                          const float *alpha, const float *embedding, int anchor, float *layers,
-                         float *logits, int *tokens, int count) {
+                         float *logits, int *tokens, int count, ifn_draft_history **cache, int start) {
+    // Reuse only full tiles. A partial tile may change its reduction
+    // geometry as more rows arrive, so always project it again.
+    if (start < 0 || start >= positions || start % ifn_rows || (start && (!cache || !*cache)))
+        return cudaErrorInvalidValue;
     if (count < 1 || count >= ifn_rows || !model || !taps || !alpha || !embedding || !layers || !logits || !tokens ||
         positions < 1 || positions > ifn_context || anchor < 0 || anchor >= ifn_vocab)
         return cudaErrorInvalidValue;
@@ -171,6 +185,10 @@ ifn_small_draft_prefix(const ifn_draft_model *model, int positions, const float 
     selected = cudaSetDevice(attributes.device);
     if (selected != cudaSuccess)
         return selected;
+    if (cache && !*cache) {
+        const auto status = cudaMalloc(cache, sizeof(ifn_draft_history));
+        if (status != cudaSuccess) return status;
+    }
     ifn_draft_scratch *s = nullptr;
     cudaError_t result = cudaMalloc(&s, sizeof(*s));
     if (result != cudaSuccess)
@@ -180,13 +198,14 @@ ifn_small_draft_prefix(const ifn_draft_model *model, int positions, const float 
 #define IFN_DRAFT_CHECK(call) do { cudaError_t e = (call); if (e != cudaSuccess) return e; } while (0)
     result = [&]() -> cudaError_t {
         IFN_DRAFT_CHECK(cudaMemcpy(s->alpha, alpha, sizeof(s->alpha), cudaMemcpyHostToDevice));
-        IFN_DRAFT_CHECK(cudaMemcpy(s->taps, taps, positions * 8 * row, cudaMemcpyHostToDevice));
+        IFN_DRAFT_CHECK(cudaMemcpy(s->taps + start * 8 * ifn_h, taps + start * 8 * ifn_h,
+                                   (positions - start) * 8 * row, cudaMemcpyHostToDevice));
         IFN_DRAFT_CHECK(cudaMemcpy(s->delta, embedding, row, cudaMemcpyHostToDevice));
-        ifn_draft_mix<<<dim3(ifn_h / 256, positions, 6), 256>>>(s);
+        ifn_draft_mix<<<dim3(ifn_h / 256, positions - start, 6), 256>>>(s, start);
         ifn_draft_norm(s->delta, w.embed_norm, s->residual, 1);
         ifn_draft_init<<<7 * ifn_h / 256, 256>>>(s->residual, w.mask);
         for (int layer = 0; layer < 5; ++layer) {
-            ifn_draft_block(s, w.layers[layer], layer, positions);
+            ifn_draft_block(s, w.layers[layer], layer, positions, cache ? *cache : nullptr, start);
             IFN_DRAFT_CHECK(cudaGetLastError());
             IFN_DRAFT_CHECK(cudaMemcpy(layers + layer * ifn_rows * ifn_h, s->residual,
                                        sizeof(s->residual), cudaMemcpyDeviceToHost));
@@ -223,6 +242,14 @@ ifn_small_draft_prefix(const ifn_draft_model *model, int positions, const float 
 #undef IFN_DRAFT_CHECK
     const cudaError_t cleanup = cudaFree(s);
     return result == cudaSuccess ? cleanup : result;
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_draft_prefix(const ifn_draft_model *model, int positions, const float *taps,
+                         const float *alpha, const float *embedding, int anchor, float *layers,
+                         float *logits, int *tokens, int count) {
+    return ifn_small_draft_step(model, positions, taps, alpha, embedding, anchor, layers,
+                                logits, tokens, count, nullptr, 0);
 }
 
 extern "C" __attribute__((visibility("default"))) int

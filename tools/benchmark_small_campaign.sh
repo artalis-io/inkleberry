@@ -323,6 +323,13 @@ if [[ ${1:-} = mtp ]]; then
     proof=(--verify-mtp "$DRAFT" --target-width 2 --draft-prefix
            --mtp-reference "$OUT/greedy/generation.json")
     run mtp "${panel[@]}"
+    [[ ${MTP_DRAFT_REUSE:-0} = 0 || ${MTP_DRAFT_REUSE:-0} = 1 ]]
+    if [[ ${MTP_DRAFT_REUSE:-0} = 1 ]]; then
+        run mtp_cached "${panel[@]}" --draft-reuse
+        python3 -B tools/benchmark_small_campaign.py compare-mtp \
+            "$OUT/greedy/generation.json" "$OUT/mtp_cached/verification.json" \
+            --uncached "$OUT/mtp/verification.json" >"$OUT/mtp_cached.json"
+    fi
     python3 -B tools/benchmark_small_campaign.py compare-mtp \
         "$OUT/greedy/generation.json" "$OUT/mtp/verification.json" >"$OUT/mtp.json"
     # Repeat greedy with the exact target library used for verification.

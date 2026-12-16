@@ -318,7 +318,7 @@ def compare_peer(control, candidate):
     return dict(local=summaries[0], peer=summaries[1], peer_counts=counts)
 
 
-def compare_mtp(control, candidate):
+def compare_mtp(control, candidate, *, uncached=None):
     """Count only committed tokens after the first prediction, including corrections."""
     ref, trial = (json.loads(path.read_text()) for path in (control, candidate))
     prompts = ref["prompts"]
@@ -328,6 +328,19 @@ def compare_mtp(control, candidate):
             or trial.get("no_peer_access", False) != ref.get("cache", {}).get("no_peer_access", False)
             or trial["target_width"] != 2):
         raise ValueError("Expected matched 64+64 width-two verification")
+    if uncached is not None:
+        baseline = json.loads(uncached.read_text())
+        if (trial.get("draft_history") != "committed-tiles8-v1" or "draft_history" in baseline
+                or {k: v for k, v in trial.items() if k not in ("runs", "draft_history")}
+                != {k: v for k, v in baseline.items() if k != "runs"}):
+            raise ValueError("Mismatched draft cache profiles")
+        for a, b in zip(baseline["runs"], trial["runs"], strict=True):
+            for key in ("case", "prompt", "tokens", "logits_sha256", "mode", "draft_prefix"):
+                if a[key] != b[key]:
+                    raise ValueError("Draft cache changed verification")
+            for x, y in zip(a["blocks"], b["blocks"], strict=True):
+                if any(x[k] != y[k] for k in ("proposals", "accepted", "correction", "rows", "discarded")):
+                    raise ValueError("Draft cache changed proposal or disposition")
     samples = []
     signatures = {}
     for i, (a, b) in enumerate(zip(ref["runs"], trial["runs"], strict=True)):
@@ -341,7 +354,12 @@ def compare_mtp(control, candidate):
                 or not 1 <= useful <= 63 or len(a["decode_seconds"]) != useful):
             raise ValueError("Verification mismatch or empty decode")
         committed = accepted = proposed = 0
+        draft_seconds = 0.0
         for block in b["blocks"]:
+            if not math.isfinite(block["seconds"]) or block["seconds"] <= 0:
+                raise ValueError("Invalid proposal time")
+            if block["proposals"]:
+                draft_seconds += block["seconds"]
             rows, keep = block["rows"], block["rows"] - block["discarded"]
             ids, hits = block["proposals"], block["accepted"]
             if (rows != min(2, 63 - committed) or len(ids) != rows - 1
@@ -358,7 +376,10 @@ def compare_mtp(control, candidate):
             raise ValueError("Missing or duplicated committed output")
         if any(not math.isfinite(t) or t <= 0 for t in [*a["decode_seconds"], b["decode"]]):
             raise ValueError("Invalid decode time")
+        if draft_seconds > b["decode"]:
+            raise ValueError("Proposal time exceeds decode")
         samples.append(dict(greedy=useful / sum(a["decode_seconds"]), mtp=useful / b["decode"],
+                            draft_ms=1000 * draft_seconds,
                             useful=useful, steps=len(b["blocks"]), accepted=accepted,
                             proposed=proposed, per_step=useful / len(b["blocks"])))
     return dict(runs=samples, warm=[{k: stats([s[k] for s in samples[2+i::2]])
@@ -744,6 +765,7 @@ if __name__ == "__main__":
     peer.add_argument("reports", nargs=2, type=Path, metavar="REPORT")
     mtp = cmd.add_parser("compare-mtp")
     mtp.add_argument("reports", nargs=2, type=Path)
+    mtp.add_argument("--uncached", type=Path)
     schedule = cmd.add_parser("compare-schedule")
     schedule.add_argument("--admission", action="store_true", help="Check LRU/frequency reset/LRU cohorts")
     schedule.add_argument("--quantum", action="store_true", help="Check mixed full/half/full chunk sizes")
@@ -774,7 +796,7 @@ if __name__ == "__main__":
     elif args.action == "compare-peer":
         print(json.dumps(compare_peer(*args.reports)))
     elif args.action == "compare-mtp":
-        print(json.dumps(compare_mtp(*args.reports)))
+        print(json.dumps(compare_mtp(*args.reports, uncached=args.uncached)))
     elif args.action == "compare-schedule":
         print(json.dumps(compare_schedule(args.reports, quantum=args.quantum, admission=args.admission)))
     elif args.action == "compare-prefetch-turnover":
