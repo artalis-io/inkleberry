@@ -153,6 +153,54 @@ class Continuation(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "replay"):
                 joint_continuation(db, root)
 
+    def test_warm_decode_checks_both_histories_range_and_device_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db = root / "probe.sqlite"
+            (root / "probe").mkdir()
+            row = dict(tokens=[0, 1], decode_seconds=[0.1],
+                       logits_sha256="ab"*32, prefill_logits_sha256="cd"*32,
+                       tc_picks=[384, 384], prompt_swap_bytes=[0, 0], decode_swap_bytes=[0, 0],
+                       decode_expert_tiers=[dict(gpu=i, expert_upload_bytes=10616832*i) for i in range(2)])
+            data = dict(prompts=[[2, 3]], continuation="scalar-layer-owner-v1", runs=[row, row])
+            path = root / "probe" / "generation.json"
+            path.write_text(json.dumps(data))
+            (root / "generation.json").write_text(json.dumps(data))
+            with closing(sqlite3.connect(db)) as con, con:
+                con.execute("CREATE TABLE NVTX_EVENTS(start,end,text)")
+                con.execute("INSERT INTO NVTX_EVENTS VALUES (1,12,'ifn_warm_decode'),(2,11,'ifn_scalar_step')")
+                con.execute("CREATE TABLE CUPTI_ACTIVITY_KIND_KERNEL(start,end,deviceId)")
+                con.execute("CREATE TABLE CUPTI_ACTIVITY_KIND_MEMCPY(start,end,deviceId,copyKind,srcKind,dstKind,bytes)")
+                con.execute("INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL VALUES (4,8,0)")
+                con.execute("INSERT INTO CUPTI_ACTIVITY_KIND_MEMCPY VALUES (3,6,1,1,1,2,10616832)")
+            with unittest.mock.patch("analyze_small_campaign.analyze", return_value={}):
+                result = continuation(db, root, warm=True)
+                self.assertTrue(result["matched_upload_bytes"])
+                self.assertEqual(result["uploads"]["overlap_s"], 2e-9)
+                self.assertEqual(result["uploads"]["exposed_s"], 1e-9)
+                self.assertEqual(result["overlap"]["devices"][1]["exposed_s"], 3e-9)
+                changed = json.loads(json.dumps(data))
+                changed["runs"][1]["decode_expert_tiers"][1]["expert_upload_bytes"] = 0
+                (root / "generation.json").write_text(json.dumps(changed))
+                replay = continuation(db, root, warm=True)
+                self.assertFalse(replay["matched_upload_bytes"])
+                self.assertEqual(replay["upload_delta_bytes"], [0, 10616832])
+            for i in range(2):
+                wrong = json.loads(json.dumps(data))
+                wrong["runs"][i]["tokens"][0] += 1
+                path.write_text(json.dumps(wrong))
+                with self.assertRaisesRegex(ValueError, "replay"):
+                    continuation(db, root, warm=True)
+            path.write_text(json.dumps(data))
+            with closing(sqlite3.connect(db)) as con, con:
+                con.execute("UPDATE CUPTI_ACTIVITY_KIND_MEMCPY SET deviceId=0")
+            with self.assertRaisesRegex(ValueError, "expert uploads"):
+                continuation(db, root, warm=True)
+            with closing(sqlite3.connect(db)) as con, con:
+                con.execute("UPDATE NVTX_EVENTS SET end=9 WHERE text='ifn_warm_decode'")
+            with self.assertRaisesRegex(ValueError, "decode range"):
+                continuation(db, root, warm=True)
+
     def test_exact_replay_step_partition_and_missing_marker(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

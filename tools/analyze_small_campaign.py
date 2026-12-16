@@ -596,26 +596,48 @@ def stage_continuation(path, reference):
                     activity_s=activity, kernels=kernels, uploads=uploads, overlap=overlap)
 
 
-def continuation(path, reference):
-    """First request only. Reconcile the entire generation before timing its steps."""
+def continuation(path, reference, *, warm=False):
+    """Check all generations up to the captured scalar decode."""
     trial = json.loads((path.with_suffix("") / "generation.json").read_text())
     control = json.loads((reference / "generation.json").read_text())
     runs, original = trial.pop("runs"), control.pop("runs")
     if (trial != control or trial.get("continuation") != "scalar-layer-owner-v1"
-            or len(runs) != 1 or not original):
+            or len(runs) != (2 if warm else 1) or len(original) < len(runs)
+            or warm and len(trial["prompts"]) != 1):
         raise ValueError("Mismatched continuation profile")
-    run = runs[0]
-    if (len(run["tokens"]) < 2 or len(run["decode_seconds"]) != len(run["tokens"]) - 1
-            or run.get("continuation_trace") or run["decode_swap_bytes"] != [0, 0]
-            or run["prompt_swap_bytes"] != [0, 0]
-            or any(run[k] != original[0][k] for k in ("tokens", "logits_sha256", "prefill_logits_sha256", "tc_picks"))):
-        raise ValueError("Invalid continuation replay")
-    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+    for run, baseline in zip(runs, original):
+        if (len(run["tokens"]) < 2 or len(run["decode_seconds"]) != len(run["tokens"]) - 1
+                or run.get("continuation_trace") or run["decode_swap_bytes"] != [0, 0]
+                or run["prompt_swap_bytes"] != [0, 0]
+                or run.get("stripe_trial") != baseline.get("stripe_trial")
+                or any(run[k] != baseline[k] for k in ("tokens", "logits_sha256", "prefill_logits_sha256", "tc_picks"))):
+            raise ValueError("Invalid continuation replay")
+    run = runs[-1]
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         steps = list(db.execute("""
             SELECT start,end FROM NVTX_EVENTS WHERE text='ifn_scalar_step' ORDER BY start"""))
         if (len(steps) != len(run["decode_seconds"]) or any(a >= b for a, b in steps)
                 or any(a[1] > b[0] for a, b in zip(steps, steps[1:]))):
             raise ValueError("Incomplete scalar step trace")
+        if warm:
+            ranges = list(db.execute("SELECT start,end FROM NVTX_EVENTS WHERE text='ifn_warm_decode'"))
+            if (len(ranges) != 1 or None in ranges[0] or not ranges[0][0] <= steps[0][0] < steps[-1][1] <= ranges[0][1]):
+                raise ValueError("Incomplete warm decode range")
+            interval = steps[0][0], steps[-1][1]
+            (uploads,), overlap = expert_trace(db, interval, [interval])
+            tiers = run["decode_expert_tiers"]
+            if ([t["gpu"] for t in tiers] != [0, 1] or any(
+                    d["pinned_bytes"] + d["pageable_bytes"] != t["expert_upload_bytes"]
+                    for d, t in zip(overlap["devices"], tiers, strict=True))):
+                raise ValueError("Mismatched warm expert uploads")
+            reference_tiers = original[1]["decode_expert_tiers"]
+            if [t["gpu"] for t in reference_tiers] != [0, 1]:
+                raise ValueError("Invalid reference device order")
+            delta = [t["expert_upload_bytes"] - r["expert_upload_bytes"]
+                     for t, r in zip(tiers, reference_tiers, strict=True)]
+            return dict(steps=len(steps), uploads=uploads, overlap=overlap, upload_delta_bytes=delta,
+                        matched_upload_bytes=not any(delta),
+                        **analyze(db, interval))
         result = []
         for start, end in ((0, 63), (63, 127), (127, len(steps))):
             if start < len(steps):
@@ -667,13 +689,14 @@ if __name__ == "__main__":
     modes.add_argument("--stages", action="store_true", help="Analyze two long scalar histories")
     modes.add_argument("--paired", action="store_true", help="Analyze first warm independent paired decode")
     modes.add_argument("--continuation", action="store_true", help="Analyze a TC scalar continuation trace")
+    modes.add_argument("--warm-continuation", action="store_true", help="Analyze a second scalar decode")
     modes.add_argument("--striped", action="store_true", help="Check peer copies against the declared expert reduction")
     args = parser.parse_args()
     if args.stages:
         print(json.dumps(stage_continuation(args.sqlite, args.reference), indent=2))
     elif args.paired:
         print(json.dumps(joint_continuation(args.sqlite, args.reference), indent=2))
-    elif args.continuation:
-        print(json.dumps(continuation(args.sqlite, args.reference), indent=2))
+    elif args.continuation or args.warm_continuation:
+        print(json.dumps(continuation(args.sqlite, args.reference, warm=args.warm_continuation), indent=2))
     else:
         print(json.dumps(replay(args.sqlite, args.reference, args.striped), indent=2))

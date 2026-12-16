@@ -36,6 +36,11 @@ common=(--profile cpu-avx2-fp32-v1 --layer-cut 24 --cuda-gpu 0 --second-gpu 1
         --expert-vram-mib "${EXPERT_VRAM_MIB:-75776}" --second-vram-mib "${SECOND_VRAM_MIB:-81920}"
         --prompt-reuse 4)
 outputs=${TC_OUTPUTS:-1}
+case ${PROFILE_WARM:-0} in
+    0) ;;
+    1) [[ ${1:-} = profile-extended && $outputs != 1 && -z ${TC_PAIR:-} ]] ;;
+    *) exit 2 ;;
+esac
 if [[ $outputs != 1 ]]; then
     [[ ( ${1:-} = extended || ${1:-} = profile-extended ) && $outputs =~ ^[1-9][0-9]{0,4}$ ]]
     common+=(--continue-tc)
@@ -150,7 +155,9 @@ run() {
         local capture=()
         if [[ $outputs != 1 ]]; then
             export NSYS_NVTX_PROFILER_REGISTER_ONLY=0
-            capture=(--capture-range=nvtx --nvtx-capture=ifn_decode --capture-range-end=stop)
+            local target=ifn_decode
+            if [[ ${PROFILE_WARM:-0} = 1 ]]; then target=ifn_warm_decode; fi
+            capture=(--capture-range=nvtx --nvtx-capture="$target" --capture-range-end=stop)
         fi
         cmd=(nsys profile "${capture[@]}" --sample=none --cpuctxsw=none --trace=cuda,nvtx
              --output="$OUT/$name" "${cmd[@]}")
@@ -331,7 +338,7 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
     repeats=${REPEAT:-3}
     if [[ $profile = 1 ]]; then
         repeats=2
-        if [[ $outputs != 1 && -z ${TC_PAIR:-} ]]; then repeats=1; fi
+        if [[ $outputs != 1 && -z ${TC_PAIR:-} && ${PROFILE_WARM:-0} = 0 ]]; then repeats=1; fi
     fi
     (( n + outputs <= 32769 ))
     if [[ -n ${TC_PAIR:-} ]]; then

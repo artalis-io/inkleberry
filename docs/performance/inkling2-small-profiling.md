@@ -2499,3 +2499,99 @@ failed at Python parsing before executing the model. The second local
 trace missed uploads made by the all-missing fallback. The third
 recorded the full miss mask, charged all eight layer-specific payloads
 outside the callback for those visits and reconciled the total.
+
+## When the first warm expert transfer starts · 16 December
+
+The first warm 8K Hungarian continuation shows why a second copy
+stream alone is insufficient. The first expert upload usually starts
+after the resident projections finish. This happens in the ordinary
+layer-owned path and in the experimental one-row stripe.
+
+### Reproduce a warm scalar trace
+
+Use the [previous 8192 / 128 environment](inkling2-small-results.md#hungarian-8192--128-reversal)
+on the two reserved cards with a new OUT directory. Keep prefix reuse
+and mapped peer access off. The reference directory must contain the
+corresponding uninstrumented generations including the first repeat.
+
+```bash
+PROFILE_WARM=1 SUITE=held LENGTH=8192 TC_OUTPUTS=128 DECODE_LOCAL_LRU=ranked \
+  bash tools/benchmark_small_campaign.sh profile-extended
+python3 -B tools/analyze_small_campaign.py --warm-continuation \
+  "$OUT/long8192.sqlite" "$RAW/solostripehucontrol1/trial/long8192"
+```
+
+This runs two full requests and captures only the second decode.
+The analyzer checks both histories, both logit digests, TC counts,
+the warm NVTX range, every step and per-device payload totals from
+CUPTI against the traced process. It also reports byte deltas against
+the uninstrumented second request. Require `matched_upload_bytes`
+for a matched-traffic comparison. The first-request mode is unchanged.
+
+Under the [raw root](inkling2-small-streaming.md#reproduction-and-integrity),
+`warmdriver1` exercised the new command on the layer-owned control.
+Its 127 steps took 4.827 s including instrumentation. The other
+three captures used a scratch marker selection from 27ddb19 with
+the same two-request sequence. Their launch scripts are in each
+directory. From each scratch directory, run
+`python3 -B ../warmmaskns1/lead.py` and
+`PYTHONPATH=tools python3 -B ../warmmaskns1/overlap.py`.
+The latter verifies that each nested joint marker in the one-row
+experiment belongs to a unique outer decode callback, then counts
+only the outer span. No trace timings are used for throughput.
+
+| Trace | Step span s | Expert upload only ms | Upload overlapping kernels ms | Both GPUs uploading ms | Neither GPU active s |
+|---|---:|---:|---:|---:|---:|
+| warmlocalns1 | 4.808 | 677.84 | 0.069 | 0 | 1.579 |
+| warmmaskns1 | 5.081 | 740.59 | 0.004 | 69.68 | 1.995 |
+| warmmaskdmans1 | 5.062 | 737.13 | 1.449 | 71.46 | 1.978 |
+
+Expert upload only means neither card ran a kernel during the
+transfer. Both-GPU upload time is a subset of the transfer union.
+Never add that column to elapsed time. The masked arms transferred
+the same 32,317,304,832 bytes, of which 19,181,961,216 were pinned.
+Removing every exposed upload from the masked trace would still
+leave 4.34 s for 127 steps, about 29.3 tok/s at traced overhead.
+
+All four trace wrappers **failed their additional exact traffic
+comparison** against unprofiled runs. The warm trace in each case
+loaded one extra NVFP4 payload (17,915,904 bytes), on GPU 0 for
+the stripes and GPU 1 for the local path. Both requests in every
+trace matched all tokens, digests and TC counts and showed no swap.
+Use the traces to locate waiting, not to infer identical cache state.
+
+Of 1,107 masked layer visits with expert uploads, 1,104 started
+copying after all previously launched exact expert linear kernels
+had finished, two during a kernel and one without a preceding
+projection. The median signed delay from the latest end of those
+kernels to the first copy was 149.0 µs (149.8 µs with async copies).
+The local trace had 961 late starts among 984 uploading visits.
+These gaps can include other useful work and host scheduling.
+
+### Reuse the prefill upload stream during decode
+
+[Maya's scheduling](inkling2-small-competitive-assessment.md#what-maya-actually-does-differently--15-december)
+can issue transfers before dependent expert computation. To test
+how much stream selection alone buys, `warmmaskdma2/run.sh` used
+the same masked driver and CUDA binary as `solomaskhu1`, submitting
+recycled-slot copies to the existing scan stream. The event at wave
+consumption orders weight use and both uploaders drain before return.
+Fresh slots retain the ordinary copy path. The earlier `warmmaskdma1`
+failed its assumption that all selected experts already have RAM views.
+The revised experiment uses synchronous fallback for the entire visit
+if any view is missing. It issued 5,997 async expert loads in seven
+requests, including 774 on the first warm decode.
+
+| Unprofiled | First decode | Warm decode median [range] | Median prefill | Wall output/s | p95 / p99 ITL ms |
+|---|---:|---:|---:|---:|---:|
+| Mask | 25.53 | 26.39 [25.98–26.70] | 1533 | 12.59 | 51.19 / 59.05 |
+| Mask plus async | 25.81 | 26.42 [26.13–26.55] | 1531 | 12.60 | 50.31 / 59.58 |
+
+All 896 outputs, both digests, TC counts, physical prompt loads
+and per-device decode demand counts and bytes matched. Peak RSS
+was 286,882,696 KiB. GPU peaks were 90,692 / 91,258 MiB.
+The warm gain was 0.10% (paired bootstrap −0.31% to +0.41%,
+six repeats). Reject this change. A second reversal was unnecessary
+for rejection. Keep the existing default. The next experiment should
+move the first submission earlier relative to resident work and
+separately account for the gaps between layer callbacks.

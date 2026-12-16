@@ -2180,7 +2180,8 @@ def generate(args, library, loader, profile, caches):
                 loader.continuation = []
             records = ((args.output / f"decode-{run}.bin").open("xb") if decode_capture else nullcontext())
             decode_step = trace_stage(b"ifn_scalar_step")(step) if args.continue_tc else step
-            with records as loader.decode_trace, mark(b"ifn_decode"), ExitStack() as scoped:
+            phase = b"ifn_warm_decode" if run == 1 and os.getenv("PROFILE_WARM") == "1" else b"ifn_decode"
+            with records as loader.decode_trace, mark(phase), ExitStack() as scoped:
                 for _ in range(1, args.generate):
                     if tokens[-1] in eos:
                         break
