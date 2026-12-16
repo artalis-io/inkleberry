@@ -1504,3 +1504,30 @@ sampled GPU peaks were 89,134 / 89,312 and 89,128 / 89,318 MiB.
 C saved 11.5% of decode upload bytes. Hungarian showed little
 change and slightly slower execution. Both workload and output
 length vary, so these panels cannot establish a length threshold.
+
+### Reversed C check on the maintained driver
+
+Run `$RAW/slruverified1/run.sh` in a fresh scratch copy with the
+same verified checkpoint, CUDA libraries and GPU guards. The tested
+driver and shell hashes match c0692ea. This time protected ran
+first, ranked LRU second. Each arm ran a separate process with
+`LENGTH=8192 REPEAT=3 TC_OUTPUTS=512` and the path-specific
+`DECODE_LOCAL_LRU` above. The SSH clients disconnected during the
+campaign. The original host process retained its lock, completed
+both arms and recorded the passed marker. No arm was resubmitted.
+
+| Policy | Warm decode GiB | Decode tok/s | Output/s incl. prefill | Mean TTFT s | p95 / p99 ITL ms |
+|---|---:|---:|---:|---:|---:|
+| Protected | 262.91 | 25.247 | 17.779 | 8.558 | 52.93 / 61.09 |
+| Ranked LRU | 297.18 | 24.375 | 17.398 | 8.464 | 55.10 / 65.57 |
+
+Each arm matched all three reference sequences, both logit digests
+and TC counts. Peak RSS was 298,738,664 / 298,739,640 KiB. Sampled
+GPU 0 / 1 peaks were 89,134 / 89,312 MiB protected and 90,874 /
+89,314 MiB ranked. Both arms used identical budgets. The sampled
+peak difference does not establish a lower memory requirement.
+
+The direction reproduced on C (+3.6% decode and +2.2% wall rate,
+94 ms slower mean warm TTFT). Keep this as a qualification option.
+The earlier Hungarian and two-request results do not support a
+general default change. Neither variant changes the inference ABI.
