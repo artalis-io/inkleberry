@@ -172,6 +172,19 @@ def summarize(path, *, wall_only=False, solo_turnover=False):
     paired = "mode" in report
     mixed = report.get("mode") == "mixed"
     lengths = list(map(len, report["prompts"]))
+    if "prompt_rounds" in report:
+        rounds = report["prompt_rounds"]
+        if (type(rounds) is not int or rounds < 2 or paired or report.get("generate") != 1
+                or len(lengths) < 2 or not all(lengths) or len(report["runs"]) != rounds * len(lengths)
+                or len(set(map(tuple, report["prompts"]))) != len(lengths)):
+            raise ValueError("Invalid solo prefill rotation")
+        reference = None
+        for offset in range(0, len(report["runs"]), len(lengths)):
+            panel = report["runs"][offset:offset + len(lengths)]
+            identity = turnover_identity(dict(report, runs=panel))
+            if any(len(r["tokens"]) != 1 for r in panel) or reference is not None and identity != reference:
+                raise ValueError("Solo prefill rotation drift")
+            reference = identity
     if solo_turnover:
         if (paired or report.get("turnover_width") or report.get("prompt_turnover") is not True
                 or len(lengths) != len(report["runs"]) or not all(lengths)

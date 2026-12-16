@@ -2516,6 +2516,8 @@ def write_generation(args, library, loader, results):
         if args.tc_interleave in ("dense", "joint", "stripe"):
             tile = getattr(loader.cuda_attention[0].lib, "ifn_small_cuda_pair_tile_version", None)
             numerical["tc_pair_attention"] = "legacy" if tile is None else f"private-query-v{tile()}"
+    if args.prompt_rotation:
+        numerical["prompt_rounds"] = args.repeat // len(args.prompts)
     name = "interleaved.json" if args.tc_interleave else "generation.json"
     (args.output / name).write_text(json.dumps(
         dict(PROVENANCE, **numerical, profile=args.profile, generate=args.generate, cache=cache_settings(args),
@@ -3097,6 +3099,8 @@ if __name__ == "__main__":
                         help="Supply twice for four inputs, or once per additional input with --prompt-turnover")
     parser.add_argument("--prompt-turnover", action="store_true",
                         help="Consume distinct inputs once, one full cohort per iteration")
+    parser.add_argument("--prompt-rotation", action="store_true",
+                        help="Cycle distinct solo prefill prompts for complete rounds with warm experts")
     parser.add_argument("--mtp-reference", type=Path,
                         help="Verify one MTP run per request against a separate greedy generation.json")
     parser.add_argument("--verify-mtp", type=Path, help="CUDA draft library for verification")
@@ -3310,7 +3314,11 @@ if __name__ == "__main__":
         parser.error("--alternate-prompt-ids requires generation")
     if args.mtp_reference and (not args.verify_mtp or args.compare_dense or args.compare_draft):
         parser.error("--mtp-reference requires --verify-mtp without an in-process comparison")
-    if args.prompt_turnover:
+    if args.prompt_rotation:
+        if (args.prompt_turnover or not args.long_prefill or args.generate != 1
+                or not args.prompt_ids or not args.alternate_prompt_ids or args.tc_interleave):
+            parser.error("--prompt-rotation needs distinct solo long prefill inputs and --generate 1")
+    elif args.prompt_turnover:
         if not (args.generate and args.logit_digest and args.prompt_ids and args.alternate_prompt_ids):
             parser.error("--prompt-turnover requires generation, logit digests and distinct prompts")
     elif args.extra_prompt_ids and (not args.generate or not args.alternate_prompt_ids
@@ -3327,6 +3335,9 @@ if __name__ == "__main__":
             width = args.pipeline_requests if args.pipeline else (2 if args.tc_interleave else 1)
             if len(prompts) != width * args.repeat or len(set(map(tuple, prompts))) != len(prompts):
                 parser.error("--prompt-turnover needs one unique prompt per lane per iteration")
+        if args.prompt_rotation and (args.repeat < 2 * len(prompts) or args.repeat % len(prompts)
+                                     or len(set(map(tuple, prompts))) != len(prompts)):
+            parser.error("--prompt-rotation needs at least two complete rounds of unique prompts")
         args.prompts = prompts
         if args.trace_cases or any(not prompt or len(prompt) + args.generate > context_limit
                                    or any(not 0 <= t < VOCAB for t in prompt) for prompt in prompts):

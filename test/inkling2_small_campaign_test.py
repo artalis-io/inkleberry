@@ -565,6 +565,21 @@ class Campaign(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare_prefetch_turnover(paths)
 
+    def test_solo_rounds_preserve_entire_panel_and_exclude_first_pass(self):
+        ram = dict(process_storage_read_bytes=0)
+        run = dict(tokens=[7], logits_sha256="ab"*32, decode_seconds=[], tc_picks=[190, 194],
+                   expert_tiers=[dict(hits=384, misses=0, expert_upload_bytes=0)],
+                   prompt_swap_bytes=[0, 0], prefill_ram=ram, decode_ram=ram)
+        runs = [dict(run, prefill_seconds=t) for t in (100, 50, 1, 1)]
+        data = dict(prompts=[[1], [2]], runs=runs, generate=1, prompt_rounds=2)
+        self.path.write_text(json.dumps(data))
+        self.assertEqual(summarize(self.path)["repeat"]["prefill"], [1, 1, 1])
+        for change in (dict(runs=runs[:-1]), dict(prompts=[[1], [1]]), dict(prompt_rounds=True),
+                       dict(runs=runs[:-1] + [dict(runs[-1], tc_picks=[191, 193])])):
+            self.path.write_text(json.dumps(dict(data, **change)))
+            with self.assertRaises(ValueError):
+                summarize(self.path)
+
     def test_solo_turnover_requires_distinct_inputs_and_never_reports_repeats(self):
         ram = dict(process_storage_read_bytes=0)
         run = dict(tokens=[7, 8], logits_sha256="ab"*32, decode_seconds=[0.1], prefill_seconds=2,

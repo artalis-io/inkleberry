@@ -5,6 +5,9 @@ set -euo pipefail
 case ${1:-fast} in fast|tc-panel|tc-prefix|affinity-reference|affinity|mixed-turnover|pair-turnover|width-turnover|turnover|joint-turnover|capture-turnover|admission|quantum|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|capture-decode|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
 [[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held || ( ${SUITE:-dev} = corpus && ${1:-} = tc-panel ) ]]
 [[ $GPU0 != "$GPU1" ]]
+if [[ ${TC_TURNOVER:-0} = rounds ]]; then
+    [[ ${1:-} = extended && -z ${TC_PAIR:-} && ${TC_OUTPUTS:-1} = 1 ]]
+fi
 # Only reduce the qualified pinned budget. Keep the reservation guard
 # unchanged so that both arms of a comparison require the same host.
 pins=${EXPERT_PINNED_MIB-61432}
@@ -399,9 +402,15 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
         exit 0
     fi
     options=()
-    if [[ ${TC_TURNOVER:-0} = solo ]]; then
+    if [[ ${TC_TURNOVER:-0} = solo || ${TC_TURNOVER:-0} = rounds ]]; then
         [[ ${SUITE:-dev} = dev && $repeats = 7 && ( $n = 8199 || $n = 21800 ) ]]
-        options+=(--prompt-turnover --alternate-prompt-ids "${b[@]:0:n}")
+        if [[ $TC_TURNOVER = rounds ]]; then
+            repeats=$((3 * repeats))
+            options+=(--prompt-rotation)
+        else
+            options+=(--prompt-turnover)
+        fi
+        options+=(--alternate-prompt-ids "${b[@]:0:n}")
         for file in dev/typescript dev/json held/math held/legal held/extraction; do
             read -ra next_ids <"$file"
             [[ ${#next_ids[@]} -ge $n ]]
