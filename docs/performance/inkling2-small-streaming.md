@@ -1740,3 +1740,128 @@ The rate still leaves about 17 ms per token to recover for 42 tok/s
 at this length. Optimizing the entire measured resident join alone
 could not close such a gap. Profile miss staging and overlap together
 with resident device work before changing synchronization.
+
+### What survives the second prompt? · 16 December
+
+After [qualifying independent continuations](inkling2-small-batching.md#split-direct-products-with-two-independent-requests--16-december),
+check whether retaining lane zero's experts through the second
+prefill could close the decode gap. Raw data on `rtx-85b4` under
+`/data/scratch/ifn-small-cuda-expert.w5A5zpgX/profile-src/campaign-1797288641400`.
+Use the protected setup from `dense512pair/run.sh` with its exact
+8K libraries and no peer mapping. Capture with
+`INKLEBERRY_SMALL_TRACE_CONTINUATION=1` in a fresh process. Source
+`8187cfe`, analysis `0cbfb4e`. All three pairs in `dense512residency`
+passed the existing serial comparison. Keep trace I/O out of timings.
+
+```bash
+panel="$RAW/dense512residency/protected/pair8192"
+python3 -B tools/replay_small_continuation.py --joint --prompt-union "$panel"
+python3 -B tools/replay_small_continuation.py --joint --residency-floor "$panel"
+```
+
+Per pair, deduplicate (layer, expert) keys across 127 transitions
+per lane. Compare the resident snapshot immediately before the
+second prompt with the one immediately before decode. Lost counts
+only displaced keys used by lane zero during decode. Gained counts
+only new keys used by lane one. Neither metric measures their
+frequency. All figures below are GiB of expert payload.
+
+| Pair | Resident | Distinct demand | Displaced | Lost | Gained | Absent at start | Ideal striped floor | Measured uploads |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| C / English | 141.15 | 199.65 | 46.24 | 29.12 | 29.61 | 80.78 | 101.23 | 161.92 |
+| C / docs | 141.25 | 223.39 | 67.25 | 38.93 | 42.07 | 106.82 | 134.55 | 249.42 |
+| Python / CUDA | 141.37 | 194.58 | 51.71 | 24.48 | 26.02 | 84.73 | 88.22 | 162.37 |
+
+The middle pair has 142.60 GiB above first fills of absent keys.
+Even an offline farthest-next-use byte cache with the same initial
+payload as its fixed capacity needs 27.73 GiB of reloads. That
+model permits splitting an expert at byte boundaries and assumes
+future knowledge. Actual free space fluctuates. The 114.87 GiB
+difference from the modeled floor is a lead for investigation,
+not a forecast of savings. All three pairs gain as many or more
+useful bytes as they lose. Blanket protection of lane zero risks
+transferring the misses to lane one.
+
+Scratch simulations in `dense512residency/{sim,ghost}.py` tested
+remembering previous misses across eviction. The two-touch variant
+without initial credit reduced modeled uploads on pairs two and
+three but increased them on the first. Its simplified budget and
+tie ordering differ from the live allocator. Reject promotion of
+that policy and leave the measured segmented policy unchanged.
+
+### Extra expert headroom under independent decode · 16 December
+
+**Hypothesis.** Additional room for expert slots can reduce repeated
+uploads without changing eviction order, arithmetic or kernel geometry.
+Replay of the captured stripe lists with a modeled extra 4 GiB per
+GPU projected 260.63 → 236.19 GiB on the second pair and 172.36 →
+147.94 GiB on the third. The model fixes the starting slots and uses
+payload bytes. It omits allocator overhead. At the historical 107.1
+GiB/s aggregate pinned copy rate the measured 830 MiB per transition
+would allow at most ~132 aggregate transitions/s under ideal continuous
+dual-link utilization. Actual individual refills may use only one
+link or include pageable sources. That ideal alone cannot explain
+the observed 16.25 tok/s.
+
+**Trial.** Keep budgets 75,776 / 81,920 MiB and the 90% segmented
+hit policy. Compare the allocator's usual 8,192 MiB free-space
+threshold with 4,096 MiB per GPU. Each arm starts a fresh process.
+The harness defaults to 8,192. It accepts the smaller value only
+for this protected 8K/128-output experiment without peer mapping.
+Reuse the guarded `dense512pair` environment, including both binary
+hashes, mapped pages, verified checkpoint, `DECODE_PEER=0`, dev and
+held input links and the checked corpus. Leave tracing off.
+
+```bash
+export TC_PAIR=protected LENGTH=8192 REPEAT=3 SUITE=dev TC_OUTPUTS=128
+export DECODE_LOCAL_LRU=1 NO_PEER_ACCESS=1
+# Separate, new OUT directories for every schedule and reserve.
+TC_TURNOVER=corpus PAIR_RESERVE_MIB=4096 OUT="$PWD/corpus4" \
+  bash tools/benchmark_small_campaign.sh extended
+TC_TURNOVER=corpus PAIR_RESERVE_MIB=8192 OUT="$PWD/corpus8" \
+  bash tools/benchmark_small_campaign.sh extended
+TC_TURNOVER=1 PAIR_RESERVE_MIB=8192 OUT="$PWD/alt8" \
+  bash tools/benchmark_small_campaign.sh extended
+TC_TURNOVER=1 PAIR_RESERVE_MIB=4096 OUT="$PWD/alt4" \
+  bash tools/benchmark_small_campaign.sh extended
+```
+
+Raw `dense512reserve` changes the literal threshold in a scratch
+copy. `dense512reservealt` uses the benchmark switch in `0cbfb4e`.
+Each run.sh records the exact reference cross-check. The workload
+starts with C / English in both panels. Exclude that first pair from
+rates, include it in sampled memory peaks. The corpus then exercises
+C / docs and Python / CUDA. The alternate panel switches to Hungarian /
+math and legal / extraction. These prompts have been used in prior
+experiments. There are only two post-startup pairs per arm.
+
+| Panel / reserve GiB | Prefill tok/s | Aggregate decode tok/s | Output incl. prefill tok/s | Decode MiB/transition | ITL p50/p95/p99 ms | GPU peaks MiB |
+|---|---:|---:|---:|---:|---|---|
+| Corpus 8 | 1041.49 | 16.25 | 8.15 | 830.14 | 116 / 188 / 250 | 90878 / 89314 |
+| Corpus 4 | 1056.21 | 17.22 | 8.44 | 749.23 | 110 / 175 / 228 | 93510 / 95358 |
+| Alternate 8 | 1212.11 | 24.83 | 10.76 | 373.50 | 77 / 111 / 143 | 90688 / 91254 |
+| Alternate 4 | 1230.52 | 26.07 | 11.08 | 328.25 | 73 / 108 / 137 | 93488 / 93412 |
+
+All 12 pairs passed the serial qualification, including the repeated
+C / English controls. Across reserves only the free-space threshold
+changed in the recorded configuration. Tokens, both logit digests
+and dispatch counts agreed lane by lane. Corpus used the matched
+serial `dense512pair` reference. Alternate used `stripefresh1` with
+its previously qualified 16K/v2/128-row versus 8K/v3/split-512
+configuration differences explicitly accounted for. Zero recorded
+swap in all pairs.
+
+Aggregate decode improved 6.0% and 5.0%, with uploads down 9.7% and
+12.1%. The slow C / docs pair still needed 228.94 GiB versus 249.44
+GiB in the control. End-to-end throughput increased 3.6% and 3.0%.
+The maximum observed gap on the alternate panel **worsened** from
+6.411 to 7.093 s while lane one was prefilling. Maximum gap on
+the corpus fell from 8.169 to 7.942 s. Serial prefill still blocks
+the other lane.
+
+**Decision.** Keep the capacity switch opt-in. The threshold
+applies at expert allocation. It cannot reserve space for all other
+allocations. At the observed peak of 95,358 MiB on a 97,887 MiB GPU,
+only 2,529 MiB remained. Avoid extending the trial to larger contexts
+without measuring transient demand. Keep production, default reserves,
+Mini and numerical profiles unchanged.
