@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from benchmark_small_campaign import corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
+from benchmark_small_campaign import prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, kernel_partition, label_uploads, logical_traffic, projections, tc_projections
 from analyze_small_campaign import continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
@@ -613,6 +613,26 @@ class Campaign(unittest.TestCase):
         status.write_text("VmSwap: 1 MB\n")
         with self.assertRaises(ValueError):
             prompt_swap_bytes(status)
+
+    def test_prefetch_yield_moves_work_without_changing_physical_loads(self):
+        small, large = 17915904, 32845824
+        tiers = [dict(misses=1, expert_upload_bytes=small),
+                 dict(misses=1, expert_upload_bytes=large)]
+        prediction = dict(uploads=0, upload_bytes=0)
+        row = dict(prefill_expert_tiers=tiers, prefetch=prediction)
+        self.assertEqual(prompt_uploads(row), 2)
+        tiers[1]["misses"] = 0
+        prediction.update(uploads=1, upload_bytes=large)
+        self.assertEqual(prompt_uploads(row), 2)
+        for count, size in ((1, small + 1), (2, large), (0, large), (1, 0)):
+            prediction.update(uploads=count, upload_bytes=size)
+            with self.assertRaises(ValueError):
+                prompt_uploads(row)
+
+        prediction.update(uploads=1, upload_bytes=large)
+        tiers[0]["misses"], tiers[1]["misses"] = -1, 2
+        with self.assertRaises(ValueError):
+            prompt_uploads(row)
 
     def test_prefetch_reversal_requires_activity(self):
         ram = dict(process_storage_read_bytes=0)

@@ -136,6 +136,27 @@ def stats(values):
     return [median(xs), xs[0], xs[-1]]
 
 
+def prompt_uploads(row):
+    """Count complete expert loads independently of when demand interrupts prefetch."""
+    predicted = row["prefetch"]
+    tiers = row["prefill_expert_tiers"]
+    if not tiers or any(type(t[k]) is not int or t[k] < 0 for t in tiers
+                        for k in ("misses", "expert_upload_bytes")):
+        raise ValueError("Invalid Small prompt tier counters")
+    misses = sum(t["misses"] for t in tiers)
+    payload = sum(t["expert_upload_bytes"] for t in tiers)
+    # Both formats have fixed payloads. Validate demand and speculative
+    # bytes separately so misattribution cannot hide in a correct total.
+    small, large = resident_bytes(0), resident_bytes(40)
+    for count, size in ((predicted["uploads"], predicted["upload_bytes"]),
+                        (misses, payload - predicted["upload_bytes"])):
+        if (type(count) is not int or type(size) is not int or count < 0
+                or not small * count <= size <= large * count
+                or (size - small * count) % (large - small)):
+            raise ValueError("Inconsistent Small prompt expert upload count or payload")
+    return predicted["uploads"] + misses
+
+
 def summarize(path, *, wall_only=False):
     report = json.loads(path.read_text())
     if report.get("frame_shadow") or report.get("frame_mode") == "checked":
@@ -241,6 +262,8 @@ def summarize(path, *, wall_only=False):
                             hit_count=hits/(hits+misses), hit_bytes=1-(uploaded-predicted)/demand,
                             upload=uploaded, storage=storage,
                             intervals=[x for lane in intervals for x in lane]))
+        if not paired and "prefill_expert_tiers" in r and "uploads" in r.get("prefetch", {}):
+            samples[-1]["prompt_uploads"] = prompt_uploads(r)
     if len(samples) < 2:
         raise ValueError("Need cold and repeat observations")
     # Solo rotations are independent controls. Never pool unseen prompts
