@@ -428,7 +428,12 @@ def verification_costs(greedy, trial):
     for kind in ("hit", "miss", "tail"):
         for metric in ("greedy_ms", "mtp_ms", "upload_mib"):
             totals[f"{kind}_{metric}"] = 0.
-    for block in trial["blocks"]:
+    # Isolate the prefill handoff. One verification step can commit
+    # either one or two tokens, so retain the actual denominator.
+    for phase in ("first", "next3", "rest"):
+        for metric in ("committed", "upload_mib", "target_ms"):
+            totals[f"{phase}_{metric}"] = 0
+    for step, block in enumerate(trial["blocks"]):
         target = block["target_seconds"]
         commit = block["commit_seconds"]
         if not math.isfinite(target) or target <= 0 or not math.isfinite(commit) or commit < 0:
@@ -445,7 +450,12 @@ def verification_costs(greedy, trial):
         kind = "tail" if not block["proposals"] else "hit" if block["accepted"] else "miss"
         totals[f"{kind}_greedy_ms"] += 1000 * sum(greedy["decode_seconds"][offset:end])
         totals[f"{kind}_mtp_ms"] += 1000 * duration
-        totals[f"{kind}_upload_mib"] += sum(block["upload_bytes"]) / 2**20
+        mib = sum(block["upload_bytes"]) / 2**20
+        totals[f"{kind}_upload_mib"] += mib
+        phase = "first" if step == 0 else "next3" if step < 4 else "rest"
+        totals[f"{phase}_committed"] += end - offset
+        totals[f"{phase}_upload_mib"] += mib
+        totals[f"{phase}_target_ms"] += 1000 * target
         totals["target_ms"] += 1000 * target
         totals["commit_ms"] += 1000 * commit
         offset = end

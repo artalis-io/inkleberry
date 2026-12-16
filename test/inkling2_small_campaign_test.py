@@ -907,6 +907,13 @@ class Campaign(unittest.TestCase):
         self.assertEqual((costs["target_ms"], costs["commit_ms"], costs["other_ms"]), (750, 375, 500))
         self.assertEqual((costs["hit_upload_mib"], costs["miss_upload_mib"]), (2, 1))
         self.assertEqual(costs["miss_mtp_ms"], 500)
+        extended = dict(trial, decode=3., blocks=blocks[:2]*2 + blocks[2:],
+                        decode_upload_bytes=[2**21, 2**22])
+        buckets = verification_costs(dict(decode_seconds=[.125]*7), extended)
+        for metric, expected in (("committed", [1, 5, 1]), ("upload_mib", [1, 5, 0]),
+                                 ("target_ms", [250, 750, 250])):
+            self.assertEqual([buckets[f"{phase}_{metric}"] for phase in ("first", "next3", "rest")],
+                             expected)
         for override in [dict(upload_bytes=[0, 0]), dict(upload_bytes=[-1, 0]), dict(upload_bytes=[2**20]),
                          dict(target_seconds=float("nan")), dict(commit_seconds=-1), dict(target_seconds=2)]:
             with self.assertRaises(ValueError):
