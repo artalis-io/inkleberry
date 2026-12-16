@@ -23,6 +23,14 @@
 #endif
 #include "inkling2_small_fixed_gemm.cuh"
 #endif
+#ifdef IFN_SMALL_NVFP4X4
+#if !defined(IFN_SMALL_COMPACT_TC) || (!defined(IFN_SMALL_PASS_16K) && !defined(IFN_SMALL_PASS_8K)) || \
+    defined(IFN_SMALL_MAYA_RESIDUAL) || defined(IFN_SMALL_WIDE_LT)
+#error "Native NVFP4x4 requires compact 8K or 16K fixed FP16 control"
+#endif
+#include <cuda_fp4.h>
+#include "inkling2_small_nvfp4_gemm.cuh"
+#endif
 #include <cmath>
 #include <initializer_list>
 #include <new>
@@ -137,6 +145,9 @@ struct ifn_small_prompt_work {
     float maya_rows[IFN_SMALL_PROMPT_ROWS * ifn_small_width];
     float maya_weights[ifn_small_width * ifn_small_width];
 #elif defined(IFN_SMALL_MAYA_TC)
+#ifdef IFN_SMALL_NVFP4X4
+    int native_invalid;
+#endif
     alignas(16) __half tc_weights[ifn_small_width * ifn_small_width];
     __half tc_rows[IFN_SMALL_PROMPT_ROWS * ifn_small_width * ifn_small_tc_limbs];
 #endif
@@ -205,6 +216,12 @@ struct ifn_small_cuda_work {
 #ifdef IFN_SMALL_FIXED_GEMM
     cublasLtHandle_t lt = nullptr;
     ifn_small_fixed_gemm fixed[2];
+#ifdef IFN_SMALL_NVFP4X4
+    ifn_small_nvfp4_gemm native[2];
+    bool native_ready = false;
+    // cuBLASLt needs direct pointers. Mirror only successfully published slots.
+    ifn_small_resident_weights native_slots[ifn_small_nvfp4_layers][ifn_small_router_experts]{};
+#endif
 #ifdef IFN_SMALL_WIDE_LT
     static_assert(ifn_small_tc_limbs == 1);
     ifn_small_fixed_gemm wide[2];
@@ -725,6 +742,10 @@ ifn_small_cuda_route_update(ifn_small_cuda_work *work, int layer, int expert,
     IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(entry, weights ? weights : &empty, sizeof(*entry),
                                       cudaMemcpyHostToDevice, stream));
     IFN_SMALL_CUDA_TRY(cudaStreamSynchronize(stream));
+#ifdef IFN_SMALL_NVFP4X4
+    if (layer < ifn_small_nvfp4_layers)
+        work->native_slots[layer][expert] = weights ? *weights : empty;
+#endif
     // Sample exactly once per mixed window after publishing a missing
     // expert. This measures outstanding work, not elapsed PCIe overlap.
     if (work->early && !work->sampled_refill && layer == work->pending_layer && weights &&
@@ -1092,11 +1113,18 @@ cudaError_t ifn_small_project_prompt(ifn_small_prompt_work *p, const ifn_small_r
 #include "project_maya/inkling2_small_prefill.cuh"
 #elif defined(IFN_SMALL_MAYA_TC)
 #include "project_maya/inkling2_small_tc.cuh"
+#ifdef IFN_SMALL_NVFP4X4
+#include "inkling2_small_nvfp4_range.cuh"
+#endif
 #endif
 
 cudaError_t ifn_small_prompt_range(ifn_small_cuda_work *work, int first, int picks) {
     const auto *table = work->expert_table + work->pending_layer * ifn_small_router_experts;
 #ifdef IFN_SMALL_MAYA_TC
+#ifdef IFN_SMALL_NVFP4X4
+    if (ifn_small_tc_prompt(work) && work->pending_layer < ifn_small_nvfp4_layers)
+        return ifn_native_range(work, first, picks);
+#endif
     if (ifn_small_tc_prompt(work))
         return ifn_maya_tc_range(work, table, first, picks);
 #ifdef IFN_SMALL_COMPACT_TC
@@ -1280,6 +1308,11 @@ ifn_small_cuda_fixed_algorithm(const ifn_small_cuda_work *work, int index) {
     return work && (index == 0 || index == 1) ? work->fixed[index].id : -1;
 }
 #endif
+#ifdef IFN_SMALL_NVFP4X4
+extern "C" __attribute__((visibility("default"))) int ifn_small_cuda_nvfp4x4_version() {
+    return 1;
+}
+#endif
 extern "C" __attribute__((visibility("default"))) int ifn_small_cuda_maya_rows() {
     return IFN_SMALL_PROMPT_ROWS;
 }
@@ -1290,6 +1323,14 @@ extern "C" __attribute__((visibility("default"))) int
 ifn_small_cuda_maya_tc_picks(const ifn_small_cuda_work *work, unsigned long long *picks) {
     if (!work || work->pending_rows || !picks)
         return cudaErrorInvalidValue;
+#ifdef IFN_SMALL_NVFP4X4
+    if (work->native_ready) {
+        int invalid = 0;
+        IFN_SMALL_CUDA_TRY(cudaSetDevice(work->gpu));
+        IFN_SMALL_CUDA_TRY(cudaMemcpy(&invalid, &work->prompt->native_invalid, sizeof(int), cudaMemcpyDeviceToHost));
+        if (invalid) return cudaErrorInvalidValue;
+    }
+#endif
     *picks = work->tc_picks;
     return cudaSuccess;
 }

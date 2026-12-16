@@ -39,6 +39,47 @@ class Profiles(unittest.TestCase):
                             ids[-1] += i
                         print(json.dumps([layer, ids]), file=stream)
 
+    def test_native_profile_identification(self):
+        from inkling2_small_text import check_native_profile, NATIVE_FP4
+        from types import SimpleNamespace
+        for version in (None, 1, 2):
+            lib = SimpleNamespace()
+            if version is not None:
+                lib.ifn_small_cuda_nvfp4x4_version = lambda: version
+            for profile in (None, "maya-nvfp4-f16-f32-v1", NATIVE_FP4):
+                if version == (1 if profile == NATIVE_FP4 else None):
+                    check_native_profile(lib, profile)
+                else:
+                    with self.assertRaisesRegex(ValueError, "Mismatched"):
+                        check_native_profile(lib, profile)
+
+    def test_native_drift(self):
+        control = dict(profile="lt-128col-nosplit-v1", algorithms=[[67, 67]] * 2)
+        for i, directory in enumerate(self.paths):
+            path = directory / "generation.json"
+            data = json.loads(path.read_text())
+            data.update(checkpoint="small", revision="test", sha256="test", expert_window_rows=16384,
+                        mx_profile="mxfp8-shift12-f16-f32-v1", expert_gemm=control,
+                        prefill_profile="maya-nvfp4-f16-f32-v1")
+            if i:
+                data.update(prefill_profile="native-nvfp4x4-f32-v1", mx_gemm=control,
+                            expert_gemm=dict(profile="lt-e2m1x4-128col-nosplit-v1", tile_rows=4096))
+            for run in data["runs"]:
+                run["tc_picks"] = [384, 384]
+            path.write_text(json.dumps(data))
+        row, = tc.native_drift(*self.paths)
+        self.assertEqual(row["lost"], 1)
+        self.assertEqual(row["lost_by_layer"][3], 1)
+        self.assertGreater(row["total_variation"], 0)
+        data["runs"][1]["tc_picks"][0] -= 1
+        path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "dispatch"):
+            tc.native_drift(*self.paths)
+        data["mx_profile"] = "other"
+        path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "matched"):
+            tc.native_drift(*self.paths)
+
     def test_direct_rotating_capture(self):
         ref, split = self.paths
         run = dict(tc_picks=[512 * 192] * 2, tokens=[5], prompt_trace=True,

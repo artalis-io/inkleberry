@@ -102,12 +102,15 @@ def metrics(y, ref):
                 cosine=float(np.sum(y*ref)/(np.linalg.norm(y)*np.linalg.norm(ref))))
 
 
-def run(probe, data, w, x, parts):
+def run(probe, data, w, x, parts, fixed=False):
     n, k = x.shape
     if not np.isfinite(x).all() or abs(x).max() > 168:
         raise ValueError("Fixed activation gain out of range")
     payload = data + x.astype("<f4").tobytes()
-    p = subprocess.run([probe, str(n), str(k), str(parts)], input=payload, capture_output=True, timeout=90)
+    cmd = [probe, str(n), str(k), str(parts)]
+    if fixed:
+        cmd.append("--fixed-128")
+    p = subprocess.run(cmd, input=payload, capture_output=True, timeout=90)
     if p.returncode:
         raise RuntimeError(p.stderr.decode())
     y = np.frombuffer(p.stdout, "<f4").reshape(4, n, HIDDEN)
@@ -140,6 +143,7 @@ def main():
     parser.add_argument("probe", type=Path)
     parser.add_argument("--layer", type=int, choices=range(40), required=True)
     parser.add_argument("--parts", type=int, default=1, choices=range(1, 5))
+    parser.add_argument("--fixed-128", action="store_true", help="Use the integrated 128-column GEMM plan")
     parser.add_argument("--rank", type=int, default=1, help="1-based routing frequency rank")
     parser.add_argument("--rows", type=int, nargs="+", required=True)
     args = parser.parse_args()
@@ -150,15 +154,20 @@ def main():
     e, x = inputs(args.capture, args.layer, max(args.rows), args.rank)
     up, w, scale = projection(args.model, args.layer, e, "w13")
     down, v, _ = projection(args.model, args.layer, e, "w2")
+
+    def measure(data, weights, rows):
+        return run(args.probe.resolve(), data, weights, rows, args.parts, args.fixed_128)
+
     for n in args.rows:
-        first, ref, half, native = run(args.probe.resolve(), up, w, x[:n], args.parts)
+        first, ref, half, native = measure(up, w, x[:n])
         h = activate(ref, scale)
-        second, _, _, _ = run(args.probe.resolve(), down, v, h.astype("<f4"), args.parts)
+        second, _, _, _ = measure(down, v, h.astype("<f4"))
         # Replay propagated error separately from same-input down performance.
-        _, _, half_out, _ = run(args.probe.resolve(), down, v, activate(half, scale).astype("<f4"), args.parts)
-        _, _, _, native_out = run(args.probe.resolve(), down, v, activate(native, scale).astype("<f4"), args.parts)
+        _, _, half_out, _ = measure(down, v, activate(half, scale).astype("<f4"))
+        _, _, _, native_out = measure(down, v, activate(native, scale).astype("<f4"))
         target = h @ v.T
-        print(json.dumps(dict(parts=args.parts, rank=args.rank, layer=args.layer, expert=e, rows=n, up=first, down=second,
+        print(json.dumps(dict(parts=args.parts, rank=args.rank, layer=args.layer, expert=e, rows=n,
+                              fixed_128=args.fixed_128, up=first, down=second,
                               expert_fp16=metrics(half_out, target), expert_nvfp4=metrics(native_out, target)),
                          allow_nan=False), flush=True)
 

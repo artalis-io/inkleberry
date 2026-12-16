@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 #define IFN_TRY(call) do { const int err = (call); if (err) { \
@@ -13,46 +14,8 @@
 
 constexpr int ifn_width = 4608;
 
-// cuBLASLt 128 x 4 scale tiles, with 32 groups of four rows.
-__device__ static int ifn_scale_index(int block, int k) {
-    const int stride = k / 16, row = block / stride, col = block % stride;
-    return (row / 128 * (stride / 4) + col / 4) * 512 +
-           (row % 32) * 16 + (row / 32 % 4) * 4 + col % 4;
-}
-
-__global__ void ifn_retile(const uint8_t *src, uint8_t *dst, int k) {
-    const int i = blockIdx.x * blockDim.x + threadIdx.x;
-    dst[ifn_scale_index(i, k)] = src[i];
-}
-
-// Use a fixed power-of-two outer multiplier so no row depends on a neighbour.
-__global__ void ifn_pack(const float *x, uint8_t *bits, uint8_t *scales, int k, int blocks, int parts) {
-    const int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= blocks) return;
-    float2 v[8];
-    for (int j = 0; j < 8; ++j) v[j] = reinterpret_cast<const float2 *>(x)[8*i+j];
-    float outer = 16.f;
-    for (int part = 0; part < parts; ++part, outer *= 8.f) {
-        float peak = 0;
-        for (auto pair : v) peak = fmaxf(peak, fmaxf(fabsf(pair.x), fabsf(pair.y)));
-        const __nv_fp8_e4m3 scale(peak * (outer/6.f));
-        const int index = part*blocks+i;
-        scales[ifn_scale_index(index, k)] = scale.__x;
-        const float gain = scale.__x ? outer / float(scale) : 0.f;
-        uint64_t packed = 0;
-        for (int j = 0; j < 8; ++j) {
-            const auto pair = make_float2(v[j].x * gain, v[j].y * gain);
-            const uint8_t code = __nv_cvt_float2_to_fp4x2(pair, __NV_E2M1, cudaRoundNearest);
-            packed |= uint64_t(code) << (8*j);
-            if (part+1 < parts) {
-                const auto decoded = __half22float2(ifn_cuda::ifn_cuda_cvt_e2m1x2_to_half2(code));
-                v[j].x -= decoded.x * (float(scale)/outer);
-                v[j].y -= decoded.y * (float(scale)/outer);
-            }
-        }
-        reinterpret_cast<uint64_t *>(bits)[index] = packed;
-    }
-}
+#include "inkling2_small_nvfp4_pack.cuh"
+#include "inkling2_small_nvfp4_gemm.cuh"
 
 __global__ void ifn_merge_parts(float *y, int values, int parts) {
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -94,7 +57,7 @@ template<class T> static T *ifn_buffer(size_t count, bool input=false) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 4) return 2;
+    if (argc != 4 && (argc != 5 || std::strcmp(argv[4], "--fixed-128"))) return 2;
     const int n = std::atoi(argv[1]), k = std::atoi(argv[2]);
     if (n < 1 || n > 4096 || (k != 4608 && k != 2304)) return 2;
     const int parts = std::atoi(argv[3]);
@@ -114,26 +77,8 @@ int main(int argc, char **argv) {
     IFN_TRY(cublasLtCreate(&handle));
     ifn_small_fixed_gemm base;
     IFN_TRY(!base.prepare(handle, ifn_width, k) || base.id != 67);
-    cublasLtMatmulDescOpaque_t op{};
-    cublasLtMatrixLayoutOpaque_t a{}, b{}, c{};
-    const auto trans = CUBLAS_OP_T;
-    const auto mode = CUBLASLT_MATMUL_MATRIX_SCALE_VEC16_UE4M3;
-    IFN_TRY(cublasLtMatmulDescInit(&op, CUBLAS_COMPUTE_32F, CUDA_R_32F));
-    IFN_TRY(cublasLtMatmulDescSetAttribute(&op, CUBLASLT_MATMUL_DESC_TRANSA, &trans, sizeof(trans)));
-    IFN_TRY(cublasLtMatmulDescSetAttribute(&op, CUBLASLT_MATMUL_DESC_A_SCALE_MODE, &mode, sizeof(mode)));
-    IFN_TRY(cublasLtMatmulDescSetAttribute(&op, CUBLASLT_MATMUL_DESC_B_SCALE_MODE, &mode, sizeof(mode)));
-    IFN_TRY(cublasLtMatmulDescSetAttribute(&op, CUBLASLT_MATMUL_DESC_A_SCALE_POINTER, &ws, sizeof(ws)));
-    IFN_TRY(cublasLtMatmulDescSetAttribute(&op, CUBLASLT_MATMUL_DESC_B_SCALE_POINTER, &xs, sizeof(xs)));
-    IFN_TRY(cublasLtMatrixLayoutInit(&a, CUDA_R_4F_E2M1, k, ifn_width, k));
-    IFN_TRY(cublasLtMatrixLayoutInit(&b, CUDA_R_4F_E2M1, k, padded, k));
-    IFN_TRY(cublasLtMatrixLayoutInit(&c, CUDA_R_32F, ifn_width, padded, ifn_width));
-    cublasLtMatmulPreferenceOpaque_t pref{};
-    cublasLtMatmulHeuristicResult_t choice{};
-    int count = 0;
-    IFN_TRY(cublasLtMatmulPreferenceInit(&pref));
-    IFN_TRY(cublasLtMatmulAlgoGetHeuristic(handle, &op, &a, &b, &c, &c, &pref, 1, &choice, &count));
-    IFN_TRY(count != 1 || choice.state || choice.workspaceSize);
-    const float alpha = 1.f/16.f, zero = 0;
+    ifn_small_nvfp4_gemm native;
+    IFN_TRY(!native.prepare(handle, k, ifn_width, argc == 5 ? 128 : padded, ws, xs));
     auto run = [&](int arm) {
         if (!arm) {
             ifn_expand<<<weights/2048,256>>>(w, s, half_w);
@@ -142,8 +87,7 @@ int main(int argc, char **argv) {
         } else {
             if (arm == 1) ifn_retile<<<weights/4096,256>>>(s, ws, k);
             if (arm <= 2) ifn_pack<<<(n*k/16+255)/256,256>>>(x, q, xs, k, n*k/16, parts);
-            IFN_TRY(cublasLtMatmul(handle, &op, &alpha, w, &a, q, &b, &zero, y, &c, y, &c,
-                                  &choice.algo, nullptr, 0, nullptr));
+            IFN_TRY(!native.run(handle, padded, w, q, y, nullptr));
             if (parts > 1)
                 ifn_merge_parts<<<n*ifn_width/256,256>>>(y, n*ifn_width, parts);
         }

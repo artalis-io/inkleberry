@@ -32,6 +32,13 @@ from inkling2_small_moe import View
 BYTES = {"BF16": 2, "F32": 4, "U8": 1, "F8_E4M3": 1}
 ABORTED = 1
 PADDED_VOCAB = 201024
+NATIVE_FP4 = "native-nvfp4x4-f32-v1"
+
+
+def check_native_profile(lib, profile):
+    marker = getattr(lib, "ifn_small_cuda_nvfp4x4_version", None)
+    if (marker is not None) != (profile == NATIVE_FP4) or (marker is not None and marker() != 1):
+        raise ValueError("Mismatched native NVFP4x4 prefill profile")
 
 
 class TextWeights(C.Structure):
@@ -2394,6 +2401,10 @@ def write_generation(args, library, loader, results):
         if getattr(args, "wide_lt", False):
             gemm_profile = "lt-128-1024col-cut512-nosplit-v1"
         numerical["expert_gemm"] = dict(profile=gemm_profile, algorithms=args.fixed_algorithms)
+        if args.maya_tc == NATIVE_FP4:
+            numerical["mx_gemm"] = numerical.pop("expert_gemm")
+            numerical["expert_gemm"] = dict(profile="lt-e2m1x4-128col-nosplit-v1",
+                                             tile_rows=library.ifn_small_text_prompt_rows() // 4)
     if getattr(args, "flash", False):
         numerical["attention_profile"] = "maya-flash-f16-f32kv-v1"
     if getattr(args, "dense_tc", False):
@@ -2441,7 +2452,7 @@ def write_generation(args, library, loader, results):
     if args.maya_tc:
         numerical["prefill_profile"] = args.maya_tc
         if args.mx_tc:
-            operand = "f16" if args.maya_tc == "maya-nvfp4-f16-f32-v1" else "residual"
+            operand = "residual" if args.maya_tc == "maya-nvfp4-residual-f32-v1" else "f16"
             numerical["mx_profile"] = f"mxfp8-shift12-{operand}-f32-v1"
         numerical["expert_window_rows"] = library.ifn_small_text_prompt_rows()
     if args.tc_interleave:
@@ -2576,6 +2587,7 @@ def run(args):
                     raise ValueError("MXFP8 TC requires matching --mx-tc and CUDA build")
                 if validate is not None:
                     validate.argtypes = [C.c_void_p, C.c_size_t]
+                check_native_profile(device.lib, args.maya_tc)
                 if hasattr(device.lib, "ifn_small_cuda_maya_tc_picks") != bool(args.maya_tc):
                     raise ValueError("Maya TC requires matching --maya-tc and CUDA build")
                 if args.maya_tc:
@@ -2919,8 +2931,8 @@ if __name__ == "__main__":
                         help="1 for direct rounded BF16, 8 or 32 for split BF16x3")
     parser.add_argument("--dense-tc", action="store_true",
                         help="Experimental BF16 dense prefill")
-    parser.add_argument("--maya-tc", choices=("maya-nvfp4-f16-f32-v1", "maya-nvfp4-residual-f32-v1"),
-                        help="Experimental NVFP4 prefill with FP16 operands")
+    parser.add_argument("--maya-tc", choices=("maya-nvfp4-f16-f32-v1", "maya-nvfp4-residual-f32-v1", NATIVE_FP4),
+                        help="Experimental Small expert prefill arithmetic (FP16, residual FP16 or native NVFP4x4)")
     parser.add_argument("--profile", default="cpu-scalar-fp32-v1")
     parser.add_argument("--cuda-projections", type=Path, help="qualification CUDA projection library")
     parser.add_argument("--cuda-attention", type=Path, help="qualification CUDA sequence library")
@@ -3142,7 +3154,7 @@ if __name__ == "__main__":
                                  and args.dense_parts == 1 and args.prompt_scan and args.prompt_reads
                                  and args.prompt_ep == "parallel" and args.device_route and args.decode_overlap
                                  and args.logit_digest and not args.verify_mtp and not args.pipeline):
-        parser.error("--continue-tc needs single-component striped scan prefill and scalar CUDA decode")
+        parser.error("--continue-tc needs striped scan prefill and scalar CUDA decode")
     prompt_run = args.generate == 1 or args.continue_tc
     if args.prompt_prefetch and not (args.prompt_scan and args.prompt_ep == "parallel" and args.prompt_reads
                                      and args.expert_ram_mib and prompt_run and args.ep_sum
@@ -3168,10 +3180,12 @@ if __name__ == "__main__":
                                and args.layer_cut == 24 and not args.frequency_cache):
         parser.error("--prompt-ep requires long 24/24 overlapped CUDA prefill on GPUs 0/1 with four-row reuse")
     residual = args.maya_tc == "maya-nvfp4-residual-f32-v1"
-    single = args.maya_tc == "maya-nvfp4-f16-f32-v1" and args.mx_tc and args.fixed_gemm
+    fixed_mx = args.maya_tc in ("maya-nvfp4-f16-f32-v1", NATIVE_FP4) and args.mx_tc and args.fixed_gemm
     # The combined diagnostic changes expert arithmetic relative to the
     # direct BF16 control. Keep the one-axis experiments separately gated.
-    combined = args.ep_sum and args.dense_parts == 1 and single
+    combined = args.ep_sum and args.dense_parts == 1 and fixed_mx
+    if args.maya_tc == NATIVE_FP4 and (not combined or args.wide_lt or not args.no_peer_access):
+        parser.error("Native NVFP4x4 requires direct dense, summed fixed MX prefill and --no-peer-access without --wide-lt")
     if args.wide_lt and not combined:
         parser.error("--wide-lt requires single-component summed expert prefill")
     if args.ep_sum and not (args.prompt_ep and args.mx_tc and args.fixed_gemm and
@@ -3188,9 +3202,9 @@ if __name__ == "__main__":
         parser.error("--fixed-gemm requires striped dense TC prefill and one prediction or --continue-tc")
     if args.flash and (not args.dense_tc or not args.prompt_ep or not prompt_run):
         parser.error("--flash requires striped dense TC prefill and one prediction or --continue-tc")
-    if args.mx_tc and (not (residual or single) or not args.prompt_ep or not prompt_run):
+    if args.mx_tc and (not (residual or fixed_mx) or not args.prompt_ep or not prompt_run):
         parser.error("--mx-tc requires striped residual or fixed FP16 prefill with a single prediction or --continue-tc")
-    if args.dense_tc and (not (residual or single) or not args.long_prefill
+    if args.dense_tc and (not (residual or fixed_mx) or not args.long_prefill
                           or args.prefill_width < 16 or not args.cuda_attention):
         parser.error("--dense-tc requires compatible CUDA long prefill with at least 16 rows")
     if args.maya_tc and not (args.cuda_projections and args.long_prefill and args.prompt_overlap

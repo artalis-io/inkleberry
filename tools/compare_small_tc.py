@@ -381,6 +381,40 @@ def logit_metrics(x, y):
     return dict(top5=top, kl_ref_tc=kl, total_variation=tv, max_abs=max(abs(i-j) for i, j in zip(x, y)))
 
 
+def native_drift(reference, candidate):
+    """Report native FP4x4 drift with every other prefill axis held fixed."""
+    a, b = [json.loads((d / "generation.json").read_text()) for d in (reference, candidate)]
+    control = dict(profile="lt-128col-nosplit-v1", algorithms=[[67, 67]] * 2)
+    if (a.pop("prefill_profile", None) != "maya-nvfp4-f16-f32-v1"
+            or b.pop("prefill_profile", None) != "native-nvfp4x4-f32-v1"
+            or a.pop("expert_gemm", None) != control or b.pop("mx_gemm", None) != control
+            or b.pop("expert_gemm", None) != dict(profile="lt-e2m1x4-128col-nosplit-v1", tile_rows=4096)
+            or a.get("mx_profile") != "mxfp8-shift12-f16-f32-v1"
+            or a.get("expert_window_rows") != 16384 or a.get("generate") != 1
+            or not all(a.get(k) for k in ("checkpoint", "revision", "sha256", "prompts"))
+            or len(a["runs"]) != len(b["runs"]) or len(a["runs"]) % len(a["prompts"])
+            or {k: v for k, v in a.items() if k != "runs"} != {k: v for k, v in b.items() if k != "runs"}):
+        raise ValueError("Expected matched FP16 and native FP4x4 captures")
+    result = []
+    for i, prompt in enumerate(a["prompts"]):
+        n = len(prompt)
+        for data in (a, b):
+            for run in data["runs"][i::len(a["prompts"])]:
+                counts = run.get("tc_picks", [])
+                if (len(counts) != 2 or any(type(c) is not int or c < 0 for c in counts)
+                        or sum(counts) != n * TOP_K * 48):
+                    raise ValueError("Incomplete native comparison dispatch")
+        x, ref = capture(reference, a, n, i)
+        y, tc = capture(candidate, b, n, i)
+        lost = [sum(len(u - v) for u, v in zip(left, right, strict=True))
+                for left, right in zip(ref, tc, strict=True)]
+        if lost[0]:
+            raise ValueError("Routing changed before the first native projection")
+        result.append(dict(tokens=n, lost=sum(lost), lost_by_layer=lost,
+                           selections=n * 48 * TOP_K, **logit_metrics(x, y)))
+    return result
+
+
 def oracle_drift(reference, candidate):
     """Report quality only. Allow different execution layouts for the same checkpoint and prompts."""
     a, b = [json.loads((d / "generation.json").read_text()) for d in (reference, candidate)]
@@ -410,6 +444,7 @@ if __name__ == "__main__":
     parser.add_argument("reference", type=Path)
     parser.add_argument("candidate", type=Path, nargs="?")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--native", action="store_true", help="Report native FP4x4 vs FP16 prefill drift")
     mode.add_argument("--oracle", action="store_true", help="Report drift against archived FP32 prompts")
     mode.add_argument("--direct", action="store_true", help="Check direct 128 vs split 512 prompt traces")
     mode.add_argument("--windows", action="store_true", help="Require exact 8K and 16K window agreement")
@@ -425,6 +460,9 @@ if __name__ == "__main__":
         raise SystemExit(int(result["prefix_changes"] != 0))
     if not args.candidate:
         parser.error("Expected reference and candidate captures")
+    if args.native:
+        print(json.dumps(native_drift(args.reference, args.candidate), indent=2))
+        raise SystemExit(0)
     if args.oracle:
         print(json.dumps(oracle_drift(args.reference, args.candidate), indent=2))
         raise SystemExit(0)
