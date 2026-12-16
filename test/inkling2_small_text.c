@@ -558,7 +558,12 @@ static ifn_status ifn_small_layer_window(ifn_small_text_lane *lane, ifn_small_st
             float out[IFN_SMALL_WIDTH];
             const float *result = prepared + row * IFN_SMALL_WIDTH;
             if (!lane->prompt_post) {
-                status = ops->convolution(ctx, weights[21], result, index, base_position + row, 1, out);
+                // Independent rows share expert projections only. The second
+                // convolution belongs to its own history and position.
+                const bool other = peer && row;
+                const size_t position = other ? peer->lane->position : base_position + row;
+                const ifn_small_projection_ops *owner = other ? &peer->ops : ops;
+                status = owner->convolution(ctx, weights[21], result, index, position, 1, out);
                 if (status)
                     return status;
                 result = out;
@@ -701,6 +706,11 @@ static ifn_status ifn_small_text_forward(ifn_small_text_lane *lane, const ifn_sm
                                     IFN_SMALL_WIDTH, logits);
         if (status)
             return status;
+#if defined(IFN_SMALL_PARALLEL_ROWS) && defined(IFN_SMALL_PARALLEL_SOFTCAP)
+        // Each vocabulary entry has its own scalar softcap. Keep greedy
+        // tie-breaking and finite checks in the ordered scan after the join.
+#pragma omp parallel for schedule(static) num_threads(ifn_small_row_threads())
+#endif
         for (size_t i = 0; i < (count - last) * IFN_SMALL_VOCAB; ++i)
             logits[i] = 30.0f * tanhf(logits[i] / 30.0f);
     }
@@ -844,6 +854,24 @@ ifn_small_text_pair(ifn_small_text_lane *lane, const ifn_small_text_weights *tex
     peer.ops.convolution = convolution;
     return ifn_small_text_forward(lane, text, load_layer, load_expert, ops, NULL, NULL, NULL,
                                   final, logits, 2, scratch, scratch + 2, heads, &peer);
+}
+
+/* Reuse the prompt expert window for two independent one-token rows.
+ * Never use the temporal post callback here. */
+__attribute__((visibility("default"))) ifn_status
+ifn_small_text_pair_grouped(ifn_small_text_lane *lane, const ifn_small_text_weights *text,
+                            ifn_small_load_layer_fn load_layer, ifn_small_load_expert_fn load_expert,
+                            const ifn_small_projection_ops *ops, ifn_small_heads_fn heads,
+                            ifn_small_text_lane *other, ifn_small_pair_attention_fn attention,
+                            ifn_small_conv_fn convolution, ifn_small_frame *scratch, size_t bytes,
+                            float *final, float *logits, ifn_small_prompt_moe_fn project) {
+    if (!lane || !project || !ops || !ops->convolution || lane->prompt_moe || lane->prompt_post)
+        return IFN_INVALID_ARGUMENT;
+    lane->prompt_moe = project;
+    ifn_status status = ifn_small_text_pair(lane, text, load_layer, load_expert, ops, heads, other,
+                                            attention, convolution, scratch, bytes, final, logits);
+    lane->prompt_moe = NULL;
+    return status;
 }
 
 /* One outstanding temporal block. Caller owns 2 * count frames of scratch. */

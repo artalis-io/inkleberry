@@ -117,11 +117,15 @@ struct ifn_small_prompt_work {
 #error "Compact scratch requires all-layer fixed GEMM and per-device reduction"
 #endif
     // A projection owns at most one assignment per token. Both GEMMs
-    // and the subsequent peer sum reuse up on the same stream. Only the
-    // one-row fallback still addresses all eight slots of activation.
-    static_assert(IFN_SMALL_PROMPT_ROWS >= ifn_small_router_top);
+    // and the subsequent peer sum reuse up on the same stream.
+#ifdef IFN_SMALL_PAIR_EXPERTS
+    static constexpr int decode_slots = 2 * ifn_small_router_top;
+#else
+    static constexpr int decode_slots = ifn_small_router_top;
+#endif
+    static_assert(IFN_SMALL_PROMPT_ROWS >= decode_slots);
     float up[IFN_SMALL_PROMPT_ROWS * ifn_small_tc_limbs * ifn_small_width];
-    float activation[ifn_small_router_top * ifn_small_intermediate];
+    float activation[decode_slots * ifn_small_intermediate];
 #else
     float up[picks * ifn_small_width];
     float activation[picks * ifn_small_intermediate];
@@ -160,6 +164,9 @@ struct ifn_small_cuda_work {
     float *sum = nullptr;
     ifn_small_prompt_work *prompt = nullptr;
     int pending_rows = 0, pending_layer = -1;
+#ifdef IFN_SMALL_PAIR_EXPERTS
+    bool independent_pair = false;
+#endif
     // A nonempty prefix runs while the host services cache misses. The
     // order array remains alive until the execution stream is drained.
     int early = 0;
@@ -895,6 +902,10 @@ ifn_small_cuda_prompt_device_routes(ifn_small_cuda_work *work, int layer, const 
 namespace {
 #ifdef IFN_SMALL_MAYA_TC
 bool ifn_small_tc_prompt(const ifn_small_cuda_work *work) {
+#ifdef IFN_SMALL_PAIR_EXPERTS
+    if (work->independent_pair)
+        return false;
+#endif
 #ifdef IFN_SMALL_MX_TC
     return work->pending_rows > 1;
 #else
@@ -1089,8 +1100,9 @@ cudaError_t ifn_small_prompt_range(ifn_small_cuda_work *work, int first, int pic
     if (ifn_small_tc_prompt(work))
         return ifn_maya_tc_range(work, table, first, picks);
 #ifdef IFN_SMALL_COMPACT_TC
-    if (work->pending_rows != 1 || first < 0 || first > ifn_small_router_top ||
-        picks < 0 || picks > ifn_small_router_top - first)
+    constexpr int slots = ifn_small_prompt_work::decode_slots;
+    if (work->pending_rows < 1 || work->pending_rows > slots / ifn_small_router_top ||
+        first < 0 || first > slots || picks < 0 || picks > slots - first)
         return cudaErrorInvalidValue;
 #endif
 #endif
@@ -1189,6 +1201,9 @@ ifn_small_cuda_prompt_abort(ifn_small_cuda_work *work) {
     IFN_SMALL_CUDA_TRY(cudaSetDevice(work->gpu));
     IFN_SMALL_CUDA_TRY(cudaStreamSynchronize(work->stream));
     work->pending_rows = work->early = 0;
+#ifdef IFN_SMALL_PAIR_EXPERTS
+    work->independent_pair = false;
+#endif
 #ifdef IFN_SMALL_PROMPT_WAVES
 #ifdef IFN_SMALL_EP_SUM
     work->peer_sum = false;
@@ -1344,6 +1359,18 @@ ifn_small_cuda_prompt_overlap(ifn_small_cuda_work *work, int layer, const uint8_
 #endif
     return ifn_small_begin_split(work, routes, count);
 }
+
+#ifdef IFN_SMALL_PAIR_EXPERTS
+// Two concurrent histories always use decode arithmetic. A temporal
+// two-row tail still takes the regular tensor-core prefill path.
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_pair_routes(ifn_small_cuda_work *work, int layer, const uint8_t *matrix,
+                           const float *bias, const float *input, ifn_small_route *routes) {
+    IFN_SMALL_CUDA_TRY(ifn_small_cuda_prompt_routes(work, layer, matrix, bias, input, routes, 2));
+    work->independent_pair = true;
+    return ifn_small_begin_split(work, routes, 2);
+}
+#endif
 
 // Reuse the scalar router's device input and exact selection. All-hit and
 // all-miss routes keep their normal disposition. Only a mixed group opens

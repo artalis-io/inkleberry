@@ -9,12 +9,142 @@ from contextlib import ExitStack
 import ctypes as C
 import math
 from pathlib import Path
+import statistics
+import time
 from types import SimpleNamespace
 
 from inkling2_small_text import CudaProjections, DeviceExperts, EXPERTS, HIDDEN, Route, TOP_K, View
 
 
-def exercise(library, layer):
+def resident_decode(layer, owner, peer, matrix, inputs, measure):
+    """Time one exact routed projection, with all weights already on the selected GPUs."""
+    gpu = owner.projections
+    lib = gpu.lib
+    delegate = lib.ifn_small_cuda_decode_peer
+    delegate.argtypes = [C.c_void_p, C.c_void_p, C.POINTER(Route), C.c_void_p, C.c_uint]
+    bias = (C.c_float * EXPERTS)(*([1] * TOP_K))
+    router = gpu.router_address(layer, C.addressof(matrix))
+    route = Route()
+    output = (C.c_float * HIDDEN)()
+
+    def hide(mask):
+        for slot in range(TOP_K):
+            key = layer, slot
+            owner.update_route(key, None if mask & (1 << slot) else C.byref(owner.descriptor(key)))
+
+    def run(mask, row, late=0, abort=False):
+        start = time.perf_counter_ns()
+        gpu.check(lib.ifn_small_cuda_decode_overlap(
+            gpu.work, layer, router, bias, row, C.byref(route), None, output))
+        if route.missing != (mask | late) or list(route.ids) != list(range(TOP_K)):
+            raise AssertionError("Unexpected resident route")
+        if mask:
+            gpu.check(delegate(gpu.work, peer.projections.work, C.byref(route), row, mask))
+            if abort:
+                gpu.check(lib.ifn_small_cuda_prompt_abort(gpu.work))
+                return None
+            if late:
+                key = layer, late.bit_length() - 1
+                owner.update_route(key, C.byref(owner.descriptor(key)))
+            gpu.check(lib.ifn_small_cuda_prompt_project(gpu.work, layer, None, output, 1))
+        return time.perf_counter_ns() - start, bytes(output)
+
+    # Vary inputs so a stale peer row fails even on repeated masks. Both
+    # tables start fully resident. Hide descriptors only after stream drain.
+    ref = [run(0, row)[1] for row in inputs[:8]]
+    if len(set(ref)) != len(ref) or len(set(route.coefficients)) != TOP_K:
+        raise AssertionError("Resident fixture needs distinct projections")
+    hide(0x55)
+    run(0x55, inputs[2], abort=True)
+    hide(0xD5)
+    if run(0x55, inputs[3], late=0x80)[1] != ref[3]:
+        raise AssertionError("Peer projection with a late local slot differs after abort")
+    masks = (0, 1, 0x11, 0x49, 0x55, 0xAA, 0xAB, 0x77, 0xFE)
+    samples = {mask: [] for mask in masks}
+    for repeat in range(6 if measure else 1):
+        for mask in (masks if repeat % 2 == 0 else reversed(masks)):
+            hide(mask)
+            for i in range(40 if measure else len(ref)):
+                ns, result = run(mask, inputs[i % len(ref)])
+                if result != ref[i % len(ref)]:
+                    raise AssertionError((layer, gpu.gpu, mask, repeat, i))
+                if repeat and i >= 8:
+                    samples[mask].append(ns)
+    hide(0)
+    if not measure:
+        print("Verified resident projections", layer, gpu.gpu, len(masks), "masks")
+        return
+    for mask, times in samples.items():
+        p95 = sorted(times)[math.ceil(len(times) * .95) - 1]
+        print(layer, gpu.gpu, hex(mask), len(times), statistics.median(times) / 1000, p95 / 1000)
+
+
+def joint_decode(layer, cache, loader, matrix, striped=None):
+    """Check cold, resident and split pairs against two independent scalar reductions."""
+    gpu = cache.projections
+    lib = gpu.lib
+    lib.ifn_small_cuda_pair_routes.argtypes = lib.ifn_small_cuda_route_group.argtypes[:6]
+    if striped:
+        striped.projections.lib.ifn_small_cuda_pair_stripe.argtypes = [
+            C.c_void_p, *lib.ifn_small_cuda_pair_routes.argtypes, C.POINTER(C.c_uint8)]
+        loader.remote_picks = loader.parallel_refills = 0
+    bf16 = (C.c_uint16 * (EXPERTS * HIDDEN)).from_buffer(matrix)
+    for i in range(2 * TOP_K):
+        bf16[i * HIDDEN] = 0x3E00 + 24 * i + (0x8000 if i >= TOP_K else 0)
+    vector = C.c_float * HIDDEN
+    address = C.addressof(matrix)
+    router = gpu.router_address(layer, address)
+    loader.shared_picks = 0
+    for shared in (8, 8, 4, 0, 4):
+        bias = (C.c_float * EXPERTS)(*([2] * shared))
+        inputs = [vector(1), vector(-0.75)]
+        rows = (vector * 2)(*inputs)
+        before = loader.shared_picks
+        if shared == 4 and len(cache.entries) == TOP_K:
+            # One row fits. The peer needs four more slots while resident
+            # products are in flight. A failed reservation must drain them.
+            budget, cache.budget = cache.budget, cache.resident
+            try:
+                cache.pair(loader, layer, address, bias, rows, 2)
+            except RuntimeError as error:
+                if "active expert selection exceeds budget" not in str(error):
+                    raise
+            else:
+                raise AssertionError("Pair unexpectedly fit a single row budget")
+            finally:
+                cache.budget = budget
+        cache.pair(loader, layer, address, bias, rows, 2)
+        if loader.shared_picks - before != shared:
+            raise AssertionError("Unexpected shared expert count")
+        if striped:
+            test = (vector * 2)(*inputs)
+            other = striped.ep_peer
+            if shared == 4 and len(other.entries) == TOP_K // 2:
+                budget, other.budget = other.budget, other.resident
+                try:
+                    striped.pair(loader, layer, address, bias, test, 2, striped=True, parallel=bool(striped.ep_pool))
+                except RuntimeError as error:
+                    if "active expert selection exceeds budget" not in str(error):
+                        raise
+                else:
+                    raise AssertionError("Expected peer capacity refusal")
+                finally:
+                    other.budget = budget
+            striped.pair(loader, layer, address, bias, test, 2, striped=True, parallel=bool(striped.ep_pool))
+            if bytes(test) != bytes(rows) or not loader.remote_picks:
+                raise AssertionError("Striped execution differs from joint local")
+        for row, original in zip(rows, inputs):
+            ref, route = vector(), Route()
+            gpu.check(lib.ifn_small_cuda_route_group(
+                gpu.work, layer, router, bias, original, C.byref(route), None, ref))
+            if route.missing or bytes(row) != bytes(ref) or not math.isfinite(row[0]) or not row[0]:
+                raise AssertionError((layer, gpu.gpu, shared, row[0], ref[0]))
+    if striped and striped.ep_pool and not loader.parallel_refills:
+        raise AssertionError("Fixture skipped parallel staging")
+    print("Joint expert projections match scalar", layer, gpu.gpu)
+
+
+def exercise(library, layer, resident=False):
     nvfp4 = layer < 40
     size = HIDDEN * HIDDEN // (2 if nvfp4 else 1)
     scales = C.create_string_buffer(HIDDEN * HIDDEN // (16 if nvfp4 else 32))
@@ -44,11 +174,6 @@ def exercise(library, layer):
             return DeviceExperts(device, 2 << 30, 0, cleanup, device_route=True,
                                  prompt_overlap=True, prompt_reuse=4, decode_overlap=decode)
 
-        caches = [make(0), make(1)]
-        control = make(0, decode=True)
-        for owner, peer in zip(caches, reversed(caches)):
-            owner.bind_stripe(peer)
-
         def project(cache, chosen):
             bias = (C.c_float * EXPERTS)()
             for slot in chosen:
@@ -58,6 +183,47 @@ def exercise(library, layer):
             if not all(math.isfinite(row[0]) and row[0] for row in rows) or rows[0][0] == rows[-1][0]:
                 raise AssertionError("Invalid synthetic projection")
             return bytes(rows)
+
+        if resident in ("joint", "stripe", "parallel"):
+            pool = None
+            if resident == "parallel":
+                # Distinct immutable backing is required while upload calls overlap.
+                sources = [C.create_string_buffer(size) for _ in range(2 * TOP_K)]
+                for slot, block in enumerate(sources):
+                    C.memset(block, 0x11 * (1 + slot % 5) if nvfp4 else 0x38 + slot % 7, size)
+
+                def resolve(index, slot, views):
+                    expert(index, slot, views)
+                    for view in views:
+                        view.weights = C.addressof(sources[slot])
+
+                loader.expert = resolve
+                loader.expert_ram = SimpleNamespace(
+                    entries=OrderedDict.fromkeys((layer, i) for i in range(2 * TOP_K)), pinned=set())
+                pool = cleanup.enter_context(ThreadPoolExecutor(max_workers=1))
+            for device in range(2):
+                owner = None
+                if resident in ("stripe", "parallel"):
+                    owner = make(device, decode=True)
+                    owner.bind_stripe(make(1-device, decode=True), pool)
+                joint_decode(layer, make(device, decode=True), loader, matrix, owner)
+            return
+        if resident:
+            # Vary router coefficients so swapping projected slots is observable.
+            bf16 = (C.c_uint16 * (EXPERTS * HIDDEN)).from_buffer(matrix)
+            for slot in range(TOP_K):
+                bf16[slot * HIDDEN] = 0x3E00 + 32 * slot
+            caches = [make(i, decode=True) for i in range(2)]
+            for cache in caches:
+                project(cache, range(TOP_K))
+            for owner, peer in zip(caches, reversed(caches)):
+                resident_decode(layer, owner, peer, matrix, inputs, resident == "time")
+            return
+
+        caches = [make(0), make(1)]
+        control = make(0, decode=True)
+        for owner, peer in zip(caches, reversed(caches)):
+            owner.bind_stripe(peer)
 
         def fail(*args):
             raise RuntimeError("Injected refill failure")
@@ -153,6 +319,17 @@ def exercise(library, layer):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("library", type=Path)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--resident-decode", action="store_const", const="time",
+                       help="report layer, owner, remote mask, samples, p50 and p95 microseconds")
+    modes.add_argument("--check-resident", dest="resident_decode", action="store_const", const="check",
+                       help="exercise the same inputs and masks once for CUDA memory checking")
+    modes.add_argument("--check-joint", dest="resident_decode", action="store_const", const="joint",
+                       help="compare two independent expert rows with scalar projection")
+    modes.add_argument("--check-stripe", dest="resident_decode", action="store_const", const="stripe",
+                       help="compare two-GPU ordered decode with local paired and scalar projections")
+    modes.add_argument("--check-parallel", dest="resident_decode", action="store_const", const="parallel",
+                       help="also stage dual misses from stable RAM in parallel")
     args = parser.parse_args()
     for layer in (0, 40):
-        exercise(args.library, layer)
+        exercise(args.library, layer, args.resident_decode)

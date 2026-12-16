@@ -66,10 +66,11 @@ def resident(lib, frames, weights, query, windows, *, device=False):
             raise AssertionError("Resident release failed")
 
 
-def run(library, check_resident=False):
+def run(library, check_resident=False, rows=33):
     lib = C.CDLL(str(library.resolve()))
     rng = random.Random(13)
-    rows = 33
+    if not 1 <= rows <= 128 or (check_resident and rows != 33):
+        raise ValueError("Invalid frame row count")
     frames = (C.c_float * (rows * 9 * HIDDEN))(*(rng.uniform(-1, 1) for _ in range(rows * 9 * HIDDEN)))
     attention = (C.c_float * (rows * HIDDEN))(*(rng.uniform(-2, 2) for _ in range(rows * HIDDEN)))
     query = (C.c_float * (3 * HIDDEN))(*(rng.uniform(-1, 1) for _ in range(3 * HIDDEN)))
@@ -95,17 +96,19 @@ def run(library, check_resident=False):
                 raise AssertionError((layer, post is not None))
     # Exercise fail-closed comparison with an invalid gain, then recover.
     saved, gain[0] = gain[0], 0x7f80
-    if not compare(0, weights, frames, 2, attention):
+    if not compare(0, weights, frames, min(rows, 2), attention):
         raise AssertionError("Infinite gain was accepted")
     gain[0] = saved
-    if compare(0, weights, frames, 2, attention):
+    if compare(0, weights, frames, min(rows, 2), attention):
         raise AssertionError("Could not resume after rejecting the gain")
-    print("All 48 layers matched on partial warps and recovered after malformed gain")
+    print(f"All 48 layers matched on {rows} rows and recovered after malformed gain")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("library", type=Path)
-    parser.add_argument("--resident", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--resident", action="store_true")
+    mode.add_argument("--rows", type=int, default=33, help="compare 1–128 rows at all 48 layers")
     args = parser.parse_args()
-    run(args.library, args.resident)
+    run(args.library, args.resident, args.rows)
