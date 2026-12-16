@@ -3,7 +3,7 @@ from copy import deepcopy
 import unittest
 from unittest.mock import patch
 
-from inkling2_small_tc_pair import alternate, prefetch_comparison, rank_prompt, qualify, warm_rates
+from inkling2_small_tc_pair import alternate, prefetch_comparison, rank_prompt, qualify, stage_comparison, warm_rates
 
 
 class PairTest(unittest.TestCase):
@@ -35,7 +35,7 @@ class PairTest(unittest.TestCase):
                 self.assertNotIn(11 + 10 * first, calls)
                 self.assertEqual(len(calls), 4)
 
-    def test_prefetch_comparison(self):
+    def turnover_fixture(self):
         prompts = [[i] * n for i, n in enumerate([8192, 8191] + [8192]*4)]
         common = dict(prompts=prompts, frame_mode="device_rows", prompt_turnover=True,
                       cache=dict(no_peer_access=True), continuation="scalar-layer-owner-v1",
@@ -60,6 +60,47 @@ class PairTest(unittest.TestCase):
             t = 1 + i % 2
             base["runs"][-1]["lanes"].append(dict(row, ttft=t, prefill_seconds=1,
                 emissions=[t, *range(3, 130)], prefill_expert_tiers=tiers(len(prompt)), schedule="lockstep-48-v1"))
+        return serial, base
+
+    def test_stage_comparison(self):
+        serial, base = self.turnover_fixture()
+        serial["decode_attention"] = "contiguous-query-tile-v2"
+        base.update(tc_interleave="scalar", decode_attention="contiguous-query-tile-v3",
+                    decode_eviction=serial["decode_eviction"])
+        for run in base["runs"]:
+            run["paired_steps"] = 0
+            for key in ("remote_picks", "shared_picks", "decode_tiles"):
+                del run[key]
+            for i, lane in enumerate(run["lanes"]):
+                lane["emissions"] = [lane["ttft"], *(3.1 + i * 0.5 + j for j in range(127))]
+                del lane["schedule"]
+        overlap = deepcopy(base)
+        for run in overlap["runs"]:
+            run["stage_trial"] = "two-stage-handoff-v1"
+        alternating = deepcopy([base, overlap])
+        for arm in alternating:
+            arm["prompt_prefetch"] = "pair-next-layer-yield-v1"
+            for run in arm["runs"]:
+                for lane in run["lanes"]:
+                    lane["schedule"] = "lockstep-48-v1"
+
+        def compare(arms):
+            return stage_comparison(serial, [base, overlap], arms)
+
+        self.assertEqual(len(compare(alternating)), 4)
+        with self.assertRaisesRegex(ValueError, "stage tag"):
+            compare(alternating[::-1])
+        for key, value in (("schedule", None), ("logits_sha256", "a"*64), ("ttft", 4)):
+            bad = deepcopy(alternating)
+            bad[1]["runs"][2]["lanes"][0][key] = value
+            with self.assertRaises(ValueError):
+                compare(bad)
+        alternating[0]["decode_attention"] = serial["decode_attention"]
+        with self.assertRaisesRegex(ValueError, "controls"):
+            compare(alternating)
+
+    def test_prefetch_comparison(self):
+        serial, base = self.turnover_fixture()
         trial = dict(deepcopy(base), prompt_prefetch="pair-next-layer-yield-v1")
         self.assertEqual(prefetch_comparison(serial, base, trial)["candidate"]["prompt_upload_gib"], 800/2**30)
         for key, value in (("generate", 129), ("prompt_prefetch", "unknown")):

@@ -2312,3 +2312,107 @@ failure, unequal completion, cancellation and safe retirement.
 Keep evictable host storage excluded until outstanding transfers
 can retain their backing across evictions. No changes to the public
 API, Mini, server or ordinary Small scheduler.
+
+## Combining alternating-layer prefill and concurrent scalar decode
+
+**Decision for review.** On two long requests the combined fixture
+improves completion time over the other three layer-owner schedules.
+It delays the first request's first token while bringing its second
+token forward. The earlier striped experiment is still competitive
+on short mixed outputs. Keep the two-stage scheduler isolated until
+a longer reversal and a lifecycle review.
+
+### What changed
+
+The earlier two-stage test saved decode time but left the first
+stream waiting 8–11 s for the other prompt. Instead, finish both
+prompts' layer L before starting layer L+1. Keep the existing
+[one-layer lookahead](inkling2-small-profiling.md#use-second-lane-attention-to-fetch-the-next-layer)
+while processing the second lane. Once both prompt workers have
+drained, switch from striped expert placement to layer ownership.
+Two workers can then advance independent scalar steps on different
+cards under the [stage locks](#stage-overlap-after-two-independent-long-prompts).
+The same weights, unmapped handoff, FP32 history, ordered combination,
+v3 attention, local eviction and 8K workspace are used throughout.
+
+This is a two-by-two comparison. Prompt alternation includes the
+predictor, so the comparison does not isolate prefetch by itself.
+The preceding prefetch experiment measures that increment separately.
+Each arm uses a fresh process, an initial 8192 / 8191 C/English pair,
+then two different 8192 / 8192 pairs. All six histories in every arm
+matched isolated tokens, first and full logit digests and TC counts.
+The initial pair is excluded. Each timed arm processes 32,768 prompt
+tokens, 508 decode transitions and 512 useful outputs. Decode rates
+are aggregate, per-lane means are half these figures. Both requests
+start waiting together, including the delay until lane one's prefill.
+
+| Input | Prompt schedule | Decode schedule | Prompt upload GiB | Prefill tok/s | Decode tok/s | Output/s incl. prefill | p95 / max ITL ms |
+|---|---|---|---:|---:|---:|---:|---:|
+| Repository | Sequential | Alternating | 963.90 | 773.49 | 14.46 | 6.60 | 212.81 / 10505 |
+| Repository | Sequential | Overlap | 963.92 | 772.36 | 22.31 | 7.84 | 143.40 / 10542 |
+| Repository | Alternating layers | Alternating | 535.14 | 1145.30 | 14.43 | 8.02 | 217.58 / 394 |
+| Repository | Alternating layers | Overlap | 535.14 | 1150.09 | 22.14 | 9.95 | 148.59 / 339 |
+| Mixed | Sequential | Alternating | 798.30 | 911.23 | 19.51 | 8.24 | 174.31 / 8515 |
+| Mixed | Sequential | Overlap | 795.07 | 901.70 | 30.82 | 9.67 | 113.82 / 8661 |
+| Mixed | Alternating layers | Alternating | 475.61 | 1341.69 | 19.50 | 10.14 | 167.13 / 292 |
+| Mixed | Alternating layers | Overlap | 475.73 | 1348.43 | 30.68 | 12.53 | 109.40 / 298 |
+
+The combined fixture improved useful output/s by 50.9% and 52.0%
+relative to alternating steps with sequential prompts. Comparing
+against overlap with sequential prompts isolates the scheduling
+tradeoff. The next table gives seconds from admission, first lane
+then second lane. Finish is the later of the two last emissions.
+
+| Inputs | Sequential first | Combined first | Sequential second | Combined second | Finish before → after |
+|---|---|---|---|---|---|
+| C/docs | 11.92 / 22.23 | 13.56 / 13.66 | 22.46 / 22.61 | 13.89 / 14.00 | 35.38 → 26.81 |
+| Python/CUDA | 10.52 / 20.30 | 14.73 / 14.83 | 20.50 / 20.60 | 15.05 / 15.15 | 29.92 → 24.62 |
+| Hungarian/math | 10.38 / 18.87 | 12.11 / 12.24 | 19.04 / 19.10 | 12.40 / 12.47 | 27.22 → 20.66 |
+| Legal/extraction | 9.15 / 17.59 | 11.93 / 12.06 | 17.70 / 17.80 | 12.15 / 12.24 | 25.72 → 20.20 |
+
+Both combined runs kept the 8 GiB reserve and sampled zero swap,
+zero host expert evictions and zero process filesystem inputs. Peak
+pinned payload was 64,407,674,880 bytes. Peak RSS was 379,591,420 /
+367,342,876 KiB and sampled GPU 0 / 1 peaks were 90,880 / 91,252 MiB
+and 90,688 / 91,254 MiB respectively. No memory-pressure fallback
+or shared cache across processes was tested.
+
+### Comparison with the earlier striped option
+
+The separate v2 `pairahead1` and `pairahead2` fixtures used striped
+joint decode and protected cache hits. They reached 9.39 / 12.50
+output/s with faster prefill (1473 / 1657 tok/s) and slower decode
+(15.75 / 23.99 tok/s). The combined fixture improved end-to-end
+rates 6.0% / 0.2% over that historical reference. Version, placement,
+eviction and concurrency all differ. The mixed result is too close
+to call. In particular, the combined approach uploaded 535 / 476 GiB
+during measured prefill compared with 401 / 345 GiB striped. Changing
+expert ownership between prefill and decode costs cache locality on
+the following request. This is worth measuring over longer sequences
+before selecting a scheduler.
+
+### Reproduce the four-arm check
+
+Use the `stage8k1` and `stage8k2` directories above and their
+`layerstage1` and `layerstage2` counterparts under the same RAW root.
+The latter retain the exact transformation (`run.sh`, `orig.py` and
+`experiment.patch`). The patched test driver SHA-256 in both is
+`21fe824877e7ef1ca07f237be593dd57870b66acbf850c246973a7233776dc28`.
+Use a fresh scratch copy of 146a8c6. Only the scratch fixture reuses
+`PREFETCH_NEXT_MX=1` to select `pair-next-layer-yield-v1`. The maintained
+driver has no combined scheduler. Repository excerpts ran control
+first, mixed inputs ran overlap first. This screens two workloads
+with different ordering. It does not replace a same-input reversal.
+
+```bash
+for i in 1 2; do
+    oracle=protectedcorpus1
+    if [[ $i = 2 ]]; then oracle=stripefresh1; fi
+    python3 -B test/inkling2_small_tc_pair.py \
+        "$RAW/$oracle/serial/pair8192/generation.json" \
+        "$RAW/layerstage$i/candidate/pair8192/interleaved.json" \
+        --stage-controls "$RAW/stage8k$i/control/pair8192/interleaved.json" \
+        "$RAW/stage8k$i/candidate/pair8192/interleaved.json" \
+        "$RAW/layerstage$i/control/pair8192/interleaved.json" || exit 1
+done
+```

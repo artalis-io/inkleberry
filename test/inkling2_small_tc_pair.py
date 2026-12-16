@@ -165,18 +165,59 @@ def prefetch_comparison(serial, control, candidate):
                     or sum(r["prefill_seconds"] for r in run["lanes"]) + run["decode_seconds"] > run["wall_seconds"]):
                 raise ValueError("Incomplete paired workload")
             for lane in run["lanes"]:
-                tiers = lane["prefill_expert_tiers"]
-                if (lane.get("schedule") != "lockstep-48-v1" or [t["gpu"] for t in tiers] != [0, 1]
-                        or any(t["hits"] + t["misses"] != n or t["staged_upload_bytes"]
-                               or not 0 <= t["pinned_upload_bytes"] <= t["expert_upload_bytes"]
-                               for t, n in zip(tiers, lane["tc_picks"], strict=True))):
-                    raise ValueError("Invalid alternating prefill counters")
-    def summary(panel):
-        lanes = [r for pair in panel["runs"][1:] for r in pair["lanes"]]
-        return dict(**warm_rates(panel), ttft=[r["ttft"] for r in lanes],
-                    prompt_upload_gib=sum(t["expert_upload_bytes"] for r in lanes
-                                          for t in r["prefill_expert_tiers"]) / 2**30)
-    return dict(control=summary(control), candidate=summary(candidate))
+                if lane.get("schedule") != "lockstep-48-v1":
+                    raise ValueError("Invalid alternating prefill schedule")
+                check_prompt_tiers(lane)
+    return dict(control=pair_summary(control), candidate=pair_summary(candidate))
+
+
+def check_prompt_tiers(lane):
+    tiers = lane["prefill_expert_tiers"]
+    if ([t["gpu"] for t in tiers] != [0, 1]
+            or any(min(t["hits"], t["misses"]) < 0 or t["hits"] + t["misses"] != n
+                   or t["staged_upload_bytes"] or not 0 <= t["pinned_upload_bytes"] <= t["expert_upload_bytes"]
+                   for t, n in zip(tiers, lane["tc_picks"], strict=True))):
+        raise ValueError("Invalid prefill counters")
+
+
+def pair_summary(panel):
+    lanes = [r for pair in panel["runs"][1:] for r in pair["lanes"]]
+    return dict(**warm_rates(panel), ttft=[r["ttft"] for r in lanes],
+                second_token=[r["emissions"][1] for r in lanes],
+                last_token=[r["emissions"][-1] for r in lanes],
+                prompt_upload_gib=sum(t["expert_upload_bytes"] for r in lanes
+                                      for t in r["prefill_expert_tiers"]) / 2**30)
+
+
+def stage_comparison(serial, sequential, alternating):
+    """Check all four combinations of prompt order and stage overlap."""
+    if (serial.get("decode_attention") != "contiguous-query-tile-v2"
+            or serial.get("expert_window_rows") != 16384 or serial.get("prefill_width") != 8192
+            or serial.get("prompt_prefetch") != "previous-window-yield-v1"
+            or not serial.get("prompt_turnover") or serial.get("generate") != 128
+            or list(map(len, serial["prompts"])) != [8192, 8191] + [8192] * 4):
+        raise ValueError("Expected serial 8K turnover reference")
+    result = {}
+    for prefix, arms in (("sequential", sequential), ("alternating", alternating)):
+        prefetch = serial["prompt_prefetch"] if prefix == "sequential" else "pair-next-layer-yield-v1"
+        ref = dict(serial, decode_attention="contiguous-query-tile-v3", expert_window_rows=8192,
+                   prompt_prefetch=prefetch)
+        for policy, panel in zip(("control", "candidate"), arms, strict=True):
+            if panel.get("tc_interleave") != "scalar" or "tc_pair_attention" in panel:
+                raise ValueError("Expected independent scalar steps")
+            qualify(ref, panel)
+            for run in panel["runs"]:
+                if (run.get("stage_trial") != ("two-stage-handoff-v1" if policy == "candidate" else None)
+                        or sum(r["prefill_seconds"] for r in run["lanes"]) + run["decode_seconds"] > run["wall_seconds"]):
+                    raise ValueError("Incorrect stage tag or timing")
+                for lane in run["lanes"]:
+                    if (lane.get("schedule") != ("lockstep-48-v1" if prefix == "alternating" else None)
+                            or len(lane["tokens"]) != panel["generate"]
+                            or not lane["ttft"] <= run["wall_seconds"] - run["decode_seconds"] < lane["emissions"][1]):
+                        raise ValueError("Incomplete or mistimed prompt schedule")
+                    check_prompt_tiers(lane)
+            result[prefix + "_" + policy] = pair_summary(panel)
+    return result
 
 
 def warm_rates(panel):
@@ -219,9 +260,18 @@ if __name__ == "__main__":
     parser.add_argument("--window8k", action="store_true",
                         help="Check a striped 8K build against a 16K control on single-window prompts")
     parser.add_argument("--prefetch-control", type=Path, help="Matched 8K alternating-layer control")
+    parser.add_argument("--stage-controls", type=Path, nargs=3,
+                        metavar=("SEQUENTIAL", "OVERLAP", "ALTERNATING"),
+                        help="Check combined trial against the other three schedule combinations")
     args = parser.parse_args()
     control = json.loads(args.serial.read_text())
     panel = json.loads(args.trial.read_text())
+    if args.stage_controls:
+        if args.peer or args.window8k or args.prefetch_control:
+            parser.error("Stage comparison requires only the serial oracle and four scalar arms")
+        first, second, third = [json.loads(p.read_text()) for p in args.stage_controls]
+        print(json.dumps(stage_comparison(control, (first, second), (third, panel)), allow_nan=False))
+        raise SystemExit
     if args.prefetch_control:
         if args.peer or args.window8k:
             parser.error("The prefetch comparison already selects the striped 8K fixture")
