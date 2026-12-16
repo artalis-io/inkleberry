@@ -21,6 +21,11 @@ from pathlib import Path
 import struct
 import sys
 
+try:
+    import resource
+except ImportError:  # Windows has no getrusage.
+    resource = None
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from inkling2_small_ranges import mark, stage as trace_stage
 from inkling2_small_reference import (
@@ -1599,7 +1604,11 @@ class ExpertRAM:
 
     def counters(self):
         """Quiescent snapshot. Reader time can overlap the stage owner's work."""
+        # Include all worker threads. A fault is not a storage byte count.
+        usage = resource.getrusage(resource.RUSAGE_SELF) if resource is not None else None
         return dict(hits=self.hits, misses=self.misses, evictions=self.evictions,
+                    process_major_faults=usage.ru_majflt if usage is not None else None,
+                    process_minor_faults=usage.ru_minflt if usage is not None else None,
                     **({"mapped_bytes": self.mapped_bytes} if self.page_maps is not None else {}),
                     pread_bytes=self.read_bytes, pread_ns=self.read_ns,
                     pageable_ns=self.pageable_ns, pin_ns=self.pin_ns, wait_ns=self.wait_ns,

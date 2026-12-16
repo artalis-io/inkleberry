@@ -292,6 +292,22 @@ class ExpertRAMTest(unittest.TestCase):
             self.assertEqual(list(cache.entries), ["b", "c"])
         self.assertFalse(self.live)
 
+    def test_phase_faults_separate_first_touch_from_decode(self):
+        cache = self.cache
+        usage = [SimpleNamespace(ru_majflt=major, ru_minflt=minor)
+                 for major, minor in [(10, 20), (17, 100), (17, 104)]]
+        with patch("inkling2_small_text.resource") as resource:
+            resource.getrusage.side_effect = usage
+            start, prompt, decode = [cache.counters() for _ in usage]
+            resource.getrusage.assert_called_with(resource.RUSAGE_SELF)
+        for a, b, expected in [(start, prompt, (7, 80)), (prompt, decode, (0, 4))]:
+            delta = ram_traffic(a, b)
+            self.assertEqual((delta["process_major_faults"], delta["process_minor_faults"]), expected)
+        with patch("inkling2_small_text.resource", None):
+            absent = cache.counters()
+        for key in ("process_major_faults", "process_minor_faults"):
+            self.assertIsNone(ram_traffic(absent, absent)[key])
+
     def test_lazy_pages_short_read_cannot_publish(self):
         cache = ExpertRAM(8, lazy_pages=True)
         parts = [(1, 1, [(self.data, 0, 4), (self.data, 25, 4)])]
