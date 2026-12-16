@@ -3713,3 +3713,36 @@ needs roughly 85% acceptance on Hungarian or 82% on math, ignoring
 the tail. Those thresholds depend on routing and cache state.
 A changed schedule needs a fresh measurement because a discarded
 row can also affect subsequent expert residency.
+
+#### Rejected experiment · pause four steps after two corrections
+
+The Hungarian trace contained eight consecutive corrections. Test a
+request-local pause to avoid paying for a second row in low-acceptance
+regions. Under core-1 campaign directory `mtpback1`, `run.sh` applies
+the temporary patch to 656d4f5. After two consecutive corrections it
+resets the streak and runs four ordinary one-row target evaluations
+through the verifier, then resumes speculation. An accepted proposal
+resets the streak. No prompt or token identities enter the decision.
+The harness checks independent greedy logits on every request.
+Run `PYTHONPATH=tools python3 -B inspect_run.py` there to check
+both controls, the pause schedule and all 518 block dispositions.
+All 896 tokens and committed logit digests agreed. Compare with
+mtpblock1 under the same two held prompts and warm-up rules.
+
+| Prompt | Fixed MTP tok/s | Pause tok/s [range] | Greedy tok/s | Expert GiB fixed → pause | Block p95 ms fixed → pause |
+|---|---:|---:|---:|---:|---:|
+| Hungarian | 19.96 | 21.25 [20.66, 21.38] | 23.03 | 25.23 → 23.54 | 111.6 → 117.0 |
+| Math | 30.48 | 30.17 [28.87, 30.31] | 27.92 | 10.50 → 10.45 | 90.8 → 89.6 |
+
+Block p95 is nearest rank across all warm proposal + target + commit
+intervals, including single rows. A block can deliver two tokens.
+Hungarian went from 24/38 to 21/29 accepted and ran 12 extra
+single-row steps. Math never triggered the pause. The different
+preceding Hungarian decode still changed math expert residency.
+Peak sampled VRAM stayed at 89,136 / 89,108 MiB and max RSS was
+208,478,096 / 207,199,296 KiB for the two processes. Neither swapped.
+Different filesystem input counts and one process per arm limit
+attribution. Reject the pause for integration. It recovered some
+Hungarian throughput but failed to beat greedy, and the block tail
+worsened. The next useful target is reducing the cost of processing
+two rows together on the same committed histories.
