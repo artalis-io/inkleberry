@@ -3534,3 +3534,63 @@ between-run range and below both FP16 runs. Keep 1,024 as a reproducible
 operator option. There is insufficient evidence to change the integrated
 default or add another runtime switch. Neither plan demonstrates the
 speed or cross-profile compatibility needed to replace FP16.
+
+#### Can routing drift explain the throughput gap?
+
+Replay the two diagnostic traces separately. Each starts empty. Both
+windows of a layer protect its resident experts, so take their union.
+Give each GPU its measured peak expert payload throughout the run.
+Allow byte-level eviction and perfect knowledge of future routes using
+`tools/bound_small_turnover.py`. Cold uploads exactly matched the first
+prompt's compulsory bytes on both cards. Subtract those bytes from the
+seven-prompt floor and divide by six.
+
+| Trace | Peak payload GPU 0 / 1 (GiB) | Actual warm uploads (GiB/prompt) | Optimistic floor | Maximum avoidable |
+|---|---:|---:|---:|---:|
+| native02 | 67.45 / 69.16 | 168.10 | 138.74 | 29.37 |
+| dense512routes | 67.46 / 69.16 | 168.58 | 138.44 | 30.13 |
+
+Values are rounded independently. Despite 23% route turnover between
+profiles, the native path moved slightly fewer expert bytes. Extra
+upload volume cannot explain its lower throughput. Transfer timing,
+overlap and disk faults can still differ. Even an oracle could remove
+at most 17.5% of native uploads at this capacity and layer order.
+That percentage bounds bytes only. No latency gain follows directly.
+
+Run from each arm's `candidate/long21800` with `PYTHONPATH=../../tools`.
+The printed values per card are peak payload, compulsory cold bytes,
+warm mean, floor and difference in GiB.
+
+```python
+import json
+from bound_small_turnover import floor, resident_bytes
+runs = json.load(open("generation.json"))["runs"]
+cards = json.load(open("device-tiers.json"))["experts"]
+assert len(runs) == 7 and len(cards) == 2
+streams = [[], []]
+for i, run in enumerate(runs):
+    picks = [0, 0]
+    with open(f"prompt-{i}.jsonl") as trace:
+        for layer in range(48):
+            union = set()
+            for length in (16384, 5416):
+                index, ids = json.loads(next(trace))
+                assert index == layer and len(ids) == length * 8
+                union.update(ids)
+                odd = sum(x & 1 for x in ids)
+                picks[0] += len(ids) - odd
+                picks[1] += odd
+            for g in range(2):
+                streams[g].append({(layer, e) for e in union if e % 2 == g})
+        assert not trace.read()
+    for g, t in enumerate(run["prefill_expert_tiers"]):
+        assert g == t["gpu"] and picks[g] == t["hits"] + t["misses"]
+weight = lambda k: resident_bytes(k[0])
+for g, card in enumerate(cards):
+    actual = [r["prefill_expert_tiers"][g]["expert_upload_bytes"] for r in runs]
+    assert actual[0] == sum(sum(map(weight, s)) for s in streams[g][:48])
+    b = card["peak_bytes"]
+    best = floor(streams[g], b, weight)["empty"]
+    print(g, [round(x/2**30, 3) for x in (b, actual[0], sum(actual[1:])/6,
+          (best-actual[0])/6, (sum(actual)-best)/6)])
+```
