@@ -3668,3 +3668,48 @@ uses parent 4ccc7e6 plus this change.
 - `mtpchoice1/run.sh`, `verify/mtp_token.json` and `check-after.json`
   record the live comparisons. The second greedy check ran separately
   and is now part of the campaign script.
+
+### What width-two verification costs by disposition
+
+The grouped verifier now records elapsed target evaluation and
+disposition/commit (including the committed logit digest), plus
+each device's expert upload delta per block. The comparison matches
+that block to the greedy steps for exactly the tokens committed.
+For example, a correction pays for two evaluated rows and competes
+with one greedy step. The three timed intervals share no wall time.
+Payload counters are independent of timing and must reconcile per GPU.
+
+Core-1 campaign directory `mtpblock1/run.sh` used parent 1633379
+with these counters. Only the token arm ran again. Use the same
+campaign command above or replay the recorded breakdown from this
+checkout with R pointing at mtpblock1/verify.
+
+```sh
+python3 -B tools/benchmark_small_campaign.py compare-mtp \
+    "$R/greedy_after/generation.json" "$R/mtp_token/verification.json" \
+    --captured "$R/mtp_cached/verification.json"
+```
+
+All 14 runs matched predictions, logit digests and proposal
+dispositions. Median totals in milliseconds over six warm runs per
+prompt are independently rounded. Each row covers all blocks of that
+kind in one 63-token decode. MTP includes proposal, target and commit.
+
+| Prompt | Blocks | Committed tokens | Greedy ms | MTP ms | MTP expert MiB |
+|---|---:|---:|---:|---:|---:|
+| Hungarian accepted | 24 | 48 | 2,021 | 1,847 | 13,805 |
+| Hungarian corrected | 14 | 14 | 664 | 1,253 | 11,559 |
+| Hungarian budget tail | 1 | 1 | 50 | 55 | 470 |
+| Math accepted | 31 | 62 | 2,221 | 1,997 | 10,289 |
+| Math corrected | 1 | 1 | 36 | 69 | 467 |
+
+Hungarian spent 2,923 ms evaluating targets, 211 ms proposing and
+21 ms committing. Math spent 1,867 / 179 / 21 ms respectively.
+Unattributed time was below 1 ms on both median runs. The Hungarian
+corrections cost 586–591 ms above the matched greedy steps in every
+warm run. Even a free draft would leave target evaluation alone
+above the greedy budget. At these observed per-block costs a win
+needs roughly 85% acceptance on Hungarian or 82% on math, ignoring
+the tail. Those thresholds depend on routing and cache state.
+A changed schedule needs a fresh measurement because a discarded
+row can also affect subsequent expert residency.

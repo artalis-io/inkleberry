@@ -33,7 +33,7 @@ def verify(anchor, limit, eos, advance, propose):
     return tokens, blocks
 
 
-def grouped(anchor, limit, eos, width, evaluate, commit, propose, *, prefix=False):
+def grouped(anchor, limit, eos, width, evaluate, commit, propose, *, prefix=False, caches=()):
     """Only accepted proposals, a correction or a bonus become visible."""
     tokens, blocks = [anchor], []
     while len(tokens) < limit and tokens[-1] not in eos:
@@ -50,7 +50,10 @@ def grouped(anchor, limit, eos, width, evaluate, commit, propose, *, prefix=Fals
             raise ValueError(f"Expected {needed} draft tokens")
         block = dict(proposals=candidates, accepted=0, correction=None,
                      seconds=monotonic() - start, rows=count)
+        before = [c.uploaded for c in caches]
+        target_start = monotonic()
         outputs = evaluate([tokens[-1], *candidates[:count - 1]])
+        evaluated = monotonic()
         if len(outputs) != count:
             raise RuntimeError("Incomplete target block")
         for i, actual in enumerate(outputs):
@@ -64,6 +67,8 @@ def grouped(anchor, limit, eos, width, evaluate, commit, propose, *, prefix=Fals
                 break
         retained = i + 1
         commit(count, retained)
+        block.update(target_seconds=evaluated - target_start, commit_seconds=monotonic() - evaluated,
+                     upload_bytes=[c.uploaded - n for c, n in zip(caches, before)])
         tokens.extend(outputs[:retained])
         block["discarded"] = count - retained
         blocks.append(block)
@@ -224,7 +229,7 @@ def qualify(args, library, loader, profile, token_step, caches=()):
                     if taps is not None and width > 1:
                         seal(positions, positions, 0)
                         tokens, blocks = grouped(anchor, args.generate, eos, width,
-                                                 evaluate, commit, propose, prefix=prefix)
+                                                 evaluate, commit, propose, prefix=prefix, caches=caches)
                     elif taps is not None:
                         tokens, blocks = verify(anchor, args.generate, eos, advance, propose)
                     else:

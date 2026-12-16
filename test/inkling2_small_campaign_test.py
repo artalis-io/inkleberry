@@ -799,6 +799,27 @@ class Campaign(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare(**override)
 
+    def test_verifier_matches_only_committed_greedy_positions(self):
+        from benchmark_small_campaign import verification_costs
+
+        blocks = [
+            dict(rows=2, discarded=1, accepted=0, proposals=[4], upload_bytes=[2**20, 0]),
+            dict(rows=2, discarded=0, accepted=1, proposals=[9], upload_bytes=[0, 2**21]),
+            dict(rows=1, discarded=0, accepted=0, proposals=[], upload_bytes=[0, 0])]
+        for block in blocks:
+            block.update(seconds=.125, target_seconds=.25, commit_seconds=.125)
+        greedy = dict(decode_seconds=[.125, .25, .5, 1.])
+        trial = dict(decode=2., blocks=blocks, decode_upload_bytes=[2**20, 2**21])
+        costs = verification_costs(greedy, trial)
+        self.assertEqual([costs[k + "_greedy_ms"] for k in ("miss", "hit", "tail")], [125, 750, 1000])
+        self.assertEqual((costs["target_ms"], costs["commit_ms"], costs["other_ms"]), (750, 375, 500))
+        self.assertEqual((costs["hit_upload_mib"], costs["miss_upload_mib"]), (2, 1))
+        self.assertEqual(costs["miss_mtp_ms"], 500)
+        for override in [dict(upload_bytes=[0, 0]), dict(upload_bytes=[-1, 0]), dict(upload_bytes=[2**20]),
+                         dict(target_seconds=float("nan")), dict(commit_seconds=-1), dict(target_seconds=2)]:
+            with self.assertRaises(ValueError):
+                verification_costs(greedy, dict(trial, blocks=[dict(blocks[0], **override), *blocks[1:]]))
+
     def test_prefetch_separates_demand_from_physical_traffic(self):
         ram = dict(process_storage_read_bytes=0)
         run = dict(tokens=[7], logits_sha256="ab"*32, decode_seconds=[], prefill_seconds=5,

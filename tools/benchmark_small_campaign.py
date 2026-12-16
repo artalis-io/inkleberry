@@ -367,6 +367,42 @@ def compare_peer(control, candidate):
     return dict(local=summaries[0], peer=summaries[1], peer_counts=counts)
 
 
+def verification_costs(greedy, trial):
+    """Match verifier wall times to the same committed greedy positions."""
+    totals = dict(target_ms=0., commit_ms=0., other_ms=0.)
+    uploads = [0] * len(trial["decode_upload_bytes"])
+    offset = 0
+    elapsed = 0.
+    for kind in ("hit", "miss", "tail"):
+        for metric in ("greedy_ms", "mtp_ms", "upload_mib"):
+            totals[f"{kind}_{metric}"] = 0.
+    for block in trial["blocks"]:
+        target = block["target_seconds"]
+        commit = block["commit_seconds"]
+        if not math.isfinite(target) or target <= 0 or not math.isfinite(commit) or commit < 0:
+            raise ValueError("Invalid verifier time")
+        for i, size in enumerate(block["upload_bytes"]):
+            if i >= len(uploads) or type(size) is not int or size < 0:
+                raise ValueError("Invalid verifier traffic")
+            uploads[i] += size
+        if len(block["upload_bytes"]) != len(uploads):
+            raise ValueError("Missing verifier stage")
+        duration = block["seconds"] + target + commit
+        elapsed += duration
+        end = offset + block["rows"] - block["discarded"]
+        kind = "tail" if not block["proposals"] else "hit" if block["accepted"] else "miss"
+        totals[f"{kind}_greedy_ms"] += 1000 * sum(greedy["decode_seconds"][offset:end])
+        totals[f"{kind}_mtp_ms"] += 1000 * duration
+        totals[f"{kind}_upload_mib"] += sum(block["upload_bytes"]) / 2**20
+        totals["target_ms"] += 1000 * target
+        totals["commit_ms"] += 1000 * commit
+        offset = end
+    if elapsed > trial["decode"] or uploads != trial["decode_upload_bytes"]:
+        raise ValueError("Verifier breakdown disagrees with decode totals")
+    totals["other_ms"] = 1000 * (trial["decode"] - elapsed)
+    return totals
+
+
 def compare_mtp(control, candidate, *, uncached=None, captured=None):
     """Count only committed tokens after the first prediction, including corrections."""
     ref, trial = (json.loads(path.read_text()) for path in (control, candidate))
@@ -399,6 +435,8 @@ def compare_mtp(control, candidate, *, uncached=None, captured=None):
                     raise ValueError("Draft cache changed proposal or disposition")
     samples = []
     signatures = {}
+    trace = {"target_seconds", "commit_seconds", "upload_bytes"}
+    traced = any(trace.intersection(block) for run in trial["runs"] for block in run["blocks"])
     for i, (a, b) in enumerate(zip(ref["runs"], trial["runs"], strict=True)):
         tokens = a["tokens"]
         useful = len(tokens) - 1
@@ -434,7 +472,10 @@ def compare_mtp(control, candidate, *, uncached=None, captured=None):
             raise ValueError("Invalid decode time")
         if draft_seconds > b["decode"]:
             raise ValueError("Proposal time exceeds decode")
-        samples.append(dict(greedy=useful / sum(a["decode_seconds"]), mtp=useful / b["decode"],
+        if traced and any(not trace.issubset(block) for block in b["blocks"]):
+            raise ValueError("Incomplete verifier measurements")
+        costs = verification_costs(a, b) if traced else {}
+        samples.append(dict(**costs, greedy=useful / sum(a["decode_seconds"]), mtp=useful / b["decode"],
                             draft_ms=1000 * draft_seconds,
                             useful=useful, steps=len(b["blocks"]), accepted=accepted,
                             proposed=proposed, per_step=useful / len(b["blocks"])))
