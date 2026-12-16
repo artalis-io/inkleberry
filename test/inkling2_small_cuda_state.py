@@ -354,6 +354,68 @@ def rewind_tile(stage, original, width):
         raise AssertionError("Grouped history diverged after three rejected rows")
 
 
+def rewind_boundary(library, gpu, full):
+    """Cross the first sliding window, then replay rejected inputs through the oldest lag."""
+    vector = C.c_float * HIDDEN
+    lag3 = C.create_string_buffer(bytes.fromhex("803f000000000000") * HIDDEN)
+    weights = equal_score_weights()
+    weights[11] = weights[18] = C.addressof(lag3)
+    for layer in ((0, 5) if full else (0,)):
+        if layer:
+            weights[12] = weights[13] = C.addressof(weights.backing[0])
+        stage = CudaAttention(library, gpu, layer, layer + 1, True)
+        commit = stage.lib.ifn_small_cuda_sequence_commit
+        commit.argtypes = [C.c_void_p, C.c_int, C.c_int]
+
+        def execute(trial):
+            observed = []
+
+            def advance(start, count, reject_from=None):
+                source, result = (vector * count)(), (vector * count)()
+                inputs = (C.c_void_p * 3)(*[C.addressof(source)] * 3)
+                for i, row in enumerate(source):
+                    row[0] = 9 if reject_from is not None and start + i >= reject_from else (start + i) % 7 - 3
+                stage.attention_rows(weights, inputs, layer, start, result, count)
+                post = vector()
+                for i in range(count):
+                    stage.convolution(lag3, result[i], layer, start + i, 1, post)
+                    if reject_from is None or start + i < reject_from:
+                        observed.append((result[i][0], post[0]))
+
+            with stage.lane(2049, attention_post=True):
+                pos = 0
+                for end, rejected in ((1025, 1), (2048, 3)):
+                    keep = end - rejected
+                    while pos < keep - 1:
+                        count = min(128 if full else 8, keep - 1 - pos)
+                        advance(pos, count)
+                        pos += count
+                    stage.check(commit(stage.sequence, pos, pos))
+                    if not full:
+                        advance(pos, 1)
+                        advance(keep, 1)
+                        if commit(stage.sequence, end, keep) != 1:
+                            raise AssertionError("Compact bank allowed a wrapped rewind")
+                        if commit(stage.sequence, end, end) != 1:
+                            raise AssertionError("Compact bank allowed a wrapped commit")
+                        return
+                    advance(pos, end - pos if trial else 1, keep)
+                    if trial and commit(stage.sequence, end, pos) != 1:
+                        raise AssertionError("Reopened committed history")
+                    stage.check(commit(stage.sequence, end if trial else keep, keep))
+                    for pos in range(keep, end + 1):
+                        advance(pos, 1)
+                    pos = end + 1
+                if commit(stage.sequence, pos, pos) != 1:
+                    raise AssertionError("Exceeded verifier limit")
+            return observed
+
+        expected = execute(False)
+        if full and (len(set(expected[-4:])) < 2 or execute(True) != expected):
+            raise AssertionError(f"Incorrect rejected suffix replay at layer {layer}")
+    print("Full-history rollback matched" if full else "Compact window rejected overflow")
+
+
 def run(library, gpu, wide=False, long_prompt=False):
     first = CudaAttention(library, gpu)
     second = CudaAttention(library, gpu)
@@ -466,8 +528,13 @@ if __name__ == "__main__":
     parser.add_argument("--wide-dense", action="store_true")
     parser.add_argument("--long-prompt", action="store_true")
     parser.add_argument("--direct-chunk", action="store_true", help="Run the separate direct BF16 chunk probe")
+    parser.add_argument("--rewind-boundary", choices=("full", "compact"))
     args = parser.parse_args()
-    if args.direct_chunk:
+    if args.rewind_boundary:
+        if args.direct_chunk or args.wide_dense or args.long_prompt:
+            parser.error("Use --rewind-boundary on its own")
+        rewind_boundary(args.library, args.gpu, args.rewind_boundary == "full")
+    elif args.direct_chunk:
         if args.wide_dense or args.long_prompt:
             parser.error("Use --direct-chunk on its own")
         direct_chunk_probe(args.library, args.gpu)

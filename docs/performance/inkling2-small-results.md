@@ -4067,3 +4067,76 @@ after rejection on every layer, bound rewinds by retained convolution
 history and keep compact rings protected. Test scalar versus grouped
 attention across the 1,024-position dispatch change. No rollback
 guard was relaxed in this experiment.
+
+### MTP past the local attention window · 16 December 2026
+
+The 1,024-position sliding attention span and the allocated number
+of KV slots differ in long-prompt builds. Those builds already store
+one slot per position for every layer. Extend speculative commit only
+in the separate IFN_SMALL_DRAFT_2048 build with IFN_SMALL_LONG_PROMPT.
+Validate all layers' KV capacities and all three cursors before
+advancing any of them. Preserve the three-row rejection limit, six
+convolution slots, strict forward progress and 1,024-position ceiling
+for compact banks. No additional KV slots or changes to query math.
+Only the matching extended CUDA target declares the new limit.
+
+Reproduce under the same core-1 campaign root:
+
+- tcRewindBuild1/frame.sh, host.sh and build.sh use the earlier
+  recipe with IFN_SMALL_DRAFT_2048. target.sh adds the same define
+  to nativeLtpair/build.sh. Frame, host, draft and target SHA-256
+  prefixes c36724516f03, 7f003558215c, 1e137e320e8c and f9350f090921.
+  The subsequent test-only compact compile in run.sh failed because
+  the shorthand architecture also emitted a generic sm_120 pass.
+  tcRewindTest1/run.sh uses explicit
+  `-gencode arch=compute_120a,code=sm_120a` for compact.so.
+- tcRewindHost1 passed the 2,048-position host boundary test
+  normally and with ASan/UBSan, Python leak checks disabled.
+  tcRewindMem1 compared 86 calls to the 1,024 build. All matched.
+  Another 104 calls including sizes 1,025, 1,920 and 2,048 matched
+  uncached execution under CUDA memcheck with zero errors.
+- tcRewindCorpus1/run.sh uses the earlier native MTP recipe with
+  `LENGTH=1920 SUITE=corpus TC_OUTPUTS=128 TC_VERIFY=1 MTP_GROUPED=1`.
+  Run negative.sh after the command receipts exist. It verified that
+  an old target, compact target, short host, short draft, inconsistent
+  prefill width and excess generation length each fail before output
+  creation. Run report.sh to summarize the captures.
+- tcRewindTest2/run.sh ran test/inkling2_small_cuda_state.py with
+  `--rewind-boundary compact` and `--rewind-boundary full`. Compact
+  rejected both a rolled-over rewind and a rolled-over full commit.
+  For layers 0 and 5, reject one input at end 1,025 and three at end
+  2,048, change the inputs and replay through the next position.
+  Attention and post-convolution samples exactly matched the clean
+  scalar continuation. Reopening committed history and committing
+  position 2,049 failed. Full replay passed CUDA memcheck.
+
+Alternate two independent 1,920-token prompts seven times per
+process. Each request emits 128 tokens. Warm medians exclude the
+first encounter of each prompt. The decode timer counts 127 committed
+transitions. The last column includes the prompt and all outputs.
+
+| Prompt | Greedy tok/s | Separate MTP tok/s | Grouped MTP tok/s (range) | Accepted / proposals | Steps | Greedy / grouped output/s |
+|---|---:|---:|---:|---:|---:|---:|
+| C | 14.612 | 11.374 | 11.994 (11.986–12.002) | 45/82 | 82 | 7.66 / 6.72 |
+| Documentation | 15.242 | 10.082 | 10.701 (10.699–10.703) | 21/105 | 106 | 7.56 / 6.21 |
+
+Each MTP mode matched all 1,792 greedy tokens and prompt and
+committed logit digests. Both modes agreed on all proposals and
+dispositions, including 847 discarded rows. Each prefill dispatched
+737,280 expert selections. GPU peaks reached 90,146 / 90,862 MiB,
+RSS 342,377,120 KiB. No reported swaps. Whole-process file input
+counts were 704 for greedy and zero for both MTP arms.
+
+Grouped verification improved over separate verification but lost
+17.9% and 29.8% to greedy. C saved 204 ms on accepted blocks and
+spent 2,098 ms extra on corrections. Documentation saved 265 ms
+and spent 3,790 ms extra. Draft time alone was 984 and 1,249 ms,
+already included in those block comparisons. Expert traffic rose
+from 926 to 1,068 and from 837 to 1,044 MiB per transition. Median
+TTFT rose from 8.02 to 8.47 s and from 8.60 to 8.75 s. These
+continuations start at different source offsets from the 896-token
+test. The different acceptance rates cannot be attributed to context
+length alone. Keep the extra capacity for qualification. Keep
+speculation opt-in. The next performance question is whether a
+request-local decision to stop proposing after poor early acceptance
+can limit correction losses without penalizing high-acceptance runs.

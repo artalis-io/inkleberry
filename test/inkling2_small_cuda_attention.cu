@@ -907,15 +907,24 @@ ifn_small_cuda_sequence_share_dense(ifn_small_cuda_sequence *child,
     return cudaSuccess;
 }
 
-// Steps synchronize before advancing. Before window rollover, rejected KV
-// rows are unreachable and overwritten on replay. Never rewind a sealed row.
+// Only the long-prompt build allocates distinct slots beyond the local window.
+#if defined(IFN_SMALL_DRAFT_2048) && defined(IFN_SMALL_LONG_PROMPT)
+constexpr int ifn_small_rewind_limit = IFN_SMALL_VERIFY_CONTEXT;
+extern "C" int ifn_small_cuda_verify_capacity(void) { return ifn_small_rewind_limit; }
+#else
+constexpr int ifn_small_rewind_limit = ifn_small_window;
+#endif
+
+// Check every layer before moving any cursor. Rejected rows are unreachable
+// and overwritten on replay only while no live KV slot has been recycled.
 extern "C" __attribute__((visibility("default"))) int
 ifn_small_cuda_sequence_commit(ifn_small_cuda_sequence *s, int end, int keep) {
     if (!s || s->failed || (s->dense && s->dense->failed) || keep <= s->committed ||
-        keep > end || end > ifn_small_window || end - keep > ifn_small_history_slots - 3)
+        keep > end || end > ifn_small_rewind_limit || end - keep > ifn_small_history_slots - 3)
         return cudaErrorInvalidValue;
     for (int i = s->first; i < s->end; ++i)
-        if (s->next_attention[i] != end || s->next_conv[i][0] != end || s->next_conv[i][1] != end)
+        if (end > s->kv_capacity[i] || s->next_attention[i] != end ||
+            s->next_conv[i][0] != end || s->next_conv[i][1] != end)
             return cudaErrorInvalidValue;
     for (int i = s->first; i < s->end; ++i)
         s->next_attention[i] = s->next_conv[i][0] = s->next_conv[i][1] = keep;

@@ -12,7 +12,7 @@ from inkling2_small_reference import HIDDEN, PIN, checkpoint_identity
 from inkling2_small_text import Shards
 
 
-def check(model, receipt, source, reference, candidate, token_only=False, extended=False, full_window=False):
+def check(model, receipt, source, reference, candidate, token_only=False, extended=False, full_window=False, rollover=False):
     identity = checkpoint_identity(model)
     if json.loads(receipt.read_text()) != dict(sha256=PIN["sha256"], files=identity):
         raise ValueError("Unverified checkpoint")
@@ -32,13 +32,17 @@ def check(model, receipt, source, reference, candidate, token_only=False, extend
             # Tile real taps for boundary coverage only. Start the second
             # request above the previous length to exercise identity checks.
             capacity = 1024 if full_window else (256 if extended else 128)
+            if rollover:
+                capacity = 2048
             history = (C.c_float * (capacity * 8 * HIDDEN)).from_buffer_copy(
                 raw * ((capacity - 1) // length + 1))
             sizes = [length, 7, 8, 9, 15, 16, 18, 24, 25, 63, 64, 65, 119, 120, 127, 128]
-            if extended or full_window:
+            if extended or full_window or rollover:
                 sizes += [129, 135, 136, 137, 191, 192, 193, 247, 248, 249, 255, 256]
-            if full_window:
+            if full_window or rollover:
                 sizes += [257, 511, 512, 513, 895, 896, 897, 1015, 1016, 1017, 1023, 1024]
+            if rollover:
+                sizes += [1025, 1031, 1032, 1033, 1919, 1920, 1921, 2047, 2048]
             for i, size in enumerate(sizes + [16, 16, 17]):
                 if i == len(sizes) + 1:
                     C.memmove(C.addressof(history), raw[row:], row)
@@ -64,6 +68,7 @@ if __name__ == "__main__":
     for name in ("model", "receipt", "source", "reference", "candidate"):
         parser.add_argument(name, type=Path)
     size = parser.add_mutually_exclusive_group()
+    size.add_argument("--rollover", action="store_true", help="Exercise two 2048-position builds")
     size.add_argument("--full-window", action="store_true", help="Exercise two 1024-position builds")
     size.add_argument("--extended", action="store_true", help="Exercise two 256-position builds")
     parser.add_argument("--token-only", action="store_true", help="Check first ID against uncached full scores")

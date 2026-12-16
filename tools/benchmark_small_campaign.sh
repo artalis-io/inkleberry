@@ -336,7 +336,7 @@ if [[ ${1:-} = tc-panel ]]; then
 fi
 if [[ ${1:-} = extended && ${TC_VERIFY:-0} = 1 ]]; then
     n=${LENGTH:?}
-    case "$n" in 128) width=128 ;; 896) width=1024 ;; *) exit 2 ;; esac
+    case "$n" in 128) width=128 ;; 896) width=1024 ;; 1920) width=2048 ;; *) exit 2 ;; esac
     [[ $outputs = 128 && ${MAYA_TC:?} = native-nvfp4x4-f32-v1 &&
        ${DECODE_LOCAL_LRU:-0} = 1 && ${NO_PEER_ACCESS:-0} = 1 && ${#a[@]} -ge $n && ${#b[@]} -ge $n ]]
     [[ ${MTP_GROUPED:-0} =~ ^[01]$ && ${PROMPT_PREFETCH:-0} = 0 && -z ${SCAN_KEEP_ROWS:-} ]]

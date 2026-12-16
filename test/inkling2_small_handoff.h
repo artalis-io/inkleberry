@@ -4,12 +4,19 @@
 
 #include <stddef.h>
 
+#if defined(IFN_SMALL_DRAFT_2048) + defined(IFN_SMALL_DRAFT_1024) + defined(IFN_SMALL_DRAFT_256) > 1
+#error "Select one verifier capacity"
+#endif
+#if defined(IFN_SMALL_DRAFT_2048) || defined(IFN_SMALL_DRAFT_1024) || defined(IFN_SMALL_DRAFT_256)
+#define IFN_SMALL_CAPTURE_TAPS
+#endif
+
 enum {
     // Only the verifier can rewind. Wider committed tiles are opt-in.
     IFN_SMALL_TEMPORAL_ROWS = 4,
-    // Speculative rewinds must stay inside the 1024-position KV window.
-#if defined(IFN_SMALL_DRAFT_1024) && defined(IFN_SMALL_DRAFT_256)
-#error "Select one verifier capacity"
+    // Extended verification requires a full KV bank in every target layer.
+#ifdef IFN_SMALL_DRAFT_2048
+    IFN_SMALL_VERIFY_CONTEXT = 2048,
 #elif defined(IFN_SMALL_DRAFT_1024)
     IFN_SMALL_VERIFY_CONTEXT = 1024,
 #elif defined(IFN_SMALL_DRAFT_256)
