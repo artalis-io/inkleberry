@@ -2962,3 +2962,41 @@ execution. The new path is confined to the Small qualification
 driver and build. After the runs both cards were idle with 2/26 MiB
 used, metrics active and the previously inactive inference service
 unchanged.
+
+### Single-query attention with staged FP32 products
+
+See the [Nsight attribution and fixture sweep](inkling2-small-profiling.md#single-query-value-distribution).
+Commit `6fd8303` adds an opt-in Small CUDA version 2. Repeat the
+local `peerd21ctrl` and `peerd512ctrl` runs above with the
+`products2` build and peer delegation off. Use the same host
+library, inputs, checkpoint and flags. No prefix reuse. The only
+change in the generation metadata apart from per-run observations
+is `decode_attention` moving from `contiguous-query-tile-v1` to
+`contiguous-query-tile-v2`. Exact scripts and JSON are in
+`prod21hu` and `prod512c` under the campaign root.
+
+| Input / output | Arm | First decode tok/s | Warm decode tok/s | Warm ITL p50/95/99 ms | Warm prefill tok/s | Warm total s |
+|---|---|---:|---:|---|---:|---:|
+| 21,800 Hungarian / 64 | v1 | 9.66 | 14.69 | 65/86/117 | 1763 | 16.65 |
+| 21,800 Hungarian / 64 | v2 | 11.81 | 20.31 | 46/67/98 | 1766 | 15.44 |
+| 8,192 C / 512 | v1 | 17.08 | 18.41 | 53/72/82 | 954 | 36.35 |
+| 8,192 C / 512 | v2 | 20.40 | 22.29 | 43/62/72 | 954 | 31.51 |
+
+Each arm used a fresh process. Warm rates pool two full prompt
+repeats. Times through first prediction for v2 were 31.905 /
+12.235 / 12.451 s for Hungarian and 26.746 / 8.682 / 8.495 s
+for C. Decode intervals summed to 5.336 / 3.043 / 3.160 and
+25.052 / 22.927 / 22.926 s respectively. Count only the 63
+or 511 steps after the first token. The warm improvements of
+38% and 21% save roughly 18.8 and 9.5 ms per token.
+
+All six v2 generations matched v1 exactly for token arrays,
+first and full logit digests, tensor-core dispatch counts and
+per-device decode expert upload bytes. No observed process storage
+reads or swap changes in v2. First C control decode reported
+16,297,984 bytes of process reads. The Hungarian sampled peaks
+stayed at 92,750 / 94,274 MiB, and C changed from 90,872 / 89,312
+to 91,568 / 92,120 MiB. The kernel uses 8 KiB per block on-chip,
+with no additional persistent buffers. The temporary reserve issue
+remains. Retain v2 for further testing. No claim for paired,
+speculative, Mini, server or untested workload performance.

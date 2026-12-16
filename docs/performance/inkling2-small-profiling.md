@@ -1623,3 +1623,120 @@ with cudaHostAlloc runtime calls. The 3,420 calls totaled 10.898 s.
 On the warm replay the corresponding idle attribution was zero.
 This motivates a separate test of the host pin budget. It does
 not establish that reducing pins will improve warm performance.
+
+### Sustained decode after 8K C prefill
+
+Raw `hottrace1/run.sh` on core-1 starts from `968822c`. Same
+`peerd1` binary, layer-local continuation and 512 outputs as
+`peerd512ctrl`, one request. The scratch wrapper accepts
+`TC_OUTPUTS=512` with `profile-extended`, uses one repetition and
+adds three nested `ifn_segment` NVTX ranges to `ifn_decode`.
+Set `NSYS_NVTX_PROFILER_REGISTER_ONLY=0` and add
+`--capture-range=nvtx --nvtx-capture=ifn_decode --capture-range-end=stop`
+to the usual CUDA/NVTX Nsight Systems command. The first and full
+digests, TC picks and all 512 tokens matched. The capture took
+30.43 s for decode vs 29.91 s in the untraced control. Use
+`analyze_small_campaign.analyze` on each range in the exported
+SQLite file. Results in `seg{0,1,2}.json`. Durations below are
+disjoint unions across both cards in ms per useful step.
+
+| Steps | Wall | Kernels alone | Copies alone | Both | Neither | H2D MiB/step | Launches/step |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1–63 | 100.83 | 33.89 | 37.63 | 0.87 | 28.43 | 1298.40 | 1173 |
+| 64–127 | 55.14 | 31.45 | 9.75 | 0.52 | 13.42 | 343.78 | 1111 |
+| 128–511 | 53.52 | 31.45 | 8.45 | 0.39 | 13.23 | 297.17 | 1105 |
+
+The last range had zero concurrent device activity. Of the time
+with neither copies nor kernels, 7.50 ms per step occurred outside
+CUDA runtime calls. The largest kernel totals per step were
+`ifn_small_grouped_values` (11.482 ms across 48 launches),
+BF16 linear (8.388 ms across 401), and exact expert projection
+(8.333 ms across 117.46). The original value kernel launches only
+24 blocks per single query for the two-head grouping. Eliminating
+all its runtime at fixed other costs would increase throughput
+from 18.68 to 23.79 tok/s on this traced interval. A shorter
+value pass is worthwhile, with a limited solo ceiling.
+
+### Single-query value distribution
+
+The previous Small-only kernel computed two heads and all 128
+channels per block. An 8K-plus single query consequently launched
+24 blocks with a dependent loop over every position. We compared
+launch shapes on GPU 0 with three warmups and twelve CUDA events
+per shape using the 28 single-query attention fixtures. Every
+measured case matched the scalar FP32 reference bytes. Medians in
+µs per complete single-query attention call, including score
+formation, normalization and gating.
+
+| Shape | Sliding at 21,800 | Global 8,193 | Global 21,800 | Global 32,768 |
+|---|---:|---:|---:|---:|
+| Original earlier control | 91 | 523 | 2594 | 4493 |
+| One head, 32 channels, unroll 128 | 61 | 288 | 1216 | 2397 |
+| Shared 32 positions × 32 channels | 55 | 240 | 746 | 1720 |
+| Shared 64 × 32 | 53 | 221 | 692 | 1635 |
+| Shared 128 × 32 | 57 | 252 | 721 | 1679 |
+| Shared 64 × 64 | 63 | 301 | 1092 | 2239 |
+| Shared 64 × 128 | 81 | 449 | 1654 | 3090 |
+| Original later control | 90 | 524 | 2586 | 4482 |
+
+Raw directories `valuegrid1` and `valuegrid2` include all variants
+and repeated control timings. The chosen kernel launches 192 blocks.
+Each uses eight warps to compute products for a 64-position tile
+into 8 KiB of shared memory. One warp accumulates those products
+in causal order, including a bounded tail. Explicit FP32 operations
+retain the reference build's separate multiply and add. This requires
+the same contiguous KV contract as the tiled decode control.
+
+`products1` failed to compile due to a leftover template parameter.
+The corrected `products2` fixture and shared library use only
+`-DIFN_SMALL_DECODE_PRODUCTS` in addition to the flags in
+`attstep2/operator.sh` and `peerd1/build.sh`, respectively.
+The fixed shape also enables tiled single-query scores from position
+count 1,024. The complete global attention call at 1,024 / 4,096 /
+8,192 took 54 / 126 / 221 µs versus 117 / 422 / 831 in the earlier
+`attstep2` fixture. At 21,800 it took 695 µs. CUDA 13.5 memcheck
+reported zero errors on the 28-case fixture. Library SHA-256
+`ecf65e25d3e37719f91d470536539af1f9eb926939bd7aac69b9024b98ae9216`.
+
+The matching `hottrace2` capture uses `6fd8303` and the same
+measurement method as `hottrace1`. Every generated token and both
+logit hashes matched the untraced candidate. Time per step in ms.
+
+| Steps | Wall | Kernels alone | Copies alone | Both | Neither |
+|---|---:|---:|---:|---:|---:|
+| 1–63 | 91.47 | 24.58 | 37.71 | 0.86 | 28.32 |
+| 64–127 | 45.72 | 22.08 | 9.76 | 0.53 | 13.35 |
+| 128–511 | 43.94 | 21.93 | 8.46 | 0.39 | 13.17 |
+
+In steps 128–511 the value kernel fell to 1.951 ms per step
+from 11.482. The 9.531 ms kernel difference accounts for nearly
+the entire 9.58 ms change in wall time. Launch counts and copy
+volumes matched. BF16 linear took 8.389 ms, expert projection
+8.335 ms and time outside the CUDA runtime with neither device
+active was 7.49 ms. Both cards were never active simultaneously
+in this interval. At these durations, removing all exposed copies
+would only raise the traced rate to 28.2 tok/s. Exceeding 40
+requires reducing kernel or submission costs as well. See the
+[untraced results](inkling2-small-results.md#single-query-attention-with-staged-fp32-products).
+
+To reproduce with step-level markers, use the same campaign
+environment, weights and GPU guards as `prod512c` with a fresh
+output path and the matching untraced run in `REFERENCE`.
+
+```sh
+TC_OUTPUTS=512 DECODE_LOCAL_LRU=1 NO_PEER_ACCESS=1 LENGTH=8192 \
+  bash tools/benchmark_small_campaign.sh profile-extended
+python3 tools/analyze_small_campaign.py "$OUT/long8192.sqlite" \
+  "$REFERENCE/long8192" --continuation > "$OUT/segments.json"
+```
+
+This captures the first request's decode only. Ranges start with
+the first scalar call and end with the last call in each segment,
+including the gaps between calls. The initial LRU reorder before
+the first step is outside these markers. One marker per actual
+decode step is required. The analyzer rejects a mismatched untraced
+configuration or divergent predictions, logits or TC dispatch.
+
+`hottrace3` exercised these commands against `prod512c` and
+passed. Sustained steps 128–511 took 16.87325 s, within 1 ms
+of the earlier block-marked capture over 384 steps.
