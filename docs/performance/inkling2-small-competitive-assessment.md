@@ -1241,3 +1241,137 @@ payload. A full scan of all 384 experts of this layer saves
 traffic depends on routing, misses and speculative fills. The
 different formats also need different expansion kernels. No
 result for layers 41–47 follows from these seven splits.
+
+### All nine shards and matched three-round prefill
+
+All nine UD-Q4_K_XL shards passed the pinned LFS digests. The last
+transfer resumed at byte 39,291,454,983 after a connection reset and
+passed whole-file verification before admission. The complete
+`ggscale9/comparison.json` scan with `--through 9` extends the Q5_K /
+Q6_K result across all eight final layers. The first 40 layers use
+256.29 GiB of packed expert slots on each side. The last eight take
+66.68 GiB in Maya and 93.97 GiB in Inkleberry. That is a 27.29 GiB
+difference for one complete scan of all expert slots. Sampling again
+found zero differences in 960 NVFP4 blocks and 30,720 outer scales.
+It establishes neither whole-model equivalence nor actual H2D bytes.
+
+The first guarded Maya attempt in trial1 stopped before READY when
+a synchronous nvidia-smi query exceeded 12 seconds during registration.
+The CPU metadata probe had a different lock path. Discard that attempt.
+The trial2 runner shares Inkleberry's reservation and samples memory
+independently of nvidia-smi with one outstanding telemetry query. No
+peer mappings on either side. Maya prints peer capability as enabled
+even in this build. The pinned binary digest and nomap.patch identify
+the disabled call site.
+
+The matched Inkleberry driver at ef2f254 uses one process per profile.
+Keep the win22build settings (22,016 expert rows, no peer mapping,
+61,432 MiB pin budget) and the corresponding profile library. Run
+from a clean output directory under the same reservation.
+
+```bash
+TC_TURNOVER=rounds REPEAT=7 LENGTH=21800 TC_OUTPUTS=1 SUITE=dev \
+    bash tools/benchmark_small_campaign.sh extended
+python3 -B tools/benchmark_small_maya.py "$OUT/long21800/generation.json" \
+    --rounds 3 | cmp - "$MAYA_ROOT/rotation.in"
+```
+
+Each request resets sequence state. The first round contains one
+cold expert cache and six distinct fresh prompts. Rounds two and
+three measure revisits with intervening prompts and no prefix reuse.
+Each reported rate pools prompt tokens divided by summed prefill
+seconds. Maya uses its own @END prompt interval, ending before
+the host greedy pick. Inkleberry times through the first prediction
+including the logit digest. Both exclude process startup, subsequent
+decode and HTTP. These are single-request rates.
+
+Maya ef17e5a (unmapped build) reached READY with all 323.0 GiB
+registered and no pageable warning. It reported 55.2 s load time
+including 48.4 s of reads and 5.6 s of registration. Its two expert
+caches held 4,247 and 4,943 slots (74.4 and 86.6 GiB). Sampled peak
+GPU usage was 95,308 and 95,244 MiB. Capture under
+`trial2/rotation/{args.json,run.log,samples.jsonl,results.json}`.
+The raw runner passed an unsupported explicit zero counter argument
+to the postprocessor after successful inference. Reprocess the
+unchanged log with the timing command below. Only the instrumented
+build uses `--counter-devices 2`.
+
+```bash
+python3 -B tools/benchmark_small_maya.py "$OUT/long21800/generation.json" \
+    --rounds 3 --log "$MAYA_ROOT/trial2/rotation/run.log" \
+    --matched "$MAYA_ROOT/build-nomap/maya-ik2" "$MAYA_ROOT/rotation.in"
+```
+
+All 21 timing requests reported 21,800 prompt tokens, zero prefix
+hits and one generated token. The 2,821 tok/s fresh result reproduces
+the approximate published range on the local panel with different
+inputs. All 21 top-1 IDs agreed with native NVFP4x4. There are seven
+distinct inputs. This test has no cross-engine logit or continuation
+comparison.
+
+Inkleberry's native replay used 9e6ff30 (CUDA library 3aa9f80b9f0a)
+in `matchnat1/rotation/long21800`. It followed Maya's teardown.
+The first prefill charged 260.18 GiB of process storage reads and
+the next six charged 48.33 GiB in total. Maya loads ahead of its
+timer. Comparing cold prompt timers alone would misattribute this
+difference. Native used 90,850 and 89,310 MiB of sampled GPU memory.
+Its two revisit rounds had zero process storage reads. Mean expert
+upload was 184.45 GiB per prompt, including 37.04 GiB MXFP8.
+Of that total, 58.76 GiB came from pinned backing and 18.90 GiB
+were unused predictions. Those two subsets can overlap.
+
+| 21,800 positions | First prompt s | Six fresh tok/s | 14 revisits tok/s | Revisit seconds median [min, max] |
+|---|---:|---:|---:|---:|
+| Maya UD-Q4_K_XL | 9.543 | 2,821 | 2,801 | 7.802 [7.466, 8.012] |
+| Inkleberry NVFP4x4 | 87.094 | 1,731 | 2,095 | 10.268 [9.969, 11.010] |
+| Inkleberry direct FP16 experts | 30.398 | 2,204 | 2,194 | 9.783 [9.376, 10.825] |
+
+The FP16 control ran last in `matchifn1/rotation/long21800` with
+CUDA 43d8bbaeb303. Its storage reads were 0.104 GiB on the first
+request, 0.998 GiB across the next six and zero on revisits. Its
+peak samples reached 89,124 / 89,314 MiB. All 21 top-1 IDs agreed
+with Maya. Both Inkleberry builds reproduced their own seven-prompt
+logit digests and per-GPU selection counts in all three rounds.
+
+Use the 14 revisits for the least storage-sensitive comparison.
+Maya delivered 1.28× the direct FP16 rate and 1.34× the native rate.
+Native trailed direct FP16 by 4.5% with essentially identical mean
+expert traffic (184.45 vs 184.19 GiB). The two profiles packed the
+same checkpoint weights. Four-component activation packing and
+four products still have to earn their cost. Keep native optional.
+One process per arm, fixed order and seven inputs limit inference
+about other workloads. These results do not measure decode speed.
+
+### More bytes, less time
+
+The separate trial2/traffic counter replay passed the same input,
+binary and pinned-startup checks. Its 21 request hashes and output
+IDs matched trial2/rotation and the decode phase charged zero expert
+uploads. Sum the two [copy_in byte counters](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L914-L935)
+by subtracting start from prompt, then average per request.
+For Inkleberry sum expert_upload_bytes in prefill_expert_tiers.
+The following includes unused speculative fills. Physical PCIe link
+traffic, peer handoffs and other tensor copies are outside the counts.
+
+| Mean expert uploads, GiB/request | First | Six fresh | 14 revisits GPU 0 + GPU 1 | Revisit GiB per wall second |
+|---|---:|---:|---:|---:|
+| Maya | 439.17 | 280.94 | 151.74 + 132.58 | 36.54 |
+| Inkleberry direct FP16 | 283.33 | 180.06 | 92.74 + 91.45 | 18.54 |
+| Inkleberry NVFP4x4 | 282.78 | 180.02 | 92.78 + 91.67 | 17.73 |
+
+Maya uploaded more bytes on every corresponding request. Its
+counter build measured 54% more expert payload on revisits than
+native Inkleberry. The last column uses summed bytes divided by
+the uninstrumented prefill times. It describes work per wall second,
+not copy-engine bandwidth. Maya's two revisit rounds had different
+per-GPU counters for all seven inputs. The instrumented run reported
+58.9 s registering memory versus 5.6 s in the timing run. It is
+unsuitable for estimating cold startup from the earlier timing.
+
+The tested gap cannot be explained by Maya moving fewer expert bytes.
+The next useful comparison is exposed transfer time versus concurrent
+compute on both GPUs, with bounded host staging and matched warm
+backing. Also separate attention and expert compute before attributing
+the gap to registration alone. Do not copy the 323 GiB pin policy
+into a shared service. Both GPUs returned to idle, metrics stayed
+active and the inference service remained in its prior inactive state.
