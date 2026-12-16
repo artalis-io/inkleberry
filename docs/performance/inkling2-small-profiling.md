@@ -2327,3 +2327,31 @@ python3 -B tools/analyze_small_campaign.py --stages \
 python3 -B tools/analyze_small_campaign.py --stages \
     "$RAW/layerstagetrace2/control/pair8192.sqlite" "$RAW/layerstage1/control/pair8192"
 ```
+
+### Why early resident execution hides almost no DMA
+
+The same commands now print `split_delays` for each GPU. For each
+decode-post interval through the next layer, handoff or head, map
+kernels to the layer owner. A mixed route emits two pairs of
+`ifn_small_exact_expert_linear` projections, first resident then
+refilled. Measure the first expert H2D start minus the end of the
+resident down projection. Negative values mean the transfer started
+before resident completion. Exclude all-hit pairs and the three full
+misses with eight scalar pairs. Check that events belong to exactly
+one callback on the corresponding device.
+
+| Schedule | GPU | Mixed routes | Copy began before resident completion | Median signed gap |
+|---|---:|---:|---:|---:|
+| Alternating | 0 | 4226 | 0 | +67.68 µs |
+| Alternating | 1 | 3546 | 147 | +147.39 µs |
+| Overlapped | 0 | 4225 | 0 | +86.50 µs |
+| Overlapped | 1 | 3545 | 4 | +197.41 µs |
+
+The split in `ifn_small_begin_split` already launches resident work
+before `refill`. By the time the host resolves source views, checks
+capacity, evicts a victim and starts DMA, that work has usually
+finished. The measured interval includes driver and profiler effects.
+It does not attribute the entire gap to Python. Moving existing
+resident launches later just to raise the overlap fraction would risk
+lengthening the critical path. A useful test needs to advance the
+first copy while retaining slot ownership and final reduction order.

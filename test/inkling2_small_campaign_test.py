@@ -12,10 +12,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, kernel_partition, label_uploads, logical_traffic, projections, tc_projections
-from analyze_small_campaign import continuation, joint_continuation, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
+from analyze_small_campaign import continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
 class Continuation(unittest.TestCase):
+    def test_full_miss_and_resident_decode_callbacks(self):
+        spans = [(0, 40), (40, 50)]
+        kernels = [(t, t + 1) for t in range(4, 36, 2)] + [(41, 43), (45, 48)]
+        self.assertEqual(split_delay(spans, kernels, [(0, 4)]),
+                         dict(mixed=0, fallback=1, early=0, median_gap_us=None))
+        with self.assertRaisesRegex(ValueError, "Incomplete expert"):
+            split_delay(spans, kernels[:-1], [(0, 4)])
+        with self.assertRaisesRegex(ValueError, "outside decode"):
+            split_delay(spans, kernels, [(0, 41)])
+
     def test_concurrent_scalar_stages(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -31,17 +41,29 @@ class Continuation(unittest.TestCase):
                 con.execute("CREATE TABLE NVTX_EVENTS(start,end,globalTid,text)")
                 half = ["layer", "device_attention", "decode_post"] * 24
                 labels = half + ["handoff"] + half + ["head"]
-                con.executemany("INSERT INTO NVTX_EVENTS VALUES (?,?,?,?)",
-                                [(t+2*i, t+2*i+1, t, "ifn_stage_"+label)
-                                 for t in (1, 2) for i, label in enumerate(labels)])
-                con.execute("CREATE TABLE CUPTI_ACTIVITY_KIND_KERNEL(start,end,deviceId)")
-                con.execute("INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL VALUES (2,7,0),(4,9,1)")
+                projections = []
+                for thread in (1, 2):
+                    for i, label in enumerate(labels):
+                        start = 20 * (i + 73 * (thread - 1))
+                        con.execute("INSERT INTO NVTX_EVENTS VALUES (?,?,?,?)",
+                                    (start, start+19, thread, "ifn_stage_"+label))
+                        if label == "decode_post":
+                            gpu = int(i > 72)
+                            # Align the second lane's first layer with the first lane's layer 24.
+                            for offset in ([0, 3, 10, 13] if start == 1500 else [0, 3]):
+                                projections.append((start+offset, start+offset+2, gpu, 1))
+                con.execute("CREATE TABLE StringIds(id,value)")
+                con.execute("INSERT INTO StringIds VALUES (1,'ifn_small_exact_expert_linear')")
+                con.execute("CREATE TABLE CUPTI_ACTIVITY_KIND_KERNEL(start,end,deviceId,shortName)")
+                con.executemany("INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL VALUES (?,?,?,?)", projections)
                 con.execute("CREATE TABLE CUPTI_ACTIVITY_KIND_MEMCPY(start,end,deviceId,srcKind,dstKind,bytes,copyKind)")
-                con.execute("INSERT INTO CUPTI_ACTIVITY_KIND_MEMCPY VALUES (7,10,0,1,2,331776,1),(8,11,1,1,2,331776,1)")
+                con.execute("INSERT INTO CUPTI_ACTIVITY_KIND_MEMCPY VALUES (1504,1508,0,1,2,331776,1),(1506,1509,1,1,2,331776,1)")
                 con.commit()
                 result = stage_continuation(db, root)
-                self.assertEqual(result["kernels"]["simultaneous_s"], 3e-9)
-                self.assertEqual(result["activity_s"]["overlap"], 2e-9)
+                self.assertEqual(result["kernels"]["simultaneous_s"], 100e-9)
+                self.assertEqual(result["activity_s"]["overlap"], 1e-9)
+                self.assertEqual([x["early"] for x in result["split_delays"]], [1, 0])
+                self.assertEqual([x["median_gap_us"] for x in result["split_delays"]], [-.001, .001])
                 con.execute("DELETE FROM CUPTI_ACTIVITY_KIND_MEMCPY WHERE deviceId=1")
                 con.commit()
                 with self.assertRaisesRegex(ValueError, "expert uploads"):

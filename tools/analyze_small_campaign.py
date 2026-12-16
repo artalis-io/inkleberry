@@ -459,6 +459,43 @@ def joint_continuation(path, reference):
         return dict(pair_steps=len(steps), pair_uploads=uploads, pair_overlap=overlap, **result)
 
 
+def split_delay(spans, projections, uploads):
+    """Signed delay from the resident down projection to the first expert copy on one card."""
+    kernels, copies = iter(projections), iter(uploads)
+    kernel, copy = next(kernels, None), next(copies, None)
+    delay = []
+    fallback = 0
+    previous = 0
+    for a, b in spans:
+        if not previous <= a < b:
+            raise ValueError("Overlapping decode callbacks")
+        previous = b
+        ends = []
+        while kernel and kernel[0] < b:
+            if not a <= kernel[0] < kernel[1] <= b:
+                raise ValueError("Projection outside decode callback")
+            ends.append(kernel[1])
+            kernel = next(kernels, None)
+        first = None
+        while copy and copy[0] < b:
+            if not a <= copy[0] < copy[1] <= b:
+                raise ValueError("Upload outside decode callback")
+            if first is None:
+                first = copy[0]
+            copy = next(copies, None)
+        # One gate/up and down for a uniform route, two pairs for a split.
+        if len(ends) == 4 and first is not None:
+            delay.append(first - ends[1])
+        elif len(ends) == 2 * TOP_K and first is not None:
+            fallback += 1  # Scalar access for every expert.
+        elif len(ends) != 2 or first is not None:
+            raise ValueError("Incomplete expert projections or missing split refill")
+    if kernel or copy:
+        raise ValueError("Unassigned expert activity")
+    return dict(mixed=len(delay), fallback=fallback, early=sum(d < 0 for d in delay),
+                median_gap_us=median(delay) / 1000 if delay else None)
+
+
 def stage_continuation(path, reference):
     """Use device unions for concurrent callbacks on the first warm TC pair."""
     trial = json.loads((path.with_suffix("") / "interleaved.json").read_text())
@@ -490,11 +527,17 @@ def stage_continuation(path, reference):
         threads = {t for _, _, t, _ in ranges}
         if len(threads) != (2 if tag else 1):
             raise ValueError("Wrong number of stage owners")
+        spans = [[], []]
         for thread in threads:
             events = [(a, b, label) for a, b, t, label in ranges if t == thread]
             if ([label for _, _, label in events] != expected * (steps if tag else 2 * steps)
                     or any(a >= b or (i and events[i-1][1] > a) for i, (a, b, _) in enumerate(events))):
                 raise ValueError("Incomplete stage callbacks")
+            for i, (a, b, label) in enumerate(events):
+                if label == "ifn_stage_decode_post":
+                    # A full miss continues through ifn_stage_routed before
+                    # the next layer, handoff or head on the same thread.
+                    spans[int(i % len(expected) > 3 * 24)].append((a, events[i + 1][0]))
         interval = ranges[0][0], max(b for _, b, _, _ in ranges)
         activity = activity_seconds(db, interval)
         kernels = utilization(db.execute("""
@@ -506,7 +549,19 @@ def stage_continuation(path, reference):
                 or any(d["pinned_bytes"] + d["pageable_bytes"] != t["expert_upload_bytes"]
                        for d, t in zip(overlap["devices"], tiers))):
             raise ValueError("Mismatched stage activity or expert uploads")
-        return dict(steps_per_lane=steps, duration_s=(interval[1] - interval[0]) / 1e9,
+        copies = [[], []]
+        for a, b, gpu, pinned, _ in expert_events(db, interval):
+            if pinned is not None:
+                copies[gpu].append((a, b))
+        delays = []
+        for gpu in (0, 1):
+            kernels_by_time = db.execute("""
+                SELECT k.start,k.end FROM CUPTI_ACTIVITY_KIND_KERNEL k
+                JOIN StringIds s ON s.id=k.shortName
+                WHERE s.value='ifn_small_exact_expert_linear' AND k.deviceId=?
+                AND k.start>=? AND k.end<=? ORDER BY k.start""", (gpu, *interval))
+            delays.append(split_delay(sorted(spans[gpu]), kernels_by_time, copies[gpu]))
+        return dict(steps_per_lane=steps, split_delays=delays, duration_s=(interval[1] - interval[0]) / 1e9,
                     activity_s=activity, kernels=kernels, uploads=uploads, overlap=overlap)
 
 
