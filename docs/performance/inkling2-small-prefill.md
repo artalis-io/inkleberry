@@ -3695,3 +3695,48 @@ imbalance, then lost 2.5% in reversed order in native17. Both
 second processes read fewer bytes. The earlier separate runs differed
 by 1.3%. These rotations cannot isolate a small dispatch effect.
 No decode, MTP or concurrent request speedup measured here.
+
+### All-layer lookahead on fresh prompts
+
+The [loaded worker trace](#trace-of-the-loaded-worker) exposed
+1.742 s of expert transfers in 11.579 s, almost entirely in first
+windows. Eliminating that interval at fixed surrounding costs could
+save at most 15% of elapsed time. Test whether the second attention
+window can preload the following layer across both expert formats.
+This extends the earlier MXFP8 trial using the two-lane experiment's
+stored NVFP4 denominators. Only previous demand with stable RAM views
+is eligible. Protect both layers during the copy, yield at the router
+and retain the same on-demand path.
+
+On core-1, `nextall1/run.sh` under the campaign raw root builds the
+scratch driver from 3e28c25 and the archived layerstage1 loader.
+Driver SHA-256 after substitution is
+`b476f32ea9ca3149d989a008fe3a560c55e427935f85ad2d666a265949b28bff`.
+Use the dense512real2 guarded environment, 512-row attention,
+128-row direct dense chunks, FP16 expert products and unmapped
+transfers. Run `bash tools/benchmark_small_campaign.sh extended` in
+three fresh processes with PREFETCH_NEXT_MX set to 0, 1, 0. Only
+this scratch version expands that flag to all layers and records
+`next-all-yield-trial`. The maintained flag still targets MXFP8.
+
+The same seven 21,800-token development prompts ran in each process.
+Each request used new sequence state. Exclude the first C prompt
+from every column except first TTFT and sampled memory. Traffic is
+summed across the other six prompts. Storage reads use per-prompt
+process counters. Early transfers are included in expert H2D.
+
+| Arm | First TTFT s | Fresh tok/s | Worst fresh TTFT s | H2D GiB | Early GiB | Unused GiB | Storage GiB | Peak GPU MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| control | 55.07 | 1707 | 16.64 | 1007.02 | 0 | 51.58 | 35.32 | 90864 / 89314 |
+| early | 35.16 | 1889 | 13.19 | 1020.99 | 249.56 | 64.93 | 6.81 | 90864 / 89312 |
+| after | 33.82 | 1941 | 13.48 | 1010.94 | 0 | 56.03 | 6.09 | 89126 / 89314 |
+
+All 21 predictions, logit digests and expert dispatch counts matched
+dense512real2. No boundary swap was observed. The first process read
+107.43 GiB during startup alone and is a poor speed reference.
+Compared with the return control, early staging lost 2.6%, increased
+unused traffic by 8.90 GiB and took longer on five of six fresh
+prompts. The router's prefetch join cost 72–108 ms per fresh request
+versus 29–44 ms on return. A concurrent checkpoint download was
+active throughout. Reject promotion. Moving more bytes early did
+not demonstrate a shorter critical path.
