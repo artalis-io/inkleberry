@@ -2451,3 +2451,51 @@ Reject at this screening stage. No mixed workload or additional
 trace was run for this variant. A promising follow-up would reduce
 the transferred bytes themselves and account for the next pair's
 prefill after any changes to decode residency.
+
+## Solo stripe residence and join costs · 16 December
+
+The [one-row ownership experiment](inkling2-small-streaming.md#keeping-experts-on-their-prompt-gpu-through-solo-decode--16-december)
+saved upload bytes but slowed warm decode. To locate that loss, use
+`solostripetime2` and `sololocaltime3` under the same raw root.
+Each `run.sh` instruments the test callback on 7e3deb0 with
+`time.monotonic_ns()` and repeats the Hungarian 8,192 / 128 workload
+three times. In `sololocaltime3`, run `bash visits.sh` to join the
+`trial/long8192/visits-*.json` files. Both builds reproduced the
+reference outputs and both digests. The join checks identical ordered
+expert IDs and layer order at every position, plus uploaded bytes
+against both GPUs' combined counters. No rate claim uses traced runs.
+
+The two warm requests yielded 12,192 layer visits per arm. One
+layer-owned visit missed all eight experts and continued outside the
+callback. Exclude that position on both sides for this timing table.
+The first request had ten such visits. The separate end-to-end
+measurements include all work.
+
+| Same visit on both arms | Count | Layer callback ms | Stripe callback ms | Stripe minus layer ms |
+|---|---:|---:|---:|---:|
+| Both resident | 9,798 | 2012.4 | 2329.5 | +317.1 |
+| Stripe alone resident | 225 | 245.4 | 55.2 | −190.2 |
+| Layer alone resident | 212 | 44.9 | 238.7 | +193.8 |
+| Both uploaded | 1,956 | 2526.7 | 2548.5 | +21.8 |
+
+A warm resident stripe visit averaged 237.9 µs over 10,023 visits.
+The host spent 1.05 µs entering dispatch, 38.89 rebuilding the
+peer residency flags, 54.07 routing and starting both waves,
+16.44 recording touches, 110.78 in the join and 16.69 finishing
+the ordered result. These are elapsed host intervals. The join
+includes outstanding GPU execution, cross-device return, scatter
+and stream waits. Removing all 110.78 µs is not a realistic target.
+Layer-owned resident visits averaged 205.5 µs including computation.
+
+The 384 membership probes in the flag loop alone could account for
+the observed resident difference. At 48 visits per step and the
+measured hit and miss costs, eliminating that loop entirely could
+save about 1.9 ms of a roughly 39 ms warm interval. The next test
+therefore changed the host representation of residency while leaving
+the GPU join intact.
+
+The first instrumented scripts (`solostripetime1`, `sololocaltime1`)
+failed at Python parsing before executing the model. The second local
+trace missed uploads made by the all-missing fallback. The third
+recorded the full miss mask, charged all eight layer-specific payloads
+outside the callback for those visits and reconciled the total.

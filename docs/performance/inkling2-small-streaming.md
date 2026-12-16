@@ -1653,3 +1653,90 @@ These intervals cover repeats of one prompt. C has only two warm
 samples and a 4.1% pooled decode regression. Neither panel establishes
 a fresh-prompt advantage across workload transitions. Keep the
 experiment outside the maintained driver.
+
+## Incremental expert residency for striped decode · 16 December
+
+[The callback breakdown](inkling2-small-profiling.md#solo-stripe-residence-and-join-costs--16-december)
+found a 39 µs host scan on a resident visit. In scratch only, update
+one byte after each successful route descriptor insertion or removal.
+Pass the peer's existing 384-byte layer row directly to the striped
+decode helper. This costs 18 KiB per device cache on the host. The
+prompt path continues to create its own snapshot. No changes to
+the joins, math, CUDA binary, layer ownership or explicit peer access.
+The test checks the entire mask against live keys after each request.
+
+The same raw root contains `solostripehu1`, `solomaskhu1` and
+`solomaskhuafter2` in chronological order. Each uses the preceding
+Hungarian launch with `SUITE=held LENGTH=8192 TC_OUTPUTS=128 REPEAT=7`.
+The middle arm's `run.sh` includes the scratch transform. Its original
+post-run assertion on identical prefill demand counts **failed**.
+An automatic follow-up gated on that assertion stopped before inference.
+Inspection in `solomaskhu1/reconcile.sh` found equal physical loads
+and bytes. The predictor yields to the demand thread. The same
+transfer can count as a prefetch followed by a hit, or as a demand
+miss when prefetch defers it. The physical totals were 13,753 on
+first use and 5,985 / 5,957 / 5,972 / 5,974 / 5,974 / 5,974 on
+repeats. All predicted transfers were used. Decode hits, misses
+and bytes matched per device, as did all tokens, both digests
+and TC pick counts. This separate check preserved the failed run.
+No numerical assertion changed.
+
+The campaign summary now exposes `runs[].prompt_uploads` when both
+prefetch and phase counters exist. It adds completed predictions
+to demand misses and checks that predicted and demand bytes each
+correspond to an integral mixture of the two expert formats.
+
+```bash
+python3 -B tools/benchmark_small_campaign.py summarize \
+  "$RAW/solomaskhu1/trial/long8192/generation.json"
+```
+
+### Hungarian reversal with the same striped CUDA code
+
+| Arm | First decode | Warm decode median [range] | Median warm prefill | Median wall output/s | Warm p95 / p99 ITL ms |
+|---|---:|---:|---:|---:|---:|
+| Scan before | 24.65 | 25.63 [25.20–25.76] | 1533 | 12.42 | 52.39 / 60.57 |
+| Incremental | 25.53 | 26.39 [25.98–26.70] | 1533 | 12.59 | 51.19 / 59.05 |
+| Scan after | 24.66 | 25.22 [24.71–25.41] | 1526 | 12.30 | 53.46 / 60.70 |
+
+Rates in tokens/s. Against the two scans, the median warm decode
+gain was 2.95% [2.42%, 3.58%] and 4.64% [4.06%, 5.51%] using
+`benchmark_small_campaign.reversal` on six repeats per arm.
+Median wall rate improved 1.40% and 2.34%. Prefill intervals
+included zero change. The later scan also reconciled all seven
+physical totals. The masked arm sampled 90,692 / 91,258 MiB on
+the GPUs and 286,881,524 KiB peak RSS.
+
+The earlier layer-owned driver reached 26.29–26.38 tok/s on this
+prompt. Keeping the striped cache now matches that warm decode
+rate approximately while retaining the benefit on the next prompt.
+This comparison does not imply the same gain on fresh prompts,
+longer continuations or the production Mini engine.
+
+### Longer C screen and disposition
+
+`solomaskc1` repeats `solostripe1` with the same masked driver as
+the Hungarian trial, 512 outputs and three requests. The same
+prefetch demand equality assertion failed. Its separate
+`reconcile.sh` confirmed 14,062 / 6,505 / 6,719 physical prompt
+loads on both arms. Per-GPU prompt and decode bytes, decode hits
+and misses, all 1,536 tokens, both digests per run and TC counts
+matched. Sampled peaks were 89,134 / 89,312 MiB and RSS
+298,733,052 KiB.
+
+| Metric | Scan | Incremental |
+|---|---:|---:|
+| First decode tok/s | 23.79 | 24.77 |
+| Mean warm TTFT s | 5.714 | 5.728 |
+| Pooled warm decode tok/s | 23.36 | 24.53 |
+| Pooled warm output/s incl. prefill | 18.56 | 19.28 |
+| Warm p95 / p99 ITL ms | 56.04 / 64.55 | 53.79 / 61.92 |
+
+Two warm repeats are a screen only. The masked stripe reached
+the layer-owned control's 24.37 tok/s while retaining the better
+prompt cache. Keep this candidate isolated pending workload
+transitions and [paired traffic reconciliation](inkling2-small-batching.md#peer-residency-lookup-on-independent-pairs--16-december).
+The rate still leaves about 17 ms per token to recover for 42 tok/s
+at this length. Optimizing the entire measured resident join alone
+could not close such a gap. Profile miss staging and overlap together
+with resident device work before changing synchronization.

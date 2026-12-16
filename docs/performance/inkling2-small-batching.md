@@ -2416,3 +2416,44 @@ for i in 1 2; do
         "$RAW/layerstage$i/control/pair8192/interleaved.json" || exit 1
 done
 ```
+
+## Peer residency lookup on independent pairs · 16 December
+
+Repeat the [solo scan experiment](inkling2-small-streaming.md#incremental-expert-residency-for-striped-decode--16-december)
+on the protected turnover corpus. Both new arms used the
+`clipb2/nv.so` v3 binary and the 7e3deb0 test source with only the
+middle arm updating the layer mask on descriptor changes. The
+earlier `clipb2` control predates the solo protection option. Its
+paired protection fraction was also 90%. Each raw directory's
+`run.sh` records the driver and launch. Use `TC_TURNOVER=corpus
+TC_PAIR=protected TC_OUTPUTS=128 LENGTH=8192 REPEAT=3` with
+`bash tools/benchmark_small_campaign.sh extended` in that guarded
+environment. Raw panels are in `candidate/pair8192/interleaved.json`.
+
+Each pair advances two independent histories for 127 steps after
+two sequential prefills. Rates use 254 transitions divided by
+decode wall time. ITL is nearest-rank p95 over 254 within-lane
+emission gaps in milliseconds. There is one observation per pair.
+
+| Arm | Pair 1 tok/s · p95 | Pair 2 tok/s · p95 | Pair 3 tok/s · p95 |
+|---|---:|---:|---:|
+| clipb2 | 19.51 · 134.91 | 14.50 · 198.36 | 18.62 · 167.44 |
+| pairmasktrial1 | 20.09 · 131.25 | 14.81 · 199.20 | 18.99 · 165.59 |
+| pairmaskcontrol1 | 19.56 · 134.78 | 14.52 · 197.62 | 18.60 · 166.64 |
+
+The serial qualification passed for both new panels, including
+tokens, both logit digests and TC counts for all six requests.
+Shared picks, remote picks, parallel refill counts and tile counts
+matched. The separate per-GPU traffic equality check **failed**
+for both new panels. Compared with clipb2, the mask loaded two
+additional experts on GPU 1 for pair 3 (+50,761,728 bytes).
+The later scan loaded one additional expert each for pairs 2
+and 3 (+17,915,904 bytes each). Prompt upload volumes had
+already diverged. The reports do not identify the first different
+victim. Peak RSS with the mask was 379,677,604 KiB and sampled
+GPU peaks were 90,872 / 91,258 MiB.
+
+Keep this as a screening result. The roughly 2–3% decode gain
+does not establish an isolated win on matched transfer schedules.
+Capture cache keys at each prefill boundary before attributing
+differences in the next continuation to the dispatch change.
