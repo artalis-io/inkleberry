@@ -2055,3 +2055,37 @@ their respective payload sizes. Across both workers summed eviction
 time rose from 0.36 and 0.35 s to 2.17 and 2.19 s. These overlapping
 host intervals cannot be added to wall time. Check the allocator
 reserve condition before attributing these stalls to PCIe bandwidth.
+
+### Distinguishing reserve pressure from expert budget exhaustion
+
+On core-1, `mxmargin1/run.sh` used the same six fresh 21,800-token
+requests after one cold request, with the MX retention cutoff held
+at 16 for every arm. This is the FP16 expert control profile. The
+scratch driver based on 514261f counted free-memory and budget
+conditions immediately before each eviction in `access`. For the middle
+arm only, pass `info.value - (32 << 20)` to `needs_eviction` to stop
+pool growth earlier. Keep the actual free-memory test for reuse and
+the 8 GiB reserve unchanged. Run `bash tools/benchmark_small_campaign.sh extended` with the dense512real2 settings, EXPERT_PINNED_MIB=61432 and
+PREFETCH_NEXT_MX=0. Patched driver SHA-256
+`ff4ff5fbbd3081696db13e2e5848f326b6caeac191bc09e7d882d1b00f401938`.
+
+Warm totals over both workers. Pressure counts eviction decisions with
+less than reserve plus 2 MiB available. Below counts the subset already
+below reserve. Neither counts unique allocations. The reserve is an
+admission check, so other allocations may still consume it.
+
+| Growth margin | tok/s | Worst s | Pressure | Below | Reused slots | Summed eviction s | Upload GiB | Process reads GiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 before | 1954 | 11.89 | 4373 | 57 | 49247 | 4.27 | 1003.63 | 0.10 |
+| 32 MiB | 1913 | 13.06 | 55 | 55 | 53470 | 2.37 | 1003.91 | 4.07 |
+| 0 after | 1951 | 12.03 | 4206 | 57 | 49459 | 4.11 | 1004.42 | 1.15 |
+
+No observed eviction started over the resident byte budget. On the
+fourth warm prompt the controls recorded 3,985 and 3,973 pressure
+events, all inside the 2 MiB guard band. The extra margin reduced
+those to zero. Wall time fell to 10.61 s from 11.89 and 12.03 s.
+All 21 predictions, logit digests and TC pick counts matched
+dense512real2 with zero prompt swap. Peak sampled GPU usage was
+90,868 / 89,312 MiB across the trial. Reject the blanket margin for now.
+It fixed the local churn but lost about 2% over the rotation. Variable
+reads during the concurrent Maya download limit attribution.
