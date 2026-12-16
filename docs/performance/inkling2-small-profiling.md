@@ -2426,3 +2426,28 @@ with sampled GPU peaks of 90,690 / 91,266 and 90,690 / 91,270 MiB.
 These single panels against the preceding controls showed no
 material gain. Reject the extra ownership path. Peak RAM includes
 mapped files. No prefix reuse or change to Mini was involved.
+
+### Queue consecutive eligible expert transfers
+
+The same test with `$RAW/bulkstage1/early/pair8192/interleaved.json`
+queues consecutive misses in selection order on the upload stream
+until the first ineligible victim or source. It holds each retired
+slot separately, drains the stream before the first publication and
+consumes the resulting slots in order. The scratch tag is
+first_trial=queue-reuse-v1. The driver digest is
+`fbe65304c0b7cf349c8e9c1e9db3b0c7bfe475b35156554f0b2410b65fc308f1`.
+The raw directory retains run.sh and experiment.patch from 8fcf3d7.
+No additional staging allocation or kernel change was needed.
+
+On the two warm repository pairs, the number of earlier submissions
+rose from 9,484 to 16,396 (subtract the first cumulative EARLY_DMA
+counts from the last). All six histories matched the independent
+reference. Aggregate decode reached 22.17 tok/s compared with 22.14
+ordinary. Prefill measured 1144.98 tok/s and end-to-end throughput
+9.94 vs 9.95 outputs/s. ITL p95 / max was 149 / 343 ms. Peak RSS
+was 379,592,376 KiB and sampled GPU peaks were 90,690 / 91,266 MiB.
+Uploads remained at 885.28 MiB per transition vs 885.69 ordinary.
+Reject at this screening stage. No mixed workload or additional
+trace was run for this variant. A promising follow-up would reduce
+the transferred bytes themselves and account for the next pair's
+prefill after any changes to decode residency.
