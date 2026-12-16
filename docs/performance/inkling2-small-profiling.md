@@ -2737,3 +2737,31 @@ and full-logit softcap, digest, selection and next-token preparation
 separately. The 360 ms interval spans all of these token-boundary
 operations. Keep validation enabled. Even eliminating the three gaps
 entirely would give only 1.20× on this trace at fixed remaining cost.
+
+### Inside the scalar frame and token gaps · 16 December
+
+Run `hostwatch2/run.sh` under the [raw root](inkling2-small-streaming.md#reproduction-and-integrity)
+with the source archive from `f1af69b`. This diagnostic adds
+monotonic C timers to the scalar forward and Python timers around
+hashing and selection. The host is built with the 8K frame library,
+no parallel softcap, and the same CUDA binary as `cliphu1`.
+`hostwatch1` failed to compile because of incorrectly escaped newlines.
+The corrected run matched all seven 8,192-token Hungarian requests
+against `cliphu1` on 128 outputs each, both logit hashes, TC counts
+and per-card decode hits, misses and bytes. No swap.
+
+| Operation | Median ms per transition |
+|---|---:|
+| Prepare attention inputs | 1.818 |
+| Prepare MLP input | 1.496 |
+| Apply full-vocabulary softcap | 1.483 |
+| Hash logits | 0.329 |
+| Check finite values and choose first maximum | 0.600 |
+
+Each sample is the mean over 127 transitions, then take the
+median of the six warm requests. Ignore the sixth timer field.
+It wrapped prompt embedding reads rather than the scalar path.
+This leaves scalar embedding time unmeasured. Neither this run
+nor the preceding NVTX profile permits removing validation costs
+from reported throughput. The biggest single group is the 3.31 ms
+of scalar frame work. See the [short-window CUDA comparison](inkling2-small-prefill.md#short-window-frame-reductions--16-december).

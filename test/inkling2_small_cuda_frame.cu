@@ -73,6 +73,44 @@ __global__ void ifn_frame_scores(const float *state, const float *scales, const 
     scores[(blockIdx.z * gridDim.y + depth) * rows + r] = sum * (1.f / sqrtf(float(ifn_width)));
 }
 
+#ifdef IFN_SMALL_SHORT_FRAME
+constexpr int ifn_short_rows = 128;
+
+// For short windows, one block forms the products for a single row.
+// The final sum must follow the host channel order, including rounding.
+template<bool score>
+__global__ void ifn_frame_short(const float *state, const float *scales, const float *query,
+                                float *output, int rows, int archived) {
+    __shared__ float products[ifn_width];
+    const int row = blockIdx.x, depth = blockIdx.y;
+    const auto *x = state + depth * ifn_width * rows + row;
+    const float scale = score && depth >= archived ? scales[(depth - archived) * rows + row] : 1.f;
+    for (int d = threadIdx.x; d < ifn_width; d += blockDim.x) {
+        const float v = x[d * rows];
+        products[d] = score ? query[blockIdx.z * ifn_width + d] * (v * scale) : v * v;
+    }
+    __syncthreads();
+    if (threadIdx.x != 0)
+        return;
+    float sum = 0.f;
+#pragma unroll 32
+    for (int d = 0; d < ifn_width; ++d)
+        sum += products[d];
+    output[(blockIdx.z * gridDim.y + depth) * rows + row] =
+        score ? sum * (1.f / sqrtf(float(ifn_width))) : 1.f / sqrtf(sum / float(ifn_width) + 1e-6f);
+}
+#endif
+
+static void ifn_frame_norm(const float *input, float *scales, int rows, int groups) {
+#ifdef IFN_SMALL_SHORT_FRAME
+    if (rows <= ifn_short_rows) {
+        ifn_frame_short<false><<<dim3(rows, groups), 256>>>(input, nullptr, nullptr, scales, rows, 0);
+        return;
+    }
+#endif
+    ifn_frame_rms<<<dim3((rows + 31) / 32, groups), 32>>>(input, scales, rows);
+}
+
 __global__ void ifn_frame_mix(const float *state, const float *scales, const float *scores,
                                float *mixed, int rows, int archived, int count) {
     const int j = blockIdx.x * blockDim.x + threadIdx.x;
@@ -133,17 +171,23 @@ static cudaError_t ifn_frame_project(int rows, int count, int archived, int bran
     const float *state, float *mixed, float *result, const float *q, const uint16_t *gain,
     float *scores, float *norm, float *final_norm, float *host) {
     const int size = rows * ifn_width, n = rows * branches * count;
-    const int blocks = (rows + 31) / 32;
     if (q) {
-        ifn_frame_rms<<<dim3(blocks, count - archived), 32>>>(state + archived * size, norm, rows);
-        ifn_frame_scores<<<dim3(blocks, count, branches), 32>>>(state, norm, q, scores, rows, archived);
+        ifn_frame_norm(state + archived * size, norm, rows, count - archived);
+#ifdef IFN_SMALL_SHORT_FRAME
+        if (rows <= ifn_short_rows)
+            ifn_frame_short<true><<<dim3(rows, count, branches), 256>>>(
+                state, norm, q, scores, rows, archived);
+        else
+#endif
+            ifn_frame_scores<<<dim3((rows + 31) / 32, count, branches), 32>>>(
+                state, norm, q, scores, rows, archived);
         IFN_FRAME_TRY(cudaMemcpy(host, scores, n * sizeof(float), cudaMemcpyDeviceToHost));
         ifn_frame_softmax(host, rows, count, branches);
         IFN_FRAME_TRY(cudaMemcpy(scores, host, n * sizeof(float), cudaMemcpyHostToDevice));
         ifn_frame_mix<<<dim3(size / 256, branches), 256>>>(state, norm, scores, mixed, rows, archived, count);
     }
     const float *input = q ? mixed : state;
-    ifn_frame_rms<<<dim3(blocks, branches), 32>>>(input, final_norm, rows);
+    ifn_frame_norm(input, final_norm, rows, branches);
     ifn_frame_finish<<<dim3(size / 256, branches), 256>>>(input, final_norm, gain, result, rows);
     IFN_FRAME_TRY(cudaGetLastError());
     return cudaSuccess;

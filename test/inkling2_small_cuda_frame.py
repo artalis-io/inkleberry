@@ -5,11 +5,12 @@ import ctypes as C
 import hashlib
 from pathlib import Path
 import random
+import time
 
 from inkling2_small_text import HIDDEN
 
 
-def resident(lib, frames, weights, query, windows, *, device=False):
+def resident(lib, frames, weights, query, windows, *, device=False, samples=None):
     """Feed projections back as synthetic post outputs. Compare partitions bytewise."""
     owner = C.c_void_p()
     create, step, free = lib.ifn_small_frames_create, lib.ifn_small_frames_run, lib.ifn_small_frames_free
@@ -27,6 +28,7 @@ def resident(lib, frames, weights, query, windows, *, device=False):
     row_bytes = HIDDEN * C.sizeof(C.c_float)
     data = (C.c_float * (max(windows) * 3 * HIDDEN))()
     digest = hashlib.sha256()
+    elapsed = 0
     if create(C.byref(owner), sum(windows)):
         raise AssertionError("Resident allocation failed")
     try:
@@ -45,8 +47,12 @@ def resident(lib, frames, weights, query, windows, *, device=False):
             for count in windows:
                 source = C.byref(history, offset * 9 * row_bytes)
                 for phase in range(3):
+                    if samples is not None:
+                        start_ns = time.perf_counter_ns()
                     if step(owner, layer, offset, count, weights, source, tile, phase, False):
                         raise AssertionError((layer, offset, phase))
+                    if samples is not None:
+                        elapsed += time.perf_counter_ns() - start_ns
                     if phase < 2:
                         branches = 3 if not phase and weights[12] else 1
                         # Only the test reads back the device result.
@@ -60,16 +66,21 @@ def resident(lib, frames, weights, query, windows, *, device=False):
                 digest.update(output)
         digest.update(C.string_at(C.addressof(history) + (sum(windows) - 1) * 9 * row_bytes,
                                   9 * row_bytes))
+        if samples is not None:
+            samples.append(elapsed)
         return digest.digest()
     finally:
         if free(owner):
             raise AssertionError("Resident release failed")
 
 
-def run(library, check_resident=False, rows=33):
+def run(library, check_resident=False, rows=33, control=None):
     lib = C.CDLL(str(library.resolve()))
     rng = random.Random(13)
-    if not 1 <= rows <= 128 or (check_resident and rows != 33):
+    lower, upper = (4, 130) if check_resident else (1, 128)
+    if control:
+        lower, upper = 2, 130
+    if not lower <= rows <= upper:
         raise ValueError("Invalid frame row count")
     frames = (C.c_float * (rows * 9 * HIDDEN))(*(rng.uniform(-1, 1) for _ in range(rows * 9 * HIDDEN)))
     attention = (C.c_float * (rows * HIDDEN))(*(rng.uniform(-2, 2) for _ in range(rows * HIDDEN)))
@@ -79,12 +90,25 @@ def run(library, check_resident=False, rows=33):
     for slot in (15, 16, 17, 20):
         weights[slot] = C.addressof(gain)
     weights[19] = C.addressof(query)
+    if control:
+        # Measure the synchronous device stages only. Validate every layer
+        # outside the timers against the control's host transport.
+        baseline = C.CDLL(str(control.resolve()))
+        reference = resident(baseline, frames, weights, query, [rows])
+        for label, impl in (("before", baseline), ("candidate", lib), ("after", baseline)):
+            samples = []
+            for _ in range(7):
+                if resident(impl, frames, weights, query, [rows], device=True, samples=samples) != reference:
+                    raise AssertionError(("Frame output differs", label, rows))
+            print(label, rows, "warm ns", *samples[1:])
+        return
     if check_resident:
-        reference = resident(lib, frames, weights, query, [33])
-        for device, windows in [(False, [31, 2]), (True, [33]), (True, [31, 2])]:
+        # 130 versus 128+2 exercises both sides of the short-frame dispatch.
+        reference = resident(lib, frames, weights, query, [rows])
+        for device, windows in [(False, [rows - 2, 2]), (True, [rows]), (True, [rows - 2, 2])]:
             if reference != resident(lib, frames, weights, query, windows, device=device):
                 raise AssertionError(("Frame history depends on transport or split", device, windows))
-        print("All 48 resident layers matched across 33 and 31+2 rows")
+        print(f"All 48 resident layers matched across {rows} and {rows - 2}+2 rows")
         return
     compare = lib.ifn_small_frame_shadow
     compare.argtypes = [C.c_size_t, C.POINTER(C.c_void_p), C.c_void_p, C.c_size_t, C.c_void_p]
@@ -109,6 +133,8 @@ if __name__ == "__main__":
     parser.add_argument("library", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--resident", action="store_true")
-    mode.add_argument("--rows", type=int, default=33, help="compare 1–128 rows at all 48 layers")
+    mode.add_argument("--benchmark-against", type=Path, help="resident control library for 2–130 rows")
+    parser.add_argument("--rows", type=int, default=33,
+                        help="1–128 rows, or 4–130 with --resident, within the compiled window")
     args = parser.parse_args()
-    run(args.library, args.resident, args.rows)
+    run(args.library, args.resident, args.rows, args.benchmark_against)

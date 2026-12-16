@@ -2586,3 +2586,103 @@ put the rollback boundary in the preceding tile. Use the existing
 `--wide-dense --long-prompt` options on the exact build. Test the
 experimental tensor-core arithmetic separately with a matched
 untiled tensor-core build and identical prompts.
+
+### Short-window frame reductions · 16 December
+
+The [scalar timer](inkling2-small-profiling.md#inside-the-scalar-frame-and-token-gaps--16-december)
+puts the host cost of preparing attention and MLP inputs at 3.31 ms
+per transition. Could we already move this to the existing resident
+CUDA path? At small widths only a few lanes of the warp participate
+in each 4,608-channel reduction. In the [frame fixture](../../test/inkling2_small_cuda_frame.cu),
+`-DIFN_SMALL_SHORT_FRAME` instead gives each row and depth a
+256-thread block. Threads form the products in parallel. After one
+barrier, thread zero sums all products in the same FP32 order as
+the host. This costs 18 KiB shared memory per block and no additional
+persistent allocation. The softmax remains on the host. Rows above
+128 retain the existing kernel. The flag is off by default.
+
+Under the [raw root](inkling2-small-streaming.md#reproduction-and-integrity),
+`framemin2` timed frame projections across all 48 layers after packing,
+including host softmax, excluding staging, export and comparison.
+The one-row median was 25.38 ms. Unrolling by 64 (`framemin64`)
+regressed to 30.56 ms. Shared products (`frameminshare1`) cut that
+to 5.51 ms. Seven sweeps per width, first excluded. All rows matched
+the CPU shadow bytewise. The first attempt (`framemin1`) exposed
+only one GPU to the dual-device check and failed at layer 24.
+Even the improved one-row kernel costs more than today's scalar
+host work. Keep scalar decode on its existing path.
+
+Build both libraries with `pairwindow8k1/frame.sh` (CUDA 13.5,
+sm_120a, 8K windows, FMA contraction disabled), adding only the
+short-frame define to the candidate. `shortcheck2` linked the
+shadow host with the candidate. CPU comparisons and malformed
+gain recovery passed at 1, 2, 4, 7, 8, 31, 32, 33, 64, 127 and
+128 rows. Resident host and device transports matched across
+33 vs 31+2, 129 vs 127+2 and 130 vs 128+2. Compute Sanitizer
+memcheck reported zero errors on the 130-row split.
+
+#### Reproduce the frame comparison
+
+Use the frame-only shared libraries on two reserved cards. From
+the raw root, `framerangefinal` has the default build and
+`shortcheck2` the candidate. `shortpanel1/measure.log` records
+six warm samples per arm in ns, after one warm-up per arm.
+
+```sh
+for rows in 2 4 7 8 32 64 128 129 130; do
+    python3 -B test/inkling2_small_cuda_frame.py shortcheck2/frame.so \
+        --benchmark-against framerangefinal/frame.so --rows "$rows"
+done
+```
+
+The [comparison](../../test/inkling2_small_cuda_frame.py) sums
+synchronous resident stage calls across 48 layers. It includes
+constant uploads and the half-way handoff. Allocation, hashing
+and diagnostic readbacks stay outside the timer. Every layer's
+synthetic projections and the final frame matched the control's
+host-transport digest on all 189 sweeps. These are frame rows.
+They do not represent independent generation requests.
+
+| Rows | Default ms | Short enabled ms | Default again ms |
+|---:|---:|---:|---:|
+| 2 | 27.125 | 6.744 | 27.112 |
+| 4 | 27.737 | 6.835 | 27.719 |
+| 7 | 27.908 | 6.962 | 27.911 |
+| 8 | 28.038 | 7.100 | 28.036 |
+| 32 | 29.143 | 9.284 | 29.133 |
+| 64 | 30.192 | 11.164 | 30.168 |
+| 128 | 31.711 | 14.472 | 31.677 |
+| 129 | 32.137 | 32.141 | 32.143 |
+| 130 | 32.267 | 31.879 | 31.927 |
+
+#### One short window in a full request
+
+Use each raw `run.sh` for the campaign environment. For this
+isolated test, allow 8,199 input IDs in the extended launcher and
+set `--prefill-width 16384` so they reach the host in one call.
+The 8K compiled window yields 8,192 + 7 rows per layer.
+`frametailbase1` tried an unsupported width of 8,199 and stopped
+at argument validation. Run `SUITE=held LENGTH=8199 TC_OUTPUTS=8
+REPEAT=7 bash tools/benchmark_small_campaign.sh extended` in the
+modified scratch launcher with Hungarian input, no prefix reuse,
+and unchanged head, attention, expert and host binaries. The first
+control used the earlier frame library. The second rebuilt the
+default from the same source as the short candidate.
+
+| Arm | First TTFT s | Warm TTFT s | Warm prefill tok/s | Warm ITL p95 / p99 ms |
+|---|---:|---:|---:|---:|
+| frametailbase2 | 25.490 | 7.293 | 1124.2 | 134.5 / 154.8 |
+| frametailshort1 | 25.498 | 7.247 | 1131.4 | 133.0 / 154.5 |
+| frametailafter1 | 25.520 | 7.292 | 1124.4 | 133.4 / 154.7 |
+
+All 56 tokens per arm, both logit digests, tensor-core pick counts
+and per-card prompt and decode bytes matched across arms. No swap
+or process storage reads. Candidate RSS peaked at 292,270,548 KiB,
+sampled GPU memory at 90,702 / 91,268 MiB, equal to the first
+control's device peaks. Median warm throughput rose 0.63% and
+0.62% (paired 95% bootstrap intervals +0.16 to +0.67% and +0.44
+to +0.67%, six repeats, 10,000 resamples). Timing noise and work
+outside the frame kernels contribute to TTFT differences. No
+decode gain established from 42 warm intervals per arm. Retain the
+fast path for opt-in experiments with short windows. This screen
+does not qualify a default switch or a change to Mini.
