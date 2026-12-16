@@ -1117,3 +1117,47 @@ The pinned [UD-Q4_K_XL shards](https://huggingface.co/unsloth/Inkling-2-Small-GG
 total 329.83 GiB. get.sh verifies each partial file against the
 revision's LFS SHA-256 before renaming. These are build and trace
 results only. Full-model comparison awaits verified weights.
+
+### Matched token replay for the reporting build
+
+The [ef17e5a server statistics](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L3497-L3505)
+read only dev_cache(0) for prefill copies and bytes. The one-shot CLI
+instead sums both devices. Do not double the server number, since
+expert placement and cache misses need not be symmetric.
+
+The isolated `src-counters` variant adds cumulative bytes, hits and
+misses at start, prefill completion and decode completion for each
+GPU. See `counts.py`, `counters.patch` and `build-counters.sh` under
+the Maya raw root above. SHA-256 of build-counters/maya-ik2 is
+`bcfbade1a59849953e4125f68bb0c9e17e1a6d9c9446fd7fe4517ab2ef3b80fd`.
+Use it for traffic only. Time the no-mapping build separately.
+Snapshots count expert cache traffic, excluding dense and peer copies.
+
+Run the reference build with `IK2_EP=1`, two GPUs, FP16 KV,
+`--ctx 32768 --serve-ik2` and stdin generated below. Apply the
+usual two-device reservation and memory guards first. Keep each
+panel in its own process. With RAW pointing to the Inkleberry
+campaign directory and the working directory at the checkout root:
+
+```bash
+panel="$RAW/dense512real2/extended/long21800/generation.json"
+solo="$RAW/dense512solo/control/long8192/generation.json"
+python3 -B tools/benchmark_small_maya.py "$panel" --rounds 3 >rotation.in
+python3 -B tools/benchmark_small_maya.py "$solo" >decode.in
+# After execution, use the same report and rounds as the input.
+python3 -B tools/benchmark_small_maya.py "$panel" --rounds 3 --log rotation.log
+python3 -B tools/benchmark_small_maya.py "$panel" --rounds 3 --log traffic.log --counter-devices 2
+```
+
+Input generation passed on the actual panels. The rotation has 21
+requests followed by QUIT (SHA-256 prefix 80837c1744b8). Report the
+first request, the next six new prompts and the two later rotations
+separately. Decode has one 8K C input and 512 outputs (9af86e0736cd).
+Use fresh launches for repeated solo measurements. All runs request
+greedy decoding without stop IDs. Reject any nonzero cached length,
+incomplete request or missing counter. Decode counts only transitions
+after the first prediction. These are engine-reported phase intervals,
+not client TTFT. The server snapshots prompt state before its prefill
+timer ends. For one output the decode rate is undefined. Validate
+prompt counts and identical IDs, then report predictions separately
+for the different quantizations. Full weight execution is pending.
