@@ -967,3 +967,61 @@ Local host tests covered dispatch and accounting. A temporary
 delayed-copy stand-in exercised slot reuse and failure cleanup with
 ASan and UBSan. [GPU qualification](inkling2-small-results.md#independent-double-buffered-uploaders)
 passed numerical checks and regressed throughput. Keep direct uploads.
+
+### Does a second remote use justify local admission?
+
+After the [long peer run](inkling2-small-results.md#longer-continuation-on-the-same-c-prompt),
+we measured the cost of the peer callback directly. Start with
+`968822c`, the same `peerd1` binary, 8,192 C input tokens, 512
+outputs and three requests. Raw `peercost512a/run.sh` sets
+`INKLEBERRY_SMALL_TRACE_CONTINUATION=1` and records the step, layer,
+remote slot mask and monotonic wall duration around the synchronous
+peer helper in `DeviceExperts.refill`. Reconciled callback uploads
+with both runtime counters, and matched every token, first and full
+logit hash and prompt TC count against `peerd512ctrl`. This traced
+run is excluded from speed reports.
+
+| Request | Remote calls | Expert rows | Distinct (layer, expert) | Median call µs | Total call s | Calls entirely eliminated s | Minimum new weight GiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| First | 18,366 | 54,792 | 1,705 | 155 | 2.992 | 2.816 | 31.45 |
+| Repeat 1 | 4,618 | 9,756 | 312 | 128 | 0.589 | 0.562 | 7.39 |
+| Repeat 2 | 1,552 | 3,801 | 158 | 134 | 0.211 | 0.196 | 4.29 |
+
+For the last two columns, reset the seen set at each request.
+Read remote masks in step order. Charge the payload of each key
+on its second remote appearance, once. Count the duration of a call
+only if **all** its remote keys had already appeared before it.
+This assumes a fixed route and no subsequent eviction. The first
+request would need at least 0.59 s at 53.55 GiB/s, or 1.17 s at
+26.84 GiB/s, for the new weights alone. Callback time includes work
+overlapping local projections. It cannot all be recovered. The
+first request still spent 5.73 ms per token in the peer helper over
+steps 128–511. Repeat 2 spent just 0.40 ms per token there.
+
+The live scratch trial `promote512a/run.sh` used the existing local
+refill path from host memory on the second and later peer opportunities
+in a request. Each request started with empty frequency counters.
+It used the same GPU binary as both controls. No frequency predictor
+or extra weight storage was added. These three untraced generations
+of 512 tokens each matched the pinned local control's token IDs,
+prompt and full logits hashes, and TC counts. Both GPU directions
+were exercised. Peak sampled GPU usage was 90,872/89,312 MiB,
+matching the local control. No process storage reads or boundary
+swap were reported.
+
+| Policy | First decode tok/s | First upload GiB | First ITL p50/95/99 ms | Repeat decode tok/s | Repeat ITL p50/95/99 ms | Repeat total s |
+|---|---:|---:|---|---:|---|---:|
+| Local | 17.08 | 211.64 | 53/97/138 | 18.41 | 53/72/82 | 36.35 |
+| Peer | 17.17 | 176.58 | 56/78/87 | 18.19 | 53/75/101 | 35.87 |
+| Admit on second use | 16.75 | 221.79 | 55/103/114 | 18.36 | 53/70/83 | 36.41 |
+
+**Decision.** Reject second-use promotion. First-request remote
+calls fell from 18,366 to 609, but uploads increased by 45.21 GiB
+versus the peer arm and even exceeded the local control. Only
+1,181 first-request promotions were recorded. Changed evictions and
+subsequent routing locality invalidate a fixed-cache forecast.
+Repeats performed only 45 and 44 promotions, respectively. Their
+mean wall times are close to local execution. The controls came
+from the preceding experiment. This is a screening result on one
+prompt, with no claim about other thresholds or workload families.
+No promotion code was retained.
