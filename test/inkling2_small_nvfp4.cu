@@ -57,6 +57,8 @@ template<class T> static T *ifn_buffer(size_t count, bool input=false) {
 }
 
 int main(int argc, char **argv) {
+    const bool accumulate = argc > 4 && !std::strcmp(argv[argc-1], "--accumulate");
+    if (accumulate) --argc;
     if (argc != 4 && argc != 5) return 2;
     int plan = 0;
     if (argc == 5) {
@@ -68,6 +70,8 @@ int main(int argc, char **argv) {
     if (n < 1 || n > 4096 || (k != 4608 && k != 2304)) return 2;
     const int parts = std::atoi(argv[3]);
     if (parts < 1 || parts > 4) return 2;
+    // Separate scale matrices must start at complete 128-row tile boundaries.
+    if (accumulate && (parts != 4 || n % 128)) return 2;
     const int padded = (parts*n+15)/16*16, weights = ifn_width*k;
     auto *w = ifn_buffer<uint8_t>(weights/2, true);
     auto *s = ifn_buffer<uint8_t>(weights/16, true);
@@ -90,6 +94,12 @@ int main(int argc, char **argv) {
             ifn_expand<<<weights/2048,256>>>(w, s, half_w);
             ifn_cast<<<n*k/256,256>>>(x, half_x);
             IFN_TRY(!base.run(handle, n, half_w, half_x, y, nullptr));
+        } else if (arm == 4) {
+            // Same retile and pack as arm 1. Fold components into one FP32
+            // matrix in order using the GEMM epilogue for the last three.
+            ifn_retile<<<weights/4096,256>>>(s, ws, k);
+            ifn_pack<<<(n*k/16+255)/256,256>>>(x, q, xs, k, n*k/16, parts);
+            IFN_TRY(!native.accumulate(handle, n, k, w, q, xs, y, nullptr));
         } else {
             if (arm == 1) ifn_retile<<<weights/4096,256>>>(s, ws, k);
             if (arm <= 2) ifn_pack<<<(n*k/16+255)/256,256>>>(x, q, xs, k, n*k/16, parts);
@@ -102,7 +112,7 @@ int main(int argc, char **argv) {
     cudaEvent_t start, stop;
     IFN_TRY(cudaEventCreate(&start));
     IFN_TRY(cudaEventCreate(&stop));
-    for (int arm=0; arm<4; ++arm) {
+    for (int arm=0; arm<(accumulate ? 5 : 4); ++arm) {
         run(arm);
         std::vector<float> out(n*ifn_width);
         IFN_TRY(cudaMemcpy(out.data(), y, out.size()*sizeof(float), cudaMemcpyDeviceToHost));

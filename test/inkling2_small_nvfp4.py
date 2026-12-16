@@ -102,7 +102,7 @@ def metrics(y, ref):
                 cosine=float(np.sum(y*ref)/(np.linalg.norm(y)*np.linalg.norm(ref))))
 
 
-def run(probe, data, w, x, parts, fixed=0):
+def run(probe, data, w, x, parts, fixed=0, accumulate=False):
     n, k = x.shape
     if not np.isfinite(x).all() or abs(x).max() > 168:
         raise ValueError("Fixed activation gain out of range")
@@ -110,13 +110,16 @@ def run(probe, data, w, x, parts, fixed=0):
     cmd = [probe, str(n), str(k), str(parts)]
     if fixed:
         cmd.append(f"--fixed-{fixed}")
+    arms = 5 if accumulate else 4
+    if accumulate:
+        cmd.append("--accumulate")
     p = subprocess.run(cmd, input=payload, capture_output=True, timeout=90)
     if p.returncode:
         raise RuntimeError(p.stderr.decode())
-    y = np.frombuffer(p.stdout, "<f4").reshape(4, n, HIDDEN)
+    y = np.frombuffer(p.stdout, "<f4").reshape(arms, n, HIDDEN)
     if not np.array_equal(y[1:], np.broadcast_to(y[1], y[1:].shape)):
         raise ValueError("Packing and cached arms disagree")
-    times = np.fromstring(p.stderr.decode(), sep=" ").reshape(4, 11)
+    times = np.fromstring(p.stderr.decode(), sep=" ").reshape(arms, 11)
     if not np.all(np.isfinite(times) & (times > 0)):
         raise ValueError("Invalid timings")
     ref = x.astype(float) @ w.T
@@ -147,11 +150,14 @@ def main():
     for columns in (128, 1024):
         plans.add_argument(f"--fixed-{columns}", action="store_const", const=columns, dest="fixed",
                            help=f"Use a fixed {columns}-column native GEMM plan")
+    parser.add_argument("--accumulate", action="store_true", help="Append in-place FP32 epilogue timings")
     parser.add_argument("--rank", type=int, default=1, help="1-based routing frequency rank")
     parser.add_argument("--rows", type=int, nargs="+", required=True)
     args = parser.parse_args()
     if not all(1 <= n <= 4096 for n in args.rows):
         parser.error("Expected 1..4096 routed rows")
+    if args.accumulate and (args.parts != 4 or any(n % 128 for n in args.rows)):
+        parser.error("Accumulation requires four components and multiples of 128 rows")
     if not 1 <= args.rank <= EXPERTS:
         parser.error("Expected a valid expert rank")
     e, x = inputs(args.capture, args.layer, max(args.rows), args.rank)
@@ -159,7 +165,7 @@ def main():
     down, v, _ = projection(args.model, args.layer, e, "w2")
 
     def measure(data, weights, rows):
-        return run(args.probe.resolve(), data, weights, rows, args.parts, args.fixed)
+        return run(args.probe.resolve(), data, weights, rows, args.parts, args.fixed, args.accumulate)
 
     for n in args.rows:
         first, ref, half, native = measure(up, w, x[:n])

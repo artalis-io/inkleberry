@@ -29,12 +29,26 @@ struct ifn_small_nvfp4_gemm {
     }
 
     bool run(cublasLtHandle_t handle, int padded, const uint8_t *w, const uint8_t *q, float *y,
-             cudaStream_t stream) {
+             cudaStream_t stream, float alpha = 1.f/16.f, float beta = 0.f) {
         const uint64_t columns = padded;
-        const float alpha = 1.f/16.f, zero = 0;
         return !cublasLtMatrixLayoutSetAttribute(&b, CUBLASLT_MATRIX_LAYOUT_COLS, &columns, sizeof(columns)) &&
                !cublasLtMatrixLayoutSetAttribute(&c, CUBLASLT_MATRIX_LAYOUT_COLS, &columns, sizeof(columns)) &&
-               !cublasLtMatmul(handle, &op, &alpha, w, &a, q, &b, &zero, y, &c, y, &c,
+               !cublasLtMatmul(handle, &op, &alpha, w, &a, q, &b, &beta, y, &c, y, &c,
                                &choice.algo, nullptr, 0, stream);
+    }
+
+    // q and xs contain four complete planes. The 128-row alignment
+    // keeps every component on a scale tile boundary.
+    bool accumulate(cublasLtHandle_t handle, int rows, int k, const uint8_t *w, const uint8_t *q,
+                    uint8_t *xs, float *y, cudaStream_t stream) {
+        if (rows <= 0 || rows % 128) return false;
+        float alpha = 1.f/16.f;
+        for (int j=0; j<4; ++j, alpha *= 0.125f) {
+            auto *scale = xs+j*rows*k/16;
+            if (cublasLtMatmulDescSetAttribute(&op, CUBLASLT_MATMUL_DESC_B_SCALE_POINTER, &scale, sizeof(scale)) ||
+                !run(handle, rows, w, q+j*rows*k/2, y, stream, alpha, j ? 1.f : 0.f))
+                return false;
+        }
+        return !cublasLtMatmulDescSetAttribute(&op, CUBLASLT_MATMUL_DESC_B_SCALE_POINTER, &xs, sizeof(xs));
     }
 };
