@@ -40,6 +40,11 @@ if [[ $outputs != 1 ]]; then
     [[ ${1:-} = extended && $outputs =~ ^[1-9][0-9]{0,4}$ ]]
     common+=(--continue-tc)
 fi
+case ${DECODE_PEER:-0} in
+    0) ;;
+    1) common+=(--decode-peer) ;;
+    *) exit 2 ;;
+esac
 case ${DECODE_LOCAL_LRU:-0} in
     0) ;;
     1) [[ $outputs != 1 ]]; common+=(--decode-local-lru) ;;

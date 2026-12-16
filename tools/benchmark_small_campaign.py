@@ -188,6 +188,16 @@ def summarize(path, *, wall_only=False):
                     or not 0 < r["prompt_body_seconds"] <= pre
                     or r.get("prompt_swap_bytes") != [0, 0] or r.get("decode_swap_bytes") != [0, 0]):
                 raise ValueError("Invalid TC continuation evidence or sampled swap")
+        if "decode_peer" in report or "peer_cumulative" in r:
+            counters = r.get("peer_cumulative", [])
+            if (report.get("decode_peer") != "mixed-remote-hits-v1" or not report.get("continuation")
+                    or report.get("layer_cut") != 24 or len(counters) != 2):
+                raise ValueError("Invalid decode peer profile")
+            previous = report["runs"][i-1]["peer_cumulative"] if i else [[0, 0], [0, 0]]
+            for (groups, rows), (old_groups, old_rows) in zip(counters, previous, strict=True):
+                calls = groups - old_groups
+                if not 0 <= calls <= 24 * useful or not calls <= rows - old_rows <= 7 * calls:
+                    raise ValueError("Invalid mixed-route peer counts")
         signature = (tokens, r["logits_sha256"], first)
         if signatures.setdefault(key, signature) != signature:
             raise ValueError("Prediction or logit drift")

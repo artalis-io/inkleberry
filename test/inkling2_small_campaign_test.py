@@ -286,6 +286,19 @@ class Campaign(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sample(**change)
 
+        sample()
+        data = json.loads(self.path.read_text())
+        data.update(decode_peer="mixed-remote-hits-v1", layer_cut=24)
+        data["runs"][0]["peer_cumulative"] = [[2, 4], [3, 5]]
+        for counters in ([[3, 11], [3, 5]], [[3, 12], [3, 5]], [[1, 4], [3, 5]], [[2, 4]]):
+            data["runs"][1]["peer_cumulative"] = counters
+            self.path.write_text(json.dumps(data))
+            if counters == [[3, 11], [3, 5]]:
+                summarize(self.path)
+            else:
+                with self.assertRaisesRegex(ValueError, "peer"):
+                    summarize(self.path)
+
     def test_speculative_accounting(self):
         prompts = [[x]*64 for x in range(2)]
         sig = dict(tokens=[7, 8, 9, 10], logits_sha256="ab"*32)

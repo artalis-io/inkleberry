@@ -396,6 +396,8 @@ class DeviceExperts:
             lib.ifn_small_cuda_prompt_abort.argtypes = [C.c_void_p]
             lib.ifn_small_cuda_prompt_busy_refills.argtypes = [C.c_void_p]
             lib.ifn_small_cuda_prompt_busy_refills.restype = C.c_ulonglong
+        self.decode_peer = None
+        self.peer_groups = self.peer_rows = 0
         self.group_hits = 0
         self.device_route = device_route
         self.refill_group = refill_group
@@ -656,7 +658,7 @@ class DeviceExperts:
         self.projections.check(self.projections.lib.ifn_small_cuda_route_update(
             self.projections.work, *key, descriptor))
 
-    def refill(self, loader, layer, route):
+    def refill(self, loader, layer, route, source=None):
         # Resolve all slots in the same order as scalar fallback. Inserting a
         # missing expert can evict a later slot even if it was initially hot.
         banks = expert_extents(loader.shards, layer, route.ids[0])
@@ -671,10 +673,21 @@ class DeviceExperts:
         # Frequency can evict a just-inserted low-score pick before the
         # next upload. LRU keeps the last eight touches on its own.
         held = {(layer, expert) for expert in route.ids} if self.frequency and not self.prefill_only else ()
-        for expert in route.ids:
-            if self.access(loader, layer, expert, held=held) is not None:
+        remote = 0
+        if self.decode_peer is not None and source is not None:
+            peer = self.ep_peer
+            remote = sum(1 << i for i, expert in enumerate(route.ids)
+                         if route.missing & (1 << i) and (layer, expert) in peer.entries)
+            if remote:
+                gpu.check(self.decode_peer(gpu.work, peer.projections.work, C.byref(route), source, remote))
+                self.peer_groups += 1
+                self.peer_rows += remote.bit_count()
+        for i, expert in enumerate(route.ids):
+            target = self.ep_peer if remote & (1 << i) else self
+            if target.access(loader, layer, expert, held=held) is not None:
                 raise RuntimeError("Device capacity changed during Small group refill")
-        if any((layer, expert) not in self.entries for expert in route.ids):
+        if any((layer, expert) not in self.entries for i, expert in enumerate(route.ids)
+               if not remote & (1 << i)):
             raise RuntimeError("Incomplete Small group refill")
         return True
 
@@ -934,7 +947,7 @@ class DeviceExperts:
                 ids[i], coefficients[i] = route.ids[i], route.coefficients[i]
             if self.decode_overlap and 0 < route.missing < (1 << TOP_K) - 1:
                 self.route_misses += 1
-                if not self.refill(loader, layer, route):
+                if not self.refill(loader, layer, route, source):
                     gpu.check(gpu.lib.ifn_small_cuda_prompt_abort(gpu.work))
                     return
                 gpu.check(project(gpu.work, layer, None, output, 1, *extra))
@@ -2092,6 +2105,8 @@ def generate(args, library, loader, profile, caches):
                     json.dump(dict(initial=initial_keys, routes=loader.continuation), stream)
                 loader.continuation = None
                 results[-1]["continuation_trace"] = True
+            if args.decode_peer:
+                results[-1]["peer_cumulative"] = [[c.peer_groups, c.peer_rows] for c in caches]
             if decode_capture:
                 results[-1]["decode_capture"] = True
             if trace_enabled:
@@ -2150,6 +2165,8 @@ def generate(args, library, loader, profile, caches):
         numerical["decode_attention"] = "contiguous-query-tile-v1"
     if args.continue_tc:
         numerical["continuation"] = "scalar-layer-owner-v1"
+        if args.decode_peer:
+            numerical["decode_peer"] = "mixed-remote-hits-v1"
         if args.decode_local_lru:
             numerical["decode_eviction"] = "remote-layers-first-v1"
     if args.maya_tc:
@@ -2313,6 +2330,10 @@ def run(args):
                 cache.scan_keep_rows = args.scan_keep_rows
                 cache.scan_mx_percent = args.scan_mx_percent
                 cache.bind_stripe(peer, pool)
+                if args.decode_peer:
+                    cache.decode_peer = cache.projections.lib.ifn_small_cuda_decode_peer
+                    cache.decode_peer.argtypes = [C.c_void_p, C.c_void_p, C.POINTER(Route),
+                                                  C.c_void_p, C.c_uint]
                 if args.scan_stage:
                     cache.enable_scan_staging()
                 cleanup.callback(setattr, cache, "ep_peer", None)
@@ -2670,6 +2691,8 @@ if __name__ == "__main__":
                         help="Keep immutable attention matrices across generation requests")
     parser.add_argument("--long-prefill", action="store_true",
                         help="Measure one prediction up to 8192 tokens, or 32768 with the extended probe")
+    parser.add_argument("--decode-peer", action="store_true",
+                        help="delegate peer-resident misses on mixed scalar routes after TC prefill")
     parser.add_argument("--decode-local-lru", action="store_true",
                         help="Evict off-stage experts first at the striped prompt to scalar decode boundary")
     parser.add_argument("--continue-tc", action="store_true",
@@ -2782,6 +2805,9 @@ if __name__ == "__main__":
         parser.error("--prefetch-next-mx requires --prefetch-yield")
     if args.prefetch_yield and not args.prompt_prefetch:
         parser.error("--prefetch-yield requires --prompt-prefetch")
+    if args.decode_peer and not (args.decode_local_lru and args.no_peer_access and args.decode_post
+                                 and not args.frequency_cache and not args.expert_lookahead):
+        parser.error("--decode-peer requires local LRU, unmapped peers and decode post")
     if args.decode_local_lru and not args.continue_tc:
         parser.error("--decode-local-lru requires --continue-tc")
     if args.continue_tc and not (args.long_prefill and args.generate > 1 and args.ep_sum

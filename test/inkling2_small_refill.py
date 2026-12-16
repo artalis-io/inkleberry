@@ -887,6 +887,34 @@ class RefillTest(unittest.TestCase):
                 self.select(post)
             lib.ifn_small_cuda_prompt_abort.assert_called_once_with(self.gpu.work)
 
+    def test_peer_decode_preserves_local_hits_and_drains_failure(self):
+        lib = self.gpu.lib
+        lib.ifn_small_cuda_decode_overlap.side_effect = self.launch
+        with ExitStack() as stack:
+            cache = DeviceExperts(self.gpu, 32, 0, stack, device_route=True,
+                                  prompt_overlap=True, decode_overlap=True)
+            cache.access(self.loader, 0, 0)
+            peer = Mock(entries={(0, i) for i in [0, 1, 5]})
+            peer.access.return_value = None
+            cache.ep_peer = peer
+            cache.decode_peer = Mock()
+            def select():
+                grouped = [0]
+                route = Route()
+                cache.select(self.loader, 0, None, None, 123, None, route.ids,
+                             route.coefficients, None, grouped)
+                return grouped[0]
+            self.assertEqual(select(), 1)
+            self.assertEqual(cache.decode_peer.call_args.args[-1], 0b100010)
+            self.assertEqual(self.resident, {0, 2, 3, 4, 6, 7})
+            self.assertEqual([call.args[-1] for call in peer.access.call_args_list], [1, 5])
+            self.assertEqual((cache.peer_groups, cache.peer_rows), (1, 2))
+            cache.decode_peer.side_effect = RuntimeError("remote failure")
+            with self.assertRaisesRegex(RuntimeError, "remote failure"):
+                select()
+            lib.ifn_small_cuda_prompt_abort.assert_called_once_with(self.gpu.work)
+            self.assertEqual(lib.ifn_small_cuda_prompt_project.call_count, 1)
+
     def test_decode_frequency_refill_keeps_low_score_picks(self):
         lib = self.gpu.lib
         lib.ifn_small_cuda_decode_overlap.side_effect = self.launch

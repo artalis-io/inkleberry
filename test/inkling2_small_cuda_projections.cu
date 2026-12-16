@@ -1439,7 +1439,10 @@ static int ifn_small_finish_prompt(ifn_small_cuda_work *work, int layer, const i
                 IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(p->order, packed, picks * sizeof(int),
                                                    cudaMemcpyHostToDevice, stream));
             }
-            IFN_SMALL_CUDA_TRY(ifn_small_prompt_range(work, work->early, picks - work->early));
+#ifdef IFN_SMALL_DECODE_PEER
+            if (work->early < picks)
+#endif
+                IFN_SMALL_CUDA_TRY(ifn_small_prompt_range(work, work->early, picks - work->early));
         }
 #ifdef IFN_SMALL_EP_SUM
         if (work->peer_sum)
