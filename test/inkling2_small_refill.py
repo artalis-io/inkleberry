@@ -3,11 +3,13 @@
 from collections import Counter, OrderedDict
 from contextlib import ExitStack
 from types import SimpleNamespace
+import math
 import unittest
 from unittest.mock import Mock, patch
 
 from inkling2_small_lookahead import Lookahead
-from inkling2_small_text import DeviceExperts, PromptPrefetch, PinnedVictims, Route, TOP_K, expert_traffic
+from inkling2_small_text import (DeviceExperts, EXPERTS, LAYERS, PinnedVictims,
+                                 PromptPrefetch, Route, TOP_K, expert_traffic)
 
 
 class RefillTest(unittest.TestCase):
@@ -1010,6 +1012,19 @@ class RefillTest(unittest.TestCase):
                 select()
             lib.ifn_small_cuda_prompt_abort.assert_called_once_with(self.gpu.work)
             self.assertEqual(lib.ifn_small_cuda_prompt_project.call_count, 1)
+
+    def test_prompt_frequency_reuses_only_expert_identities(self):
+        cache = self.cache
+        demand = [{e: 1 + layer * EXPERTS + e for e in range(EXPERTS)} for layer in range(LAYERS)]
+        with cache.prompt_frequency(demand):
+            scores = cache.frequency.scores
+            self.assertEqual(scores, {(layer, e): 4 * min(7, math.isqrt(n) // 4)
+                                      for layer, row in enumerate(demand) for e, n in row.items()})
+            first = next(iter(scores))
+        with cache.prompt_frequency([{0: 1024}]):
+            self.assertIs(next(iter(cache.frequency.scores)), first)
+            self.assertEqual(cache.frequency.scores, {(0, 0): 28})
+            self.assertEqual(scores[first], 0)
 
     def test_prompt_frequency_survives_eviction_but_not_pair_exit(self):
         cache = self.cache

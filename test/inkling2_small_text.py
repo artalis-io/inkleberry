@@ -10,6 +10,7 @@ from collections import Counter, OrderedDict, defaultdict
 from contextlib import ExitStack, contextmanager, nullcontext
 import ctypes as C
 import hashlib
+from functools import lru_cache
 from itertools import islice
 import json
 import math
@@ -29,7 +30,7 @@ except ImportError:  # Windows has no getrusage.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from inkling2_small_ranges import mark, stage as trace_stage
 from inkling2_small_reference import (
-    EXPERTS, HIDDEN, PIN, PROVENANCE, SCHEMA, TOP_K, VOCAB,
+    EXPERTS, HIDDEN, LAYERS, PIN, PROVENANCE, SCHEMA, TOP_K, VOCAB,
     checkpoint_identity, host_memory, probe_steps,
 )
 from inkling2_small_moe import View
@@ -276,6 +277,12 @@ class SegmentedLRU:
             del self.probation[key]
 
 
+@lru_cache(maxsize=LAYERS)
+def _expert_keys(layer):
+    """Reuse immutable identities across prompts without retaining demand or scores."""
+    return tuple((layer, e) for e in range(EXPERTS))
+
+
 class WindowFrequency:
     """Stage-local eviction order. Scores survive eviction, slots do not."""
 
@@ -460,8 +467,11 @@ class DeviceExperts:
         counts = WindowFrequency()
         # One decode hit is four points. Give even the busiest prompt
         # expert room to earn a higher score after the first token.
-        counts.scores = {(layer, e): 4 * min(7, math.isqrt(n) // 4)
-                         for layer, row in enumerate(demand) for e, n in row.items()}
+        for layer, row in enumerate(demand):
+            if row:
+                keys = _expert_keys(layer)
+                for e, n in row.items():
+                    counts.scores[keys[e]] = 4 * min(7, math.isqrt(n) // 4)
         for key in self.entries:
             counts.queues[counts.scores.get(key, 0)][key] = None
         self.frequency = counts

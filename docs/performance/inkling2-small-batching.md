@@ -3073,3 +3073,82 @@ actually improved on this transition. The other five frequency
 pairs spent 8.3–11.1 ms before first acquisition. Instrument score
 construction, worker startup and host scheduling separately before
 attributing the outlier to any one of them.
+
+### Reverse order and the first decode pause
+
+16 December 2026 on core-1. Repeat the seven-pair test in reverse
+policy order. Keep input order and assignment fixed. The same
+`--retention-control` command now takes tcStartFreq1 as the trial
+and tcStartLRU1 as the control. Raw report tcTransRef1/reverse.json.
+The two drivers add identical startup probes. Their transformed
+SHA-256 prefixes are 0ebc6788b331 and b82ee74aab5b respectively.
+
+| Policy | Prefill tok/s | Decode tok/s | Output/s | Decode MiB/transition | ITL p50/p95/p99/max ms |
+|---|---:|---:|---:|---:|---|
+| Frequency | 1231 | 23.49 | 10.61 | 797.26 | 77/141/212/548 |
+| LRU | 1213 | 20.35 | 9.85 | 996.67 | 91/161/214/462 |
+
+Both matched the independent reference with zero measured storage
+reads after startup. Frequency improved decode on all six pairs
+in both process orders. Pooled decode improved by 15.4% this time,
+and output including prompts improved by 7.7%. These repeats use
+the same prompts. They test order effects, not generalization.
+
+The probes sample monotonic wall and calling thread CPU time at
+decode start, after ownership ordering, after scoring, before and
+after thread pool creation and at worker entry. A Python GC callback
+records collections from decode start to first acquisition. Its
+intervals are already included in the observed setup times. The
+first worker entered within 0.22 ms of pool construction on all
+measured frequency pairs. In the last pair scoring took 81.61 ms.
+A generation-two collection occupied 70.81 ms of that, including
+70.80 ms of calling thread CPU time. The first stage started 84.53 ms
+after decode began versus at most 2.83 ms with LRU. This reproduces
+the earlier outlier and identifies a large pause in the Python
+qualification driver. It does not measure native C scheduler latency.
+
+#### Reuse expert identities, keep scores private
+
+The frequency initializer constructed up to 18,432 fresh tuple keys
+per pair. Cache one immutable row of 384 identities per layer on
+first use. Each request pair still owns a fresh score dictionary
+and eviction queues. The rows retain approximately 1.29 MiB on
+CPython 3.12.3, counting row and key tuples and expert integers
+above 256, excluding the bounded cache metadata. No changes to GC
+settings, CUDA execution, numerical profiles or default LRU.
+
+Repeat the frequency trial with reused keys (tcStartKeys1) and then
+return to the original constructor (tcStartReturn1). Both add the
+same generation-two callback across the entire pair to catch moved
+pauses. Transformed driver hashes start e9f366af61d0 and ee2c05a057da.
+The raw candidate uses the literal 48 for the bound, the maintained
+driver uses the equivalent reference constant LAYERS. Reuse
+tcStartLRU1 as the retention control in both comparisons above.
+Reports under tcTransRef1 are keytrace.json and returntrace.json.
+Run `bash startup_check.sh` there to check intervals and locate
+collections relative to token emission.
+
+| Frequency arm | Setup median/max ms | Collections in warm setup | Decode tok/s | ITL p95/p99/max ms |
+|---|---:|---:|---:|---:|
+| Original | 10.18/84.53 | 142 | 23.49 | 141/212/548 |
+| Reused keys | 8.53/8.56 | 0 | 23.46 | 144/212/462 |
+| Return | 11.00/85.07 | 142 | 23.44 | 143/211/541 |
+
+Setup runs from decode start through the first stage acquisition.
+The return control spent 71.07 ms in a full collection during scoring
+on the final pair. Reuse moved a 71.39 ms collection to 4.60 s into
+decode, inside gaps of 151 and 143 ms on the two lanes. Excluding
+each lane's first gap, p99/max were 184/257 ms with reuse versus
+181/257 ms on return. No claim of eliminating GC or improving steady
+throughput. The candidate reached 10.49 output/s including prefill
+versus 10.61 and 10.70 on the controls. Warm prefill ranged from
+1,207 to 1,253 tok/s. This order and sample size cannot resolve
+small rate differences.
+
+All four instrumented processes matched the serial reference on
+7,168 output IDs including startup, logit digests and routing counts.
+No warm process storage reads or boundary swaps. Sampled peaks
+across the four runs were 90,696 / 91,270 MiB GPU and 386,234,584
+KiB RSS. Retain key reuse to bound setup allocations in the Small
+qualification driver. The measured outcome applies to this workload
+and interpreter. Keep the two-stage scheduler experimental.
