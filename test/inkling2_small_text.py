@@ -1988,6 +1988,9 @@ def generate(args, library, loader, profile, caches):
     capture = os.getenv("INKLEBERRY_SMALL_CAPTURE_MOE") == "1"
     if capture and not (args.prompt_post and args.logit_digest and args.generate == 1):
         raise ValueError("Expert capture requires prompt post and a single digested prediction")
+    continuation_trace = os.getenv("INKLEBERRY_SMALL_TRACE_CONTINUATION") == "1"
+    if continuation_trace and not (args.continue_tc and args.decode_post and len(caches) == 2):
+        raise ValueError("Continuation trace requires dual-device TC and decode post")
     decode_capture = os.getenv("INKLEBERRY_SMALL_CAPTURE_DECODE") == "1"
     if decode_capture and not (args.device_route and args.logit_digest and not args.decode_post
                                and args.generate > 1 and args.prompt_moe and args.cuda_attention):
@@ -2053,6 +2056,9 @@ def generate(args, library, loader, profile, caches):
             if ram:
                 ready = ram.counters()
             latencies = []
+            if continuation_trace:
+                initial_keys = [list(cache.entries) for cache in caches]
+                loader.continuation = []
             records = ((args.output / f"decode-{run}.bin").open("xb") if decode_capture else nullcontext())
             with records as loader.decode_trace, mark(b"ifn_decode"):
                 for _ in range(1, args.generate):
@@ -2081,6 +2087,11 @@ def generate(args, library, loader, profile, caches):
                 results[-1]["tc_picks"] = counts
             if loader.prefetch:
                 results[-1]["prefetch"] = loader.prefetch.stats
+            if continuation_trace:
+                with (args.output / f"continuation-{run}.json").open("x") as stream:
+                    json.dump(dict(initial=initial_keys, routes=loader.continuation), stream)
+                loader.continuation = None
+                results[-1]["continuation_trace"] = True
             if decode_capture:
                 results[-1]["decode_capture"] = True
             if trace_enabled:
@@ -2374,7 +2385,17 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
         attention[owner(layer)].convolution(taps, source, layer, position, branch, output)
 
     def routed(layer, expert, source, output):
-        caches[owner(layer)].project(loader, layer, expert, source, output)
+        cache = caches[owner(layer)]
+        trace = getattr(loader, "continuation", None)
+        if trace is not None:
+            before = cache.uploaded
+            start = time.monotonic_ns()
+        cache.project(loader, layer, expert, source, output)
+        if trace is not None:
+            # An ungrouped route continues in eight scalar callbacks.
+            trace[-1][3] += time.monotonic_ns() - start
+            trace[-1][2] += cache.uploaded - before
+            trace[-1][4] += 1
 
     def resident_group(layer, experts, weights, source, output, grouped):
         caches[owner(layer)].group(loader, layer, experts, weights, source, output, grouped)
@@ -2389,8 +2410,15 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
 
     def decode_post(layer, weights, bias, source, ids, coefficients, output, grouped, taps, position):
         stage = owner(layer)
+        trace = getattr(loader, "continuation", None)
+        if trace is not None:
+            before = caches[stage].uploaded
+            start = time.monotonic_ns()
         caches[stage].select(loader, layer, weights, bias, source, None, ids, coefficients, output,
                              grouped, (attention[stage], taps, position))
+        if trace is not None:
+            elapsed = time.monotonic_ns() - start
+            trace.append([layer, ids[:TOP_K], caches[stage].uploaded - before, elapsed, 0])
 
     if getattr(args, "decode_post", False):
         extra = [C.c_void_p, C.c_void_p, C.c_int, C.c_void_p]

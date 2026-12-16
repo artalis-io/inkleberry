@@ -150,7 +150,7 @@ def summarize(path, *, wall_only=False):
     routes = {}
     samples = []
     for i, r in enumerate(report["runs"]):
-        if r.get("decode_capture"):
+        if r.get("decode_capture") or r.get("continuation_trace"):
             raise ValueError("Expert capture timings include diagnostic I/O")
         if paired:
             prompts = lengths
