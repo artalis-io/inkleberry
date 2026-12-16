@@ -1,5 +1,6 @@
 """Integrity checks for the independent Small decoder replay."""
 from io import BytesIO
+from copy import deepcopy
 import json
 from pathlib import Path
 import sys
@@ -8,13 +9,51 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import summarize
+from analyze_small_union import timings
 from replay_small_decode import HEADER, VECTOR, RECORD, LAYERS, STEPS, PROVENANCE, record, traffic, verify
 from replay_small_placement import placement
-from replay_small_continuation import replay
+from replay_small_continuation import StripeCache, prompt_union, replay
 from inkling2_small_blocks import resident_bytes
 
 
 class Decode(unittest.TestCase):
+    def test_union_timings(self):
+        rows = [[40, 11, 3]]
+        lines = [f"40 {run} {arm} 14 2.5" for run in range(5) for arm in (0, 1)]
+        self.assertEqual(timings(rows, lines)[0, 4, 1], 2.5)
+        for invalid in ([], [lines[0]], ["40 4 1 13 2.5"], ["40 4 1 14 nan"], ["41 4 1 14 2.5"]):
+            with self.assertRaises(ValueError):
+                timings(rows, lines[:-1] + invalid)
+
+    def test_prompt_union(self):
+        stripes = [[[layer, e] for layer in range(48) for e in range(g, 8, 2)] for g in range(2)]
+        size = sum(resident_bytes(layer) for layer in range(48))
+        demand = [{str(e): 1 for e in range(8)} for _ in range(48)]
+        event = dict(demand=demand, uploads=stripes, resident=[[], []])
+        lane = dict(tc_picks=[192, 192], prefill_expert_tiers=[
+            dict(gpu=g, expert_upload_bytes=4 * size) for g in range(2)])
+        trace = dict(prompt_lanes=[event, deepcopy(event)],
+                     demand=[{str(e): 2 for e in range(8)} for _ in range(48)])
+        trace["prompt_lanes"][0]["resident"][0].append([0, 0])
+        def stats():
+            return prompt_union(trace, [lane, lane], [1, 1])
+        self.assertEqual(stats(), dict(observed=16*size, shared=8*size, union=8*size,
+                                        mandatory=8*size-resident_bytes(0), repeated_shared=8*size,
+                                        reserve_per_gpu=192*resident_bytes(47), staged=8*size,
+                                        staged_separate=16*size,
+                                        peak_layer=[4*resident_bytes(47)]*2))
+        # A full stripe of older entries can make room without losing the hit.
+        event["resident"][0][:0] = [[47, e] for e in range(0, 384, 2)]
+        self.assertEqual(stats()["staged"], 8*size-resident_bytes(0))
+        self.assertEqual(stats()["staged_separate"], 16*size-2*resident_bytes(0))
+        trace["prompt_lanes"][1]["uploads"][0][0][1] = 1
+        with self.assertRaisesRegex(ValueError, "stripe"):
+            stats()
+        trace["prompt_lanes"][1]["uploads"][0][0][1] = 0
+        lane["prefill_expert_tiers"][1]["expert_upload_bytes"] -= 1
+        with self.assertRaisesRegex(ValueError, "totals"):
+            stats()
+
     def test_continuation(self):
         initial = [[[layer, e] for layer in range(48) for e in range(g, 8, 2)] for g in range(2)]
         routes = [[layer, list(range(8)), 0, 100, 0] for layer in range(48)]
@@ -38,6 +77,88 @@ class Decode(unittest.TestCase):
         routes[-1][1][-1] = 8
         with self.assertRaises(ValueError):
             replay(trace, 1, [0, 2 * size])
+
+    def test_joint_continuation_counts_shared_refills_once(self):
+        initial = [[[layer, e] for layer in range(48) for e in range(g, 8, 2)] for g in range(2)]
+        size = resident_bytes(47)
+        routes = [[layer, list(range(8)) * 2, 0, 100, 0] for layer in range(48)]
+        routes[-1][1] = list(range(2, 10)) * 2
+        routes[-1][2] = 2 * size
+        trace = dict(initial=initial, routes=routes, width=2)
+        result = replay(trace, 1, [0, 2 * size])
+        self.assertEqual(result["uploads"], [size, size])
+        self.assertEqual(result["layer_max_sum"], size)
+        self.assertEqual(result["remote_rows"], 48 * 8)
+        self.assertEqual(result["selected_bytes"], result["union_bytes"] * 2)
+        self.assertEqual((result["uploading_layers"], result["dual_upload_layers"]), (1, 1))
+        expanded = [n + size for n in result["initial_bytes"]]
+        growing = replay(trace, 1, [0, 2 * size], budgets=expanded)
+        self.assertEqual(growing["budgets"], expanded)
+        self.assertEqual(growing["initial_bytes"], result["initial_bytes"])
+        self.assertEqual(growing["uploads"], result["uploads"])
+        for budgets in ([1, 1], [size], [0, 1]):
+            with self.assertRaises(ValueError):
+                replay(trace, 1, [0, 2 * size], budgets=budgets)
+        with self.assertRaises(ValueError):
+            replay(dict(trace, width=1), 1, [0, 2 * size])
+        routes[-1][1][-1] = 8
+        with self.assertRaises(ValueError):
+            replay(trace, 1, [0, 2 * size])
+
+    def test_protected_replay_keeps_hits_under_repeated_scan(self):
+        cache = StripeCache()
+        size = resident_bytes(0)
+        cache.budget = size * 3
+        cache.limit = size * 2
+        for e in (0, 2, 4, 0, 6, 8, 0):
+            cache.select((0, e), set())
+        self.assertEqual(list(cache.hot), [(0, 0)])
+        self.assertEqual(cache.miss_bytes, 5 * size)
+        self.assertEqual(cache.bytes, cache.budget)
+        cache.select((0, 10), {(0, 6), (0, 8)})
+        self.assertFalse(cache.hot or cache.hot_bytes)
+        with self.assertRaises(ValueError):
+            cache.select((0, 0), set(cache.entries))
+
+    def test_striped_demand_only_changes_initial_eviction_order(self):
+        initial = [[[l, e] for l in range(48) for e in range(g, 8, 2)] for g in range(2)]
+        size = resident_bytes(0)
+        routes = [[l, list(range(8)) * 2, 0, 100, 0] for l in range(48)]
+        # First use adds 8 in place of 6, then requests 0 in the other lane.
+        routes[0] = [0, [1, 2, 3, 4, 5, 7, 8, 10] + [0, 1, 2, 3, 4, 5, 7, 8], 2*size, 100, 0]
+        trace = dict(initial=initial, routes=routes, striped=True, width=2,
+                     demand=[{str(e): 10 for e in range(8)} for _ in range(48)], pinned=[[0, 8]])
+        trace["demand"][0]["6"] = 1
+        trace["demand"][1]["6"] = 1
+        routes[1][1] = [0, 1, 2, 3, 4, 5, 7, 8] * 2
+        routes[1][2] = size
+        actual = [3*size, 0]
+        result = replay(trace, 1, actual, mode="demand")
+        self.assertEqual(result["pinned_misses"], size)
+        self.assertLess(sum(result["uploads"]), sum(replay(trace, 1, actual)["uploads"]))
+        with self.assertRaises(ValueError):
+            replay(trace, 1, [0, 0])
+        with self.assertRaises(ValueError):
+            replay(trace, 1, actual, mode="local")
+        trace["demand"][1]["6"] = -1
+        with self.assertRaises(ValueError):
+            replay(trace, 1, actual, mode="demand")
+
+    def test_local_cut_preserves_recorded_ownership(self):
+        # The recorded miss belongs to GPU 1 even if the replay moves layer 24.
+        initial = [[[layer, e] for layer in range(48) for e in range(8)] for _ in range(2)]
+        routes = [[layer, list(range(8)), 0, 100, 0] for layer in range(48)]
+        size = resident_bytes(24)
+        routes[24][1][-1] = 8
+        routes[24][2] = size
+        trace = dict(initial=initial, routes=routes)
+        self.assertEqual(replay(trace, 1, [0, size], mode="local")["uploads"], [0, size])
+        self.assertEqual(replay(trace, 1, [0, size], mode="local", cut=25)["uploads"], [size, 0])
+        with self.assertRaises(ValueError):
+            replay(trace, 1, [size, 0], mode="local", cut=25)
+        for mode, cut in (("local", 0), ("local", 48), ("stripe", 25), ("peer-hits", 25)):
+            with self.assertRaises(ValueError):
+                replay(trace, 1, [0, size], mode=mode, cut=cut)
 
     def test_record(self):
         def row(ids, weight=1.0):
