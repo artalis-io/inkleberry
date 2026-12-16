@@ -2089,3 +2089,37 @@ dense512real2 with zero prompt swap. Peak sampled GPU usage was
 90,868 / 89,312 MiB across the trial. Reject the blanket margin for now.
 It fixed the local churn but lost about 2% over the rotation. Variable
 reads during the concurrent Maya download limit attribution.
+
+### Can the allocation margin be reserved for growth alone?
+
+The existing prompt scan can decline same-size slot reuse inside the
+2 MiB growth guard even though overwriting a retired slot needs no
+cudaMalloc. In `reuseguard1/run.sh` (core-1, source b37adbc) allow
+only prompt scans to recycle a matching slot down to the actual 8 GiB
+reserve. Retain the full growth margin for allocations, the resident
+budget and the 32-pick cutoff across both formats. No change to decode.
+Scratch driver SHA-256
+`1eda24de407895ff5a632ff2f4d36956e734579189b399208dfe8ed13afae1c5`.
+Use the same commands and inputs as mxmargin1 with REUSE_GUARD=0,1,0.
+
+| Arm | First s | Fresh tok/s | Fresh TTFT median [range] s | Reused | Eviction worker s | Upload GiB | Reads GiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Control | 32.24 | 1912 | 11.09 [10.55, 13.03] | 52788 | 2.79 | 1008.99 | 1.62 |
+| Reuse | 32.41 | 1883 | 11.50 [10.99, 12.50] | 53181 | 2.24 | 1003.77 | 2.40 |
+| Return | 34.59 | 2004 | 10.79 [10.29, 11.93] | 52821 | 2.81 | 1011.29 | 0.08 |
+
+The last four columns sum six warm requests. Peak samples reached
+90,864 / 89,314 MiB. All 21 initial predictions, logit digests and
+per-device TC pick counts matched dense512real2. No boundary swap.
+Paired throughput ratios were 0.985 [0.961, 1.011] and 0.940
+[0.933, 0.947] using all 46,656 paired bootstrap resamples. Neither
+control reproduced the earlier severe churn. The concurrent Maya
+download and changing storage reads prevent attributing the difference
+to reuse alone. Reject promotion. The original guard remains in place.
+
+GNU time counted 17,713 / 41,006 / 23,986 major faults over the full
+processes. Since this includes model startup, b223385 adds process
+major and minor fault deltas to prefill_ram and decode_ram on systems
+with getrusage. These include all worker threads and any other process
+mappings. Use the existing process_storage_read_bytes alongside them.
+A major fault does not correspond to a fixed number of SSD bytes.
