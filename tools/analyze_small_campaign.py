@@ -5,6 +5,7 @@ from collections import Counter
 import json
 from pathlib import Path
 import sqlite3
+from statistics import median
 
 from analyze_small_prefill import activity_seconds
 from benchmark_small_campaign import summarize
@@ -200,6 +201,61 @@ def expert_overlap(spans, activities):
     return windows, dict(devices=totals, simultaneous_upload_s=both / 1e9)
 
 
+def expert_events(db, interval):
+    # Down has 2304 rows, gate/up twice that. NVFP4 packs two
+    # weights per byte, MXFP8 one. Scale blocks hold 16 or 32
+    # weights. A size threshold would include cold router loads.
+    elements = 4608 * 2304
+    sizes = [elements // 32, elements // 16, elements // 8,
+             elements // 2, elements, elements * 2]
+    return db.execute("""
+        SELECT start,end,deviceId,NULL,0 FROM CUPTI_ACTIVITY_KIND_KERNEL WHERE start>=? AND end<=?
+        UNION ALL
+        SELECT start,end,deviceId,srcKind,bytes FROM CUPTI_ACTIVITY_KIND_MEMCPY
+        WHERE start>=? AND end<=? AND bytes IN (?,?,?,?,?,?)
+        AND (copyKind=1 OR (copyKind=10 AND srcKind=1 AND dstKind=2))
+        ORDER BY 1""", (*interval, *interval, *sizes))
+
+
+def expert_trace(db, interval, spans):
+    return expert_overlap(spans, expert_events(db, interval))
+
+
+def pair_refill_timing(spans, events):
+    """Report source costs and elapsed upload windows within joint callbacks."""
+    payload = Counter()
+    duration = Counter()
+    skew = []
+    first = []
+    elapsed = 0
+    uploads = iter(row for row in events if row[3] is not None)
+    row = next(uploads, None)
+    for left, right in spans:
+        if row is None or row[0] >= right:
+            continue
+        begin = row[0]
+        last = {}
+        while row and row[0] < right:
+            a, b, gpu, pinned, size = row
+            if not left <= a < b <= right or gpu not in (0, 1) or pinned not in (0, 1):
+                raise ValueError("Invalid pair refill interval")
+            payload[pinned] += size
+            duration[pinned] += b - a
+            last[gpu] = max(last.get(gpu, 0), b)
+            row = next(uploads, None)
+        first.append(begin - left)
+        elapsed += max(last.values()) - begin
+        if len(last) == 2:
+            skew.append(abs(last[0] - last[1]))
+    if row:
+        raise ValueError("Unattributed pair refill")
+    return dict(callbacks=len(first), dual=len(skew), window_s=elapsed / 1e9,
+                median_first_us=median(first) / 1000 if first else None,
+                median_skew_us=median(skew) / 1000 if skew else None,
+                **{name: dict(bytes=payload[i], cumulative_s=duration[i] / 1e9)
+                   for i, name in enumerate(("pageable", "pinned"))})
+
+
 def striped_handoff(rows, local_sum=False):
     """Measure one striped callback. Check the declared peer protocol."""
     peers = [(a, b, size) for a, b, kind, size in rows if kind == "peer"]
@@ -349,21 +405,57 @@ def analyze(db, interval, striped=False, local_sum=False, prefetch=False):
                 SELECT start,end,copyKind,srcKind,dstKind,bytes FROM CUPTI_ACTIVITY_KIND_MEMCPY
                 WHERE start>=? AND end<=? ORDER BY 1""", interval * 2), local_sum, prefetch)
         if spans:
-            # Down has 2304 rows, gate/up twice that. NVFP4 packs two
-            # weights per byte, MXFP8 one. Scale blocks hold 16 or 32
-            # weights. A size threshold would include cold router loads.
-            elements = 4608 * 2304
-            sizes = [elements // 32, elements // 16, elements // 8,
-                     elements // 2, elements, elements * 2]
-            detail["expert_uploads"], detail["upload_overlap"] = expert_overlap(upload_spans, db.execute("""
-                SELECT start,end,deviceId,NULL,0 FROM CUPTI_ACTIVITY_KIND_KERNEL WHERE start>=? AND end<=?
-                UNION ALL
-                SELECT start,end,deviceId,srcKind,bytes FROM CUPTI_ACTIVITY_KIND_MEMCPY
-                WHERE start>=? AND end<=? AND bytes IN (?,?,?,?,?,?)
-                AND (copyKind=1 OR (copyKind=10 AND srcKind=1 AND dstKind=2))
-                ORDER BY 1""", (*interval, *interval, *sizes)))
+            detail["expert_uploads"], detail["upload_overlap"] = expert_trace(db, interval, upload_spans)
     return dict(duration_s=duration, activity_s=activity, devices=devices, transfers=dict(transfers), **detail,
                 copies=copies, kernels=kernels, expert_grids=expert_grids, runtime=api, idle_s=gaps)
+
+
+def joint_continuation(path, reference):
+    """Inspect only the first warm pair after checking the whole replay."""
+    trial = json.loads((path.with_suffix("") / "interleaved.json").read_text())
+    control = json.loads((reference / "interleaved.json").read_text())
+    runs, original = trial.pop("runs"), control.pop("runs")
+    if (trial != control or trial.get("tc_interleave") not in ("joint", "stripe")
+            or len(runs) != 2 or len(original) < len(runs)):
+        raise ValueError("Mismatched paired replay")
+    for run, baseline in zip(runs, original):
+        if (len(run["lanes"]) != 2 or len(baseline["lanes"]) != 2
+                or run["swap_bytes"] != [0, 0, 0] or run["paired_steps"] <= 0
+                or any(run.get(k) != baseline.get(k) for k in ("paired_steps", "decode_tiles", "remote_picks"))
+                or any(len(row["tokens"]) != run["paired_steps"] + 1
+                       or any(row[k] != ref[k] for k in ("tokens", "logits_sha256", "prefill_logits_sha256", "tc_picks"))
+                       for row, ref in zip(run["lanes"], baseline["lanes"]))):
+            raise ValueError("Invalid paired replay")
+    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+        steps = list(db.execute("""
+            SELECT start,end FROM NVTX_EVENTS WHERE text='ifn_pair_step' ORDER BY start"""))
+        if (len(steps) != runs[1]["paired_steps"] or any(a >= b for a, b in steps)
+                or any(a[1] > b[0] for a, b in zip(steps, steps[1:]))):
+            raise ValueError("Incomplete paired step trace")
+        interval = (steps[0][0], steps[-1][1])
+        result = analyze(db, interval)
+        for label, table, condition in (
+                ("kernels_only", "KERNEL", ""),
+                ("uploads_only", "MEMCPY", "AND (copyKind=1 OR (copyKind=10 AND srcKind=1 AND dstKind=2))")):
+            result[label] = utilization(db.execute(
+                f"SELECT start,end,deviceId FROM CUPTI_ACTIVITY_KIND_{table} "
+                f"WHERE start>=? AND end<=? {condition} ORDER BY start", interval), *interval)
+        spans = list(db.execute("""
+            SELECT start,end FROM NVTX_EVENTS WHERE text='ifn_stage_joint'
+            AND start>=? AND end<=? ORDER BY start""", interval))
+        if (len(spans) != len(steps) * 48
+                or any(not steps[i // 48][0] <= a < b <= steps[i // 48][1]
+                       or (i and spans[i-1][1] > a) for i, (a, b) in enumerate(spans))):
+            raise ValueError("Incomplete paired callback trace")
+        events = list(expert_events(db, interval))
+        result["pair_refills"] = pair_refill_timing(spans, events)
+        (uploads,), overlap = expert_overlap([interval], events)
+        tiers = runs[1]["decode_expert_tiers"]
+        if ([t["gpu"] for t in tiers] != [0, 1]
+                or any(d["pinned_bytes"] + d["pageable_bytes"] != t["expert_upload_bytes"]
+                       for d, t in zip(overlap["devices"], tiers))):
+            raise ValueError("Mismatched paired expert uploads")
+        return dict(pair_steps=len(steps), pair_uploads=uploads, pair_overlap=overlap, **result)
 
 
 def continuation(path, reference):
@@ -434,10 +526,13 @@ if __name__ == "__main__":
     parser.add_argument("sqlite", type=Path)
     parser.add_argument("reference", type=Path)
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--paired", action="store_true", help="Analyze first warm independent paired decode")
     modes.add_argument("--continuation", action="store_true", help="Analyze a TC scalar continuation trace")
     modes.add_argument("--striped", action="store_true", help="Check peer copies against the declared expert reduction")
     args = parser.parse_args()
-    if args.continuation:
+    if args.paired:
+        print(json.dumps(joint_continuation(args.sqlite, args.reference), indent=2))
+    elif args.continuation:
         print(json.dumps(continuation(args.sqlite, args.reference), indent=2))
     else:
         print(json.dumps(replay(args.sqlite, args.reference, args.striped), indent=2))

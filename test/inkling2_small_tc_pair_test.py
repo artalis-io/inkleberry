@@ -1,0 +1,174 @@
+"""Contract checks for two independent TC histories and their emission timelines."""
+from copy import deepcopy
+import unittest
+from unittest.mock import patch
+
+from inkling2_small_tc_pair import alternate, prefetch_comparison, rank_prompt, qualify, warm_rates
+
+
+class PairTest(unittest.TestCase):
+    def test_rank_prompt_keeps_lru_ties_and_slots(self):
+        from collections import OrderedDict
+        keys = [(0, 4), (0, 2), (1, 0), (0, 6)]
+        entries = OrderedDict(zip(keys, range(4)))
+        rank_prompt(entries, [{4: 8, 2: 3}, {0: 3}])
+        self.assertEqual(list(entries.values()), [3, 1, 2, 0])
+
+    def test_retire_and_continue(self):
+        for paired in (False, True):
+            for first in (0, 1):
+                calls = []
+                records = [dict(tokens=[10], ttft=1), dict(tokens=[20], ttft=2)]
+                def step(value, predict=True):
+                    calls.append(value)
+                    return value + 1
+
+                def pair(a, b):
+                    return step(a), step(b)
+
+                with patch("inkling2_small_tc_pair.monotonic", side_effect=range(3, 10)):
+                    count = alternate([step, step], records, 4, [11 + 10 * first], 0,
+                                      pair if paired else None)
+                self.assertEqual(count, int(paired))
+                self.assertEqual(len(records[first]["tokens"]), 2)
+                self.assertEqual(len(records[1-first]["tokens"]), 4)
+                self.assertNotIn(11 + 10 * first, calls)
+                self.assertEqual(len(calls), 4)
+
+    def test_prefetch_comparison(self):
+        prompts = [[i] * n for i, n in enumerate([8192, 8191] + [8192]*4)]
+        common = dict(prompts=prompts, frame_mode="device_rows", prompt_turnover=True,
+                      cache=dict(no_peer_access=True), continuation="scalar-layer-owner-v1",
+                      generate=128, prefill_width=8192, prefetch_min_rows=8192,
+                      prompt_prefetch="previous-window-yield-v1")
+        def tiers(n):
+            return [dict(gpu=i, hits=192*n-1, misses=1, expert_upload_bytes=100,
+                         pinned_upload_bytes=50, staged_upload_bytes=0) for i in range(2)]
+        serial = dict(common, expert_window_rows=16384, decode_eviction="remote-layers-first-v1", runs=[])
+        base = dict(common, expert_window_rows=8192, tc_interleave="stripe",
+                    decode_eviction="stripe-prompt-count-slru90-v1", runs=[])
+        for i, prompt in enumerate(prompts):
+            row = dict(tokens=[i]*128, tc_picks=[192*len(prompt)]*2,
+                       prefill_logits_sha256="b"*64, logits_sha256=str(i)*64)
+            serial["runs"].append(dict(row, prefill_seconds=1, decode_seconds=[1]*127,
+                                       decode_expert_tiers=tiers(127), prompt_swap_bytes=[0, 0],
+                                       decode_swap_bytes=[0, 0]))
+            if i % 2 == 0:
+                base["runs"].append(dict(lanes=[], paired_steps=127, wall_seconds=130,
+                    decode_seconds=127, decode_expert_tiers=tiers(254), swap_bytes=[0, 0, 0],
+                    remote_picks=1, shared_picks=0, decode_tiles=dict(single=768*127, pair=0, tc_picks=0)))
+            t = 1 + i % 2
+            base["runs"][-1]["lanes"].append(dict(row, ttft=t, prefill_seconds=1,
+                emissions=[t, *range(3, 130)], prefill_expert_tiers=tiers(len(prompt)), schedule="lockstep-48-v1"))
+        trial = dict(deepcopy(base), prompt_prefetch="pair-next-layer-yield-v1")
+        self.assertEqual(prefetch_comparison(serial, base, trial)["candidate"]["prompt_upload_gib"], 800/2**30)
+        for key, value in (("generate", 129), ("prompt_prefetch", "unknown")):
+            with self.assertRaises(ValueError):
+                prefetch_comparison(serial, base, dict(trial, **{key: value}))
+        trial["runs"][1]["lanes"][0]["prefill_expert_tiers"][1]["hits"] -= 1
+        with self.assertRaisesRegex(ValueError, "counters"):
+            prefetch_comparison(serial, base, trial)
+
+    def test_qualify(self):
+        shared = dict(prompts=[[1, 2], [3, 4, 5]], frame_mode="device_rows",
+                      cache=dict(no_peer_access=True), continuation="scalar-layer-owner-v1", generate=3)
+        rows = [dict(tokens=[i, 1, 2], tc_picks=[192 * n] * 2,
+                     prefill_logits_sha256="b" * 64, logits_sha256=str(i) * 64)
+                for i, n in enumerate((2, 3))]
+        def traffic(n):
+            return [dict(gpu=i, hits=384*n-1, misses=1, expert_upload_bytes=n*2**19) for i in range(2)]
+
+        serial = dict(shared, runs=[dict(row, prefill_seconds=1, decode_seconds=[1, 1],
+                                    decode_expert_tiers=traffic(1), prompt_swap_bytes=[0, 0], decode_swap_bytes=[0, 0])
+                                    for row in rows] * 2)
+        for paired in (False, True):
+            lanes = [dict(row, ttft=1+i, prefill_seconds=1,
+                          emissions=[1+i, 3 if paired else 3+i, 5 if paired else 5+i])
+                     for i, row in enumerate(rows)]
+            run = dict(lanes=lanes, paired_steps=2 if paired else 0,
+                       wall_seconds=7, decode_seconds=5, decode_expert_tiers=traffic(2), swap_bytes=[0, 0, 0])
+            trial = dict(shared, runs=[run, deepcopy(run)], tc_interleave="dense" if paired else "scalar")
+            qualify(serial, trial)
+            self.assertEqual(warm_rates(serial)["decode_tps"], 1)
+            with self.assertRaisesRegex(ValueError, "diagnostic"):
+                warm_rates(dict(trial, runs=[dict(run, continuation_trace=True), run]))
+            remote = deepcopy(trial)
+            remote["decode_peer"] = "mixed-remote-hits-v1"
+            for index, record in enumerate(remote["runs"], 1):
+                record["peer_cumulative"] = [[index, 2 * index], [0, 0]]
+            qualify(serial, remote, peer=True)
+            with self.assertRaises(ValueError):
+                qualify(serial, remote)
+            remote["runs"][1]["peer_cumulative"][0] = [1, 3]
+            with self.assertRaises(ValueError):
+                qualify(serial, remote, peer=True)
+            if paired:
+                joint = deepcopy(trial)
+                joint["tc_interleave"] = "joint"
+                for record in joint["runs"]:
+                    record.update(shared_picks=100, decode_tiles=dict(single=1336, pair=100, tc_picks=0))
+                qualify(serial, joint)
+                striped = dict(deepcopy(joint), tc_interleave="stripe", decode_eviction="stripe-lru-v1")
+                local = dict(serial, decode_eviction="remote-layers-first-v1")
+                with self.assertRaises(ValueError):
+                    qualify(local, striped)
+                for record in striped["runs"]:
+                    record["remote_picks"] = 700
+                qualify(local, striped)
+                parallel = dict(deepcopy(striped), tc_parallel_refill=True)
+                with self.assertRaises(ValueError):
+                    qualify(local, parallel)
+                for record in parallel["runs"]:
+                    record["parallel_refills"] = 12
+                qualify(local, parallel)
+                qualify(local, dict(parallel, decode_eviction="stripe-prompt-count-lru-v1"))
+                qualify(local, dict(parallel, decode_eviction="stripe-prompt-count-slru90-v1"))
+                wide = dict(local, expert_window_rows=16384, prefill_width=8192)
+                compact = dict(parallel, expert_window_rows=8192, prefill_width=8192)
+                with self.assertRaises(ValueError):
+                    qualify(wide, compact)
+                qualify(wide, compact, window8k=True)
+                with self.assertRaisesRegex(ValueError, "single-window"):
+                    qualify(dict(wide, prompts=[[0] * 8193, [1]]), compact, window8k=True)
+                with self.assertRaises(ValueError):
+                    qualify(wide, dict(compact, generate=4), window8k=True)
+                with self.assertRaises(ValueError):
+                    qualify(local, dict(striped, decode_eviction="remote-layers-first-v1"))
+                for key in ("single", "pair", "tc_picks"):
+                    bad = deepcopy(joint)
+                    bad["runs"][1]["decode_tiles"][key] += 1
+                    with self.assertRaises(ValueError):
+                        qualify(serial, bad)
+            turnover = dict(prompt_turnover=True, prompts=[*shared["prompts"], [5, 6], [7, 8, 9]])
+            changing = dict(trial, **turnover)
+            qualify(dict(serial, **turnover), changing)
+            self.assertEqual(warm_rates(changing)["prefill_tps"], 2.5)
+            turnover["prompts"][-1] = [5, 6]
+            with self.assertRaises(ValueError):
+                qualify(dict(serial, **turnover), changing)
+            rates = warm_rates(trial)
+            self.assertEqual(rates["decode_tps"], 4/5)
+            self.assertEqual(rates["output_tps"], 6/7)
+            self.assertEqual(rates["decode_upload_mib_per_transition"], 0.5)
+            self.assertEqual(rates["itl_ms"][-1], 2000)
+            invalid = deepcopy(serial)
+            invalid["runs"][0]["decode_seconds"][0] = float("nan")
+            with self.assertRaises(ValueError):
+                qualify(invalid, trial)
+            invalid = deepcopy(trial)
+            invalid["runs"][1]["decode_expert_tiers"][0]["hits"] += 1
+            with self.assertRaises(ValueError):
+                qualify(serial, invalid)
+            for key, value in (("tokens", [4, 5]), ("logits_sha256", "0" * 64),
+                               ("prefill_logits_sha256", "a" * 64), ("tc_picks", [1, 2]),
+                               ("emissions", [2, 2.5, 5.5]), ("ttft", 0)):
+                bad = deepcopy(trial)
+                bad["runs"][1]["lanes"][1][key] = value
+                with self.assertRaises(ValueError):
+                    qualify(serial, bad)
+            with self.assertRaises(ValueError):
+                qualify(serial, dict(trial, runs=[run]))
+
+
+if __name__ == "__main__":
+    unittest.main()

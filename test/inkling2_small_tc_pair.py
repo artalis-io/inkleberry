@@ -1,0 +1,234 @@
+"""Small two-history TC experiment. Keep timing and scheduling separate from arithmetic."""
+
+from math import ceil, isfinite
+from time import monotonic
+
+
+def rank_prompt(entries, demand):
+    """Seed the eviction order from completed prompt counts with a stable LRU tie-break."""
+    for key in sorted(entries, key=lambda k: demand[k[0]].get(k[1], 0)):
+        entries.move_to_end(key)
+
+
+def alternate(steps, records, limit, eos, start, pair=None):
+    paired_steps = 0
+    for record in records:
+        record["emissions"] = [record["ttft"]]
+    for _ in range(1, limit):
+        if pair and all(r["tokens"][-1] not in eos for r in records):
+            predictions = pair(*(r["tokens"][-1] for r in records))
+            now = monotonic() - start
+            for record, token in zip(records, predictions, strict=True):
+                record["tokens"].append(token)
+                record["emissions"].append(now)
+            paired_steps += 1
+            continue
+        active = False
+        for step, record in zip(steps, records, strict=True):
+            tokens = record["tokens"]
+            if tokens[-1] in eos:
+                continue
+            active = True
+            tokens.append(step(tokens[-1], True))
+            record["emissions"].append(monotonic() - start)
+        if not active:
+            break
+    return paired_steps
+
+
+def qualify(serial, trial, *, peer=False, window8k=False):
+    """Match each independent history against the corresponding isolated execution."""
+    def settings(panel):
+        return {key: value for key, value in panel.items() if key not in ("runs", "tc_interleave", "tc_pair_attention")}
+
+    def check_traffic(record, transitions):
+        tiers = record["decode_expert_tiers"]
+        if ([t["gpu"] for t in tiers] != [0, 1]
+                or any(min(t["hits"], t["misses"], t["expert_upload_bytes"]) < 0
+                       or (t["misses"] == 0) != (t["expert_upload_bytes"] == 0) for t in tiers)
+                or sum(t["hits"] + t["misses"] for t in tiers) != 48 * 8 * transitions):
+            raise ValueError("Invalid decode expert accounting")
+
+    prompts = serial["prompts"]
+    mode = trial.get("tc_interleave")
+    if mode in ("dense", "joint", "stripe") and trial.get("tc_pair_attention", "legacy") not in ("legacy", "private-query-v1"):
+        raise ValueError("Unexpected pair attention profile")
+    if mode not in ("scalar", "dense", "joint", "stripe") or "tc_interleave" in serial:
+        raise ValueError("Invalid interleaving mode")
+    config = settings(trial)
+    if window8k:
+        if (mode != "stripe" or serial.get("expert_window_rows") != 16384
+                or config.get("expert_window_rows") != 8192
+                or config.get("prefill_width") != 8192 or any(not 0 < len(p) <= 8192 for p in prompts)):
+            raise ValueError("Expected 16K and 8K reservations with single-window prompts")
+        config["expert_window_rows"] = serial["expert_window_rows"]
+    parallel = config.pop("tc_parallel_refill", False)
+    if parallel and mode != "stripe":
+        raise ValueError("Invalid parallel refill configuration")
+    if mode == "stripe":
+        policies = ("stripe-lru-v1", "stripe-prompt-count-lru-v1", "stripe-prompt-count-slru90-v1")
+        if config.get("decode_eviction") not in policies or serial.get("decode_eviction") != "remote-layers-first-v1":
+            raise ValueError("Invalid placement comparison")
+        config["decode_eviction"] = serial["decode_eviction"]
+    previous = [[0, 0], [0, 0]]
+    if peer and config.pop("decode_peer", None) != "mixed-remote-hits-v1":
+        raise ValueError("Missing remote expert profile")
+    expected_prompts = len(serial["runs"]) if serial.get("prompt_turnover") else 2
+    if ("decode_peer" in serial or settings(serial) != config or len(prompts) != expected_prompts
+            or len(set(map(tuple, prompts))) != expected_prompts
+            or trial.get("frame_mode") != "device_rows" or not trial["cache"].get("no_peer_access")
+            or trial.get("continuation") != "scalar-layer-owner-v1"
+            or len(trial["runs"]) < 2 or len(serial["runs"]) != 2 * len(trial["runs"])):
+        raise ValueError("Mismatched Small TC controls")
+    for i, run in enumerate(trial["runs"]):
+        if run["swap_bytes"] != [0, 0, 0] or len(run["lanes"]) != 2:
+            raise ValueError("Invalid pair or swapped TC process")
+        for j, lane in enumerate(run["lanes"]):
+            control = serial["runs"][2*i+j]
+            if control["prompt_swap_bytes"] != [0, 0] or control["decode_swap_bytes"] != [0, 0]:
+                raise ValueError("Swapped TC control")
+            delays = control["decode_seconds"]
+            if (len(delays) != len(control["tokens"]) - 1
+                    or any(not isfinite(t) or t <= 0 for t in [control["prefill_seconds"], *delays])):
+                raise ValueError("Invalid serial timings")
+            check_traffic(control, len(delays))
+            for key in ("tokens", "prefill_logits_sha256", "logits_sha256", "tc_picks"):
+                if lane[key] != control[key]:
+                    raise ValueError(f"{key} mismatch in pair {i}, lane {j}")
+            for key in ("prefill_logits_sha256", "logits_sha256"):
+                if len(lane[key]) != 64 or any(c not in "0123456789abcdef" for c in lane[key]):
+                    raise ValueError("Invalid logit digest")
+            if (len(lane["tc_picks"]) != 2 or min(lane["tc_picks"]) < 0
+                    or sum(lane["tc_picks"]) != len(prompts[(2*i+j) % len(prompts)]) * 48 * 8):
+                raise ValueError("Incomplete TC dispatch")
+            times = lane["emissions"]
+            if (not 1 <= len(times) == len(lane["tokens"]) <= trial["generate"]
+                    or times[0] != lane["ttft"] or not 0 < lane["prefill_seconds"] <= times[0]
+                    or not 0 < run["decode_seconds"] < run["wall_seconds"] < float("inf")
+                    or times[-1] > run["wall_seconds"]
+                    or any(not a < b for a, b in zip(times, times[1:]))):
+                raise ValueError("Invalid emission timeline")
+        left, right = (lane["emissions"] for lane in run["lanes"])
+        check_traffic(run, len(left) + len(right) - 2)
+        if peer:
+            counters = run.get("peer_cumulative", [])
+            if len(counters) != 2:
+                raise ValueError("Missing remote expert counters")
+            for (groups, rows), (g, r) in zip(counters, previous, strict=True):
+                if not 0 <= groups - g <= rows - r <= 8 * (groups - g):
+                    raise ValueError("Invalid remote work")
+            if sum(a - b for (a, _), (b, _) in zip(counters, previous)) > 48 * (len(left) + len(right) - 2):
+                raise ValueError("Excess remote work")
+            previous = counters
+        elif "peer_cumulative" in run:
+            raise ValueError("Unexpected remote work")
+        expected = min(len(left), len(right)) - 1 if mode in ("dense", "joint", "stripe") else 0
+        if mode in ("joint", "stripe"):
+            if mode == "stripe" and not 0 < run.get("remote_picks", 0) <= 2 * 48 * 8 * expected:
+                raise ValueError("Missing striped execution")
+            if parallel and not 0 < run.get("parallel_refills", 0) <= 48 * expected:
+                raise ValueError("Missing parallel refill")
+            shared = run.get("shared_picks", -1)
+            picks = 48 * 8 * expected
+            if (peer or not 0 <= shared <= picks or run.get("decode_tiles") !=
+                    dict(single=2 * (picks - shared), pair=shared, tc_picks=0)):
+                raise ValueError("Invalid joint expert count")
+        if run["paired_steps"] != expected or (mode in ("dense", "joint", "stripe") and not expected):
+            raise ValueError("Missing paired execution")
+        if (any(a != b for a, b in zip(left[1:expected+1], right[1:expected+1]))
+                or left[0] >= right[0] or (not expected and any(a >= b for a, b in zip(left, right)))
+                or any(b >= a for b, a in zip(right, left[1:]))):
+            raise ValueError("Out-of-order independent steps")
+
+    if peer and not any(rows for _, rows in previous):
+        raise ValueError("No remote execution")
+
+
+def prefetch_comparison(serial, control, candidate):
+    """Compare the two isolated alternating-layer fixtures against one serial oracle."""
+    previous = "previous-window-yield-v1"
+    if (control.get("prompt_prefetch") != previous
+            or candidate.get("prompt_prefetch") != "pair-next-layer-yield-v1"
+            or control.get("tc_interleave") != "stripe" or not control.get("prompt_turnover")
+            or control.get("prefetch_min_rows") != 8192 or control.get("generate") != 128
+            or list(map(len, control["prompts"])) != [8192, 8191] + [8192] * 4):
+        raise ValueError("Expected matched alternating-layer prefetch arms")
+    def settings(panel):
+        return {k: v for k, v in panel.items() if k not in ("runs", "prompt_prefetch")}
+    if settings(candidate) != settings(control):
+        raise ValueError("Other prefetch arm settings differ")
+    qualify(serial, control, window8k=True)
+    qualify(serial, dict(candidate, prompt_prefetch=previous), window8k=True)
+    for panel in (control, candidate):
+        for run in panel["runs"]:
+            if (run["paired_steps"] != panel["generate"] - 1
+                    or sum(r["prefill_seconds"] for r in run["lanes"]) + run["decode_seconds"] > run["wall_seconds"]):
+                raise ValueError("Incomplete paired workload")
+            for lane in run["lanes"]:
+                tiers = lane["prefill_expert_tiers"]
+                if (lane.get("schedule") != "lockstep-48-v1" or [t["gpu"] for t in tiers] != [0, 1]
+                        or any(t["hits"] + t["misses"] != n or t["staged_upload_bytes"]
+                               or not 0 <= t["pinned_upload_bytes"] <= t["expert_upload_bytes"]
+                               for t, n in zip(tiers, lane["tc_picks"], strict=True))):
+                    raise ValueError("Invalid alternating prefill counters")
+    def summary(panel):
+        lanes = [r for pair in panel["runs"][1:] for r in pair["lanes"]]
+        return dict(**warm_rates(panel), ttft=[r["ttft"] for r in lanes],
+                    prompt_upload_gib=sum(t["expert_upload_bytes"] for r in lanes
+                                          for t in r["prefill_expert_tiers"]) / 2**30)
+    return dict(control=summary(control), candidate=summary(candidate))
+
+
+def warm_rates(panel):
+    """Exclude the first pair. Include the other prefill in lane zero's first gap."""
+    if any(r.get("continuation_trace") for r in panel["runs"]):
+        raise ValueError("Continuation traces include diagnostic overhead")
+    interleaved = "tc_interleave" in panel
+    groups = panel["runs"][1 if interleaved else 2:]
+    if interleaved:
+        rows = [lane for group in groups for lane in group["lanes"]]
+        gaps = [b - a for lane in rows for a, b in zip(lane["emissions"], lane["emissions"][1:])]
+        seconds = sum(group["decode_seconds"] for group in groups)
+        wall = sum(group["wall_seconds"] for group in groups)
+    else:
+        rows = groups
+        gaps = [delay for row in rows for delay in row["decode_seconds"]]
+        seconds = sum(gaps)
+        wall = seconds + sum(row["prefill_seconds"] for row in rows)
+    if not gaps:
+        raise ValueError("No warm decode transitions")
+    gaps.sort()
+    prompts = panel["prompts"]
+    inputs = sum(len(prompts[i % len(prompts)]) for i in range(2, 2 + len(rows)))
+    uploaded = sum(t["expert_upload_bytes"] for g in groups for t in g["decode_expert_tiers"])
+    return dict(prefill_tps=inputs / sum(row["prefill_seconds"] for row in rows),
+                decode_tps=len(gaps) / seconds, output_tps=(len(rows) + len(gaps)) / wall,
+                decode_upload_mib_per_transition=uploaded / len(gaps) / 2**20,
+                itl_ms=[1000 * gaps[ceil(q * len(gaps)) - 1] for q in (.5, .95, .99, 1)])
+
+
+if __name__ == "__main__":
+    import argparse
+    import json
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("serial", type=Path)
+    parser.add_argument("trial", type=Path)
+    parser.add_argument("--peer", action="store_true", help="Compare remote expert hits against local serial")
+    parser.add_argument("--window8k", action="store_true",
+                        help="Check a striped 8K build against a 16K control on single-window prompts")
+    parser.add_argument("--prefetch-control", type=Path, help="Matched 8K alternating-layer control")
+    args = parser.parse_args()
+    control = json.loads(args.serial.read_text())
+    panel = json.loads(args.trial.read_text())
+    if args.prefetch_control:
+        if args.peer or args.window8k:
+            parser.error("The prefetch comparison already selects the striped 8K fixture")
+        baseline = json.loads(args.prefetch_control.read_text())
+        print(json.dumps(prefetch_comparison(control, baseline, panel), allow_nan=False))
+        raise SystemExit
+    qualify(control, panel, peer=args.peer, window8k=args.window8k)
+    print(f'{len(panel["runs"])} pairs matched independent tokens, logits and TC dispatch')
+    if not any(r.get("continuation_trace") for data in (control, panel) for r in data["runs"]):
+        print(json.dumps(dict(serial=warm_rates(control), trial=warm_rates(panel)), allow_nan=False))

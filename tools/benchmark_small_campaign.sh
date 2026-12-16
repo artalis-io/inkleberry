@@ -2,7 +2,7 @@
 # Linux operator probe. Run at the checkout root under an exclusive reservation.
 set -euo pipefail
 : "${MODEL:?}" "${VERIFIED:?}" "${HOST:?}" "${CUDA:?}" "${OUT:?}" "${GPU0:?}" "${GPU1:?}"
-case ${1:-fast} in fast|tc-panel|tc-prefix|affinity-reference|affinity|turnover|joint-turnover|capture-turnover|admission|quantum|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|capture-decode|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
+case ${1:-fast} in fast|tc-panel|tc-prefix|affinity-reference|affinity|mixed-turnover|pair-turnover|width-turnover|turnover|joint-turnover|capture-turnover|admission|quantum|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|capture-decode|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
 [[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held || ( ${SUITE:-dev} = corpus && ${1:-} = tc-panel ) ]]
 [[ $GPU0 != "$GPU1" ]]
 # Only reduce the qualified pinned budget. Keep the reservation guard
@@ -48,6 +48,7 @@ esac
 case ${DECODE_LOCAL_LRU:-0} in
     0) ;;
     1) [[ $outputs != 1 ]]; common+=(--decode-local-lru) ;;
+    ranked) [[ $outputs != 1 && -z ${TC_PAIR:-} ]]; common+=(--decode-local-lru --tc-rank-prompt) ;;
     *) exit 2 ;;
 esac
 case ${NO_PEER_ACCESS:-0} in
@@ -62,7 +63,7 @@ else
 fi
 # Mixed execution does not support the scalar post callback. Match both controls.
 case ${1:-fast} in
-    schedule|schedule-trace|quantum) ;;
+    schedule|schedule-trace|quantum|pair-turnover|mixed-turnover) ;;
     capture-decode|capture-turnover) umask 077; export INKLEBERRY_SMALL_CAPTURE_DECODE=1 ;;
     *) common+=(--decode-post) ;;
 esac
@@ -180,8 +181,34 @@ read_turnover() {
         count=$((count+1))
         if [[ $count = 1 ]]; then flag=--alternate-prompt-ids; else flag=--extra-prompt-ids; fi
     done <"$1"
-    [[ $count = 28 ]]
+    [[ $count = "${2:-28}" ]]
 }
+if [[ ${1:-} = mixed-turnover ]]; then
+    : "${REFERENCE:?}"
+    read_turnover turnover/panel 24
+    for arm in before bounded after; do
+        workers=4
+        if [[ $arm = bounded ]]; then workers=2; fi
+        run "$arm" "${panel[@]}" --pipeline mixed --pipeline-requests 4 --repeat 6 --mixed-workers "$workers"
+        python3 -B test/inkling2_small_pipeline.py "$REFERENCE" "$OUT/$arm/pipeline.json"
+    done
+    exit 0
+fi
+if [[ ${1:-} = pair-turnover ]]; then
+    : "${REFERENCE:?}"
+    read_turnover turnover/panel 24
+    run pairs "${panel[@]}" --pipeline overlap --pipeline-requests 4 --repeat 6 --compare-decode --joint-decode
+    python3 -B test/inkling2_small_pipeline.py --check-pair-windows "$REFERENCE" "$OUT/pairs/"{before,pipeline,after}.json
+    exit 0
+fi
+if [[ ${1:-} = width-turnover ]]; then
+    : "${REFERENCE:?}"
+    [[ ${LANES:?} = 2 || $LANES = 4 || $LANES = 8 ]]
+    read_turnover turnover/panel 24
+    run lanes "${panel[@]}" --pipeline overlap --pipeline-requests "$LANES" --repeat "$((24 / LANES))"
+    python3 -B test/inkling2_small_pipeline.py "$REFERENCE" "$OUT/lanes/pipeline.json"
+    exit 0
+fi
 if [[ ${1:-} = affinity-reference ]]; then
     read_turnover turnover/panel
     run reference "${panel[@]}" --repeat 28
@@ -300,9 +327,40 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
     repeats=${REPEAT:-3}
     if [[ $profile = 1 ]]; then
         repeats=2
-        if [[ $outputs != 1 ]]; then repeats=1; fi
+        if [[ $outputs != 1 && -z ${TC_PAIR:-} ]]; then repeats=1; fi
     fi
     (( n + outputs <= 32769 ))
+    if [[ -n ${TC_PAIR:-} ]]; then
+        [[ $outputs -gt 1 && ${#b[@]} -ge $n && ${NO_PEER_ACCESS:-} = 1 ]]
+        [[ $profile = 0 || $TC_PAIR = joint || $TC_PAIR = stripe || $TC_PAIR = parallel ]]
+        options=()
+        case ${TC_TURNOVER:-0} in
+            0) ;;
+            1|corpus)
+                [[ ${SUITE:-dev} = dev && $repeats = 3 && $n -le 8192 ]]
+                options+=(--prompt-turnover)
+                files=(held/hungarian held/math held/legal held/extraction)
+                if [[ $TC_TURNOVER = corpus ]]; then files=(corpus/c corpus/docs corpus/python corpus/cuda); fi
+                for file in "${files[@]}"; do
+                    read -ra next_ids <"$file"
+                    [[ ${#next_ids[@]} -ge $n ]]
+                    options+=(--extra-prompt-ids "${next_ids[@]:0:n}")
+                done
+                ;;
+            *) exit 2 ;;
+        esac
+        case $TC_PAIR in
+            serial) repeats=$((2 * repeats)) ;;
+            protected) options+=(--tc-interleave stripe --tc-parallel-refill --tc-rank-prompt --tc-protect-hits) ;;
+            ranked) options+=(--tc-interleave stripe --tc-parallel-refill --tc-rank-prompt) ;;
+            parallel) options+=(--tc-interleave stripe --tc-parallel-refill) ;;
+            scalar|dense|joint|stripe) options+=(--tc-interleave "$TC_PAIR") ;;
+            *) exit 2 ;;
+        esac
+        run "pair$n" --generate "$outputs" --head-on-first --long-prefill --prefill-width "$n" \
+            --repeat "$repeats" "${options[@]}" --prompt-ids "${a[@]:0:n}" --alternate-prompt-ids "${b[@]:0:n-1}"
+        exit 0
+    fi
     run "long$n" --generate "$outputs" --head-on-first --long-prefill --prefill-width "$n" \
         --repeat "$repeats" --prompt-ids "${a[@]:0:n}"
     exit 0

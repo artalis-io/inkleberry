@@ -18,6 +18,12 @@ extern "C" int ifn_small_cuda_attention_tile(void) { return IFN_SMALL_ATTENTION_
 #if defined(IFN_SMALL_DECODE_PRODUCTS) && (!defined(IFN_SMALL_DECODE_TILE) || !defined(IFN_SMALL_VALUE_HEADS))
 #error "Single-query products require tiled decode with normalized scores"
 #endif
+#ifdef IFN_SMALL_PAIR_TILE
+#ifndef IFN_SMALL_DECODE_PRODUCTS
+#error "Pair tiles require the qualified single-query product path"
+#endif
+extern "C" int ifn_small_cuda_pair_tile_version(void) { return 1; }
+#endif
 #ifdef IFN_SMALL_DECODE_TILE
 #if !defined(IFN_SMALL_LONG_PROMPT) || !defined(IFN_SMALL_QUERY_TILE) || !defined(IFN_SMALL_PROMPT_SOFTMAX) || defined(IFN_SMALL_SCALAR_ATTENTION)
 #error "Decode tiles require contiguous KV, tiled scores and ordered parallel softmax"
@@ -810,7 +816,7 @@ ifn_small_cuda_sequence_share_dense(ifn_small_cuda_sequence *child,
                                     ifn_small_cuda_sequence *owner) {
     if (!child || !owner || child->failed || owner->failed || child->dense || !owner->dense ||
         child->gpu != owner->gpu || child->first != owner->first || child->end != owner->end ||
-        owner->dense->users >= 4 || owner->dense->failed)
+        owner->dense->users >= 8 || owner->dense->failed)
         return cudaErrorInvalidValue;
     for (int i = child->first; i < child->end; ++i)
         if (child->next_attention[i] || owner->next_attention[i])
@@ -940,10 +946,7 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
                                                  clip, w[8], 2 * ifn_small_heads * ifn_small_rel));
         IFN_SMALL_CUDA_TRY(ifn_small_stage_bf16(s->stream, constants, layer, 9, w[9],
                                                  2 * ifn_small_rel * ifn_small_window, bias));
-#ifdef IFN_SMALL_SCALAR_ATTENTION
-        constexpr dim3 grid(1), block(ifn_small_heads);
-#else
-        constexpr dim3 grid(ifn_small_heads), block(ifn_small_head);
+#ifndef IFN_SMALL_SCALAR_ATTENTION
 #ifdef IFN_SMALL_DECODE_TILE
         // Long-prompt history never wraps. A single query can use the
         // existing causal path too. Paired lanes have distinct KV banks.
@@ -963,12 +966,27 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
         } else
 #endif
         for (int row = 0; row < count; ++row) {
+#ifdef IFN_SMALL_PAIR_TILE
+            // The projections share weights, but the two query rows have
+            // independent positions, capacities, KV and score storage.
+            IFN_SMALL_CUDA_TRY(ifn_small_prompt_attention(
+                query + row * ifn_small_q, relative + row * rel, gate + row * ifn_small_q,
+                sink + row * ifn_small_heads, bank(0, row), bank(1, row), clip, bias,
+                sequence(row)->kv_capacity[layer], cursor(row), 1, dynamic,
+                sequence(row) == s ? scores : peer->scratch, combined + row * ifn_small_q, s->stream));
+#else
+#ifdef IFN_SMALL_SCALAR_ATTENTION
+            constexpr dim3 grid(1), block(ifn_small_heads);
+#else
+            constexpr dim3 grid(ifn_small_heads), block(ifn_small_head);
+#endif
             ifn_small_attention_state<<<grid, block, 0, s->stream>>>(
                 query + row * ifn_small_q, relative + row * rel, gate + row * ifn_small_q,
                 sink + row * ifn_small_heads, bank(0, row), bank(1, row), clip, bias,
                 sequence(row)->kv_capacity[layer], cursor(row), dynamic,
                 sequence(row) == s ? scores : peer->scratch, combined + row * ifn_small_q);
             IFN_SMALL_CUDA_TRY(cudaGetLastError());
+#endif
         }
         IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[6], IFN_SMALL_WIDTH, combined, ifn_small_q,
                                                  result, layer, 6, count));

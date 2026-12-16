@@ -426,6 +426,48 @@ def check_admission(report, index):
         raise ValueError("Expected LRU, cohort frequency reset and LRU")
 
 
+def compare_mixed(directory, reference):
+    """Include every queued request in a matched mixed-workload comparison."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
+    from inkling2_small_pipeline import qualify
+
+    solo = json.loads(reference.read_text())
+    if (solo.get("generate") != 128 or solo.get("prefill_width") != 128
+            or len(solo["prompts"]) != 24 or any(len(p) != 128 for p in solo["prompts"])):
+        raise ValueError("Expected 24 independent 128-position controls")
+    baseline = None
+    results = {}
+    for name, workers in (("before", 4), ("bounded", 2), ("after", 4)):
+        report = json.loads((directory / name / "pipeline.json").read_text())
+        if (report.get("mixed_workers") != workers or report["profile"] != solo["profile"]
+                or len(report["runs"]) != 6 or report["prefill_width"] != 128):
+            raise ValueError("Unexpected mixed turnover panel")
+        qualify(solo, report)
+        runs = report.pop("runs")[1:]
+        del report["mixed_workers"]
+        if baseline is None:
+            baseline = report
+        if report != baseline:
+            raise ValueError("Mixed settings differ")
+        walls = [r["wall"] for r in runs]
+        gaps = [lane for r in runs for lane in r["intervals"]]
+        ttft = [t for w in walls for t in w["ttft"]]
+        if not all(gaps):
+            raise ValueError("Need second emissions for all requests")
+        itl = sorted(t * 1000 for lane in gaps for t in lane)
+        results[name] = dict(
+            wall_tps=sum(w["tokens"] for w in walls) / sum(w["seconds"] for w in walls),
+            cohort_tps=[w["tokens"] / w["seconds"] for w in walls],
+            queue_s=stats(t for w in walls for t in w["queue_s"]), ttft_s=stats(ttft),
+            second_s=stats(t + g[0] for t, g in zip(ttft, gaps)),
+            finish_s=stats(t + sum(g) for t, g in zip(ttft, gaps)),
+            first_gap_s=stats(g[0] for g in gaps),
+            itl_ms=[itl[math.ceil(p * len(itl) / 100) - 1] for p in (50, 95, 99, 100)],
+            upload_gib=sum(w["experts"]["upload_bytes"] for w in walls) / 2**30)
+    return results
+
+
 def compare_turnover(directory, joint=None, leading=None):
     """Compare equal work on disjoint cohorts. Never treat them as repeats."""
     import sys
@@ -576,6 +618,9 @@ if __name__ == "__main__":
     inputs.add_argument("length", type=int, choices=[128, 512, 2048, 4096, 8192, 16384, 21800, 32768])
     analyze = cmd.add_parser("summarize")
     analyze.add_argument("reports", nargs="+", type=Path)
+    mixed = cmd.add_parser("compare-mixed")
+    mixed.add_argument("directory", type=Path)
+    mixed.add_argument("reference", type=Path)
     turnover = cmd.add_parser("compare-turnover")
     turnover.add_argument("directory", type=Path)
     turnover.add_argument("--joint", type=Path, help="Joint pass and matching scored control directory")
@@ -603,6 +648,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.action == "prepare":
         prepare(args.model, args.out, args.suite, args.length)
+    elif args.action == "compare-mixed":
+        print(json.dumps(compare_mixed(args.directory, args.reference)))
     elif args.action == "compare-turnover":
         print(json.dumps(compare_turnover(args.directory, args.joint, args.leading)))
     elif args.action == "compare-peer":

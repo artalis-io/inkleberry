@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import sqlite3
 
-from analyze_small_campaign import replay
+from analyze_small_campaign import analyze, replay
 from analyze_small_prefill import EXPERT, work
 
 
@@ -223,6 +223,86 @@ def label_uploads(rows, n, width):
         row.update(layer=layer, window=window, offset=offset, positions=count)
 
 
+def tc_partition(db, interval, arm, n, width):
+    timeline = []
+    arm["tc_groups"] = tc_projections(db.execute("""
+        SELECT s.value,deviceId,streamId,gridX,gridY,end-start,start
+        FROM CUPTI_ACTIVITY_KIND_KERNEL k JOIN StringIds s ON s.id=k.shortName
+        WHERE start>=? AND end<=? ORDER BY deviceId,streamId,start""", interval), n, width, timeline=timeline)
+    cells = kernel_partition(interval, timeline, db.execute("""
+        SELECT start,end FROM CUPTI_ACTIVITY_KIND_MEMCPY
+        WHERE start>=? AND end<=?""", interval))
+    totals = Counter()
+    for cell in cells:
+        if cell["gpu0"] or cell["gpu1"]:
+            key = "overlap" if cell["copy"] else "kernel_only"
+        else:
+            key = "copy_only" if cell["copy"] else "neither"
+        totals[key] += cell["ns"]
+    if any(abs(totals[k] / 1e9 - v) > 1e-8 for k, v in arm["activity_s"].items()):
+        raise ValueError("Kernel partition disagrees with device union")
+    arm["kernel_partition"] = cells
+
+
+def logical_traffic(rows, transfers):
+    """Match both reported legs of unmapped peer copies by runtime call."""
+    pending = {}
+    seen = set()
+    totals = Counter(transfers)
+    for pid, call, api, gpu, kind, size in rows:
+        key = pid, call
+        if (key in seen or gpu not in (0, 1) or kind not in (1, 2) or size <= 0
+                or not api or not api.startswith(("cudaMemcpyPeer_", "cudaMemcpyPeerAsync_"))):
+            raise ValueError("Invalid peer transfer")
+        if key not in pending:
+            pending[key] = gpu, kind, size
+            continue
+        if pending.pop(key) != (1 - gpu, 3 - kind, size):
+            raise ValueError("Mismatched peer transfer")
+        seen.add(key)
+        totals["h2d"] -= size
+        totals["d2h"] -= size
+        totals["peer"] += size
+    if pending or min(totals.values(), default=0) < 0:
+        raise ValueError("Incomplete peer accounting")
+    return dict(totals)
+
+
+def paired_prefill(path, reference):
+    """Check and attribute the first warm C/docs pair from the alternating-layer fixture."""
+    trial = json.loads((path.with_suffix("") / "interleaved.json").read_text())
+    control = json.loads((reference / "interleaved.json").read_text())
+    runs, original = trial.pop("runs"), control.pop("runs")
+    if (trial != control or trial["tc_interleave"] != "stripe" or not trial["prompt_turnover"]
+            or trial["expert_window_rows"] != 8192 or len(runs) != 3 or len(original) != 3
+            or list(map(len, trial["prompts"][2:4])) != [8192, 8192]):
+        raise ValueError("Expected matched alternating 8K pairs")
+    for run, baseline in zip(runs, original):
+        if len(run["lanes"]) != 2 or run["swap_bytes"] != [0, 0, 0]:
+            raise ValueError("Missing or swapped pair")
+        for lane, ref in zip(run["lanes"], baseline["lanes"], strict=True):
+            if (lane["schedule"] != "lockstep-48-v1" or lane["schedule"] != ref["schedule"]
+                    or any(lane[k] != ref[k] for k in ("tokens", "tc_picks", "prefill_logits_sha256", "logits_sha256"))):
+                raise ValueError("Mismatched paired prefill history")
+    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+        interval, = db.execute("SELECT start,end FROM NVTX_EVENTS WHERE text='ifn_pair_prefill'")
+        arm = analyze(db, interval, prefetch=True)
+        arm["logical_bytes"] = logical_traffic(db.execute("""
+            SELECT m.globalPid,m.correlationId,s.value,m.deviceId,m.copyKind,m.bytes
+            FROM CUPTI_ACTIVITY_KIND_MEMCPY m LEFT JOIN CUPTI_ACTIVITY_KIND_RUNTIME r
+            ON m.globalPid=(r.globalTid & ~16777215) AND m.correlationId=r.correlationId
+            LEFT JOIN StringIds s ON s.id=r.nameId
+            WHERE m.start>=? AND m.end<=? AND m.srcKind=2 AND m.dstKind=2 AND m.copyKind IN (1,2)
+            """, interval), arm["transfers"])
+        label_uploads(arm["expert_uploads"], 16384, 8192)
+        for lane, record in enumerate(runs[1]["lanes"]):
+            observed = sum(row["pageable_bytes"] + row["pinned_bytes"] for row in arm["expert_uploads"][lane::2])
+            if observed != sum(tier["expert_upload_bytes"] for tier in record["prefill_expert_tiers"]):
+                raise ValueError("Prompt upload bytes differ from the lane counters")
+        tc_partition(db, interval, arm, 16384, 8192)
+        return arm
+
+
 def breakdown(path, reference, tc=False):
     summary = replay(path, reference, striped=tc)
     data = json.loads((reference / "generation.json").read_text())
@@ -234,24 +314,7 @@ def breakdown(path, reference, tc=False):
         for arm, interval in zip((s for s in summary if s["phase"] == "ifn_prompt"), ranges, strict=True):
             if tc:
                 label_uploads(arm["expert_uploads"], n, data["expert_window_rows"])
-                timeline = []
-                arm["tc_groups"] = tc_projections(db.execute("""
-                    SELECT s.value,deviceId,streamId,gridX,gridY,end-start,start
-                    FROM CUPTI_ACTIVITY_KIND_KERNEL k JOIN StringIds s ON s.id=k.shortName
-                    WHERE start>=? AND end<=? ORDER BY deviceId,streamId,start""", interval), n, data["expert_window_rows"], timeline=timeline)
-                cells = kernel_partition(interval, timeline, db.execute("""
-                    SELECT start,end FROM CUPTI_ACTIVITY_KIND_MEMCPY
-                    WHERE start>=? AND end<=?""", interval))
-                totals = Counter()
-                for cell in cells:
-                    if cell["gpu0"] or cell["gpu1"]:
-                        key = "overlap" if cell["copy"] else "kernel_only"
-                    else:
-                        key = "copy_only" if cell["copy"] else "neither"
-                    totals[key] += cell["ns"]
-                if any(abs(totals[k] / 1e9 - v) > 1e-8 for k, v in arm["activity_s"].items()):
-                    raise ValueError("Kernel partition disagrees with device union")
-                arm["kernel_partition"] = cells
+                tc_partition(db, interval, arm, n, data["expert_window_rows"])
                 continue
             arm["attention_s"] = attention(db.execute("""
                 SELECT s.value,deviceId,gridX,gridY,gridZ,end-start
@@ -275,5 +338,9 @@ if __name__ == "__main__":
     parser.add_argument("sqlite", type=Path)
     parser.add_argument("reference", type=Path)
     parser.add_argument("--tc", action="store_true", help="Striped one-component SM120 expert groups")
+    parser.add_argument("--paired-prefill", action="store_true", help="First warm alternating 8K prompt pair")
     args = parser.parse_args()
+    if args.paired_prefill:
+        print(json.dumps(paired_prefill(args.sqlite, args.reference), indent=2))
+        raise SystemExit
     print(json.dumps(breakdown(args.sqlite, args.reference, args.tc), indent=2))

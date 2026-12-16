@@ -3,6 +3,7 @@
 
 import argparse
 import ctypes as C
+from contextlib import ExitStack
 from pathlib import Path
 import math
 
@@ -174,6 +175,31 @@ def attention_isolation(first, second, share=None, global_layer=None, wide=False
                 if abs(value - expected) > 2e-5:
                     raise AssertionError("Local window advanced before its query")
 
+            if share and hasattr(first.lib, "ifn_small_cuda_pair_tile_version"):
+                # Different positions and allocations on opposite sides of the
+                # sliding boundary. One lane retires before the other's tail.
+                def paired_tail(paired):
+                    source, result = (vector * 8)(), (vector * 8)()
+                    inputs = (C.c_void_p * 3)(*[C.addressof(source)] * 3)
+                    with first.lane(1026), second.lane(1024):
+                        first.check(share(second.sequence, first.sequence))
+                        for stage, end, sign in ((first, 1024, 1), (second, 1023, -1)):
+                            for row in source:
+                                row[0] = sign
+                            for pos in range(0, end, 8):
+                                stage.attention_rows(weights, inputs, 0, pos, result, min(8, end - pos))
+                        if paired:
+                            source[0][0], source[1][0] = -1, 1
+                            first.attention_pair(second, weights, inputs, 0, 1024, 1023, result)
+                            left, right = result[0][0], result[1][0]
+                        else:
+                            left, right = advance(first, 1024, -1), advance(second, 1023, 1)
+                        return left, right, advance(first, 1025, -1)
+
+                expected_pair = paired_tail(False)
+                if not expected_pair[0] > 0 > expected_pair[1] or paired_tail(True) != expected_pair:
+                    raise AssertionError("Paired local queries crossed independent KV histories")
+
     # Early queries must not read later keys from a projected chunk.
     signs = [1, -1, 1, 1, -1, -1, 1, -1, 1] * 4
     widths = (8, 1, 7, 2, 6, 3, 5, 4)
@@ -325,6 +351,18 @@ def run(library, gpu, wide=False, long_prompt=False):
     child = CudaAttention(library, gpu, 0, 1)
     share = owner.lib.ifn_small_cuda_sequence_share_dense
     share.argtypes = [C.c_void_p, C.c_void_p]
+    # Six permanent children plus the owner leave one attachment free.
+    with owner.lane(1), ExitStack() as lanes, child.lane(1):
+        for _ in range(6):
+            other = CudaAttention(library, gpu, 0, 1)
+            lanes.enter_context(other.lane(1))
+            owner.check(share(other.sequence, owner.sequence))
+        last = CudaAttention(library, gpu, 0, 1)
+        with last.lane(1):
+            owner.check(share(last.sequence, owner.sequence))
+            if share(child.sequence, owner.sequence) != 1:
+                raise AssertionError("Ninth dense bank user accepted")
+        owner.check(share(child.sequence, owner.sequence))
     attention_isolation(owner, child, share, wide=wide)
     with owner.lane(1), first.lane(1):
         if share(first.sequence, owner.sequence) != 1:

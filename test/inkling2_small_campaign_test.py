@@ -8,13 +8,65 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from benchmark_small_campaign import corpus_inputs, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
+from benchmark_small_campaign import corpus_inputs, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
-from analyze_small_long import attention, kernel_partition, label_uploads, projections, tc_projections
-from analyze_small_campaign import continuation, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
+from analyze_small_long import attention, kernel_partition, label_uploads, logical_traffic, projections, tc_projections
+from analyze_small_campaign import continuation, joint_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
 class Continuation(unittest.TestCase):
+    def test_pair_refill_time_uses_last_finish_on_each_gpu(self):
+        rows = [(2, 8, 0, 0, 6), (3, 5, 1, 1, 2), (6, 9, 1, 1, 3), (10, 11, 0, None, 0)]
+        result = pair_refill_timing([(0, 11)], rows)
+        self.assertEqual(result["window_s"], 7e-9)
+        self.assertEqual(result["median_skew_us"], 0.001)
+        self.assertEqual(result["pinned"], dict(bytes=5, cumulative_s=5e-9))
+        with self.assertRaisesRegex(ValueError, "refill interval"):
+            pair_refill_timing([(0, 7)], rows)
+        with self.assertRaisesRegex(ValueError, "Unattributed"):
+            pair_refill_timing([], rows)
+
+    def test_paired_trace_separates_kernel_and_copy_overlap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db = root / "probe.sqlite"
+            (root / "probe").mkdir()
+            row = dict(tokens=[0, 1, 2], logits_sha256="ab"*32, prefill_logits_sha256="cd"*32, tc_picks=[384, 384])
+            run = dict(lanes=[row, row], swap_bytes=[0, 0, 0], paired_steps=2,
+                       decode_expert_tiers=[dict(gpu=i, expert_upload_bytes=331776) for i in range(2)])
+            data = dict(tc_interleave="joint", runs=[run, run])
+            path = root / "probe" / "interleaved.json"
+            path.write_text(json.dumps(data))
+            (root / "interleaved.json").write_text(json.dumps(data))
+            with sqlite3.connect(db) as con:
+                con.execute("CREATE TABLE NVTX_EVENTS(start,end,text)")
+                con.executemany("INSERT INTO NVTX_EVENTS VALUES (?,?,'ifn_pair_step')", [(1,100), (101,200)])
+                con.executemany("INSERT INTO NVTX_EVENTS VALUES (?,?,'ifn_stage_joint')",
+                                [(i, i+1) for base in (20, 101) for i in range(base, base+47)]
+                                + [(1, 20), (148, 200)])
+                con.execute("CREATE TABLE CUPTI_ACTIVITY_KIND_KERNEL(start,end,deviceId)")
+                con.execute("INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL VALUES (2,7,0),(4,9,1)")
+                con.execute("CREATE TABLE CUPTI_ACTIVITY_KIND_MEMCPY(start,end,deviceId,copyKind,srcKind,dstKind,bytes)")
+                con.execute("INSERT INTO CUPTI_ACTIVITY_KIND_MEMCPY VALUES (12,18,0,1,0,2,331776),(13,19,1,10,1,2,331776),(11,20,1,8,2,2,331776)")
+            with unittest.mock.patch("analyze_small_campaign.analyze", return_value={}):
+                result = joint_continuation(db, root)
+                self.assertEqual(result["kernels_only"]["simultaneous_s"], 3e-9)
+                self.assertEqual(result["uploads_only"]["simultaneous_s"], 5e-9)
+                self.assertEqual(result["pair_uploads"]["exposed_s"], 7e-9)
+                self.assertEqual(result["pair_uploads"]["pinned_bytes"], 331776)
+                with sqlite3.connect(db) as con:
+                    con.execute("UPDATE CUPTI_ACTIVITY_KIND_MEMCPY SET bytes=16 WHERE deviceId=0")
+                with self.assertRaisesRegex(ValueError, "paired expert uploads"):
+                    joint_continuation(db, root)
+            with sqlite3.connect(db) as con:
+                con.execute("DELETE FROM NVTX_EVENTS WHERE start=1")
+            with self.assertRaisesRegex(ValueError, "step trace"):
+                joint_continuation(db, root)
+            row["tokens"][1] = 9
+            path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "replay"):
+                joint_continuation(db, root)
+
     def test_exact_replay_step_partition_and_missing_marker(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -188,6 +240,19 @@ class Occupancy(unittest.TestCase):
 
 
 class LongTrace(unittest.TestCase):
+    def test_unmapped_peer_transfers(self):
+        src = (1, 123, "cudaMemcpyPeerAsync_v4000", 0, 2, 100)
+        dst = (1, 123, "cudaMemcpyPeerAsync_v4000", 1, 1, 100)
+        raw = dict(h2d=170, d2h=120, d2d=12, peer=5)
+        self.assertEqual(logical_traffic([dst, src], raw), dict(h2d=70, d2h=20, d2d=12, peer=105))
+        for bad in ([src], [src, src], [dst, src, dst], [src, (2, *dst[1:])],
+                    [src, (*dst[:-1], 97)], [(1, 123, None, 0, 2, 100), dst]):
+            with self.assertRaises(ValueError):
+                logical_traffic(bad, raw)
+        with self.assertRaises(ValueError):
+            logical_traffic([src, dst], dict(h2d=99, d2h=100))
+
+
     def test_partition_counts_simultaneous_work_once(self):
         rows = [(2, 8, 0, "up"), (3, 5, 0, "up"), (5, 10, 1, "down"), (6, 8, 0, "scatter")]
         cells = kernel_partition((0, 12), rows, [(1, 6), (4, 7)])
@@ -290,6 +355,33 @@ class Campaign(unittest.TestCase):
                                        experts=dict(misses=0, hits=6*384, upload_bytes=0)),
                              prefill=dict(seconds=2, tokens=3), decode=dict(seconds=3, tokens=3),
                              intervals=[[2, 2], [3]])
+
+    def test_mixed_turnover_counts_queued_latency_and_excludes_cold_cohort(self):
+        prompts = [[i] * 128 for i in range(24)]
+        control = [dict(tokens=[i, i + 1], logits_sha256=f"{i:064x}") for i in range(24)]
+        common = dict(prompts=prompts, profile="fp32", layer_cut=24, prefill_width=128, generate=128)
+        self.path.write_text(json.dumps(dict(common, prompt_ids=prompts[0], alternate_prompt_ids=prompts[1],
+                                             prompt_turnover=True, runs=control)))
+        runs = []
+        for i in range(0, 24, 4):
+            group = control[i:i+4]
+            wall = dict(tokens=8, seconds=100 if not i else 5, overlap_lower_seconds=1,
+                        queue_s=[0, 0, 2, 2], ttft=[1, 1, 3, 3], experts=dict(upload_bytes=2**30))
+            runs.append(dict(tokens=[c["tokens"] for c in group], intervals=[[1]]*4, wall=wall,
+                             logits_sha256=[c["logits_sha256"] for c in group]))
+        for arm in ("before", "after", "bounded"):
+            dest = self.path.parent / arm / "pipeline.json"
+            dest.parent.mkdir()
+            report = dict(common, mode="mixed", turnover_width=4, runs=runs,
+                          mixed_workers=2 if arm == "bounded" else 4)
+            dest.write_text(json.dumps(report))
+        result = compare_mixed(self.path.parent, self.path)["bounded"]
+        self.assertEqual(result["wall_tps"], 1.6)
+        self.assertEqual(result["second_s"], [3, 2, 4])
+        self.assertEqual(result["upload_gib"], 5)
+        dest.write_text(json.dumps(dict(report, mixed_workers=4)))
+        with self.assertRaisesRegex(ValueError, "panel"):
+            compare_mixed(self.path.parent, self.path)
 
     def read(self, **extra):
         data = dict(mode="overlap", prompts=[[1, 2], [3]], runs=[self.run_data, self.run_data])

@@ -435,6 +435,24 @@ class DeviceExperts:
             if int(key[0] >= cut) != self.projections.gpu:
                 self.entries.move_to_end(key, last=False)
 
+    @contextmanager
+    def protect_decode_hits(self):
+        """Protect second touches for this decode only. Keep real slot ownership unchanged."""
+        if self.segments or self.frequency or self.victims or self.slot_window != 1:
+            raise ValueError("Incompatible decode eviction policies")
+        segments = SegmentedLRU(self.resident * 9 // 10)
+        segments.probation.update((k, row[1]) for k, row in self.entries.items())
+        self.segments = segments
+        try:
+            yield
+        finally:
+            self.segments = None
+            # The next prefill owns its usual scan policy. Hand it the
+            # surviving slots in probation then protected recency order.
+            for queue in (segments.probation, segments.protected):
+                for key in queue:
+                    self.entries.move_to_end(key)
+
     def rank_scan(self, layer, counts, pinned):
         # Both uploaders have joined. Reconsider even unused predictions and
         # stale slots from the last visit. Pinned sources are cheap to reload.
@@ -474,6 +492,11 @@ class DeviceExperts:
                     if self.entries[candidate][1] == reuse_bytes:
                         key = candidate
                         break
+        if key in held:
+            queues = (order, self.segments.protected) if self.segments and self.segments.probation else (order,)
+            key = next((candidate for queue in queues for candidate in queue if candidate not in held), None)
+            if key is None:
+                raise RuntimeError("Small active expert selection exceeds budget")
         pointer, size, _, _, _ = self.entries[key]
         if self.device_route:
             self.update_route(key, None)
@@ -568,6 +591,8 @@ class DeviceExperts:
                 self.projections.check(self.projections.lib.ifn_small_cuda_cache_info(
                     self.projections.gpu, C.byref(info)))
             self.uploaded += size
+            if getattr(self, "trace_uploads", None) is not None:
+                self.trace_uploads.append(key)
             pinned = loader.expert_ram is not None and key in loader.expert_ram.pinned
             if pinned:
                 self.pinned_uploads += size
@@ -691,6 +716,66 @@ class DeviceExperts:
             raise RuntimeError("Incomplete Small group refill")
         return True
 
+    @trace_stage(b"ifn_stage_joint")
+    def pair(self, loader, layer, weights, bias, rows, count, *, striped=False, parallel=False):
+        """One LRU sweep, with separate weighted sums for each row."""
+        if count != 2:
+            raise ValueError("Expected two independent rows")
+        gpu = self.projections
+        routes = (Route * 2)()
+        trace = getattr(loader, "continuation", None)
+        if trace is not None:
+            start = time.monotonic_ns()
+            before = self.uploaded + (self.ep_peer.uploaded if striped else 0)
+        peer = self.ep_peer if striped else None
+        try:
+            router = gpu.router_address(layer, weights)
+            if striped:
+                flags = (C.c_uint8 * EXPERTS)()
+                for expert in range(EXPERTS):
+                    flags[expert] = (layer, expert) in peer.entries
+                gpu.check(gpu.lib.ifn_small_cuda_pair_stripe(
+                    gpu.work, peer.projections.work, layer, router, bias, rows, routes, flags))
+            else:
+                gpu.check(gpu.lib.ifn_small_cuda_pair_routes(gpu.work, layer, router, bias, rows, routes))
+            picks = [expert for route in routes for expert in route.ids]
+            held = {(layer, expert) for expert in picks}
+            order = None
+            if striped:
+                stripe = (self, peer) if gpu.gpu == 0 else (peer, self)
+                targets = [stripe[expert & 1] for expert in picks]
+            else:
+                targets = [self] * len(picks)
+            # Shared RAM views must remain valid until both workers return.
+            # A RAM miss can evict a view, so keep that case on the owner.
+            if (parallel and striped and self.ep_pool and loader.expert_ram
+                    and all(key in loader.expert_ram.entries for key in held)
+                    and all(any(e & 1 == i and (layer, e) not in cache.entries for e in picks)
+                            for i, cache in enumerate(stripe))):
+                self.stage_stripes(loader, layer, stripe, picks, held=held)
+                loader.parallel_refills += 1
+            else:
+                for target, expert in zip(targets, picks):
+                    if target.access(loader, layer, expert, held=held) is not None:
+                        raise RuntimeError("Small paired experts exceed device capacity")
+            if striped:
+                gpu.check(gpu.lib.ifn_small_cuda_ep_join(gpu.work, peer.projections.work))
+                loader.remote_picks += sum(t is peer for t in targets)
+            elif sum(route.missing.bit_count() for route in routes) in (0, len(picks)):
+                order = (C.c_int * len(picks))(*sorted(range(len(picks)), key=picks.__getitem__))
+            gpu.check(gpu.lib.ifn_small_cuda_prompt_project(gpu.work, layer, order, rows, count))
+            loader.shared_picks += len(picks) - len(held)
+            if trace is not None:
+                uploaded = self.uploaded + (peer.uploaded if peer else 0) - before
+                trace.append([layer, picks, uploaded, time.monotonic_ns() - start, 0])
+        except BaseException:
+            try:
+                gpu.check(gpu.lib.ifn_small_cuda_prompt_abort(gpu.work))
+            finally:
+                if peer is not None:
+                    gpu.check(gpu.lib.ifn_small_cuda_prompt_abort(peer.projections.work))
+            raise
+
     def prompt(self, loader, layer, weights, bias, rows, count, post=None, *, post_callback=None):
         gpu = self.projections
         start = time.monotonic_ns()
@@ -758,7 +843,7 @@ class DeviceExperts:
         staged.argtypes = self.scan_upload.argtypes
         self.scan_staged = staged
 
-    def stage_stripes(self, loader, layer, stripe, picks, stop=None, prepared=None):
+    def stage_stripes(self, loader, layer, stripe, picks, stop=None, prepared=None, *, held=None):
         # Only a fully RAM-resident layer window enters here. No insertions,
         # unpins or eviction until both GPU uploaders have returned. Serialize
         # checkpoint view resolution and replay host recency in route order.
@@ -776,14 +861,14 @@ class DeviceExperts:
                 else:
                     loader.expert(index, expert, views)
 
-        snapshot = SimpleNamespace(expert=resolve, scan=True, expert_ram=SimpleNamespace(entries={}, pinned=ram.pinned))
+        snapshot = SimpleNamespace(expert=resolve, scan=held is None, expert_ram=SimpleNamespace(entries={}, pinned=ram.pinned))
 
         def stage(device):
             cache = stripe[device]
             try:
                 upload(device)
             finally:
-                if cache.scan_dma is True:
+                if held is None and cache.scan_dma is True:
                     gpu = cache.projections
                     gpu.check(gpu.lib.ifn_small_cuda_scan_drain(gpu.work))
 
@@ -793,7 +878,10 @@ class DeviceExperts:
                     # Return only after draining all previously submitted copies.
                     if stop is not None and stop.is_set():
                         break
-                    if stripe[device].access(snapshot, layer, expert, prompt=True) is not None:
+                    cache = stripe[device]
+                    result = (cache.access(snapshot, layer, expert, prompt=True) if held is None
+                              else cache.access(snapshot, layer, expert, held=held))
+                    if result is not None:
                         raise RuntimeError("Small prompt expert exceeds device budget")
 
         other = self.ep_pool.submit(stage, 1)
@@ -886,6 +974,8 @@ class DeviceExperts:
                     if cache.access(loader, layer, expert, prompt=True, held=held) is not None:
                         raise RuntimeError("Small prompt expert exceeds device budget")
         self.hits += len(picks) - len(selected)
+        if getattr(loader, "prompt_demand", None) is not None:
+            loader.prompt_demand[layer].update(check)
         if any((layer, expert) not in stripe[expert & 1].entries for expert in check):
             raise RuntimeError("Small prompt working set evicted during staging")
         missing = sum(route.missing.bit_count() for route in routes) if self.prompt_overlap and peer is None else 0
@@ -1904,7 +1994,7 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
             return ids
 
         if peer:
-            other, other_loader, other_inspect = peer
+            other, other_loader, other_inspect, grouped = peer
 
             def attention(weights, inputs, layer, position, peer_position, output):
                 stage = int(layer >= args.layer_cut)
@@ -1913,16 +2003,18 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
                     peer_position, output)
 
             paired = DevicePair(loader.checked(attention))
-            run = library.ifn_small_text_pair
+            run = library.ifn_small_text_pair_grouped if grouped else library.ifn_small_text_pair
+            extra = (loader.pair_moe,) if grouped else ()
             run.argtypes = library.ifn_small_text_step.argtypes[:5] + [
                 head_type, C.c_void_p, DevicePair, DeviceConv, C.c_void_p,
-                C.c_size_t, C.c_void_p, C.c_void_p]
+                C.c_size_t, C.c_void_p, C.c_void_p] + ([PromptMoE] if grouped else [])
 
+            @trace_stage(b"ifn_pair_step")
             def decode_pair(left, right):
                 if loader.step(run, lane, rows((left, right)), loader.load_layer, loader.load_expert,
                                loader.projection_ops, project, other, paired,
                                other_loader.projection_ops.convolution, scratch, C.sizeof(scratch),
-                               finals, scores):
+                               finals, scores, *extra):
                     raise loader.error or other_loader.error or RuntimeError("Small decode pair failed")
                 if inspect:
                     inspect(scores[0])
@@ -1996,7 +2088,8 @@ def prompt_swap_bytes(status=Path("/proc/self/status")):
 
 
 def generate(args, library, loader, profile, caches):
-    from inkling2_small_verify import cache_settings, first_token
+    from inkling2_small_verify import first_token
+    from inkling2_small_tc_pair import rank_prompt
 
     results = []
     capture = os.getenv("INKLEBERRY_SMALL_CAPTURE_MOE") == "1"
@@ -2019,6 +2112,8 @@ def generate(args, library, loader, profile, caches):
         eos = [eos]
     for run in range(args.repeat):
         prompt = args.prompts[run % len(args.prompts)]
+        if args.tc_rank_prompt:
+            loader.prompt_demand = [Counter() for _ in range(48)]
         if loader.prefetch:
             loader.prefetch.reset(len(prompt))
         before = [cache.report() for cache in caches]
@@ -2071,7 +2166,14 @@ def generate(args, library, loader, profile, caches):
                 ready = ram.counters()
             latencies = []
             if continuation_trace:
-                initial_keys = [list(cache.entries) for cache in caches]
+                # Local replay partitions by layer owner. Seed it with the
+                # same ranking as the live first step, outside the timer.
+                initial_keys = []
+                for cache in caches:
+                    keys = OrderedDict.fromkeys(cache.entries)
+                    if args.tc_rank_prompt:
+                        rank_prompt(keys, loader.prompt_demand)
+                    initial_keys.append(list(keys))
                 loader.continuation = []
             records = ((args.output / f"decode-{run}.bin").open("xb") if decode_capture else nullcontext())
             decode_step = trace_stage(b"ifn_scalar_step")(step) if args.continue_tc else step
@@ -2082,6 +2184,8 @@ def generate(args, library, loader, profile, caches):
                     start = time.monotonic()
                     if not latencies and args.decode_local_lru:
                         for cache in caches:
+                            if args.tc_rank_prompt:
+                                rank_prompt(cache.entries, loader.prompt_demand)
                             cache.prefer_decode_layers(args.layer_cut)
                     tokens.append(decode_step(tokens[-1], True))
                     latencies.append(time.monotonic() - start)
@@ -2127,6 +2231,134 @@ def generate(args, library, loader, profile, caches):
             if loader.handoff:
                 loader.handoff.verify()
             print(f"Generation {run + 1}: {len(tokens)} output tokens, {sum(latencies):.3f}s decode", flush=True)
+    write_generation(args, library, loader, results)
+
+
+def generate_interleaved(args, library, loaders, profile, caches):
+    """Two private histories, one owner for both cards and striped expert scratch."""
+    from inkling2_small_verify import first_token
+    from inkling2_small_tc_pair import alternate, rank_prompt
+
+    eos = json.loads((args.model / "config.json").read_text()).get("eos_token_id", [])
+    if isinstance(eos, int):
+        eos = [eos]
+    owner, child = loaders
+    tracing = os.getenv("INKLEBERRY_SMALL_TRACE_CONTINUATION") == "1"
+    if tracing and args.tc_interleave not in ("joint", "stripe"):
+        raise ValueError("Interleaved continuation trace requires joint decode")
+    handoff = owner.handoff
+    runs = []
+    for iteration in range(args.repeat):
+        if (tracing or args.tc_rank_prompt) and args.tc_interleave == "stripe":
+            owner.prompt_demand = child.prompt_demand = [Counter() for _ in range(48)]
+        prompts = args.prompts[iteration*2:iteration*2+2] if args.prompt_turnover else args.prompts
+        with ExitStack() as stack:
+            lanes = [stack.enter_context(loader.lane(library, len(p) + args.generate, profile, args.layer_cut))
+                     for loader, p in zip(loaders, prompts, strict=True)]
+            for a, b in zip(owner.cuda_attention, child.cuda_attention, strict=True):
+                share = a.lib.ifn_small_cuda_sequence_share_dense
+                share.argtypes = [C.c_void_p, C.c_void_p]
+                a.check(share(b.sequence, a.sequence))
+            digests = [hashlib.sha256() for _ in lanes]
+            owner.shared_picks = owner.remote_picks = owner.parallel_refills = 0
+            peer = ((lanes[1], child, digests[1].update, args.tc_interleave in ("joint", "stripe"))
+                    if args.tc_interleave != "scalar" else None)
+            left = stack.enter_context(token_step(args, library, owner, lanes[0], inspect=digests[0].update,
+                                                  peer=peer))
+            right = stack.enter_context(token_step(args, library, child, lanes[1], inspect=digests[1].update))
+            single, paired = left if peer else (left, None)
+            steps = (single, right)
+            calls, size = handoff.calls, handoff.bytes
+            before = [c.report() for c in caches]
+            swap = [prompt_swap_bytes()]
+            records = []
+            start = time.monotonic()
+            trace_pair = tracing and args.tc_interleave == "stripe"
+            prompt_lanes = []
+            for step, prompt, digest in zip(steps, prompts, digests, strict=True):
+                if trace_pair:
+                    resident = [list(c.entries) for c in caches]
+                    previous = [d.copy() for d in owner.prompt_demand]
+                    for cache in caches:
+                        cache.trace_uploads = []
+                owner.prefetch.reset(len(prompt))
+                begin = time.monotonic()
+                token = first_token(step, prompt, args.prefill_width, True)
+                ready = time.monotonic()
+                boundary = [c.report() for c in caches]
+                picks = [v["prompt_tiles"]["tc_picks"] - u["prompt_tiles"]["tc_picks"]
+                         for u, v in zip(before, boundary)]
+                if min(picks) < 0 or sum(picks) != 48 * len(prompt) * TOP_K or handoff.calls != calls:
+                    raise RuntimeError("Incomplete independent TC prompt")
+                records.append(dict(tokens=[token], prefill_seconds=ready - begin, ttft=ready - start,
+                                    prefill_logits_sha256=digest.hexdigest(), tc_picks=picks,
+                                    prefill_expert_tiers=expert_traffic(before, boundary)))
+                if trace_pair:
+                    prompt_lanes.append(dict(resident=resident, uploads=[c.trace_uploads for c in caches],
+                                             demand=[a - b for a, b in zip(owner.prompt_demand, previous, strict=True)]))
+                    for cache in caches:
+                        cache.trace_uploads = None
+                before = boundary
+            swap.append(prompt_swap_bytes())
+            if tracing:
+                initial = [list(c.entries) for c in caches]
+                extra = {}
+                if args.tc_interleave == "stripe":
+                    extra = dict(striped=True, pinned=list(owner.expert_ram.pinned),
+                                 demand=owner.prompt_demand, prompt_lanes=prompt_lanes)
+                owner.continuation = []
+            decode_start = time.monotonic()
+            for cache in caches:
+                if args.tc_rank_prompt:
+                    rank_prompt(cache.entries, owner.prompt_demand)
+                elif args.tc_interleave != "stripe":
+                    cache.prefer_decode_layers(args.layer_cut)
+            # Profile one warm decode, with both prompt stages outside the range.
+            with ExitStack() as decode:
+                if args.tc_protect_hits:
+                    for cache in caches:
+                        decode.enter_context(cache.protect_decode_hits())
+                with mark(b"ifn_decode") if iteration == 1 else nullcontext():
+                    paired_steps = alternate(steps, records, args.generate, eos, start, paired)
+            end = time.monotonic()
+            swap.append(prompt_swap_bytes())
+            count = sum(len(r["tokens"]) - 1 for r in records)
+            if handoff.calls - calls != count or handoff.bytes - size != count * 5 * HIDDEN * 4:
+                raise RuntimeError("Unexpected interleaved handoff traffic")
+            handoff.verify()
+            for record, digest in zip(records, digests):
+                record["logits_sha256"] = digest.hexdigest()
+            after = [c.report() for c in caches]
+            runs.append(dict(lanes=records, paired_steps=paired_steps, wall_seconds=end - start, decode_seconds=end - decode_start,
+                             swap_bytes=swap, decode_expert_tiers=expert_traffic(before, after)))
+            if args.tc_interleave in ("joint", "stripe"):
+                tiles = {key: sum(v["prompt_tiles"][key] - u["prompt_tiles"][key]
+                                  for u, v in zip(before, after)) for key in ("single", "pair", "tc_picks")}
+                if (tiles["pair"] != owner.shared_picks or tiles["tc_picks"] or
+                        tiles["single"] + 2 * tiles["pair"] != 2 * 48 * TOP_K * paired_steps):
+                    raise RuntimeError("Unexpected joint expert dispatch")
+                runs[-1]["shared_picks"] = owner.shared_picks
+                runs[-1]["decode_tiles"] = tiles
+                if args.tc_interleave == "stripe":
+                    runs[-1]["remote_picks"] = owner.remote_picks
+                    if args.tc_parallel_refill:
+                        runs[-1]["parallel_refills"] = owner.parallel_refills
+                if tracing:
+                    if count != paired_steps * 2:
+                        raise ValueError("Joint replay requires equal output lengths")
+                    with (args.output / f"continuation-{iteration}.json").open("x") as stream:
+                        json.dump(dict(initial=initial, routes=owner.continuation, width=2, **extra), stream)
+                    owner.continuation = None
+                    runs[-1]["continuation_trace"] = True
+            if args.decode_peer:
+                runs[-1]["peer_cumulative"] = [[c.peer_groups, c.peer_rows] for c in caches]
+            print(f"Interleave {iteration + 1}: {count} transitions in {end - decode_start:.3f}s", flush=True)
+    write_generation(args, library, owner, runs)
+
+
+def write_generation(args, library, loader, results):
+    from inkling2_small_verify import cache_settings
+
     numerical = {}
     if hasattr(library, "ifn_small_text_attention_tile"):
         numerical["attention_tile"] = library.ifn_small_text_attention_tile()
@@ -2171,14 +2403,28 @@ def generate(args, library, loader, profile, caches):
         if args.decode_peer:
             numerical["decode_peer"] = "mixed-remote-hits-v1"
         if args.decode_local_lru:
-            numerical["decode_eviction"] = "remote-layers-first-v1"
+            numerical["decode_eviction"] = ("stripe-lru-v1" if args.tc_interleave == "stripe"
+                                             else "remote-layers-first-v1")
+    if args.tc_rank_prompt:
+        numerical["decode_eviction"] = ("stripe-prompt-count-lru-v1" if args.tc_interleave
+                                         else "local-prompt-count-lru-v1")
+    if args.tc_protect_hits:
+        numerical["decode_eviction"] = "stripe-prompt-count-slru90-v1"
     if args.maya_tc:
         numerical["prefill_profile"] = args.maya_tc
         if args.mx_tc:
             operand = "f16" if args.maya_tc == "maya-nvfp4-f16-f32-v1" else "residual"
             numerical["mx_profile"] = f"mxfp8-shift12-{operand}-f32-v1"
         numerical["expert_window_rows"] = library.ifn_small_text_prompt_rows()
-    (args.output / "generation.json").write_text(json.dumps(
+    if args.tc_interleave:
+        numerical["tc_interleave"] = args.tc_interleave
+        if args.tc_parallel_refill:
+            numerical["tc_parallel_refill"] = True
+        if args.tc_interleave in ("dense", "joint", "stripe"):
+            tile = getattr(loader.cuda_attention[0].lib, "ifn_small_cuda_pair_tile_version", None)
+            numerical["tc_pair_attention"] = "legacy" if tile is None else f"private-query-v{tile()}"
+    name = "interleaved.json" if args.tc_interleave else "generation.json"
+    (args.output / name).write_text(json.dumps(
         dict(PROVENANCE, **numerical, profile=args.profile, generate=args.generate, cache=cache_settings(args),
              prompt_ids=args.prompt_ids, alternate_prompt_ids=args.alternate_prompt_ids,
              prompts=args.prompts, prompt_turnover=args.prompt_turnover,
@@ -2466,6 +2712,21 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
         stage = owner(layer)
         caches[stage].prompt(loader, layer, weights, bias, rows, count, (attention[stage], taps, position))
 
+    if getattr(args, "tc_interleave", None) in ("joint", "stripe"):
+        for cache in caches:
+            lib = cache.projections.lib
+            lib.ifn_small_cuda_pair_routes.argtypes = lib.ifn_small_cuda_route_group.argtypes[:6]
+            if args.tc_interleave == "stripe":
+                lib.ifn_small_cuda_pair_stripe.argtypes = [C.c_void_p, *lib.ifn_small_cuda_pair_routes.argtypes,
+                                                           C.POINTER(C.c_uint8)]
+
+        def pair_moe(layer, weights, bias, rows, count):
+            caches[owner(layer)].pair(loader, layer, weights, bias, rows, count,
+                                      striped=args.tc_interleave == "stripe", parallel=args.tc_parallel_refill)
+
+        loader.pair_moe = PromptMoE(loader.checked(pair_moe))
+    elif getattr(args, "joint_decode", False):
+        loader.pair_moe = PromptMoE(loader.checked(prompt_moe))
     if args.prompt_post:
         loader.prompt_moe = PromptPost(loader.checked(prompt_post))
     elif args.prompt_moe:
@@ -2498,7 +2759,8 @@ def capture(args, identity, shards, library, profile, cases, ram, cuda, attentio
                 if not args.continue_tc and handoff.calls:
                     raise RuntimeError("Unexpected host frame handoff")
                 rows = library.ifn_small_text_prompt_rows()
-                lengths = [len(args.prompts[i % len(args.prompts)]) for i in range(args.repeat)]
+                requests = args.repeat * (2 if args.tc_interleave else 1)
+                lengths = [len(args.prompts[i % len(args.prompts)]) for i in range(requests)]
                 transfer = dict(transport="native-frames", callback_calls=0,
                                 planned_peer_bytes=5 * HIDDEN * 4 * sum(lengths),
                                 planned_calls=sum((n + rows - 1) // rows for n in lengths))
@@ -2524,7 +2786,16 @@ def capture(args, identity, shards, library, profile, cases, ram, cuda, attentio
                     with ThreadPoolExecutor(max_workers=1) as executor:
                         loader.prefetch = PromptPrefetch(executor, caches, yield_to_route=args.prefetch_yield,
                                                          next_mx=args.prefetch_next_mx)
-                        generate(args, library, loader, profile, caches)
+                        if args.tc_interleave:
+                            with ExitStack() as pair:
+                                states = [CudaAttention(args.cuda_attention, a.gpu, a.first, a.end)
+                                          for a in attention]
+                                child = bind(args, shards, ram, cuda, states, caches, handoff)
+                                pair.callback(child.layer_files.close)
+                                child.prefetch = loader.prefetch
+                                generate_interleaved(args, library, (loader, child), profile, caches)
+                        else:
+                            generate(args, library, loader, profile, caches)
                 else:
                     generate(args, library, loader, profile, caches)
         finally:
@@ -2702,6 +2973,14 @@ if __name__ == "__main__":
                         help="delegate peer-resident misses on mixed scalar routes after TC prefill")
     parser.add_argument("--decode-local-lru", action="store_true",
                         help="Evict off-stage experts first at the striped prompt to scalar decode boundary")
+    parser.add_argument("--tc-protect-hits", action="store_true",
+                        help="Use a 90%% protected segment during demand-ranked paired decode")
+    parser.add_argument("--tc-rank-prompt", action="store_true",
+                        help="Initialize decode LRU by increasing prompt demand")
+    parser.add_argument("--tc-parallel-refill", action="store_true",
+                        help="Refill the two stripes concurrently for RAM-resident paired decode misses")
+    parser.add_argument("--tc-interleave", choices=("scalar", "dense", "joint", "stripe"),
+                        help="Keep two TC histories live for round-robin, paired dense or joint expert decode")
     parser.add_argument("--continue-tc", action="store_true",
                         help="Measure scalar decode from the experimental striped TC prompt history")
     parser.add_argument("--device-head", action="store_true")
@@ -2725,9 +3004,13 @@ if __name__ == "__main__":
     experiment = parser.add_mutually_exclusive_group()
     parser.add_argument("--joint-prompt", type=int, nargs="?", const=4, choices=(2, 4),
                         help="Group two or four independent 128-row expert windows in the Small probe")
-    parser.add_argument("--pipeline-requests", type=int, choices=(2, 4), default=2)
+    parser.add_argument("--pipeline-requests", type=int, choices=(2, 4, 8), default=2)
     experiment.add_argument("--compare-reuse", action="store_true",
                             help="Bracket exact-size expert allocation reuse with fresh allocations")
+    parser.add_argument("--mixed-workers", type=int, choices=(2, 4),
+                        help="Bound active mixed requests, including their queued time in TTFT")
+    parser.add_argument("--joint-decode", action="store_true",
+                        help="Compare joint expert projection against two paired dense controls")
     experiment.add_argument("--compare-decode", action="store_true",
                             help="Bracket independent paired decode with pipelined scalar controls")
     experiment.add_argument("--compare-prefill", action="store_true",
@@ -2931,18 +3214,43 @@ if __name__ == "__main__":
             prompts.append(args.alternate_prompt_ids)
         prompts.extend(args.extra_prompt_ids)
         if args.prompt_turnover:
-            width = args.pipeline_requests if args.pipeline else 1
+            width = args.pipeline_requests if args.pipeline else (2 if args.tc_interleave else 1)
             if len(prompts) != width * args.repeat or len(set(map(tuple, prompts))) != len(prompts):
                 parser.error("--prompt-turnover needs one unique prompt per lane per iteration")
         args.prompts = prompts
         if args.trace_cases or any(not prompt or len(prompt) + args.generate > context_limit
                                    or any(not 0 <= t < VOCAB for t in prompt) for prompt in prompts):
             parser.error(f"Generation requires valid prompt IDs and at most {context_limit} positions")
+    if args.mixed_workers is not None and not (args.pipeline == "mixed" and args.pipeline_requests == 4
+                                               and args.prompt_turnover and args.repeat >= 2):
+        parser.error("--mixed-workers requires repeated four-lane mixed turnover")
+    if args.tc_protect_hits and not (args.tc_rank_prompt and args.tc_interleave == "stripe"
+                                     and args.slot_window == 1):
+        parser.error("--tc-protect-hits requires demand-ranked striped pairs with ordinary slots")
+    if args.tc_rank_prompt and not (args.tc_interleave in (None, "stripe") and args.decode_local_lru
+                                    and args.prompt_scan and not args.decode_peer and args.no_peer_access):
+        parser.error("--tc-rank-prompt requires solo or striped paired decode with unmapped TC scan")
+    if args.tc_parallel_refill and args.tc_interleave != "stripe":
+        parser.error("--tc-parallel-refill requires striped paired decode")
+    if args.tc_interleave in ("joint", "stripe") and args.decode_peer:
+        parser.error("Joint experts use explicit placement and cannot use selective peer hits")
+    if args.tc_interleave and not (args.continue_tc and args.no_peer_access and args.decode_local_lru
+                                   and args.retain_dense and args.resident_constants and args.prompt_prefetch
+                                   and args.prompt_last and args.decode_post
+                                   and (args.prompt_turnover or len(args.prompts) == 2) and args.prompts[0] != args.prompts[1]):
+        parser.error("--tc-interleave needs two distinct TC prompts, unmapped handoff, retained constants, "
+                     "prefetch and local scalar post decode")
+    if args.pipeline_requests == 8 and not (args.prompt_turnover and args.pipeline == "overlap"
+                                            and args.repeat >= 2 and not args.compare_decode):
+        parser.error("Eight lanes require repeated independent overlap turnover")
     if args.pipeline_requests != 2 and not args.pipeline:
         parser.error("--pipeline-requests requires the pipeline")
     if args.compare_reuse and (args.pipeline != "overlap" or not args.logit_digest
                                or args.reuse_slots or args.repeat < 2):
         parser.error("--compare-reuse needs --pipeline overlap, --logit-digest, 2+ repeats and no --reuse-slots")
+    if args.joint_decode and not (args.compare_decode and args.prompt_moe and args.prompt_turnover
+                                  and args.pipeline_requests == 4 and args.repeat >= 2):
+        parser.error("--joint-decode requires four-lane --compare-decode with repeated prompt turnover and prompt MoE")
     if args.compare_decode and (args.pipeline != "overlap" or not args.logit_digest):
         parser.error("--compare-decode requires --pipeline overlap and --logit-digest")
     if args.compare_prefill and (not args.pipeline or args.prefill_width == 1 or not args.logit_digest):

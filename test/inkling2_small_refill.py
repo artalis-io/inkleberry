@@ -637,6 +637,24 @@ class RefillTest(unittest.TestCase):
             lib.ifn_small_cuda_prompt_abort.assert_called_once_with(self.gpu.work)
             self.assertEqual(lib.ifn_small_cuda_prompt_project.call_count, 3)
 
+    def test_decode_segments_protect_held_slots_and_restore_after_failure(self):
+        with ExitStack() as stack:
+            cache = DeviceExperts(self.gpu, 16, 0, stack)
+            for key in range(4):
+                cache.access(self.loader, 0, key)
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                with cache.protect_decode_hits():
+                    for key in range(3):
+                        cache.access(self.loader, 0, key)
+                    self.assertEqual(list(cache.segments.probation), [(0, 3)])
+                    cache.access(self.loader, 0, 4, held={(0, 3), (0, 0)})
+                    self.assertEqual(list(cache.segments.protected), [(0, 0), (0, 2)])
+                    raise RuntimeError("interrupted")
+            self.assertIsNone(cache.segments)
+            self.assertEqual(list(cache.entries), [(0, 3), (0, 4), (0, 0), (0, 2)])
+            cache.access(self.loader, 0, 5)
+            self.assertNotIn((0, 3), cache.entries)
+
     def test_segmented_reuse_protects_hits_and_drains_both_lists(self):
         with ExitStack() as stack:
             cache = DeviceExperts(self.gpu, 16, 0, stack, device_route=True,
