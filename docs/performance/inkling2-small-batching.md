@@ -2557,3 +2557,64 @@ sibling dependencies. Both generated drivers hash to
 `5639b3086309911e390c2b52061075080463820cc49eed2755a2d13dd27842bf`.
 Each arm retains `pair8192/interleaved.json`, `gpu.csv` and command
 receipts. The session logs contain the checks and pooled rates.
+
+### Which stage should own the output head?
+
+The combined two-request experiment normally hands off after layer
+23, then reacquires GPU 0 for each vocabulary projection. At 200,058
+rows of 4,608 BF16 values the head needs 1,843,734,528 bytes plus
+scratch. Moving it to GPU 1 removes the return lock acquisition
+but competes with the eight MXFP8 expert layers. Both requests
+must still serialize on GPU 1. On the first control the second
+stage occupied 19.13 of 24.05 s of warm decode, so even making the
+first stage free with no cost on the second could deliver at most
+26.6 tok/s on that schedule.
+
+Use the layerstage1 scratch driver under the same core-1 campaign
+root. In stagehead1/run.sh, record the elapsed time waiting for
+the GPU 1 lock while still holding GPU 0 for each transition.
+Remove `--head-on-first` in the candidate only. Retain the GPU 1
+lock through projection and token selection and release in the
+existing cleanup path. Check two lock intervals per transition
+instead of three on the candidate. Keep both controls at three.
+Host driver SHA-256 after instrumentation
+`f4cbd2a484ecce4ddeee876ab5328df5e8fd640c99d62c983572d9e6e76b079f`.
+Same CUDA and host libraries in all arms, hash prefixes
+ffbb6c1d366c and 16b954d935bd respectively. No explicit peer mapping.
+
+The first candidate run completed inference and then the original
+comparison rejected the different head placement. Use the archived
+stagehead1/verify.py to assert the two different placement settings
+before comparing all predictions and digests against protectedcorpus1.
+The only additional comparison difference from layerstage1 is the
+intentional head location. Run from stagehead1 with
+`OUT="$PWD/last" PYTHONPATH=test python3 -B verify.py`. The return
+control in stagehead2/run.sh checks that candidate again before
+launching. No change to the maintained comparator.
+
+All 18 lane histories matched their independent serial controls on
+128 output tokens, both logit digests and per-GPU prompt TC counts.
+No observed swap. The table excludes the first pair of each fresh
+process from rates, waits and latency. Each timed arm processes two
+pairs, 32,768 prompt tokens, 508 independent decode transitions and
+512 emitted tokens. Gaps are per request. Wait is time blocked on
+the stage-one lock across both lanes and can overlap useful work.
+
+| Arm | Prefill tok/s | Aggregate decode tok/s | Output incl. prefill tok/s | Lock wait s | Decode upload MiB/transition | ITL p50/p95/p99 ms |
+|---|---:|---:|---:|---:|---:|---|
+| stagehead1/first | 1037 | 21.12 | 9.20 | 1.815 | 884.53 | 88/155/208 |
+| stagehead1/last | 1136 | 21.20 | 9.70 | 4.420 | 877.79 | 86/160/209 |
+| stagehead2/after | 1055 | 21.69 | 9.40 | 1.871 | 885.85 | 85/152/209 |
+
+The candidate shifted 11.96 GiB of expert uploads away from
+GPU 0 relative to the first arm, but added 8.62 GiB to GPU 1.
+Time holding the stage-one lock rose from 19.13 to 22.20 s
+(19.11 s on return). The candidate's two decode durations were
+13.406 and 10.552 s versus 13.408 / 10.640 and 13.530 / 9.887 s.
+Moving the head did not beat both decode controls. Peak sampled
+VRAM reached 90,690 / 91,270 MiB across the trials. The candidate
+also had only 2,258 process major page faults versus 12,154 and
+7,410, with concurrent checkpoint download activity. The faster
+prefill cannot be attributed to placement. Two timed pairs provide
+insufficient evidence for a tail-latency claim. Keep the original
+GPU 0 head in this fixture and leave the scheduler in scratch.
