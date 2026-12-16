@@ -1653,6 +1653,7 @@ class Loader:
                 return ABORTED
         return invoke
 
+    @trace_stage(b"ifn_stage_layer")
     def layer(self, layer, out):
         self.layer_index = layer
         # With direct mapped experts, release old expert pages after each
@@ -2390,6 +2391,7 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
         else:
             device.linear(weights, rows, source, cols, result)
 
+    @trace_stage(b"ifn_stage_device_attention")
     def device_attention(weights, inputs, layer, position, output):
         attention[owner(layer)].attention(weights, inputs, layer, position, output)
 
@@ -2400,6 +2402,7 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
         attention[owner(layer)].attention_rows(weights, inputs, layer, position, output, count,
                                                 device=loader.device_rows)
 
+    @trace_stage(b"ifn_stage_device_convolution")
     def device_convolution(taps, source, layer, position, branch, output):
         # The ordered sum is complete here for both grouped and scalar fallback.
         trace = getattr(loader, "decode_trace", None)
@@ -2407,6 +2410,7 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
             trace.write(C.string_at(source, HIDDEN * 4))
         attention[owner(layer)].convolution(taps, source, layer, position, branch, output)
 
+    @trace_stage(b"ifn_stage_routed")
     def routed(layer, expert, source, output):
         cache = caches[owner(layer)]
         trace = getattr(loader, "continuation", None)
@@ -2431,6 +2435,7 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
             trace.write(struct.pack("<I8i8f", layer, *ids[:TOP_K], *coefficients[:TOP_K]))
             trace.write(C.string_at(source, HIDDEN * 4))
 
+    @trace_stage(b"ifn_stage_decode_post")
     def decode_post(layer, weights, bias, source, ids, coefficients, output, grouped, taps, position):
         stage = owner(layer)
         trace = getattr(loader, "continuation", None)

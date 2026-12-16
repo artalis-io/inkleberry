@@ -1740,3 +1740,74 @@ configuration or divergent predictions, logits or TC dispatch.
 `hottrace3` exercised these commands against `prod512c` and
 passed. Sustained steps 128–511 took 16.87325 s, within 1 ms
 of the earlier block-marked capture over 384 steps.
+
+### Scalar decode gaps and BF16 projections
+
+On core-1, repeat the preceding command on the same 8,192 C prompt
+and 512 outputs. Raw captures are in `hottrace3` (step ranges) and
+`hottrace4` (added synchronous callback ranges on 6423702). Both
+matched `prod512c` including the full logit digest. The following
+groups cover all 401 calls per step to
+`ifn_cuda_linear_bf16_nosmem_t_kernel` in steps 128–511 of
+`hottrace3`. Group CUPTI kernels by grid X, count four output rows
+per block and trim the vocabulary tail. Multiply rows by input
+width and two bytes. O reads 6,144 channels, all others 4,608.
+
+| Projection | Grid X | Calls/step | Weight MB/step | GPU ms/step | Effective TB/s |
+|---|---:|---:|---:|---:|---:|
+| Q and gate | 1536 | 96 | 5435.82 | 3.527 | 1.54 |
+| O | 1152 | 48 | 2717.91 | 1.795 | 1.51 |
+| Head | 50015 | 1 | 1843.73 | 1.121 | 1.65 |
+| K and V | 256 | 96 | 905.97 | 0.813 | 1.11 |
+| Relative | 192 | 48 | 339.74 | 0.377 | 0.90 |
+| Router | 96 | 48 | 169.87 | 0.329 | 0.52 |
+| Sink | 12 | 48 | 21.23 | 0.321 | 0.07 |
+| Dynamic taps | 8 | 16 | 4.72 | 0.106 | 0.04 |
+
+The effective rates count logical weight bytes. Actual DRAM traffic
+and cache residency require hardware counters. Streaming 11.439 GB
+once at the nominal single-card 1.792 TB/s would take 6.38 ms
+against 8.39 ms observed. The cards execute sequentially here.
+Even this idealization saves only about 2 ms of 43.94 ms. Sharing
+weight reads across useful predictions has more potential.
+
+For `hottrace4`, inspect `segments.json` entry 2, field `callbacks`.
+Divide by 384. Intersect each synchronous host interval with the union
+of kernels and transfers on both devices, counting overlap once.
+
+| Interval | Wall ms/step | Both devices inactive ms/step |
+|---|---:|---:|
+| Layer load callback | 0.081 | 0.081 |
+| Between layer load and attention | 1.913 | 1.913 |
+| Attention callback | 13.242 | 1.013 |
+| Between attention and post-router callback | 1.600 | 1.600 |
+| Router, experts and post-convolution callback | 23.471 | 6.059 |
+| Handoff | 0.052 | 0.042 |
+| Head callback | 1.209 | 0.072 |
+| Before layer load | 2.630 | 2.630 |
+| Other gaps | 0.056 | 0.056 |
+
+Total 44.25 ms including instrumentation, up about 0.7% from the
+step-only trace. Of the 2.630 ms before layer loads, 2.467 ms is
+between the previous head callback and the next step's first layer
+(383 transitions). The median such gap was 2.491 ms. This includes
+the 200,058 scalar softcaps, digest, ordered greedy scan and setup.
+The remaining 47 transitions per step account for only 0.163 ms.
+Do not attribute the entire gap to weight loading. The two gaps
+around attention include CPU residual, depth and normalization work.
+The largest remaining inactive interval lies inside expert dispatch.
+
+Group the same capture's 18,432 post-router windows by layer
+(index modulo 48). Count only fully enclosed expert linear kernels
+and H2D copies of at least 331,776 bytes, including mapped transfers
+(kind 10). These are component sums inside the callback, potentially
+overlapping. The copy filter is a payload proxy for this trace.
+
+| Layers | GPU | Callback ms/step | Expert linear ms/step | Large H2D ms/step | Large H2D MiB/step |
+|---|---:|---:|---:|---:|---:|
+| 0–23 | 0 | 6.442 | 3.431 | 1.208 | 34.127 |
+| 24–39 | 1 | 10.054 | 3.154 | 4.129 | 154.841 |
+| 40–47 | 1 | 6.974 | 1.757 | 3.216 | 105.964 |
+
+GPU 1 carries 88.4% of these bytes. The last eight layers alone
+do not explain the skew. See the [placement replay](inkling2-small-results.md#fixed-budget-layer-cut-replay).
