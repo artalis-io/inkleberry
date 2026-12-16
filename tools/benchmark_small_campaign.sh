@@ -345,7 +345,9 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
     [[ ${#a[@]} -ge $n ]]
     [[ ${REPEAT:-3} = 3 || ${REPEAT:-3} = 7 ]]
     repeats=${REPEAT:-3}
-    if [[ $profile = 1 ]]; then
+    if [[ $profile = 1 && ${TC_TURNOVER:-0} = solo ]]; then
+        [[ $outputs = 1 && -z ${TC_PAIR:-} ]]
+    elif [[ $profile = 1 ]]; then
         repeats=2
         if [[ $outputs != 1 && -z ${TC_PAIR:-} && ${PROFILE_WARM:-0} = 0 ]]; then repeats=1; fi
     fi
@@ -383,7 +385,7 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
     fi
     options=()
     if [[ ${TC_TURNOVER:-0} = solo ]]; then
-        [[ ${SUITE:-dev} = dev && $repeats = 7 && $n = 8199 ]]
+        [[ ${SUITE:-dev} = dev && $repeats = 7 && ( $n = 8199 || $n = 21800 ) ]]
         options+=(--prompt-turnover --alternate-prompt-ids "${b[@]:0:n}")
         for file in dev/typescript dev/json held/math held/legal held/extraction; do
             read -ra next_ids <"$file"

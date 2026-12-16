@@ -353,8 +353,9 @@ def breakdown(path, reference, tc=False):
             raise ValueError("Unmapped stripe trace differs from reference transport")
     if unmapped and data.get("expert_reduction") != "stripe-f32-v1":
         raise ValueError("Expected unmapped FP32 stripe sums")
-    summary = replay(path, reference, striped=tc and not unmapped)
-    n, = map(len, data["prompts"])
+    turnover = tc and data.get("prompt_turnover") is True
+    summary = replay(path, reference, striped=tc and not unmapped, solo_turnover=turnover)
+    n, = set(map(len, data["prompts"])) if turnover else map(len, data["prompts"])
     if n < 64 or data["layer_cut"] != 24 or data["prefill_width"] != n or data["generate"] != 1:
         raise ValueError("Expected single-pass 24/24 prefill")
     with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:

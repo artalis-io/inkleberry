@@ -365,6 +365,50 @@ def compare_mtp(control, candidate):
                                      for k in samples[0]} for i in range(2)])
 
 
+def turnover_identity(report):
+    """Compare prompts and numerical evidence independently of expert residency."""
+    signatures = []
+    for n, run in zip(map(len, report["prompts"]), report["runs"], strict=True):
+        digest = run["logits_sha256"]
+        picks = run["tc_picks"]
+        if (not isinstance(digest, str) or len(digest) != 64
+                or any(c not in "0123456789abcdef" for c in digest)
+                or run.get("prompt_trace") or run.get("prompt_swap_bytes") != [0, 0]
+                or len(picks) != 2 or any(type(v) is not int or v < 0 for v in picks)
+                or sum(picks) != n * 48 * 8):
+            raise ValueError("Invalid prediction, selection count, trace or swap evidence")
+        signatures.append((run["tokens"], digest, run.get("prefill_logits_sha256"), picks))
+    return {k: v for k, v in report.items() if k != "runs"}, signatures
+
+
+def compare_prefetch_turnover(paths):
+    """Last/first/last seed on identical changing prompts, excluding process start."""
+    reference = None
+    arms = []
+    for path, seed in zip(paths, (None, "previous-first-window-v1", None), strict=True):
+        report = json.loads(path.read_text())
+        result = summarize(path, solo_turnover=True)
+        if (report.pop("prefetch_seed", None) != seed
+                or report.get("prompt_prefetch") != "previous-window-yield-v1"
+                or report.get("cache", {}).get("no_peer_access") is not True):
+            raise ValueError("Expected unmapped last/first/last window prediction")
+        identity = turnover_identity(report)
+        if reference is None:
+            reference = identity
+        if reference != identity:
+            raise ValueError("Turnover configuration, prompt order or predictions differ")
+        cold, *fresh = result["runs"]
+        seconds = [r["ttft"][0] for r in fresh]
+        if not any(r["prefetch"]["uploads"] for r in fresh):
+            raise ValueError("No active prefetch on fresh prompts")
+        arms.append(dict(first_s=cold["ttft"][0], fresh_s=seconds,
+                         fresh_tps=sum(result["prompts"][1:]) / sum(seconds),
+                         fresh_upload_bytes=sum(r["prompt_upload_bytes"] for r in fresh),
+                         fresh_unused_bytes=sum(r["prefetch"]["unused_bytes"] for r in fresh),
+                         storage_bytes=sum(r["storage"] for r in result["runs"])))
+    return arms
+
+
 def compare_prefill(paths, *, prompt_ep=None, prompt_scan=False, pin_after_mib=None,
                     resident_frames=False, device_rows=False, pin_mx=False, prompt_prefetch=False,
                     prefetch_yield=False, prefetch_next_mx=False, wide_lt=False):
@@ -704,6 +748,8 @@ if __name__ == "__main__":
     schedule.add_argument("--admission", action="store_true", help="Check LRU/frequency reset/LRU cohorts")
     schedule.add_argument("--quantum", action="store_true", help="Check mixed full/half/full chunk sizes")
     schedule.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
+    seeds = cmd.add_parser("compare-prefetch-turnover")
+    seeds.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     compare = cmd.add_parser("compare-prefill")
     compare.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     compare.add_argument("--prompt-ep", choices=("parallel", "serial"))
@@ -731,6 +777,8 @@ if __name__ == "__main__":
         print(json.dumps(compare_mtp(*args.reports)))
     elif args.action == "compare-schedule":
         print(json.dumps(compare_schedule(args.reports, quantum=args.quantum, admission=args.admission)))
+    elif args.action == "compare-prefetch-turnover":
+        print(json.dumps(compare_prefetch_turnover(args.reports), allow_nan=False))
     elif args.action == "compare-prefill":
         print(json.dumps(compare_prefill(args.reports, prompt_ep=args.prompt_ep, prompt_scan=args.prompt_scan,
                                          pin_after_mib=args.pin_after_mib, resident_frames=args.resident_frames,

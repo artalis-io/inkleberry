@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from benchmark_small_campaign import prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
+from benchmark_small_campaign import compare_prefetch_turnover, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, projections, tc_projections
 from analyze_small_campaign import continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
@@ -531,6 +531,37 @@ class Campaign(unittest.TestCase):
         data = dict(mode="overlap", prompts=[[1, 2], [3]], runs=[self.run_data, self.run_data])
         self.path.write_text(json.dumps({**data, **extra}))
         return summarize(self.path)
+
+    def test_turnover_reversal_checks_each_prompt_and_excludes_first(self):
+        paths = [self.path.with_name(f"arm{i}.json") for i in range(3)]
+        ram = dict(process_storage_read_bytes=0)
+        size = 17915904
+        tiers = [dict(hits=384, misses=0, expert_upload_bytes=size)]
+        run = dict(tokens=[7], logits_sha256="ab"*32, decode_seconds=[], tc_picks=[190, 194],
+                   expert_tiers=tiers, prefill_expert_tiers=tiers, prefill_ram=ram, decode_ram=ram,
+                   prompt_swap_bytes=[0, 0], prefetch=dict(uploads=1, upload_bytes=size, unused=0, unused_bytes=0))
+        data = dict(prompts=[[1], [2], [3]], prompt_turnover=True, cache=dict(no_peer_access=True),
+                    runs=[dict(run, prefill_seconds=t) for t in (100, 1, 3)],
+                    prompt_prefetch="previous-window-yield-v1")
+        for path in paths:
+            path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "last/first/last"):
+            compare_prefetch_turnover(paths)
+        data["prefetch_seed"] = "previous-first-window-v1"
+        paths[1].write_text(json.dumps(data))
+        trial = compare_prefetch_turnover(paths)[1]
+        self.assertEqual(trial["fresh_tps"], 0.5)
+        self.assertEqual(trial["fresh_upload_bytes"], 2 * size)
+        for change in (dict(prompts=[[1], [3], [2]]), dict(cache=dict(no_peer_access=False))):
+            paths[1].write_text(json.dumps(dict(data, **change)))
+            with self.assertRaises(ValueError):
+                compare_prefetch_turnover(paths)
+        for change in (dict(tokens=[8]), dict(logits_sha256="cd"*32), dict(tc_picks=[191, 193]),
+                       dict(tc_picks=[190, 193]), dict(prompt_swap_bytes=[0, 1])):
+            data["runs"][2] = dict(run, prefill_seconds=3, **change)
+            paths[1].write_text(json.dumps(data))
+            with self.assertRaises(ValueError):
+                compare_prefetch_turnover(paths)
 
     def test_solo_turnover_requires_distinct_inputs_and_never_reports_repeats(self):
         ram = dict(process_storage_read_bytes=0)

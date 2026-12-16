@@ -2927,3 +2927,102 @@ callback wall time drops from 25.849 to 5.410 s between first use
 and replay. Establish how much persists on unseen 21.8K prompts
 in an initialized worker before changing the lifetime of pinned RAM.
 These observations do not cover sustained decode or batch throughput.
+
+### Fresh 21,800-token inputs in a loaded worker · 16 December
+
+The first-use control measured a process with no expert history.
+To separate that cost from processing new text in a running worker,
+start each process with the same C prompt and then run English,
+TypeScript, JSON, math, legal and extraction prompts. All seven are
+distinct fixed-length token sequences from the existing synthetic
+campaign. Each gets a new sequence state, no prefix reuse and one
+prediction. Retain the model and expert caches. These fixtures were
+already used at shorter lengths, so this is a development comparison.
+
+Use the same settings as [the first-use control](inkling2-small-results.md#first-use-allocation-versus-gpu-work-at-21800-positions--16-december)
+on core-1 with the 61,432 MiB pin limit. The only benchmark launcher
+change needed on top of `8bcd6c8` was to admit 21,800 positions for
+the solo rotation. Under `campaign-1797288641400`, each trial retains
+its guarded `run.sh`, commands, hashes, GPU samples and generation
+report. The launcher consumes seven pretokenized input files.
+
+```bash
+export TC_TURNOVER=solo SUITE=dev LENGTH=21800 REPEAT=7 TC_OUTPUTS=1
+# Set PREFETCH_FIRST_WINDOW to 0, 1, 0 in separate processes with unique OUT.
+bash tools/benchmark_small_campaign.sh extended
+python3 -B tools/benchmark_small_campaign.py compare-prefetch-turnover \
+    "$RAW"/{turn218a,turn218first,turn218ret}/extended/long21800/generation.json
+```
+
+At the start of a new request the controls predict from the last
+5,416 rows of the preceding prompt. The middle arm uses its first
+16,384 rows. All three retain the normal within-request prediction,
+striped assignment and on-demand miss handling. Pool throughput as
+130,800 divided by the sum of the six post-startup TTFTs. The H2D
+column covers expert payloads on both GPUs, including unused predictions.
+
+| Arm | First C, s | Fresh tok/s | Expert H2D GiB | Unused GiB | Process reads MiB | Peak GPU MiB |
+|---|---:|---:|---:|---:|---:|---|
+| turn218a | 31.600 | 1890.90 | 1015.62 | 62.35 | 239.78 | 89128 / 89312 |
+| turn218first | 31.602 | 1933.22 | 1055.22 | 100.45 | 0 | 90868 / 89312 |
+| turn218ret | 31.587 | 1944.89 | 1015.14 | 61.42 | 0 | 90868 / 89312 |
+
+| TTFT, seconds | Last window | First window | Last window again |
+|---|---:|---:|---:|
+| English | 11.633 | 11.674 | 11.559 |
+| TypeScript | 11.199 | 11.277 | 11.190 |
+| JSON | 11.166 | 11.509 | 11.128 |
+| Math | 10.685 | 10.648 | 10.645 |
+| Legal | 12.637 | 10.896 | 10.960 |
+| Extraction | 11.854 | 11.655 | 11.772 |
+
+The candidate gained 2.24% against the initial control and lost
+0.60% against the return. The legal transition alone accounts for
+more than the initial total gain. Process reads differed between
+controls and the cause of the outlier is unresolved. Against the
+zero-read return, 39.03 of 40.08 extra GiB came from unused uploads.
+Keep first-window prediction opt-in. The 8,199-row gain depends on
+a seven-row tail and does not generalize to this sequence.
+
+All 21 first predictions, full logit digests and per-format expert
+pick counts agreed across corresponding inputs. No sampled process
+swap. Peak RSS including mappings reached 381,427,612 KiB. The
+initial request spent 10.96 s allocating pinned sources. Across
+the next six, only English added measurable pin time (3 ms).
+This is one transition order, with no decode after the prediction.
+
+#### Trace of the loaded worker
+
+Use `turn218ns/run.sh` with `profile-extended`, last-window seed,
+and the same seven inputs. The updated analyzer checks the entire
+rotation against the unprofiled control, including every prompt's
+physical upload counters and both legs of each unmapped peer transfer.
+The saved `ns.json` and reanalysis `ns-final.json` were identical.
+
+```bash
+cd "$RAW/turn218ns"
+python3 -B "$SRC/tools/analyze_small_long.py" --tc extended/long21800.sqlite ../turn218a/extended/long21800 >ns-final.json
+python3 -B "$SRC/tools/analyze_small_submit.py" extended/long21800.sqlite >submit.json
+```
+
+Mean seconds per unseen request after C, excluding profiler export.
+The first five rows partition the union timeline across both GPUs.
+Classify each active kernel interval by the number of devices running
+an NVFP4 or MXFP8 expert operation, as in the scheduling study above.
+
+| Activity | Seconds |
+|---|---:|
+| Kernels active, no expert kernel | 5.024 |
+| Expert kernels on one device | 0.770 |
+| Expert kernels on both devices | 2.183 |
+| Copies with no concurrent kernel | 1.852 |
+| Neither copies nor kernels | 1.750 |
+| Total | 11.579 |
+
+Of the 1.852 s with only copies, 1.742 s were exposed expert transfers.
+Only 3 ms of this was in the second window. The trace showed no
+pending kernel launch during 1.507 s of exposed expert transfers.
+Even eliminating all copy-only and idle intervals at this kernel
+schedule leaves 7.977 s, about 2,733 tok/s. This is a fixed-schedule
+estimate from an instrumented run. The attention callback, which
+includes dense projections and other work, averaged 4.302 s.

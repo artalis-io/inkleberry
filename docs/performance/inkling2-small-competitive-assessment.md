@@ -983,3 +983,26 @@ decode context length or separate paired-request result.
   host-side retirement and descriptor publication. For prompts, compare
   the time until the first dependent group can run with the time to
   finish the entire wave. Preserve deterministic combination order.
+
+### Fresh text after initialization · 16 December
+
+The [seven-prompt rotation](inkling2-small-prefill.md#fresh-21800-token-inputs-in-a-loaded-worker--16-december)
+distinguishes a new prompt from a new process. No prefix reuse in
+any local case. Time covers prefill through one prediction. Local
+fresh-input rates are pooled across six equal-length inputs per control.
+
+| 21,800 positions | Seconds | Input tok/s |
+|---|---:|---:|
+| Inkleberry, first C prompt, empty expert caches | 31.59–31.60 | 690 |
+| Inkleberry, new text in loaded worker | 11.21–11.53 mean | 1,891–1,945 |
+| Inkleberry, immediate C replays in separate controls | 10.48–10.58 | 2,060–2,081 |
+| [Maya, published fresh prompt](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/docs/INKLING2.md#61-measured) | 7.25–7.8 | 2,795–3,007 |
+
+The loaded-worker comparison leaves roughly 3.4–4.3 seconds to
+investigate at matched length. The engines used different prompts,
+weight formats and KV precision. Maya's exact initial residency
+remains unknown. Removing all exposed expert transfers in our
+loaded-worker trace would recover at most 1.74 seconds with the
+remaining schedule fixed. The next comparison needs to account for
+dense execution as well as data movement. These numbers give no
+new evidence about decode, MTP or concurrent requests.

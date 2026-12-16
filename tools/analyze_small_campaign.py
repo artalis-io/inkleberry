@@ -9,7 +9,7 @@ from contextlib import closing
 from statistics import median
 
 from analyze_small_prefill import activity_seconds
-from benchmark_small_campaign import summarize
+from benchmark_small_campaign import summarize, turnover_identity
 from inkling2_small_reference import HIDDEN, TOP_K
 
 
@@ -647,17 +647,22 @@ def continuation(path, reference, *, warm=False):
         return result
 
 
-def replay(path, reference, striped=False):
+def replay(path, reference, striped=False, *, solo_turnover=False):
     output = path.with_suffix("")
     name = "pipeline.json" if (output / "pipeline.json").exists() else "generation.json"
     raw = json.loads((output / name).read_text())
     original = json.loads((reference / name).read_text())
-    runs = summarize(output / name)["runs"]
-    if raw["prompts"] != original["prompts"] or len(original["runs"]) < len(runs):
-        raise ValueError("Wrong baseline inputs or repetition count")
-    for a, b in zip(raw["runs"], original["runs"]):
-        if (a["tokens"], a["logits_sha256"]) != (b["tokens"], b["logits_sha256"]):
-            raise ValueError("Replay drift")
+    runs = summarize(output / name, solo_turnover=solo_turnover)["runs"]
+    if solo_turnover:
+        summarize(reference / name, solo_turnover=True)
+        if turnover_identity(raw) != turnover_identity(original):
+            raise ValueError("Turnover configuration or predictions differ from baseline")
+    else:
+        if raw["prompts"] != original["prompts"] or len(original["runs"]) < len(runs):
+            raise ValueError("Wrong baseline inputs or repetition count")
+        for a, b in zip(raw["runs"], original["runs"]):
+            if (a["tokens"], a["logits_sha256"]) != (b["tokens"], b["logits_sha256"]):
+                raise ValueError("Replay drift")
     with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
         ranges = list(db.execute("""
             SELECT text,start,end FROM NVTX_EVENTS
@@ -671,7 +676,7 @@ def replay(path, reference, striped=False):
                   for name, a, b in ranges]
         if striped and any("striped" not in p for p in phases[2::2]):
             raise ValueError("Missing striped callbacks")
-        if raw.get("frame_mode") == "device_rows":
+        if solo_turnover or raw.get("frame_mode") == "device_rows":
             for phase, run in zip(phases[2::2], raw["runs"], strict=True):
                 uploads = phase.get("expert_uploads", [])
                 measured = sum(u["pinned_bytes"] + u["pageable_bytes"] for u in uploads)
