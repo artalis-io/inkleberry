@@ -3614,3 +3614,57 @@ The separate wide22trace/capture run also matched win22build/one
 byte for byte for each of the three 21,800-token C route files and
 FP32 logit files. Use the same candidate with `TC_TURNOVER=0 REPEAT=3
 INKLEBERRY_SMALL_TRACE_PROMPT=1` for this check.
+
+### Small MTP with device-side token selection · 2026-12-16
+
+On core-1, the cached one-proposal draft copied five hidden tensors and
+the entire FP32 score vector back to the CPU. The opt-in device reduction
+returns just the earliest maximum ID, reducing these copies from 1,537,512
+bytes to four per proposal. One extra integer lives in draft scratch.
+A nonfinite score anywhere fails the proposal. The full capture path
+remains available for numerical checks. The target verifier still uses
+two successive positions from one request.
+
+Run the regular campaign with the held prompts, draft and control
+libraries configured as in mtpctx3, using a fresh OUT directory.
+
+```sh
+SUITE=held MTP_DRAFT_REUSE=1 MTP_TOKEN_ONLY=1 NO_PEER_ACCESS=1 \
+    bash tools/benchmark_small_campaign.sh mtp
+```
+
+The measured run used fresh cached arms and archived greedy and
+uncached controls from mtpctx2. Both greedy comparisons passed.
+Each arm alternated two 64-token prompts seven times, generating
+64 tokens each. Medians exclude each prompt's first encounter.
+Useful decode counts 63 tokens per run after the first prediction.
+
+| Held prompt | Draft ms per run, capture → ID | Proposal p95 ms | Useful tok/s, capture → ID | ID range | Same target greedy tok/s |
+|---|---:|---:|---:|---:|---:|
+| Hungarian | 242.09 → 212.02 | 6.56 → 5.80 | 19.756 → 20.069 | 19.992–20.108 | 23.033 |
+| Math | 203.44 → 180.29 | 6.48 → 5.80 | 30.287 → 30.409 | 30.315–30.500 | 27.922 |
+
+All 896 generated tokens, target logit digests and 490 proposal
+decisions matched, including 385 accepts and 105 discarded rows.
+Hungarian accepted 24/38 proposals per run and math 31/32. The
+verifier dominates total time. Keep this option experimental.
+The small end-to-end gains (1.6% and 0.4%) come from one process
+per arm with different filesystem input counts. Across the two arms
+sampled GPU peaks reached 89,136 and 89,108 MiB and host RSS reached
+208,481,976 KiB. No swaps were recorded.
+
+Raw evidence under core-1
+`/data/scratch/ifn-small-cuda-expert.w5A5zpgX/profile-src/campaign-1797288641400`
+uses parent 4ccc7e6 plus this change.
+
+- `draftChoice2/replay.py` alternated control order on fixed taps.
+  All 266 IDs agreed. Six warm 38-proposal totals had medians
+  237.27 ms and 205.70 ms. Draft library SHA-256
+  `33c342305bb006e6469ffbe6acdefdf02bf087daa5b8295afd0df76ec8560bb2`.
+- `mtpchoiceQual/run.sh` checked 38 proposals with full capture
+  and ID-only replay against the uncached implementation. Compute
+  Sanitizer memcheck passed on replay. The standalone picker passed
+  memcheck and racecheck for ties, nonfinite scores and recovery.
+- `mtpchoice1/run.sh`, `verify/mtp_token.json` and `check-after.json`
+  record the live comparisons. The second greedy check ran separately
+  and is now part of the campaign script.

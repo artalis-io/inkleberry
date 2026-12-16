@@ -174,7 +174,8 @@ def qualify(args, library, loader, profile, token_step, caches=()):
         modes = ("control", "prime", "verify", candidate, "verify-repeat", "repeat")
     runs = []
     reuse = getattr(args, "draft_reuse", False)
-    with proposer(args.model, loader.shards, args.verify_mtp, reuse=reuse) as predict:
+    token_only = getattr(args, "draft_token_only", False)
+    with proposer(args.model, loader.shards, args.verify_mtp, reuse=reuse, token_only=token_only) as predict:
         for i in range(args.repeat):
             prompt = args.prompts[i % len(args.prompts)] if reference else (
                 args.alternate_prompt_ids if i % 2 and args.alternate_prompt_ids else args.prompt_ids)
@@ -255,6 +256,7 @@ def qualify(args, library, loader, profile, token_step, caches=()):
                           len(blocks), round(elapsed, 3), flush=True)
     (args.output / "verification.json").write_text(json.dumps(
         dict(target_width=width, prefill_width=chunk, target=PIN["revision"], mtp=MTP_SHA256,
+             **({"draft_pick": "device-first-max-v1"} if token_only else {}),
              **({"draft_history": "committed-tiles8-v1"} if reuse else {}),
              no_peer_access=getattr(args, "no_peer_access", False),
              prompt_last=getattr(args, "prompt_last", False),

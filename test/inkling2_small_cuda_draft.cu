@@ -5,6 +5,7 @@
 #include "kernels.hpp"
 #include "kernels_common.cuh"
 #include <cmath>
+#include <math_constants.h>
 
 namespace {
 constexpr int ifn_h = IFN_SMALL_WIDTH, ifn_q = 6144, ifn_k = 1024, ifn_ff = 18432;
@@ -33,6 +34,7 @@ struct ifn_draft_scratch {
     float attended[ifn_rows * ifn_q], gate[ifn_rows * ifn_ff], up[ifn_rows * ifn_ff];
     float features[2 * (ifn_rank + ifn_h)], projection[3 * ifn_rank], latent[ifn_rank];
     float delta[ifn_h], logits[ifn_vocab];
+    int choice;
 };
 
 // Request-local projections of committed target taps. The suffix after
@@ -166,19 +168,50 @@ void ifn_draft_block(ifn_draft_scratch *s, const ifn_draft_layer &w, int layer, 
     ifn_draft_silu<<<ifn_rows * ifn_ff / 256, 256>>>(s->gate, s->up);
     ifn_draft_linear(w.down, s->gate, s->residual, ifn_rows, ifn_h, ifn_ff, true);
 }
-} // namespace
+// A single prefix token needs only the first maximum. Give every
+// nonfinite score priority over all finite values so the host can fail
+// exactly as it does when inspecting the entire vocabulary.
+__global__ void ifn_draft_pick(const float *scores, int *choice) {
+    __shared__ float maxima[32];
+    __shared__ int indices[32];
+    const int lane = threadIdx.x % 32, warp = threadIdx.x / 32;
+    float best = -CUDART_INF_F;
+    int index = ifn_vocab;
+    for (int i = threadIdx.x; i < ifn_vocab; i += blockDim.x) {
+        const float value = isfinite(scores[i]) ? scores[i] : CUDART_INF_F;
+        if (value > best) {
+            best = value;
+            index = i;
+        }
+    }
+    const float top = ifn_cuda::ifn_cuda_warp_max(best);
+    const int first = __reduce_min_sync(0xffffffffu, best == top ? index : ifn_vocab);
+    if (!lane) {
+        maxima[warp] = top;
+        indices[warp] = first;
+    }
+    __syncthreads();
+    if (!warp) {
+        const float value = maxima[lane];
+        const float high = ifn_cuda::ifn_cuda_warp_max(value);
+        const int id = __reduce_min_sync(0xffffffffu, high == value ? indices[lane] : ifn_vocab);
+        if (!lane)
+            *choice = isfinite(high) ? id : -1;
+    }
+}
 
-// Standalone capture only. The caller validates weights and owns device
-// pointers until this synchronous call finishes. Observations are on host.
-extern "C" __attribute__((visibility("default"))) int
-ifn_small_draft_step(const ifn_draft_model *model, int positions, const float *taps,
+// Standalone qualification. Observations are optional only for one
+// token from the cached verifier, never for a reference capture.
+static int ifn_draft_run(const ifn_draft_model *model, int positions, const float *taps,
                          const float *alpha, const float *embedding, int anchor, float *layers,
-                         float *logits, int *tokens, int count, ifn_draft_history **cache, int start) {
+                         float *logits, int *tokens, int count, ifn_draft_history **cache, int start,
+                         bool token_only) {
     // Reuse only full tiles. A partial tile may change its reduction
     // geometry as more rows arrive, so always project it again.
     if (start < 0 || start >= positions || start % ifn_rows || (start && (!cache || !*cache)))
         return cudaErrorInvalidValue;
-    if (count < 1 || count >= ifn_rows || !model || !taps || !alpha || !embedding || !layers || !logits || !tokens ||
+    if (count < 1 || count >= ifn_rows || !model || !taps || !alpha || !embedding || !tokens ||
+        (token_only ? count != 1 || !cache : !layers || !logits) ||
         positions < 1 || positions > ifn_context || anchor < 0 || anchor >= ifn_vocab)
         return cudaErrorInvalidValue;
     // A preceding target step can leave another GPU current.
@@ -211,8 +244,9 @@ ifn_small_draft_step(const ifn_draft_model *model, int positions, const float *t
         for (int layer = 0; layer < 5; ++layer) {
             ifn_draft_block(s, w.layers[layer], layer, positions, cache ? *cache : nullptr, start);
             IFN_DRAFT_CHECK(cudaGetLastError());
-            IFN_DRAFT_CHECK(cudaMemcpy(layers + layer * ifn_rows * ifn_h, s->residual,
-                                       sizeof(s->residual), cudaMemcpyDeviceToHost));
+            if (!token_only)
+                IFN_DRAFT_CHECK(cudaMemcpy(layers + layer * ifn_rows * ifn_h, s->residual,
+                                           sizeof(s->residual), cudaMemcpyDeviceToHost));
         }
         ifn_draft_norm(s->residual, w.norm, s->normalized, ifn_rows);
         IFN_DRAFT_CHECK(cudaMemset(s->features, 0, ifn_rank * sizeof(float)));
@@ -230,6 +264,12 @@ ifn_small_draft_step(const ifn_draft_model *model, int positions, const float *t
             ifn_draft_correct<<<ifn_h / 256, 256>>>(s->delta, w.correction_bias, hidden);
             ifn_draft_linear(w.head, s->delta, s->logits, 1, ifn_vocab);
             IFN_DRAFT_CHECK(cudaGetLastError());
+            if (token_only) {
+                ifn_draft_pick<<<1, 1024>>>(s->logits, &s->choice);
+                IFN_DRAFT_CHECK(cudaGetLastError());
+                IFN_DRAFT_CHECK(cudaMemcpy(tokens, &s->choice, sizeof(int), cudaMemcpyDeviceToHost));
+                return tokens[0] >= 0 && tokens[0] < ifn_vocab ? cudaSuccess : cudaErrorInvalidValue;
+            }
             float *scores = logits + step * ifn_vocab;
             IFN_DRAFT_CHECK(cudaMemcpy(scores, s->logits, sizeof(s->logits), cudaMemcpyDeviceToHost));
             previous = 0;
@@ -246,6 +286,24 @@ ifn_small_draft_step(const ifn_draft_model *model, int positions, const float *t
 #undef IFN_DRAFT_CHECK
     const cudaError_t cleanup = cudaFree(s);
     return result == cudaSuccess ? cleanup : result;
+}
+
+} // namespace
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_draft_step(const ifn_draft_model *model, int positions, const float *taps,
+                     const float *alpha, const float *embedding, int anchor, float *layers,
+                     float *logits, int *tokens, int count, ifn_draft_history **cache, int start) {
+    return ifn_draft_run(model, positions, taps, alpha, embedding, anchor, layers,
+                         logits, tokens, count, cache, start, false);
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_draft_token(const ifn_draft_model *model, int positions, const float *taps,
+                      const float *alpha, const float *embedding, int anchor,
+                      int *token, ifn_draft_history **cache, int start) {
+    return ifn_draft_run(model, positions, taps, alpha, embedding, anchor, nullptr,
+                         nullptr, token, 1, cache, start, true);
 }
 
 extern "C" __attribute__((visibility("default"))) int

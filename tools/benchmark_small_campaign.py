@@ -367,7 +367,7 @@ def compare_peer(control, candidate):
     return dict(local=summaries[0], peer=summaries[1], peer_counts=counts)
 
 
-def compare_mtp(control, candidate, *, uncached=None):
+def compare_mtp(control, candidate, *, uncached=None, captured=None):
     """Count only committed tokens after the first prediction, including corrections."""
     ref, trial = (json.loads(path.read_text()) for path in (control, candidate))
     prompts = ref["prompts"]
@@ -377,10 +377,17 @@ def compare_mtp(control, candidate, *, uncached=None):
             or trial.get("no_peer_access", False) != ref.get("cache", {}).get("no_peer_access", False)
             or trial["target_width"] != 2):
         raise ValueError("Expected matched 64+64 width-two verification")
-    if uncached is not None:
-        baseline = json.loads(uncached.read_text())
-        if (trial.get("draft_history") != "committed-tiles8-v1" or "draft_history" in baseline
-                or {k: v for k, v in trial.items() if k not in ("runs", "draft_history")}
+    if captured is not None and uncached is not None:
+        raise ValueError("Compare only one draft change at a time")
+    if "draft_pick" in trial and (trial["draft_pick"] != "device-first-max-v1"
+                                  or trial.get("draft_history") != "committed-tiles8-v1"):
+        raise ValueError("Invalid draft token profile")
+    if uncached is not None or captured is not None:
+        baseline = json.loads((captured if captured is not None else uncached).read_text())
+        key, value = (("draft_pick", "device-first-max-v1") if captured is not None else
+                      ("draft_history", "committed-tiles8-v1"))
+        if (trial.get(key) != value or key in baseline
+                or {k: v for k, v in trial.items() if k not in ("runs", key)}
                 != {k: v for k, v in baseline.items() if k != "runs"}):
             raise ValueError("Mismatched draft cache profiles")
         for a, b in zip(baseline["runs"], trial["runs"], strict=True):
@@ -815,6 +822,7 @@ if __name__ == "__main__":
     mtp = cmd.add_parser("compare-mtp")
     mtp.add_argument("reports", nargs=2, type=Path)
     mtp.add_argument("--uncached", type=Path)
+    mtp.add_argument("--captured", type=Path, help="Cached full-score control for token-only verification")
     schedule = cmd.add_parser("compare-schedule")
     schedule.add_argument("--admission", action="store_true", help="Check LRU/frequency reset/LRU cohorts")
     schedule.add_argument("--quantum", action="store_true", help="Check mixed full/half/full chunk sizes")
@@ -845,7 +853,7 @@ if __name__ == "__main__":
     elif args.action == "compare-peer":
         print(json.dumps(compare_peer(*args.reports)))
     elif args.action == "compare-mtp":
-        print(json.dumps(compare_mtp(*args.reports, uncached=args.uncached)))
+        print(json.dumps(compare_mtp(*args.reports, uncached=args.uncached, captured=args.captured)))
     elif args.action == "compare-schedule":
         print(json.dumps(compare_schedule(args.reports, quantum=args.quantum, admission=args.admission)))
     elif args.action == "compare-prefetch-turnover":

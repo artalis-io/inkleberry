@@ -13,6 +13,12 @@ from inkling2_small_verify import first_token, grouped, prefill, qualify, verify
 
 
 class VerifyTest(unittest.TestCase):
+    def test_token_only_requires_cached_verification(self):
+        from inkling2_small_cuda_draft import proposer
+
+        with self.assertRaisesRegex(ValueError, "requires cached"), proposer(None, None, None, token_only=True):
+            pass
+
     def test_draft_embedding_all_bf16_patterns(self):
         from inkling2_small_cuda_draft import HIDDEN, expand_embedding
 

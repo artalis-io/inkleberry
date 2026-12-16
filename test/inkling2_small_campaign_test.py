@@ -767,8 +767,22 @@ class Campaign(unittest.TestCase):
         candidate = dict(data, draft_history="committed-tiles8-v1")
         cached.write_text(json.dumps(candidate))
         compare_mtp(control, cached, uncached=self.path)
+        picked = self.path.with_name("picked.json")
+        fast = dict(candidate, draft_pick="device-first-max-v1")
+        picked.write_text(json.dumps(fast))
+        compare_mtp(control, picked, captured=cached)
+        with self.assertRaisesRegex(ValueError, "cache profiles"):
+            compare_mtp(control, picked, captured=self.path)
+        with self.assertRaisesRegex(ValueError, "one draft change"):
+            compare_mtp(control, picked, captured=cached, uncached=self.path)
+        picked.write_text(json.dumps(dict(fast, draft_pick="unknown")))
+        with self.assertRaisesRegex(ValueError, "token profile"):
+            compare_mtp(control, picked, captured=cached)
         # A different rejected token leaves the target stream unchanged.
         candidate["runs"][0]["blocks"][0]["proposals"] = [5]
+        picked.write_text(json.dumps(fast))
+        with self.assertRaisesRegex(ValueError, "changed proposal"):
+            compare_mtp(control, picked, captured=cached)
         cached.write_text(json.dumps(candidate))
         with self.assertRaisesRegex(ValueError, "changed proposal"):
             compare_mtp(control, cached, uncached=self.path)

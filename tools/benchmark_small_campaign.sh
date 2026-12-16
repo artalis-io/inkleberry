@@ -320,6 +320,8 @@ fi
 if [[ ${1:-} = mtp ]]; then
     # The verifier has a 128-position history. Alternate two independent
     # prompts, with one first encounter and six repeats per prompt.
+    [[ ${MTP_DRAFT_REUSE:-0} = 0 || ${MTP_DRAFT_REUSE:-0} = 1 ]]
+    [[ ${MTP_TOKEN_ONLY:-0} = 0 || ( ${MTP_TOKEN_ONLY:-0} = 1 && ${MTP_DRAFT_REUSE:-0} = 1 ) ]]
     : "${DRAFT:?}" "${CONTROL:?}"
     sha256sum "$DRAFT" "$CONTROL" >>"$OUT/hashes"
     [[ ${#a[@]} -ge 64 && ${#b[@]} -ge 64 ]]
@@ -329,7 +331,6 @@ if [[ ${1:-} = mtp ]]; then
     proof=(--verify-mtp "$DRAFT" --target-width 2 --draft-prefix
            --mtp-reference "$OUT/greedy/generation.json")
     run mtp "${panel[@]}"
-    [[ ${MTP_DRAFT_REUSE:-0} = 0 || ${MTP_DRAFT_REUSE:-0} = 1 ]]
     if [[ ${MTP_DRAFT_REUSE:-0} = 1 ]]; then
         run mtp_cached "${panel[@]}" --draft-reuse
         python3 -B tools/benchmark_small_campaign.py compare-mtp \
@@ -338,11 +339,22 @@ if [[ ${1:-} = mtp ]]; then
     fi
     python3 -B tools/benchmark_small_campaign.py compare-mtp \
         "$OUT/greedy/generation.json" "$OUT/mtp/verification.json" >"$OUT/mtp.json"
+    if [[ ${MTP_TOKEN_ONLY:-0} = 1 ]]; then
+        run mtp_token "${panel[@]}" --draft-reuse --draft-token-only
+        python3 -B tools/benchmark_small_campaign.py compare-mtp \
+            "$OUT/greedy/generation.json" "$OUT/mtp_token/verification.json" \
+            --captured "$OUT/mtp_cached/verification.json" >"$OUT/mtp_token.json"
+    fi
     # Repeat greedy with the exact target library used for verification.
     proof=(--logit-digest)
     run greedy_after "${panel[@]}"
     python3 -B tools/benchmark_small_campaign.py compare-mtp \
         "$OUT/greedy_after/generation.json" "$OUT/mtp/verification.json" >"$OUT/mtp_after.json"
+    if [[ ${MTP_TOKEN_ONLY:-0} = 1 ]]; then
+        python3 -B tools/benchmark_small_campaign.py compare-mtp \
+            "$OUT/greedy_after/generation.json" "$OUT/mtp_token/verification.json" \
+            --captured "$OUT/mtp_cached/verification.json" >"$OUT/mtp_token_after.json"
+    fi
     exit 0
 fi
 if [[ ${1:-} = profile-long ]]; then

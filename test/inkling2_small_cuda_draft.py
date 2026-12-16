@@ -67,8 +67,10 @@ def expand_embedding(pointer):
 
 
 @contextmanager
-def proposer(model, shards, library, *, reuse=False):
+def proposer(model, shards, library, *, reuse=False, token_only=False):
     """Reuse only with the verifier's append-only, request-owned tap array."""
+    if token_only and not reuse:
+        raise ValueError("Token-only draft requires cached verification")
     alpha = (C.c_float * 48)(*(a for _, row, _, _ in parameters(model) for a in row))
     with ExitStack() as stack:
         maps = Maps(stack)
@@ -88,18 +90,21 @@ def proposer(model, shards, library, *, reuse=False):
         previous, committed = None, 0
         if reuse:
             cache = C.c_void_p()
+            if token_only:
+                choose = device.lib.ifn_small_draft_token
+                choose.argtypes = capture.argtypes[:6] + [C.POINTER(C.c_int), C.POINTER(C.c_void_p), C.c_int]
             step = device.lib.ifn_small_draft_step
             step.argtypes = capture.argtypes + [C.c_int, C.POINTER(C.c_void_p), C.c_int]
             stack.callback(lambda: device.free_router(cache) if cache.value else None)
 
         def predict(positions, history, anchor, count=7):
             nonlocal previous, committed
-            if not 1 <= count <= 7:
+            if not 1 <= count <= 7 or (token_only and count != 1):
                 raise ValueError("Invalid draft output count")
             pointer, _ = shards.read(maps, "embed.weight", "BF16", (PADDED_VOCAB, HIDDEN), anchor)
             embed = expand_embedding(pointer)
-            states = ((C.c_float * (8 * HIDDEN)) * 5)()
-            logits = ((C.c_float * VOCAB) * count)()
+            states = None if token_only else ((C.c_float * (8 * HIDDEN)) * 5)()
+            logits = None if token_only else ((C.c_float * VOCAB) * count)()
             ids = (C.c_int * count)()
             args = weights, positions, history, alpha, embed, anchor, states, logits, ids
             if reuse:
@@ -108,7 +113,10 @@ def proposer(model, shards, library, *, reuse=False):
                 # Retain the array itself so a recycled address cannot match.
                 start = committed // 8 * 8 if previous is history and committed < positions else 0
                 previous, committed = None, 0
-                device.check(step(*args, count, C.byref(cache), start))
+                if token_only:
+                    device.check(choose(*args[:6], ids, C.byref(cache), start))
+                else:
+                    device.check(step(*args, count, C.byref(cache), start))
                 previous, committed = history, positions
             elif count == 7:
                 device.check(capture(*args))
