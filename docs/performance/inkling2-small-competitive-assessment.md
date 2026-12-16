@@ -1145,9 +1145,25 @@ solo="$RAW/dense512solo/control/long8192/generation.json"
 python3 -B tools/benchmark_small_maya.py "$panel" --rounds 3 >rotation.in
 python3 -B tools/benchmark_small_maya.py "$solo" >decode.in
 # After execution, use the same report and rounds as the input.
-python3 -B tools/benchmark_small_maya.py "$panel" --rounds 3 --log rotation.log
-python3 -B tools/benchmark_small_maya.py "$panel" --rounds 3 --log traffic.log --counter-devices 2
+python3 -B tools/benchmark_small_maya.py "$panel" --rounds 3 --log rotation.log \
+  --matched build-nomap/maya-ik2 rotation.in
+python3 -B tools/benchmark_small_maya.py "$panel" --rounds 3 --log traffic.log --counter-devices 2 \
+  --matched build-counters/maya-ik2 rotation.in
 ```
+
+Capture stdout and stderr together (`>rotation.log 2>&1`) and preserve
+the exact stdin file. Check the build hash before launching. The
+`--matched` check verifies the supplied executable and input after the
+run and requires context 32768, expert parallelism, FP16 KV across
+48 layers, two nonempty device caches and portable mmap registration
+without prewarming. A merged log is essential. Maya prints the
+[pinned banner even after reporting partial registration failure](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L3005-L3018)
+on stderr. The peer access banner describes hardware capability even
+with the enable branch disabled. Verify the patch and binary identity
+for mapping policy. Keep the command, log, executable and stdin together
+since the protocol does not echo the input IDs. Both archived binaries
+and both generated input files passed the identity check on core-1.
+This verifies artifacts only.
 
 Input generation passed on the actual panels. The rotation has 21
 requests followed by QUIT (SHA-256 prefix 80837c1744b8). Report the

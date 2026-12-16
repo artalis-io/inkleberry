@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 
 from inkling2_small_reference import VOCAB
@@ -24,6 +25,48 @@ def requests(report, rounds):
                 raise ValueError("Adjacent requests may reuse a prefix")
             previous = prompt[0]
             yield f"GEN {n} 0 1 0 - " + ",".join(map(str, prompt))
+
+
+def matched_replay(report, rounds, lines, devices, executable, stdin):
+    """Check core-1 ef17e5a build and merged stdout/stderr before accepting rates."""
+    builds = {
+        0: "d14d1c1df297e4e484e1054c956a5e57df9a99f5249aeb70087aa3b0e0fec8b7",
+        2: "bcfbade1a59849953e4125f68bb0c9e17e1a6d9c9446fd7fe4517ab2ef3b80fd",
+    }
+    if devices not in builds or hashlib.sha256(executable).hexdigest() != builds[devices]:
+        raise ValueError("Unexpected Maya executable for this replay")
+    expected = "".join(command + "\n" for command in requests(report, rounds)) + "QUIT\n"
+    if stdin != expected.encode():
+        raise ValueError("Maya stdin differs from the requested token panel")
+    return summarize(report, rounds, pinned_startup(lines), devices)
+
+
+def pinned_startup(lines):
+    """The success banner is unconditional even when some registrations fail."""
+    lines = iter(lines)
+    startup = []
+    for line in lines:
+        if "cudaHostRegister failed" in line or line.startswith("warm:"):
+            raise ValueError("Pageable or prewarmed Maya replay")
+        if line.startswith("@"):
+            if line.split() != ["@READY", "ctx", "32768"]:
+                raise ValueError("Unexpected Maya context or protocol")
+            break
+        startup.append(line)
+    else:
+        raise ValueError("Missing Maya startup")
+    required = (
+        r"expert parallel over 2 GPUs ",
+        r"kv cache: FP16 .* across 48 layers\)",
+        r"experts in pinned \(mmap\+register\) memory: [1-9]\d*\.\d GiB;",
+        r"expert cache, GPU 0: [1-9]\d* slots ",
+        r"expert cache, GPU 1: [1-9]\d* slots ",
+    )
+    for pattern in required:
+        if sum(bool(re.match(pattern, row)) for row in startup) != 1:
+            raise ValueError("Missing or repeated Maya startup field " + pattern)
+    yield line
+    yield from lines
 
 
 def summarize(report, rounds, lines, devices):
@@ -95,11 +138,20 @@ if __name__ == "__main__":
     parser.add_argument("--log", type=Path, help="Parse the replay instead of writing requests")
     parser.add_argument("--counter-devices", type=int, choices=(1, 2), default=0,
                         help="Require per-device snapshots from the instrumented build")
+    parser.add_argument("--matched", nargs=2, type=Path, metavar=("EXECUTABLE", "STDIN"),
+                        help="Require core-1 build, exact input and pinned two-GPU EP in combined log")
     args = parser.parse_args()
+    if args.matched and not args.log:
+        parser.error("--matched requires --log")
     data = json.loads(args.report.read_text())
     if args.log:
         with args.log.open() as stream:
-            print(json.dumps(summarize(data, args.rounds, stream, args.counter_devices), allow_nan=False))
+            replay = (data, args.rounds, stream, args.counter_devices)
+            if args.matched:
+                results = matched_replay(*replay, *(path.read_bytes() for path in args.matched))
+            else:
+                results = summarize(*replay)
+            print(json.dumps(results, allow_nan=False))
     else:
         for request in requests(data, args.rounds):
             print(request)
