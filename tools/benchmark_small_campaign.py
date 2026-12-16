@@ -403,7 +403,7 @@ def verification_costs(greedy, trial):
     return totals
 
 
-def compare_mtp(control, candidate, *, uncached=None, captured=None):
+def compare_mtp(control, candidate, *, uncached=None, captured=None, separate=None):
     """Count only committed tokens after the first prediction, including corrections."""
     ref, trial = (json.loads(path.read_text()) for path in (control, candidate))
     prompts = ref["prompts"]
@@ -413,20 +413,28 @@ def compare_mtp(control, candidate, *, uncached=None, captured=None):
             or trial.get("no_peer_access", False) != ref.get("cache", {}).get("no_peer_access", False)
             or trial["target_width"] != 2):
         raise ValueError("Expected matched 64+64 width-two verification")
-    if captured is not None and uncached is not None:
+    controls = [(path, key, value) for path, key, value in (
+        (uncached, "draft_history", "committed-tiles8-v1"),
+        (captured, "draft_pick", "device-first-max-v1"),
+        (separate, "target_experts", "temporal-pair-v1")) if path is not None]
+    if len(controls) > 1:
         raise ValueError("Compare only one draft change at a time")
     if "draft_pick" in trial and (trial["draft_pick"] != "device-first-max-v1"
                                   or trial.get("draft_history") != "committed-tiles8-v1"):
         raise ValueError("Invalid draft token profile")
-    if uncached is not None or captured is not None:
-        baseline = json.loads((captured if captured is not None else uncached).read_text())
-        key, value = (("draft_pick", "device-first-max-v1") if captured is not None else
-                      ("draft_history", "committed-tiles8-v1"))
+    if "target_experts" in trial and (trial["target_experts"] != "temporal-pair-v1"
+                                      or "draft_pick" not in trial or separate is None):
+        raise ValueError("Grouped verification requires a separate-row control")
+    if controls:
+        path, key, value = controls[0]
+        baseline = json.loads(path.read_text())
         if (trial.get(key) != value or key in baseline
                 or {k: v for k, v in trial.items() if k not in ("runs", key)}
                 != {k: v for k, v in baseline.items() if k != "runs"}):
             raise ValueError("Mismatched draft cache profiles")
         for a, b in zip(baseline["runs"], trial["runs"], strict=True):
+            if separate is not None and not (a.get("dense_rows") is True and b.get("dense_rows") is True):
+                raise ValueError("Both verifier arms must group dense rows")
             for key in ("case", "prompt", "tokens", "logits_sha256", "mode", "draft_prefix"):
                 if a[key] != b[key]:
                     raise ValueError("Draft cache changed verification")
@@ -864,6 +872,7 @@ if __name__ == "__main__":
     mtp.add_argument("reports", nargs=2, type=Path)
     mtp.add_argument("--uncached", type=Path)
     mtp.add_argument("--captured", type=Path, help="Cached full-score control for token-only verification")
+    mtp.add_argument("--separate", type=Path, help="Separate expert rows for the grouped target comparison")
     schedule = cmd.add_parser("compare-schedule")
     schedule.add_argument("--admission", action="store_true", help="Check LRU/frequency reset/LRU cohorts")
     schedule.add_argument("--quantum", action="store_true", help="Check mixed full/half/full chunk sizes")
@@ -894,7 +903,8 @@ if __name__ == "__main__":
     elif args.action == "compare-peer":
         print(json.dumps(compare_peer(*args.reports)))
     elif args.action == "compare-mtp":
-        print(json.dumps(compare_mtp(*args.reports, uncached=args.uncached, captured=args.captured)))
+        print(json.dumps(compare_mtp(*args.reports, uncached=args.uncached, captured=args.captured,
+                                     separate=args.separate)))
     elif args.action == "compare-schedule":
         print(json.dumps(compare_schedule(args.reports, quantum=args.quantum, admission=args.admission)))
     elif args.action == "compare-prefetch-turnover":

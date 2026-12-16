@@ -2095,15 +2095,22 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
         run = library.ifn_small_text_verify
         run.argtypes = library.ifn_small_text_step.argtypes[:5] + [
             head_type, C.c_size_t, C.c_void_p, C.c_size_t, C.c_void_p, C.c_void_p]
+        grouped_run = None
+        if getattr(args, "verify_grouped", False):
+            grouped_run = library.ifn_small_text_verify_grouped
+            grouped_run.argtypes = [*run.argtypes, PromptPost]
         seal = library.ifn_small_text_commit
         seal.argtypes = [C.c_void_p, C.c_size_t, C.c_size_t]
 
         def evaluate(inputs):
             if not 1 <= len(inputs) <= width:
                 raise ValueError("Invalid target width")
-            if loader.step(run, lane, rows(inputs), loader.load_layer, loader.load_expert,
+            # A final single bonus row still takes the original path.
+            joint = grouped_run is not None and len(inputs) == 2
+            extra = (loader.prompt_moe,) if joint else ()
+            if loader.step(grouped_run if joint else run, lane, rows(inputs), loader.load_layer, loader.load_expert,
                            ops, project, len(inputs), scratch, C.sizeof(scratch),
-                           finals, scores):
+                           finals, scores, *extra):
                 raise loader.error or RuntimeError("Grouped target failed")
             return winners(len(inputs))
 
@@ -3147,6 +3154,8 @@ if __name__ == "__main__":
                             help="Bracket independent paired decode with pipelined scalar controls")
     experiment.add_argument("--compare-prefill", action="store_true",
                             help="Interleave single-row controls around pipeline prompt chunks")
+    parser.add_argument("--verify-grouped", action="store_true",
+                        help="Share the expert window across two consecutive MTP target rows")
     parser.add_argument("--draft-token-only", action="store_true",
                         help="Return only the GPU-selected draft ID for cached width-two verification")
     parser.add_argument("--draft-reuse", action="store_true",
@@ -3413,6 +3422,9 @@ if __name__ == "__main__":
         parser.error("Chunked prompts require CUDA generation up to 1024 prompt positions")
     if (args.compare_dense or args.compare_draft or args.draft_prefix) and args.target_width == 1:
         parser.error("Draft prefixes and projection comparisons require grouped targets")
+    if args.verify_grouped and not (args.draft_token_only and args.attention_post and args.prompt_post
+                                    and args.prefill_width > 1):
+        parser.error("--verify-grouped requires token-only verification and grouped post processing")
     if args.draft_token_only and not (args.draft_reuse and args.target_width == 2):
         parser.error("--draft-token-only requires --draft-reuse and --target-width 2")
     if args.draft_reuse and not (args.verify_mtp and args.draft_prefix and args.mtp_reference):

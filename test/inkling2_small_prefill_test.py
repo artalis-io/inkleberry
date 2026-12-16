@@ -12,7 +12,7 @@ from inkling2_small_text import (
 
 
 def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_project=False, predict=False,
-        invalid_row=False, decode=False, fail_decode=False, windows=None):
+        invalid_row=False, decode=False, fail_decode=False, windows=None, verify=False):
     tile = lib.attention_tile
     total = sum(widths) + 1
     lane = (lib.ifn_small_text_create_post(total, b"cpu-scalar-fp32-v1", 24) if post else
@@ -124,6 +124,38 @@ def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_pr
     try:
         assert lib.ifn_small_text_attach_taps(lane, taps, len(taps)) == 0
         args = (lane, weights, load, LoadExpert(lambda *_: 1), ops)
+
+        if verify:
+            pair_head = C.CFUNCTYPE(C.c_int, *DeviceHead._argtypes_, C.c_int)
+            launch = lib.ifn_small_text_verify_grouped
+            launch.argtypes = [*lib.ifn_small_text_step.argtypes[:5], pair_head, C.c_size_t,
+                               C.c_void_p, C.c_size_t, C.c_void_p, C.c_void_p, PromptPost]
+            commit = lib.ifn_small_text_commit
+            commit.argtypes = [C.c_void_p, C.c_size_t, C.c_size_t]
+            scores = (C.c_float * (2 * VOCAB + 1))()
+            scores[-1] = 123
+
+            @pair_head
+            def both(_, weights, size, source, dest, n):
+                heads.append((size, n))
+                scores[0], scores[VOCAB] = 30, -30
+                return 0
+
+            def check(n=2, size=C.sizeof(scratch)):
+                return launch(*args, both, n, scratch, size, output, scores, convolved)
+
+            assert check(1) and check(3) and check(size=1) and not visits
+            if fail_project:
+                assert check() and positions[-1][:3] == (25, 0, 2)
+                assert check() and visits == list(range(26)) and not heads
+                return
+            assert not check() and check()  # No second evaluation until committed.
+            assert not commit(lane, 2, 1)
+            assert not check() and not commit(lane, 3, 3)
+            assert heads == [(VOCAB, 2)] * 2 and scores[-1] == 123
+            assert 22 < scores[0] < 23 and scores[VOCAB] == -scores[0]
+            assert positions == [(l, pos, 2, C.addressof(query)) for pos in (0, 1) for l in range(48)]
+            return bytes(taps)
 
         def advance(n, size=C.sizeof(scratch)):
             if predict and n > 1 and n == widths[-1] and start + n == total - 1:
@@ -240,6 +272,8 @@ if __name__ == "__main__":
     lib.ifn_small_text_prefill_grouped.argtypes = [*lib.ifn_small_text_prefill.argtypes, PromptMoE]
     lib.ifn_small_text_prefill_grouped_post.argtypes = [*lib.ifn_small_text_prefill.argtypes, PromptPost]
     lib.ifn_small_text_prompt_post.argtypes = [*lib.ifn_small_text_prefill_grouped_post.argtypes, C.c_void_p]
+    assert run(lib, [2], post=True, verify=True) == run(lib, [1, 1], post=True)
+    run(lib, [2], post=True, verify=True, fail_project=True)
     baseline = run(lib, [4] * 33 + [1])
     for widths in ([4, 128, 1], [32, 64, 37], [5, 6, 7, 8, 9, 98]):
         assert run(lib, widths) == baseline

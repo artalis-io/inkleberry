@@ -888,6 +888,24 @@ ifn_small_text_verify(ifn_small_text_lane *lane, const ifn_small_text_weights *t
                                   final, logits, count, scratch, scratch + count, heads, NULL);
 }
 
+/* Two consecutive positions can share one expert window. Preserve
+ * the verification head and commit boundary, including on rejection. */
+__attribute__((visibility("default"))) ifn_status
+ifn_small_text_verify_grouped(ifn_small_text_lane *lane, const ifn_small_text_weights *text,
+                              ifn_small_load_layer_fn load_layer, ifn_small_load_expert_fn load_expert,
+                              const ifn_small_projection_ops *ops, ifn_small_heads_fn heads, size_t count,
+                              ifn_small_frame *scratch, size_t bytes, float *final, float *logits,
+                              ifn_small_prompt_post_fn post) {
+    if (!lane || !post || !lane->attention_post || !ops || !ops->attention_rows || count != 2 ||
+        lane->prompt_moe || lane->prompt_post || lane->decode_post)
+        return IFN_INVALID_ARGUMENT;
+    lane->prompt_post = post;
+    ifn_status status = ifn_small_text_verify(lane, text, load_layer, load_expert, ops, heads,
+                                               count, scratch, bytes, final, logits);
+    lane->prompt_post = NULL;
+    return status;
+}
+
 __attribute__((visibility("default"))) ifn_status
 ifn_small_text_commit(ifn_small_text_lane *lane, size_t end, size_t keep) {
     if (!lane || !lane->device_attention || !lane->taps || lane->failed || lane->capacity > 128 ||

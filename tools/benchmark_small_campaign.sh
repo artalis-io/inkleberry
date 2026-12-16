@@ -322,6 +322,7 @@ if [[ ${1:-} = mtp ]]; then
     # prompts, with one first encounter and six repeats per prompt.
     [[ ${MTP_DRAFT_REUSE:-0} = 0 || ${MTP_DRAFT_REUSE:-0} = 1 ]]
     [[ ${MTP_TOKEN_ONLY:-0} = 0 || ( ${MTP_TOKEN_ONLY:-0} = 1 && ${MTP_DRAFT_REUSE:-0} = 1 ) ]]
+    [[ ${MTP_GROUPED:-0} = 0 || ( ${MTP_GROUPED:-0} = 1 && ${MTP_TOKEN_ONLY:-0} = 1 ) ]]
     : "${DRAFT:?}" "${CONTROL:?}"
     sha256sum "$DRAFT" "$CONTROL" >>"$OUT/hashes"
     [[ ${#a[@]} -ge 64 && ${#b[@]} -ge 64 ]]
@@ -345,6 +346,12 @@ if [[ ${1:-} = mtp ]]; then
             "$OUT/greedy/generation.json" "$OUT/mtp_token/verification.json" \
             --captured "$OUT/mtp_cached/verification.json" >"$OUT/mtp_token.json"
     fi
+    if [[ ${MTP_GROUPED:-0} = 1 ]]; then
+        run mtp_grouped "${panel[@]}" --draft-reuse --draft-token-only --verify-grouped
+        python3 -B tools/benchmark_small_campaign.py compare-mtp \
+            "$OUT/greedy/generation.json" "$OUT/mtp_grouped/verification.json" \
+            --separate "$OUT/mtp_token/verification.json" >"$OUT/mtp_grouped.json"
+    fi
     # Repeat greedy with the exact target library used for verification.
     proof=(--logit-digest)
     run greedy_after "${panel[@]}"
@@ -354,6 +361,11 @@ if [[ ${1:-} = mtp ]]; then
         python3 -B tools/benchmark_small_campaign.py compare-mtp \
             "$OUT/greedy_after/generation.json" "$OUT/mtp_token/verification.json" \
             --captured "$OUT/mtp_cached/verification.json" >"$OUT/mtp_token_after.json"
+    fi
+    if [[ ${MTP_GROUPED:-0} = 1 ]]; then
+        python3 -B tools/benchmark_small_campaign.py compare-mtp \
+            "$OUT/greedy_after/generation.json" "$OUT/mtp_grouped/verification.json" \
+            --separate "$OUT/mtp_token/verification.json" >"$OUT/mtp_grouped_after.json"
     fi
     exit 0
 fi

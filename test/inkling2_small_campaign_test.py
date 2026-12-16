@@ -752,7 +752,7 @@ class Campaign(unittest.TestCase):
                                            runs=[dict(**sig, decode_seconds=[1]*3)]*14)))
         blocks = [dict(rows=2, proposals=[4], accepted=0, correction=8, discarded=1, seconds=.25),
                   dict(rows=2, proposals=[9], accepted=1, correction=None, discarded=0, seconds=.125)]
-        runs = [dict(**sig, case=i, prompt=prompts[i%2], mode="verify", draft_prefix=True,
+        runs = [dict(**sig, case=i, prompt=prompts[i%2], mode="verify", draft_prefix=True, dense_rows=True,
                      blocks=blocks, decode=2) for i in range(14)]
 
         def compare(**changes):
@@ -771,6 +771,17 @@ class Campaign(unittest.TestCase):
         fast = dict(candidate, draft_pick="device-first-max-v1")
         picked.write_text(json.dumps(fast))
         compare_mtp(control, picked, captured=cached)
+        joint = self.path.with_name("grouped.json")
+        joint.write_text(json.dumps(dict(fast, target_experts="temporal-pair-v1")))
+        compare_mtp(control, joint, separate=picked)
+        with self.assertRaisesRegex(ValueError, "dense rows"):
+            changed = [dict(fast["runs"][0], dense_rows=False), *fast["runs"][1:]]
+            joint.write_text(json.dumps(dict(fast, target_experts="temporal-pair-v1", runs=changed)))
+            compare_mtp(control, joint, separate=picked)
+        with self.assertRaisesRegex(ValueError, "separate-row"):
+            compare_mtp(control, joint)
+        with self.assertRaisesRegex(ValueError, "cache profiles"):
+            compare_mtp(control, joint, separate=cached)
         with self.assertRaisesRegex(ValueError, "cache profiles"):
             compare_mtp(control, picked, captured=self.path)
         with self.assertRaisesRegex(ValueError, "one draft change"):

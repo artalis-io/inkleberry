@@ -3746,3 +3746,70 @@ attribution. Reject the pause for integration. It recovered some
 Hungarian throughput but failed to beat greedy, and the block tail
 worsened. The next useful target is reducing the cost of processing
 two rows together on the same committed histories.
+
+### Group the two temporal target rows for Small MTP
+
+The original width-two verifier already batches attention and the
+head. Its expert dispatch runs one row at a time. Reuse the prompt
+router, expert staging, projection and post-convolution callback for
+exactly two consecutive positions of one request. Preserve both
+head outputs and the existing explicit commit. A final one-row bonus
+still follows the original verifier. No changes to the draft, CUDA
+kernels, independent request pairing, Mini or public ABI.
+
+Build the campaign host with the current test sources and the same
+layerhost.sh flags. The CUDA and draft libraries are unchanged from
+mtpblock1. Run with the previous campaign environment and fresh OUT.
+
+```sh
+SUITE=held MTP_DRAFT_REUSE=1 MTP_TOKEN_ONLY=1 MTP_GROUPED=1 \
+    NO_PEER_ACCESS=1 bash tools/benchmark_small_campaign.sh mtp
+```
+
+Core-1 campaign root, parent 33baf7b plus this change. The first
+scratch setup (mtpgroup1) failed before compilation due to quoting.
+The corrected pilot (mtpgroup2) reached 21.60 / 32.48 tok/s versus
+19.96 / 30.48 in mtpblock1. A separate experiment (mtpstage1)
+tried the fused scalar decode callback. CUDA rejected it during
+expert projection. In ifn_small_cuda_mlp_post, a count-one callback
+requires attention through position + 1. Both rows of attention
+have already advanced the cursor to position + 2. Reject this
+schedule and retain the position check. Both original and scalar
+paths already support resident expert work during missing-weight
+staging.
+
+The integration run mtpgroupQual/run.sh built host
+`9ddb0a9c87343dab638ff49315711979e89fa20033367be7d35ff5dfb8f5f94b`.
+It ran separate and grouped arms with that same host, reusing
+archived greedy controls from mtpctx2 and draft controls from
+mtpctx2 and mtpchoice1. Each arm alternated the same two prompts
+seven times with 64 input and 64 output tokens. Rates count the
+63 committed tokens after the first prediction. Ranges cover six
+warm runs. Block p95 uses the same nearest-rank definition as above.
+
+| Prompt | Separate tok/s | Grouped tok/s | Gain | Target ms | Block p95 ms | Greedy tok/s |
+|---|---:|---:|---:|---:|---:|---:|
+| Hungarian | 20.15 [20.11–20.19] | 21.71 [21.65–21.76] | 7.8% | 2,895 → 2,670 | 109.6 → 101.5 | 23.03 |
+| Math | 30.33 [29.24–30.41] | 33.13 [33.06–33.22] | 9.2% | 1,876 → 1,702 | 90.6 → 84.9 | 27.92 |
+
+The 14 requests matched both greedy controls on all 896 tokens
+and committed logit digests. All 490 proposals, 385 accepts and 105
+discards agreed. The per-device expert upload bytes were identical
+for every one of the 497 blocks. Warm payloads remained 25.23 and
+10.50 GiB per decode. The improvement comes with the same traffic.
+Peak sampled GPU use across both arms was 89,136 / 89,108 MiB.
+Peak RSS was 208,480,208 / 208,481,848 KiB with zero swaps.
+Filesystem input counts differed (1,503,880 / 28,781,592).
+One process per arm, fixed order and just two distinct prompts
+limit generalization. See verify/mtp_grouped_after.json and
+verify/mtp_token_after.json. Keep the new path opt-in, especially
+since Hungarian still trails greedy.
+
+The host fixture checks a rejected second row followed by replay,
+both softcapped scores, tap agreement with scalar execution, invalid
+widths, undersized scratch, a pending commit and a failed second
+stage. Its 128-row workspace assertion correctly failed against the
+1,024-row performance build. Rebuild without IFN_SMALL_WIDE_PROMPT
+as in fixture.sh for this test. It passed normally and with ASan
+and UBSan (sanitize.sh, Python process leak checking disabled).
+The sanitizer run covered the host schedule only.

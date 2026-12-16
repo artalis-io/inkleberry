@@ -261,6 +261,7 @@ def qualify(args, library, loader, profile, token_step, caches=()):
                           len(blocks), round(elapsed, 3), flush=True)
     (args.output / "verification.json").write_text(json.dumps(
         dict(target_width=width, prefill_width=chunk, target=PIN["revision"], mtp=MTP_SHA256,
+             **({"target_experts": "temporal-pair-v1"} if getattr(args, "verify_grouped", False) else {}),
              **({"draft_pick": "device-first-max-v1"} if token_only else {}),
              **({"draft_history": "committed-tiles8-v1"} if reuse else {}),
              no_peer_access=getattr(args, "no_peer_access", False),
