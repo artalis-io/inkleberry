@@ -953,3 +953,33 @@ work. Measure overlap between the two GPUs and time in expert unpack,
 GEMM and combine before replacing the scheduler. No evidence here
 supports pinning the whole model, deeper speculative lookahead or
 changing KV precision.
+
+### Which Maya scheduling choices apply to which phase? · 16 December
+
+The most informative control in [Maya's measurements](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/docs/INKLING2.md#61-measured)
+is its **single** RTX PRO 6000. At the same reported precision and
+prompt length, one GPU took 7.7–8.0 s and two took 7.25–7.8 s.
+Those ranges overlap. Decode rose from 22 to 42 tok/s. A second
+GPU alone cannot explain Maya's prompt rate. The report gives no
+decode context length or separate paired-request result.
+
+* **Prefill.** [The prefill loop](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1442-L1529)
+  resolves slots, queues outstanding copies on a copy stream, and
+  records a completion event per group of up to 24 misses. The compute
+  stream can use hits and wait for each group at its first dependency.
+  [The outer loop](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L2378-L2398)
+  still synchronizes a route readback every layer. It submits next-layer
+  prefetch after scheduling the current MoE. Moving that submission
+  before routing increased traffic in Maya's own experiments.
+* **One-token decode.** [The two-GPU overlap branch](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1889-L1968)
+  submits GPU 1 first to cover its extra activation and result transfers.
+  Each GPU queues its selected misses before launching hits. A stream
+  event guards only the missing group. GPU 0 combines returned rows
+  using the route mapping. This branch requires overlap enabled and
+  internal profiling disabled. The prefill group size does not apply.
+* **Implication for Small.** Separate the benefit of earlier submission
+  from that of keeping expert dispatch and dependency tracking in
+  native code. An earlier copy can still leave the GPU waiting on
+  host-side retirement and descriptor publication. For prompts, compare
+  the time until the first dependent group can run with the time to
+  finish the entire wave. Preserve deterministic combination order.

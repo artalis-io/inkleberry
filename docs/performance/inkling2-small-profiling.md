@@ -2595,3 +2595,145 @@ six repeats). Reject this change. A second reversal was unnecessary
 for rejection. Keep the existing default. The next experiment should
 move the first submission earlier relative to resident work and
 separately account for the gaps between layer callbacks.
+
+### Submit selected decode misses before launching hits · 16 December
+
+The question from [Maya's two-GPU decode loop](inkling2-small-competitive-assessment.md#which-maya-scheduling-choices-apply-to-which-phase--16-december)
+is whether moving real copies earlier can hide a material part of
+the ~740 ms upload window above. Even eliminating that entire
+interval from the 5.081 s trace would give only 1.17× at fixed
+kernel and host timing. This is a one-request decode experiment.
+It does not change prefill scheduling or test speculative execution.
+
+On core-1, start from `f4de6d9` and the preceding solo mask trial.
+Under the [raw root](inkling2-small-streaming.md#reproduction-and-integrity),
+each run's `run.sh` contains the exact scratch transformation, build
+and launch. Use the script in a fresh sibling with the same archived
+sources. The initial `experiment.patch` alone omits later transformations.
+The campaign used `NO_PEER_ACCESS=1` throughout. The FP32 reference,
+Mini, ABI, default LRU and repository kernels are unchanged.
+
+* `earlymail1` stopped at the free VRAM check. Increasing the cache
+  reserve by 56 MiB during prefill (`mailpad1`) also failed that check.
+  Neither associated control ran inference. No guard was relaxed.
+* Allocate both spare slots **before** the first prompt and retain
+  them for the process. Each GPU reserves 17,915,904 + 32,845,824
+  bytes (48.41 MiB) and a nonblocking stream. Rebuild the pointer
+  table from immutable pinned sources at the start of each continuation.
+  The host budget covers every expert, so pointers cannot be evicted.
+  This assumption excludes bounded host-cache configurations.
+* With `ISSUE=1`, submit the first selected pinned miss on each card
+  immediately after routing. Demand lookup still checks source address,
+  layout and capacity, retires the normal victim, synchronizes the
+  copy stream, swaps slots and publishes the descriptor. Other misses
+  take the existing path. With `ISSUE=0`, reserve the same storage
+  and submit all transfers at demand. CUDA binary SHA-256
+  `69a9057d93a6776fcd35dca41e8700aadf56fdb7ec681367d3402048af434185`.
+* Run `SUITE=held LENGTH=8192 TC_OUTPUTS=128 REPEAT=7 bash tools/benchmark_small_campaign.sh extended`
+  with each script's exports. The first output belongs to TTFT.
+  Each warm median uses six replays of the Hungarian prompt with
+  no prefix reuse. ITL percentiles pool 762 warm intervals per arm.
+
+| Run in order | First decode | Warm decode median [range] | Warm prefill | Wall output/s | p95 / p99 ITL ms |
+|---|---:|---:|---:|---:|---:|
+| `mailsetup1` early | 26.46 | 27.02 [26.59–27.21] | 1530 | 12.72 | 49.48 / 57.48 |
+| `mailsetupctrl1` demand | 25.59 | 26.45 [26.12–26.71] | 1526 | 12.59 | 51.27 / 56.39 |
+| `mailsetup2` early | 26.39 | 26.92 [26.65–27.12] | 1531 | 12.70 | 49.39 / 56.52 |
+
+Each early arm issued 2,715 / 2,670 early copies. The first wrapper
+failed its traffic gate against the older, smaller-footprint
+`solomaskhu1`. Its first decode uploaded one extra NVFP4 payload
+on each card. All 896 outputs, both logit hashes and TC pick counts
+matched. The subsequent equal-footprint comparison across all three
+arms also matched per-card decode hits, misses and bytes, physical
+prompt load counts and prompt bytes. No swap or process storage
+reads. Maximum RSS 286,922,192 KiB and sampled GPU peaks
+90,686 / 91,264 MiB across these arms.
+
+Relative to demand, median warm decode improved 2.16% [0.98%, 3.12%]
+and 1.78% [1.49%, 2.18%]. These are inverted control-to-early ratios
+from `benchmark_small_campaign.reversal`, paired by repeat index
+(95%, 10,000 resamples). Wall output improved 0.98% and 0.86%.
+The prefill intervals include zero. The same control serves both
+comparisons. These are repeatability estimates for one prompt.
+
+#### Why launching earlier helps so little
+
+Use `PROFILE_WARM=1` and `profile-extended` in the corresponding
+scripts. From each trace directory, run the archived checks
+
+```sh
+python3 -B ../mailsetupns1/lead.py
+PYTHONPATH=tools python3 -B ../mailsetupns1/overlap.py
+python3 -B ../mailsetupns1/split.py
+```
+
+The analysis includes contiguous payloads as well as four-piece
+transfers, validates nesting of all 6,096 joint callbacks and
+reconciles per-GPU bytes against the traced process. Overlap is
+the intersection of time unions across devices. A kernel running
+on either GPU counts. The copy-only column below excludes kernels
+but can include unrelated transfers.
+
+| Warm trace | 127 steps s | Expert copy only ms | Expert copy with kernels ms | Both GPUs uploading ms | Neither GPU active s |
+|---|---:|---:|---:|---:|---:|
+| `mailsetupctrlns1` demand | 5.081 | 743.63 | 0.004 | 71.42 | 1.992 |
+| `mailsetupns1` early | 4.981 | 675.91 | 41.08 | 96.57 | 1.944 |
+
+Both trace wrappers failed the exact unprofiled traffic comparison.
+GPU 0 uploaded 35,831,808 extra bytes on the first request and
+50,761,728 extra on the second. GPU 1 matched. The two traces match
+each other on warm bytes per GPU, with 19,214,807,040 pinned and
+13,189,091,328 pageable bytes combined. Both requests in each trace
+matched the token, hash, pick and swap checks. Use untraced runs
+for performance.
+
+Of 1,111 layer visits with uploads, the first copy began before
+any expert linear kernel in 560 visits versus one under demand.
+All 723 contiguous copies were in layers 24–47. The first local
+expert kernel began before the copy ended in 349/354 cases on
+the layer owner (GPU 1), and 0/369 on GPU 0. Its median start on
+GPU 0 was 17.8 µs after copy completion. The peer needs the layer
+input and routing descriptors before it can process even a hit.
+
+#### Give the peer input and routes priority
+
+`mailroute1` moves the same early submissions just after both peer
+copies are enqueued, before either resident wave. It issued the same
+5,385 early transfers. All seven sequences, digests, picks, prompt
+loads and bytes, and per-device decode traffic matched the equal
+footprint control. No process storage reads or swap. Peak RSS
+286,920,968 KiB, sampled GPU peaks 89,126 / 89,316 MiB.
+First decode was 26.23 tok/s, warm 26.82 [26.64–26.92], warm
+prefill 1,524 tok/s, wall 12.65 output/s and p95/p99 49.66/56.35 ms.
+The extra reordering did not beat either early arm.
+
+In `mailroutens1`, GPU 0 began its first local expert kernel
+before copy completion in 333/369 cases, up from zero. GPU 1 stayed
+at 349/354. Across devices the overlap with kernels increased only
+from 41.08 to 49.25 ms. Another GPU was already computing in some
+of the recovered intervals. The 4.972 s trace still had 667.58 ms
+of exposed expert copies. The same trace traffic gate failed with
+the same deltas and the numerical checks passed.
+
+#### Decision
+
+Keep these variants in scratch. The gains do not justify adding a
+second lifetime for cache slots to the maintained implementation.
+A single repeated prompt cannot establish a workload-independent win.
+
+Run `python3 -B ../mailsetupns1/quiet.py` from each trace directory
+to intersect gaps between outer NVTX callbacks with the union of
+kernel and copy activity. In `mailsetupns1`, neither GPU ran a
+kernel or copy for 264.28 ms between layer lookup and attention,
+220.81 ms between attention and expert processing, and 359.98 ms
+between the head and the next layer lookup. Together that is
+845.07 ms of the 1.944 s inactive, already included in wall time.
+These intervals were also quiet in both other traces. They include
+host work, instrumentation and scheduling.
+
+Next, measure the [scalar frame operations](../../test/inkling2_small_text.c#L292-L334)
+and full-logit softcap, digest, selection and next-token preparation
+separately. The 360 ms interval spans all of these token-boundary
+operations. Keep validation enabled. Even eliminating the three gaps
+entirely would give only 1.20× on this trace at fixed remaining cost.
