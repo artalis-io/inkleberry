@@ -2849,3 +2849,116 @@ scalar fallback transfers, detected by per-device reconciliation.
 Discarded all three. The corrected captures include every fallback.
 133 Small tests and the repository audit passed. Both cards returned
 to idle with the initial service state unchanged.
+
+### Live selective peer decode on core-1
+
+The experiment in `57aedc3` tests the peer-hit policy above. On
+mixed routes the layer owner launches local resident work and
+delegates resident misses to the other card. The peer uses the
+original host input and existing single-row FP32 projection kernels.
+It copies individual 18 KiB results into the original output slots
+and drains its stream before local refill. All eight contributions
+are summed on the owner in the original order. All-hit and all-miss
+routes retain their existing handling. The experiment reuses prompt
+storage. No additional expert pools, changed weights, new public
+API, Mini or MTP changes.
+
+Use `peerd1/build.sh`, the `trans8tile` build plus
+`-DIFN_SMALL_DECODE_PEER`. Shared library SHA-256
+`f7c8247510567f3c73034ce8a61182bf1a6cd6b4b920d0d7bd0db3e700f7af3d`.
+Use the tiled 64-output commands above with that CUDA library and
+`DECODE_PEER=1` or `DECODE_PEER=0` for the same-binary control.
+Keep `NO_PEER_ACCESS=1` for both. It disables explicit mapping and
+retains checked CUDA copies. Run scripts include exact paths and
+the idle-device guard. All runs used both cards exclusively under
+the campaign lock. Each arm started in a fresh process, with three
+requests and no prefix reuse.
+
+The table reports time through the first token, useful decode rate
+and ITL for the remaining steps, expert payload uploaded during
+decode, and total measured time including prefill. Repeats pool
+the last two runs for throughput and latency percentiles and use
+per-request means for seconds and GiB. First requests include
+building the expert cache and exclude process initialization.
+
+| Input / condition | TTFT s | Decode tok/s | ITL p50/95/99 ms | Upload GiB | Total s |
+|---|---:|---:|---|---:|---:|
+| C 8K first, local | 26.67 | 10.17 | 89/156/247 | 79.73 | 32.86 |
+| C 8K first, peer | 26.67 | 13.68 | 72/87/104 | 47.27 | 31.28 |
+| C 8K repeats, local | 8.30 | 15.41 | 63/84/107 | 38.18 | 12.39 |
+| C 8K repeats, peer | 7.29 | 14.34 | 66/104/144 | 41.79 | 11.68 |
+| Hungarian 21.8K first, local | 31.91 | 9.66 | 92/163/271 | 70.48 | 38.44 |
+| Hungarian 21.8K first, peer | 31.86 | 12.90 | 77/93/119 | 35.92 | 36.75 |
+| Hungarian 21.8K repeats, local | 12.36 | 14.69 | 65/86/117 | 26.31 | 16.65 |
+| Hungarian 21.8K repeats, peer | 11.24 | 13.64 | 72/92/133 | 29.23 | 15.86 |
+
+The 8K candidate (`peerd8a`) and 21.8K candidate (`peerd21a`)
+each preceded their same-binary controls (`peerd8ctrl` and
+`peerd21ctrl`). The earlier local tiled runs exhibit the same trend.
+All 12 generations matched their respective earlier control token
+arrays, first and full logit digests and prompt TC selection counts.
+No observed process storage reads or boundary swap. Peak sampled
+VRAM on GPUs 0/1 changed from 89,128/89,316 to 91,538/92,116 MiB
+for C and from 92,750/94,274 to 92,758/94,288 MiB for Hungarian.
+The workspace reserve issue above remains open.
+
+Unlike replay, each live continuation influences the next prompt.
+The number of remote expert rows in the first C repeat was 2,873
+versus the replay's 252. The first Hungarian repeat used 5,752
+versus 489. Warm prefill benefited from **fewer** uploads in both
+workloads, averaging 171.86 vs 194.84 GiB for C and 174.98 vs
+205.28 GiB for Hungarian. Warm decode moved in the opposite direction
+and p95 intervals increased. With 64 outputs total request time
+still decreased by 5.7% and 4.7% on repeats. The experiment covers
+two prompts. Use independent inputs and longer generations before
+any general recommendation.
+
+Recheck using `968822c` from the repository root, with `RAW`
+pointing at the campaign directory on core-1.
+
+```sh
+python3 tools/benchmark_small_campaign.py compare-peer \
+    "$RAW/peerd8ctrl/trial/long8192/generation.json" \
+    "$RAW/peerd8a/trial/long8192/generation.json"
+python3 tools/benchmark_small_campaign.py compare-peer \
+    "$RAW/peerd21ctrl/trial/long21800/generation.json" \
+    "$RAW/peerd21a/trial/long21800/generation.json"
+```
+
+#### Longer continuation on the same C prompt
+
+Change only `TC_OUTPUTS=512` from the 8K steps above. The control
+preceded the peer run. Run the same `compare-peer` command with
+`peerd512ctrl` and `peerd512b`. Both completed all three requests
+of 512 tokens each. The 64-token prefix matched the short control
+and every full sequence, prompt and generation logit digest and
+TC selection count matched between arms (generation digest prefix
+`334f4600e5ad`).
+
+| Condition | TTFT s | Decode tok/s | ITL p50/95/99 ms | Upload GiB | Total s |
+|---|---:|---:|---|---:|---:|
+| First, local | 26.75 | 17.08 | 53/97/138 | 211.64 | 56.66 |
+| First, peer | 26.74 | 17.17 | 56/78/87 | 176.58 | 56.51 |
+| Repeats, local | 8.59 | 18.41 | 53/72/82 | 168.11 | 36.35 |
+| Repeats, peer | 7.78 | 18.19 | 53/75/101 | 168.46 | 35.87 |
+
+On first use the first 63 decode steps accelerated from 10.17
+to 13.56 tok/s. The next 448 slowed from 18.89 to 17.83 tok/s.
+The peer arm delegated 54,792 expert rows in 18,366 layer calls
+on that request. This points to testing whether repeated remote
+access should trigger local admission. A fixed token cutoff would
+need independent qualification. The first local decode also reported
+16,297,984 process storage read bytes versus zero for the peer arm.
+There was no measured swap at phase boundaries. Peak sampled GPU
+usage rose from 90,872/89,312 to 91,558/92,122 MiB.
+
+**Decision:** retain the opt-in experiment. Do not select it by
+default. The full 512-output differences in wall time are small
+enough to need additional independent samples, and warm tail
+latency regressed. Neither profile is a speculative or paired run.
+The 134 Small tests, 62 refill tests, shell syntax and audit checks
+passed. Full-model CUDA sanitizers remain outstanding for peer
+execution. The new path is confined to the Small qualification
+driver and build. After the runs both cards were idle with 2/26 MiB
+used, metrics active and the previously inactive inference service
+unchanged.
