@@ -933,6 +933,21 @@ class RefillTest(unittest.TestCase):
             lib.ifn_small_cuda_prompt_abort.assert_called_once_with(self.gpu.work)
             self.assertEqual(lib.ifn_small_cuda_prompt_project.call_count, 1)
 
+    def test_solo_decode_protection_uses_actual_starting_bytes(self):
+        for expert in range(5):
+            self.cache.access(self.loader, 0, expert)
+        with self.cache.protect_decode_hits(95):
+            self.assertEqual(self.cache.segments.limit, 19)
+            for expert in range(5):
+                self.cache.access(self.loader, 0, expert)
+            self.assertEqual(self.cache.segments.used, 16)
+            self.assertEqual(list(self.cache.segments.probation), [(0, 0)])
+        self.assertIsNone(self.cache.segments)
+        for percent in (0, 100):
+            with self.assertRaisesRegex(ValueError, "fraction"):
+                with self.cache.protect_decode_hits(percent):
+                    self.fail("invalid segment created")
+
     def test_segmented_refill_holds_entire_selection(self):
         # Only one probationary slot remains. After the first miss it
         # belongs to this selection, so the next miss must evict a hot slot.

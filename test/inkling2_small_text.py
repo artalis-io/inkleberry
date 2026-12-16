@@ -436,11 +436,13 @@ class DeviceExperts:
                 self.entries.move_to_end(key, last=False)
 
     @contextmanager
-    def protect_decode_hits(self):
+    def protect_decode_hits(self, percent=90):
         """Protect second touches for this decode only. Keep real slot ownership unchanged."""
         if self.segments or self.frequency or self.victims or self.slot_window != 1:
             raise ValueError("Incompatible decode eviction policies")
-        segments = SegmentedLRU(self.resident * 9 // 10)
+        if not 0 < percent < 100:
+            raise ValueError("Invalid decode protection fraction")
+        segments = SegmentedLRU(self.resident * percent // 100)
         segments.probation.update((k, row[1]) for k, row in self.entries.items())
         self.segments = segments
         try:
@@ -2178,7 +2180,7 @@ def generate(args, library, loader, profile, caches):
                 loader.continuation = []
             records = ((args.output / f"decode-{run}.bin").open("xb") if decode_capture else nullcontext())
             decode_step = trace_stage(b"ifn_scalar_step")(step) if args.continue_tc else step
-            with records as loader.decode_trace, mark(b"ifn_decode"):
+            with records as loader.decode_trace, mark(b"ifn_decode"), ExitStack() as scoped:
                 for _ in range(1, args.generate):
                     if tokens[-1] in eos:
                         break
@@ -2188,8 +2190,15 @@ def generate(args, library, loader, profile, caches):
                             if args.tc_rank_prompt:
                                 rank_prompt(cache.entries, loader.prompt_demand)
                             cache.prefer_decode_layers(args.layer_cut)
+                            if args.tc_protect_hits:
+                                scoped.enter_context(cache.protect_decode_hits(95))
                     tokens.append(decode_step(tokens[-1], True))
                     latencies.append(time.monotonic() - start)
+                if args.tc_protect_hits and latencies:
+                    # Include cache teardown in the final interval.
+                    drain = time.monotonic()
+                    scoped.close()
+                    latencies[-1] += time.monotonic() - drain
             loader.decode_trace = None
             if args.continue_tc and (loader.handoff.calls - before_calls != len(latencies) or
                                      loader.handoff.bytes - before_bytes != len(latencies) * 5 * HIDDEN * 4):
@@ -2410,7 +2419,8 @@ def write_generation(args, library, loader, results):
         numerical["decode_eviction"] = ("stripe-prompt-count-lru-v1" if args.tc_interleave
                                          else "local-prompt-count-lru-v1")
     if args.tc_protect_hits:
-        numerical["decode_eviction"] = "stripe-prompt-count-slru90-v1"
+        numerical["decode_eviction"] = ("stripe-prompt-count-slru90-v1" if args.tc_interleave
+                                         else "local-prompt-count-slru95-v1")
     if args.maya_tc:
         numerical["prefill_profile"] = args.maya_tc
         if args.mx_tc:
@@ -2975,7 +2985,7 @@ if __name__ == "__main__":
     parser.add_argument("--decode-local-lru", action="store_true",
                         help="Evict off-stage experts first at the striped prompt to scalar decode boundary")
     parser.add_argument("--tc-protect-hits", action="store_true",
-                        help="Use a 90%% protected segment during demand-ranked paired decode")
+                        help="Protect demand-ranked decode hits (95%% solo, 90%% striped pairs)")
     parser.add_argument("--tc-rank-prompt", action="store_true",
                         help="Initialize decode LRU by increasing prompt demand")
     parser.add_argument("--tc-parallel-refill", action="store_true",
@@ -3225,9 +3235,8 @@ if __name__ == "__main__":
     if args.mixed_workers is not None and not (args.pipeline == "mixed" and args.pipeline_requests == 4
                                                and args.prompt_turnover and args.repeat >= 2):
         parser.error("--mixed-workers requires repeated four-lane mixed turnover")
-    if args.tc_protect_hits and not (args.tc_rank_prompt and args.tc_interleave == "stripe"
-                                     and args.slot_window == 1):
-        parser.error("--tc-protect-hits requires demand-ranked striped pairs with ordinary slots")
+    if args.tc_protect_hits and not (args.tc_rank_prompt and args.slot_window == 1):
+        parser.error("--tc-protect-hits requires demand ranking and ordinary slots")
     if args.tc_rank_prompt and not (args.tc_interleave in (None, "stripe") and args.decode_local_lru
                                     and args.prompt_scan and not args.decode_peer and args.no_peer_access):
         parser.error("--tc-rank-prompt requires solo or striped paired decode with unmapped TC scan")

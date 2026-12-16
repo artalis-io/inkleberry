@@ -1414,3 +1414,93 @@ for path in stripehist1/parallel pairunion1/protected tcjointtrace1/joint; do
     python3 -B tools/replay_small_continuation.py --joint --residency-floor "$RAW/$path/pair8192" || exit 1
 done
 ```
+
+## Protecting decode hits with layer ownership
+
+**Hypothesis.** The gap between online LRU and the offline minimum
+could reflect one-use experts evicting reused ones. Test the existing
+segmented policy under 24/24 decode ownership. Retain the prompt
+stripe placement, cache capacity, delayed pins, original weights,
+v3 attention and ordered reduction. A decode hit promotes the entry
+and protected bytes are capped relative to actual starting occupancy
+on each GPU. Demoted experts rejoin probation. Release the segment
+after decode and charge teardown time. The ordinary prefill scan
+therefore sees the preceding decode's surviving entries.
+
+In the experimental driver, hold the entire current selection during
+refill. When all but one slot are protected, a second miss can otherwise
+evict the first newly inserted expert. The focused test
+`RefillTest.test_segmented_refill_holds_entire_selection` failed with
+`Incomplete Small group refill` before the fix. The maintained probe
+now protects those keys. Ordinary LRU retains its original behavior.
+
+### Independent stage overlap
+
+Use the [four-arm check](inkling2-small-batching.md#reproduce-the-four-arm-check)
+with the combined arm replaced by
+`$RAW/slrustage$i/protect/pair8192/interleaved.json`. Both scratch
+directories preserve run.sh, experiment.patch and driver digest
+`a0c54d8fd3229fcbb46ac935818dd93b0595ba087e5cf9387819c230972eed89`.
+The tag is cache_trial=local-slru90-v1. The hot segment was capped
+at 90% and the initial order favored the local layers. Each trial
+matched all six serial histories including complete logit digests.
+Rates pool the two warm pairs. The controls are the previous
+layerstage candidates. The initial pair is excluded.
+
+| Panel | Policy | Decode MiB/transition | Prefill tok/s | Aggregate decode tok/s | Output/s incl. prefill | p95 / max ITL ms |
+|---|---|---:|---:|---:|---:|---:|
+| Repository | LRU | 885.69 | 1150.09 | 22.14 | 9.95 | 149 / 339 |
+| Repository | Segmented | 874.51 | 1197.71 | 22.19 | 10.19 | 150 / 336 |
+| Mixed | LRU | 505.89 | 1348.43 | 30.68 | 12.53 | 109 / 298 |
+| Mixed | Segmented | 481.14 | 1292.76 | 31.45 | 12.34 | 109 / 303 |
+
+Trial peaks were 379,590,764 / 367,340,928 KiB RSS and 90,690 /
+91,264 and 90,690 / 91,242 MiB on GPU 0 / 1 respectively. Both
+trials reduced decode transfers. Across the two following prompts
+the mixed panel uploaded 475.75 GiB vs 475.73 GiB. Its slower prefill
+cannot be explained by an increase in byte volume alone. End-to-end
+results changed by +2.4% and −1.5%. Keep plain LRU as the default.
+
+### Solo after demand-ranked prefill
+
+In a development replay of the three soloroute1 traces, sweep zero,
+50, 80, 90 and 95 percent protected at the actual starting byte
+capacity. Use the same initial ranking and prefer local layers.
+The 95% case predicted 137.3 / 138.2 GiB warm transfers vs 158.1 /
+159.7 GiB plain LRU. This informed the trial setting. The next table
+reports live measurements. The Hungarian input was used in earlier
+qualification and is independent of this sweep.
+
+The scratch 95% trial uses `$RAW/slrusolo1/trial` and
+`$RAW/slruhu1/trial`, compared with `cliprank1/trial` and
+`cliphu1/candidate`. Both scratch runs label each row
+`cache_trial=solo-slru95-v1` under the original global LRU settings.
+Their driver digest is
+`35fb54ee766e4cde406831e3651000ad85e610078043ab262985dd4d0901c509`.
+The maintained version identifies the policy globally as
+`local-prompt-count-slru95-v1`. Its command adds
+`DECODE_LOCAL_LRU=protected` instead of `ranked` to the 8K, v3,
+unmapped, retained-dense TC probe. The corresponding Python flags
+are `--decode-local-lru --tc-rank-prompt --tc-protect-hits`.
+The previously qualified striped pair uses 90% as before.
+
+Each arm prefills 8192 tokens afresh. Exclude the first request,
+pool two warm 512-output C requests or six warm 128-output Hungarian
+requests. Count transitions after the first token for decode, all
+outputs for wall rate and charge segment teardown to the last gap.
+Upload GiB is the sum during warm decode. ITL uses nearest ranks.
+
+| Input | Policy | Upload GiB | Decode tok/s | Output/s incl. prefill | p95 / p99 ITL ms |
+|---|---|---:|---:|---:|---:|
+| C | Ranked LRU | 297.18 | 24.37 | 17.41 | 55.17 / 65.64 |
+| C | Protected | 262.91 | 25.24 | 17.78 | 52.99 / 61.08 |
+| Hungarian | Ranked LRU | 187.01 | 26.38 | 10.12 | 52.67 / 65.94 |
+| Hungarian | Protected | 186.97 | 26.22 | 10.08 | 53.15 / 66.35 |
+
+All ten scratch requests matched the corresponding v3 controls on
+tokens, prefill and complete logit digests and TC pick counts. No
+swap was observed. Peak RSS was 298,735,760 / 286,885,980 KiB and
+sampled GPU peaks were 89,134 / 89,312 and 89,128 / 89,318 MiB.
+C saved 11.5% of decode upload bytes. Hungarian showed little
+change and slightly slower execution. Both workload and output
+length vary, so these panels cannot establish a length threshold.

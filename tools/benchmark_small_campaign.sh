@@ -48,7 +48,11 @@ esac
 case ${DECODE_LOCAL_LRU:-0} in
     0) ;;
     1) [[ $outputs != 1 ]]; common+=(--decode-local-lru) ;;
-    ranked) [[ $outputs != 1 && -z ${TC_PAIR:-} ]]; common+=(--decode-local-lru --tc-rank-prompt) ;;
+    ranked|protected)
+        [[ $outputs != 1 && -z ${TC_PAIR:-} ]]
+        common+=(--decode-local-lru --tc-rank-prompt)
+        if [[ $DECODE_LOCAL_LRU = protected ]]; then common+=(--tc-protect-hits); fi
+        ;;
     *) exit 2 ;;
 esac
 case ${NO_PEER_ACCESS:-0} in
