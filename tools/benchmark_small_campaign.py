@@ -148,12 +148,20 @@ def prompt_uploads(row):
     # Both formats have fixed payloads. Validate demand and speculative
     # bytes separately so misattribution cannot hide in a correct total.
     small, large = resident_bytes(0), resident_bytes(40)
-    for count, size in ((predicted["uploads"], predicted["upload_bytes"]),
-                        (misses, payload - predicted["upload_bytes"])):
+
+    def validate(count, size):
         if (type(count) is not int or type(size) is not int or count < 0
                 or not small * count <= size <= large * count
                 or (size - small * count) % (large - small)):
             raise ValueError("Inconsistent Small prompt expert upload count or payload")
+
+    validate(predicted["uploads"], predicted["upload_bytes"])
+    validate(misses, payload - predicted["upload_bytes"])
+    if "unused" in predicted or "unused_bytes" in predicted:
+        unused, wasted = predicted.get("unused"), predicted.get("unused_bytes")
+        validate(unused, wasted)
+        # A valid subset must also leave a realizable mix of expert formats.
+        validate(predicted["uploads"] - unused, predicted["upload_bytes"] - wasted)
     return predicted["uploads"] + misses
 
 
@@ -269,6 +277,10 @@ def summarize(path, *, wall_only=False, solo_turnover=False):
                             intervals=[x for lane in intervals for x in lane]))
         if not paired and "prefill_expert_tiers" in r and "uploads" in r.get("prefetch", {}):
             samples[-1]["prompt_uploads"] = prompt_uploads(r)
+            if solo_turnover:
+                samples[-1]["prompt_upload_bytes"] = sum(
+                    t["expert_upload_bytes"] for t in r["prefill_expert_tiers"])
+                samples[-1]["prefetch"] = r["prefetch"]
     if len(samples) < 2:
         raise ValueError("Need cold and repeat observations")
     # Solo rotations are independent controls. Never pool unseen prompts

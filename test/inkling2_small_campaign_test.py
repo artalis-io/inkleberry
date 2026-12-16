@@ -680,6 +680,20 @@ class Campaign(unittest.TestCase):
         with self.assertRaises(ValueError):
             prompt_swap_bytes(status)
 
+    def test_unused_prefetch_must_be_a_subset_of_physical_uploads(self):
+        small, large = 17915904, 32845824
+        tiers = [dict(misses=0, expert_upload_bytes=2 * large)]
+        prediction = dict(uploads=2, upload_bytes=2 * large, unused=1, unused_bytes=large)
+        row = dict(prefill_expert_tiers=tiers, prefetch=prediction)
+        self.assertEqual(prompt_uploads(row), 2)
+        for count, size in ((1, small), (3, 3 * large), (0, small), (True, large)):
+            prediction.update(unused=count, unused_bytes=size)
+            with self.assertRaises(ValueError):
+                prompt_uploads(row)
+        del prediction["unused"]
+        with self.assertRaises(ValueError):
+            prompt_uploads(row)
+
     def test_prefetch_yield_moves_work_without_changing_physical_loads(self):
         small, large = 17915904, 32845824
         tiers = [dict(misses=1, expert_upload_bytes=small),

@@ -2807,3 +2807,58 @@ policy. Before expanding prediction, measure whether limiting
 first-window selection to frequently used experts recovers most
 of the gain with less speculative traffic. Recheck multi-window
 prompts with substantial tails and different transition orders.
+
+### Which experts should be predicted across fresh prompts? · 16 December
+
+On core-1 at `b50346e`, repeat the preceding seven-prompt rotation
+with three scratch changes to the first-window predictor. Keep
+the previous 8,192-row routing history for each layer, the same
+seven-row tail, both GPUs, mapped backing, cache replacement and
+yield-on-demand. Use the same numerical profile and fetch all
+unpredicted router selections on demand. No prefix reuse.
+
+* `firstrank1` sorts candidates by descending pick count, breaking
+  ties by first occurrence.
+* `firstboth1` retains first-occurrence order from the last prompt
+  and requires membership in the preceding prompt too, once available.
+* `firsteightclean1` requires at least eight picks and preserves order.
+  This and the ranking trial reuse the pick histogram for validation.
+  Exclude `firsteight1` from timing because it logs histograms inline.
+
+Raw trials in the same campaign directory each contain the exact
+scratch patch in `run.sh`. From each trial, run
+`python3 -B check.py turntailafter1 "${PWD##*/}"` and
+`python3 -B tools/benchmark_small_campaign.py summarize --solo-turnover trial/long8199/generation.json`.
+The maintained summarizer reports prefill upload bytes independently
+of decode and checks that used and unused uploads can each be composed
+of whole NVFP4 and MXFP8 payloads.
+
+Pool six fresh requests after the initial C request. Traffic is summed
+over those six prefills and both GPUs. Unused means staged but absent
+from that window's demand. These bytes are already included in H2D.
+
+| Prediction | Prefill tok/s | Expert H2D GiB | Unused GiB | JSON TTFT s | Legal TTFT s | Decode p95 / p99 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| Last window | 943.07 | 1018.49 | 8.92 | 8.849 | 8.951 | 236 / 257 |
+| First window | 1005.79 | 1070.08 | 60.03 | 8.005 | 9.205 | 235 / 243 |
+| Rank | 1020.64 | 1055.48 | 45.00 | 8.964 | 8.165 | 232 / 243 |
+| Both | 1034.30 | 1054.69 | 44.95 | 7.935 | 8.222 | 238 / 244 |
+| Eight picks | 1023.23 | 1049.55 | 39.51 | 7.949 | 8.221 | 235 / 242 |
+
+All three timed candidates matched both controls on the 56 generated
+tokens, prefill and continuation logit hashes and per-format selection
+counts. Zero swap and zero measured process storage reads. Initial
+TTFT ranged from 25.928 to 25.963 s. Across candidates the highest
+sampled GPU memory was 90,852 / 91,270 MiB and peak RSS was
+375,709,396 KiB. Decode rates of 6.53–6.56 tok/s cover just seven
+post-prefill transitions per request under turnover.
+
+**Decision.** Leave defaults unchanged. Both-history selection improved
+all six transitions over the last-window control (+9.7% pooled,
++3.6% traffic). Eight picks saved 34% of unused bytes relative to
+unfiltered first-window prediction and improved throughput by 1.7%.
+Neither removes the first-use wait. One observation per transition
+in a fixed order cannot resolve the 1.1% spread between these two
+candidates. Do not extrapolate this short-tail case to Maya's 21.8K
+result. Prioritize a fresh 21.8K trace separating first-use backing
+and staging from the GPU work shared with replays.
