@@ -3740,3 +3740,75 @@ prompts. The router's prefetch join cost 72–108 ms per fresh request
 versus 29–44 ms on return. A concurrent checkpoint download was
 active throughout. Reject promotion. Moving more bytes early did
 not demonstrate a shorter critical path.
+
+### Preserving direct BF16 reductions at 512 rows · 16 December
+
+The current [attention trace](inkling2-small-profiling.md#split-dense-prefill-on-six-changing-21800-token-inputs--16-december)
+spent 3.745 s in the attention callback including dense projections.
+An unconstrained 512-row GEMM changed the final logits in the
+[earlier comparison](#isolating-the-512-row-direct-bf16-path--16-december).
+Test each shape separately before changing the full model.
+
+Under the campaign raw root, `dense512shapes1/run.sh` uses the
+deterministic inputs of inkling2_small_dense_bench.cu and compares
+four consecutive 128-row direct products with the ordinary wide
+cuBLAS product. Separate scratch code records differences without
+changing the existing split-residual qualification test. The next
+experiment, `dense512lt1/run.sh`, asks cuBLASLt for up to 32 plans
+at 128 and 512 rows, checks validity at 512 and compares every
+output byte with the four-product result. Only exact candidates
+get timing results. The first suggestion at 128 reproduced all
+outputs across all three runs for each shape. The default 512
+product changed the following counts on each run.
+
+| Output × input | Changed / total | 128 plan tile | Split K | Workspace MiB | 4 × 128 µs | Wide exact µs | 4 × 128 return µs |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 768 × 4608 | 368580 / 393216 | 135 | 16 | 24 | 51.84 | 37.50 | 51.65 |
+| 1024 × 4608 | 505312 / 524288 | 27 | 8 | 16 | 56.85 | 42.75 | 57.34 |
+| 6144 × 4608 | 3130685 / 3145728 | 31 | 5 | 60 | 159.06 | 145.66 | 158.75 |
+| 4608 × 6144 | 2351380 / 2359296 | 406 | 5 | 45 | 153.01 | 137.94 | 150.56 |
+
+CUDA event times include input rounding and exclude plan selection.
+Each entry takes the median of three process medians, each with
+three warmups and twelve samples. In dense512lt1 the two 128
+measurements bracket the default wide call before the plan search.
+Use the shape frequencies 1, 2, 2 and 1 per full tile. For 42 full
+tiles per layer over 48 layers, the projected saving is about 0.17 s
+if all of it lies on the critical path. This is roughly 1.5% of
+an 11 s prefill. The retained controls already use the 512-row
+attention scratch.
+
+The scratch candidate uses the first 128-row plan with algorithm
+67, stage 35, the listed tiles and split counts. It allocates a
+64 MiB workspace per device, shared by all shapes on one stream.
+It changes only full 512-row direct products. Keep the existing
+128-row decomposition for tails. The focused direct-chunk fixture
+passed Compute Sanitizer memcheck including causality and scalar
+continuation. No changes to the FP32 reference or Mini.
+
+Run `bash tools/benchmark_small_campaign.sh extended` in the
+dense512real2 environment on core-1 with the same model, host
+library, pinned budget and seven-request rotation as ns512a.
+See the following raw directories' run.sh files. The candidate
+CUDA library SHA-256 starts with 98e06d71638b, control 728d1ead6366.
+Each arm starts in a fresh process. Times are seconds. Exclude the
+first prompt from warm throughput, TTFT and GiB totals.
+
+| Run | Variant | First | Warm tok/s | Median TTFT [range] | Upload GiB | Storage GiB | Peak GPU MiB |
+|---|---|---:|---:|---:|---:|---:|---:|
+| dense512lt2 | Wide exact | 33.08 | 1881 | 11.53 [10.69, 12.71] | 1003.28 | 1.55 | 90874 / 89316 |
+| dense512lt3 | Control | 34.08 | 1884 | 11.09 [10.70, 13.95] | 1007.24 | 2.86 | 89124 / 89312 |
+| dense512lt4 | Wide exact | 34.07 | 1840 | 11.69 [10.91, 13.50] | 1003.27 | 3.96 | 90874 / 89316 |
+
+All 21 inputs reproduced the dense512real2 first predictions, final
+logit hashes and per-GPU pick totals with no observed prompt swap.
+The two candidate/control throughput ratios were 0.998 [0.939, 1.049]
+and 0.976 [0.934, 1.012]. Intervals are empirical 2.5/97.5 percentiles
+of the ratio of summed times over all 46,656 paired resamples of
+the six warm prompts. These describe fixture sensitivity only.
+Both candidates reused fewer slots (47,691 and 48,149 versus 52,496)
+and spent more summed worker time in eviction (4.78 and 4.57 versus
+2.83 seconds). The concurrent checkpoint download and variation in
+process storage reads further limit attribution. Keep the candidate
+in scratch. Reusing the narrow plan preserved arithmetic here but
+did not establish an end-to-end speedup. No decode or batch claim.
