@@ -2618,3 +2618,42 @@ also had only 2,258 process major page faults versus 12,154 and
 prefill cannot be attributed to placement. Two timed pairs provide
 insufficient evidence for a tail-latency claim. Keep the original
 GPU 0 head in this fixture and leave the scheduler in scratch.
+
+### Releasing GPU 0 after the logit copy · 16 December 2026
+
+Can one lane use GPU 0 while the other finishes its CPU score
+processing? Keep the head on GPU 0 and the same paired workload,
+serial oracle and timing boundaries as the placement test. This is
+a separate FP16 Tensor Core scheduling experiment. The NVFP4x4
+profile and the library remain unchanged.
+
+On core-1, `stagetail1/run.sh` under the same campaign root rebuilds
+the scratch driver from stagehead1 and runs control / early / control
+with the same two library hashes. Driver SHA-256
+`b2b12826a7d02ec0ee1683cff110600f5f7da02c35e78d18617d9a77db281f1f`.
+Each arm uses `bash tools/benchmark_small_campaign.sh extended`
+with `NO_PEER_ACCESS=1`. Measure from the return of the head callback
+through token selection, including lock bookkeeping. The CUDA head
+synchronizes the stream after copying logits to lane-private storage.
+The candidate releases the lock at that boundary. The control holds
+it until token selection finishes. Verify the 0/1/0 ownership order
+and the location of each release, and intersect each measured CPU
+interval with **the other lane's** GPU 0 lock intervals. Lock ownership
+measures scheduling opportunity, not device utilization.
+
+| Arm | Aggregate decode tok/s | CPU interval total s | Other lane overlap s | Upload MiB/transition | ITL p50/p95/p99 ms |
+|---|---:|---:|---:|---:|---|
+| first | 21.85 | 1.327 | 0 | 884.70 | 84.9/154.1/207.0 |
+| early | 21.65 | 1.328 | 0 | 885.62 | 84.9/153.5/207.7 |
+| after | 21.79 | 1.328 | 0 | 885.35 | 85.0/150.6/213.7 |
+
+All 18 histories matched the independent predictions, logit digests
+and dispatch counts. Peak sampled VRAM was 90,690 / 91,256 MiB.
+The candidate reduced total GPU 0 lock time to 22.05 s from 23.17
+and 23.23 s. Neither warm pair used the freed intervals. The lane
+that just released GPU 0 still needs its own next token, and the
+other lane never acquired GPU 0 during that interval. Keep the
+existing lock scope. This observation is specific to these two
+independent histories at a time. Process major faults varied from
+24,495 to 40,652 during concurrent checkpoint downloads. The small
+throughput differences alone cannot establish a regression.
