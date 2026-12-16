@@ -15,8 +15,10 @@ lane stalls. Joint routing may amortize weights but introduces shared
 launch dependencies. Measure both under fixed cohorts before adding
 admission, slot reuse, cancellation or heterogeneous continuous batching.
 
-B=8, legitimate Small KV prefix reuse, long-prompt concurrent decode,
-and a production Small scheduler are outside the current probe.
+The [eight-lane turnover screen](#independent-request-turnover-at-two-four-and-eight-lanes)
+extends this panel to B=8. The [two-history experiment](#two-long-histories-with-tensor-core-prefill)
+tests shared projections after sequential long prompts. Small KV prefix
+reuse and a production scheduler remain outside the probe.
 A request's arithmetic, causal state and ownership must survive peer
 completion, cancellation and reuse. Keep the existing independent
 driver as the oracle. The seven-repeat short panel did not test MTP or
@@ -978,3 +980,1335 @@ The gain over the first control shrank to 4.1% for decode and 1.9%
 over wall time. One request waited an extra 27.74 seconds versus FIFO.
 Preserve FIFO. Raw commands and timing records are in `affinity2/run.sh`,
 `affinity2/solo` and `affinity2/result` under the campaign directory.
+
+## Independent request turnover at two, four and eight lanes
+
+**Decision.** Keep two lanes as the control for this workload. Giving
+more independent histories access to the same two stage locks makes
+prefill slightly faster but reduces overall throughput. The extra lanes
+share dense weights without sharing matrix operations. Widening this
+pipeline cannot substitute for grouping expert work across requests.
+
+On core-1, `lanes8d` ran widths 8, 4 and 2 in that order. Each process
+received the first 24 distinct prompts from `turn1/turnover/panel` in
+identical order, 128 input and 128 generated tokens each. All 72 output
+sequences and full logit digests matched their independent controls,
+including the first eight requests per width. The 24/24 split retains
+independent attention and convolution state, CPU frame handoff, FP32
+reference arithmetic and default LRU. Each worker finishes prefill
+before the cohort enters decode. There is no prefix reuse, shared
+prompt group, paired kernel, MTP or long-prompt tensor-core profile.
+
+To equalize cache history, discard the first eight **requests** at
+each width. Sum counts and elapsed seconds separately over the same
+remaining 16 prompts (2,048 prefill tokens, 2,032 decode transitions,
+2,048 outputs including first tokens). This differs from the CLI
+median that drops one cohort, which warms different numbers of prompts.
+
+| Lanes | Prefill tok/s | Decode tok/s [cohort range] | Output tok/s incl. prefill | Median individual tok/s after first token | ITL p50 / p95 / p99 ms |
+|---:|---:|---:|---:|---:|---:|
+| 2 | 28.44 | 24.83 [18.99–31.71] | 13.31 | 11.07 | 76 / 125 / 184 |
+| 4 | 30.88 | 18.99 [18.10–19.86] | 11.82 | 4.10 | 206 / 278 / 336 |
+| 8 | 32.15 | 17.20 [17.18–17.22] | 11.26 | 1.80 | 461 / 566 / 688 |
+
+| Lanes | TTFT p50 / max s | Max first gap s | Decode expert hit % | Uploaded MiB/transition | Peak GPU 0 / 1 MiB | Peak host RSS GiB |
+|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 7.12 / 10.56 | 4.68 | 91.07 | 653 | 85,844 / 90,862 | 346.2 |
+| 4 | 11.88 / 17.82 | 12.19 | 85.37 | 1,081 | 86,076 / 90,860 | 346.4 |
+| 8 | 19.44 / 32.82 | 26.17 | 83.28 | 1,242 | 86,540 / 89,108 | 340.1 |
+
+Individual rate divides a lane's transitions by its total inter-token
+time, including its initial wait. Pool all intervals for nearest-rank
+percentiles. Of the 26.167 s worst first gap, 26.019 s elapsed before
+the prefill barrier cleared. Excluding first gaps, eight-lane p95
+remained 559 ms. The two problems require separate treatment.
+[Prior mixed scheduling](#does-removing-the-prompt-barrier-solve-the-stall)
+also showed that early release leaves stage contention. The useful
+next comparison is same-layer expert reuse across distinct histories
+with bounded prefill work between decode opportunities.
+
+The upload counter measures expert payloads only. Across timed decode
+phases, process storage reads were 5.21, 4.97 and 4.65 GiB respectively.
+GPU peaks are 500 ms samples over whole processes, including warmup.
+One ordered run per width and only two measured cohorts at eight lanes
+make this a screening result. Cache history by prompt is matched,
+but residency varies with scheduling.
+
+### Reproduce the turnover screen
+
+Use the campaign environment and `lanes8d/run.sh` (6423702 plus the
+Small test branch changes). Build the regular host using
+`../layerhost.sh` and CUDA using `lanes8d/build.sh`. The latter uses
+the same defines as `turn1`. Build hashes, exact commands, resource
+samples and per-request records are under `lanes8d/w{2,4,8}` in
+`hashes`, `lanes.cmd`, `lanes.time`, `gpu.csv` and `lanes/pipeline.json`.
+Use a fresh output directory and the original validated reference.
+
+```sh
+mkdir turnover
+head -24 ../turn1/turnover/panel >turnover/panel
+python3 - <<'PY'
+import json
+a = json.load(open('../turn1/result/reference/generation.json'))
+assert len(a['prompts']) == len(a['runs']) == 28
+for k in ('prompts', 'runs'):
+    a[k] = a[k][:24]
+assert a['prompts'] == [list(map(int, line.split())) for line in open('turnover/panel')]
+json.dump(a, open('solo.json', 'x'))
+PY
+for w in 8 4 2; do
+    REFERENCE="$PWD/solo.json" LANES="$w" OUT="$PWD/w$w" \
+      bash tools/benchmark_small_campaign.sh width-turnover || exit 1
+done
+```
+
+The long-prompt frame and fixed-GEMM builds were rejected by their
+configuration checks (`lanes8a`, `lanes8b`). The earlier CUDA library
+rejected a fifth dense bank user (`lanes8c`). Only the test backend's
+shared bank reference limit changed. The new eighth lane still owns
+its private history. The guard against a ninth attachment remains.
+
+`lanecheck1` used the same `lanes8d/nv.so` for the state test,
+including rejecting a ninth user and accepting it after a release.
+Both direct and Compute Sanitizer memcheck runs passed (zero errors).
+
+```sh
+python3 -B test/inkling2_small_cuda_state.py "$CUDA" --wide-dense --long-prompt
+compute-sanitizer --tool memcheck --error-exitcode 40 \
+    python3 -B test/inkling2_small_cuda_state.py "$CUDA" --wide-dense --long-prompt
+```
+
+## Sharing expert projections within independent decode pairs
+
+**Decision.** Leave this as an opt-in Small experiment. Pairing dense
+rows already puts the second request immediately after the first at
+each layer. Joint expert projection can save device work, but it saved
+zero expert upload bytes in every measured cohort. Widening this
+operation alone is unlikely to meet the four-request target.
+
+**Experiment.** The previous [dense pair](../design/inkling2-small.md#sharing-dense-projections-between-independent-small-requests)
+shares the attention projections and head. In the middle arm only,
+`ifn_small_text_pair_grouped` lends both normalized inputs to the
+existing prompt router and grouped expert projector. It then invokes
+the correct lane's MLP convolution at its own position. The temporal
+post callback would have advanced one history twice. Neither the
+released provider nor any CUDA kernel was changed for this comparison.
+
+On core-1 `pairwindow1` uses the 24 prompts, checkpoint, layer split
+and CUDA library of `lanes8d`. Each cohort runs dense pairs, joint
+expert pairs and dense pairs again, with generation state reset and
+expert caches retained. Each arm uses two pairs of independent
+requests, 128 input and 128 output tokens per request. Exclude the
+first triple from timing. Sum work and elapsed time over the remaining
+five cohorts, 2,540 decode transitions per arm. The first control
+sees unseen prompts and the trailing control is the closer cache match.
+Unlike the width sweep, all arms disable scalar decode postprocessing.
+The CLI reports medians of cohort rates instead of these pooled rates.
+
+| Arm | Decode tok/s [range] | Output tok/s incl. prefill | ITL p50 / p95 / p99 ms | Expert MiB per transition |
+|---|---:|---:|---:|---:|
+| Dense pairs before | 19.41 [17.69–21.03] | 11.96 | 201 / 272 / 337 | 1,111.15 |
+| Joint expert pairs | 20.21 [18.95–22.01] | 12.37 | 193 / 262 / 315 | 1,111.15 |
+| Dense pairs after | 19.80 [18.62–21.52] | 12.22 | 196 / 266 / 317 | 1,111.15 |
+
+The candidate beat both controls in all five cohorts. Versus the
+trailing control the gain was 2.1% for decode and 1.2% over wall time.
+Worst first gap was still 12.52 s. Hit rate was 84.94% for each arm.
+Peak GPU readings over the full experiment were 86,076 and 89,456 MiB.
+Peak host RSS was 346.4 GiB. These peaks cover all three arms together.
+
+**Accounting.** Both stages recorded 6,096 extra joint windows per
+candidate cohort (2 pairs × 127 transitions × 24 layers). Subtract
+the following control's prompt tile increments from the candidate's
+increments on both GPUs. The net two-row tile counts were 3,552,
+7,729, 5,539, 4,061 and 7,439. The net quad count was zero. Singles
+plus twice the pairs reconcile to 195,072 extra expert picks per
+cohort. This estimates a saving of 28,320 weight visits across 975,360
+picks (2.9%), assuming the identical prompts pack equally. This is a
+dispatch estimate, not a DRAM counter. Actual decode upload counters
+matched byte for byte within each measured triple.
+
+All 72 executions matched the independent control's greedy tokens and
+full FP32 logit digests. Recheck both the cumulative per-stage window
+counts and the outputs with the second command below. The campaign
+now runs that check automatically. The original run used the separate
+post-run check. No lane reached EOS early in this panel. Synthetic
+tests cover unequal retirement and a missing stage window.
+
+```sh
+# Same prepared turnover/panel and solo.json as the width screen.
+REFERENCE="$PWD/solo.json" OUT="$PWD/trial" bash tools/benchmark_small_campaign.sh pair-turnover
+python3 -B test/inkling2_small_pipeline.py --check-pair-windows \
+    solo.json trial/pairs/{before,pipeline,after}.json
+```
+
+Raw commands, GPU samples and complete reports are in `pairwindow1/run.sh`,
+`trial/pairs.cmd`, `trial/gpu.csv` and `trial/pairs/*.json`. Use the
+private host build from this branch, rebuilt with the same flags as
+`lanes8d`, and the same CUDA binary. This measures neither the
+long-prompt tensor-core profile nor speculation.
+
+## Bounding mixed execution with four waiting requests
+
+**Decision.** Keep the two-worker limit available for throughput
+experiments. It helped every measured cohort but delayed the first
+token for queued users. Keep interactive defaults unchanged.
+
+The [turnover screen](#independent-request-turnover-at-two-four-and-eight-lanes)
+suggested 12.6% more output per second with two lanes than with four.
+Separate cohorts obscure waiting time. Here all four requests arrive
+together. Each worker prefills and decodes one request through EOS or
+its token budget, then takes the next queued request. Each of the four
+requests retains a private sequence. The limit controls concurrent
+work, without recycling or reducing allocated history. Both GPU stages
+retain their original locks. Each arm uses the existing mixed path
+with no global prefill barrier and no scalar post callback.
+
+On core-1, `mixedbound1` ran four, two and four workers in fresh
+processes, using the same 24 distinct prompts in the same order.
+All 72 executions (9,216 generated tokens) matched their independent
+greedy sequences and full logit digests. Admission timestamps through
+final emissions respected the requested worker cap. Exclude the first
+cohort from timing in each arm. The other five cohorts contributed
+2,560 outputs and 2,540 inter-token intervals per arm. The clock
+includes queueing from cohort dispatch, prefill and generation.
+
+| Workers | Pooled output tok/s [cohort range] | TTFT median / max s | Median time to second token s | Median / max completion s | ITL p50 / p95 / p99 ms | Worst gap s |
+|---|---:|---:|---:|---:|---:|---:|
+| 4 before | 11.83 [10.99–12.54] | 12.05 / 17.78 | 16.33 | 42.19 / 46.60 | 206 / 277 / 327 | 12.18 |
+| 2 | 13.14 [11.76–14.55] | 16.47 / 32.61 | 18.50 | 29.33 / 43.55 | 77 / 128 / 175 | 4.67 |
+| 4 after | 11.70 [10.87–12.44] | 12.10 / 17.87 | 16.45 | 42.72 / 47.11 | 209 / 283 / 335 | 12.10 |
+
+Two workers raised throughput by 11.1% and 12.2% over the controls.
+Total expert uploads fell from 4,854 / 4,854 GiB to 3,782 GiB and
+hit rate rose from 86.8% to 89.7%. Queue time reached 23.50 s with
+two workers. Every interval exceeding one second followed token one
+(15, 10 and 15 occurrences). The p99 alone hides that delay. A
+four-request backlog could benefit from two active workers when
+completion matters more than time to first output. This experiment
+cannot establish an admission policy for live arrival streams.
+
+All arms peaked at 86,076 / 90,860 MiB of sampled GPU memory.
+Peak host RSS was 346.4 / 346.4 / 343.5 GiB. Process storage reads
+over timed cohorts differed (0.03 / 0.08 / 10.35 GiB). The bounded
+arm beat the leading control even with similarly low storage reads.
+Five disjoint cohorts in one ordered trial give screening evidence.
+
+Use the turnover screen's input preparation and independent controls,
+the host library from `pairwindow1` and CUDA library from `lanes8d`.
+The raw `mixedbound1/run.sh`, `trial/hashes`, `trial/*.cmd`,
+`trial/*.time`, `trial/gpu.csv` and `trial/*/pipeline.json` preserve
+the exact environment, counters and timelines.
+
+```sh
+REFERENCE="$PWD/solo.json" OUT="$PWD/trial" bash tools/benchmark_small_campaign.sh mixed-turnover
+python3 -B tools/benchmark_small_campaign.py compare-mixed trial solo.json
+```
+
+The analysis checks each request against its independent control,
+verifies identical settings except worker count, and reports
+[median, minimum, maximum] in seconds for request timings. The ITL
+array uses nearest-rank p50, p95, p99 and maximum in milliseconds.
+Only wall throughput is meaningful when prompt and decode work overlap.
+
+## Two long histories with tensor-core prefill
+
+On 16 December, core-1 ran independent C and English prompts of
+N and N−1 tokens on the two RTX PRO 6000 cards. Each arm started a
+new process, ran three complete pairs and retained expert caches across
+pairs. All three qualify correctness. Rates pool the last two pairs
+only. These are warm repeats without KV reuse. The same two prompts
+cannot establish performance across workload transitions.
+
+* Serial completes one request before starting the other.
+* Alternating prefills both in order, then advances each live sequence
+  one token in turn.
+* Paired also prefills in order. It shares dense projection and head
+  work across two independent sequences. Expert execution remains
+  separate. After EOS the surviving sequence advances alone.
+
+One execution owner shares dense banks and expert caches. Each lane
+owns its positions, KV, convolution state, scratch and logit digest.
+The two rows are independent requests. No draft or verification steps
+contribute tokens to these rates.
+
+The old paired path fell through to `ifn_small_attention_state` for
+each row even with single-query products enabled. Building the same
+probe with `-DIFN_SMALL_PAIR_TILE` runs the existing tiled attention
+once per row with that lane's KV, capacity, cursor and scores. The
+singleton dispatch stays unchanged.
+
+### Measurement
+
+Prefill includes the first prediction. Aggregate decode counts only the
+subsequent transitions over decode time. Output/s includes both first
+tokens and both prompts. Serial uses summed prompt and step times,
+interleaved uses elapsed time from the first prompt through both
+completions. This excludes model initialization and teardown. ITL uses
+nearest-rank emission gaps including lane zero's wait for the other
+prefill. Uploads count expert bytes during decode per transition.
+
+| 2048 + 2047, 64 outputs each | Prefill tok/s | Aggregate decode tok/s | Output/s | p95 ITL ms | MiB uploaded/step |
+|---|---:|---:|---:|---:|---:|
+| Serial | 269.03 | 15.63 | 5.50 | 92.59 | 811.47 |
+| Alternating | 280.98 | 13.80 | 5.40 | 201.25 | 961.94 |
+| Paired, old attention | 271.45 | 10.62 | 4.75 | 244.74 | 961.31 |
+| Paired, tiled | 276.33 | 14.61 | 5.46 | 187.92 | 961.31 |
+
+The tiled path recovered 37.6% throughput over the old paired path,
+with unchanged expert traffic. It beat alternating by 5.9% but fell
+6.5% short of serial. The worst gap was 7.57 seconds. Sampled GPU
+peaks were 91,014 / 91,154 MiB for tiled and 91,022 / 91,156 MiB
+for serial. Maximum RSS increased from 304.6 to 306.4 GiB.
+
+| 8192 + 8191, 128 outputs each | Prefill tok/s | Aggregate decode tok/s | Output/s | p95 ITL ms | MiB uploaded/step |
+|---|---:|---:|---:|---:|---:|
+| Serial | 809.35 | 18.53 | 7.54 | 83.11 | 545.40 |
+| Alternating | 765.62 | 13.89 | 6.44 | 193.96 | 934.35 |
+| Paired, tiled | 809.92 | 14.77 | 6.83 | 185.09 | 932.66 |
+| Alternating after | 767.25 | 13.91 | 6.45 | 194.16 | 934.35 |
+
+Aggregate decode in the paired arm improved over alternating. It still
+fell 20.3% below serial, with a much longer first gap. The warm paired
+runs took 17.197 and 17.207 s to decode 254 transitions each. Both lanes
+made about 7.38 tok/s during joint execution. From each lane's first
+emission through its last, the first lane achieved only 4.66 tok/s.
+It emitted at 10.20 / 10.23 s, waited through the entire second prompt,
+then emitted again at 20.63 s. The second lane started at 20.28 s.
+A p95 alone misses this problem.
+
+| 8K warm decode | GPU 0 hit rate | GPU 1 hit rate | GPU 0 MiB/transition | GPU 1 MiB/transition |
+|---|---:|---:|---:|---:|
+| Serial | 96.36% | 89.34% | 119.40 | 426.00 |
+| Alternating | 91.54% | 84.04% | 277.61 | 656.73 |
+| Paired, tiled | 91.54% | 84.11% | 277.61 | 655.05 |
+
+Hit rates count selections. The shared-projection path reduced upload
+volume by only 0.18% versus alternating. Both two-history policies
+changed prompt ordering and cache pressure together. The comparison
+cannot isolate which caused the extra misses. Serial and paired spent
+53.96 and 67.72 ms per useful transition. At an idealized 53.55 GiB/s
+on one link, the extra 387.26 MiB would take 7.06 ms, assuming sequential
+copies. This is a bandwidth scenario, not measured critical-path time.
+Profile refill waits and overlap before attributing the full gap to PCIe.
+
+Sampled memory peaks were 91,558 / 92,132 MiB serial and 91,566 /
+92,130 MiB paired. Peak host RSS rose from 326.2 to 331.6 GiB.
+Serial reported process storage reads in the excluded first pair
+and zero in the timed repeats. The paired process reported zero
+filesystem inputs throughout.
+
+**Decision.** Keep paired tiled attention experimental. The paired
+and alternating runs matched the independent first and full logit
+digests, greedy tokens and per-device prompt selection counts for both
+lengths. The 8K test compares tiled against alternating and serial.
+Only the 2K test also measured old paired attention. Neither trial
+justifies enabling long-context pairing in a server. Measure joint
+expert residency and uploads across both requests before widening
+the cohort. Give the first lane opportunities to decode during the
+second prefill in a separate scheduling experiment.
+
+### Reproduction and numerical checks
+
+Use the [campaign root and reservation procedure](inkling2-small-results.md#reproduction).
+These probes used the working tree based on `6423702194ba0ec04fc5b9a15bad6c322f3aba05`.
+The raw directories contain the executed sources, `run.sh`, process
+commands, timestamps, `gpu.csv`, resource samples and generation JSON.
+For N=2048 see `tcd0` (serial), `tcd3` (alternating), `tcd2`
+(old paired) and `tcd6` (tiled), each under `trial/pair2048`.
+An earlier alternating pilot in `tcd1` predates the mode tag.
+For N=8192 see `tc8pair1/{serial,scalar,dense,after}/pair8192`.
+The last arm repeats alternating to bracket the paired trial.
+
+Use `wide16/host.sh`, `products2/build.sh` (control) and
+`tcd5/build.sh` (same build plus `-DIFN_SMALL_PAIR_TILE`).
+Library SHA-256 prefixes in that order are `5fe9eac5e8fa`,
+`ecf65e25d3e3` and `7440ed808866`. From a fresh campaign directory,
+use the existing model, verified identity, GPU UUIDs and dev token files.
+Keep the explicit peer mapping disabled on this host. Run `bash` with
+`set -euo pipefail` under the GPU lock and health checks in the raw
+script. Select N=2048 and TC_OUTPUTS=64 for the shorter run.
+
+```sh
+export HOST="$RAW/wide16/layerhost.so" LENGTH=8192 TC_OUTPUTS=128 REPEAT=3
+export MAYA_TC=maya-nvfp4-f16-f32-v1 PROMPT_EP=parallel PROMPT_SCAN=1
+export PROMPT_PIN_AFTER_MIB=157696 FLASH=1 DENSE_TC=1 EP_SUM=1 FIXED_GEMM=1
+export DENSE_PARTS=1 MX_TC=1 NO_PEER_ACCESS=1 WIDE_LT=0 SCAN_KEEP_ROWS=32
+export PREFETCH_YIELD=1 MAPPED_PAGES=1 PROMPT_PREFETCH=1 DECODE_PEER=0 DECODE_LOCAL_LRU=1
+for arm in serial scalar dense after; do
+    export TC_PAIR=$arm CUDA="$RAW/products2/nv.so" OUT="$PWD/$arm"
+    if [[ $arm = dense ]]; then export CUDA="$RAW/tcd5/nv.so"; fi
+    if [[ $arm = after ]]; then export TC_PAIR=scalar; fi
+    bash tools/benchmark_small_campaign.sh extended
+    if [[ $arm != serial ]]; then
+        python3 -B test/inkling2_small_tc_pair.py "serial/pair$LENGTH/generation.json" \
+            "$arm/pair$LENGTH/interleaved.json"
+    fi
+done
+```
+
+The previous wide FP32 comparison still fails on both experimental
+tensor-core builds at start 36, width 16 (0.03955078125 versus
+0.03947357088327408). This comparison runs before the paired case.
+The non-TC exact build in `tcd6/exact.sh` passed the wide dense and
+long-prompt state suite, including private KV across positions 1023
+and 1024 and continuing after peer retirement. Compute Sanitizer
+memcheck reported zero errors for that suite. This does not qualify
+full-model TC execution under memcheck or establish FP32 equivalence.
+
+```sh
+compute-sanitizer --tool memcheck --error-exitcode 40 \
+    python3 -B test/inkling2_small_cuda_state.py "$RAW/tcd6/nv.so" --wide-dense --long-prompt
+```
+
+## Sharing expert execution after long prompts
+
+Two distinct questions follow from the previous paired run. Can we
+avoid enough uploads by using experts already on the other card?
+Can we avoid reading the same resident weight twice by grouping
+both rows on the layer owner? Both trials preserve the original
+projection order, FP32 reductions, private convolution state and
+the serial logit comparison. Neither changes Mini or the provider.
+
+### Remote hits
+
+The [Maya decode path](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1880-L1986)
+assigns work across cards including misses. First isolate the value
+of peer-only hits. Enable the existing mixed-hit path during tiled
+paired execution with `DECODE_PEER=1 TC_PAIR=dense`. Compare with
+the previous 8K serial control using the same verifier with `--peer`.
+Keep the same host and CUDA libraries as the tiled arm above.
+See `tc8pairpeer1/run.sh` and `peer/pair8192` under that directory.
+
+Across the two warm trials, the remote cards executed 32,824 rows
+in 14,861 calls. Uploads fell from 932.66 to 931.87 MiB per transition.
+Decode slowed from 14.77 to 14.12 tok/s (18.027 and 17.946 s).
+The p95 gap was 184.79 ms and the worst gap 11.08 s. Output including
+the prompts fell from 6.83 to 6.75 tok/s despite 823 tok/s prefill.
+Peak sampled GPU use was 91,568 / 92,130 MiB. All six histories
+matched serial. Retain the local control. The routing decision changes
+subsequent cache contents, so a remote hit count cannot be read as
+the number of saved host uploads.
+
+### Joint two-row experts
+
+The two-row probe reuses `ifn_small_text_pair_grouped` and the existing
+resident-first split and exact projection kernels. It protects the union
+of selected slots through refill, preserves LRU touches in row order
+and runs a shared two-row product when both routers select the same
+expert. The final reduction still reads each row's original eight slots.
+Temporal prefill with a two-token tail keeps its tensor-core arithmetic.
+The explicit `ifn_small_cuda_pair_routes` entry selects decode arithmetic
+until completion or abort. Compact scratch adds eight activations of
+2,304 floats, 72 KiB per device. No additional copy of the model.
+
+At 2K the two routers shared 2,084 picks per pair, only 4.31% of
+48,384 selections. The GPU counters across three pairs reported 6,252
+shared tiles and 132,648 singles. Even eliminating the duplicate
+weight reads leaves the great majority of expert selections intact.
+
+| 2048 + 2047, 64 outputs each | Prefill tok/s | Aggregate decode tok/s | Output/s | p95 ITL ms | MiB uploaded/step |
+|---|---:|---:|---:|---:|---:|
+| Separate experts | 276.54 | 14.65 | 5.46 | 187.93 | 961.31 |
+| Joint experts | 275.57 | 14.92 | 5.49 | 183.45 | 960.86 |
+
+Joint decode took 8.416 / 8.472 s versus 8.561 / 8.644 s.
+The worst interval remained 7.56 s. GPU samples peaked at 89,132 /
+89,312 MiB joint and 90,876 / 89,314 MiB separate. Sampling and
+allocation timing can obscure the small scratch increase.
+
+| 8192 + 8191, 128 outputs each | Prefill tok/s | Aggregate decode tok/s | Output/s | p95 ITL ms | MiB uploaded/step |
+|---|---:|---:|---:|---:|---:|
+| Separate experts | 809.25 | 14.78 | 6.83 | 185.33 | 932.66 |
+| Joint experts | 808.22 | 15.11 | 6.89 | 180.32 | 932.53 |
+
+Joint decode took 16.800 / 16.815 s versus 17.178 / 17.189 s. Each
+joint run counted 4,722 two-row products and 88,092 singles, accounting
+for every one of the 97,536 picks. No decode pick used prefill
+arithmetic. The two lanes each produced 7.56 tok/s during joint steps.
+The worst interval remained 10.44 s. Sampled GPU peaks were
+89,134 / 89,322 MiB joint and 90,870 / 89,320 MiB separate.
+Maximum RSS was 331.6 GiB in both arms. No process filesystem inputs
+were reported at 8K. All six histories in each arm at each length
+matched the same independent token and logit controls as above.
+
+The 2K and 8K improvements were 1.9% and 2.2% during decode.
+Each has only two warm pairs and fixed execution order. With under
+1% improvement through completion and nearly identical H2D traffic,
+keep the experiment opt-in. The 8K paired result is still 18.5%
+behind running both requests serially in the earlier panel.
+
+### Reproducing the joint comparison
+
+The original `wide16` library lacks `ifn_small_text_pair_grouped`.
+The first attempt in `tcjoint1` stopped during symbol resolution.
+Rebuild the host with the current probe sources. In a fresh campaign
+directory use the previous environment and the same CUDA build as
+`tcd5` with `-DIFN_SMALL_PAIR_EXPERTS`. Both arms use the same binaries
+(sha256 prefixes `0601e7708437` host, `dee2852969e8` CUDA).
+See `tcjoint1/build.sh`, `tcjoint2/run.sh` (2K) and
+`tcjoint8a/run.sh` (8K). The earlier 2K capture retains device-wide
+tile totals only. Current verification requires per-pair tile counts
+as collected in the 8K run. Rerun 2K for the newer artifact format.
+
+```sh
+ln -s "$RAW/small-avx2.o" small-avx2.o
+ln -s "$RAW/wide16/frame.so" frame.so
+ORIGIN='$ORIGIN' bash "$RAW/wide16/host.sh"
+bash -e "$RAW/tcjoint1/build.sh"
+export HOST="$PWD/layerhost.so" CUDA="$PWD/nv.so"
+export LENGTH=8192 TC_OUTPUTS=128 REPEAT=3 DECODE_PEER=0
+for arm in joint dense; do
+    export TC_PAIR=$arm OUT="$PWD/$arm"
+    bash tools/benchmark_small_campaign.sh extended
+    python3 -B test/inkling2_small_tc_pair.py "$RAW/tc8pair1/serial/pair8192/generation.json" \
+        "$arm/pair8192/interleaved.json"
+done
+```
+
+For 2K set LENGTH=2048, TC_OUTPUTS=64 and use
+`$RAW/tcd0/trial/pair2048/generation.json` with `$arm/pair2048/interleaved.json`.
+
+### Where the paired decode time goes
+
+The isolated `tcjointcheck2` test uses synthetic NVFP4 and MXFP8
+experts on each GPU. It exercises zero, four and eight common experts,
+cold, resident and mixed groups, and an eight-slot limit that forces a
+failed refill while resident work is in flight. The next pair on the
+same cache must match both scalar reductions byte for byte. Normal
+and memcheck runs passed, with zero sanitizer errors. This check covers
+the operator and cleanup. Full-model sanitizer qualification remains open.
+
+```sh
+python3 -B test/inkling2_small_cuda_ep.py "$CUDA" --check-joint
+compute-sanitizer --tool memcheck --error-exitcode 40 \
+    python3 -B test/inkling2_small_cuda_ep.py "$CUDA" --check-joint
+```
+
+The instrumented 8K repeat in `tcjointtrace1` passed the same six
+history comparisons. Warm joint expert calls occupied 12.548 and
+12.612 s of roughly 16.8 s per pair. Calls with an upload accounted
+for 11.751 and 11.816 s of that time. This includes the router,
+cache lookup, projection, copies, synchronization and return to the
+host. It does not isolate time blocked on transfers. Shared picks
+removed 4.85% of logical expert payload before residency.
+
+Replay the recorded 6,096 layer visits per pair with per-device LRU.
+The stripe model fixes ownership to expert ID parity and sums the
+larger upload at each layer. It assumes simultaneous, equally fast
+links and ignores the cost of peer messages. The first warm pair
+actually uploaded 68.76 / 162.44 GiB. Three different model budgets
+show why neither post-prompt occupancy nor configured VRAM is a
+precise measure of usable capacity.
+
+| Capacity model | Local uploads GiB | Striped uploads GiB | Striped sum of layer maxima GiB |
+|---|---:|---:|---:|
+| Frozen immediately after prefill | 261.44 | 269.69 | 200.42 |
+| Observed process peak payload rounded up to MiB | 229.41 | 248.45 | 186.88 |
+| Configured budgets | 198.14 | 198.64 | 155.49 |
+
+The peak model uses 71,870 / 74,102 MiB from `device-tiers.json`.
+Local traffic is within 0.8% of both observed warm totals (229.41
+versus 231.20 and 229.64 versus 231.43 GiB). This is an in-sample
+check on local placement only. With these capacities, striping raises
+total traffic by 8.3%. Only 2,411 of 6,096 layer visits have uploads
+on both GPUs. Almost every layer needs a remote result. At the
+illustrative pinned rate of 53.55 GiB/s per card the transfer-only
+difference is 0.79 s per 254 transitions, or 3.13 ms per token.
+Even subtracting that difference from 16.8 s gives only 15.9 tok/s.
+This calculation excludes any gains from concurrent computation,
+pageable staging changes and all communication costs.
+
+```sh
+export TC_PAIR=joint INKLEBERRY_SMALL_TRACE_CONTINUATION=1 OUT="$PWD/traced"
+bash tools/benchmark_small_campaign.sh extended
+python3 -B test/inkling2_small_tc_pair.py "$RAW/tc8pair1/serial/pair8192/generation.json" \
+    "$OUT/pair8192/interleaved.json"
+python3 -B tools/replay_small_continuation.py --joint "$OUT/pair8192"
+python3 -B tools/replay_small_continuation.py --joint --budget-mib 71870 74102 "$OUT/pair8192"
+python3 -B tools/replay_small_continuation.py --joint --budget-mib 75776 81920 "$OUT/pair8192"
+```
+
+**Architecture decision for review.** Preserve layer ownership as
+the fallback. An experiment assigning misses across both cards would
+need to run resident projections concurrently with those refills,
+return individual rows for the original FP32 sum and measure how much
+time both devices actually compute. Pure traffic balancing alone has
+a modest modeled benefit. Compare the full path with layer ownership
+on the same traces before committing to a placement policy.
+
+## Two-card expert placement during independent decode
+
+**Question.** Does keeping the prefill owner of an expert through
+decode reduce the cost of the entire request pair? The previous
+traffic replay left two competing effects. The active links can work
+together, but the union of misses grows. The live comparison also
+measures the next prompt, whose initial cache depends on the preceding
+decode. See [Maya's expert overlap](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1880-L1986).
+
+The probe keeps the router, attention and history on their usual layer
+owner. Experiment `stripe` sends both rows and their routes to the
+other card. The remote stream starts first. Each device executes its
+resident experts while missing experts are loaded in request order.
+Each expert stays on the GPU selected by ID parity, even on a miss.
+The peer returns packed FP32 rows and their indices. The owner scatters
+them into the original slots before the usual reduction. Decode never
+uses the two partial sums of the experimental prefill arithmetic.
+After one lane retires, the survivor keeps the scalar fallback.
+
+Experiment `parallel` adds a second uploader on visits where both cards
+have misses and all selected sources are already in RAM. The existing
+prefill pool handles this work. It joins before either cache is lent
+out again. Any RAM miss keeps ordered, single-threaded host staging.
+Each device retains its local decode LRU and the selection is protected
+through refill. The two arms use identical device allocations and the
+same Small CUDA library. No peer mapping is enabled.
+
+### Warm repeats at 8K
+
+All three arms matched every serial history for first and full logit
+hashes, output tokens and prompt dispatch. All used 88,092 one-row and
+4,722 two-row decode products per pair. Both striped arms returned
+48,298 remote contributions per pair. The two warm parallel pairs
+scheduled concurrent refills at 2,494 and 2,496 of 6,096 layer visits.
+These counts show dispatch, not the duration of hardware overlap.
+
+| 8192 + 8191, 128 outputs each | Prefill tok/s | Aggregate decode tok/s | Output/s | ITL p50 / p95 / p99 ms | MiB uploaded/step |
+|---|---:|---:|---:|---|---:|
+| Layer owner, joint | 810.18 | 15.11 | 6.90 | 126.50 / 180.53 / 236.24 | 932.53 |
+| Striped, sequential uploads | 1053.54 | 14.10 | 7.61 | 139.67 / 186.58 / 217.36 | 987.34 |
+| Striped, concurrent uploads | 1051.05 | 14.41 | 7.69 | 137.01 / 171.98 / 202.21 | 987.34 |
+
+Warm decode times per pair were 16.809 / 16.820, 18.008 / 18.023
+and 17.629 / 17.629 s in table order. Sampled peaks on GPU 0 / 1
+were 91,566 / 92,130, 89,134 / 89,322 and 89,134 / 89,316 MiB.
+Peak RSS was about 331.6 GiB in each process. No process filesystem
+inputs were recorded. The MTP path was off.
+
+All arms needed the same 420.72 GiB of expert uploads for the first
+two prompts before decode. The first request took 25.82–25.94 s to
+first token. It is the *next* pair that benefits. The layer owner
+uploaded about 414 GiB for these prompts and 231 GiB during decode.
+Striping reduced the prompt uploads to 295 GiB and increased decode
+to 245 GiB. Consequently the 30% warm prefill gain measures cache
+continuity. It does not show faster cold prompt kernels.
+
+Concurrent uploads saved roughly 0.39 s per warm pair relative to
+sequential uploads, but both striped variants still lost to local
+placement in decode. The worst interval between emissions remained
+8.21 s for concurrent uploads because the second prefill still blocks
+the first request. No serving policy change.
+
+### Where the second card helps and where it waits
+
+Nsight Systems captured the second C/English pair from its first
+`ifn_pair_step` start through its last end. Each trace covers 127
+steps advancing two independent histories (254 transitions), excluding
+prefill and the first prediction. These are profiled seconds.
+
+| Wall-time partition | Layer owner | Striped concurrent |
+|---|---:|---:|
+| Kernel only | 4.759 | 4.424 |
+| Copy only | 6.157 | 7.544 |
+| Both | 1.011 | 0.218 |
+| Neither | 5.382 | 6.044 |
+| Total | 17.308 | 18.230 |
+
+The following measurements intersect that partition. Do not add them
+to the totals.
+
+| Within the same interval | Layer owner | Striped concurrent |
+|---|---:|---:|
+| Both devices active, s | 0 | 3.386 |
+| Simultaneous kernels on both devices, s | 0 | 1.163 |
+| Simultaneous expert uploads to both devices, s | 0 | 2.138 |
+| Expert uploads overlapping any kernel, s | 1.009 | 0.214 |
+| Expert uploads with no kernel active, s | 6.076 | 7.396 |
+| Joint expert callbacks, s (6,096 calls) | 12.905 | 13.375 |
+| No device activity outside CUDA runtime, s | 2.337 | 3.019 |
+| Kernel launches | 211,165 | 251,249 |
+| Expert misses | 11,869 | 13,096 |
+| Expert H2D bytes | 248,281,583,616 | 263,008,456,704 |
+| All H2D bytes | 249,093,034,128 | 264,935,998,216 |
+| All D2H bytes | 925,074,096 | 2,041,048,024 |
+
+Bank sizes and copy directions match the upload counters independently
+on each GPU. The trace includes portable host copies tagged as unified
+address transfers. With peer mapping disabled the trace does not isolate
+physical peer traffic. The striped return payload alone contains 48,298
+FP32 rows of 4,608 elements, plus slot indices. Counting host copies as
+additional physical peer traffic would be misleading.
+
+The two links did transfer simultaneously. The striped run also moved
+13.72 GiB more expert data and exposed 1.32 s more expert upload time.
+[Maya's single-token path](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1889-L1965)
+queues misses on a copy stream before launching hits and gates the
+misses with a device event. The remote stream returns rows and signals
+completion. Here [ep_begin and ep_join](../../test/inkling2_small_cuda_ep.cuh)
+launch hits first, wait for both host uploaders before submitting
+misses, synchronize the remote stream before returning rows and
+synchronize the owner before scratch reuse. This is a concrete difference
+in scheduling. The trace does not isolate the cost of each barrier.
+The next comparison should hold placement fixed and measure per-device
+miss readiness and return dependencies before changing stream ownership.
+
+### Reproducing the pair experiments
+
+Use the campaign model, identity, device, prompt files and idle guards
+from the archived run scripts. Build with the flags in
+`tcjoint1/build.sh` against the current pair sources. The runs used
+`HOST=$RAW/tcjoint2/layerhost.so` and `CUDA=$RAW/stripepaircheck1/nv.so`
+(SHA256 `858994eb60728b1508acd1d5e0fc07571fb05898083e8aa89a37cffbf3f3ac87`
+for CUDA). Keep peer mapping disabled. Use a fresh directory per arm.
+
+```sh
+export MAYA_TC=maya-nvfp4-f16-f32-v1 PROMPT_EP=parallel PROMPT_SCAN=1
+export PROMPT_PIN_AFTER_MIB=157696 FLASH=1 DENSE_TC=1 EP_SUM=1 FIXED_GEMM=1
+export DENSE_PARTS=1 MX_TC=1 NO_PEER_ACCESS=1 WIDE_LT=0 SCAN_KEEP_ROWS=32
+export PREFETCH_YIELD=1 MAPPED_PAGES=1 PROMPT_PREFETCH=1 DECODE_PEER=0
+export TC_OUTPUTS=128 DECODE_LOCAL_LRU=1 LENGTH=8192 REPEAT=3
+# TC_TURNOVER=0 for repeats or 1 for the six-input sequence
+for arm in serial parallel joint stripe; do
+  TC_PAIR="$arm" OUT="$dest/$arm" bash tools/benchmark_small_campaign.sh extended || exit 1
+  if [ "$arm" != serial ]; then
+    python3 -B test/inkling2_small_tc_pair.py "$dest/serial/pair8192/generation.json" \
+      "$dest/$arm/pair8192/interleaved.json" || exit 1
+  fi
+done
+# Repeat configuration only. Run for joint and parallel individually.
+TC_TURNOVER=0 TC_PAIR="$profile_arm" OUT="$capture" bash tools/benchmark_small_campaign.sh profile-extended
+python3 -B tools/analyze_small_campaign.py "$capture/pair8192.sqlite" \
+  "$dest/$profile_arm/pair8192" --paired
+```
+
+Raw repeats are under `tc8pair1/serial`, `stripepair8a/{stripe,joint}`
+and `stripeparallel8a/parallel`. Captures are under `stripeprof1/parallel`
+and `stripeprof2/joint`. An initial comparison correctly rejected a
+two-pair capture against a three-pair control. The paired analyzer
+matches both captured pairs to the corresponding unprofiled pairs.
+Separately, calling `qualify` with the first four serial histories
+matched all four captured histories in each arm. The original reports
+are intact. Both striped schedules passed the synthetic two-card
+checks and Compute Sanitizer memcheck.
+
+### Six different prompts in one process
+
+`stripefresh1/run.sh` used `TC_TURNOVER=1`. Each arm first ran C
+(8,192) and English (8,191). The table pools the next two pairs,
+Hungarian with math and legal with extraction, each 8,192 tokens.
+All six prompt ID arrays matched the corresponding files. Each arm
+produced 128 tokens per request. Both concurrent arms matched all six
+serial histories for first and full logit digests, tokens and prompt
+TC dispatch. The four measured requests account for 32,768 prompt
+tokens, 508 subsequent predictions and 512 outputs including the four
+first predictions. No prefix reuse or MTP.
+
+| Placement | Prefill tok/s | Decode tok/s | Output/s incl. prefill | ITL p50 / p95 / p99 ms | Prompt upload GiB | Decode MiB/transition |
+|---|---:|---:|---:|---|---:|---:|
+| Serial control | 871.10 | 20.52 | 8.21 | 45.51 / 78.19 / 98.01 | 794.26 | 426.01 |
+| Joint layer owner | 914.32 | 19.73 | 8.30 | 93.40 / 161.26 / 215.76 | 801.63 | 537.79 |
+| Striped concurrent | 1207.56 | 20.26 | 9.79 | 95.60 / 138.73 / 161.53 | 576.43 | 510.92 |
+
+Compare the two joint schedules directly. Neither process recorded
+filesystem inputs or swap. The serial process recorded 13.37 GiB
+of storage reads and starts each request after completing the previous
+one. Its timing excludes time waiting to start. Sampled GPU peaks
+were 91,568 / 92,128 MiB serial, 89,190 / 89,318 MiB joint and
+91,566 / 92,126 MiB striped. Peak RSS was about 350.4 GiB per arm.
+
+Striping saved 225.20 GiB of prompt uploads and increased pooled
+prefill throughput by 32%. Time to first prediction from pair start
+fell from 10.31 / 18.38 to 7.99 / 14.20 s on Hungarian/math and
+from 9.19 / 17.56 to 6.57 / 13.04 s on legal/extraction. Aggregate
+decode changed from 19.63 to 19.27 and from 19.83 to 21.36 tok/s
+respectively. The gain depends on workload. These are two transitions
+in one order, with one run per arm. The longest interval between
+emissions was still 6.58 s striped and 8.63 s joint. Retain the
+experimental switch. This does not qualify interactive scheduling.
+
+## Prompt-ranked eviction and decode-only hit protection
+
+The [traffic replay](inkling2-small-streaming.md#prompt-demand-as-a-decode-eviction-signal--16-december)
+found a gap between first-use demand and actual transfers. Test
+changing only victim order at the start of decode. All arms use
+the same two physical devices, same CUDA and host binaries, same
+61,432 MiB pin limit and same expert cache limits. No prefix reuse,
+new transfer path or change in numerical profile. MTP is off.
+
+Reproduce with the [existing pair environment](#reproducing-the-pair-experiments).
+Use `TC_PAIR=parallel` for LRU, `ranked` for increasing prompt count,
+and `protected` for the same initial ranking followed by the two
+recency lists. Each timing includes its own ranking work. Keep
+`TC_TURNOVER=1` for the workload changes below and use the matching
+serial output from `stripefresh1`. Every arm passed serial comparisons
+for every token, first and full logit digests and prefill TC picks on
+six histories. No process filesystem inputs or process swap. Peak
+RSS was about 350.4 GiB. Sampling can miss transient VRAM allocations.
+
+| 8K workload changes | Prefill tok/s | Aggregate decode tok/s | Output/s incl. prefill | Decode uploads GiB | ITL p50 / p95 / p99 ms | GPU peaks MiB |
+|---|---:|---:|---:|---:|---|---|
+| LRU, earlier | 1207.56 | 20.26 | 9.79 | 253.47 | 95.60 / 138.73 / 161.53 | 91566 / 92126 |
+| Prompt rank | 1185.23 | 21.60 | 9.99 | 218.43 | 90.20 / 119.73 / 153.17 | 90926 / 89858 |
+| LRU, repeat control | 1208.55 | 20.27 | 9.79 | 253.34 | 95.38 / 136.95 / 156.73 | 89136 / 89318 |
+| Prompt rank + protected | 1213.34 | 22.50 | 10.30 | 195.46 | 85.06 / 119.21 / 151.17 | 90870 / 89320 |
+
+Raw paths in order are `stripefresh1/parallel`, `rankdecode1/ranked`,
+`rankdecode1/parallel` and `protected1/protected`. The two measured
+pairs, Hungarian/math and legal/extraction, advanced 254 transitions
+each. Their decode times were 13.160 / 11.906 s in the repeat control
+and 11.744 / 10.833 s with hit protection. Time to first prediction
+from pair admission changed from 7.98 / 14.17 and 6.57 / 13.05 s to
+7.88 / 14.07 and 6.59 / 13.04 s. The longest interval was still
+6.58 s because lane one waits for lane two's prompt.
+
+The protected process uploaded 573.98 GiB during those four prefills,
+versus 576.49 GiB for the repeat control. It saved most traffic in
+decode. Even the excluded initial C/English pair went from 243.88 to
+170.74 GiB during decode, with the same prompt warm-up. Two measured
+pairs give directional evidence. This panel informed the policy.
+
+### Repeat check
+
+With `TC_TURNOVER=0`, compare against `tc8pair1/serial`. Repeat
+C/English with fresh KV three times in each process, then pool the
+last two pairs. All six histories in each process matched as above,
+with no process filesystem inputs or process swap. Peak RSS about
+331.6 GiB per process.
+
+| Repeat policy | Prefill tok/s | Aggregate decode tok/s | Output/s incl. prefill | Decode uploads GiB | ITL p50 / p95 / p99 ms | GPU peaks MiB |
+|---|---:|---:|---:|---:|---|---|
+| LRU | 1054.73 | 14.42 | 7.71 | 489.82 | 136.81 / 175.76 / 202.14 | 91568 / 89320 |
+| Prompt rank | 1026.25 | 15.07 | 7.79 | 455.43 | 132.59 / 168.50 / 201.78 | 91568 / 92132 |
+| Prompt rank + protected | 1043.61 | 17.80 | 8.53 | 339.84 | 108.50 / 145.34 / 169.57 | 91556 / 92128 |
+
+Raw paths are `pairreturn8a/control`, `rankdecode2/ranked` and
+`protected2/protected`. Warm pair decode times were 17.605 / 17.623,
+16.861 / 16.850 and 14.269 / 14.268 s respectively. The protected
+arm uploaded 590.98 GiB during warm prefill versus 589.20 GiB for
+LRU. Its worst gap increased to 8.31 s. The 23.4% aggregate decode
+gain translates to 10.6% more output per second including prefill.
+The timing does not cover HTTP admission, cancellation or MTP.
+
+### Repository excerpts outside the policy sweep
+
+Use `TC_TURNOVER=corpus` with the same C/English warm-up followed by
+two 8,192-token pairs. The four measured inputs are the first half
+of the 16K corpus files prepared by `tools/benchmark_small_campaign.py
+prepare "$MODEL" corpus corpus 16384`. The archived input hashes
+in `cktim1/input.sha256` matched before launch. The actual six arrays
+also matched the expected file slices. These are repository excerpts,
+not the repeated-text templates in the earlier panel. They were not
+used for the protected fraction sweep. This comparison measures
+execution and does not grade the generated code.
+
+Raw `protectedcorpus1/{serial,parallel,protected}` used identical
+inputs. The serial reference read 7.37 GiB from storage, so use it
+only for the six token, logit digest and TC count comparisons, which
+passed in both arms. Neither paired run recorded filesystem inputs
+or process swap. Both peaked at about 362.1 GiB RSS.
+
+| C/docs then Python/CUDA | Prefill tok/s | Aggregate decode tok/s | Output/s incl. prefill | Decode uploads GiB | ITL p50 / p95 / p99 ms | GPU peaks MiB |
+|---|---:|---:|---:|---:|---|---|
+| LRU | 1028.09 | 14.60 | 7.67 | 460.40 | 130.00 / 207.10 / 264.46 | 89134 / 89316 |
+| Prompt rank + protected | 1019.73 | 15.24 | 7.81 | 427.49 | 123.39 / 200.51 / 270.89 | 91556 / 92128 |
+
+Both measured pairs improved in decode, 19.617 to 18.517 s and
+15.179 to 14.822 s. Prompt uploads rose from 736.39 to 737.52 GiB.
+The last lane's TTFT rose from 14.84 to 15.02 s, and the maximum
+interval rose from 8.15 to 8.17 s. The aggregate decode gain was
+4.4%, with 1.8% higher output per second including prefill and worse
+p99. Keep this option in qualification. Retain the LRU control and
+avoid a general latency or serving claim.
+
+## Right-size the prefill workspace for two 8K requests
+
+The nominal 74 / 80 GiB expert budgets are ceilings. Neither GPU
+reached its ceiling on these requests. A 16K expert window was
+reserved even when each prompt fit in 8K. Use the existing 8K
+specialization on the host, CUDA frame and CUDA projection builds.
+The 32K context limit, 128-row attention tile, weights, 8 GiB reserve
+setting and ordered reductions are unchanged. This test makes no
+claim about prompts that need additional expert windows.
+
+The compact projection work area alone releases 1,152 MiB of FP32
+per-pick outputs per device, plus smaller buffers for input, logits,
+gate/up, half inputs, descriptors and indices. The allocator can
+reuse this storage for experts, so sampled total VRAM can remain
+high. With LRU, peak expert payload grew from 70.31 / 71.93 GiB to
+71.73 / 73.58 GiB. With protected eviction it grew from 70.22 /
+71.85 GiB to 71.65 / 73.58 GiB. These are independent per-card high
+water marks. All four runs reported 144 owned prompt windows per
+card across six prompts.
+
+Use `pairwindow8k1/run.sh` for the full build and GPU guards.
+Replace `IFN_SMALL_PASS_16K` with `IFN_SMALL_PASS_8K` in
+`wide16/{frame,host}.sh` and `tcjoint1/build.sh`, including the
+paired grouped host entry point. The SHA256 digests on core-1 are
+
+| Artifact | SHA256 |
+|---|---|
+| nv.so | `a1b77b09afec42b157821247655d9d16d4503f83a6559c514be9c1862200f87f` |
+| layerhost.so | `16b954d935bd4f13d16a73edc3bed2937e5b589980f07d4a004cac26c2495ffb` |
+| frame.so | `eb0ad3bbafc622a1882c9eb353d5c30e690907d294c18c21efac3fbf651e2cd9` |
+
+On the pair environment above, use a fresh destination and keep the
+same verified inputs. For the corpus panel substitute `TC_TURNOVER=corpus`
+and `protectedcorpus1` for `stripefresh1`. The explicit window comparison
+accepts only a 16K serial control and an 8K striped candidate with
+8K prefill width and all prompts fitting in a single window. The
+ordinary comparison still rejects unequal window sizes.
+
+```sh
+export HOST="$RAW/pairwindow8k1/layerhost.so" CUDA="$RAW/pairwindow8k1/nv.so"
+export TC_TURNOVER=1 LENGTH=8192 REPEAT=3 TC_OUTPUTS=128
+for arm in parallel protected; do
+  TC_PAIR="$arm" OUT="$dest/$arm" bash tools/benchmark_small_campaign.sh extended || exit 1
+  python3 -B test/inkling2_small_tc_pair.py --window8k \
+    "$RAW/stripefresh1/serial/pair8192/generation.json" \
+    "$dest/$arm/pair8192/interleaved.json" || exit 1
+done
+```
+
+| Workload changes | Prefill tok/s | Aggregate decode tok/s | Output/s incl. prefill | Decode uploads GiB | ITL p50 / p95 / p99 ms | GPU peaks MiB |
+|---|---:|---:|---:|---:|---|---|
+| 16K LRU | 1208.55 | 20.27 | 9.79 | 253.34 | 95.38 / 136.95 / 156.73 | 89136 / 89318 |
+| 16K protected | 1213.34 | 22.50 | 10.30 | 195.46 | 85.06 / 119.21 / 151.17 | 90870 / 89320 |
+| 8K LRU | 1231.88 | 21.58 | 10.19 | 241.01 | 88.28 / 134.46 / 162.04 | 89132 / 89308 |
+| 8K protected | 1224.80 | 24.07 | 10.67 | 184.77 | 79.42 / 115.29 / 144.60 | 90872 / 91262 |
+
+Raw 8K paths are `pairwindow8k1/parallel` and `pairwindow8k2/protected`.
+The two warm pair decode intervals were 12.461 / 11.082 and 11.019 /
+10.086 s respectively. The 8K protected arm still had a 6.50 s
+maximum emission gap. Peak RSS was about 350.4 GiB. Both matched all
+six serial histories with no process swap or filesystem inputs.
+The 8K build also passed synthetic striped comparisons for both
+formats and devices and Compute Sanitizer memcheck.
+
+### Isolating launch geometry from memory capacity
+
+The workspace switch changes two variables. In the isolated
+`pairwindow8kwide1/run.sh` source copy, force `ifn_wide_picks = true`
+in `test/inkling2_small_cuda_projections.cu` before rebuilding the 8K
+arm. This puts expert picks on grid X as in the 16K build. The host
+library was unchanged. The resulting nv.so SHA256 was
+`5920afde824bd66465a6f1be633cf2ceec83c39484271202c16dec968decc994`.
+
+With LRU, this control reached 1223.89 prefill, 20.61 aggregate
+decode and 9.94 end-to-end output tok/s. Warm decode took 12.957
+and 11.696 s. ITL p50/p95/p99 was 93.17/136.07/167.17 ms.
+Decode uploads were 240.99 GiB versus 241.01 GiB with the ordinary
+8K grid. Both peaked at 71.734/73.583 GiB of expert payload.
+The 8K control beat the 16K baseline by 1.7% in decode. Moving
+columns back to grid X added another 4.7% at fixed capacity.
+These are single process comparisons. Run-to-run noise could
+explain part of the difference. Attributing the entire improvement
+to expert residency would overstate the evidence.
+
+All six histories passed the single-window comparison. The forced
+grid also passed the synthetic comparisons and memcheck. Keep the
+existing grid for unrestricted 16K passes because pick counts
+above 65,535 cannot generally fit grid Y.
+
+### Repository excerpts with an 8K workspace
+
+`pairwindow8kcorp1` ran protected first, then LRU. Each used the
+ordinary 8K grid in a separate process. The C/docs and Python/CUDA
+pairs followed a C/English warm-up. Neither arm recorded filesystem
+inputs or swaps. Peak RSS was 362.1 GiB. Both matched all six
+independent serial token histories, logit digests and TC dispatch
+counts against `protectedcorpus1/serial`.
+
+| C/docs then Python/CUDA | Prefill tok/s | Aggregate decode tok/s | Output/s incl. prefill | Decode uploads GiB | ITL p50 / p95 / p99 ms | GPU peaks MiB |
+|---|---:|---:|---:|---:|---|---|
+| 8K LRU | 1028.72 | 15.34 | 7.87 | 443.09 | 123.51 / 200.54 / 255.56 | 90688 / 91246 |
+| 8K prompt rank + protected | 1020.14 | 16.01 | 8.01 | 410.73 | 118.01 / 191.00 / 251.93 | 90872 / 89312 |
+
+Warm decode times fell from 18.664 / 14.443 s to 17.801 / 13.926 s
+at fixed 8K capacity. The policy gained 4.4% aggregate decode while
+prompt uploads rose from 725.56 to 728.49 GiB. Relative to the 16K
+LRU control, the combined change reduced decode uploads by 10.8%,
+improved aggregate decode by 9.7% and improved end-to-end output by
+4.4%. This panel falls well short of the synthetic 19% decode gain.
+The serial reference recorded storage reads, so these percentages
+compare only the striped two-request arms.
+
+The protected 8K TTFTs were 9.23 / 17.06 and 7.85 / 15.16 s.
+The longest emission gap was 8.16 s, up from 8.02 s with 8K LRU.
+The first request still waits for the second prefill. Keep both
+changes experimental. Two measured pairs per process provide little
+tail evidence. Preserve LRU and the longer-window build. Evaluate
+joint prompt expert execution and bounded interference separately
+before adopting a serving policy.
+
+## Do two independent 8K prompts need the same experts?
+
+On core-1, `pairunion1/run.sh` repeats the protected 8K corpus arm
+with `INKLEBERRY_SMALL_TRACE_CONTINUATION=1`. Reproduce with the
+same verified corpus and library hashes above, one fresh process and
+the diagnostic flag. Use the same serial comparison before replay.
+
+```sh
+python3 -B test/inkling2_small_tc_pair.py --window8k \
+  "$RAW/protectedcorpus1/serial/pair8192/generation.json" \
+  "$RAW/pairunion1/protected/pair8192/interleaved.json"
+python3 -B tools/replay_small_continuation.py --joint --prompt-union \
+  "$RAW/pairunion1/protected/pair8192"
+```
+
+All six token histories, logit digests and TC dispatch counts matched.
+Peak RSS was 362.1 GiB with zero process filesystem inputs and swaps.
+The trace snapshots each GPU's resident keys before each lane, records
+actual expert uploads including prefetch, and separates the two demand
+histograms. Replay checks per-layer top-eight totals, each card's pick
+and upload counters, coverage and the combined demand. Ignore diagnostic
+timings. The following numbers count compressed weight payload in GiB.
+
+| Prompt pair | Observed uploads | Uploaded for both and used by both | Distinct demand | Missing at entry | Fixed pool, separate | Fixed pool, joint |
+|---|---:|---:|---:|---:|---:|---:|
+| C/English warm-up | 418.31 | 108.07 | 310.24 | 310.24 | 531.74 | 310.24 |
+| C/docs | 367.97 | 96.76 | 328.62 | 185.95 | 357.12 | 197.33 |
+| Python/CUDA | 360.51 | 100.78 | 326.43 | 182.29 | 357.17 | 193.97 |
+
+Only the first two numeric columns describe observed transfers.
+Missing at entry assumes perfect retention of future hits. The final
+two columns model a bounded schedule. Starting from the actual cache
+at each pair boundary, retire oldest entries to make room for 192
+maximum-size experts per card (5.873 GiB). Keep every other initial
+entry. Reuse that space at every layer. The separate schedule empties
+staging between prompts. The joint schedule retains each layer until
+both lanes finish it. This requires no routing prediction. Measured
+entry payloads were 71.54 / 73.17 and 71.45 / 73.09 GiB. Maximum
+per-layer demand was 5.72 GiB on either card for the measured pairs.
+The byte model excludes allocator fragmentation, extra activation
+storage and any effect on the following decode or next pair.
+
+Joint scheduling alone removes 45.2% of transfers in the fixed-pool
+model. Relative to the observed 728.48 GiB, the projected 391.30 GiB
+saves 46.3%. Only 197.53 GiB was observed in both upload lists and
+both demand sets. Additional savings depend on retention and avoiding
+unused uploads. At the historical 107.1 GiB/s aggregate copy rate,
+the difference in ideal transfer times is 3.15 s across both pairs.
+This is neither a wall-time prediction nor a measured speedup.
+
+**Decision for review.** Test two already queued prompts with private
+attention and convolution histories. Advance both through one layer
+before releasing its expert slots. Initially issue two unchanged
+8K expert calls against the same slots to isolate transfer reuse from
+GEMM shape and summation changes. Keep the existing serial control.
+Measure time to both first tokens, next decode misses and end-to-end
+latency. Deferring the first response can harm interactive use.
+Exclude late arrivals and retain the singleton path.
+
+## Layer-alternating prefill feasibility on core-1
+
+The trace prediction justified a scheduling-only experiment in an
+isolated copy of the qualification driver. No kernel changes, new
+numerical profile or library scheduler. Both 8K prompts were already
+available. At each layer, run the left lane then the right lane
+through their unchanged complete layer calls. Keep the existing scan
+eviction policy and two separate expert GEMMs. An expert already
+loaded for the left lane stays available to the right lane. This
+tests opportunistic reuse without implementing the replay's fixed pool.
+
+The fixture suspends a synchronous native call at its next layer-load
+callback. Two host threads hold the native call stacks. A condition
+variable permits one lane at a time to issue work and transfers ownership
+96 times including final retirement. Each lane keeps its own frames,
+attention and convolution state, and each completes its own head.
+The 48 counters per lane telescope over the exclusive intervals.
+The shared predictor now sees the other lane of the current layer.
+The shorter 8,191-row warm-up disables prediction for that pair.
+Both measured lanes have 8,192 rows. Scheduling and the resulting
+predictor history change together. CUDA builds, host library, decode
+policy, order of inputs and numerical gates are unchanged.
+
+Reproduce on core-1 using a new isolated directory under the same
+raw root. Preserve the GPU guards and library settings from
+`pairlayers2/run.sh` (corpus) or `pairlayers3/run.sh` (templates).
+Those scripts include the transformation. Alternatively apply
+`$RAW/pairlayers2/layer-order.patch` once to the `pairunion1` driver
+and use the protected 8K commands above with tracing off. The initial
+`pairlayers1` fixture lacked a Python executor import and terminated
+before any measurements. Both subsequent fixtures used identical code.
+
+| File | SHA256 |
+|---|---|
+| Input test/inkling2_small_text.py | `555521f41906bbe3c25509b79404ec3aac1f4e4ea462670c84ece88419825411` |
+| layer-order.patch | `9376e992960169919a7c5ab43324ae9f6d6bdab86113b6f526f2415d8ef3e4f9` |
+| Patched driver | `9d7023a23dc5d57ccb62892d541fdf8a2274063f2f5bfe9c3f9a7ed934e4f80f` |
+
+Prompt throughput uses the sum of exclusive prefill intervals, including
+the scheduler handoffs. TTFT uses elapsed wall time from simultaneous
+arrival. End-to-end throughput includes all 512 emitted tokens, with
+508 transitions in the decode rate. There is one process per arm and
+two measured pairs after warm-up. No prefix reuse or speculation.
+
+| Raw arm | Prompt uploads GiB | Prefill tok/s | Decode tok/s | Output/s incl. prefill | ITL p95 / p99 / max ms | GPU peaks MiB |
+|---|---:|---:|---:|---:|---|---|
+| pairwindow8kcorp1 | 728.49 | 1020.14 | 16.01 | 8.01 | 191 / 252 / 8163 | 90872 / 89312 |
+| pairlayers2 | 390.70 | 1290.19 | 15.74 | 8.88 | 197 / 271 / 468 | 90696 / 91256 |
+| pairwindow8k2 | 559.12 | 1224.80 | 24.07 | 10.67 | 115 / 145 / 6501 | 90872 / 91262 |
+| pairlayers3 | 331.52 | 1459.64 | 24.08 | 11.76 | 113 / 144 / 309 | 90696 / 91256 |
+
+| Pair | Sequential TTFT left / right s | Alternating TTFT left / right s | Wall s before / after |
+|---|---|---|---|
+| C/docs | 9.23 / 17.06 | 13.37 / 13.48 | 34.86 / 31.72 |
+| Python/CUDA | 7.85 / 15.16 | 11.81 / 11.92 | 29.09 / 25.95 |
+| Hungarian/math | 7.76 / 13.88 | 11.70 / 11.84 | 24.90 / 22.88 |
+| Legal/extraction | 6.60 / 12.98 | 10.48 / 10.61 | 23.06 / 20.67 |
+
+Both trials matched all six independent serial histories per panel
+including the shared warm-up, first and full logit digests and TC
+dispatch. Peak host RSS was 362.0 and 350.3 GiB respectively.
+Both trials reported zero process filesystem inputs and swaps.
+
+On repository excerpts the 390.70 GiB actually uploaded was within
+0.2% of the fixed-pool projection. Scheduling improved aggregate
+prefill by 26.5% and end-to-end throughput by 10.9%. Decode uploads
+rose from 410.73 to 413.59 GiB and aggregate decode fell 1.7%.
+Templates improved 19.2% and 10.2% respectively, with essentially
+unchanged decode. Prompt upload reduction alone does not predict
+the runtime gain. The proof of concept still runs the original
+two matrix operations and all attention separately.
+
+**Review before integration.** All four pairs finished earlier.
+The first lane waited 3.88–4.14 s longer for its initial token.
+The worst emission gap shrank because the second prefill no longer
+runs between the first two emissions. Mean TTFT increased. Do not
+enable this for interactive traffic by default. Consider a single
+native execution owner advancing two explicit layer cursors only
+for already queued bulk requests. Keep separate attention and
+convolution, one set of expert slots, and an independent prefill
+fallback. The two suspended host stacks are an experimental timing
+fixture only. No cancellation, fairness under new arrivals, memory
+pressure recovery or production scheduling guarantee follows from
+these four pairs.
+
+## Combining expert products after sharing layer residency
+
+Hypothesis: each expert used by both lanes can be expanded once,
+then projected twice as wide. The existing `ifn_maya_tc_range`
+in [the adapted projection path](../../test/project_maya/inkling2_small_tc.cuh)
+already gathers, expands, runs gate/up, applies SwiGLU, expands
+down, runs down and scatters. Only its permutation and range boundaries
+change in this diagnostic. The same 16K buffers are used in both arms.
+
+Raw `pairgemms1` on core-1 contains the guarded `run.sh`, build flags,
+inputs, per-device outputs and `san.log`. Use a fresh directory
+containing a snapshot of the test tree. After the same GPU reservation,
+UUID, idle, memory and pressure checks, with CUDA 13.5 on the path:
+
+```sh
+set -eu
+d="$RAW/pairunion1/protected/pair8192"
+sed -e 's/ -shared / /' \
+    -e 's@inkling2_small_cuda_projections.cu@inkling2_small_union_replay.cu@' \
+    -e 's/-o nv.so/-o replay/' "$RAW/tcjoint1/build.sh" >build.sh
+bash build.sh
+python3 -B tools/analyze_small_union.py "$d" . --prepare
+sed -n '1p;41p' gpu0.in >mini.in
+CUDA_VISIBLE_DEVICES="$GPU0" compute-sanitizer --tool memcheck --error-exitcode 8 ./replay <mini.in
+CUDA_VISIBLE_DEVICES="$GPU0" ./replay <gpu0.in >gpu0.out &
+pid=$!
+status=0
+CUDA_VISIBLE_DEVICES="$GPU1" ./replay <gpu1.in >gpu1.out || status=1
+wait "$pid" || status=1
+test "$status" = 0
+python3 -B tools/analyze_small_union.py "$d" .
+```
+
+Measured 96 layer shapes per GPU from the two repository pairs,
+excluding warm-up prompts. Each shape ran one untimed equality pass
+then five measured passes in alternating order. GPU 0 group count
+fell from 32,571 to 17,319 and GPU 1 from 32,507 to 17,286.
+All populated FP32 output slots were finite and bitwise identical on
+the equality pass. Memcheck passed layers 0 and 40 on GPU 0.
+The fixture uses synthetic packed weights, scales, input values
+and row permutations. Only the per-expert counts are measured routes.
+
+| Sweep | Separate ms min / median / max | Combined ms min / median / max |
+|---|---:|---:|
+| NVFP4 | 4025.96 / 4029.05 / 4039.98 | 3143.07 / 3150.71 / 3154.40 |
+| MXFP8 | 856.05 / 856.32 / 858.66 | 671.34 / 672.98 / 673.70 |
+| All | 4882.28 / 4885.29 / 4898.64 | 3814.46 / 3823.69 / 3827.94 |
+
+For each repetition sum the slower CUDA event interval per layer
+across independently running devices, then summarize those sums.
+This models a barrier after each layer. It excludes transfers,
+host permutation, final reduction, actual synchronization and overlap
+with cache misses. No end-to-end timings or token latency come from
+the replay. GPU 0's cumulative median fell from 4683 to 3627 ms
+and GPU 1's from 4703 to 3646 ms.
+
+The modeled 21.7% projection time reduction would save 1.06 s if
+it transferred completely to the 25.40 s two-pair prefill. That
+would increase throughput by roughly 4.4% before extra costs. A
+16K output buffer also needs 1152 MiB more per card than 8K.
+Keep the replay for qualification. Defer integrating combined
+products until a real trace establishes that the saved time can
+outweigh lost overlap and extra memory. Prefer investigating the
+remaining exposed transfer and attention intervals first.
+
+## Single-row clipping with two independent histories · 16 December
+
+Each lane still has a private attention state. The paired attention
+path invokes the [single-query kernel](inkling2-small-results.md#parallel-clipping-for-a-single-attention-row--16-december)
+once per lane. No sharing of KV, changes to projections, routing,
+prefetch or scheduling. The solo screen saved about 1 ms per row.
+At 16 aggregate tok/s that suggests a small effect even if all of
+the saved time translates to the two-history schedule.
+
+Raw `clipb2/run.sh` builds the existing `pairwindow8k1` CUDA library
+with only `-DIFN_SMALL_DECODE_CLIP` added. Run the existing 8K corpus
+turnover command using `TC_PAIR=protected TC_TURNOVER=corpus`,
+`TC_OUTPUTS=128` and `REPEAT=3`, first with v2 then v3. This uses
+separate prompt passes, followed by striped joint decode. The
+alternating-layer scratch patch is absent. Both arms passed the
+six-history comparison with `protectedcorpus1/serial` via
+`qualify(..., window8k=True)`, allowing only the declared v2 to v3
+attention version in the candidate alongside the usual experiment
+differences. The initial paired run used 8192 / 8191 tokens and the
+next two pairs used distinct 8192-token corpus prompts.
+
+| Two active requests | v2 | v3 |
+|---|---:|---:|
+| Initial decode s | 13.308 | 13.020 |
+| C/docs and Python/CUDA decode s | 17.856 / 13.926 | 17.513 / 13.645 |
+| Aggregate prefill tok/s | 1019.33 | 1019.66 |
+| Aggregate decode tok/s | 15.98 | 16.30 |
+| Per lane during decode tok/s | 7.99 | 8.15 |
+| Pooled ITL p50 / p95 / p99 ms | 118.27 / 187.42 / 254.51 | 115.70 / 187.24 / 254.42 |
+| Longest ITL including second prompt ms | 8181 | 8121 |
+| Output/s including prompts | 8.00 | 8.08 |
+| Decode upload MiB per transition | 827.95 | 827.92 |
+| Sampled peak GPU 0 / 1 MiB | 90872 / 89308 | 89128 / 89310 |
+
+Rates exclude the initial pair. Each measured pair contributes 127
+decode transitions per lane, 508 in all. Both lanes stayed active
+throughout. The screen found 2.0% higher aggregate decode and 1.0%
+higher end-to-end throughput. One process per arm and two distinct
+pairs give insufficient evidence for promotion. Sequential prefill
+still stalls the first lane. These results do not qualify a service
+latency target or MTP.
+
+## Stage overlap after two independent long prompts
+
+### Hypothesis and scope
+
+The 24/24 split leaves one card waiting during most single-request
+decode steps. Two independent requests can use different halves of
+the model at the same time. With identical stage durations, negligible
+handoff cost and no contention the upper bound is 2× alternating
+scalar throughput. This tests the same scheduling idea as the
+existing short-prompt [pipeline](../../test/inkling2_small_pipeline.py)
+with the TC prompt loader. It uses no joint matrix products or MTP.
+
+On core-1 `stage8k1/run.sh` modifies an isolated copy of the
+qualification driver. Its `experiment.patch` SHA-256 is
+`801f09e3a18958d9e9947feeadf46a9755fcb07312803cd3416bd5df2f24b2e6`.
+The original source is `orig.py` in the same directory. With the
+`clipb2` build and corpus settings, use `TC_PAIR=scalar`, unchanged
+8K workspace, no explicit peer mapping, local layer-owner eviction,
+two sequential prompts and one 128-output budget each. Apply the
+patch only in scratch. Run `bash tools/benchmark_small_campaign.sh extended`
+with `IFN_STAGE_OVERLAP` unset for control and set to 1 for the
+candidate. The tag `stage_trial=two-stage-handoff-v1` is present on
+every candidate pair. Retain the same short-lived two-worker setup
+inside the measured decode interval.
+
+- Each worker advances a private sequence. It holds stage zero through
+  the synchronous frame transfer and acquires stage one before yielding
+  stage zero. The head runs back on GPU 0. Release stage one **before**
+  acquiring zero for the head, so there is no circular wait.
+- Both workers share the same immutable checkpoint, each device's
+  exclusive projection workspace and an expert bank sized for all
+  host payloads. Serialize host bank lookups and require no RAM
+  eviction. This protocol cannot lend evictable backing to a second
+  worker without an explicit lifetime guarantee.
+- The stage spans include waits and host work. Their overlap measures
+  simultaneous ownership. Only a CUDA timeline could quantify SM
+  concurrency. Both directions passed the unmapped handoff sentinel.
+- Compare each lane to `protectedcorpus1/serial` with the known 16K
+  to 8K single-window reservation and v2 to v3 attention version
+  differences checked explicitly. The existing scalar checker requires
+  exact tokens, both logit digests, TC pick counts, complete expert
+  accounting and alternating emission order. A free-running scheduler
+  would require a separate ordering contract.
+
+### Repository excerpts
+
+`stage8k1` starts with C/English (8192 / 8191), then C/docs and
+Python/CUDA (8192 each). Prefix reuse is off. Pool the latter two
+pairs, 508 decode transitions and 512 outputs. Both arms matched all
+six reference histories. For each of the three pairs, upload bytes
+matched exactly per GPU. Both measured zero filesystem inputs, swap
+and host bank evictions.
+
+| Measure | Alternating | Stage overlap |
+|---|---:|---:|
+| Initial decode s | 18.344 | 12.088 |
+| Two measured decode times s | 19.958 / 15.170 | 13.142 / 9.625 |
+| Aggregate decode tok/s | 14.46 | 22.31 |
+| Mean per lane during decode tok/s | 7.23 | 11.16 |
+| Pooled ITL p50 / p95 / p99 ms | 128.42 / 212.81 / 333.16 | 83.32 / 143.40 / 212.21 |
+| Worst gap including peer prompt s | 10.505 | 10.542 |
+| Prefill tok/s | 773.49 | 772.36 |
+| Useful output/s including prefill | 6.60 | 7.84 |
+| Upload MiB per transition | 888.97 | 888.97 |
+| Sampled peak GPU 0 / 1 MiB | 90872 / 89310 | 90686 / 91254 |
+| Peak RSS KiB | 379684924 | 379690980 |
+
+Decode improved 54.3% and end-to-end output 18.8%. Expert cache high
+water marks were identical, with 64,413,646,848 pinned bytes in
+each process. On C/docs the two stage spans summed to 24.024 s in
+13.142 s wall time. Python/CUDA used 17.455 s in 9.625 s. The first
+lane still waits for the entire second prompt after its first token.
+
+The [striped v3 screen](#single-row-clipping-with-two-independent-histories--16-december)
+on the same prompt IDs gave 16.30 aggregate decode tok/s but 8.08
+output/s including prefill. Local eviction across the stage boundary
+costs prompt reuse. The overlap experiment wins on decode alone and
+still trails that schedule through completion on this output budget.
+
+### Reversed order on mixed prompts
+
+`stage8k2/run.sh` uses the identical scratch driver (both patched files
+SHA-256 `d596df547bd554a14ec60ca7e9b3c21356e784dd0fa49375cb51da0ea7c1032c`).
+Use `TC_TURNOVER=1`, reference `stripefresh1/serial`, candidate first,
+then unset `IFN_STAGE_OVERLAP` for the control. Same initial pair and
+budgets. The next pairs are Hungarian/math and legal/extraction.
+All six histories per arm matched the independent reference under
+the same checks, including original emission order.
+
+| Measure | Alternating | Stage overlap |
+|---|---:|---:|
+| Initial decode s | 18.371 | 12.369 |
+| Two measured decode times s | 13.124 / 12.912 | 8.347 / 8.135 |
+| Aggregate decode tok/s | 19.51 | 30.82 |
+| Mean per lane during decode tok/s | 9.76 | 15.41 |
+| Pooled ITL p50 / p95 / p99 ms | 94.57 / 174.31 / 224.52 | 58.68 / 113.82 / 158.37 |
+| Worst gap including peer prompt s | 8.515 | 8.661 |
+| Prefill tok/s | 911.23 | 901.70 |
+| Useful output/s including prefill | 8.24 | 9.67 |
+| Upload MiB per transition | 518.85 | 518.82 |
+| Sampled peak GPU 0 / 1 MiB | 90686 / 91250 | 90872 / 91250 |
+| Peak RSS KiB | 367447232 | 367456552 |
+
+Decode improved 58.0% and end-to-end output 17.3%. Prefill fell
+1.0%. The sole upload difference was 17,915,904 fewer bytes on
+GPU 0 in the Hungarian/math decode. Again no filesystem inputs,
+observed swap or RAM evictions. Different workloads and two measured
+pairs per comparison preclude a release claim. A reversal on the same
+inputs and six warm repetitions per arm remain necessary.
+
+**Decision for review.** Preserve this as an isolated feasibility
+experiment. The largest observed gain came from executing different
+requests concurrently on the two layer owners. The cost is reduced
+expert reuse during subsequent prompts and a long wait after lane
+zero's first token. Test alternating-layer prompt preparation with
+this two-stage decode before deciding on a maintained scheduler.
+Require a device trace, bounded admission and lifetime tests for
+failure, unequal completion, cancellation and safe retirement.
+Keep evictable host storage excluded until outstanding transfers
+can retain their backing across evictions. No changes to the public
+API, Mini, server or ordinary Small scheduler.
