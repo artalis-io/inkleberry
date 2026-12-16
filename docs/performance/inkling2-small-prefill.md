@@ -3169,3 +3169,117 @@ counts, with zero prompt swap recorded. Exclude these new trace
 runs from timing because they write JSONL within TTFT. This is
 agreement inside the experimental profile. The scalar discrepancy
 above remains open.
+
+### Native block-scaled NVFP4 operator experiment · 16 December 2026
+
+**Decision.** Carry four activation components forward to a routed
+layer replay. Reject single-component FP4 for now. Keep this experiment
+in test code, separate from the FP32 reference, the existing FP16
+Tensor Core experiment, Mini and the serving ABI. No end-to-end speed
+or generation quality claim follows from these operator measurements.
+
+Small layers 0–39 already store E2M1 expert weights with E4M3 scales
+per 16 values. The control expands weights to FP16 and casts inputs to
+FP16 for fixed cuBLASLt algorithm 67. The candidate keeps the original
+weight bytes, reorders scales into [cuBLASLt tiles](https://docs.nvidia.com/cuda/cublas/index.html#d-block-scaling)
+and packs FP32 activations into E2M1 with the same block size.
+For component j starting at zero, multiply the residual block peak by
+16 × 8^j / 6 and round the scale to E4M3. Encode, reconstruct, subtract
+and repeat. Concatenate components as rows of a single GEMM, pad to
+16 rows, accumulate into FP32 and fold in fixed order with factors
+1, 1/8, 1/64 and 1/512 after GEMM alpha 1/16. This trades more arithmetic
+and output scratch for lower activation error. At 512 routed rows the
+four-component projection reserves 36 MiB for output versus 9 MiB for
+one, while avoiding a 40.5 MiB expanded gate/up matrix in a future
+implementation. The probe allocates both arms. The fixed gain is
+experimental. The driver rejects nonfinite inputs and magnitudes
+above 168. Broader activation ranges and residual saturation need review.
+
+On core-1 GPU 0 (RTX PRO 6000 Blackwell Max-Q, CUDA 13.5), Nsight
+Systems recorded 1,059 invocations of
+`nvjet_sm120_oosss_mma_64x64x256_4_32x32x256_tmaAB_alignCD4_bz_vec16_ue4m3_TNNN`
+across three native arms and 353 FP16 control GEMMs at 128 rows.
+Compute Sanitizer memcheck with full leak checking reported zero
+errors on the 17-row four-component down projection.
+
+#### Projection timings and accuracy
+
+Microseconds for gate/up plus down, median across three layers of
+the sum of per-projection medians. Each arm ran once for validation
+then 11 CUDA event samples of 32 repeated calls, same device pointers
+and fixed arm order. Weights can be hot in L2. Control includes expansion
+and casting. Native includes scale reordering, activation packing, GEMM
+and any component fold. Pretiled excludes weight scale reordering.
+These are matched local products. Excluded costs include staging,
+routing, gather, nonlinearity, scatter, communication and scheduling.
+
+| Rows | Components | FP16 µs | Native µs | Speedup | Pretiled µs | Worst native expert relative L2 |
+|---:|---:|---:|---:|---:|---:|---:|
+| 128 | 1 | 68.56 | 30.16 | 2.27× | 23.89 | 0.157724 |
+| 128 | 2 | 68.52 | 40.88 | 1.68× | 34.76 | 0.014572 |
+| 128 | 3 | 69.67 | 52.55 | 1.33× | 46.32 | 0.001345 |
+| 128 | 4 | 68.59 | 57.44 | 1.19× | 51.47 | 0.000122 |
+| 512 | 1 | 228.15 | 51.88 | 4.40× | 46.05 | 0.161868 |
+| 512 | 2 | 228.25 | 92.84 | 2.46× | 87.20 | 0.014977 |
+| 512 | 3 | 228.22 | 142.60 | 1.60× | 136.53 | 0.001374 |
+| 512 | 4 | 228.46 | 182.07 | 1.25× | 177.24 | 0.000126 |
+
+The main sweep used the busiest expert in each of layers 0, 19 and
+39 from one 8,192-token C prompt, at 1, 17, 128 and 512 rows.
+The second sweep used frequency rank 16 in layers 5, 22 and 36.
+At 31, 64, 129 and 256 rows the four-component speedups were 1.85×,
+1.58×, 2.01× and 1.39×. Shape sensitivity matters. A single row here
+still uses the prefill GEMM control and cannot predict decode speed.
+
+Across 60 cases, both same-input projections agreed within 4.44e-8
+relative L2 with independently rounded components reconstructed and
+multiplied in FP64. The driver now enforces 1e-6 for this arithmetic
+check. Separately, propagate each arm through the CPU FP64 gated
+activation with the checkpoint outer scale, cast to FP32 and rerun
+down. Compare with the unrounded FP64 expert using the same checkpoint
+weights. The common final down multiplier cancels in relative error.
+Four components reduced error in all 24 comparisons (0.000077–0.000126
+versus FP16 0.000248–0.000362). One component produced 10–16.4% error
+despite exact agreement with its quantized reference. These tests
+exclude the real CUDA activation, router and later layers. The sampled
+rows overlap within a prompt. Qualify routing, logits, memory pressure
+and free generation separately before considering promotion.
+
+#### Reproduction
+
+Base 57d6542 plus the two operator fixtures in this change. CUDA
+source SHA-256 `1da2d246fd748ff21caa8f7f6736802e0cef0a59507748086c9dd19164078abd`.
+Raw root on rtx-85b4 is
+`/data/scratch/ifn-small-cuda-expert.w5A5zpgX/profile-src/campaign-1797288641400`.
+Use the recorded GPU guard and environment in each run.sh.
+fp4probe04 contains the primary sweep, fp4probe06 contains check.log,
+down.out and fp4.sqlite, fp4probe07 contains the second sweep.
+The initial build required explicit architecture-specific code generation.
+The first sanitizer wrapper searched stderr for the summary printed on
+stdout. The corrected run also checks leaks.
+
+```bash
+MODEL=/data/models/safetensors/inkling-2-small-885d78bfca61
+capture=$PWD/../ep4/capture/long8192
+export OPENBLAS_NUM_THREADS=6 OMP_NUM_THREADS=6 INKLEBERRY_TEST_GUARD_STDERR=1
+/usr/local/cuda-13.5/bin/nvcc -std=c++20 -O3 --Werror all-warnings --fmad=false \
+  -gencode arch=compute_120a,code=sm_120a -Itest -Icuda -Isrc \
+  test/inkling2_small_nvfp4.cu -lcublasLt -o probe
+probe_rows() {
+  python3 -B tools/run_cuda_smoke.py /usr/local/cuda-13.5/lib64 \
+    python3 -B test/inkling2_small_nvfp4.py "$MODEL" "$capture" ./probe "$@"
+}
+for layer in 0 19 39; do
+  for parts in 1 2 3 4; do
+    probe_rows --layer "$layer" --parts "$parts" --rows 1 17 128 512
+  done
+done
+for layer in 5 22 36; do
+  probe_rows --layer "$layer" --parts 4 --rank 16 --rows 31 64 129 256
+done
+```
+
+See the [earlier timing bound](inkling2-small-competitive-assessment.md)
+before estimating model impact. The earlier 2.375 s union includes
+overlapped work within an 11.579 s instrumented prompt. Even a free
+replacement could only remove that union under a fixed schedule.
