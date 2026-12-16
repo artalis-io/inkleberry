@@ -5,7 +5,10 @@ set -euo pipefail
 case ${1:-fast} in fast|tc-panel|tc-prefix|affinity-reference|affinity|mixed-turnover|pair-turnover|width-turnover|turnover|joint-turnover|capture-turnover|admission|quantum|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|capture-decode|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
 [[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held ||
    ( ${SUITE:-dev} = corpus && ( ${1:-} = tc-panel || ${1:-} = mtp ||
-      ( ${1:-} = extended && ${TC_VERIFY:-0} = 1 ) ) ) ]]
+      ( ${1:-} = extended && ${TC_VERIFY:-0} = 1 ) ||
+      ( ( ${1:-} = extended || ${1:-} = profile-extended ) &&
+        ${LENGTH:-} = 8192 && ${TC_OUTPUTS:-1} != 1 && -z ${TC_PAIR:-} &&
+        ${TC_TURNOVER:-0} = 0 && ${TC_VERIFY:-0} = 0 ) ) ) ]]
 [[ $GPU0 != "$GPU1" ]]
 [[ ${MTP_STRIPED:-0} = 0 || ( ${MTP_STRIPED:-0} = 1 && ${1:-} = extended &&
                              ${TC_VERIFY:-0} = 1 && ${MTP_GROUPED:-0} = 1 ) ]]

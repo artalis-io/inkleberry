@@ -15,9 +15,19 @@ from replay_small_decode import HEADER, VECTOR, RECORD, LAYERS, STEPS, PROVENANC
 from replay_small_placement import placement
 from replay_small_continuation import StripeCache, prompt_survival, prompt_union, replay, residency_floor, selection_coverage
 from inkling2_small_blocks import resident_bytes
+from inkling2_small_energy import board_delta, meter
 
 
 class Decode(unittest.TestCase):
+    def test_energy_requires_two_distinct_boards_and_advancing_counters(self):
+        self.assertEqual(board_delta([2**40, 100], [2**40+123, 350]), [123, 250])
+        for a, b in (([42], [50]), ([3, 5], [8, 4]), ([3, 5], [3, 6])):
+            with self.assertRaises(ValueError):
+                board_delta(a, b)
+        for mask in ("", "0,1", "GPU-a,GPU-a", "GPU-a,GPU-b,GPU-c"):
+            with self.assertRaises(ValueError), meter(mask):
+                self.fail("Invalid GPU selection passed")
+
     def test_union_timings(self):
         rows = [[40, 11, 3]]
         lines = [f"40 {run} {arm} 14 2.5" for run in range(5) for arm in (0, 1)]

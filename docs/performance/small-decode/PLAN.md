@@ -1,0 +1,266 @@
+# Small CUDA decode on core-1
+
+Start from 37bfc9c on 17 December 2026, Europe/Budapest. Use the
+[experiment contract](../../design/inkling2-small-optimization.md#experiment-contract)
+and the [raw campaign root](../inkling2-small-results.md#reproduction).
+The pinned skill is fda968e7fc1996aa23c67139c755fe541c9d4be0.
+Keep the safetensors checkpoint at 885d78bfca61, FP32 reference,
+Mini, API and ABI unchanged. Gate any new arithmetic separately.
+Use the existing host, pin and VRAM budgets. Preserve the 2,344 tok/s
+[fresh rotation](../inkling2-small-competitive-assessment.md#matched-native-nvfp4x4-rotation-after-prompt-scan-changes).
+
+| Committed decode tok/s | Minimum | Strong | Stretch |
+|---|---:|---:|---:|
+| Single | 40 | 50 | 60 |
+| Single with speculation | 50 | 65 | 80 |
+| Two independent histories combined | 65 | 80 | 100 |
+| Four independent histories combined | 90 | 130 | 180 |
+
+1. Establish resident throughput, complete scalar traces and roofline.
+   Compare scheduling and cache mechanisms with the external engines.
+2. Prioritize avoidable stalls and repeated host round trips on the critical path.
+3. Recheck resident compute, narrow products, attention, head and graph opportunities.
+4. Measure expert placement, overlap and the cost of each tier.
+5. Qualify speculation and independent requests separately, including B=8.
+   Keep the [existing MTP controls](../inkling2-small-results.md#four-component-native-prefill-into-mtp1-16-december-2026).
+
+Use the nine workload families in the campaign, 128 through 32,768
+input tokens and 128, 512 and 2,048 outputs where supported. Separate
+cold from warm, changing prompts from repeated prompts and traces from
+timings. Use paired control / candidate / control runs with six or more
+warm observations. Check tokens, logit digests, routing, rollback and
+state before accepting speed. Include tail latency, memory, traffic,
+power and energy in qualification. Require regression and soak evidence
+before recommending a configuration.
+
+## 17 December · 00:08 CET · Resident expert ceiling
+
+Run dec17resident1/run.sh with the [matched-shape recipe](../../design/inkling2-small.md#matched-resident-experts)
+and `-DIFN_SMALL_EXPERT_CHANNELS` on both builds under the GPU UUID
+guard. CUDA 13.5, sm_120a, driver 620.70.10. Both 300 W Max-Q cards
+were idle and inference was inactive. Serialize devices and run native
+shapes, matched shapes, native shapes again. Binary SHA-256 prefixes
+527df0217748 and fbbcdabf279a. Each CSV has 12 paired samples per cell
+after three warm-ups, 32 invocations per sample, rotating 64 banks.
+All fixture checks passed. The table covers one token and eight experts.
+Times are medians in microseconds. Efficiency is median paired Mini time
+divided by Small time, multiplied by four only at native sizes.
+
+| GPU | Format | Mini | Small | Small return | Native efficiency | Matched width Small | Matched efficiency |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 0 | NVFP4 | 23.45 | 138.09 | 138.77 | 67.9% | 41.59 | 56.1% |
+| 0 | MXFP8 | 44.27 | 274.89 | 277.25 | 64.3% | 71.94 | 61.6% |
+| 1 | NVFP4 | 23.46 | 138.81 | 139.17 | 67.6% | 41.70 | 55.9% |
+| 1 | MXFP8 | 44.48 | 276.28 | 277.72 | 64.3% | 72.26 | 61.3% |
+
+Small's exact scalar projections, activation and ordered sum cost an
+estimated 7.72–7.79 ms for 40 NVFP4 and 8 MXFP8 layers. Matching
+Mini's work rate would put those operations near 5.2 ms. The potential
+saving is about 2.6 ms per step, far short of the entire gap to a 25 ms
+step. Mini uses different intermediate precision and fused kernels.
+Synthetic resident banks exclude the router, refill, attention and
+state. Use this estimate to prioritize full-request profiling. It
+does not qualify changing scalar arithmetic.
+
+## 17 December · 00:11 CET · Decode strategies checked in source
+
+- [Maya](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/src/ik2/ik2_main.cu#L11858-L11915)
+  splits expert ownership, dispatches uploads on two streams, starts
+  resident work before waiting on each copy event, then joins the peer.
+  Compare time from router completion to first upload and concurrent
+  work against the existing split decoder. This topology keeps attention
+  and KV on GPU 0. Account for the resulting unequal free space.
+- [Basalt](https://github.com/jesdga95/basalt/blob/2e7dafa63abc662e74090e994f3b85f041bdbbf3/src/models/inkling2/session_forward.cpp#L145-L164)
+  estimates next-visit routes and defers speculative L2 traffic on
+  long full attention. [Strata](https://github.com/Niko1221/Strata/blob/a88dd186889428aff77f9c1d2ad24974d06e2957/engine/src/inkling2/cuda/ink_rtx5090_kernels.cuh#L2750-L2789)
+  starts down-weight prefetch from gate/up blocks. A resident cache
+  line and a missing 17–31 MiB expert have very different costs.
+  Check prediction precision and useful lead time before spending PCIe
+  bytes. Neither source establishes a Small speed on this machine.
+- [2fast2inkling](https://github.com/thepiglab/2fast2inkling/blob/15202d56414d0bc84ef1c755672d3a6f4d6af9a7/patches/sm120/srt_models_inkling2.diff)
+  replicates the LM head to avoid a logits gather. The existing scalar
+  path has a single head owner. Replication would consume cache space
+  without removing a gather. Revisit only if the partition changes.
+
+Independent analysis only. No external code imported.
+
+## 17 December · 00:09–00:16 CET · Unmodified 8K scalar decode
+
+Run dec17solo1/run.sh from the campaign root. Host 3fbad19eb6ed,
+CUDA e6cab98dece7 and text driver fb1491a78e44. Use native07/env.sh
+under the serial reservation, then
+
+```bash
+export CUDA=$PWD/../nativeLtpair/nv.so HOST=$PWD/../dense512pair/layerhost.so
+export MAYA_TC=native-nvfp4x4-f32-v1 EXPERT_PINNED_MIB=61432 NO_PEER_ACCESS=1
+export INKLEBERRY_TEST_GUARD_STDERR=1 OPENBLAS_NUM_THREADS=6 OMP_NUM_THREADS=6
+unset SCAN_KEEP_ROWS PREFETCH_YIELD PROMPT_PREFETCH
+export TC_OUTPUTS=512 DECODE_LOCAL_LRU=ranked LENGTH=8192 REPEAT=7 SUITE=dev TC_TURNOVER=0 OUT=$PWD/trial
+bash tools/benchmark_small_campaign.sh extended
+python3 -B tools/benchmark_small_campaign.py summarize trial/long8192/generation.json
+```
+
+The generated C workload is deliberately repetitive. All seven
+generations agreed on 512 output IDs (62 distinct) and prompt and
+committed logit hashes. This diagnoses the engine under a fixed
+routing pattern. Use repository source separately to test generality.
+
+| Sample | TTFT s | Decode tok/s | End-to-end output/s | GPU 0 / 1 decode uploads GiB |
+|---|---:|---:|---:|---:|
+| First | 25.58 | 20.75 | 10.20 | 43.85 / 169.10 |
+| Six warm, median | 11.33 | 21.57 | 14.71 | 35.21 / 143.13 |
+
+TTFT excludes initialization. Warm decode counts 511 transitions per
+generation and ranged from 20.12 to 21.98 tok/s. Pooled token intervals
+were 41.58 / 78.61 / 126.66 ms at p50 / p95 / p99. Peak GPU samples
+90,700 / 91,244 MiB, maximum RSS 297,861,160 KiB. No reported swaps.
+Repeat five included 4.72 GiB of process reads in prefill and 1.99 GiB
+during decode. Retain the slow repeat. This is not a storage-free
+performance control. Each warm transition required 357.38 MiB on
+average. GPU 1 took 80% of these bytes. At the historical single-link
+53.6 GiB/s pinned rate that costs 6.51 ms if serialized. Only 122.33
+MiB arrived from pinned memory per transition.
+
+### Warm Nsight Systems attribution
+
+In dec17ns1 use the same environment, a new OUT directory and
+`PROFILE_WARM=1 bash tools/benchmark_small_campaign.sh profile-extended`.
+The trace covers the second generation. Analyze with
+
+```bash
+python3 -B tools/analyze_small_campaign.py --warm-refills \
+    trial/long8192.sqlite ../dec17solo1/trial/long8192 >layers.json
+```
+
+Both requests matched IDs, logit digests and per-GPU prefill pick
+counts. Trace bytes reconciled with its own process. GPU 1 uploaded
+101,523,456 bytes more than in the untraced repeat. GPU 0 matched.
+Use this trace for attribution only. The 511 steps include 24,528
+post callbacks. On one full miss the driver used eight scalar expert
+calls and one convolution after the post callback. Include that path
+in the layer interval. Reject malformed fallback groups, transfers
+outside their layer and disagreement with per-device cache counters.
+
+| Disjoint wall time | ms/step |
+|---|---:|
+| Kernels only | 19.852 |
+| Copies only | 11.896 |
+| Copies and kernels | 0.002 |
+| Neither | 15.052 |
+| Total | 46.802 |
+
+The two GPUs recorded zero simultaneous kernel or copy time.
+Per step there were 1,110 launches and 192 stream synchronizations.
+BF16 projection kernels took 8.40 ms, exact expert products 7.00 ms,
+value products 1.94 ms and attention scores 0.94 ms. These are parts
+of kernel time. Idle intervals outside CUDA runtime calls accounted
+for 7.78 ms. Another 4.45 ms of idle time fell inside copy calls
+and 1.54 ms inside allocation and free. These figures exclude device
+activity during those calls.
+
+| Layers | Upload GiB | Minimum hit-only visits per layer | Estimated excess ms/step | Copy without kernels ms/step |
+|---|---:|---:|---:|---:|
+| 0–23 | 35.21 | 404 | 4.93 | 3.46 |
+| 24–39 | 85.05 | 256 | 7.11 | 4.59 |
+| 40–47 | 58.18 | 296 | 5.15 | 3.55 |
+
+Subtract each layer's median hit-only visit from each visit with
+uploads. The signed difference includes transfer, scheduling and
+changed work. Replacing all such visits with their hit medians would
+leave about 29.6 ms per step (33.8 tok/s). Removing all idle time
+alone leaves 31.75 ms (31.5 tok/s). These scenarios overlap. Holding
+the traced kernel union fixed, 40 tok/s leaves only 5.15 ms for all
+uncovered movement and gaps. Reaching 60 tok/s also requires less
+serialized device work. Prioritize a shorter device-resident path
+and concurrent transfers before changing the resident arithmetic.
+
+## 17 December · 00:16–00:24 CET · Repository C source and link limits
+
+Repeat the 8K commands with `SUITE=corpus`. Link
+`../cktim1/corpus` as `corpus` and check `sha256sum -c ../cktim1/input.sha256`
+first. Raw dec17real1 and dec17realNs1, shell SHA-256 prefix
+fc4cbed67144. The source combines weight recipes, tokenizer,
+stream and Inkling code. All seven generations agreed on 512 output
+tokens (87 distinct) and prompt and committed logit digests.
+
+| Sample | TTFT s | Decode tok/s | End-to-end output/s | GPU 0 / 1 decode uploads GiB |
+|---|---:|---:|---:|---:|
+| First | 39.67 | 16.49 | 7.25 | 118.00 / 143.73 |
+| Six warm, median | 12.09 | 19.95 | 13.60 | 117.67 / 116.21 |
+
+Warm decode range 17.83–20.01, pooled intervals 45.18 / 83.81 /
+136.60 ms at p50 / p95 / p99. Median warm prefill 678 tok/s on
+this repeated prompt with ranking and decode enabled. The distinct
+21,800-token scan is a separate prefill regression gate.
+Sampled peaks 90,702 / 91,270 MiB, 333,638,748 KiB maximum RSS and no
+reported swap. First request read 75.58 GiB. First repeat read 0.85
+GiB. Last five reported zero storage reads. Traffic split changed
+from 20/80 to 50/50 across prompts at the same layer cut.
+
+Trace matched predictions, logits, picks and its own byte counters.
+Compared with untraced repeat two, additional GPU uploads were
+35,831,808 and 50,761,728 bytes. Disjoint wall components in ms
+per transition were kernel only 19.910, copy only 16.080, both
+0.003 and neither 16.673. The two devices had zero simultaneous
+kernel or copy activity. About 1,123 launches and 210 stream
+synchronizations per step. Of the 16.673 ms idle, 8.18 ms fell
+outside the CUDA runtime, 5.60 inside copy calls, 1.46 inside
+allocation/free. Replacing miss times by the layer hit medians
+leaves 29.98 ms, or 33.4 tok/s. That result is close to the
+synthetic estimate despite the very different traffic split.
+
+### Can whole experts use both PCIe links?
+
+Use `--warm-refills` with the two traces above. The analyzer groups
+the eight selected slots by layer and step, checks device ownership,
+matches every layer visit to the enclosing step and reconciles payloads,
+misses and route misses with the corresponding cache. Files layers.json
+in each trace directory. Recompute the timer from the trace, never
+from nominal occupancy. The following **modeled** service times use
+the observed miss histograms and assume pinned sources, no overhead
+and no inter-layer prefetch.
+
+| Prompt | Visits with misses | One miss | One link ms/step | Ideal whole experts | Ideal split weights |
+|---|---:|---:|---:|---:|---:|
+| Generated C | 6,286 | 4,356 | 6.52 | 4.99 | 3.26 |
+| Repository C | 8,441 | 5,737 | 8.54 | 6.46 | 4.27 |
+
+For k misses within one layer, count k units at 53.6 GiB/s on one
+link, ceil(k/2) at the same rate when independently balancing whole
+experts on each visit, or k at 107.1 GiB/s for ideal half weights.
+Units are 17,915,904 bytes before layer 40 and 32,845,824 after.
+There is no allowance here for rebalancing, registration cost or
+communication. Copy time can overlap with resident work. Only 18%
+of actual repository C decode payload came from pinned memory.
+Whole-expert placement alone can save at most about 2.08 ms of the
+modeled pinned transfer time at this miss pattern. Avoid assuming a
+twofold transfer speedup for a balanced total across the request.
+
+The [logical weights](../../design/inkling2-small-optimization.md#resident-speed-targets)
+cost approximately 13.1 ms per step at the earlier measured 1,470 GB/s
+device copy rate, before KV, intermediate reads and cache effects.
+Logical bandwidth differs from hardware DRAM traffic. The current
+driver restricts profiler counters to administrators and noninteractive
+sudo was unavailable. No tensor-pipe or DRAM counter claim.
+
+## 17 December · 00:23–00:26 CET · Energy counter qualification
+
+Raw dec17hu1. Keep the scalar recipe and set `SUITE=held`,
+`TC_OUTPUTS=128` and `INKLEBERRY_SMALL_ENERGY=1`. The test-only meter
+opens NVML by the two UUIDs in CUDA_VISIBLE_DEVICES. It reads cumulative
+millijoules before and after each phase outside the throughput timers.
+The first prediction belongs to prefill. Both boards count even while
+waiting. No subtraction for idle power. These are board readings,
+excluding CPU, RAM, SSD and conversion losses at the wall.
+
+Warm Hungarian 8,192-token prompt, six repeats after startup. Median
+TTFT 9.41 s, median decode 21.36 tok/s (18.18–21.60), p50/p95/p99
+38.18/97.46/156.92 ms. Median combined decode power 284.63 W and
+13.41 J per committed transition (13.12–14.48), using the sum of
+`decode_board_mj` divided by 127,000. First request 35.56 s TTFT,
+12.70 tok/s and 18.76 J per decode transition. First repeat read
+0.95 GiB across both phases. All seven 128-token generations matched
+each other on ID sequence and digests. Energy collection was disabled
+on the two preceding panels. No cross-panel speed comparison.
+Both cards returned to idle. The pre-existing inference service stayed
+inactive and host metrics remained active.

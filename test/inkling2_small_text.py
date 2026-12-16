@@ -2204,6 +2204,9 @@ def generate(args, library, loader, profile, caches):
     from inkling2_small_verify import first_token
     from inkling2_small_tc_pair import rank_prompt
 
+    energy = os.getenv("INKLEBERRY_SMALL_ENERGY") == "1"
+    if energy:
+        from inkling2_small_energy import board_delta, meter
     results = []
     capture = os.getenv("INKLEBERRY_SMALL_CAPTURE_MOE") == "1"
     if capture and not (args.prompt_post and args.logit_digest and args.generate == 1):
@@ -2243,7 +2246,9 @@ def generate(args, library, loader, profile, caches):
                 with (args.output / f"logits-{run}.f32").open("xb") as file:
                     file.write(scores)
 
-        with (loader.lane(library, len(prompt) + args.generate, profile, args.layer_cut) as lane,
+        energy_context = meter(os.environ["CUDA_VISIBLE_DEVICES"]) if energy else nullcontext()
+        with (energy_context as read_energy,
+              loader.lane(library, len(prompt) + args.generate, profile, args.layer_cut) as lane,
               token_step(args, library, loader, lane, inspect=record if digest else None) as step):
             # Diagnostic only. Trace I/O is inside TTFT, so never use these
             # runs as performance samples.
@@ -2260,6 +2265,8 @@ def generate(args, library, loader, profile, caches):
             if args.long_prefill:
                 swap_before = prompt_swap_bytes()
             with trace as loader.prompt_trace, tensors as loader.expert_capture, mark(b"ifn_prompt"):
+                if energy:
+                    start_mj = read_energy()
                 start = time.monotonic()
                 if run and args.frequency_reset:
                     # Charge rebuilding the queues to TTFT. No device slot moves.
@@ -2268,6 +2275,8 @@ def generate(args, library, loader, profile, caches):
                 with ram.pageable_prompt() if getattr(args, "pin_decode", False) else nullcontext():
                     tokens = [first_token(step, prompt, args.prefill_width, args.prompt_last)]
                 ttft = time.monotonic() - start
+                if energy:
+                    ready_mj = read_energy()
                 prefilling = False
                 if args.long_prefill:
                     body = loader.head_start - start
@@ -2297,6 +2306,8 @@ def generate(args, library, loader, profile, caches):
             decode_step = trace_stage(b"ifn_scalar_step")(step) if args.continue_tc else step
             phase = b"ifn_warm_decode" if run == 1 and os.getenv("PROFILE_WARM") == "1" else b"ifn_decode"
             with records as loader.decode_trace, mark(phase), ExitStack() as scoped:
+                if energy:
+                    decode_mj = read_energy()
                 for _ in range(1, args.generate):
                     if tokens[-1] in eos:
                         break
@@ -2315,6 +2326,8 @@ def generate(args, library, loader, profile, caches):
                     drain = time.monotonic()
                     scoped.close()
                     latencies[-1] += time.monotonic() - drain
+                if energy:
+                    end_mj = read_energy()
             loader.decode_trace = None
             if args.continue_tc and (loader.handoff.calls - before_calls != len(latencies) or
                                      loader.handoff.bytes - before_bytes != len(latencies) * 5 * HIDDEN * 4):
@@ -2324,6 +2337,10 @@ def generate(args, library, loader, profile, caches):
                                 expert_tiers=expert_traffic(before, after),
                                 prefill_expert_tiers=expert_traffic(before, boundary),
                                 decode_expert_tiers=expert_traffic(boundary, after)))
+            if energy:
+                results[-1]["prefill_board_mj"] = board_delta(start_mj, ready_mj)
+                if latencies:
+                    results[-1]["decode_board_mj"] = board_delta(decode_mj, end_mj)
             if args.maya_tc:
                 counts = [end["prompt_tiles"]["tc_picks"] - start_report["prompt_tiles"]["tc_picks"]
                           for start_report, end in zip(before, boundary, strict=True)]

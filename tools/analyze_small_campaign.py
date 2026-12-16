@@ -10,7 +10,7 @@ from statistics import median
 
 from analyze_small_prefill import activity_seconds
 from benchmark_small_campaign import summarize, turnover_identity
-from inkling2_small_reference import HIDDEN, TOP_K
+from inkling2_small_reference import HIDDEN, LAYERS, TOP_K
 
 
 def utilization(rows, start, end):
@@ -596,7 +596,111 @@ def stage_continuation(path, reference):
                     activity_s=activity, kernels=kernels, uploads=uploads, overlap=overlap)
 
 
-def continuation(path, reference, *, warm=False):
+def scalar_post_spans(callbacks):
+    """Include the scalar fallback when all eight slots are absent."""
+    spans = []
+    routed = 0
+    open_post = False
+    last = 0
+    for start, end, label in callbacks:
+        if not last <= start < end:
+            raise ValueError("Invalid scalar callbacks")
+        last = end
+        if label == "ifn_stage_routed" and open_post and routed < TOP_K:
+            routed += 1
+        elif label == "ifn_stage_device_convolution" and routed == TOP_K:
+            spans[-1] = spans[-1][0], end
+            routed = 0
+            open_post = False
+        elif routed or label in ("ifn_stage_device_convolution", "ifn_stage_routed"):
+            raise ValueError("Invalid scalar fallback")
+        else:
+            open_post = label == "ifn_stage_decode_post"
+            if open_post:
+                spans.append((start, end))
+    if routed:
+        raise ValueError("Incomplete scalar fallback")
+    return spans
+
+
+def scalar_refills(steps, spans, activities, tiers, cut):
+    """Match synchronous post callbacks to layers and quantify refill exposure."""
+    if not 0 < cut < LAYERS or len(spans) != LAYERS * len(steps) or not steps:
+        raise ValueError("Incomplete scalar layer trace")
+    for step, (start, end) in enumerate(steps):
+        if not start <= spans[step * LAYERS][0] < spans[(step + 1) * LAYERS - 1][1] <= end:
+            raise ValueError("Layer outside scalar step")
+
+    def on_owner():
+        index = 0
+        for a, b, gpu, source, size in activities:
+            if source is not None:
+                while index < len(spans) and a >= spans[index][1]:
+                    index += 1
+                if (index == len(spans) or not spans[index][0] <= a < b <= spans[index][1]
+                        or gpu != int(index % LAYERS >= cut)):
+                    raise ValueError("Expert upload outside owning layer")
+            yield a, b, source, size
+
+    rows = expert_uploads(spans, on_owner())
+    layers = []
+    layouts = expert_layouts()
+    for layer in range(LAYERS):
+        visits = rows[layer::LAYERS]
+        unit = sum(layouts[int(layer >= 40)])
+        hits, refills = [], []
+        histogram = [0] * (TOP_K + 1)
+        misses = 0
+        for (a, b), row in zip(spans[layer::LAYERS], visits, strict=True):
+            count, remainder = divmod(row["pinned_bytes"] + row["pageable_bytes"], unit)
+            if remainder or count > TOP_K:
+                raise ValueError("Incomplete scalar expert payload")
+            misses += count
+            histogram[count] += 1
+            (refills if count else hits).append(b - a)
+        # Counterfactual includes the scheduling cost of a miss. Keep signed
+        # differences and leave layers without a hit control unidentified.
+        excess = (sum(refills) - len(refills) * median(hits)) / 1e9 if hits else None
+        layers.append(dict(layer=layer, miss_histogram=histogram,
+                           hit_calls=len(hits), refill_calls=len(refills),
+                           misses=misses, upload_bytes=unit * misses, hit_s=sum(hits) / 1e9,
+                           refill_s=sum(refills) / 1e9, excess_s=excess,
+                           exposed_s=sum(r["exposed_s"] for r in visits),
+                           overlap_s=sum(r["overlap_s"] for r in visits)))
+    for group, tier in zip((layers[:cut], layers[cut:]), tiers, strict=True):
+        if (sum(r["upload_bytes"] for r in group) != tier["expert_upload_bytes"]
+                or sum(r["misses"] for r in group) != tier["misses"]
+                or sum(r["refill_calls"] for r in group) != tier["route_misses"]):
+            raise ValueError("Scalar layer refills disagree with cache counters")
+    return layers
+
+
+def refill_bounds(layers, steps):
+    """Fixed routing and no lookahead. Service times exclude all compute."""
+    # core-1 measurements for one and two pinned links in GiB/s.
+    single, dual = 53.6, 107.1
+    if steps < 1 or not layers:
+        raise ValueError("Missing scalar samples")
+    totals = Counter()
+    histogram = Counter()
+    for row in layers:
+        counts = row["miss_histogram"]
+        if len(counts) != TOP_K + 1 or sum(counts) != steps or any(n < 0 for n in counts):
+            raise ValueError("Invalid layer miss histogram")
+        unit = sum(expert_layouts()[int(row["layer"] >= 40)])
+        for k, n in enumerate(counts):
+            histogram[k] += n
+            totals["single"] += k * n * unit
+            totals["balanced_whole"] += ((k + 1) // 2) * n * unit
+    if sum(layer["upload_bytes"] for layer in layers) != totals["single"]:
+        raise ValueError("Miss histogram and payload disagree")
+    return dict(miss_histogram=[histogram[i] for i in range(TOP_K + 1)],
+                pinned_ms_per_step=dict(single=totals["single"] * 1000 / (steps * 2**30 * single),
+                                        balanced_whole=totals["balanced_whole"] * 1000 / (steps * 2**30 * single),
+                                        split=totals["single"] * 1000 / (steps * 2**30 * dual)))
+
+
+def continuation(path, reference, *, warm=False, refills=False):
     """Check all generations up to the captured scalar decode."""
     trial = json.loads((path.with_suffix("") / "generation.json").read_text())
     control = json.loads((reference / "generation.json").read_text())
@@ -635,7 +739,15 @@ def continuation(path, reference, *, warm=False):
                 raise ValueError("Invalid reference device order")
             delta = [t["expert_upload_bytes"] - r["expert_upload_bytes"]
                      for t, r in zip(tiers, reference_tiers, strict=True)]
-            return dict(steps=len(steps), uploads=uploads, overlap=overlap, upload_delta_bytes=delta,
+            detail = {}
+            if refills:
+                spans = scalar_post_spans(db.execute("""
+                    SELECT start,end,text FROM NVTX_EVENTS
+                    WHERE text GLOB 'ifn_stage_*' AND start>=? AND end<=? ORDER BY start""", interval))
+                detail["layer_refills"] = scalar_refills(steps, spans, expert_events(db, interval),
+                                                         tiers, trial["layer_cut"])
+                detail["core1_bound"] = refill_bounds(detail["layer_refills"], len(steps))
+            return dict(steps=len(steps), uploads=uploads, overlap=overlap, upload_delta_bytes=delta, **detail,
                         matched_upload_bytes=not any(delta),
                         **analyze(db, interval))
         result = []
@@ -695,13 +807,15 @@ if __name__ == "__main__":
     modes.add_argument("--paired", action="store_true", help="Analyze first warm independent paired decode")
     modes.add_argument("--continuation", action="store_true", help="Analyze a TC scalar continuation trace")
     modes.add_argument("--warm-continuation", action="store_true", help="Analyze a second scalar decode")
+    modes.add_argument("--warm-refills", action="store_true", help="Attribute layer-owned warm scalar refills")
     modes.add_argument("--striped", action="store_true", help="Check peer copies against the declared expert reduction")
     args = parser.parse_args()
     if args.stages:
         print(json.dumps(stage_continuation(args.sqlite, args.reference), indent=2))
     elif args.paired:
         print(json.dumps(joint_continuation(args.sqlite, args.reference), indent=2))
-    elif args.continuation or args.warm_continuation:
-        print(json.dumps(continuation(args.sqlite, args.reference, warm=args.warm_continuation), indent=2))
+    elif args.continuation or args.warm_continuation or args.warm_refills:
+        print(json.dumps(continuation(args.sqlite, args.reference,
+                                      warm=not args.continuation, refills=args.warm_refills), indent=2))
     else:
         print(json.dumps(replay(args.sqlite, args.reference, args.striped), indent=2))

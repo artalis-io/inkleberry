@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
-from analyze_small_campaign import continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
+from analyze_small_campaign import refill_bounds, scalar_post_spans, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
 class Continuation(unittest.TestCase):
@@ -152,6 +152,51 @@ class Continuation(unittest.TestCase):
             path.write_text(json.dumps(data))
             with self.assertRaisesRegex(ValueError, "replay"):
                 joint_continuation(db, root)
+
+    def test_whole_expert_striping_cannot_split_a_single_miss(self):
+        row = dict(layer=0, miss_histogram=[0, 1, 1] + [0]*6, upload_bytes=3 * 17915904)
+        result = refill_bounds([row], 2)["pinned_ms_per_step"]
+        self.assertAlmostEqual(result["balanced_whole"], 2 * result["single"] / 3)
+        self.assertLess(result["split"], result["balanced_whole"])
+        with self.assertRaisesRegex(ValueError, "payload"):
+            refill_bounds([dict(row, upload_bytes=0)], 2)
+        with self.assertRaisesRegex(ValueError, "histogram"):
+            refill_bounds([row], 3)
+
+    def test_scalar_fallback_extends_only_the_previous_layer(self):
+        rows = [(0, 1, "ifn_stage_decode_post")]
+        rows.extend((i, i+1, "ifn_stage_routed") for i in range(1, 9))
+        rows.extend([(10, 11, "ifn_stage_device_convolution"), (12, 14, "ifn_stage_decode_post")])
+        self.assertEqual(scalar_post_spans(rows), [(0, 11), (12, 14)])
+        for broken in (rows[1:], rows[:-2], rows[:8] + rows[9:], rows[:2] + rows[1:]):
+            with self.assertRaises(ValueError):
+                scalar_post_spans(broken)
+
+    def test_scalar_refills_separate_upload_exposure_and_hit_cost(self):
+        spans = [(10*i, 10*i + 8) for i in range(96)]
+        spans[48] = (480, 490)
+        steps = [(0, 480), (480, 960)]
+        nv, mx = 17915904, 32845824
+        tiers = [dict(expert_upload_bytes=nv, misses=1, route_misses=1),
+                 dict(expert_upload_bytes=2*mx, misses=2, route_misses=2)]
+        events = [(405, 407, 1, 0, mx), (480, 484, 0, None, 0),
+                  (482, 488, 0, 1, nv), (881, 882, 1, 0, mx)]
+        rows = scalar_refills(steps, spans, events, tiers, 24)
+        self.assertEqual(rows[0]["miss_histogram"], [1, 1] + [0]*7)
+        self.assertEqual(rows[40]["miss_histogram"], [0, 2] + [0]*7)
+        self.assertEqual(rows[0]["excess_s"], 2e-9)
+        self.assertEqual(rows[0]["exposed_s"], 4e-9)
+        self.assertEqual(rows[0]["overlap_s"], 2e-9)
+        self.assertEqual(rows[39]["hit_calls"], 2)
+        self.assertIsNone(rows[40]["excess_s"])
+        with self.assertRaisesRegex(ValueError, "Incomplete scalar layer"):
+            scalar_refills(steps, spans[:-1], events, tiers, 24)
+        with self.assertRaisesRegex(ValueError, "owning layer"):
+            scalar_refills(steps, spans, [(1, 3, 1, 1, nv)], tiers, 24)
+        with self.assertRaisesRegex(ValueError, "payload"):
+            scalar_refills(steps, spans, [(1, 3, 0, 1, mx)], tiers, 24)
+        with self.assertRaisesRegex(ValueError, "cache counters"):
+            scalar_refills(steps, spans, events[:-1], tiers, 24)
 
     def test_warm_decode_checks_both_histories_range_and_device_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
