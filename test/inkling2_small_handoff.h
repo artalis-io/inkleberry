@@ -19,10 +19,16 @@ enum {
     IFN_SMALL_ATTENTION_ROWS = 8,
 #endif
     // Keep the larger grouped-expert scratch opt-in for both host and CUDA.
-#if defined(IFN_SMALL_PASS_4K) + defined(IFN_SMALL_PASS_8K) + defined(IFN_SMALL_PASS_16K) > 1
+#if defined(IFN_SMALL_PASS_4K) + defined(IFN_SMALL_PASS_8K) + defined(IFN_SMALL_PASS_16K) + defined(IFN_SMALL_PASS_22016) > 1
 #error "Choose one Small expert window"
 #endif
-#if defined(IFN_SMALL_PASS_16K)
+#if defined(IFN_SMALL_PASS_22016)
+#if !defined(IFN_SMALL_LONG_PROMPT) || !defined(IFN_SMALL_EXTENDED_PROMPT)
+#error "The 22016-row expert window requires the extended prompt fixture"
+#endif
+    // Round the 21,800-position rotation up to a whole 512-row attention tile.
+    IFN_SMALL_PROMPT_ROWS = 22016,
+#elif defined(IFN_SMALL_PASS_16K)
     IFN_SMALL_PROMPT_ROWS = 16384,
 #elif defined(IFN_SMALL_PASS_8K)
     IFN_SMALL_PROMPT_ROWS = 8192,

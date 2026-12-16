@@ -11,7 +11,11 @@
 #include <cstring>
 #include <memory>
 #endif
-#if (defined(IFN_SMALL_PASS_8K) || defined(IFN_SMALL_PASS_16K)) && (!defined(IFN_SMALL_FIXED_GEMM) || !defined(IFN_SMALL_PROMPT_EP) || defined(IFN_SMALL_MMA_DOWN))
+#if defined(IFN_SMALL_PASS_22016) && (!defined(IFN_SMALL_COMPACT_TC) || defined(IFN_SMALL_MAYA_RESIDUAL))
+#error "The 22016-row expert window requires compact single-component scratch"
+#endif
+#if (defined(IFN_SMALL_PASS_8K) || defined(IFN_SMALL_PASS_16K) || defined(IFN_SMALL_PASS_22016)) && \
+    (!defined(IFN_SMALL_FIXED_GEMM) || !defined(IFN_SMALL_PROMPT_EP) || defined(IFN_SMALL_MMA_DOWN))
 #error "Large windows require striped fixed-GEMM prefill without MMA down"
 #endif
 #if defined(IFN_SMALL_WIDE_LT) && !defined(IFN_SMALL_FIXED_GEMM)

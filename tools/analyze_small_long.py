@@ -168,7 +168,7 @@ def tc_projections(rows, n, width=8192, *, timeline=None):
                 raise ValueError("Orphaned expert launch")
             record(first, name)
             continue
-        if not 1 <= count <= min(n, width, 16384) or y != 1 or gpu not in (0, 1):
+        if not 1 <= count <= min(n, width, 22016) or y != 1 or gpu not in (0, 1):
             raise ValueError("Invalid expert gather")
         expand, up, activation, contract, down, scatter = [next(rows, ()) for _ in range(6)]
         if any(row[1:3] != (gpu, stream) for row in (expand, up, activation, contract, down, scatter)):
@@ -194,7 +194,7 @@ def tc_projections(rows, n, width=8192, *, timeline=None):
                         ("down", down), ("scatter", scatter)):
             record(row, fmt + "_" + op)
         picks[fmt] += count
-        bucket = next(limit for limit in (16, 32, 64, 128, 256, 512, 8192, 16384) if count <= limit)
+        bucket = next(limit for limit in (16, 32, 64, 128, 256, 512, 8192, 16384, 22016) if count <= limit)
         stat = groups.setdefault((fmt, bucket), Counter())
         stat.update(groups=1, picks=count, gather_ns=gather, up_unpack_ns=expand[5],
                     up_ns=up[5], activation_ns=activation[5], down_unpack_ns=contract[5],

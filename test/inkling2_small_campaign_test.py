@@ -437,10 +437,12 @@ class LongTrace(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     tc_projections(bad, 65)
 
-        wide = group(0, "ifn_tc_unpack", 5184, 16384) * 320 + group(1, "ifn_mx_expand", 10368, 16384) * 64
-        self.assertEqual(tc_projections(wide, 16384, 16384)[0]["max_rows"], 16384)
-        with self.assertRaisesRegex(ValueError, "Invalid expert gather"):
-            tc_projections(wide, 16384, 8192)
+        for n, bound in ((16384, 8192), (22016, 16384), (22017, 22016)):
+            wide = group(0, "ifn_tc_unpack", 5184, n) * 320 + group(1, "ifn_mx_expand", 10368, n) * 64
+            if n <= 22016:
+                self.assertEqual(tc_projections(wide, n, n)[0]["max_rows"], n)
+            with self.assertRaisesRegex(ValueError, "Invalid expert gather"):
+                tc_projections(wide, n, bound)
 
     def test_partial_attention_tile(self):
         rows = []

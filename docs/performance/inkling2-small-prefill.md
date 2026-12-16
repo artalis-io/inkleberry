@@ -3812,3 +3812,99 @@ and spent more summed worker time in eviction (4.78 and 4.57 versus
 process storage reads further limit attribution. Keep the candidate
 in scratch. Reusing the narrow plan preserved arithmetic here but
 did not establish an end-to-end speedup. No decode or batch claim.
+
+### One expert window for 21,800 positions · 16 December 2026
+
+The [Maya layer loop](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L3054-L3064)
+motivated testing how far we should extend the routing window.
+A 16,384-row bound leaves 5,416 rows for a second dispatch per
+layer. One window can expand each selected expert once per layer,
+but increases scratch space and changes the previous-window demand
+used to prefetch the next request.
+
+Run the archived `win22a/run.sh` then `win22b/run.sh` from their
+respective directories on core-1. The source fixture is dense512real2
+with the dense512split/tilehost driver. In scratch only, change
+`IFN_SMALL_PROMPT_ROWS` under the 16K flag to 22,016 (43 × 512)
+in both copies of inkling2_small_handoff.h and rebuild host, frame
+and CUDA libraries. Require that the libraries agree on this limit.
+Use the 512-row attention tile, direct 128-row dense products and
+FP16 expert profile throughout. The 22,016-row CUDA and host hashes
+start with 733e30018f89 and f000a95988b5. Controls start with
+728d1ead6366 and d8155a32048a. Explicit peer mapping stays disabled.
+
+The extra 5,632 positions cost about 1,643 MiB per device before
+allocator rounding. The resident frame scratch adds 594.69 MiB
+(six width-4,608 rows and 32 floats per position). The prompt
+workspace adds 1,048.29 MiB including the eight ordered expert
+outputs per row. The total GPU peak also reflects cache evictions.
+
+Use `TC_TURNOVER=solo SUITE=dev LENGTH=21800 REPEAT=7 TC_OUTPUTS=1`
+and `EXPERT_PINNED_MIB=61432` with the dense512real2 settings.
+Run `bash tools/benchmark_small_campaign.sh extended` in win22a,
+then the identical command with tools/reserve.sh in win22b
+(only the reserve changes to 4,096 MiB). Each process recomputes
+seven different prompts through the first token. Exclude the
+first from throughput, latency, traffic and storage. H2D and unused
+prefetch are per-prompt means across both GPUs, in GiB. Unused
+bytes are a subset of H2D. Reads are process storage GiB summed
+over the six warm prompts. Rows follow execution order.
+
+| Run / window | Cold s | Fresh tok/s | TTFT median / max s | H2D | Unused | Reads | Peak MiB per GPU |
+|---|---:|---:|---:|---:|---:|---:|---|
+| win22a / one | 38.10 | 1,905 | 11.51 / 13.66 | 178.72 | 17.65 | 9.29 | 90,872 / 89,312 |
+| win22a / control | 37.89 | 1,713 | 12.34 / 15.72 | 167.41 | 8.13 | 7.52 | 90,864 / 89,312 |
+| win22b / control | 40.70 | 1,768 | 11.84 / 16.41 | 161.73 | 8.22 | 10.23 | 94,968 / 93,410 |
+| win22b / one | 32.40 | 2,034 | 10.28 / 13.72 | 172.89 | 18.27 | 5.50 | 93,222 / 93,406 |
+
+All 28 predictions, full logit digests and per-GPU Tensor Core
+selection counts matched dense512real2. No boundary swap was observed.
+The candidate/control throughput ratios were 1.112 [1.008, 1.246]
+and 1.150 [1.094, 1.215] across the 46,656 paired bootstrap
+resamples of six prompt indices per reserve. These intervals describe
+the observed inputs. They cannot correct for cache history, concurrent
+Maya downloads or the changing process storage reads. For example,
+the earlier 8 GiB dense512real2 control reached 2,031 tok/s with
+zero warm storage reads. Repeat under quiet conditions before any
+default change. Reserve and execution order changed together.
+
+With one window, prefetched data rose from 83.76 to 117.28 GiB
+per prompt at 8 GiB reserve and from 84.98 to 117.45 GiB at 4 GiB.
+The last-window predictor now sees all 21,800 rows of previous
+demand. Subtracting unused prefetch from H2D leaves just 1.80 and
+1.11 GiB more traffic respectively for the wider window. This makes
+the choice of *which* experts to stage a useful follow-up.
+
+The separate win22cap capture uses the C input three times per
+build. All 8,371,200 selected IDs matched after aligning packet
+boundaries. All 200,058 logits matched byte for byte (SHA-256
+`600d8bb3bddb6e217718df0e4c9a8c51439637f5a2d891345487d2f2674a4bf3`).
+Distinct expert groups summed across layers and windows fell from
+22,884 to 12,441 for NVFP4 and 4,636 to 2,476 for MXFP8. That
+removes 45.8% of groups while retaining every routed row. Each
+group needs two projections. This does not halve the arithmetic.
+
+To repeat with the maintained experimental option, replace
+`-DIFN_SMALL_PASS_16K` with `-DIFN_SMALL_PASS_22016` in the host,
+frame and CUDA builds. Use the same compact direct FP16 configuration
+as win22a. Keep the 16K control. Collect separate trace directories
+with the same inputs and settings for both widths.
+
+```bash
+TC_TURNOVER=0 REPEAT=3 LENGTH=21800 TC_OUTPUTS=1 INKLEBERRY_SMALL_TRACE_PROMPT=1 \
+    bash tools/benchmark_small_campaign.sh extended
+python3 -B tools/compare_small_tc.py --single-pass \
+    control/long21800 one/long21800
+```
+
+The maintained rebuild in win22build used CUDA, host and frame
+library SHA-256 prefixes 43d8bbaeb303, 2c1ac6dc7d38 and 159c8b944b0c.
+Its three new captures against win22cap/control reproduced trace.json
+byte for byte. Compute Sanitizer memcheck covered the scratch build's
+direct dense chunk, causal prefix and scalar continuation test only.
+The full-model comparisons ran outside the sanitizer.
+
+Keep this as a qualification option. It establishes a smaller
+number of expert groups on the measured prompt and exact routing
+and logits for that capture. The timing table measures the scratch
+build. It does not measure native NVFP4x4, decode, MTP or batching.

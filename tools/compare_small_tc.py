@@ -78,13 +78,16 @@ def compare_direct(reference, candidate):
     return dict(prompts=len(left["prompts"]), selections=total)
 
 
-def compare_windows(reference, candidate, *, index=0, prompts=1):
+def compare_windows(reference, candidate, *, index=0, prompts=1, single_pass=False):
     """Require identical routes and binary logits despite different packet boundaries."""
     baseline = None
     groups = {}
-    for directory, width in ((reference, 8192), (candidate, 16384)):
+    widths = (16384, 22016) if single_pass else (8192, 16384)
+    for directory, width in zip((reference, candidate), widths, strict=True):
         data = json.loads((directory / "generation.json").read_text())
         direct = data.get("mx_profile") == "mxfp8-shift12-f16-f32-v1"
+        if single_pass and (not direct or data.get("cache", {}).get("no_peer_access") is not True):
+            raise ValueError("Expected unmapped direct expert execution")
         if direct and (data.get("prefill_profile") != "maya-nvfp4-f16-f32-v1"
                        or data.get("expert_placement") != "prompt-even-odd-parallel"
                        or data.get("expert_gemm") != dict(profile="lt-128col-nosplit-v1",
@@ -93,12 +96,12 @@ def compare_windows(reference, candidate, *, index=0, prompts=1):
         if (data.pop("expert_window_rows") != width or data["generate"] != 1
                 or len(data["prompts"]) != prompts or data.get("frame_mode") != "device_rows"
                 or (not direct and data.get("mx_profile") != "mxfp8-shift12-residual-f32-v1")):
-            raise ValueError("Expected 8K and 16K device-row windows")
+            raise ValueError(f"Expected {width}-row device window")
         if len(data["runs"]) < 2 * prompts or len(data["runs"]) % prompts:
             raise ValueError("Incomplete window repeats")
         n = len(data["prompts"][index])
-        if n <= 8192:
-            raise ValueError("Prompt must cross the original window boundary")
+        if n <= widths[0] or (single_pass and n > widths[1]):
+            raise ValueError("Prompt must cross the original window and fit the candidate in single-pass mode")
         _, routes = capture(directory, data, n, index)
         # Count distinct experts per layer and dispatch, including the
         # driver's split that avoids a final single-row dispatch.
@@ -447,6 +450,7 @@ if __name__ == "__main__":
     mode.add_argument("--native", action="store_true", help="Report native FP4x4 vs FP16 prefill drift")
     mode.add_argument("--oracle", action="store_true", help="Report drift against archived FP32 prompts")
     mode.add_argument("--direct", action="store_true", help="Check direct 128 vs split 512 prompt traces")
+    mode.add_argument("--single-pass", action="store_true", help="Compare 16384 and 22016 row expert windows")
     mode.add_argument("--windows", action="store_true", help="Require exact 8K and 16K window agreement")
     mode.add_argument("--timing", action="store_true", help="Verify and summarize a timing-only panel against capture")
     mode.add_argument("--window-panel", action="store_true", help="Compare all four long tc-panel prompts")
@@ -476,8 +480,8 @@ if __name__ == "__main__":
     if args.direct:
         print(json.dumps(compare_direct(args.reference, args.candidate)))
         raise SystemExit(0)
-    if args.windows:
-        print(json.dumps(compare_windows(args.reference, args.candidate)))
+    if args.windows or args.single_pass:
+        print(json.dumps(compare_windows(args.reference, args.candidate, single_pass=args.single_pass)))
         raise SystemExit(0)
     prompts = json.loads((args.reference / "generation.json").read_text())["prompts"]
     if not prompts:
