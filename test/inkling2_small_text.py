@@ -695,9 +695,10 @@ class DeviceExperts:
         gpu.check(gpu.lib.ifn_small_cuda_cache_info(gpu.gpu, C.byref(free)))
         if free.value + self.resident < self.reserve + required + (2 << 20):
             return False
-        # Frequency can evict a just-inserted low-score pick before the
-        # next upload. LRU keeps the last eight touches on its own.
-        held = {(layer, expert) for expert in route.ids} if self.frequency and not self.prefill_only else ()
+        # Frequency and probation can evict a just-inserted pick before
+        # the next upload. Plain LRU keeps the last eight touches itself.
+        protect = self.segments or (self.frequency and not self.prefill_only)
+        held = {(layer, expert) for expert in route.ids} if protect else ()
         remote = 0
         if self.decode_peer is not None and source is not None:
             peer = self.ep_peer

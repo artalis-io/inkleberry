@@ -933,6 +933,20 @@ class RefillTest(unittest.TestCase):
             lib.ifn_small_cuda_prompt_abort.assert_called_once_with(self.gpu.work)
             self.assertEqual(lib.ifn_small_cuda_prompt_project.call_count, 1)
 
+    def test_segmented_refill_holds_entire_selection(self):
+        # Only one probationary slot remains. After the first miss it
+        # belongs to this selection, so the next miss must evict a hot slot.
+        for expert in range(7, 15):
+            self.cache.access(self.loader, 0, expert)
+        with self.cache.protect_decode_hits():
+            for expert in range(7, 14):
+                self.cache.access(self.loader, 0, expert)
+            self.assertEqual(len(self.cache.segments.probation), 1)
+            self.assertEqual(self.select(), 1)
+            self.assertEqual(self.resident, set(range(TOP_K)))
+            self.assertEqual(self.cache.misses, 15)
+        self.assertIsNone(self.cache.segments)
+
     def test_decode_frequency_refill_keeps_low_score_picks(self):
         lib = self.gpu.lib
         lib.ifn_small_cuda_decode_overlap.side_effect = self.launch
