@@ -1057,3 +1057,63 @@ those partial sums unless we also route their outputs back to the
 original reduction slots. Any cross-stripe experiment must account
 for those bytes and preserve the qualified arithmetic. The measured
 row imbalance alone gives little reason to move every remote output.
+
+### NVFP4 on disk versus NVFP4 arithmetic · 16 December
+
+The 40 NVFP4 expert layers store packed weights. In the experimental
+[Small TC path](../../test/project_maya/inkling2_small_tc.cuh#L31-L82)
+each projection expands those weights to FP16. Both cuBLASLt input
+layouts use CUDA_R_16F and the output and accumulation are FP32
+([fixed GEMM](../../test/inkling2_small_fixed_gemm.cuh#L20-L24)).
+The [Maya prefill expert loop at the reporting revision](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1485-L1504)
+also expands both projections to FP16. Its published time therefore
+does not demonstrate native FP4 multiplication. A [block-scaled
+FP4 GEMM](https://docs.nvidia.com/cuda/cublas/index.html#d-block-scaling)
+would also require a numerical decision about activation precision.
+Keep the original weights, FP32 oracle and TC qualification unchanged.
+
+Reanalysis of the **128-row** rotating prompt trace, before the
+split-tile improvement. Run `python3 -B bound-nv.py extended/long21800.sqlite`
+in `turn218ns`. Across prompts 2–7, on each GPU in start order, pair
+each ifn_tc_unpack or ifn_mx_expand with the following
+nvjet_sm120_hss_mma_64x64x64 product. Counts match exactly for
+262,940 NVFP4 and 51,504 MXFP8 projections. Merge concurrent
+intervals across both devices, then divide by six.
+
+| Event | Mean seconds active on either GPU |
+|---|---:|
+| NVFP4 expansion | 0.474 |
+| Associated FP16 GEMMs | 2.228 |
+| Union of those operations | 2.375 |
+| All expert expansion and GEMMs including MXFP8 | 2.859 |
+| Any kernel | 7.977 |
+
+The [instrumented interval](inkling2-small-prefill.md#trace-of-the-loaded-worker)
+averaged 11.579 s. Even deleting the complete 2.375 s union leaves
+9.204 s at fixed remaining cost. This optimistic subtraction includes
+overlap with unrelated work. It bounds the direct opportunity on
+that schedule. Changes to scratch, dependency chains and overlap
+can change the schedule. Never subtract these times from a different
+unprofiled run or apply them to decode.
+
+### Preparing the local reporting revision · 16 December
+
+Raw root on rtx-85b4 is `/data/scratch/ifn-maya.1LqhQOpv/report-ef17`.
+Archived upstream ef17e5a72d8a4435b59d478e23581a5132f50cf5 outside
+Inkleberry. This revision uses STRATA CMake options. See build.sh
+for CUDA 13.5, architecture 120, native CPU experts off, tests on,
+disconnected dependency resolution. The unmodified maya-ik2 hash is
+`29d60ee9d270cc30b9194d815e7dba4a84ab3632d2360af532b9e833e9ee6161`.
+The first guard invocation used the wrong working directory and
+launched no test. The corrected guarded ik2_kernels_test passed
+on GPU 0 (kernel2.log).
+
+The [dual setup](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L2614-L2624)
+enables peer mappings automatically. Avoid this on the affected host.
+The separate build-nomap.sh and nomap.patch disable only that branch.
+The unmapped executable hash is
+`d14d1c1df297e4e484e1054c956a5e57df9a99f5249aeb70087aa3b0e0fec8b7`.
+The pinned [UD-Q4_K_XL shards](https://huggingface.co/unsloth/Inkling-2-Small-GGUF/tree/42593c63926d23380ea03d643ab2cde742427608/UD-Q4_K_XL)
+total 329.83 GiB. get.sh verifies each partial file against the
+revision's LFS SHA-256 before renaming. These are build and trace
+results only. Full-model comparison awaits verified weights.
