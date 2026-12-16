@@ -780,6 +780,30 @@ class Campaign(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(**change)
 
+    def test_extended_verification_crosses_old_limit_and_counts_tail(self):
+        prompts = [[x]*128 for x in range(2)]
+        sig = dict(tokens=list(range(128)), logits_sha256="ab"*32)
+        control = self.path.with_name("greedy.json")
+        control.write_text(json.dumps(dict(revision="pin", prompts=prompts, generate=128, prefill_width=128,
+                                           runs=[dict(**sig, decode_seconds=[1]*127)]*14)))
+        blocks = [dict(rows=2, proposals=[i], accepted=1, correction=None, discarded=0, seconds=.01)
+                  for i in range(1, 127, 2)]
+        blocks.append(dict(rows=1, proposals=[], accepted=0, correction=None, discarded=0, seconds=.01))
+        runs = [dict(**sig, case=i, prompt=prompts[i%2], mode="verify", draft_prefix=True,
+                     blocks=blocks, decode=2) for i in range(14)]
+        trial = dict(target="pin", independent_greedy=True, target_width=2, prefill_width=128, runs=runs)
+        self.path.write_text(json.dumps(trial))
+        row = compare_mtp(control, self.path)["runs"][0]
+        self.assertEqual((row["useful"], row["steps"], row["accepted"]), (127, 64, 63))
+        for bad in (dict(trial, prefill_width=64), dict(trial, runs=runs[:-1])):
+            self.path.write_text(json.dumps(bad))
+            with self.assertRaises(ValueError):
+                compare_mtp(control, self.path)
+        blocks[-1].update(rows=2, proposals=[3], correction=127, discarded=1)
+        self.path.write_text(json.dumps(trial))
+        with self.assertRaises(ValueError):
+            compare_mtp(control, self.path)
+
     def test_speculative_accounting(self):
         prompts = [[x]*64 for x in range(2)]
         sig = dict(tokens=[7, 8, 9, 10], logits_sha256="ab"*32)

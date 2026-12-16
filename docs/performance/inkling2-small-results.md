@@ -3813,3 +3813,93 @@ stage. Its 128-row workspace assertion correctly failed against the
 as in fixture.sh for this test. It passed normally and with ASan
 and UBSan (sanitize.sh, Python process leak checking disabled).
 The sanitizer run covered the host schedule only.
+
+### Wider speculative verification on Small · 16 December 2026
+
+The 64-input, 64-output trial stops before the shortest ordinary
+128-input, 128-output turnover case can exercise a draft. Can cached
+context projections and grouped expert verification still save time
+at twice that budget, including when the draft makes mistakes?
+
+Use `-DIFN_SMALL_DRAFT_256` for the C qualification host and CUDA draft
+only. The shared capacity covers tapped states, projected keys and
+values, attention scores and the eight extra candidate positions.
+Rotated keys share scratch with the later MLP expansion. At 256
+positions they require 264 × 1,024 floats, exceeding the previous
+8 × 18,432 buffer. Size that field for the larger use. Compared with
+the short build, the draft adds 31.5 MiB for taps and mixed states,
+1 MiB for temporary K/V, 0.47 MiB for the shared field and 5 MiB for
+the five persistent K/V pairs. The default stays at 128. No change
+to Mini, public headers, the target arithmetic or the CUDA rewind
+limit of 1,024 positions. This remains a short FP32 verification
+exercise, separate from four-component NVFP4 prompt execution.
+
+The first wider run (mtp256a) paired a larger draft with an older
+128-position host and failed at target commit. Reject either mismatched
+capacity before running the extended trial. Both negative launches
+returned argument errors. The host now tests both lengths through
+their final positions, including rejection, replay and over-capacity
+failure. mtp256host ran the 128-row workspace fixture at both context
+sizes with and without ASan/UBSan, disabling Python leak checks. All
+four passed. In mtp256mem, 38 short calls matched the original draft
+and 62 extended calls matched recomputation byte for byte for five
+layer observations, raw logits and proposals. CUDA memcheck reported
+zero errors on the extended replay. It uses tiled reference taps for
+boundary coverage. The complete model runs below use real target taps.
+
+Reproduce with mtp256b/build.sh and host.sh under the campaign raw root.
+Use the same held or corpus inputs as the corresponding run.sh with a
+fresh OUT. Host a708686d8221, draft 1c5fafaea686, control d43ba5678457
+and target 9400a83d3c37. The corpus comes from cktim1/input.sha256.
+Use unmapped peer transfers throughout.
+
+```bash
+MTP_LENGTH=128 MTP_DRAFT_REUSE=1 MTP_TOKEN_ONLY=1 MTP_GROUPED=1 \
+    NO_PEER_ACCESS=1 SUITE=held bash tools/benchmark_small_campaign.sh mtp
+# Repeat with SUITE=corpus and a fresh output directory.
+guard /usr/local/cuda-13.5/bin/compute-sanitizer --tool memcheck --error-exitcode 7 \
+    python3 -B test/inkling2_small_draft_reuse.py "$MODEL" "$VERIFIED" \
+    ../../../mtp-prefix.hg76i4/live-2 "$DRAFT" "$DRAFT" --extended
+```
+
+Each panel alternates two independent prompts seven times, without
+prefix reuse. Report median useful decode tokens/s across six warm
+samples per prompt, excluding the first prediction. Two temporal rows
+belong to one request. A successful proposal and bonus can commit
+at most two outputs per verification. Even with perfect predictions
+127 transitions require 64 target steps, before charging draft cost.
+Use verify/mtp_grouped_after.json to compare against the same-library
+greedy run, with verify/mtp_grouped.json as the other control.
+
+| Input | Greedy before | Plain draft | Reuse tiles | Token only | Grouped experts (min–max) | Greedy after | Accepted / proposed |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Hungarian | 26.21 | 27.37 | 29.73 | 30.10 | 32.48 (32.43–32.57) | 26.15 | 63 / 63 |
+| Math | 27.86 | 29.35 | 32.09 | 32.51 | 35.07 (34.99–35.14) | 27.90 | 63 / 63 |
+| C | 20.42 | 19.79 | 21.18 | 21.38 | 22.88 (22.83–22.91) | 20.35 | 58 / 68 |
+| Documentation | 18.98 | 16.44 | 17.52 | 17.71 | 18.96 (18.94–18.99) | 19.01 | 49 / 77 |
+
+mtp256b (first two) and mtp256corp (last two) passed on core-1.
+The four verifier arms matched both controls on all 28 requests
+and their committed logit digests, 3,584 output tokens per arm.
+Grouped verification discarded 266 speculative rows and committed
+127 transitions per request in 64, 64, 69 and 78 steps respectively.
+The first two repetitive continuations contained just 45 and 31
+distinct output IDs. Avoid generalizing their near-25% decode gain.
+
+For C the median accepted-block duration was 4,514 ms versus
+5,580 ms for the corresponding greedy steps. Rejections cost 984
+vs 607 ms. For documentation the accepted-block advantage (4,459
+vs 5,271 ms) disappeared in corrections (2,194 vs 1,366 ms).
+Draft time alone was 401 and 455 ms respectively. The target still
+consumed 5,106 and 6,200 ms. These are medians of separate sums.
+The grouped target uploaded about 454 and 645 MiB of expert weights
+per committed transition on the first warm C and documentation runs.
+
+Median warm TTFT for grouped vs return control in seconds was
+3.44 vs 3.37, 3.36 vs 3.34, 4.54 vs 4.53 and 5.41 vs 5.39.
+Peak GPU samples across the two campaigns were 89,186 / 90,866
+MiB. Maximum process RSS was 276,552,716 KiB with zero reported
+process swaps. Single process per arm, fixed order, four unique
+prompts. Retain the wider build for qualification. Keep speculative
+execution explicit. No claim about longer prompts, mixed arrivals,
+streaming tail latency or the NVFP4 handoff.

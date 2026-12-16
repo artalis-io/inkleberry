@@ -459,13 +459,15 @@ def compare_mtp(control, candidate, *, uncached=None, captured=None, separate=No
     """Count only committed tokens after the first prediction, including corrections."""
     ref, trial = (json.loads(path.read_text()) for path in (control, candidate))
     prompts = ref["prompts"]
-    if (len(prompts) != 2 or prompts[0] == prompts[1] or set(map(len, prompts)) != {64}
-            or ref["generate"] != 64 or len(ref["runs"]) != 14
+    length = ref["generate"]
+    if (length not in (64, 128) or len(prompts) != 2 or prompts[0] == prompts[1]
+            or set(map(len, prompts)) != {length} or len(ref["runs"]) != 14
+            or (length == 128 and (ref.get("prefill_width") != length or trial.get("prefill_width") != length))
             or trial["target"] != ref["revision"] or not trial["independent_greedy"]
             or trial.get("no_peer_access", False) != ref.get("cache", {}).get("no_peer_access", False)
             or trial.get("pin_decode", False) != ref.get("cache", {}).get("pin_decode", False)
             or trial["target_width"] != 2):
-        raise ValueError("Expected matched 64+64 width-two verification")
+        raise ValueError("Expected matched 64+64 or 128+128 width-two verification")
     controls = [(path, key, value) for path, key, value in (
         (uncached, "draft_history", "committed-tiles8-v1"),
         (captured, "draft_pick", "device-first-max-v1"),
@@ -506,7 +508,7 @@ def compare_mtp(control, candidate, *, uncached=None, captured=None, separate=No
                 or b["mode"] != "verify" or b["case"] != i or b["prompt"] != prompts[i % 2]
                 or not b["draft_prefix"] or b["tokens"] != tokens
                 or b["logits_sha256"] != a["logits_sha256"]
-                or not 1 <= useful <= 63 or len(a["decode_seconds"]) != useful):
+                or not 1 <= useful < length or len(a["decode_seconds"]) != useful):
             raise ValueError("Verification mismatch or empty decode")
         committed = accepted = proposed = 0
         draft_seconds = 0.0
@@ -517,7 +519,7 @@ def compare_mtp(control, candidate, *, uncached=None, captured=None, separate=No
                 draft_seconds += block["seconds"]
             rows, keep = block["rows"], block["rows"] - block["discarded"]
             ids, hits = block["proposals"], block["accepted"]
-            if (rows != min(2, 63 - committed) or len(ids) != rows - 1
+            if (rows != min(2, length - 1 - committed) or len(ids) != rows - 1
                     or not 1 <= keep <= rows or committed + keep > useful
                     or hits != int(bool(ids) and ids[0] == tokens[committed + 1])
                     or (keep == 2 and hits != 1)

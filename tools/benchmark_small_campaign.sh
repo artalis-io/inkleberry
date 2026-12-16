@@ -3,7 +3,7 @@
 set -euo pipefail
 : "${MODEL:?}" "${VERIFIED:?}" "${HOST:?}" "${CUDA:?}" "${OUT:?}" "${GPU0:?}" "${GPU1:?}"
 case ${1:-fast} in fast|tc-panel|tc-prefix|affinity-reference|affinity|mixed-turnover|pair-turnover|width-turnover|turnover|joint-turnover|capture-turnover|admission|quantum|schedule|schedule-trace|mtp|solo|long|extended|agent|serial|rotation|capture-decode|profile|profile-long|profile-extended) ;; *) exit 2 ;; esac
-[[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held || ( ${SUITE:-dev} = corpus && ${1:-} = tc-panel ) ]]
+[[ ${SUITE:-dev} = dev || ${SUITE:-dev} = held || ( ${SUITE:-dev} = corpus && ( ${1:-} = tc-panel || ${1:-} = mtp ) ) ]]
 [[ $GPU0 != "$GPU1" ]]
 if [[ ${TC_TURNOVER:-0} = rounds ]]; then
     [[ ${1:-} = extended && -z ${TC_PAIR:-} && ${TC_OUTPUTS:-1} = 1 ]]
@@ -331,16 +331,17 @@ if [[ ${1:-} = tc-panel ]]; then
     exit 0
 fi
 if [[ ${1:-} = mtp ]]; then
-    # The verifier has a 128-position history. Alternate two independent
-    # prompts, with one first encounter and six repeats per prompt.
+    # Alternate two independent prompts, one first encounter and six repeats each.
     [[ ${MTP_DRAFT_REUSE:-0} = 0 || ${MTP_DRAFT_REUSE:-0} = 1 ]]
     [[ ${MTP_TOKEN_ONLY:-0} = 0 || ( ${MTP_TOKEN_ONLY:-0} = 1 && ${MTP_DRAFT_REUSE:-0} = 1 ) ]]
     [[ ${MTP_GROUPED:-0} = 0 || ( ${MTP_GROUPED:-0} = 1 && ${MTP_TOKEN_ONLY:-0} = 1 ) ]]
     : "${DRAFT:?}" "${CONTROL:?}"
     sha256sum "$DRAFT" "$CONTROL" >>"$OUT/hashes"
-    [[ ${#a[@]} -ge 64 && ${#b[@]} -ge 64 ]]
-    panel=(--generate 64 --prefill-width 64 --repeat 14
-           --prompt-ids "${a[@]:0:64}" --alternate-prompt-ids "${b[@]:0:64}")
+    n=${MTP_LENGTH:-64}
+    [[ $n = 64 || $n = 128 ]]
+    [[ ${#a[@]} -ge $n && ${#b[@]} -ge $n ]]
+    panel=(--generate "$n" --prefill-width "$n" --repeat 14
+           --prompt-ids "${a[@]:0:n}" --alternate-prompt-ids "${b[@]:0:n}")
     CUDA=$CONTROL run greedy "${panel[@]}"
     proof=(--verify-mtp "$DRAFT" --target-width 2 --draft-prefix
            --mtp-reference "$OUT/greedy/generation.json")

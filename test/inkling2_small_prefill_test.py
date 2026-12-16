@@ -145,6 +145,24 @@ def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_pr
                 return launch(*args, both, n, scratch, size, output, scores, convolved)
 
             assert check(1) and check(3) and check(size=1) and not visits
+            if total > 3:
+                limit = lib.ifn_small_text_verify_capacity()
+                if total > limit:
+                    assert check() and not visits
+                    return
+                assert total == limit
+                # Reject one suffix at halfway and another on the penultimate
+                # step. The final replay must overwrite the rejected row.
+                start = 0
+                while start < total:
+                    end = start + 2
+                    keep = end - int(end in (total // 2, total - 1))
+                    assert not check() and check()
+                    assert not commit(lane, end, keep)
+                    assert positions[-1][:3] == (47, start, 2)
+                    start = keep
+                assert check() and scores[-1] == 123
+                return bytes(taps)
             if fail_project:
                 assert check() and positions[-1][:3] == (25, 0, 2)
                 assert check() and visits == list(range(26)) and not heads
@@ -274,6 +292,10 @@ if __name__ == "__main__":
     lib.ifn_small_text_prompt_post.argtypes = [*lib.ifn_small_text_prefill_grouped_post.argtypes, C.c_void_p]
     assert run(lib, [2], post=True, verify=True) == run(lib, [1, 1], post=True)
     run(lib, [2], post=True, verify=True, fail_project=True)
+    capacity = lib.ifn_small_text_verify_capacity()
+    assert capacity in (128, 256)
+    run(lib, [capacity], post=True, verify=True)
+    assert run(lib, [capacity - 1], post=True, verify=True) == run(lib, [1] * (capacity - 1), post=True)
     baseline = run(lib, [4] * 33 + [1])
     for widths in ([4, 128, 1], [32, 64, 37], [5, 6, 7, 8, 9, 98]):
         assert run(lib, widths) == baseline

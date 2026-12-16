@@ -23,15 +23,16 @@ struct ifn_draft_model {
     ifn_weight embed_norm, head;
 };
 
-constexpr int ifn_context = 128;
+constexpr int ifn_context = IFN_SMALL_VERIFY_CONTEXT;
+// Rotated keys and the MLP expansion have disjoint lifetimes.
+constexpr int ifn_keys = (ifn_context + ifn_rows) * ifn_k;
+constexpr int ifn_mlp = ifn_rows * ifn_ff;
 struct ifn_draft_scratch {
     float taps[8 * ifn_context * ifn_h], alpha[6 * 8];
     float mixed[6][ifn_context * ifn_h], context[ifn_rows * ifn_h];
     float residual[ifn_rows * ifn_h], normalized[ifn_rows * ifn_h];
     float q[ifn_rows * ifn_q], k[(ifn_context + ifn_rows) * ifn_k], v[(ifn_context + ifn_rows) * ifn_k];
-    // The full rotated key matrix temporarily occupies up before the MLP.
-    static_assert((ifn_context + ifn_rows) * ifn_k <= ifn_rows * ifn_ff);
-    float attended[ifn_rows * ifn_q], gate[ifn_rows * ifn_ff], up[ifn_rows * ifn_ff];
+    float attended[ifn_rows * ifn_q], gate[ifn_mlp], up[ifn_keys > ifn_mlp ? ifn_keys : ifn_mlp];
     float features[2 * (ifn_rank + ifn_h)], projection[3 * ifn_rank], latent[ifn_rank];
     float delta[ifn_h], logits[ifn_vocab];
     int choice;
@@ -321,3 +322,5 @@ ifn_small_draft_capture(const ifn_draft_model *model, int positions, const float
     return ifn_small_draft_prefix(model, positions, taps, alpha, embedding, anchor, layers,
                                   logits, tokens, ifn_rows - 1);
 }
+
+extern "C" __attribute__((visibility("default"))) int ifn_small_draft_capacity() { return ifn_context; }

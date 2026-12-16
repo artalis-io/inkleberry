@@ -12,7 +12,7 @@ from inkling2_small_reference import HIDDEN, PIN, checkpoint_identity
 from inkling2_small_text import Shards
 
 
-def check(model, receipt, source, reference, candidate, token_only=False):
+def check(model, receipt, source, reference, candidate, token_only=False, extended=False):
     identity = checkpoint_identity(model)
     if json.loads(receipt.read_text()) != dict(sha256=PIN["sha256"], files=identity):
         raise ValueError("Unverified checkpoint")
@@ -31,10 +31,14 @@ def check(model, receipt, source, reference, candidate, token_only=False):
                 raise ValueError("Incomplete prompt capture")
             # Tile real taps for boundary coverage only. Start the second
             # request above the previous length to exercise identity checks.
-            history = (C.c_float * (128 * 8 * HIDDEN)).from_buffer_copy(raw * (127 // length + 1))
-            for i, size in enumerate([length, 7, 8, 9, 15, 16, 18, 24, 25, 63, 64, 65,
-                                      119, 120, 127, 128, 16, 16, 17]):
-                if i == 17:
+            capacity = 256 if extended else 128
+            history = (C.c_float * (capacity * 8 * HIDDEN)).from_buffer_copy(
+                raw * ((capacity - 1) // length + 1))
+            sizes = [length, 7, 8, 9, 15, 16, 18, 24, 25, 63, 64, 65, 119, 120, 127, 128]
+            if extended:
+                sizes += [129, 135, 136, 137, 191, 192, 193, 247, 248, 249, 255, 256]
+            for i, size in enumerate(sizes + [16, 16, 17]):
+                if i == len(sizes) + 1:
                     C.memmove(C.addressof(history), raw[row:], row)
                 count = 1 if token_only else i % 7 + 1
                 args = size, history, run["tokens"][0], count
@@ -57,5 +61,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("model", "receipt", "source", "reference", "candidate"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--extended", action="store_true", help="Exercise two 256-position builds")
     parser.add_argument("--token-only", action="store_true", help="Check first ID against uncached full scores")
     print(json.dumps({"exact_calls": check(**vars(parser.parse_args()))}))

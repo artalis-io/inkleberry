@@ -3456,8 +3456,16 @@ if __name__ == "__main__":
         parser.error("Grouped targets require --verify-mtp and --device-head")
     if args.verify_mtp and (args.pipeline or not args.cuda_attention or args.cuda_gpu != 0
                             or args.generate < 2 or not args.prompt_ids
-                            or max(map(len, prompts)) + args.generate > 128):
-        parser.error("MTP verification requires CUDA GPU 0, 2+ outputs and at most 128 positions")
+                            or max(map(len, prompts)) + args.generate > 256):
+        parser.error("MTP verification requires CUDA GPU 0, 2+ outputs and at most 256 positions")
+    if args.verify_mtp and max(map(len, prompts)) + args.generate > 128:
+        if not args.mtp_reference:
+            parser.error("Extended MTP requires an independent greedy reference")
+        for path, symbol in ((args.library, "ifn_small_text_verify_capacity"),
+                             (args.verify_mtp, "ifn_small_draft_capacity")):
+            capacity = getattr(C.CDLL(str(path.resolve())), symbol, None)
+            if capacity is None or capacity() != 256:
+                parser.error("Extended MTP requires host and draft built with IFN_SMALL_DRAFT_256")
     if args.pipeline and not (args.second_gpu is not None and args.alternate_prompt_ids
                               and args.generate >= 2 and args.resident_dense and args.device_head
                               and args.expert_ram_mib is not None):
