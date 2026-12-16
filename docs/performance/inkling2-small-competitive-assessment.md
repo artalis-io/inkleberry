@@ -1161,3 +1161,44 @@ not client TTFT. The server snapshots prompt state before its prefill
 timer ends. For one output the decode rate is undefined. Validate
 prompt counts and identical IDs, then report predictions separately
 for the different quantizations. Full weight execution is pending.
+
+### What UD-Q4_K_XL changes in the first expert layers
+
+GGUF variant names do not establish expert precision. In the first
+four verified splits of the pinned Maya checkpoint, split 1 holds
+metadata. Splits 2–4 contain both banks of layers 0–19 and the down
+bank of layer 20. All 41 tensors use [Maya type 40, NVFP4](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_kernels.cuh#L246).
+For these complete layers a single expert has exactly 17,915,904
+packed bytes in either engine (three 4608 × 2304 products, 36 bytes
+per 64 values). Outer scaling metadata is separate. There is no
+per-expert payload discount from that GGUF variant in these layers.
+
+Use the existing target identity receipt and only finalized files
+verified by get.sh. The sample reads split headers and small slices,
+without staging a second checkpoint. From the Inkleberry root:
+
+```bash
+python3 -B test/inkling2_small_gguf.py "$MODEL" "$VERIFIED" \
+  /data/scratch/ifn-maya.1LqhQOpv/report-ef17/weights --through 4
+```
+
+The initial raw check in ggscale1 found 120 different blocks out
+of 492 at matching physical offsets. [The fused GGUF layout](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L2789-L2811)
+stores all gates before all up rows, while Small consumes alternating
+gate and up rows. After mapping logical rows and undoing the
+[16-channel nibble packing](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_kernels.cu#L1449-L1455),
+ggscale2/comparison.json found:
+
+* 492/492 sampled blocks matched all 64 codes and four scale bytes,
+  including the distinction between positive and negative zero.
+  Each tensor sampled experts 0, 192 and 383, with blocks at the
+  beginning, both sides of the midpoint and the end.
+* 15,744/15,744 outer scales matched the FP32 representation of
+  amax divided by the original denominator.
+
+These findings constrain the traffic model for the sampled layers.
+They do not establish checkpoint-wide equality, equivalent routing
+or equal execution speed. In particular the original MXFP8 layers,
+dense tensors and KV precision need separate treatment. The default
+probe expects all nine splits and reports the tensor inventory by
+type. It compares codes only for matching NVFP4 layers.
