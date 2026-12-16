@@ -2,6 +2,27 @@
 
 [Assessment](inkling2-small-competitive-assessment.md) · [Experiment contract](../design/inkling2-small-optimization.md#experiment-contract)
 
+## Four-component NVFP4 at a glance
+
+These are Small qualification runs on two RTX PRO 6000 Blackwell
+GPUs. The experimental `native-nvfp4x4-f32-v1` path uses four
+activation components for routed expert projections during prefill.
+The checkpoint stays unchanged. Decode uses the existing target.
+The FP32 reference, Mini library and public provider API stay separate.
+
+| Workload | Result | What was timed |
+|---|---|---|
+| [Single prompt](inkling2-small-competitive-assessment.md#matched-native-nvfp4x4-rotation-after-prompt-scan-changes) | 2,344 prefill tok/s | Six fresh 21,800-token inputs after warm-up, no prefix reuse. First process request separately took 29.7 s. |
+| [Independent pairs](inkling2-small-batching.md#reverse-order-and-the-first-decode-pause) | 1,231 prefill and 23.49 aggregate decode tok/s | Six warm 8K pairs, across both requests. Experimental stage-local frequency retention. LRU delivered 20.35 decode tok/s and remains the default. |
+| [Single-request MTP1](#four-component-native-prefill-into-mtp1-16-december-2026) | 14.68–20.43 decode tok/s | Warm medians on four 128-token inputs with 128 outputs. Grouped verification advances one history. Three cases beat greedy. |
+| [Longer MTP1](#mtp-past-the-local-attention-window--16-december-2026) | 10.70–11.99 decode tok/s | Two 1,920-token inputs with 128 outputs. Both favored greedy at 14.61–15.24 tok/s. |
+
+Each row uses a different panel or allocation. Compare within each
+experiment. The closest external prefill run reached 2,821 tok/s
+with Maya on different weights and KV precision. Native Small
+trailed by 16.9% on that rotation. No production scheduler or
+automatic profile selection follows from these trials.
+
 ## Reproduction
 
 Use an isolated checkout of `d1da89672e8137ad8211f2d59dd04294c85afea3`
@@ -4140,3 +4161,67 @@ length alone. Keep the extra capacity for qualification. Keep
 speculation opt-in. The next performance question is whether a
 request-local decision to stop proposing after poor early acceptance
 can limit correction losses without penalizing high-acceptance runs.
+
+### Stop drafting after a poor start · 16 December 2026
+
+**Hypothesis.** Eight MTP1 proposals give a cheap early signal of
+whether correction costs will dominate. Replay of the two C and
+documentation traces above showed 3/8 early successes on both
+1,920-token inputs and 7/8 and 5/8 on the 896-token inputs. This
+suggests a single decision with no further state to synchronize.
+The same traces informed the threshold and the evaluation.
+
+On core-1 use f335793 and the two earlier build recipes. Run only
+the grouped verification arm of the extended command with its
+original independent greedy reference. Raw directories tcLatch1920a
+and tcLatch896a contain run.sh, trial.sh, verify and audit.py.
+Each run.sh generates a scratch copy of the experiment. The only
+schedule change in `test/inkling2_small_verify.py:grouped` precedes
+the existing count calculation inside the loop.
+
+```python
+if len(blocks) == 8 and sum(b["accepted"] for b in blocks) < 4:
+    width = 1
+```
+
+This changes a local variable for the rest of that request. Each
+remaining step verifies one real input and commits one output.
+There is no resumption with stale draft history. No profile,
+kernel, cache or prefill changes. Mark these runs `first8-under4`
+and check with `python3 audit.py` in each directory. The audits
+compare the two fixed controls from tcRewindCorpus1 and
+tcWindowCorpus1. Controls are archived, so small time differences
+can reflect run order. All rates count 127 transitions, with six
+warm samples per input after dropping the first visit.
+
+| Input | Greedy tok/s | Fixed grouped tok/s | Switch rule tok/s (range) | Fixed / rule p95 block ms | Fixed / rule MiB per transition |
+|---|---:|---:|---:|---:|---:|
+| 1,920 C | 14.612 | 11.994 | 13.782 (13.774–13.798) | 223 / 164 | 1,068 / 967 |
+| 1,920 documentation | 15.242 | 10.701 | 14.324 (14.317–14.338) | 211 / 201 | 1,044 / 882 |
+| 896 C | 13.673 | 14.430 | 14.442 (14.439–14.453) | 230 / 230 | 968 / 968 |
+| 896 documentation | 13.985 | 14.082 | 14.107 (14.087–14.112) | 208 / 208 | 926 / 926 |
+
+Block times pool draft, target and commit durations for each step
+across the six warm runs, using nearest-rank p95. A block can emit
+two tokens. These durations do not measure client inter-token gaps.
+Traffic counts uploaded expert bytes. On the two longer prompts the
+switch recovered 14.9% and 33.9% over fixed MTP. It still trailed
+greedy by 5.7% and 6.0%. Including prefill, the switch delivered
+7.34 and 7.27 output/s versus greedy at 7.66 and 7.56. On both
+shorter prompts it left the schedule intact and rates within 0.2%
+of fixed MTP.
+
+All 28 requests matched independent greedy and fixed MTP on 3,584
+output IDs, prompt and committed logit digests and per-GPU selection
+counts. Proposal IDs, corrections and retained rows matched fixed
+MTP until switch or completion. Every subsequent row was a target
+step. Discarded rows fell from 847 to 70 on the longer panel and
+stayed at 168 on the shorter one. Peak GPU samples across the two
+trials reached 90,146 / 90,252 MiB. Maximum RSS 342,048,952 KiB.
+Zero reported process swaps and file inputs. Scratch verifier and
+audit SHA-256 prefixes 2ed714397e47 and 3eecf8e5ec53.
+
+**Decision.** Leave this as a scratch experiment. Late recovery in
+draft accuracy could make an early switch costly. Qualify against
+unseen continuations with changing acceptance before adopting a
+policy. Keep greedy as the control and MTP explicit.
