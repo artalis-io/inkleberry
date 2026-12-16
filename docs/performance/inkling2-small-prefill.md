@@ -3908,3 +3908,73 @@ Keep this as a qualification option. It establishes a smaller
 number of expert groups on the measured prompt and exact routing
 and logits for that capture. The timing table measures the scratch
 build. It does not measure native NVFP4x4, decode, MTP or batching.
+
+### Selecting uploads with a single 22,016-row expert window
+
+The last-window predictor sees every expert selected by the previous
+21,800-token request. In win22a the resulting unused uploads averaged
+17.65 GiB per prompt. At 107.1 GiB/s aggregate the payload occupies
+0.165 seconds of two-link capacity under ideal balance. Eliminating
+it can also prevent evictions and reduce waits, but can leave useful
+weights to fetch on demand.
+
+Use the win22build binaries and unmodified 8 GiB reserve. Both
+experiments run on core-1 with the same seven fresh prompts,
+explicit peer mappings disabled and the same no-prefix command
+as win22a. Only experts with stable RAM backing and no resident
+GPU copy qualify for prefetch. Both trials yield to the router.
+The host policies are scratch patches to 1ca31af. Run from each
+trial directory with `bash run.sh` in a fresh copy. The scripts
+apply the patches, enforce the two-GPU reservation and check each
+run against win22a/one with turnover_identity and the solo summarizer.
+
+* winpred1 compares the last window with two consecutive windows
+  and returns to the last-window control. After one observation use
+  its selections. Thereafter use the intersection of the last two
+  sets for each layer, preserving most recent first-use order.
+  Keep raw demand history separate from the filtered predictions.
+  Patched driver SHA-256 starts with 7e24b180f95a.
+* winpred2 tests the
+  [Maya prefetch probability rule](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1376-L1394)
+  with the Inkleberry cache and scheduling. For each expert use
+  p = (cumulative picks + 0.5) / (all layer picks + 192), then
+  require 1 − (1 − p)^(21,800 × 8) ≥ 0.999. Candidates follow
+  expert ID order. Only past prompts contribute. Both this trial
+  and its last-window control reuse the pick histogram for validation.
+  Driver hash starts with 4a306a49b789. No external engine runs here.
+
+Upload columns are GiB per prompt, summed across devices. Unused
+is included in predicted. Demand is total H2D less all prefetch
+bytes. Reads are process storage GiB across the six timed prompts.
+The first request is excluded except in the cold column.
+
+| Arm | Cold s | tok/s | TTFT median / max s | H2D | Predicted | Unused | Demand | Reads |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| winpred1 first | 31.31 | 1,896 | 10.47 / 16.28 | 179.30 | 121.03 | 18.26 | 58.27 | 14.59 |
+| winpred1 both | 31.67 | 2,036 | 10.56 / 11.60 | 173.33 | 108.77 | 12.37 | 64.56 | 9.38 |
+| winpred1 after | 31.72 | 1,831 | 11.76 / 12.61 | 176.91 | 107.14 | 15.86 | 69.77 | 8.53 |
+| winpred2 cumulative | 42.65 | 1,995 | 10.76 / 11.82 | 177.92 | 111.35 | 16.96 | 66.58 | 3.30 |
+| winpred2 last | 32.05 | 2,099 | 10.19 / 11.88 | 179.62 | 18.53 | 56.44 | 2.35 |
+
+All 35 initial predictions, logit digests and per-device TC counts
+matched win22a/one with zero observed prompt swap. Peak sampled
+VRAM stayed within 90,872 / 89,314 MiB. The two-prompt policy
+needs at most two ordered sets per layer of 384 IDs each. The
+cumulative variant stores per-layer counts and eligibility for
+the same keys. Neither changes GPU allocation.
+
+* Both versus first and after returned 1.074 [0.945, 1.274]
+  and 1.112 [1.061, 1.168] pooled throughput ratios using the
+  same paired resampling as win22a. Both reduced unused bytes,
+  but the first control read 12.44 GiB from storage on one warm
+  request alone versus 0.012 GiB for the candidate at that position.
+  Its median TTFT also narrowly beat the candidate.
+* Cumulative versus its own control returned 0.950 [0.884, 1.010].
+  It reduced unused prefetch by 1.58 GiB per prompt but added
+  10.14 GiB of demand traffic. This measures a transfer policy in
+  Inkleberry, not the upstream engine.
+
+The Maya download remained active. Keep last-window prediction
+unchanged. Retest the two-prompt candidate without download pressure
+on held-out transitions before adopting it. The fixed rotation
+cannot establish a general tail benefit or steady-state hit rate.

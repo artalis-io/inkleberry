@@ -2808,3 +2808,61 @@ versus 0.20 and 0.16 GiB on the last two. The last two exposed only
 1.96 and 2.09 s of expert transfers. Use these traces to locate
 variation. They do not isolate a regression in the new attention
 path. A concurrent Maya weight download was active.
+
+### Where one expert window saves time · 16 December
+
+In win22ns on core-1 use the [one-window FP16 build](inkling2-small-prefill.md#one-expert-window-for-21800-positions--16-december-2026)
+from 1ca31af and the same 8 GiB reserve and seven distinct inputs
+as ns512a. No explicit peer mapping. Repeat the preceding profile
+commands with `../winpred1/first/long21800` as the unprofiled
+reference. All predictions, logit digests and per-GPU Tensor Core
+selection counts matched. No boundary swap was recorded.
+
+Means over six fresh prompts after the cold prompt. The four time
+categories partition each prompt across both device timelines.
+
+| GPU timeline, seconds | ns512a · two windows | win22ns · one window |
+|---|---:|---:|
+| Kernel only | 4.612 | 3.206 |
+| Copy only | 3.203 | 2.271 |
+| Kernel and copy together | 2.800 | 3.848 |
+| Neither | 2.143 | 1.868 |
+| Total | 12.759 | 11.192 |
+
+Use every other record starting at index 4 in ns.json, and skip
+the first record of submit.json. The following measurements overlap
+the table. Kernel sums count work on both GPUs, including concurrent
+execution. Logical H2D removes the host legs of peer transfers.
+
+| Per-prompt mean | Two windows | One window |
+|---|---:|---:|
+| Selections | 8,371,200 | 8,371,200 |
+| NVFP4 / MXFP8 expert groups | 21,912 / 4,292 | 12,038 / 2,350 |
+| Total kernel launches | 385,304 | 301,770 |
+| Unpack, summed GPU seconds | 0.613 | 0.357 |
+| Up and down GEMMs, summed GPU seconds | 3.950 | 3.535 |
+| Logical H2D GiB | 168.47 | 179.37 |
+| Logical peer GiB | 37.86 | 37.86 |
+| Exposed expert copies, seconds | 3.102 | 2.178 |
+| Of which no pending launch, seconds | 2.761 | 1.824 |
+| Expert callback seconds | 7.614 | 5.969 |
+| Attention callback seconds | 3.745 | 3.819 |
+
+The larger groups cut expansion work and left more copies under
+kernel execution even though upload volume grew. Summing only
+kernel_partition cells with no copy, at least one active device,
+and every active kernel an expert up or down GEMM gives 1.076 s
+in win22ns. Including unpack, gather, activation and scatter raises
+that exclusive interval to 1.510 s. Even removing this whole
+interval under a frozen schedule would leave 9.68 s. Improving
+only expert arithmetic cannot explain the entire gap to the
+published Maya time.
+
+The slowest one-window prompt took 12.70 s. It had 4,181 cudaFree
+calls, 708 GPU 1 slot reuses and 1.88 s of GPU 1 eviction work.
+The other five had 650–1,158 frees, 3,997–4,603 reuses and
+0.22–0.54 s of eviction work. Exposed expert copies reached 3.24 s
+versus 1.70–2.29 s. That prompt also recorded 1.52 GiB of process
+reads and 13,898 major faults. Concurrent Maya checkpoint downloads
+and variable allocation churn prevent attributing the wall delta
+to window width alone. Use the unprofiled trials for rates.
