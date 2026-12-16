@@ -2967,3 +2967,89 @@ in one process per arm. The result warrants testing stage-local
 retention under longer workload transitions before changing cache
 policy. The overlap experiment also requires a decision on the
 first lane's extra wait and safe stage handoff before native integration.
+
+### Seven-pair transition test
+
+16 December 2026 on core-1, harness 7e02406. Test whether retention
+still helps after consecutive topic changes with a completely different
+request in the other lane. Keep one process per configuration, the
+same layer schedule and the same two-stage ownership checks. At the
+earlier 10–12% decode improvement, even eliminating an additional 10%
+of decode time would save only about 4–5% of total time. Measure wall
+time as well as decode.
+
+Use the earlier combined settings, with the following overrides
+for all three runs. Start with `TC_PAIR=serial` on unmodified
+test/inkling2_small_text.py. Then use `TC_PAIR=scalar` on the two
+scratch drivers in the preceding section, LRU followed by frequency.
+Use the same held and corpus directories as before.
+
+```bash
+export TC_TURNOVER=transitions LENGTH=8192 REPEAT=7 TC_OUTPUTS=128 SUITE=dev
+# Per arm, after choosing the driver, TC_PAIR, and a fresh OUT
+bash tools/benchmark_small_campaign.sh extended
+
+panel=results/pair8192/interleaved.json
+python3 -B test/inkling2_small_tc_pair.py \
+  "$RAW/tcTransRef1/results/pair8192/generation.json" \
+  "$RAW/tcTransFreq1/$panel" --retention-control "$RAW/tcTransLRU1/$panel"
+```
+
+Exclude the C/English startup pair. Each timed request prefills
+8,192 tokens and emits 128. Pairs 5 and 6 use tokens 8,192–16,383
+(zero based) of the first four sources in reversed lanes.
+No prefix reuse. Total measured work per arm is 98,304 prompt
+tokens, 1,524 decode transitions and 1,536 outputs. The serial
+check in tcTransRef1/serial_check.sh verifies each slice and
+matches all ten distinct histories shared with the earlier panels
+on input IDs, generated IDs, logit digests and dispatch counts.
+The serial process reached 859 prefill and 17.92 decode tokens/s.
+It recorded 876,400,640 process storage read bytes in warm prefill
+and 77,824 in decode. Use this arm for numerical comparison only.
+
+Raw comparison in tcTransRef1/transitions.json. Both policies
+matched all 1,792 serial output IDs, prompt and committed logit
+digests and per-GPU dispatch counts, including startup. Each arm
+passed 5,334 exclusive stage interval checks. No warm process
+storage reads or boundary swaps. Each cell below shows LRU → frequency.
+
+| Requests in arrival order | Decode tok/s | Upload MiB/transition | Pair wall s |
+|---|---:|---:|---:|
+| Hungarian + C | 18.43 → 23.28 | 1177 → 834 | 26.96 → 24.12 |
+| Documentation + math | 21.67 → 22.63 | 881 → 800 | 26.18 → 24.33 |
+| Legal + CUDA | 23.05 → 25.22 | 832 → 720 | 24.18 → 23.12 |
+| Python + extraction | 19.62 → 23.43 | 1046 → 800 | 27.32 → 23.84 |
+| C + Hungarian | 18.81 → 22.68 | 1124 → 860 | 26.54 → 24.21 |
+| Math + documentation | 21.38 → 23.63 | 917 → 774 | 26.45 → 23.75 |
+
+| Pooled metric | LRU | Frequency |
+|---|---:|---:|
+| Prefill tok/s | 1187 | 1254 |
+| Aggregate decode tok/s | 20.36 | 23.45 |
+| Output/s including prompts | 9.74 | 10.71 |
+| Wall s | 157.64 | 143.37 |
+| Prompt uploads GiB | 1621.39 | 1628.11 |
+| Decode uploads MiB/transition | 996.27 | 797.86 |
+| ITL p50/p95/p99/max ms | 91/161/213/467 | 77/142/211/543 |
+| Peak GPU 0/1 MiB sampled | 90696/91270 | 90694/91258 |
+| Peak RSS KiB | 386231324 | 386230816 |
+
+Decode improved on all six pairs (+15.1% pooled) with 19.9% fewer
+expert bytes per transition. The largest gap in each arm was the
+first lane waiting for token two on the final pair. It grew by 76 ms.
+Total throughput rose 9.9%, partly because the LRU arm took longer
+to prefill even-numbered pairs despite slightly fewer prompt uploads.
+The decode policy starts after prefill and can affect later residency.
+One process per arm leaves the cause of the prefill variation unresolved.
+
+Per-device counters from tcTransRef1/balance.sh show GPU 0/1 decode
+hit rates of 86.99/86.04% rising to 89.21/89.03%. Frequency uploaded
+526.68/660.76 GiB. Even assuming 53.55 GiB/s per link, the larger
+transfer takes at least 12.34 s of the 65.00 s decode interval.
+GPU 0 stage ownership occupied 99.5% and GPU 1 occupied 84.4%
+of that interval. Waiting inside those reservations counts toward
+ownership. The timings alone cannot distinguish transfers from
+compute or host delays. Before changing the 24/24 split, profile
+the first transition and isolate GPU 0 head reacquisition. Retain
+frequency as a throughput candidate pending reverse-order repeats
+and tail checks. Keep default LRU and the native scheduler unchanged.
