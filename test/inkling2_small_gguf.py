@@ -12,6 +12,7 @@ from pathlib import Path
 import struct
 
 from inkling2_small_text import EXPERTS, HIDDEN, PIN, Shards, checkpoint_identity, expert_extents
+from inkling2_small_blocks import resident_bytes
 
 
 def directory(source, number):
@@ -79,6 +80,33 @@ def source_block(role, b, columns):
     return (2 * channel + part) * (columns // 64) + within
 
 
+# GGUF type -> values, bytes per packed block in ef17e5a (ik2_kernels.cu).
+BLOCKS = {8: (32, 34), 13: (256, 176), 14: (256, 210),
+          18: (256, 98), 23: (256, 136), 40: (64, 36)}
+
+
+def expert_inventory(banks):
+    """Compare cache slot payloads, excluding external per-expert scales."""
+    groups = {}
+    for layer, weights in sorted(banks.items()):
+        if len(weights) != 2:
+            continue  # Split boundary in a partial inventory.
+        pair = weights["gate_up"], weights["down"]
+        slot = 0
+        for columns, kind in zip((HIDDEN, HIDDEN // 2), pair, strict=True):
+            if kind not in BLOCKS:
+                raise ValueError("Unsupported Maya expert type")
+            values, size = BLOCKS[kind]
+            slot += HIDDEN * (columns // values) * size
+        original = resident_bytes(layer)
+        key = pair, original
+        if key not in groups:
+            groups[key] = dict(gate_up=pair[0], down=pair[1], layers=[],
+                               gguf_slot_bytes=slot, original_slot_bytes=original)
+        groups[key]["layers"].append(layer)
+    return list(groups.values())
+
+
 def sample(model, receipt, weights, through):
     identity = checkpoint_identity(model)
     if json.loads(receipt.read_text()) != dict(sha256=PIN["sha256"], files=identity):
@@ -96,6 +124,7 @@ def sample(model, receipt, weights, through):
 
     counts = Counter()
     types = Counter()
+    banks = {}
     for layer in range(48):
         for index, (role, bank) in enumerate((("gate_up", "w13"), ("down", "w2"))):
             key = f"blk.{layer}.ffn_{role}_exps"
@@ -106,6 +135,7 @@ def sample(model, receipt, weights, through):
             if shape != (columns, HIDDEN, EXPERTS):
                 raise ValueError("Wrong expert shape")
             types[f"{role}/{kind}"] += 1
+            banks.setdefault(layer, {})[role] = kind
             if kind != 40 or layer >= 40:
                 continue
             stem = f"layers.{layer}.mlp.experts.{bank}_weight"
@@ -130,7 +160,7 @@ def sample(model, receipt, weights, through):
                     counts["value_block_differences"] += unpack(read(values, 32*original, 32), False) != unpack(raw[4:], True)
     if checkpoint_identity(model) != identity or not counts["blocks"]:
         raise ValueError("Checkpoint changed or no comparable experts")
-    return dict(through=through, types=types, **counts)
+    return dict(through=through, types=types, complete_layers=expert_inventory(banks), **counts)
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ from io import BytesIO
 import struct
 import unittest
 
-from inkling2_small_gguf import directory, source_block, unpack
+from inkling2_small_gguf import directory, expert_inventory, source_block, unpack
 
 
 class LayoutTest(unittest.TestCase):
@@ -13,6 +13,20 @@ class LayoutTest(unittest.TestCase):
             b = row * 72 + 33
             self.assertEqual(source_block("gate_up", b, 4608), expected * 72 + 33)
             self.assertEqual(source_block("down", b, 2304), b)
+
+    def test_complete_slots_only(self):
+        banks = {0: dict(gate_up=40, down=40), 1: dict(down=40), 40: dict(gate_up=8, down=8)}
+        nv, q8 = expert_inventory(banks)
+        self.assertEqual(nv["layers"], [0])
+        self.assertEqual(nv["gguf_slot_bytes"], 17915904)
+        self.assertEqual(nv["gguf_slot_bytes"], nv["original_slot_bytes"])
+        self.assertEqual(q8["gguf_slot_bytes"], 33841152)
+        self.assertEqual(q8["original_slot_bytes"], 32845824)
+        banks[40] = dict(gate_up=13, down=14)
+        self.assertEqual(expert_inventory(banks)[1]["gguf_slot_bytes"], 23307264)
+        banks[40]["down"] = 99
+        with self.assertRaisesRegex(ValueError, "Unsupported"):
+            expert_inventory(banks)
 
     def test_signed_nibbles(self):
         sequential = bytes.fromhex("10 32 54 76 98 ba dc fe") * 4

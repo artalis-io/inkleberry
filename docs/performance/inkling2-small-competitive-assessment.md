@@ -1218,3 +1218,26 @@ or equal execution speed. In particular the original MXFP8 layers,
 dense tensors and KV precision need separate treatment. The default
 probe expects all nine splits and reports the tensor inventory by
 type. It compares codes only for matching NVFP4 layers.
+
+### Where the expert formats diverge
+
+Repeat the pinned probe above with `--through 7`. In
+`ggscale7/comparison.json`, finalized splits through 7 contain both
+expert banks for layers 0–40. The probe groups complete layers by
+their two GGUF types and original slot size. It uses the reporting
+build's [packed block geometry](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_kernels.cu#L3627-L3634)
+and [slot layout](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L2792-L2812).
+Sizes exclude external scales and allocator overhead.
+
+| Layers seen | GGUF gate/up · down | Original | Maya bytes/expert | Inkleberry bytes/expert |
+|---|---|---|---:|---:|
+| 0–39 | NVFP4 · NVFP4 | NVFP4 | 17,915,904 | 17,915,904 |
+| 40 | Q5_K · Q6_K | MXFP8 | 23,307,264 | 32,845,824 |
+
+All 960 sampled NVFP4 blocks matched including scales, as did
+30,720 outer scales. Layer 40 alone has a 29.0% smaller GGUF
+payload. A full scan of all 384 experts of this layer saves
+3.41 GiB of transfer if every expert misses exactly once. Actual
+traffic depends on routing, misses and speculative fills. The
+different formats also need different expansion kernels. No
+result for layers 41–47 follows from these seven splits.
