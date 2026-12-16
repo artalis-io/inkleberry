@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from benchmark_small_campaign import corpus_inputs, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
+from benchmark_small_campaign import corpus_inputs, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, kernel_partition, label_uploads, projections, tc_projections
 from analyze_small_campaign import direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
@@ -298,6 +298,30 @@ class Campaign(unittest.TestCase):
             else:
                 with self.assertRaisesRegex(ValueError, "peer"):
                     summarize(self.path)
+
+    def test_peer_comparison_requires_two_directions_and_exact_outputs(self):
+        ram = dict(process_storage_read_bytes=0)
+        run = dict(tokens=[7, 8], logits_sha256="ab"*32, prefill_logits_sha256="cd"*32,
+                   decode_seconds=[0.1], prefill_seconds=2, prompt_body_seconds=1.9,
+                   prompt_swap_bytes=[0, 0], decode_swap_bytes=[0, 0], tc_picks=[384, 384],
+                   expert_tiers=[dict(hits=3*384, misses=0, expert_upload_bytes=0)],
+                   prefill_ram=ram, decode_ram=ram)
+        data = dict(prompts=[[1, 2]], frame_mode="device_rows", generate=2, layer_cut=24,
+                    continuation="scalar-layer-owner-v1", decode_eviction="remote-layers-first-v1")
+        self.path.write_text(json.dumps(dict(data, runs=[run, run])))
+        peer = self.path.with_name("peer.json")
+
+        def check(**changes):
+            rows = dict(run, peer_cumulative=[[1, 1], [1, 1]])
+            rows.update(changes)
+            peer.write_text(json.dumps(dict(data, decode_peer="mixed-remote-hits-v1", runs=[rows, rows])))
+            return compare_peer(self.path, peer)
+
+        self.assertEqual(check()["peer_counts"], [[1, 1], [1, 1]])
+        for change in (dict(peer_cumulative=[[1, 1], [0, 0]]), dict(tokens=[7, 9]),
+                       dict(tc_picks=[385, 383]), dict(logits_sha256="ef"*32)):
+            with self.assertRaises(ValueError):
+                check(**change)
 
     def test_speculative_accounting(self):
         prompts = [[x]*64 for x in range(2)]

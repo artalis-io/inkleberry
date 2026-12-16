@@ -257,6 +257,27 @@ def summarize(path, *, wall_only=False):
                 repeat_itl_ms=[itl[math.ceil(q*len(itl))-1] for q in (.5,.95,.99)] if itl else [])
 
 
+def compare_peer(control, candidate):
+    """Require the same prompt and scalar numerical path, with live work on both peers."""
+    local, peer = [json.loads(p.read_text()) for p in (control, candidate)]
+    baseline, trial = local.pop("runs"), peer.pop("runs")
+    if (peer.pop("decode_peer", None) != "mixed-remote-hits-v1" or local != peer
+            or local.get("continuation") != "scalar-layer-owner-v1"
+            or local.get("decode_eviction") != "remote-layers-first-v1"
+            or len(baseline) != len(trial) or not trial):
+        raise ValueError("Mismatched Small decode peer arms")
+    summaries = [summarize(path) for path in (control, candidate)]
+    for left, right in zip(baseline, trial, strict=True):
+        if (len(left["tokens"]) < 2 or sum(left["tc_picks"]) <= 0
+                or any(left[k] != right[k] for k in ("tokens", "logits_sha256",
+                                                     "prefill_logits_sha256", "tc_picks"))):
+            raise ValueError("Small peer decode diverged")
+    counts = trial[-1]["peer_cumulative"]
+    if not all(groups > 0 for groups, rows in counts):
+        raise ValueError("Missing peer work in one direction")
+    return dict(local=summaries[0], peer=summaries[1], peer_counts=counts)
+
+
 def compare_mtp(control, candidate):
     """Count only committed tokens after the first prediction, including corrections."""
     ref, trial = (json.loads(path.read_text()) for path in (control, candidate))
@@ -559,6 +580,8 @@ if __name__ == "__main__":
     turnover.add_argument("directory", type=Path)
     turnover.add_argument("--joint", type=Path, help="Joint pass and matching scored control directory")
     turnover.add_argument("--leading", type=Path, help="Preceding scored control arm for a joint probe")
+    peer = cmd.add_parser("compare-peer")
+    peer.add_argument("reports", nargs=2, type=Path, metavar="REPORT")
     mtp = cmd.add_parser("compare-mtp")
     mtp.add_argument("reports", nargs=2, type=Path)
     schedule = cmd.add_parser("compare-schedule")
@@ -582,6 +605,8 @@ if __name__ == "__main__":
         prepare(args.model, args.out, args.suite, args.length)
     elif args.action == "compare-turnover":
         print(json.dumps(compare_turnover(args.directory, args.joint, args.leading)))
+    elif args.action == "compare-peer":
+        print(json.dumps(compare_peer(*args.reports)))
     elif args.action == "compare-mtp":
         print(json.dumps(compare_mtp(*args.reports)))
     elif args.action == "compare-schedule":
