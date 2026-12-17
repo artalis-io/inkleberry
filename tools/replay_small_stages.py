@@ -71,10 +71,43 @@ def account(stage, gpu, tier, transitions, *, capacity=None, rows=2):
     return dict(counts)
 
 
-def replay(stage, seeds):
+class RollingFrequency(WindowFrequency):
+    """Fixed prompt prior plus exact trailing stage-local selection counts."""
+
+    def __init__(self, *, match_slots=False):
+        from collections import deque
+        super().__init__(match_slots=match_slots)
+        self.recent = deque()
+        self.counts = {}
+        self.priors = {}
+
+    def touch(self, key, entries, prompt):
+        if prompt:
+            raise ValueError("Decode only")
+        self.recent.append(key)
+        self.queues[self.scores.get(key, 0)].pop(key, None)
+        prior = self.priors.setdefault(key, self.scores.get(key, 0))
+        count = self.counts.get(key, 0) + 1
+        self.counts[key] = count
+        score = min(31, prior + count * 4)
+        self.scores[key] = score
+        self.queues[score][key] = None
+        if len(self.recent) > 128 * 192:
+            old = self.recent.popleft()
+            if old in entries:
+                self.forget(old)
+            self.counts[old] -= 1
+            score = min(31, self.priors[old] + self.counts[old] * 4)
+            self.scores[old] = score
+            if old in entries:
+                self.queues[score][old] = None
+
+
+def replay(stage, seeds, *, rolling=False):
     """Use the driver's frequency queues and 32-slot search at a fixed payload."""
     order = OrderedDict((tuple(k), (None, weight(k))) for k in stage["start"])
-    scores = WindowFrequency(match_slots=True)
+    policy = RollingFrequency if rolling else WindowFrequency
+    scores = policy(match_slots=True)
     scores.scores.update(seeds)
     for k in order:
         scores.queues[seeds.get(k, 0)][k] = None
@@ -212,6 +245,8 @@ def analyze(trace, run, prompts, outputs, *, grouping=False, cuts=(), capacities
         for scale in (1, 2, 4, 8):
             seeds = {k: 4 * min(7, isqrt(n // scale) // 4) for k, n in local.items()}
             stats[f"scale{scale}"] = replay(stage, seeds)
+            if scale == (len(lanes) if run["cache_trial"].endswith("-mean") else 1):
+                stats["rolling"] = replay(stage, seeds, rolling=True)
             if grouping and scale == len(lanes):
                 if len(run["stage_spans"])*2 != len(lanes):
                     raise ValueError("Missing paired ownership")

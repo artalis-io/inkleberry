@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from replay_small_stages import account, analyze, grouped_demand, recut, replay, resident_bytes
+from replay_small_stages import RollingFrequency, account, analyze, grouped_demand, recut, replay, resident_bytes
 
 
 class Stages(unittest.TestCase):
@@ -16,6 +16,27 @@ class Stages(unittest.TestCase):
                           visits=[(l, list(range(8))*2, list(range(8))) for l in range(24)]*2)
         self.tier = dict(gpu=0, hits=384, misses=384, expert_upload_bytes=384*self.size,
                          mxfp8_upload_bytes=0)
+
+    def test_expiry_keeps_prior_and_never_resurrects_evicted_keys(self):
+        q = RollingFrequency(match_slots=True)
+        a, b = (0, 0), (1, 0)
+        entries = {a: None, b: None}
+        q.scores[a] = 28
+        q.queues[28][a] = None
+        q.touch(a, entries, False)
+        q.touch(a, entries, False)
+        for _ in range(128 * 192 - 1):
+            q.touch(b, entries, False)
+        self.assertEqual(q.scores[a], 31)
+        q.forget(a)
+        del entries[a]
+        q.touch(b, entries, False)
+        self.assertEqual(q.scores[a], 28)
+        self.assertEqual(q.counts[a], 0)
+        self.assertEqual(len(q.recent), 128 * 192)
+        self.assertEqual([k for queue in q.queues for k in queue], [b])
+        with self.assertRaises(ValueError):
+            q.touch(b, entries, True)
 
     def test_components_and_held_slots(self):
         observed = account(self.stage, 0, self.tier, 4)

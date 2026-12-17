@@ -7875,3 +7875,84 @@ ring. Repeated evictions show a concentrated opportunity, but simple
 repeat thresholds sacrifice coverage. Prioritize avoiding the PCIe
 transfer by keeping frequently reloaded experts in VRAM. Require
 evaluation against untouched workload transitions before promotion.
+
+### Should the device score reflect recent demand instead of lifetime counts?
+
+**18 December, core-1, 105cb6c plus replay tools.** Retain prompt
+priors and add four points per pick in the last 24,576 local touches
+(128 aggregate transitions per 24-layer owner). Cap the score at 31.
+On expiry recompute from the prior and the remaining count even for
+evicted keys. Only resident keys participate in ties. Reinsert an
+expiring resident at the tail of its bucket even on saturation.
+Keep the same 32-candidate slot search. No future inputs.
+
+First replay dec17PinB2, dec17BoundTrace and dec17WideMeanTrace.
+Exclude warm-up and grant both policies the recorded final capacity
+at the start. Use local prompt scores with the original scale (mean
+for eight, sum otherwise). The first scratch protection run mishandled
+age resets and the second seeded the opposite owner's entries too.
+Use dec18LocalProtect instead. Discard dec18SeedReset (queue error).
+dec18SeedEpoch resets counters at fixed boundaries, dec18Rolling
+expires individual selections. dec18RollingCheck/run.sh reconciled
+all ten selected rolling results and allocation counts exactly against
+the repository implementation. For grouped traces use:
+
+```sh
+for d in "$RAW/dec17BoundTrace" "$RAW/dec17WideMeanTrace"; do
+  python3 -B tools/replay_small_stages.py "$d/protected/pair8192/interleaved.json" "$d"
+done
+```
+
+Sum both rolling.upload fields per cohort and divide by transitions.
+Compare with scale1 or scale8 as appropriate. For B=2 call account
+with rows=1 and replay with rolling=True on each owner's scalar visits.
+
+| Simulated MiB/transition | B=2 | B=4 | B=8 |
+|---|---:|---:|---:|
+| Current | 717.43 | 922.46 | 1,255.50 |
+| Protect 128 most recent reloads until reuse or displacement | 698.79 | 934.22 | 1,288.71 |
+| Protect 1,024 most recently touched keys | 687.93 | 937.85 | 1,312.18 |
+| Reset to prompt prior every 128 transitions | 713.26 | 887.85 | 1,272.18 |
+| Rolling 128 | 700.19 | 875.67 | 1,248.11 |
+
+Rolling 128 improved 2/2, 6/6 and 1/2 cohorts respectively. B=4
+unmatched allocations fell from 9,262 to 9,101. This parameter was
+chosen on the same development traces after screening four prior
+scales and five windows. The screen also changes the treatment of
+ties and the prompt prior. It does not isolate recency alone.
+
+**Hardware reversal.** dec18Rolling{A,B,C}/run.sh reuse the archived
+dec17BoundFour driver and builds. Run the extended scalar control,
+replace only WindowFrequency in prompt_frequency with RollingFrequency
+for the middle process, then repeat the control. B/instrument.patch
+records the exact change. Class text SHA-256 starts a0b5dd175e0b in
+both the checked-in replay and the isolated driver. Driver hashes
+start c8da8c2884ac / f00012062786 / c8da8c2884ac. The inherited cache
+trial label in the JSON is unchanged, so use the directory and hash
+to identify the arm. Seven B=4 cohorts per process, 8,192 inputs and
+128 outputs each. Exclude warm-up for 3,048 transitions per arm.
+Read paired.json and protected/pair8192/interleaved.json.
+
+| Metric | Control | Rolling 128 | Control return |
+|---|---:|---:|---:|
+| Upload MiB/transition | 922.55 | 874.96 | 922.55 |
+| Misses without slot reuse | 9,763 | 9,428 | 9,575 |
+| Aggregate decode tok/s | 36.084 | 36.681 | 36.202 |
+| Prefill tok/s | 1,772 | 1,763 | 1,732 |
+| Output/s with prefill | 15.716 | 15.781 | 15.536 |
+| ITL p50/p95/p99/max ms | 106/154/257/688 | 104/149/254/697 | 106/150/251/668 |
+| Decode board J/transition | 9.666 | 9.717 | 9.759 |
+
+All 84 lane runs matched dec17FourExtend on prompt IDs, output IDs,
+both logit digests and pick counts. No observed swaps or fresh process
+storage reads in timed warm runs. GPUs returned idle with metrics
+active and inference inactive.
+
+**Decision.** Traffic fell 5.16%, decode rose 1.49% relative to the
+control midpoint. Four warm cohorts beat both controls, one lost to
+both, one split. P99 remained within control spread and maximum ITL
+increased. Keep the replay for comparison only. One candidate process
+on development data does not justify changing defaults. The residual
+875 MiB still exceeds the 608 MiB budget for 90 staged transitions/s.
+Prioritize reducing per-layer synchronization and host execution cost
+over retuning the window.
