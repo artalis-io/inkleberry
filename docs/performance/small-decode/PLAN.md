@@ -2044,3 +2044,19 @@ peak barely moved while uploads fell 16.8% and decode rose 13.9%.
 Keep this opt-in for a return control and longer mixed contexts.
 Two warm development groups cannot establish a release performance
 claim. Expert traffic still exceeds 1.3 GiB per useful transition.
+
+#### Full-history return control · 05:14–05:18 CET
+
+dec17KvReturn used dec17LocalQual/full.so built from the same
+source as compact with IFN_SMALL_LOCAL_KV off. The driver digest
+remained c5a7ec65ee25. Verify as above with d=dec17KvReturn.
+All 3,072 tokens and both logit digests per lane matched. Warm
+aggregate decode returned to 24.14 tok/s with groups at 22.30
+and 26.31. Compact won both matched comparisons by 13.3–14.7%.
+The control returned to 1,623 MiB uploaded per transition, 548 ms
+p95, 29.63 s mean first token, 2,189 prompt tok/s, 14.21 output
+tok/s including prefill, and 12.42 GPU J per transition. Peak
+VRAM was 90,700 / 91,268 MiB. No warm process storage reads.
+Both full-history arms had essentially the same performance.
+Use compact as an experimental B=8 control. The wider production
+qualification and longer mixed-context checks remain open.
