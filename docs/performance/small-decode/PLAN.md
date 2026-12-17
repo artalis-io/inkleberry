@@ -927,3 +927,79 @@ waited up to 9.64 s during the second prefill. At 11.49 tok/s per
 lane this is far from the 65 aggregate target. Prioritize measuring
 the resident execution and scheduling cost with the same picks
 before spending more time tuning eviction.
+
+## 17 December · 02:43–02:54 CET · What if every expert hit?
+
+At B=2 the 65 aggregate target allows 30.77 ms per step. In the
+512-output dec17LongTrace capture, summing column four of each
+continuation's routes gives 21.72 / 29.95 / 22.75 s inside the
+joint callbacks. Subtracting these non-overlapping spans from each
+pair's decode time leaves 33.87 / 34.40 / 34.09 ms per step. That
+residual includes tracing and eviction policy setup. Measure again
+with the real selections resident before each step.
+
+### Diagnostic recipe
+
+Use 5648f33 with the dec17LongSlots 512-output recipe and the
+qualified dec17LongTrace recordings. Keep the 8 GiB reserve and
+the host and device caches unchanged. From the campaign root set
+ROOT to its absolute path. From the checkout run the following
+after setting the ordinary protected staging variables and OUT.
+
+```sh
+export INKLEBERRY_SMALL_RESIDENT_REPLAY="$ROOT/dec17LongTrace/protected/pair8192"
+unset INKLEBERRY_SMALL_ENERGY INKLEBERRY_SMALL_TRACE_CONTINUATION
+export TC_PAIR=protected PAIR_MATCH_SLOTS=1 TC_TURNOVER=corpus
+export NO_PEER_ACCESS=1 LENGTH=8192 REPEAT=3 SUITE=dev TC_OUTPUTS=512
+bash tools/benchmark_small_campaign.sh extended
+python3 -B test/inkling2_small_resident_pair.py \
+  "$ROOT/dec17LongSerial/serial/pair8192/generation.json" \
+  "$INKLEBERRY_SMALL_RESIDENT_REPLAY/interleaved.json" \
+  "$OUT/pair8192/resident-diagnostic.json"
+```
+
+This experiment knows the future. Before each step protect all
+selected keys, load missing experts in route order into their
+normal parity stripes, then time the actual two-history forward
+through logit hashing and token selection. The router runs normally.
+Check all 16 picks per layer against the recording, 768 hits and
+zero misses per step, both output streams, logit digests, dispatch
+counts, remote selections and no swap. Report preparation separately.
+It changes cache order and device activity and cannot be subtracted
+from a normal decode run to estimate speedup. Ordinary warm-rate
+analysis rejects this diagnostic.
+
+### Measured cost
+
+Raw dec17ResidentPair was the temporary prototype. dec17ResidentCheck
+repeated it with a separate diagnostic artifact. Both timed whole
+steps. dec17ResidentSplit used the committed driver (edfe6a675a4d)
+and helper (0451ba20ec09) and also timed the 48 joint callbacks.
+All three runs matched on the six histories. The split run verified
+1,177,344 resident accesses in 1,533 two-token steps. Peak RSS was
+362.34 GiB and sampled peaks were 90,878 / 89,292 MiB on the GPUs.
+
+| Pair | Preparation s | Mean step ms | Step p50 / p95 / p99 ms | Joint callbacks ms/step | Remaining ms/step |
+|---|---:|---:|---|---:|---:|
+| C / English | 24.47 | 45.46 | 45.43 / 46.05 / 46.51 | 14.46 | 31.01 |
+| C / docs | 29.00 | 45.75 | 45.69 / 46.29 / 46.94 | 14.49 | 31.26 |
+| Python / CUDA | 17.93 | 45.75 | 45.55 / 46.06 / 47.02 | 14.60 | 31.15 |
+
+The two earlier mean step series were 45.43 / 45.73 / 45.63 and
+45.41 / 45.74 / 45.68 ms. These are elapsed host intervals around
+synchronous forward calls. The joint interval includes routing,
+resident dispatch, the peer join and combination. GPU work can
+cross host callback boundaries. No assumption of exact kernel
+attribution is necessary for the whole-step result.
+
+At 45.65 ms per step, even free preparation gives only 43.8
+aggregate tok/s for this path. Including setup and real staging,
+the diagnostic actually spent 141.72 seconds in decode. It is
+unsuitable as a serving policy. Retain the measurement and reject
+cache-only tuning as a route to 65. Meeting that target would
+require cutting at least 14.88 ms from the measured resident step
+even with zero exposed refill cost. Everything outside the joint
+call alone averages 31.14 ms. Next separate attention, dense
+products, convolution, host frame work and synchronization within
+that residual. Require equal picks and logit hashes in subsequent
+controlled experiments.
