@@ -1120,3 +1120,135 @@ GPU energy excludes increased CPU work. End-to-end gains were
 1.0–1.5% and maximum ITL remained 9.43 seconds in the candidate.
 Keep the build flag opt-in. The 8K experiment does not qualify
 other widths, prefix handling, MTP or long-prompt throughput.
+
+## 17 December · Concurrent value products for two histories
+
+The original 8K trace attributed 3.826 ms per pair to attention
+value products. Halving that time would save about 1.91 ms on
+a roughly 83 ms live step. This limits the likely aggregate gain
+to about 2.4% at unchanged clocks and refill costs.
+
+Build with IFN_SMALL_PAIR_VALUES on top of IFN_SMALL_PAIR_TILE.
+At positions 1023 and above in **both** histories, issue each
+query's clip, score and normalization kernels in the original order,
+then issue a single value grid with two z planes. The descriptor
+for each plane supplies private scores, value bank, stride and
+position. Gates and output rows stay disjoint. Both launch paths
+use the same 64-position product tile and ordered FP32 sum. Shorter
+histories keep the original dispatch until both rows are eligible.
+Single requests, temporal verification, prefill and Mini retain their
+existing execution choices. The two-grid control records
+private-query-v1 and the shared grid records private-query-v2.
+
+### Builds and correctness
+
+Raw dec17ValuesBuild/single.sh and dec17ValuesQual/pair.sh rebuild
+the nativeLtpair recipe against the same source (attention SHA-256
+prefix 6c69201412a3). Only the candidate defines IFN_SMALL_PAIR_VALUES.
+Both use CUDA 13.5, sm_120a and --fmad=false. The shared libraries
+are bc0166217847 and 98a1d4af17a9. For the FP32 state qualification
+use dec17ValuesQual/exact.sh, adding the same flag to tcd6/exact.sh
+(d773c2480918 library). Run inside the existing reservation with
+the GPU guard on each command. ROOT denotes the raw campaign root.
+
+```sh
+STATE=test/inkling2_small_cuda_state.py
+EXACT="$ROOT/dec17ValuesQual/exact.so"
+guard python3 -B "$STATE" "$EXACT" --wide-dense --long-prompt
+guard /usr/local/cuda-13.5/bin/compute-sanitizer --tool memcheck \
+    --error-exitcode 40 --kernel-name kns=ifn_small_pair_values \
+    python3 -B "$STATE" "$EXACT" --wide-dense --long-prompt
+for lib in "$ROOT/dec17ValuesBuild/single.so" "$ROOT/dec17ValuesQual/pair.so"; do
+    guard python3 -B "$STATE" "$lib" --long-prompt
+done
+```
+
+All four commands passed (dec17ValuesQual and dec17ValuesTests).
+The local window case now crosses from a mixed tiled/untiled pair
+into two eligible queries, reverses lane order and continues after
+the second history retires. Targeted memcheck reported zero errors.
+The first sanitizer attempt used /usr/bin/compute-sanitizer 2022.4.1
+and failed on the filter before launching the test. The toolkit
+binary accepted it. This check covers the selected kernel only.
+
+The separate --wide-dense --long-prompt comparison on the tensor-core
+libraries still **fails** before reaching paired decode. In
+dec17ValuesWide the first differing tile on both builds starts at
+position 36, width 16, with 0.03955078125 versus 0.03947357088327408
+in its first coordinate. This reproduces the previous profile-specific
+discrepancy. Keep the assertion. Serial comparisons below are within
+the experimental numerical profile.
+
+### Ordered value operator
+
+Raw dec17ValuesOp. Its build.sh uses the candidate flags with
+test/inkling2_small_pair_value_bench.cu and cuda/kernels_gemv.cu
+as an executable. Run guard ./bench then guard
+/usr/local/cuda-13.5/bin/compute-sanitizer --tool memcheck
+--error-exitcode 40 ./bench. All 12 shape and attention combinations
+matched byte-for-byte on all 12,288 output coordinates, with zero
+memcheck errors. Each alternates launch order over 3 warm-ups and
+12 measured repetitions. Median CUDA-event intervals in microseconds
+from times.txt exclude host copies and checks.
+
+| Histories | Window | Separate | Shared |
+|---|---|---:|---:|
+| 1,024 / 1,024 | Local | 29.70 | 18.43 |
+| 8,192 / 8,191 | Local | 29.70 | 18.43 |
+| 8,192 / 8,191 | Global | 189.44 | 123.92 |
+| 21,800 / 1,025 | Global | 261.12 | 243.71 |
+| 32,768 / 32,767 | Global | 1,130.50 | 606.19 |
+
+The 8K medians imply about 0.975 ms saved per step over 40 local
+and eight global layers. Timing the isolated operator uses repeated
+random buffers. A substantial length imbalance leaves less work
+to overlap. The 32K row is a kernel test only.
+
+### Two real 8K requests on both RTX cards
+
+Repeat the 128-output transitions recipe with the dec17RowLive
+host, frequency policy, PAIR_MATCH_SLOTS=1 and board energy on.
+Use dec17ValCtrl, dec17ValLive and dec17ValReturn in that order.
+The CUDA paths are dec17ValuesBuild/single.so, dec17ValuesQual/pair.so
+and the original single.so again. The 14 serial controls are in
+dec17ShiftSerial. Check each arm using inkling2_small_tc_pair.py.
+All 1,792 output tokens per arm, prompt dispatch and both logit
+digests per lane matched. Compare the six warm pairs with the
+earlier reversal recipe. No prefix reuse or oracle preparation.
+
+| Arm | Aggregate decode tok/s | End to end tok/s | Prefill tok/s | ITL p50 / p95 / p99 ms | GPU J/transition | CPU |
+|---|---:|---:|---:|---|---:|---:|
+| Separate | 24.17 | 9.38 | 980 | 79 / 114 / 157 | 11.93 | 297% |
+| Shared | 24.69 | 9.47 | 982 | 77 / 113 / 156 | 12.07 | 298% |
+| Return | 23.79 | 9.32 | 980 | 80 / 116 / 161 | 12.42 | 301% |
+
+The shared launch was faster on all six pairs against both controls.
+Warm median ratios were 1.023 [1.020, 1.024] and 1.039 [1.036, 1.041]
+under paired bootstrap resampling. Aggregate gains were 2.1–3.8%.
+The 1.74–3.08 ms wall difference per step exceeds the isolated
+estimate. Control drift and cache conditions prevent attributing the
+full difference to the kernel. Energy falls between controls. No
+steady decode storage reads. The candidate recorded 274,317,312
+process storage read bytes in warm prefill versus zero in controls.
+Uploads were 775.58 / 775.51 / 775.71 MiB per transition. Peak RSS
+was at most 368.13 GiB, with sampled GPU peaks of 90,688 and 91,266
+MiB. The longest candidate ITL was 9.43 s. Keep the opt-in flag.
+
+### Longer continuation check
+
+Raw dec17Val512/run.sh uses the same candidate with LENGTH=8192,
+TC_OUTPUTS=512, REPEAT=3, SUITE=dev and TC_TURNOVER=corpus.
+Compare protected/pair8192/interleaved.json against the existing
+dec17LongSerial/serial/pair8192/generation.json with
+test/inkling2_small_tc_pair.py. All 3,072 generated tokens, prefill
+and decode logit digests and TC choices matched across six requests.
+
+The pairs sustained 29.85, 22.99 and 27.88 aggregate decode tok/s.
+The two warm pairs delivered 2,044 transitions in 81.11 s, or 25.20
+tok/s combined, with 17.57 output tok/s including prefill. Warm ITL
+p50/p95/p99 was 76/109/126 ms with an 8.78 s maximum. Warm expert
+hits were 90.36% by count, uploads 708.89 MiB per transition, and
+GPU energy 11.89 J per transition. No warm process storage reads.
+Peak RSS was 362.34 GiB, CPU 376%, sampled GPU peaks 89,116 and
+89,292 MiB. Both cards returned to idle. This checks longer output
+consistency only. There was no matched 512-output launch reversal.
