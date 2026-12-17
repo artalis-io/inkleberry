@@ -78,10 +78,14 @@ esac
 case ${DECODE_LOCAL_LRU:-0} in
     0) ;;
     1) [[ $outputs != 1 ]]; common+=(--decode-local-lru) ;;
-    ranked|protected)
+    ranked|protected|frequency)
         [[ $outputs != 1 && -z ${TC_PAIR:-} ]]
         common+=(--decode-local-lru --tc-rank-prompt)
         if [[ $DECODE_LOCAL_LRU = protected ]]; then common+=(--tc-protect-hits); fi
+        if [[ $DECODE_LOCAL_LRU = frequency ]]; then
+            [[ -n ${INKLEBERRY_SMALL_DECODE_STAGE:-} ]]
+            common+=(--tc-prompt-frequency --tc-match-slots)
+        fi
         ;;
     *) exit 2 ;;
 esac

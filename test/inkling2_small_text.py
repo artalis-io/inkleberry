@@ -479,6 +479,11 @@ class DeviceExperts:
             if int(key[0] >= cut) != self.projections.gpu:
                 self.entries.move_to_end(key, last=False)
 
+    def local_frequency(self, demand, cut, stage):
+        """A solo owner can reuse only its part of the striped prompt."""
+        local = [row if int(layer >= cut) == stage else {} for layer, row in enumerate(demand)]
+        return self.prompt_frequency(local, match_slots=True)
+
     @contextmanager
     def prompt_frequency(self, demand, *, match_slots=False):
         """Seed decode scores from both prompts. Only resident slots survive pair exit."""
@@ -2415,15 +2420,17 @@ def generate(args, library, loader, profile, caches, refill=None):
                         break
                     start = time.monotonic()
                     if not latencies and args.decode_local_lru:
-                        for cache in caches:
+                        for stage, cache in enumerate(caches):
                             if args.tc_rank_prompt:
                                 rank_prompt(cache.entries, loader.prompt_demand)
                             cache.prefer_decode_layers(args.layer_cut)
                             if args.tc_protect_hits:
                                 scoped.enter_context(cache.protect_decode_hits(95))
+                            elif args.tc_prompt_frequency:
+                                scoped.enter_context(cache.local_frequency(loader.prompt_demand, args.layer_cut, stage))
                     tokens.append(decode_step(tokens[-1], True))
                     latencies.append(time.monotonic() - start)
-                if args.tc_protect_hits and latencies:
+                if (args.tc_protect_hits or args.tc_prompt_frequency) and latencies:
                     # Include cache teardown in the final interval.
                     drain = time.monotonic()
                     scoped.close()
@@ -2731,7 +2738,9 @@ def numerical_settings(args, library, loader):
     if args.tc_protect_hits:
         numerical["decode_eviction"] = ("stripe-prompt-count-slru90-v1" if args.tc_interleave
                                          else "local-prompt-count-slru95-v1")
-    if args.tc_match_slots:
+    if args.tc_match_slots and args.tc_interleave is None:
+        numerical["decode_eviction"] = "local-prompt-sqrt-lfu7-match32-v1"
+    elif args.tc_match_slots:
         numerical["decode_eviction"] = ("stripe-prompt-sqrt-lfu7-match32-v1" if args.tc_prompt_frequency
                                          else "stripe-prompt-count-slru90-match32-v1")
     if args.maya_tc:
@@ -3355,11 +3364,11 @@ if __name__ == "__main__":
     parser.add_argument("--decode-local-lru", action="store_true",
                         help="Evict off-stage experts first at the striped prompt to scalar decode boundary")
     parser.add_argument("--tc-match-slots", action="store_true",
-                        help="Search up to 32 eviction candidates during protected or frequency paired decode")
+                        help="Search up to 32 eviction candidates during protected or frequency decode")
     parser.add_argument("--tc-protect-hits", action="store_true",
                         help="Protect demand-ranked decode hits (95%% solo, 90%% striped pairs)")
     parser.add_argument("--tc-prompt-frequency", action="store_true",
-                        help="Seed striped decode frequency scores from both prompt histograms")
+                        help="Seed decode frequency scores from prompt demand")
     parser.add_argument("--tc-rank-prompt", action="store_true",
                         help="Initialize decode LRU by increasing prompt demand")
     parser.add_argument("--tc-parallel-refill", action="store_true",
@@ -3664,12 +3673,14 @@ if __name__ == "__main__":
     if args.mixed_workers is not None and not (args.pipeline == "mixed" and args.pipeline_requests == 4
                                                and args.prompt_turnover and args.repeat >= 2):
         parser.error("--mixed-workers requires repeated four-lane mixed turnover")
-    if args.tc_prompt_frequency and not (args.tc_interleave == "stripe" and args.tc_rank_prompt
-                                         and args.slot_window == 1 and not args.tc_protect_hits):
-        parser.error("--tc-prompt-frequency requires ranked paired stripes without hit protection")
+    solo_frequency = args.tc_prompt_frequency and args.tc_interleave is None
+    if solo_frequency and not (args.tc_match_slots and args.decode_stage and args.layer_cut == 24):
+        parser.error("Solo frequency requires matched slots and staged 24/24 decode")
+    if args.tc_prompt_frequency and not (args.tc_rank_prompt and args.slot_window == 1 and not args.tc_protect_hits):
+        parser.error("--tc-prompt-frequency requires ranked decode without hit protection")
     if args.tc_match_slots and not ((args.tc_protect_hits or args.tc_prompt_frequency)
-                                    and args.tc_parallel_refill and args.reuse_slots):
-        parser.error("--tc-match-slots requires protected or frequency parallel decode and slot reuse")
+                                    and (args.tc_parallel_refill or solo_frequency) and args.reuse_slots):
+        parser.error("--tc-match-slots requires staged solo frequency or parallel paired refill with slot reuse")
     if args.tc_protect_hits and not (args.tc_rank_prompt and args.slot_window == 1):
         parser.error("--tc-protect-hits requires demand ranking and ordinary slots")
     if args.tc_rank_prompt and not (args.tc_interleave in (None, "stripe") and args.decode_local_lru

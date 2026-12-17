@@ -2228,3 +2228,79 @@ bootstrap median ratios were 1.047 [1.043, 1.053] and 1.051
 pipeline now reaches 40% of the 90 aggregate target. Keep the
 compact build for experiments. P99 remained slightly higher and
 the prefill difference narrowed against the return.
+
+### Can the grouped cache policy help one user?
+
+Use the staged scalar C recipe at 8,192 input and 128 generated
+tokens. One process repeats the same source prompt seven times
+from fresh sequence state. Exclude the first generation for warm
+medians. Keep the 24/24 split, six MiB staging ring across both
+cards, unchanged host and CUDA libraries (3fbad19eb6ed and
+e6cab98dece7), original FP32 history and greedy arithmetic.
+There is no speculation, grouping or prefix caching here.
+
+dec17SoloSeed/trial.patch changes only the test driver. After
+rank_prompt and prefer_decode_layers, enter prompt_frequency
+with match_slots=True for each owner. Pass loader.prompt_demand
+for that owner's layers and empty dictionaries elsewhere. Charge
+setup and teardown to the first and last token intervals. Label
+the report local-prompt-sqrt-lfu7-match32-v1. The ordinary driver
+uses local-prompt-count-lru-v1. Both keep expert slots across
+requests while resetting decode rankings.
+
+**Pinned trial excluded from timing decisions.** dec17SoloSeed
+and dec17SoloSeedBack used EXPERT_PINNED_MIB=61424 and the
+existing delayed pinning. They agreed with the earlier dec17Stage1
+on tokens, logit digests and prompt selection counts. The frequency
+arm moved 539.17 MiB per transition versus 566.08 for ranked LRU.
+Yet the two processes incurred 196,053 and 274,012 major page
+faults and 5.74 and 12.24 GiB of warm process storage reads.
+Warm rates ranged from 18.29 to 22.09 and 10.69 to 22.56 tok/s.
+Host memory pressure and SSH stalls coincided with these tests.
+No swap delta was reported. Neither the origin of system-wide
+pressure nor a causal link to the pin policy is established.
+Avoid further large pin experiments under this host load.
+
+#### Mapped backing without duplicate expert pins · 05:45–05:52 CET
+
+To isolate retention from storage faults, compare dec17SoloMapCtl,
+dec17SoloMapSeed and dec17SoloMapBack. Use the same staged scalar
+recipe with `unset PROMPT_PIN_AFTER_MIB`, `EXPERT_PINNED_MIB=0`
+and a fresh OUT for each run. Keep the two small DMA rings.
+Run `bash tools/benchmark_small_campaign.sh extended` with
+`DECODE_LOCAL_LRU=ranked` for controls and
+`DECODE_LOCAL_LRU=frequency` for the candidate. The original
+middle arm uses the isolated driver patch (c21f2da2ec79).
+The repository option selects the same experiment explicitly.
+
+| Warm metric | Ranked | Frequency | Ranked return |
+|---|---:|---:|---:|
+| Median useful decode tok/s | 22.29 | 23.08 | 22.31 |
+| Median prefill tok/s | 752 | 757 | 753 |
+| Median output/s with prefill | 7.72 | 7.84 | 7.72 |
+| ITL p50 / p95 / p99 ms | 40.09 / 74.50 / 111.17 | 38.55 / 74.19 / 112.89 | 40.05 / 74.31 / 109.90 |
+| Median upload MiB per transition | 564.46 | 537.06 | 564.46 |
+| Median misses / reused slots per request | 3,604 / 1,968 | 3,459.5 / 2,713.5 | 3,604 / 1,966 |
+| Median GPU J per transition | 13.28 | 13.06 | 13.29 |
+| Process CPU / peak RSS GiB | 199% / 282.95 | 206% / 282.96 | 207% / 282.95 |
+| Sampled peak GPU 0 / 1 MiB | 90,880 / 91,254 | 90,880 / 91,264 | 90,880 / 91,254 |
+
+All 21 requests matched on 128 tokens, prefill and continuation
+logit hashes and prompt routing counts. Settings matched apart
+from decode_eviction. Each GPU accounted for 192 selections per
+transition and all uploaded bytes went through staging. No warm
+process storage reads or sampled swap. The first control read
+6.51 GiB on its initial generation. Exclude cold starts. Using
+benchmark_small_campaign.scalar_reversal on the three generation
+files gives paired median decode ratios 1.0354 [1.0218, 1.0394]
+and 1.0347 [1.0200, 1.0394]. Resampling six repeats of one C
+prompt measures repeatability on this workload only. P99 rose
+slightly. Keep the policy opt-in pending fresh workloads. Even
+with frequency scoring, 23.08 tok/s is 58% of the solo target.
+
+dec17SoloMapCheck repeated the candidate through the repository
+switch (driver f296921628c4, campaign a6ca892789e1). All seven
+generations matched the prototype including digests, counts
+and configuration. Median warm decode was 23.12 tok/s, 537.06
+MiB uploaded per transition, p95/p99 74.44/112.41 ms, no process
+storage reads or major page faults. Both cards returned to idle.

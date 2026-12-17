@@ -1145,6 +1145,16 @@ class RefillTest(unittest.TestCase):
             lib.ifn_small_cuda_prompt_abort.assert_called_once_with(self.gpu.work)
             self.assertEqual(lib.ifn_small_cuda_prompt_project.call_count, 1)
 
+    def test_local_frequency_only_seeds_owned_layers(self):
+        demand = [{0: 64} for _ in range(48)]
+        for stage in (0, 1):
+            with self.cache.local_frequency(demand, 24, stage):
+                scores = self.cache.frequency
+                self.assertTrue(scores.match_slots)
+                self.assertEqual(scores.scores, {(layer, 0): 8 for layer in range(24*stage, 24*stage+24)})
+            self.assertIsNone(self.cache.frequency)
+        self.assertEqual(demand, [{0: 64}]*48)
+
     def test_prompt_frequency_reuses_only_expert_identities(self):
         cache = self.cache
         demand = [{e: 1 + layer * EXPERTS + e for e in range(EXPERTS)} for layer in range(LAYERS)]
