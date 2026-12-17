@@ -85,6 +85,21 @@ constexpr int ifn_small_history_slots = 6;
 constexpr int ifn_small_window = 1024;
 constexpr size_t ifn_small_matrix_bytes = size_t(ifn_small_q) * IFN_SMALL_WIDTH * 2;
 
+// All three BF16 projections consume the same query input. Keep complete
+// output rows contiguous in gate, relative, sink order on the peer.
+#ifdef IFN_SMALL_PACK_GATE
+#ifndef IFN_SMALL_PEER_GATE
+#error "Packed gate requires peer gate ownership"
+#endif
+constexpr bool ifn_small_pack_gate = true;
+#else
+constexpr bool ifn_small_pack_gate = false;
+#endif
+constexpr int ifn_small_gate_rows = ifn_small_q +
+    (ifn_small_pack_gate ? ifn_small_heads * (ifn_small_rel + 1) : 0);
+constexpr size_t ifn_small_gate_bytes = ifn_small_matrix_bytes +
+    size_t(ifn_small_gate_rows - ifn_small_q) * IFN_SMALL_WIDTH * 2;
+
 // Shared only by lanes bound to the same checkpoint and stage owner.
 // Creation, lazy uploads, forwards and retirement are serialized per stage.
 struct ifn_small_dense_bank {
@@ -114,7 +129,7 @@ struct ifn_small_cuda_sequence {
     int kv_origin[IFN_SMALL_LAYERS]{};
 #endif
 #ifdef IFN_SMALL_PEER_GATE
-    int staged_gate = -1;
+    int staged_gate[3] = {-1, -1, -1}; // Checkpoint slots 3, 4 and 5.
 #endif
     int committed = 0;
     int gpu = 0, capacity = 0, first = 0, end = 0;
@@ -766,11 +781,14 @@ cudaError_t ifn_small_device_bf16(ifn_small_cuda_sequence *s, const uint8_t *wei
 #ifdef IFN_SMALL_PEER_GATE
     // Immutable dense constants never borrow matrix. Keep one local layer
     // here across successive prompt windows, retaining decode weights only on peer.
-    if (slot == 4 && s->dense && s->dense->retained && s->dense->constants && s->gpu < 2) {
-        if (layer != s->staged_gate) {
+    const bool staged = slot == 4 || (ifn_small_pack_gate && (slot == 3 || slot == 5));
+    if (staged && s->dense && s->dense->retained && s->dense->constants && s->gpu < 2) {
+        const int offset = slot == 4 ? 0 : ifn_small_q + (slot == 3 ? 0 : ifn_small_heads * ifn_small_rel);
+        matrix += size_t(offset) * IFN_SMALL_WIDTH;
+        if (layer != s->staged_gate[slot - 3]) {
             IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(matrix, weights, size_t(rows) * cols * 2,
                                                cudaMemcpyHostToDevice, s->stream));
-            s->staged_gate = layer;
+            s->staged_gate[slot - 3] = layer;
         }
     } else
 #endif
@@ -1004,7 +1022,7 @@ ifn_small_cuda_sequence_create_range(int gpu, int capacity, int first, int end, 
         IFN_SMALL_CUDA_TRY(cudaMalloc(&s->kv_conv, sizeof(float) * 2 * ifn_small_history_slots * count * ifn_small_kv));
         IFN_SMALL_CUDA_TRY(cudaMalloc(&s->post_conv, sizeof(float) * 2 * ifn_small_history_slots * count * IFN_SMALL_WIDTH));
         IFN_SMALL_CUDA_TRY(cudaMalloc(&s->scratch, scratch * sizeof(float)));
-        IFN_SMALL_CUDA_TRY(cudaMalloc(&s->matrix, ifn_small_matrix_bytes));
+        IFN_SMALL_CUDA_TRY(cudaMalloc(&s->matrix, ifn_small_gate_bytes));
         IFN_SMALL_CUDA_TRY(cudaMalloc(&s->bias, 2 * ifn_small_rel * ifn_small_window));
         return cudaMalloc(&s->clip, 2 * (ifn_small_q + ifn_small_heads * ifn_small_rel));
     }();
@@ -1078,31 +1096,38 @@ ifn_small_cuda_attention_post(ifn_small_cuda_sequence *s) {
 // The retained bank owns a single borrowed row on the opposite device.
 // Only the scalar entry point may borrow it. All exits restore the owner.
 static cudaError_t ifn_small_gate_start(ifn_small_dense_bank *bank, int layer,
-                                         const uint8_t *weights, const float *input) {
+                                         const uint8_t *const *w, const float *input) {
     IFN_SMALL_CUDA_TRY(cudaSetDevice(bank->gpu ^ 1));
     const auto status = [&] {
         auto &stream = bank->gate_stream;
         if (!stream) {
             IFN_SMALL_CUDA_TRY(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
             IFN_SMALL_CUDA_TRY(cudaEventCreateWithFlags(&bank->gate_ready, cudaEventDisableTiming));
-            IFN_SMALL_CUDA_TRY(cudaHostAlloc(&bank->gate_host, ifn_small_q * sizeof(float), cudaHostAllocPortable));
-            IFN_SMALL_CUDA_TRY(cudaMalloc(&bank->gate_rows, (IFN_SMALL_WIDTH + ifn_small_q) * sizeof(float)));
+            IFN_SMALL_CUDA_TRY(cudaHostAlloc(&bank->gate_host, ifn_small_gate_rows * sizeof(float), cudaHostAllocPortable));
+            IFN_SMALL_CUDA_TRY(cudaMalloc(&bank->gate_rows, (IFN_SMALL_WIDTH + ifn_small_gate_rows) * sizeof(float)));
         }
         auto &matrix = bank->gate_weights[layer];
         if (!matrix) {
-            IFN_SMALL_CUDA_TRY(cudaMalloc(&matrix, ifn_small_matrix_bytes));
-            IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(matrix, weights, ifn_small_matrix_bytes,
+            IFN_SMALL_CUDA_TRY(cudaMalloc(&matrix, ifn_small_gate_bytes));
+            IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(matrix, w[4], ifn_small_matrix_bytes,
                                                cudaMemcpyHostToDevice, stream));
+            if (ifn_small_pack_gate) {
+                auto *relative = matrix + size_t(ifn_small_q) * IFN_SMALL_WIDTH;
+                constexpr size_t sink = size_t(ifn_small_heads) * IFN_SMALL_WIDTH;
+                constexpr size_t elements = sink * ifn_small_rel;
+                IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(relative, w[3], 2 * elements, cudaMemcpyHostToDevice, stream));
+                IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(relative + elements, w[5], 2 * sink, cudaMemcpyHostToDevice, stream));
+            }
         }
         if (!input)
             return cudaStreamSynchronize(stream);
         auto *row = bank->gate_rows;
         IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(row, input, IFN_SMALL_WIDTH * sizeof(float),
                                            cudaMemcpyHostToDevice, stream));
-        ifn_cuda::ifn_cuda_launch_bf16_linear(matrix, row, row + IFN_SMALL_WIDTH, 1, ifn_small_q,
+        ifn_cuda::ifn_cuda_launch_bf16_linear(matrix, row, row + IFN_SMALL_WIDTH, 1, ifn_small_gate_rows,
                                               IFN_SMALL_WIDTH, stream);
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
-        IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(bank->gate_host, row + IFN_SMALL_WIDTH, ifn_small_q * sizeof(float),
+        IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(bank->gate_host, row + IFN_SMALL_WIDTH, ifn_small_gate_rows * sizeof(float),
                                            cudaMemcpyDeviceToHost, stream));
         return cudaEventRecord(bank->gate_ready, stream);
     }();
@@ -1138,6 +1163,9 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
 #ifdef IFN_SMALL_PEER_GATE
     const bool offload = scalar && constants && constants->retained && s->gpu >= 0 && s->gpu < 2;
     bool pending = false;
+    const bool packed = offload && ifn_small_pack_gate;
+#else
+    constexpr bool packed = false;
 #endif
 #ifdef IFN_SMALL_GROUP_STATE
     // Multi-row validation above guarantees contiguous KV slots. Paired
@@ -1151,6 +1179,13 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
     float *input = s->scratch, *result = input + count * IFN_SMALL_WIDTH;
     float *query = result + count * IFN_SMALL_WIDTH, *gate = query + count * ifn_small_q;
     float *combined = gate + count * ifn_small_q, *relative = combined + count * ifn_small_q;
+    // Put the packed scalar return immediately before relative and sink.
+    // The combined attention row remains disjoint and is written later.
+    if (ifn_small_pack_gate) {
+        float *first = gate;
+        gate = combined;
+        combined = first;
+    }
     float *sink = relative + count * rel, *projected = sink + count * ifn_small_heads;
     float *taps = projected + count * ifn_small_kv, *scores = taps + count * 32;
     auto sequence = [&](int row) { return row && peer ? peer : s; };
@@ -1198,9 +1233,9 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
 #ifdef IFN_SMALL_PEER_GATE
         if (offload) {
             pending = true;
-            IFN_SMALL_CUDA_TRY(ifn_small_gate_start(constants, layer, w[4], inputs[0]));
+            IFN_SMALL_CUDA_TRY(ifn_small_gate_start(constants, layer, w, inputs[0]));
         } else if (constants && constants->retained && s->gpu >= 0 && s->gpu < 2 && !constants->gate_weights[layer]) {
-            IFN_SMALL_CUDA_TRY(ifn_small_gate_start(constants, layer, w[4], nullptr));
+            IFN_SMALL_CUDA_TRY(ifn_small_gate_start(constants, layer, w, nullptr));
         }
 #endif
         // The input scratch stays read-only across K, V and Q. Most layers
@@ -1238,13 +1273,15 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
             IFN_SMALL_CUDA_TRY(upload(0));
         IFN_SMALL_CUDA_TRY(
             ifn_small_device_bf16(s, w[0], ifn_small_q, input, IFN_SMALL_WIDTH, query, layer, 0, count));
-        IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[3], ifn_small_heads * ifn_small_rel, input,
-                                                 IFN_SMALL_WIDTH, relative, layer, 3, count));
+        if (!packed) {
+            IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[3], ifn_small_heads * ifn_small_rel, input,
+                                                     IFN_SMALL_WIDTH, relative, layer, 3, count));
+        }
 #ifdef IFN_SMALL_PEER_GATE
         if (offload) {
             IFN_SMALL_CUDA_TRY(cudaStreamWaitEvent(s->stream, constants->gate_ready, 0));
             pending = false;
-            IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(gate, constants->gate_host, ifn_small_q * sizeof(float),
+            IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(gate, constants->gate_host, ifn_small_gate_rows * sizeof(float),
                                                cudaMemcpyHostToDevice, s->stream));
         } else
 #endif
@@ -1252,8 +1289,10 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
             IFN_SMALL_CUDA_TRY(
                 ifn_small_device_bf16(s, w[4], ifn_small_q, input, IFN_SMALL_WIDTH, gate, layer, 4, count));
         }
-        IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[5], ifn_small_heads, input, IFN_SMALL_WIDTH,
-                                                 sink, layer, 5, count));
+        if (!packed) {
+            IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[5], ifn_small_heads, input, IFN_SMALL_WIDTH,
+                                                     sink, layer, 5, count));
+        }
         auto *clip = s->clip, *bias = s->bias;
 #ifdef IFN_SMALL_PAIR_VALUES
         // Only defer when both calls write a complete normalized score row.

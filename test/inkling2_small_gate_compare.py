@@ -13,7 +13,7 @@ from inkling2_small_text import CudaAttention, HIDDEN, LAYERS, Loader, Shards
 
 
 def compare(model, control, candidate, short):
-    warm, steps = (2, 2) if short else (16, 100)
+    warm, steps = (3, 2) if short else (16, 100)
     rng = random.Random(23)
     vector = C.c_float * HIDDEN
     inputs = []
@@ -40,15 +40,19 @@ def compare(model, control, candidate, short):
             with ExitStack() as lanes:
                 for stage in stages[arm]:
                     lanes.enter_context(stage.lane(len(inputs), attention_post=True))
-                order = [(pos, layer) for layer in range(LAYERS) for pos in range(2)]
-                order.extend((pos, layer) for pos in range(2, len(inputs)) for layer in range(LAYERS))
+                # Exercise a cold scalar call on the peer, two local prompt windows
+                # sharing a staged matrix, then scalar reuse across a fresh lane.
+                first_prompt = int(short and arm == 1)
+                end_prompt = first_prompt + 2
+                order = [(pos, layer) for layer in range(LAYERS) for pos in range(end_prompt)]
+                order.extend((pos, layer) for pos in range(end_prompt, len(inputs)) for layer in range(LAYERS))
                 for pos, layer in order:
                     _, dynamic, shared = inputs[pos]
                     view = weights[layer]
                     gpu = layer // 24
                     source = dynamic if layer % 6 == 5 else shared
                     start = time.perf_counter_ns()
-                    if pos < 2:
+                    if first_prompt <= pos < end_prompt:
                         stages[arm][gpu].attention_rows(view, source, layer, pos, output, 1)
                     else:
                         stages[arm][gpu].attention(view, source, layer, pos, output)
