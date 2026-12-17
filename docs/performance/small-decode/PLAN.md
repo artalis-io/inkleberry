@@ -3843,3 +3843,56 @@ expert traffic is repeatable. Timing by outcome does not prove which
 uploads were uniquely due to discarded rows. Trace first-row and
 proposal-only misses before changing admission. Do not select MTP
 from the older layer-owner comparison.
+
+## 17 December · Which MTP1 uploads does a rejection cause?
+
+Capture at 9fc53df on rtx-85b4. Use dec17MtpRoutes2/run.sh with the
+dec17MatchedResume recipe. Reuse its independent oracles, add
+`--trace-mtp` to the staged striped verifier and stop after that
+arm. Never use these timings. The first dec17MtpRoutes diagnostic
+incorrectly let local one-row callbacks accumulate into the previous
+two-row record. Replay rejected that capture. The second keeps the
+temporal accumulator separate, and the timing comparator rejects
+the diagnostic even if its file is renamed.
+
+```sh
+python3 -B tools/analyze_small_mtp_uploads.py \
+    "$RAW/dec17MatchedResume/verify/mtp_striped" \
+    "$RAW/dec17MtpRoutes2/verify/mtp_striped"
+```
+
+All 14 inputs matched the untraced target on tokens, both digests,
+prompt picks, remote picks and every draft disposition. The trace
+reconciles all 48 layers per pair, every two-row upload per GPU
+and total traffic including tails. dec17MtpAttribution2/attribution.jsonl
+SHA-256 starts c4c57a11cb93. Averages over 762 committed transitions
+per input after excluding the first pair of requests.
+
+| MiB per transition | C | Docs |
+|---|---:|---:|
+| First row only | 489.71 | 493.99 |
+| Shared by both rows | 57.83 | 73.28 |
+| Accepted proposal only | 246.02 | 97.11 |
+| Rejected proposal only | 195.10 | 298.91 |
+| Local final row | 0 | 33.23 |
+| Total | 988.65 | 996.52 |
+| Of rejected-only, later hit by a retained row | 119.98 | 168.73 |
+
+A retained hit counts once per fill, before any reload, within
+the remaining paired blocks. The tail has no recorded route IDs.
+61.5% and 56.4% of rejected-only bytes served later useful rows.
+Blindly evicting those slots on rollback risks extra transfers.
+Even knowing the rejection in advance would remove only 134.74
+and 211.22 MiB from the sum of the larger per-layer stripe loads
+at fixed future hit decisions. This is a byte sensitivity estimate,
+not an achievable latency reduction.
+
+One local tail can leave duplicate weights on the layer owner.
+The following warm C requests began with 32 and 47 off-stripe
+slots on GPUs 0 and 1. Bound those copies by the preceding local
+tail's uploads. Exclude both their keys and bytes from the usable
+starting capacity. Keep that effective capacity fixed for both
+policies. Modeled LRU and prompt-seeded frequency with a 32-slot
+victim search respectively required 1,021.10 and 869.97 MiB on C,
+979.46 and 833.11 MiB on docs, excluding local tails. The actual
+allocator can grow. Test the predicted 15% reduction on hardware.
