@@ -991,6 +991,22 @@ class Campaign(unittest.TestCase):
             compare_solo_window([other, self.path], retention=True)
         self.path.write_text(json.dumps(dict(wide, scan_keep_rows=256)))
         self.assertEqual(compare_solo_window([other, self.path], retention=True)[1], panels[1])
+        recycled = dict(wide, scan_keep_rows=32, scan_recycle="reserve-only-v1")
+        self.path.write_text(json.dumps(recycled))
+        self.assertEqual(compare_solo_window([other, self.path], recycle=True)[1], panels[1])
+        for flags in (dict(recycle=True, retention=True), dict(recycle=True, rank_tail=True)):
+            with self.assertRaisesRegex(ValueError, "slot recycling"):
+                compare_solo_window([other, self.path], **flags)
+        changed = [dict(row, solo_remote=180) for row in recycled["runs"]]
+        self.path.write_text(json.dumps(dict(recycled, runs=changed)))
+        with self.assertRaisesRegex(ValueError, "remote selection"):
+            compare_solo_window([other, self.path], recycle=True)
+        self.path.write_text(json.dumps(dict(recycled, scan_keep_rows=256)))
+        with self.assertRaisesRegex(ValueError, "rotation controls"):
+            compare_solo_window([other, self.path], recycle=True)
+        self.path.write_text(json.dumps(dict(recycled, scan_recycle="unknown")))
+        with self.assertRaisesRegex(ValueError, "slot recycling"):
+            compare_solo_window([other, self.path], recycle=True)
         other.write_text(json.dumps(dict(wide, scan_keep_rows=1)))
         self.path.write_text(json.dumps(dict(wide, scan_keep_rows=1, scan_rank_tail=1)))
         self.assertEqual(compare_solo_window([other, self.path], rank_tail=True)[1], panels[1])

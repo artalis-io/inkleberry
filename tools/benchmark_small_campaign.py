@@ -1012,12 +1012,19 @@ def check_window_change(control, trial):
             raise ValueError("Unexpected expert window or native GEMM tile")
 
 
-def compare_solo_window(paths, *, prefetch=False, retention=False, rank_tail=False):
+def compare_solo_window(paths, *, prefetch=False, retention=False, rank_tail=False, recycle=False):
     """Allow one prompt change while preserving the decode and memory contract."""
     control, trial = [json.loads(p.read_text()) for p in paths]
-    for config in (control, trial):
-        del config["runs"]
-    if rank_tail:
+    before, after = control.pop("runs"), trial.pop("runs")
+    if recycle:
+        if (prefetch or retention or rank_tail or "scan_recycle" in control
+                or control.get("continuation") != "scalar-stripe-v1"
+                or not control.get("scan_keep_rows")
+                or trial.pop("scan_recycle", None) != "reserve-only-v1"):
+            raise ValueError("Expected only striped prompt slot recycling")
+        if [r.get("solo_remote") for r in before] != [r.get("solo_remote") for r in after]:
+            raise ValueError("Prompt recycling changed remote selection counts")
+    elif rank_tail:
         tail = trial.pop("scan_rank_tail", None)
         if (prefetch or retention or "scan_rank_tail" in control or type(tail) is not int
                 or control.get("continuation") != "scalar-stripe-v1"
@@ -1174,6 +1181,7 @@ if __name__ == "__main__":
     window = cmd.add_parser("compare-solo-window")
     window.add_argument("reports", nargs=2, type=Path, metavar="REPORT")
     change = window.add_mutually_exclusive_group()
+    change.add_argument("--recycle", action="store_true", help="Compare prompt slot reuse margins")
     change.add_argument("--rank-tail", action="store_true", help="Compare full and recent prompt rankings")
     change.add_argument("--retention", action="store_true", help="Compare scan cutoffs of 32 and 256")
     change.add_argument("--prefetch", action="store_true", help="Hold window size fixed and enable yielding prefetch")
@@ -1222,7 +1230,8 @@ if __name__ == "__main__":
     elif args.action == "compare-solo-crossover":
         print(json.dumps(compare_solo_crossover(args.reports), allow_nan=False))
     elif args.action == "compare-solo-window":
-        print(json.dumps(compare_solo_window(args.reports, prefetch=args.prefetch, retention=args.retention, rank_tail=args.rank_tail), allow_nan=False))
+        print(json.dumps(compare_solo_window(args.reports, prefetch=args.prefetch, retention=args.retention,
+                                             rank_tail=args.rank_tail, recycle=args.recycle), allow_nan=False))
     elif args.action == "compare-decode-pins":
         print(json.dumps(compare_decode_pins(*args.reports), allow_nan=False))
     elif args.action == "compare-solo-admission":

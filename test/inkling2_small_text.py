@@ -3622,8 +3622,9 @@ if __name__ == "__main__":
                                      and args.expert_ram_mib and prompt_run and args.ep_sum
                                      and not args.verify_mtp and not args.expert_lookahead and not args.pipeline):
         parser.error("--prompt-prefetch requires parallel scan, summed experts and RAM reads for one prediction or --continue-tc")
-    if args.scan_recycle and not (args.scan_keep_rows and args.reuse_slots and args.generate == 1):
-        parser.error("--scan-recycle requires scan retention, slot reuse and one prediction")
+    if args.scan_recycle and not (args.scan_keep_rows and args.reuse_slots
+                                  and (args.generate == 1 or (args.continue_tc and args.solo_stripe))):
+        parser.error("--scan-recycle requires scan retention, slot reuse and one prediction or striped solo continuation")
     if args.scan_keep_rows and not (0 < args.scan_keep_rows <= 16384 and args.prompt_scan
                                      and args.prompt_ep == "parallel" and args.prompt_reads
                                      and prompt_run and not args.verify_mtp and not args.pipeline
