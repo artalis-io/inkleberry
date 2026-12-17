@@ -70,6 +70,20 @@ class Continuation(unittest.TestCase):
             with self.assertRaises(ValueError):
                 stripe_link_bounds(steps, posts, bad, sum(row[-1] for row in bad))
 
+    def test_stripe_service(self):
+        posts = [(i, i + 19) for i in range(0, 960, 20)]
+        nv = sum(expert_layouts()[0])
+        copies = [(1, 8, 0, nv), (3, 5, 1, nv), (7, 11, 1, nv), (22, 24, 0, nv)]
+        service = {}
+        stripe_link_bounds([(0, 960)], posts, copies, 4 * nv, service=service)
+        row = service["slowest_5pct"]
+        self.assertEqual(row["dual"], dict(visits=1, bytes=3 * nv, last_device_bytes=2 * nv,
+                         both_busy_ns=3, busy_ns=6, start_delay_ns=2, gaps_ns=2, envelope_ns=10))
+        self.assertEqual(row["single"], dict(visits=1, bytes=nv, last_device_bytes=nv,
+                         both_busy_ns=0, busy_ns=2, start_delay_ns=0, gaps_ns=0, envelope_ns=2))
+        with self.assertRaisesRegex(ValueError, "Overlapping"):
+            stripe_link_bounds([(0, 960)], posts, [(1, 8, 0, nv), (7, 9, 0, nv)], 2 * nv)
+
     def test_warm_step_tail(self):
         steps = [(0, 100), (110, 150)]
         events = [(5, 65, 0, 1, 80), (15, 55, 1, None, 0), (111, 121, 1, 0, 16)]

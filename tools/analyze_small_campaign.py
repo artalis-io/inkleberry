@@ -1223,7 +1223,7 @@ def tail_labels(steps):
     return [(a, b, "slowest_5pct" if (a, b) in slow else "rest") for a, b in steps]
 
 
-def stripe_link_bounds(steps, posts, dma, expected_bytes):
+def stripe_link_bounds(steps, posts, dma, expected_bytes, *, service=None):
     """Price the observed stripe and two ideal placements on the same layer misses."""
     if not steps or len(posts) != len(steps) * LAYERS:
         raise ValueError("Incomplete stripe layer visits")
@@ -1240,10 +1240,21 @@ def stripe_link_bounds(steps, posts, dma, expected_bytes):
                 raise ValueError("Misplaced stripe post")
             cursor = b
             pair = [0, 0]
+            first, last, busy = [b, b], [a, a], [0, 0]
+            overlap, previous = 0, a
             while event and event[0] < b:
                 left, right, gpu, size = event
                 if gpu not in (0, 1) or not a <= left < right <= b or size <= 0:
                     raise ValueError("Misplaced stripe payload")
+                if left < last[gpu]:
+                    raise ValueError("Overlapping stripe uploads on one device")
+                if left < previous:
+                    raise ValueError("Unordered stripe uploads")
+                previous = left
+                overlap += max(0, min(right, last[1 - gpu]) - left)
+                first[gpu] = min(first[gpu], left)
+                last[gpu] = right
+                busy[gpu] += right - left
                 pair[gpu] += size
                 event = next(copies, None)
             unit = sizes[int(layer >= 40)]
@@ -1255,6 +1266,20 @@ def stripe_link_bounds(steps, posts, dma, expected_bytes):
             counts["balanced_whole"] += ((misses + 1) // 2) * unit
             counts["single_misses"] += misses == 1
             counts["refills"] += misses > 0
+            if service is not None and misses:
+                # The last device to finish determines the DMA envelope.
+                # Other device work can overlap every part of this interval.
+                d = int(last[1] > last[0])
+                mode = "dual" if all(pair) else "single"
+                row = service.setdefault(label, {}).setdefault(mode, Counter())
+                row["visits"] += 1
+                row["bytes"] += sum(pair)
+                row["last_device_bytes"] += pair[d]
+                row["both_busy_ns"] += overlap
+                row["busy_ns"] += busy[d]
+                row["start_delay_ns"] += first[d] - min(first)
+                row["gaps_ns"] += last[d] - first[d] - busy[d]
+                row["envelope_ns"] += last[d] - min(first)
     if event or sum(row["payload"] for row in totals.values()) != expected_bytes:
         raise ValueError("Unreconciled stripe payload")
     return totals
@@ -1342,8 +1367,10 @@ def continuation(path, reference, *, warm=False, refills=False):
                     raise ValueError("Incomplete stripe post callbacks")
                 payloads = [(a, b, gpu, size) for a, b, gpu, kind, size in expert_events(db, interval, staged)
                             if kind is not None]
+                detail["stripe_service"] = {}
                 detail["stripe_link_bytes"] = stripe_link_bounds(
-                    steps, posts, payloads, uploads["pinned_bytes"] + uploads["pageable_bytes"])
+                    steps, posts, payloads, uploads["pinned_bytes"] + uploads["pageable_bytes"],
+                    service=detail["stripe_service"])
                 dma = [(a, b, gpu) for a, b, gpu, _ in payloads]
                 rows = device_spans(db, interval)
                 spans = list(stripe_post_windows(posts, ((a, b) for a, b, _ in dma)))

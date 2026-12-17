@@ -7183,3 +7183,61 @@ per workload. No default change. At the observed late rates, reaching
 40 tok/s still requires removing about 10.16 ms per code transition
 and 2.97 ms per long transition. Further handoff tuning cannot supply
 those savings.
+
+### What sets the sustained decode tail?
+
+**17 December, core-1, 8e40d09.** dec17BlendTrace/run.sh used
+PROFILE_WARM=1 SCAN_FORMAT_BANDS=1 bash tools/benchmark_small_campaign.sh
+profile-extended with the previous format builds and prompts. One traced
+512-output solo request per family. Reconcile Code/long8192.sqlite
+and Long/long21800.sqlite against the corresponding dec17Blend{Code,Long}
+format/longN directories with analyze_small_campaign.py --warm-continuation.
+The generation checks passed. dec17ServiceOverlap/run.sh splits each
+trace at 128 transitions and ranks ifn_scalar_step spans separately
+in each window. No pageable expert bytes. These timings include tracing
+and exclude gaps between steps. Use the untraced rotation above for rates.
+
+| After transition 128 | Steps | Wall ms | Both idle ms | Expert DMA outside kernels ms | Expert MiB | Expert linear kernel union ms |
+|---|---:|---:|---:|---:|---:|---:|
+| Code rest | 363 | 37.05 | 12.12 | 9.12 | 439 | 5.27 |
+| Code slowest | 20 | 72.31 | 20.48 | 35.21 | 1,797 | 5.91 |
+| Long rest | 363 | 29.77 | 9.45 | 2.82 | 129 | 5.04 |
+| Long slowest | 20 | 38.83 | 12.43 | 8.61 | 404 | 5.27 |
+
+In these traces the increase in exposed expert DMA accounts for 74%
+and 64% of the respective wall-time gaps. The two largest cumulative
+kernel costs per late step were BF16 projection (7.92 ms each workload)
+and expert linear (7.57 / 7.44 ms). Cumulative times count concurrent
+work on both devices.
+
+For each layer with uploads on both GPUs, measure first DMA start to
+last DMA finish. Decompose this interval on the last-finishing GPU
+into start delay, transfer time and gaps between its transfers.
+Aggregate by sums. Both busy is the intersection of the cards' expert
+copy intervals divided by summed envelope duration. This overlaps
+kernel work and must not be added to wall time. The analyzer emits
+stripe_service for the whole trace by duration bucket and card count.
+
+| Dual uploads only | Layers/step | Delay + busy + gaps ms/step | Both busy | Total GiB/s |
+|---|---:|---:|---:|---:|
+| Code rest | 2.69 | 0.39 + 1.99 + 0.40 | 37.9% | 46.47 |
+| Code slowest | 17.70 | 1.03 + 19.76 + 4.80 | 41.9% | 45.40 |
+| Long rest | 0.44 | 0.12 + 0.24 + 0.05 | 22.7% | 43.09 |
+| Long slowest | 2.45 | 0.54 + 1.62 + 0.31 | 27.6% | 43.09 |
+
+One-card refill envelopes delivered 39.4–41.9 GiB/s. The aggregate
+107.1 GiB/s pinned-copy benchmark substantially overstates what these
+uneven layer refills achieve. Measure replay with identical per-layer
+payloads, first pre-pinned and then with normal staging, before proposing
+a split-expert layout. The trace alone cannot separate contention,
+packing delays and load imbalance.
+
+**Rejected projection screen.** dec17FixedShape3/run.sh tested fixed
+4608/2304 columns and direction, unroll 1/2/4/8 and 2/4/8 warps on
+synthetic resident banks on both devices. Three warm-ups, 12 samples
+of 32 launches, alternating order, 1/2/4/6/8 picks. All sampled final
+outputs matched control bytes. GPU 0 four-pick medians in microseconds
+for control / fixed unroll 4 with two warps / control were NVFP4 gate-up
+56.67 / 54.65 / 58.46 and down 29.57 / 28.53 / 30.85, MXFP8 gate-up
+98.70 / 99.91 / 99.85 and down 46.74 / 47.71 / 48.12. Mixed results
+do not justify another kernel variant. No inference changes.
