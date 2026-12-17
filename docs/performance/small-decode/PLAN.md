@@ -3691,3 +3691,38 @@ establish an MTP gain over equally staged scalar stripes. Use that
 matched control next. The existing 50 tok/s objective requires much
 lower target costs and motivates reducing speculative expert traffic.
 No change to the default engine, Mini, provider, or numerical contract.
+
+## 17 December · Phase-specific profiles and matched decode controls
+
+Keep one checkpoint and one sequence. Select a qualified pair of
+profiles at request admission. The [existing handoff](../inkling2-small-results.md#four-component-native-prefill-into-mtp1-16-december-2026)
+already runs four-component NVFP4 on prompt rows and uses the
+existing decode math for scalar continuation and MTP verification.
+Tune prompt chunking, expert grouping and scan admission separately
+from decode placement, staging and proposal width. Preserve KV layout,
+positions, ordered convolution history and MTP taps across the boundary.
+A change in arithmetic needs its own qualification, including the first
+prediction, teacher-forced continuation, rejected proposals and rollback.
+Keep the pair fixed when other requests arrive. No new public selector.
+
+Commit 8d7316a adds `MTP_MATCHED=1` to the staged extended campaign.
+It brackets the striped verifier with scalar stripes using the same two
+staging teams, four-pick retention and LRU. A one-row MTP tail still
+uses the local verifier. The comparison checks prompt and decode
+digests, committed tokens, selection counts and transfer accounting.
+`matched.json` reports both phases and aligns scalar intervals with
+accepted, rejected and tail steps. Use both scalar controls to detect
+drift. Only report a speedup after both controls pass.
+
+First attempt in `dec17MatchedCorpus/run.sh` used the preceding staged
+recipe plus `MTP_MATCHED=1` and `dec17MatchedBuild/nv.so` (SHA-256
+`b968d1ae2d434a36126792cbb6bb1c1a65b87283f7ba25895dbf7374d5796846`).
+The phase labels and aligned scalar timing fields were added to the
+offline comparator during the run. All 14 layer-owner greedy records
+matched `tcRewindCorpus1` on both digests, tokens and selection counts.
+The separate-row MTP control passed comparison. Warm C/docs medians
+were 10.29/11.10 greedy and 10.25/9.27 separate-row MTP tok/s on a
+shared host. See `verify/mtp_token.json`, `trial.log` and `activity.csv`.
+Available memory fell below the 432 GiB launch guard before grouped
+verification. Neither staged scalar arm ran. Exclude these controls
+from placement and speculation speedup claims.
