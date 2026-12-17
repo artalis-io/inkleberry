@@ -2060,3 +2060,60 @@ VRAM was 90,700 / 91,268 MiB. No warm process storage reads.
 Both full-history arms had essentially the same performance.
 Use compact as an experimental B=8 control. The wider production
 qualification and longer mixed-context checks remain open.
+
+### Which transfers can a replacement policy prevent?
+
+dec17WideDemand/run.sh instruments the compact pipeline from
+dec17CompactEight4. The driver digest starts 530981bbc050.
+Capture the two ordered resident key sets and payload sizes
+immediately after local frequency setup. For every paired layer
+record layer, 16 routed IDs in selection order and absent IDs
+deduplicated in first-use order, before either row accesses its
+weights. Save final payload sizes and the actual prompt histograms.
+The three routes files have SHA-256 prefixes a34d4cfe5bab,
+53f792eb9f0b and fee2c18d1d01. This run includes recording overhead.
+Use separate arms for wall time.
+
+```sh
+d="$RAW/dec17WideDemand"
+python3 -B test/inkling2_small_tc_pair.py "$RAW/dec17WideOracle/combined.json" \
+  "$d/protected/pair8192/interleaved.json" --pipeline-width 8
+python3 -B tools/replay_small_stages.py "$d/protected/pair8192/interleaved.json" "$d"
+```
+
+All serial checks passed. Replay reconciles the actual miss count,
+total bytes and MXFP8 bytes per card in all three groups. Normalize
+the two warm groups by 2,032 committed transitions. First-use
+misses are compulsory only given the observed initial placement.
+A reload follows a previous visit in this decode.
+
+| MiB per transition | GPU 0 | GPU 1 | Combined |
+|---|---:|---:|---:|
+| First use, absent at start | 92.71 | 112.98 | 205.69 |
+| Initially resident, evicted before first use | 13.32 | 23.71 | 37.03 |
+| Reload | 465.33 | 643.14 | 1,108.48 |
+| Measured total | 571.36 | 779.83 | 1,351.19 |
+| Of which MXFP8 | 0 | 364.04 | 364.04 |
+| Modeled current scores | 571.47 | 779.50 | 1,350.97 |
+| Modeled half demand | 546.48 | 749.01 | 1,295.49 |
+| Modeled quarter demand | 534.26 | 731.23 | 1,265.48 |
+| Modeled mean across eight prompts | 531.02 | 724.62 | 1,255.64 |
+| Modeled zero initial scores | 541.97 | 739.67 | 1,281.64 |
+| Offline byte eviction floor | 276.42 | 393.67 | 670.09 |
+
+The initial imbalance was transient. GPU 1 began with 13% local
+payload in warmup, then 96% and 97%. Reloads accounted for 82%
+of warm traffic. The model grants each stage its observed final
+payload capacity immediately. It holds each active pair, uses
+the existing 32-slot victim search and ignores allocator behavior.
+The floor additionally assumes perfect future knowledge and
+partial byte eviction. At 53.6 GiB/s per GPU, GPU 1 alone limits
+this schedule to about 70 aggregate tok/s at measured traffic,
+76 with the proposed mean, or 139 at the offline floor before
+computation. Reaching 120 with this prompt mix would require
+fewer than 458 MiB per GPU per useful transition at that bandwidth.
+
+The current score saturates at 784 prompt selections. Summing
+eight prompts saturates 9,099 and 8,104 of 18,432 initial scores
+in the two warm groups. Integer mean demand reduces those counts
+to 532 and 653. Test this single change on the real pipeline.
