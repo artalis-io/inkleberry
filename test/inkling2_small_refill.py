@@ -807,6 +807,17 @@ class RefillTest(unittest.TestCase):
         self.assertEqual((cache.staged_bytes, cache.pinned_uploads, cache.uploaded), (8, 4, 16))
         self.assertEqual(self.resident, {1, 2, 3})
 
+    def test_upload_intervals_exclude_hits_and_match_cumulative_counter(self):
+        cache = self.cache
+        cache.access(self.loader, 0, 0, prompt=True)
+        before = cache.upload_call_ns
+        cache.trace_calls = []
+        with patch("inkling2_small_text.time.monotonic_ns", side_effect=[10, 17, 22, 38]):
+            for expert in (0, 1, 1, 2):
+                cache.access(self.loader, 0, expert)
+        self.assertEqual(cache.trace_calls, [(10, 17), (22, 38)])
+        self.assertEqual(cache.upload_call_ns - before, 23)
+
     def test_failed_decode_stage_never_publishes_recycled_slot(self):
         cache = self.cache
         cache.reuse_slots = True

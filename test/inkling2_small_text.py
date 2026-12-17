@@ -717,6 +717,8 @@ class DeviceExperts:
                     gpu.gpu, chunks, lengths, 4, C.byref(pointer)))
             elapsed = time.monotonic_ns() - copy_start
             self.upload_call_ns += elapsed
+            if getattr(self, "trace_calls", None) is not None:
+                self.trace_calls.append((copy_start, copy_start + elapsed))
             if (staged is not None or refill is not None) and not pending:
                 self.staged_bytes += size
             if prompt:
@@ -839,6 +841,8 @@ class DeviceExperts:
                 targets = [stripe[expert & 1] for expert in picks]
             else:
                 targets = [self] * len(picks)
+            if trace is not None and striped:
+                fill_start = time.monotonic_ns()
             # Shared RAM views must remain valid until both workers return.
             # A RAM miss can evict a view, so keep that case on the owner.
             if (parallel and striped and self.ep_pool and loader.expert_ram
@@ -852,6 +856,11 @@ class DeviceExperts:
                     if target.access(loader, layer, expert, held=held) is not None:
                         raise RuntimeError("Small paired experts exceed device capacity")
             if striped:
+                if trace is not None:
+                    # Each uploader owns one device. The owner has joined
+                    # both workers here. Never sum their overlapping calls.
+                    loader.fill_ns.append([fill_start, time.monotonic_ns(),
+                                           stripe[0].trace_calls, stripe[1].trace_calls])
                 gpu.check(gpu.lib.ifn_small_cuda_ep_join(gpu.work, peer.projections.work))
                 loader.remote_picks += sum(t is peer for t in targets)
             elif sum(route.missing.bit_count() for route in routes) in (0, len(picks)):
@@ -873,6 +882,7 @@ class DeviceExperts:
                     loader.decode_fills.append([c.trace_uploads for c in stripe])
                     for cache in stripe:
                         cache.trace_uploads = []
+                        cache.trace_calls = []
         except BaseException:
             try:
                 gpu.check(gpu.lib.ifn_small_cuda_prompt_abort(gpu.work))
@@ -2556,9 +2566,12 @@ def generate_interleaved(args, library, loaders, profile, caches, refill=None):
                 extra = {}
                 if args.tc_interleave == "stripe":
                     owner.decode_fills = []
+                    owner.fill_ns = []
                     for cache in caches:
                         cache.trace_uploads = []
-                    extra = dict(striped=True, decode_fills=owner.decode_fills, pinned=list(owner.expert_ram.pinned),
+                        cache.trace_calls = []
+                    extra = dict(striped=True, decode_fills=owner.decode_fills, fill_ns=owner.fill_ns,
+                                 pinned=list(owner.expert_ram.pinned),
                                  demand=owner.prompt_demand, prompt_lanes=prompt_lanes)
                 owner.continuation = []
             if ram:
@@ -2634,9 +2647,10 @@ def generate_interleaved(args, library, loaders, profile, caches, refill=None):
                         json.dump(dict(initial=initial, routes=owner.continuation, width=2, **extra), stream)
                     owner.continuation = None
                     if trace_pair:
-                        del owner.decode_fills
+                        del owner.decode_fills, owner.fill_ns
                         for cache in caches:
                             cache.trace_uploads = None
+                            del cache.trace_calls
                     runs[-1]["continuation_trace"] = True
             if args.decode_peer:
                 runs[-1]["peer_cumulative"] = [[c.peer_groups, c.peer_rows] for c in caches]

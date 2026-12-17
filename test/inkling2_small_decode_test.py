@@ -146,6 +146,20 @@ class Decode(unittest.TestCase):
         self.assertEqual(result["layers"][0]["single_callbacks"], 1)
         self.assertEqual(result["layers"][0]["dual_callbacks"], 1)
         self.assertEqual(result["layers"][1]["resident_callbacks"], 2)
+        times = [[0, 10, [], []] for _ in routes]
+        times[0], times[48] = [1, 96, [[5, 85]], [[10, 30]]], [0, 60, [[5, 60]], []]
+        timed = fill_causes(dict(trace, fill_ns=times), 2, tiers)["layers"]
+        self.assertEqual(timed[0]["dual_refill_ns"], 95)
+        self.assertEqual(timed[0]["dual_upload_ns"], 80)
+        self.assertEqual(timed[0]["dual_overlap_ns"], 20)
+        self.assertEqual(timed[0]["single_upload_ns"], 55)
+        self.assertEqual(timed[1]["resident_refill_ns"], 20)
+        with self.assertRaisesRegex(ValueError, "timing"):
+            fill_causes(dict(trace, fill_ns=times[:-1]), 2, tiers)
+        for calls in ([], [[0, 4]], [[1, 97]], [[5, 3]], [[True, 5]]):
+            bad = [[1, 96, calls, [[10, 30]]], *times[1:]]
+            with self.assertRaisesRegex(ValueError, "timing"):
+                fill_causes(dict(trace, fill_ns=bad), 2, tiers)
         for replacement in ([[[0, 2]], [[0, 1]]], [[[0, 0], [0, 0]], []],
                             [[[0, 1]], [[0, 0]]], [[[0, 0]], [[0, 9]]], [[[0, 0]]]):
             with self.assertRaises(ValueError):

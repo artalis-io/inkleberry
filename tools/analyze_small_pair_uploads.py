@@ -53,6 +53,8 @@ def fill_causes(trace, steps, tiers):
     totals = [0, 0]
     previous = {}
     windows = [Counter() for _ in range((steps + 127) // 128)]
+    if "fill_ns" in trace and len(trace["fill_ns"]) != len(trace["routes"]):
+        raise ValueError("Missing striped refill timing")
     for index, (route, fills) in enumerate(zip(trace["routes"], trace["decode_fills"], strict=True)):
         layer, ids, uploaded, *_ = route
         step = index // 48
@@ -89,6 +91,26 @@ def fill_causes(trace, steps, tiers):
         layers[layer]["larger_stripe_bytes"] += max(a, b) * size
         kind = "dual" if a and b else "single" if a or b else "resident"
         layers[layer][kind + "_callbacks"] += 1
+        if "fill_ns" in trace:
+            start, end, left, right = trace["fill_ns"][index]
+            if (type(start) is not int or type(end) is not int or start < 0
+                    or not 0 <= end - start <= route[3] or len(left) != a or len(right) != b):
+                raise ValueError("Invalid striped refill timing")
+            for calls in (left, right):
+                last = start
+                for enter, leave in calls:
+                    if type(enter) is not int or type(leave) is not int or not last <= enter <= leave <= end:
+                        raise ValueError("Invalid striped upload timing")
+                    last = leave
+            # Upload calls include CPU staging and allocation. Count a
+            # simultaneous interval only once in the union.
+            tail = start
+            layers[layer][kind + "_refill_ns"] += end - start
+            for enter, leave in sorted(left + right):
+                overlap = max(0, min(tail, leave) - enter)
+                layers[layer][kind + "_upload_ns"] += leave - enter - overlap
+                layers[layer][kind + "_overlap_ns"] += overlap
+                tail = max(tail, leave)
         previous.update(dict.fromkeys(selected, step))
     if totals != actual or counts != [t["misses"] for t in tiers]:
         raise ValueError("Fill evidence disagrees with device counters")
