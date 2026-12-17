@@ -210,6 +210,10 @@ struct ifn_small_cuda_work {
     float *output = nullptr;
     float *sum = nullptr;
     ifn_small_prompt_work *prompt = nullptr;
+#ifdef IFN_SMALL_MAPPED_ROUTE
+    ifn_small_route *host_route = nullptr;
+    ifn_small_route *mapped_route = nullptr;
+#endif
     int pending_rows = 0, pending_layer = -1;
 #ifdef IFN_SMALL_PAIR_EXPERTS
     bool independent_pair = false;
@@ -439,6 +443,13 @@ ifn_small_cuda_expert_destroy(ifn_small_cuda_work *work) {
     cudaError_t result = cudaSetDevice(work->gpu);
     if (result == cudaSuccess && work->stream)
         result = cudaStreamSynchronize(work->stream);
+#ifdef IFN_SMALL_MAPPED_ROUTE
+    if (work->host_route) {
+        const auto status = cudaFreeHost(work->host_route);
+        if (result == cudaSuccess)
+            result = status;
+    }
+#endif
 #ifdef IFN_SMALL_SCAN_DMA
     if (work->uploads) {
         const auto drain = cudaStreamSynchronize(work->uploads);
@@ -633,9 +644,10 @@ ifn_small_cuda_expert_group(ifn_small_cuda_work *work, const ifn_small_resident_
 }
 
 namespace {
+template<bool Mirror = false>
 __global__ void ifn_small_select_resident(const float *logits, const float *bias,
                                          const ifn_small_resident_weights *table,
-                                         ifn_small_route *route) {
+                                         ifn_small_route *route, ifn_small_route *mirror = nullptr) {
     logits += blockIdx.x * ifn_small_router_experts;
     route += blockIdx.x;
     __shared__ float scores[ifn_small_router_experts], rank[ifn_small_router_experts];
@@ -684,10 +696,17 @@ __global__ void ifn_small_select_resident(const float *logits, const float *bias
         for (int i = 0; i < ifn_small_router_top; ++i)
             slot += __shfl_sync(mask, id, i) < id;
         route->ids[slot] = id;
-        route->coefficients[slot] = (scores[id] / (total + 1e-20f)) * 8.0f;
+        const float coefficient = (scores[id] / (total + 1e-20f)) * 8.0f;
+        route->coefficients[slot] = coefficient;
         const unsigned missing = __reduce_or_sync(mask, table[id].up ? 0u : 1u << slot);
         if (!lane)
             route->missing = missing;
+        if constexpr (Mirror) {
+            mirror->ids[slot] = id;
+            mirror->coefficients[slot] = coefficient;
+            if (!lane)
+                mirror->missing = missing;
+        }
     }
 }
 
@@ -751,6 +770,10 @@ ifn_small_cuda_routes_enable(ifn_small_cuda_work *work) {
     IFN_SMALL_CUDA_TRY(cudaMalloc(&work->expert_table, bytes));
     IFN_SMALL_CUDA_TRY(cudaMemsetAsync(work->expert_table, 0, bytes, work->stream));
     IFN_SMALL_CUDA_TRY(cudaMalloc(&work->route, sizeof(ifn_small_route)));
+#ifdef IFN_SMALL_MAPPED_ROUTE
+    IFN_SMALL_CUDA_TRY(cudaHostAlloc(&work->host_route, sizeof(ifn_small_route), cudaHostAllocMapped));
+    IFN_SMALL_CUDA_TRY(cudaHostGetDevicePointer(&work->mapped_route, work->host_route, 0));
+#endif
     IFN_SMALL_CUDA_TRY(cudaMalloc(&work->router_bias, ifn_small_router_experts * sizeof(float)));
     if (!work->sum)
         IFN_SMALL_CUDA_TRY(cudaMalloc(&work->sum, ifn_small_width * sizeof(float)));
@@ -922,6 +945,14 @@ static int ifn_small_prompt_select(ifn_small_cuda_work *work, int layer, const u
         ifn_small_prompt_router(reinterpret_cast<const __nv_bfloat16 *>(matrix),
                                 destination, p->logits, count, stream);
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
+#ifdef IFN_SMALL_MAPPED_ROUTE
+        if (stripe && count == 1) {
+            ifn_small_select_resident<true><<<1, 128, 0, stream>>>(
+                p->logits, work->router_bias, work->expert_table + layer * ifn_small_router_experts,
+                p->routes, work->mapped_route);
+            return cudaGetLastError();
+        }
+#endif
         ifn_small_select_resident<<<count, 128, 0, stream>>>(
             p->logits, work->router_bias, work->expert_table + layer * ifn_small_router_experts,
             p->routes);
@@ -930,6 +961,12 @@ static int ifn_small_prompt_select(ifn_small_cuda_work *work, int layer, const u
     }();
     const auto completion = cudaStreamSynchronize(stream);
     if (status == cudaSuccess && completion == cudaSuccess) {
+#ifdef IFN_SMALL_MAPPED_ROUTE
+        // The stream fence publishes all fields. No host poll or change to
+        // the cache owner's decision point, including on mixed routes.
+        if (stripe && count == 1)
+            *routes = *work->host_route;
+#endif
         for (auto &slot : work->pending_slots)
             slot = 0;
         for (int row = 0; row < count; ++row)

@@ -5062,3 +5062,102 @@ Peak RSS 380,778,108 KiB. Median paired savings were 0.142 and
 both controls. Keep the path opt-in for experiments that need device
 ordering. The scalar projection and refill costs remain. The small
 aggregate gain alone does not justify a default change.
+
+### Ordering spread and mapped route publication
+
+dec17OrderLong was one control/candidate/control sequence. The six
+different prompts in each arm share a process and evolving caches.
+Each contributes 511 timed transitions. The ranges below describe
+prompt variation, not repeatability at fixed input. Compute nearest
+rank p99 separately within each prompt for this comparison.
+
+| Ordering | Min / median / max tok/s | Per-prompt p99 min / median / max ms |
+|---|---|---|
+| Host | 29.40 / 30.39 / 32.52 | 41.32 / 46.80 / 50.46 |
+| Device | 29.70 / 30.57 / 32.44 | 41.06 / 46.08 / 51.00 |
+| Host return | 29.72 / 30.31 / 31.64 | 43.26 / 47.65 / 50.99 |
+
+Compared with the midpoint of each prompt's controls, rate improved
+on six of six and p99 on four of six. Median differences were +0.215
+tok/s and −1.288 ms. Fixed process order and a single candidate arm
+leave drift unresolved. The pooled p99 change cannot be attributed
+to CPU scheduling from this evidence.
+
+#### Remove the separate scalar route copy
+
+The selection kernel already writes the ordered IDs, coefficients
+and missing mask to the dispatch packet. In dec17MapRouteBuild/build.sh
+add `-DIFN_SMALL_MAPPED_ROUTE` to dec17OrderBuild, CUDA SHA-256
+prefix 1ba5ab88fa30. Mirror those same fields into one mapped host
+route per enabled workspace (68 bytes requested, allocation granularity
+can be larger). Consume it only after successful stream synchronization.
+The host still makes all eviction decisions. Destruction drains the
+stream before releasing the mirror. No polling, precision change or
+cross-device mapping. Paired and prefill paths retain explicit copies.
+
+Repeat the dec17OrderShapes checks via dec17MapRouteQual/check.sh.
+Both sanitizer runs passed. Median of eight scalar p50 values in µs
+was 143.22 / 134.77 / 144.95. All eight beat both controls. In
+dec17MapRouteLong/run.sh both builds additionally passed the per-rank
+owner missing-mask assertions across all nine partitions. Use the
+dec17OrderLong panel with d669372c2684 / 1ba5ab88fa30 / d669372c2684.
+
+| Metric | Device order | Plus mapped | Device order return |
+|---|---:|---:|---:|
+| Fresh prefill tok/s | 2,120 | 2,128 | 2,134 |
+| Median TTFT s | 10.224 | 10.180 | 10.142 |
+| Fresh decode tok/s | 30.58 | 30.85 | 30.80 |
+| ITL p50/p95/p99 ms | 31.58/40.65/48.97 | 31.16/41.11/49.17 | 31.34/40.35/48.34 |
+| Expert MiB/transition | 147.14 | 147.13 | 147.13 |
+| Board J/transition | 11.98 | 11.99 | 11.99 |
+| Total s | 161.95 | 160.85 | 160.83 |
+
+All 21 matched archived tokens, logit digests, prompt picks and
+remote counts. No observed process storage reads or swap. Peak RSS
+380,778,728 KiB, peak GPU usage 93,352/94,880 MiB. Four fresh decode
+rates beat both controls. Keep the experiment opt-in. The p99
+regression and essentially equal total time to the return control
+argue against default enablement.
+
+#### Matched timeline
+
+dec17MapRouteProf/run.sh runs `PROFILE_WARM=1 bash tools/benchmark_small_campaign.sh profile-extended`
+and `tools/analyze_small_campaign.py --warm-continuation` against
+dec17MapRouteLong/lanes/long21800. Original, control and candidate
+refer to c9109869e39a, d669372c2684 and 1ba5ab88fa30 respectively.
+One warm English continuation per build. All 511 transitions and
+24,528 post callbacks per trace reconciled. Use unprofiled panels
+for throughput. Times below are ms per traced transition.
+
+| Device union | Host order | Device order | Plus mapped |
+|---|---:|---:|---:|
+| Kernels only | 20.641 | 20.651 | 20.632 |
+| Copies only | 3.991 | 3.970 | 3.947 |
+| Both | 0.015 | 0.002 | 0.002 |
+| Neither | 9.993 | 9.973 | 9.492 |
+| Total | 34.640 | 34.596 | 34.073 |
+
+From selection kernel start to the first leg of the packed peer
+send, cumulative time was 0.986 / 0.988 / 0.536 ms per step. The
+number of explicit 68-byte device-to-host copies fell from 24,528
+to zero. Mapped stores still traverse PCIe. The stream synchronize
+count stayed near 265 per token. Kernel launches increased from
+1,334 to 1,416 with device order. On the device-order control,
+5.85 ms of GPU idle fell outside measured CUDA runtime calls,
+2.32 ms during asynchronous copies and 0.80 ms during kernel launch
+calls. These are associations, not causal CPU scheduling measurements.
+
+One request, layers 0–23 and 24–47 on successive owners. Experts
+are striped by ID parity. With peer mapping disabled CUDA stages
+the peer copy through two legs, and the owner combines returned
+rows in rank order. No NCCL all-reduce. Each trace carried 4.272 MiB
+logical peer payload per step. Summing both legs with srcKind and
+dstKind equal to 2 gives about 0.29 ms/step. Expert H2D was
+160.28 / 160.34 / 160.34 MiB per step. Kernel execution on both
+GPUs overlapped for 2.45 / 2.51 / 2.53 ms per step. Dense BF16,
+expert linear and attention value products accumulated about 8.39,
+7.42 and 3.77 ms per step. These durations overlap the union above.
+Physical DRAM reads remain unmeasured with restricted counters.
+Prioritize reducing the number of serialized host decisions and
+increasing actual dual-device overlap over optimizing transfer of
+the small peer payload alone.

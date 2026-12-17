@@ -252,11 +252,15 @@ def joint_decode(layer, cache, loader, matrix, striped=None, timed=False):
             ref, route = vector(), Route()
             gpu.check(lib.ifn_small_cuda_route_group(
                 gpu.work, layer, router, bias, original, C.byref(route), None, ref))
+            # Selection sees only the owner's table. The peer resolves
+            # those missing bits after the route has reached the host.
+            remote_mask = sum(1 << i for i, expert_id in enumerate(ids) if (expert_id & 1) != gpu.gpu)
             before = striped.misses + striped.ep_peer.misses
             result = vector()
             actual = striped.decode_rows(loader, layer, address, bias, original, 1, result,
                                          True, bool(striped.ep_pool), None)[0]
-            if (route.missing or list(actual.ids) != ids or bytes(route.ids) != bytes(actual.ids)
+            if (route.missing or actual.missing != remote_mask or list(actual.ids) != ids
+                    or bytes(route.ids) != bytes(actual.ids)
                     or bytes(actual.coefficients) != bytes(route.coefficients) or bytes(result) != bytes(ref)
                     or striped.misses + striped.ep_peer.misses != before):
                 raise AssertionError("Resident stripe partition differs")
