@@ -8,7 +8,8 @@ case ${1:-fast} in fast|tc-panel|tc-prefix|affinity-reference|affinity|mixed-tur
       ( ${1:-} = extended && ${TC_VERIFY:-0} = 1 ) ||
       ( ( ${1:-} = extended || ${1:-} = profile-extended ) &&
         ${LENGTH:-} = 8192 && ${TC_OUTPUTS:-1} != 1 && -z ${TC_PAIR:-} &&
-        ${TC_TURNOVER:-0} = 0 && ${TC_VERIFY:-0} = 0 ) ) ) ]]
+        ${TC_VERIFY:-0} = 0 && ( ${TC_TURNOVER:-0} = 0 ||
+          ( ${1:-} = extended && ${TC_TURNOVER:-0} = solo && ${REPEAT:-3} = 7 ) ) ) ) ) ]]
 [[ $GPU0 != "$GPU1" ]]
 [[ ${MTP_STRIPED:-0} = 0 || ( ${MTP_STRIPED:-0} = 1 && ${1:-} = extended &&
                              ${TC_VERIFY:-0} = 1 && ${MTP_GROUPED:-0} = 1 ) ]]
@@ -522,7 +523,15 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
         exit 0
     fi
     options=()
-    if [[ ${TC_TURNOVER:-0} = solo || ${TC_TURNOVER:-0} = rounds ]]; then
+    if [[ ${SUITE:-dev} = corpus && ${TC_TURNOVER:-0} = solo ]]; then
+        # Rotate families in one process. Never replay the startup C passage.
+        [[ $n = 8192 && $repeats = 7 && $outputs -gt 1 && ${TC_VERIFY:-0} = 0 ]]
+        [[ ${#a[@]} -ge 2*n && ${#b[@]} -ge 2*n && ${#c[@]} -ge 2*n && ${#d[@]} -ge n ]]
+        options+=(--prompt-turnover --alternate-prompt-ids "${b[@]:0:n}"
+                  --extra-prompt-ids "${c[@]:0:n}" --extra-prompt-ids "${d[@]:0:n}"
+                  --extra-prompt-ids "${a[@]:n:n}" --extra-prompt-ids "${b[@]:n:n}"
+                  --extra-prompt-ids "${c[@]:n:n}")
+    elif [[ ${TC_TURNOVER:-0} = solo || ${TC_TURNOVER:-0} = rounds ]]; then
         [[ ${SUITE:-dev} = dev && $repeats = 7 && ( $n = 8199 || $n = 21800 ) ]]
         if [[ $TC_TURNOVER = rounds ]]; then
             repeats=$((3 * repeats))

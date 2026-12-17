@@ -3010,3 +3010,92 @@ with 97% of the smaller profile's decode rate. It finished 512 outputs
 in 5.7% less time than the smaller return control. The historical
 prefill-only rotation and 40 tok/s solo target remain separate gates.
 Test on real repository prompts and longer outputs before promotion.
+
+### Split layout on repository code and long continuations
+
+Does the column-first launch still help as expert traffic rises? Keep
+the preceding wide-window configuration and numerics at 483c054.
+Change only the CUDA library between picks X, columns X and picks X
+again. Verify the four frozen 16,384-token files against
+`cktim1/input.sha256`. Each arm starts a new process. No prefix reuse.
+The following commands assume the reservation and stage settings above,
+including SOLO_STRIPE=1, SCAN_KEEP_ROWS=32 and SCAN_RANK_TAIL=5416.
+Use a separate OUT per invocation. The raw directories below include
+run.sh, binary hashes, GPU samples and long8192/generation.json per arm.
+
+```sh
+export SUITE=corpus LENGTH=8192
+# dec17ColumnsCode — same C input three times
+REPEAT=3 TC_OUTPUTS=2048 TC_TURNOVER=0 bash tools/benchmark_small_campaign.sh extended
+# dec17ColumnsFreshCode — first halves of C, docs, Python, CUDA,
+# then second halves of C, docs and Python
+REPEAT=7 TC_OUTPUTS=512 TC_TURNOVER=solo bash tools/benchmark_small_campaign.sh extended
+```
+
+Exclude the first request in each process. Divide total prompt tokens
+by prefill time and subsequent tokens by their summed decode intervals.
+The first prediction belongs to prefill. Pool intervals for percentiles.
+
+| Repeated C, two warm requests | Picks X | Columns X | Picks X return |
+|---|---:|---:|---:|
+| Prefill tok/s | 1,003 | 1,001 | 1,003 |
+| Decode tok/s | 24.24 | 26.12 | 24.19 |
+| Mean wall s | 92.60 | 86.57 | 92.79 |
+| Upload MiB/transition | 356.99 | 356.99 | 356.99 |
+| ITL p50/p95/p99 ms | 40.05/51.63/61.28 | 37.10/49.34/59.22 | 40.23/51.69/62.01 |
+| GPU J/transition | 13.96 | 12.78 | 14.11 |
+
+All nine requests reached 2,048 outputs. Warm throughput improved
+7.7–8.0% at unchanged expert traffic. Each warm prefill uploaded
+167.92 GiB even on repeated C. This stresses weight movement at short
+prompt lengths. It cannot establish performance on diverse inputs.
+
+| Six fresh passages | Picks X | Columns X | Picks X return |
+|---|---:|---:|---:|
+| Prefill tok/s | 896 | 912 | 912 |
+| Decode tok/s | 21.75 | 23.73 | 22.09 |
+| Mean wall s | 32.63 | 30.52 | 32.12 |
+| Upload MiB/transition | 507.49 | 507.46 | 507.48 |
+| ITL p50/p95/p99 ms | 42.98/65.95/89.51 | 39.26/61.17/82.05 | 42.37/63.98/85.88 |
+| GPU J/transition | 14.76 | 13.40 | 14.71 |
+| Process storage reads MiB | 641 | 0 | 0 |
+
+Use the return as the warm filesystem comparison. Decode gained
+7.4% pooled, winning on each fresh passage. Across the two experiments
+all 30 generations matched their corresponding control on token IDs,
+prompt and decode logit digests and prompt pick counts. No observed
+swap. Peak sampled GPU memory 92,160 / 92,726 MiB, peak RSS 357.43 GiB.
+Keep the split launch as the experimental candidate. This is one
+bracket per workload and the code panel reuses development material.
+
+### Warm decode trace on C
+
+In dec17ColumnsTraceCode use the columns library and same corpus
+environment with TC_TURNOVER=0, REPEAT=3 and TC_OUTPUTS=128.
+Run extended with OUT ending in plain, then PROFILE_WARM=1
+profile-extended with OUT ending in trial. Replay with
+`python3 -B tools/analyze_small_campaign.py --warm-continuation trial/long8192.sqlite plain/long8192`.
+The second generation matched on token IDs, both logit digests and
+route counts. The profiler changed prefetch timing. Each GPU uploaded
+17,915,904 additional bytes over 127 transitions, so exclude this
+capture from equal-traffic speed comparisons.
+
+The 6.046 s traced interval averaged 47.61 ms per transition.
+Partition across both devices, counting overlapping work once.
+
+| GPU timeline | ms/transition |
+|---|---:|
+| Kernel only | 18.19 |
+| Copy only | 13.29 |
+| Both | 0.02 |
+| Neither | 16.11 |
+
+Both GPUs were active simultaneously for 4.11 ms/transition,
+including 1.84 ms of concurrent pinned uploads. No pinned expert
+upload overlapped compute. The decode post callback accounts for
+9.43 ms of the idle bucket. Outside profiling the second decode
+took 44.87 ms/transition. This short trace sees 605 MiB of pinned
+uploads per transition, substantially more than the full C run.
+To reach 25 ms, investigate staging misses while resident experts
+execute and account for host gaps in the same callback. Keep
+combination order fixed. Launch geometry alone cannot close this gap.
