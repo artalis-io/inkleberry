@@ -2856,3 +2856,49 @@ prompts before treating this extrapolation as a scheduling rule.
 The 40 tok/s solo objective remains open. These integrated tests
 include scalar staging and a different memory policy from the
 2,344 tok/s prefill-only rotation. They do not requalify that gate.
+
+## 17 December · When does faster decode recover the prefill delay?
+
+In dec17LongRev/run.sh at 018b337, use the same seven fresh inputs,
+PREFETCH_YIELD=1, PROMPT_PREFETCH=1, SOLO_STRIPE=1 and TC_OUTPUTS=512.
+Use the smaller build with SCAN_KEEP_ROWS=32, wider build with 256,
+then return to the smaller build with 32. This compares two complete
+recipes. Both retain native NVFP4x4 prefill, exact scalar expert math
+and FP32 state. The earlier threshold screen isolated one change at
+a time. No prefix reuse. Summaries exclude the C startup request.
+
+```sh
+python3 -B tools/benchmark_small_campaign.py compare-solo-crossover \
+    "$RAW"/dec17LongRev/{small,wide,back}/long21800/generation.json
+```
+
+All 21 matched on the 512 tokens, both logit digests and per-GPU
+prompt picks. Each also matched the earlier 128-token prefix and
+first logit digest. The first process read 1,060,864 bytes from
+storage on the six fresh requests, the other two zero. No sampled
+swap. First-request decode rates 27.06 / 23.94 / 26.94 tok/s.
+
+| Fresh, six requests | Small window | Wide window | Small return |
+|---|---:|---:|---:|
+| Prefill tok/s | 1,721 | 2,102 | 1,719 |
+| Decode tok/s | 29.31 | 25.58 | 29.35 |
+| Time to output 1 s | 12.67 | 10.37 | 12.68 |
+| Output 128 s | 17.16 | 15.68 | 17.18 |
+| Output 256 s | 21.54 | 20.65 | 21.53 |
+| Output 384 s | 25.84 | 25.51 | 25.81 |
+| Output 512 s | 30.10 | 30.35 | 30.09 |
+| Decode upload MiB/transition | 126.26 | 162.72 | 126.29 |
+| ITL p50/p95/p99 ms | 33.03/41.74/48.12 | 37.84/47.95/55.07 | 33.04/41.34/47.62 |
+| GPU J/transition | 12.38 | 14.16 | 12.45 |
+| Peak GPU MiB | 91894/93414 | 93354/94880 | 91898/93420 |
+| Peak RSS GiB | 363.12 | 363.13 | 363.12 |
+
+For each output count average elapsed seconds over six requests,
+starting with TTFT, then accumulating every measured interval.
+The smaller window took a sustained lead from output 459 and 452
+respectively. Individual crossovers in request order were 421, 435,
+510, 396, none, 428 and 417, 395, none, 392, none, 438. The previous
+308-transition extrapolation missed changing rates. Wide decode
+progressed from 23.94 to 26.45 tok/s between the first 127 and last
+128 transitions. Small progressed from 28.25 to 30.02. The difference
+in mean completion time at 512 was below 1%. Keep scheduling flexible.

@@ -2,6 +2,7 @@
 """Prepare pinned Small inputs or summarize completed native probe reports."""
 import argparse
 import hashlib
+from itertools import accumulate
 import json
 import math
 import random
@@ -1002,6 +1003,15 @@ def compare_solo_stripe(paths):
     return scalar_reversal(paths, before, runs)
 
 
+def check_window_change(control, trial):
+    # The native plan derives the expert tile directly from the window.
+    for config, rows in ((control, 8192), (trial, 22016)):
+        gemm = config.get("expert_gemm", {})
+        if (config.pop("expert_window_rows", None) != rows or gemm.pop("tile_rows", None) != rows // 4
+                or gemm.get("profile") != "lt-e2m1x4-128-1024col-cut128-nosplit-v1"):
+            raise ValueError("Unexpected expert window or native GEMM tile")
+
+
 def compare_solo_window(paths, *, prefetch=False, retention=False):
     """Allow one prompt change while preserving the decode and memory contract."""
     control, trial = [json.loads(p.read_text()) for p in paths]
@@ -1016,12 +1026,7 @@ def compare_solo_window(paths, *, prefetch=False, retention=False):
                 or trial.pop("prefetch_min_rows", None) != 8192):
             raise ValueError("Expected bounded prompt prefetch")
     else:
-        # The native plan derives the expert tile directly from the window.
-        for config, rows in ((control, 8192), (trial, 22016)):
-            gemm = config.get("expert_gemm", {})
-            if (config.pop("expert_window_rows", None) != rows or gemm.pop("tile_rows", None) != rows // 4
-                    or gemm.get("profile") != "lt-e2m1x4-128-1024col-cut128-nosplit-v1"):
-                raise ValueError("Unexpected expert window or native GEMM tile")
+        check_window_change(control, trial)
     if (control != trial or control.get("continuation") not in ("scalar-layer-owner-v1", "scalar-stripe-v1")
             or not control.get("decode_stage") or len(control["prompts"]) != 7):
         raise ValueError("Mismatched solo rotation controls")
@@ -1049,6 +1054,50 @@ def solo_rotation(paths):
             panel[label] = phase
         panels.append(panel)
     return panels
+
+
+def completion_curve(runs):
+    """Elapsed time to each emitted token, including prefill exactly once."""
+    curves = [list(accumulate(row["decode_seconds"], initial=row["prefill_seconds"])) for row in runs]
+    return [sum(col) / len(col) for col in zip(*curves, strict=True)]
+
+
+def stable_lead(control, candidate):
+    """First output count at which control stays strictly faster to the end."""
+    last = max((i for i, (a, b) in enumerate(zip(control, candidate, strict=True), 1)
+                if a >= b), default=0)
+    return last + 1 if last < len(control) else None
+
+
+def compare_solo_crossover(paths):
+    """Compare two complete striped launch recipes with a return control."""
+    if len({(info.st_dev, info.st_ino) for info in (p.stat() for p in paths)}) != 3:
+        raise ValueError("Expected distinct crossover reports")
+    before, wide, after = [json.loads(p.read_text()) for p in paths]
+    arms = [report.pop("runs")[1:] for report in (before, wide, after)]
+    if (before != after or before.get("continuation") != "scalar-stripe-v1"
+            or before.get("prompt_prefetch") != "previous-window-yield-v1"
+            or len(before["prompts"]) != 7 or before["generate"] != 512
+            or len({len(prompt) for prompt in before["prompts"]}) != 1
+            or before.get("scan_keep_rows") != 32 or wide.get("scan_keep_rows") != 256):
+        raise ValueError("Mismatched crossover profiles or output budgets")
+    del before["scan_keep_rows"], wide["scan_keep_rows"]
+    check_window_change(before, wide)
+    if before != wide:
+        raise ValueError("Unrelated crossover settings changed")
+    panels = solo_rotation(paths)
+    curves = [completion_curve(arm) for arm in arms]
+    for panel, curve, arm in zip(panels, curves, arms, strict=True):
+        panel["fresh"]["mean_elapsed_s"] = {n: curve[n-1] for n in (1, 128, 256, 384, 512)}
+        panel["fresh"]["decode_quarters_tps"] = [
+            sum(len(row["decode_seconds"][a:b]) for row in arm) /
+            sum(sum(row["decode_seconds"][a:b]) for row in arm)
+            for a, b in ((0, 127), (127, 255), (255, 383), (383, 511))]
+    leads = [dict(mean=stable_lead(curves[i], curves[1]),
+                  per_request=[stable_lead(completion_curve([r]), completion_curve([w]))
+                               for r, w in zip(arms[i], arms[1], strict=True)])
+             for i in (0, 2)]
+    return dict(panels=panels, small_leads_from_output=leads)
 
 
 def scalar_reversal(paths, before, runs):
@@ -1113,6 +1162,8 @@ if __name__ == "__main__":
     stage.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     stripe = cmd.add_parser("compare-solo-stripe")
     stripe.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
+    cross = cmd.add_parser("compare-solo-crossover")
+    cross.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     window = cmd.add_parser("compare-solo-window")
     window.add_argument("reports", nargs=2, type=Path, metavar="REPORT")
     change = window.add_mutually_exclusive_group()
@@ -1160,6 +1211,8 @@ if __name__ == "__main__":
         print(json.dumps(compare_decode_stage(args.reports), allow_nan=False))
     elif args.action == "compare-solo-stripe":
         print(json.dumps(compare_solo_stripe(args.reports), allow_nan=False))
+    elif args.action == "compare-solo-crossover":
+        print(json.dumps(compare_solo_crossover(args.reports), allow_nan=False))
     elif args.action == "compare-solo-window":
         print(json.dumps(compare_solo_window(args.reports, prefetch=args.prefetch, retention=args.retention), allow_nan=False))
     elif args.action == "compare-decode-pins":

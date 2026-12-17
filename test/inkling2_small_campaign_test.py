@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from benchmark_small_campaign import compare_solo_window, compare_solo_stripe, compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
+from benchmark_small_campaign import completion_curve, stable_lead, compare_solo_crossover, compare_solo_window, compare_solo_stripe, compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
 from analyze_small_campaign import pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
@@ -851,6 +851,59 @@ class Campaign(unittest.TestCase):
             self.path.write_text(json.dumps(dict(data, **invalid)))
             with self.assertRaisesRegex(ValueError, "unique solo"):
                 summarize(self.path, solo_turnover=True)
+
+    def test_crossover_requires_sustained_lead(self):
+        rows = [dict(prefill_seconds=4, decode_seconds=[2, 1, 4]),
+                dict(prefill_seconds=6, decode_seconds=[2, 3, 2])]
+        curve = completion_curve(rows)
+        self.assertEqual(curve, [5, 7, 9, 12])
+        self.assertEqual(stable_lead(curve, [4, 8, 9, 13]), 4)
+        self.assertEqual(stable_lead(curve, [6, 8, 10, 13]), 1)
+        self.assertIsNone(stable_lead(curve, [6, 8, 10, 12]))
+        with self.assertRaises(ValueError):
+            stable_lead(curve, [6])
+
+    def test_crossover_uses_all_fresh_intervals(self):
+        ram = dict(process_storage_read_bytes=0)
+        plan = "lt-e2m1x4-128-1024col-cut128-nosplit-v1"
+
+        def tiers(n):
+            return [dict(gpu=i, hits=192*n, misses=0, staged_upload_bytes=0,
+                         expert_upload_bytes=0, pinned_upload_bytes=0) for i in range(2)]
+
+        def panel(wide):
+            rows = 22016 if wide else 8192
+            run = dict(tokens=list(range(512)), tc_picks=[192, 192],
+                       prefill_seconds=2 if wide else 4, prompt_body_seconds=1,
+                       decode_seconds=[0.03125 if wide else 0.015625]*511,
+                       prefill_logits_sha256="ab"*32, logits_sha256="cd"*32,
+                       prompt_swap_bytes=[0, 0], decode_swap_bytes=[0, 0],
+                       prefill_ram=ram, decode_ram=ram, prefetch=dict(upload_bytes=0, uploads=0),
+                       expert_tiers=tiers(512), prefill_expert_tiers=tiers(1), decode_expert_tiers=tiers(511),
+                       solo_remote=98112, solo_parallel=0)
+            return dict(runs=[dict(run, prefill_seconds=50)]+[run]*6, generate=512, layer_cut=24,
+                        prompts=[[i] for i in range(7)], prompt_turnover=True, frame_mode="device_rows",
+                        prompt_prefetch="previous-window-yield-v1", continuation="scalar-stripe-v1",
+                        decode_eviction="stripe-prompt-sqrt-lfu7-match32-v1", scan_keep_rows=256 if wide else 32,
+                        decode_stage=dict(cpus=list(range(14)), pinned_mib=12, chunk_mib=1),
+                        expert_window_rows=rows, expert_gemm=dict(profile=plan, tile_rows=rows//4))
+
+        control = self.path.with_suffix(".control")
+        control.write_text(json.dumps(panel(False)))
+        trial = panel(True)
+        self.path.write_text(json.dumps(trial))
+        with self.assertRaisesRegex(ValueError, "distinct crossover"):
+            compare_solo_crossover([control, self.path, control])
+        back = self.path.with_suffix(".return")
+        back.write_text(control.read_text())
+        paths = [control, self.path, back]
+        result = compare_solo_crossover(paths)
+        self.assertEqual(result["small_leads_from_output"][0]["mean"], 130)
+        self.assertEqual(result["panels"][1]["fresh"]["decode_quarters_tps"], [32]*4)
+        trial["runs"][0]["logits_sha256"] = "ee"*32
+        self.path.write_text(json.dumps(trial))
+        with self.assertRaisesRegex(ValueError, "divergent"):
+            compare_solo_crossover(paths)
 
     def test_single_request_stripes_count_one_history(self):
         ram = dict(process_storage_read_bytes=0)
