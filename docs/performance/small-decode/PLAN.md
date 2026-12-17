@@ -4840,3 +4840,56 @@ in decode. The other arms recorded zero. Only two fresh decodes beat
 both controls, though all six beat the return. Retain the simpler
 byte-range calculation for its isolated gain. The integrated effect
 is too small to separate reliably from run variation.
+
+### Split the vocabulary without splitting a dot product
+
+The scalar trace above spent 1.12 ms on the output matrix. Each
+vocabulary row is independent. Test two contiguous ranges with the
+existing BF16 kernel and copy the FP32 logits straight into their
+final host offsets. No peer access, reduction, compression or device
+replica required by the proposed split. The isolated benchmark keeps
+both the full and partitioned matrices allocated to alternate controls.
+
+On core-1 under the dual-device guard, dec17HeadOwner0/run.sh uses
+the existing GPU 0 head owner as the control. Exclude the earlier
+dec17HeadScreen GPU 1 control from this comparison. With MODEL set
+to the verified 885d78bfca61 safetensors directory, run:
+
+```bash
+/usr/local/cuda-13.5/bin/nvcc -O3 -std=c++20 --fmad=false --Werror all-warnings \
+  -gencode arch=compute_120a,code=sm_120a -Icuda -Isrc \
+  test/inkling2_small_head_bench.cu cuda/kernels_gemv.cu -o probe
+python3 -B - "$MODEL" <<'PY' | taskset -c 16 ./probe
+from pathlib import Path
+import json,sys,struct
+p=Path(sys.argv[1])
+k='model.llm.unembed.weight'
+name=json.loads((p/'model.safetensors.index.json').read_text())['weight_map'][k]
+with (p/name).open('rb') as f:
+ n=struct.unpack('<Q',f.read(8))[0]
+ t=json.loads(f.read(n))[k]
+ a,b=t['data_offsets']
+ assert t['dtype']=='BF16' and t['shape']==[201024,4608] and b-a==201024*9216
+ f.seek(8+n+a)
+ for i in range(0,200058,1024):
+  sys.stdout.buffer.write(f.read(min(1024,200058-i)*9216))
+PY
+```
+
+Replay the same 220 seeded synthetic hidden states for each pass,
+excluding 20 warm-ups per pass. Include input uploads, launches,
+logit downloads and stream completion. Compare all 200,058 finite
+logits byte for byte with the full projection outside the timer.
+All 880 split projections matched. Medians across alternating passes:
+
+| Partition | Passes | p50 µs | p95 µs | p99 µs |
+|---|---:|---:|---:|---:|
+| GPU 0, full | 5 | 1,191.92 | 1,196.46 | 1,200.03 |
+| GPU 0 first 100,032 rows, GPU 1 remainder | 4 | 642.86 | 645.27 | 647.85 |
+
+The measured 0.549 ms isolated reduction would move 30.50 to about
+31.02 tok/s if every other cost stayed fixed. Moving 100,026 rows to
+GPU 1 would also move about 879 MiB of weights from GPU 0. Any
+increased refills on GPU 1 count against this gain. Keep this as a
+standalone probe pending a matched cache-pressure and generation
+comparison. There is no change to the actual model's head placement.
