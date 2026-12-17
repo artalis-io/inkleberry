@@ -383,14 +383,20 @@ def _stage_arm(ref, panel, alternating, overlap, cache=None, *, stage_refill=Fal
     return pair_summary(panel)
 
 
-def pipeline_summary(serial, panel, width):
+def pipeline_summary(serial, panel, width, *, mean_demand=False):
     """Measure independent histories, including each request's worst emission gap."""
     if (width not in (4, 8) or serial.get("prompt_prefetch") != "previous-window-yield-v1"
             or serial.get("prefill_profile") != "native-nvfp4x4-f32-v1"
             or panel.get("generate", 0) < 2):
         raise ValueError("Expected wide staged Small decode")
     ref = dict(serial, prompt_prefetch="pair-next-layer-yield-v1")
-    summary = _stage_arm(ref, panel, True, True, "stage-local-sqrt7-match32", stage_refill=True, width=width)
+    policy = "stage-local-sqrt7-match32"
+    if mean_demand:
+        if panel.get("tc_interleave") != "stage-pairs":
+            raise ValueError("Mean demand requires paired stage owners")
+        policy += "-mean"
+    summary = _stage_arm(ref, panel, True, True, policy, stage_refill=True, width=width)
+    summary["cache_trial"] = policy
     policies = {r.get("stage_admission", "mutex") for r in panel["runs"]}
     if len(policies) != 1 or not policies <= {"mutex", "fifo"}:
         raise ValueError("Inconsistent admission policy")
@@ -570,7 +576,11 @@ if __name__ == "__main__":
     stage.add_argument("--stage-slot-control", type=Path, help="Matched staged overlap without slot matching")
     stage.add_argument("--pipeline-width", type=int, choices=(4, 8),
                        help="Validate independent scalar histories with a matched serial panel")
+    parser.add_argument("--mean-demand", action="store_true",
+                        help="Require the grouped pipeline trial seeded by mean prompt demand")
     args = parser.parse_args()
+    if args.mean_demand and not args.pipeline_width:
+        parser.error("--mean-demand requires --pipeline-width")
     control = json.loads(args.serial.read_text())
     panel = json.loads(args.trial.read_text())
     if args.stage_refill_control or args.stage_slot_control or args.pipeline_width:
@@ -578,7 +588,7 @@ if __name__ == "__main__":
                 args.stage_controls, args.retention_control)):
             parser.error("Stage comparison requires only the serial, control and candidate panels")
         if args.pipeline_width:
-            print(json.dumps(pipeline_summary(control, panel, args.pipeline_width), allow_nan=False))
+            print(json.dumps(pipeline_summary(control, panel, args.pipeline_width, mean_demand=args.mean_demand), allow_nan=False))
             raise SystemExit
         before = json.loads((args.stage_refill_control or args.stage_slot_control).read_text())
         result = stage_refill_comparison(control, before, panel, slots=bool(args.stage_slot_control))

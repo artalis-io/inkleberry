@@ -2117,3 +2117,45 @@ The current score saturates at 784 prompt selections. Summing
 eight prompts saturates 9,099 and 8,104 of 18,432 initial scores
 in the two warm groups. Integer mean demand reduces those counts
 to 532 and 653. Test this single change on the real pipeline.
+
+### Mean prompt demand · 05:23–05:27 CET
+
+Raw dec17WideMean/mean.patch changes only the seed input and the
+trial tag relative to dec17CompactEight4. The driver digest starts
+8c16e96760b1. Before calling prompt_frequency, replace each local
+layer histogram with `{e: n // len(prompts) for e, n in row.items()}`.
+The remote layers still receive empty histograms. Keep the 65,536
+touch aging interval, 32-slot search, paired stage locks, original
+weights and 8 GiB reserve setting. Check the candidate separately.
+
+```sh
+python3 -B test/inkling2_small_tc_pair.py "$RAW/dec17WideOracle/combined.json" \
+  "$RAW/dec17WideMean/protected/pair8192/interleaved.json" --pipeline-width 8 --mean-demand
+```
+
+| Warm metric | Sum | Mean |
+|---|---:|---:|
+| Aggregate committed decode tok/s | 27.50 | 28.71 |
+| Group 2 / group 3 tok/s | 25.28 / 30.16 | 26.30 / 31.61 |
+| Upload MiB per transition | 1,351.13 | 1,255.53 |
+| GPU 0 / 1 MiB per transition | 571.36 / 779.77 | 530.92 / 724.61 |
+| Aggregate prefill tok/s | 2,195 | 2,134 |
+| Mean first token s | 29.54 | 30.40 |
+| Output/s with prefill | 15.33 | 15.49 |
+| ITL p50 / p95 / p99 / max ms | 245 / 476 / 559 / 1,381 | 235 / 459 / 564 / 1,401 |
+| GPU J per transition | 11.38 | 11.18 |
+| Process CPU / peak RSS GiB | 550% / 380.06 | 531% / 380.05 |
+| Peak GPU 0 / 1 MiB across run | 90,694 / 91,264 | 90,694 / 93,424 |
+
+All 3,072 tokens and prefill and continuation logit hashes matched.
+Warm lead stayed within one token. Process storage reads stayed
+at zero in warm prefill and decode. Replay predicted 1,255.64
+MiB per transition. The candidate reduced upload traffic by 7.1%
+and improved decode by 4.4%. Prefill fell 2.8% and p99 rose 5 ms.
+One GPU 1 sample reached 93,424 MiB. The instrumented sum control
+also had one such sample at 93,420 MiB. The reserve limits expert
+admission and does not guarantee that much free memory throughout.
+Keep mean seeding experimental. Two warm groups and a 1% end-to-end
+gain do not justify promotion. Prioritize a schedule that reduces
+reload demand across workers and check transient memory at cohort
+transitions before increasing residency.

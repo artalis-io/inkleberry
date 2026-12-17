@@ -259,6 +259,17 @@ class PairTest(unittest.TestCase):
             self.assertEqual(report["shared_expert_tiles"], 4)
             self.assertEqual(report["expert_selections"], 384*width)
 
+    def test_mean_demand_requires_consistent_explicit_trial(self):
+        serial, panel = self.grouped_fixture(8)
+        for run in panel["runs"]:
+            with self.assertRaises(ValueError):
+                pipeline_summary(serial, panel, 8, mean_demand=True)
+            run["cache_trial"] += "-mean"
+        with self.assertRaises(ValueError):
+            pipeline_summary(serial, panel, 8)
+        report = pipeline_summary(serial, panel, 8, mean_demand=True)
+        self.assertEqual(report["cache_trial"], "stage-local-sqrt7-match32-mean")
+
     def test_partial_group_rejected(self):
         serial, panel = self.grouped_fixture(4)
         for mutate in (lambda r: r["lanes"][3]["emissions"].__setitem__(1, 7),
