@@ -932,6 +932,33 @@ def refill_bounds(layers, steps):
                                         split=totals["single"] * 1000 / (steps * 2**30 * dual)))
 
 
+def callback_gaps(spans, activities):
+    """Split synchronous callback idle time at first and last device activity."""
+    events = iter(activities)
+    event = next(events, None)
+    previous = cursor = 0
+    totals = {}
+    for start, end, label in spans:
+        if not cursor <= start < end:
+            raise ValueError("Invalid callback order")
+        cursor = end
+        covered = start
+        row = totals.setdefault(label, Counter())
+        while event is not None and event[0] < end:
+            a, b = event
+            if a < previous or a >= b or b > end or a < start < b:
+                raise ValueError("Invalid activity or crossing callback boundary")
+            previous = a
+            if a >= start:
+                row["entry" if covered == start else "inside"] += max(0, a - covered)
+                covered = max(covered, b)
+            event = next(events, None)
+        if covered == start:
+            raise ValueError("Missing callback activity")
+        row["exit"] += end - covered
+    return {label: {k: v / 1e9 for k, v in row.items()} for label, row in totals.items()}
+
+
 def stripe_post_windows(spans, uploads):
     """Split each post callback around the union envelope of both GPUs' expert copies."""
     copies = iter(uploads)
@@ -1085,6 +1112,14 @@ def continuation(path, reference, *, warm=False, refills=False):
                 rows = device_spans(db, interval)
                 spans = list(stripe_post_windows(posts, dma))
                 windows = stage_activity(spans, rows, *interval)
+                attention = list(db.execute("""
+                    SELECT start,end,'attention' FROM NVTX_EVENTS WHERE text='ifn_stage_device_attention'
+                    AND start>=? AND end<=? ORDER BY start""", interval))
+                if len(attention) != len(posts):
+                    raise ValueError("Incomplete scalar attention callbacks")
+                resident = [span for span in spans if span[2] == "no_upload"]
+                gaps = callback_gaps(sorted(attention + resident), device_spans(db, interval))
+                detail["callback_gaps_s"] = gaps
                 if "no_upload" in windows:
                     kernels = db.execute("""
                         SELECT k.start,k.end,s.value FROM CUPTI_ACTIVITY_KIND_KERNEL k
@@ -1123,6 +1158,11 @@ def continuation(path, reference, *, warm=False, refills=False):
                         spans, expert_events(db, interval, staged), products, detail["layer_refills"])
             timeline = analyze(db, interval)
             if stripe:
+                for label, row in gaps.items():
+                    expected = (windows[label] if label == "no_upload"
+                                else timeline["callbacks"]["ifn_stage_device_attention"])
+                    if abs(sum(row.values()) - expected["idle_s"]) > 1e-9:
+                        raise ValueError("Callback idle partition mismatch")
                 idle = sum(window["idle_s"] for window in detail["post_windows"].values())
                 if abs(idle - timeline["callbacks"]["ifn_stage_decode_post"]["idle_s"]) > 1e-9:
                     raise ValueError("Stripe post idle times do not reconcile")

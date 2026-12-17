@@ -12,10 +12,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import completion_curve, stable_lead, compare_solo_crossover, compare_solo_window, compare_solo_stripe, compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
-from analyze_small_campaign import check_continuation_panel, resident_stripe_phases, stripe_post_windows, pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
+from analyze_small_campaign import callback_gaps, check_continuation_panel, resident_stripe_phases, stripe_post_windows, pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
 class Continuation(unittest.TestCase):
+    def test_synchronous_callback_gaps(self):
+        spans = [(2, 20, "attention"), (23, 28, "resident"), (28, 36, "attention")]
+        events = [(0, 2), (3, 10), (4, 6), (9, 13), (15, 17), (20, 22), (23, 28), (32, 34)]
+        gaps = callback_gaps(spans, events)
+        self.assertEqual(gaps["attention"], dict(entry=5e-9, inside=2e-9, exit=5e-9))
+        self.assertEqual(sum(gaps["resident"].values()), 0)
+        for bad in ([], [(1, 3)], [(4, 21)], [(4, 4)], [(4, 7), (3, 6)]):
+            with self.assertRaises(ValueError):
+                callback_gaps(spans[:1], bad)
+        with self.assertRaises(ValueError):
+            callback_gaps(spans[:1] * 2, events)
+
     def chunks(self, *intervals):
         sizes = (10616832, 1327104, 5308416, 663552)
         return [(a, b, size) for (a, b), size in zip(intervals, sizes, strict=True)]

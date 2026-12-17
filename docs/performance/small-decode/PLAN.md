@@ -4532,3 +4532,46 @@ matches. At width eight, 182 of 534 correct guesses came from
 English and 201 from JSON. Even free checks under these assumptions
 miss 40 tok/s. Prioritize the scalar critical path. Keep lookup as
 a possible specialization for repeated text.
+
+### What could graph replay remove?
+
+Use the two existing Nsight Systems English continuations, 511 scalar
+steps each. They predate shared-key attention. Reanalyze on core-1
+without rerunning inference (dec17Gaps2/run.sh).
+
+```bash
+for build in Pack Send; do
+  python3 -B tools/analyze_small_campaign.py --warm-continuation \
+    "$RAW/dec17${build}Prof/trial/long21800.sqlite" \
+    "$RAW/dec17${build}QA/lanes/long21800" >"$build.json"
+done
+```
+
+All previously reported fields matched exactly. For each synchronous
+callback, partition the time with neither GPU running a recorded kernel
+or copy. Entry ends at the first device activity, exit starts at the
+last completion. Count gaps within that envelope only once across
+devices. Reconcile their sum with the existing union accounting.
+Normalize over all 511 steps, including steps with expert misses.
+
+| Trace, callback | Calls | Entry ms/step | Inside ms/step | Exit ms/step |
+|---|---:|---:|---:|---:|
+| Packed return, attention | 24,528 | 0.350 | 0.500 | 0.214 |
+| Packed return, post without refill | 21,068 | 0.339 | 2.633 | 0.289 |
+| Packed both ways, attention | 24,528 | 0.345 | 0.489 | 0.211 |
+| Packed both ways, post without refill | 21,068 | 0.335 | 2.377 | 0.282 |
+
+The second trace recorded 681,668 kernel launches. Only 0.840 ms/step
+of device idle coincided exclusively with launch or kernel-name calls.
+That attribution overlaps the table. Removing **all** interior gaps
+in both rows at fixed other costs saves 2.87 ms out of 35.74, yielding
+30.4 tok/s on this trace. This is a sensitivity calculation. It neither
+measures graph speed nor limits a redesign that also changes the
+callback boundaries. Traces include profiler overhead.
+
+The larger interior gap spans host route decisions and peer coordination.
+See `decode_rows` in test/inkling2_small_text.py and
+`ifn_small_start_stripes` in test/inkling2_small_cuda_ep.cuh.
+Capturing only dense attention launches leaves these dependencies intact.
+Prioritize the resident route, dispatch and ordered return as a unit.
+Keep miss handling dynamic and retain the exact scalar control.
