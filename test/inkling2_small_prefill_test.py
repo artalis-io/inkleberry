@@ -11,6 +11,30 @@ from inkling2_small_text import (
 )
 
 
+def check_greedy(lib):
+    greedy = lib.ifn_small_text_greedy
+    greedy.argtypes = [C.POINTER(C.c_float)]
+    greedy.restype = C.c_int
+    logits = (C.c_float * VOCAB)()
+    assert greedy(None) == -1 and greedy(logits) == 0
+    for i in (0, *range(8, 16), VOCAB - 3, VOCAB - 2, VOCAB - 1):
+        for invalid in (float("nan"), float("inf"), float("-inf")):
+            logits[i] = invalid
+            assert greedy(logits) == -1
+        logits[i] = 1
+        assert greedy(logits) == i
+        logits[i] = 0
+    logits[:] = [-3.0] * VOCAB
+    logits[15] = logits[16] = -1.0
+    assert greedy(logits) == 15
+    # Exercise signed-zero ties within a lane and across the tail.
+    logits[:] = [-2.0] * VOCAB
+    for first, later in ((15, 16), (7, 15), (9, VOCAB - 1), (VOCAB - 2, VOCAB - 1)):
+        logits[first], logits[later] = -0.0, 0.0
+        assert greedy(logits) == first
+        logits[first] = logits[later] = -2.0
+
+
 def run(lib, widths, fail_at=None, grouped=False, post=False, mlp=False, fail_project=False, predict=False,
         invalid_row=False, decode=False, fail_decode=False, windows=None, verify=False):
     tile = lib.attention_tile
@@ -269,6 +293,7 @@ if __name__ == "__main__":
                         help="IFN_SMALL_LONG_PROMPT host with 128-row expert workspace")
     args = parser.parse_args()
     lib = C.CDLL(str(args.library.resolve()))
+    check_greedy(lib)
     lib.layer_major = args.layer_major
     lib.attention_tile = 32 if args.wide_dense else 8
     lib.ifn_small_text_create.argtypes = [C.c_size_t, C.c_char_p, C.c_size_t, C.c_bool]

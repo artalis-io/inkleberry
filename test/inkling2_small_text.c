@@ -943,7 +943,33 @@ __attribute__((visibility("default"))) int ifn_small_text_greedy(const float *lo
     if (!logits)
         return -1;
     int best = 0;
-    for (int i = 0; i < IFN_SMALL_VOCAB; ++i) {
+    int i = 0;
+#ifdef IFN_SMALL_GREEDY_LANES
+    // Independent maxima avoid a dependent indexed load per vocabulary entry.
+    // A block tail and equal scores across lanes still need the earliest ID.
+    enum { lanes = 8 };
+    int ids[lanes] = {0};
+    float scores[lanes] = {0};
+    unsigned invalid = 0;
+    for (int j = 0; j < lanes; ++j)
+        scores[j] = logits[0];
+    for (; i <= IFN_SMALL_VOCAB - lanes; i += lanes) {
+        for (int j = 0; j < lanes; ++j) {
+            const float value = logits[i + j];
+            invalid |= !isfinite(value);
+            const int wins = value > scores[j];
+            ids[j] = wins ? i + j : ids[j];
+            scores[j] = wins ? value : scores[j];
+        }
+    }
+    if (invalid)
+        return -1;
+    for (int j = 0; j < lanes; ++j) {
+        if (scores[j] > logits[best] || (scores[j] == logits[best] && ids[j] < best))
+            best = ids[j];
+    }
+#endif
+    for (; i < IFN_SMALL_VOCAB; ++i) {
         if (!isfinite(logits[i]))
             return -1;
         if (logits[i] > logits[best])

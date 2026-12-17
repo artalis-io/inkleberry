@@ -4053,3 +4053,71 @@ tokens. Sort stage ranges by start, then subtract adjacent end/start
 timestamps. The mean gap from decode post to layer was 3.45 µs
 (23,506 pairs). Head to next layer averaged 1.677 ms (510 pairs).
 This includes logit processing, validation and token selection.
+
+### Host input preparation and greedy token selection
+
+**Rejected normalization experiment.** dec17RmsCheck2/run.sh retained
+the ordered square sum in an isolated copy of forward.c, vectorized
+the output loop and combined validity flags. On CPU 16 the 4,608-wide
+operation alternating gain/no gain took 4.86 vs 5.08 µs over six
+alternating samples of 10,000 calls. The small expected reduction
+(~0.05 ms across 230 calls) does not justify duplicating weight
+validation. Retain the original. The first test executable failed to
+link due to duplicate symbols. The corrected ASan/UBSan and O2 checks
+matched statuses and valid outputs for widths 0–4,608 and all 65,536
+BF16 gain patterns. Raw patch in that directory under
+docs/performance/small-decode/rms.patch, SHA-256 prefix 5e007cdce8ee.
+
+**Independent maxima.** Keep full logit hashing and reject nonfinite
+values anywhere in the vocabulary. In the Small qualification driver
+only, build with `-DIFN_SMALL_GREEDY_LANES` to scan eight independent
+strides, combine ties by lowest token ID and scan the final two entries
+in order. This removes the indexed load dependency on the previous
+winner. The previous scan is the default.
+
+Use dec17GreedyCheck/run.sh with the dec17WideSoloBuild host recipe.
+On logical CPU 16, eight rounds of 100 calls alternating arm order
+gave medians of 730.5 and 113.7 µs for 200,058 scores. Compare
+against the original host and Python first-maximum on randomized
+rows, check cross-lane ties, and run `check_greedy` from
+test/inkling2_small_prefill_test.py on both hosts. Both passed.
+The local macOS ASan test stalled during startup with Homebrew LLVM
+and timed out with Apple Clang. On core-1 both GCC ASan+UBSan builds
+passed the standalone check.c sweep (one winner then NaN every 397
+positions). No CUDA arithmetic, prompt policy or model changes.
+
+For end-to-end testing, dec17GreedyQA/run.sh uses the preceding
+long trace settings with `bash tools/benchmark_small_campaign.sh extended`,
+no profiler, new OUT per arm. Keep CUDA 1c3d5fc14c5a, frame
+13cfc148c31d and stage f8145faad052. Switch HOST from fc322a34e7aa
+to 18be31e86bab and back. Check all seven prompts against
+dec17ColumnsQA/tail. Compute pooled rates via `solo_rotation` on
+the three generation.json files. Separate initial C from the next
+six distinct requests (3,066 useful decode transitions per arm).
+
+| 21,800 inputs / 512 outputs | Before | Lanes | After |
+|---|---:|---:|---:|
+| Initial decode tok/s | 25.82 | 26.46 | 25.67 |
+| Fresh decode tok/s | 28.44 | 29.14 | 28.46 |
+| Fresh prefill tok/s | 2,044 | 2,092 | 2,092 |
+| Fresh median TTFT s | 10.697 | 10.330 | 10.333 |
+| Pooled p50/p95/p99 ms | 34.06/43.04/50.88 | 33.17/42.35/50.25 | 34.02/43.28/51.30 |
+| Expert MiB/transition | 147.169 | 147.144 | 147.155 |
+| GPU J/transition | 12.21 | 12.54 | 12.69 |
+| Sampled peak GPU MiB | 93348/94878 | 93352/94880 | 93352/94880 |
+| Process peak RSS KiB | 380775332 | 380777680 | 380774592 |
+| Process CPU % | 192 | 194 | 192 |
+
+All 21 requests matched IDs, both logit digests, prompt selection
+counts and remote decode picks. No swap during any request. First
+control recorded 5,331,640,320 bytes of process reads during fresh
+prefill and 196,608 during decode. Neither subsequent arm recorded
+any. Other CPU-only checks ran on separate logical CPUs during the
+first two arms. Treat small differences in prefill and power as
+inconclusive. Each of six fresh requests decoded faster than both
+controls. Median paired savings were 0.875 and 0.764 ms/transition.
+Keep the opt-in selector for subsequent trials. A single bracket
+(+2.43%/+2.36% pooled) cannot establish wider gains. The isolated
+scan predicts ~0.62 ms savings, so avoid attributing the entire
+difference to it. The 40 tok/s target still needs ~9.3 ms more
+per transition at this input length.
