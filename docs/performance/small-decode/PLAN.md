@@ -6558,3 +6558,118 @@ FP32 channel order, the final mixture and existing errors. The
 Require an isolated timing and bitwise oracle before considering
 a new callback or moving frame ownership. No executor, model,
 service or GPU state changed during this offline replay.
+
+### Can archived scores hide enough residual preparation?
+
+**Reject the executor change.** On core-1 a split saved a median
+0.234 ms per synthetic 48-layer sweep assuming free overlap. Running
+the same work serially added 0.223 ms. Even crediting 0.234 ms to
+the untraced 33.18 tok/s control would yield only 33.44 tok/s, before
+any callback, dispatch or synchronization cost. Keep the existing
+named accumulators together.
+
+**Scope and reproduction.** Use dec17DepthSplitPair under the raw
+root, derived from the dec17RowNamed host experiment (layerhost.so
+893193a77653, test/inkling2_small_text.c ea1cd87b9203). Copy run.sh,
+gen.py, split.c and time.py to a new sibling directory and run
+`bash run.sh`. The generator extracts the same ordered named dot
+products for the archived rows. At a block boundary it also moves
+normalization of the prior hidden row before MLP scoring. This
+assumes that input remains stable during attention. The live path
+normalizes the returned row, computes its dot in channel order and
+retains the original softmax, mixture and gain. Single thread, CPU
+16, GCC -O2 -flto -fno-fast-math -ffp-contract=off. No GPU activity.
+
+Regular and ASan/UBSan builds matched SHA-256 0f7427f89744 for all
+four output streams. Compare padded output, residual and archived
+rows after each stage. Five synthetic fixtures cover all 48 layers,
+one or three branches, every-sixth-layer dynamic inputs, absent
+attention depth queries and tied scores. Both paths returned
+IFN_FORMAT for a nonfinite final dynamic query, a malformed MLP
+query and a nonfinite hidden row. The harness stops at the first
+error. No pipeline or async lifetime claims follow from these checks.
+
+dec17DepthSplit used separate processes and measured 0.175 ms median
+ideal savings with a 0.061–0.594 ms range. For dec17DepthSplitPair,
+rotate control / split / split / control within one process. Discard
+16 sweeps. Group the next 1,024 into 16 blocks of 64. Within a block
+take each arm's median across 32 sweeps. Each sweep includes 48
+attention and 48 MLP preparations with different query data per layer.
+Report median across blocks in ms, using CLOCK_MONOTONIC_RAW.
+
+| Work | Current | Split live | Split preparation |
+|---|---:|---:|---:|
+| Attention inputs | 1.593 | 1.481 | 0.242 |
+| MLP inputs | 1.264 | 1.138 | 0.222 |
+| Both | 2.858 | 2.620 | 0.464 |
+
+Paired live savings were 0.185–0.242 ms across blocks. Serial split
+lost in all 16. The central constraint is the remaining full-width
+live dot product. The current loop already scores the archived rows
+alongside it. The entire 2.783 ms trace interval cannot be hidden
+by preparing the immutable part early.
+
+### Matched 8K repository trace and boundaries between expert uploads
+
+**Question.** Does changing prompt retention defer refills until
+later in decode? Would removing the stream drain between experts
+address a large part of exposed DMA time?
+
+**Method.** dec17HandoffTrace/run.sh at 84c7ebb sources the
+configuration from dec17HandoffCode and runs
+`PROFILE_WARM=1 bash tools/benchmark_small_campaign.sh profile-extended`
+for binary and format separately with SCAN_FORMAT_BANDS=0 and 1.
+Both use CUDA 7f29667ce345, host 893193a77653, driver 2147202c7d68,
+512 outputs and key first. Compare the first two requests of each
+process against the corresponding dec17HandoffCode report with
+`tools/analyze_small_campaign.py --warm-continuation`. Run
+`tools/analyze_small_submit.py --decode` on both SQLite files.
+Use `PYTHONPATH=tools python3 -B replay.py` and likewise drain.py
+inside this raw directory. Low-priority baseline replay on CPU 68
+overlapped the second capture. Use the untraced rotation above for
+throughput. Each capture here covers one fresh continuation after
+warm-up. Both matched output IDs, both logit digests, prompt picks
+and remote counts. Per-device upload bytes can vary slightly from
+the untraced controls. Total differences were −44,789,760 and
++53,747,712 bytes. Observed idle matched the archived union within
+each arm. Both cards returned to idle and hs-metrics remained active.
+
+Take the first to last scalar marker in each group. Include gaps
+inside that interval. Refill callbacks include lead, upload envelope
+and drain. Units are per transition. The two groups together account
+for every pinned expert byte. No pageable expert DMA was observed.
+
+| Steps | Arm | ms | Expert MiB | Refill callbacks | Refill wall ms | Refill idle ms | Unissued in refills ms |
+|---|---|---:|---:|---:|---:|---:|---:|
+| First 128 | Binary | 47.703 | 775.05 | 24.34 | 26.952 | 7.593 | 5.088 |
+| First 128 | Format | 42.931 | 595.43 | 20.95 | 21.670 | 6.285 | 4.254 |
+| Last 383 | Binary | 39.898 | 511.26 | 17.86 | 18.034 | 4.892 | 3.163 |
+| Last 383 | Format | 39.870 | 509.56 | 17.78 | 17.979 | 4.851 | 3.119 |
+
+The benefit concentrated in the early intervals. No compensating
+late surge in this trace. Across 511 transitions, exposed expert DMA
+fell from 6.024 to 5.586 seconds. Only 24 and 35 microseconds of that
+expert DMA union overlapped kernels across the **whole** capture.
+
+**Check the stream drain hypothesis.** For each layer and device
+validate the exact sequence of four weight banks split into 1 MiB
+chunks against expert_layouts(). Reject any unmatched bytes,
+partial experts or overlapping transfers on the same device. Mark
+the time from the last chunk of one expert to the first of the
+next within a callback. Union those intervals across devices and
+intersect with time neither device runs a kernel or copy. Repeat
+within experts. The two categories can overlap across GPUs.
+
+| Trace | Same-device expert boundaries | Between experts ms/step | Idle within those gaps | Idle within experts | Idle union |
+|---|---:|---:|---:|---:|---:|
+| Repository binary | 3,471 | 1.021 | 0.869 | 0.497 | 1.355 |
+| Repository format | 2,836 | 0.834 | 0.709 | 0.483 | 1.183 |
+| English key first | 467 | 0.151 | 0.130 | 0.174 | 0.301 |
+
+**Decision.** Leave the drain in place. These gaps include host
+decisions and readiness of the next source. Eliminating the drain
+cannot be credited with all this time. The larger opportunity is
+to execute useful projections during the transfers. Revisit the
+earlier delayed launch screen only with a schedule that avoids
+delaying the first copy and accounts for per-device idle. Keep
+ordered reduction and the current cache budget as controls.
