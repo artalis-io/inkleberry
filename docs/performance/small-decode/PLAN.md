@@ -7430,3 +7430,92 @@ compute in the handoff test. Large fragmented file mappings, host
 contention and real overlap could change the result. A future scheme
 would need to avoid repacking most bytes, amortize across requests
 or overlap earlier with prefill without harming first-token latency.
+
+### Can another independent history cover expert transfers?
+
+**17 December, core-1, dc7d81e plus these probes.** Two different
+experiments address the schedule and transport separately.
+
+**Fixed B=2 timeline.** Reuse the archived two-owner C/docs capture,
+127 transitions for each lane. The analyzer first runs the existing
+reference, upload, ordering and callback checks. dec17ReadyTime2/run.sh:
+
+```sh
+python3 -B tools/analyze_small_ready.py \
+  "$RAW/dec17OverlapNs/protected/pair8192.sqlite" \
+  "$RAW/dec17StageScreen/protected/pair8192"
+```
+
+On GPU 0 the head callback starts before reacquiring the owner. Match
+the full vocabulary BF16 grid to each callback. On GPU 1 measure from
+the end of the synchronous handoff to entry of layer 24. At each
+boundary intersect that window with expert DMA on the destination
+only. Cap the intersection by the duration of the head kernel or the
+union of layer 24 kernels before the first expert post, respectively.
+This optimistically permits fragmented execution, immediate submission
+and independent buffers. Host delays after handoff are included.
+
+| Destination and candidate | Windows with DMA | DMA intersection | After work cap | Capped ms/transition |
+|---|---:|---:|---:|---:|
+| GPU 0 output head | 134/254 | 469.35 ms | 136.80 ms | 0.539 |
+| GPU 0 next step after head | 0/252 | 0 | 0 | 0 |
+| GPU 1 first attention | 102/254 | 388.59 ms | 19.30 ms | 0.076 |
+
+The 254 head kernels took 284.64 ms and the first attention kernels
+48.08 ms. Destination expert DMA took 2.898 / 2.745 seconds. The
+capped windows are 4.7% / 0.7% of those respective durations. Never
+add across GPUs or interpret as measured speedup. Changing the
+dispatch order could open other windows. A separate stream for just
+these two operations cannot explain the throughput gap on this trace.
+
+**Continuous transfer screen.** dec17Sat/run.sh tested a scratch
+fixture. dec17SatReturn/run.sh repeated it with the checked-in
+inkling2_small_link_replay.c built as above. dec17SatMean/run.sh
+adds the mean-seeded B=8 schedule. Exclude the first cohort from each
+protected/pair8192/interleaved.json. Check all lanes have the declared
+output count and every refill is staged. Compute NVFP4 and MXFP8
+counts separately from device counters and exact bank sizes, checking
+against misses. Scale to 128 aggregate transitions and round each
+count. After dual UUID guards, supply GPU 0 NVFP4, GPU 1 NVFP4 and
+GPU 1 MXFP8 counts to the fixture. The layer cut puts all MXFP8 on
+GPU 1. Both owners begin together, spreading the MXFP8 copies evenly
+without layer or per-request barriers. Preserve per-expert drains.
+
+```sh
+taskset -c 6,7 ./replay --continuous 2813 1304 685   # dec17OverlapS512
+taskset -c 6,7 ./replay --continuous 2907 2190 990   # dec17BoundFour
+taskset -c 6,7 ./replay --continuous 4280 3114 1488  # dec17CompactEight4
+taskset -c 6,7 ./replay --continuous 3977 2927 1365  # dec17WideMean
+```
+
+Rows give round, mode (0 staging, 2 pinned), device, start and end ns.
+Use 128 divided by median elapsed seconds across four reversing rounds,
+from earlier start to later finish. These are **transfer-only transition
+equivalents per second**. Actual decode rates in the first column are
+historical independent-request runs with different prompt mixes and
+lengths. No generation occurred in this test.
+
+| Group | Prior decode | Staged (range) | Pinned | Target |
+|---|---:|---:|---:|---:|
+| B=2 | 34.55 | 77.12 (76.68–77.48) | 142.75 | 65 |
+| B=4 | 35.95 | 59.35 (59.30–59.50) | 100.88 | 90 |
+| B=8 sum | 27.50 | 40.58 (40.42–40.74) | 69.17 | 120 |
+| B=8 mean | 28.71 | 43.68 (43.42–43.85) | 74.37 | 120 |
+
+Scratch staged medians for the first three were 76.74, 58.33 and
+40.57. The maintained build sustained 53.48–54.01 GiB/s aggregate
+staged and 90.89–99.98 GiB/s pinned. All sampled synthetic round
+trips passed. The fixture also rejected an oversized count and passed
+the old fixed and mixed schedule smokes. GPUs returned to idle and
+monitoring stayed active.
+
+**Decision.** At these rates and traffic ratios the B=4 path needs
+at least 34% fewer staged bytes to reach 90. B=8 mean needs 64%
+fewer staged bytes or 38% fewer even from fully pinned sources for
+120. This assumes unchanged bandwidth and complete overlap with
+compute. A different transfer strategy or placement changes the
+calculation. No claim of a hardware limit. Keep the current pipeline
+as control. Before building another scheduler, compare these required
+reductions against offline minimum demand at the actual B=4 and B=8
+capacities. For B=2 focus on simultaneous computation and movement
+within each stage, beyond advancing just the head and first attention.

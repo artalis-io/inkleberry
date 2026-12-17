@@ -2,6 +2,7 @@
 // Isolated Linux dual-GPU replay. Feed one line per nonempty layer:
 // step layer gpu0_misses gpu1_misses [gpu0_pin_mask gpu1_pin_mask].
 // --mixed compares staging with selected pinned banks. No provisioning in timers.
+// --continuous NV0 NV1 MX1 removes layer barriers for the measured format mix.
 #include "inkling2_small_decode_stage.c"
 #include <stdio.h>
 #include <time.h>
@@ -18,6 +19,7 @@ typedef struct {
     void *target[8];
     size_t cursor;
     int device, mixed;
+    unsigned nv, mx;
 } ifn_link;
 
 static ifn_visit ifn_visits[IFN_MAX_VISITS];
@@ -88,6 +90,22 @@ static void ifn_transfer(ifn_link *link, unsigned layer, int slot, int mode, int
     }
 }
 
+static void ifn_continuous(ifn_link *link, int round, int mode) {
+    unsigned total = link->nv + link->mx;
+    unsigned mx = 0;
+    pthread_barrier_wait(&ifn_gate);
+    unsigned long long start = ifn_time();
+    for (unsigned i = 0; i < total; ++i) {
+        // Spread the less frequent format throughout the whole transfer.
+        unsigned next = (i + 1) * link->mx / total;
+        ifn_transfer(link, next > mx ? 40 : 0, (int)(i % 8), mode, 0);
+        mx = next;
+    }
+    unsigned long long end = ifn_time();
+    ifn_require(mx == link->mx);
+    printf("%d %d %d %llu %llu\n", round, mode, link->device, start, end);
+}
+
 static void *ifn_run(void *arg) {
     ifn_link *link = arg;
     int d = link->device;
@@ -104,10 +122,14 @@ static void *ifn_run(void *arg) {
         for (int j = 0; j < 8; ++j)
             ifn_transfer(link, j % 2 ? 40 : 0, j, mode, 1);
     for (int round = 0; round < 4; ++round) {
-        int arms = link->mixed ? 2 : 3;
+        int arms = link->mixed || link->nv ? 2 : 3;
         for (int arm = 0; arm < arms; ++arm) {
             int mode = round % 2 ? arms - 1 - arm : arm;
             link->cursor = 0;
+            if (link->nv) {
+                ifn_continuous(link, round, 2 * mode);
+                continue;
+            }
             for (unsigned i = 0; i < ifn_count; ++i) {
                 ifn_visit v = ifn_visits[i];
                 pthread_barrier_wait(&ifn_gate);
@@ -132,12 +154,7 @@ static void *ifn_run(void *arg) {
     return NULL;
 }
 
-int main(int argc, char **argv) {
-    int mixed = argc == 2 && !strcmp(argv[1], "--mixed");
-    ifn_require(argc == 1 || mixed);
-    int devices;
-    ifn_check(cudaGetDeviceCount(&devices));
-    ifn_require(devices == 2);
+static void ifn_schedule(int mixed) {
     ifn_visit v = {0};
     char line[80], extra;
     while (fgets(line, sizeof(line), stdin)) {
@@ -158,7 +175,30 @@ int main(int argc, char **argv) {
         ifn_visits[ifn_count++] = v;
     }
     ifn_require(feof(stdin) && !ferror(stdin) && ifn_count);
+}
+
+int main(int argc, char **argv) {
+    int mixed = argc == 2 && !strcmp(argv[1], "--mixed");
+    int continuous = argc == 5 && !strcmp(argv[1], "--continuous");
+    ifn_require(argc == 1 || mixed || continuous);
     ifn_link links[2] = {{0}};
+    if (continuous) {
+        unsigned counts[3];
+        for (int i = 0; i < 3; ++i) {
+            char *end;
+            long n = strtol(argv[i + 2], &end, 10);
+            ifn_require(!*end && n > 0 && n <= 20000);
+            counts[i] = (unsigned)n;
+        }
+        links[0].nv = counts[0];
+        links[1].nv = counts[1];
+        links[1].mx = counts[2];
+    } else {
+        ifn_schedule(mixed);
+    }
+    int devices;
+    ifn_check(cudaGetDeviceCount(&devices));
+    ifn_require(devices == 2);
     int cpus[2][7] = {{4, 12, 28, 36, 44, 52, 60}, {5, 13, 29, 37, 45, 53, 61}};
     ifn_require(!pthread_barrier_init(&ifn_gate, NULL, 2));
     for (int d = 0; d < 2; ++d) {
