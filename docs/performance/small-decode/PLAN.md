@@ -1495,3 +1495,92 @@ CUPTI_ACTIVITY_KIND_RUNTIME. Their summed host durations were
 made 2,679 fresh allocations on 5,557 misses versus 578 on 7,230
 for GPU 0. Only the second stage mixes MXFP8 and NVFP4 layers.
 Test the previous bounded same-size search on stage-local scores.
+
+### Same-size slot matching on the layer owners
+
+Repeat the staged arm with match_slots=True in both local frequency
+queues. Use the existing first 32 candidate search and exclude the
+held route. Keep the 24/24 split and all numerical work unchanged.
+Raw order dec17OverlapLive, dec17OverlapSlots, dec17OverlapReset.
+The unstaged return and profiler ran between Live and Slots. The
+matched driver SHA-256 starts 1003f4f82e59. The only driver changes
+are the match flag and the stage-local-sqrt7-match32 trial tag.
+The verifier at 15621b6 requires identical copy settings on both arms.
+
+```bash
+panel=protected/pair8192/interleaved.json
+for d in dec17OverlapLive dec17OverlapReset; do
+  python3 -B test/inkling2_small_tc_pair.py \
+    "$RAW/dec17ShiftSerial/serial/pair8192/generation.json" \
+    "$RAW/dec17OverlapSlots/$panel" \
+    --stage-slot-control "$RAW/$d/$panel"
+done
+```
+
+| Warm metric | Staged | Staged + matching | Staged return |
+|---|---:|---:|---:|
+| GPU 0 fresh slots | 3,437 | 3,386 | 3,434 |
+| GPU 1 fresh slots | 13,979 | 3,426 | 13,981 |
+| Upload MiB/transition | 782.03 | 789.97 | 781.88 |
+| Aggregate decode tok/s | 31.47 | 32.53 | 31.73 |
+| Prefill tok/s | 1,114 | 1,142 | 1,126 |
+| Output/s with prefill | 11.24 | 11.55 | 11.35 |
+| ITL p50 / p95 / p99 / max ms | 58 / 101 / 147 / 379 | 56 / 97 / 141 / 387 | 58 / 99 / 143 / 373 |
+| Board J/transition | 11.44 | 11.13 | 11.40 |
+| Process CPU | 326% | 330% | 326% |
+
+All histories and dispatch checks passed. No warm process storage
+reads. Candidate peak RSS was 368.14 GiB and sampled GPU peaks
+were 90,700 / 91,266 MiB. Fresh slots count misses without a recycled
+allocation. GPU 1 made 75.5% fewer fresh allocations. Upload volume
+increased about 1%. Matched decode won all six warm pairs, gaining
+2.5–3.4% aggregate. Median paired ratios were 1.032 [1.023, 1.038]
+and 1.023 [1.015, 1.028] by the same bootstrap. Maximum ITL
+increased slightly. Mean TTFT was 14.20 / 14.35 s by lane. GPU 0
+ownership per transition fell to 26.73 ms plus 3.89 ms for the
+head, GPU 1 to 26.28 ms. Do not attribute changes in prompt speed
+directly to decode. Cache contents persist across pairs.
+
+### Longer output check
+
+Run dec17OverlapS512/run.sh then dec17OverlapC512/run.sh with the
+same two driver hashes as Slots and Live. Use LENGTH=8192,
+TC_OUTPUTS=512, REPEAT=3, SUITE=dev and TC_TURNOVER=corpus.
+Both matched the serial oracle across all 3,072 generated tokens,
+prefill and decode logit digests and TC choices. The first pair
+warms the caches. The two warm pairs contribute 2,044 decode
+transitions per arm. Each first token comes from prefill.
+
+```bash
+panel=protected/pair8192/interleaved.json
+python3 -B test/inkling2_small_tc_pair.py \
+  "$RAW/dec17LongSerial/serial/pair8192/generation.json" \
+  "$RAW/dec17OverlapS512/$panel" \
+  --stage-slot-control "$RAW/dec17OverlapC512/$panel"
+```
+
+| Warm metric | Staged + matching | Staged control |
+|---|---:|---:|
+| Aggregate decode tok/s | 34.55 | 34.27 |
+| Output/s with prefill | 23.30 | 22.83 |
+| Prefill tok/s | 1,140 | 1,090 |
+| Mean first token s | 14.32 | 14.98 |
+| ITL p50 / p95 / p99 / max ms | 55 / 80 / 100 / 259 | 56 / 83 / 102 / 259 |
+| Fresh slots GPU 0 / GPU 1 | 1,085 / 1,258 | 1,086 / 13,365 |
+| Upload MiB/transition | 717.13 | 706.81 |
+| Board J/transition | 11.02 | 11.05 |
+
+Aggregate decode by pair including warm-up was 39.51, 31.31,
+38.54 versus 38.15, 30.97, 38.36 tok/s. The observed warm
+difference of 0.8% is inconclusive with two pairs and no return
+control. Matching avoided 90.6% of GPU 1 fresh slots but moved
+more bytes. Both arms peaked at 362.36 GiB RSS, with no warm
+process storage reads. Sampled GPU peaks were 89,116 / 89,296 MiB
+and 89,116 / 89,300 MiB respectively. Both GPUs returned to idle.
+
+The earlier dec17Val512 schedule delivered 25.20 decode tok/s on
+the same panel. The staged control already reaches 34.27. Prioritize
+concurrent execution across stages over further slot tuning. Keep
+the schedule experimental pending review of the first-token cost,
+per-device memory headroom and the gap to 65 aggregate tok/s.
+This experiment does not measure singleton speed or serving latency.
