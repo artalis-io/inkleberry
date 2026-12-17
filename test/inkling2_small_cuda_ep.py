@@ -149,7 +149,7 @@ def joint_decode(layer, cache, loader, matrix, striped=None):
     if striped and striped.live is not None:
         # Force all-local, all-remote, and mixed routes after retiring both
         # slot tables. Exercise a failed refill before retrying the same row.
-        for first in (0, 1, None):
+        for first, partial in ((0, False), (1, False), (None, False), (None, True)):
             chosen = range(TOP_K) if first is None else range(first, 2 * TOP_K, 2)
             bias = (C.c_float * EXPERTS)()
             for index in chosen:
@@ -172,6 +172,11 @@ def joint_decode(layer, cache, loader, matrix, striped=None):
                                     True, bool(striped.ep_pool), None)
 
             if first is None:
+                # Keep one selected hit on each device across a failed
+                # mixed refill. Retry must account for every slot once.
+                if partial:
+                    for part in (striped, striped.ep_peer):
+                        part.access(loader, layer, 2 + part.projections.gpu)
                 saved = loader.expert
 
                 def fail(index, slot, views):

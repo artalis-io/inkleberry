@@ -401,12 +401,20 @@ def striped_summary(spans, events, local_sum=False, prefetch=False):
     return dict(totals)
 
 
-def device_activity(db, interval):
-    return utilization(db.execute("""
+def device_intervals(db, interval):
+    return db.execute("""
         SELECT start,end,deviceId FROM CUPTI_ACTIVITY_KIND_KERNEL WHERE start>=? AND end<=?
         UNION ALL
         SELECT start,end,deviceId FROM CUPTI_ACTIVITY_KIND_MEMCPY WHERE start>=? AND end<=?
-        ORDER BY 1""", interval * 2), *interval)
+        ORDER BY 1""", interval * 2)
+
+
+def device_activity(db, interval):
+    return utilization(device_intervals(db, interval), *interval)
+
+
+def device_spans(db, interval):
+    return ((a, b) for a, b, _ in device_intervals(db, interval))
 
 
 def analyze(db, interval, striped=False, local_sum=False, prefetch=False):
@@ -459,11 +467,7 @@ def analyze(db, interval, striped=False, local_sum=False, prefetch=False):
         WHERE text GLOB 'ifn_stage_*' AND start>=? AND end<=? ORDER BY start""", interval))
     detail = {}
     if callbacks:
-        rows = db.execute("""
-            SELECT start,end FROM CUPTI_ACTIVITY_KIND_KERNEL WHERE start>=? AND end<=?
-            UNION ALL
-            SELECT start,end FROM CUPTI_ACTIVITY_KIND_MEMCPY WHERE start>=? AND end<=?
-            ORDER BY 1""", interval * 2)
+        rows = device_spans(db, interval)
         stages = stage_activity(callbacks, rows, *interval)
         if abs(sum(s["idle_s"] for s in stages.values()) - activity["neither"]) > 1e-6:
             raise ValueError("Callback idle times do not reconcile")
@@ -928,6 +932,30 @@ def refill_bounds(layers, steps):
                                         split=totals["single"] * 1000 / (steps * 2**30 * dual)))
 
 
+def stripe_post_windows(spans, uploads):
+    """Split each post callback around the union envelope of both GPUs' expert copies."""
+    copies = iter(uploads)
+    current = next(copies, None)
+    for start, end in spans:
+        if current is None or current[0] >= end:
+            yield start, end, "no_upload"
+            continue
+        first = last = current[0]
+        while current is not None and current[0] < end:
+            a, b = current
+            if not start <= first <= a < b <= end:
+                raise ValueError("Expert upload outside post callback")
+            last = max(last, b)
+            current = next(copies, None)
+        if start < first:
+            yield start, first, "lead"
+        yield first, last, "refill"
+        if last < end:
+            yield last, end, "drain"
+    if current is not None:
+        raise ValueError("Unmatched expert upload")
+
+
 def scalar_stripe_handoff(rows, steps, remote):
     """Check core-1's unmapped CUDA peer copies, reported as two staged legs."""
     # Send the input and route per layer. Return original indices and individual
@@ -1001,6 +1029,16 @@ def continuation(path, reference, *, warm=False, refills=False):
                 detail["compute_overlap_s"] = utilization(db.execute("""
                     SELECT start,end,deviceId FROM CUPTI_ACTIVITY_KIND_KERNEL
                     WHERE start>=? AND end<=? ORDER BY start""", interval), *interval)["simultaneous_s"]
+                posts = list(db.execute("""
+                    SELECT start,end FROM NVTX_EVENTS WHERE text='ifn_stage_decode_post'
+                    AND start>=? AND end<=? ORDER BY start""", interval))
+                if len(posts) != LAYERS * len(steps):
+                    raise ValueError("Incomplete stripe post callbacks")
+                dma = ((a, b) for a, b, _, kind, _ in expert_events(db, interval, staged) if kind is not None)
+                rows = device_spans(db, interval)
+                windows = stage_activity(stripe_post_windows(posts, dma), rows, *interval)
+                detail["post_windows"] = {k: windows[k] for k in ("lead", "refill", "drain", "no_upload")
+                                          if k in windows}
             if refills:
                 spans = scalar_post_spans(db.execute("""
                     SELECT start,end,text FROM NVTX_EVENTS
@@ -1022,9 +1060,13 @@ def continuation(path, reference, *, warm=False, refills=False):
                         ORDER BY start""", interval)
                     detail["split_timing"] = scalar_split_timing(
                         spans, expert_events(db, interval, staged), products, detail["layer_refills"])
-            return dict(steps=len(steps), uploads=uploads, overlap=overlap, upload_delta_bytes=delta, **detail,
-                        matched_upload_bytes=not any(delta),
-                        **analyze(db, interval))
+            timeline = analyze(db, interval)
+            if stripe:
+                idle = sum(window["idle_s"] for window in detail["post_windows"].values())
+                if abs(idle - timeline["callbacks"]["ifn_stage_decode_post"]["idle_s"]) > 1e-9:
+                    raise ValueError("Stripe post idle times do not reconcile")
+            return dict(steps=len(steps), uploads=uploads, overlap=overlap, upload_delta_bytes=delta,
+                        matched_upload_bytes=not any(delta), **detail, **timeline)
         result = []
         for start, end in ((0, 63), (63, 127), (127, len(steps))):
             if start < len(steps):

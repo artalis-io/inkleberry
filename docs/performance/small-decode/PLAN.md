@@ -3099,3 +3099,59 @@ uploads per transition, substantially more than the full C run.
 To reach 25 ms, investigate staging misses while resident experts
 execute and account for host gaps in the same callback. Keep
 combination order fixed. Launch geometry alone cannot close this gap.
+
+### Scalar stripe refill scheduling screen
+
+Reused the warm C trace recipe above on the same reservation settings.
+Three processes, each with a startup generation and two warm repetitions
+of 128 outputs. Compare only the unprofiled warm rates. Separately
+capture the second decode under Nsight for each arm. All three captures
+moved exactly 80,546,918,400 pinned expert bytes over 127 transitions.
+
+| Strategy | Launch immediately | One wave | Launch after first DMA submission |
+|---|---:|---:|---:|
+| Raw directory | dec17ColumnsTraceCode | dec17OneWaveQA | dec17DelayQA |
+| CUDA SHA-256 prefix | 1c3d5fc14c5a | 24aaedb55a45 | f0e4b3ae9699 |
+| Warm decode tok/s | 22.33 | 22.06 | 22.72 |
+| Exact expert projection launches | 29,946 | 24,300 | 30,118 |
+| Expert DMA overlapping kernels ms/step | 0 | 0 | 1.22 |
+| Post callback GPU idle ms/step | 9.43 | 9.81 | 9.65 |
+
+The one-wave variant delays hits on a mixed stripe until join. Fully
+resident stripes start immediately. This cuts launch count by 19%
+but costs throughput. The second probe issues the hits from the
+staging owner just after enqueueing its first chunk. Both preserve
+the original ordered scatter. Both stay in scratch. The 1.8% gain
+from delayed launch has no independent reversal and adds coupling
+between a copy team and the projector. The build scripts and modified
+sources are in dec17OneWaveBuild and dec17DelayBuild.
+
+The delayed variant's cross-build check initially rejected the
+changed staging binary. Verified each recorded decode_stage.sha256
+against its own stage.so (f8145faad052 vs 92aecb557291), then
+required all other configuration fields to agree. All nine unprofiled
+requests agreed on tokens, both logit digests, prompt picks and remote
+counts. Each capture matched its own untraced repeat numerically.
+Compute Sanitizer covered the synthetic projection fixture only.
+dec17MixedRetry additionally checked a retained slot on each GPU
+across a failed refill and retry on the baseline and one-wave builds,
+including memcheck. Neither scheduling probe changes the default.
+
+The warm continuation analyzer now divides post callbacks into
+time before the first expert copy, first copy start through last
+copy end, time after that, and visits without copies. Intersect
+these intervals with the union of both GPUs' activity to measure
+idle time. In dec17PostReplay all previous metrics reproduced
+exactly. Each trace has 2,417 visits with copies out of 6,096.
+
+| Neither GPU active, ms/step | Immediate | One wave | Delayed |
+|---|---:|---:|---:|
+| Before first upload | 3.345 | 3.636 | 3.675 |
+| Between first start and last end | 1.677 | 1.729 | 1.583 |
+| After final upload | 1.778 | 1.814 | 1.759 |
+| Visits without uploads | 2.628 | 2.628 | 2.634 |
+
+The extra overlap coincided with more idle time before DMA.
+Even eliminating every idle gap inside the upload window would
+save under 1.7 ms/step on the baseline. Prioritize fewer compulsory
+transfers and measure time to first upload separately from bandwidth.

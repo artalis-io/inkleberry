@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import completion_curve, stable_lead, compare_solo_crossover, compare_solo_window, compare_solo_stripe, compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
-from analyze_small_campaign import pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
+from analyze_small_campaign import stripe_post_windows, pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
 class Continuation(unittest.TestCase):
@@ -252,6 +252,19 @@ class Continuation(unittest.TestCase):
         for broken in (rows[1:], rows[:-2], rows[:8] + rows[9:], rows[:2] + rows[1:]):
             with self.assertRaises(ValueError):
                 scalar_post_spans(broken)
+
+    def test_stripe_post_windows_count_concurrent_devices_once(self):
+        spans = [(1, 11), (12, 14), (15, 20)]
+        copies = [(3, 9), (4, 6), (15, 20)]
+        windows = list(stripe_post_windows(spans, copies))
+        self.assertEqual(windows, [(1, 3, "lead"), (3, 9, "refill"), (9, 11, "drain"),
+                                   (12, 14, "no_upload"), (15, 20, "refill")])
+        stats = stage_activity(windows, sorted(copies + [(2, 5), (10, 11)]), 0, 20)
+        self.assertEqual(stats["refill"]["idle_s"], 0)
+        self.assertEqual(stats["no_upload"]["idle_s"], 2e-9)
+        for invalid in ([(0, 2)], [(10, 12)], [(11, 12)], [(21, 22)]):
+            with self.assertRaises(ValueError):
+                list(stripe_post_windows(spans, invalid))
 
     def test_unmapped_scalar_peer_payload_requires_both_legs(self):
         size = 570281236
