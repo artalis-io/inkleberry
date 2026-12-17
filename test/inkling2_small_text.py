@@ -443,6 +443,7 @@ class DeviceExperts:
             lib.ifn_small_cuda_prompt_busy_refills.restype = C.c_ulonglong
         self.decode_peer = None
         self.live = None
+        self.finish_stripes = None
         self.peer_groups = self.peer_rows = 0
         self.group_hits = 0
         self.device_route = device_route
@@ -897,11 +898,18 @@ class DeviceExperts:
                     # both workers here. Never sum their overlapping calls.
                     loader.fill_ns.append([fill_start, time.monotonic_ns(),
                                            stripe[0].trace_calls, stripe[1].trace_calls])
-                gpu.check(gpu.lib.ifn_small_cuda_ep_join(gpu.work, peer.projections.work))
+                if self.finish_stripes is None:
+                    gpu.check(gpu.lib.ifn_small_cuda_ep_join(gpu.work, peer.projections.work))
                 loader.remote_picks += sum(t is peer for t in targets)
             elif sum(route.missing.bit_count() for route in routes) in (0, len(picks)):
                 order = (C.c_int * len(picks))(*sorted(range(len(picks)), key=picks.__getitem__))
-            if temporal is None:
+            if striped and self.finish_stripes is not None:
+                post = (None, None, 0, None)
+                if temporal is not None:
+                    sequence, taps, position = temporal
+                    post = (sequence.lib.ifn_small_cuda_mlp_post, sequence.sequence, position, taps)
+                gpu.check(self.finish_stripes(gpu.work, peer.projections.work, layer, output, count, *post))
+            elif temporal is None:
                 gpu.check(gpu.lib.ifn_small_cuda_prompt_project(gpu.work, layer, order, output, count))
             else:
                 sequence, taps, position = temporal
@@ -971,6 +979,10 @@ class DeviceExperts:
         lib = self.projections.lib
         lib.ifn_small_cuda_ep_begin.argtypes = [C.c_void_p, C.c_void_p, C.POINTER(C.c_uint8)]
         lib.ifn_small_cuda_ep_join.argtypes = [C.c_void_p, C.c_void_p]
+        self.finish_stripes = getattr(lib, "ifn_small_cuda_finish_stripes", None)
+        if self.finish_stripes is not None:
+            self.finish_stripes.argtypes = [C.c_void_p, C.c_void_p, C.c_int, C.c_void_p, C.c_int,
+                                            C.c_void_p, C.c_void_p, C.c_int, C.c_void_p]
         self.ep_picks = getattr(lib, "ifn_small_cuda_ep_picks", None)
         if self.ep_picks is not None:
             self.ep_picks.argtypes = [C.c_void_p, C.c_int, C.c_int]

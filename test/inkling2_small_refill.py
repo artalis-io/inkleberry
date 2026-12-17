@@ -446,6 +446,48 @@ class RefillTest(unittest.TestCase):
                 self.cache.prompt(self.loader, 0, None, None, None, 2)
             lib.ifn_small_cuda_ep_begin.assert_not_called()
 
+    def test_striped_decode_completion_and_failed_return(self):
+        def select(work, peer, layer, weights, bias, rows, routes, *unused):
+            for route in routes:
+                route.ids[:] = range(TOP_K)
+
+        lib = self.gpu.lib
+        lib.ifn_small_cuda_solo_stripe.side_effect = select
+        lib.ifn_small_cuda_pair_stripe.side_effect = select
+        lane = Mock()
+        self.loader.shared_picks = self.loader.remote_picks = 0
+        with ExitStack() as stack:
+            peer = DeviceExperts(Mock(lib=lib, gpu=1), 32, 0, stack, device_route=True)
+            peer.projections.factors.return_value = (0, 0)
+            self.cache.bind_stripe(peer)
+            peer.live = [[0] * EXPERTS]
+
+            def run(count, temporal=None):
+                self.cache.decode_rows(self.loader, 0, None, None, None, count, 37,
+                                       True, False, temporal)
+
+            finish = lib.ifn_small_cuda_finish_stripes
+            run(1, (lane, 17, 64))
+            finish.assert_called_once_with(self.gpu.work, peer.projections.work, 0, 37, 1,
+                                           lane.lib.ifn_small_cuda_mlp_post, lane.sequence, 64, 17)
+            finish.side_effect = RuntimeError("join failed")
+            with self.assertRaisesRegex(RuntimeError, "join failed"):
+                run(2)
+            self.assertEqual([c.args[0] for c in lib.ifn_small_cuda_prompt_abort.call_args_list],
+                             [self.gpu.work, peer.projections.work])
+            finish.side_effect = None
+            run(2)
+            finish.assert_called_with(self.gpu.work, peer.projections.work, 0, 37, 2,
+                                      None, None, 0, None)
+            lib.ifn_small_cuda_ep_join.assert_not_called()
+            lib.ifn_small_cuda_prompt_project.assert_not_called()
+            lib.ifn_small_cuda_prompt_project_post.assert_not_called()
+            del lib.ifn_small_cuda_finish_stripes
+            self.cache.bind_stripe(peer)
+            run(2)
+            lib.ifn_small_cuda_ep_join.assert_called_once_with(self.gpu.work, peer.projections.work)
+            lib.ifn_small_cuda_prompt_project.assert_called_once_with(self.gpu.work, 0, None, 37, 2)
+
     def test_native_stripe_selection_and_abort(self):
         lib = self.gpu.lib
         self.cache.prompt_overlap = True

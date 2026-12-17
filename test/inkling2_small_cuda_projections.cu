@@ -1603,6 +1603,25 @@ static int ifn_small_finish_prompt(ifn_small_cuda_work *work, int layer, const i
     return status == cudaSuccess ? completion : status;
 }
 
+#ifdef IFN_SMALL_JOIN_FINISH
+// Keep the peer borrowed until the owner's ordered reduction, optional
+// convolution and result copy retire. On error the caller drains owner
+// then peer just as for separate join and project calls.
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_finish_stripes(ifn_small_cuda_work *owner, ifn_small_cuda_work *peer,
+                              int layer, float *output, int count, ifn_small_prompt_post *post,
+                              void *sequence, int position, const uint8_t *taps) {
+    if (!owner || !peer || !owner->independent_pair || !peer->independent_pair ||
+        count < 1 || count > 2 || owner->pending_rows != count ||
+        owner->pending_layer != layer || !output)
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(ifn_small_join_stripes(owner, peer, true));
+    IFN_SMALL_CUDA_TRY(ifn_small_finish_prompt(owner, layer, nullptr, output, count, post,
+                                             sequence, position, taps));
+    return ifn_small_cuda_prompt_abort(peer);
+}
+#endif
+
 #ifdef IFN_SMALL_CAPTURE_MOE
 // Qualification only. After the post callback and stream drain the input
 // scratch still holds the ordered expert sum before convolution.

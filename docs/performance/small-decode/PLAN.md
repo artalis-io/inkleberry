@@ -4650,3 +4650,85 @@ counts matched the historical run. The initial 10.3% slowdown did
 not repeat. The final pair differed by 0.09% on fresh prefill.
 The return still fell 0.92% short of the historical 2,343.66 tok/s.
 This comparison does not establish a guaranteed throughput floor.
+
+### Retire striped results with the ordered reduction
+
+Screen two separate changes to the packed-return path. Keep the 512-row
+flash build 6ac3121e07fd as the control for both. In each directory
+run.sh builds the changed library, check.sh exercises both owners with
+`python3 -B test/inkling2_small_cuda_ep.py "$trial" --check-parallel`
+directly and under Compute Sanitizer memcheck and initcheck. Both
+experiments passed, including all-local, all-remote, mixed, capacity
+failure and recovery. Zero reported sanitizer errors. Run the same
+driver with `--time-parallel` on CPU 16 in control, trial, control order.
+Each cell gives the median of eight case p50s or p95s in µs over the
+two layer formats, two owners and two routing patterns. Each case
+uses 20 warm-ups and 200 measured calls. No expert misses in timing.
+
+| Experiment | Rows | Control p50/p95 | Trial p50/p95 | Return p50/p95 | Lower p50 than both |
+|---|---:|---:|---:|---:|---:|
+| Event | 1 | 157.03/164.27 | 163.24/165.27 | 158.68/161.13 | 0/8 |
+| Event | 2 | 224.32/231.84 | 228.43/231.77 | 220.94/227.57 | 0/8 |
+| Combined finish | 1 | 161.16/166.80 | 152.42/154.77 | 158.33/161.27 | 8/8 |
+| Combined finish | 2 | 224.73/231.39 | 214.88/221.37 | 217.33/223.48 | 5/8 |
+
+Reject dec17EventReturn (trial.patch 5051aa29e3de, library d3eb6f666a67).
+It recorded an event after gathering remote rows and enqueued a cross-device
+wait before the return transfer. The host still had to drain both streams.
+
+dec17JoinFinish (library df246e32c749) retains the original peer
+synchronization before copying. The owner queues the scatter, ordered
+sum, optional convolution and result copy on one stream. Keep both
+workspaces borrowed through the final owner drain, then release the
+peer. Failure paths drain owner before peer. No extra allocation.
+The qualification driver selects the combined call by symbol presence.
+The separate entry points remain available for controls and prompts.
+
+For dec17JoinQA/run.sh use dec17FlashMixQA/lanes as the numerical
+reference. Rebuild that CUDA recipe with `-DIFN_SMALL_JOIN_FINISH`
+for the middle arm only. Keep host 18be31e86bab, stage f8145faad052
+and test/inkling2_small_text.py d793f7ef65ea fixed. Record the library
+hash and dynamic symbols per arm. Use the same seven development
+prompts per process with 21,800 input tokens and 512 outputs. Pool
+the six fresh requests, excluding the initial warm-up. Decode counts
+3,066 transitions per arm. No prefix reuse or change to GPU budgets.
+
+| Metric | Separate | Combined | Separate return |
+|---|---:|---:|---:|
+| Initial decode tok/s | 27.45 | 27.77 | 27.48 |
+| Fresh decode tok/s | 30.21 | 30.50 | 30.33 |
+| Prefill tok/s | 2,128 | 2,124 | 2,126 |
+| Median TTFT s | 10.148 | 10.173 | 10.186 |
+| Pooled ITL p50/p95/p99 ms | 31.93/41.16/48.84 | 31.69/40.91/49.11 | 31.84/40.94/49.09 |
+| Upload MiB/transition | 147.149 | 147.122 | 147.133 |
+| GPU J/transition | 12.064 | 12.074 | 12.081 |
+| Sampled peak GPU MiB | 93352/94880 | 93346/94878 | 93352/94880 |
+| Peak RSS KiB | 380771492 | 380774484 | 380773712 |
+| Wall s, six fresh | 162.972 | 162.098 | 162.623 |
+
+All 21 matched output IDs, prompt and continuation logit hashes,
+prompt pick counts and remote selections. No observed swap or process
+storage reads. Five of six fresh continuations improved against both
+controls. Median savings were 0.212 and 0.181 ms per transition.
+Pooled decode improved 0.58–0.97%, with slightly worse p99 and
+prefill. Keep as an optional measurement path. These results do not
+establish a new default or predict paired generation throughput.
+
+dec17JoinProf/run.sh profiles the warm English continuation using
+`PROFILE_WARM=1` and `profile-extended`. Analyze with
+`tools/analyze_small_campaign.py --warm-continuation` against
+dec17JoinQA/lanes/long21800. Per step across 511 transitions, kernel
+only took 20.64 ms, copy only 3.95 ms, both 0.015 ms and neither
+10.06 ms. Of 24,528 post callbacks, 21,070 had no refill. Internal
+idle in these callbacks contributed 1.96 ms/transition. The trace
+uploaded 50,761,728 and 38,817,792 additional expert bytes relative
+to the untraced run. Avoid a causal comparison with the older trace
+which also used different attention code.
+
+At fixed kernel and copy durations, 24.60 ms/step is already spent
+with at least one device active. Reaching 25 ms would leave about
+0.40 ms for all remaining gaps. Even perfect retirement cannot deliver
+that. Dense BF16 projection launches accumulated 8.39 ms/step and
+the two GPUs overlapped kernel and copy activity for just 0.015 ms.
+Measure the dense traffic floor and which refills can begin before
+resident projections finish. Kernel durations may overlap one another.

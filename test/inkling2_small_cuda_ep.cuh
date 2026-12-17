@@ -160,8 +160,8 @@ ifn_small_cuda_pair_stripe(ifn_small_cuda_work *owner, ifn_small_cuda_work *peer
 }
 #endif
 
-extern "C" __attribute__((visibility("default"))) int
-ifn_small_cuda_ep_join(ifn_small_cuda_work *owner, ifn_small_cuda_work *peer) {
+static int ifn_small_join_stripes(ifn_small_cuda_work *owner, ifn_small_cuda_work *peer,
+                                  bool finish_inline) {
     if (!owner || !peer || owner == peer || !owner->waves || !peer->waves ||
         owner->pending_rows != peer->pending_rows || owner->pending_layer != peer->pending_layer)
         return cudaErrorInvalidValue;
@@ -221,12 +221,19 @@ ifn_small_cuda_ep_join(ifn_small_cuda_work *owner, ifn_small_cuda_work *peer) {
                 q->up, q->output, q->order, remote);
             IFN_SMALL_CUDA_TRY(cudaGetLastError());
         }
-        IFN_SMALL_CUDA_TRY(cudaStreamSynchronize(owner->stream));
+        if (!finish_inline)
+            IFN_SMALL_CUDA_TRY(cudaStreamSynchronize(owner->stream));
     }
-    IFN_SMALL_CUDA_TRY(ifn_small_cuda_prompt_abort(peer));
+    if (!finish_inline)
+        IFN_SMALL_CUDA_TRY(ifn_small_cuda_prompt_abort(peer));
     // All picks have been projected before finish_prompt. No late range.
     owner->early = owner->wave_done = picks;
     return cudaSuccess;
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_ep_join(ifn_small_cuda_work *owner, ifn_small_cuda_work *peer) {
+    return ifn_small_join_stripes(owner, peer, false);
 }
 
 #ifdef IFN_SMALL_DECODE_PEER
