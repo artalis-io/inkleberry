@@ -1021,6 +1021,68 @@ def stripe_post_windows(spans, uploads):
         raise ValueError("Unmatched expert upload")
 
 
+def resident_graph_shapes(steps, posts, windows, launches, cut, remote):
+    """Count complete resident runs and exact scalar grid shapes on both GPUs."""
+    resident = {(a, b) for a, b, kind in windows if kind == "no_upload"}
+    if not 0 < cut < LAYERS or len(posts) != LAYERS * len(steps):
+        raise ValueError("Invalid scalar layer layout")
+    events = iter(launches)
+    event = next(events, None)
+    previous = [None] * LAYERS
+    lengths, partitions = Counter(), {}
+    complete = stable = prior = peer = 0
+    for i, (start, end) in enumerate(steps):
+        cursor = start
+        streak = hits = 0
+        for layer, (a, b) in enumerate(posts[i * LAYERS:(i + 1) * LAYERS]):
+            if not cursor <= a < b <= end:
+                raise ValueError("Post outside scalar step")
+            cursor = b
+            waves = [[], []]
+            while event and event[0] < b:
+                x, y, gpu, gx, gy, gz = event
+                # Two warps per CTA, one output channel per warp. Older
+                # wide-prompt builds put the expert count on grid X.
+                if (not a <= x < y <= b or gpu not in (0, 1) or gz != 1
+                        or max(gx, gy) != HIDDEN // 2 or not 1 <= min(gx, gy) <= TOP_K):
+                    raise ValueError("Invalid scalar expert grid")
+                waves[gpu].append(min(gx, gy))
+                event = next(events, None)
+            for wave in waves:
+                if wave[::2] != wave[1::2]:
+                    raise ValueError("Unpaired scalar projections")
+            picks = [sum(w[::2]) for w in waves]
+            if sum(picks) != TOP_K:
+                raise ValueError("Incomplete scalar routing")
+            peer += picks[int(layer < cut)]
+            if layer == cut and streak:
+                lengths[streak] += 1
+                streak = 0
+            if (a, b) in resident:
+                if any(len(w) > 2 for w in waves):
+                    raise ValueError("Multiple resident waves")
+                hits += 1
+                streak += 1
+                partitions[a] = picks[0]
+                prior += previous[layer] is not None
+                stable += previous[layer] == picks[0]
+                previous[layer] = picks[0]
+            else:
+                if streak:
+                    lengths[streak] += 1
+                    streak = 0
+                previous[layer] = None
+        if streak:
+            lengths[streak] += 1
+        complete += hits == LAYERS
+    if event or peer != remote or len(partitions) != len(resident):
+        raise ValueError("Unreconciled scalar graph trace")
+    histogram = Counter(partitions.values())
+    return partitions, dict(full_steps=complete, resident_runs=dict(sorted(lengths.items())),
+                            resident_gpu0_picks=dict(sorted(histogram.items())),
+                            adjacent_resident=prior, same_partition=stable)
+
+
 def resident_stripe_phases(windows, kernels):
     """Split no-upload callbacks at observed router, projection and reduction boundaries."""
     events = iter(kernels)
@@ -1151,6 +1213,13 @@ def continuation(path, reference, *, warm=False, refills=False):
                 rows = device_spans(db, interval)
                 spans = list(stripe_post_windows(posts, ((a, b) for a, b, _ in dma)))
                 detail["stripe_skew"] = stripe_start_skew(spans, dma)
+                grids = db.execute("""
+                    SELECT k.start,k.end,k.deviceId,k.gridX,k.gridY,k.gridZ
+                    FROM CUPTI_ACTIVITY_KIND_KERNEL k JOIN StringIds s ON s.id=k.shortName
+                    WHERE s.value='ifn_small_exact_expert_linear'
+                    AND k.start>=? AND k.end<=? ORDER BY k.start""", interval)
+                partitions, detail["graph_shapes"] = resident_graph_shapes(
+                    steps, posts, spans, grids, trial["layer_cut"], run["solo_remote"])
                 windows = stage_activity(spans, rows, *interval)
                 attention = list(db.execute("""
                     SELECT start,end,'attention' FROM NVTX_EVENTS WHERE text='ifn_stage_device_attention'
@@ -1165,8 +1234,22 @@ def continuation(path, reference, *, warm=False, refills=False):
                         SELECT k.start,k.end,s.value FROM CUPTI_ACTIVITY_KIND_KERNEL k
                         JOIN StringIds s ON s.id=k.shortName
                         WHERE k.start>=? AND k.end<=? ORDER BY k.start""", interval)
-                    split = stage_activity(resident_stripe_phases(spans, kernels),
-                                           device_spans(db, interval), *interval)
+                    ranges = list(resident_stripe_phases(spans, kernels))
+                    split = stage_activity(ranges, device_spans(db, interval), *interval)
+                    # Only count gaps after selection and before the ordered
+                    # reduction. Keep routing, expert work and callback exit.
+                    groups = []
+                    for a, b, label in ranges:
+                        if label == "route":
+                            shape = str(partitions[a])
+                        elif label in ("submit", "return"):
+                            groups.append((a, b, shape))
+                    totals = stage_activity(groups, device_spans(db, interval), *interval)
+                    idle = {k: v["idle_s"] for k, v in totals.items() if k.isdigit()}
+                    expected = sum(split[k]["idle_s"] for k in ("submit", "return") if k in split)
+                    if abs(sum(idle.values()) - expected) > 1e-9:
+                        raise ValueError("Unreconciled dispatch gaps")
+                    detail["graph_shapes"]["submit_return_idle_s"] = idle
                     phases = {k: split[k] for k in ("route", "submit", "project", "return", "finish")
                               if k in split}
                     for field in ("wall_s", "idle_s"):

@@ -4956,3 +4956,52 @@ decode gain over the first control falls inside control variation.
 Keep SPLIT_HEAD=1 experimental. Retain the full head on GPU 0 as
 the default. Recheck prompt cache pressure before considering a
 change in placement.
+
+### Which resident work could use fixed CUDA graphs?
+
+Replay the three Nsight databases from dec17SkewReport with the
+same `--warm-continuation` commands. See dec17GraphIdle/run.sh and
+Join.json, Send.json and Columns.json. All existing report fields
+reproduced exactly. No new GPU runs. Join and Send cover the same
+English continuation with different builds. Columns covers C code.
+
+In `graph_shapes`, count a resident layer when neither GPU receives
+an expert upload during its post callback. Reset consecutive runs at
+each miss, layer ownership change and token boundary. Recover each
+device's pick count from the paired gate/up and down projection
+grids in ifn_small_exact_expert_linear. Require eight total picks
+per layer, including all refill waves. Check the cross-device sum
+against the driver's solo_remote counter. Same split means equal
+counts at the same layer on adjacent resident steps. Expert identities,
+addresses and dependency readiness can still differ.
+
+| Trace | Resident layers | Fully resident steps | Mean resident run | Same split given adjacent hits |
+|---|---:|---:|---:|---:|
+| Join | 21,070/24,528 | 9/511 | 6.43 | 4,314/18,309 |
+| Send | 21,068/24,528 | 9/511 | 6.43 | 4,317/18,310 |
+| Columns | 3,679/6,096 | 0/127 | 2.92 | 554/2,407 |
+
+Sum `submit_return_idle_s` over the indicated GPU 0 pick counts
+and divide by measured transitions. Count only time with neither
+device active between router selection and the first projection,
+and between the last projection and ordered reduction. Check the
+sum across all nine splits against both resident phase totals.
+
+| Trace | 4 only ms/step | 3–5 | 2–6 | All | Share of resident calls at 2–6 |
+|---|---:|---:|---:|---:|---:|
+| Join | 0.525 | 1.203 | 1.530 | 1.624 | 93.87% |
+| Send | 0.628 | 1.496 | 1.914 | 2.034 | 93.88% |
+| Columns | 0.542 | 1.348 | 1.782 | 1.914 | 92.77% |
+
+These are optimistic savings for removing two specific gaps at
+fixed device work. Profiling adds overhead. Replay still has to
+handle slot selection, cache accounting, stream dependencies and
+staged peer transfers. Five count patterns could require many more
+graph instances across formats, owners and buffer addresses.
+
+Defer full-step capture. Even 1.53 ms is small relative to the
+7.70 ms needed to move the untraced 30.58 tok/s control to 40.
+For a bounded experiment, choose the shape after routing, use
+indirect slots, keep ordered reduction and fall back on any miss.
+Measure the cost of maintaining residency metadata and transferring
+route decisions before committing to a new scheduling architecture.

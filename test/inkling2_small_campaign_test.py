@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import completion_curve, stable_lead, compare_solo_crossover, compare_solo_window, compare_solo_stripe, compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
-from analyze_small_campaign import stripe_start_skew, callback_gaps, check_continuation_panel, resident_stripe_phases, stripe_post_windows, pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
+from analyze_small_campaign import resident_graph_shapes, stripe_start_skew, callback_gaps, check_continuation_panel, resident_stripe_phases, stripe_post_windows, pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
 class Continuation(unittest.TestCase):
@@ -293,6 +293,33 @@ class Continuation(unittest.TestCase):
         for invalid in ([(0, 2)], [(10, 12)], [(11, 12)], [(21, 22)]):
             with self.assertRaises(ValueError):
                 list(stripe_post_windows(spans, invalid))
+
+    def test_graph_shapes_split_at_owner_refill_and_step_boundaries(self):
+        steps = [(0, 480), (480, 960)]
+        posts = [(a, a + 9) for a in range(0, 960, 10)]
+        windows = [(a, b, "refill" if a == 10 else "no_upload") for a, b in posts]
+        grids = []
+        for a, _ in posts:
+            # At the second step's first layer, move one pick to GPU 0.
+            n = 5 if a == 480 else 4
+            for gpu, x, y in ((0, 2304, n), (1, 8 - n, 2304)):
+                for offset in (1, 4):
+                    grids.append((a + offset, a + offset + 2, gpu, x, y, 1))
+        def analyze(rows, peer=383):
+            return resident_graph_shapes(steps, posts, windows, rows, 24, peer)
+
+        partitions, result = analyze(grids)
+        self.assertEqual(partitions, {a: 5 if a == 480 else 4 for a, _ in posts if a != 10})
+        self.assertEqual(result, dict(full_steps=1, resident_runs={1: 1, 22: 1, 24: 3},
+                                      resident_gpu0_picks={4: 94, 5: 1},
+                                      adjacent_resident=47, same_partition=46))
+        for bad in (grids[1:], grids[2:], grids + grids[-1:],
+                    [(1, 2, 0, 2304, 3, 1)] + grids[1:],
+                    [(1, 2, 0, 2304, 4, 2)] + grids[1:]):
+            with self.assertRaises(ValueError):
+                analyze(bad)
+        with self.assertRaises(ValueError):
+            analyze(grids, 384)
 
     def test_resident_stripe_uses_last_finishing_device_and_skips_refills(self):
         windows = [(0, 3, "refill"), (3, 19, "no_upload")]
