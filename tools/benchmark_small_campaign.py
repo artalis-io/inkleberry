@@ -490,7 +490,15 @@ def verification_costs(greedy, trial):
         offset = end
     if elapsed > trial["decode"] or uploads != trial["decode_upload_bytes"]:
         raise ValueError("Verifier breakdown disagrees with decode totals")
+    steps = len(trial["blocks"])
+    if not steps or offset != len(greedy["decode_seconds"]):
+        raise ValueError("Incomplete committed verifier interval")
     totals["other_ms"] = 1000 * (trial["decode"] - elapsed)
+    # At fixed proposals, each verification step must fit inside the
+    # matched greedy budget, including draft, commit and scheduling.
+    totals["greedy_budget_ms_per_step"] = 1000 * sum(greedy["decode_seconds"]) / steps
+    totals["target_ms_per_step"] = totals["target_ms"] / steps
+    totals["non_target_ms_per_step"] = (1000 * trial["decode"] - totals["target_ms"]) / steps
     return totals
 
 

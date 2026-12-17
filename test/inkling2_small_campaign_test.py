@@ -1299,6 +1299,13 @@ class Campaign(unittest.TestCase):
         self.assertEqual((costs["target_ms"], costs["commit_ms"], costs["other_ms"]), (750, 375, 500))
         self.assertEqual((costs["hit_upload_mib"], costs["miss_upload_mib"]), (2, 1))
         self.assertEqual(costs["miss_mtp_ms"], 500)
+        self.assertEqual(costs["greedy_budget_ms_per_step"], 625)
+        self.assertEqual(costs["target_ms_per_step"], 250)
+        self.assertAlmostEqual(costs["non_target_ms_per_step"], 1250 / 3)
+        with self.assertRaisesRegex(ValueError, "Incomplete committed"):
+            verification_costs(dict(decode_seconds=[.125]*5), trial)
+        with self.assertRaisesRegex(ValueError, "Incomplete committed"):
+            verification_costs(dict(decode_seconds=[]), dict(trial, blocks=[], decode_upload_bytes=[0, 0]))
         extended = dict(trial, decode=3., blocks=blocks[:2]*2 + blocks[2:],
                         decode_upload_bytes=[2**21, 2**22])
         buckets = verification_costs(dict(decode_seconds=[.125]*7), extended)
