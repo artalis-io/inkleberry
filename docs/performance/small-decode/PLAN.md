@@ -4732,3 +4732,29 @@ that. Dense BF16 projection launches accumulated 8.39 ms/step and
 the two GPUs overlapped kernel and copy activity for just 0.015 ms.
 Measure the dense traffic floor and which refills can begin before
 resident projections finish. Kernel durations may overlap one another.
+
+dec17JoinProf/dense-gap.sh replays the SQLite trace read-only. Group
+the BF16 grids via `scalar_dense_traffic`. Per transition the eight
+projection families read a logical 11,438,991,360 weight bytes. At
+1,792 GB/s on one active owner at a time that would take 6.38 ms
+versus 8.386 ms measured. This assumes one full read and no cache
+benefit. Query/gate, output and head achieved 1,542, 1,507 and 1,645
+logical GB/s respectively. These are elapsed-time estimates, not
+counter readings. The three together used 6.45 ms.
+
+For each device, intersect post callbacks with that device's staged
+expert copies and exact expert linear kernels. Among callbacks with
+copies and exactly two projection pairs, compare the earliest copy
+start with the first down projection end. Require every copy to
+finish by the second gate/up start. Exclude 24 and 36 other callbacks
+with copies respectively.
+
+| GPU | Mixed callbacks | Early DMA | Median delay µs | First pair span ms/step |
+|---|---:|---:|---:|---:|
+| 0 | 2,040 | 0 | 112.19 | 0.273 |
+| 1 | 1,695 | 0 | 123.55 | 0.227 |
+
+Even the sum of those resident spans is only 0.50 ms/step before
+accounting for device overlap. Investigate the delay preceding first
+DMA and whether missing slots can be identified earlier. Simply
+overlapping copies with those resident kernels has limited upside.
