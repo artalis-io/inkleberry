@@ -6186,3 +6186,106 @@ untraced documentation arm these indices averaged 76.03 ms versus
 37.09 ms elsewhere. The slow steps survive removal of profiling.
 A causal test should preserve the prompt, route and position sequence
 and distinguish first touches from reloading previously used experts.
+
+### Which experts account for the slowest steps?
+
+Do not join the older dec17StripeCapture{Code,Long} routing records
+directly to the new timings. dec17TailReplay stopped at the configuration
+check. The old records lack the current flash_group=512 and
+scan_recycle=reserve-only-v1 settings, despite matching generated IDs.
+
+**Two negative policy screens on the older records.** Before spending
+GPU time on a new policy, use dec17DecayScreen/run.sh and
+dec17PrevSeed/run.sh with the archived 511-transition captures.
+Replay WindowFrequency at the starting payload of each stripe, matching
+slots within 32 candidates. Compare six fresh prompts per rotation,
+excluding startup. Figures are simulated mean upload MiB/transition.
+Fixed capacity overestimates actual traffic as in the ranked-start
+screen above. Compare only columns in the same row.
+
+| Workload | Current | Discount at 12,288 | At 24,576 | At 49,152 | Remove at 24,576 |
+|---|---:|---:|---:|---:|---:|
+| Repository | 558.53 | 565.79 | 564.40 | 561.80 | 578.62 |
+| Long | 184.30 | 190.70 | 189.18 | 186.80 | 212.10 |
+
+Subtract half the original prompt points once at the indicated number
+of device touches, or all points in the final column. Clamp at zero
+and rebuild ties from current recency. Leave the normal aging interval
+in place. Every trial lost on five repository and all six long prompts.
+
+| Workload | Current | Previous 10% | 25% | 50% | 100% |
+|---|---:|---:|---:|---:|---:|
+| Repository | 558.53 | 562.31 | 572.09 | 591.14 | 657.48 |
+| Long | 184.30 | 186.50 | 190.86 | 199.75 | 234.44 |
+
+Blend the immediately preceding generation's selection frequencies
+with the current prompt frequencies, normalize to current prompt length,
+round demand down and use the original square-root scoring. No later
+route contributes. Every blend increased mean traffic on both panels.
+Reject both changes. Keep request-specific scoring and isolation.
+
+**Matched rerun.** Use dec17MatchedRoutesCode/run.sh and
+dec17MatchedRoutesLong/run.sh for fresh captures, with the key-first
+binary 7f29667ce345. The initial postprocessing step reused a variable
+for elapsed time and classification, then stopped at aggregation.
+The measurement files were intact. Reanalyze with corrected tooling
+in dec17TailCode2 and dec17TailLong2. The regression test now combines
+fill_ns and tail classification. For example, from the raw root:
+
+```sh
+python3 -B dec17TailCode2/tools/analyze_small_pair_uploads.py --causes --solo --tail \
+  dec17GateShiftCode/before/long8192 dec17MatchedRoutesCode/capture/long8192
+```
+
+Take the slowest 26 positions of each uninstrumented 511-step
+continuation, ranked within that request. At the same positions
+in the capture classify all actual uploads by prior use. First
+means absent at decode start and never yet used in this decode.
+Lost means initially resident but evicted before first use.
+Recent and older reloads split at 32 steps since previous use.
+Early covers positions 0–127 inclusive. Sum tail_bytes by bucket
+across runs 1–6, excluding startup, then divide by bucket size.
+Units are MiB/transition. Cache timing can change the actual victim
+across runs. These are capture bytes at matched positions.
+
+| Panel, before arm | Steps | First | Lost | Recent | Older |
+|---|---:|---:|---:|---:|---:|
+| Repository early slow | 88 | 1,740.76 | 170.96 | 6.67 | 10.29 |
+| Repository early rest | 680 | 316.17 | 149.61 | 16.59 | 16.59 |
+| Repository later slow | 68 | 429.49 | 205.70 | 244.90 | 648.72 |
+| Repository later rest | 2,230 | 93.07 | 76.02 | 61.85 | 191.83 |
+| Long early slow | 88 | 513.58 | 2.88 | 0.00 | 1.75 |
+| Long early rest | 680 | 135.84 | 6.87 | 0.18 | 1.74 |
+| Long later slow | 68 | 365.67 | 46.48 | 7.87 | 133.00 |
+| Long later rest | 2,230 | 67.75 | 14.30 | 1.56 | 37.27 |
+
+In dec17DemandBinsCode and dec17DemandBinsLong, look up each first
+use in the capture's full prompt demand for its layer and expert.
+Reconcile all four buckets with the first-use column. Among early
+slow positions only 3.82 and 0.78 MiB/step respectively were never
+selected by the prompt. Experts with at least 128 prompt selections
+accounted for 1,213.59 MiB/step on repository inputs and 204.29 on
+long inputs. This is a retrospective count across the full prompt.
+The existing eviction rule sees up to 5,416 rows of the current
+pass. The two prompt lengths provide different opportunities to
+accumulate selections. Avoid using 128 as a universal threshold.
+
+All 14 captured generations matched all three untraced arms on
+tokens, both logit digests, prompt picks and remote counts. The
+first-use mean for slow early positions ranged from 1,741 to
+1,747 MiB on repository prompts and 509 to 514 on long prompts
+when selecting positions independently from the three timing arms.
+Both GPUs returned to idle. The capture jobs' original summaries
+failed after generation. Both corrected CPU replays passed.
+
+**Recommendation.** Keep the original cache as the reference. For
+early tails, test whether the most popular experts can survive the
+last prompt sweep without losing same-size slot reuse. The earlier
+eight-band experiment cut repository traffic but nearly doubled
+unreused evictions on long prompts. Separate the two expert formats
+in the victim search and compare against a single ordered search
+with the same priority bands. Preserve active layer protection,
+reserve checks and the existing decode policy. Require lower
+first-use traffic, then check prefill and total elapsed time on both
+rotations. This targets the handoff only. Later repository tails
+contain 894 MiB/step of reloads and need independent evaluation.

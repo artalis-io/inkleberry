@@ -180,6 +180,11 @@ class Decode(unittest.TestCase):
                 return list(solo_causes(serial, trial))
 
             self.assertEqual(analyze()[0]["windows"], [dict(compulsory=size)])
+            with self.assertRaisesRegex(ValueError, "Missing untraced"):
+                list(solo_causes(serial, trial, tail=True))
+            (serial / "generation.json").write_text(json.dumps(dict(config, runs=[dict(run, decode_seconds=[0.1])])))
+            self.assertEqual(next(solo_causes(serial, trial, tail=True))["tail_bytes"],
+                             {"early_tail": dict(steps=1, compulsory=size)})
             for delta in (dict(logits_sha256="c"*64), dict(continuation_trace=False),
                           dict(decode_expert_tiers=[tiers[0], dict(tiers[1], mxfp8_upload_bytes=size)]),
                           dict(decode_expert_tiers=[tiers[0], dict(tiers[1], hits=191)])):
@@ -239,6 +244,12 @@ class Decode(unittest.TestCase):
         tiers = [dict(gpu=i, misses=n, expert_upload_bytes=n*size) for i, n in enumerate((2, 1))]
         result = fill_causes(trace, 2, tiers)
         self.assertEqual(result["windows"], [dict(compulsory=size, lost_prompt=size, reload=size)])
+        tail = fill_causes(trace, 2, tiers, timing=[0.1, 0.3])["tail_bytes"]
+        self.assertEqual(tail["early_tail"], dict(steps=1, recent=size))
+        self.assertEqual(tail["early_rest"], dict(steps=1, compulsory=size, lost_prompt=size))
+        for bad in ([0.1], [0, 0.1], [float("nan"), 0.1]):
+            with self.assertRaises(ValueError):
+                fill_causes(trace, 2, tiers, timing=bad)
         self.assertEqual(result["layers"][0]["reload_1_8"], size)
         self.assertEqual(result["layers"][0]["larger_stripe_bytes"], 2*size)
         self.assertEqual(result["layers"][0]["single_callbacks"], 1)
@@ -246,7 +257,9 @@ class Decode(unittest.TestCase):
         self.assertEqual(result["layers"][1]["resident_callbacks"], 2)
         times = [[0, 10, [], []] for _ in routes]
         times[0], times[48] = [1, 96, [[5, 85]], [[10, 30]]], [0, 60, [[5, 60]], []]
-        timed = fill_causes(dict(trace, fill_ns=times), 2, tiers)["layers"]
+        report = fill_causes(dict(trace, fill_ns=times), 2, tiers, timing=[0.1, 0.3])
+        self.assertEqual(report["tail_bytes"], tail)
+        timed = report["layers"]
         self.assertEqual(timed[0]["dual_refill_ns"], 95)
         self.assertEqual(timed[0]["dual_upload_ns"], 80)
         self.assertEqual(timed[0]["dual_overlap_ns"], 20)

@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 import json
+import math
 from pathlib import Path
 import sys
 
@@ -42,7 +43,7 @@ def account(trace, steps, actual, *, striped, solo=False):
     return rows
 
 
-def fill_causes(trace, steps, tiers, *, solo=False):
+def fill_causes(trace, steps, tiers, *, solo=False, timing=None):
     """Classify actual decode misses by first demand and previous use."""
     actual = [t["expert_upload_bytes"] for t in tiers]
     if [t["gpu"] for t in tiers] != [0, 1] or "decode_fills" not in trace:
@@ -54,6 +55,17 @@ def fill_causes(trace, steps, tiers, *, solo=False):
     mx = [0, 0]
     previous = {}
     windows = [Counter() for _ in range((steps + 127) // 128)]
+    buckets = {}
+    groups = []
+    if timing is not None:
+        if len(timing) != steps or any(type(t) not in (int, float) or not math.isfinite(t) or t <= 0
+                                     for t in timing):
+            raise ValueError("Invalid untraced decode intervals")
+        slow = set(sorted(range(steps), key=timing.__getitem__, reverse=True)[:(steps + 19) // 20])
+        for step in range(steps):
+            bucket = ("early" if step < 128 else "later") + ("_tail" if step in slow else "_rest")
+            groups.append(buckets.setdefault(bucket, Counter()))
+            groups[-1]["steps"] += 1
     if "fill_ns" in trace and len(trace["fill_ns"]) != len(trace["routes"]):
         raise ValueError("Missing striped refill timing")
     for index, (route, fills) in enumerate(zip(trace["routes"], trace["decode_fills"], strict=True)):
@@ -85,6 +97,11 @@ def fill_causes(trace, steps, tiers, *, solo=False):
                     cause = "compulsory"
                 layers[layer][cause] += size
                 windows[step // 128][cause] += size
+                if groups:
+                    key_name = cause
+                    if cause == "reload":
+                        key_name = "recent" if step - previous[key] <= 32 else "older"
+                    groups[step][key_name] += size
         if (len(loaded) * size != uploaded or
                 any(k not in previous and k not in initial[k[1] % 2] and k not in loaded for k in selected)):
             raise ValueError("Missing or inconsistent route fills")
@@ -118,7 +135,10 @@ def fill_causes(trace, steps, tiers, *, solo=False):
     if (totals != actual or counts != [t["misses"] for t in tiers]
             or solo and mx != [t["mxfp8_upload_bytes"] for t in tiers]):
         raise ValueError("Fill evidence disagrees with device counters")
-    return dict(layers=layers, windows=windows)
+    result = dict(layers=layers, windows=windows)
+    if timing is not None:
+        result["tail_bytes"] = buckets
+    return result
 
 
 def compare(pair, left, right, steps, actual):
@@ -190,7 +210,7 @@ def route_lookback(trace, tokens):
     return dict(counts)
 
 
-def solo_causes(serial, trial, *, rank_start=False):
+def solo_causes(serial, trial, *, rank_start=False, tail=False):
     """Match untraced single-request outputs before attributing striped refills."""
     control, panel = [json.loads((d / "generation.json").read_text()) for d in (serial, trial)]
     original, runs = control.pop("runs"), panel.pop("runs")
@@ -220,7 +240,11 @@ def solo_causes(serial, trial, *, rank_start=False):
         if (remote != run["solo_remote"] or [t["gpu"] for t in tiers] != [0, 1]
                 or any(t["hits"] + t["misses"] != selected[t["gpu"]] for t in tiers)):
             raise ValueError("Mismatched stripe selections")
-        result = dict(run=i, steps=steps, **fill_causes(trace, steps, tiers, solo=True))
+        # Positions come from the uninstrumented arm. Cache contents can differ.
+        timing = baseline.get("decode_seconds") if tail else None
+        if tail and not isinstance(timing, list):
+            raise ValueError("Missing untraced decode intervals")
+        result = dict(run=i, steps=steps, **fill_causes(trace, steps, tiers, solo=True, timing=timing))
         result["lookback_bytes"] = route_lookback(trace, run["tokens"])
         if rank_start:
             result["placement"] = [ranked_start(trace, gpu) for gpu in range(2)]
@@ -263,12 +287,15 @@ if __name__ == "__main__":
                         help="Split actual paired fills by cause using a qualified serial control")
     parser.add_argument("--solo", action="store_true", help="Compare untraced and traced striped scalar generations")
     parser.add_argument("--rank-start", action="store_true", help="Model ranking by full prompt demand at fixed capacity")
+    parser.add_argument("--tail", action="store_true", help="Group capture bytes by untraced slowest 5% positions")
     args = parser.parse_args()
+    if args.tail and not args.solo:
+        parser.error("--tail requires --solo")
     if args.rank_start and not args.solo:
         parser.error("--rank-start requires --solo")
     if args.solo and not args.causes:
         parser.error("--solo requires --causes")
-    results = (solo_causes(args.serial, args.trial, rank_start=args.rank_start) if args.solo
+    results = (solo_causes(args.serial, args.trial, rank_start=args.rank_start, tail=args.tail) if args.solo
                else analyze(args.serial, args.trial, causes=args.causes))
     for result in results:
         print(json.dumps(result))
