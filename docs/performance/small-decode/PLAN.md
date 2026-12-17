@@ -4758,3 +4758,35 @@ Even the sum of those resident spans is only 0.50 ms/step before
 accounting for device overlap. Investigate the delay preceding first
 DMA and whether missing slots can be identified earlier. Simply
 overlapping copies with those resident kernels has limited upside.
+
+### What if both expert uploads started together?
+
+In dec17SkewReport/run.sh reanalyze the two English traces and
+the earlier short C trace. Use the same command with the respective
+untraced reference. For example, from the campaign root:
+
+```bash
+python3 -B tools/analyze_small_campaign.py --warm-continuation \
+  dec17JoinProf/trial/long21800.sqlite dec17JoinQA/lanes/long21800
+```
+
+The new `stripe_skew` field uses the first through last expert DMA
+per GPU per post callback. Move the later stripe's first copy up to
+the earlier start. Hold each device's durations and internal gaps
+fixed. Sum the shortening of the joint envelopes, counting concurrent
+time only once. This models removing start skew alone. Competing
+host reads, later dependencies or serialization could reduce the gain.
+The separate simultaneous column uses the measured intersection of
+actual copy intervals, excluding gaps. All prior summary fields
+reproduced exactly. Dual counts matched recorded parallel refills.
+
+| Trace | Steps | One GPU missed | Both missed | GPU 1 first | Median GPU 1 lag µs | Simultaneous ms/step | Ideal saving ms/step |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| dec17SendProf | 511 | 3,122 | 338 | 54 | 293.9 | 0.132 | 0.180 |
+| dec17JoinProf | 511 | 3,121 | 337 | 48 | 311.5 | 0.126 | 0.187 |
+| dec17ColumnsTraceCode | 127 | 1,892 | 525 | 76 | 82.9 | 1.836 | 0.614 |
+
+The 311 µs lag applies only to the 337 dual refills. Even perfect
+alignment recovers about half a percent of this traced English step.
+Avoid adding a rendezvous to every layer. The code trace uses a
+different build and output length, so compare only within a row.

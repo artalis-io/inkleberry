@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import completion_curve, stable_lead, compare_solo_crossover, compare_solo_window, compare_solo_stripe, compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
-from analyze_small_campaign import callback_gaps, check_continuation_panel, resident_stripe_phases, stripe_post_windows, pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
+from analyze_small_campaign import stripe_start_skew, callback_gaps, check_continuation_panel, resident_stripe_phases, stripe_post_windows, pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
 class Continuation(unittest.TestCase):
@@ -264,6 +264,22 @@ class Continuation(unittest.TestCase):
         for broken in (rows[1:], rows[:-2], rows[:8] + rows[9:], rows[:2] + rows[1:]):
             with self.assertRaises(ValueError):
                 scalar_post_spans(broken)
+
+    def test_stripe_start_skew_retains_gaps_and_counts_only_dual_refills(self):
+        dma = [(1, 3, 0), (2, 4, 0), (5, 6, 1), (7, 9, 0), (10, 11, 1),
+               (12, 14, 1), (15, 16, 0), (17, 18, 1), (20, 25, 1)]
+        windows = list(stripe_post_windows([(0, 11), (12, 19), (20, 26)],
+                                           [(a, b) for a, b, _ in dma]))
+        # First callback shrinks from 10 to 8. GPU 1 leads in the
+        # second, whose critical stripe already starts first.
+        self.assertEqual(stripe_start_skew(windows, dma),
+                         dict(single=1, dual=2, gpu1_first=1, median_gpu1_delay_us=0.0005,
+                              dual_s=16e-9, aligned_savings_s=2e-9))
+        self.assertIsNone(stripe_start_skew(windows[-2:], dma[-1:])["median_gpu1_delay_us"])
+        for bad in [dma[1:], dma[:-1], dma + [(27, 30, 0)], dma[::-1],
+                    [(1, 4, 2)] + dma[1:], [(1, 12, 0)] + dma[1:]]:
+            with self.assertRaises(ValueError):
+                stripe_start_skew(windows, bad)
 
     def test_stripe_post_windows_count_concurrent_devices_once(self):
         spans = [(1, 11), (12, 14), (15, 20)]

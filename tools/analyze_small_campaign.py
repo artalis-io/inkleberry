@@ -959,6 +959,44 @@ def callback_gaps(spans, activities):
     return {label: {k: v / 1e9 for k, v in row.items()} for label, row in totals.items()}
 
 
+def stripe_start_skew(windows, copies):
+    """Align the first DMA of each stripe, keeping each device's own gaps fixed."""
+    events = iter(copies)
+    event = next(events, None)
+    delays = []
+    single = dual_ns = saved_ns = 0
+    cursor = 0
+    for start, end, kind in windows:
+        if kind != "refill":
+            continue
+        if not cursor <= start < end:
+            raise ValueError("Invalid refill envelope")
+        first, last = [end, end], [start, start]
+        cursor = start
+        while event is not None and event[0] < end:
+            a, b, gpu = event
+            if gpu not in (0, 1) or not cursor <= a < b <= end:
+                raise ValueError("Invalid stripe DMA")
+            first[gpu] = min(first[gpu], a)
+            last[gpu] = max(last[gpu], b)
+            cursor = a
+            event = next(events, None)
+        if min(first) != start or max(last) != end:
+            raise ValueError("Missing stripe DMA boundary")
+        cursor = end
+        if end in first:
+            single += 1
+            continue
+        delays.append(first[1] - first[0])
+        dual_ns += end - start
+        saved_ns += end - start - max(last[i] - first[i] for i in (0, 1))
+    if event is not None:
+        raise ValueError("Unassigned stripe DMA")
+    return dict(single=single, dual=len(delays), gpu1_first=sum(t < 0 for t in delays),
+                median_gpu1_delay_us=median(delays) / 1000 if delays else None,
+                dual_s=dual_ns / 1e9, aligned_savings_s=saved_ns / 1e9)
+
+
 def stripe_post_windows(spans, uploads):
     """Split each post callback around the union envelope of both GPUs' expert copies."""
     copies = iter(uploads)
@@ -1108,9 +1146,11 @@ def continuation(path, reference, *, warm=False, refills=False):
                     AND start>=? AND end<=? ORDER BY start""", interval))
                 if len(posts) != LAYERS * len(steps):
                     raise ValueError("Incomplete stripe post callbacks")
-                dma = ((a, b) for a, b, _, kind, _ in expert_events(db, interval, staged) if kind is not None)
+                dma = [(a, b, gpu) for a, b, gpu, kind, _ in expert_events(db, interval, staged)
+                       if kind is not None]
                 rows = device_spans(db, interval)
-                spans = list(stripe_post_windows(posts, dma))
+                spans = list(stripe_post_windows(posts, ((a, b) for a, b, _ in dma)))
+                detail["stripe_skew"] = stripe_start_skew(spans, dma)
                 windows = stage_activity(spans, rows, *interval)
                 attention = list(db.execute("""
                     SELECT start,end,'attention' FROM NVTX_EVENTS WHERE text='ifn_stage_device_attention'
