@@ -465,3 +465,59 @@ per step including host work and profiling cost. They must be assessed
 together with computation and transfer. Using the earlier layer
 hit-median method leaves 29.31 ms/step even if every miss were free.
 Keep measuring the resident path as well as transfer policy.
+
+## 17 December · 00:59–01:12 CET · Longer scalar continuation
+
+Raw dec17C512Stage1 at ba1cef3 with the profile guard in 72a2c4b.
+Use dec17HuStage1's three-arm recipe with SUITE=dev and TC_OUTPUTS=512.
+The launch used extended mode without profiling. The comparison command
+in the held-out section works from this directory too. Each phase has
+one startup request and six warm requests. Decode counts 511 intervals
+per request after the first token.
+
+| Generated C | First tok/s | Warm tok/s | TTFT s | p50 / p95 / p99 ms | J/transition | CPU |
+|---|---:|---:|---:|---:|---:|---:|
+| Before | 18.07 | 22.38 | 9.65 | 40.85 / 73.04 / 110.17 | 13.05 | 115% |
+| Staged | 23.75 | 25.97 | 9.57 | 36.12 / 54.96 / 77.15 | 12.39 | 188% |
+| After | 19.87 | 22.52 | 9.65 | 40.73 / 75.58 / 122.82 | 13.25 | 114% |
+
+All 21 generations matched IDs, logit digests and prompt pick counts.
+Hits, misses and per-device traffic matched between arms. No sampled
+swap. Warm median 357.38 MiB per transition including 122.33 MiB pinned.
+Warm total storage reads were 0.144 / 0 / 0.022 GiB. Staged warm range
+25.94–25.99 tok/s. Median gains +16.03% and +15.28%, paired bootstrap
+95% intervals +15.04–20.75% and +14.99–22.79%. Peak GPU samples
+90,700 / 91,244 MiB throughout. RSS peaks 297,072,356 / 296,656,244 /
+297,525,508 KiB. Retain the option for longer tests. No evidence here
+for an automatic placement policy or lower whole-system power.
+
+## 17 December · 01:12 CET · Scalar NVFP4 output channels
+
+Would sharing one input load across adjacent output channels help
+the exact scalar projection as it did for four-row prompt work?
+Scratch dec17Channel2/run.sh builds a test variant of
+ifn_small_exact_expert_linear with one row and one, two or four
+outputs per warp using the resident fixture. The first build in
+dec17Channel1 failed on two unused fixture helpers. Reference those
+explicitly and keep warnings fatal. CUDA 13.5, sm_120a, fmad disabled.
+Source SHA-256 prefix 09806e2b653e. Each cell gives GPU 0 / 1 medians
+in microseconds. Rotate variants, three warm-ups and twelve samples,
+32 launches per sample rotating groups of eight of 64 banks. Compare
+the final output of each sample bytewise to the one-channel kernel on
+randomized weights, scales and inputs. All sampled comparisons passed.
+
+| Picks | Up x1 | Up x2 | Up x4 | Down x1 | Down x2 | Down x4 |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 11.65 / 11.71 | 13.84 / 13.76 | 19.58 / 19.49 | 7.07 / 7.07 | 8.35 / 8.32 | 10.85 / 10.77 |
+| 2 | 30.98 / 30.94 | 35.62 / 35.61 | 45.58 / 45.55 | 12.74 / 12.70 | 11.68 / 11.65 | 12.96 / 12.89 |
+| 4 | 54.13 / 53.70 | 75.49 / 75.75 | 79.13 / 80.17 | 31.04 / 30.89 | 34.93 / 35.09 | 32.64 / 32.73 |
+| 6 | 94.08 / 92.53 | 95.81 / 96.34 | 119.04 / 120.69 | 48.13 / 47.80 | 44.45 / 44.40 | 52.04 / 51.96 |
+| 8 | 123.33 / 122.32 | 130.01 / 130.37 | 165.87 / 167.75 | 64.05 / 63.67 | 61.41 / 61.34 | 76.69 / 76.60 |
+
+Reject wider scalar dispatch. Up regressed at every tested width.
+Two-channel down improved selectively, but the eight-pick gain across
+40 visits would total only about 0.1 ms per step. No changes to the
+checked-in kernels. Both GPUs returned to idle and inference stayed
+inactive. The next architectural question is how much refill latency
+can be hidden across layers without changing route order or evicting
+useful weights.
