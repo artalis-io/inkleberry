@@ -739,6 +739,50 @@ class RefillTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cache.enable_lookahead(stack)
 
+    def test_decode_team_visible_only_during_parallel_decode(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        self.loader.expert_ram = SimpleNamespace(entries=OrderedDict.fromkeys([(0, 0), (0, 1)]),
+                                                pinned=set())
+        self.loader.decode_stage = Mock()
+        stripe = [SimpleNamespace(access=Mock(return_value=None), scan_dma=False) for _ in range(2)]
+        with ThreadPoolExecutor(max_workers=1) as self.cache.ep_pool:
+            self.cache.stage_stripes(self.loader, 0, stripe, [0, 1])
+            for cache in stripe:
+                self.assertFalse(hasattr(cache.access.call_args.args[0], "decode_stage"))
+            stripe[1].access.side_effect = RuntimeError("stripe failed")
+            with self.assertRaisesRegex(RuntimeError, "stripe failed"):
+                self.cache.stage_stripes(self.loader, 0, stripe, [0, 1], held={(0, 0), (0, 1)})
+            for cache in stripe:
+                self.assertIs(cache.access.call_args.args[0].decode_stage, self.loader.decode_stage)
+
+    def test_paired_staging_owns_two_teams_and_unwinds_on_failure(self):
+        from contextlib import contextmanager
+        from inkling2_small_text import paired_staging
+        events = []
+
+        @contextmanager
+        def team(path, cpus):
+            events.append(("open", cpus[0]))
+            try:
+                def upload(device):
+                    events.append((device, cpus[0]))
+                    if device == 1:
+                        raise RuntimeError("transfer failed")
+                yield upload
+            finally:
+                events.append(("close", cpus[0]))
+
+        with patch("inkling2_small_text.decode_staging", team):
+            with self.assertRaisesRegex(RuntimeError, "transfer failed"), ExitStack() as stack:
+                upload = paired_staging(stack, None, list(range(14)))
+                with self.assertRaises(ValueError):
+                    upload(-1)
+                upload(0)
+                upload(1)
+        self.assertEqual(events, [("open", 0), ("open", 7), (0, 0), (1, 7),
+                                  ("close", 7), ("close", 0)])
+
     def test_decode_stage_only_for_pageable_decode_misses(self):
         cache = self.cache
         cache.reuse_slots = True

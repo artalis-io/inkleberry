@@ -63,6 +63,31 @@ class PairTest(unittest.TestCase):
                 emissions=[t, *range(3, 130)], prefill_expert_tiers=tiers(len(prompt)), schedule="lockstep-48-v1"))
         return serial, base
 
+    def test_paired_decode_staging_provenance(self):
+        serial, trial = self.turnover_fixture()
+        trial["expert_pinned_mib"] = serial["expert_pinned_mib"] = 61416
+        trial.update(tc_parallel_refill=True, decode_stage=dict(
+            cpus=list(range(14)), pinned_mib=12, chunk_mib=1, sha256="a"*64))
+        for run in trial["runs"]:
+            run["parallel_refills"] = 1
+            for tier in run["decode_expert_tiers"]:
+                tier["staged_upload_bytes"] = 50
+        qualify(serial, trial, window8k=True)
+        for override in (dict(cpus=[1]*14), dict(cpus=list(range(7))), dict(pinned_mib=6),
+                         dict(chunk_mib=2), dict(sha256="z"*64)):
+            broken = deepcopy(trial)
+            broken["decode_stage"].update(override)
+            with self.assertRaisesRegex(ValueError, "paired staging"):
+                qualify(serial, broken, window8k=True)
+        for mutate in (lambda t: t.pop("decode_stage"),
+                       lambda t: t.pop("tc_parallel_refill"),
+                       lambda t: t["runs"][1]["decode_expert_tiers"][1].update(staged_upload_bytes=49),
+                       lambda t: t["runs"][1]["lanes"][0]["prefill_expert_tiers"][0].update(staged_upload_bytes=1)):
+            broken = deepcopy(trial)
+            mutate(broken)
+            with self.assertRaises(ValueError):
+                qualify(serial, broken, window8k=True)
+
     def test_warm_storage_counts_both_phases_once_per_pair(self):
         serial, trial = self.turnover_fixture()
         for data in (serial, trial):

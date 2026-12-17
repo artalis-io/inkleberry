@@ -931,6 +931,11 @@ class DeviceExperts:
 
         snapshot = SimpleNamespace(expert=resolve, scan=held is None, expert_ram=SimpleNamespace(entries={}, pinned=ram.pinned))
 
+        # A prompt worker must never borrow a decode ring. During decode
+        # each stripe exclusively owns its device and the corresponding team.
+        if held is not None:
+            snapshot.decode_stage = getattr(loader, "decode_stage", None)
+
         def stage(device):
             cache = stripe[device]
             try:
@@ -2228,6 +2233,19 @@ def decode_staging(path, cpus):
             raise RuntimeError("Failed to release decode staging resources")
 
 
+def paired_staging(stack, path, cpus):
+    # The scalar helper can service either GPU, but is single-owner.
+    # Allocate independent teams and charge both pairs of rings.
+    teams = [stack.enter_context(decode_staging(path, cpus[i:i + 7])) for i in (0, 7)]
+
+    def upload(device, *args):
+        if device not in (0, 1):
+            raise ValueError("Unexpected decode stage device")
+        teams[device](device, *args)
+
+    return upload
+
+
 def generate(args, library, loader, profile, caches, refill=None):
     from inkling2_small_verify import first_token
     from inkling2_small_tc_pair import rank_prompt
@@ -2408,7 +2426,7 @@ def generate(args, library, loader, profile, caches, refill=None):
     write_generation(args, library, loader, results)
 
 
-def generate_interleaved(args, library, loaders, profile, caches):
+def generate_interleaved(args, library, loaders, profile, caches, refill=None):
     """Two private histories, one owner for both cards and striped expert scratch."""
     from inkling2_small_verify import first_token
     from inkling2_small_tc_pair import alternate, rank_prompt
@@ -2496,6 +2514,10 @@ def generate_interleaved(args, library, loaders, profile, caches):
                     cache.prefer_decode_layers(args.layer_cut)
             # Profile one warm decode, with both prompt stages outside the range.
             with ExitStack() as decode:
+                if refill is not None:
+                    for current in loaders:
+                        current.decode_stage = refill
+                        decode.callback(delattr, current, "decode_stage")
                 if args.tc_protect_hits:
                     for cache in caches:
                         decode.enter_context(cache.protect_decode_hits())
@@ -2602,7 +2624,8 @@ def numerical_settings(args, library, loader):
     if args.continue_tc:
         numerical["continuation"] = "scalar-layer-owner-v1"
         if args.decode_stage:
-            numerical["decode_stage"] = dict(cpus=args.stage_cpus, pinned_mib=6, chunk_mib=1,
+            numerical["decode_stage"] = dict(cpus=args.stage_cpus, pinned_mib=12 if args.tc_interleave else 6,
+                                             chunk_mib=1,
                                              sha256=hashlib.sha256(args.decode_stage.read_bytes()).hexdigest())
         if args.decode_peer:
             numerical["decode_peer"] = "mixed-remote-hits-v1"
@@ -3037,7 +3060,9 @@ def capture(args, identity, shards, library, profile, cases, ram, cuda, attentio
                                 child = bind(args, shards, ram, cuda, states, caches, handoff)
                                 pair.callback(child.layer_files.close)
                                 child.prefetch = loader.prefetch
-                                generate_interleaved(args, library, (loader, child), profile, caches)
+                                refill = (paired_staging(pair, args.decode_stage, args.stage_cpus)
+                                          if args.decode_stage else None)
+                                generate_interleaved(args, library, (loader, child), profile, caches, refill)
                         else:
                             generate(args, library, loader, profile, caches)
                 elif args.decode_stage:
@@ -3292,17 +3317,21 @@ if __name__ == "__main__":
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--layer-cut", type=int, choices=range(6, 49, 6), default=48)
     parser.add_argument("--decode-stage", type=Path)
-    parser.add_argument("--stage-cpus", type=int, nargs=7)
+    parser.add_argument("--stage-cpus", type=int, nargs="+")
     args = parser.parse_args()
     if bool(args.decode_stage) != bool(args.stage_cpus):
         parser.error("--decode-stage and --stage-cpus must be used together")
-    if args.decode_stage and not (
-            args.continue_tc and args.tc_rank_prompt and args.no_peer_access and args.logit_digest
-            and not (args.verify_mtp or args.tc_interleave or args.decode_peer or args.expert_lookahead
-                     or args.prompt_prefetch or args.pipeline)
-            and 0 <= args.expert_pinned_mib <= 61426 and len(set(args.stage_cpus)) == 7
-            and all(0 <= cpu < 1024 for cpu in args.stage_cpus)):
-        parser.error("Staging requires ranked scalar decode, seven distinct CPU IDs and 6 MiB pin headroom")
+    if args.decode_stage:
+        teams = 2 if args.tc_interleave else 1
+        if not (args.continue_tc and args.tc_rank_prompt and args.no_peer_access and args.logit_digest
+                and not (args.verify_mtp or args.decode_peer or args.expert_lookahead or args.pipeline)
+                and (args.tc_interleave == "stripe" and args.tc_parallel_refill if teams == 2
+                     else not args.prompt_prefetch)
+                and 0 <= args.expert_pinned_mib <= 61432 - 6 * teams
+                and len(set(args.stage_cpus)) == len(args.stage_cpus) == 7 * teams
+                and all(0 <= cpu < 1024 for cpu in args.stage_cpus)):
+            parser.error("Staging requires ranked scalar or parallel striped decode, "
+                         "seven distinct CPU IDs and 6 MiB pin headroom per team")
     if args.expert_ram_mib is not None and args.expert_ram_mib < 0:
         parser.error("--expert-ram-mib must be nonnegative")
     if (args.second_gpu is not None and

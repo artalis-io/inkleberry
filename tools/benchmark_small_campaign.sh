@@ -87,7 +87,7 @@ case ${DECODE_LOCAL_LRU:-0} in
 esac
 if [[ -n ${INKLEBERRY_SMALL_DECODE_STAGE:-} || -n ${INKLEBERRY_SMALL_STAGE_CPUS:-} ]]; then
     [[ ( ${1:-} = extended || ${1:-} = profile-extended ) && $pins -le 61426 && -f ${INKLEBERRY_SMALL_DECODE_STAGE:-} ]]
-    [[ ${INKLEBERRY_SMALL_STAGE_CPUS:-} =~ ^[0-9]+(,[0-9]+){6}$ ]]
+    [[ ${INKLEBERRY_SMALL_STAGE_CPUS:-} =~ ^[0-9]+(,[0-9]+){6}(,[0-9]+(,[0-9]+){6})?$ ]]
     IFS=, read -ra stage_cpus <<<"$INKLEBERRY_SMALL_STAGE_CPUS"
     common+=(--decode-stage "$INKLEBERRY_SMALL_DECODE_STAGE" --stage-cpus "${stage_cpus[@]}")
 fi

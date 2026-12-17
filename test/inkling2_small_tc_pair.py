@@ -65,6 +65,20 @@ def qualify(serial, trial, *, peer=False, window8k=False):
     parallel = config.pop("tc_parallel_refill", False)
     if parallel and mode != "stripe":
         raise ValueError("Invalid parallel refill configuration")
+    staged = "decode_stage" in config
+    if "decode_stage" in serial:
+        raise ValueError("Expected an unstaged serial control")
+    if staged:
+        tag = config.pop("decode_stage")
+        cpus = tag.get("cpus") if isinstance(tag, dict) else None
+        digest = tag.get("sha256") if isinstance(tag, dict) else None
+        if (parallel is not True or not isinstance(cpus, list) or len(cpus) != 14
+                or any(type(cpu) is not int or not 0 <= cpu < 1024 for cpu in cpus)
+                or len(set(cpus)) != 14 or tag.get("pinned_mib") != 12 or tag.get("chunk_mib") != 1
+                or not isinstance(digest, str) or len(digest) != 64
+                or any(c not in "0123456789abcdef" for c in digest)
+                or not 0 <= config.get("expert_pinned_mib", -1) <= 61420):
+            raise ValueError("Invalid paired staging configuration")
     if mode == "stripe":
         policies = ("stripe-lru-v1", "stripe-prompt-count-lru-v1", "stripe-prompt-count-slru90-v1",
                     "stripe-prompt-sqrt-lfu7-v1")
@@ -93,6 +107,10 @@ def qualify(serial, trial, *, peer=False, window8k=False):
                     or any(not isfinite(t) or t <= 0 for t in [control["prefill_seconds"], *delays])):
                 raise ValueError("Invalid serial timings")
             check_traffic(control, len(delays))
+            if any(t.get("staged_upload_bytes", 0) for t in control["decode_expert_tiers"]):
+                raise ValueError("Unexpected staged serial uploads")
+            if staged:
+                check_prompt_tiers(lane)
             for key in ("tokens", "prefill_logits_sha256", "logits_sha256", "tc_picks"):
                 if lane[key] != control[key]:
                     raise ValueError(f"{key} mismatch in pair {i}, lane {j}")
@@ -111,6 +129,14 @@ def qualify(serial, trial, *, peer=False, window8k=False):
                 raise ValueError("Invalid emission timeline")
         left, right = (lane["emissions"] for lane in run["lanes"])
         check_traffic(run, len(left) + len(right) - 2)
+        for t in run["decode_expert_tiers"]:
+            copied = t.get("staged_upload_bytes", 0)
+            if staged:
+                pinned = t["pinned_upload_bytes"]
+                if copied <= 0 or pinned < 0 or copied + pinned != t["expert_upload_bytes"]:
+                    raise ValueError("Invalid paired staging traffic")
+            elif copied:
+                raise ValueError("Undeclared staged uploads")
         if peer:
             counters = run.get("peer_cumulative", [])
             if len(counters) != 2:
