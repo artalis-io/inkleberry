@@ -4441,3 +4441,94 @@ as an experimental option. All 21 generations matched earlier
 token IDs, prompt and continuation logits hashes, prompt picks
 and remote counts. No swap or fresh storage reads. Peaks up to
 93,352/94,880 MiB per GPU and 363.14 GiB RSS.
+
+### Immediate pinning with the original eviction policy
+
+dec17PinMixQA/run.sh reused dec17FlashMixQA/lanes as its first
+control. Hold the 512-row flash build, host, stage and input order
+fixed. Set `EXPERT_PINNED_MIB=61420` only for the middle process,
+with `PROMPT_PIN_AFTER_MIB` unset. The two staging teams reserve
+12 MiB in every arm. Pinned backing stays inside the existing
+360,448 MiB RAM budget. Compare both controls with 689949b
+(dec17MixCheck/run.sh, all four comparisons passed).
+
+```bash
+for arm in before after; do
+  for pair in Flash:flash-group Pin:backing; do
+    d="$RAW/dec17${pair%:*}MixQA"
+    python3 -B tools/benchmark_small_campaign.py compare-solo-window \
+      "--${pair#*:}" "$d/$arm/long21800/generation.json" "$d/lanes/long21800/generation.json"
+  done
+done
+```
+
+| 21,800 + 512 | Staging | Immediate pins | Staging return |
+|---|---:|---:|---:|
+| Initial decode tok/s | 27.56 | 26.98 | 27.58 |
+| Fresh prefill tok/s | 2,126 | 2,030 | 2,127 |
+| Median fresh TTFT s | 10.177 | 9.928 | 10.166 |
+| Fresh decode tok/s | 30.37 | 29.83 | 30.42 |
+| Expert MiB/transition | 147.14 | 169.42 | 147.11 |
+| Pooled p50/p95/p99 ms | 31.83/41.06/49.54 | 32.07/43.56/52.78 | 31.77/40.76/48.05 |
+| Wall s, six fresh requests | 162.49 | 167.21 | 162.30 |
+| GPU J/transition | 12.02 | 12.11 | 12.06 |
+| Peak GPU MiB | 93352/94880 | 93356/94880 | 93352/94880 |
+| Peak RSS KiB | 380775472 | 380832440 | 380770168 |
+
+Reject immediate pinning with default ranking. The median hides a
+14.14 s first fresh TTFT, versus 10.88 and 10.87 s. Initial C TTFT
+rose from 22.11 to 33.03 s, with 12.79 s cumulative allocation time
+for pins. Direct pinned uploads accounted for 19.76% of fresh prompt
+bytes and 26.76% of decode bytes. All six continuations slowed down.
+All 21 matched tokens, both logit hashes, selection counts and remote
+counts. Zero sampled process swap and zero fresh process storage bytes.
+System free swap declined by about 3 MiB during the pinned run.
+The initial controls and candidates in adjacent brackets overlap.
+
+### How much could prompt lookup cover?
+
+Replay recorded scalar tokens through the **unchanged** C index in
+`src/engine/lookup.c`. Use the same last 8,192 prompt tokens and the
+first generated token as the initial history in Mini's adaptive path.
+Only push committed tokens. At each scalar boundary, a matching
+16-token suffix offers up to seven tokens. Compare the proposal with
+the recorded greedy continuation until the first mismatch. Charge
+one additional output for either the correction or the bonus token.
+When fewer than a full block of outputs remain, use scalar steps.
+Each width includes the anchor. Width eight is hypothetical for Small.
+
+Raw dec17LookupFinal/run.sh. Control report SHA-256 prefixes
+7a7709027c1e and f1674d6e2fd4. Compile on the analysis host.
+
+```sh
+cc -std=c11 -O2 -Wall -Wextra -Werror -Isrc/engine \
+  test/inkling2_small_lookup.c src/engine/lookup.c -o lookup
+for report in "$RAW/dec17FlashMixQA/lanes/long21800" "$RAW/dec17RecycleSoloCode/after/long8192"; do
+  python3 -B tools/analyze_small_lookup.py "$report/generation.json" ./lookup
+done
+```
+
+Exclude the initial request in each process. Each distinct panel has
+3,066 useful transitions across six continuations. The source runs
+use different builds, prompts and lengths. Compare widths within
+each panel. ASan and UBSan replay produced identical JSON.
+
+| Panel | Width | Checks | Correct guesses | Scalar steps left | Break-even ms/check | Free verifier tok/s |
+|---|---:|---:|---:|---:|---:|---:|
+| Long, 30.37 scalar tok/s | 2 | 337 | 308 | 2,421 | 62.59 | 38.39 |
+| Long | 4 | 168 | 475 | 2,423 | 125.15 | 38.35 |
+| Long | 8 | 105 | 534 | 2,427 | 199.08 | 38.30 |
+| Repository, 23.68 scalar tok/s | 2 | 67 | 59 | 2,940 | 85.37 | 24.78 |
+| Repository | 4 | 40 | 87 | 2,939 | 144.92 | 24.79 |
+| Repository | 8 | 26 | 104 | 2,936 | 228.30 | 24.82 |
+
+Break-even divides the recorded scalar time of covered transitions
+by check count. Free verification removes exactly that time and
+holds every other interval constant. The model assumes identical
+future routing, latency and cache state. Actual checking, rollback,
+lookup and interference could change them. No GPU verification was
+timed here. The long math and extraction continuations gave no
+matches. At width eight, 182 of 534 correct guesses came from
+English and 201 from JSON. Even free checks under these assumptions
+miss 40 tok/s. Prioritize the scalar critical path. Keep lookup as
+a possible specialization for repeated text.
