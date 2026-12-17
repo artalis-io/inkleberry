@@ -1054,3 +1054,69 @@ exposed wait alone has little upside. The large gap outside runtime
 motivates an experiment with independent host rows. The two
 single-query value-product launches per layer also warrant a
 separate test of parallel execution across private histories.
+
+## 17 December · Two private host rows
+
+Hypothesis. During a grouped step the attention inputs and MLP
+inputs of one history do not depend on the other history. Sharing
+the prompt path's two row-private preparation loops could reduce
+the host residual without touching model arithmetic. Preserve each
+row's dot-product and residual order. Leave projection, scheduling,
+convolution, peer and CUDA calls on the existing execution owner.
+
+Implementation. Compile the Small qualification host with
+-DIFN_SMALL_PAIR_ROWS and -DIFN_SMALL_PARALLEL_ROWS -fopenmp.
+In ifn_small_layer_window this selects only a peer pair with grouped
+expert work and attention post-processing enabled. Cap the team at
+two and honor the existing row limit. Each worker writes only its
+own status and row slices. Both barriers precede the corresponding
+device operation. Single-history, verification and prompt paths
+retain their original threading criteria. No new GPU allocations.
+
+The initial feasibility run dec17PairRowProbe used the resident
+recipe above and a prototype host (4dfefdb39817). The three means
+were 43.17, 43.51 and 43.40 ms versus 45.56, 45.79 and 45.77.
+Unclassified host time dropped from 10.55 to 8.13 ms. Attention
+remained at 16.71 ms. The prototype matched the recorded router,
+both logit digests and complete sequences. This comparison included
+a rebuild of the host, so use the following controlled measurement
+to judge the change.
+
+### Real misses, six warm pairs
+
+Repeat the 128-output transitions recipe at 8da1bb6 plus the paired
+host change (test/inkling2_small_text.c SHA-256 prefix 69232d66bb4f).
+Use TC_PAIR=frequency and PAIR_MATCH_SLOTS=1 in every arm.
+Run dec17RowCtrl, dec17RowLive and dec17RowReturn in order.
+Each raw directory contains run.sh, host.sh, session.log, paired.json,
+protected/pair8192.time and protected/pair8192/interleaved.json.
+The control uses dense512pair/host.sh (49ba7e5a4155) unmodified,
+with frame.so eb0ad3bbafc6 and small-avx2.o b0533c0560ae.
+Build with ORIGIN='$ORIGIN' bash host.sh. Add only
+-DIFN_SMALL_PAIR_ROWS to the cc command in Live. Reuse the initial
+control binary on return. Host hashes are 1fd3ce7eeccb and
+00ea580dc5fa for control and candidate. All use the identical
+CUDA library e6cab98dece7 and stage.so f8145faad052.
+
+| Arm | Aggregate decode tok/s | End to end tok/s | Prefill tok/s | ITL p50 / p95 / p99 ms | GPU J/transition | CPU |
+|---|---:|---:|---:|---|---:|---:|
+| Control | 22.86 | 9.18 | 979 | 83 / 119 / 169 | 12.76 | 296% |
+| Pair rows | 23.75 | 9.31 | 979 | 80 / 117 / 163 | 12.49 | 301% |
+| Return | 22.92 | 9.22 | 986 | 83 / 118 / 168 | 12.76 | 297% |
+
+All seven pairs in each arm matched dec17ShiftSerial on 1,792
+generated tokens, prefill and continuation logit hashes and prompt
+dispatch. Exclude startup from rates and ITL. CPU percentage and
+peaks cover the process. Peak RSS stayed at 368.13 GiB. Maximum
+sampled GPU memory across all arms was 90,700 / 91,266 MiB.
+Warm decode read zero storage bytes. Expert transfers were
+775.50 / 775.65 / 775.54 MiB per transition.
+
+The candidate won all six warm pairs against both controls.
+Aggregate decode gained 3.6–3.9%. With the earlier paired bootstrap
+recipe the median ratios were 1.038 [1.036, 1.042] and 1.036
+[1.035, 1.037]. The same development sample limitations apply.
+GPU energy excludes increased CPU work. End-to-end gains were
+1.0–1.5% and maximum ITL remained 9.43 seconds in the candidate.
+Keep the build flag opt-in. The 8K experiment does not qualify
+other widths, prefix handling, MTP or long-prompt throughput.

@@ -6,6 +6,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(IFN_SMALL_PAIR_ROWS) && !defined(IFN_SMALL_PARALLEL_ROWS)
+#error "IFN_SMALL_PAIR_ROWS requires IFN_SMALL_PARALLEL_ROWS"
+#endif
 #ifdef IFN_SMALL_PARALLEL_ROWS
 #ifndef _OPENMP
 #error "IFN_SMALL_PARALLEL_ROWS requires OpenMP"
@@ -468,6 +471,17 @@ static ifn_status ifn_small_layer_window(ifn_small_text_lane *lane, ifn_small_st
     if (lane->resident)
         return ifn_small_resident_window(lane, index, weights, frames, count, base_position, ops, ctx);
 #endif
+    // Two independent decode histories may share the row-private
+    // preparation loops. Keep all device calls on the execution owner.
+#ifdef IFN_SMALL_PAIR_ROWS
+    const bool paired_rows = peer && count == 2 && lane->attention_post && lane->prompt_moe;
+#else
+    const bool paired_rows = false;
+#endif
+#ifdef IFN_SMALL_PARALLEL_ROWS
+    const int limit = ifn_small_row_threads();
+    const int workers = paired_rows && limit > 2 ? 2 : limit;
+#endif
     // Tile the projections independently of the prompt MoE window.
     // Verification and paired decode already fit in a single tile.
     float *prepared = NULL;
@@ -488,7 +502,7 @@ static ifn_status ifn_small_layer_window(ifn_small_text_lane *lane, ifn_small_st
             }
             ifn_status errors[IFN_SMALL_ATTENTION_ROWS];
 #ifdef IFN_SMALL_PARALLEL_ROWS
-#pragma omp parallel for schedule(static) num_threads(ifn_small_row_threads()) if(rows >= 4 && lane->prompt_post)
+#pragma omp parallel for schedule(static) num_threads(workers) if(paired_rows || (rows >= 4 && lane->prompt_post))
 #endif
             for (size_t row = 0; row < rows; ++row)
                 errors[row] = ifn_small_attention_inputs(weights, index, frames + start + row,
@@ -513,7 +527,7 @@ static ifn_status ifn_small_layer_window(ifn_small_text_lane *lane, ifn_small_st
             memcpy(lane->taps + ((base_position + row) * 8 + index / 6) * IFN_SMALL_WIDTH,
                    frames[row].hidden, sizeof frames[row].hidden);
     }
-    if (prepared && lane->attention_post && lane->prompt_post) {
+    if (prepared && lane->attention_post && (lane->prompt_post || paired_rows)) {
 #ifdef IFN_SMALL_FRAME_SHADOW
         if (ifn_small_frame_shadow(index, weights, frames, count, prepared))
             return IFN_FORMAT;
@@ -522,7 +536,7 @@ static ifn_status ifn_small_layer_window(ifn_small_text_lane *lane, ifn_small_st
         // independent until the stage owner submits the expert window.
         ifn_status errors[IFN_SMALL_PROMPT_ROWS];
 #ifdef IFN_SMALL_PARALLEL_ROWS
-#pragma omp parallel for schedule(static) num_threads(ifn_small_row_threads()) if(count >= 4)
+#pragma omp parallel for schedule(static) num_threads(workers) if(paired_rows || count >= 4)
 #endif
         for (size_t row = 0; row < count; ++row) {
             float residual[IFN_SMALL_WIDTH];
