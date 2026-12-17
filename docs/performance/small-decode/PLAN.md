@@ -1769,7 +1769,7 @@ fourteen original references, including TypeScript, JSON, agent
 text and disjoint slices of existing sources. Save the ten new
 prompt arrays alone in dec17WideOracle/prompts.json. The worker
 receives only prompt IDs. The post-run verifier reads combined.json
-(SHA-256 prefix 564c5b00edf4). Use dec17EightFifo/run.sh, driver
+(SHA-256 prefix 564d4c5b00ed). Use dec17EightFifo/run.sh, driver
 7b1ed0b01d0b. The run scripts and experiment.patch in the campaign
 directories reproduce these isolated Python schedules. No new
 scheduler was installed or enabled in the library.
