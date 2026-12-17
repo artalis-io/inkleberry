@@ -273,8 +273,39 @@ def stage_ownership(run):
             j += 1
     if not both:
         raise ValueError("No concurrent stage ownership")
-    return dict(held_s=held, both_s=both, neither_s=run["decode_seconds"] - sum(held) + both,
-                head_reacquire_s=head_delay)
+    report = dict(held_s=held, both_s=both, neither_s=run["decode_seconds"] - sum(held) + both,
+                  head_reacquire_s=head_delay)
+    if "handoff_complete" in run or "release_policy" in run:
+        report.update(handoff_budget(run))
+    return report
+
+
+def handoff_budget(run):
+    """Split verified stage spans at synchronous copy completion, before waiting for stage one."""
+    completions = run.get("handoff_complete")
+    if (run.get("release_policy") not in ("coupled", "early")
+            or not isinstance(completions, list) or len(completions) != 2):
+        raise ValueError("Missing handoff instrumentation")
+    first = second = head = retained = waiting = 0.
+    count = 0
+    for history, stamps in zip(run["stage_spans"], completions, strict=True):
+        if not isinstance(stamps, list) or len(stamps) * 3 != len(history):
+            raise ValueError("Missing handoff completion")
+        for i, done in enumerate(stamps):
+            (_, begin, release), (_, acquire, end), (_, resume, finish) = history[3*i:3*i+3]
+            if type(done) not in (int, float) or not begin < done <= release:
+                raise ValueError("Handoff outside first stage")
+            first += done - begin
+            retained += release - done
+            waiting += acquire - done
+            second += end - acquire
+            head += finish - resume
+            count += 1
+    # Optimistic bound at fixed measured service costs. Ignore all queueing
+    # and assume perfect overlap between devices with exclusive ownership.
+    return dict(transitions=count, first_s=first, second_s=second, head_s=head,
+                retained_s=retained, handoff_wait_s=waiting,
+                fixed_service_ceiling_tps=count / max(first + head, second))
 
 
 def check_local_stages(panel, run):

@@ -147,6 +147,22 @@ class PairTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             stage_ownership(run)
 
+    def test_completed_copy_splits_retention_from_wait(self):
+        run = dict(stage_trial="two-stage-handoff-v1", wall_seconds=12, decode_seconds=10,
+                   lanes=[dict(emissions=[1, 9]), dict(emissions=[2, 12])],
+                   stage_spans=[[[0, 2, 4], [1, 4, 6], [0, 7, 8]],
+                                [[0, 4, 6], [1, 7, 9], [0, 9, 10]]],
+                   handoff_complete=[[4], [5]], release_policy="coupled")
+        stats = stage_ownership(run)
+        self.assertEqual((stats["first_s"], stats["second_s"], stats["head_s"]), (3, 4, 2))
+        self.assertEqual((stats["retained_s"], stats["handoff_wait_s"]), (1, 2))
+        self.assertEqual(stats["fixed_service_ceiling_tps"], 2 / 5)
+        for stamps in (None, [[4]], [[4], []], [[4], [4]], [[4], [7]], [[4], [float("nan")]]):
+            with self.assertRaises(ValueError):
+                stage_ownership(dict(run, handoff_complete=stamps))
+        with self.assertRaises(ValueError):
+            stage_ownership(dict(run, release_policy=None))
+
     def stage_fixture(self):
         serial, lru = self.turnover_fixture()
         for data in (serial, lru):
