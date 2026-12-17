@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
-from analyze_small_campaign import pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
+from analyze_small_campaign import pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
 class Continuation(unittest.TestCase):
@@ -139,6 +139,18 @@ class Continuation(unittest.TestCase):
                 path.write_text(json.dumps(dict(data, runs=broken)))
                 with self.assertRaisesRegex(ValueError, "paired replay"):
                     joint_continuation(db, root)
+
+    def test_pair_attention_windows_count_only_exposed_waits(self):
+        intervals = [(2, 9), (12, 16)]
+        rows = [(0, 1, "other", 1), (2, 7, "sync", 0), (3, 6, "dense", 1),
+                (9, 12, "expert", 1), (14, 16, "dma", 1)]
+        stats = pair_attention_windows(intervals, rows)
+        self.assertEqual(stats["active_s"], {"dense": 3e-9, "dma": 2e-9})
+        self.assertAlmostEqual(stats["idle_s"]["sync"], 2e-9, places=14)
+        self.assertAlmostEqual(stats["idle_s"]["outside_runtime"], 4e-9, places=14)
+        for bad in ([(1, 3, "dma", 1)], [(2, 4, "dma", 1), (3, 5, "dense", 1)], []):
+            with self.assertRaises(ValueError):
+                pair_attention_windows(intervals, bad)
 
     def test_paired_trace_separates_kernel_and_copy_overlap(self):
         with tempfile.TemporaryDirectory() as tmp:

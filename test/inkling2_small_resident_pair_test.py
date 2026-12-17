@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
-from inkling2_small_resident_pair import ResidentPair, summarize
+from inkling2_small_resident_pair import COUNTS, ResidentPair, summarize, timed
 from inkling2_small_tc_pair import warm_rates
 
 
@@ -31,6 +31,10 @@ class ResidentTest(unittest.TestCase):
         def step(a, b):
             self.assertEqual(self.owner.resident_routes, self.rows)
             self.owner.resident_spans.extend([1]*48)
+            for name, count in COUNTS.items():
+                call = timed(name)(lambda value: value)
+                for _ in range(count):
+                    self.assertEqual(call(2), 2)
             for cache in self.caches:
                 self.assertEqual(cache.misses, 192)
                 cache.hits += 384
@@ -40,6 +44,7 @@ class ResidentTest(unittest.TestCase):
         self.assertEqual(replay(5, 6), (5, 6))
         self.assertFalse(hasattr(self.owner, "resident_routes"))
         self.assertEqual(len(replay.samples), 1)
+        self.assertEqual(replay.breakdown[0].keys(), COUNTS.keys())
         with self.assertRaises(ValueError):
             replay(5, 6)
 
@@ -65,6 +70,17 @@ class ResidentTest(unittest.TestCase):
             invalid["runs"][0]["oracle_ns"] = timings
             with self.assertRaises(ValueError):
                 summarize(invalid, control)
+        run = panel["runs"][0]
+        run["oracle_ns"] = [[5, 100, 3]]
+        row = dict.fromkeys(COUNTS, 1)
+        run["resident_callbacks_ns"] = [row]
+        totals = summarize(panel, control)[0]["non_expert_ms"]
+        self.assertAlmostEqual(sum(totals.values()), 97e-6)
+        for spans in ([], [{}], [dict(row, head=0)], [dict(row, layer=100)]):
+            run["resident_callbacks_ns"] = spans
+            with self.assertRaisesRegex(ValueError, "attribution"):
+                summarize(panel, control)
+        run["resident_callbacks_ns"] = [row]
         panel["runs"][0]["lanes"][0]["logits_sha256"] = "c"
         with self.assertRaises(ValueError):
             summarize(panel, control)

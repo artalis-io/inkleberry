@@ -1,8 +1,29 @@
 """Diagnostic only. Supply future expert IDs before timing each real striped step."""
 
+from collections import defaultdict
+from contextvars import ContextVar
 import json
 from time import monotonic_ns
 from types import SimpleNamespace
+
+
+COUNTS = dict(attention=48, convolution=96, layer=48, handoff=2, head=1, greedy=1, embedding=1)
+_current = ContextVar("resident_pair", default=None)
+
+
+def timed(name):
+    """Time synchronous, disjoint callbacks on the execution owner only."""
+    def decorate(fn):
+        def measure(*args):
+            spans = _current.get()
+            if spans is None:
+                return fn(*args)
+            start = monotonic_ns()
+            result = fn(*args)
+            spans[name].append(monotonic_ns() - start)
+            return result
+        return measure
+    return decorate
 
 
 class ResidentPair:
@@ -21,6 +42,7 @@ class ResidentPair:
         self.caches = caches
         self.paired = paired
         self.samples = []
+        self.breakdown = []
 
         def resolve(layer, expert, views):
             # Outside the layer loop. Use the same RAM cache and immutable
@@ -48,16 +70,22 @@ class ResidentPair:
         misses = sum(c.misses for c in self.caches)
         spans = self.owner.resident_spans = []
         self.owner.resident_routes = rows
+        callbacks = defaultdict(list)
+        token = _current.set(callbacks)
         try:
             ready = monotonic_ns()
             output = self.paired(left, right)
             end = monotonic_ns()
         finally:
+            _current.reset(token)
             del self.owner.resident_routes, self.owner.resident_spans
         if sum(c.misses for c in self.caches) != misses or sum(c.hits for c in self.caches) != hits + 48*16:
             raise RuntimeError("Expected only resident pair accesses")
         if len(spans) != 48 or not 0 < sum(spans) < end - ready:
             raise RuntimeError("Incomplete resident callback timing")
+        if {k: len(v) for k, v in callbacks.items()} != COUNTS:
+            raise RuntimeError("Incomplete paired forward callbacks")
+        self.breakdown.append({k: sum(v) for k, v in callbacks.items()})
         self.samples.append((ready - start, end - ready, sum(spans)))
         return output
 
@@ -87,10 +115,22 @@ def summarize(panel, reference):
             if (len(a["tokens"]) != panel["generate"] or any(a[k] != b[k] for k in (
                     "tokens", "logits_sha256", "prefill_logits_sha256", "tc_picks"))):
                 raise ValueError("Resident replay changed numerical results")
+        breakdown = trial.get("resident_callbacks_ns")
+        if breakdown is not None:
+            if len(breakdown) != len(samples):
+                raise ValueError("Missing paired step attribution")
+            for row, (_, elapsed, expert) in zip(breakdown, samples):
+                if (row.keys() != COUNTS.keys() or any(type(v) is not int or v <= 0 for v in row.values())
+                        or sum(row.values()) + expert >= elapsed):
+                    raise ValueError("Invalid paired callback attribution")
         prepare, step, joint = zip(*samples, strict=True)
         results.append(dict(steps=len(samples), preparation_s=sum(prepare)/1e9,
                             resident_s=sum(step)/1e9, callbacks_s=sum(joint)/1e9, mean_step_ms=sum(step)/len(step)/1e6,
                             p95_step_ms=sorted(step)[(95*len(step)-1)//100]/1e6))
+        if breakdown is not None:
+            totals = {k: sum(row[k] for row in breakdown) for k in COUNTS}
+            totals["other"] = sum(step) - sum(joint) - sum(totals.values())
+            results[-1]["non_expert_ms"] = {k: v / len(step) / 1e6 for k, v in totals.items()}
     return results
 
 

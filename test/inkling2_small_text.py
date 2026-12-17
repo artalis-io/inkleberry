@@ -35,6 +35,13 @@ from inkling2_small_reference import (
 )
 from inkling2_small_moe import View
 
+if os.getenv("INKLEBERRY_SMALL_RESIDENT_REPLAY"):
+    from inkling2_small_resident_pair import timed as resident_timer
+else:
+    def resident_timer(name):
+        return lambda fn: fn
+
+
 BYTES = {"BF16": 2, "F32": 4, "U8": 1, "F8_E4M3": 1}
 ABORTED = 1
 PADDED_VOCAB = 201024
@@ -1259,6 +1266,7 @@ class CudaHandoff:
         CudaProjections.check(self.lib.ifn_small_cuda_handoff_destroy(self.handle))
 
     @trace_stage(b"ifn_stage_handoff")
+    @resident_timer("handoff")
     def copy(self, source, target, size):
         CudaProjections.check(self.lib.ifn_small_cuda_handoff_copy(self.handle, source, target, size))
         self.calls += 1
@@ -1878,6 +1886,7 @@ class Loader:
         return invoke
 
     @trace_stage(b"ifn_stage_layer")
+    @resident_timer("layer")
     def layer(self, layer, out):
         self.layer_index = layer
         # With direct mapped experts, release old expert pages after each
@@ -2058,6 +2067,7 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
             if not dense_rows:
                 ops.attention_rows = DeviceRows()
 
+        @resident_timer("embedding")
         def rows(inputs):
             weights = (TextWeights * len(inputs))()
             for i, token in enumerate(inputs):
@@ -2118,9 +2128,11 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
         head_type = C.CFUNCTYPE(C.c_int, *heads.argtypes)
 
         @head_type
+        @resident_timer("head")
         def project(_ctx, weights, rows, source, result, count):
             return heads(device.work, weights, rows, source, result, count)
 
+        @resident_timer("greedy")
         def winners(count):
             ids = [library.ifn_small_text_greedy(scores[i]) for i in range(count)]
             if any(not 0 <= t < VOCAB for t in ids):
@@ -2130,6 +2142,7 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
         if peer:
             other, other_loader, other_inspect, grouped = peer
 
+            @resident_timer("attention")
             def attention(weights, inputs, layer, position, peer_position, output):
                 stage = int(layer >= args.layer_cut)
                 loader.cuda_attention[stage].attention_pair(
@@ -2594,6 +2607,7 @@ def generate_interleaved(args, library, loaders, profile, caches, refill=None):
                 if paired_steps != args.generate - 1 or len(paired.samples) != paired_steps:
                     raise RuntimeError("Incomplete resident replay")
                 runs[-1]["oracle_ns"] = paired.samples
+                runs[-1]["resident_callbacks_ns"] = paired.breakdown
             if energy:
                 runs[-1]["prefill_board_mj"] = board_delta(start_mj, ready_mj)
                 if count:
@@ -2972,6 +2986,7 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
                                                 device=loader.device_rows)
 
     @trace_stage(b"ifn_stage_device_convolution")
+    @resident_timer("convolution")
     def device_convolution(taps, source, layer, position, branch, output):
         # The ordered sum is complete here for both grouped and scalar fallback.
         trace = getattr(loader, "decode_trace", None)

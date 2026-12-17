@@ -489,6 +489,39 @@ def analyze(db, interval, striped=False, local_sum=False, prefetch=False):
                 copies=copies, kernels=kernels, expert_grids=expert_grids, runtime=api, idle_s=gaps)
 
 
+def pair_attention_windows(windows, rows):
+    """From layer lookup return to joint router entry, with one active device per layer."""
+    rows = iter(rows)
+    row = next(rows, None)
+    busy, gaps = Counter(), Counter()
+    end = elapsed = 0
+    for a, b in windows:
+        if not end <= a < b:
+            raise ValueError("Invalid pair attention window")
+        elapsed += b - a
+        end = b
+        events = []
+        last = a
+        while row and row[0] < b:
+            x, y, name, device = row
+            row = next(rows, None)
+            if y <= a or x == y:
+                continue
+            if not a <= x < y <= b:
+                raise ValueError("Activity crosses pair attention boundary")
+            if device:
+                if x < last:
+                    raise ValueError("Overlapping paired attention device intervals")
+                last = y
+                busy[name] += y - x
+                name = "device"
+            events.extend(((x, 1, name), (y, -1, name)))
+        gaps.update(idle_attribution(sorted(events), a, b))
+    if not busy or abs((elapsed - sum(busy.values())) / 1e9 - sum(gaps.values())) > 1e-6:
+        raise ValueError("Incomplete paired attention attribution")
+    return dict(wall_s=elapsed / 1e9, active_s={k: v / 1e9 for k, v in busy.items()}, idle_s=gaps)
+
+
 def joint_continuation(path, reference):
     """Inspect only the first warm pair after checking the whole replay."""
     trial = json.loads((path.with_suffix("") / "interleaved.json").read_text())
@@ -528,6 +561,19 @@ def joint_continuation(path, reference):
                 or any(not steps[i // 48][0] <= a < b <= steps[i // 48][1]
                        or (i and spans[i-1][1] > a) for i, (a, b) in enumerate(spans))):
             raise ValueError("Incomplete paired callback trace")
+        if trial.get("tc_pair_attention") == "private-query-v1" and trial["tc_interleave"] == "stripe":
+            layers = db.execute("""
+                SELECT end FROM NVTX_EVENTS WHERE text='ifn_stage_layer'
+                AND start>=? AND end<=? ORDER BY start""", interval)
+            windows = ((end, start) for (end,), (start, _) in zip(layers, spans, strict=True))
+            activities = db.execute("""
+                SELECT k.start,k.end,s.value,1 FROM CUPTI_ACTIVITY_KIND_KERNEL k
+                JOIN StringIds s ON s.id=k.shortName WHERE k.start>=? AND k.end<=?
+                UNION ALL SELECT start,end,'dma',1 FROM CUPTI_ACTIVITY_KIND_MEMCPY
+                WHERE start>=? AND end<=?
+                UNION ALL SELECT k.start,k.end,s.value,0 FROM CUPTI_ACTIVITY_KIND_RUNTIME k
+                JOIN StringIds s ON s.id=k.nameId WHERE k.start>=? AND k.end<=? ORDER BY 1""", interval * 3)
+            result["pair_attention_windows"] = pair_attention_windows(windows, activities)
         tiers = runs[1]["decode_expert_tiers"]
         staged = "decode_stage" in trial
         events = expert_events(db, interval, staged=staged)

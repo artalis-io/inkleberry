@@ -1003,3 +1003,54 @@ call alone averages 31.14 ms. Next separate attention, dense
 products, convolution, host frame work and synchronization within
 that residual. Require equal picks and logit hashes in subsequent
 controlled experiments.
+
+## 17 December · 02:55 CET · Paired stage attribution
+
+Repeat the resident recipe in dec17ResidentStages. On the owner
+thread time the seven additional synchronous callback types only
+during each forward. Require the exact call counts on every step.
+The diagnostic still reproduces all 3,072 output tokens and both
+logit hashes per request. Average step time increased from 45.65
+to 45.71 ms across three pairs. This difference includes run noise.
+
+| Interval | Calls per paired step | Mean ms |
+|---|---:|---:|
+| Attention including projections and K/V and attention convolutions | 48 | 16.70 |
+| Joint expert dispatch through combination | 48 | 14.54 |
+| Post-MLP convolution | 96 | 1.36 |
+| Output projection and logit transfer | 1 | 1.24 |
+| Greedy selection | 1 | 1.20 |
+| Layer views, handoff, embedding lookup | 48, 2, 1 | 0.13 |
+| Other including frame preparation, residuals, hashing and callback overhead | | 10.55 |
+
+The CPU residual category is a subtraction. To separate kernel time
+from exposed runtime waits, re-run the dec17PairStageNs --paired
+command above. See dec17ResidentStages/pair-trace.json. The
+pair_attention_windows partition covers 6,096 intervals between the
+end of layer lookup and the start of joint expert dispatch in the
+original 127-step trace. It includes host-side row preparation on
+both sides of attention. It requires disjoint device work inside
+these windows. Runtime waits count only while neither card is busy.
+
+| Measured activity | ms per paired step |
+|---|---:|
+| BF16 projections | 7.355 |
+| Value products | 3.826 |
+| Score tiles | 1.836 |
+| Attention state | 1.324 |
+| Clip | 0.138 |
+| K/V preparation and state convolutions | 0.811 |
+| DMA | 0.147 |
+| Idle in async copy API | 0.817 |
+| Idle in launches and kernel lookup | 0.288 |
+| Idle in stream synchronization | 0.029 |
+| Idle outside recorded CUDA runtime | 8.605 |
+| Total | 25.177 |
+
+These intervals belong to a separate profiled process with real
+misses. Do not add them to the resident callback table. The explicit
+synchronization call overlaps device execution. Eliminating its
+exposed wait alone has little upside. The large gap outside runtime
+motivates an experiment with independent host rows. The two
+single-query value-product launches per layer also warrant a
+separate test of parallel execution across private histories.
