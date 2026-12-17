@@ -5792,3 +5792,209 @@ still needs 6.30 ms less per transition to reach 40. Retain the exact
 control. Avoid further proliferation of count-specific CPU code.
 Prioritize the layer schedule and present measured ownership and
 communication costs for review before changing the architecture.
+
+### Schedule the relative and sink projections on the peer
+
+**Hypothesis.** In scalar attention, the 768 relative outputs and
+48 sink outputs use the same normalized 4,608-channel FP32 input
+as the 6,144 gate outputs. Can one peer launch compute all three
+while the owner handles K, V and Q? Keep the output projection,
+KV state, dynamic taps and softmax on their original owner.
+
+Replay dec17PeerRowTrace/run.sh on core-1 with the 21,800 development
+panel's named host 893193a77653 and peer gate dd5959b1d161. The
+warm continuation matched dec17PeerRowLong/lanes. Use
+`tools/analyze_small_gate.py` on trial/long21800.sqlite. For each
+of 511 transitions require 48 attention callbacks. Match BF16
+projection grids to owner and peer, the peer D2H return and the
+owner upload through pinned memory. Check sizes, direction and
+dependencies up to the query clip. Define slack as owner Q completion
+less peer D2H completion. Exclude all expert routing and transfers.
+
+All 24,528 calls had positive slack, median 28.167 µs. The peer
+gate took 1.758 ms/step. The two local projections used 0.696 ms
+and the entire Q-end to clip-start interval was 1.367 ms/step.
+At fixed other costs, deleting 0.696 ms from 31.945 tok/s would give
+32.67 tok/s. Removing the full interval gives 33.40 tok/s. These are
+sensitivity estimates using traced intervals and untraced throughput.
+
+**Experiment.** The packed matrix places whole BF16 rows in gate,
+relative, sink order. The existing GEMV uses four output rows per
+block. Increase grid X from 1,536 to 1,740. Keep the existing peer
+stream, one 18 KiB input and one return event. The FP32 return grows
+from 24,576 to 27,840 bytes per layer per leg (+153 KiB/step per leg).
+The owner places this return directly in three consecutive disjoint
+regions of scalar scratch. Per-layer gate/relative/sink ownership
+changes symmetrically across GPUs, so total retained matrix bytes per
+GPU do not change. Add 3,264 bytes of pinned host and device result
+space per bank. Each local prompt staging matrix grows by 7.172 MiB.
+A full layer-major pass stages 344.25 MiB more weights locally,
+before any extra cache pressure. Reuse each slot across adjacent
+windows of the same layer. Keep temporal BF16 projections separate.
+
+Use dec17PackGateBuild/run.sh and dec17PackGateQual/run.sh for the
+initial scratch build e66b400d5e85 against 4929630d0ad6. The real-weight
+48-layer fixture matched output bytes. Alternating five passes with
+2,400 measured calls per device per pass, control p50 was 169.3–170.0 µs
+and packed p50 was 156.1–156.7 µs. Short memcheck and initcheck passed.
+
+**Initial end-to-end panels.** In dec17PackGateLong/run.sh and
+dec17PackGateCode/run.sh hold the named depth host fixed. Use
+dd5959b1d161 for the original peer gate and e66b400d5e85 for the
+packed experiment. See matched.json in each directory. Exclude
+the first request and keep all 511 subsequent intervals per fresh
+request, including the first after prefill. The code panel reverses
+the order and uses the existing SCAN_RECYCLE=1 setting. Rates in
+tok/s, nearest-rank pooled p99 in ms, expert uploads in MiB/transition.
+
+| Length | Gate | Decode pooled | Per-prompt min/median/max | Prefill | p99 | Upload | GPU J/step | Rotation s |
+|---|---|---:|---|---:|---:|---:|---:|---:|
+| 21,800 | Original | 32.017 | 30.91/31.85/33.84 | 2,103 | 47.23 | 147.15 | 11.74 | 157.959 |
+| 21,800 | Packed | 32.942 | 31.67/32.76/35.17 | 2,022 | 46.35 | 147.14 | 11.68 | 157.754 |
+| 21,800 | Original | 32.030 | 30.81/31.79/34.09 | 2,109 | 46.94 | 147.17 | 11.86 | 157.742 |
+| 8,192 | Packed | 26.519 | 25.07/26.21/29.16 | 912 | 78.06 | 507.43 | 12.42 | 169.498 |
+| 8,192 | Original | 25.979 | 24.60/25.73/28.47 | 914 | 78.98 | 507.46 | 12.69 | 171.815 |
+| 8,192 | Packed | 26.634 | 25.13/26.33/29.38 | 914 | 77.52 | 507.41 | 12.54 | 168.883 |
+
+All 42 generations matched archived token IDs, both full logit digests,
+prompt picks and remote counts. No observed swaps or process storage
+reads. Peak sampled GPU usage 93,358/94,880 MiB and RSS 380,783,116
+KiB. Packed won all six fresh decode comparisons against each
+neighbor on each panel. Median paired savings were 0.875/0.890 ms
+on the long panel and 0.776/0.933 ms on code.
+
+**Regression.** The 21,800-token panel lost 4.0% pooled prefill
+against the midpoint. Its fifth fresh request took 12.284 s against
+10.093 and 10.103. GPU 1's host timer around evict() went from
+0.218 to 2.549 and back to 0.228 s. That interval can include device
+waits and host descheduling. It overlaps work on the other GPU. Total
+expert uploads for that prefill rose from 165.96 to 168.38 GiB with
+no process storage reads. Keep this sample. Its extra latency consumed
+nearly the entire rotation's decode benefit.
+
+**Opt-in implementation.** In dec17PackGateFinal/run.sh start with
+the local and peer builds from dec17GateFinalBuild. Add
+`-DIFN_SMALL_PACK_GATE` alongside `-DIFN_SMALL_PEER_GATE` only on the
+third build. Leave both flags absent for normal execution. The three
+libraries start with SHA-256 6b2f238a23ba, c362e0bf2ea6 and
+4a0fb4ea6460. Host code differs from the scratch build. Extracted
+SASS instruction lines matched it (62bc784e2e9a). The current
+fixture also tests a cold scalar call before two local temporal
+calls, then more scalar calls and a new lane with retained weights.
+Local and original peer builds each matched earlier controls in
+short mode. Regular peer versus packed scalar p50 was 169.7–169.9
+vs 156.3–156.6 µs. Short CUDA memcheck and initcheck passed.
+
+Use the same dual UUID guards and model as the initial comparison.
+
+```sh
+taskset -c 16 python3 -B test/inkling2_small_gate_compare.py "$MODEL" "$PEER" "$PACKED"
+for tool in memcheck initcheck; do
+  compute-sanitizer --tool "$tool" --error-exitcode 55 \
+    python3 -B test/inkling2_small_gate_compare.py "$MODEL" "$PEER" "$PACKED" --short
+done
+python3 -B tools/analyze_small_gate.py "$RAW/dec17PeerRowTrace/trial/long21800.sqlite"
+python3 -B tools/analyze_small_gate.py --packed "$RAW/dec17PackGateTrace/trial/long21800.sqlite"
+```
+
+**Did packing use idle peer time?** Yes. On the matched English
+continuation all 24,528 packed peer returns still completed before
+the owner's Q projection ended. Median slack was 27.105 µs.
+Each transfer leg now carries 1,336,320 bytes per transition versus
+1,179,648. The following trace intervals overlap. Times in ms/step.
+
+| Measurement | Original | Packed |
+|---|---:|---:|
+| Peer projection | 1.758 | 1.976 |
+| Owner Q completion to clip | 1.367 | 0.654 |
+| Attention callback | 14.214 | 13.519 |
+| Both GPUs running kernels | 3.767 | 3.976 |
+| Neither GPU active | 9.671 | 9.650 |
+
+The schedule removed two owner launches per layer, 96 per transition.
+It shortened attention by 0.695 ms while idle time changed by only
+0.021 ms. Numerical comparison uses the untraced rotation. Do not
+derive throughput from the profiled request.
+
+**Reverse-order check on the maintained source.** dec17PackGateReverse
+uses the same host and workload, now with packed 4a0fb4ea6460
+around peer c362e0bf2ea6. The analyzer matched all three reports
+and all 21 generations passed the same identity checks.
+
+| Gate | Decode pooled | Per-prompt min/median/max | Prefill | p99 ms | GPU J/step | Rotation s |
+|---|---:|---|---:|---:|---:|---:|
+| Packed | 32.977 | 31.83/32.76/35.07 | 2,029 | 45.99 | 11.61 | 157.423 |
+| Original | 31.980 | 30.84/31.73/33.97 | 2,105 | 47.04 | 11.85 | 158.012 |
+| Packed | 32.814 | 31.75/32.58/35.00 | 2,029 | 46.58 | 11.69 | 157.915 |
+
+Across the two orders the median pooled decode rate was 32.017
+original and 32.942 packed (+2.89%). Both packed arms beat the middle
+control on every fresh decode request. However the same fifth fresh
+prefill took 12.289 and 12.400 s against 10.102 s. GPU 1 spent
+2.590 and 2.519 s in evict() against 0.230 s. Count non-reused
+evictions as evictions minus reused_slots per prefill tier.
+The original runs freed 441, 442 and 442 GPU 1 slots on that prompt.
+Packed freed 4,800, 4,800 and 4,797. The regression persisted across
+both source builds and process order. Reject packed execution with
+this long-prompt allocation policy for promotion.
+
+**Change only the allocation rule.** Run dec17PackGateRecycle/run.sh.
+Reuse the preceding packed return as the initial control. Keep the
+same binary, host and GPU reserve for the next two processes. Enable
+SCAN_RECYCLE=1 in the middle process only. The existing switch allows
+a retired identical-size allocation to be reused down to the reserve.
+It leaves the extra 2 MiB growth margin intact for new allocations.
+Check both before-match.json and after-match.json with the existing
+`compare-solo-window --recycle` command.
+
+| Packed | GPU 1 frees, fifth prompt | Evict s | Fifth prefill s | Pooled prefill | Decode | p99 ms | Rotation s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Initial | 4,797 | 2.519 | 12.400 | 2,029 | 32.814 | 46.58 | 157.915 |
+| Reuse | 441 | 0.205 | 10.113 | 2,099 | 32.917 | 45.38 | 155.461 |
+| Return | 4,800 | 2.599 | 12.292 | 2,033 | 32.913 | 46.71 | 157.494 |
+
+The return reproduced the cliff. Same-size recycling avoided it
+on this rotation without changing the model, reserve or decode
+allocator. The timers do not establish which individual eviction
+initiated the extra frees. The middle arm used 147.13 MiB of expert
+uploads and 11.66 GPU J per transition, and peaked at 93,358/94,880
+MiB with process RSS 380,776,240 KiB. No observed swaps or process
+storage reads. Both new processes passed all seven identity checks.
+
+**Matched allocation policy, maintained build.** Finally set
+SCAN_RECYCLE=1 in every arm. Use dec17PackGateMatched/run.sh with
+the same binaries as the reverse-order trial. In a separate process
+for each arm run the extended campaign and verify the reports.
+
+```bash
+panel="$RAW/dec17PackGateMatched"
+python3 -B tools/benchmark_small_campaign.py compare-solo-crossover --matched \
+  "$panel"/{before,lanes,after}/long21800/generation.json
+```
+
+| Gate | Decode pooled | Per-prompt min/median/max | Prefill | ITL p50/p95/p99 ms | GPU J/step | Rotation s |
+|---|---:|---|---:|---|---:|---:|
+| Original | 32.030 | 31.02/31.63/34.23 | 2,105 | 30.16/39.04/46.73 | 11.83 | 157.853 |
+| Packed | 32.805 | 31.58/32.52/34.97 | 2,098 | 29.32/38.73/47.10 | 11.70 | 155.818 |
+| Original | 31.930 | 31.07/31.72/33.84 | 2,101 | 30.18/39.03/46.80 | 11.88 | 158.266 |
+
+Packed improved every fresh decode pair. Median savings were 0.671 and
+0.826 ms/step. Pooled decode gained 2.58% against the midpoint and
+prefill declined 0.27%. P99 rose 0.34 ms. Median first-token times
+were 10.289/10.299/10.303 s. GPU 1 freed 442/443/442 slots on the
+fifth prompt. Packed used 147.17 MiB/transition of expert uploads,
+peaked at 93,350/94,878 MiB sampled GPU memory and 380,780,936 KiB
+process RSS. Zero swap and process filesystem inputs. All 21
+generations matched, bringing the five panels to 98 checked
+generations in 14 distinct processes. Count the reused initial
+recycling control once. The repeated prompts are correlated.
+
+**Decision.** Keep IFN_SMALL_PACK_GATE as an opt-in Small experiment
+with IFN_SMALL_PEER_GATE, retained constants and prompt recycling.
+Keep ordinary peer and local controls. Do not select a new default.
+The matched run leaves 5.48 ms/step to reach 40 tok/s. The trace
+still has 9.65 ms/step with no device activity. Investigate boundary
+overlap before changing layer ownership. Fresh held-out inputs, wider
+cohorts, MTP and sustained service remain unqualified for this build.
+Both GPUs returned to idle. The inference service stayed inactive
+and hs-metrics remained active throughout the recorded checks.
