@@ -3444,3 +3444,59 @@ phases slowed. Prompt evictions without slot reuse went from 8,142
 to 4,657 on Code and 5,054 to 9,603 on Long. Summed host eviction
 time on Long rose from 2.54 to 5.39 seconds across the six inputs.
 This overlaps other work. Test the allocation guard independently.
+
+### Separate prompt reuse guard during a complete request
+
+The Small qualification path already combines a wide four-component
+NVFP4 prompt pass with scalar decode and a separate launch geometry.
+The two phases share the checkpoint, convolution history, FP32 KV and
+resident experts. Even a prompt-only policy can change later decode
+latency through its choice of surviving experts. Compare both phases
+on one request, including the first prediction at the handoff.
+
+In b6a7472, allow the prefill-only SCAN_RECYCLE=1 experiment during
+striped solo continuation. Only identical-size retired slots can
+bypass the extra 2 MiB growth margin during prompt scan. The reserve,
+payload budget, new allocations and decode guard are unchanged. Keep
+the original binary retention queues and 32-pick cutoff for all arms.
+Reuse the same initial controls as the bands experiment. In each
+dec17RecycleSolo directory run bash run.sh on the reserved pair.
+Recheck both controls using the checkout's comparator.
+
+```sh
+for item in Code:8192 Long:21800; do
+  d="$RAW/dec17RecycleSolo${item%:*}"
+  f="long${item#*:}/generation.json"
+  for arm in before back; do
+    python3 -B tools/benchmark_small_campaign.py compare-solo-window \
+      --recycle "$d/$arm/$f" "$d/after/$f"
+  done
+done
+```
+
+| Six fresh inputs per arm | Original | Prompt reuse | Return |
+|---|---:|---:|---:|
+| Code prefill tok/s | 908 | 924 | 910 |
+| Code decode tok/s | 23.76 | 23.68 | 23.74 |
+| Code evictions without reuse in prefill | 8,142 | 4,286 | 8,142 |
+| Code ITL p50/p95/p99 ms | 39.23/61.65/82.76 | 39.27/61.64/83.62 | 39.14/61.27/83.43 |
+| Code mean wall s | 30.53 | 30.44 | 30.52 |
+| Long prefill tok/s | 2,103 | 2,102 | 2,089 |
+| Long decode tok/s | 28.61 | 28.57 | 28.41 |
+| Long evictions without reuse in prefill | 5,054 | 5,059 | 5,055 |
+| Long ITL p50/p95/p99 ms | 33.80/43.24/50.82 | 33.87/43.11/50.44 | 34.05/43.07/51.55 |
+| Long mean wall s | 28.23 | 28.26 | 28.42 |
+
+All 28 new generations including startup matched all 512 token IDs,
+prompt and decode logit digests, prompt picks and remote counts.
+Each fresh panel measured 3,066 useful decode transitions. No fresh
+process storage reads or sampled swap. Peak sampled GPU 93,352/94,880
+MiB and RSS 363.15 GiB. Local checks passed 236 Small tests, 86
+refill, 24 RAM and 11 audit checks plus lint.
+
+Keep the switch opt-in. The code panel saved 0.14–0.16 s to first
+token but less than 0.1 s overall. Long was inside control variation.
+Decode uploads stayed within 0.03 MiB/transition of both controls
+on both workloads, near 507.47 on Code and 147.17 on Long. The
+handoff is numerically stable in these cases. No case for promoting
+a new decode policy on the strength of the prefill result.
