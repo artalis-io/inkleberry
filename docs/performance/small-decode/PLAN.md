@@ -1833,3 +1833,76 @@ whole-tile prefill history until its last query finishes and prove
 sliding-window equivalence before considering any reclamation.
 No singleton, MTP or production performance claim follows from
 these experimental schedules.
+
+## 17 December · Grouped pairs on the two-owner pipeline
+
+Test the same real inputs as dec17FourFifo2 and dec17EightFifo.
+Pair adjacent histories and give each pair one FIFO worker. Two
+or four such workers cross the same two device owners. Reuse
+ifn_small_text_pair_grouped with private-query-v2, the existing
+two-row head and the layer owner's ifn_small_cuda_pair_routes.
+On a mixed route, begin the resident portion, hold the union of
+both selections through cache refill and consume the remaining
+products before ordered reduction. Use the existing callbacks
+for each independent convolution. Hand off both 90 KiB frames
+before transferring ownership. Reacquire GPU 0 once for the head.
+Each partner receives its own greedy ID and logit digest. The
+first tokens still come from independent alternating prompts.
+The pair has a common emission instant after both results are ready.
+
+Raw dec17PairPipeline and dec17PairEight retain run.sh, orig.py and
+experiment.patch. The driver tags the specific stage-pairs path
+separately from scalar and striped dispatch. The original host,
+device and copy libraries are unchanged from the FIFO control.
+No new model kernels. Check the original and grouped arms with
+the same verifier (9747a98 or later). It reconciles the 48 × 8
+picks per transition, duplicate selections with pair tiles, two
+useful transitions per worker step and one exclusive interval
+sequence per worker. Mismatched partners, timelines, profile
+tags and incomplete groups fail the comparison.
+
+```bash
+panel=protected/pair8192/interleaved.json
+for d in dec17FourFifo2 dec17PairPipeline; do
+  python3 -B test/inkling2_small_tc_pair.py "$RAW/dec17WideFinal/serial12.json" \
+    "$RAW/$d/$panel" --pipeline-width 4
+done
+for d in dec17EightFifo dec17PairEight; do
+  python3 -B test/inkling2_small_tc_pair.py "$RAW/dec17WideOracle/combined.json" \
+    "$RAW/$d/$panel" --pipeline-width 8
+done
+```
+
+### Matched initial screen
+
+| Warm metric | Four scalar | Two pairs | Eight scalar | Four pairs |
+|---|---:|---:|---:|---:|
+| Aggregate decode tok/s | 25.12 | 30.74 | 20.56 | 24.15 |
+| Aggregate prefill tok/s | 1,693 | 1,739 | 2,144 | 2,190 |
+| Mean first token s | 19.22 | 18.71 | 30.25 | 29.61 |
+| Output/s with prefill | 12.94 | 14.47 | 12.80 | 14.22 |
+| ITL p50 / p95 / p99 / max ms | 131 / 255 / 373 / 674 | 125 / 165 / 248 / 609 | 365 / 589 / 756 / 1,527 | 277 / 547 / 627 / 1,422 |
+| GPU 0 / 1 upload MiB per transition | 556 / 678 | 555 / 677 | 695 / 931 | 693 / 931 |
+| GPU J per transition | 13.07 | 10.49 | 14.90 | 12.47 |
+| Process CPU / peak RSS GiB | 439% / 377.61 | 465% / 368.30 | 568% / 400.79 | 602% / 380.05 |
+| GPU 0 / 1 peak sampled MiB | 90,870 / 91,268 | 90,870 / 91,260 | 90,694 / 91,264 | 90,700 / 91,268 |
+
+New drivers 96d7951cb91b and c5a7ec65ee25 matched all 1,536 and
+3,072 tokens respectively and all prefill and continuation logit
+digests. Each warm group reported a maximum lead of one token.
+No warm process storage reads on the grouped arms. Decode by group
+including warmup was 31.51, 31.55, 29.98 and 23.27, 22.29, 26.35.
+Each width uses different prompts, identical between arms at that
+width. Count both rows toward throughput. The groups represent
+independent requests, never speculative tokens.
+
+Grouped workers improved aggregate decode 22.4% and 17.4% across
+two warm observations per width. The warm shared tiles removed
+3,942 of 390,144 and 20,598 of 780,288 separate expert products.
+Actual upload bytes barely changed. At B=4 mean ownership time
+per transition before the handoff wait fell from 30.53 to 25.93 ms,
+second-stage time from 34.82 to 30.18 ms, and head time from
+4.09 to 3.40 ms. Waiting to reacquire the head fell from 46.31 to
+2.06 ms per transition, overlapping other work. These experiments
+change both worker count and grouping. They do not measure an
+isolated GEMM speedup.
