@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import summarize
 from analyze_small_union import timings
 from analyze_small_mtp_uploads import attribute
-from analyze_small_pair_uploads import compare, fill_causes, solo_causes
+from analyze_small_pair_uploads import compare, fill_causes, route_lookback, solo_causes
 from replay_small_decode import HEADER, VECTOR, RECORD, LAYERS, STEPS, PROVENANCE, record, traffic, verify
 from replay_small_placement import placement
 from replay_small_continuation import StripeCache, prompt_survival, prompt_union, replay, residency_floor, selection_coverage
@@ -138,6 +138,22 @@ class Decode(unittest.TestCase):
         self.assertEqual(result["ranked"]["payload"], 2 * size)
         trace["routes"][0][1] = [0]
         self.assertEqual(ranked_start(trace, 0)["ranked"]["first"], size)
+
+    def test_lookback_uses_prior_input_only_and_unions_predictions(self):
+        size = resident_bytes(40)
+        trace = dict(routes=[], decode_fills=[])
+        for ids in ([0, 2], [2, 4], [0, 2, 4, 6]):
+            for layer in range(48):
+                picks = ids if layer == 40 else []
+                trace["routes"].append([layer, picks, len(picks) * size])
+                trace["decode_fills"].append([[[layer, e] for e in picks], []])
+        self.assertEqual(route_lookback(trace, [9, 7, 9, 7]),
+                         dict(upload=8*size, previous=3*size, same_token=2*size, either=4*size))
+        with self.assertRaises(ValueError):
+            route_lookback(trace, [9, 7, 9])
+        trace["routes"][0][0] = 1
+        with self.assertRaises(ValueError):
+            route_lookback(trace, [9, 7, 9, 7])
 
     def test_single_stripe_causes_require_matching_untraced_outputs(self):
         initial = [[[l, e] for l in range(48) for e in range(g, 8, 2)] for g in range(2)]

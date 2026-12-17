@@ -5311,3 +5311,60 @@ prompt picks and remote counts. No observed swaps or fresh process
 storage reads. Fresh expert traffic 147.13–147.15 MiB/transition.
 Reverse peak RSS 380,780,300 KiB, sampled GPU peaks 93,352/94,880
 MiB. Both cards returned to idle. No service state changes.
+
+### Can resident work cover scalar refills?
+
+Use dec17OverlapBound/repeat.sh against the archived Nsight databases.
+The initial run.sh assumed a single late wave. The delayed schedule
+can launch one completed refill with the next transfer in flight.
+The replay therefore consumes pairs of projection grids from the end
+of each device's callback until their pick count exactly matches the
+uploaded bytes divided by that layer's expert size. Require eight
+total picks across devices. The remaining leading pair on each GPU,
+if present, is the resident wave. Include the gap between its first
+and last kernels, favoring overlap. Preserve each pair's duration.
+
+Within each post callback take the union across devices separately
+for expert DMA and resident waves. Count their current intersection
+once. Additional overlap is at most the smaller union less the
+intersection, assuming fixed concurrent execution within each union
+and arbitrary placement of one against the other. Sum over callbacks
+with uploads and divide by **all** transitions. Units are ms/step.
+
+| Trace | Refill callbacks | Resident wave | DMA | Overlap | Additional |
+|---|---:|---:|---:|---:|---:|
+| MapRouteProf original | 3,458 | 0.632 | 3.415 | <0.001 | 0.632 |
+| MapRouteProf control | 3,459 | 0.634 | 3.412 | <0.001 | 0.633 |
+| MapRouteProf candidate | 3,459 | 0.633 | 3.420 | <0.001 | 0.632 |
+| ColumnsTraceCode | 2,417 | 1.722 | 12.617 | 0 | 1.722 |
+| DelayQA | 2,417 | 2.470 | 12.239 | 1.218 | 1.251 |
+
+The English traces contain 511 steps each. The two older code
+traces contain 127 each. Scheduling changes the observed durations.
+Do not interpret the last column as a speedup or a bound on changing
+the layer dependencies. Even ideal same-layer overlap covers little
+of the roughly 7.5 ms/step needed to reach 40 tok/s on English.
+Keep the immediate-launch control.
+
+### Would previous routes predict the missing experts?
+
+Replay dec17Lookback/run.sh using the two commands under “Where
+striped solo decode traffic comes from” with --causes --solo.
+All previously recorded fields matched dec17StripeAnalyzeLong and
+dec17StripeAnalyzeCode on all 14 requests. Exclude startup from each.
+Use only earlier decode steps in the same request. The input to
+step i is tokens[i]. Compare each layer's actual fills with the
+same layer's selections one step earlier and at the last occurrence
+of that input token. Union predictions before counting shared bytes.
+Treat all wrong guesses as free and all correct guesses as timely.
+
+| Six fresh requests × 511 steps | Actual MiB/step | Previous | Same token | Either | Coverage |
+|---|---:|---:|---:|---:|---:|
+| Rotation 21.8K | 147.153 | 0.089 | 0.982 | 1.071 | 0.73% |
+| Repository 8K | 507.487 | 10.206 | 21.387 | 31.322 | 6.17% |
+
+Frequent repeat selections can already be resident. Counting those
+as predictable traffic would overstate what speculative copies can
+save. Reject these two predictors for the runtime. These are byte
+coverage estimates at recorded placement, without prompt history,
+eviction feedback or an assumption of equal transfer latency.

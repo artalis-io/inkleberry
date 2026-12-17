@@ -161,6 +161,35 @@ def ranked_start(trace, gpu):
     return result
 
 
+def route_lookback(trace, tokens):
+    """Optimistic byte coverage of actual refills after fill_causes validation.
+
+    Step i consumes tokens[i] and produces tokens[i+1]. Grant perfect
+    filtering of false positives and ignore eviction and available lead time.
+    """
+    routes = trace["routes"]
+    if len(routes) != 48 * (len(tokens) - 1) or len(trace["decode_fills"]) != len(routes):
+        raise ValueError("Incomplete lookback trace")
+    last = {}
+    counts = Counter(upload=0, previous=0, same_token=0, either=0)
+    for step, token in enumerate(tokens[:-1]):
+        earlier = last.get(token)
+        for layer in range(48):
+            i = step * 48 + layer
+            if routes[i][0] != layer:
+                raise ValueError("Out-of-order lookback trace")
+            if not routes[i][2]:
+                continue
+            misses = {e for stripe in trace["decode_fills"][i] for _, e in stripe}
+            previous = misses.intersection(routes[i - 48][1]) if step else set()
+            same = misses.intersection(routes[earlier * 48 + layer][1]) if earlier is not None else set()
+            size = resident_bytes(layer)
+            counts.update(upload=routes[i][2], previous=len(previous) * size,
+                          same_token=len(same) * size, either=len(previous | same) * size)
+        last[token] = step
+    return dict(counts)
+
+
 def solo_causes(serial, trial, *, rank_start=False):
     """Match untraced single-request outputs before attributing striped refills."""
     control, panel = [json.loads((d / "generation.json").read_text()) for d in (serial, trial)]
@@ -192,6 +221,7 @@ def solo_causes(serial, trial, *, rank_start=False):
                 or any(t["hits"] + t["misses"] != selected[t["gpu"]] for t in tiers)):
             raise ValueError("Mismatched stripe selections")
         result = dict(run=i, steps=steps, **fill_causes(trace, steps, tiers, solo=True))
+        result["lookback_bytes"] = route_lookback(trace, run["tokens"])
         if rank_start:
             result["placement"] = [ranked_start(trace, gpu) for gpu in range(2)]
         yield result
