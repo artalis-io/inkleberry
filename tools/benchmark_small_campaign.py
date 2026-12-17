@@ -402,26 +402,28 @@ def compare_solo_cache(control, candidate, *, reset):
     if not reset and any(t["pinned_upload_bytes"] for t in rows[1][0]["prefill_expert_tiers"]):
         raise ValueError("Decode pins were used before the first decode")
 
-    def phase(items):
-        gaps = sorted(t for r in items for t in r["decode_seconds"])
-        elapsed = sum(gaps)
-        if not gaps:
-            raise ValueError("Missing decode intervals")
-        prefill = sum(r["prefill_seconds"] for r in items)
-        result = dict(requests=len(items), useful=len(gaps), prefill_s=prefill, decode_s=elapsed,
-                      decode_tps=len(gaps) / elapsed, wall_s=prefill + elapsed,
-                      p95_ms=1000 * gaps[math.ceil(.95 * len(gaps)) - 1])
-        for name in ("prefill", "decode"):
-            stages = [t for r in items for t in r[name + "_expert_tiers"]]
-            if not stages or any(not 0 <= t["pinned_upload_bytes"] <= t["expert_upload_bytes"] for t in stages):
-                raise ValueError("Invalid pinned upload count")
-            result[name] = {k: sum(t[k] for t in stages) for k in ("expert_upload_bytes", "pinned_upload_bytes")}
-            result[name]["storage_bytes"] = sum(r[name + "_ram"]["process_storage_read_bytes"] for r in items)
-        return result
-
     for path in (control, candidate):
         summarize(path, solo_turnover=True)
-    return [dict(first=phase(arm[:1]), fresh=phase(arm[1:])) for arm in rows]
+    return [dict(first=solo_phase(arm[:1]), fresh=solo_phase(arm[1:])) for arm in rows]
+
+
+def solo_phase(items):
+    gaps = sorted(t for r in items for t in r["decode_seconds"])
+    elapsed = sum(gaps)
+    if not gaps:
+        raise ValueError("Missing decode intervals")
+    prefill = sum(r["prefill_seconds"] for r in items)
+    result = dict(requests=len(items), useful=len(gaps), prefill_s=prefill, decode_s=elapsed,
+                  decode_tps=len(gaps) / elapsed, wall_s=prefill + elapsed,
+                  p95_ms=1000 * gaps[math.ceil(.95 * len(gaps)) - 1],
+                  p99_ms=1000 * gaps[math.ceil(.99 * len(gaps)) - 1])
+    for name in ("prefill", "decode"):
+        stages = [t for r in items for t in r[name + "_expert_tiers"]]
+        if not stages or any(not 0 <= t["pinned_upload_bytes"] <= t["expert_upload_bytes"] for t in stages):
+            raise ValueError("Invalid pinned upload count")
+        result[name] = {k: sum(t[k] for t in stages) for k in ("expert_upload_bytes", "pinned_upload_bytes")}
+        result[name]["storage_bytes"] = sum(r[name + "_ram"]["process_storage_read_bytes"] for r in items)
+    return result
 
 
 def compare_peer(control, candidate):
@@ -984,7 +986,7 @@ def compare_solo_stripe(paths):
     digest = stage.get("sha256", "")
     if (before != after or before.get("continuation") != "scalar-layer-owner-v1"
             or before.get("decode_eviction") != "local-prompt-sqrt-lfu7-match32-v1"
-            or len(before["prompts"]) != 1 or len(runs[0]) < 7 or len({len(arm) for arm in runs}) != 1
+            or len(runs[0]) < 7 or len({len(arm) for arm in runs}) != 1
             or len(cpus) != 7 or stage.get("cpus", [])[:7] != cpus
             or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest)
             or not 0 <= before["expert_pinned_mib"] <= 61420
@@ -993,7 +995,60 @@ def compare_solo_stripe(paths):
                     decode_stage=dict(stage, cpus=cpus, pinned_mib=6)) != before
             or candidate.get("continuation") != "scalar-stripe-v1"):
         raise ValueError("Mismatched solo stripe controls")
+    if before.get("prompt_turnover"):
+        return solo_rotation(paths)
+    if len(before["prompts"]) != 1:
+        raise ValueError("Expected one fixed prompt or distinct solo requests")
     return scalar_reversal(paths, before, runs)
+
+
+def compare_solo_window(paths, *, prefetch=False, retention=False):
+    """Allow one prompt change while preserving the decode and memory contract."""
+    control, trial = [json.loads(p.read_text()) for p in paths]
+    for config in (control, trial):
+        del config["runs"]
+    if retention:
+        if (prefetch or control.pop("scan_keep_rows", None) != 32 or trial.pop("scan_keep_rows", None) != 256):
+            raise ValueError("Expected only the 32 to 256 retention change")
+    elif prefetch:
+        if ("prompt_prefetch" in control or "prefetch_min_rows" in control
+                or trial.pop("prompt_prefetch", None) != "previous-window-yield-v1"
+                or trial.pop("prefetch_min_rows", None) != 8192):
+            raise ValueError("Expected bounded prompt prefetch")
+    else:
+        # The native plan derives the expert tile directly from the window.
+        for config, rows in ((control, 8192), (trial, 22016)):
+            gemm = config.get("expert_gemm", {})
+            if (config.pop("expert_window_rows", None) != rows or gemm.pop("tile_rows", None) != rows // 4
+                    or gemm.get("profile") != "lt-e2m1x4-128-1024col-cut128-nosplit-v1"):
+                raise ValueError("Unexpected expert window or native GEMM tile")
+    if (control != trial or control.get("continuation") not in ("scalar-layer-owner-v1", "scalar-stripe-v1")
+            or not control.get("decode_stage") or len(control["prompts"]) != 7):
+        raise ValueError("Mismatched solo rotation controls")
+    return solo_rotation(paths)
+
+
+def solo_rotation(paths):
+    """Call after checking the exact allowed configuration delta across arms."""
+    panels = []
+    baseline = None
+    for path in paths:
+        report = json.loads(path.read_text())
+        summarize(path, solo_turnover=True)
+        _, signatures = turnover_identity(report)
+        if baseline is None:
+            baseline = signatures
+        if signatures != baseline or any(len(row[0]) != report["generate"] for row in signatures):
+            raise ValueError("Incomplete or divergent solo rotation")
+        runs = report["runs"]
+        panel = {}
+        for label, group, prompts in (("first", runs[:1], report["prompts"][:1]),
+                                      ("fresh", runs[1:], report["prompts"][1:])):
+            phase = solo_phase(group)
+            phase["prefill_tps"] = sum(map(len, prompts)) / phase["prefill_s"]
+            panel[label] = phase
+        panels.append(panel)
+    return panels
 
 
 def scalar_reversal(paths, before, runs):
@@ -1058,6 +1113,11 @@ if __name__ == "__main__":
     stage.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     stripe = cmd.add_parser("compare-solo-stripe")
     stripe.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
+    window = cmd.add_parser("compare-solo-window")
+    window.add_argument("reports", nargs=2, type=Path, metavar="REPORT")
+    change = window.add_mutually_exclusive_group()
+    change.add_argument("--retention", action="store_true", help="Compare scan cutoffs of 32 and 256")
+    change.add_argument("--prefetch", action="store_true", help="Hold window size fixed and enable yielding prefetch")
     pins = cmd.add_parser("compare-decode-pins")
     pins.add_argument("reports", nargs=2, type=Path, metavar="REPORT")
     admission = cmd.add_parser("compare-solo-admission")
@@ -1100,6 +1160,8 @@ if __name__ == "__main__":
         print(json.dumps(compare_decode_stage(args.reports), allow_nan=False))
     elif args.action == "compare-solo-stripe":
         print(json.dumps(compare_solo_stripe(args.reports), allow_nan=False))
+    elif args.action == "compare-solo-window":
+        print(json.dumps(compare_solo_window(args.reports, prefetch=args.prefetch, retention=args.retention), allow_nan=False))
     elif args.action == "compare-decode-pins":
         print(json.dumps(compare_decode_pins(*args.reports), allow_nan=False))
     elif args.action == "compare-solo-admission":

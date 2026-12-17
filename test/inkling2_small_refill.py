@@ -1411,6 +1411,20 @@ class PrefetchTest(unittest.TestCase):
         self.pool.submit.assert_not_called()
         self.plan.observe(1, [0, 1, 2, 3, 0])
 
+    def test_decode_requires_completed_prompt_ownership(self):
+        self.plan.require_idle()
+        self.plan.start(self.loader, 1)
+        with self.assertRaisesRegex(RuntimeError, "Unfinished"):
+            self.plan.require_idle()
+        self.plan.join()
+        # The transfer returned but the route still has to account for it.
+        with self.assertRaisesRegex(RuntimeError, "Unfinished"):
+            self.plan.require_idle()
+        self.caches[0].entries.update({(1, 0): (10, 4), (1, 2): (20, 4)})
+        self.caches[0].misses = 2
+        self.plan.observe(1, [0, 2])
+        self.plan.require_idle()
+
     def test_prefetch_only_previous_ram_misses_once(self):
         for _ in range(3):
             self.plan.start(self.loader, 1)

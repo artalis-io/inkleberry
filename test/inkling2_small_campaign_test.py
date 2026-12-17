@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from benchmark_small_campaign import compare_solo_stripe, compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
+from benchmark_small_campaign import compare_solo_window, compare_solo_stripe, compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
 from analyze_small_campaign import pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
@@ -893,6 +893,42 @@ class Campaign(unittest.TestCase):
         self.assertIn("decode", compare_solo_stripe([other, self.path, other]))
         check(scan_keep_rows=32)
         with self.assertRaisesRegex(ValueError, "stripe controls"):
+            compare_solo_stripe([other, self.path, other])
+
+        # A fresh panel may vary across requests, never between matched arms.
+        for report in (data, control):
+            report.update(prompts=[[i, 1] for i in range(7)], prompt_turnover=True)
+            report["runs"] = [dict(row, tokens=[i, 8], tc_picks=[384, 384],
+                                   prefill_expert_tiers=tiers, decode_expert_tiers=tiers)
+                              for i, row in enumerate(report["runs"])]
+        other.write_text(json.dumps(control))
+        self.path.write_text(json.dumps(data))
+        panels = compare_solo_stripe([other, self.path, other])
+        self.assertEqual(panels[1]["first"]["requests"], 1)
+        self.assertEqual(panels[1]["fresh"]["useful"], 6)
+        self.assertEqual(panels[1]["fresh"]["prefill_tps"], 1)
+        plan = dict(profile="lt-e2m1x4-128-1024col-cut128-nosplit-v1", tile_rows=2048)
+        other.write_text(json.dumps(dict(data, expert_window_rows=8192, expert_gemm=plan)))
+        wide = dict(data, expert_window_rows=22016, expert_gemm=dict(plan, tile_rows=5504))
+        self.path.write_text(json.dumps(wide))
+        self.assertEqual(compare_solo_window([other, self.path])[1], panels[1])
+        with self.assertRaisesRegex(ValueError, "bounded prompt"):
+            compare_solo_window([other, self.path], prefetch=True)
+        self.path.write_text(json.dumps(dict(wide, expert_gemm=plan)))
+        with self.assertRaisesRegex(ValueError, "GEMM tile"):
+            compare_solo_window([other, self.path])
+        self.path.write_text(json.dumps(dict(wide, scan_keep_rows=32)))
+        with self.assertRaisesRegex(ValueError, "rotation controls"):
+            compare_solo_window([other, self.path])
+        other.write_text(json.dumps(dict(wide, scan_keep_rows=32)))
+        with self.assertRaisesRegex(ValueError, "retention change"):
+            compare_solo_window([other, self.path], retention=True)
+        self.path.write_text(json.dumps(dict(wide, scan_keep_rows=256)))
+        self.assertEqual(compare_solo_window([other, self.path], retention=True)[1], panels[1])
+        other.write_text(json.dumps(control))
+        data["runs"][4]["prefill_logits_sha256"] = "df"*32
+        self.path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "divergent"):
             compare_solo_stripe([other, self.path, other])
 
     def test_continuation_counts_only_scalar_steps_and_checks_boundary(self):

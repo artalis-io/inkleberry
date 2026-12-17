@@ -1772,9 +1772,12 @@ class PromptPrefetch:
         self.uploads = ()
         self.reset(0)
 
-    def reset(self, prompt_rows):
-        if self.layer is not None or self.ahead:
+    def require_idle(self):
+        if self.layer is not None or self.ahead or self.future is not None:
             raise RuntimeError("Unfinished Small prefetch")
+
+    def reset(self, prompt_rows):
+        self.require_idle()
         self.previous = None
         # Short transitions showed high miss amplification. Do not
         # speculate or carry selection history across those requests.
@@ -2399,6 +2402,10 @@ def generate(args, library, loader, profile, caches, refill=None):
                         cache.frequency.reset(cache.entries)
                 with ram.pageable_prompt() if getattr(args, "pin_decode", False) else nullcontext():
                     tokens = [first_token(step, prompt, args.prefill_width, args.prompt_last)]
+                    if loader.prefetch:
+                        # Both descriptor tables must be back with the owner
+                        # before exposing the decode rings or changing policy.
+                        loader.prefetch.require_idle()
                 ttft = time.monotonic() - start
                 if energy:
                     ready_mj = read_energy()
@@ -3198,36 +3205,33 @@ def capture(args, identity, shards, library, profile, cases, ram, cuda, attentio
                 settings = numerical_settings(args, library, loader) if args.continue_tc else None
                 qualify(args, library, loader, profile, token_step, caches, native=settings)
             else:
-                if args.prompt_prefetch:
-                    from concurrent.futures import ThreadPoolExecutor
-                    if not ram.reader:
-                        raise ValueError("Prompt prefetch requires non-evicting RAM")
-                    # Drain on error before closing mapped weights or RAM.
-                    with ThreadPoolExecutor(max_workers=1) as executor:
+                with ExitStack() as session:
+                    if args.tc_interleave:
+                        states = [CudaAttention(args.cuda_attention, a.gpu, a.first, a.end)
+                                  for a in attention]
+                        child = bind(args, shards, ram, cuda, states, caches, handoff)
+                        session.callback(child.layer_files.close)
+                    refill = None
+                    if args.decode_stage:
+                        if args.solo_stripe or args.tc_interleave:
+                            refill = paired_staging(session, args.decode_stage, args.stage_cpus)
+                        else:
+                            refill = session.enter_context(decode_staging(args.decode_stage, args.stage_cpus))
+                    if args.prompt_prefetch:
+                        from concurrent.futures import ThreadPoolExecutor
+                        if not ram.reader:
+                            raise ValueError("Prompt prefetch requires non-evicting RAM")
+                        # Prompt workers never borrow the decode rings. Drain
+                        # them on error before closing the mapped weights.
+                        executor = session.enter_context(ThreadPoolExecutor(max_workers=1))
                         loader.prefetch = PromptPrefetch(executor, caches, yield_to_route=args.prefetch_yield,
                                                          next_mx=args.prefetch_next_mx,
                                                          first_window=args.prefetch_first_window)
-                        if args.tc_interleave:
-                            with ExitStack() as pair:
-                                states = [CudaAttention(args.cuda_attention, a.gpu, a.first, a.end)
-                                          for a in attention]
-                                child = bind(args, shards, ram, cuda, states, caches, handoff)
-                                pair.callback(child.layer_files.close)
-                                child.prefetch = loader.prefetch
-                                refill = (paired_staging(pair, args.decode_stage, args.stage_cpus)
-                                          if args.decode_stage else None)
-                                generate_interleaved(args, library, (loader, child), profile, caches, refill)
-                        else:
-                            generate(args, library, loader, profile, caches)
-                elif args.solo_stripe:
-                    with ExitStack() as teams:
-                        refill = paired_staging(teams, args.decode_stage, args.stage_cpus)
+                    if args.tc_interleave:
+                        child.prefetch = loader.prefetch
+                        generate_interleaved(args, library, (loader, child), profile, caches, refill)
+                    else:
                         generate(args, library, loader, profile, caches, refill)
-                elif args.decode_stage:
-                    with decode_staging(args.decode_stage, args.stage_cpus) as refill:
-                        generate(args, library, loader, profile, caches, refill)
-                else:
-                    generate(args, library, loader, profile, caches)
         finally:
             loader.layer_files.close()
         if checkpoint_identity(args.model) != identity:
@@ -3488,7 +3492,7 @@ if __name__ == "__main__":
         if not (args.continue_tc and args.tc_rank_prompt and args.no_peer_access and args.logit_digest
                 and not (args.verify_mtp or args.decode_peer or args.expert_lookahead or args.pipeline)
                 and (args.tc_interleave == "stripe" and args.tc_parallel_refill if args.tc_interleave
-                     else not args.prompt_prefetch)
+                     else not args.prompt_prefetch or args.prefetch_yield)
                 and 0 <= args.expert_pinned_mib <= 61432 - 6 * teams
                 and len(set(args.stage_cpus)) == len(args.stage_cpus) == 7 * teams
                 and all(0 <= cpu < 1024 for cpu in args.stage_cpus)):
@@ -3722,8 +3726,7 @@ if __name__ == "__main__":
                                                and args.prompt_turnover and args.repeat >= 2):
         parser.error("--mixed-workers requires repeated four-lane mixed turnover")
     solo_frequency = args.tc_prompt_frequency and args.tc_interleave is None
-    if args.solo_stripe and not (solo_frequency and args.decode_post and args.decode_stage
-                                 and not args.prompt_prefetch):
+    if args.solo_stripe and not (solo_frequency and args.decode_post and args.decode_stage):
         parser.error("--solo-stripe needs solo staged frequency decode with decode post")
     if solo_frequency and not (args.tc_match_slots and args.decode_stage and args.layer_cut == 24):
         parser.error("Solo frequency requires matched slots and staged 24/24 decode")

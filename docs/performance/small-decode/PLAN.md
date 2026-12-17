@@ -2639,3 +2639,220 @@ inputs. The faster repeated-request completion merits a separate
 fresh-prompt rotation and longer continuation test before considering
 a scheduling change. Neither result clears 40 tok/s or requalifies
 the 21,800-token fresh prefill target. No new MTP or serving claim.
+
+## 17 December · Changing long prompts followed by scalar decode
+
+Hypothesis from the repeated 8K screen: retaining the prompt layout
+during decode saves the next prefill some traffic. The open question
+was whether it still helps on a different request. Run three processes
+in local / stripe / local order under the same reservation, using
+the integrated recipe above with the following overrides.
+
+```sh
+export TC_TURNOVER=solo SUITE=dev LENGTH=21800 REPEAT=7 TC_OUTPUTS=128
+for arm in local stripe back
+do
+    export OUT=$PWD/$arm SOLO_STRIPE=0
+    export INKLEBERRY_SMALL_STAGE_CPUS=4,12,28,36,44,52,60
+    if [ "$arm" = stripe ]; then
+        export SOLO_STRIPE=1 INKLEBERRY_SMALL_STAGE_CPUS=$INKLEBERRY_SMALL_STAGE_CPUS,5,13,29,37,45,53,61
+    fi
+    bash tools/benchmark_small_campaign.sh extended || exit 1
+done
+python3 -B tools/benchmark_small_campaign.py compare-solo-stripe \
+    {local,stripe,back}/long21800/generation.json
+```
+
+The C prompt starts each process. Pool the following six unseen
+prompts by total tokens over total seconds per phase. English,
+TypeScript, JSON, math, legal and extraction contribute 130,800
+input tokens and 762 decode transitions per arm. Each first prediction
+is charged to TTFT. No repeated prefix or reused history. Each input
+has one observation per process. p99 pools individual decode intervals.
+All arms use 74/80 GiB expert budgets, zero permanently pinned experts,
+mapped backing and 32-row scan retention. See each run.sh for builds,
+GPU guards and the initial environment. Commands below use the current
+analysis tool against the raw campaign root.
+
+### 8,192-row expert window
+
+dec17FreshFull at 353fcad. The common CUDA, host and frame window splits
+each prompt into three passes (144 layer windows). All 21 complete
+generations matched across arms, including prompt and decode logit
+hashes and per-GPU prompt selection counts. The first predictions
+and prompt digests agreed with mxcountRotation22. No sampled swap.
+
+| Fresh metric | Local | Stripe | Local return |
+|---|---:|---:|---:|
+| Prefill tok/s | 1,257 | 1,545 | 1,330 |
+| Decode tok/s | 24.75 | 28.44 | 24.92 |
+| Mean TTFT s | 17.35 | 14.11 | 16.39 |
+| Mean wall s | 22.48 | 18.57 | 21.49 |
+| Upload GiB/prompt | 205.78 | 149.25 | 205.78 |
+| Upload MiB/transition | 338.80 | 152.08 | 338.80 |
+| p50/p95/p99 ms | 37.02/60.70/77.42 | 33.80/42.94/53.50 | 36.98/60.08/76.08 |
+| GPU J/transition | 13.07 | 12.60 | 13.19 |
+| Process storage reads GB | 8.67 | 1.27 | 0.0075 |
+
+First-request decode was 18.90 / 26.10 / 18.69 tok/s. GPU peaks
+were 91,898 / 93,420 MiB across the three processes and RSS peaked
+at 363.12 GiB. Storage reads varied substantially, especially in the
+first arm. Against the faster return control, striping won all six
+decode comparisons, raised pooled decode by 14.1% and reduced mean
+wall time by 13.6%. This reverses the warm decode result on identical
+8K prompts. Both workload and length changed.
+
+### 22,016-row expert window
+
+Build dec17WideSoloBuild with IFN_SMALL_PASS_22016 in place of
+IFN_SMALL_PASS_8K in all three libraries. Use the same scalar host
+experiment and dec17SoloBuild1/build.sh with that substitution.
+dec17WideSoloBuild/run.sh records the commands. SHA-256 prefixes
+e937565d939e CUDA, fc322a34e7aa host and 13cfc148c31d frame.
+The NVFP4x4 plan derives its expert tile as one quarter of the
+window. This changes 2,048 to 5,504 rows while keeping the same
+plan family. There is one pass (48 layer windows). The prompt
+scan ranks residency once using the whole prompt. The previous
+build ranked after each of three windows, ending with 5,416 rows.
+The same 32-pick cutoff selects different sets across these builds.
+
+Run dec17FreshWide with the larger build. Check all three arms
+against their smaller counterparts and the fixed prefill evidence
+in mxcountRotation22. Every prompt matched the first prediction,
+logit digest and per-device selection counts. All 21 complete
+generations matched dec17FreshFull. No fresh storage reads.
+
+```sh
+for arm in local stripe back
+do
+    python3 -B tools/benchmark_small_campaign.py compare-solo-window \
+        "$RAW"/{dec17FreshFull,dec17FreshWide}/"$arm"/long21800/generation.json
+done
+```
+
+| Fresh metric | Local | Stripe | Local return |
+|---|---:|---:|---:|
+| Prefill tok/s | 1,389 | 1,700 | 1,371 |
+| Decode tok/s | 23.25 | 21.46 | 23.46 |
+| Mean TTFT s | 15.69 | 12.82 | 15.90 |
+| Mean wall s | 21.15 | 18.74 | 21.32 |
+| Upload GiB/prompt | 212.93 | 156.40 | 212.93 |
+| Upload MiB/transition | 414.21 | 451.07 | 414.21 |
+| p50/p95/p99 ms | 37.94/71.52/100.68 | 40.59/76.58/126.02 | 37.46/72.04/99.76 |
+| GPU J/transition | 13.91 | 15.49 | 13.84 |
+
+First-request decode was 17.01 / 19.93 / 17.49 tok/s. GPU peaks
+were 93,358 / 94,880 MiB and RSS peaked at 363.13 GiB. Against the
+8,192-row striped run, the wider build saved 1.29 s of prefill
+but required 299 MiB more per decode step. At the historical 53.6
+GiB/s single-link rate, that increment alone would take 5.45 ms
+if serialized. Even a perfectly balanced 107.1 GiB/s split costs
+2.73 ms before staging. Observed mean transition time increased
+by 11.43 ms. Reject the wider build with these settings as a decode
+optimization. Isolate prefetch and retention before choosing a window.
+
+### Yielding prompt prefetch with scalar DMA teams
+
+dec17FreshOverlap uses the larger build and the new qualification
+driver (13e4358f742f). Set PROMPT_PREFETCH=1 and PREFETCH_YIELD=1.
+Use prior prompt demand from stable RAM while the next prompt runs
+attention. The router requests a stop, joins outstanding uploads and
+charges all traffic including unused predictions. Require all pending
+accounting to finish before publishing the decode rings. Drain the
+prefetch executor before closing either mapped weights or staging
+resources on failure. No CPU cores or pinned buffers were added.
+The scheduled uploads can interrupt the cold slot ordering.
+
+```sh
+for arm in local stripe back
+do
+    python3 -B tools/benchmark_small_campaign.py compare-solo-window --prefetch \
+        "$RAW"/{dec17FreshWide,dec17FreshOverlap}/"$arm"/long21800/generation.json
+done
+```
+
+| Fresh metric | Local | Stripe | Local return |
+|---|---:|---:|---:|
+| Prefill tok/s | 1,716 | 2,041 | 1,672 |
+| Decode tok/s | 23.24 | 20.86 | 23.04 |
+| Mean TTFT s | 12.70 | 10.68 | 13.04 |
+| Mean wall s | 18.17 | 16.77 | 18.55 |
+| Upload GiB/prompt | 227.80 | 172.19 | 227.35 |
+| Prefetched GiB/prompt | 95.30 | 90.12 | 92.95 |
+| Unused subset GiB/prompt | 14.79 | 15.48 | 14.34 |
+| Upload MiB/transition | 416.15 | 457.32 | 416.11 |
+| p50/p95/p99 ms | 37.39/73.56/108.38 | 41.74/79.47/130.11 | 37.94/71.88/103.29 |
+| GPU J/transition | 13.95 | 15.79 | 14.00 |
+
+All 21 matched the same reference IDs, logit digests and pick counts.
+First decode speeds were 17.52 / 19.90 / 14.87 tok/s. GPU peaks
+93,358 / 94,880 MiB, peak RSS 363.13 GiB, zero fresh process storage
+reads. Prefetch helped all three prefill arms. Striping with prefetch
+cut mean request time by 1.97 s versus the same placement without
+prefetch but increased decode p99. Keep opt-in for the next screen.
+
+### Protect fewer experts in the large scan
+
+The 32-pick cutoff represents 0.59% of the smaller build's final
+window, but just 0.15% of a 21,800-row scan. Use the existing
+SCAN_KEEP_ROWS=256 option (1.17%) with wide striped prefetch to
+evict less frequent experts first.
+Use the striped arm from dec17FreshOverlap, dec17FreshKeep256, then
+dec17FreshKeepBack. Each runs in a separate process. Keep all other
+settings fixed, including pinned memory, resident expert budget and
+prefetch yielding. Check both controls against the same candidate.
+
+```sh
+for control in dec17FreshOverlap dec17FreshKeepBack
+do
+    python3 -B tools/benchmark_small_campaign.py compare-solo-window --retention \
+        "$RAW/$control/stripe/long21800/generation.json" \
+        "$RAW/dec17FreshKeep256/stripe/long21800/generation.json"
+done
+```
+
+| Fresh metric | 32 | 256 | 32 return |
+|---|---:|---:|---:|
+| Prefill tok/s | 2,041 | 2,043 | 2,107 |
+| Decode tok/s | 20.86 | 23.84 | 21.23 |
+| Mean wall s | 16.77 | 16.00 | 16.32 |
+| Upload MiB/transition | 457.32 | 235.55 | 457.64 |
+| p99 ms | 130.11 | 63.75 | 126.24 |
+| GPU J/transition | 15.79 | 14.61 | 15.48 |
+
+All 21 matched. Every fresh decode was faster at 256. Versus the
+faster control that is +12.3% pooled decode, −3.1% prefill and
+−2.0% wall time. First request decode was 19.90 / 22.79 / 19.94.
+Zero fresh storage reads, same sampled GPU and host peaks as the
+previous panel. This test establishes sensitivity to the cutoff.
+It cannot establish an optimal value across contexts or workloads.
+
+### Smaller window with prefetch and 32-pick cutoff
+
+dec17FreshSmallOverlap repeated just the striped dec17FreshFull
+arm with yielding prefetch and driver 13e4358f742f. Recheck using
+compare-solo-window --prefetch with those two stripe reports in
+control / trial order. First TTFT 23.61 s, first decode 25.73 tok/s.
+Fresh prefill improved from 1,545 to 1,717 tok/s. Mean TTFT
+12.69 s and wall 17.19 s. Fresh decode 28.27 tok/s (27.23–29.57),
+ITL 34.01/44.21/51.85 ms, 12.55 GPU J/transition. Uploads averaged
+153.31 GiB per prompt (38.49 prefetched, 5.79 unused) and 152.10 MiB
+per transition. Sampled peaks 91,882 / 93,416 MiB, 363.12 GiB RSS.
+No fresh process storage reads. One screen, no separate return arm.
+
+Across all twelve processes, 84/84 generations matched on all 128
+IDs, prompt and continuation logit hashes and prompt pick counts.
+No sampled swap. Seven distinct prompts are represented. The counts
+do not establish full per-token routing equivalence. The local Small
+checks passed (231 discovered tests, 85 refill, 24 expert RAM and
+11 audit tests). No changes to Mini, inference ABI or defaults.
+
+Keep the smaller striped configuration as the long-input decode
+control. The larger prefetched window at 256 gave the shortest mean
+wall for 128 outputs. At the observed rates the smaller prefetched
+window recovers its 2.02 s TTFT disadvantage after roughly 308
+transitions if rates hold. Test at least 512 outputs on changing
+prompts before treating this extrapolation as a scheduling rule.
+The 40 tok/s solo objective remains open. These integrated tests
+include scalar staging and a different memory policy from the
+2,344 tok/s prefill-only rotation. They do not requalify that gate.
