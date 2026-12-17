@@ -4121,3 +4121,97 @@ Keep the opt-in selector for subsequent trials. A single bracket
 scan predicts ~0.62 ms savings, so avoid attributing the entire
 difference to it. The 40 tok/s target still needs ~9.3 ms more
 per transition at this input length.
+
+### Return striped expert rows and their destination slots together
+
+In dec17FreshLongTrace the no-upload return interval alone had
+1.495 ms/transition with both devices idle. The sender already
+gathers projected vectors into dead gate/up scratch. In the baseline
+the owner requests the slot ID array first, then the payload in a
+second peer copy. On this unmapped pair each copy has two staged
+legs. Eliminate a submission by writing the IDs as bit-preserving
+32-bit words immediately after the packed rows, then reading them
+during the original scatter. Byte volume, expert math, final sum
+order, synchronization and device allocations stay fixed. Preserve
+the prefill partial-sum path. A compile-time scratch bound and
+a two-row limit protect the extra words.
+
+Build with dec17PackBuild/build.sh (dec17ColumnsBuild plus
+`-DIFN_SMALL_PACKED_RETURN`). CUDA SHA-256 prefixes 1c3d5fc14c5a
+and 28b3eff7f918. For each device as layer owner test NVFP4 layer
+0 and MXFP8 layer 40. Compare outputs with the single-device
+fixture and check failed refills and subsequent reuse. In
+dec17PackQual/run.sh run `python3 -B test/inkling2_small_cuda_ep.py
+"$CUDA" --check-parallel` directly and under Compute Sanitizer
+memcheck and initcheck. Both reported zero errors. Then use
+`--time-parallel` on CPU 16. Time the entire resident decode_rows
+call with 20 warm-ups, 200 samples, four remote picks per row,
+no expert upload and full or zero pair overlap. Check output bytes
+outside the timer. One-row results use just the first input in each
+pair fixture.
+
+| Resident callback µs, median across eight cases | Before | Combined | After |
+|---|---:|---:|---:|
+| One row p50 | 172.92 | 159.51 | 171.13 |
+| One row p95 | 177.74 | 169.64 | 174.72 |
+| Two rows p50 | 245.06 | 227.75 | 238.16 |
+| Two rows p95 | 253.55 | 234.98 | 244.07 |
+
+All 16 case medians improved against both controls in the first
+run. These hot projection fixtures omit the live model's attention,
+post-convolution and cache churn. They provide no end-to-end batching
+rate. The two-row fixture also omits speculation and rollback.
+
+dec17PackQA/run.sh repeats the greedy QA environment with the lanes
+host 18be31e86bab fixed. Switch only CUDA between the columns
+control and the new build. Use `before`, `lanes` (packed), `after`
+in that order. Pool the six fresh prompts per arm as above.
+
+| 21,800 inputs / 512 outputs | Before | Combined | After |
+|---|---:|---:|---:|
+| Initial decode tok/s | 26.32 | 26.77 | 26.50 |
+| Fresh decode tok/s | 28.90 | 29.45 | 29.11 |
+| Fresh prefill tok/s | 2,091 | 2,097 | 2,107 |
+| Fresh median TTFT s | 10.376 | 10.337 | 10.236 |
+| Pooled p50/p95/p99 ms | 33.44/42.71/50.04 | 32.73/42.50/50.14 | 33.23/42.54/50.25 |
+| Expert MiB/transition | 147.160 | 147.163 | 147.191 |
+| GPU J/transition | 12.53 | 12.48 | 12.58 |
+| Sampled peak GPU MiB | 93352/94880 | 93352/94880 | 93346/94878 |
+| Process peak RSS KiB | 380775368 | 380775704 | 380777196 |
+| Process CPU % | 194 | 195 | 194 |
+
+All 21 matched token IDs, both logit digests, prompt selection
+counts and remote decode picks. No swap or process storage reads.
+The packed arm was faster on all six fresh inputs than both controls,
+by median 0.641 and 0.485 ms/transition respectively. Pooled gains
+were 1.91% and 1.16%. p99 fell between the controls. Keep the
+experiment available without changing defaults. The greedy and packed
+experiments used separate brackets, so do not sum their gains.
+
+dec17PackQualEdge repeated the fixture with poisoned output buffers
+before each timed call and explicit two-row all-local/all-remote
+checks (0 or 16 returned slots). Both sanitizers again reported
+zero errors. All eight one-row and six of eight two-row p50s beat
+both controls. Two layer-0 cases on owner 1 lost to the return
+control by 0.14 and 1.40 µs. No universal pair speedup claim.
+
+**Check the mechanism.** dec17PackProf repeats the fresh English
+trace with the greedy lanes host and packed CUDA build, checking
+against dec17PackQA/lanes/long21800. Compare with the earlier
+dec17FreshLongTrace. Group CUPTI_ACTIVITY_KIND_MEMCPY by copyKind
+1 and 2 where srcKind and dstKind are both 2. Each staged leg
+carried exactly 2,289,282,812 bytes in both captures. Copies fell
+from 98,503 to 74,035 per leg, removing one small transfer in
+24,468 of 24,528 layer visits. Both traces had 21,068 no-upload
+post callbacks. On those callbacks, normalized over all 511 steps,
+the return interval fell from 1.736 to 1.295 ms and its idle
+component from 1.495 to 1.085 ms. Selection-to-first-projection
+idle now exceeds return idle (1.196 vs 1.085 ms). Test the two
+outbound messages next. The traces also differ in selector and
+prefetch timing. The new trace uploaded 17,915,904 and 23,887,872
+more expert bytes than its untraced control. Use only the matched
+untraced bracket above for the performance comparison.
+
+dec17PackFallback rebuilt the original columns flags against the
+updated source with packed return disabled. The expanded
+`--check-parallel` fixture passed on both owners and formats.

@@ -22,13 +22,37 @@ __global__ void ifn_small_ep_reduce(float *sum, const float *out, const ifn_smal
     sum[index] = peer ? value + peer[index] : value;
 }
 #endif
+#ifdef IFN_SMALL_PACKED_RETURN
+#if !defined(IFN_SMALL_PAIR_EXPERTS) || !defined(IFN_SMALL_EP_SUM)
+#error "Packed decode return requires independent stripes and prompt reduction"
+#endif
+constexpr bool ifn_small_trailer = true;
+#else
+constexpr bool ifn_small_trailer = false;
+#endif
+
 // Recycle the dead gate/up rows as a packed return buffer on each GPU.
-template<bool gather>
-__global__ void ifn_small_ep_move(float *packed, float *slots, const int *order) {
+template<bool gather, bool trailer = false>
+__global__ void ifn_small_ep_move(float *packed, float *slots, const int *order, int count = 0) {
     const int row = ifn_small_pick_row();
     const int col = ifn_small_pick_column() * blockDim.x + threadIdx.x;
     const int src = row * ifn_small_width + col;
-    const int dst = order[row] * ifn_small_width + col;
+    // A decode stripe returns at most sixteen rows. Put their original
+    // slot IDs after the payload to avoid a second staged peer transfer.
+    int slot;
+    if constexpr (trailer) {
+        float *ids = packed + count * ifn_small_width;
+        if constexpr (gather) {
+            slot = order[row];
+            if (col == 0)
+                ids[row] = __int_as_float(slot);
+        } else {
+            slot = __float_as_int(ids[row]);
+        }
+    } else {
+        slot = order[row];
+    }
+    const int dst = slot * ifn_small_width + col;
     if constexpr (gather)
         packed[src] = slots[dst];
     else
@@ -158,23 +182,32 @@ ifn_small_cuda_ep_join(ifn_small_cuda_work *owner, ifn_small_cuda_work *peer) {
                 p->up, p->output, p->routes, peer->gpu, nullptr);
 #endif
         } else {
-            ifn_small_ep_move<true><<<grid, 256, 0, peer->stream>>>(p->up, p->output, p->order);
+            if constexpr (ifn_small_trailer) {
+                static_assert(!ifn_small_trailer ||
+                              sizeof(p->up) >= 2 * ifn_small_router_top * (ifn_small_width + 1) * sizeof(float));
+                if (picks > 2 * ifn_small_router_top)
+                    return cudaErrorInvalidValue;
+            }
+            ifn_small_ep_move<true, ifn_small_trailer><<<grid, 256, 0, peer->stream>>>(
+                p->up, p->output, p->order, remote);
         }
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
         IFN_SMALL_CUDA_TRY(cudaStreamSynchronize(peer->stream));
         IFN_SMALL_CUDA_TRY(cudaSetDevice(owner->gpu));
         // Stream order retires all local users of order and up before reuse.
-        if (!reduce)
+        if (!reduce && !ifn_small_trailer)
             IFN_SMALL_CUDA_TRY(cudaMemcpyPeerAsync(q->order, owner->gpu, p->order,
                 peer->gpu, remote * sizeof(int), owner->stream));
         const int count = reduce ? owner->pending_rows : remote;
+        const int words = count * ifn_small_width + (!reduce && ifn_small_trailer ? remote : 0);
         IFN_SMALL_CUDA_TRY(cudaMemcpyPeerAsync(q->up, owner->gpu, p->up,
-            peer->gpu, count * ifn_small_width * sizeof(float), owner->stream));
+            peer->gpu, words * sizeof(float), owner->stream));
 #ifdef IFN_SMALL_EP_SUM
         owner->peer_sum = reduce;
 #endif
         if (!reduce) {
-            ifn_small_ep_move<false><<<grid, 256, 0, owner->stream>>>(q->up, q->output, q->order);
+            ifn_small_ep_move<false, ifn_small_trailer><<<grid, 256, 0, owner->stream>>>(
+                q->up, q->output, q->order, remote);
             IFN_SMALL_CUDA_TRY(cudaGetLastError());
         }
         IFN_SMALL_CUDA_TRY(cudaStreamSynchronize(owner->stream));

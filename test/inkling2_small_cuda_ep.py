@@ -79,7 +79,33 @@ def resident_decode(layer, owner, peer, matrix, inputs, measure):
         print(layer, gpu.gpu, hex(mask), len(times), statistics.median(times) / 1000, p95 / 1000)
 
 
-def joint_decode(layer, cache, loader, matrix, striped=None):
+def time_stripe(layer, cache, loader, matrix, bias, inputs, references, shared):
+    """Time one complete resident router, projection and ordered return per sample."""
+    peer = cache.ep_peer
+    for count in (1, 2):
+        vector = C.c_float * HIDDEN
+        source = (vector * count)(*inputs[:count])
+        expected = bytes(references)[:C.sizeof(source)]
+        result = type(source)()
+        before = cache.uploaded + peer.uploaded
+        samples = []
+        for iteration in range(220):
+            C.memset(result, 0xff, C.sizeof(result))
+            remote = loader.remote_picks
+            start = time.perf_counter_ns()
+            cache.decode_rows(loader, layer, matrix, bias, source, count, result, True, True, None)
+            elapsed = time.perf_counter_ns() - start
+            if (bytes(result) != expected or cache.uploaded + peer.uploaded != before
+                    or loader.remote_picks - remote != count * TOP_K // 2):
+                raise AssertionError("Invalid resident stripe sample")
+            if iteration >= 20:
+                samples.append(elapsed)
+        p95 = sorted(samples)[math.ceil(len(samples) * .95) - 1]
+        print("resident", layer, cache.projections.gpu, count, shared, len(samples),
+              statistics.median(samples) / 1000, p95 / 1000)
+
+
+def joint_decode(layer, cache, loader, matrix, striped=None, timed=False):
     """Check cold, resident and split pairs against two independent scalar reductions."""
     gpu = cache.projections
     lib = gpu.lib
@@ -95,7 +121,7 @@ def joint_decode(layer, cache, loader, matrix, striped=None):
     address = C.addressof(matrix)
     router = gpu.router_address(layer, address)
     loader.shared_picks = 0
-    for shared in (8, 8, 4, 0, 4):
+    for visit, shared in enumerate((8, 8, 4, 0, 4)):
         bias = (C.c_float * EXPERTS)(*([2] * shared))
         inputs = [vector(1), vector(-0.75)]
         rows = (vector * 2)(*inputs)
@@ -146,6 +172,8 @@ def joint_decode(layer, cache, loader, matrix, striped=None):
                 if (bytes(result) != bytes(ref) or bytes(actual.ids) != bytes(route.ids)
                         or bytes(actual.coefficients) != bytes(route.coefficients)):
                     raise AssertionError("Striped scalar route or ordered sum differs")
+        if timed and visit in (1, 3):
+            time_stripe(layer, striped, loader, address, bias, inputs, rows, shared)
     if striped and striped.live is not None:
         # Force all-local, all-remote, and mixed routes after retiring both
         # slot tables. Exercise a failed refill before retrying the same row.
@@ -197,6 +225,19 @@ def joint_decode(layer, cache, loader, matrix, striped=None):
             run()
             if bytes(result) != bytes(ref):
                 raise AssertionError("Scalar stripe retry or single-owner route differs")
+            if first is not None:
+                # Cover both extremes of the return buffer, zero or all 16
+                # slots on the peer, with distinguishable independent rows.
+                pair = (vector * 2)(original, vector(0.125))
+                expected = type(pair).from_buffer_copy(pair)
+                cache.pair(loader, layer, address, bias, expected, 2)
+                remote = loader.remote_picks
+                striped.pair(loader, layer, address, bias, pair, 2, striped=True,
+                             parallel=bool(striped.ep_pool))
+                count = 0 if first == gpu.gpu else 2 * TOP_K
+                if (bytes(pair) != bytes(expected) or bytes(pair[0]) == bytes(pair[1])
+                        or loader.remote_picks - remote != count):
+                    raise AssertionError("Single-owner pair return differs")
     if striped and striped.ep_pool and not loader.parallel_refills:
         raise AssertionError("Fixture skipped parallel staging")
     print("Joint expert projections match scalar", layer, gpu.gpu)
@@ -242,6 +283,9 @@ def exercise(library, layer, resident=False):
                 raise AssertionError("Invalid synthetic projection")
             return bytes(rows)
 
+        timed = resident == "time-parallel"
+        if timed:
+            resident = "parallel"
         if resident in ("joint", "stripe", "parallel"):
             pool = None
             if resident == "parallel":
@@ -267,7 +311,7 @@ def exercise(library, layer, resident=False):
                     if hasattr(owner.projections.lib, "ifn_small_cuda_solo_stripe"):
                         owner.enable_solo_stripe()
                         owner.ep_peer.enable_solo_stripe()
-                joint_decode(layer, make(device, decode=True), loader, matrix, owner)
+                joint_decode(layer, make(device, decode=True), loader, matrix, owner, timed)
             return
         if resident:
             # Vary router coefficients so swapping projected slots is observable.
@@ -391,6 +435,8 @@ if __name__ == "__main__":
                        help="compare two-GPU ordered decode with local paired and scalar projections")
     modes.add_argument("--check-parallel", dest="resident_decode", action="store_const", const="parallel",
                        help="also stage dual misses from stable RAM in parallel")
+    modes.add_argument("--time-parallel", dest="resident_decode", action="store_const", const="time-parallel",
+                       help="resident layer, owner, rows, pair overlap, samples, p50 and p95 microseconds")
     args = parser.parse_args()
     for layer in (0, 40):
         exercise(args.library, layer, args.resident_decode)
