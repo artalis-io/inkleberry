@@ -3,6 +3,7 @@
 // step layer gpu0_misses gpu1_misses [gpu0_pin_mask gpu1_pin_mask].
 // --mixed compares staging with selected pinned banks. No provisioning in timers.
 // --continuous NV0 NV1 MX1 removes layer barriers for the measured format mix.
+// --write-through NV0 NV1 MX1 compares ring uploads to retained misses.
 // --owners reads layer and two policy bits per upload, in each stage's
 // original order. Compare staged, bit 0 pinned and bit 1 pinned.
 #include "inkling2_small_decode_stage.c"
@@ -20,7 +21,7 @@ typedef struct {
     unsigned char *source, *pinned;
     void *target[8];
     size_t cursor;
-    int device, mixed;
+    int device, mixed, retain;
     unsigned nv, mx;
 } ifn_link;
 
@@ -59,11 +60,36 @@ static void ifn_transfer(ifn_link *link, unsigned layer, int slot, int mode, int
     ifn_require(total <= IFN_MAX_BANK);
     if (link->cursor + total > IFN_POOL)
         link->cursor = 0;
-    unsigned char *src = (mode ? link->pinned : link->source) + link->cursor;
+    unsigned char *saved = link->pinned + link->cursor;
+    unsigned char *src = mode && mode < 3 ? saved : link->source + link->cursor;
     link->cursor += total;
     int d = link->device;
     unsigned char *dst = link->target[slot];
-    if (!mode) {
+    if (mode >= 3) {
+        // Each stream has a private pool. The previous call drained it.
+        // No chunk is overwritten within a bank, even on a pool wrap.
+        ifn_ring *ring = &link->stage->gpu[d];
+        ifn_check(cudaSetDevice(d));
+        size_t offset = 0;
+        int slot = 0;
+        for (int i = 0; i < 4; ++i) {
+            for (size_t left = sizes[i]; left;) {
+                size_t len = left > IFN_CHUNK ? IFN_CHUNK : left;
+                if (mode == 3)
+                    ifn_check(cudaEventSynchronize(ring->ready[slot]));
+                ifn_copy_chunk(link->stage, saved + offset, src + offset, len);
+                ifn_check(cudaMemcpyAsync(dst + offset, saved + offset, len, cudaMemcpyHostToDevice, ring->stream));
+                if (mode == 3)
+                    ifn_check(cudaEventRecord(ring->ready[slot], ring->stream));
+                slot = (slot + 1) % IFN_SLOTS;
+                offset += len;
+                left -= len;
+            }
+        }
+        ifn_check(cudaStreamSynchronize(ring->stream));
+        if (verify)
+            ifn_require(memcmp(saved, src, total) == 0);
+    } else if (!mode) {
         const void *parts[4] = {src, src + sizes[0], src + sizes[0] + sizes[1], src + total - sizes[3]};
         ifn_check(ifn_stage_upload(link->stage, d, total, parts, sizes, &link->target[slot]));
     } else {
@@ -139,8 +165,16 @@ static void *ifn_run(void *arg) {
     for (int mode = 0; mode < 3; ++mode)
         for (int j = 0; j < 8; ++j)
             ifn_transfer(link, j % 2 ? 40 : 0, j, mode, 1);
+    if (link->retain) {
+        link->cursor = IFN_POOL - IFN_MAX_BANK;
+        for (int mode = 3; mode <= 4; ++mode) {
+            memset(link->pinned, 0, IFN_POOL);
+            for (int j = 0; j < 32; ++j)
+                ifn_transfer(link, j % 2 ? 40 : 0, j % 8, mode, 1);
+        }
+    }
     for (int round = 0; round < 4; ++round) {
-        int arms = link->mixed || link->nv ? 2 : 3;
+        int arms = link->mixed || (link->nv && !link->retain) ? 2 : 3;
         for (int arm = 0; arm < arms; ++arm) {
             int mode = round % 2 ? arms - 1 - arm : arm;
             link->cursor = 0;
@@ -149,7 +183,7 @@ static void *ifn_run(void *arg) {
                 continue;
             }
             if (link->nv) {
-                ifn_continuous(link, round, 2 * mode);
+                ifn_continuous(link, round, link->retain && mode ? mode + 2 : 2 * mode);
                 continue;
             }
             for (unsigned i = 0; i < ifn_count; ++i) {
@@ -201,7 +235,8 @@ static void ifn_schedule(int mixed) {
 
 int main(int argc, char **argv) {
     int mixed = argc == 2 && !strcmp(argv[1], "--mixed");
-    int continuous = argc == 5 && !strcmp(argv[1], "--continuous");
+    int retain = argc == 5 && !strcmp(argv[1], "--write-through");
+    int continuous = retain || (argc == 5 && !strcmp(argv[1], "--continuous"));
     int owners = argc == 2 && !strcmp(argv[1], "--owners");
     ifn_require(argc == 1 || mixed || continuous || owners);
     ifn_link links[2] = {{0}};
@@ -239,6 +274,7 @@ int main(int argc, char **argv) {
     for (int d = 0; d < 2; ++d) {
         links[d].device = d;
         links[d].mixed = mixed;
+        links[d].retain = retain;
         ifn_require(!ifn_stage_open(&links[d].stage, cpus[d]));
     }
     pthread_t other;

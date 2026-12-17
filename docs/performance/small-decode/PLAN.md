@@ -7759,3 +7759,64 @@ bounded pool. Require identical bytes after eviction and reuse.
 Do not add a duplicate 60 GiB cache on top of the existing RAM tier.
 No measured change to inference throughput, latency or memory use.
 Both cards returned idle and monitoring remained active.
+
+### What does it cost to retain a staged miss?
+
+**18 December, core-1, d487940 plus the link fixture.** The previous
+21% transfer reduction assumed retaining bytes would come for free.
+Check that assumption with a miss-only replay before reserving more
+host memory. dec18Write/run.sh builds the fixture with the earlier
+link flags (binary SHA-256 prefix 0e2053104c14). In the guarded shell:
+
+```sh
+taskset -c 6,7 ./replay --write-through 2813 1304 685 >2.out
+taskset -c 6,7 ./replay --write-through 2907 2190 990 >4.out
+```
+
+These are the dec17SatReturn format mixes for 128 aggregate
+transitions. In each of four alternating rounds compare mode 0
+(three reusable 1 MiB ring slots per owner), 3 (advance the
+destination across 512 MiB of pinned memory per owner, retaining
+the same chunk events), and 4 (advance without chunk events).
+Both rotating arms keep the whole expert contiguous, drain once per
+expert, and wrap only before the next expert. Check both the saved
+host copy and GPU readback against the original pageable bytes for
+32 alternating formats per owner and rotating arm before timing.
+Same synthetic pool sizes as before. No inference or LRU hits here.
+
+Median seconds from first start to last finish, including submission
+skew. All four samples for a given mix and mode used identical bytes.
+
+| Mix | Ring | Rotating with events | Rotating without events | Without events / ring |
+|---|---:|---:|---:|---:|
+| B=2 | 1.650 | 5.243 | 5.072 | 3.07× |
+| B=4 | 2.142 | 7.599 | 6.926 | 3.23× |
+
+**CPU store sensitivity.** dec18WriteNT failed compilation because
+the scratch header insertion preceded _GNU_SOURCE. dec18WriteNT2
+corrected the include, enabled -mavx2 and replaced only ifn_part's
+memcpy with unaligned 32-byte loads, aligned non-temporal stores
+and one _mm_sfence per participating thread before acknowledgment.
+Reject unaligned destinations or lengths. This was a separate binary
+(a94bac9488b5), including for its ring control. Repeat the commands above.
+
+| Mix | NT ring | NT rotating with events | NT rotating without events | Without events / original ring |
+|---|---:|---:|---:|---:|
+| B=2 | 2.384 | 2.381 | 2.374 | 1.44× |
+| B=4 | 3.132 | 3.133 | 3.121 | 1.46× |
+
+Non-temporal writes nearly removed the difference between destinations
+but also slowed the small ring. This comparison includes compiler flag
+and run-order effects. The original ring remains fastest. At a 1.44×
+miss cost and 36.7% byte hits, a linear B=2 model leaves only
+1 − 1.44 × 0.633 = 8.8% of baseline time for all hits to break even.
+They would have to cost under 24% as much per byte as the original
+ring. Actual service depends on simultaneous demand on the two cards.
+
+**Decision.** Keep the small ring. Reject ordinary rotating stores.
+Check the mixed hit and miss schedule with non-temporal writes before
+allocating any larger pool. The previous 21% is conditional on free
+retention and cannot be carried forward as an inference estimate.
+Both completed builds passed the round trips and original continuous
+and owner schedule smokes. GPUs returned to idle, monitoring remained
+active and inference inactive. No change to Mini or the loader.
