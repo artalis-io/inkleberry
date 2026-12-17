@@ -956,6 +956,41 @@ def stripe_post_windows(spans, uploads):
         raise ValueError("Unmatched expert upload")
 
 
+def resident_stripe_phases(windows, kernels):
+    """Split no-upload callbacks at observed router, projection and reduction boundaries."""
+    events = iter(kernels)
+    event = next(events, None)
+    for start, end, kind in windows:
+        if kind != "no_upload":
+            continue
+        while event and event[0] < start:
+            event = next(events, None)
+        selected, products, reduced = [], [], []
+        while event and event[0] < end:
+            a, b, name = event
+            if not start <= a < b <= end:
+                raise ValueError("Incomplete resident kernel")
+            if name == "ifn_small_select_resident":
+                selected.append(b)
+            elif name == "ifn_small_exact_expert_linear":
+                products.append((a, b))
+            elif name == "ifn_small_accumulate_selected":
+                reduced.append(a)
+            event = next(events, None)
+        if len(selected) != 1 or len(reduced) != 1 or not products:
+            raise ValueError("Missing or repeated resident phase")
+        first, last = products[0][0], max(b for _, b in products)
+        if not selected[0] <= first < last <= reduced[0]:
+            raise ValueError("Out-of-order resident projection")
+        yield start, selected[0], "route"
+        if selected[0] < first:
+            yield selected[0], first, "submit"
+        yield first, last, "project"
+        if last < reduced[0]:
+            yield last, reduced[0], "return"
+        yield reduced[0], end, "finish"
+
+
 def scalar_stripe_handoff(rows, steps, remote):
     """Check core-1's unmapped CUDA peer copies, reported as two staged legs."""
     # Send the input and route per layer. Return original indices and individual
@@ -1048,7 +1083,21 @@ def continuation(path, reference, *, warm=False, refills=False):
                     raise ValueError("Incomplete stripe post callbacks")
                 dma = ((a, b) for a, b, _, kind, _ in expert_events(db, interval, staged) if kind is not None)
                 rows = device_spans(db, interval)
-                windows = stage_activity(stripe_post_windows(posts, dma), rows, *interval)
+                spans = list(stripe_post_windows(posts, dma))
+                windows = stage_activity(spans, rows, *interval)
+                if "no_upload" in windows:
+                    kernels = db.execute("""
+                        SELECT k.start,k.end,s.value FROM CUPTI_ACTIVITY_KIND_KERNEL k
+                        JOIN StringIds s ON s.id=k.shortName
+                        WHERE k.start>=? AND k.end<=? ORDER BY k.start""", interval)
+                    split = stage_activity(resident_stripe_phases(spans, kernels),
+                                           device_spans(db, interval), *interval)
+                    phases = {k: split[k] for k in ("route", "submit", "project", "return", "finish")
+                              if k in split}
+                    for field in ("wall_s", "idle_s"):
+                        if abs(sum(v[field] for v in phases.values()) - windows["no_upload"][field]) > 1e-9:
+                            raise ValueError("Resident stripe times do not reconcile")
+                    detail["resident_phases"] = phases
                 detail["post_windows"] = {k: windows[k] for k in ("lead", "refill", "drain", "no_upload")
                                           if k in windows}
             if refills:

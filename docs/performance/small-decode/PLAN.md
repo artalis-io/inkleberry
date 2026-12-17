@@ -4024,3 +4024,32 @@ Next isolate resident dispatch and host residual preparation against
 the same control. Preserve the prefill profile and state handoff.
 Changing only decode arithmetic would require an independent numerical
 check. No production kernel, runtime or Mini changes in this trace.
+
+### Isolating the gaps around resident expert execution
+
+Re-run the same warm-continuation analysis on dec17FreshLongTrace.
+The new `resident_phases` field uses observed kernel boundaries for
+each of 21,068 post callbacks without an expert upload. Its wall and
+idle totals must reconcile independently with the existing no-upload
+window. The earlier summary matched exactly after removing this field.
+The intervals below are normalized over **all 511 transitions**.
+
+| Callback interval | Wall ms/transition | Neither kernel nor copy ms/transition |
+|---|---:|---:|
+| Entry to resident selection end | 1.005 | 0.507 |
+| Selection end to first expert linear start | 1.331 | 1.170 |
+| First expert linear start to last linear end on either device | 4.316 | 0.015 |
+| Last linear end to ordered accumulation start | 1.736 | 1.495 |
+| Accumulation start to callback exit | 0.550 | 0.424 |
+
+This bounds the opportunity for cheaper dispatch and peer returns.
+Even eliminating the whole idle part of the return on this trace
+would save only 4.0% of step time. Both routing and reduction still
+have to finish in the specified order. No-upload timing excludes
+callbacks with a refill on either device.
+
+The gap labelled before layer also includes the transition between
+tokens. Sort stage ranges by start, then subtract adjacent end/start
+timestamps. The mean gap from decode post to layer was 3.45 µs
+(23,506 pairs). Head to next layer averaged 1.677 ms (510 pairs).
+This includes logit processing, validation and token selection.

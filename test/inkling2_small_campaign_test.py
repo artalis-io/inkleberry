@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import completion_curve, stable_lead, compare_solo_crossover, compare_solo_window, compare_solo_stripe, compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
-from analyze_small_campaign import check_continuation_panel, stripe_post_windows, pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
+from analyze_small_campaign import check_continuation_panel, resident_stripe_phases, stripe_post_windows, pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
 class Continuation(unittest.TestCase):
@@ -265,6 +265,22 @@ class Continuation(unittest.TestCase):
         for invalid in ([(0, 2)], [(10, 12)], [(11, 12)], [(21, 22)]):
             with self.assertRaises(ValueError):
                 list(stripe_post_windows(spans, invalid))
+
+    def test_resident_stripe_uses_last_finishing_device_and_skips_refills(self):
+        windows = [(0, 3, "refill"), (3, 19, "no_upload")]
+        select = "ifn_small_select_resident"
+        linear = "ifn_small_exact_expert_linear"
+        reduce = "ifn_small_accumulate_selected"
+        events = [(1, 2, linear), (4, 6, select), (7, 13, linear), (9, 11, linear), (15, 16, reduce)]
+        spans = list(resident_stripe_phases(windows, events))
+        self.assertEqual(spans, [(3, 6, "route"), (6, 7, "submit"), (7, 13, "project"),
+                                 (13, 15, "return"), (15, 19, "finish")])
+        stats = stage_activity(spans, [(a, b) for a, b, _ in events], 0, 19)
+        self.assertEqual(stats["project"]["idle_s"], 0)
+        for bad in (events[:-1], events + [events[-1]], events[:-1] + [(12, 14, reduce)],
+                    events[:-1] + [(15, 20, reduce)], events[:2] + events[-1:]):
+            with self.assertRaises(ValueError):
+                list(resident_stripe_phases(windows, bad))
 
     def test_unmapped_scalar_peer_payload_requires_both_legs(self):
         size = 570281236
