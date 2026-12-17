@@ -729,3 +729,40 @@ Keep this experimental. The unaddressed cost is still moving roughly
 more cache locality for allocation savings.
 
 Integrated revision a035549.
+
+## 17 December · 01:55–02:10 CET · 512 outputs per history
+
+Retest bounded slot matching after the initial burst of misses.
+Use the mapped 8K staged recipe above at b9596f8 with TC_OUTPUTS=512
+for all processes. Run the serial oracle without the staging variables.
+Under the raw campaign root use dec17LongSerial, dec17LongCtl,
+dec17LongSlots and dec17LongAfter in that order. Enable
+PAIR_MATCH_SLOTS=1 only in Slots. The latter two runs used the
+driver with optional fill tracing (2b4e2dc318a8). Tracing was off for
+all timings. The same host, CUDA and staging binaries served both
+controls and the candidate. Keep the 8 GiB reserve and 12 MiB of
+explicit staging buffers. No persistent pinned expert cache.
+
+The six isolated histories delivered 19.41 decode tok/s. All three
+paired runs matched every generated token (3,072), both logit digests
+and prompt dispatch counts for each request. No timed swap. As in
+the earlier 128-output comparison, include startup and use 3,066
+decode transitions. Count all outputs in the end-to-end rate. New
+slots are decode misses minus recycled slots.
+
+| Run | Aggregate decode tok/s | End to end tok/s | ITL p50 / p95 / p99 ms | New slots | Expert GiB | Decode storage MiB | CPU |
+|---|---:|---:|---|---:|---:|---:|---:|
+| Ctl | 23.42 | 15.93 | 82 / 116 / 135 | 38,868 | 1,995.55 | 0 | 357% |
+| Slots | 24.86 | 16.60 | 77 / 108 / 127 | 2,863 | 1,997.26 | 0 | 370% |
+| After | 23.45 | 15.91 | 82 / 117 / 133 | 38,872 | 1,995.58 | 7.41 | 356% |
+
+The three pairs delivered 26.88, 22.12 and 26.12 aggregate tok/s
+with matching enabled. They beat both controls individually. Excluding
+the first pair yields 22.52 / 23.96 / 22.54 tok/s. Sampled GPU peaks
+were 90,878 MiB on GPU 0 and 91,252 / 89,286 / 91,240 MiB on GPU 1.
+Peak RSS was 362.3 GiB throughout. The 6.0–6.1% decode gain survived
+longer output despite slightly more uploads. The candidate averaged
+12.43 tok/s per lane and the first lane still waited up to 9.20 s
+between emissions during the second prefill. The experiment provides
+no evidence of interactive fairness or a benefit to scalar decode.
+Keep matching opt-in pending more workloads and repetitions.
