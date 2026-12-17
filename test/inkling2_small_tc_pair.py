@@ -36,7 +36,7 @@ def alternate(steps, records, limit, eos, start, pair=None):
     return paired_steps
 
 
-def qualify(serial, trial, *, peer=False, window8k=False, stage_refill=False):
+def qualify(serial, trial, *, peer=False, window8k=False, stage_refill=False, width=2):
     """Match each independent history against the corresponding isolated execution."""
     def settings(panel):
         return {key: value for key, value in panel.items() if key not in ("runs", "tc_interleave", "tc_pair_attention")}
@@ -50,6 +50,8 @@ def qualify(serial, trial, *, peer=False, window8k=False, stage_refill=False):
             raise ValueError("Invalid decode expert accounting")
 
     prompts = serial["prompts"]
+    if width != 2 and (width not in (4, 8) or not stage_refill or not serial.get("prompt_turnover")):
+        raise ValueError("Wider cohorts require staged independent histories")
     mode = trial.get("tc_interleave")
     if mode in ("dense", "joint", "stripe") and trial.get("tc_pair_attention", "legacy") not in ("legacy", "private-query-v1", "private-query-v2"):
         raise ValueError("Unexpected pair attention profile")
@@ -99,13 +101,13 @@ def qualify(serial, trial, *, peer=False, window8k=False, stage_refill=False):
             or len(set(map(tuple, prompts))) != expected_prompts
             or trial.get("frame_mode") != "device_rows" or not trial["cache"].get("no_peer_access")
             or trial.get("continuation") != "scalar-layer-owner-v1"
-            or len(trial["runs"]) < 2 or len(serial["runs"]) != 2 * len(trial["runs"])):
+            or len(trial["runs"]) < 2 or len(serial["runs"]) != width * len(trial["runs"])):
         raise ValueError("Mismatched Small TC controls")
     for i, run in enumerate(trial["runs"]):
-        if run["swap_bytes"] != [0, 0, 0] or len(run["lanes"]) != 2:
+        if run["swap_bytes"] != [0, 0, 0] or len(run["lanes"]) != width:
             raise ValueError("Invalid pair or swapped TC process")
         for j, lane in enumerate(run["lanes"]):
-            control = serial["runs"][2*i+j]
+            control = serial["runs"][width*i+j]
             if control["prompt_swap_bytes"] != [0, 0] or control["decode_swap_bytes"] != [0, 0]:
                 raise ValueError("Swapped TC control")
             delays = control["decode_seconds"]
@@ -124,7 +126,7 @@ def qualify(serial, trial, *, peer=False, window8k=False, stage_refill=False):
                 if len(lane[key]) != 64 or any(c not in "0123456789abcdef" for c in lane[key]):
                     raise ValueError("Invalid logit digest")
             if (len(lane["tc_picks"]) != 2 or min(lane["tc_picks"]) < 0
-                    or sum(lane["tc_picks"]) != len(prompts[(2*i+j) % len(prompts)]) * 48 * 8):
+                    or sum(lane["tc_picks"]) != len(prompts[(width*i+j) % len(prompts)]) * 48 * 8):
                 raise ValueError("Incomplete TC dispatch")
             times = lane["emissions"]
             if (not 1 <= len(times) == len(lane["tokens"]) <= trial["generate"]
@@ -133,8 +135,7 @@ def qualify(serial, trial, *, peer=False, window8k=False, stage_refill=False):
                     or times[-1] > run["wall_seconds"]
                     or any(not a < b for a, b in zip(times, times[1:]))):
                 raise ValueError("Invalid emission timeline")
-        left, right = (lane["emissions"] for lane in run["lanes"])
-        check_traffic(run, len(left) + len(right) - 2)
+        check_traffic(run, sum(len(lane["emissions"]) - 1 for lane in run["lanes"]))
         for t in run["decode_expert_tiers"]:
             copied = t.get("staged_upload_bytes", 0)
             if staged:
@@ -143,6 +144,16 @@ def qualify(serial, trial, *, peer=False, window8k=False, stage_refill=False):
                     raise ValueError("Invalid paired staging traffic")
             elif copied:
                 raise ValueError("Undeclared staged uploads")
+        if width > 2:
+            # Lanes race for the two owners after the ordered prompt pass.
+            # Only the individual emission timelines have a fixed order.
+            starts = [lane["ttft"] for lane in run["lanes"]]
+            if (run["paired_steps"] != 0 or any(a >= b for a, b in zip(starts, starts[1:]))
+                    or any(k in run for k in ("peer_cumulative", "shared_picks", "decode_tiles"))):
+                raise ValueError("Unexpected multi-history dispatch")
+            check_local_stages(trial, run, width)
+            continue
+        left, right = (lane["emissions"] for lane in run["lanes"])
         if peer:
             counters = run.get("peer_cumulative", [])
             if len(counters) != 2:
@@ -232,11 +243,15 @@ def pair_summary(panel):
                                       for t in r["prefill_expert_tiers"]) / 2**30)
 
 
-def stage_ownership(run):
+STAGE_TRIAL = {2: "two-stage-handoff-v1", 4: "four-history-pipeline-v1", 8: "eight-history-pipeline-v1"}
+
+
+def stage_ownership(run, width=2):
     """Check exclusive stage intervals and measure concurrent ownership, not GPU busy time."""
     spans = run["stage_spans"]
-    if len(spans) != 2 or len(run["lanes"]) != 2 or run.get("stage_trial") != "two-stage-handoff-v1":
-        raise ValueError("Expected two staged histories")
+    if (width not in STAGE_TRIAL or len(spans) != width or len(run["lanes"]) != width
+            or run.get("stage_trial") != STAGE_TRIAL[width]):
+        raise ValueError("Unexpected staged history count or protocol")
     start = run["wall_seconds"] - run["decode_seconds"]
     stages = [[], []]
     head_delay = 0.
@@ -284,7 +299,7 @@ def handoff_budget(run):
     """Split verified stage spans at synchronous copy completion, before waiting for stage one."""
     completions = run.get("handoff_complete")
     if (run.get("release_policy") not in ("coupled", "early")
-            or not isinstance(completions, list) or len(completions) != 2):
+            or not isinstance(completions, list) or len(completions) != len(run["stage_spans"])):
         raise ValueError("Missing handoff instrumentation")
     first = second = head = retained = waiting = 0.
     count = 0
@@ -308,7 +323,7 @@ def handoff_budget(run):
                 fixed_service_ceiling_tps=count / max(first + head, second))
 
 
-def check_local_stages(panel, run):
+def check_local_stages(panel, run, width=2):
     """The two device owners borrow a common non-evicting mapped bank."""
     if (panel.get("layer_cut") != 24 or panel["cache"].get("head_on_first") is not True
             or panel.get("expert_pinned_mib") != 0 or panel.get("pageable_backing") != "private-shard-willneed-v1"
@@ -320,17 +335,17 @@ def check_local_stages(panel, run):
         if (tier["hits"] + tier["misses"] != 24 * 8 * transitions or tier["pinned_upload_bytes"]
                 or type(tier.get("reused_slots")) is not int or not 0 <= tier["reused_slots"] <= tier["misses"]):
             raise ValueError("Unexpected local stage traffic")
-    return stage_ownership(run)
+    return stage_ownership(run, width)
 
 
-def _stage_arm(ref, panel, alternating, overlap, cache=None, *, stage_refill=False):
+def _stage_arm(ref, panel, alternating, overlap, cache=None, *, stage_refill=False, width=2):
     if panel.get("tc_interleave") != "scalar" or "tc_pair_attention" in panel:
         raise ValueError("Expected independent scalar steps")
-    qualify(ref, panel, stage_refill=stage_refill)
+    qualify(ref, panel, stage_refill=stage_refill, width=width)
     for run in panel["runs"]:
         if run.get("cache_trial") != cache or (cache is None and "cache_trial" in run):
             raise ValueError("Cache trial would confound stage comparison")
-        if (run.get("stage_trial") != ("two-stage-handoff-v1" if overlap else None)
+        if (run.get("stage_trial") != (STAGE_TRIAL[width] if overlap else None)
                 or sum(r["prefill_seconds"] for r in run["lanes"]) + run["decode_seconds"] > run["wall_seconds"]):
             raise ValueError("Incorrect stage tag or timing")
         for lane in run["lanes"]:
@@ -340,6 +355,25 @@ def _stage_arm(ref, panel, alternating, overlap, cache=None, *, stage_refill=Fal
                 raise ValueError("Incomplete or mistimed prompt schedule")
             check_prompt_tiers(lane)
     return pair_summary(panel)
+
+
+def pipeline_summary(serial, panel, width):
+    """Measure independent scalar histories, including each request's worst emission gap."""
+    if (width not in (4, 8) or serial.get("prompt_prefetch") != "previous-window-yield-v1"
+            or serial.get("prefill_profile") != "native-nvfp4x4-f32-v1"
+            or panel.get("generate", 0) < 2):
+        raise ValueError("Expected wide staged Small decode")
+    ref = dict(serial, prompt_prefetch="pair-next-layer-yield-v1")
+    summary = _stage_arm(ref, panel, True, True, "stage-local-sqrt7-match32", stage_refill=True, width=width)
+    policies = {r.get("stage_admission", "mutex") for r in panel["runs"]}
+    if len(policies) != 1 or not policies <= {"mutex", "fifo"}:
+        raise ValueError("Inconsistent admission policy")
+    summary["admission"] = policies.pop()
+    summary["ownership"] = [stage_ownership(r, width) for r in panel["runs"][1:]]
+    summary["max_gap_ms"] = [1000 * max(b-a for a, b in zip(t, t[1:]))
+                             for r in panel["runs"][1:] for lane in r["lanes"]
+                             for t in (lane["emissions"],)]
+    return summary
 
 
 def stage_refill_comparison(serial, control, candidate, *, slots=False):
@@ -433,7 +467,8 @@ def warm_rates(panel):
         raise ValueError("No warm decode transitions")
     gaps.sort()
     prompts = panel["prompts"]
-    inputs = sum(len(prompts[i % len(prompts)]) for i in range(2, 2 + len(rows)))
+    skip = len(panel["runs"][0]["lanes"]) if interleaved else 2
+    inputs = sum(len(prompts[i % len(prompts)]) for i in range(skip, skip + len(rows)))
     uploaded = sum(t["expert_upload_bytes"] for g in groups for t in g["decode_expert_tiers"])
     storage = {}
     phases = ("prefill_ram", "decode_ram")
@@ -481,13 +516,18 @@ if __name__ == "__main__":
     stage = parser.add_mutually_exclusive_group()
     stage.add_argument("--stage-refill-control", type=Path, help="Matched scalar overlap without copy teams")
     stage.add_argument("--stage-slot-control", type=Path, help="Matched staged overlap without slot matching")
+    stage.add_argument("--pipeline-width", type=int, choices=(4, 8),
+                       help="Validate independent scalar histories with a matched serial panel")
     args = parser.parse_args()
     control = json.loads(args.serial.read_text())
     panel = json.loads(args.trial.read_text())
-    if args.stage_refill_control or args.stage_slot_control:
+    if args.stage_refill_control or args.stage_slot_control or args.pipeline_width:
         if any((args.peer, args.window8k, args.prefetch_control, args.sequential_control,
                 args.stage_controls, args.retention_control)):
             parser.error("Stage comparison requires only the serial, control and candidate panels")
+        if args.pipeline_width:
+            print(json.dumps(pipeline_summary(control, panel, args.pipeline_width), allow_nan=False))
+            raise SystemExit
         before = json.loads((args.stage_refill_control or args.stage_slot_control).read_text())
         result = stage_refill_comparison(control, before, panel, slots=bool(args.stage_slot_control))
         print(json.dumps(result, allow_nan=False))

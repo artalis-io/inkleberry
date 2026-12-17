@@ -3,7 +3,7 @@ from copy import deepcopy
 import unittest
 from unittest.mock import patch
 
-from inkling2_small_tc_pair import (alternate, prefetch_comparison, rank_prompt, qualify,
+from inkling2_small_tc_pair import (alternate, pipeline_summary, prefetch_comparison, rank_prompt, qualify,
                                      retention_comparison, stage_comparison, stage_ownership, stage_refill_comparison, warm_rates)
 
 
@@ -183,7 +183,7 @@ class PairTest(unittest.TestCase):
             run["cache_trial"] = "stage-local-sqrt7"
         return serial, lru, frequency
 
-    def test_overlap_with_copy_teams(self):
+    def staged_panels(self):
         serial, _, base = self.stage_fixture()
         for panel in (serial, base):
             panel.update(layer_cut=24, expert_pinned_mib=0, pageable_backing="private-shard-willneed-v1")
@@ -201,6 +201,55 @@ class PairTest(unittest.TestCase):
         for run in trial["runs"]:
             for tier in run["decode_expert_tiers"]:
                 tier["staged_upload_bytes"] = tier["expert_upload_bytes"]
+        return serial, base, trial
+
+    def test_wide_pipeline_requires_every_lane_and_correct_warm_offset(self):
+        for width, tag in ((4, "four-history-pipeline-v1"), (8, "eight-history-pipeline-v1")):
+            serial, _, panel = self.staged_panels()
+            prompts = [[i] * (10+i) for i in range(2*width)]
+            serial["prompts"] = panel["prompts"] = prompts
+            # One transition per lane, all lane identities distinct.
+            serial["generate"] = panel["generate"] = 2
+            sample, group = serial["runs"][0], panel["runs"][0]
+            serial["runs"], panel["runs"] = [], []
+            for g in range(2):
+                run = deepcopy(group)
+                run.update(stage_trial=tag, cache_trial="stage-local-sqrt7-match32",
+                           stage_admission="fifo", lanes=[], stage_spans=[], wall_seconds=3*width,
+                           decode_seconds=2*width)
+                for tier in run["decode_expert_tiers"]:
+                    tier.update(hits=width*192-1)
+                panel["runs"].append(run)
+                for i in range(width):
+                    j = g*width+i
+                    n = 192*len(prompts[j])
+                    control = deepcopy(sample)
+                    control.update(tokens=[j, j], tc_picks=[n, n], decode_seconds=[1])
+                    for tier in control["decode_expert_tiers"]:
+                        tier.update(hits=191)
+                    serial["runs"].append(control)
+                    lane = deepcopy(group["lanes"][0])
+                    t = width+i
+                    lane.update(tokens=[j, j], tc_picks=[n, n], ttft=i+1,
+                                emissions=[i+1, t+1.75])
+                    for tier in lane["prefill_expert_tiers"]:
+                        tier.update(hits=n-1)
+                    run["lanes"].append(lane)
+                    run["stage_spans"].append([[0, t, t+.5], [1, t+.5, t+1.25], [0, t+1.5, t+1.75]])
+            result = pipeline_summary(serial, panel, width)
+            self.assertEqual(result["prefill_tps"], sum(map(len, prompts[width:])) / width)
+            self.assertEqual(result["max_gap_ms"], [1000*(width+.75)]*width)
+            for mutate in (lambda r: r["lanes"][-1].update(tokens=[0, 0]),
+                           lambda r: r["stage_spans"][-1][0].__setitem__(1, width),
+                           lambda r: r.update(stage_admission="mutex"),
+                           lambda r: r["lanes"].pop()):
+                bad = deepcopy(panel)
+                mutate(bad["runs"][-1])
+                with self.assertRaises(ValueError):
+                    pipeline_summary(serial, bad, width)
+
+    def test_overlap_with_copy_teams(self):
+        serial, base, trial = self.staged_panels()
         result = stage_refill_comparison(serial, base, trial)
         self.assertEqual(result["control"], result["staged"])
         matched = deepcopy(trial)
