@@ -3537,3 +3537,46 @@ preparation interval with unchanged overlap elsewhere would save
 only 2.27 ms against a roughly 42 ms code step. Keep source validation
 and live capacity checks. Investigate how many uploads can be avoided
 by retiring prompt allocations earlier.
+
+### Retire GPU 0 prompt frames at the last handoff
+
+The layer owner traverses windows in order. Layer 24 phase zero
+copies the last GPU 0 frame to GPU 1. Test releasing GPU 0's base
+and scratch after synchronizing that last copy, before either stripe
+processes the remaining experts. The existing path releases both
+devices' frames at the end of prefill. This tests *when* occupancy
+becomes available. It adds no decode capacity. Preserve the 8 GiB
+allocation reserve, 74/80 GiB expert caps, striped ranking, CUDA
+columns and fixed model binaries.
+
+Raw dec17EarlyFrameCode stopped at an overly literal shared library
+path check before inference. Use dec17EarlyFrameCode2/run.sh to patch
+the scratch copy of inkling2_small_resident.cuh, compile using
+dec17WideSoloBuild/frame.sh and check the absolute library path.
+The candidate frame library da6758f517bf ran with host fc322a34e7aa.
+dec17EarlyFrameLong reused that binary. Both scripts compare against
+the respective 32-pick density controls and repeat with the original
+frame library. Using 22,016 scratch rows and actual input lengths,
+3,045 and 4,241 MiB respectively retire early on GPU 0.
+
+| Six fresh inputs per arm | Original | Retire early | Return |
+|---|---:|---:|---:|
+| Code prefill tok/s | 908 | 910 | 910 |
+| Code decode tok/s | 23.76 | 23.78 | 23.78 |
+| Code upload MiB/transition | 507.47 | 503.65 | 507.47 |
+| Code mean wall s | 30.529 | 30.490 | 30.488 |
+| Code p95/p99 ms | 61.65/82.76 | 61.42/80.11 | 60.79/82.72 |
+| Long prefill tok/s | 2,103 | 2,098 | 2,097 |
+| Long decode tok/s | 28.61 | 28.65 | 28.70 |
+| Long upload MiB/transition | 147.18 | 144.43 | 147.18 |
+| Long mean wall s | 28.226 | 28.223 | 28.202 |
+| Long p95/p99 ms | 43.24/50.82 | 42.66/49.49 | 42.82/50.86 |
+
+The 48-layer frame test agreed bytewise across 130 and 128+2 rows,
+host and borrowed outputs. All 28 new requests matched 512 tokens,
+both logit digests, prompt picks and remote counts. Zero process
+storage reads or sampled swap on fresh requests. Peak sampled GPU
+93,360/94,880 MiB, peak RSS 363.15 GiB. Sampling can miss transient
+peaks. Reject the extra lifetime transition. The release saved 0.75%
+and 1.87% of upload traffic respectively. Neither request panel
+finished faster than the return control.
