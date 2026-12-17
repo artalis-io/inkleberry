@@ -6,6 +6,8 @@
 // --write-through NV0 NV1 MX1 compares ring uploads to retained misses.
 // --owners reads layer and two policy bits per upload, in each stage's
 // original order. Compare staged, bit 0 pinned and bit 1 pinned.
+// Build with -DIFN_LINK_NT -mavx2 for --retained. Bit 1 marks hits.
+// Compare ring, free retention on misses, and NT writes on misses.
 #include "inkling2_small_decode_stage.c"
 #include <stdio.h>
 #include <time.h>
@@ -65,6 +67,10 @@ static void ifn_transfer(ifn_link *link, unsigned layer, int slot, int mode, int
     link->cursor += total;
     int d = link->device;
     unsigned char *dst = link->target[slot];
+#ifdef IFN_LINK_NT
+    // Owner sets the policy before publishing the next worker epoch.
+    link->stage->streaming = mode == 4;
+#endif
     if (mode >= 3) {
         // Each stream has a private pool. The previous call drained it.
         // No chunk is overwritten within a bank, even on a pool wrap.
@@ -128,6 +134,8 @@ static void ifn_owners(ifn_link *link, int round, int arm) {
     unsigned long long start = ifn_time();
     for (unsigned i = 0; i < ifn_lengths[d]; ++i) {
         int mode = (ifn_policies[d][i] & bit) ? 2 : 0;
+        if (link->retain && arm)
+            mode = (ifn_policies[d][i] & 2) ? 2 : (arm == 2 ? 4 : 0);
         ifn_transfer(link, ifn_layers[d][i], (int)(i % 8), mode, 0);
     }
     unsigned long long end = ifn_time();
@@ -238,6 +246,10 @@ int main(int argc, char **argv) {
     int retain = argc == 5 && !strcmp(argv[1], "--write-through");
     int continuous = retain || (argc == 5 && !strcmp(argv[1], "--continuous"));
     int owners = argc == 2 && !strcmp(argv[1], "--owners");
+#ifdef IFN_LINK_NT
+    if (argc == 2 && !strcmp(argv[1], "--retained"))
+        owners = retain = 1;
+#endif
     ifn_require(argc == 1 || mixed || continuous || owners);
     ifn_link links[2] = {{0}};
     if (owners) {

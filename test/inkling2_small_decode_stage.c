@@ -6,6 +6,7 @@
 #include <immintrin.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -34,12 +35,26 @@ typedef struct ifn_stage {
     const unsigned char *src;
     unsigned char *dst;
     size_t bytes;
+#ifdef IFN_LINK_NT
+    int streaming;
+#endif
 } ifn_stage;
 
 static void ifn_part(ifn_stage *s, size_t i) {
     size_t stripe = s->bytes / (IFN_WORKERS + 1) / 64 * 64;
     size_t start = stripe * i;
     size_t len = i == IFN_WORKERS ? s->bytes - start : stripe;
+#ifdef IFN_LINK_NT
+    if (s->streaming) {
+        unsigned char *dst = s->dst + start;
+        if (((uintptr_t)dst | len) & 31)
+            abort();
+        for (size_t j = 0; j < len; j += 32)
+            _mm256_stream_si256((__m256i *)(dst + j), _mm256_loadu_si256((const __m256i *)(s->src + start + j)));
+        _mm_sfence();
+        return;
+    }
+#endif
     memcpy(s->dst + start, s->src + start, len);
 }
 

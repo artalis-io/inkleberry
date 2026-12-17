@@ -7820,3 +7820,58 @@ retention and cannot be carried forward as an inference estimate.
 Both completed builds passed the round trips and original continuous
 and owner schedule smokes. GPUs returned to idle, monitoring remained
 active and inference inactive. No change to Mini or the loader.
+
+### Does retention still pay when misses write into the pool?
+
+**18 December, core-1, e05f850 plus the NT fixture.** Compare all
+three arms in one binary. dec18RetainedMix/run.sh adds -mavx2 and
+-DIFN_LINK_NT to the link build (SHA-256 prefix 48b760ec5c05).
+Use the previously verified dec18Retain schedules in the guarded
+shell. Rows retain each owner's upload order and exact format.
+The first bit is ignored. The second bit marks a simulated LRU hit.
+
+```sh
+for n in 1 2; do
+  for d in "$GPU0" "$GPU1"; do INKLEBERRY_TEST_GPU_UUID=$d guard /bin/true; done
+  timeout 420 taskset -c 6,7 ./replay --retained \
+    <"$RAW/dec18Retain/$n.txt" >"$n.out"
+done
+```
+
+Use analyze_small_pins.owner_times on each output. Arm 0 stages
+all transfers through the original 3 MiB ring. Arms 1 and 2 read
+hits from four pre-pinned banks. Arm 1 gives misses the original
+ring cost. Arm 2 writes misses into the rotating 512 MiB pool using
+non-temporal stores and a store fence per worker before acknowledgment.
+Only the fixture opts into this instruction path. Owners drain each
+upload before reuse. Alternating format host checks and device
+readbacks run before timing. The 60 GiB LRU ordering is simulated.
+The fixture charges actual rotating writes but has no cache lookup
+cost, model computation, or physical 60 GiB allocation.
+
+| Pair | Original median s | Free retention s | Charged retention s (range) | Charged vs original |
+|---|---:|---:|---:|---:|
+| 1 | 16.081 | 12.731 | 17.297 (17.293–17.301) | +7.56% |
+| 2 | 10.165 | 7.962 | 10.552 (10.530–10.588) | +3.80% |
+
+Charged retention lost in all eight matched rounds. Both cards
+returned idle and metrics stayed active. These are isolated transfer
+times. Neither the loader nor its allocation policy changed.
+
+**Selective admission screen.** dec18RetainFilter/run.sh uses the
+same exact uploads with empty pools and counts at each pair boundary,
+so no carryover from warm-up. Divide 61,420 MiB equally. Compare
+retaining from the first, second or third upload of each expert
+onward with whole-expert LRU. Count byte hits per byte written to
+the pool, excluding unretained ring transfers. Ratios were
+0.56 / 0.80 / 1.00 on pair 1 and 0.68 / 1.01 / 1.14 on pair 2.
+Waiting for the third upload covered only 25.2% / 21.6% of bytes.
+Selecting a fixed set by exact future repeat count times weight
+under each budget would give 5.79 / 4.08, serving 39.5% / 44.3%
+of bytes after first touch. This is diagnostic only.
+
+**Decision.** Reject retaining every miss. Keep the original small
+ring. Repeated evictions show a concentrated opportunity, but simple
+repeat thresholds sacrifice coverage. Prioritize avoiding the PCIe
+transfer by keeping frequently reloaded experts in VRAM. Require
+evaluation against untouched workload transitions before promotion.
