@@ -7,7 +7,8 @@ import json
 from pathlib import Path
 import sqlite3
 
-from analyze_small_campaign import (LAYERS, device_spans, expert_events, expert_uploads, resident_stripe_phases,
+from analyze_small_campaign import (HIDDEN, LAYERS, TOP_K, device_spans, expert_events, expert_layouts,
+                                    expert_uploads, resident_stripe_phases,
                                     stage_activity, stripe_post_windows)
 
 
@@ -135,7 +136,63 @@ def refill_start(spans, selections, queries):
             yield b, first, "until_dma"
 
 
-def decode(path, *, first_upload=False):
+def refill_suffix(posts, events, products):
+    """Match one cold gate/up and down wave per refilling scalar stripe.
+
+    A stripe can start after its own DMA while the peer is still copying.
+    Count only intersections with actual transfers, excluding inter-copy gaps.
+    """
+    copies = iter((a, b, d, src, n) for a, b, d, src, n in events if src is not None)
+    products = iter(products)
+    copy, product = next(copies, None), next(products, None)
+    layouts = expert_layouts()
+    visits = dual = early = tail = gap = overlap = 0
+    for i, (start, end) in enumerate(posts):
+        unit = sum(layouts[int(i % LAYERS >= 40)])
+        size, ready = [0, 0], [0, 0]
+        activity = []
+        while copy and copy[0] < end:
+            a, b, d, src, n = copy
+            if d not in (0, 1) or src != 1 or n <= 0 or not max(start, ready[d]) <= a < b <= end:
+                raise ValueError("Invalid staged stripe transfer")
+            size[d] += n
+            ready[d] = b
+            activity.append((a, b, src, n))
+            copy = next(copies, None)
+        waves = [[], []]
+        while product and product[0] < end:
+            a, b, d, width = product
+            if (d not in (0, 1) or not start <= a < b <= end or width < 1
+                    or (waves[d] and waves[d][-1][1] > a)):
+                raise ValueError("Invalid expert projection")
+            waves[d].append((a, b, width))
+            product = next(products, None)
+        if sum(n for rows in waves for _, _, n in rows[::2]) != TOP_K:
+            raise ValueError("Missing or repeated scalar picks")
+        cold = []
+        for d, rows in enumerate(waves):
+            widths = [n for _, _, n in rows]
+            if widths[::2] != widths[1::2] or len(rows) > (4 if size[d] else 2):
+                raise ValueError("Expected paired gate/up and down per wave")
+            if size[d]:
+                if not rows or rows[-1][2] * unit != size[d] or rows[-2][0] < ready[d]:
+                    raise ValueError("Cold projection does not match local expert uploads")
+                cold.extend((a, b, None, 0) for a, b, _ in rows[-2:])
+        if cold:
+            visits += 1
+            dual += all(size)
+            delta = min(a for a, *_ in cold) - max(ready)
+            early += delta < 0
+            gap += max(0, delta)
+            tail += max(b for _, b, *_ in cold) - max(ready)
+            row, = expert_uploads([(start, end)], sorted(activity + cold, key=lambda x: x[0]))
+            overlap += round(row["overlap_s"] * 1e9)
+    if copy or product or not posts or len(posts) % LAYERS:
+        raise ValueError("Incomplete scalar suffix trace")
+    return dict(refills=visits, dual=dual, early=early, gap_ns=gap, tail_ns=tail, overlap_ns=overlap)
+
+
+def decode(path, *, first_upload=False, suffix=False):
     """Use a validated warm striped scalar trace with 1 MiB staging chunks."""
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         def ranges(name):
@@ -162,6 +219,15 @@ def decode(path, *, first_upload=False):
         phases.extend((a, b, "between_steps") for (_, a), (b, _) in zip(steps, steps[1:]) if b > a)
         result = decode_gaps(interval, sorted(phases), decode_events(db, interval))
         report = dict(steps=len(steps), phases=result)
+        if suffix:
+            rows = db.execute("""
+                SELECT k.start,k.end,k.deviceId,k.gridX,k.gridY,k.gridZ
+                FROM CUPTI_ACTIVITY_KIND_KERNEL k JOIN StringIds s ON s.id=k.shortName
+                WHERE s.value='ifn_small_exact_expert_linear' AND k.start>=? AND k.end<=?
+                ORDER BY k.start""", interval)
+            products = ((a, b, d, min(x, y) if z == 1 and max(x, y) == HIDDEN // 2 else 0)
+                        for a, b, d, x, y, z in rows)
+            report["suffix"] = refill_suffix(posts, expert_events(db, interval, staged=True), products)
         if first_upload:
             selections = [r[0] for r in db.execute("""
                 SELECT k.end FROM CUPTI_ACTIVITY_KIND_KERNEL k JOIN StringIds s ON s.id=k.shortName
@@ -211,7 +277,10 @@ if __name__ == "__main__":
     parser.add_argument("sqlite", type=Path)
     parser.add_argument("--decode", action="store_true", help="Classify idle in staged striped scalar decode")
     parser.add_argument("--first-upload", action="store_true", help="Split striped decode lead at memory query")
+    parser.add_argument("--suffix", action="store_true", help="Measure cold scalar projections during peer uploads")
     args = parser.parse_args()
+    if args.suffix and not args.decode:
+        parser.error("--suffix requires --decode")
     if args.first_upload and not args.decode:
         parser.error("--first-upload requires --decode")
-    print(json.dumps(decode(args.sqlite, first_upload=args.first_upload) if args.decode else list(analyze(args.sqlite)), indent=2))
+    print(json.dumps(decode(args.sqlite, first_upload=args.first_upload, suffix=args.suffix) if args.decode else list(analyze(args.sqlite)), indent=2))

@@ -11,7 +11,7 @@ from unittest.mock import Mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import solo_phase, completion_curve, stable_lead, compare_solo_crossover, compare_solo_window, compare_solo_stripe, compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_gate import gate_schedule
-from analyze_small_submit import decode_boundaries, decode_events, decode_gaps, refill_start, submission_gaps
+from analyze_small_submit import decode_boundaries, decode_events, decode_gaps, refill_start, refill_suffix, submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
 from analyze_small_campaign import stripe_link_bounds, expert_layouts, resident_balance, stripe_cost_ranges, warm_step_tail, resident_graph_shapes, stripe_start_skew, callback_gaps, check_continuation_panel, resident_stripe_phases, stripe_post_windows, pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
@@ -640,6 +640,24 @@ class Occupancy(unittest.TestCase):
         self.assertEqual(rows[2]["positions"], 2)
         with self.assertRaises(ValueError):
             label_uploads(rows[:-1], 16385, 8192)
+
+    def test_refill_suffix_peer_overlap(self):
+        posts = [(i, i + 99) for i in range(0, 4800, 100)]
+        unit = sum(expert_layouts()[0])
+        events = [(4, 10, 0, 1, unit), (6, 16, 1, 1, unit), (25, 30, 1, 1, unit)]
+        products = [(1, 2, 0, 5), (2, 3, 0, 5), (12, 21, 0, 1), (23, 28, 0, 1),
+                    (31, 37, 1, 2), (39, 43, 1, 2)]
+        for a, _ in posts[1:]:
+            products.extend([(a, a + 1, 1, 8), (a + 2, a + 3, 1, 8)])
+        self.assertEqual(refill_suffix(posts, events, products),
+                         dict(refills=1, dual=1, early=1, gap_ns=0, tail_ns=13, overlap_ns=7))
+        for bad in (events[:-1], [(4, 13, 0, 1, unit), *events[1:]],
+                    [(4, 10, 0, 0, unit), *events[1:]], [*events, (4900, 4901, 1, 1, unit)]):
+            with self.assertRaises(ValueError):
+                refill_suffix(posts, bad, products)
+        for bad in (products[:-1], products[1:], [*products[:3], (23, 28, 0, 2), *products[4:]]):
+            with self.assertRaises(ValueError):
+                refill_suffix(posts, events, bad)
 
     def test_refill_start_first_query_on_either_device(self):
         spans = [(0, 5, "no_upload"), (5, 15, "lead"), (15, 20, "refill"), (24, 30, "lead")]

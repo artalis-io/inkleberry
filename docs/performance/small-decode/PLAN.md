@@ -6984,3 +6984,108 @@ panels cover B=1 ordinary decode only. No default, speculative or
 serving promotion. The long panel still needs 3.59 ms per transition
 to reach 40 tok/s. For code, prioritize exposed expert upload time
 in slow steps given 507 MiB per transition and the p99 result.
+
+### Dispatch cold scalar projections at local readiness
+
+**Hypothesis.** Each GPU starts resident picks immediately. On a
+miss, decode_rows in test/inkling2_small_text.py waits for both
+uploaders before ifn_small_join_stripes dispatches remaining picks.
+Can the faster GPU use the other one's remaining transfer time?
+
+**Bound.** dec17ColdWave/detail.py on the immediate-launch traces
+groups four staged banks per expert, then matches the last two
+exact linear grids of each refilling device to its missing count.
+The 48-byte descriptor and four bytes of order per missing pick
+follow that device's final expert DMA. On the last device to finish
+DMA, the interval to first cold kernel includes these components,
+averaged over all 511 steps in ms per transition.
+
+| Trace | Until descriptor | Descriptor | Until order | Order | Until kernel |
+|---|---:|---:|---:|---:|---:|
+| dec17HandoffTrace before | 0.347 | 0.006 | 0.517 | 0.006 | 0.094 |
+| dec17HandoffTrace format | 0.333 | 0.006 | 0.484 | 0.006 | 0.090 |
+| dec17GateShiftTrace trial | 0.123 | 0.002 | 0.153 | 0.002 | 0.034 |
+
+These are GPU timeline gaps, including host and peer activity.
+Only 2,145/9,955, 1,885/9,492 and 338/3,459 refill callbacks
+respectively needed both links. Only these allow cold work to start
+before the last DMA on the other GPU. The original delayed-hit
+experiment combines picks differently and failed the suffix shape
+check. Exclude it from this analysis.
+
+**Experiment.** At 994bded run dec17ReadyBuild/run.sh. In a scratch
+copy of test/inkling2_small_cuda_projections.cu, inside the slot
+1 → 2 publication branch after the existing wave threshold, apply:
+
+```cpp
+if (work->independent_pair && work->pending_rows == 1) {
+    for (int i = 0; i < ifn_small_router_top; ++i)
+        if (work->pending_slots[work->ids[i]] == 1)
+            return cudaSuccess;
+    return ifn_small_flush_wave(work);
+}
+```
+
+This submits the remaining local picks on the existing stream
+after the last local descriptor. No change to ownership, slot
+eviction, ordered return, join, projection math or scratch size.
+The two-GPU check in test/inkling2_small_cuda_ep.py with
+`--check-parallel` passed normally and under memcheck and initcheck,
+including abort and retry. Same compiler options as dec17AheadBuild.
+
+**Untraced.** dec17ReadyCode/run.sh repeats the previous repository
+panel with lookahead as control. SHA-256 prefixes 7c04a97bbc6b,
+1ae0d78dd612 and 7c04a97bbc6b. Use the same comparison command
+with {before,ready,after} and LENGTH=8192.
+
+| Metric | Before | Local ready | After |
+|---|---:|---:|---:|
+| Decode tok/s | 27.438 | 27.635 | 27.447 |
+| ITL p50 / p95 / p99 ms | 33.61 / 55.09 / 76.48 | 33.41 / 54.47 / 75.76 | 33.61 / 54.98 / 76.74 |
+| Prefill tok/s | 914 | 916 | 917 |
+| Expert MiB/transition | 507.42 | 507.42 | 507.39 |
+| Board J/transition | 12.20 | 12.28 | 12.32 |
+| Six requests s | 165.50 | 164.60 | 165.31 |
+
+All 21 matched archived predictions, prefill and decode logit hashes,
+prompt picks and remote counts. Same expert payload peaks as the
+previous code panel. No reported swap or fresh storage reads.
+Five of six measured requests beat both controls. Pooled throughput
+rose 0.70% against the midpoint and pooled p99 fell 0.85 ms.
+
+**Trace cross-check.** dec17ReadyTrace/run.sh uses PROFILE_WARM=1
+with profile-extended. Both warm continuations passed the existing
+reference checks against dec17ReadyCode. Run on both before and ready:
+
+```sh
+python3 -B tools/analyze_small_submit.py --decode --suffix \
+  "$RAW/dec17ReadyTrace/ready/long8192.sqlite"
+```
+
+The suffix check requires one gate/up and down wave for the exact
+number of misses per refilling device, starting after its last weight
+transfer. For each callback, measure the positive gap from last DMA
+across both GPUs to first cold projection and the tail until last
+cold projection completion. Measure overlap against actual DMA
+intervals. Exclude activation and peer copies from projection time.
+Cross-check controls in dec17ReadyAnalysis/run.sh also returned zero
+cold overlap on the three immediate traces above and dec17ColumnsTraceCode.
+
+| First fresh request, 511 transitions | Before | Local ready |
+|---|---:|---:|
+| Callbacks with uploads to both GPUs / all refills | 2,145 / 9,956 | 2,146 / 9,956 |
+| Cold wave started before peer finished | 0 | 1,979 |
+| Cold linear kernels during DMA, ms/step | 0 | 0.062 |
+| Positive gap, ms/step | 0.934 | 0.483 |
+| Tail, ms/step | 1.619 | 1.259 |
+| Both GPUs idle in entire drain, ms/step | 1.529 | 1.258 |
+
+**Decision.** Leave this schedule in scratch. The trace shows
+earlier submission and a shorter drain, but only 31.7 ms of cold
+linear execution overlapped expert copies across the entire capture.
+Both moved 309,383,774,208 pinned bytes. Exposed expert DMA remained
+5.98 s versus 6.17 s, so overlap alone cannot explain the difference.
+The gap, tail and idle columns intersect. Timing under profiling
+cannot establish the untraced effect size. The single crossover
+does not justify coupling cache publication to scalar dispatch.
+Both cards returned idle and the service state was unchanged.
