@@ -11,7 +11,7 @@ from contextlib import ExitStack, contextmanager, nullcontext
 import ctypes as C
 import hashlib
 from functools import lru_cache
-from itertools import islice
+from itertools import chain, islice
 import json
 import math
 import mmap
@@ -287,7 +287,8 @@ def _expert_keys(layer):
 class WindowFrequency:
     """Stage-local eviction order. Scores survive eviction, slots do not."""
 
-    def __init__(self):
+    def __init__(self, *, match_slots=False):
+        self.match_slots = match_slots
         self.scores = {}
         self.queues = [OrderedDict() for _ in range(32)]
         self.touches = 0
@@ -319,7 +320,18 @@ class WindowFrequency:
     def forget(self, key):
         del self.queues[self.scores.get(key, 0)][key]
 
-    def victim(self, held, newest=False):
+    def victim(self, held, newest=False, *, entries=None, reuse_bytes=0):
+        if self.match_slots and reuse_bytes:
+            # Traverse low scores first. Cross bucket boundaries so a
+            # sparse score bucket does not force a fresh allocation.
+            candidates = chain.from_iterable(self.queues)
+            first = next((k for k in candidates if k not in held), None)
+            if first is None:
+                raise RuntimeError("Small prompt working set exceeds device budget")
+            if entries[first][1] == reuse_bytes:
+                return first
+            return next((k for k in islice(candidates, 31)
+                         if k not in held and entries[k][1] == reuse_bytes), first)
         for queue in self.queues:
             # In a cyclic layer scan the oldest tie can be the very next
             # layer. Reverse only ties and never retire a protected pick.
@@ -461,11 +473,11 @@ class DeviceExperts:
                 self.entries.move_to_end(key, last=False)
 
     @contextmanager
-    def prompt_frequency(self, demand):
+    def prompt_frequency(self, demand, *, match_slots=False):
         """Seed decode scores from both prompts. Only resident slots survive pair exit."""
         if self.segments or self.frequency or self.victims or self.slot_window != 1:
             raise ValueError("Incompatible decode eviction policies")
-        counts = WindowFrequency()
+        counts = WindowFrequency(match_slots=match_slots)
         # One decode hit is four points. Give even the busiest prompt
         # expert room to earn a higher score after the first token.
         for layer, row in enumerate(demand):
@@ -522,7 +534,9 @@ class DeviceExperts:
         # Grouped refills can hold a selection. The recency list stays
         # current even while frequency determines the prompt victims.
         by_score = self.frequency and (held or not self.prefill_only)
-        key = self.frequency.victim(held, self.frequency_mru and bool(held)) if by_score else next(iter(order))
+        key = (self.frequency.victim(held, self.frequency_mru and bool(held),
+                                     entries=self.entries, reuse_bytes=reuse_bytes)
+               if by_score else next(iter(order)))
         if scan_layer is not None:
             # In a cyclic sweep the layer just visited has the longest
             # distance to its next use. Protect every chunk of this layer.
@@ -2454,6 +2468,9 @@ def generate_interleaved(args, library, loaders, profile, caches, refill=None):
     tracing = os.getenv("INKLEBERRY_SMALL_TRACE_CONTINUATION") == "1"
     if tracing and args.tc_interleave not in ("joint", "stripe"):
         raise ValueError("Interleaved continuation trace requires joint decode")
+    energy = os.getenv("INKLEBERRY_SMALL_ENERGY") == "1"
+    if energy:
+        from inkling2_small_energy import board_delta, meter
     handoff = owner.handoff
     runs = []
     for iteration in range(args.repeat):
@@ -2482,6 +2499,9 @@ def generate_interleaved(args, library, loaders, profile, caches, refill=None):
             records = []
             if ram:
                 initial_ram = ram.counters()
+            if energy:
+                read_energy = stack.enter_context(meter(os.environ["CUDA_VISIBLE_DEVICES"]))
+                start_mj = read_energy()
             start = time.monotonic()
             trace_pair = tracing and args.tc_interleave == "stripe"
             prompt_lanes = []
@@ -2522,6 +2542,8 @@ def generate_interleaved(args, library, loaders, profile, caches, refill=None):
                 owner.continuation = []
             if ram:
                 ready_ram = ram.counters()
+            if energy:
+                ready_mj = read_energy()
             decode_start = time.monotonic()
             for cache in caches:
                 if args.tc_rank_prompt:
@@ -2539,10 +2561,12 @@ def generate_interleaved(args, library, loaders, profile, caches, refill=None):
                         decode.enter_context(cache.protect_decode_hits(match_slots=args.tc_match_slots))
                 elif args.tc_prompt_frequency:
                     for cache in caches:
-                        decode.enter_context(cache.prompt_frequency(owner.prompt_demand))
+                        decode.enter_context(cache.prompt_frequency(owner.prompt_demand, match_slots=args.tc_match_slots))
                 with mark(b"ifn_decode") if iteration == 1 else nullcontext():
                     paired_steps = alternate(steps, records, args.generate, eos, start, paired)
             end = time.monotonic()
+            if energy:
+                end_mj = read_energy()
             if ram:
                 final_ram = ram.counters()
             swap.append(prompt_swap_bytes())
@@ -2555,6 +2579,10 @@ def generate_interleaved(args, library, loaders, profile, caches, refill=None):
             after = [c.report() for c in caches]
             runs.append(dict(lanes=records, paired_steps=paired_steps, wall_seconds=end - start, decode_seconds=end - decode_start,
                              swap_bytes=swap, decode_expert_tiers=expert_traffic(before, after)))
+            if energy:
+                runs[-1]["prefill_board_mj"] = board_delta(start_mj, ready_mj)
+                if count:
+                    runs[-1]["decode_board_mj"] = board_delta(ready_mj, end_mj)
             if ram:
                 runs[-1]["prefill_ram"] = ram_traffic(initial_ram, ready_ram)
                 runs[-1]["decode_ram"] = ram_traffic(ready_ram, final_ram)
@@ -2661,7 +2689,8 @@ def numerical_settings(args, library, loader):
         numerical["decode_eviction"] = ("stripe-prompt-count-slru90-v1" if args.tc_interleave
                                          else "local-prompt-count-slru95-v1")
     if args.tc_match_slots:
-        numerical["decode_eviction"] = "stripe-prompt-count-slru90-match32-v1"
+        numerical["decode_eviction"] = ("stripe-prompt-sqrt-lfu7-match32-v1" if args.tc_prompt_frequency
+                                         else "stripe-prompt-count-slru90-match32-v1")
     if args.maya_tc:
         numerical["prefill_profile"] = args.maya_tc
         if args.mx_tc:
@@ -3274,7 +3303,7 @@ if __name__ == "__main__":
     parser.add_argument("--decode-local-lru", action="store_true",
                         help="Evict off-stage experts first at the striped prompt to scalar decode boundary")
     parser.add_argument("--tc-match-slots", action="store_true",
-                        help="Search up to 32 probation slots during protected paired decode")
+                        help="Search up to 32 eviction candidates during protected or frequency paired decode")
     parser.add_argument("--tc-protect-hits", action="store_true",
                         help="Protect demand-ranked decode hits (95%% solo, 90%% striped pairs)")
     parser.add_argument("--tc-prompt-frequency", action="store_true",
@@ -3586,8 +3615,9 @@ if __name__ == "__main__":
     if args.tc_prompt_frequency and not (args.tc_interleave == "stripe" and args.tc_rank_prompt
                                          and args.slot_window == 1 and not args.tc_protect_hits):
         parser.error("--tc-prompt-frequency requires ranked paired stripes without hit protection")
-    if args.tc_match_slots and not (args.tc_protect_hits and args.tc_parallel_refill and args.reuse_slots):
-        parser.error("--tc-match-slots requires protected parallel decode and slot reuse")
+    if args.tc_match_slots and not ((args.tc_protect_hits or args.tc_prompt_frequency)
+                                    and args.tc_parallel_refill and args.reuse_slots):
+        parser.error("--tc-match-slots requires protected or frequency parallel decode and slot reuse")
     if args.tc_protect_hits and not (args.tc_rank_prompt and args.slot_window == 1):
         parser.error("--tc-protect-hits requires demand ranking and ordinary slots")
     if args.tc_rank_prompt and not (args.tc_interleave in (None, "stripe") and args.decode_local_lru

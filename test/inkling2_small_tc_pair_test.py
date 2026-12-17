@@ -88,6 +88,21 @@ class PairTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 qualify(serial, broken, window8k=True)
 
+    def test_energy_excludes_startup_and_counts_useful_tokens(self):
+        for data in self.turnover_fixture():
+            self.assertNotIn("decode_gpu_j_per_token", warm_rates(data))
+            lanes = 2 if "tc_interleave" in data else 1
+            for row in data["runs"]:
+                row.update(prefill_board_mj=[4096*lanes]*2, decode_board_mj=[1000*lanes, 270*lanes])
+            data["runs"][0]["decode_board_mj"] = [999999, 999999]
+            rates = warm_rates(data)
+            self.assertEqual(rates["prefill_gpu_j_per_token"], .001)
+            self.assertEqual(rates["decode_gpu_j_per_token"], .01)
+            for invalid in (None, [1], [True, 1], [0, 1]):
+                data["runs"][-1]["decode_board_mj"] = invalid
+                with self.assertRaisesRegex(ValueError, "energy"):
+                    warm_rates(data)
+
     def test_warm_storage_counts_both_phases_once_per_pair(self):
         serial, trial = self.turnover_fixture()
         for data in (serial, trial):
@@ -296,10 +311,13 @@ class PairTest(unittest.TestCase):
                 qualify(local, dict(parallel, decode_eviction="stripe-prompt-count-lru-v1"))
                 qualify(local, dict(parallel, decode_eviction="stripe-prompt-count-slru90-v1"))
                 qualify(local, dict(parallel, decode_eviction="stripe-prompt-sqrt-lfu7-v1"))
-                match = dict(parallel, decode_eviction="stripe-prompt-count-slru90-match32-v1")
-                with self.assertRaisesRegex(ValueError, "Slot matching"):
-                    qualify(local, dict(match, reuse_slots=False))
-                qualify(dict(local, reuse_slots=True), dict(match, reuse_slots=True))
+                for policy in ("stripe-prompt-count-slru90-match32-v1", "stripe-prompt-sqrt-lfu7-match32-v1"):
+                    match = dict(parallel, decode_eviction=policy)
+                    with self.assertRaisesRegex(ValueError, "Slot matching"):
+                        qualify(local, dict(match, reuse_slots=False))
+                    with self.assertRaisesRegex(ValueError, "Slot matching"):
+                        qualify(local, dict(match, reuse_slots=True, tc_parallel_refill=False))
+                    qualify(dict(local, reuse_slots=True), dict(match, reuse_slots=True))
                 wide = dict(local, expert_window_rows=16384, prefill_width=8192)
                 compact = dict(parallel, expert_window_rows=8192, prefill_width=8192)
                 with self.assertRaises(ValueError):

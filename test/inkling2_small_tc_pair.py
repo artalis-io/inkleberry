@@ -80,9 +80,10 @@ def qualify(serial, trial, *, peer=False, window8k=False):
                 or not 0 <= config.get("expert_pinned_mib", -1) <= 61420):
             raise ValueError("Invalid paired staging configuration")
     if mode == "stripe":
+        matched = ("stripe-prompt-count-slru90-match32-v1", "stripe-prompt-sqrt-lfu7-match32-v1")
         policies = ("stripe-lru-v1", "stripe-prompt-count-lru-v1", "stripe-prompt-count-slru90-v1",
-                    "stripe-prompt-sqrt-lfu7-v1", "stripe-prompt-count-slru90-match32-v1")
-        if config.get("decode_eviction") == "stripe-prompt-count-slru90-match32-v1" and not (
+                    "stripe-prompt-sqrt-lfu7-v1", *matched)
+        if config.get("decode_eviction") in matched and not (
                 parallel and config.get("reuse_slots")):
             raise ValueError("Slot matching requires parallel refill and slot reuse")
         if config.get("decode_eviction") not in policies or serial.get("decode_eviction") != "remote-layers-first-v1":
@@ -371,7 +372,15 @@ def warm_rates(panel):
             if any(n is not None and (type(n) is not int or n < 0) for n in values):
                 raise ValueError("Invalid process storage byte delta")
             storage[key.split("_")[0]] = None if None in values else sum(values)
-    return dict(prefill_tps=inputs / sum(row["prefill_seconds"] for row in rows),
+    energy = {}
+    if any("decode_board_mj" in g or "prefill_board_mj" in g for g in groups):
+        for phase, tokens in (("prefill", inputs), ("decode", len(gaps))):
+            readings = [g.get(phase + "_board_mj") for g in groups]
+            if any(not isinstance(v, list) or len(v) != 2 or any(type(n) is not int or n <= 0 for n in v)
+                   for v in readings):
+                raise ValueError("Invalid board energy evidence")
+            energy[phase + "_gpu_j_per_token"] = sum(map(sum, readings)) / (1000 * tokens)
+    return dict(**energy, prefill_tps=inputs / sum(row["prefill_seconds"] for row in rows),
                 decode_tps=len(gaps) / seconds, output_tps=(len(rows) + len(gaps)) / wall,
                 decode_upload_mib_per_transition=uploaded / len(gaps) / 2**20,
                 process_storage_read_bytes=storage or None,

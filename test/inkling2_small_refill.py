@@ -849,6 +849,29 @@ class RefillTest(unittest.TestCase):
         for expert in range(count):
             self.cache.access(self.loader, 0, expert)
 
+    def test_frequency_match_crosses_buckets_and_preserves_held_slots(self):
+        self.mixed_slots(1, 8)
+        with self.cache.prompt_frequency([{k: 16 for k in range(2, 8)}], match_slots=True):
+            self.cache.access(self.loader, 0, 8, held={(0, 2)})
+            self.assertEqual(self.cache.reused, 1)
+            self.assertNotIn((0, 3), self.cache.entries)
+            self.assertEqual(list(self.cache.frequency.queues[0]), [(0, 0), (0, 1)])
+            self.assertIn((0, 2), self.cache.frequency.queues[4])
+            self.assertEqual(self.cache.frequency.scores[0, 3], 4)
+            self.cache.access(self.loader, 0, 3)
+            self.assertEqual(self.cache.frequency.scores[0, 3], 8)
+        self.assertIsNone(self.cache.frequency)
+
+    def test_frequency_match_bound_and_fallback(self):
+        self.mixed_slots(1, 34)
+        with self.cache.prompt_frequency([{}], match_slots=True):
+            self.cache.access(self.loader, 0, 34, held={(0, i) for i in range(2, 32)})
+            self.assertNotIn((0, 0), self.cache.entries)
+            self.assertIn((0, 32), self.cache.entries)
+            self.assertEqual(self.cache.reused, 0)
+            with self.assertRaisesRegex(RuntimeError, "working set"):
+                self.cache.evict(4, held=set(self.cache.entries))
+
     def test_decode_match_skips_held_and_protected_slots(self):
         self.mixed_slots(1, 8)
         with self.cache.protect_decode_hits(match_slots=True):
