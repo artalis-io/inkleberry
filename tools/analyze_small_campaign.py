@@ -401,13 +401,17 @@ def striped_summary(spans, events, local_sum=False, prefetch=False):
     return dict(totals)
 
 
-def analyze(db, interval, striped=False, local_sum=False, prefetch=False):
-    activity = activity_seconds(db, interval)
-    devices = utilization(db.execute("""
+def device_activity(db, interval):
+    return utilization(db.execute("""
         SELECT start,end,deviceId FROM CUPTI_ACTIVITY_KIND_KERNEL WHERE start>=? AND end<=?
         UNION ALL
         SELECT start,end,deviceId FROM CUPTI_ACTIVITY_KIND_MEMCPY WHERE start>=? AND end<=?
         ORDER BY 1""", interval * 2), *interval)
+
+
+def analyze(db, interval, striped=False, local_sum=False, prefetch=False):
+    activity = activity_seconds(db, interval)
+    devices = device_activity(db, interval)
     duration = (interval[1] - interval[0]) / 1e9
     if abs(sum(devices["active_s"]) - devices["simultaneous_s"] + activity["neither"] - duration) > 1e-6:
         raise ValueError("Inconsistent device occupancy")
@@ -598,14 +602,37 @@ def joint_continuation(path, reference):
         return dict(pair_steps=len(steps), pair_uploads=uploads, pair_overlap=overlap, **result)
 
 
-def split_delay(spans, projections, uploads):
+def expert_starts(payload, chunk):
+    """Validate ordered bank extents, preserving every intra-expert DMA gap."""
+    layouts = expert_layouts()
+    if chunk:
+        if chunk != 1 << 20:
+            raise ValueError("Unexpected Small staging chunk")
+        # A pinned expert still uses four whole copies. A pageable expert
+        # splits each bank independently, including its non-aligned tail.
+        layouts += tuple(tuple(min(chunk, size - offset) for size in banks
+                               for offset in range(0, size, chunk)) for banks in layouts)
+    sizes = tuple(n for _, _, n in payload)
+    starts = set()
+    i = 0
+    while i < len(sizes):
+        starts.add(i)
+        for layout in layouts:
+            if sizes[i:i+len(layout)] == layout:
+                i += len(layout)
+                break
+        else:
+            raise ValueError("Unexpected Small expert copy layout")
+    return starts
+
+
+def split_delay(spans, projections, uploads, *, chunk=None):
     """Signed delay from the resident down projection to the first expert copy on one card."""
     kernels, copies = iter(projections), iter(uploads)
     kernel, copy = next(kernels, None), next(copies, None)
     delay = []
     before = between = within = after = busy = 0
-    layouts = expert_layouts()
-    fallback = 0
+    misses = fallback = 0
     previous = 0
     for a, b in spans:
         if not previous <= a < b:
@@ -623,11 +650,8 @@ def split_delay(spans, projections, uploads):
                 raise ValueError("Upload outside decode callback")
             payload.append(copy)
             copy = next(copies, None)
-        # Each refill copies gate/up weights and scales, then down weights and scales.
-        for i in range(0, len(payload), 4):
-            sizes = tuple(n for _, _, n in payload[i:i+4])
-            if sizes not in layouts:
-                raise ValueError("Unexpected Small expert copy layout")
+        starts = expert_starts(payload, chunk)
+        misses += len(starts)
         # One gate/up and down for a uniform route, two pairs for a split.
         if len(ops) == 4 and payload:
             left, right = ops[1][1], ops[2][0]
@@ -640,7 +664,7 @@ def split_delay(spans, projections, uploads):
             for i, (start, end, _) in enumerate(payload):
                 if i == 0:
                     before += max(0, start - cursor)
-                elif i % 4:
+                elif i not in starts:
                     within += max(0, start - cursor)
                 else:
                     between += max(0, start - cursor)
@@ -653,7 +677,7 @@ def split_delay(spans, projections, uploads):
             raise ValueError("Incomplete expert projections or missing split refill")
     if kernel or copy:
         raise ValueError("Unassigned expert activity")
-    return dict(mixed=len(delay), fallback=fallback, early=sum(d < 0 for d in delay),
+    return dict(misses=misses, mixed=len(delay), fallback=fallback, early=sum(d < 0 for d in delay),
                 median_gap_us=median(delay) / 1000 if delay else None,
                 refill_s=dict(before=before / 1e9, within=within / 1e9, between=between / 1e9,
                               after=after / 1e9, busy=busy / 1e9))
@@ -706,14 +730,19 @@ def stage_continuation(path, reference):
         kernels = utilization(db.execute("""
             SELECT start,end,deviceId FROM CUPTI_ACTIVITY_KIND_KERNEL
             WHERE start>=? AND end<=? ORDER BY start""", interval), *interval)
-        (uploads,), overlap = expert_overlap([interval], expert_events(db, interval))
         tiers = runs[1]["decode_expert_tiers"]
+        staged = "decode_stage" in trial
+        chunk = trial["decode_stage"]["chunk_mib"] << 20 if staged else None
+        events = expert_events(db, interval, staged)
+        if staged:
+            events = checked_stage_events(events, tiers, chunk)
+        (uploads,), overlap = expert_overlap([interval], events)
         if ([t["gpu"] for t in tiers] != [0, 1] or min(kernels["active_s"]) <= 0
                 or any(d["pinned_bytes"] + d["pageable_bytes"] != t["expert_upload_bytes"]
                        for d, t in zip(overlap["devices"], tiers))):
             raise ValueError("Mismatched stage activity or expert uploads")
         copies = [[], []]
-        for a, b, gpu, pinned, size in expert_events(db, interval):
+        for a, b, gpu, pinned, size in expert_events(db, interval, staged):
             if pinned is not None:
                 copies[gpu].append((a, b, size))
         delays = []
@@ -723,13 +752,14 @@ def stage_continuation(path, reference):
                 JOIN StringIds s ON s.id=k.shortName
                 WHERE s.value='ifn_small_exact_expert_linear' AND k.deviceId=?
                 AND k.start>=? AND k.end<=? ORDER BY k.start""", (gpu, *interval))
-            timing = split_delay(sorted(spans[gpu]), kernels_by_time, copies[gpu])
+            timing = split_delay(sorted(spans[gpu]), kernels_by_time, copies[gpu], chunk=chunk)
             if (timing["mixed"] + timing["fallback"] != tiers[gpu]["route_misses"]
-                    or len(copies[gpu]) != 4 * tiers[gpu]["misses"]):
+                    or timing["misses"] != tiers[gpu]["misses"]):
                 raise ValueError("Mismatched route or expert miss count")
             delays.append(timing)
         return dict(steps_per_lane=steps, split_delays=delays, duration_s=(interval[1] - interval[0]) / 1e9,
-                    activity_s=activity, kernels=kernels, uploads=uploads, overlap=overlap)
+                    activity_s=activity, devices=device_activity(db, interval), kernels=kernels,
+                    uploads=uploads, overlap=overlap)
 
 
 def scalar_post_spans(callbacks):

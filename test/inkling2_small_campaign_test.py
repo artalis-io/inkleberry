@@ -24,7 +24,7 @@ class Continuation(unittest.TestCase):
         spans = [(0, 40), (40, 50)]
         kernels = [(t, t + 1) for t in range(4, 36, 2)] + [(41, 43), (45, 48)]
         self.assertEqual(split_delay(spans, kernels, self.chunks((0, 1), (1, 2), (2, 3), (3, 4))),
-                         dict(mixed=0, fallback=1, early=0, median_gap_us=None,
+                         dict(misses=1, mixed=0, fallback=1, early=0, median_gap_us=None,
                               refill_s=dict(before=0, within=0, between=0, after=0, busy=0)))
         with self.assertRaisesRegex(ValueError, "Incomplete expert"):
             split_delay(spans, kernels[:-1], self.chunks((0, 1), (1, 2), (2, 3), (3, 4)))
@@ -43,6 +43,23 @@ class Continuation(unittest.TestCase):
             split_delay(spans, ops, [(15, 17, 10616832)])
         with self.assertRaisesRegex(ValueError, "dependent"):
             split_delay(spans, ops, self.chunks((16, 17), (17, 18), (18, 19), (19, 41)))
+
+    def test_staged_scalar_refill_boundaries(self):
+        chunk = 1 << 20
+        banks = (10616832, 1327104, 5308416, 663552)
+        mx = (21233664, 663552, 10616832, 331776)
+        sizes = list(banks)
+        for expert in (mx, banks):
+            sizes.extend(min(chunk, n-i) for n in expert for i in range(0, n, chunk))
+        payload = [(10+i*2, 11+i*2, n) for i, n in enumerate(sizes)]
+        ops = [(0, 3), (3, 10), (200, 201), (202, 203)]
+        result = split_delay([(0, 204)], ops, payload, chunk=chunk)
+        self.assertEqual(result["misses"], 3)
+        self.assertEqual(result["refill_s"]["between"], 2e-9)
+        self.assertEqual(result["refill_s"]["within"], (len(sizes)-3)/1e9)
+        for invalid in (payload[:-1], payload[1:], [*payload[:5], *payload[6:]]):
+            with self.assertRaisesRegex(ValueError, "copy layout"):
+                split_delay([(0, 204)], ops, invalid, chunk=chunk)
 
     def test_concurrent_scalar_stages(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -82,6 +99,7 @@ class Continuation(unittest.TestCase):
                 result = stage_continuation(db, root)
                 self.assertEqual(result["kernels"]["simultaneous_s"], 100e-9)
                 self.assertEqual(result["activity_s"]["overlap"], 1e-9)
+                self.assertEqual(result["devices"]["simultaneous_s"], 102e-9)
                 self.assertEqual([x["early"] for x in result["split_delays"]], [1, 0])
                 self.assertEqual([x["median_gap_us"] for x in result["split_delays"]], [-.001, .001])
                 trial = root / "probe" / "interleaved.json"
