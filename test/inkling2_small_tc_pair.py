@@ -342,6 +342,8 @@ def stage_comparison(serial, sequential, alternating):
 
 def warm_rates(panel):
     """Exclude the first pair. Include the other prefill in lane zero's first gap."""
+    if "diagnostic" in panel or any("oracle_ns" in row for row in panel["runs"]):
+        raise ValueError("Resident replay uses future expert selections")
     if any(r.get("continuation_trace") for r in panel["runs"]):
         raise ValueError("Continuation traces include diagnostic overhead")
     interleaved = "tc_interleave" in panel

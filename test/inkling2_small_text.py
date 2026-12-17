@@ -822,6 +822,9 @@ class DeviceExperts:
             else:
                 gpu.check(gpu.lib.ifn_small_cuda_pair_routes(gpu.work, layer, router, bias, rows, routes))
             picks = [expert for route in routes for expert in route.ids]
+            expected = getattr(loader, "resident_routes", None)
+            if expected is not None and picks != expected[layer][1]:
+                raise RuntimeError("Pair selections differ from resident replay")
             held = {(layer, expert) for expert in picks}
             order = None
             if striped:
@@ -2471,6 +2474,11 @@ def generate_interleaved(args, library, loaders, profile, caches, refill=None):
     energy = os.getenv("INKLEBERRY_SMALL_ENERGY") == "1"
     if energy:
         from inkling2_small_energy import board_delta, meter
+    replay = os.getenv("INKLEBERRY_SMALL_RESIDENT_REPLAY")
+    if replay:
+        from inkling2_small_resident_pair import ResidentPair
+        if tracing or energy or args.tc_interleave != "stripe" or not args.tc_protect_hits or refill is None:
+            raise ValueError("Resident replay requires staged protected stripes without tracing or energy")
     handoff = owner.handoff
     runs = []
     for iteration in range(args.repeat):
@@ -2562,6 +2570,9 @@ def generate_interleaved(args, library, loaders, profile, caches, refill=None):
                 elif args.tc_prompt_frequency:
                     for cache in caches:
                         decode.enter_context(cache.prompt_frequency(owner.prompt_demand, match_slots=args.tc_match_slots))
+                if replay:
+                    paired = ResidentPair(Path(replay) / f"continuation-{iteration}.json", args.generate - 1,
+                                          owner, caches, refill, paired)
                 with mark(b"ifn_decode") if iteration == 1 else nullcontext():
                     paired_steps = alternate(steps, records, args.generate, eos, start, paired)
             end = time.monotonic()
@@ -2579,6 +2590,10 @@ def generate_interleaved(args, library, loaders, profile, caches, refill=None):
             after = [c.report() for c in caches]
             runs.append(dict(lanes=records, paired_steps=paired_steps, wall_seconds=end - start, decode_seconds=end - decode_start,
                              swap_bytes=swap, decode_expert_tiers=expert_traffic(before, after)))
+            if replay:
+                if paired_steps != args.generate - 1 or len(paired.samples) != paired_steps:
+                    raise RuntimeError("Incomplete resident replay")
+                runs[-1]["oracle_ns"] = paired.samples
             if energy:
                 runs[-1]["prefill_board_mj"] = board_delta(start_mj, ready_mj)
                 if count:
@@ -2714,6 +2729,9 @@ def write_generation(args, library, loader, results):
 
     numerical = numerical_settings(args, library, loader)
     name = "interleaved.json" if args.tc_interleave else "generation.json"
+    if any("oracle_ns" in row for row in results):
+        name = "resident-diagnostic.json"
+        numerical["diagnostic"] = "future-picks-v1"
     (args.output / name).write_text(json.dumps(
         dict(PROVENANCE, **numerical, profile=args.profile, generate=args.generate, cache=cache_settings(args),
              prompt_ids=args.prompt_ids, alternate_prompt_ids=args.alternate_prompt_ids,
@@ -3037,8 +3055,13 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
                                                            C.POINTER(C.c_uint8)]
 
         def pair_moe(layer, weights, bias, rows, count):
+            spans = getattr(loader, "resident_spans", None)
+            if spans is not None:
+                begin = time.monotonic_ns()
             caches[owner(layer)].pair(loader, layer, weights, bias, rows, count,
                                       striped=args.tc_interleave == "stripe", parallel=args.tc_parallel_refill)
+            if spans is not None:
+                spans.append(time.monotonic_ns() - begin)
 
         loader.pair_moe = PromptMoE(loader.checked(pair_moe))
     elif getattr(args, "joint_decode", False):
