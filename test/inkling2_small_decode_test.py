@@ -10,6 +10,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import summarize
 from analyze_small_union import timings
+from analyze_small_mtp_uploads import attribute
 from analyze_small_pair_uploads import compare, fill_causes, solo_causes
 from replay_small_decode import HEADER, VECTOR, RECORD, LAYERS, STEPS, PROVENANCE, record, traffic, verify
 from replay_small_placement import placement
@@ -170,6 +171,42 @@ class Decode(unittest.TestCase):
                     analyze(**delta)
             with self.assertRaises(ValueError):
                 fill_causes(trace, 1, tiers)
+
+    def test_temporal_fills_separate_shared_rejected_reused_and_tail(self):
+        size = resident_bytes(0)
+        ids = list(range(8))
+        initial = [[[l, e] for l in range(48) for e in range(g, 8, 2)] for g in range(2)]
+        routes = [[l, ids*2, 0, 100, 0] for _ in range(2) for l in range(48)]
+        fills = [[[], []] for _ in routes]
+        routes[0][1:3] = [ids + list(range(1, 9)), 3*size]
+        fills[0] = [[[0, 0], [0, 8]], [[0, 1]]]
+        routes[48][1:3] = [list(range(1, 9)) + list(range(2, 10)), size]
+        fills[48] = [[], [[0, 9]]]
+        trace = dict(initial=initial, routes=routes, width=2, striped=True, pinned=[],
+                     demand=[{"1": 1}]*48, decode_fills=fills)
+        blocks = [dict(rows=2, proposals=[1], accepted=0, discarded=1, upload_bytes=[2*size, size]),
+                  dict(rows=2, proposals=[2], accepted=1, discarded=0, upload_bytes=[0, size]),
+                  dict(rows=1, proposals=[], accepted=0, discarded=0, upload_bytes=[0, size])]
+        run = dict(blocks=blocks, decode_upload_bytes=[2*size, 3*size], tokens=list(range(5)))
+        result = attribute(trace, run)
+        for k in ("shared", "anchor_only", "rejected_only", "rejected_reused", "accepted_only",
+                  "rejected_critical", "tail"):
+            self.assertEqual(result[k], size, k)
+        self.assertEqual(result["critical"], 3*size)
+        extra = dict(trace, initial=[initial[0]+[[0, 1]], initial[1]])
+        with self.assertRaisesRegex(ValueError, "off-stripe"):
+            attribute(extra, run)
+        self.assertEqual(attribute(extra, run, (size, 0)), dict(result, off_stripe=size))
+        self.assertEqual(result["steps"], 4)
+        with self.assertRaises(ValueError):
+            attribute(dict(trace, routes=routes[:-1]), run)
+        with self.assertRaises(ValueError):
+            attribute(trace, dict(run, decode_upload_bytes=[3*size, 2*size]))
+        with self.assertRaises(ValueError):
+            attribute(trace, dict(run, blocks=blocks[::-1]))
+        blocks[0]["upload_bytes"] = [size, 2*size]
+        with self.assertRaisesRegex(ValueError, "Block upload"):
+            attribute(trace, run)
 
     def test_striped_fill_causes_follow_real_uploads(self):
         size = resident_bytes(0)

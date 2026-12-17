@@ -532,6 +532,8 @@ def matched_scalar(paths, ref, trial):
 def compare_mtp(control, candidate, *, uncached=None, captured=None, separate=None, matched=None):
     """Count only committed tokens after the first prediction, including corrections."""
     ref, trial = (json.loads(path.read_text()) for path in (control, candidate))
+    if "diagnostic" in trial:
+        raise ValueError("MTP traces include capture overhead")
     prompts = ref["prompts"]
     length = ref["generate"]
     inputs = width = length

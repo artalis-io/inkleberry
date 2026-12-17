@@ -13,6 +13,30 @@ from inkling2_small_verify import first_token, grouped, prefill, qualify, verify
 
 
 class VerifyTest(unittest.TestCase):
+    def test_mtp_trace_lifetime_and_failed_capture(self):
+        from inkling2_small_text import trace_mtp
+
+        loader = SimpleNamespace(expert_ram=SimpleNamespace(pinned=[]), prompt_demand=[])
+        caches = [SimpleNamespace(entries={(0, i): 1}) for i in range(2)]
+        with TemporaryDirectory() as root:
+            path = Path(root) / "routes.json"
+            with self.assertRaisesRegex(RuntimeError, "abort"), trace_mtp(loader, caches, path):
+                raise RuntimeError("abort")
+            self.assertFalse(path.exists())
+            self.assertFalse(hasattr(loader, "temporal_trace"))
+            self.assertTrue(all(c.trace_uploads is None for c in caches))
+            with trace_mtp(loader, caches, path):
+                self.assertFalse(hasattr(loader, "continuation"))
+                loader.temporal_trace.append([0])
+                caches[0].entries.clear()
+            record = json.loads(path.read_text())
+            self.assertEqual(record["initial"], [[[0, 0]], [[0, 1]]])
+            self.assertEqual(record["routes"], [[0]])
+            with self.assertRaises(FileExistsError), trace_mtp(loader, caches, path):
+                pass
+            self.assertFalse(hasattr(loader, "decode_fills"))
+            self.assertTrue(all(not hasattr(c, "trace_calls") for c in caches))
+
     def test_token_only_requires_cached_verification(self):
         from inkling2_small_cuda_draft import proposer
 

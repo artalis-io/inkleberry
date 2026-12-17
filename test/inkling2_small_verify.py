@@ -1,5 +1,6 @@
 """Small greedy MTP verification with a serial oracle and bounded temporal blocks."""
 
+from collections import Counter
 from contextlib import nullcontext
 import ctypes as C
 import hashlib
@@ -169,7 +170,7 @@ def greedy_reference(args, native=None):
     return expected
 
 
-def qualify(args, library, loader, profile, token_step, caches=(), *, native=None, stage=None):
+def qualify(args, library, loader, profile, token_step, caches=(), *, native=None, stage=None, trace=None):
     from inkling2_small_cuda_draft import HIDDEN, proposer
     from inkling2_small_mtp import MTP_SHA256, PIN
 
@@ -228,6 +229,8 @@ def qualify(args, library, loader, profile, token_step, caches=(), *, native=Non
                                 memoryview(taps).cast("B")[:positions * 8 * HIDDEN * 4])
                         return ids
 
+                    if trace:
+                        loader.prompt_demand = [Counter() for _ in range(48)]
                     pins = [c.pinned_uploads for c in caches]
                     initial = [c.uploaded for c in caches]
                     if native:
@@ -256,8 +259,9 @@ def qualify(args, library, loader, profile, token_step, caches=(), *, native=Non
                     before = [c.uploaded for c in caches]
                     if taps is not None and width > 1:
                         seal(positions, positions, 0)
-                        tokens, blocks = grouped(anchor, args.generate, eos, width,
-                                                 evaluate, commit, propose, prefix=prefix, caches=caches)
+                        with trace(loader, caches, args.output / f"routes-{i}.json") if trace else nullcontext():
+                            tokens, blocks = grouped(anchor, args.generate, eos, width,
+                                                     evaluate, commit, propose, prefix=prefix, caches=caches)
                     elif taps is not None:
                         tokens, blocks = verify(anchor, args.generate, eos, advance, propose)
                     else:
@@ -296,8 +300,10 @@ def qualify(args, library, loader, profile, token_step, caches=(), *, native=Non
                                      logits_sha256=observed[1], prefill=ready-start, decode=elapsed))
                     print(i, mode, len(tokens), sum(b["accepted"] for b in blocks),
                           len(blocks), round(elapsed, 3), flush=True)
-    (args.output / "verification.json").write_text(json.dumps(
-        dict(**({"native_target": native} if native else {}),
+    name = "verification-trace.json" if trace else "verification.json"
+    (args.output / name).write_text(json.dumps(
+        dict(**({"diagnostic": "mtp-routes-v1"} if trace else {}),
+             **({"native_target": native} if native else {}),
              **({"target_stage": stage} if stage else {}), target_width=width,
              prefill_width=chunk, target=PIN["revision"], mtp=MTP_SHA256,
              **({"pin_decode": True} if getattr(args, "pin_decode", False) else {}),

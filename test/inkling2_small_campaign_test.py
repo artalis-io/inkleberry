@@ -1270,6 +1270,8 @@ class Campaign(unittest.TestCase):
 
         check_stage(target_stage=target_stage)
         self.check_matched_mtp(native, striped, separate, target_stage)
+        with self.assertRaisesRegex(ValueError, "capture overhead"):
+            check_stage(target_stage=target_stage, diagnostic="mtp-routes-v1")
         with self.assertRaisesRegex(ValueError, "Missing verifier staging"):
             check_stage()
         for bad in (None, dict(target_stage, cpus=[1]*14), dict(target_stage, pinned_mib=6),

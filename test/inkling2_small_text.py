@@ -844,7 +844,11 @@ class DeviceExperts:
             raise ValueError("Invalid decode shape")
         gpu = self.projections
         routes = (Route * count)()
-        trace = getattr(loader, "continuation", None)
+        # The local one-row verification tail can call routed() without a
+        # corresponding decode_post(). Keep paired traces out of its accumulator.
+        trace = getattr(loader, "temporal_trace", None)
+        if trace is None:
+            trace = getattr(loader, "continuation", None)
         if trace is not None:
             start = time.monotonic_ns()
             before = self.uploaded + (self.ep_peer.uploaded if striped else 0)
@@ -2353,6 +2357,23 @@ def end_stripe_trace(owner, caches):
         del cache.trace_calls
 
 
+@contextmanager
+def trace_mtp(loader, caches, path):
+    """Trace only two-row target visits. The scalar tail uses the local path."""
+    loader.temporal_trace = []
+    try:
+        extra = start_stripe_trace(loader, caches)
+        try:
+            initial = [list(c.entries) for c in caches]
+            yield
+            with path.open("x") as stream:
+                json.dump(dict(initial=initial, routes=loader.temporal_trace, width=2, **extra), stream)
+        finally:
+            end_stripe_trace(loader, caches)
+    finally:
+        del loader.temporal_trace
+
+
 def generate(args, library, loader, profile, caches, refill=None):
     from inkling2_small_verify import first_token
     from inkling2_small_tc_pair import rank_prompt
@@ -3236,7 +3257,8 @@ def capture(args, identity, shards, library, profile, cases, ram, cuda, attentio
                         stage = settings.pop("decode_stage")
                         loader.decode_stage = paired_staging(session, args.decode_stage, args.stage_cpus)
                         session.callback(delattr, loader, "decode_stage")
-                    qualify(args, library, loader, profile, token_step, caches, native=settings, stage=stage)
+                    qualify(args, library, loader, profile, token_step, caches, native=settings,
+                            stage=stage, trace=trace_mtp if args.trace_mtp else None)
             else:
                 with ExitStack() as session:
                     if args.tc_interleave:
@@ -3496,6 +3518,8 @@ if __name__ == "__main__":
                             help="Bracket independent paired decode with pipelined scalar controls")
     experiment.add_argument("--compare-prefill", action="store_true",
                             help="Interleave single-row controls around pipeline prompt chunks")
+    parser.add_argument("--trace-mtp", action="store_true",
+                        help="Capture staged striped verification routes and uploads for offline analysis")
     parser.add_argument("--verify-striped", action="store_true",
                         help="Keep prompt stripes for paired MTP targets, retaining slots with 4+ prompt selections")
     parser.add_argument("--verify-grouped", action="store_true",
@@ -3620,6 +3644,8 @@ if __name__ == "__main__":
     if args.decode_local_lru and not args.continue_tc:
         parser.error("--decode-local-lru requires --continue-tc")
     native_verify = bool(args.continue_tc and args.verify_mtp)
+    if args.trace_mtp and not (args.verify_striped and args.decode_stage):
+        parser.error("--trace-mtp requires staged striped MTP verification")
     if args.verify_striped and not (native_verify and args.verify_grouped and args.no_peer_access):
         parser.error("--verify-striped requires grouped native MTP and unmapped transfers")
     if native_verify and not (args.maya_tc == NATIVE_FP4 and args.mtp_reference
