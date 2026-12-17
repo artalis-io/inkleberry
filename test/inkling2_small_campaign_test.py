@@ -9,13 +9,27 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from benchmark_small_campaign import completion_curve, stable_lead, compare_solo_crossover, compare_solo_window, compare_solo_stripe, compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
+from benchmark_small_campaign import solo_phase, completion_curve, stable_lead, compare_solo_crossover, compare_solo_window, compare_solo_stripe, compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
 from analyze_small_campaign import resident_graph_shapes, stripe_start_skew, callback_gaps, check_continuation_panel, resident_stripe_phases, stripe_post_windows, pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
 class Continuation(unittest.TestCase):
+    def test_solo_first_interval_is_visible_and_included_in_throughput(self):
+        tiers = [dict(pinned_upload_bytes=0, expert_upload_bytes=0)]
+        ram = dict(process_storage_read_bytes=0)
+        rows = [dict(prefill_seconds=1, decode_seconds=[pause] + [0.03125] * 510,
+                     prefill_expert_tiers=tiers, decode_expert_tiers=tiers, prefill_ram=ram, decode_ram=ram)
+                for pause in (0.25, 0.125)]
+        result = solo_phase(rows)
+        self.assertEqual(result["first_itl_median_ms"], 187.5)
+        self.assertEqual(result["first_itl_max_ms"], 250)
+        self.assertEqual(result["p99_ms"], 31.25)
+        self.assertEqual(result["decode_tps"], 1022 / (0.375 + 1020 * 0.03125))
+        with self.assertRaisesRegex(ValueError, "Missing decode intervals"):
+            solo_phase([rows[0], dict(rows[1], decode_seconds=[])])
+
     def test_synchronous_callback_gaps(self):
         spans = [(2, 20, "attention"), (23, 28, "resident"), (28, 36, "attention")]
         events = [(0, 2), (3, 10), (4, 6), (9, 13), (15, 17), (20, 22), (23, 28), (32, 34)]

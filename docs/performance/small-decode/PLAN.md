@@ -5161,3 +5161,85 @@ Physical DRAM reads remain unmeasured with restricted counters.
 Prioritize reducing the number of serialized host decisions and
 increasing actual dual-device overlap over optimizing transfer of
 the small peer payload alone.
+
+### Run the attention gate on the other GPU?
+
+**Decision, 17 December.** Reject both placements for integration.
+The gate projection overlaps useful work, but duplicating weights
+displaces experts. Changing placement instead introduces a visible
+pause between the first two tokens. Keep the existing owner path.
+All experimental sources and commands remain under the raw campaign
+root. Start from 9c6fa0f with dec17MapRouteBuild/nv.so (1ba5ab88fa30)
+as the control. No Mini changes.
+
+The gate and query both consume inputs[0] in ifn_small_attention_run,
+including dynamic layers with different key and value inputs. One
+6144 × 4608 BF16 gate per layer means 54 MiB each, 1,296 MiB per
+24-layer stage. At the previously measured 1,542 logical GB/s,
+hiding all 48 GEMVs could save about 1.76 ms/step before contention
+and transport. Preserve FP32 outputs, the existing projection kernel,
+KV, convolution and all reductions. Send a second 18 KiB input from
+host memory, project on a nonblocking peer stream while the owner
+processes K/V and Q, and return 24 KiB before attention consumes it.
+
+Use the archived build.sh in each directory with IFN_SMALL_PEER_GATE.
+Under the same two UUID guards, each qualification run.sh invokes
+its matching test/inkling2_small_gate_compare.py with MODEL, control
+and candidate paths. Use actual checkpoint weights for all 48 layers
+and deterministic synthetic normalized-input substitutes (uniform
+samples in [−1, 1], seed 23). Compare every output byte with the
+first control, including dynamic inputs, history and repeated lane
+creation. Alternate five passes starting and ending on control.
+Exclude 16 positions per pass then measure 100 × 24 calls per owner.
+Repeat a short fixture under Compute Sanitizer memcheck and initcheck.
+All three final fixtures passed with zero reported errors.
+
+| Build / qualification | Library SHA-256 prefix | Return | Typical owner p50 µs |
+|---|---|---|---:|
+| dec17GateBuild / dec17GateQual | aee4d634653a | Peer stream sync then peer copy | 183–184 |
+| dec17GateEventBuild / dec17GateEventQual | a6c15cba4f23 | Pinned row and cross-device event | 170 |
+| dec17GateMoveBuild2 / dec17GateMoveQual2 | 1baaee053f1c | Event, single weight copy | 170–171 |
+| Control | 1ba5ab88fa30 | Local | 188–190 |
+
+The initial phase-switch build lacked a visible symbol. The rebuilt
+library passed the explicit SHA-256 and export checks in the second
+qualification script after a quoting error in its build wrapper.
+The fixture repeats valid placement calls, rejects an invalid placement
+and checks local-to-remote transitions. The event variants use a 24 KiB
+pinned return per owner. The owner waits on the event before uploading
+the gate result. Drain outstanding peer operations on failure.
+
+#### Full generation
+
+Run the respective dec17GateEventLong and dec17GateMoveLong scripts
+with the same seven 21,800-token development prompts and 512 outputs
+as dec17MapRouteLong. Each panel changes only the CUDA build between
+arms. The second panel uses its own archived test/inkling2_small_text.py
+(e93acf037fcdfd14), which calls the phase switch on both banks when
+available. Release previous weights before lazily filling the new
+placement. Charge both transitions to TTFT and the first decode gap.
+Include every interval in throughput. Compare within each panel.
+
+| Placement | Prefill tok/s | Decode tok/s | Median first gap ms | Pooled p99 ms | Expert MiB/step | GPU J/step | Six fresh requests s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Local | 2,123 | 31.09 | 61.98 | 47.20 | 147.15 | 11.64 | 160.215 |
+| Duplicate | 2,082 | 31.21 | 66.17 | 48.78 | 158.14 | 11.92 | 161.069 |
+| Local return | 2,124 | 31.11 | 62.07 | 48.18 | 147.12 | 11.91 | 160.121 |
+| Local | 2,134 | 31.14 | 62.71 | 47.88 | 147.14 | 11.77 | 159.750 |
+| Move | 2,101 | 31.40 | 183.11 | 47.49 | 147.26 | 11.94 | 159.901 |
+| Local return | 2,132 | 30.97 | 62.93 | 47.74 | 147.15 | 11.95 | 160.361 |
+
+All 42 generations matched archived token IDs, both logit digests,
+prompt picks and remote counts. No observed process storage reads or
+swap. Maximum RSS 380,782,860 KiB. Sampled GPU peaks in MiB were
+93,358/94,868 with duplication and 92,052/93,582 with relocation.
+The reserve constrains expert residency, so peak usage alone hides
+the cache cost. Median fresh TTFT rose from 10.17 to 10.50 s with
+duplication and from 10.14 to 10.35 s with relocation.
+
+Excluding the first interval would put relocation at 31.70 tok/s.
+Every fresh request waited 176–204 ms for its second token. This
+happens once in 511 intervals, so even pooled p99 misses it. Replay
+dec17GateReport/run.sh to verify the new solo_phase first interval
+median and maximum against all six arms. Future work should target
+parallelism that leaves weight placement stable across phases.

@@ -415,11 +415,14 @@ def compare_solo_cache(control, candidate, *, reset):
 def solo_phase(items):
     gaps = sorted(t for r in items for t in r["decode_seconds"])
     elapsed = sum(gaps)
-    if not gaps:
+    if not gaps or any(not r["decode_seconds"] for r in items):
         raise ValueError("Missing decode intervals")
+    # Phase changes may stall once per request, below the pooled p99.
+    first = [r["decode_seconds"][0] for r in items]
     prefill = sum(r["prefill_seconds"] for r in items)
     result = dict(requests=len(items), useful=len(gaps), prefill_s=prefill, decode_s=elapsed,
                   decode_tps=len(gaps) / elapsed, wall_s=prefill + elapsed,
+                  first_itl_median_ms=1000 * median(first), first_itl_max_ms=1000 * max(first),
                   p95_ms=1000 * gaps[math.ceil(.95 * len(gaps)) - 1],
                   p99_ms=1000 * gaps[math.ceil(.99 * len(gaps)) - 1])
     for name in ("prefill", "decode"):
