@@ -5456,3 +5456,75 @@ a sustained mean lead against both controls. Stable placement gained
 time improved under 1% in each panel. One reversal per workload
 does not qualify a default or a length-based serving policy. Retain
 the local control for shorter responses and subsequent experiments.
+
+### Split global attention by KV head?
+
+**Reject history replication for this schedule.** Each global layer
+has eight KV heads and 48 query heads. A 4+4 split leaves the causal
+FP32 accumulation unchanged. If all the previously observed 602 µs
+of global attention at 21,800 positions scaled perfectly, eight
+layers could save about 2.4 ms per step before communication. The
+actual half-grid measurements rule out that estimate here.
+
+Use dec17SplitAttentionChurn/run.sh and build.sh on rtx-85b4.
+Compile test/inkling2_small_head_split.cu in place of
+test/inkling2_small_attention_bench.cu in dec17GqaBuild/gqa.sh,
+changing -o gqa to -o split. Binary d469f0583525. Reserve and guard
+both devices in the campaign UUID order. Leave peer mapping disabled.
+
+```bash
+taskset -c 16 ./split >regular.log
+taskset -c 16 ./split churn >churn.log
+for tool in memcheck initcheck; do
+  /usr/local/cuda-13.5/bin/compute-sanitizer --tool "$tool" --error-exitcode 55 ./split short
+done
+```
+
+Use synthetic FP32 histories, one global query and capacity 32,768.
+Mode 0 executes all heads on the owner. Mode 1 executes just the
+first half for a compute diagnostic. Mode 2 sends the clipped query,
+relative vector, sink, gate, current K and V for the second half
+to the peer in six copies. Both devices launch the existing Small
+score, normalization and value kernels. Return the peer half to
+the owner before stopping the host timer. The output projection
+and weight reads for Q/K/V are outside this experiment. Every
+launch uses the same full clipping pass. Rotate modes after four
+warm-ups per mode. Compare each produced byte with the original
+unsplit prompt-attention entry point, including the 8,192/8,193
+boundary and 21,801 tail. Both sanitizer checks passed on 21,801
+in both directions. All 2,016 timed output checks passed.
+
+Times are median µs over 24 samples per cell, GPU 0 / GPU 1 owner.
+Regular repeatedly uses the same data. Churn touches 256 MiB of
+unrelated floats per card before each timed call. This tests
+sensitivity to locality without assuming a specific cache hit rate.
+
+| Positions | Full regular | Split regular | Full churn | Half churn | Split churn |
+|---|---:|---:|---:|---:|---:|
+| 1,024 | 35/35 | 89/88 | 58/57 | 53/52 | 130/130 |
+| 8,192 | 174/174 | 214/214 | 253/251 | 237/234 | 315/317 |
+| 16,384 | 389/384 | 371/367 | 512/509 | 442/440 | 520/520 |
+| 21,800 | 581/581 | 472/472 | 646/643 | 583/582 | 661/649 |
+| 32,768 | 1,480/1,480 | 1,399/1,392 | 1,541/1,536 | 1,493/1,490 | 1,573/1,571 |
+
+The earlier dec17SplitAttention regular-only probe gave the same
+direction. At 21,800 the repeated-data gain disappears with churn.
+At 32,768 even regular p95 rose from 1,485/1,483 to 1,525/1,529 µs.
+At 21,800, per-step logical traffic per global layer is 30,304 B
+out and 12,288 B back. The separate history timer measured about
+4.1 ms per layer to copy 21,799 rows of two full-stride banks
+before the first query. A resident full-stride replica for four
+remote global layers would add 1 GiB per GPU at capacity 32,768.
+The fixture reuses one pair of banks across cases. No end-to-end
+generation rate is inferred from this screen.
+
+**Value stride control.** dec17Stride/run.sh generates two copies
+of the scalar value kernel with only the source addressing changed.
+Repack FP32 values by KV head or by 32-channel group, preserving
+the serial sums. Compare output bytes for every invocation. Use
+three warm-ups and 16 CUDA event timings per configuration, excluding
+repacking. With repeated data on GPU 0 at 21,800, the original
+4,096-byte stride, 512-byte stride, 128-byte stride and original
+return all took 248 µs. At 30,720 the medians were 346, 499, 507
+and 346 µs. GPU 1 showed the same regression. Keep the existing
+layout. Changing stride alone did not remove the long-context cliff.
