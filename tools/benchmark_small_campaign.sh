@@ -136,6 +136,10 @@ if [[ -n ${SCAN_KEEP_ROWS:-} ]]; then
     [[ $SCAN_KEEP_ROWS =~ ^[1-9][0-9]*$ ]]
     proof+=(--scan-keep-rows "$SCAN_KEEP_ROWS")
 fi
+if [[ -n ${SCAN_RANK_TAIL:-} ]]; then
+    [[ ${SOLO_STRIPE:-0} = 1 && $SCAN_RANK_TAIL =~ ^[1-9][0-9]*$ ]]
+    proof+=(--scan-rank-tail "$SCAN_RANK_TAIL")
+fi
 if [[ ${SCAN_RECYCLE:-0} = 1 ]]; then
     proof+=(--scan-recycle)
 fi

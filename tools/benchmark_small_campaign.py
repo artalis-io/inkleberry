@@ -1012,12 +1012,19 @@ def check_window_change(control, trial):
             raise ValueError("Unexpected expert window or native GEMM tile")
 
 
-def compare_solo_window(paths, *, prefetch=False, retention=False):
+def compare_solo_window(paths, *, prefetch=False, retention=False, rank_tail=False):
     """Allow one prompt change while preserving the decode and memory contract."""
     control, trial = [json.loads(p.read_text()) for p in paths]
     for config in (control, trial):
         del config["runs"]
-    if retention:
+    if rank_tail:
+        tail = trial.pop("scan_rank_tail", None)
+        if (prefetch or retention or "scan_rank_tail" in control or type(tail) is not int
+                or control.get("continuation") != "scalar-stripe-v1"
+                or not 0 < trial.get("scan_keep_rows", 0) <= tail < trial["expert_window_rows"]
+                or any(not tail < len(prompt) <= trial["expert_window_rows"] for prompt in trial["prompts"])):
+            raise ValueError("Expected a shorter retention tail within one striped prompt pass")
+    elif retention:
         if (prefetch or control.pop("scan_keep_rows", None) != 32 or trial.pop("scan_keep_rows", None) != 256):
             raise ValueError("Expected only the 32 to 256 retention change")
     elif prefetch:
@@ -1167,6 +1174,7 @@ if __name__ == "__main__":
     window = cmd.add_parser("compare-solo-window")
     window.add_argument("reports", nargs=2, type=Path, metavar="REPORT")
     change = window.add_mutually_exclusive_group()
+    change.add_argument("--rank-tail", action="store_true", help="Compare full and recent prompt rankings")
     change.add_argument("--retention", action="store_true", help="Compare scan cutoffs of 32 and 256")
     change.add_argument("--prefetch", action="store_true", help="Hold window size fixed and enable yielding prefetch")
     pins = cmd.add_parser("compare-decode-pins")
@@ -1214,7 +1222,7 @@ if __name__ == "__main__":
     elif args.action == "compare-solo-crossover":
         print(json.dumps(compare_solo_crossover(args.reports), allow_nan=False))
     elif args.action == "compare-solo-window":
-        print(json.dumps(compare_solo_window(args.reports, prefetch=args.prefetch, retention=args.retention), allow_nan=False))
+        print(json.dumps(compare_solo_window(args.reports, prefetch=args.prefetch, retention=args.retention, rank_tail=args.rank_tail), allow_nan=False))
     elif args.action == "compare-decode-pins":
         print(json.dumps(compare_decode_pins(*args.reports), allow_nan=False))
     elif args.action == "compare-solo-admission":

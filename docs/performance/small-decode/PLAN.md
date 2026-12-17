@@ -2902,3 +2902,65 @@ respectively. Individual crossovers in request order were 421, 435,
 progressed from 23.94 to 26.45 tok/s between the first 127 and last
 128 transitions. Small progressed from 28.25 to 30.02. The difference
 in mean completion time at 512 was below 1%. Keep scheduling flexible.
+
+### Transfer screen • separate from the crossover
+
+dec17MoveBuild/run.sh applied move.patch in scratch to 4c4e967's
+unchanged CUDA sources. Supply the scalar peer's input, selected
+route and return order directly from the existing host copies.
+Keep the packed FP32 result transfer unchanged. This replaces three
+peer copies per communicating layer. The earlier dec17StripeTraceQA
+sample recorded 24,332 peer copy calls in 127 transitions, totaling
+1.21 ms/transition of runtime call duration including concurrent work.
+That limits the potential from call overhead alone.
+
+dec17MoveQA used CUDA ba4f73888a8a with the small-window arm above.
+Both --check-parallel and Compute Sanitizer memcheck passed on the
+synthetic cases. All seven generations matched tokens, both digests
+and pick counts. Fresh prefill 1,720 tok/s, decode 29.79 tok/s,
+ITL 32.53/40.96/46.67 ms, mean wall 29.83 s and 12.35 GPU J/step.
+126.26 MiB uploaded per transition, peak 91,898/93,420 MiB on the
+devices and 363.12 GiB RSS. Zero fresh process reads. The 1.5% decode
+gain versus the faster control lacks a separate reversal. Leave the
+transport experiment in scratch. No change to peer mapping.
+
+### Separate prefill geometry from decode residency
+
+Use the larger native window, keep the full prompt projection and
+rank expert slots for retention on a suffix only. The suffix contains
+the 5,416 rows of the final small-window pass on this fixture. This
+is a controlled probe, not a recommended constant for other lengths.
+All token rows still participate in attention, convolution, routing,
+upload accounting, ordered touches, prompt predictions and the
+frequency prior used by decode. No second prefill, KV conversion or
+second set of weights. The only extra host work is counting the
+suffix picks once per layer. SCAN_RANK_TAIL is off by default.
+
+dec17Tail/run.sh uses dec17LongRev/wide settings, host fc322a34e7aa,
+device e937565d939e and driver bed86d747372. Set SCAN_KEEP_ROWS=32
+in both arms. Set SCAN_RANK_TAIL=5416 for tail, unset for full.
+Run tail first, then full. Recheck with
+
+```sh
+python3 -B tools/benchmark_small_campaign.py compare-solo-window --rank-tail \
+    "$RAW"/dec17Tail/{full,tail}/long21800/generation.json
+```
+
+| Fresh, six requests | Whole window | Recent rows |
+|---|---:|---:|
+| Prefill tok/s | 2,104 | 2,101 |
+| Decode tok/s | 24.65 | 26.03 |
+| Mean TTFT s | 10.36 | 10.38 |
+| Mean wall s | 31.09 | 30.00 |
+| Upload MiB/transition | 216.08 | 147.16 |
+| ITL p50/p95/p99 ms | 37.90/55.23/83.90 | 37.36/45.96/53.36 |
+| GPU J/transition | 14.39 | 14.04 |
+
+All 14 matched dec17LongRev/wide on predictions, logit digests and
+prompt pick counts. First decode 23.04 and 23.96 tok/s respectively.
+No fresh process reads or sampled swap. Peak RSS 363.13 GiB, GPU
+peaks 93,358/94,878 MiB. All six fresh requests decoded faster with
+the shorter ranking window. The narrower signal reduced uploads by
+31.9% and p99 by 36.4%. Its 5.6% decode improvement is versus the
+matched 32-pick arm. Versus the previous 256-pick wide recipe, the
+gain was 1.8%. Keep this option isolated for broader qualification.

@@ -422,6 +422,7 @@ class DeviceExperts:
         self.prompt_scan = False
         self.scan_recycle = False
         self.scan_keep_rows = 0
+        self.scan_rank_tail = 0
         self.scan_keep_pinned = False
         self.scan_cold = OrderedDict()
         self.scan_mx_percent = 0
@@ -528,6 +529,13 @@ class DeviceExperts:
             for queue in (segments.probation, segments.protected):
                 for key in queue:
                     self.entries.move_to_end(key)
+
+    def scan_demand(self, picks, counts):
+        # Restrict only the retention signal. Uploads, LRU touches, prompt
+        # accounting and decode frequency initialization use every pick.
+        if self.scan_rank_tail and len(picks) > self.scan_rank_tail * TOP_K:
+            return Counter(picks[-self.scan_rank_tail * TOP_K:])
+        return counts
 
     def rank_scan(self, layer, counts, pinned):
         # Both uploaders have joined. Reconsider even unused predictions and
@@ -1112,8 +1120,9 @@ class DeviceExperts:
                     cache.touch(ram, (layer, expert))
                     cache.hits += check[expert] - 1
                 if self.scan_keep_rows:
+                    demand = self.scan_demand(picks, check)
                     for cache in stripe:
-                        cache.rank_scan(layer, check, ram.pinned)
+                        cache.rank_scan(layer, demand, ram.pinned)
             else:
                 self.stage_stripes(loader, layer, stripe, picks)
         else:
@@ -2744,6 +2753,8 @@ def numerical_settings(args, library, loader):
             numerical["scan_recycle"] = "reserve-only-v1"
         if args.scan_keep_rows:
             numerical["scan_keep_rows"] = args.scan_keep_rows
+        if args.scan_rank_tail:
+            numerical["scan_rank_tail"] = args.scan_rank_tail
         if args.scan_stage:
             numerical["scan_stage_mib"] = 128
         if args.scan_mx_percent:
@@ -2977,6 +2988,7 @@ def run(args):
                 # Temporal stripes retain hot experts even on pinned backing.
                 cache.scan_keep_pinned = getattr(args, "verify_striped", False)
                 cache.scan_keep_rows = 4 if cache.scan_keep_pinned else args.scan_keep_rows
+                cache.scan_rank_tail = args.scan_rank_tail
                 cache.scan_mx_percent = args.scan_mx_percent
                 cache.bind_stripe(peer, pool)
                 if args.solo_stripe:
@@ -3352,6 +3364,8 @@ if __name__ == "__main__":
     parser.add_argument("--prompt-prefetch", action="store_true", help="Stage prior picks during attention")
     parser.add_argument("--scan-recycle", action="store_true",
                         help="Apply the extra 2 MiB scan margin only to new allocations")
+    parser.add_argument("--scan-rank-tail", type=int, default=0,
+                        help="Use the last N rows of each expert window only for scan retention")
     parser.add_argument("--scan-keep-rows", type=int, default=0,
                         help="Prefer retaining pageable experts used by at least this many window rows")
     parser.add_argument("--scan-stage", action="store_true", help="Reserve 128 MiB of pins for two GPU upload rings")
@@ -3605,6 +3619,8 @@ if __name__ == "__main__":
                                      and prompt_run and not args.verify_mtp and not args.pipeline
                                      and not args.scan_stage and not args.scan_mx_percent):
         parser.error("--scan-keep-rows needs 1..16384, parallel scan and RAM reads for one prediction or --continue-tc")
+    if args.scan_rank_tail and not (args.solo_stripe and 0 < args.scan_keep_rows <= args.scan_rank_tail <= 32768):
+        parser.error("--scan-rank-tail requires solo stripes and a positive retention cutoff within the tail")
     if args.scan_stage and not (args.prompt_scan and args.prompt_ep == "parallel" and args.prompt_reads
                                 and args.reuse_slots and args.generate == 1 and not args.verify_mtp
                                 and not args.pipeline and args.expert_pinned_mib > 128):

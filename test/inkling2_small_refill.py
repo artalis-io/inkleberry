@@ -129,6 +129,19 @@ class RefillTest(unittest.TestCase):
         cache.rank_scan(0, Counter({1: 4}), pinned)
         self.assertEqual(set(cache.scan_cold), {(0, 0), (0, 2)})
 
+    def test_retention_can_use_a_shorter_tail_than_the_projection_window(self):
+        cache = self.cache
+        picks = list(range(8))*3 + list(range(1, 9))*2
+        full = Counter(picks)
+        self.assertIs(cache.scan_demand(picks, full), full)
+        cache.scan_rank_tail = 5
+        self.assertIs(cache.scan_demand(picks, full), full)
+        cache.scan_rank_tail = 2
+        recent = cache.scan_demand(picks, full)
+        self.assertEqual(recent, Counter({e: 2 for e in range(1, 9)}))
+        self.assertEqual(full, Counter(picks))
+        self.assertEqual(sum(full.values()), 40)
+
     def test_rank_scan_prefers_pageable_hot_and_reconsiders_unused_entries(self):
         cache = self.cache
         cache.prompt_scan = cache.reuse_slots = True

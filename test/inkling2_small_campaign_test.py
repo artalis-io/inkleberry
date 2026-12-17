@@ -978,6 +978,12 @@ class Campaign(unittest.TestCase):
             compare_solo_window([other, self.path], retention=True)
         self.path.write_text(json.dumps(dict(wide, scan_keep_rows=256)))
         self.assertEqual(compare_solo_window([other, self.path], retention=True)[1], panels[1])
+        other.write_text(json.dumps(dict(wide, scan_keep_rows=1)))
+        self.path.write_text(json.dumps(dict(wide, scan_keep_rows=1, scan_rank_tail=1)))
+        self.assertEqual(compare_solo_window([other, self.path], rank_tail=True)[1], panels[1])
+        self.path.write_text(json.dumps(dict(wide, scan_keep_rows=1, scan_rank_tail=2)))
+        with self.assertRaisesRegex(ValueError, "shorter retention"):
+            compare_solo_window([other, self.path], rank_tail=True)
         other.write_text(json.dumps(control))
         data["runs"][4]["prefill_logits_sha256"] = "df"*32
         self.path.write_text(json.dumps(data))
