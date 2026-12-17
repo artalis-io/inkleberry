@@ -203,41 +203,81 @@ class PairTest(unittest.TestCase):
                 tier["staged_upload_bytes"] = tier["expert_upload_bytes"]
         return serial, base, trial
 
+    def wide_fixture(self, width, tag):
+        serial, _, panel = self.staged_panels()
+        prompts = [[i] * (10+i) for i in range(2*width)]
+        serial["prompts"] = panel["prompts"] = prompts
+        # One transition per lane, all lane identities distinct.
+        serial["generate"] = panel["generate"] = 2
+        sample, group = serial["runs"][0], panel["runs"][0]
+        serial["runs"], panel["runs"] = [], []
+        for g in range(2):
+            run = deepcopy(group)
+            run.update(stage_trial=tag, cache_trial="stage-local-sqrt7-match32",
+                       stage_admission="fifo", lanes=[], stage_spans=[], wall_seconds=3*width,
+                       decode_seconds=2*width)
+            for tier in run["decode_expert_tiers"]:
+                tier.update(hits=width*192-1)
+            panel["runs"].append(run)
+            for i in range(width):
+                j = g*width+i
+                n = 192*len(prompts[j])
+                control = deepcopy(sample)
+                control.update(tokens=[j, j], tc_picks=[n, n], decode_seconds=[1])
+                for tier in control["decode_expert_tiers"]:
+                    tier.update(hits=191)
+                serial["runs"].append(control)
+                lane = deepcopy(group["lanes"][0])
+                t = width+i
+                lane.update(tokens=[j, j], tc_picks=[n, n], ttft=i+1,
+                            emissions=[i+1, t+1.75])
+                for tier in lane["prefill_expert_tiers"]:
+                    tier.update(hits=n-1)
+                run["lanes"].append(lane)
+                run["stage_spans"].append([[0, t, t+.5], [1, t+.5, t+1.25], [0, t+1.5, t+1.75]])
+        return serial, panel
+
+    def grouped_fixture(self, width):
+        serial, panel = self.wide_fixture(width, "two-pair-pipeline-v1" if width == 4 else "four-pair-pipeline-v1")
+        panel.update(tc_interleave="stage-pairs", tc_pair_attention="private-query-v2")
+        for run in panel["runs"]:
+            run.update(paired_steps=width // 2, shared_picks=4,
+                       decode_tiles=dict(single=384*width - 8, pair=4, tc_picks=0))
+            run["stage_spans"] = run["stage_spans"][:width//2]
+            run["handoff_complete"] = [[width + .5 + i] for i in range(width//2)]
+            run["release_policy"] = "coupled"
+            for i, lane in enumerate(run["lanes"]):
+                lane["emissions"][1] = width + 1.75 + i // 2
+        return serial, panel
+
+    def test_pair_owners(self):
+        for width in (4, 8):
+            serial, panel = self.grouped_fixture(width)
+            report = pipeline_summary(serial, panel, width)
+            self.assertEqual(report["rows_per_worker"], 2)
+            self.assertEqual(report["ownership"][0]["transitions"], width)
+            self.assertEqual(report["shared_expert_tiles"], 4)
+            self.assertEqual(report["expert_selections"], 384*width)
+
+    def test_partial_group_rejected(self):
+        serial, panel = self.grouped_fixture(4)
+        for mutate in (lambda r: r["lanes"][3]["emissions"].__setitem__(1, 7),
+                       lambda r: r.update(paired_steps=1),
+                       lambda r: r.update(stage_trial="four-history-pipeline-v1"),
+                       lambda r: r["decode_tiles"].update(single=1536),
+                       lambda r: r["stage_spans"].pop()):
+            bad = deepcopy(panel)
+            mutate(bad["runs"][-1])
+            with self.assertRaises(ValueError):
+                pipeline_summary(serial, bad, 4)
+        with self.assertRaises(ValueError):
+            pipeline_summary(serial, dict(panel, tc_pair_attention="legacy"), 4)
+
     def test_wide_pipeline_requires_every_lane_and_correct_warm_offset(self):
         for width, tag in ((4, "four-history-pipeline-v1"), (8, "eight-history-pipeline-v1")):
-            serial, _, panel = self.staged_panels()
-            prompts = [[i] * (10+i) for i in range(2*width)]
-            serial["prompts"] = panel["prompts"] = prompts
-            # One transition per lane, all lane identities distinct.
-            serial["generate"] = panel["generate"] = 2
-            sample, group = serial["runs"][0], panel["runs"][0]
-            serial["runs"], panel["runs"] = [], []
-            for g in range(2):
-                run = deepcopy(group)
-                run.update(stage_trial=tag, cache_trial="stage-local-sqrt7-match32",
-                           stage_admission="fifo", lanes=[], stage_spans=[], wall_seconds=3*width,
-                           decode_seconds=2*width)
-                for tier in run["decode_expert_tiers"]:
-                    tier.update(hits=width*192-1)
-                panel["runs"].append(run)
-                for i in range(width):
-                    j = g*width+i
-                    n = 192*len(prompts[j])
-                    control = deepcopy(sample)
-                    control.update(tokens=[j, j], tc_picks=[n, n], decode_seconds=[1])
-                    for tier in control["decode_expert_tiers"]:
-                        tier.update(hits=191)
-                    serial["runs"].append(control)
-                    lane = deepcopy(group["lanes"][0])
-                    t = width+i
-                    lane.update(tokens=[j, j], tc_picks=[n, n], ttft=i+1,
-                                emissions=[i+1, t+1.75])
-                    for tier in lane["prefill_expert_tiers"]:
-                        tier.update(hits=n-1)
-                    run["lanes"].append(lane)
-                    run["stage_spans"].append([[0, t, t+.5], [1, t+.5, t+1.25], [0, t+1.5, t+1.75]])
+            serial, panel = self.wide_fixture(width, tag)
             result = pipeline_summary(serial, panel, width)
-            self.assertEqual(result["prefill_tps"], sum(map(len, prompts[width:])) / width)
+            self.assertEqual(result["prefill_tps"], sum(map(len, panel["prompts"][width:])) / width)
             self.assertEqual(result["max_gap_ms"], [1000*(width+.75)]*width)
             self.assertEqual(result["max_progress_skew"], [1])
             self.assertEqual(result["upload_mib_per_transition_by_gpu"], [100 / width / 2**20]*2)

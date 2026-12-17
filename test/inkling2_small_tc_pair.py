@@ -55,7 +55,9 @@ def qualify(serial, trial, *, peer=False, window8k=False, stage_refill=False, wi
     mode = trial.get("tc_interleave")
     if mode in ("dense", "joint", "stripe") and trial.get("tc_pair_attention", "legacy") not in ("legacy", "private-query-v1", "private-query-v2"):
         raise ValueError("Unexpected pair attention profile")
-    if mode not in ("scalar", "dense", "joint", "stripe") or "tc_interleave" in serial:
+    if mode == "stage-pairs" and (width not in (4, 8) or trial.get("tc_pair_attention") != "private-query-v2"):
+        raise ValueError("Expected independent pairs with private queries")
+    if mode not in ("scalar", "dense", "joint", "stripe", "stage-pairs") or "tc_interleave" in serial:
         raise ValueError("Invalid interleaving mode")
     config = settings(trial)
     if window8k:
@@ -68,7 +70,7 @@ def qualify(serial, trial, *, peer=False, window8k=False, stage_refill=False, wi
     if parallel and mode != "stripe":
         raise ValueError("Invalid parallel refill configuration")
     staged = "decode_stage" in config
-    if stage_refill and (mode != "scalar" or not staged or parallel or peer or window8k):
+    if stage_refill and (mode not in ("scalar", "stage-pairs") or not staged or parallel or peer or window8k):
         raise ValueError("Expected independent scalar stage refill")
     if "decode_stage" in serial:
         raise ValueError("Expected an unstaged serial control")
@@ -148,8 +150,11 @@ def qualify(serial, trial, *, peer=False, window8k=False, stage_refill=False, wi
             # Lanes race for the two owners after the ordered prompt pass.
             # Only the individual emission timelines have a fixed order.
             starts = [lane["ttft"] for lane in run["lanes"]]
-            if (run["paired_steps"] != 0 or any(a >= b for a, b in zip(starts, starts[1:]))
-                    or any(k in run for k in ("peer_cumulative", "shared_picks", "decode_tiles"))):
+            if any(a >= b for a, b in zip(starts, starts[1:])) or "peer_cumulative" in run:
+                raise ValueError("Unexpected multi-history dispatch")
+            if mode == "stage-pairs":
+                check_pair_groups(run)
+            elif run["paired_steps"] != 0 or "shared_picks" in run or "decode_tiles" in run:
                 raise ValueError("Unexpected multi-history dispatch")
             check_local_stages(trial, run, width)
             continue
@@ -244,18 +249,37 @@ def pair_summary(panel):
 
 
 STAGE_TRIAL = {2: "two-stage-handoff-v1", 4: "four-history-pipeline-v1", 8: "eight-history-pipeline-v1"}
+PAIR_TRIAL = {4: "two-pair-pipeline-v1", 8: "four-pair-pipeline-v1"}
 
 
-def stage_ownership(run, width=2):
+def check_pair_groups(run):
+    """Independent pair workers, each sharing a head launch and expert tiles."""
+    steps = 0
+    for a, b in zip(run["lanes"][::2], run["lanes"][1::2], strict=True):
+        if a["emissions"][1:] != b["emissions"][1:]:
+            raise ValueError("Pair partners must emit together")
+        steps += len(a["emissions"]) - 1
+    shared = run.get("shared_picks")
+    picks = 48 * 8 * steps
+    if (steps <= 0 or type(run.get("paired_steps")) is not int or run["paired_steps"] != steps
+            or type(shared) is not int
+            or not 0 <= shared <= picks or run.get("decode_tiles") !=
+            dict(single=2 * (picks - shared), pair=shared, tc_picks=0)):
+        raise ValueError("Inconsistent local pair dispatch")
+
+
+def stage_ownership(run, width=2, *, paired=False):
     """Check exclusive stage intervals and measure concurrent ownership, not GPU busy time."""
     spans = run["stage_spans"]
-    if (width not in STAGE_TRIAL or len(spans) != width or len(run["lanes"]) != width
-            or run.get("stage_trial") != STAGE_TRIAL[width]):
+    owners = run["lanes"][::2] if paired else run["lanes"]
+    tag = (PAIR_TRIAL if paired else STAGE_TRIAL).get(width)
+    if (not tag or len(spans) != len(owners)
+            or len(run["lanes"]) != width or run.get("stage_trial") != tag):
         raise ValueError("Unexpected staged history count or protocol")
     start = run["wall_seconds"] - run["decode_seconds"]
     stages = [[], []]
     head_delay = 0.
-    for history, lane in zip(spans, run["lanes"], strict=True):
+    for history, lane in zip(spans, owners, strict=True):
         times = lane["emissions"]
         if len(history) != 3 * (len(times) - 1):
             raise ValueError("Missing ownership interval")
@@ -291,11 +315,11 @@ def stage_ownership(run, width=2):
     report = dict(held_s=held, both_s=both, neither_s=run["decode_seconds"] - sum(held) + both,
                   head_reacquire_s=head_delay)
     if "handoff_complete" in run or "release_policy" in run:
-        report.update(handoff_budget(run))
+        report.update(handoff_budget(run, 2 if paired else 1))
     return report
 
 
-def handoff_budget(run):
+def handoff_budget(run, rows=1):
     """Split verified stage spans at synchronous copy completion, before waiting for stage one."""
     completions = run.get("handoff_complete")
     if (run.get("release_policy") not in ("coupled", "early")
@@ -315,7 +339,7 @@ def handoff_budget(run):
             waiting += acquire - done
             second += end - acquire
             head += finish - resume
-            count += 1
+            count += rows
     # Optimistic bound at fixed measured service costs. Ignore all queueing
     # and assume perfect overlap between devices with exclusive ownership.
     return dict(transitions=count, first_s=first, second_s=second, head_s=head,
@@ -335,17 +359,19 @@ def check_local_stages(panel, run, width=2):
         if (tier["hits"] + tier["misses"] != 24 * 8 * transitions or tier["pinned_upload_bytes"]
                 or type(tier.get("reused_slots")) is not int or not 0 <= tier["reused_slots"] <= tier["misses"]):
             raise ValueError("Unexpected local stage traffic")
-    return stage_ownership(run, width)
+    return stage_ownership(run, width, paired=panel["tc_interleave"] == "stage-pairs")
 
 
 def _stage_arm(ref, panel, alternating, overlap, cache=None, *, stage_refill=False, width=2):
-    if panel.get("tc_interleave") != "scalar" or "tc_pair_attention" in panel:
+    paired = width in PAIR_TRIAL and panel.get("tc_interleave") == "stage-pairs"
+    if not paired and (panel.get("tc_interleave") != "scalar" or "tc_pair_attention" in panel):
         raise ValueError("Expected independent scalar steps")
     qualify(ref, panel, stage_refill=stage_refill, width=width)
+    tag = (PAIR_TRIAL if paired else STAGE_TRIAL)[width]
     for run in panel["runs"]:
         if run.get("cache_trial") != cache or (cache is None and "cache_trial" in run):
             raise ValueError("Cache trial would confound stage comparison")
-        if (run.get("stage_trial") != (STAGE_TRIAL[width] if overlap else None)
+        if (run.get("stage_trial") != (tag if overlap else None)
                 or sum(r["prefill_seconds"] for r in run["lanes"]) + run["decode_seconds"] > run["wall_seconds"]):
             raise ValueError("Incorrect stage tag or timing")
         for lane in run["lanes"]:
@@ -358,7 +384,7 @@ def _stage_arm(ref, panel, alternating, overlap, cache=None, *, stage_refill=Fal
 
 
 def pipeline_summary(serial, panel, width):
-    """Measure independent scalar histories, including each request's worst emission gap."""
+    """Measure independent histories, including each request's worst emission gap."""
     if (width not in (4, 8) or serial.get("prompt_prefetch") != "previous-window-yield-v1"
             or serial.get("prefill_profile") != "native-nvfp4x4-f32-v1"
             or panel.get("generate", 0) < 2):
@@ -370,7 +396,12 @@ def pipeline_summary(serial, panel, width):
         raise ValueError("Inconsistent admission policy")
     summary["admission"] = policies.pop()
     warm = panel["runs"][1:]
-    summary["ownership"] = [stage_ownership(r, width) for r in warm]
+    paired = panel["tc_interleave"] == "stage-pairs"
+    summary["rows_per_worker"] = 2 if paired else 1
+    if paired:
+        summary["shared_expert_tiles"] = sum(r["shared_picks"] for r in warm)
+        summary["expert_selections"] = 2 * 48 * 8 * sum(r["paired_steps"] for r in warm)
+    summary["ownership"] = [stage_ownership(r, width, paired=paired) for r in warm]
     summary["max_gap_ms"] = []
     summary["max_progress_skew"] = []
     for run in warm:
