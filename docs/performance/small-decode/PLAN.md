@@ -4282,3 +4282,92 @@ and its idle component from 1.196 to 0.946 ms. Return idle remained
 1.085–1.088 ms. The candidate trace uploaded 2,985,984 and 38,817,792
 extra expert bytes relative to its untraced control. Use the traces
 for attribution and the untraced bracket for throughput.
+
+## 17 December · Single-query attention after combined dispatch
+
+The dec17SendProf capture attributes 3.773 ms per step to value
+products, 1.765 ms to scores and 1.284 ms to attention state
+(cumulative kernel time divided by 511). The campaign already uses
+different prompt and continuation policies. The long rotation reports
+`native-nvfp4x4-f32-v1` for prefill, `scalar-stripe-v1` for continuation
+and `contiguous-query-tile-v3` for decode attention. FP32 KV persists
+across the boundary. Keep this combination fixed while changing key
+loads. The JSON names identify the arithmetic and state contract.
+Use the CUDA build digest to distinguish launch variants.
+
+**Rejected value pipeline.** dec17ValPipeBuild and dec17ValPipeQual
+tested eight loading warps preparing the next 64 × 32 FP32 products
+in an additional 8 KiB tile while a ninth warp summed the current tile
+in causal order. At 21,800 positions the complete global call took
+740 µs versus 670 µs for the original and 671 µs for the single-buffer
+rebuild. At 32,768 it took 1,716 versus 1,612 µs. Scalar attention
+outputs and 144 pair samples passed. Memcheck and a focused racecheck
+passed. Retire this experiment before model timing. Its source and
+`-DIFN_SMALL_VALUE_PIPE` recipe remain in the raw build directory.
+
+**Share keys across query heads.** With one available query position,
+the previous score block loaded the same 32 × 128 FP32 keys for each
+of six heads. Only one warp produced scores. With
+`-DIFN_SMALL_DECODE_GQA` the six warps in a block share a padded tile,
+each computing its own head's scores with the original FP32 function.
+This divides logical key loads by six. Physical DRAM traffic was not
+measured. The tile still occupies 16,512 bytes. Multi-row execution,
+clipping, normalization and value accumulation retain their original
+paths. Single-row tails and any independent lanes that invoke this
+routine can use the same launch.
+
+dec17GqaBuild/{control,gqa}.sh and dec17GqaQual/run.sh used the
+products2 operator configuration with decode clipping enabled.
+Each arm ran three times in A/B/A/B/B/A order. Medians below are
+medians of three per-run medians after three warm-ups and twelve
+timed calls. All 28 cases per run matched scalar attention outputs
+bitwise. Compute Sanitizer memcheck passed and racecheck reported
+zero hazards on one score launch (skip 15, count 1).
+
+| Complete attention, µs | Control | Shared keys |
+|---|---:|---:|
+| Sliding at 8,192 | 34.8 | 32.8 |
+| Sliding at 21,800 | 34.8 | 32.8 |
+| Sliding at 32,768 | 34.8 | 32.8 |
+| Global at 8,192 | 200.7 | 171.0 |
+| Global at 21,800 | 669.7 | 601.6 |
+| Global at 32,768 | 1,611.8 | 1,501.7 |
+
+dec17GqaFull/build.sh adds only `-DIFN_SMALL_DECODE_GQA` to
+dec17SendBuild/build.sh (CUDA SHA-256 prefix 8581221d7b2a versus
+fc147ebc70e5). dec17GqaQA/run.sh uses the same host 18be31e86bab,
+staging and fresh rotation as dec17SendQA. The three arms are
+`before`, `lanes` (shared keys), `after`. Run each with
+`bash tools/benchmark_small_campaign.sh extended` and summarize with
+`python3 -B tools/benchmark_small_campaign.py summarize --solo-turnover "$arm/long21800/generation.json"`.
+
+| 21,800 inputs / 512 outputs | Before | Shared keys | After |
+|---|---:|---:|---:|
+| Initial decode tok/s | 27.11 | 27.56 | 27.09 |
+| Fresh decode tok/s | 29.68 | 30.33 | 29.98 |
+| Fresh prefill tok/s | 2,096 | 2,107 | 2,106 |
+| Fresh median TTFT s | 10.340 | 10.266 | 10.268 |
+| Pooled p50/p95/p99 ms | 32.52/41.65/50.22 | 31.87/40.94/48.97 | 32.21/41.45/48.81 |
+| Expert MiB/transition | 147.155 | 147.164 | 147.170 |
+| GPU J/transition | 12.34 | 12.10 | 12.36 |
+| Sampled peak GPU MiB | 93352/94880 | 93352/94880 | 93348/94878 |
+| Process peak RSS KiB | 380775812 | 380773312 | 380775288 |
+| Process CPU % | 195 | 196 | 196 |
+
+All 21 matched the earlier dec17ColumnsQA/tail tokens, logit
+hashes for both phases, prompt pick counts and remote counts.
+No swap or process storage reads. Every fresh input beat both
+controls, saving medians of 0.716 and 0.382 ms per transition.
+Pooled decode improved 2.16% and 1.16%. p99 fell between the
+controls. Retain the option. These development runs qualify the
+single-stream launch on this prompt rotation only. They leave the
+40 tok/s target about 8 ms per transition away. The historical
+2,344 tok/s prefill benchmark requires its own matched replay.
+
+dec17GqaEdge/run.sh rebuilt the single-query fixture with direct
+pre-softmax score comparisons (e7a8cf7f7b57). All 28 cases matched
+the old score kernel, including the poisoned suffix of every head,
+and the complete scalar attention result. Memcheck passed again.
+The fallback rebuilt with dec17PackBuild/build.sh (0471a4c01cbb,
+both combined dispatch and shared keys disabled) passed
+`python3 -B test/inkling2_small_cuda_ep.py "$PWD/nv.so" --check-parallel`.

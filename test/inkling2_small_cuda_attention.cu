@@ -326,6 +326,34 @@ __global__ void ifn_small_clip_queries(float *q, float *rel, const __nv_bfloat16
                    clip + ifn_small_q + head * ifn_small_rel, ifn_small_rel, 8.0f, tau);
 }
 
+#ifdef IFN_SMALL_DECODE_GQA
+// A single position has six queries per KV head. One warp per query
+// shares the same 32 keys, retaining the ordered FP32 dot per lane.
+constexpr int ifn_small_queries_per_kv = ifn_small_heads / ifn_small_kv_heads;
+static_assert(ifn_small_queries_per_kv * ifn_small_kv_heads == ifn_small_heads);
+
+__global__ void ifn_small_decode_scores(const float *query, const float *relative, const float *keys,
+                                        const __nv_bfloat16 *bias, int capacity, int position,
+                                        int first, float *scores) {
+    __shared__ float tile[32][ifn_small_head + 1];
+    const int base = first + blockIdx.x * 32;
+    const int count = min(32, position + 1 - base);
+    const int kv = blockIdx.y;
+    for (int i = threadIdx.x; i < count * ifn_small_head; i += blockDim.x) {
+        const int row = i / ifn_small_head, channel = i % ifn_small_head;
+        tile[row][channel] = keys[(base + row) * ifn_small_kv + kv * ifn_small_head + channel];
+    }
+    __syncthreads();
+    const int lane = threadIdx.x % 32;
+    if (lane < count) {
+        const int head = kv * ifn_small_queries_per_kv + threadIdx.x / 32;
+        scores[size_t(head) * capacity + (base + lane - first)] =
+            ifn_small_attention_score(query + head * ifn_small_head, relative + head * ifn_small_rel,
+                                      tile[lane], bias, position - base - lane);
+    }
+}
+#endif
+
 __global__ void ifn_small_score_tile(const float *query, const float *relative, const float *keys,
                                       const __nv_bfloat16 *bias, int capacity, int position,
                                       int rows, bool dynamic, float *scores) {
@@ -642,9 +670,18 @@ cudaError_t ifn_small_prompt_attention(float *query, float *relative, const floa
                                     position, count, dynamic, scores, out, stream);
 #endif
         const int first = dynamic || position < ifn_small_window ? 0 : position + 1 - ifn_small_window;
-        const dim3 tiles((end - first + 31) / 32, ifn_small_heads, (count + 15) / 16);
-        ifn_small_score_tile<<<tiles, 128, 0, stream>>>(query, relative, keys, bias, capacity, position,
-                                                       count, dynamic, scores);
+        const int key_tiles = (end - first + 31) / 32;
+#ifdef IFN_SMALL_DECODE_GQA
+        if (count == 1) {
+            ifn_small_decode_scores<<<dim3(key_tiles, ifn_small_kv_heads), 32 * ifn_small_queries_per_kv,
+                                      0, stream>>>(query, relative, keys, bias, capacity, position, first, scores);
+        } else
+#endif
+        {
+            const dim3 tiles(key_tiles, ifn_small_heads, (count + 15) / 16);
+            ifn_small_score_tile<<<tiles, 128, 0, stream>>>(query, relative, keys, bias, capacity, position,
+                                                           count, dynamic, scores);
+        }
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
         ifn_small_attention_state<true, false, true><<<grid, ifn_small_head, 0, stream>>>(
             query, relative, gate, sink, keys, values, clip, bias, capacity, position, dynamic, scores, out);
