@@ -643,3 +643,50 @@ useful transition. The candidate averaged 16.39 GiB/s over decode
 including computation. Measure concurrent transfer and resident
 expert work on this path before changing placement. Preserve the
 unstaged control and repeat on longer workload rotations.
+
+## 17 December · 01:46 CET · Striped B=2 overlap trace
+
+Raw dec17PairStageNs. Use the mapLive recipe above with 196f47d,
+replace extended with profile-extended and keep the three-pair
+serial comparison. Analyze the second pair against mapLive.
+
+```bash
+python3 -B tools/analyze_small_campaign.py --paired \
+  protected/pair8192.sqlite ../dec17B2mapLive/protected/pair8192 >summary.json
+```
+
+All six lanes matched tokens, both logit digests and prompt dispatch
+counts. The trace reconciled each device's DMA size histogram,
+including bank tails. Of 6,096 joint callbacks, 5,161 uploaded weights
+and 2,643 uploaded to both devices. Total expert uploads were
+277,182,922,752 bytes. Use the 14.013 seconds between first and last
+paired step boundaries for attribution. The 24.293 seconds reported
+by the profiled caller include profiler overhead. Use unprofiled
+processes for throughput.
+
+| Activity across both cards | Wall seconds | ms per paired step |
+|---|---:|---:|
+| Kernel only | 3.404 | 26.81 |
+| Copy only | 5.166 | 40.67 |
+| Both | 0.008 | 0.07 |
+| Neither | 5.434 | 42.79 |
+
+Expert uploads overlapped kernels for 5.04 ms in 5.021 seconds of
+DMA activity. Both cards uploaded simultaneously for 1.166 seconds.
+The paired path already calls ifn_small_cuda_ep_begin to launch
+resident projections before refilling. The first expert DMA began a
+median 314 microseconds into a callback with misses. Within those
+callbacks the union of expert projection kernels was 777 ms before
+the first DMA, 5 ms between first DMA start and last DMA finish,
+and 254 ms afterwards. Callbacks with no uploads added 175 ms.
+The DMA window includes gaps. Even hiding every projection currently
+before the first DMA could save at most 5.5% of traced time at fixed
+costs. Moving launches earlier alone has little room to help.
+
+The joint callbacks accounted for 9.462 seconds, including 3.030
+seconds without recorded device work. Across the trace, 18,576
+cudaMemGetInfo, 5,075 cudaMalloc and 4,673 cudaFree calls accounted
+for 344, 304 and 257 ms of exclusive idle attribution respectively.
+Do not add those intervals to the wall totals. The next experiment
+tests whether the segmented eviction policy can recycle more slots
+without adding enough weight traffic to negate the savings.
