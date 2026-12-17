@@ -23,10 +23,11 @@ def workload(db, uploads):
     return schedule, [label for _, _, label in tail_labels(steps[:128]) + tail_labels(steps[128:])]
 
 
-def summarize(schedule, labels, lines):
+def summarize(schedule, labels, lines, *, mixed=False):
     sizes = list(map(sum, expert_layouts()))
     for rep in range(4):
-        for mode in (range(3) if rep % 2 == 0 else reversed(range(3))):
+        modes = range(2 if mixed else 3)
+        for mode in (modes if rep % 2 == 0 else reversed(modes)):
             totals = {}
             elapsed = [0] * len(labels)
             last = 0
@@ -52,7 +53,7 @@ def summarize(schedule, labels, lines):
                 kind = "dual" if n0 and n1 else "single"
                 totals.setdefault(kind, Counter()).update(ns=ns, payload=(n0 + n1) * sizes[layer >= 40])
             result = dict(rep=rep, mode=mode, ms=sum(elapsed) / len(labels) / 1e6)
-            for label in ("rest", "slowest_5pct"):
+            for label in (() if mixed else ("rest", "slowest_5pct")):
                 selected = [v for v, group in zip(elapsed[128:], labels[128:]) if group == label]
                 result[label] = sum(selected) / len(selected) / 1e6
             for kind, counts in totals.items():

@@ -5,6 +5,7 @@ from collections import Counter
 import json
 from pathlib import Path
 
+from analyze_small_link import summarize
 from analyze_small_pair_uploads import fill_causes
 from inkling2_small_blocks import resident_bytes
 
@@ -59,7 +60,15 @@ def coverage(trace, budget, previous):
     return result, successor
 
 
-def analyze(directory, budget):
+def schedule(trace, chosen):
+    """Bit j selects the jth recorded upload on the corresponding device."""
+    for i, pair in enumerate(trace["decode_fills"]):
+        if any(pair):
+            masks = [sum(1 << j for j, key in enumerate(keys) if tuple(key) in chosen) for keys in pair]
+            yield (*divmod(i, 48), *map(len, pair), *masks)
+
+
+def analyze(directory, budget, *, export=None, replay=None):
     report = json.loads((directory / "generation.json").read_text())
     if (report["continuation"] != "scalar-stripe-v1" or not report["prompt_turnover"]
             or report["expert_pinned_mib"] or len(report["runs"]) != len(report["prompts"])):
@@ -76,6 +85,17 @@ def analyze(directory, budget):
         result, previous = coverage(trace, budget, previous)
         if result["total"] != sum(t["expert_upload_bytes"] for t in tiers):
             raise ValueError("Pin replay bytes differ")
+        if export is not None:
+            with (export / f"{i}.txt").open("x") as f:
+                for visit in schedule(trace, previous):
+                    print(*visit, file=f)
+        if replay and (replay / f"{i}.out").exists():
+            visits = list(schedule(trace, previous))
+            with (replay / f"{i}.txt").open() as f:
+                if [tuple(map(int, line.split())) for line in f] != visits:
+                    raise ValueError("Unexpected pin mask or miss order")
+            with (replay / f"{i}.out").open() as f:
+                result["replay"] = list(summarize([v[:4] for v in visits], [None] * steps, f, mixed=True))
         yield dict(run=i, steps=steps, **result)
 
 
@@ -83,6 +103,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--pin-mib", type=int, default=61420)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--replay", type=Path, help="Directory with exported masks and matching N.out files")
+    mode.add_argument("--export", type=Path, help="Existing directory for new --mixed schedules")
     args = parser.parse_args()
-    for row in analyze(args.directory, args.pin_mib << 20):
+    for row in analyze(args.directory, args.pin_mib << 20, export=args.export, replay=args.replay):
         print(json.dumps(row))

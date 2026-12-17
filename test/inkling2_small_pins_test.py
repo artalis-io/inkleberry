@@ -5,10 +5,20 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from analyze_small_pins import coverage, resident_bytes, select
+from analyze_small_pins import coverage, resident_bytes, select, schedule, summarize
 
 
 class PinCoverage(unittest.TestCase):
+    def test_mixed_schedule(self):
+        trace = dict(decode_fills=[[[], []], [[[1, 4], [1, 2]], [[1, 3]]]])
+        visits = list(schedule(trace, {(1, 2), (1, 3)}))
+        self.assertEqual(visits, [(0, 1, 2, 1, 2, 1)])
+        lines = [f"{r} {m} 0 1 2 1 {d} 10 {20 + d}" for r in range(4)
+                 for m in (range(2) if r % 2 == 0 else (1, 0)) for d in range(2)]
+        rows = list(summarize([visits[0][:4]], [None], iter(lines), mixed=True))
+        self.assertEqual([r["mode"] for r in rows], [0, 1, 1, 0, 0, 1, 1, 0])
+        self.assertEqual(rows[0]["ms"], 11e-6)
+
     def test_exact_budget(self):
         scores = {(0, 0): 3, (0, 2): 5, (40, 0): 4, (47, 1): 7}
         options = [subset for i in range(5) for subset in combinations(scores, i)]

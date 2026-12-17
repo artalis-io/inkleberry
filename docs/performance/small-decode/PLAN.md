@@ -7364,3 +7364,69 @@ Reproduce with replay_small_continuation.py --residency-floor and
 --budget-mib 75776 81920. This optimistic limit ignores the free
 space guard and active allocations. Never compare the live allocator
 directly to either simulated policy as a measured speedup.
+
+### Does refreshing nonresident pins at handoff pay?
+
+**17 December, core-1, b22b220 plus this fixture.** Reject synchronous
+refresh for the 511-step horizon. This is a staged-transfer replay and
+a separate host cost screen. There is no change to generation.
+
+For dec17MixLink use the link replay build and reservation guards
+above. Export the nonresident policy's per-device bit masks with bit
+zero for the first upload of a visit. Keep layer order, device, miss
+order and size. Replay four paired rounds reversing arm order each
+round. The control stages every miss and the trial sends selected
+misses from pinned banks. Verify synthetic bytes before timing,
+reject out-of-range masks and preserve the original three-arm smoke.
+Use runs 1 and 4 of each format capture as a development screen.
+dec17MixReport rechecks the masks and all upload counts and reads both
+owners' start and finish timestamps. Example within the guarded shell
+with D set to the capture directory and OUT a fresh directory:
+
+```sh
+python3 -B tools/analyze_small_pins.py --export "$OUT" "$D"
+for n in 1 4; do
+  taskset -c 6,7 ./replay --mixed <"$OUT/$n.txt" >"$OUT/$n.out"
+done
+python3 -B tools/analyze_small_pins.py --replay "$OUT" "$D"
+```
+
+Savings are median paired differences in summed active-owner wall
+intervals. Break-even divides newly selected bytes by that saving.
+Previous selections carry over for free, including from unmeasured
+requests. Host cost uses the fastest measured copy method below,
+scaled linearly with payload. Times in seconds per request.
+
+| Request | Transfer saving | New GiB | Required GiB/s | Estimated copy cost |
+|---|---:|---:|---:|---:|
+| Code 1 | 0.638 | 47.35 | 74.3 | 1.029 |
+| Code 4 | 0.427 | 36.51 | 85.5 | 0.793 |
+| Long 1 | 0.196 | 42.37 | 215.7 | 0.921 |
+| Long 4 | 0.124 | 43.27 | 350.3 | 0.940 |
+
+**Host screen.** dec17RefreshSpread/run.sh builds
+test/inkling2_small_pin_refresh.c with the link replay flags replacing
+-pthread with -fopenmp. Run under the same dual UUID guard:
+
+```sh
+OMP_DYNAMIC=FALSE OMP_PROC_BIND=TRUE \
+OMP_PLACES='{4},{12},{28},{36},{44},{52},{60},{6},{5},{13},{29},{37},{45},{53},{61},{7}' \
+taskset -c 4,12,28,36,44,52,60,5,13,29,37,45,53,61,6,7 ./refresh
+```
+
+32 NVFP4 and 16 MXFP8 payloads, four aligned banks each, 1,098,842,112
+bytes of touched anonymous source and an equally sized portable pinned
+destination. Discard round −1 and use median times across five rounds.
+Register/release separately reached 19.97/51.98 GiB/s and combined
+14.43 GiB/s. Whole banks with 1/2/4/8/16 workers reached
+16.65/28.75/40.12/37.27/36.81 GiB/s. Stripes within each bank
+with 8/16 workers reached 39.78/46.01 GiB/s. Every copy passed memcmp.
+Earlier dec17Refresh used the default core order and whole banks only,
+peaking at 36.98 GiB/s. GPU memory returned to 2/26 MiB and metrics
+stayed active.
+
+No actual checkpoint registration, 60 GiB pin allocation or GPU
+compute in the handoff test. Large fragmented file mappings, host
+contention and real overlap could change the result. A future scheme
+would need to avoid repacking most bytes, amortize across requests
+or overlap earlier with prefill without harming first-token latency.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Isolated Linux dual-GPU replay. Feed one line per nonempty layer:
-// step layer gpu0_misses gpu1_misses. Times exclude trace parsing and allocation.
+// step layer gpu0_misses gpu1_misses [gpu0_pin_mask gpu1_pin_mask].
+// --mixed compares staging with selected pinned banks. No provisioning in timers.
 #include "inkling2_small_decode_stage.c"
 #include <stdio.h>
 #include <time.h>
@@ -8,7 +9,7 @@
 enum { IFN_POOL = 512 << 20, IFN_MAX_BANK = 32 << 20, IFN_MAX_VISITS = 48 * 512 };
 
 typedef struct {
-    unsigned step, layer, count[2];
+    unsigned step, layer, count[2], mask[2];
 } ifn_visit;
 
 typedef struct {
@@ -16,7 +17,7 @@ typedef struct {
     unsigned char *source, *pinned;
     void *target[8];
     size_t cursor;
-    int device;
+    int device, mixed;
 } ifn_link;
 
 static ifn_visit ifn_visits[IFN_MAX_VISITS];
@@ -103,15 +104,20 @@ static void *ifn_run(void *arg) {
         for (int j = 0; j < 8; ++j)
             ifn_transfer(link, j % 2 ? 40 : 0, j, mode, 1);
     for (int round = 0; round < 4; ++round) {
-        for (int arm = 0; arm < 3; ++arm) {
-            int mode = round % 2 ? 2 - arm : arm;
+        int arms = link->mixed ? 2 : 3;
+        for (int arm = 0; arm < arms; ++arm) {
+            int mode = round % 2 ? arms - 1 - arm : arm;
             link->cursor = 0;
             for (unsigned i = 0; i < ifn_count; ++i) {
                 ifn_visit v = ifn_visits[i];
                 pthread_barrier_wait(&ifn_gate);
                 unsigned long long start = ifn_time();
-                for (unsigned j = 0; j < v.count[d]; ++j)
-                    ifn_transfer(link, v.layer, (int)j, mode, 0);
+                for (unsigned j = 0; j < v.count[d]; ++j) {
+                    int policy = mode;
+                    if (link->mixed && mode)
+                        policy = (v.mask[d] & (1u << j)) ? 2 : 0;
+                    ifn_transfer(link, v.layer, (int)j, policy, 0);
+                }
                 unsigned long long end = ifn_time();
                 printf("%d %d %u %u %u %u %d %llu %llu\n", round, mode, v.step, v.layer,
                        v.count[0], v.count[1], d, start, end);
@@ -126,18 +132,25 @@ static void *ifn_run(void *arg) {
     return NULL;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    int mixed = argc == 2 && !strcmp(argv[1], "--mixed");
+    ifn_require(argc == 1 || mixed);
     int devices;
     ifn_check(cudaGetDeviceCount(&devices));
     ifn_require(devices == 2);
-    ifn_visit v;
+    ifn_visit v = {0};
     char line[80], extra;
     while (fgets(line, sizeof(line), stdin)) {
-        ifn_require(sscanf(line, "%5u %5u %5u %5u %c", &v.step, &v.layer,
-                           &v.count[0], &v.count[1], &extra) == 4);
+        if (mixed)
+            ifn_require(sscanf(line, "%5u %5u %5u %5u %5u %5u %c", &v.step, &v.layer,
+                               &v.count[0], &v.count[1], &v.mask[0], &v.mask[1], &extra) == 6);
+        else
+            ifn_require(sscanf(line, "%5u %5u %5u %5u %c", &v.step, &v.layer,
+                               &v.count[0], &v.count[1], &extra) == 4);
         ifn_require(ifn_count < IFN_MAX_VISITS && v.step < 512 && v.layer < 48 &&
                     v.count[0] <= 8 && v.count[1] <= 8 && v.count[0] + v.count[1] > 0 &&
-                    v.count[0] + v.count[1] <= 8);
+                    v.count[0] + v.count[1] <= 8 &&
+                    v.mask[0] < (1u << v.count[0]) && v.mask[1] < (1u << v.count[1]));
         if (ifn_count) {
             ifn_visit prev = ifn_visits[ifn_count - 1];
             ifn_require(prev.step < v.step || (prev.step == v.step && prev.layer < v.layer));
@@ -150,6 +163,7 @@ int main(void) {
     ifn_require(!pthread_barrier_init(&ifn_gate, NULL, 2));
     for (int d = 0; d < 2; ++d) {
         links[d].device = d;
+        links[d].mixed = mixed;
         ifn_require(!ifn_stage_open(&links[d].stage, cpus[d]));
     }
     pthread_t other;
