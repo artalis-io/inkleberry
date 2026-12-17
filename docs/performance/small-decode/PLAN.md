@@ -831,3 +831,99 @@ Reject that change. Prompt-seeded WindowFrequency with aging modeled
 new allocations versus 2,181. This is too little evidence to switch
 policies. Prioritize a retention experiment that accounts for
 medium-distance reuse while preserving cheap slot recycling.
+
+## 17 December · Frequency-aware slot matching at B=2
+
+The replay above suggested that transferring fewer bytes could cost
+more allocations. Cross score buckets in eviction order to find a
+same-size slot. Search the first unheld candidate and at most 31
+more entries. Fall back to the first unheld candidate. Each GPU
+seeds scores from both prompts with 4 × min(7, floor(sqrt(count)/4)).
+Decode adds four points per touch up to 31, halving scores after
+65,536 touches. Scores survive eviction within the pair.
+
+Raw dec17LongTrace/age2.py (b58a96f438d9) screens five score settings
+and four aging intervals. Run as for retention.py above. age3.py
+(62e9e05a0a1a) retained the existing seed and predicted 1,982.9 GiB
+and 1,330 new slots with cross-bucket matching. The fixed-capacity
+simulation ranks candidates. Use the actual allocator for decisions.
+
+### 512 outputs on three pairs
+
+Repeat the 512-output recipe with PAIR_MATCH_SLOTS=1 throughout.
+Compare dec17LongSlots against dec17FreqMatch (TC_PAIR=frequency)
+and dec17FreqReturn (TC_PAIR=protected). Both new drivers have SHA-256
+prefix 3e248938a831. The same dec17LongSerial oracle matched all
+3,072 tokens, logit digests and prompt dispatch per arm.
+
+| Policy | Decode tok/s | Warm only | End to end tok/s | ITL p50 / p95 / p99 ms | New slots | Expert GiB | Hit % by count |
+|---|---:|---:|---:|---|---:|---:|---:|
+| Protected | 24.86 | 23.96 | 16.60 | 77 / 108 / 127 | 2,863 | 1,997.26 | 90.93 |
+| Frequency | 25.30 | 24.09 | 16.78 | 76 / 106 / 127 | 1,890 | 1,870.41 | 91.54 |
+| Protected return | 24.58 | 23.69 | 16.47 | 78 / 110 / 127 | 2,845 | 1,997.21 | 90.93 |
+
+Only the warm column excludes the first pair. The first pair accounts for 80.5
+of the 126.8 GiB avoided versus the first control. Decode gained
+1.8–3.0% overall and 0.6–1.7% warm. C/docs delivered 22.12 tok/s
+under both initial arms. Peak RSS stayed at 362.3 GiB. Sampled peaks
+were 90,878 MiB on GPU 0 and 89,286 / 89,108 / 91,252 MiB on GPU 1.
+No process storage reads during decode. Maximum ITL remained 9.2 s.
+
+### 128 outputs with topic and lane changes · 02:24–02:40 CET
+
+Use the same 8K staged recipe. Set the following for all runs.
+
+```sh
+export TC_TURNOVER=transitions TC_OUTPUTS=128 LENGTH=8192 REPEAT=7 SUITE=dev
+export INKLEBERRY_SMALL_ENERGY=1 NO_PEER_ACCESS=1 DECODE_LOCAL_LRU=1
+```
+
+Run dec17ShiftSerial (TC_PAIR=serial, no staging or matching).
+Then enable staging and PAIR_MATCH_SLOTS=1 for dec17ShiftCtl,
+dec17ShiftFreq and dec17ShiftReturn, setting TC_PAIR to protected,
+frequency and protected respectively. Each raw directory contains
+run.sh and session.log. The serial driver was 3e248938a831. Paired
+drivers match 6dfe0d4 (af560d66b473), with stage.so f8145faad052.
+The measured shell wrapper 4575490003bd predates an argument guard
+clarification for profiling. All timings used extended without tracing.
+From each paired directory run
+
+```sh
+python3 -B test/inkling2_small_tc_pair.py \
+  ../dec17ShiftSerial/serial/pair8192/generation.json \
+  protected/pair8192/interleaved.json
+```
+
+All seven pairs per arm matched the serial oracle on 1,792 output
+tokens, logit digests and prompt dispatch. Exclude startup from the
+table. Six warm pairs contribute 98,304 prompt tokens, 1,536 outputs
+and 1,524 decode transitions. Board energy sums both NVML counters
+per transition and excludes host power. The serial row provides
+context only. The policy comparison is between paired rows.
+
+| Execution | Prefill tok/s | Decode tok/s | End to end tok/s | ITL p50 / p95 / p99 ms | Expert MiB/transition | Decode J/transition |
+|---|---:|---:|---:|---|---:|---:|
+| Serial | 753 | 17.51 | 7.06 | 50 / 105 / 148 | 546.5 | 15.42 |
+| Protected | 967 | 22.31 | 9.02 | 85 / 120 / 162 | 846.0 | 12.91 |
+| Frequency | 960 | 22.99 | 9.09 | 83 / 119 / 168 | 775.5 | 12.69 |
+| Protected return | 965 | 22.14 | 8.98 | 86 / 121 / 171 | 846.0 | 13.00 |
+
+Frequency won all six warm pairs against both controls. For each
+arm pass the seven 254/decode_seconds rates to benchmark_small_campaign.reversal.
+Warm median ratios were 1.037 and 1.044 with paired bootstrap 95%
+intervals [1.015, 1.051] and [1.025, 1.060]. These resample six
+development workloads in a shared cache trajectory. They cannot
+establish repeatability across independent runs or fresh holdouts.
+
+Hit rate by count rose from 88.39% to 89.38%. New slots fell from
+3,249 / 3,251 to 2,923. All paired arms recorded 577,536 process
+storage read bytes in warm decode, peak RSS 368.12 GiB and sampled
+GPU peaks at most 90,878 / 91,270 MiB. CPU was 304 / 292 / 306%.
+
+Keep frequency matching experimental. Upload traffic fell 8.3%
+but aggregate decode improved only 3.0–3.8% and end-to-end output
+0.8–1.2%. P99 remained inside the control range. Lane zero still
+waited up to 9.64 s during the second prefill. At 11.49 tok/s per
+lane this is far from the 65 aggregate target. Prioritize measuring
+the resident execution and scheduling cost with the same picks
+before spending more time tuning eviction.
