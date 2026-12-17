@@ -5751,3 +5751,44 @@ prefill reference remains a separate configuration.
 
 Only qualification tools changed. No provider, Mini or default Small
 execution changes. No new serving, speculation or soak qualification.
+
+### Peer gate with independent residual scores · 18:54 CET
+
+Reproduce with dec17PeerRowLong/run.sh and dec17PeerRowCode/run.sh
+under the raw root. As in dec17RowNamedLong, vary only HOST within
+each panel. Hold the peer gate build dd5959b1d161 fixed. Use the same
+driver 180fe39b150e, staging library and full head. Reverse the order
+for code, using SUITE=corpus LENGTH=8192 SCAN_RECYCLE=1. The middle arm
+in the code panel is the **control**. Check matched.json in each
+directory. Each line uses six fresh requests after the warm-up.
+Throughput in tok/s, latency in ms, expert traffic in MiB per transition.
+
+| Length | Host | Decode | Prefill | ITL p50/p95/p99 | Upload | GPU J/step | Rotation s |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 21,800 | Control | 31.757 | 2,105 | 30.35/39.49/47.94 | 147.17 | 11.77 | 158.669 |
+| 21,800 | Named | 31.945 | 2,098 | 30.23/39.08/47.17 | 147.17 | 11.86 | 158.307 |
+| 21,800 | Control | 31.495 | 2,091 | 30.71/39.41/47.56 | 147.16 | 11.94 | 159.892 |
+| 8,192 | Named | 26.058 | 916 | 35.53/57.23/77.94 | 507.45 | 12.57 | 171.328 |
+| 8,192 | Control | 25.831 | 917 | 35.95/57.32/78.75 | 507.44 | 12.72 | 172.271 |
+| 8,192 | Named | 25.931 | 917 | 35.73/57.28/79.43 | 507.46 | 12.76 | 171.843 |
+
+Compared with the control midpoint the long panel gained 1.01%.
+It won four of six prompts against the first control and six against
+the return. The two code trials beat the control on all six prompts
+each, averaging +0.63%. Median paired interval savings were 0.312 and
+0.130 ms on code. Code p99 moved in opposite directions. Do not claim
+tail or energy savings. No separate held-out workload in this screen.
+
+All 42 generations matched archived token IDs, both full logit digests,
+prompt picks and remote counts. No observed swaps or process storage
+reads. Peak sampled GPU usage was 93,352/94,880 MiB on the long panel
+and 92,162/92,728 MiB on code. Process RSS peaked at 380,780,388 and
+374,787,116 KiB respectively. Both GPUs returned to idle, metrics
+remained active and the previously inactive inference service stayed
+inactive. The isolated experiment remains off the default path.
+
+**Decision.** This closes the first STATUS item. The 31.945 tok/s arm
+still needs 6.30 ms less per transition to reach 40. Retain the exact
+control. Avoid further proliferation of count-specific CPU code.
+Prioritize the layer schedule and present measured ownership and
+communication costs for review before changing the architecture.
