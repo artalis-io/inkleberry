@@ -7305,3 +7305,62 @@ in this replay. No whole-layer pin policy change. Prioritize reducing
 miss bytes and overlapping independent work before increasing locks
 on host RAM. Pinning alone cannot close the measured 40 tok/s gap
 under this model.
+
+### Can the existing lock budget cover expensive decode misses?
+
+**17 December, core-1 CPU replay at ea10122 plus this analyzer.**
+Use dec17PinCarry/run.sh. For each of the same two format captures,
+check every measured fill against picks, parity and tier counters.
+Use the first request only to seed the previous-set comparison.
+Pool bytes and dual-upload visits over requests 1–6, 511 steps each.
+
+```sh
+python3 -B tools/analyze_small_pins.py --pin-mib 61420 "$RAW/dec17FormatCaptureCode/capture/long8192"
+python3 -B tools/analyze_small_pins.py --pin-mib 61420 "$RAW/dec17FormatCaptureLong/capture/long21800"
+```
+
+Per request rank experts within each format by count, then by key.
+Enumerate feasible MXFP8 counts and fill remaining space with NVFP4,
+maximizing count times payload. Prompt uses all prompt demand.
+Nonresident removes both GPU sets at decode entry before ranking.
+Previous uses the preceding nonresident selection unchanged. Oracle
+uses actual future miss counts and bounds static byte coverage only.
+No future routes enter the other policies. Allow 12 MiB for staging.
+The model counts payload and ignores page rounding, host availability,
+registration and overlap. Pinning changes how bytes reach the GPU.
+Every column still transfers 455.79 / 143.21 MiB per transition.
+
+| Panel | Prompt | Nonresident | Previous | Oracle | Newly selected GiB/request |
+|---|---:|---:|---:|---:|---:|
+| Code | 0.74% | 40.43% | 22.43% | 67.83% | 43.85 |
+| Long | 0.08% | 70.13% | 29.68% | 97.77% | 41.52 |
+
+Only 15.53% / 48.21% of visits uploading to both cards had every
+miss covered by nonresident selection. This matters because the
+largest staging penalty in dec17LinkReplay occurred on those visits.
+The current prompt's final resident set becomes known at handoff.
+Paying to lock or copy over 40 GiB then could consume the gain.
+Reject ranking by raw prompt frequency. Require measured handoff
+cost on the next experiment before changing the host tier.
+
+**Eviction screens.** dec17Pressure2 and dec17Spacing replayed the
+same extracted demand, initial order and routes (SHA-256 e60902efc56c
+prefix). Hold initial payload fixed and compare with the 507.63 /
+178.29 MiB frequency simulation. Halving scores after 1,024 misses
+in addition to normal aging gave 499.55 / 181.33 and increased code
+unmatched allocations from 437 to 537 per request. At 3,072 misses
+it gave 503.44 / 178.29. Crediting a use within eight steps with
+eight points and other uses with two gave 533.62 / 174.07. Reject
+these variants. Neither pressure nor reuse spacing justifies a new
+runtime policy.
+
+**Capacity sensitivity.** dec17FloorFormat reproduced the earlier
+249.05 / 115.75 MiB future-aware floor with fixed starting payload.
+dec17FloorFull instead grants both configured limits of 75,776 and
+81,920 MiB immediately with identical starting keys. Frequency then
+moves 380.25 / 113.84 MiB and the byte-granular oracle needs 209.57 /
+101.78 MiB. The latter long result equals first fills alone.
+Reproduce with replay_small_continuation.py --residency-floor and
+--budget-mib 75776 81920. This optimistic limit ignores the free
+space guard and active allocations. Never compare the live allocator
+directly to either simulated policy as a measured speedup.
