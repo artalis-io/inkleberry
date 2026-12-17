@@ -95,7 +95,18 @@ struct ifn_small_dense_bank {
     __nv_bfloat16 *matrix[IFN_SMALL_LAYERS][22]{};
 };
 
+#ifdef IFN_SMALL_LOCAL_KV
+#if !defined(IFN_SMALL_PAIR_TILE) || !defined(IFN_SMALL_DECODE_TILE)
+#error "Compact local KV requires tiled single and paired decode"
+#endif
+#include "inkling2_small_local_kv.h"
+static_assert(ifn_small_window == IFN_SMALL_LOCAL_WINDOW && IFN_SMALL_ATTENTION_ROWS <= 512);
+#endif
+
 struct ifn_small_cuda_sequence {
+#ifdef IFN_SMALL_LOCAL_KV
+    int kv_origin[IFN_SMALL_LAYERS]{};
+#endif
     int committed = 0;
     int gpu = 0, capacity = 0, first = 0, end = 0;
     size_t kv_offset[IFN_SMALL_LAYERS]{};
@@ -605,13 +616,14 @@ cudaError_t ifn_small_prompt_attention(float *query, float *relative, const floa
                                        const float *keys, const float *values, const __nv_bfloat16 *clip,
                                        const __nv_bfloat16 *bias, int capacity, int position, int count,
                                        bool dynamic, float *scores, float *out, cudaStream_t stream,
-                                       [[maybe_unused]] bool defer_values = false) {
+                                       [[maybe_unused]] bool defer_values = false,
+                                       [[maybe_unused]] int origin = 0) {
     const dim3 grid(ifn_small_heads, count);
     const int end = position + count;
 #ifdef IFN_SMALL_QUERY_TILE
     // Multi-row callers guarantee a contiguous (not wrapped) KV prefix.
     // Avoid two extra launches when there are very few keys to reuse.
-    bool tiled = count > 2 || end > 8192;
+    bool tiled = count > 2 || end + origin > 8192;
 #ifdef IFN_SMALL_DECODE_PRODUCTS
     tiled |= count == 1 && end >= ifn_small_window;
 #endif
@@ -625,7 +637,7 @@ cudaError_t ifn_small_prompt_attention(float *query, float *relative, const floa
             ifn_small_clip_queries<<<count, ifn_small_heads, 0, stream>>>(query, relative, clip, position, dynamic);
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
 #ifdef IFN_SMALL_FLASH
-        if (end >= 2048 && count % 64 == 0)
+        if (end + origin >= 2048 && count % 64 == 0)
             return ifn_flash_prompt(query, relative, gate, sink, keys, values, bias, capacity,
                                     position, count, dynamic, scores, out, stream);
 #endif
@@ -881,7 +893,11 @@ ifn_small_cuda_sequence_create_range(int gpu, int capacity, int first, int end, 
 #endif
         s->kv_offset[layer] = kv_elements;
         s->kv_capacity[layer] = slots;
+#ifdef IFN_SMALL_LOCAL_KV
+        kv_elements += size_t(2) * ifn_small_local_slots(slots, (layer + 1) % IFN_SMALL_BLOCK == 0) * ifn_small_kv;
+#else
         kv_elements += size_t(2) * slots * ifn_small_kv;
+#endif
     }
     const size_t row = 2 * IFN_SMALL_WIDTH + 3 * ifn_small_q + ifn_small_heads * ifn_small_rel +
                        ifn_small_heads + ifn_small_kv + 32;
@@ -1013,14 +1029,46 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
     float *taps = projected + count * ifn_small_kv, *scores = taps + count * 32;
     auto sequence = [&](int row) { return row && peer ? peer : s; };
     auto cursor = [&](int row) { return row && peer ? peer_position : position + row; };
+    // Keep absolute positions for convolution, dispatch thresholds and global
+    // attention. Only local K/V addresses and relative queries are rebased.
+    auto origin = [&]([[maybe_unused]] int row) {
+#ifdef IFN_SMALL_LOCAL_KV
+        return sequence(row)->kv_origin[layer];
+#else
+        return 0;
+#endif
+    };
+    auto local = [&](int row) { return cursor(row) - origin(row); };
     auto bank = [&](int i, int row) {
         auto *state = sequence(row);
-        return state->kv + state->kv_offset[layer] + size_t(i) * state->kv_capacity[layer] * ifn_small_kv;
+        int slots = state->kv_capacity[layer];
+#ifdef IFN_SMALL_LOCAL_KV
+        slots = ifn_small_local_slots(slots, dynamic);
+#endif
+        return state->kv + state->kv_offset[layer] + size_t(i) * slots * ifn_small_kv;
     };
     auto slot = [&](int i, int row) {
-        return bank(i, row) + (cursor(row) % sequence(row)->kv_capacity[layer]) * ifn_small_kv;
+        return bank(i, row) + (local(row) % sequence(row)->kv_capacity[layer]) * ifn_small_kv;
     };
     const cudaError_t status = [&] {
+#ifdef IFN_SMALL_LOCAL_KV
+        if (dynamic != ((layer + 1) % IFN_SMALL_BLOCK == 0))
+            return cudaErrorInvalidValue;
+        // The preceding tile was synchronized before this call. On each lane
+        // move both banks before projecting any new row on the owning stream.
+        for (int row = 0; !dynamic && row < (peer ? 2 : 1); ++row) {
+            const int next = ifn_small_local_origin(origin(row), cursor(row), steps);
+            if (next != origin(row)) {
+                const size_t offset = size_t(next - origin(row)) * ifn_small_kv;
+                for (int i = 0; i < 2; ++i) {
+                    float *base = bank(i, row);
+                    IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(base, base + offset,
+                        ifn_small_window * ifn_small_kv * sizeof(float), cudaMemcpyDeviceToDevice, s->stream));
+                }
+                sequence(row)->kv_origin[layer] = next;
+            }
+        }
+#endif
         // The input scratch stays read-only across K, V and Q. Most layers
         // supply the same rows for all three. Never reuse across calls.
         const auto upload = [&](int index) {
@@ -1093,8 +1141,8 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
                 IFN_SMALL_CUDA_TRY(ifn_small_prompt_attention(
                     query + start * ifn_small_q, relative + start * rel, gate + start * ifn_small_q,
                     sink + start * ifn_small_heads, bank(0, 0), bank(1, 0), clip, bias,
-                    s->kv_capacity[layer], position + start, n, dynamic, scores,
-                    combined + start * ifn_small_q, s->stream));
+                    s->kv_capacity[layer], local(0) + start, n, dynamic, scores,
+                    combined + start * ifn_small_q, s->stream, false, origin(0)));
             }
         } else
 #endif
@@ -1105,8 +1153,8 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
             IFN_SMALL_CUDA_TRY(ifn_small_prompt_attention(
                 query + row * ifn_small_q, relative + row * rel, gate + row * ifn_small_q,
                 sink + row * ifn_small_heads, bank(0, row), bank(1, row), clip, bias,
-                sequence(row)->kv_capacity[layer], cursor(row), 1, dynamic,
-                sequence(row) == s ? scores : peer->scratch, combined + row * ifn_small_q, s->stream, pair_values));
+                sequence(row)->kv_capacity[layer], local(row), 1, dynamic,
+                sequence(row) == s ? scores : peer->scratch, combined + row * ifn_small_q, s->stream, pair_values, origin(row)));
 #else
 #ifdef IFN_SMALL_SCALAR_ATTENTION
             constexpr dim3 grid(1), block(ifn_small_heads);
@@ -1124,8 +1172,8 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
 #ifdef IFN_SMALL_PAIR_VALUES
         if (pair_values) {
             ifn_small_pair_values<<<dim3(ifn_small_heads, ifn_small_head / 32, 2), dim3(32, 8), 0, s->stream>>>(
-                {scores, bank(1, 0), s->kv_capacity[layer], position},
-                {peer->scratch, bank(1, 1), peer->kv_capacity[layer], peer_position}, gate, combined, dynamic);
+                {scores, bank(1, 0), s->kv_capacity[layer], local(0)},
+                {peer->scratch, bank(1, 1), peer->kv_capacity[layer], local(1)}, gate, combined, dynamic);
             IFN_SMALL_CUDA_TRY(cudaGetLastError());
         }
 #endif

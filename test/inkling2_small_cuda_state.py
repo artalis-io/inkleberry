@@ -221,33 +221,40 @@ def attention_isolation(first, second, share=None, global_layer=None, wide=False
             if share and hasattr(first.lib, "ifn_small_cuda_pair_tile_version"):
                 # The shorter lane starts one row before tiled decode.
                 # Cross the boundary, swap lane order and retire it first.
-                def paired_tail(paired):
-                    source, result = (vector * 8)(), (vector * 8)()
+                def paired_tail(paired, boundary, width):
+                    source, result = (vector * width)(), (vector * width)()
                     inputs = (C.c_void_p * 3)(*[C.addressof(source)] * 3)
                     observed = []
-                    with first.lane(1028), second.lane(1025):
+                    with first.lane(boundary + 4), second.lane(boundary + 1):
                         first.check(share(second.sequence, first.sequence))
-                        for stage, end, sign in ((first, 1024, 1), (second, 1022, -1)):
+                        for stage, end, sign in ((first, boundary, 1), (second, boundary - 2, -1)):
                             for row in source:
                                 row[0] = sign
-                            for pos in range(0, end, 8):
-                                stage.attention_rows(weights, inputs, 0, pos, result, min(8, end - pos))
+                            for pos in range(0, end, width):
+                                stage.attention_rows(weights, inputs, 0, pos, result, min(width, end - pos))
                         for i in range(3):
                             if paired:
                                 source[0][0], source[1][0] = (-1, 1) if i < 2 else (1, -1)
                                 if i < 2:
-                                    first.attention_pair(second, weights, inputs, 0, 1024 + i, 1022 + i, result)
+                                    first.attention_pair(second, weights, inputs, 0, boundary + i, boundary - 2 + i, result)
                                     observed.append((result[0][0], result[1][0]))
                                 else:
-                                    second.attention_pair(first, weights, inputs, 0, 1022 + i, 1024 + i, result)
+                                    second.attention_pair(first, weights, inputs, 0, boundary - 2 + i, boundary + i, result)
                                     observed.append((result[1][0], result[0][0]))
                             else:
-                                observed.append((advance(first, 1024 + i, -1), advance(second, 1022 + i, 1)))
-                        return observed, advance(first, 1027, -1)
+                                observed.append((advance(first, boundary + i, -1), advance(second, boundary - 2 + i, 1)))
+                        return observed, advance(first, boundary + 3, -1)
 
-                expected_pair = paired_tail(False)
-                if (not all(a > 0 > b for a, b in expected_pair[0]) or paired_tail(True) != expected_pair):
-                    raise AssertionError("Paired local queries crossed independent KV histories")
+                cases = [(1024, 8)]
+                if getattr(first.lib, "ifn_small_cuda_attention_tile", lambda: 0)() == 512:
+                    # Only one lane reaches the first compact K/V move. Its
+                    # partner reaches it on the third query, in reversed order.
+                    cases.append((2560, 512))
+                for boundary, width in cases:
+                    expected_pair = paired_tail(False, boundary, width)
+                    if (not all(a > 0 > b for a, b in expected_pair[0])
+                            or paired_tail(True, boundary, width) != expected_pair):
+                        raise AssertionError(f"Paired local queries crossed histories at {boundary}")
 
     # Early queries must not read later keys from a projected chunk.
     signs = [1, -1, 1, 1, -1, -1, 1, -1, 1] * 4
