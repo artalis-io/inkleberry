@@ -350,14 +350,24 @@ class Continuation(unittest.TestCase):
             launches, copies = [], []
             for i, (t, _) in enumerate(windows):
                 owner = int(i >= 24)
-                launches.extend([(t, t + 10, 1 - owner, 1740 if packed else 1536),
-                                 (t + 1, t + 30, owner, 1536)])
+                launches.extend([(t + 2, t + 10, 1 - owner, 1740 if packed else 1536),
+                                 (t + 3, t + 5, owner, 256), (t + 6, t + 8, owner, 256),
+                                 (t + 9, t + 30, owner, 1536)])
                 if not packed:
                     launches.extend([(t + 31, t + 40, owner, 192), (t + 60, t + 70, owner, 12)])
                 launches.append((t + 80, t + 90, owner, 0))
                 copies.extend([(t + 12, t + (35 if owner else 20), 1 - owner, 2, size),
                                (t + 50, t + 55, owner, 10, size)])
             result = gate_schedule(windows, launches, copies, packed)
+            self.assertEqual(result["entry_to_key_ms"], 144e-6)
+            self.assertEqual(result["key_to_query_end_ms"], 1296e-6)
+            self.assertEqual(result["key_ahead"], 0)
+            self.assertEqual(result["median_key_lead_us"], -0.001)
+            for bad in [(0, 1, 1, 256), (4, 7, 0, 256), (8, 11, 0, 256)]:
+                with self.assertRaises(ValueError):
+                    gate_schedule(windows, launches[:2] + [bad] + launches[3:], copies, packed)
+            first = [(0, 1, 0, 256), launches[0]] + launches[2:]
+            self.assertEqual(gate_schedule(windows, first, copies, packed)["key_ahead"], 1)
             self.assertEqual(result["median_slack_us"], 0.0025)
             self.assertEqual(result["late_returns"], 24)
             self.assertEqual(result["local_side_ms"], 0 if packed else 912e-6)

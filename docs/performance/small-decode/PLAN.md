@@ -5998,3 +5998,125 @@ overlap before changing layer ownership. Fresh held-out inputs, wider
 cohorts, MTP and sustained service remain unqualified for this build.
 Both GPUs returned to idle. The inference service stayed inactive
 and hs-metrics remained active throughout the recorded checks.
+
+### Submit the owner's key projection before the packed gate
+
+**Hypothesis.** The packed peer return arrived a median 27.1 µs
+before query completion. Move the owner K projection ahead of the
+device switch so K can run during peer submission. A 13 µs saving
+on all 48 layers would save 0.624 ms/transition and move the earlier
+32.805 tok/s arm to 33.49 at fixed other costs.
+
+**Dependency check.** The peer reads the original attention input,
+without consuming the owner's K output or changing its convolution
+state. On a dynamic layer the two inputs can be different. Keep
+the original pointers, all projection arithmetic and the cross-device
+return event. Queue the peer once, after issuing K and before any
+dynamic tap projection. The owner still orders its K convolution, V,
+Q and attention. Keep the stream drains on failure. No new storage,
+threads, transfers or kernels. Only change scalar calls with retained
+weights, a packed gate and two visible devices. The prompt path still
+stages all three matrices as before.
+
+**Screen.** Under the raw root run dec17GateShift/run.sh. It changes
+only the submission site in a temporary packed build at dad2a73.
+Compare 4a0fb4ea6460 and 7e9fddc1bf21 with the same dual UUID guards
+and commands as the packed gate. Real-weight scalar attention p50
+fell from 156.0–156.4 to 142.6–143.2 µs across five alternating passes.
+Every output byte matched. Short memcheck and initcheck passed.
+
+**End-to-end comparison.** Use dec17GateShiftLong/run.sh and
+dec17GateShiftCode/run.sh. Each arm has a fresh process, 512 outputs
+per request and SCAN_RECYCLE=1. Use the same named host, original
+checkpoint, native NVFP4x4 prompt profile, FP32 history, cache and
+reserve settings as dec17PackGateMatched. Verify matched.json using
+`compare-solo-crossover --matched` and check library hashes in
+session.log. Exclude the initial request. Pool 3,066 transitions
+including the first interval of each fresh prompt. Rates in tok/s,
+intervals in ms, expert uploads in MiB per transition.
+
+| Length | First submission | Decode | Prefill | ITL p50/p95/p99 | Upload | GPU J/step | Rotation s |
+|---|---|---:|---:|---|---:|---:|---:|
+| 21,800 | Gate | 32.708 | 2,097 | 29.45/38.31/46.58 | 147.15 | 11.62 | 156.106 |
+| 21,800 | Key | 33.180 | 2,100 | 29.05/38.08/46.09 | 147.16 | 11.64 | 154.682 |
+| 21,800 | Gate | 32.878 | 2,103 | 29.29/38.22/46.78 | 147.14 | 11.71 | 155.452 |
+| 8,192 code | Key | 26.767 | 912 | 34.48/55.84/78.08 | 507.43 | 12.38 | 168.454 |
+| 8,192 code | Gate | 26.663 | 916 | 34.66/56.03/78.37 | 507.42 | 12.51 | 168.620 |
+| 8,192 code | Key | 26.898 | 916 | 34.36/55.91/76.84 | 507.43 | 12.55 | 167.662 |
+
+Key won all six matched prompts against both adjacent arms in
+each rotation. Relative to the outer-arm midpoint the rate gain
+was 1.18% on long prompts and 0.64% on code. Median matched
+transition savings were 0.442/0.293 and 0.137/0.344 ms respectively.
+Median TTFT in arm order was 10.339/10.274/10.270 s and
+9.045/8.991/8.997 s. No consistent prefill or energy win.
+Each workload has just three process runs with correlated prompts.
+Code moves 3.45× as many expert bytes per step as the long rotation.
+
+Matched all 42 generations including warm-ups on token IDs, logit
+digests, prefill picks and remote counts. No observed swaps or
+filesystem inputs. Peak RSS 380,782,940 KiB, sampled GPU peaks
+93,358/94,880 MiB across both rotations.
+
+**Maintained build.** Run dec17GateShiftFinal/run.sh. Add
+`-DIFN_SMALL_KEY_FIRST` to the packed peer build. SHA-256 prefixes
+cbcbbd554bf9 (packed control), 7f29667ce345 (key first). The latter
+and the screen binary have matching host .text (453ef3b288b9)
+and extracted SASS instruction lines (62bc784e2e9a). Short
+comparisons against prior local, peer and packed builds passed.
+The alternating packed comparison matched byte for byte, including
+dynamic layers, with 155.6–156.4 vs 142.6–143.1 µs scalar p50.
+Compute Sanitizer memcheck and initcheck each reported zero errors
+on the short scalar-first and prompt-reuse schedules. Local checks
+passed (254 campaign, 87 refill, 24 expert RAM, 11 audit plus lint).
+
+**Timing attribution.** Replay dec17GateShiftTrace/run.sh and
+dec17GateShiftControl2/run.sh with the maintained key-first and gate-first
+libraries respectively. The initial control stopped on an incorrect
+file comparison before inference. Read packed.json in each directory,
+generated with `python3 -B tools/analyze_small_gate.py --packed
+trial/long21800.sqlite`. Ignore the auxiliary control.json from an
+older scan configuration. Each marked English continuation has 511
+steps and 24,528 attention calls. Keep these profiles separate from
+the uninstrumented rates above.
+
+| Traced measurement | Gate first | Key first |
+|---|---:|---:|
+| K started before peer, calls | 1 | 24,524 |
+| Median peer start minus K start, µs | −9.79 | 6.53 |
+| Median Q end minus peer host return, µs | 27.28 | 16.87 |
+| Peer host returns after Q, calls | 0 | 1 |
+| Attention entry to K, ms/step | 0.969 | 0.457 |
+| K start to Q end, ms/step | 3.152 | 3.446 |
+| Q end to clip, ms/step | 0.655 | 0.654 |
+| Whole attention callback, ms/step | 13.535 | 13.318 |
+| Concurrent compute across GPUs, ms/step | 3.952 | 4.143 |
+| GPU kernels only / copies only, ms/step | 18.728 / 4.014 | 18.531 / 4.023 |
+| Kernels and copies / neither, ms/step | 0.098 / 9.812 | 0.098 / 9.688 |
+| Full traced transition, ms | 32.652 | 32.339 |
+
+The earlier K start saved 0.512 ms, of which 0.294 ms reappeared
+between K and Q completion. The net 0.218 ms accounts for almost
+the entire attention change. Cross-GPU compute overlap is included
+in the device union. Both paths averaged 1,320 launches and about
+265 stream synchronizations per step. Keep key first as an opt-in
+schedule. The event remains essential even on this trace.
+
+**Next decision.** Read step_tail and post_windows in trace.json.
+On key first the 26 slowest transitions averaged 44.00 ms against
+31.71 ms for the other 485. Expert uploads were 510.17 vs 141.48
+MiB/step, with 10.63 vs 3.05 ms of exposed DMA. That difference
+accounts for about 62% of the wall-time gap by duration. The control
+showed 10.63 vs 3.04 ms. All marked expert DMA used pinned memory.
+This association alone cannot predict a cache-policy speedup.
+
+Only 9/511 steps had zero refills, although 21,069/24,528 layer
+visits did. The post callback had 4.13 ms/step with both GPUs idle
+including 2.29 ms in no-upload calls. Removing even that entire
+2.29 ms at fixed other costs would leave 30.05 ms on this trace.
+Reaching 40 tok/s from the untraced 33.18 needs 5.14 ms. Prioritize
+a layer-level schedule with independent transfer submission on
+both devices and an ordered join. Measure overlap and tail costs
+on code as well as English before changing ownership. Keep the
+existing cache and exact reduction as controls. Both devices returned
+to idle with metrics active and inference service state unchanged.

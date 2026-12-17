@@ -85,6 +85,10 @@ constexpr int ifn_small_history_slots = 6;
 constexpr int ifn_small_window = 1024;
 constexpr size_t ifn_small_matrix_bytes = size_t(ifn_small_q) * IFN_SMALL_WIDTH * 2;
 
+#if defined(IFN_SMALL_KEY_FIRST) && !defined(IFN_SMALL_PACK_GATE)
+#error "Key-first scheduling requires packed peer projections"
+#endif
+
 // All three BF16 projections consume the same query input. Keep complete
 // output rows contiguous in gate, relative, sink order on the peer.
 #ifdef IFN_SMALL_PACK_GATE
@@ -1231,10 +1235,14 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
         }
 #endif
 #ifdef IFN_SMALL_PEER_GATE
+#ifndef IFN_SMALL_KEY_FIRST
         if (offload) {
             pending = true;
             IFN_SMALL_CUDA_TRY(ifn_small_gate_start(constants, layer, w, inputs[0]));
-        } else if (constants && constants->retained && s->gpu >= 0 && s->gpu < 2 && !constants->gate_weights[layer]) {
+        }
+#endif
+        if (!offload && constants && constants->retained && s->gpu >= 0 && s->gpu < 2 &&
+            !constants->gate_weights[layer]) {
             IFN_SMALL_CUDA_TRY(ifn_small_gate_start(constants, layer, w, nullptr));
         }
 #endif
@@ -1250,6 +1258,15 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
                 IFN_SMALL_CUDA_TRY(upload(i + 1));
             IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[i + 1], ifn_small_kv, input,
                                                      IFN_SMALL_WIDTH, projected, layer, i + 1, count));
+#ifdef IFN_SMALL_KEY_FIRST
+            // The peer consumes the original query input, independent of K.
+            // Hide its submission behind the first owner projection. The
+            // existing event still gates the return and error drain.
+            if (offload && i == 0) {
+                pending = true;
+                IFN_SMALL_CUDA_TRY(ifn_small_gate_start(constants, layer, w, inputs[0]));
+            }
+#endif
             if (dynamic)
                 IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[12 + i], 32, input, IFN_SMALL_WIDTH,
                                                          taps, layer, 12 + i, count));
