@@ -4371,3 +4371,40 @@ and the complete scalar attention result. Memcheck passed again.
 The fallback rebuilt with dec17PackBuild/build.sh (0471a4c01cbb,
 both combined dispatch and shared keys disabled) passed
 `python3 -B test/inkling2_small_cuda_ep.py "$PWD/nv.so" --check-parallel`.
+
+## 17 December · Reusing the live residual on the CPU
+
+**Rejected.** Dynamic layers query three depth mixtures of one frame.
+dec17SharedLive/run.sh compiled the Small-only
+`-DIFN_SMALL_SHARED_LIVE` experiment against the greedy host build.
+Normalize the live vector once before scoring the three queries.
+Keep archived rows immutable and preserve accumulation order. The
+raw directory retains the host source and test/live.c. Under taskset
+on logical CPU 16 the fixture matched all 192 buffers across 48
+layers with and without depth queries and dynamic taps. Invalid
+queries and residuals failed as expected. ASan and UBSan passed.
+Alternating the two executables for ten pairs saved a median 0.218 ms
+per synthetic 48-layer sweep (nine wins). Related isolated RMS
+screens in dec17RowCheck, dec17RowBits, dec17RowSimd, dec17RowMask
+and dec17RowReuse gave compiler-sensitive results. The weighted
+loop using the existing BF16 helper took 6.77 vs 5.63 µs in
+dec17RowReuse. No replacement normalization implementation retained.
+
+dec17LiveQA/run.sh repeated the dec17GqaQA rotation with CUDA
+8581221d7b2a fixed. Host SHA-256 prefixes 18be31e86bab,
+890ab6183442 and 18be31e86bab. The first control overlapped a
+separate CUDA compilation on logical CPUs 64–67. The return
+control was faster than the first.
+
+| Fresh, 21,800 inputs / 512 outputs | Before | Shared live row | After |
+|---|---:|---:|---:|
+| Prefill tok/s | 2,106 | 2,101 | 2,106 |
+| Decode tok/s | 30.38 | 30.32 | 30.45 |
+| Median TTFT s | 10.294 | 10.299 | 10.263 |
+| Pooled p50/p95/p99 ms | 31.76/40.76/48.73 | 31.85/41.27/49.31 | 31.70/40.91/48.68 |
+| GPU J/transition | 11.39 | 12.04 | 12.05 |
+
+All 21 matched token IDs, both logit hashes and prompt/remote
+counts. Zero sampled swap or process storage reads. Peaks stayed
+within 93,352/94,880 MiB GPU and 363.14 GiB RSS. Only one of six
+fresh inputs beat both controls. Keep the existing host code.
