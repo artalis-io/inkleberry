@@ -4575,3 +4575,78 @@ See `decode_rows` in test/inkling2_small_text.py and
 Capturing only dense attention launches leaves these dependencies intact.
 Prioritize the resident route, dispatch and ordered return as a unit.
 Keep miss handling dynamic and retain the exact scalar control.
+
+### Can direct pinned backing coexist with prompt residency?
+
+Use dec17RankPins/run.sh with the same long 512-row flash setup as
+dec17PinMixQA/lanes. Keep the 61,420 MiB expert pin limit and two
+staging rings. Retain the 32-pick cutoff and 5,416-row suffix.
+Ordinarily a pinned host copy makes a slot eligible for early recycling.
+In a scratch copy of test/inkling2_small_text.py, after assigning
+`cache.scan_rank_tail`, set `cache.scan_keep_pinned = True` for
+`args.solo_stripe`. Record `scan_keep_pinned` in the numerical report.
+The cutoff is assigned **before** the override. Do not select the
+four-pick verification policy. Raw keep.patch in the run directory.
+Only the first two processes use this override. Leave PROMPT_PIN_AFTER_MIB
+unset for the first, set it to 157696 for both remaining processes.
+Run the same seven prompts once per process, in order, without prefix
+reuse. The final process uses the unchanged driver.
+
+| Metric | Immediate, retain | Delayed, retain | Delayed, original |
+|---|---:|---:|---:|
+| Initial TTFT s | 36.351 | 30.981 | 31.115 |
+| Fresh prefill tok/s | 2,103 | 2,153 | 2,215 |
+| Fresh median TTFT s | 10.111 | 9.793 | 9.748 |
+| Fresh scalar tok/s | 30.21 | 30.70 | 30.13 |
+| ITL p50/p95/p99 ms | 31.99/41.38/49.30 | 31.46/40.22/47.00 | 31.87/41.85/50.40 |
+| Expert MiB/transition | 147.92 | 148.13 | 171.23 |
+| Direct pinned share of decode uploads | 11.57% | 26.49% | 40.20% |
+| GPU J/transition | 12.03 | 12.00 | 12.12 |
+| Wall s, six fresh requests | 163.706 | 160.628 | 160.805 |
+
+All 21 matched immediate pinning with the original policy on output
+tokens, both logit hashes, prompt picks and remote counts. No sampled
+process swap or fresh storage reads. Sampled peaks up to 93,356 and
+94,880 MiB, peak RSS 381,004,008 KiB. At fixed pin delay, retention
+improved decode for each fresh request (median 0.679 ms/transition)
+but lost 2.8% pooled prefill. The 0.177 s net difference across six
+requests does not establish a repeatable overall gain. Keep the change
+in scratch. A pin budget must also account for cold first-token time.
+
+### Recheck the 21,800-token prefill-only baseline
+
+On 17 December replay the [historical rotation](../inkling2-small-competitive-assessment.md#matched-native-nvfp4x4-rotation-after-prompt-scan-changes)
+on core-1 with the same host library 2c1ac6dc7d38, native NVFP4x4
+profile and one output. No continuation or prefix cache. Commands
+in each raw directory's run.sh. Run the linked extended command
+after sourcing win22a/env.sh and selecting the respective libraries.
+Each process uses one initial prompt, six fresh inputs and 14 revisits.
+Pool tokens over seconds within each phase.
+
+| Raw directory | First TTFT s | Fresh tok/s | Fresh TTFT median/max s | Revisit tok/s | Fresh upload GiB/request |
+|---|---:|---:|---:|---:|---:|
+| mxcountRotation22, 16 Dec | 29.718 | 2,344 | 9.291/9.735 | 2,335 | 179.03 |
+| dec17RotationGuard, current | 34.261 | 2,103 | 10.328/11.716 | 2,221 | 177.19 |
+| dec17ArchiveRotation, archived | 30.739 | 2,324 | 9.335/9.929 | 2,330 | 179.03 |
+| dec17RotationReturn, current | 30.744 | 2,322 | 9.372/9.945 | 2,327 | 178.97 |
+
+Both current processes used the same CUDA file e3047061283a
+(nativeLtfull/build.sh on the current sources) and qualification
+driver 156ec38bc000. The archive used e42261697537 and f93711b1f81d.
+dec17PrefillSass/check.sh compares both libraries via CUDA 13.5
+cuobjdump -sass. Normalize translation-unit hashes and the two
+ep_move signature changes. All 280 function instruction streams
+matched, including both 64-bit words per instruction. This check
+excludes host machine code and other CUDA build configurations.
+
+The pinning experiments ran between the first and second new
+processes. Only the last two ran back to back. CPU-only instruction
+comparisons ran on logical CPU 68 during the return. Fresh cumulative
+copy time averaged 11.14, 9.47 and 9.48 s/request across the three
+new processes. These times overlap other work. No fresh process
+storage reads or sampled process swap. Sampled GPU peaks up to
+90,850/89,314 MiB. All 63 predictions, logit hashes and prompt pick
+counts matched the historical run. The initial 10.3% slowdown did
+not repeat. The final pair differed by 0.09% on fresh prefill.
+The return still fell 0.92% short of the historical 2,343.66 tok/s.
+This comparison does not establish a guaranteed throughput floor.
