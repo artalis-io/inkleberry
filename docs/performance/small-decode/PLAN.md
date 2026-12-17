@@ -2304,3 +2304,65 @@ generations matched the prototype including digests, counts
 and configuration. Median warm decode was 23.12 tok/s, 537.06
 MiB uploaded per transition, p95/p99 74.44/112.41 ms, no process
 storage reads or major page faults. Both cards returned to idle.
+
+## 17 December · 05:56–06:02 CET · How late does the first expert transfer start?
+
+Use 8a6e79a and the dec17SoloMapCheck frequency recipe above. Compare
+the control with a qualification-only change that reused the route's
+free-memory reading through leading cache hits and the first local
+miss. All subsequent misses and post-free checks still queried live
+capacity. No peer access or extra host pins. The experiment is
+rejected. Raw directories under the same campaign root include
+run.sh, the tested driver, command, summary and generation records.
+The experimental driver hash starts with 9e097b44d122.
+
+| 8,192 C input, 128 generated | Control | Reuse first sample |
+|---|---:|---:|
+| Untraced directory | dec17SoloMapCheck | dec17MapQuery |
+| Warm decode tok/s, median of six | 23.119 | 23.224 |
+| Warm range | 22.96–23.14 | 23.18–23.28 |
+| Pooled ITL p50/p95/p99 ms | 38.45/74.44/112.41 | 38.29/73.66/112.01 |
+| Median MiB uploaded per transition | 537.06 | 537.06 |
+| Peak GPU 0/1 MiB | 90,880/91,262 | 90,880/91,268 |
+| Peak RSS GiB | 282.95 | 282.96 |
+
+Both arms matched on all seven generations including tokens, prompt
+and continuation logit hashes and prompt pick counts. Neither arm
+reported storage reads, major faults or swap. A 0.45% difference on
+one prompt without a return run is insufficient to retain the change.
+
+Capture each arm separately with PROFILE_WARM=1 and profile-extended
+instead of extended. Analyze from the repository with the campaign
+root in RAW.
+
+```sh
+for pair in dec17MapProfile/dec17SoloMapCheck dec17MapQueryTrace/dec17MapQuery
+do
+  python3 -B tools/analyze_small_campaign.py --warm-refills \
+    "$RAW/${pair%/*}/trial/long8192.sqlite" "$RAW/${pair#*/}/trial/long8192"
+done
+```
+
+The second generation in each trace matched the corresponding untraced
+output. Both recorded 72,296,644,608 expert bytes over 127 transitions.
+For each layer reconcile mixed routes with the miss histogram, then
+measure the first payload start minus the end of the resident down
+projection. A negative gap means DMA began before completion. Use the
+intersection of actual kernel and copy intervals for simultaneous work.
+
+| Nsight observation | Control | Experiment |
+|---|---:|---:|
+| cudaMemGetInfo calls | 6,069 | 3,899 |
+| NVFP4 median gap µs | 37.52 | 16.00 |
+| MXFP8 median gap µs | 68.77 | 46.82 |
+| NVFP4 early starts / mixed visits | 0/1,782 | 212/1,782 |
+| MXFP8 early starts / mixed visits | 0/388 | 0/388 |
+| Expert DMA overlapping kernels ms/transition | 0 | 0.00595 |
+
+The control's resident gate/up through down intervals totaled
+253.75 ms, including activation and gaps. That gives the current split
+at most 2.00 ms per transition to hide 11.59 ms of traced expert DMA.
+Removing all of that window alone cannot close the 18.25 ms gap
+between 23.119 and 40 tok/s. This bound applies to same-route overlap
+only. Profile the resident dense path and host synchronization before
+considering a schedule that starts transfers across layer boundaries.

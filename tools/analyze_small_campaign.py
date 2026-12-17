@@ -789,6 +789,44 @@ def scalar_post_spans(callbacks):
     return spans
 
 
+def scalar_split_timing(spans, events, products, layers):
+    """Signed delay from the resident down projection to first expert DMA."""
+    buckets = {"nvfp4": [], "mxfp8": []}
+    windows = Counter()
+    counts = [0] * LAYERS
+    transfers = iter((a, b) for a, b, _, src, _ in events if src is not None)
+    products = iter(products)
+    dma, product = next(transfers, None), next(products, None)
+    for i, (start, end) in enumerate(spans):
+        first = None
+        while dma and dma[0] < end:
+            if not start <= dma[0] < dma[1] <= end:
+                raise ValueError("Expert DMA outside scalar post")
+            if first is None:
+                first = dma[0]
+            dma = next(transfers, None)
+        grids = []
+        while product and product[0] < end:
+            if not start <= product[0] < product[1] <= end:
+                raise ValueError("Expert product outside scalar post")
+            grids.append(product)
+            product = next(products, None)
+        # One gate/up and one down per half. Fully cold routes have
+        # no resident half and cannot overlap a refill this way.
+        if first is not None and len(grids) == 4:
+            counts[i % LAYERS] += 1
+            name = "nvfp4" if i % LAYERS < 40 else "mxfp8"
+            buckets[name].append(first - grids[1][1])
+            windows[name] += grids[1][1] - grids[0][0]
+    expected = [sum(row["miss_histogram"][1:-1]) for row in layers]
+    if dma or product or counts != expected:
+        raise ValueError("Incomplete scalar split trace")
+    return {name: dict(routes=len(gaps), dma_before_finish=sum(x < 0 for x in gaps),
+                       resident_window_s=windows[name] / 1e9,
+                       median_gap_us=median(gaps) / 1000, late_s=sum(max(x, 0) for x in gaps) / 1e9)
+            for name, gaps in buckets.items() if gaps}
+
+
 def scalar_refills(steps, spans, activities, tiers, cut):
     """Match synchronous post callbacks to layers and quantify refill exposure."""
     if not 0 < cut < LAYERS or len(spans) != LAYERS * len(steps) or not steps:
@@ -917,6 +955,14 @@ def continuation(path, reference, *, warm=False, refills=False):
                 events = expert_events(db, interval, staged)
                 detail["layer_refills"] = scalar_refills(steps, spans, events, tiers, trial["layer_cut"])
                 detail["core1_bound"] = refill_bounds(detail["layer_refills"], len(steps))
+                if staged:
+                    products = db.execute("""
+                        SELECT start,end FROM CUPTI_ACTIVITY_KIND_KERNEL k
+                        JOIN StringIds s ON s.id=k.shortName
+                        WHERE s.value='ifn_small_exact_expert_linear' AND start>=? AND end<=?
+                        ORDER BY start""", interval)
+                    detail["split_timing"] = scalar_split_timing(
+                        spans, expert_events(db, interval, staged), products, detail["layer_refills"])
             return dict(steps=len(steps), uploads=uploads, overlap=overlap, upload_delta_bytes=delta, **detail,
                         matched_upload_bytes=not any(delta),
                         **analyze(db, interval))
