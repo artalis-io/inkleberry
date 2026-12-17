@@ -1,11 +1,12 @@
 """Fixed-route host pin analysis, no CUDA or checkpoint required."""
+from collections import OrderedDict
 from itertools import combinations
 from pathlib import Path
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from analyze_small_pins import coverage, resident_bytes, select, schedule, summarize
+from analyze_small_pins import coverage, owner_masks, owner_times, retained_masks, resident_bytes, select, schedule, summarize
 
 
 class PinCoverage(unittest.TestCase):
@@ -18,6 +19,65 @@ class PinCoverage(unittest.TestCase):
         rows = list(summarize([visits[0][:4]], [None], iter(lines), mixed=True))
         self.assertEqual([r["mode"] for r in rows], [0, 1, 1, 0, 0, 1, 1, 0])
         self.assertEqual(rows[0]["ms"], 11e-6)
+
+    def test_retain_only_completed_uploads(self):
+        pools = [OrderedDict(), OrderedDict()]
+        trace = dict(gpus=[dict(uploads=[(0, e) for e in (0, 0, 1, 0)]), dict(uploads=[(40, 0)])])
+        rows = [(0, 3)]*4 + [(40, 2)]
+        size = resident_bytes(0)
+        self.assertEqual(retained_masks(trace, rows, pools, 2*size),
+                         [(0, 1), (0, 3), (0, 1), (0, 1), (40, 0)])
+        self.assertEqual(retained_masks(trace, rows, pools, 2*size)[0], (0, 3))
+        self.assertEqual(list(pools[0]), [(0, 0)])
+        self.assertFalse(pools[1])
+
+    def test_owner_timing_requires_complete_reversals(self):
+        lines = []
+        for r in range(4):
+            for arm in (range(3) if r % 2 == 0 else (2, 1, 0)):
+                t = len(lines) * 10
+                for d in (1, 0):
+                    lines.append(f"{r} {arm} {d} {t+d} {t+10+arm+d}")
+        self.assertEqual(owner_times(lines), [[(11+i)/1e9]*4 for i in range(3)])
+        for bad in (lines[1:], lines + lines[:1], ["0 0 1 5 35"] + lines[1:]):
+            with self.assertRaises(ValueError):
+                owner_times(bad)
+
+    def test_owner_masks_and_miss_order(self):
+        # The hot prompt key on GPU 0 is already resident. The most
+        # expensive future reload is an MX expert on the second stage.
+        demand = [{"2": 1, "8": 15} for _ in range(48)]
+        demand[0] = {"0": 9, "1": 7}
+        trace = dict(demand=demand, gpus=[])
+        tiers = []
+        for g in range(2):
+            start = [(l, e) for l in range(24*g, 24*g+24) for e in range(9)
+                     if (l, e) in ((0, 0), (40, 0)) or e >= 2]
+            visits = [(l, list(range(8)), [1] if l in (0, 40) else [0, 1])
+                      for l in range(24*g, 24*g+24)]
+            uploads = [(l, e) for l, _, missing in visits for e in missing]
+            trace["gpus"].append(dict(start=start, visits=visits, uploads=uploads,
+                                      payload=sum(resident_bytes(l) for l, _ in start)))
+            size = sum(resident_bytes(l) for l, _ in uploads)
+            trace["gpus"][-1]["final"] = trace["gpus"][-1]["payload"]
+            tiers.append(dict(gpu=g, misses=len(uploads), hits=192-len(uploads),
+                              staged_upload_bytes=size, expert_upload_bytes=size,
+                              mxfp8_upload_bytes=sum(resident_bytes(l) for l, _ in uploads if l >= 40)))
+        budget = resident_bytes(40)
+        rows, chosen, stats = owner_masks(trace, tiers, 1, budget, 2)
+        self.assertEqual(stats[0]["uploaded"], tiers[0]["expert_upload_bytes"])
+        self.assertEqual(chosen, {(0, 1)})
+        self.assertEqual([r for r in rows if r[1]], [(0, 1), (40, 2)])
+        trace["gpus"][0]["uploads"].reverse()
+        with self.assertRaisesRegex(ValueError, "Upload records"):
+            owner_masks(trace, tiers, 1, budget, 2)
+        trace["gpus"][0]["uploads"].reverse()
+        tiers[1]["staged_upload_bytes"] -= 1
+        with self.assertRaisesRegex(ValueError, "Upload records"):
+            owner_masks(trace, tiers, 1, budget, 2)
+        trace["gpus"][0]["visits"][0][2].clear()
+        with self.assertRaisesRegex(ValueError, "Impossible hit"):
+            owner_masks(trace, tiers, 1, budget, 2)
 
     def test_exact_budget(self):
         scores = {(0, 0): 3, (0, 2): 5, (40, 0): 4, (47, 1): 7}

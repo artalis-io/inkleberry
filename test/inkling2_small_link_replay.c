@@ -3,6 +3,8 @@
 // step layer gpu0_misses gpu1_misses [gpu0_pin_mask gpu1_pin_mask].
 // --mixed compares staging with selected pinned banks. No provisioning in timers.
 // --continuous NV0 NV1 MX1 removes layer barriers for the measured format mix.
+// --owners reads layer and two policy bits per upload, in each stage's
+// original order. Compare staged, bit 0 pinned and bit 1 pinned.
 #include "inkling2_small_decode_stage.c"
 #include <stdio.h>
 #include <time.h>
@@ -25,6 +27,9 @@ typedef struct {
 static ifn_visit ifn_visits[IFN_MAX_VISITS];
 static unsigned ifn_count;
 static pthread_barrier_t ifn_gate;
+static unsigned char ifn_layers[2][8 * IFN_MAX_VISITS];
+static unsigned char ifn_policies[2][8 * IFN_MAX_VISITS];
+static unsigned ifn_lengths[2];
 
 static void ifn_require(int ok) {
     if (!ok) {
@@ -90,6 +95,19 @@ static void ifn_transfer(ifn_link *link, unsigned layer, int slot, int mode, int
     }
 }
 
+static void ifn_owners(ifn_link *link, int round, int arm) {
+    int d = link->device;
+    unsigned bit = (1u << arm) >> 1;
+    pthread_barrier_wait(&ifn_gate);
+    unsigned long long start = ifn_time();
+    for (unsigned i = 0; i < ifn_lengths[d]; ++i) {
+        int mode = (ifn_policies[d][i] & bit) ? 2 : 0;
+        ifn_transfer(link, ifn_layers[d][i], (int)(i % 8), mode, 0);
+    }
+    unsigned long long end = ifn_time();
+    printf("%d %d %d %llu %llu\n", round, arm, d, start, end);
+}
+
 static void ifn_continuous(ifn_link *link, int round, int mode) {
     unsigned total = link->nv + link->mx;
     unsigned mx = 0;
@@ -126,6 +144,10 @@ static void *ifn_run(void *arg) {
         for (int arm = 0; arm < arms; ++arm) {
             int mode = round % 2 ? arms - 1 - arm : arm;
             link->cursor = 0;
+            if (ifn_lengths[d]) {
+                ifn_owners(link, round, mode);
+                continue;
+            }
             if (link->nv) {
                 ifn_continuous(link, round, 2 * mode);
                 continue;
@@ -180,9 +202,22 @@ static void ifn_schedule(int mixed) {
 int main(int argc, char **argv) {
     int mixed = argc == 2 && !strcmp(argv[1], "--mixed");
     int continuous = argc == 5 && !strcmp(argv[1], "--continuous");
-    ifn_require(argc == 1 || mixed || continuous);
+    int owners = argc == 2 && !strcmp(argv[1], "--owners");
+    ifn_require(argc == 1 || mixed || continuous || owners);
     ifn_link links[2] = {{0}};
-    if (continuous) {
+    if (owners) {
+        unsigned layer, mask;
+        char line[80], extra;
+        while (fgets(line, sizeof(line), stdin)) {
+            ifn_require(sscanf(line, "%5u %5u %c", &layer, &mask, &extra) == 2 && layer < 48 && mask < 4);
+            unsigned d = layer / 24;
+            unsigned i = ifn_lengths[d]++;
+            ifn_require(i < sizeof(ifn_layers[d]));
+            ifn_layers[d][i] = (unsigned char)layer;
+            ifn_policies[d][i] = (unsigned char)mask;
+        }
+        ifn_require(feof(stdin) && !ferror(stdin) && ifn_lengths[0] && ifn_lengths[1]);
+    } else if (continuous) {
         unsigned counts[3];
         for (int i = 0; i < 3; ++i) {
             char *end;

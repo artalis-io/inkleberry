@@ -7660,3 +7660,102 @@ at matched misses first. At unchanged kernel times even with combined
 overlap the first stage needs at least 34% less DMA time. Include
 the cost of preparing pinned sources and the common host memory bus.
 Both GPUs returned idle with metrics active and inference inactive.
+
+### Can bounded pinned sources close the stage-local B=2 gap?
+
+**17–18 December, core-1, 89c0a35 plus qualification tools.**
+Keep exact host-to-device bytes, stage ownership and upload order.
+Aim for a 34% reduction in transfer time, motivated by the previous
+profile. The two measurements use different schedules. A reduction
+in synthetic transfer time does not establish a decode gain.
+
+dec17PinB2/run.sh repeats dec17OverlapS512 with the same three
+independent pairs. The file instrument.patch records picks, absent
+IDs, initial residency and actual uploads separately for each owner.
+The six 8,192-input, 512-output requests passed the serial checks.
+Before exporting schedules, reconcile every miss in order against
+uploads, prompt demand, tier bytes, MX bytes, route geometry and hits.
+The warm-up pair seeds the carryover policies. Each timed pair has
+1,022 transitions. These traces include instrumentation overhead.
+
+Use a 61,420 MiB pin selection budget under the existing host limit.
+The remaining space includes staging rings. Count only payload bytes.
+
+* Prompt selects experts by prompt demand after removing those already
+  on the corresponding device at handoff. Carry matching selections
+  across pairs for free. Estimate refresh at the previously measured
+  46.01 GiB/s host copy rate.
+* Oracle maximizes bytes served by a static set using future upload
+  counts. It only bounds static byte coverage. Timing depends on which
+  GPU is busiest and when it needs the host memory bus.
+* Retain partitions the budget equally by owner. On a miss, assume
+  the staging copy could remain in a pinned slot. Credit only later
+  uploads of the same key before whole-expert LRU eviction. Carry
+  contents across pairs. This assumes free metadata and no slowdown
+  for staging to a larger working set.
+
+From a new scratch directory per experiment with the same guarded
+build as dec17SatReturn, run the following for dec17OwnerReplay.
+Add --retain to both Python calls for dec18Retain. dec18OwnerResults
+rechecks the original schedules using the expanded counter checks.
+
+```sh
+python3 -B tools/analyze_small_pins.py --owners --export . "$RAW/dec17PinB2"
+for n in 1 2; do
+  for d in "$GPU0" "$GPU1"; do INKLEBERRY_TEST_GPU_UUID=$d guard /bin/true; done
+  timeout 420 taskset -c 6,7 ./replay --owners <"$n.txt" >"$n.out"
+done
+python3 -B tools/analyze_small_pins.py --owners --replay . "$RAW/dec17PinB2"
+```
+
+The two GPU owners replay independently from a common barrier, with
+no layer synchronization or inference kernels. Four rounds reverse
+arm order on alternating rounds. Time each round from earliest start
+to latest finish. Each GPU cycles through 512 MiB of synthetic pinned
+and 512 MiB of pageable sources. The harness verifies byte round trips
+before timing. It does not allocate the modeled 60 GiB pin set, touch
+checkpoint pages, or time pin provisioning. Staged misses use the
+existing seven-worker copy ring per card. Hits use four pinned banks.
+
+| Warm pair | MiB per transition | Reloads | Prompt coverage | Oracle coverage | Retain coverage |
+|---|---:|---:|---:|---:|---:|
+| 1 | 880.68 | 75.9% | 16.8% | 46.3% | 36.7% |
+| 2 | 553.99 | 68.3% | 23.8% | 55.6% | 41.7% |
+
+Coverage measures the fraction of total upload bytes read from a
+pinned source without staging. The same bytes cross PCIe in every arm.
+With perfect future knowledge and byte eviction, the VRAM traffic
+floors at recorded end payload were 407.57 and 262.95 MiB per
+transition. Granting full configured capacity at decode entry with the
+same contents gives 360.57 and 231.04. These figures bound a different
+intervention, reducing actual uploads.
+
+**Static selections.** Median seconds per pair, four rounds.
+Differences are medians of paired samples. The prompt set changes
+by 52.36 and 43.26 GiB, costing an estimated 1.14 and 0.94 seconds
+at the earlier host rate. After that charge, the apparent gains
+shrink to 0.39 and 0.34 seconds, before any interference with compute.
+
+| Pair | Staged (range) | Prompt | Oracle | Prompt saving | Oracle saving |
+|---|---:|---:|---:|---:|---:|
+| 1 | 15.910 (15.861–16.220) | 14.381 | 11.794 | 1.529 | 4.121 |
+| 2 | 10.089 (10.014–10.115) | 8.810 | 7.327 | 1.282 | 2.737 |
+
+**Retained sources.** Repeat with the same two control arms. The
+third arm reads directly from pinned banks on LRU hits only.
+dec18OwnerFinal independently regenerated both schedules and verified
+the per-owner order and all four timing reversals.
+
+| Pair | Staged (range) | Prompt | Retain (range) | Retain saving |
+|---|---:|---:|---:|---:|
+| 1 | 15.954 (15.901–16.314) | 14.407 | 12.652 (12.639–12.666) | 3.301 |
+| 2 | 10.131 (10.107–10.159) | 8.891 | 7.967 (7.959–7.990) | 2.162 |
+
+**Decision.** Retention cut synthetic transfer time by 20.7% and
+21.4% on the two pairs. Even the future-aware static policy missed
+the 34% objective. Reject synchronous prompt-based repacking. Before
+changing the loader, measure real retained staging writes into a
+bounded pool. Require identical bytes after eviction and reuse.
+Do not add a duplicate 60 GiB cache on top of the existing RAM tier.
+No measured change to inference throughput, latency or memory use.
+Both cards returned idle and monitoring remained active.

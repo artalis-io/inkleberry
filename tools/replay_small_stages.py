@@ -15,13 +15,13 @@ def weight(key):
     return resident_bytes(key[0])
 
 
-def account(stage, gpu, tier, transitions, *, capacity=None):
+def account(stage, gpu, tier, transitions, *, capacity=None, rows=2):
     """Check actual first visits, reloads and counters before simulating anything."""
     start = {tuple(key) for key in stage["start"]}
     if (len(start) != len(stage["start"]) or any(not (0 <= l < 48 and 0 <= e < 384) for l, e in start)
             or sum(map(weight, start)) != stage["payload"] or stage["payload"] <= 0):
         raise ValueError("Invalid initial payload")
-    if len(stage["visits"]) * 2 != transitions * 24 or not transitions:
+    if rows not in (1, 2) or len(stage["visits"]) * rows != transitions * 24 or transitions <= 0:
         raise ValueError("Incomplete paired routes")
     if stage["final"] < stage["payload"]:
         raise ValueError("Growing-capacity model requires a nondecreasing endpoint")
@@ -29,9 +29,9 @@ def account(stage, gpu, tier, transitions, *, capacity=None):
     counts = Counter(compulsory=0, lost_initial=0, reload=0, uploaded=0, misses=0, mx=0)
     groups = [start]
     for i, (layer, picks, missing) in enumerate(stage["visits"]):
-        if (layer != gpu*24 + i % 24 or len(picks) != 16
+        if (layer != gpu*24 + i % 24 or len(picks) != rows*8
                 or any(not 0 <= e < 384 for e in picks)
-                or len(set(picks[:8])) != 8 or len(set(picks[8:])) != 8
+                or any(len(set(picks[r*8:r*8+8])) != 8 for r in range(rows))
                 or len(set(missing)) != len(missing) or not set(missing) <= set(picks)):
             raise ValueError("Invalid ordered pair")
         active = {(layer, e) for e in picks}
