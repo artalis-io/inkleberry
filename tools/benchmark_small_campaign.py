@@ -1100,11 +1100,32 @@ def check_window_change(control, trial):
             raise ValueError("Unexpected expert window or native GEMM tile")
 
 
-def compare_solo_window(paths, *, prefetch=False, retention=False, rank_tail=False, recycle=False):
-    """Allow one prompt change while preserving the decode and memory contract."""
+def compare_solo_window(paths, *, prefetch=False, retention=False, rank_tail=False, recycle=False,
+                        flash_group=False, backing=False):
+    """Allow only the requested change on matched solo prompt rotations."""
     control, trial = [json.loads(p.read_text()) for p in paths]
     before, after = control.pop("runs"), trial.pop("runs")
-    if recycle:
+    if flash_group or backing:
+        if (sum((prefetch, retention, rank_tail, recycle, flash_group, backing)) != 1
+                or control.get("continuation") != "scalar-stripe-v1"
+                or control.get("prefill_profile") != "native-nvfp4x4-f32-v1"
+                or control.get("attention_profile") != "maya-flash-f16-f32kv-v1"
+                or control.get("attention_tile") != 512):
+            raise ValueError("Expected one native striped launch change")
+        if flash_group:
+            if "flash_group" in control or trial.pop("flash_group", None) != 512:
+                raise ValueError("Expected 128 to 512 flash grouping")
+        else:
+            if control.pop("expert_pinned_mib", None) != 0 or trial.pop("expert_pinned_mib", None) != 61420:
+                raise ValueError("Expected 61420 MiB backing plus two 6 MiB staging teams")
+            for runs, enabled in ((before, False), (after, True)):
+                direct = [tier["pinned_upload_bytes"] for row in runs[1:]
+                          for tier in row["prefill_expert_tiers"]]
+                if any(direct) != enabled:
+                    raise ValueError("Unexpected direct pinned prompt traffic")
+        if [r.get("solo_remote") for r in before] != [r.get("solo_remote") for r in after]:
+            raise ValueError("Launch change altered remote selections")
+    elif recycle:
         if (prefetch or retention or rank_tail or "scan_recycle" in control
                 or control.get("continuation") != "scalar-stripe-v1"
                 or not control.get("scan_keep_rows")
@@ -1269,6 +1290,8 @@ if __name__ == "__main__":
     window = cmd.add_parser("compare-solo-window")
     window.add_argument("reports", nargs=2, type=Path, metavar="REPORT")
     change = window.add_mutually_exclusive_group()
+    change.add_argument("--flash-group", action="store_true", help="Group prompt attention into 512 rows")
+    change.add_argument("--backing", action="store_true", help="Pin 61420 MiB of backing alongside staging")
     change.add_argument("--recycle", action="store_true", help="Compare prompt slot reuse margins")
     change.add_argument("--rank-tail", action="store_true", help="Compare full and recent prompt rankings")
     change.add_argument("--retention", action="store_true", help="Compare scan cutoffs of 32 and 256")
@@ -1320,7 +1343,8 @@ if __name__ == "__main__":
         print(json.dumps(compare_solo_crossover(args.reports), allow_nan=False))
     elif args.action == "compare-solo-window":
         print(json.dumps(compare_solo_window(args.reports, prefetch=args.prefetch, retention=args.retention,
-                                             rank_tail=args.rank_tail, recycle=args.recycle), allow_nan=False))
+                                             rank_tail=args.rank_tail, recycle=args.recycle,
+                                             flash_group=args.flash_group, backing=args.backing), allow_nan=False))
     elif args.action == "compare-decode-pins":
         print(json.dumps(compare_decode_pins(*args.reports), allow_nan=False))
     elif args.action == "compare-solo-admission":

@@ -4408,3 +4408,36 @@ All 21 matched token IDs, both logit hashes and prompt/remote
 counts. Zero sampled swap or process storage reads. Peaks stayed
 within 93,352/94,880 MiB GPU and 363.14 GiB RSS. Only one of six
 fresh inputs beat both controls. Keep the existing host code.
+
+## 17 December · Recombine prompt and continuation policies
+
+Use the f61f1fa host and CUDA sources. Host 18be31e86bab,
+CUDA 8581221d7b2a for 128-row flash groups and 6ac3121e07fd for
+512-row groups. Both builds keep the 512-row projection tile.
+dec17FlashMixBuild/build.sh adds only `-DIFN_SMALL_FLASH_512`
+to dec17GqaFull/build.sh. The grouping applies to eligible prompt
+tiles. Single-row scores continue to share keys. Keep the 5,416-row
+ranking suffix, 32-pick cutoff and the two staged refill teams.
+Run `bash tools/benchmark_small_campaign.sh extended` in the
+dec17LiveQA/after environment with a fresh OUT per arm. See
+dec17FlashMixQA/run.sh. Its before directory links to the preceding
+dec17LiveQA/after control. Count that process only once.
+
+| Six fresh 21,800 + 512 | 128 | 512 | 128 return |
+|---|---:|---:|---:|
+| Prefill tok/s | 2,106 | 2,126 | 2,104 |
+| Median TTFT s | 10.263 | 10.177 | 10.294 |
+| Prompt upload GiB/request | 172.44 | 171.59 | 172.40 |
+| Decode tok/s | 30.45 | 30.37 | 30.33 |
+| Pooled p50/p95/p99 ms | 31.70/40.91/48.68 | 31.83/41.06/49.54 | 31.90/40.97/49.07 |
+| Wall s, six requests | 162.79 | 162.49 | 163.28 |
+| GPU J/transition | 12.05 | 12.02 | 12.12 |
+
+All six reached the first token sooner than both controls. Pooled
+prefill improved 0.97–1.06%. Decode was inside control variation
+and p99 was worse by 0.47–0.86 ms. Small changes in upload volume
+also contribute to the observed prefill difference. Keep grouping
+as an experimental option. All 21 generations matched earlier
+token IDs, prompt and continuation logits hashes, prompt picks
+and remote counts. No swap or fresh storage reads. Peaks up to
+93,352/94,880 MiB per GPU and 363.14 GiB RSS.

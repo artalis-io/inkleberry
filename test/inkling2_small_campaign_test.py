@@ -1026,6 +1026,28 @@ class Campaign(unittest.TestCase):
             compare_solo_window([other, self.path], retention=True)
         self.path.write_text(json.dumps(dict(wide, scan_keep_rows=256)))
         self.assertEqual(compare_solo_window([other, self.path], retention=True)[1], panels[1])
+        native = dict(wide, attention_tile=512, attention_profile="maya-flash-f16-f32kv-v1",
+                      prefill_profile="native-nvfp4x4-f32-v1")
+        other.write_text(json.dumps(native))
+        for flag, field, target in (("flash_group", "flash_group", 512), ("backing", "expert_pinned_mib", 61420)):
+            trial = dict(native, **{field: target})
+            if flag == "backing":
+                self.path.write_text(json.dumps(trial))
+                with self.assertRaisesRegex(ValueError, "pinned prompt traffic"):
+                    compare_solo_window([other, self.path], backing=True)
+                pinned = [dict(t, pinned_upload_bytes=t["expert_upload_bytes"], staged_upload_bytes=0)
+                          for t in tiers]
+                trial["runs"] = [dict(row, prefill_expert_tiers=pinned) for row in native["runs"]]
+            self.path.write_text(json.dumps(trial))
+            result = compare_solo_window([other, self.path], **{flag: True})[1]
+            self.assertEqual(result["fresh"]["decode"], panels[1]["fresh"]["decode"])
+            self.assertEqual(result["fresh"]["prefill_tps"], panels[1]["fresh"]["prefill_tps"])
+            for bad in (dict(trial, **{field: target + 1}), dict(trial, attention_tile=128),
+                        dict(trial, runs=[dict(row, solo_remote=180) for row in trial["runs"]])):
+                self.path.write_text(json.dumps(bad))
+                with self.assertRaises(ValueError):
+                    compare_solo_window([other, self.path], **{flag: True})
+        other.write_text(json.dumps(dict(wide, scan_keep_rows=32)))
         recycled = dict(wide, scan_keep_rows=32, scan_recycle="reserve-only-v1")
         self.path.write_text(json.dumps(recycled))
         self.assertEqual(compare_solo_window([other, self.path], recycle=True)[1], panels[1])
