@@ -2159,3 +2159,33 @@ Keep mean seeding experimental. Two warm groups and a 1% end-to-end
 gain do not justify promotion. Prioritize a schedule that reduces
 reload demand across workers and check transient memory at cohort
 transitions before increasing residency.
+
+### Would wider layer groups prevent B=8 reloads?
+
+Use the dec17WideDemand replay command above with `--grouping`.
+The capture records 24 ordered layers per owner visit. Sort each
+owner's exclusive intervals by time to identify the pair and token
+ordinal of each visit. Then group only pairs at the same ordinal.
+Hold the union through all accesses, retaining the original eight
+picks per row, layer-local mean prompt seed and 32-slot victim search.
+The two-row reference follows pair index within each ordinal. Its
+modeled uploads match the original visitation order in this capture.
+
+| Rows sharing one layer visit | 2 | 4 | 8 |
+|---|---:|---:|---:|
+| Selections per transition | 384 | 384 | 384 |
+| Distinct experts per transition | 373.86 | 350.31 | 316.90 |
+| Unique weight MiB per transition | 7,272 | 6,815 | 6,164 |
+| Modeled H2D MiB per transition | 1,255.64 | 1,250.74 | 1,244.76 |
+| GPU 1 H2D MiB per transition | 724.62 | 722.71 | 721.36 |
+| Fresh slots across 2,032 transitions | 5,427 | 6,028 | 8,723 |
+
+Unique weight bytes assume perfect sharing within each visit. Both
+rows still need their own products even when they share a matrix.
+These estimates exclude register pressure, actual VRAM reads,
+allocator timing and the cost of waiting for other workers.
+Eight rows cut the potential weight reads by 15.2%, yet reduce
+modeled uploads by just 0.87%. GPU 1 alone improves by 0.45%.
+Defer a lockstep eight-row scheduler for this purpose. It would
+also put current pipeline overlap at risk. Consider larger shared
+products separately if device arithmetic becomes the limiting cost.

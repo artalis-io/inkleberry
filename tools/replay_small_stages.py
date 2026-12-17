@@ -95,7 +95,47 @@ def replay(stage, seeds):
     return dict(upload=moved, fresh=fresh)
 
 
-def analyze(trace, run, prompts, outputs):
+def grouped_demand(stage, spans, gpu, seeds):
+    """Model joint access at the same token ordinal. Never look across steps."""
+    pairs = len(spans)
+    if pairs not in (2, 4) or any(len(lane) != len(spans[0]) or len(lane) % 3 for lane in spans):
+        raise ValueError("Incomplete paired timeline")
+    # Trace visits are serialized on this device. Recover the pair and
+    # ordinal before grouping so a fast pair cannot lend a future route.
+    intervals = sorted((a, b, step, pair, device) for pair, lane in enumerate(spans)
+                       for step, (device, a, b) in enumerate(lane[gpu::3]))
+    visits = stage["visits"]
+    if (len(intervals)*24 != len(visits) or any(device != gpu or not a < b
+                                                for a, b, _, _, device in intervals)
+            or any(left[1] > right[0] for left, right in zip(intervals, intervals[1:]))):
+        raise ValueError("Invalid stage ownership")
+    order = sorted(range(len(intervals)), key=lambda i: intervals[i][2:4])
+    result = {}
+    for width in (1, 2, 4):
+        if width > pairs:
+            break
+        merged = []
+        operands = unique = selected = 0
+        for offset in range(0, len(order), width):
+            workers = order[offset:offset+width]
+            for layer in range(24*gpu, 24*gpu+24):
+                picks = []
+                for worker in workers:
+                    actual, ids, _ = visits[worker*24 + layer%24]
+                    if actual != layer:
+                        raise ValueError("Unexpected layer order")
+                    picks.extend(ids)
+                merged.append((layer, picks, None))
+                n = len(set(picks))
+                selected += len(picks)
+                unique += n
+                operands += n * resident_bytes(layer)
+        stats = replay(dict(stage, visits=merged), seeds)
+        result[str(2*width)] = dict(**stats, operands=operands, unique=unique, selected=selected)
+    return result
+
+
+def analyze(trace, run, prompts, outputs, *, grouping=False):
     lanes = run["lanes"]
     if (len(lanes) not in (4, 8) or len(prompts) != len(lanes) or outputs < 2
             or any(len(lane["tokens"]) != outputs for lane in lanes)
@@ -119,6 +159,10 @@ def analyze(trace, run, prompts, outputs):
         for scale in (1, 2, 4, 8):
             seeds = {k: 4 * min(7, isqrt(n // scale) // 4) for k, n in local.items()}
             stats[f"scale{scale}"] = replay(stage, seeds)
+            if grouping and scale == len(lanes):
+                if len(run["stage_spans"])*2 != len(lanes):
+                    raise ValueError("Missing paired ownership")
+                stats["grouped"] = grouped_demand(stage, run["stage_spans"], gpu, seeds)
         stats["unseeded"] = replay(stage, {})
         output.append(stats)
     return dict(transitions=transitions, stages=output)
@@ -128,6 +172,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("panel", type=Path)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--grouping", action="store_true", help="Compare joint layer demand at mean seed")
     args = parser.parse_args()
     panel = json.loads(args.panel.read_text())
     if panel["tc_interleave"] != "stage-pairs":
@@ -138,4 +183,4 @@ if __name__ == "__main__":
     for i, run in enumerate(panel["runs"]):
         trace = json.loads((args.directory / f"routes{i}.json").read_text())
         prompts = panel["prompts"][i*width:(i+1)*width]
-        print(json.dumps(analyze(trace, run, prompts, panel["generate"])), flush=True)
+        print(json.dumps(analyze(trace, run, prompts, panel["generate"], grouping=args.grouping)), flush=True)

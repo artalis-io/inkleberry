@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from replay_small_stages import account, analyze, replay, resident_bytes
+from replay_small_stages import account, analyze, grouped_demand, replay, resident_bytes
 
 
 class Stages(unittest.TestCase):
@@ -24,6 +24,23 @@ class Stages(unittest.TestCase):
         self.assertEqual(observed["reload"], 192*self.size)
         self.assertEqual(observed["fixed_floor"], observed["uploaded"])
         self.assertEqual(replay(self.stage, {}), dict(upload=384*self.size, fresh=0))
+
+    def test_group_only_matching_ordinals(self):
+        # The first owner finishes two steps before the other starts.
+        spans = [[[0, a, a+1], [1, a+1, a+2], [0, a+2, a+3],
+                  [0, a+3, a+4], [1, a+4, a+5], [0, a+5, a+6]] for a in (0, 6)]
+        visits = [(l, [e]*16, []) for e in (0, 1, 0, 1) for l in range(24)]
+        stage = dict(self.stage, visits=visits)
+        by_width = grouped_demand(stage, spans, 0, {})
+        self.assertEqual(by_width["2"]["selected"], by_width["4"]["selected"])
+        self.assertEqual(by_width["2"]["unique"], 96)
+        self.assertEqual(by_width["4"]["operands"], 48*self.size)
+        with self.assertRaises(ValueError):
+            grouped_demand(stage, [spans[0]]*2, 0, {})
+        with self.assertRaises(ValueError):
+            grouped_demand(dict(stage, visits=visits[:-1]), spans, 0, {})
+        with self.assertRaises(ValueError):
+            grouped_demand(stage, [spans[0], spans[1][:-1]], 0, {})
 
     def test_invalid_captures(self):
         for key, value in (("gpu", 1), ("hits", 383), ("expert_upload_bytes", 0), ("mxfp8_upload_bytes", 1)):
