@@ -2189,3 +2189,42 @@ modeled uploads by just 0.87%. GPU 1 alone improves by 0.45%.
 Defer a lockstep eight-row scheduler for this purpose. It would
 also put current pipeline overlap at risk. Consider larger shared
 products separately if device arithmetic becomes the limiting cost.
+
+### Four requests with compact local history · 05:28–05:37 CET
+
+Keep the grouped-pair FIFO driver c8da8c2884ac and the same 28
+development requests used in dec17FourLongB. Replace only the
+CUDA library with dec17LocalQual4/native.so in dec17BoundFour
+and revert to dec17LocalQual/full.so in dec17BoundReturn. The
+first control predates the compact build. The return is built
+from the same source as compact with the new option disabled.
+
+```sh
+for d in dec17FourLongB dec17BoundFour dec17BoundReturn; do
+  python3 -B test/inkling2_small_tc_pair.py "$RAW/dec17FourExtend/combined.json" \
+    "$RAW/$d/protected/pair8192/interleaved.json" --pipeline-width 4
+done
+```
+
+| Warm metric | Full | Compact | Full return |
+|---|---:|---:|---:|
+| Aggregate committed decode tok/s | 34.34 | 35.95 | 34.31 |
+| Aggregate prefill tok/s | 1,713 | 1,774 | 1,758 |
+| Mean first token s | 18.99 | 18.32 | 18.49 |
+| Output/s with prefill | 15.09 | 15.70 | 15.31 |
+| ITL p50 / p95 / p99 / max ms | 112 / 159 / 253 / 690 | 106 / 153 / 257 / 694 | 112 / 159 / 252 / 702 |
+| GPU 0 / 1 upload MiB per transition | 435 / 594 | 388 / 535 | 435 / 594 |
+| GPU J per transition | 10.04 | 9.72 | 10.08 |
+| Process CPU / peak RSS GiB | 459% / 369.22 | 448% / 369.22 | 465% / 369.22 |
+| Sampled peak GPU 0 / 1 MiB | 90,870 / 91,266 | 90,870 / 91,268 | 90,700 / 91,260 |
+
+Each arm matched all 3,584 tokens, prefill and continuation logit
+hashes and routing counts against isolated execution. No warm
+process storage reads, no reported swap and at most one token
+of lead. Compute reversal on 508 divided by each decode interval.
+Compact won all six warm groups against both controls. Paired
+bootstrap median ratios were 1.047 [1.043, 1.053] and 1.051
+[1.043, 1.055] on this shared cache trajectory. The grouped
+pipeline now reaches 40% of the 90 aggregate target. Keep the
+compact build for experiments. P99 remained slightly higher and
+the prefill difference narrowed against the return.
