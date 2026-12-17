@@ -1332,3 +1332,166 @@ run during refill. The result agrees with the earlier resident replay.
 Reaching the target requires shortening the resident path as well as
 hiding transfers. Prioritize measuring concurrent work across layers
 or independent histories before changing another copy parameter.
+
+## 17 December · Overlap two layer owners with staged scalar uploads
+
+The striped schedule above makes both devices join at every layer.
+The earlier [two-stage experiment](../inkling2-small-batching.md#seven-pair-transition-test)
+only joins at the layer cut and output head. It retained the roughly
+800 MiB of uploads per transition but lacked the new CPU copy teams.
+Test whether staging helps when both devices already run independently.
+A 65 tok/s result would require less than 15.39 ms per transition on
+each stage, including time on GPU 0 for the head.
+
+### Experiment boundary
+
+Small qualification only. No public scheduler or runtime changes.
+The frozen raw driver SHA-256 is
+2aed72c7f1661a002618f523e65ada0e27ab844dc94a400f27b06fc2198b9780.
+Each run.sh starts from 1baffcc, reuses the scheduling blocks from
+tcTransFreq1 (verified hash 3da5d7898cf7), and saves orig.py and
+experiment.patch. The driver requires two single-window inputs,
+full host expert capacity, no bank eviction and no peer mapping.
+The copy teams own separate rings. They run only in decode. In
+prefill the two histories alternate layer by layer and predict uploads
+for the next layer. After both prompts, seed each device's frequency
+table from local layers only. Decode with separate scalar histories.
+Stage 0 holds the forward handoff until stage 1 is acquired. Release
+stage 1 before reacquiring stage 0 for the output head. Charge worker
+creation, cache ranking and all waits to decode.
+
+Use the same CUDA and host libraries as dec17ValLive. The scripts use
+TC_PAIR=scalar, PREFETCH_NEXT_MX=1 and IFN_STAGE_OVERLAP=1 only in
+the experimental driver. Keep mapped backing with zero persistent
+expert pins, 352 GiB host budget, 74/80 GiB expert VRAM, 8 GiB
+reserve on each device, unmapped handoff and 14 fixed extra CPU IDs
+in the staged arm. The two teams reserve 12 MiB of pinned memory.
+Every process runs the dual-device guard, verifies input hashes and
+checks the transfer sentinel. No prefix reuse or draft execution.
+
+Raw dec17StageScreen uses the three-pair corpus panel. Both warm
+pairs combined reached 32.15 decode tok/s and 11.14 output/s including
+prefill. Warm p95/max ITL was 95/254 ms. This pilot motivated the
+longer comparison. Use the same seven transitions as dec17ValLive
+for dec17OverlapCtl, dec17OverlapLive and dec17OverlapBack. Toggle
+only the two staging environment variables. All arms use the same
+driver. Use the committed comparison at 6f39602 for final checks.
+
+From a checkout with RAW set to the existing campaign root, verify
+the staged output twice. The original scratch scripts each check
+against the serial run in isolation. This comparison additionally
+requires matching stage and cache policy, per-device request counts,
+exclusive device intervals, no host bank eviction, fourteen distinct
+copy worker CPUs and complete staged upload accounting.
+
+```bash
+panel=protected/pair8192/interleaved.json
+for d in dec17OverlapCtl dec17OverlapBack; do
+  python3 -B test/inkling2_small_tc_pair.py \
+    "$RAW/dec17ShiftSerial/serial/pair8192/generation.json" \
+    "$RAW/dec17OverlapLive/$panel" \
+    --stage-refill-control "$RAW/$d/$panel"
+done
+```
+
+All timing summaries exclude the initial pair. Six warm pairs each
+emitted 128 tokens per lane. Aggregate decode uses 1,524 transitions
+over the six decode intervals. Output rate uses 1,536 emissions over
+the six admission-to-completion intervals. The per-lane mean is half
+the decode rate. There is no speculation. Board energy excludes CPU.
+
+| Arm | Prefill tok/s | Decode tok/s | End to end tok/s | ITL p50 / p95 / p99 / max ms | GPU J/transition | CPU |
+|---|---:|---:|---:|---:|---:|---:|
+| Control | 1094 | 21.15 | 9.49 | 85 / 161 / 243 / 517 | 14.02 | 165% |
+| Copy teams | 1114 | 31.47 | 11.24 | 58 / 101 / 147 / 379 | 11.44 | 326% |
+| Return | 1098 | 21.22 | 9.52 | 85 / 162 / 243 / 519 | 14.09 | 165% |
+
+| Warm pair | Control | Copy teams | Return |
+|---|---:|---:|---:|
+| Hungarian + C | 20.87 | 31.63 | 21.06 |
+| Documentation + math | 20.49 | 30.32 | 20.55 |
+| Legal + CUDA | 22.57 | 32.88 | 22.57 |
+| Python + extraction | 21.17 | 31.38 | 21.13 |
+| C + Hungarian | 20.26 | 30.57 | 20.38 |
+| Math + documentation | 21.73 | 32.17 | 21.80 |
+
+All three processes matched all 1,792 output IDs per arm, both
+logit digests and prompt selection counts. Each arm checked 5,334
+ownership intervals, including startup. No host expert evictions,
+boundary swaps or warm decode process storage reads. Warm prefill
+read 285,442,048 bytes on the first control and zero on the other
+arms. Peak RSS was 368.11 / 368.15 / 368.11 GiB. Sampled GPU peaks
+were 90,692 / 91,254 MiB, 90,698 / 91,270 MiB and 90,880 / 91,270 MiB.
+The candidate used 782.03 MiB of uploads per transition versus 782.00
+and 782.15. Staging sped up the same volume of expert traffic.
+
+Pooled decode improved by 48.3–48.8% with 1.61 more CPU cores on
+average. Useful end-to-end throughput improved 18.1–18.5%. Pass the
+three vectors of 254/decode_seconds including startup to
+benchmark_small_campaign.reversal. Warm median paired ratios were
+1.499 [1.468, 1.516] and 1.494 [1.466, 1.502]. Bootstrap resampling
+covers six workload pairs in one cache trajectory per process.
+These are development data. No independent release qualification.
+
+Compared separately with dec17ValLive on the same input IDs, staged
+overlap reached 31.47 versus 24.69 aggregate decode tok/s and 11.24
+versus 9.47 output/s. This also changes the prompt and decode
+schedules and placement. Lane zero waited longer for its first
+token (mean 14.56 versus 8.25 s) but received its second sooner
+(14.90 versus 16.97 s). Lane one improved from 16.75 to 14.71 s
+for its first token. Max warm ITL fell from 9.43 s to 379 ms. The
+staged mean of 15.73 decode tok/s per request is less than half
+the target of 32.5. The decision concerns concurrent service only.
+
+### Device overlap and outstanding cost
+
+Across the six warm dec17OverlapLive pairs, the ownership intervals
+sum to 27.78 ms for stage zero, 28.10 ms for stage one and 3.87 ms
+for the output head per transition. The head reacquired GPU 0 after
+3.34 ms on average, which overlaps other work. Both locks were held
+for 88.2% of decode. A worker holding a lock can be waiting on RAM,
+CUDA or the peer. The rate exceeded the previous striped result but
+left open whether device operations actually ran concurrently.
+
+Capture a separate three-pair corpus replay in dec17OverlapNs.
+Its run.sh uses profile-extended and selects the scalar three-pair
+panel in the isolated benchmark shell. Only the first warm C/docs
+decode is captured. Run the analyzer at 255e532 from that directory.
+
+```sh
+python3 -B tools/analyze_small_campaign.py --stages \
+  protected/pair8192.sqlite ../dec17StageScreen/protected/pair8192
+```
+
+All serial checks and both device DMA histograms passed. Count the
+ordered gate/up and down banks and their scale tails as one expert.
+The analyzer recovered 7,230 / 5,557 expert misses. The interval
+between the outer NVTX callback boundaries was 9.249 seconds. The
+instrumented caller recorded 19.243 seconds, including profiler
+overhead, and 745,472 process storage read bytes. Do not use this
+process for a wall-speed comparison.
+
+| Nsight interval | Seconds |
+|---|---:|
+| At least one kernel, no copy | 2.902 |
+| At least one copy, no kernel | 3.475 |
+| Both | 1.359 |
+| Neither | 1.512 |
+
+GPU 0 and GPU 1 had kernels or copies in flight for 5.546 and
+5.258 seconds respectively. Both devices were active together
+for 3.067 s (33.2%). Both ran kernels together for 0.804 s (8.7%).
+These are intersections of activity intervals, not SM occupancy.
+Expert uploads totaled 256,083,959,808 bytes. Of the 4.765 s union
+of expert transfers, 1.331 s overlapped a kernel on either device.
+Only 26 microseconds on GPU 0 and zero on GPU 1 coincided with a
+kernel on the destination. The other card provided nearly all the
+overlap. The median delay from resident completion to first upload
+on a mixed route was 51 / 139 microseconds.
+
+The trace counted 3,257 cudaMalloc and 2,597 cudaFree calls in
+CUPTI_ACTIVITY_KIND_RUNTIME. Their summed host durations were
+318 and 230 ms across both threads. These can overlap. GPU 1
+made 2,679 fresh allocations on 5,557 misses versus 578 on 7,230
+for GPU 0. Only the second stage mixes MXFP8 and NVFP4 layers.
+Test the previous bounded same-size search on stage-local scores.
