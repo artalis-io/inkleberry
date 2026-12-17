@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Attribute prompt DMA exposure or scalar decode idle to CUDA submission progress."""
 import argparse
+from bisect import bisect_left
 from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
 
-from analyze_small_campaign import (LAYERS, expert_events, expert_uploads, resident_stripe_phases,
+from analyze_small_campaign import (LAYERS, device_spans, expert_events, expert_uploads, resident_stripe_phases,
                                     stage_activity, stripe_post_windows)
 
 
@@ -105,7 +106,36 @@ def decode_boundaries(steps, layers, attention, posts):
         cursor = f
 
 
-def decode(path):
+def refill_start(spans, selections, queries):
+    """Split the lead to first DMA at router completion and first free-space query.
+
+    Only the first query matters. Another GPU may query in parallel and
+    the first call need not belong to the device that starts DMA first.
+    """
+    starts = [a for a, _ in queries]
+    if starts != sorted(starts) or any(a >= b for a, b in queries):
+        raise ValueError("Invalid memory query intervals")
+    for start, first, kind in spans:
+        if kind != "lead":
+            continue
+        i = bisect_left(selections, start)
+        if i >= len(selections) or not start < selections[i] < first or (
+                i + 1 < len(selections) and selections[i + 1] <= first):
+            raise ValueError("Expected one selection before first DMA")
+        selected = selections[i]
+        j = bisect_left(starts, start)
+        if j >= len(queries) or not selected <= starts[j] < first:
+            raise ValueError("Missing or premature refill memory query")
+        a, b = queries[j]
+        yield start, selected, "select"
+        if selected < a:
+            yield selected, a, "until_query"
+        yield a, min(b, first), "query"
+        if b < first:
+            yield b, first, "until_dma"
+
+
+def decode(path, *, first_upload=False):
     """Use a validated warm striped scalar trace with 1 MiB staging chunks."""
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         def ranges(name):
@@ -131,7 +161,24 @@ def decode(path):
             phases.extend((a, b, name) for a, b in ranges("ifn_stage_" + name))
         phases.extend((a, b, "between_steps") for (_, a), (b, _) in zip(steps, steps[1:]) if b > a)
         result = decode_gaps(interval, sorted(phases), decode_events(db, interval))
-        return dict(steps=len(steps), phases=result)
+        report = dict(steps=len(steps), phases=result)
+        if first_upload:
+            selections = [r[0] for r in db.execute("""
+                SELECT k.end FROM CUPTI_ACTIVITY_KIND_KERNEL k JOIN StringIds s ON s.id=k.shortName
+                WHERE s.value='ifn_small_select_resident' ORDER BY k.end""")]
+            queries = list(db.execute("""
+                SELECT r.start,r.end FROM CUPTI_ACTIVITY_KIND_RUNTIME r JOIN StringIds s ON s.id=r.nameId
+                WHERE s.value GLOB 'cudaMemGetInfo*' ORDER BY r.start"""))
+            lead = list(refill_start(spans, selections, queries))
+            groups = stage_activity(lead, device_spans(db, interval), *interval)
+            first = {k: groups[k] for k in ("select", "until_query", "query", "until_dma") if k in groups}
+            if (not first or sum(round(v["idle_s"] * 1e9) for v in first.values())
+                    != result.get("lead", {}).get("idle_ns", 0)
+                    or sum(round(v["wall_s"] * 1e9) for v in first.values())
+                    != sum(b - a for a, b, label in spans if label == "lead")):
+                raise ValueError("Unreconciled lead to first DMA")
+            report["first_upload"] = first
+        return report
 
 
 def analyze(path):
@@ -163,5 +210,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sqlite", type=Path)
     parser.add_argument("--decode", action="store_true", help="Classify idle in staged striped scalar decode")
+    parser.add_argument("--first-upload", action="store_true", help="Split striped decode lead at memory query")
     args = parser.parse_args()
-    print(json.dumps(decode(args.sqlite) if args.decode else list(analyze(args.sqlite)), indent=2))
+    if args.first_upload and not args.decode:
+        parser.error("--first-upload requires --decode")
+    print(json.dumps(decode(args.sqlite, first_upload=args.first_upload) if args.decode else list(analyze(args.sqlite)), indent=2))

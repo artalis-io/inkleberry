@@ -6673,3 +6673,80 @@ to execute useful projections during the transfers. Revisit the
 earlier delayed launch screen only with a schedule that avoids
 delaying the first copy and accounts for per-device idle. Keep
 ordered reduction and the current cache budget as controls.
+
+### Would delaying resident work actually shorten the refill?
+
+**Decision.** Preserve immediate resident launches. Starting transfers
+earlier has a measurable opportunity, but moving only the projections
+later mostly shifts existing overlap. Do not enlarge the staging ring
+to address the first upload. No inference run or service change was
+needed for this analysis.
+
+**Reproduction.** Start at 175eb98 with this commit's analyzer.
+dec17Lead/run.sh uses the previously validated 1 MiB staged scalar
+captures. In the raw directory run, for example:
+
+```sh
+python3 -B tools/analyze_small_submit.py --decode --first-upload \
+  "$RAW/dec17HandoffTrace/format/long8192.sqlite"
+```
+
+Compare dec17HandoffTrace before and format, dec17GateShiftTrace,
+dec17ColumnsTraceCode and dec17DelayQA. All four prior submission
+reports reproduced exactly after removing the new first_upload field.
+For all five traces, the new groups reconcile with the entire lead
+window in both idle and wall time. Within each refill callback, split
+at router kernel end, first cudaMemGetInfo entry, its exit clipped to
+first DMA and the start of the first expert copy on either GPU.
+The first querying device need not win the race to start DMA.
+Divide by all transitions. Cells give wall / both-device idle ms.
+
+| Trace | Refill visits | To selection | To query | First query | To first DMA |
+|---|---:|---|---|---|---|
+| Repository before | 9,955 | 0.505 / 0.267 | 1.744 / 0.363 | 0.885 / 0.496 | 1.548 / 1.510 |
+| Repository format | 9,492 | 0.479 / 0.252 | 1.654 / 0.341 | 0.849 / 0.467 | 1.526 / 1.490 |
+| English key first | 3,459 | 0.169 / 0.085 | 0.581 / 0.114 | 0.330 / 0.167 | 0.656 / 0.635 |
+| Earlier code immediate | 2,417 | 0.491 / 0.261 | 2.253 / 0.792 | 0.846 / 0.534 | 1.784 / 1.758 |
+| Earlier code delayed | 2,417 | 0.491 / 0.261 | 1.931 / 1.053 | 0.842 / 0.637 | 1.742 / 1.723 |
+
+The first three captures contain 511 steps each. Compare the last
+two only to each other (127 steps each). Delaying the hits shortened
+time to first DMA by 0.368 ms, while idle before first DMA increased
+by 0.330 ms. The two effects can coexist because the immediate
+schedule was already overlapping host preparation with resident work.
+
+**Resident waves.** Run dec17Issue/issue.py with PYTHONPATH set to
+$RAW/dec17HandoffTrace/tools. Reconstruct mixed callbacks as in
+dec17OverlapBound above. Take the last resident down projection
+completion across both cards and subtract it from first DMA start.
+For repository format, hits finished before or at DMA start in
+9,487/9,491 mixed callbacks. Median gap 80.38 µs. The resident
+projection envelope union was 1.682 ms/step, including 0.385 ms
+concurrent with memory queries. English had 3,454/3,456 and 83.31 µs,
+with 0.165 of 0.635 ms overlapping queries. Earlier code immediate
+versus delayed moved the median gap from +94.72 to −103.79 µs.
+The resident envelope expanded from 1.722 to 2.470 ms/step while
+its overlap with queries fell from 0.314 to 0.221. Extra DMA overlap
+alone overstates recoverable latency.
+
+**What happens after the query?** dec17Lead/stage.py uses the same
+PYTHONPATH. Correlate first DMA by PID and CUDA correlation ID to
+its submitting thread. Start at that thread's first memory query
+return in the callback. Split at the final cudaEventSynchronize
+before first copy submission, its return and cudaMemcpyAsync entry.
+This uses a different query boundary from the first table. Times are
+ms/step. Slot handling includes subsequent queries and Python work.
+Chunk preparation includes worker wake-up and submission overhead.
+
+| Trace | Slot with malloc/free | Other slot | Event wait | Prepare first chunk | API entry to DMA |
+|---|---:|---:|---:|---:|---:|
+| Repository before | 0.101 | 0.573 | 0.019 | 0.696 | 0.131 |
+| Repository format | 0.157 | 0.522 | 0.018 | 0.675 | 0.125 |
+| English key first | 0.131 | 0.174 | 0.007 | 0.290 | 0.047 |
+
+The first copy thread waited a median 0.87–0.90 µs on its event.
+Even deleting all first-chunk preparation and all slot handling
+at unchanged other costs saves only 1.35 ms on repository format
+and 0.60 ms on English. Neither can close the gap to 40 tok/s.
+This rules out a ring-depth or first-copy-only campaign. Preserve
+the free-space check, device budget and slot publication protocol.
