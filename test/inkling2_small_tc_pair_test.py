@@ -239,6 +239,8 @@ class PairTest(unittest.TestCase):
             result = pipeline_summary(serial, panel, width)
             self.assertEqual(result["prefill_tps"], sum(map(len, prompts[width:])) / width)
             self.assertEqual(result["max_gap_ms"], [1000*(width+.75)]*width)
+            self.assertEqual(result["max_progress_skew"], [1])
+            self.assertEqual(result["upload_mib_per_transition_by_gpu"], [100 / width / 2**20]*2)
             for mutate in (lambda r: r["lanes"][-1].update(tokens=[0, 0]),
                            lambda r: r["stage_spans"][-1][0].__setitem__(1, width),
                            lambda r: r.update(stage_admission="mutex"),

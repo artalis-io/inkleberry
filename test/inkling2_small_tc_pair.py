@@ -369,10 +369,31 @@ def pipeline_summary(serial, panel, width):
     if len(policies) != 1 or not policies <= {"mutex", "fifo"}:
         raise ValueError("Inconsistent admission policy")
     summary["admission"] = policies.pop()
-    summary["ownership"] = [stage_ownership(r, width) for r in panel["runs"][1:]]
-    summary["max_gap_ms"] = [1000 * max(b-a for a, b in zip(t, t[1:]))
-                             for r in panel["runs"][1:] for lane in r["lanes"]
-                             for t in (lane["emissions"],)]
+    warm = panel["runs"][1:]
+    summary["ownership"] = [stage_ownership(r, width) for r in warm]
+    summary["max_gap_ms"] = []
+    summary["max_progress_skew"] = []
+    for run in warm:
+        events = []
+        for lane, record in enumerate(run["lanes"]):
+            times = record["emissions"]
+            summary["max_gap_ms"].append(1000 * max(b - a for a, b in zip(times, times[1:])))
+            events.extend((t, lane) for t in times[1:])
+        # All first tokens are ready at decode start. Count the largest
+        # lead over the slowest history at any subsequent emission time.
+        progress = [0] * width
+        skew = 0
+        events.sort()
+        for i, (t, lane) in enumerate(events):
+            progress[lane] += 1
+            if i + 1 == len(events) or t != events[i+1][0]:
+                skew = max(skew, max(progress) - min(progress))
+        summary["max_progress_skew"].append(skew)
+
+    transitions = len(warm) * width * (panel["generate"] - 1)
+    summary["upload_mib_per_transition_by_gpu"] = [
+        sum(r["decode_expert_tiers"][g]["expert_upload_bytes"] for r in warm) / transitions / 2**20
+        for g in range(2)]
     return summary
 
 

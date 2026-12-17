@@ -1648,3 +1648,75 @@ to protect earlier queries during whole-tile writes. At 8,320,
 K/V alone occupies 1,560 MiB per card per lane. Moving from two
 to eight histories consumes another 11,678 MiB on each device.
 The existing free-space reserve forces the expert cache to shrink.
+
+## 17 December · Four and eight independent histories
+
+### Scope and controls
+
+Measure the concurrency limit of the two-owner schedule before
+changing its kernels. This is a fixed pipeline of independent
+scalar forwards. The two owners overlap different histories.
+There is no grouped expert computation across requests in this
+experiment. No serving changes. Hold the 24/24 split, 74/80 GiB
+expert limits, 8 GiB admission reserve, private FP32 sequences,
+unmapped copy, staged upload teams and bounded matching constant.
+
+Use dec17FourStages/run.sh with the first 12 dec17ShiftSerial
+prompts. The driver creates four independent loaders and four pairs
+of sequence handles with ifn_small_cuda_sequence_share_dense.
+Alternate all lanes in order through each prompt layer and check
+each history's prefill pick count. During decode each worker
+requests stage zero, stage one, then the head on zero. The same
+per-device lock protects the stage and its cache. Each output
+crosses the host through the original handoff. The three groups
+each produce 512 tokens, including four prefill predictions.
+Exclude group zero from warm statistics. No prefix reuse.
+
+The first driver (a4e2c9bf97c4) uses plain locks with no fairness
+contract. Warm throughput was 26.56 tok/s. Individual token gaps
+reached 9.71 and 13.97 seconds in lane one, both at the second
+token. The aggregate p99 of 204 ms obscured this. The additional
+histories also raised expert traffic to 1,048 MiB per transition.
+Check worst gaps per request before interpreting a throughput gain.
+
+### FIFO on each device
+
+The dec17FourFifo driver generation failed syntax checking before
+inference. Use the corrected dec17FourFifo2/run.sh (driver hash
+prefix 01a48e65fc9d). Replace each device mutex with a FIFO wait
+queue on a condition variable. Only the front ticket may acquire a
+free resource. Withdraw a ticket on timeout. Hold intervals, head
+reacquisition and CUDA operations follow the same protocol as before.
+
+| Warm metric | Mutex | FIFO |
+|---|---:|---:|
+| Aggregate decode tok/s | 26.56 | 25.12 |
+| Aggregate prefill tok/s | 1,635 | 1,693 |
+| Output/s with prefill | 13.07 | 12.94 |
+| Mean first token s | 19.91 | 19.22 |
+| ITL p50 / p95 / p99 / max ms | 97 / 134 / 204 / 13,968 | 131 / 255 / 373 / 674 |
+| Largest emitted token lead by group | 81, 127 | 1, 1 |
+| GPU 0 / 1 upload MiB per transition | 465 / 583 | 556 / 678 |
+| GPU 0 / 1 hit rate by count % | 85.82 / 85.83 | 83.06 / 83.68 |
+| GPU 0 / 1 sampled peak MiB | 90,696 / 91,266 | 90,870 / 91,268 |
+| CPU / peak RSS GiB | 385% / 377.60 | 439% / 377.61 |
+| GPU J per transition | 12.38 | 13.07 |
+
+Decode by group including warmup was 26.06, 28.05, 25.23 versus
+25.92, 25.67, 24.60 tok/s. All 1,536 tokens per arm, both logit
+digests per lane, prefill selection counts, traffic totals and
+exclusive stage intervals passed. Process storage reads in warm
+decode were zero. FIFO warm prefill read 11,976,704 bytes. No swap.
+The two samples cover a single cache trajectory in each arm.
+
+With mutexes one worker completed every decode transition while
+another still waited for its first. This makes the apparently
+faster result unacceptable. FIFO reduced starvation in this screen,
+with higher median and p99 latency and 17.6% more bytes uploaded.
+No guarantee of scheduling fairness outside this experiment.
+
+At 53.6 GiB/s per card the FIFO GPU 1 traffic alone caps this
+mix at 81.0 aggregate tok/s, before computation. Even an ideal
+107.1 GiB/s balanced split yields only 88.9. The 90 target
+requires less traffic at these rates. Stronger progress than
+reordering per-token work requires changes to the execution path.
