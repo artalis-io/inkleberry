@@ -3726,3 +3726,48 @@ shared host. See `verify/mtp_token.json`, `trial.log` and `activity.csv`.
 Available memory fell below the 432 GiB launch guard before grouped
 verification. Neither staged scalar arm ran. Exclude these controls
 from placement and speculation speedup claims.
+
+## 17 December · B=8 layer ownership replay
+
+Would moving layers off GPU 1 fix the reload bottleneck? Replay
+dec17WideDemand with 762b685. Use the same three routes files as the
+[reload breakdown](#which-transfers-can-a-replacement-policy-prevent)
+and interleaved.json SHA-256 prefix 0e4aa8310e25.
+
+```sh
+d="$RAW/dec17WideDemand"
+python3 -B tools/replay_small_stages.py "$d/protected/pair8192/interleaved.json" "$d" \
+    --cuts 23 24 25 26 27
+```
+
+Check physical device counters first. Join the two layer halves
+by pair and token ordinal, then replay each device's own order.
+Keep the original prompt-end resident sets, mean prompt seeding,
+32-slot search and final expert payload capacity per device.
+Charge misses after moving a layer. No free slot migration. At cut
+24 all six modeled upload totals and fresh-slot counts match the
+existing mean-demand replay exactly.
+
+| Layers on GPU 0 / 1 | GPU 0 MiB | GPU 1 MiB | Total MiB |
+|---|---:|---:|---:|
+| 23 / 25 | 471.62 | 795.67 | 1,267.29 |
+| 24 / 24 | 531.02 | 724.62 | 1,255.64 |
+| 25 / 23 | 582.06 | 673.73 | 1,255.78 |
+| 26 / 22 | 645.16 | 610.09 | 1,255.25 |
+| 27 / 21 | 711.03 | 547.94 | 1,258.97 |
+
+MiB uploaded per committed transition across two warm groups
+(2,032 transitions). At 26/22 the larger device total fell 11%,
+while overall uploads fell only 0.03%. This isolates demand. Real
+placement would also change available payload, KV and dense weight
+allocations, prompt admission and scheduling.
+
+For the recorded 24/24 schedule, subtract time retaining the first
+owner while waiting for handoff. First-stage work plus head versus
+second-stage work consumed 35.28 / 38.07 and 28.75 / 31.40 seconds.
+At fixed total service cost, perfect balance raises the ideal pipeline
+ceiling by 2 × max(A,B) / (A+B) − 1, or 3.8% and 4.4% respectively.
+These are host ownership intervals in the instrumented sum-seeded
+capture. No GPU throughput, tail or memory improvement was measured
+for alternate cuts. Retain 24/24. Reducing total service cost has
+more potential than redistributing the existing transfers.
