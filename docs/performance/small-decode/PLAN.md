@@ -4893,3 +4893,66 @@ GPU 1 would also move about 879 MiB of weights from GPU 0. Any
 increased refills on GPU 1 count against this gain. Keep this as a
 standalone probe pending a matched cache-pressure and generation
 comparison. There is no change to the actual model's head placement.
+
+### Split vocabulary in full scalar generations
+
+Test the isolated gain under real cache pressure. Use the opt-in
+Small qualification driver in 607fe30, CUDA SHA-256 c9109869e39a,
+host 18be31e86bab and the existing decode staging library. The
+first 100,032 output rows stay on GPU 0. GPU 1 holds the remaining
+100,026. Submit both projections before reading the two disjoint
+logit ranges. Keep scalar arithmetic, token order and FP32 KV.
+No Mini, provider or public API change.
+
+Under the dual UUID reservation run
+`python3 -B test/inkling2_small_cuda_head.py "$CUDA"` directly
+and under compute-sanitizer memcheck and initcheck with
+`--error-exitcode 55`. All passed in dec17SplitHeadCheck,
+including incompatible handles, partial banks and reuse after errors.
+Run each panel in separate processes with SPLIT_HEAD=0, 1, 0.
+See dec17SplitHeadCode/run.sh for the exact exported environment
+and corpus digests. The 8K run predates an extra launcher guard
+against combining split mode with TC_VERIFY. Verification was off.
+
+```sh
+# With the corresponding panel's environment and a fresh OUT per arm
+bash tools/benchmark_small_campaign.sh extended
+# From the panel directory with the updated tools and n set to LENGTH
+for ref in before after; do
+  python3 -B tools/benchmark_small_campaign.py compare-solo-window --split-head \
+    "$ref/long$n/generation.json" "lanes/long$n/generation.json"
+done
+```
+
+Exclude the first request. Pool six changing prompts, 512 output
+tokens each, 511 timed transitions per response. Prefill includes
+the first prediction. No prefix reuse. ITL percentiles pool all
+3,066 transitions. Energy sums both boards over decode.
+
+| Prompt | Head | Prefill tok/s | Median TTFT s | Decode tok/s | ITL p50/p95/p99 ms | Expert MiB/step | J/step | Total s |
+|---|---|---:|---:|---:|---|---:|---:|---:|
+| 8,192 corpus | GPU 0 | 927 | 8.882 | 25.45 | 36.53/57.41/76.93 | 507.47 | 12.23 | 173.50 |
+| 8,192 corpus | Split | 928 | 8.863 | 25.54 | 36.40/57.57/78.04 | 507.56 | 12.79 | 172.99 |
+| 8,192 corpus | GPU 0 return | 931 | 8.859 | 25.10 | 36.93/58.49/81.06 | 507.47 | 12.88 | 174.94 |
+| 21,800 dev | GPU 0 | 2,131 | 10.159 | 30.58 | 31.54/40.54/48.58 | 147.16 | 12.04 | 161.65 |
+| 21,800 dev | Split | 2,019 | 10.505 | 31.12 | 30.98/40.17/47.99 | 147.14 | 11.92 | 163.31 |
+| 21,800 dev | GPU 0 return | 2,134 | 10.151 | 30.63 | 31.52/40.34/49.03 | 147.13 | 12.02 | 161.41 |
+
+Raw long panel in dec17SplitHeadLong/run.sh. All 42 requests
+matched dec17ByteCode/lanes or dec17JoinQA/lanes respectively on
+tokens, both logit digests, prompt picks and remote counts. All
+four split comparisons passed. No sampled process swaps or filesystem
+inputs. Peak sampled GPU memory across arms was 92,160/92,728 MiB
+for corpus and 93,358/94,880 MiB for dev. Maximum RSS 380,778,420 KiB.
+First TTFTs were 19.51/19.51/19.46 s and 22.14/22.22/22.15 s.
+
+The split moved 7.4 MiB of expert uploads per step from GPU 0 to
+GPU 1 on corpus, 3.6 MiB on dev. Each fresh dev decode beat both
+controls by a median 0.456 and 0.536 ms per step respectively.
+However, two dev prompts added about 1.6 s each during prefill.
+Average prompt uploads rose from 171.64 to 172.48 GiB. This panel
+cannot establish the cause of the outliers. The smaller corpus
+decode gain over the first control falls inside control variation.
+Keep SPLIT_HEAD=1 experimental. Retain the full head on GPU 0 as
+the default. Recheck prompt cache pressure before considering a
+change in placement.
